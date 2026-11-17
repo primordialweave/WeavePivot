@@ -1,0 +1,12 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "app.name" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "WeavePivot" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "织枢" } } } },
+    "app.quit" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Quit WeavePivot" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "退出织枢" } } } },
+    "shell.open" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Open WeavePivot" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开织枢" } } } },
+    "settings.title" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Settings…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "设置…" } } } },
+    "settings.language" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Language" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "语言" } } } },
+    "language.system" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "System language" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "跟随系统" } } } }
+  },
+  "version" : "1.0"
+}

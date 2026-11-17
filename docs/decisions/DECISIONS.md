@@ -108,3 +108,9 @@ Never silently rewrite an accepted decision. Add a new ADR referencing the prior
 
 ## V1.1 outstanding release blockers
 ADR-007 minimum macOS, ADR-008 distribution/sandbox, ADR-009 retention defaults, and PoC-backed notch fallback decision must be closed before final release configuration. Their unresolved status does **not** prevent isolated PoC implementation.
+
+## M0 local execution configuration — 2026-11-17 (facts, not accepted release ADR)
+
+Root Xcode development shell uses a provisional14.4 common baseline, Swift5, `local.weavepivot.development`, no team/local ad-hoc signature, unsandboxed Debug, version0.0.1/1.14.4 is not the shell API minimum or final product support promise. Ordinary Debug signing includes get-task-allow=true; testing artifacts live in separate DerivedData and are not the ordinary app. No private-data service or preference store is connected. See [M0 evidence](../testing/reports/2026-11-17/M0-NATIVE-SHELL.md).
+
+These are temporary implementation/test facts under the M0 execution contract, not acceptance of ADR-007/008/009 or a production signing/bundle/channel decision. Release config, CI, M1 manual gates and M2 annotated findings still need their respective review/decision. Existing accepted ADRs are unchanged.

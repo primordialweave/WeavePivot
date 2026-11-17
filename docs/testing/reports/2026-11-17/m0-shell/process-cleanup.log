@@ -1,0 +1,3 @@
+command: pgrep -x WeavePivot
+exit: 1
+remaining matching processes: 0

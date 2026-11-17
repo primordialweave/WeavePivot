@@ -1,0 +1,285 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B00000000000000000000001 /* WeavePivotApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000001 /* WeavePivotApp.swift */; };
+		B00000000000000000000002 /* ApplicationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000002 /* ApplicationController.swift */; };
+		B00000000000000000000003 /* ShellWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000003 /* ShellWindowController.swift */; };
+		B00000000000000000000004 /* ShellMenuController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000004 /* ShellMenuController.swift */; };
+		B00000000000000000000005 /* ShellViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000005 /* ShellViews.swift */; };
+		B00000000000000000000006 /* ShellL10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000006 /* ShellL10n.swift */; };
+		B00000000000000000000007 /* ShellSmokeHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000007 /* ShellSmokeHarness.swift */; };
+		B00000000000000000000008 /* ShellProcessMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000008 /* ShellProcessMetrics.swift */; };
+		B00000000000000000000009 /* ShellState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000009 /* ShellState.swift */; };
+		B0000000000000000000000A /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000A /* Localizable.xcstrings */; };
+		B0000000000000000000000B /* ShellState.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000009 /* ShellState.swift */; };
+		B0000000000000000000000C /* ShellStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000B /* ShellStateTests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		F00000000000000000000001 /* WeavePivotApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeavePivotApp.swift; sourceTree = "<group>"; };
+		F00000000000000000000002 /* ApplicationController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplicationController.swift; sourceTree = "<group>"; };
+		F00000000000000000000003 /* ShellWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellWindowController.swift; sourceTree = "<group>"; };
+		F00000000000000000000004 /* ShellMenuController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellMenuController.swift; sourceTree = "<group>"; };
+		F00000000000000000000005 /* ShellViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellViews.swift; sourceTree = "<group>"; };
+		F00000000000000000000006 /* ShellL10n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellL10n.swift; sourceTree = "<group>"; };
+		F00000000000000000000007 /* ShellSmokeHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellSmokeHarness.swift; sourceTree = "<group>"; };
+		F00000000000000000000008 /* ShellProcessMetrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellProcessMetrics.swift; sourceTree = "<group>"; };
+		F00000000000000000000009 /* ShellState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellState.swift; sourceTree = "<group>"; };
+		F0000000000000000000000A /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		F0000000000000000000000B /* ShellStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellStateTests.swift; sourceTree = "<group>"; };
+		F0000000000000000000000C /* WeavePivot.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WeavePivot.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F0000000000000000000000D /* WeavePivotTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = WeavePivotTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A00000000000000000000011 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000012 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A00000000000000000000001 = {
+			isa = PBXGroup;
+			children = (A00000000000000000000002 /* WeavePivot */, A00000000000000000000003 /* Tests */, A00000000000000000000004 /* Products */);
+			sourceTree = "<group>";
+		};
+		A00000000000000000000002 /* WeavePivot */ = {
+			isa = PBXGroup;
+			children = (A00000000000000000000005 /* App */, A00000000000000000000006 /* Resources */);
+			path = WeavePivot;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000003 /* Tests */ = {isa = PBXGroup; children = (A00000000000000000000007 /* Unit */); path = Tests; sourceTree = "<group>"; };
+		A00000000000000000000004 /* Products */ = {isa = PBXGroup; children = (F0000000000000000000000C /* WeavePivot.app */, F0000000000000000000000D /* WeavePivotTests.xctest */); name = Products; sourceTree = "<group>"; };
+		A00000000000000000000005 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				F00000000000000000000001 /* WeavePivotApp.swift */,
+				F00000000000000000000002 /* ApplicationController.swift */,
+				F00000000000000000000003 /* ShellWindowController.swift */,
+				F00000000000000000000004 /* ShellMenuController.swift */,
+				F00000000000000000000005 /* ShellViews.swift */,
+				F00000000000000000000006 /* ShellL10n.swift */,
+				F00000000000000000000007 /* ShellSmokeHarness.swift */,
+				F00000000000000000000008 /* ShellProcessMetrics.swift */,
+				F00000000000000000000009 /* ShellState.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000006 /* Resources */ = {isa = PBXGroup; children = (F0000000000000000000000A /* Localizable.xcstrings */); path = Resources; sourceTree = "<group>"; };
+		A00000000000000000000007 /* Unit */ = {isa = PBXGroup; children = (F0000000000000000000000B /* ShellStateTests.swift */); path = Unit; sourceTree = "<group>"; };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A00000000000000000000101 /* WeavePivot */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A00000000000000000000202 /* App configuration list */;
+			buildPhases = (A00000000000000000000021 /* Sources */, A00000000000000000000011 /* Frameworks */, A00000000000000000000031 /* Resources */);
+			buildRules = ();
+			dependencies = ();
+			name = WeavePivot;
+			productName = WeavePivot;
+			productReference = F0000000000000000000000C /* WeavePivot.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A00000000000000000000102 /* WeavePivotTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A00000000000000000000203 /* Tests configuration list */;
+			buildPhases = (A00000000000000000000022 /* Sources */, A00000000000000000000012 /* Frameworks */, A00000000000000000000032 /* Resources */);
+			buildRules = ();
+			dependencies = ();
+			name = WeavePivotTests;
+			productName = WeavePivotTests;
+			productReference = F0000000000000000000000D /* WeavePivotTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A00000000000000000000000 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					A00000000000000000000101 = {CreatedOnToolsVersion = 27.2; ProvisioningStyle = Manual; };
+					A00000000000000000000102 = {CreatedOnToolsVersion = 27.2; ProvisioningStyle = Manual; };
+				};
+			};
+			buildConfigurationList = A00000000000000000000201 /* Project configuration list */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, "zh-Hans", Base);
+			mainGroup = A00000000000000000000001;
+			productRefGroup = A00000000000000000000004 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (A00000000000000000000101 /* WeavePivot */, A00000000000000000000102 /* WeavePivotTests */);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A00000000000000000000031 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (B0000000000000000000000A /* Localizable.xcstrings in Resources */); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000032 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A00000000000000000000021 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B00000000000000000000001 /* WeavePivotApp.swift in Sources */,
+				B00000000000000000000002 /* ApplicationController.swift in Sources */,
+				B00000000000000000000003 /* ShellWindowController.swift in Sources */,
+				B00000000000000000000004 /* ShellMenuController.swift in Sources */,
+				B00000000000000000000005 /* ShellViews.swift in Sources */,
+				B00000000000000000000006 /* ShellL10n.swift in Sources */,
+				B00000000000000000000007 /* ShellSmokeHarness.swift in Sources */,
+				B00000000000000000000008 /* ShellProcessMetrics.swift in Sources */,
+				B00000000000000000000009 /* ShellState.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A00000000000000000000022 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (B0000000000000000000000B /* ShellState.swift in Test Sources */, B0000000000000000000000C /* ShellStateTests.swift in Sources */);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		C00000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				MACOSX_DEPLOYMENT_TARGET = 14.4;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		C00000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				MACOSX_DEPLOYMENT_TARGET = 14.4;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		C00000000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSHighResolutionCapable = YES;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks");
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = local.weavepivot.development;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+			};
+			name = Debug;
+		};
+		C00000000000000000000004 /* Release */ = {
+				isa = XCBuildConfiguration;
+				buildSettings = {
+					CODE_SIGN_IDENTITY = "-";
+					CODE_SIGN_STYLE = Manual;
+					COMBINE_HIDPI_IMAGES = YES;
+					CURRENT_PROJECT_VERSION = 1;
+					DEVELOPMENT_TEAM = "";
+					ENABLE_APP_SANDBOX = NO;
+					ENABLE_HARDENED_RUNTIME = NO;
+					GENERATE_INFOPLIST_FILE = YES;
+					INFOPLIST_KEY_LSUIElement = YES;
+					INFOPLIST_KEY_NSHighResolutionCapable = YES;
+					LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks");
+					MARKETING_VERSION = 0.0.1;
+					PRODUCT_BUNDLE_IDENTIFIER = local.weavepivot.development;
+					PRODUCT_NAME = "$(TARGET_NAME)";
+					PROVISIONING_PROFILE_SPECIFIER = "";
+				};
+				name = Release;
+		};
+		C00000000000000000000005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_TESTING_SEARCH_PATHS = YES;
+				FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(PLATFORM_DIR)/Developer/Library/Frameworks");
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks", "@loader_path/../Frameworks");
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = local.weavepivot.development.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				TEST_HOST = "";
+			};
+			name = Debug;
+		};
+		C00000000000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_TESTING_SEARCH_PATHS = YES;
+				FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(PLATFORM_DIR)/Developer/Library/Frameworks");
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks", "@loader_path/../Frameworks");
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = local.weavepivot.development.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				TEST_HOST = "";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A00000000000000000000201 /* Project configuration list */ = {isa = XCConfigurationList; buildConfigurations = (C00000000000000000000001 /* Debug */, C00000000000000000000002 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+		A00000000000000000000202 /* App configuration list */ = {isa = XCConfigurationList; buildConfigurations = (C00000000000000000000003 /* Debug */, C00000000000000000000004 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+		A00000000000000000000203 /* Tests configuration list */ = {isa = XCConfigurationList; buildConfigurations = (C00000000000000000000005 /* Debug */, C00000000000000000000006 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+/* End XCConfigurationList section */
+	};
+	rootObject = A00000000000000000000000 /* Project object */;
+}

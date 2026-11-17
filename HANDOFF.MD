@@ -2,7 +2,7 @@
 
 ## 2026-11-17 — first isolated POC-NOTCH slice
 
-Read this file before the next task, then follow AGENTS.md's document order. This handoff did not exist when the first PoC started. All experimental code remains in `poc/notch-window/`; no production modules or root Xcode project have been created.
+Read this file before the next task, then follow AGENTS.md's document order. This handoff did not exist when the first PoC started. At the end of that first slice, only `poc/notch-window/` existed; later progress and the M0 root development shell are recorded below.
 
 - Run/build instructions: `poc/notch-window/README.md`.
 - Actual results and limits: `docs/testing/reports/POC-NOTCH-2026-11-17.md`.
@@ -59,3 +59,20 @@ Additional pitfalls:
 - Force-kill/power-loss/temp-residual recovery, large-image/energy measurements and full visual/accessibility QA have not run. Do not promote this PoC or count product release gates passed.
 
 Next: review/manual M1a notch/system matrix, M1b general/privacy/source behavior, M1c desktop/permissions/mixed-DPI. ADR-007/008/009 remain unresolved. Use runnable PoCs and preserve user/system state; no M2 production promotion without the required evidence/review.
+
+## 2026-11-17 — M0 root Xcode development shell
+
+Root `WeavePivot.xcodeproj`, `WeavePivot/App/`, string catalog and `Tests/Unit/` now exist. See `docs/engineering/M0_NATIVE_BASELINE.md` and `docs/testing/reports/2026-11-17/M0-NATIVE-SHELL.md`. Final Xcode Debug build/test passed; unhosted xcresult12/12, native25/25 each of3 launches, expected negative-control exit1, zero remaining process. Local M0 build/launch-quit gate Pass; no release/CI/M1/M2 acceptance follows from it.
+
+Temporary config:14.4 common dev floor (not shell API minimum/product target), local.weavepivot.development/ad-hoc/no team/no sandbox, Debug get-task-allow=true. ADR-007/008/009 unchanged. App contains lifecycle/menu/basic Hub+Settings only, no PoC/Features/data/permission service. Language changes are memory-only and native titles update live; default follows system. App-local Cmd+O/Cmd+,/Cmd+Q are not a global shortcut.
+
+Pitfalls:
+
+- Xcode test steps can inject broad **testing-only** entitlements into their app copy. Never smoke/distribute that copy as the ordinary development app. `verify-m0.py` builds AppDerivedData and TestDerivedData separately and rejects unexpected ordinary-app entitlement keys.
+- On this toolchain codesign entitlement output defaults to a human tree. Use `--xml` before parsing with plistlib; the initial parsing failure was corrected.
+- Stop the smoke run loop only after the async harness result reaches its owner. The Quit selector cleans state/windows/status first; owner sets exitCode then finishAutomation. Do not infer a pass from launch/exit alone.
+- Pure ShellState is compiled directly into an unhosted test target. No TEST_HOST/app dependency; xctest success is not a hosted SwiftUI launch result.
+- Xcode emitted CoreSimulator1171.7.0 vs1174.21.0 and IDE diagnostics/AppIntents notices. All12 macOS XCTest cases passed; no simulator/toolchain repair, macOS12 runtime or warning-free environment claim. Keep notices in the report.
+- `NSApp.mainMenu` and ordinary closed-window caches may survive until process shutdown. Report visible windows/status removed and final process exit; do not claim every object deallocated inside Quit.
+
+Next remains approved M1/manual matrices and annotated Island input before M2. Final release identity/target/channel, CI service choice and product preference/data policies remain open. No automatic user-content upload or production promotion.

@@ -124,3 +124,7 @@ No feature view performs synchronous disk I/O, screen capture or pasteboard poll
 
 ## 17. V1.2 canonical repository contract
 The authoritative target folder layout, module ownership, creation policy and PoC promotion process are defined in [REPOSITORY_STRUCTURE.md](REPOSITORY_STRUCTURE.md). The section 4 tree above is an abbreviated illustration; if the two disagree, follow the canonical structure document and log a decision. No directory is assumed to exist until created in an actual commit.
+
+## 18. M0 implemented development boundary
+
+The root Xcode/App shell now implements lifecycle, native menu/window composition and localizable Settings bootstrap only; no Domain/Infrastructure/Features or PoC service is imported. [M0 report](../testing/reports/2026-11-17/M0-NATIVE-SHELL.md) records actual development build/test/launch. Temporary14.4/local identity/ad-hoc configuration is not release acceptance of ADR-007/008; section12 release choices remain unresolved. No data/retention architecture or M2 Island promotion was decided by this slice.

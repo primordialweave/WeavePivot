@@ -1,0 +1,16 @@
+{
+  "Tests/Unit/ShellStateTests.swift": "6a9b26b1c72efc4879b268f4b4ba0d9f6786f70796a63469293bd33165729dab",
+  "WeavePivot/App/ApplicationController.swift": "4d55b61bc461d64a53797ac9863614f7cf754358610c332bfe6dcbdd1ae5d796",
+  "WeavePivot/App/ShellL10n.swift": "228320b08789f35c4a5d3e03fa60723b9dd536da7ea7565f29e06213d36568df",
+  "WeavePivot/App/ShellMenuController.swift": "d62ed42e09532c5280c6e501d1f7a9bac4fef130ebd678b2b8f23db15db973cf",
+  "WeavePivot/App/ShellProcessMetrics.swift": "b5d6572a8bd1543a99ffb42873d36a72b11d92549c3444cac09849795e6aa639",
+  "WeavePivot/App/ShellSmokeHarness.swift": "393c464c6dbdf85a5cc3523c2dc6e184f3fa27adc9bbbfd53cb9e899bc8e185e",
+  "WeavePivot/App/ShellState.swift": "5728cc8a530c82b9af8ce5b4f4eb7d89750e53c1734c408877d5f34738f2b430",
+  "WeavePivot/App/ShellViews.swift": "9fe2724bea6c82cd9719ea500765ea9c412665b8ce20ebb193930c03ff998810",
+  "WeavePivot/App/ShellWindowController.swift": "b45fff6fa02c2698188f19d7d8ef98bae8480f9a2887cc4a3f1b5a768f92db50",
+  "WeavePivot/App/WeavePivotApp.swift": "11aa33e355fd70e9aafef9b37f7fc1bfe6119d4a9ffebcf5fc82854883ee5cd2",
+  "WeavePivot/Resources/Localizable.xcstrings": "a062d10d7883159e72efa24c941ebc0f0dcf07e78f42426a9a8842fbee81ff4d",
+  "WeavePivot.xcodeproj/project.pbxproj": "079b5dfdd19f2d371300967eabe4d358c725cb11569ebe4cce438080e13b1458",
+  "WeavePivot.xcodeproj/xcshareddata/xcschemes/WeavePivot.xcscheme": "5fb89087c87514f0828416e6c303a2fe5a6e6e42feaa0f14e29e143dd060b4f6",
+  "verify-m0.py": "757209cd239d8cc56b0ca8736905d11fc9dcb4cec7c5594ede8767de331ec9c4"
+}

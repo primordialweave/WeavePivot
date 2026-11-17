@@ -2,7 +2,7 @@
 
 Native macOS productivity hub — Island (织岛), Desk (织台), Flow (织流).
 
-> **Status: isolated notch/clipboard/capture PoCs and native automated evidence available. Production app and full hardware/privacy/accessibility acceptance remain incomplete.**
+> **Status: root Xcode native development shell and isolated notch/clipboard/capture evidence available. Release and full hardware/privacy/accessibility acceptance remain incomplete.**
 
 ## Product direction
 SwiftUI + AppKit, local-first, privacy-first, warm celadon-jade aesthetics. On compatible notched MacBooks, the Island should visually integrate with the notch; on unsupported or notch-free displays it uses a top capsule fallback. Only public macOS APIs.
@@ -29,6 +29,8 @@ Read AGENTS.md and the linked documents before coding. Accepted ADRs govern deci
 
 ## Next milestone
 Review [POC-NOTCH](docs/testing/reports/POC-NOTCH-2026-11-17.md), [POC-CLIP](docs/testing/reports/2026-11-17/POC-CLIP.md) and [POC-CAP](docs/testing/reports/2026-11-17/POC-CAP.md), then complete the remaining physical/system/privacy matrix. No generated UI image is a substitute for a running build, and no PoC code is promoted into production.
+
+The [M0 native baseline](docs/engineering/M0_NATIVE_BASELINE.md) is runnable through `WeavePivot.xcodeproj`; [M0 evidence](docs/testing/reports/2026-11-17/M0-NATIVE-SHELL.md) records12 passing Xcode tests and native launch/quit. It uses a temporary local development identity and does not freeze release settings or approve M2.
 
 ## V1.2 execution references
 - [Canonical repository structure](docs/engineering/REPOSITORY_STRUCTURE.md)
