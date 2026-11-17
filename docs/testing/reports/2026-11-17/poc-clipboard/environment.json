@@ -1,0 +1,17 @@
+{
+  "hardware": {
+    "machine_name": "MacBook Pro",
+    "machine_model": "Mac16,8",
+    "chip_type": "Apple M4 Pro",
+    "physical_memory": "24 GB",
+    "number_processors": "proc 12:0:8:4"
+  },
+  "os": "ProductName:\t\tmacOS\nProductVersion:\t\t27.0.1\nBuildVersion:\t\t26A434",
+  "xcode": "Xcode 27.2\nBuild version 27B52",
+  "swift": "swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)\nTarget: arm64-apple-macosx27.0.0",
+  "baseSHA": "757bb76eee2f44d12d9e79e3a391fb33875f0492",
+  "scope": "unique named NSPasteboard + synthetic fixtures; general never accessed",
+  "distribution": "SwiftPM CLI, ad-hoc linked executable; no app bundle/team/entitlements",
+  "sandbox": false,
+  "generalPrivacyPrompts": "Not run"
+}

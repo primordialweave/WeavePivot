@@ -2,7 +2,7 @@
 
 Native macOS productivity hub — Island (织岛), Desk (织台), Flow (织流).
 
-> **Status: isolated POC-NOTCH implementation and native automated evidence available; production app and full hardware acceptance are not complete.**
+> **Status: isolated notch/clipboard PoCs and native automated evidence available; capture PoC in progress. Production app and full acceptance remain incomplete.**
 
 ## Product direction
 SwiftUI + AppKit, local-first, privacy-first, warm celadon-jade aesthetics. On compatible notched MacBooks, the Island should visually integrate with the notch; on unsupported or notch-free displays it uses a top capsule fallback. Only public macOS APIs.
@@ -28,11 +28,11 @@ Read AGENTS.md and the linked documents before coding. Accepted ADRs govern deci
 **Open decisions:** minimum macOS version (ADR-007), distribution/sandbox (ADR-008), clipboard retention defaults (ADR-009), notch fallback after PoC. These block release configuration but not isolated experiments.
 
 ## Next milestone
-Review the [POC-NOTCH experiment](poc/notch-window/README.md) and its [dated evidence](docs/testing/reports/POC-NOTCH-2026-11-17.md), then complete the physical/manual matrix. POC-CLIP and POC-CAP remain unstarted. No generated UI image is a substitute for a running build, and no PoC code is promoted into production.
+Review the [POC-NOTCH evidence](docs/testing/reports/POC-NOTCH-2026-11-17.md) and [POC-CLIP evidence](docs/testing/reports/2026-11-17/POC-CLIP.md), then complete the remaining physical/system matrix. POC-CAP is in progress. No generated UI image is a substitute for a running build, and no PoC code is promoted into production.
 
 ## V1.2 execution references
 - [Canonical repository structure](docs/engineering/REPOSITORY_STRUCTURE.md)
 - [Prototype and asset inventory](docs/design/ASSET_INVENTORY.md)
 - [Milestone execution checklist](docs/engineering/EXECUTION_CHECKLIST.md)
 
-These documents specify planned structure and outputs. Only the isolated notch-window PoC currently exists; the remaining modules/assets are planned. Read [HANDOFF.MD](HANDOFF.MD) before continuing.
+These documents specify planned structure and outputs. Isolated PoC directories are implementation experiments; production modules/assets remain planned. Read [HANDOFF.MD](HANDOFF.MD) before continuing.

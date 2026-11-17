@@ -1,0 +1,66 @@
+{
+  "independentLaunches": 3,
+  "intervalSeconds": {
+    "sampleCount": 9,
+    "min": 4.074268916680012,
+    "median": 4.24336525000399,
+    "max": 4.265678249998018
+  },
+  "processCPUPercent": {
+    "sampleCount": 9,
+    "min": 0.0074361196727427,
+    "median": 0.02108353713431308,
+    "max": 0.025417755795448894
+  },
+  "residentBytes": {
+    "sampleCount": 9,
+    "min": 18448384,
+    "median": 29130752,
+    "max": 29261824
+  },
+  "interruptWakeupsPerSecond": {
+    "sampleCount": 9,
+    "min": 0.7032879237906408,
+    "median": 0.7248535979555853,
+    "max": 0.9817712286059578
+  },
+  "platformIdleWakeupsPerSecond": {
+    "sampleCount": 9,
+    "min": 0,
+    "median": 0,
+    "max": 0
+  },
+  "pollsPerInterval": {
+    "sampleCount": 9,
+    "min": 2,
+    "median": 3,
+    "max": 3
+  },
+  "payloadReadCallsPerInterval": {
+    "sampleCount": 9,
+    "min": 0,
+    "median": 0,
+    "max": 0
+  },
+  "trials": [
+    {
+      "failed": 0,
+      "passed": 38,
+      "skipped": 0,
+      "total": 38
+    },
+    {
+      "failed": 0,
+      "passed": 38,
+      "skipped": 0,
+      "total": 38
+    },
+    {
+      "failed": 0,
+      "passed": 38,
+      "skipped": 0,
+      "total": 38
+    }
+  ],
+  "acceptanceBudget": "TBD; not a performance acceptance result"
+}

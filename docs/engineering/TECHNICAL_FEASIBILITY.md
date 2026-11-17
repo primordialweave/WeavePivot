@@ -79,3 +79,7 @@ The physical notch is hardware; only visual adjacency/integration is possible. S
 ## 13. First POC-NOTCH evidence
 
 See [POC-NOTCH-2026-11-17](../testing/reports/POC-NOTCH-2026-11-17.md) and the [manual checklist](../../poc/notch-window/TEST_CHECKLIST.md). Public NSScreen safe/auxiliary-area geometry and native NSPanel launch/visibility/key handling have executable evidence on one internal notched display. Injected mouse/state events, forced capsule mode and Reduce Motion function tests do not verify physical input, notch-free hardware, fullscreen/Spaces or actual accessibility settings. R1/R2 remain open; R3–R7 are untested by this spike.
+
+## 14. POC-CLIP continuation
+
+[M1b report](../testing/reports/2026-11-17/POC-CLIP.md) records actual named-board parsing/observer/privacy gates, temporary owned-cache process restart/clear and short CPU/RSS/Mach-wakeup baseline. No general board was obtained. R3 remains open for general privacy prompts, cross-app/source behavior and accepted performance budgets; named access success cannot close that risk. ADR-009 defaults remain unresolved. M1c isolated work is in progress.

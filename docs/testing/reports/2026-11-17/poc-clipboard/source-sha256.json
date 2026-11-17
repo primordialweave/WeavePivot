@@ -1,0 +1,16 @@
+{
+  "poc/clipboard/Package.swift": "dfc35667502bc3dbbf074993d785dd6e57e4f604e37b6530300b19efd69d53b1",
+  "poc/clipboard/Sources/ClipboardDomain/ClipHistory.swift": "5c73d2eeaa24b574b92a35a2426b93284b07dadc73fdc2c922b47a4a0079ea9e",
+  "poc/clipboard/Sources/ClipboardPlatform/ClipboardObserver.swift": "04d39639bd32dbc697be230f222536bf500c0dae8b55daa7597fe2bcfd6b9c44",
+  "poc/clipboard/Sources/ClipboardPlatform/PasteboardReader.swift": "ad5b49b3a4986e22bce9d3c83c5972079ef1aebd7838ced22a8bc6f45588c39f",
+  "poc/clipboard/Sources/ClipboardPoC/ClipboardExperiment.swift": "1e3519c2a00a170fe33b373b4270b65680f02c27ccf74d7d7a42ac5cc52fdb4b",
+  "poc/clipboard/Sources/ClipboardPoC/ClipboardPoCApp.swift": "e65892336ec306aa311b876702db7ebeb43ed6aa13991ed77b7e495080397c44",
+  "poc/clipboard/Sources/ClipboardPoC/ProcessMetrics.swift": "8670963d6c5ad511582144ab65a3b0d1e79f25d4f5dc2bfffbc234dd7e15a671",
+  "poc/clipboard/Sources/ClipboardPoC/SyntheticCacheRestart.swift": "d58240fc56da4ca390764ce3688d87adfbf0f135071a4ae4405ed4f9b34585af",
+  "poc/clipboard/Sources/ClipboardStorage/OwnedClipCache.swift": "6a98190721d881589f5298c85f1bd981b898e10d5966b0e9f311b3a090550fd1",
+  "poc/clipboard/Tests/ClipboardDomainTests/ClipHistoryTests.swift": "37ad5f39ce61d25b2affb5b00e70aa39c93459574ff00c33005cee3d5e31df04",
+  "poc/clipboard/Tests/ClipboardPlatformTests/ClipboardObserverTests.swift": "488251c4af2c64133be66e261196687b9e2ac697bdf4e464c49e7263cdb61272",
+  "poc/clipboard/Tests/ClipboardPlatformTests/PasteboardReaderTests.swift": "015ecd9e223072e90bd1697c4f2d91abc056d93b75b91ec94f643720b690a778",
+  "poc/clipboard/Tests/ClipboardStorageTests/OwnedClipCacheTests.swift": "52df38b8b043366e299c0e003dbeba7503616d4def64c8554c91ea31832391b3",
+  "poc/clipboard/verify.py": "a93d1e3ed58327db248397867ceb77f79c9c2a46b2aea8a95018912f032f6132"
+}

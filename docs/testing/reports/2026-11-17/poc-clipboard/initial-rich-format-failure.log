@@ -1,0 +1,29 @@
+Building for debugging...
+[1 / 5]
+Build complete! (0.25秒)
+Test Suite 'Selected tests' started at 2026-11-17 20:19:18.625.
+Test Suite 'ClipboardStorageTests.xctest' started at 2026-11-17 20:19:18.626.
+Test Suite 'ClipboardStorageTests.xctest' passed at 2026-11-17 20:19:18.626.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-11-17 20:19:18.626.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-11-17 20:19:18.676.
+Test Suite 'ClipboardPlatformTests.xctest' started at 2026-11-17 20:19:18.677.
+Test Suite 'PasteboardReaderTests' started at 2026-11-17 20:19:18.677.
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testRichFormatsRemainOpaqueAndNeverImportHTML]' started.
+<REPO>/poc/clipboard/Tests/ClipboardPlatformTests/PasteboardReaderTests.swift:62: error: -[ClipboardPlatformTests.PasteboardReaderTests testRichFormatsRemainOpaqueAndNeverImportHTML] : failed - expected opaque representation
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testRichFormatsRemainOpaqueAndNeverImportHTML]' failed (0.052 seconds).
+Test Suite 'PasteboardReaderTests' failed at 2026-11-17 20:19:18.730.
+	 Executed 1 test, with 1 failure (0 unexpected) in 0.052 (0.053) seconds
+Test Suite 'ClipboardPlatformTests.xctest' failed at 2026-11-17 20:19:18.730.
+	 Executed 1 test, with 1 failure (0 unexpected) in 0.052 (0.053) seconds
+Test Suite 'Selected tests' failed at 2026-11-17 20:19:18.730.
+	 Executed 1 test, with 1 failure (0 unexpected) in 0.052 (0.053) seconds
+Test Suite 'Selected tests' started at 2026-11-17 20:19:18.800.
+Test Suite 'ClipboardDomainTests.xctest' started at 2026-11-17 20:19:18.801.
+Test Suite 'ClipboardDomainTests.xctest' passed at 2026-11-17 20:19:18.801.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-11-17 20:19:18.801.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Note: Some test targets reported failures:
+  - ClipboardPlatformTests (XCTest)

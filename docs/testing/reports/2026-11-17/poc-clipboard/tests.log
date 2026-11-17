@@ -1,0 +1,172 @@
+Building for debugging...
+[3 / 11] ClipboardPlatformTests-product
+[10 / 18] ClipboardPoC-product
+[15 / 21] ClipboardPlatformTests-product
+[17 / 21] ClipboardPoC-product
+[19 / 21] ClipboardPlatformTests-product
+[21 / 23] ClipboardPoC-product
+Build complete! (1.38秒)
+Test Suite 'All tests' started at 2026-11-17 20:34:23.305.
+Test Suite 'ClipboardStorageTests.xctest' started at 2026-11-17 20:34:23.307.
+Test Suite 'OwnedClipCacheTests' started at 2026-11-17 20:34:23.307.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testChangedBlobDigestIsRefused]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testChangedBlobDigestIsRefused]' passed (0.005 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testClearAndRestartPreserveExternalReferencedFile]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testClearAndRestartPreserveExternalReferencedFile]' passed (0.002 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testCorruptedIndexRefusedWithoutReadingReference]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testCorruptedIndexRefusedWithoutReadingReference]' passed (0.001 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testDuplicateIDsAreRejectedBeforeRetainingFiles]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testDuplicateIDsAreRejectedBeforeRetainingFiles]' passed (0.001 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testExistingIDBytesRemainImmutableForAtomicIndexCommit]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testExistingIDBytesRemainImmutableForAtomicIndexCommit]' passed (0.001 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testExperimentByteAndCountLimitsRejectBeforeWrites]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testExperimentByteAndCountLimitsRejectBeforeWrites]' passed (0.001 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testExtraIndexPathFieldCannotSelectOutsidePayload]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testExtraIndexPathFieldCannotSelectOutsidePayload]' passed (0.002 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testFreshCacheHasNoRetainedFiles]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testFreshCacheHasNoRetainedFiles]' passed (0.001 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testHardLinkedBlobIsNotReadAsOwnedData]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testHardLinkedBlobIsNotReadAsOwnedData]' passed (0.003 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testIndexContainsMetadataWithoutRawPayload]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testIndexContainsMetadataWithoutRawPayload]' passed (0.002 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testOpenDescriptorDoesNotFollowMovedRootPath]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testOpenDescriptorDoesNotFollowMovedRootPath]' passed (0.002 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testPathLikeIDCannotEscapeCache]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testPathLikeIDCannotEscapeCache]' passed (0.001 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testSensitiveRecordIsRejectedBeforeRetainingFiles]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testSensitiveRecordIsRejectedBeforeRetainingFiles]' passed (0.001 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testSymlinkBlobIsNotReadOrDeletedThroughTarget]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testSymlinkBlobIsNotReadOrDeletedThroughTarget]' passed (0.001 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testSymlinkRootIsNotOpened]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testSymlinkRootIsNotOpened]' passed (0.001 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testSynchronizeAndNewActorReloadExactTypedRecords]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testSynchronizeAndNewActorReloadExactTypedRecords]' passed (0.001 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testSynchronizingPrunedHistoryRemovesOrphanedOwnedBlob]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testSynchronizingPrunedHistoryRemovesOrphanedOwnedBlob]' passed (0.002 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testUnknownEntrySurvivesClearAndPreventsFalseZeroClaim]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testUnknownEntrySurvivesClearAndPreventsFalseZeroClaim]' passed (0.002 seconds).
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testUnknownExistingDirectoryIsNotTakenOver]' started.
+Test Case '-[ClipboardStorageTests.OwnedClipCacheTests testUnknownExistingDirectoryIsNotTakenOver]' passed (0.001 seconds).
+Test Suite 'OwnedClipCacheTests' passed at 2026-11-17 20:34:23.338.
+	 Executed 19 tests, with 0 failures (0 unexpected) in 0.029 (0.031) seconds
+Test Suite 'ClipboardStorageTests.xctest' passed at 2026-11-17 20:34:23.338.
+	 Executed 19 tests, with 0 failures (0 unexpected) in 0.029 (0.031) seconds
+Test Suite 'All tests' passed at 2026-11-17 20:34:23.338.
+	 Executed 19 tests, with 0 failures (0 unexpected) in 0.029 (0.032) seconds
+Test Suite 'All tests' started at 2026-11-17 20:34:23.423.
+Test Suite 'ClipboardPlatformTests.xctest' started at 2026-11-17 20:34:23.424.
+Test Suite 'ClipboardObserverTests' started at 2026-11-17 20:34:23.424.
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testBackoffIsBoundedAndResetsWhenChanged]' started.
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testBackoffIsBoundedAndResetsWhenChanged]' passed (0.000 seconds).
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testBaselineAndUnchangedPollNeverReadPayload]' started.
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testBaselineAndUnchangedPollNeverReadPayload]' passed (0.000 seconds).
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testClearDoesNotRecollectUnchangedClip]' started.
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testClearDoesNotRecollectUnchangedClip]' passed (0.001 seconds).
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testCountJumpIsRecordedAsObservationNotExactLoss]' started.
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testCountJumpIsRecordedAsObservationNotExactLoss]' passed (0.000 seconds).
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testKnownExcludedSourceIsGatedBeforePayloadRead]' started.
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testKnownExcludedSourceIsGatedBeforePayloadRead]' passed (0.000 seconds).
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testPauseBeforeReadAndResumeSkipsCopiesMadeDuringPause]' started.
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testPauseBeforeReadAndResumeSkipsCopiesMadeDuringPause]' passed (0.000 seconds).
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testReadFailureIsRetainedWithoutInventingEmptySuccess]' started.
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testReadFailureIsRetainedWithoutInventingEmptySuccess]' passed (0.000 seconds).
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testReleasedObserverDoesNotKeepPollingThroughTaskCycle]' started.
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testReleasedObserverDoesNotKeepPollingThroughTaskCycle]' passed (0.208 seconds).
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testUnknownStrictPolicyDoesNotReadPayload]' started.
+Test Case '-[ClipboardPlatformTests.ClipboardObserverTests testUnknownStrictPolicyDoesNotReadPayload]' passed (0.000 seconds).
+Test Suite 'ClipboardObserverTests' passed at 2026-11-17 20:34:23.634.
+	 Executed 9 tests, with 0 failures (0 unexpected) in 0.209 (0.210) seconds
+Test Suite 'PasteboardReaderTests' started at 2026-11-17 20:34:23.634.
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testByteAdmissionLimitAndUnsupportedTypeAreExplicit]' started.
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testByteAdmissionLimitAndUnsupportedTypeAreExplicit]' passed (0.005 seconds).
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testFileReferenceIsNotFlattenedToText]' started.
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testFileReferenceIsNotFlattenedToText]' passed (0.001 seconds).
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testItemLimitStopsReadingUnboundedMultiItemBoard]' started.
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testItemLimitStopsReadingUnboundedMultiItemBoard]' passed (0.001 seconds).
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testMalformedImageIsRefused]' started.
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testMalformedImageIsRefused]' passed (0.001 seconds).
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testRichFormatsRemainOpaqueAndNeverImportHTML]' started.
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testRichFormatsRemainOpaqueAndNeverImportHTML]' passed (0.001 seconds).
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testSensitiveConventionSkipsBeforeDataRead]' started.
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testSensitiveConventionSkipsBeforeDataRead]' passed (0.000 seconds).
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testTotalReadBudgetLimitsRetainedPayloadArray]' started.
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testTotalReadBudgetLimitsRetainedPayloadArray]' passed (0.000 seconds).
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testUnicodeTextUsesActualNamedPasteboard]' started.
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testUnicodeTextUsesActualNamedPasteboard]' passed (0.000 seconds).
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testURLIsTypedWithoutFollowingIt]' started.
+Test Case '-[ClipboardPlatformTests.PasteboardReaderTests testURLIsTypedWithoutFollowingIt]' passed (0.000 seconds).
+Test Suite 'PasteboardReaderTests' passed at 2026-11-17 20:34:23.645.
+	 Executed 9 tests, with 0 failures (0 unexpected) in 0.010 (0.011) seconds
+Test Suite 'ClipboardPlatformTests.xctest' passed at 2026-11-17 20:34:23.645.
+	 Executed 18 tests, with 0 failures (0 unexpected) in 0.219 (0.221) seconds
+Test Suite 'All tests' passed at 2026-11-17 20:34:23.645.
+	 Executed 18 tests, with 0 failures (0 unexpected) in 0.219 (0.222) seconds
+Test Suite 'All tests' started at 2026-11-17 20:34:23.716.
+Test Suite 'ClipboardDomainTests.xctest' started at 2026-11-17 20:34:23.716.
+Test Suite 'ClipHistoryTests' started at 2026-11-17 20:34:23.716.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testByteBudgetEvictsOldestUntilCandidateFits]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testByteBudgetEvictsOldestUntilCandidateFits]' passed (0.001 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testCandidateLargerThanEntireHistoryBudgetIsNotAcceptedAndEvicted]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testCandidateLargerThanEntireHistoryBudgetIsNotAcceptedAndEvicted]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testClearDropsOwnedHistoryButPreservesPauseAndPolicy]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testClearDropsOwnedHistoryButPreservesPauseAndPolicy]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testCountBudgetEvictsOldestRecord]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testCountBudgetEvictsOldestRecord]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testDedupMovesExistingRecordAndUpdatesLatestSourceAndDate]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testDedupMovesExistingRecordAndUpdatesLatestSourceAndDate]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testKeepAllPreservesRepeatedCopiesWithDistinctIDs]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testKeepAllPreservesRepeatedCopiesWithDistinctIDs]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testKindAndContentTypeArePartOfDedupIdentity]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testKindAndContentTypeArePartOfDedupIdentity]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testLengthDelimitedFingerprintDistinguishesTypePayloadBoundaries]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testLengthDelimitedFingerprintDistinguishesTypePayloadBoundaries]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testPauseRejectsInsertWithoutRetainingPayload]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testPauseRejectsInsertWithoutRetainingPayload]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testPayloadLimitAndEmptyInputRejectWithoutMutation]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testPayloadLimitAndEmptyInputRejectWithoutMutation]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testRejectedDuplicateDoesNotReplacePriorProvenance]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testRejectedDuplicateDoesNotReplacePriorProvenance]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testRemoveUpdatesByteBudgetAndUnknownIDIsNoOp]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testRemoveUpdatesByteBudgetAndUnknownIDIsNoOp]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testRestoreCountAndByteBudgetsRejectWholeSnapshot]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testRestoreCountAndByteBudgetsRejectWholeSnapshot]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testRestoreDuplicateIDsIsRejectedAtomically]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testRestoreDuplicateIDsIsRejectedAtomically]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testRestoreEnforcesSourceAndSensitivePrivacyPolicies]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testRestoreEnforcesSourceAndSensitivePrivacyPolicies]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testRestoreInvalidFingerprintIsAtomic]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testRestoreInvalidFingerprintIsAtomic]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testRestoreValidSnapshotPreservesIDsOrderAndPause]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testRestoreValidSnapshotPreservesIDsOrderAndPause]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testResumeAllowsOnlyExplicitNewInsert]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testResumeAllowsOnlyExplicitNewInsert]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testSearchDoesNotInterpretImageHTMLOrRichText]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testSearchDoesNotInterpretImageHTMLOrRichText]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testSensitiveMarkerRejectsBeforeStorage]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testSensitiveMarkerRejectsBeforeStorage]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testUnicodeMultilineBytesAndSearchArePreserved]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testUnicodeMultilineBytesAndSearchArePreserved]' passed (0.001 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testUnknownSourceAllowsOnlyExplicitLimitedPolicy]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testUnknownSourceAllowsOnlyExplicitLimitedPolicy]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testUnknownSourceStrictPolicyRejects]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testUnknownSourceStrictPolicyRejects]' passed (0.000 seconds).
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testVerifiedExcludedApplicationIsRejected]' started.
+Test Case '-[ClipboardDomainTests.ClipHistoryTests testVerifiedExcludedApplicationIsRejected]' passed (0.000 seconds).
+Test Suite 'ClipHistoryTests' passed at 2026-11-17 20:34:23.723.
+	 Executed 24 tests, with 0 failures (0 unexpected) in 0.005 (0.007) seconds
+Test Suite 'ClipboardDomainTests.xctest' passed at 2026-11-17 20:34:23.723.
+	 Executed 24 tests, with 0 failures (0 unexpected) in 0.005 (0.007) seconds
+Test Suite 'All tests' passed at 2026-11-17 20:34:23.723.
+	 Executed 24 tests, with 0 failures (0 unexpected) in 0.005 (0.007) seconds
+􀟈  Test run started.
+􀄵  Testing Library Version: 2403
+􀄵  Target Platform: arm64e-apple-macos14.0
+􁁛  Test run with 0 tests in 0 suites passed after 0.001 seconds.
+􀟈  Test run started.
+􀄵  Testing Library Version: 2403
+􀄵  Target Platform: arm64e-apple-macos14.0
+􁁛  Test run with 0 tests in 0 suites passed after 0.001 seconds.
+􀟈  Test run started.
+􀄵  Testing Library Version: 2403
+􀄵  Target Platform: arm64e-apple-macos14.0
+􁁛  Test run with 0 tests in 0 suites passed after 0.001 seconds.

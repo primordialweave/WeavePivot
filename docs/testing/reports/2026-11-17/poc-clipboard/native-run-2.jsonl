@@ -1,0 +1,45 @@
+{"accessBehavior":"alwaysAllow","os":"Version 27.0.1 (Build 26A434)","scope":"synthetic named NSPasteboard; general never obtained\/read\/written","sourceAttribution":"unknown"}
+{"check":"named-write-public.utf8-plain-text","status":"pass"}
+{"check":"unicode-round-trip","status":"pass"}
+{"check":"text-search","status":"pass"}
+{"check":"named-write-public.utf8-plain-text","status":"pass"}
+{"check":"duplicate-id-preserved","status":"pass"}
+{"check":"text-copy-back-from-history","status":"pass"}
+{"check":"paused-no-payload-read","status":"pass"}
+{"check":"resume-does-not-backfill-paused-content","status":"pass"}
+{"check":"named-write-public.png","status":"pass"}
+{"check":"png-typed","status":"pass"}
+{"check":"png-copy-back-from-history","status":"pass"}
+{"check":"named-write-public.tiff","status":"pass"}
+{"check":"tiff-typed","status":"pass"}
+{"check":"tiff-copy-back-from-history","status":"pass"}
+{"check":"named-write-public.url","status":"pass"}
+{"check":"url-typed","status":"pass"}
+{"check":"named-write-public.rtf","status":"pass"}
+{"check":"rtf-opaque","status":"pass"}
+{"check":"named-write-public.html","status":"pass"}
+{"check":"html-opaque","status":"pass"}
+{"check":"sensitive-marker-read-gate","status":"pass"}
+{"check":"named-write-public.utf8-plain-text","status":"pass"}
+{"check":"large-payload-refused","status":"pass"}
+{"check":"burst-latest-only","status":"pass"}
+{"check":"change-jump-limitation-visible","status":"pass"}
+{"check":"named-write-public.file-url","status":"pass"}
+sandbox_extension_consume failed: 1 (Operation not permitted)
+{"check":"file-reference-typed","status":"pass"}
+{"check":"owned-cache-reload","status":"pass"}
+{"check":"history-restored-from-synthetic-cache","status":"pass"}
+{"check":"named-write-public.file-url","status":"pass"}
+sandbox_extension_consume failed: 1 (Operation not permitted)
+{"check":"copy-back-to-named-board","status":"pass"}
+{"check":"clear-owned-files","status":"pass"}
+{"check":"external-source-preserved","status":"pass"}
+{"check":"clear-no-current-recollection","status":"pass"}
+{"idleSample":1,"interruptWakeupsPerSecond":0.98177122860595778,"machPowerStatus":0,"payloadReadCalls":0,"platformIdleWakeupsPerSecond":0,"pollIntervalSeconds":1.6000000000000001,"polls":3,"processCPUPercent":0.021083537134313081,"residentBytes":29097984,"seconds":4.0742689166800119}
+{"check":"idle-no-payload-read-1","status":"pass"}
+{"idleSample":2,"interruptWakeupsPerSecond":0.70340801869377845,"machPowerStatus":0,"payloadReadCalls":0,"platformIdleWakeupsPerSecond":0,"pollIntervalSeconds":1.6000000000000001,"polls":2,"processCPUPercent":0.017608647401300959,"residentBytes":29130752,"seconds":4.2649499583058059}
+{"check":"idle-no-payload-read-2","status":"pass"}
+{"idleSample":3,"interruptWakeupsPerSecond":0.94264805510113447,"machPowerStatus":0,"payloadReadCalls":0,"platformIdleWakeupsPerSecond":0,"pollIntervalSeconds":1.6000000000000001,"polls":3,"processCPUPercent":0.022458589912784585,"residentBytes":21299200,"seconds":4.2433652500039898}
+{"check":"idle-no-payload-read-3","status":"pass"}
+{"check":"observer-stopped","status":"pass"}
+{"failed":0,"passed":38,"skipped":0,"total":38}

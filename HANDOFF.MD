@@ -8,7 +8,7 @@ Read this file before the next task, then follow AGENTS.md's document order. Thi
 - Actual results and limits: `docs/testing/reports/POC-NOTCH-2026-11-17.md`.
 - Physical/manual coverage: `poc/notch-window/TEST_CHECKLIST.md`. Automated injected events are not real pointer/VoiceOver/Spaces tests.
 - ADR-007 minimum OS, ADR-008 distribution/sandbox and ADR-009 retention are unresolved. Experimental macOS 12.0 floor and local ad-hoc bundle ID do not decide production settings.
-- POC-CLIP and POC-CAP have not started. M2 requires M1 findings review and annotated Island states; no promotion is authorized by compilation alone.
+- At the end of the first slice, POC-CLIP and POC-CAP had not started. See later progress below. M2 requires M1 findings review and annotated Island states; no promotion is authorized by compilation alone.
 
 ## Pitfalls to preserve
 
@@ -24,4 +24,20 @@ Read this file before the next task, then follow AGENTS.md's document order. Thi
 
 ## Next work
 
-Complete the manual notch/notch-free and system-state matrix, retaining unavailable tests as Not run. If optical integration fails, ask the maintainer to accept an ADR fallback before production promotion. Independently begin M1b only within the documented isolated clipboard/privacy scope; its retention experiments must not invent ADR-009 product defaults. Maintain local, sanitized evidence and exact test counts.
+Complete the manual notch/notch-free and system-state matrix, retaining unavailable tests as Not run. If optical integration fails, ask the maintainer to accept an ADR fallback before production promotion. Continue M1c in its isolated capture/privacy scope after the M1b evidence below; retention experiments must not invent ADR-009 product defaults. Maintain local, sanitized evidence and exact test counts.
+
+## 2026-11-17 — POC-CLIP continuation
+
+`poc/clipboard/README.md` and `docs/testing/reports/2026-11-17/POC-CLIP.md` describe the second experiment. Final M1b XCTest:61/61; three independent named-board self-tests:38/38 each; separate cache write/clear/empty processes each pass. Overall M1b **Not verified**: no general access, real privacy prompt, cross-app source exclusion or accepted resource budget. Named board success is not a general permission result. Actual source attribution stays unknown; no system clipboard or preferences changed.
+
+Pitfalls from M1b:
+
+- RTF can advertise synthesized UTF-8/UTF-16 plain-text types whose conversion data is nil. Prefer original opaque RTF/HTML bytes; don't invoke HTML/RTF renderers or claim all providers are supported. Targeted initial failure remains in evidence.
+- Bound both per-item and accepted batch payloads; history limits only apply after platform reads. NSPasteboard's initial data/metadata allocation can precede the guard, so this is not a hard pre-read memory cap.
+- A Task's `while let self` retains its owner through sleep. Use weak lookup around each suspension and cancel on deinit; released-observer regression now verifies no retained polling loop.
+- Pause must precede payload read. Resume and Clear must rebase changeCount, skipping paused/current unchanged contents. Unknown-source policy must come from the same history configuration used for admission.
+- `swift build --show-bin-path` must run with cwd at the PoC Package.swift. Capturing subprocess output without the cwd caused path-discovery failure despite successful build.
+- Cache reload in a new actor is not a process restart. verify.py now runs distinct write/clear/empty processes in its own temporary fixture directory. Atomic rename/blob fsync is not power-loss durability or multiwriter transaction proof.
+- Cache owns UUID blobs/index only. Do not delete unknown/symlink/hardlink files to force a zero result. load checks blob digest, then domain restore checks fingerprint/policy. Existing UUID payload bytes remain immutable until index commit.
+
+M1c source-only geometry/session work has begun; its native/capture validation and report are still in progress. No M2/M3 promotion is approved.
