@@ -1,0 +1,17 @@
+{
+  "poc/notch-window/Package.swift": "416c2db12c58ccfb5e3292edee46c6ce789d3ee2e3213998d75b3bcc0f09cd2d",
+  "poc/notch-window/Sources/NotchDomain/DisplayGeometry.swift": "0656d832af0aa0f76b02df9512341e98468ab6bbb40be4cdd6fa3b0f28cfc2b7",
+  "poc/notch-window/Sources/NotchDomain/IslandStateMachine.swift": "414e25fd3d30e6946f37bce62e42e9bcf3a02e3bfd43e8b2294e56b44b66c6ce",
+  "poc/notch-window/Sources/NotchWindowPoC/IslandPanel.swift": "859517c15859ccb1ead3c924cc4487686dd81a0fe2b9a4bcb79c8aa2f353630c",
+  "poc/notch-window/Sources/NotchWindowPoC/IslandView.swift": "2c032e051fbcb87d1d8769edff8077849d44839fad84e594d804c3ca81acf5eb",
+  "poc/notch-window/Sources/NotchWindowPoC/IslandWindowCoordinator.swift": "81a242c362eb84dd492b42072cf4908a0a9a927b3c514275729168bbd2166b8c",
+  "poc/notch-window/Sources/NotchWindowPoC/MotionTokens.swift": "3b870cb938082b565985ec92b984f75e883156620f9fcbbb9090fb77c0e5063d",
+  "poc/notch-window/Sources/NotchWindowPoC/NativeSmokeHarness.swift": "38ea5193687ec979d8894f6ffe41d441c0a3203bc6754d666135500ecb73ef6a",
+  "poc/notch-window/Sources/NotchWindowPoC/NotchWindowPoCApp.swift": "6d437355698a368dca0f73cf1e28151f66493218664c5f7e81f9a1d4cc121783",
+  "poc/notch-window/Sources/NotchWindowPoC/Resources/en.lproj/Localizable.strings": "3ccb39b01203b0cf2b3aee9d6b4db8f33321ab40ec898505b5d913e2eae1cb48",
+  "poc/notch-window/Sources/NotchWindowPoC/Resources/zh-Hans.lproj/Localizable.strings": "8db56b521da3d49008c35a039a683047d154ff0df04aaa57458175be69b501d6",
+  "poc/notch-window/Tests/NotchDomainTests/DisplayGeometryTests.swift": "950d2df3ee261a1ee9e921cd5df54a282ded717a90430ae131ea9b11b1f165db",
+  "poc/notch-window/Tests/NotchDomainTests/IslandStateMachineTests.swift": "82a5453c9689d84be79430860cab5a8427ceb1891d0f9d31e08236cba9fd5453",
+  "poc/notch-window/build.sh": "179bd09fc0a7b46442c194c73c08ec75ba387f7ba120377715d473a8ad15ddf1",
+  "poc/notch-window/verify.py": "cdd23507445018e60bc35ac6235848817ffc2118c0575c3e5aa020a9d7dc547b"
+}

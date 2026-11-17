@@ -1,5 +1,5 @@
 # WeavePivot — Technical Feasibility and PoC Plan V1.1
-> 2026-11-17 | Status: **not yet tested on hardware**
+> 2026-11-17 | Status: isolated POC-NOTCH native window evidence recorded; overall hardware/system-state feasibility remains **not verified**.
 
 ## 1. Purpose
 Validate platform-sensitive behavior before committing to production implementation. A conceptual screenshot does not prove API support. Record exact macOS version, hardware model, display topology, app sandbox mode and signing configuration for each experiment.
@@ -75,3 +75,7 @@ Build both intended sandbox configurations if applicable; test entitlements, sec
 
 ## 12. Platform claims requiring verification
 The physical notch is hardware; only visual adjacency/integration is possible. ScreenCaptureKit, CGWindow and Accessibility APIs have different permission and availability constraints. Do not promise Dock-hover interception or protected-window thumbnails. On macOS, clipboard source attribution and password detection may be unavailable; these remain best-effort and must be disclosed.
+
+## 13. First POC-NOTCH evidence
+
+See [POC-NOTCH-2026-11-17](../testing/reports/POC-NOTCH-2026-11-17.md) and the [manual checklist](../../poc/notch-window/TEST_CHECKLIST.md). Public NSScreen safe/auxiliary-area geometry and native NSPanel launch/visibility/key handling have executable evidence on one internal notched display. Injected mouse/state events, forced capsule mode and Reduce Motion function tests do not verify physical input, notch-free hardware, fullscreen/Spaces or actual accessibility settings. R1/R2 remain open; R3–R7 are untested by this spike.

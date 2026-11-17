@@ -68,3 +68,9 @@ Deliver configurable task graph, validated parameters, retries, cancellation, hi
 
 ## Stop conditions
 Conflicting requirements, private API dependency, unexplained permission, destructive file behavior, unverified hardware promise, user-content upload, major scope change or absent required reference: stop affected work and request decision.
+
+## Execution record — 2026-11-17
+
+M1a implementation started in [poc/notch-window](../../poc/notch-window/README.md). [POC-NOTCH report](../testing/reports/POC-NOTCH-2026-11-17.md) separates compilation, automated checks and actual hardware coverage. Gate remains **Not verified** until the manual notched/notch-free and system-state matrix is completed/reviewed. No M2 promotion or production fallback is approved.
+
+M0's production Xcode app shell, M1b clipboard and M1c capture have not been delivered by this task. The standalone SwiftPM/AppKit experiment does not mark M0 complete.

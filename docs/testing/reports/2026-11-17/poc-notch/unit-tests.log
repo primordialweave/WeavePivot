@@ -1,0 +1,91 @@
+Building for debugging...
+[3 / 20] NotchDomain
+[5 / 21] NotchDomain
+[8 / 12] NotchWindowPoC-product
+[12 / 16] NotchWindowPoC-product
+[13 / 16] NotchWindowPoC-product
+[15 / 18] NotchWindowPoC-product
+[17 / 18] NotchWindowPoC-product
+Build complete! (1.46秒)
+Test Suite 'All tests' started at 2026-11-17 18:57:04.195.
+Test Suite 'NotchDomainTests.xctest' started at 2026-11-17 18:57:04.195.
+Test Suite 'DisplayGeometryTests' started at 2026-11-17 18:57:04.195.
+Test Case '-[NotchDomainTests.DisplayGeometryTests testAuxiliaryAreasFromWrongScreenAreRejected]' started.
+Test Case '-[NotchDomainTests.DisplayGeometryTests testAuxiliaryAreasFromWrongScreenAreRejected]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.DisplayGeometryTests testDormantWidthComesFromMeasuredGap]' started.
+Test Case '-[NotchDomainTests.DisplayGeometryTests testDormantWidthComesFromMeasuredGap]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.DisplayGeometryTests testEveryStateStaysBelowSafeAreaAndVisibleMenuBar]' started.
+Test Case '-[NotchDomainTests.DisplayGeometryTests testEveryStateStaysBelowSafeAreaAndVisibleMenuBar]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.DisplayGeometryTests testFiniteOriginAndSizeWhoseEdgesOverflowAreRejected]' started.
+Test Case '-[NotchDomainTests.DisplayGeometryTests testFiniteOriginAndSizeWhoseEdgesOverflowAreRejected]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.DisplayGeometryTests testForcedDetachedIsExplicitExperiment]' started.
+Test Case '-[NotchDomainTests.DisplayGeometryTests testForcedDetachedIsExplicitExperiment]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.DisplayGeometryTests testInvalidGeometryReturnsNoRenderableFrame]' started.
+Test Case '-[NotchDomainTests.DisplayGeometryTests testInvalidGeometryReturnsNoRenderableFrame]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.DisplayGeometryTests testMixedDPIDoesNotMultiplyPointCoordinates]' started.
+Test Case '-[NotchDomainTests.DisplayGeometryTests testMixedDPIDoesNotMultiplyPointCoordinates]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.DisplayGeometryTests testNegativeScreenOriginIsPreserved]' started.
+Test Case '-[NotchDomainTests.DisplayGeometryTests testNegativeScreenOriginIsPreserved]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.DisplayGeometryTests testNotchlessDisplayUsesDetachedCapsule]' started.
+Test Case '-[NotchDomainTests.DisplayGeometryTests testNotchlessDisplayUsesDetachedCapsule]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.DisplayGeometryTests testOverlappingAuxiliaryAreasAreRejected]' started.
+Test Case '-[NotchDomainTests.DisplayGeometryTests testOverlappingAuxiliaryAreasAreRejected]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.DisplayGeometryTests testRestingStripTouchesNotchOnlyWithinMeasuredGap]' started.
+Test Case '-[NotchDomainTests.DisplayGeometryTests testRestingStripTouchesNotchOnlyWithinMeasuredGap]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.DisplayGeometryTests testSmallDisplayClampsBothDimensions]' started.
+Test Case '-[NotchDomainTests.DisplayGeometryTests testSmallDisplayClampsBothDimensions]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.DisplayGeometryTests testTopInsetWithoutAuxiliaryAreasDoesNotClaimNotch]' started.
+Test Case '-[NotchDomainTests.DisplayGeometryTests testTopInsetWithoutAuxiliaryAreasDoesNotClaimNotch]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.DisplayGeometryTests testVisibleAreaOutsideDisplayIsRejected]' started.
+Test Case '-[NotchDomainTests.DisplayGeometryTests testVisibleAreaOutsideDisplayIsRejected]' passed (0.000 seconds).
+Test Suite 'DisplayGeometryTests' passed at 2026-11-17 18:57:04.198.
+	 Executed 14 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'IslandStateMachineTests' started at 2026-11-17 18:57:04.198.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testAwakeTaskCompletionStaysPassive]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testAwakeTaskCompletionStaysPassive]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testChildSuppressesResultTimeoutAndOutsideClick]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testChildSuppressesResultTimeoutAndOutsideClick]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testDragExitRetainsExpandedTargetAndTaskCompletionCannotDisruptDrag]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testDragExitRetainsExpandedTargetAndTaskCompletionCannotDisruptDrag]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testEscapeClosesChildBeforeIslandAndPreservesTask]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testEscapeClosesChildBeforeIslandAndPreservesTask]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testExplicitInvokeSupersedesPendingHover]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testExplicitInvokeSupersedesPendingHover]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testFailuresPersistWithoutOpeningHiddenIsland]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testFailuresPersistWithoutOpeningHiddenIsland]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testHiddenTaskCompletionDoesNotExpandOrTakeFocus]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testHiddenTaskCompletionDoesNotExpandOrTakeFocus]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testHoverRequiresCurrentDebounceAndLeavesReversibly]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testHoverRequiresCurrentDebounceAndLeavesReversibly]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testInvalidDragIsRefusedWithoutGenerationOrPresentationChange]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testInvalidDragIsRefusedWithoutGenerationOrPresentationChange]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testKeyboardFocusSuppressesResultTimeoutUntilBlur]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testKeyboardFocusSuppressesResultTimeoutUntilBlur]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testMultipleTasksRemainIndependentFromPresentationDismissal]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testMultipleTasksRemainIndependentFromPresentationDismissal]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testPointerSuppressesResultTimeoutUntilLeave]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testPointerSuppressesResultTimeoutUntilLeave]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testScreenChangeKeepsLogicalStateAndInvalidatesPendingTimeout]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testScreenChangeKeepsLogicalStateAndInvalidatesPendingTimeout]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testStaleCompletionCannotDismissNewExplicitInteraction]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testStaleCompletionCannotDismissNewExplicitInteraction]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testStaleHoverAfterLeaveAndReenterCannotWake]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testStaleHoverAfterLeaveAndReenterCannotWake]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testTerminalTasksCannotBeResurrectedByLateCallbacks]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testTerminalTasksCannotBeResurrectedByLateCallbacks]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testUnknownTaskCompletionIsIgnored]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testUnknownTaskCompletionIsIgnored]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testValidDragExpandsAndBlocksDismissalUntilEnded]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testValidDragExpandsAndBlocksDismissalUntilEnded]' passed (0.000 seconds).
+Test Case '-[NotchDomainTests.IslandStateMachineTests testVisibleTaskCompletionRetractsAfterCurrentTimeout]' started.
+Test Case '-[NotchDomainTests.IslandStateMachineTests testVisibleTaskCompletionRetractsAfterCurrentTimeout]' passed (0.000 seconds).
+Test Suite 'IslandStateMachineTests' passed at 2026-11-17 18:57:04.200.
+	 Executed 19 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'NotchDomainTests.xctest' passed at 2026-11-17 18:57:04.200.
+	 Executed 33 tests, with 0 failures (0 unexpected) in 0.003 (0.005) seconds
+Test Suite 'All tests' passed at 2026-11-17 18:57:04.200.
+	 Executed 33 tests, with 0 failures (0 unexpected) in 0.003 (0.005) seconds
+􀟈  Test run started.
+􀄵  Testing Library Version: 2403
+􀄵  Target Platform: arm64e-apple-macos14.0
+􁁛  Test run with 0 tests in 0 suites passed after 0.001 seconds.

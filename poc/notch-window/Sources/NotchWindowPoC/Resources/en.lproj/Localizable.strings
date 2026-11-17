@@ -1,0 +1,14 @@
+"island.title" = "Island PoC";
+"island.open" = "Open Island";
+"island.expand" = "Expand Island";
+"island.close" = "Close";
+"island.detached" = "Test detached capsule";
+"app.quit" = "Quit PoC";
+"task.running" = "Running simulated tasks";
+"task.start" = "Simulate task";
+"task.fail" = "Simulate failure";
+"task.cancel" = "Cancel task";
+"task.success" = "Simulated task completed";
+"task.failure" = "Simulated task failed";
+"task.details" = "Task details";
+"drag.fixture" = "Test material";

@@ -1,0 +1,38 @@
+{
+  "launches": 3,
+  "idleSamples": 9,
+  "sampleSecondsRange": [
+    3.031946125032846,
+    3.1997998749720864
+  ],
+  "cpuPercent": {
+    "min": 0.010067368146213212,
+    "median": 0.04250309641682684,
+    "max": 1.1014126313229953
+  },
+  "residentMiB": {
+    "min": 61.09375,
+    "median": 67.140625,
+    "max": 68.0625
+  },
+  "trials": [
+    {
+      "failed": 0,
+      "passed": 51,
+      "skipped": 0,
+      "total": 51
+    },
+    {
+      "failed": 0,
+      "passed": 51,
+      "skipped": 0,
+      "total": 51
+    },
+    {
+      "failed": 0,
+      "passed": 51,
+      "skipped": 0,
+      "total": 51
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+"island.title" = "织岛 PoC";
+"island.open" = "打开织岛";
+"island.expand" = "展开织岛";
+"island.close" = "关闭";
+"island.detached" = "测试独立胶囊";
+"app.quit" = "退出 PoC";
+"task.running" = "进行中的模拟任务";
+"task.start" = "模拟任务";
+"task.fail" = "模拟失败";
+"task.cancel" = "取消任务";
+"task.success" = "模拟任务已完成";
+"task.failure" = "模拟任务失败";
+"task.details" = "任务详情";
+"drag.fixture" = "测试素材";
