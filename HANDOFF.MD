@@ -76,3 +76,11 @@ Pitfalls:
 - `NSApp.mainMenu` and ordinary closed-window caches may survive until process shutdown. Report visible windows/status removed and final process exit; do not claim every object deallocated inside Quit.
 
 Next remains approved M1/manual matrices and annotated Island input before M2. Final release identity/target/channel, CI service choice and product preference/data policies remain open. No automatic user-content upload or production promotion.
+
+## 2026-11-17 — Remaining PoC issue review
+
+Read-only source/report review found and reproduced an **unfixed multi-representation fallback gap** in `poc/clipboard/Sources/ClipboardPlatform/PasteboardReader.swift`: it selects the first advertised candidate and rejects the whole item when that representation is empty/unreadable/invalid, without trying another valid representation.
+
+Actual probe: isolated temporary SwiftPM executable using current reader/history source, `NSPasteboard.withUniqueName()`, a zero-byte PNG representation plus a valid synthetic2×2 TIFF (226 bytes). Process exit0; PNG bytes0, TIFF bytes226; reader result `skipped(unreadableData)`. No general pasteboard, real image, user document or system setting was accessed. Temporary probe directory/board were cleaned. This is an observed compatibility gap, not a new passing XCTest or a real cross-app acceptance result. Implementation was not changed by this review.
+
+Before promoting clipboard code, add valid-representation fallback while preserving sensitive/source/byte-budget gates, and a regression that accepts the valid TIFF instead of dropping the item. Existing RTF-priority fix is not a generic fallback solution. Other remaining gates still include physical notch/system behavior, general clipboard privacy/source/rapid-copy limitations, desktop screenshot permission/mixed-DPI/cancel flow, crash durability and long-run/accessibility/distribution coverage; Not run is not a proven bug.
