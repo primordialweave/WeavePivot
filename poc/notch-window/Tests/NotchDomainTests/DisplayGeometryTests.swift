@@ -154,4 +154,24 @@ final class DisplayGeometryTests: XCTestCase {
         XCTAssertEqual(placement.frame, .zero)
         XCTAssertEqual(placement.reason, "invalid-display-geometry")
     }
+
+    func testNegativeRawFrameOrVisibleFrameSizesAreRejected() {
+        let validFrame = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let validVisible = CGRect(x: 0, y: 0, width: 1000, height: 763)
+        let inputs = [
+            (CGRect(x: 1000, y: 0, width: -1000, height: 800), validVisible),
+            (CGRect(x: 0, y: 800, width: 1000, height: -800), validVisible),
+            (validFrame, CGRect(x: 1000, y: 0, width: -1000, height: 763)),
+            (validFrame, CGRect(x: 0, y: 763, width: 1000, height: -763))
+        ]
+        for (frame, visibleFrame) in inputs {
+            let geometry = DisplayGeometry(
+                id: 3, frame: frame, visibleFrame: visibleFrame, safeAreaTop: 37, scale: 2,
+                auxiliaryTopLeft: nil, auxiliaryTopRight: nil
+            )
+            let placement = geometry.placement(for: .expanded)
+            XCTAssertEqual(placement.frame, .zero)
+            XCTAssertEqual(placement.reason, "invalid-display-geometry")
+        }
+    }
 }

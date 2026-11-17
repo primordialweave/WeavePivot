@@ -19,7 +19,7 @@ Read this file before the next task, then follow AGENTS.md's document order. Thi
 5. **NSStatusItem has a system window.** Counting every visible `NSApp.windows` entry as a feature panel causes a false failure. Count visible `IslandPanel` instances and retain total-window diagnostics separately. The initial failed smoke log is retained rather than rewritten as a pass.
 6. **Native exit status alone was insufficient.** `NSApplication.terminate` exits before the harness's main return and can produce process exit 0 despite failed checks. Smoke mode now stops/wakes its run loop and returns the check exit status. `verify.py` additionally requires one nonempty summary with passed=total, failed=0, skipped=0.
 7. **SwiftPM resources belong in app Resources.** This Xcode/SwiftPM resource accessor searches `Bundle.main.resourceURL`; putting a `.bundle` in `Contents/MacOS` caused ad-hoc signing to reject an unsigned nested component. Inspect the actual generated accessor when toolchain behavior changes. Bundle resources now use `Contents/Resources`, validated by strict codesign.
-8. **No private-data fixtures.** This spike never reads clipboard, captures a screen, loads incoming provider contents or changes TCC/accessibility/system settings. Diagnostics exclude hardware serial/UUID and the other app's identity. Keep that boundary when starting clipboard/capture PoCs; use controlled synthetic data and point-of-use consent.
+8. **No private-data fixtures.** The notch spike did not read clipboard/screens or change system settings. Later clipboard/capture validation must exclude private content, use local synthetic fixtures and public point-of-use consent. Diagnostics exclude hardware serial/UUID and other apps' identity. A self-process synthetic screenshot is not a reason to upload images or collect desktop contents.
 9. **Live desktop input and injected events must be separated.** A repeat run recorded 49/51 checks, missing the first injected hover and an original-frontmost comparison made several seconds later. Real tracking/clicks were active during injection, so causality was ambiguous; do not label it a platform focus bug or rewrite the failure. Smoke now ignores real mouse input/monitors and compares frontmost immediately around passive completion. Manual mode is unchanged and still requires physical testing. The earlier failing run remains in `native-smoke-interference.jsonl`.
 
 ## Next work
@@ -40,4 +40,22 @@ Pitfalls from M1b:
 - Cache reload in a new actor is not a process restart. verify.py now runs distinct write/clear/empty processes in its own temporary fixture directory. Atomic rename/blob fsync is not power-loss durability or multiwriter transaction proof.
 - Cache owns UUID blobs/index only. Do not delete unknown/symlink/hardlink files to force a zero result. load checks blob digest, then domain restore checks fingerprint/policy. Existing UUID payload bytes remain immutable until index commit.
 
-M1c source-only geometry/session work has begun; its native/capture validation and report are still in progress. No M2/M3 promotion is approved.
+M1c's completed isolated evidence is recorded below. No M2/M3 promotion is approved.
+
+## 2026-11-17 — POC-CAP continuation and geometry regression
+
+`poc/screen-capture/README.md` and `docs/testing/reports/2026-11-17/POC-CAP.md` record M1c. Final30 XCTest passed; native current-process runs20/20 each of3 launches; negative control correctly returned exit1 (expected). Actual capture128×96pt→256×192px at2×, four quadrant crops validated, white32×24pt crop→64×48px PNG named-copy/temp-save passed. Preflight was true; no permission was requested or changed. Desktop selection, false/denied/revoked permission, real mixed DPI/VoiceOver remain **Not run**, overall **Not verified**.
+
+Public `SCShareableContent.currentProcess` is14.4+ and redacted for self-process content. Automatic validation matches exact windowID and owning PID, never falls back to desktop/another app. Preflight true here does not prove the SDK capability works under false/denied preflight. Full fixture capture followed by CGImage crop avoids guessing independent-window sourceRect coordinates; desktop sourceRect code still needs real crop tests.
+
+Additional pitfalls:
+
+- CGRect convenience `.width/.height` can normalize negative raw sizes; display validation must inspect `size.width/size.height`. This also affected M1a: corrected and added negative raw frame/visibleFrame regression; **34/34 XCTest passed**. New logs/hashes live in `docs/testing/reports/2026-11-17/poc-notch-geometry-regression/`; original33-test/native51 evidence stays archived and refers to its earlier source snapshot.
+- Explicit `CGFloat.infinity/nan` avoids overloaded CGRect initializer ambiguity. Likewise convert pixel Int width/height to CGFloat when constructing a rectangle with CGFloat origins.
+- SCK sourceRect/contentRect are points, width/height/destinationRect are pixels; use filter.pointPixelScale and preserve global negative origins. Don't substitute SCDisplay point sizes for physical pixels.
+- A single-shot screenshot has no public stop API. Check cancellation before/after content enumeration and before invoking capture, then gate late results before retention/export. Pure session cancellation is not a live model/SDK race test.
+- Automatic last-window close must not call NSApplication.terminate before main returns harness status. Negative control now checks actual exit1; missing/failing summaries are rejected independently.
+- Manual Copy uses currentHostOnly; do not opt screenshot payloads into Universal Clipboard. Auto copy uses a unique named board, Save uses only own temporary fixture, and no PNG/image is uploaded/committed.
+- Force-kill/power-loss/temp-residual recovery, large-image/energy measurements and full visual/accessibility QA have not run. Do not promote this PoC or count product release gates passed.
+
+Next: review/manual M1a notch/system matrix, M1b general/privacy/source behavior, M1c desktop/permissions/mixed-DPI. ADR-007/008/009 remain unresolved. Use runnable PoCs and preserve user/system state; no M2 production promotion without the required evidence/review.

@@ -1,0 +1,14 @@
+"capture.title" = "Capture PoC";
+"app.quit" = "Quit Capture PoC";
+"capture.select" = "Select region";
+"capture.copy" = "Copy";
+"capture.save" = "Save";
+"capture.cancel" = "Cancel";
+"capture.failure" = "Capture unavailable. Check permission and retry.";
+"capture.preview" = "Captured image";
+"capture.progress" = "Capturing";
+"permission.explain" = "Screen Recording permission is needed for desktop capture. Allow it in System Settings, Privacy & Security, Screen Recording.";
+"permission.request" = "Request permission";
+"permission.settings" = "Open System Settings";
+"permission.retry" = "Retry";
+"selection.instructions" = "Drag to select, or use arrows to move and Shift-arrows to resize. Return confirms; Escape cancels.";

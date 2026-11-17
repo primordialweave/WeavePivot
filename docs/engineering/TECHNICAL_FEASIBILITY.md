@@ -1,5 +1,5 @@
 # WeavePivot — Technical Feasibility and PoC Plan V1.1
-> 2026-11-17 | Status: isolated POC-NOTCH native window evidence recorded; overall hardware/system-state feasibility remains **not verified**.
+> 2026-11-17 | Status: isolated notch/clipboard/self-process capture evidence recorded; overall hardware/privacy/system-state feasibility remains **not verified**.
 
 ## 1. Purpose
 Validate platform-sensitive behavior before committing to production implementation. A conceptual screenshot does not prove API support. Record exact macOS version, hardware model, display topology, app sandbox mode and signing configuration for each experiment.
@@ -83,3 +83,7 @@ See [POC-NOTCH-2026-11-17](../testing/reports/POC-NOTCH-2026-11-17.md) and the [
 ## 14. POC-CLIP continuation
 
 [M1b report](../testing/reports/2026-11-17/POC-CLIP.md) records actual named-board parsing/observer/privacy gates, temporary owned-cache process restart/clear and short CPU/RSS/Mach-wakeup baseline. No general board was obtained. R3 remains open for general privacy prompts, cross-app/source behavior and accepted performance budgets; named access success cannot close that risk. ADR-009 defaults remain unresolved. M1c isolated work is in progress.
+
+## 15. POC-CAP continuation
+
+[M1c report](../testing/reports/2026-11-17/POC-CAP.md) records currentProcess exact synthetic-window SCK capture, actual2× four-quadrant pixel crop, named PNG copy/temp save and pure coordinate/cancel logic. No automatic desktop capture or permission request. Preflight true was observed; denied/revoked behavior, desktop sourceRect and mixed-DPI remain unverified. R4 is not closed. M1a raw-extent regression corrected with separate34-test evidence. No production API/default/deployment decision is frozen by these results.

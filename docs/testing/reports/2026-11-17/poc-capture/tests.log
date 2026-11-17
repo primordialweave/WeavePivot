@@ -1,0 +1,83 @@
+Building for debugging...
+[3 / 18] CaptureDomain
+[6 / 10] ScreenCapturePoC-product
+[8 / 12] ScreenCapturePoC-product
+[9 / 12] ScreenCapturePoC-product
+[11 / 12] ScreenCapturePoC-product
+Build complete! (1.46秒)
+Test Suite 'All tests' started at 2026-11-17 21:03:19.502.
+Test Suite 'CaptureDomainTests.xctest' started at 2026-11-17 21:03:19.503.
+Test Suite 'CaptureGeometryTests' started at 2026-11-17 21:03:19.503.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testBottomLeftSelectionIsFlippedToTopLeftPointSpace]' started.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testBottomLeftSelectionIsFlippedToTopLeftPointSpace]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testEmptySelectionIsRejected]' started.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testEmptySelectionIsRejected]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testExplicitPixelBudgetHasExactBoundary]' started.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testExplicitPixelBudgetHasExactBoundary]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testFractionalPixelEdgesUseFloorMinimumAndCeilMaximum]' started.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testFractionalPixelEdgesUseFloorMinimumAndCeilMaximum]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testHugeFiniteDimensionsDoNotOverflowIntegerConversion]' started.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testHugeFiniteDimensionsDoNotOverflowIntegerConversion]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testInvalidDisplayAndScaleAreRejected]' started.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testInvalidDisplayAndScaleAreRejected]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testInvalidPixelBudgetRejectsRatherThanTrapping]' started.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testInvalidPixelBudgetRejectsRatherThanTrapping]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testMixedScaleDoesNotMultiplySourceRectPoints]' started.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testMixedScaleDoesNotMultiplySourceRectPoints]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testNegativeDisplayOriginIsPreservedBeforeLocalConversion]' started.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testNegativeDisplayOriginIsPreservedBeforeLocalConversion]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testNonfiniteAndOverflowedSelectionEdgesAreRejected]' started.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testNonfiniteAndOverflowedSelectionEdgesAreRejected]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testOutsideOrOnlyTouchingSelectionCannotProduceRegion]' started.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testOutsideOrOnlyTouchingSelectionCannotProduceRegion]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testPartlyOutsideSelectionIsClampedToDisplay]' started.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testPartlyOutsideSelectionIsClampedToDisplay]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testPositiveNonzeroDisplayOriginIsRemoved]' started.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testPositiveNonzeroDisplayOriginIsRemoved]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testReversedDragStandardizesBothAxes]' started.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testReversedDragStandardizesBothAxes]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testScaleMultiplicationOverflowCannotAllocateImage]' started.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testScaleMultiplicationOverflowCannotAllocateImage]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testSelectionSpanningDisplaysProducesOnlyEachDisplayIntersection]' started.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testSelectionSpanningDisplaysProducesOnlyEachDisplayIntersection]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testWholeDisplayBecomesLocalTopLeftPointsAndRetinaPixels]' started.
+Test Case '-[CaptureDomainTests.CaptureGeometryTests testWholeDisplayBecomesLocalTopLeftPointsAndRetinaPixels]' passed (0.000 seconds).
+Test Suite 'CaptureGeometryTests' passed at 2026-11-17 21:03:19.506.
+	 Executed 17 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
+Test Suite 'CaptureSessionTests' started at 2026-11-17 21:03:19.506.
+Test Case '-[CaptureDomainTests.CaptureSessionTests testBeginNewDeniedAttemptClearsPriorPreviewAsset]' started.
+Test Case '-[CaptureDomainTests.CaptureSessionTests testBeginNewDeniedAttemptClearsPriorPreviewAsset]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureSessionTests testCallsInIdleOrSelectingCannotFabricatePreview]' started.
+Test Case '-[CaptureDomainTests.CaptureSessionTests testCallsInIdleOrSelectingCannotFabricatePreview]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureSessionTests testCancelCaptureInvalidatesLateCompletionAndFailure]' started.
+Test Case '-[CaptureDomainTests.CaptureSessionTests testCancelCaptureInvalidatesLateCompletionAndFailure]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureSessionTests testCancelPreviewClearsAssetAndCanRestart]' started.
+Test Case '-[CaptureDomainTests.CaptureSessionTests testCancelPreviewClearsAssetAndCanRestart]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureSessionTests testCancelSelectionDoesNotCreateAsset]' started.
+Test Case '-[CaptureDomainTests.CaptureSessionTests testCancelSelectionDoesNotCreateAsset]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureSessionTests testDeniedPermissionHasActionableStateAndNoAsset]' started.
+Test Case '-[CaptureDomainTests.CaptureSessionTests testDeniedPermissionHasActionableStateAndNoAsset]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureSessionTests testFailureDoesNotProduceAssetAndCanBeRetried]' started.
+Test Case '-[CaptureDomainTests.CaptureSessionTests testFailureDoesNotProduceAssetAndCanBeRetried]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureSessionTests testInitialSessionHasNoAsset]' started.
+Test Case '-[CaptureDomainTests.CaptureSessionTests testInitialSessionHasNoAsset]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureSessionTests testOnlyCurrentCapturingGenerationCanComplete]' started.
+Test Case '-[CaptureDomainTests.CaptureSessionTests testOnlyCurrentCapturingGenerationCanComplete]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureSessionTests testPermissionRetryCanBeginFreshSelection]' started.
+Test Case '-[CaptureDomainTests.CaptureSessionTests testPermissionRetryCanBeginFreshSelection]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureSessionTests testPreviewIgnoresRepeatedAndLateTerminalCallbacks]' started.
+Test Case '-[CaptureDomainTests.CaptureSessionTests testPreviewIgnoresRepeatedAndLateTerminalCallbacks]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureSessionTests testRestartInvalidatesEarlierCaptureCallback]' started.
+Test Case '-[CaptureDomainTests.CaptureSessionTests testRestartInvalidatesEarlierCaptureCallback]' passed (0.000 seconds).
+Test Case '-[CaptureDomainTests.CaptureSessionTests testSelectingRegionStartsCaptureWithNewGeneration]' started.
+Test Case '-[CaptureDomainTests.CaptureSessionTests testSelectingRegionStartsCaptureWithNewGeneration]' passed (0.000 seconds).
+Test Suite 'CaptureSessionTests' passed at 2026-11-17 21:03:19.507.
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'CaptureDomainTests.xctest' passed at 2026-11-17 21:03:19.507.
+	 Executed 30 tests, with 0 failures (0 unexpected) in 0.003 (0.004) seconds
+Test Suite 'All tests' passed at 2026-11-17 21:03:19.507.
+	 Executed 30 tests, with 0 failures (0 unexpected) in 0.003 (0.005) seconds
+􀟈  Test run started.
+􀄵  Testing Library Version: 2403
+􀄵  Target Platform: arm64e-apple-macos14.0
+􁁛  Test run with 0 tests in 0 suites passed after 0.001 seconds.

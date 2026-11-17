@@ -1,0 +1,24 @@
+{"os":"Version 27.0.1 (Build 26A434)","permissionRequestCalled":false,"scope":"self-process synthetic window only; no desktop\/other-process screenshot","screenCapturePreflight":true,"screenCount":1}
+{"check":"native-main-window-visible","status":"pass"}
+{"check":"native-main-accessible-title","status":"pass"}
+{"check":"automatic-mode-blocks-manual-capture-and-prompt","status":"pass"}
+{"check":"synthetic-not-authorized-no-asset","status":"pass"}
+{"check":"cancel-selection-no-asset","status":"pass"}
+{"check":"late-image-completion-discarded","status":"pass"}
+{"check":"native-fixture-visible","status":"pass"}
+{"captureSeconds":0.1044438750250265,"filterPointPixelScale":2,"fixtureHeightPoints":96,"fixtureWidthPoints":128,"heightPixels":192,"widthPixels":256}
+{"check":"self-window-pixel-dimensions","status":"pass"}
+{"check":"crop-size-white","status":"pass"}
+{"check":"crop-color-white","status":"pass"}
+{"check":"crop-size-black","status":"pass"}
+{"check":"crop-color-black","status":"pass"}
+{"check":"crop-size-red","status":"pass"}
+{"check":"crop-color-red","status":"pass"}
+{"check":"crop-size-blue","status":"pass"}
+{"check":"crop-color-blue","status":"pass"}
+{"check":"cropped-png-pixel-dimensions","status":"pass"}
+{"exportHeightPixels":48,"exportSource":"verified-synthetic-white-region","exportWidthPixels":64}
+{"check":"copy-png-to-named-board","status":"pass"}
+{"check":"save-synthetic-png-round-trip","status":"pass"}
+{"check":"owned-synthetic-file-cleared","status":"pass"}
+{"failed":0,"passed":20,"skipped":0,"total":20}

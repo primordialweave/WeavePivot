@@ -2,7 +2,7 @@
 
 Native macOS productivity hub — Island (织岛), Desk (织台), Flow (织流).
 
-> **Status: isolated notch/clipboard PoCs and native automated evidence available; capture PoC in progress. Production app and full acceptance remain incomplete.**
+> **Status: isolated notch/clipboard/capture PoCs and native automated evidence available. Production app and full hardware/privacy/accessibility acceptance remain incomplete.**
 
 ## Product direction
 SwiftUI + AppKit, local-first, privacy-first, warm celadon-jade aesthetics. On compatible notched MacBooks, the Island should visually integrate with the notch; on unsupported or notch-free displays it uses a top capsule fallback. Only public macOS APIs.
@@ -28,7 +28,7 @@ Read AGENTS.md and the linked documents before coding. Accepted ADRs govern deci
 **Open decisions:** minimum macOS version (ADR-007), distribution/sandbox (ADR-008), clipboard retention defaults (ADR-009), notch fallback after PoC. These block release configuration but not isolated experiments.
 
 ## Next milestone
-Review the [POC-NOTCH evidence](docs/testing/reports/POC-NOTCH-2026-11-17.md) and [POC-CLIP evidence](docs/testing/reports/2026-11-17/POC-CLIP.md), then complete the remaining physical/system matrix. POC-CAP is in progress. No generated UI image is a substitute for a running build, and no PoC code is promoted into production.
+Review [POC-NOTCH](docs/testing/reports/POC-NOTCH-2026-11-17.md), [POC-CLIP](docs/testing/reports/2026-11-17/POC-CLIP.md) and [POC-CAP](docs/testing/reports/2026-11-17/POC-CAP.md), then complete the remaining physical/system/privacy matrix. No generated UI image is a substitute for a running build, and no PoC code is promoted into production.
 
 ## V1.2 execution references
 - [Canonical repository structure](docs/engineering/REPOSITORY_STRUCTURE.md)

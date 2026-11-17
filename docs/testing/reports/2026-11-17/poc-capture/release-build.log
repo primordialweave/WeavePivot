@@ -1,0 +1,10 @@
+Building for production...
+[3 / 10] CaptureDomain
+[5 / 11] CaptureDomain
+[8 / 11] ScreenCapturePoC-product
+[9 / 12] ScreenCapturePoC-product
+[11 / 12] ScreenCapturePoC-product
+[12 / 12] ScreenCapturePoC-product
+Build complete! (2.44秒)
+<REPO>/poc/screen-capture/output/ScreenCapturePoC.app: replacing existing signature
+<REPO>/poc/screen-capture/output/ScreenCapturePoC.app

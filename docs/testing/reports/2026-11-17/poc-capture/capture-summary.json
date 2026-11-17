@@ -1,0 +1,55 @@
+{
+  "trials": [
+    {
+      "failed": 0,
+      "passed": 20,
+      "skipped": 0,
+      "total": 20
+    },
+    {
+      "failed": 0,
+      "passed": 20,
+      "skipped": 0,
+      "total": 20
+    },
+    {
+      "failed": 0,
+      "passed": 20,
+      "skipped": 0,
+      "total": 20
+    }
+  ],
+  "samples": [
+    {
+      "captureSeconds": 0.10290366667322814,
+      "filterPointPixelScale": 2,
+      "fixtureHeightPoints": 96,
+      "fixtureWidthPoints": 128,
+      "heightPixels": 192,
+      "widthPixels": 256
+    },
+    {
+      "captureSeconds": 0.1044438750250265,
+      "filterPointPixelScale": 2,
+      "fixtureHeightPoints": 96,
+      "fixtureWidthPoints": 128,
+      "heightPixels": 192,
+      "widthPixels": 256
+    },
+    {
+      "captureSeconds": 0.10038037499180064,
+      "filterPointPixelScale": 2,
+      "fixtureHeightPoints": 96,
+      "fixtureWidthPoints": 128,
+      "heightPixels": 192,
+      "widthPixels": 256
+    }
+  ],
+  "latencySeconds": {
+    "sampleCount": 3,
+    "min": 0.10038037499180064,
+    "median": 0.10290366667322814,
+    "max": 0.1044438750250265
+  },
+  "performanceAcceptance": "Not reviewed; no desktop/large-image/idle-energy claim"
+}

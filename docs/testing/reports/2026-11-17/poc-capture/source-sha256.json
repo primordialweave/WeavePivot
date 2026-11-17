@@ -1,0 +1,17 @@
+{
+  "poc/screen-capture/Package.swift": "cfeff00d62bba0ecec92bbfde6c9e0222771e4a71a6de9154e9f701647d8aea7",
+  "poc/screen-capture/Sources/CaptureDomain/CaptureGeometry.swift": "b94561dc0dadab7a61e7eb44ac5fafc2a309bf6389e5467832d1c1c6b11782e5",
+  "poc/screen-capture/Sources/CaptureDomain/CaptureSession.swift": "9a36c5a136c8a3475c900eb9fc93f4616250f1555971c4a391e804195a90bf42",
+  "poc/screen-capture/Sources/ScreenCapturePoC/CaptureModel.swift": "cfe22f648a0de57d11058b8a20e24ae5ea161a3d205997208c7ea917f1868af6",
+  "poc/screen-capture/Sources/ScreenCapturePoC/CaptureNativeHarness.swift": "94d968667e168423ed54f2191710d3866660eda26149af7e2b135a47f3381d55",
+  "poc/screen-capture/Sources/ScreenCapturePoC/CaptureService.swift": "2827ecd2b85284485a5f4bae4d80c59ef506fd817eaa732cb0c98edc0c44c7a8",
+  "poc/screen-capture/Sources/ScreenCapturePoC/CaptureView.swift": "2ac64ee1d4ab00826b19e3c865d498093ad5ff3368650c6e2fb09cac826f4026",
+  "poc/screen-capture/Sources/ScreenCapturePoC/RegionSelectionWindow.swift": "066b00af4221d089311799b468a8b476fc3bd9104e19b1cc98ef37664b7315ae",
+  "poc/screen-capture/Sources/ScreenCapturePoC/Resources/en.lproj/Localizable.strings": "c15812b9c5b0f0f8490dadde06e5f0cf61175283bce215d35fed44d80c2c8113",
+  "poc/screen-capture/Sources/ScreenCapturePoC/Resources/zh-Hans.lproj/Localizable.strings": "66884191c06df5b4a5969110aeb342b0e7c024c3487a7229307d678f5f3b0e29",
+  "poc/screen-capture/Sources/ScreenCapturePoC/ScreenCapturePoCApp.swift": "7b9ba532857753b671c0321a7ef65989dbadcfc56d8cfa602e1bf1acbec19d3a",
+  "poc/screen-capture/Tests/CaptureDomainTests/CaptureGeometryTests.swift": "9e28e8021c66652ffeb75e5ae5c48d2edeabd51518ca50ecd331c71ec0e275f9",
+  "poc/screen-capture/Tests/CaptureDomainTests/CaptureSessionTests.swift": "73595042a6382fd476729d1c96a87ed2b66970a38cc2653b43cb5bdd606735a3",
+  "poc/screen-capture/build.sh": "3a004b6793dd159c28e02f3b6301c796ad62e139ce10e13ee6f165c47b720eab",
+  "poc/screen-capture/verify.py": "74c7d8937802ece9c9e50a33c6cc9e08488f256d1325e6d7e287534d29ae8a77"
+}

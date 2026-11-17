@@ -1,0 +1,14 @@
+"capture.title" = "截图 PoC";
+"app.quit" = "退出截图 PoC";
+"capture.select" = "选择区域";
+"capture.copy" = "复制";
+"capture.save" = "保存";
+"capture.cancel" = "取消";
+"capture.failure" = "截图不可用，请检查权限后重试。";
+"capture.preview" = "截图预览";
+"capture.progress" = "正在截图";
+"permission.explain" = "桌面截图需要屏幕录制权限，请在系统设置的隐私与安全性、屏幕录制中授权。";
+"permission.request" = "申请权限";
+"permission.settings" = "打开系统设置";
+"permission.retry" = "重试";
+"selection.instructions" = "拖动选择；方向键移动，Shift加方向键调整大小；Enter确定，Esc取消。";

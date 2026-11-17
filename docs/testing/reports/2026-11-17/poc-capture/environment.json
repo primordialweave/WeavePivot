@@ -1,0 +1,17 @@
+{
+  "hardware": {
+    "machine_name": "MacBook Pro",
+    "machine_model": "Mac16,8",
+    "chip_type": "Apple M4 Pro",
+    "physical_memory": "24 GB"
+  },
+  "os": "ProductName:\t\tmacOS\nProductVersion:\t\t27.0.1\nBuildVersion:\t\t26A434",
+  "xcode": "Xcode 27.2\nBuild version 27B52",
+  "swift": "swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)\nTarget: arm64-apple-macosx27.0.0",
+  "baseSHA": "0fc4d8e820007e49ae403cbb600f8af3836a39d4",
+  "scope": "SCShareableContent.currentProcess + exact synthetic own window only",
+  "permissionRequest": "Not called in automatic mode",
+  "desktopCapture": "Not run",
+  "sandbox": false,
+  "signing": "local ad-hoc experiment; no team or release identity"
+}

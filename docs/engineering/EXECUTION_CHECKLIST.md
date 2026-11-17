@@ -73,6 +73,8 @@ Conflicting requirements, private API dependency, unexplained permission, destru
 
 M1a implementation started in [poc/notch-window](../../poc/notch-window/README.md). [POC-NOTCH report](../testing/reports/POC-NOTCH-2026-11-17.md) separates compilation, automated checks and actual hardware coverage. Gate remains **Not verified** until the manual notched/notch-free and system-state matrix is completed/reviewed. No M2 promotion or production fallback is approved.
 
-M0's production Xcode app shell, M1b clipboard and M1c capture have not been delivered by this task. The standalone SwiftPM/AppKit experiment does not mark M0 complete.
+At the end of M1a, M0's production Xcode app shell, M1b clipboard and M1c capture remained undelivered. The standalone SwiftPM/AppKit experiment does not mark M0 complete.
 
 Continuation: M1b [named clipboard experiment](../../poc/clipboard/README.md) and [report](../testing/reports/2026-11-17/POC-CLIP.md) added. XCTest61/61, native self-test38/38 each of3 launches, independent synthetic cache process sequence passed. Overall **Not verified** for general privacy/cross-app/source attribution/budget acceptance. M1c isolated geometry/session work has started; no production promotion.
+
+M1c [capture experiment](../../poc/screen-capture/README.md) and [report](../testing/reports/2026-11-17/POC-CAP.md):30/30 XCTest,20/20 self-process native checks each of3 launches, actual synthetic region PNG copy/save, expected-failure exit1 control passed. Desktop/denied/revoked/mixed-DPI/VO remain **Not run**, overall **Not verified**. M1a raw-negative geometry follow-up34/34 passed separately; original evidence retained. M2 and release configuration remain unapproved.

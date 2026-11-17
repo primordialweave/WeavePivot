@@ -141,7 +141,7 @@ public struct IslandPlacement: Sendable {
 private extension CGRect {
     var isUsable: Bool {
         origin.x.isFinite && origin.y.isFinite
-            && width.isFinite && height.isFinite && width > 0 && height > 0
+            && width.isFinite && height.isFinite && size.width > 0 && size.height > 0
             && maxX.isFinite && maxY.isFinite
     }
 }
