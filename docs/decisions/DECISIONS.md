@@ -1,116 +1,277 @@
-# WeavePivot — Decision Log / Architecture Decision Records
+# 织枢 WeavePivot — 架构与产品决策记录（ADR）V2.0 正式定稿
 
-> Created: 2026-11-17. This document separates **accepted product direction** from **unverified implementation assumptions**.
+> **文档版本**：V2.0 正式定稿 · **最后更新**：2026-11-18 · **维护方**：Primordial Weave（原初织界）
+> **定位**：本文件是织枢（WeavePivot）产品方向、设计边界与核心工程决策的最高书面依据（仅次于 macOS 平台安全、用户隐私与公开 API 物理边界）。任何影响版本范围、系统兼容、隐私保留、交互语义或视觉令牌的变更，必须先在此新增或修订 ADR，再同步至下游规格文档。
 
-## Status vocabulary
-Proposed = needs explicit decision or PoC; Accepted = approved direction; Superseded = replaced by newer ADR; Rejected = intentionally not chosen. Every ADR records date, context, decision, alternatives, consequences and validation requirements.
+---
 
-## ADR-001 — Native macOS architecture
-- Date: 2026-11-17
-- Status: Accepted as product direction; implementation not yet validated
-- Decision: SwiftUI + AppKit using public macOS APIs; avoid Electron for core UI.
-- Rationale: Native window integration, performance, accessibility and system interaction.
-- Consequences: macOS-only build/test infrastructure and AppKit interop.
+## 1. 决策状态词典与治理规则
 
-## ADR-002 — Unified interaction model
-- Date: 2026-11-17
-- Status: Accepted
-- Decision: Island (entry) → Desk (material collection) → Flow (processing).
-- Consequences: shared Asset/Task contracts; avoid isolated feature silos.
+| 状态 | 含义 | 约束效力 |
+|---|---|---|
+| **已批准（Accepted）** | 经项目维护者正式拍板定稿的决策 | 研发、设计与 AI 协作代理必须严格执行，不得擅自偏离 |
+| **已批准·真机矩阵收尾（Accepted / Matrix Pending）** | 产品与架构方向已定稿，特定极端硬件组合待真机矩阵最终闭环 | 允许按定稿架构推进正式开发；若真机触发硬性系统限制，按预设降级方案执行 |
+| **提议中（Proposed）** | 尚待后续版本（如 V0.2+）实验数据支撑的远期议题 | 不得把假设当作既定承诺写入首发版本宣传 |
+| **已替代（Superseded）** | 被后续编号 ADR 正式更新或覆盖 | 保留历史脉络备查，实际执行以新 ADR 为准 |
+| **已否决（Rejected）** | 经评估明确放弃的方案 | 防止后续迭代重复踩坑或范围蔓延 |
 
-## ADR-003 — Jade visual identity
-- Date: 2026-11-17
-- Status: Accepted as direction
-- Decision: warm celadon-jade, restrained Chinese-inspired details, native macOS material.
-- Caveat: exact token values and accessibility contrast are pending testing.
-- Consequences: semantic tokens and light/dark variants required.
+**变更铁律**：严禁静默涂改已批准决策的核心语义；若业务演进需调整，须记录修订原因并同步更新关联文档（`PRODUCT_VISION.md`、`PRD.md`、`FEATURE_MATRIX.md`、`DESIGN_SYSTEM.md`、`INTERACTION_SPEC.md`、`WEAVE_ISLAND_SPEC.md`、`ARCHITECTURE.md`、`TEST_PLAN.md`）。
 
-## ADR-004 — Notch integration and fallback
-- Date: 2026-11-17
-- Status: Accepted UX intent; technical feasibility proposed
-- Decision: default visually merges with black physical notch, no detached pill on compatible notched Macs. Use top capsule on non-notch/incompatible configurations.
-- Constraints: no private API, no physical-notch modification, no menu bar occlusion.
-- Validation: POC-NOTCH on real hardware.
+---
 
-## ADR-005 — Version scope V1.1
-- Date: 2026-11-17
-- Status: Accepted for planning
-- Decision: V0.1 Island, clipboard text/image history, region screenshot, Desk closed loop and foundational privacy/accessibility. OCR/basic annotation optional, **user-facing Flow presets deferred to V0.2**, configurable Flow to V0.3. Archive/conversion V0.2; Dock preview conditional on PoC.
-- Rationale: deliver a coherent vertical slice before breadth.
+## 2. 核心架构与产品决策清单（ADR-001 ～ ADR-015）
 
-## ADR-006 — Local-first privacy
-- Date: 2026-11-17
-- Status: Accepted
-- Decision: no account or cloud required for core features; sensitive content not sent externally by default; clear pause, exclusion and deletion controls.
-- Caveat: best-effort exclusion and system privacy behavior must be verified.
+### ADR-001 — 原生 macOS 技术栈与公开 API 铁律
+- **日期**：2026-11-17（初立） / 2026-11-18（V2.0 定稿确认）
+- **状态**：已批准（Accepted）
+- **背景**：织枢需要与 macOS 屏幕顶部刘海区、菜单栏、全局粘贴板、屏幕捕获、跨应用文件拖放及系统级液态玻璃材质深度协同。
+- **决策**：
+  1. 核心客户端 100% 采用 **SwiftUI + AppKit** 原生混合构建，严禁使用 Electron、Tauri 或 WebView 替代核心交互界面。
+  2. **仅使用 Apple 公开文档化的 macOS API**；严禁调用私有框架（Private Frameworks）、严禁向系统 Dock 或 WindowServer 注入代码、严禁声称可控制或修改物理刘海硬件。
+- **备选方案**：跨平台 Web 容器（启动慢、常驻内存高、无法实现原生液态玻璃折射与非激活悬浮面板细节，已否决）。
+- **影响与约束**：编译构建与界面集成测试必须在 macOS + Xcode 环境下执行；所有平台相关适配器须通过协议（Protocol）抽象隔离，保障纯领域层可独立单元测试。
 
-## ADR-007 — Minimum macOS deployment target
-- Date: 2026-11-17
-- Status: Proposed / unresolved
-- Alternatives: older compatibility target vs newest OS for APIs.
-- Required evidence: feature availability matrix and test devices.
-- Decision owner: project maintainer.
-- Next action: freeze after POC-NOTCH/CAP.
+---
 
-## ADR-008 — Distribution and sandbox
-- Date: 2026-11-17
-- Status: Proposed / unresolved
-- Alternatives: Developer ID notarized distribution, Mac App Store, dual channels.
-- Required evidence: entitlements, TCC, login items, file bookmarks and Dock preview restrictions.
-- Next action: run POC-DIST and choose initial channel.
+### ADR-002 — 「织岛 → 织台 → 织流」三维一体核心交互模型
+- **日期**：2026-11-17（初立） / 2026-11-18（V2.0 定稿确认）
+- **状态**：已批准（Accepted）
+- **背景**：传统桌面工具往往割裂为彼此孤立的剪贴板管理器、截图软件、文件暂存架与格式转换器，用户需要在多套窗口与不同数据结构间反复搬运。
+- **决策**：确立织枢统一的三段式连续工作流模型：
+  - **织岛（Weave Island · 感知与轻量入口）**：位于屏幕顶部边缘的低打扰呼出、状态反馈与拖放收集入口；
+  - **织台（Weave Desk · 统一素材承载区）**：以单一 `Asset（素材）` 模型汇聚文本、图片、文件引用与网页链接，支持预览、分类检索、多选与跨应用拖出；
+  - **织流（Weave Flow · 串行处理引擎）**：围绕织台与剪贴板素材执行一键预设处理（V0.2）与可配置自动化工作流（V0.3）。
+- **影响与约束**：全应用共享统一的 `Asset` 与 `TaskRecord` 领域契约，严禁各功能模块各自维护互不相通的私有素材孤岛。
 
-## ADR-009 — Clipboard retention and storage
-- Date: 2026-11-17
-- Status: Proposed / unresolved
-- Alternatives: memory-only, local persisted history, configurable default.
-- Required evidence: privacy UX, storage costs, restore behavior, sensitive app exclusions.
-- Next action: POC-CLIP and privacy review.
+---
 
-## ADR-010 — Brand assets and license
-- Date: 2026-11-17
-- Status: Proposed / unresolved
-- Decision pending: logo final master, app icon, software license and third-party asset licensing.
-- Next action: create asset manifest and review licenses before release.
+### ADR-003 — 「液态青玉（Liquid Celadon Glass）」品牌视觉识别体系
+- **日期**：2026-11-17（初立） / 2026-11-18（V2.0 升级定稿）
+- **状态**：已批准（Accepted）
+- **背景**：织枢致力于打造兼具东方温润器物感与 Apple 新世代先锋美学的惊艳作品。随着系统基线锁定 macOS 26+，设计语言需将「温润青玉」东方意境与 macOS 26 原生 **Liquid Glass（液态玻璃）** 动态光学材质深度融合，同时修正早期概念原型中的刺眼荧光绿（`#27E684`）与过度装饰问题。
+- **决策**：
+  1. 确立 **「液态青玉（Liquid Celadon Glass）」** 视觉语言：以克制的青瓷温玉色相（`#67D0B1` 主色、`#4FB08E` 悬停、`#2F7E6A` 深青墨玉）微染 macOS 26 原生动态光学玻璃层，**正式淘汰早期原型中的高饱和荧光绿 `#27E684`**。
+  2. 东方山水留白、竹影、青瓷釉面、宣纸纤维、玉石细纹与织结纹样仅作为空状态、欢迎横幅与轻量定界装饰，严禁压低正文对比度或干扰高频操作。
+  3. 所有色彩、字阶、圆角、间距与动效统一收敛至 `DesignSystem` 语义令牌，禁止业务视图硬编码色值。
+- **验证要求**：在浅色、深色、「降低透明度（Reduce Transparency）」与「增加对比度（Increase Contrast）」四种系统外观组合下均满足 WCAG AA 可读性标准。
 
-## ADR template
-```md
-### ADR-XXX — Title
-- Date:
-- Status: Proposed / Accepted / Superseded / Rejected
-- Context:
-- Decision:
-- Alternatives considered:
-- Consequences:
-- Validation evidence:
-- Related files/issues:
+---
+
+### ADR-004 — 织岛全状态刘海一体化融合与无刘海胶囊降级策略
+- **日期**：2026-11-17（初立） / 2026-11-18（V2.0 升级定稿：全状态顶边无缝生长）
+- **状态**：已批准（Accepted）
+- **背景**：若仅在静默态贴合刘海，而在展开态（`compact` / `expanded` / `result` / `error`）将面板放到刘海下方独立悬浮，会产生生硬的壁纸断层与「黑刘海 + 亮色悬浮窗」的割裂感，违背「织岛与系统刘海融为一体」的核心交互初衷。
+- **决策**：
+  1. **有刘海屏幕（`notchFused` 一体化融合模式）**：**所有六种状态均锚定于屏幕最顶边（`panel.frame.maxY == screen.frame.maxY`，零纵向断层）**，采用带顶部内凹肩部圆角（Concave Top-Shoulder Ears）的统一轮廓 `NotchIslandShape` 从物理刘海自然向外生长与收拢：
+     - `dormant`（静默态）完全隐入中央摄像头缺口；
+     - `awake` / `compact` / `result` 沿顶边向摄像头左右双翼（Left/Right Wings）及下沿丝滑延展，中央预留 `cameraExclusionRect` 物理摄像头避让区；
+     - `expanded` / `error` 自顶边纯光学黑（`#000000`）颈部连续过渡为深曜青玉液态玻璃面板，收起（`collapse`）时平滑缩回物理刘海，常态绝不遮挡两侧应用菜单。
+  2. **无刘海屏幕或无法确认双侧辅助顶区场景（`detachedCapsule` 降级模式）**：自动切换为屏幕顶部菜单栏下方的居中液态玻璃胶囊。
+- **技术边界**：100% 基于公开 `NSPanel`（`.borderless` + `.nonactivatingPanel`、`statusBar` 层级、`constrainFrameRect` 顶边放行）与 `NSScreen` 辅助顶区几何实现，零私有 API。
+- **裁决补充（2026-11-23，维护者）**：**接受展开时盖住刘海两侧的菜单栏**，织岛按贴顶展开实现，不改为刘海下方独立面板。依据是 `poc/island-fusion` 的实测（14 英寸屏每侧可用宽 `663.5 pt`）：轻量态每侧盖 `147.5 pt`，结果态 `142.5 pt`，异常态 `157.5 pt`，展开态 `177.5 pt`；静默态为 0。约束：遮挡只存在于用户主动唤起的瞬态，`Esc`、岛外点击或指针离开即收回；可视轮廓以外的区域点击必须穿透到菜单栏；静默态零遮挡。`PRD.md` 4.1、`ISL-01` 验收与 `TEST_PLAN.md` 的阻塞级定义已按此改写。同日追加裁决：**悬停态每侧 `36 pt` 的遮挡同样接受**（它由指针悬停触发，指针离开即收回）。
+
+---
+
+### ADR-005 — 分阶段产品版本边界（V0.1 → V0.2 → V0.3 → V1.0）
+- **日期**：2026-11-17（初立） / 2026-11-18（V2.0 定稿确认）
+- **状态**：已批准（Accepted）
+- **背景**：早期概念图同时展示了织岛、织台、剪贴板、截图编辑、ZIP 解压缩、格式转换与织流编排。若首版强行铺开全部模块，会导致工程周期失控与交互品质下降。
+- **决策**：坚持「少即是多、首版即精品」的纵切演进路线：
+  - **V0.1（精品核心闭环 MVP）**：交付菜单栏与全局快捷键入口、织岛全状态交互、剪贴板历史（文本/图片 Must，文件/链接 Should）、区域截图与预览入台（本地 OCR 与轻量标注为 Could 机会性增强，不阻塞首发）、织台素材管理与跨应用拖放导出、内部单步任务执行引擎、完整本地隐私控制与无障碍支持。**V0.1 不暴露面向用户的多步「织流预设」与「解压/格式转换」**。
+  - **V0.2（效率扩展与织流首秀）**：正式上线面向用户的「织流预设工作流」（如截图提取文字清洗复制、图片批量转换、素材打包归档）、安全 ZIP 解压与预览、图片格式转换；窗口预览（Dock 增强）仅在独立公开 API PoC 验证通过且不修改系统 Dock 的前提下合入。
+  - **V0.3（可配置自动化工作流）**：将织流预设升级为可配置串行工作流编排器，支持参数校验、失败重试、中断取消与执行历史记录。
+  - **V1.0（正式旗舰版）**：全面打磨性能功耗、极端异常恢复、全量无障碍体验、扩展能力与商业级公证分发体系。
+- **版本命名纠偏**：消除旧版文档混用「文档版本 V1.1」与「产品版本 V1.1」的冲突——产品路线图统一为 `V0.1 → V0.2 → V0.3 → V1.0（及后续 V1.x）`，而 `V2.0` 仅代表本套规格文档的正式定稿版本号。
+
+---
+
+### ADR-006 — 本地优先（Local-First）与零默认云上传隐私契约
+- **日期**：2026-11-17（初立） / 2026-11-18（V2.0 定稿确认）
+- **状态**：已批准（Accepted）
+- **决策**：
+  1. 核心功能 100% 本地离线可用，不强制账号注册或云端同步。
+  2. 严禁在未经用户显式主动授权的情况下上传任何剪贴板文本、图片、屏幕截图、OCR 文本或本地文件路径。
+  3. 诊断日志与崩溃信息严禁记录用户素材明文、截图字节或敏感路径。
+  4. 按需申请系统权限（Point-of-Use Consent）：仅在用户首次使用对应受保护能力（如区域截图）时展示清晰中文说明并引导授权，严禁首次启动集中弹窗索权。
+
+---
+
+### ADR-007 — 最低支持系统锁定 macOS 26.0+（Tahoe 及以上）与原生液态玻璃架构
+- **日期**：2026-11-17（提议） / 2026-11-18（正式定稿批准）
+- **状态**：已批准（Accepted）
+- **背景**：macOS 26（Tahoe）确立了 Apple 新一代 **Liquid Glass（液态玻璃）** 设计规范，提供 SwiftUI `glassEffect(_:in:)`、`GlassEffectContainer`、`glassEffectID`、`glassEffectTransition` 以及 AppKit `NSGlassEffectView`、`NSGlassEffectContainerView` 等原生光学材质能力，并内置完善的 `@Observable`、`SwiftData`、`SCScreenshotManager`（14.0+）、`SCShareableContent.currentProcess`（14.4+）与 `NSPasteboard.accessBehavior`（15.4+）。
+- **决策**：
+  1. 织枢正式产品的最低部署目标统一锁定为 **`macOS 26.0+`**（同时完美兼容 macOS 27+；对 macOS 27.0 新增属性如 `NSGlassEffectView.effectIsInteractive` 使用 `#available(macOS 27.0, *)` 守卫）。
+  2. 彻底摒弃旧版系统兼容层包袱，全面采用 Swift 6 并发安全模型、`@Observable` 响应式状态与原生 Liquid Glass 组件体系。
+- **工程衔接**：仓库内昨日 M0 壳层与 M1 隔离实验保留的 `14.4` / `12.0` 编译下限仅为前期探路配置，进入 M2 正式开发时统一调整 `MACOSX_DEPLOYMENT_TARGET = 26.0`。
+
+---
+
+### ADR-008 — 首发分发渠道：独立分发优先（Developer ID 签名 + Apple 公证）
+- **日期**：2026-11-17（提议） / 2026-11-18（正式定稿批准）
+- **状态**：已批准（Accepted）
+- **背景**：桌面效率中枢（对标 Raycast、CleanShot X、Dropover 等标杆产品）需要顺滑的外部文件暂存引用、全局快捷键、剪贴板协同以及后续归档解压与窗口辅助能力；Mac App Store 严格沙盒会大幅增加外部文件持久访问摩擦。
+- **决策**：
+  1. **V0.1–V1.0 首发采用官网 / GitHub Releases 独立分发（Direct Distribution）**，使用 **Developer ID Application** 签名、开启 **Hardened Runtime（强化运行时）** 并通过 **Apple Notarization（官方公证）**，默认不启用强制 App Sandbox。
+  2. 非沙盒环境下依然严守「最小权限与非破坏性文件边界」：自有数据严格收束于 `~/Library/Application Support/WeavePivot/` 与 `~/Library/Caches/WeavePivot/`，绝不静默修改或删除外部源文件。
+  3. 文件访问层通过 `FileAccessProviding` 协议封装 URL 与 Bookmark 解析，为未来 V1.x 评估商店版保留架构弹性。
+
+---
+
+### ADR-009 — 本地数据持久化与默认保留策略定稿
+- **日期**：2026-11-17（提议） / 2026-11-18（正式定稿批准）
+- **状态**：已批准（Accepted）
+- **背景**：剪贴板与织台既要保证「重启不丢、随取随用」，又必须避免缓存无限增长或敏感记录长期滞留。
+- **决策**：正式冻结本地存储与数据生命周期默认参数：
+  1. **剪贴板历史（Weave Clipboard）默认策略**：
+     - 默认开启**本地持久化保存**；
+     - **保留时长**：默认 **30 天**（用户可选：24 小时 / 7 天 / 30 天 / 90 天）；
+     - **保留条数**：默认 **500 条**（用户可选：100 / 200 / 500 / 1000 条），已「固定（Pin）」条目免于自动滚动淘汰；
+     - **单条载荷上限**：默认 **≤ 10 MB**（超出上限的巨型二进制不复制入库，若为本地文件拷贝则仅记录文件引用 URL 与元信息；受管剪贴板二进制缓存默认软上限 **512 MB**，超限按 LRU 清理最旧未固定项）；
+     - **「仅内存模式（会话级无痕）」**：设置内提供显式开关，开启后剪贴板历史仅驻留内存、零落盘，应用退出即清空。
+  2. **织台暂存区（Weave Desk）默认策略**：
+     - 用户主动拖入、收集或从截图/剪贴板送入织台的素材，**默认本地常驻保留，直至用户手动移出或删除**（设置中提供可选的「未固定暂存项满 30 天提醒清理」辅助开关）；
+     - 外部拖入的本地文件默认采用**文件引用 + 轻量预览缩略图**方式登记，避免无谓占用双倍磁盘空间（支持在设置中切换为「导入时复制独立副本」）。
+  3. **清理原子性铁律**：删除单条或「一键清空」时，必须同步清除元数据记录、受管 UUID 二进制载荷与缩略图缓存，**严禁删除任何外部引用的用户原始文件**。
+
+---
+
+### ADR-010 — 品牌与设计资产分批准入及字体开源合规
+- **日期**：2026-11-17（提议） / 2026-11-18（结合三批已交付资产更新）
+- **状态**：已批准（Accepted · 发布前完成最终许可证核签）
+- **决策**：
+  1. 仓库 `design/` 已沉淀三批高质量源资产：品牌 V2（青玉主标、单色标、1024px AppIcon 母图与 `AppIcon.appiconset`、20×18pt 菜单栏模板、转曲字标、朱砂印）、Batch 01（8 枚织枢专属功能图标 `WeavePivotFeatureIcons.xcassets` + 30 项系统 SF Symbols 映射 + 8 款东方纹样）、Batch 02（3 款无缝材质 + 3 主题浅/深色界面背景）。
+  2. 品牌中英字标在设计源中采用 SIL OFL 1.1 开源字体（Noto Serif CJK SC 与 EB Garamond）转曲导出为纯矢量图形，**客户端安装包内严禁打包任何第三方字体二进制文件**；界面运行时 100% 使用系统原生 PingFang SC 与 SF Pro。
+  3. 仅经浅/深色外观与对比度核验通过的运行时必需资产，方可按需合入 `WeavePivot/Resources/Assets.xcassets`。
+
+---
+
+### ADR-011 — 文档权威优先级与冲突升级裁决机制
+- **日期**：2026-11-17（初立） / 2026-11-18（V2.0 定稿确认）
+- **状态**：已批准（Accepted）
+- **决策**：全仓库文档执行六级权威金字塔：
+  1. **第一级**：macOS 平台安全、系统权限规则、用户隐私红线与公开 API 边界；
+  2. **第二级**：`DECISIONS.md` 中已批准的 ADR；
+  3. **第三级**：`FEATURE_MATRIX.md`（版本归属与 Must/Should/Could/Out 等级）与 `PRD.md`（业务行为与验收标准）；
+  4. **第四级**：`INTERACTION_SPEC.md` 与 `WEAVE_ISLAND_SPEC.md`（交互状态机、快捷键、焦点与窗口几何）；
+  5. **第五级**：`DESIGN_SYSTEM.md`、`ASSET_GUIDELINES.md`、`ASSET_INVENTORY.md`（液态青玉令牌、材质分层与资产清单）；
+  6. **第六级**：`ARCHITECTURE.md`、`REPOSITORY_STRUCTURE.md`、`DEVELOPMENT_PLAN.md`、`TEST_PLAN.md`、`EXECUTION_CHECKLIST.md`（架构实现与测试验证）。
+  - `AGENTS.md` 与 `AI_DEVELOPMENT_GUIDE.md` 约束协作代理执行规程。同级文档若出现冲突，必须暂停对应任务并请维护者裁决。
+
+---
+
+### ADR-012 — 织岛标准动效令牌与「展示态 / 后台任务」正交解耦
+- **日期**：2026-11-17（初立） / 2026-11-18（消除旧文档与原型图冲突后定稿）
+- **状态**：已批准（Accepted）
+- **决策**：
+  1. 统一冻结五项织岛核心动效令牌（解决 `原型 1.png` 与 `原型 2.png` 中 `120ms`/`150ms`、`200ms`/`220ms` 不一致问题）：
+     - `motion.hoverWake` = **150 ms**
+     - `motion.compactExpand` = **220 ms**
+     - `motion.fullExpand` = **280 ms**
+     - `motion.collapse` = **180 ms**
+     - `motion.completionHold` = **600 ms**（可配置）
+  2. **展示态与后台任务彻底解耦**（解决旧版 `WEAVE_ISLAND_SPEC.md` 第 3 节与第 11 节的自相矛盾）：织岛可视展示态固定为 6 种（`dormant` / `awake` / `compact` / `expanded` / `result` / `error`），后台任务集合 `activeTasks` 正交独立运行。按 `Esc` 收起面板**绝不取消后台任务**；后台任务完成时**绝不抢占前台应用输入焦点**。
+
+---
+
+### ADR-013 — 剪贴板来源归属披露与敏感内容多层过滤
+- **日期**：2026-11-17（初立） / 2026-11-18（V2.0 定稿确认）
+- **状态**：已批准（Accepted）
+- **决策**：
+  1. 读取剪贴板前优先检测 `ConcealedType` / `TransientType` / `AutoGeneratedType` 等敏感与临时约定标记，命中即跳过正文读取。
+  2. 提供基于前台应用 Bundle ID 的启发式「排除应用名单」，并在界面文案中坦诚说明系统公开 API 的归因边界；同时提供 100% 可靠的「暂停记录（含定时恢复）」与「一键清空」。
+  3. 读取剪贴板多项表示时，若首选格式为空字节或损坏数据，自动按优先级回退至同一剪贴项内其他合法表示（修复 M1b 评审发现的单表示跳过缺陷）。
+
+---
+
+### ADR-014 — 主窗口统一侧栏架构与 V0.1 模块显隐边界
+- **日期**：2026-11-18（正式定稿新增）
+- **状态**：已批准（Accepted）
+- **背景**：概念原型（`原型 1.png`、`原型早期.png`）展示了统一侧栏主窗口，包含「织台、织流、剪贴板、截图、文件、设置」，而「织流预设」与「解压转换」归属 V0.2。
+- **决策**：
+  1. 主窗口（织枢工作台）采用 macOS 26 原生 `NavigationSplitView` 悬浮液态玻璃统一侧栏架构。
+  2. **V0.1 侧栏仅展示已就绪的完整模块**：「织台（含全部/图片/文本/文件/链接筛选）」、「剪贴板」、「截图记录」及底部「设置」，**绝不在 V0.1 暴露未实现的空壳入口**。
+  3. 剪贴板与截图同时支持「织岛/快捷键轻量唤起」与「主窗口深度管理」双路径无缝联动；V0.2 迭代时在侧栏原地解锁「织流」与「工具箱」。
+
+---
+
+### ADR-015 — macOS 26+ Liquid Glass 分层渲染与织岛曜黑青玉融合铁律
+- **日期**：2026-11-18（正式定稿新增）
+- **状态**：已批准（Accepted）
+- **决策**：严格执行**「三层分离、顶边曜黑渐融」**材质规范：
+  1. **物理刘海融合层（曜黑渐融禁区）**：在有刘海屏幕上，无论系统处于浅色还是深色模式，物理刘海硬件恒为纯黑；因此织岛全状态顶部贴合领口（`0...safeAreaTop`）必须保持 `#000000` 纯光学黑，展开主体采用**深曜青玉液态玻璃（Obsidian-Celadon Liquid Glass）**自顶向下无缝过渡，严禁在有刘海屏将织岛渲染为脱离刘海的浅白悬浮块。
+  2. **悬浮导航与控制层（Liquid Glass 层）**：主窗口悬浮侧栏、顶部搜索与筛选胶囊栏、底部多选批量操作栏、无刘海屏降级胶囊及截图预览悬浮工具条，采用原生 `GlassEffectContainer` + `glassEffect` / `NSGlassEffectView`，辅以温润青玉微染。
+  3. **高密度内容承载层（清晰实底）**：织台画布与密集素材卡片/列表采用高可读性实底表面，**严禁玻璃叠玻璃（Glass-on-Glass）**。
+  4. **无障碍与功耗护栏**：完整适配「降低透明度」与「减少动态效果」，空闲态零常驻动画渲染。
+
+---
+
+## 3. 新增 ADR 标准模板
+
+```markdown
+### ADR-0XX — [决策标题]
+- **日期**：YYYY-MM-DD
+- **状态**：提议中 / 已批准 / 已替代（替代 ADR-0YY） / 已否决
+- **背景**：[触发决策的产品诉求、系统限制或文档冲突]
+- **决策**：[清晰、可验证的定稿结论]
+- **影响与约束**：[对架构、界面、权限、数据或测试的具体要求]
+- **验证依据**：[关联的 PoC 报告、测试用例编号或真机记录]
 ```
 
-## Change policy
-Never silently rewrite an accepted decision. Add a new ADR referencing the prior one and update affected PRD, Feature Matrix, Design System and tests. Keep implementation-specific details out of product-vision statements.
+---
 
-## ADR-011 — Documentation precedence and conflict escalation
-- Date: 2026-11-17
-- Status: Accepted for V1.1 baseline
-- Decision: Platform safety/privacy > accepted ADRs > FEATURE_MATRIX (version/tier) and PRD (behavior) > INTERACTION_SPEC/WEAVE_ISLAND_SPEC > DESIGN_SYSTEM > ARCHITECTURE implementation details. AGENTS governs AI behavior; AI_DEVELOPMENT_GUIDE governs procedure.
-- Consequence: Equal-authority conflicts require maintainer decision; agents may not silently resolve them.
+### ADR-016 — 确立「微内核宿主 + 一切皆插件（WeaveKernel & Everything-is-a-Plugin）」双轨架构
+- **日期**：2026-11-18（架构升级正式定稿）
+- **状态**：已批准（Accepted）
+- **背景**：若在 V0.1–V0.2 将剪贴板、截图、织台、OCR、解压转换写死为单体紧耦合模块，不仅模块间交叉动作（如「截图后直接钉在屏幕」、「选中图片调用转换」、「织流任意串联」）会产生网状依赖，更会导致 V1.0 无法平滑开放插件生态。参考 Raycast、CodeEditKit、SuperIsland 与 cyclop 的成功经验，必须从首版起确立微内核插件架构。
+- **决策**：
+  1. **微内核极简化（`WeaveKernel`）**：宿主内核仅负责三大空间舞台（织岛、主窗口、悬浮层）、统一 `WeaveAsset` 存储总线、织流图调度器、能耗治理与权限沙箱门禁。
+  2. **第一轨：内置一等公民原生插件（V0.1 起全面落地）**：织台（`builtin.desk`）、剪贴板（`builtin.clipboard`）、区域截图（`builtin.capture`）及后续的离线 OCR、归档解压、图片转换等**全部遵循 `WeavePluginKit` 协议实现**。禁用任一插件时，内核立即停止其后台轮询/监听并卸载其织岛与侧栏入口，实现被禁用插件 `0.0% CPU` 零开销。
+  3. **第二轨：外部社区安全扩展（V0.3–V1.0 开放）**：采用 Apple 原生 **`ExtensionKit`（进程隔离扩展）** + 系统内置 **`JavaScriptCore`（免编译声明式液态青玉 UI 扩展，零 Node/Electron 依赖）** 双引擎，默认无网络权限（`.networkNone`），保障安全与统一颜值。
+- **裁决补充（2026-11-24，维护者）**：正式工程的目录结构**采用微内核加插件**，以 `REPOSITORY_STRUCTURE.md` 第 1 节的目录树为唯一基准（`WeavePluginKit/`、`WeaveKernel/`、`DesignSystem/`、`Plugins/`），不采用 `Core/` + `Features/` 的四层目录。`ARCHITECTURE.md` 的四层保留为依赖方向的说明，路径已按下表改写：`Core/Domain` → `WeavePluginKit/`；`Core/Application` → `WeaveKernel/`；`Core/Infrastructure` 的存储 → `WeaveKernel/Storage/`；`Features/Island` → `WeaveKernel/StageHosts/` 与 `DesignSystem/Components/`；`Features/Clipboard`、`Capture`、`Desk` → `Plugins/` 下对应插件；`Features/Flow` → `WeaveKernel/FlowEngine/`。**本次未裁决**：① 外部扩展的开放时间（本条写 V0.3–V1.0，`FEATURE_MATRIX.md` 的 `EXT-01` 写 V1.x）；② `PLUGIN_ARCHITECTURE.md` 第 6–11 节的细化提案（系统能力代理层等）是否并入本条，其中剪贴板与截图的平台适配器放在哪一层须在 M3 开工前定。同进程的 `CapabilityGate` 是纪律与 CI 检查，不是沙箱，对外文案不得写成隔离。
 
-## ADR-012 — Canonical Island motion and task decoupling
-- Date: 2026-11-17
-- Status: Accepted as design baseline, timings provisional pending hardware validation
-- Decision: DESIGN_SYSTEM defines hoverWake 150ms, compactExpand 220ms, fullExpand 280ms, collapse 180ms and completionHold 600ms. Task execution state remains independent of Island presentation state.
-- Consequence: Esc closes panel without cancelling tasks; drag suppresses timeout; task completion cannot steal focus.
+---
 
-## ADR-013 — Clipboard provenance and data ownership
-- Date: 2026-11-17
-- Status: Accepted as privacy principle; default retention unresolved under ADR-009
-- Decision: Source application attribution and password detection are best effort; do not promise absolute app exclusion. Offer reliable pause/manual capture fallback. Clear All removes owned metadata/cache but never deletes externally referenced originals.
-- Validation: POC-CLIP plus deletion and privacy tests.
+### ADR-017 — 织岛固定大画布透明 `NSPanel`、动态鼠标穿透与单路径物理形变机制
+- **日期**：2026-11-18（吸收开源社区最佳实践定稿）
+- **状态**：已批准（Accepted）
+- **背景**：对标调研 `cyclop`、`boring.notch` 与 `DynamicNotchKit` 证实：① 动画过程中逐帧调用 `NSWindow.setFrame` 会引发 WindowServer 重排抖动；② 在透明面板上重写 `NSView.hitTest` 返回 `nil` 并不能将鼠标点击穿透给下方的系统菜单栏；③ iPhone 通过通用剪贴板跨设备同步截图时存在「先更新 `changeCount`、后异步传输图像流」的两阶段延迟。
+- **决策**：
+  1. **每屏固定最大边界透明 `NSPanel`**：每块激活显示器按 `CGDirectDisplayID` 维护唯一顶边锚定透明 `NSPanel`（尺寸固定覆盖展开态最大安全包络，动画期间绝不改动窗口 `frame`）；内部仅用单一 `NotchIslandShape` 通过 `AnimatablePair<CGFloat, CGFloat>` 连续插值顶肩内凹圆角与底角半径。
+  2. **动态 `ignoresMouseEvents` 精准穿透**：根据指针坐标是否落在当前织岛实际可视路径内动态切换 `panel.ignoresMouseEvents`，实现非可视透明区域 100% 原生穿透点击底部菜单栏与应用，配合 `.activeAlways` 的 `NSTrackingArea` 维护正确光标形态。
+  3. **连续互通异步剪贴流等待**：剪贴板插件检测到已声明图像类型但数据尚未送达（如 iPhone 隔空拷贝截图）时，启动最长 `6s` 轻量退避重试（若期间 `changeCount` 再次变化则立即放弃旧等待），无缝打通「iPhone 截屏复制 → 自动落入 Mac 织台」。
 
-## V1.1 outstanding release blockers
-ADR-007 minimum macOS, ADR-008 distribution/sandbox, ADR-009 retention defaults, and PoC-backed notch fallback decision must be closed before final release configuration. Their unresolved status does **not** prevent isolated PoC implementation.
+---
 
-## M0 local execution configuration — 2026-11-17 (facts, not accepted release ADR)
+### ADR-018 — 织枢七大标志性差异化体验（Signature UX）与分阶段落地策略
+- **日期**：2026-11-18（产品竞争力升级定稿）
+- **状态**：已批准（Accepted）
+- **背景**：为使织枢在同类 macOS 工具中一眼脱颖而出、令人惊艳，需在「液态青玉」视觉之外打造兼具物理触感、东方器物韵味与上下文智能的独创交互，同时严守 V0.1 研发节奏不被过度膨胀拖垮。
+- **决策**：确立织枢七大标志性特色并明确版本归属：
+  1. **「玉振水波」Metal 涟漪着色器 + 触控板微震动（V0.1 Must）**：文件拖入织岛或任务完成瞬间，利用原生 SwiftUI Metal `ShaderLibrary` 渲染 `360ms` 青玉入水折射微涟漪，并联动 `NSHapticFeedbackManager` 触发清脆触控板力反馈（开启减少动态效果时自动静默降级）。
+  2. **「引力唤岛」顶边磁吸预判 + 光标轻晃「游离织囊」（顶边磁吸 V0.1 Must；晃动游离织囊 V0.1 Should / V0.2 Complete）**：拖拽文件距顶边 `60pt` 时织岛提前微张迎接；大屏拖拽轻晃光标可在手边唤出 `88pt` 液态青玉织囊就近收纳。
+  3. **「雾隐护盾（Celadon Mist Shield）」一键投屏/咖啡厅防窥（V0.1 Should）**：快捷键 `⇧⌘H` 或菜单栏一键开启，将剪贴板与织台内容覆上不暴露字符长度的青瓷云雾遮罩（非简单高斯模糊），支持悬停单条临时窥视与盲拷。
+  4. **「青玉贴屏（Jade Pinning）」置顶描图参考窗（V0.1 Could / V0.2 Must）**：截图或代码片段一键钉在屏幕顶层，支持滚轮调节透明度与鼠标点击穿透（UI 像素走查神器），拖回织岛即归档。
+  5. **「灵犀上下文梭」UTType 动态动作注入（V0.1 基础 / V0.2 完备）**：根据素材特征（色值 `#HEX`、JSON、含字图片、多图）动态浮现已安装插件的一键微动作。
+  6. **「织结流光」沿刘海轮廓进度灯带（V0.1 Should）**：多步或耗时任务进行时，一缕青玉流光沿物理刘海下缘弧线平滑游走，取代生硬矩形进度条。
+  7. **「场景织席（Workspace Profiles）」插件组合一键切换（V0.2 Should）**：一键切换「编码研发席 / 视觉采集席 / 专注演示席」插件启停组合。
+- **裁决补充（2026-11-24，维护者）**：第 1 项「玉振水波」与第 2 项的顶边磁吸**保持 V0.1 Must，不降级**。变更流程已补齐：登记为 `SIG-04`、`SIG-05`（Must），第 3、6 项登记为 `SIG-06`、`SIG-07`（Should），并写入 `FEATURE_MATRIX.md`、`PRD.md` 与 `TEST_PLAN.md`（`TC-SIG-04..07`）。**四项均无任何 PoC 证据，用例全部未执行**；`SIG-04/05` 自此是 V0.1 发布的硬门槛（M5 门禁要求全部 Must 通过）。尚未确定：两项 Must 排入哪个里程碑；顶边磁吸感知其他应用内文件拖拽的公开 API 路线；`⇧⌘H` 的替代快捷键。第 2 项的游离织囊、第 4 项青玉贴屏、第 5 项灵犀上下文梭的 V0.1 部分仍未单列需求 ID。 同日补充：`SIG-05` 的隔离实验见 [POC-MAGNET 报告](../testing/reports/2026-11-24/POC-MAGNET.md)。三轮共 14 次真实的文件拖拽证实零权限下可以感知拖拽并接住投放（13 次投放全部接住），同时发现接住投放会使本应用成为前台应用（违反「不抢焦」）。原因在第 3 轮查清：文件在面板上悬停约 `0.8 s` 后系统会激活本应用。两种办法在实验应用上各 3 次真实拖放都有效：一被激活立即交还，活动约 `57 ms`；拖拽期间把激活策略改为禁止激活，一次都没有被激活；都没有丢投放。实验应用与正式应用同为 `LSUIElement` 辅助应用，但实验应用没有主窗口；主窗口开着时两种办法的表现 **未执行**。文本拖拽、`Esc` 取消 **未执行**。不构成 `SIG-05` 达标的结论。
+- **裁决补充（2026-11-24，维护者，顶边磁吸实验收口）**：`poc/drag-magnet` 到此收口，不做第 4 轮。感知的公开 API 路线已由实验确定：只读主键状态、指针位置与拖拽粘贴板的变更计数，不申请任何权限。实验同时查清，文件在织岛上悬停约 `0.8 s` 后系统会激活本应用。正式模块的对策：文件拖近时临时禁止激活，拖拽结束后恢复；仍被激活则立即把前台交还。`TC-SIG-05` 的「前台应用与键盘焦点不变」不放宽。实验没有覆盖的情况（主窗口开着、从自己的窗口拖入、文本拖拽、`Esc` 取消）并入 `TC-SIG-05`，在正式模块上验证。这不是 `SIG-05` 达标的结论，`TC-SIG-05` 仍为 **未执行**。触发范围、`Esc` 的收回时机、文件承诺、转换表补行四项仍待裁决（[POC-MAGNET 报告](../testing/reports/2026-11-24/POC-MAGNET.md) 第 6 节）。
 
-Root Xcode development shell uses a provisional14.4 common baseline, Swift5, `local.weavepivot.development`, no team/local ad-hoc signature, unsandboxed Debug, version0.0.1/1.14.4 is not the shell API minimum or final product support promise. Ordinary Debug signing includes get-task-allow=true; testing artifacts live in separate DerivedData and are not the ordinary app. No private-data service or preference store is connected. See [M0 evidence](../testing/reports/2026-11-17/M0-NATIVE-SHELL.md).
+---
 
-These are temporary implementation/test facts under the M0 execution contract, not acceptance of ADR-007/008/009 or a production signing/bundle/channel decision. Release config, CI, M1 manual gates and M2 annotated findings still need their respective review/decision. Existing accepted ADRs are unchanged.
+### ADR-019 — V0.1 三项标志性体验：墨晕生长、归岛飞线、键盘优先检索
+- **日期**：2026-11-19
+- **状态**：已批准（Accepted · 效果与性能待 PoC 验证）
+- **背景**：同类刘海工具外观与交互高度同质（黑色药丸、弹簧展开、悬停驱动）。维护者从五个候选中选定三项进入 V0.1，分别覆盖动效、空间感与交互方式，全部只用公开 API。
+- **决策**：
+  1. **墨晕生长（`SIG-01`，V0.1 Should）**：有刘海屏织岛展开时，轮廓边缘先以墨在宣纸上晕开的方式外扩，约 `120 ms` 后收敛为清晰的 `NotchIslandShape`。总时长不超出 ADR-012 的 `compactExpand` / `fullExpand`，顶部 `0...safeAreaTop` 领口始终是 `#000000` 实边，不参与晕染。
+  2. **归岛飞线（`SIG-02`，V0.1 Should）**：用户**主动**完成区域截图或点击「收入织台」后，一条青玉细线带着缩略图从起点飞入刘海。被动的剪贴板自动记录不触发。起点为截图选区中心；没有选区时取触发瞬间的指针位置（公开 API 无法得知其他应用内的复制位置，不伪造）。
+  3. **键盘优先检索（`SIG-03`，V0.1 Should）**：`⌥Space` 唤起织岛后可直接打字，在剪贴板历史、织台素材与已启用插件的命令中统一筛选；方向键选择，`Return` 执行默认动作，`Esc` 先清空输入再收起。
+- **影响与约束**：
+  - 三项均为 Should：全力实现，但不阻塞 V0.1 发布；各自先在 `poc/` 验证，通过后才进入正式模块。
+  - 开启「减少动态效果」时，墨晕退化为不透明度淡入，飞线退化为织岛结果态提示；开启「降低透明度」时墨晕使用实色。
+  - 飞线使用一个忽略鼠标事件的瞬态透明覆盖窗，存在时间不超过 `400 ms`，动画结束立即销毁，不构成常驻全屏层。
+  - 检索只在用户显式按下热键后让面板成为 Key 窗口，遵守暂停记录与雾隐状态，不建立额外的后台索引进程。
+  - ADR-018 的其余特色不因本条改变。「玉振水波」经 2026-11-24 裁决保持 Must（见 ADR-018 裁决补充）。
+- **验证依据**：`TC-SIG-01..03`（`TEST_PLAN.md`）。2026-11-21 起有 `poc/island-fusion` 的注入级自动化证据（[POC-FUSION 报告](../testing/reports/2026-11-21/POC-FUSION.md)）；真机手工与观感仍为 **未执行**，墨晕的掉帧代理指标未达「展开期间无掉帧」。 2026-11-22 用 Instruments 实测：`SIG-01` 的「展开期间无掉帧」**不达标**，但去掉墨晕后掉帧不变，原因是内容视图的创建而非墨晕（[掉帧实测报告](../testing/reports/2026-11-22/POC-FUSION-HITCHES.md)）。 维护者 2026-11-23 答复目视看不出卡，但所看实例是终端直接启动的、也未含检索结果列表，与测量条件不同（同一报告第 6 节）。

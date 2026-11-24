@@ -1,0 +1,118 @@
+{
+  "version": "batch01",
+  "patterns": [
+    {
+      "id": "plain-weave",
+      "title_zh": "平织",
+      "usage": "卡片填充、空状态背板",
+      "tile": "tile-xy",
+      "intrinsic": [
+        80,
+        80
+      ],
+      "default_layer_opacity": 0.65,
+      "svg_light": "pattern-plain-weave-light.svg",
+      "svg_dark": "pattern-plain-weave-dark.svg",
+      "png_scale": 2
+    },
+    {
+      "id": "bias-weave",
+      "title_zh": "斜织",
+      "usage": "工作流选区、细节材质边缘",
+      "tile": "tile-xy",
+      "intrinsic": [
+        96,
+        96
+      ],
+      "default_layer_opacity": 0.55,
+      "svg_light": "pattern-bias-weave-light.svg",
+      "svg_dark": "pattern-bias-weave-dark.svg",
+      "png_scale": 2
+    },
+    {
+      "id": "ruyi-cloud",
+      "title_zh": "如意云",
+      "usage": "空状态角落和帮助面板留白区",
+      "tile": "standalone",
+      "intrinsic": [
+        224,
+        110
+      ],
+      "default_layer_opacity": 0.85,
+      "svg_light": "pattern-ruyi-cloud-light.svg",
+      "svg_dark": "pattern-ruyi-cloud-dark.svg",
+      "png_scale": 2
+    },
+    {
+      "id": "cloud-scroll",
+      "title_zh": "卷云边",
+      "usage": "横向长卡片的底部装饰",
+      "tile": "tile-x",
+      "intrinsic": [
+        176,
+        42
+      ],
+      "default_layer_opacity": 0.65,
+      "svg_light": "pattern-cloud-scroll-light.svg",
+      "svg_dark": "pattern-cloud-scroll-dark.svg",
+      "png_scale": 2
+    },
+    {
+      "id": "water-ripple",
+      "title_zh": "平水纹",
+      "usage": "列表末端、低对比背景局部填充",
+      "tile": "tile-xy",
+      "intrinsic": [
+        160,
+        72
+      ],
+      "default_layer_opacity": 0.65,
+      "svg_light": "pattern-water-ripple-light.svg",
+      "svg_dark": "pattern-water-ripple-dark.svg",
+      "png_scale": 2
+    },
+    {
+      "id": "water-rings",
+      "title_zh": "回水环",
+      "usage": "空状态底部、成功反馈的静态装饰",
+      "tile": "standalone",
+      "intrinsic": [
+        220,
+        130
+      ],
+      "default_layer_opacity": 0.8,
+      "svg_light": "pattern-water-rings-light.svg",
+      "svg_dark": "pattern-water-rings-dark.svg",
+      "png_scale": 2
+    },
+    {
+      "id": "jade-corner",
+      "title_zh": "玉线角",
+      "usage": "面板单角的轻量定界",
+      "tile": "standalone",
+      "intrinsic": [
+        110,
+        110
+      ],
+      "default_layer_opacity": 0.78,
+      "svg_light": "pattern-jade-corner-light.svg",
+      "svg_dark": "pattern-jade-corner-dark.svg",
+      "png_scale": 2
+    },
+    {
+      "id": "thread-divider",
+      "title_zh": "织结分隔",
+      "usage": "章节和面板分隔线",
+      "tile": "standalone",
+      "intrinsic": [
+        264,
+        34
+      ],
+      "default_layer_opacity": 0.85,
+      "svg_light": "pattern-thread-divider-light.svg",
+      "svg_dark": "pattern-thread-divider-dark.svg",
+      "png_scale": 2
+    }
+  ],
+  "tiles": "tile-xy repeats x and y; tile-x repeats x only; standalone is not tiled"
+}

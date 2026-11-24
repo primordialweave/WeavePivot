@@ -1,26 +1,21 @@
-# POC-NOTCH manual acceptance checklist
+# POC-NOTCH — 真机手工验收检查单
 
-These are **planned checks**, not passes. Use the dated report for executed automated evidence. Record exact device/OS, screen frame/scale, starting state, numbered steps, actual outcome, sanitized evidence, defect and retest. Do not use incoming user data or upload desktop screenshots.
+> **说明**：下表列出需在真实物理设备与桌面环境核验的检查项；自动化注入测试证据见 [POC-NOTCH 实测报告](../../docs/testing/reports/POC-NOTCH-2026-11-17.md)，实机刘海贴合对齐复测记录见 `docs/testing/reports/2026-11-17/poc-notch-manual/`。未具备硬件或尚未手测的项目须如实保留为 **未执行（Not Run）**。
 
-| Case / linked requirement | Preconditions and executable steps | Expected | Manual status |
+| 用例编号（关联需求） | 前置条件与可执行操作步骤 | 预期结果 | 当前手工验证状态 |
 |---|---|---|---|
-| CORE-01 / CORE-01 | Launch with `open`, open the actual status menu, invoke both sizes, quit using menu | Native entry, no orphan Island panel/process | Not run |
-| CORE-02 / CORE-01 | Global shortcut register/conflict/remap | Conflict has alternative | Not run; no global shortcut in this slice |
-| ISL-01 / ISL-01 | Real notched internal display; inspect dormant/awake, menu items and both themes at available resolutions | Black fusion without obscuring critical system controls | Not run; geometry/window checks alone are supplemental |
-| ISL-02 / ISL-02 | Physical hover enter/leave 10 times; click to compact, Expand, Esc; click another app | Debounce, no missed hit region/activation, reversible state | Not run; injected 10-cycle checks are separate |
-| ISL-03 / ISL-01 | Real notch-free display; repeat entry/state path | Safe accessible capsule | Not run; only one notched display available |
-| ISL-04 / ISL-01/02 | Attach/detach external screen while each state is visible; change resolution/scale and pointer target | Safe reposition, no crash or stale UI | Not run; synthetic unit geometry is separate |
-| ISL-05 / ISL-01/02 | Enter/leave another app's fullscreen, switch Spaces, show Mission Control; test auto-hide menu bar | Placement/visibility explicit, menus usable, no focus theft | Not run |
-| ISL-SYS-01 / ISL-01/02 | Toggle Stage Manager; sleep/wake with panel/task active | Recoverable positioning and task/UI state | Not run |
-| ISL-06 / ISL-02 | Start synthetic task; Esc; type in another app until task completes; repeat while visible | Closing preserves task; hidden completion never expands or steals focus | Not run as physical interaction; native/injected checks separate |
-| ISL-DRAG-01 / ISL-02 | Drag the built-in synthetic label into panel; move outside/cancel; repeat while task completes; attempt unsupported synthetic type | Valid highlight, no collapse during drag, invalid type refused; no provider contents loaded | Not run |
-| ISL-ERR-01 / ISL-02 | Simulate failure; view Details; Esc twice | Error persists in in-memory history; child-first dismissal | Not run as physical interaction |
-| A11Y-01 / A11Y-01 | Invoke from keyboard-accessible menu, Tab/Shift-Tab, activate buttons, Esc | Every implemented action reachable; visible focus; key returned | Not run; injected window key route is supplemental |
-| A11Y-02 / A11Y-01 | Enable VoiceOver and repeat entry/task/dismissal; inspect labels/order | Native names/order and concise state feedback | Not run; label inspection is not VoiceOver acceptance |
-| A11Y-MOTION / A11Y-01 | With actual Reduce Motion on, invoke/expand/collapse during transitions | Immediate non-looping transitions; no animation while dragging | Not run; function branch only tested |
-| A11Y-VISUAL / A11Y-01 | Actual Reduce Transparency/increased contrast; light/dark; long English/Chinese labels and small safe viewport | Opaque fallback, readable controls and reachable scroll content | Not run |
-| SEC-01 / DATA-01 diagnostic scope | Review evidence/resources and quit; verify no clipboard/user-file/screenshot/network API usage | Only synthetic/local diagnostics, no retained incoming content or preference change | Source reviewed; user-data feature absent |
-| PERF-01 | Three independent launch/idle trials; then Instruments Time Profiler/Allocations/Energy Log/frame stability | Record sample count, median, GPU/wakeups/energy; budgets after review | CPU/RSS sampling executed in report; Instruments Not run |
-| DIST-POC / ADR-008 | Local ad-hoc launch; separately test sandbox, signed/notarized install on intended channel | Explicit entitlements/TCC/channel limits | Local bundle check only; sandbox/notarization Not run |
-
-An unavailable configuration is **Not run**, not a pass. If real notch integration fails, record a defect and request the maintainer's ADR fallback decision before M2 production promotion. Switching the PoC's "Test detached capsule" control is not approval of that production downgrade.
+| `TC-CORE-01` (`CORE-01`) | 通过 `open` 启动实验包，点击真实菜单栏图标切换紧凑/展开态并通过菜单退出 | 原生菜单响应正常，退出后无残留织岛面板或进程 | 待完整手测（自动化冒烟已通过） |
+| `TC-CORE-02` (`CORE-02`) | 全局快捷键注册、冲突提示与重绑 | 冲突时提供清晰替代入口 | 未执行（本隔离包不含全局热键，于 M2 实现） |
+| `TC-ISL-01` (`ISL-01`) | 内置刘海屏目视检查静默/悬停态、菜单栏文字及不同分辨率浅/深色表现 | 纯黑平顶圆底无痕融合，无裂缝与凸出，不遮挡系统菜单 | **静默外观贴合已实机确认通过**；多分辨率与悬停视觉确认收尾中 |
+| `TC-ISL-02` (`ISL-02`) | 真实鼠标悬停进出 10 次；点击轻量展开、完整展开、按 `Esc`、点击外部应用收起 | 防抖准确，命中区域连贯，状态可逆切换 | 待手测复核（注入 10 轮循环已通过） |
+| `TC-ISL-03` (`ISL-01`) | 真实无刘海外接显示器重复唤起与状态切换流程 | 自动切换安全顶部胶囊，交互一致 | 未执行（当前测试机暂无外接无刘海显示器） |
+| `TC-ISL-04` (`ISL-01/02`) | 各状态可见时热插拔外接屏、修改分辨率/缩放与指针所在屏幕 | 安全重定位，无崩溃或残影 | 未执行（合成几何单元测试已通过） |
+| `TC-ISL-05` (`ISL-01/02`) | 进入/退出其他应用全屏、切换 Spaces、打开调度中心、开启自动隐藏菜单栏 | 显隐与定位明确，菜单可用，不抢占焦点 | 未执行 |
+| `TC-ISL-SYS` (`ISL-01/02`) | 切换台前调度（Stage Manager）；携带展开面板或运行任务睡眠再唤醒 | 唤醒后坐标与任务状态正常恢复 | 未执行 |
+| `TC-ISL-06` (`ISL-02/03`) | 启动合成后台任务后按 `Esc` 收起，在其他编辑器持续打字直至任务完成 | 收起不取消任务；静默完成绝不展开或抢夺打字焦点 | 待物理打字手测（原生快照比对已通过） |
+| `TC-ISL-DRAG` (`ISL-02`) | 将内置合成测试标签拖入面板、拖出取消、尝试不支持类型 | 合法类型高亮且抑制自动收起，非法类型拒绝且不读取隐私载荷 | 未执行 |
+| `TC-ISL-ERR` (`ISL-02`) | 触发模拟失败，查看详情并连续按两次 `Esc` | 错误保留在内存历史中，按先子层后面板顺序关闭 | 未执行 |
+| `TC-A11Y-01` (`A11Y-01`) | 纯键盘通过菜单唤起，`Tab`/`Shift-Tab` 切换焦点、激活按钮并按 `Esc` 返回 | 全部按钮键盘可达，焦点环清晰，退出后归还焦点 | 未执行（窗口键盘事件注入路由已通过） |
+| `TC-A11Y-02` (`A11Y-01`) | 开启真实 VoiceOver、减少动态效果、降低透明度与增加对比度检查全流程 | 朗读顺序合理，动画降级无循环，高对比实底清晰可读 | 未执行（代码降级分支单元测试已通过） |
+| `TC-SEC-01` (`DATA-01`) | 审查日志与源码并退出 | 零剪贴板/截图/用户文件/网络调用，零敏感标识符落盘 | **源码与产物审查已通过** |
+| `TC-PERF-01` | 3 轮独立启动空闲采样，后续配合 Instruments 剖析 | 记录中位数与唤醒开销 | 短时 CPU/RSS 采样已完成；Instruments 待 M2/M5 执行 |

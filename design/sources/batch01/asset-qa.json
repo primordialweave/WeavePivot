@@ -1,0 +1,54 @@
+{
+  "icons": 8,
+  "native_mappings": 30,
+  "icon_render_pixels": [
+    16,
+    20,
+    24,
+    40
+  ],
+  "pattern_motifs": 8,
+  "replicated_tile_seams": {
+    "plain-weave-light": {
+      "x_wrap_alpha_delta": 0,
+      "y_wrap_alpha_delta": 0,
+      "tile_axes": "xy"
+    },
+    "plain-weave-dark": {
+      "x_wrap_alpha_delta": 0,
+      "y_wrap_alpha_delta": 0,
+      "tile_axes": "xy"
+    },
+    "bias-weave-light": {
+      "x_wrap_alpha_delta": 3,
+      "y_wrap_alpha_delta": 0,
+      "tile_axes": "xy"
+    },
+    "bias-weave-dark": {
+      "x_wrap_alpha_delta": 3,
+      "y_wrap_alpha_delta": 0,
+      "tile_axes": "xy"
+    },
+    "cloud-scroll-light": {
+      "x_wrap_alpha_delta": 0,
+      "y_wrap_alpha_delta": 0,
+      "tile_axes": "x"
+    },
+    "cloud-scroll-dark": {
+      "x_wrap_alpha_delta": 0,
+      "y_wrap_alpha_delta": 0,
+      "tile_axes": "x"
+    },
+    "water-ripple-light": {
+      "x_wrap_alpha_delta": 0,
+      "y_wrap_alpha_delta": 0,
+      "tile_axes": "xy"
+    },
+    "water-ripple-dark": {
+      "x_wrap_alpha_delta": 0,
+      "y_wrap_alpha_delta": 0,
+      "tile_axes": "xy"
+    }
+  },
+  "xcode_or_macos_test": "not run"
+}

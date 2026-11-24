@@ -1,0 +1,350 @@
+{
+  "version": "batch01",
+  "native": [
+    {
+      "id": "clipboard-history",
+      "module": "剪贴板",
+      "label_zh": "历史",
+      "kind": "system-symbol",
+      "system_name": "clock.arrow.circlepath",
+      "fallback_system_name": "clock",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "clipboard-copy",
+      "module": "剪贴板",
+      "label_zh": "复制",
+      "kind": "system-symbol",
+      "system_name": "doc.on.doc",
+      "fallback_system_name": "doc",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "clipboard-paste",
+      "module": "剪贴板",
+      "label_zh": "粘贴",
+      "kind": "system-symbol",
+      "system_name": "doc.on.clipboard",
+      "fallback_system_name": "doc",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "clipboard-search",
+      "module": "剪贴板",
+      "label_zh": "搜索",
+      "kind": "system-symbol",
+      "system_name": "magnifyingglass",
+      "fallback_system_name": "list.bullet",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "clipboard-pin",
+      "module": "剪贴板",
+      "label_zh": "固定条目",
+      "kind": "system-symbol",
+      "system_name": "pin",
+      "fallback_system_name": "star",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "clipboard-clear",
+      "module": "剪贴板",
+      "label_zh": "删除或清空",
+      "kind": "system-symbol",
+      "system_name": "trash",
+      "fallback_system_name": "minus.circle",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "capture-start",
+      "module": "截图",
+      "label_zh": "开始截图",
+      "kind": "system-symbol",
+      "system_name": "camera",
+      "fallback_system_name": "photo",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "capture-region",
+      "module": "截图",
+      "label_zh": "选取区域",
+      "kind": "system-symbol",
+      "system_name": "viewfinder",
+      "fallback_system_name": "crop",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "capture-window",
+      "module": "截图",
+      "label_zh": "截取窗口",
+      "kind": "system-symbol",
+      "system_name": "macwindow",
+      "fallback_system_name": "rectangle",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "capture-preview",
+      "module": "截图",
+      "label_zh": "预览截图",
+      "kind": "system-symbol",
+      "system_name": "eye",
+      "fallback_system_name": "photo",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "capture-annotate",
+      "module": "截图",
+      "label_zh": "标注",
+      "kind": "system-symbol",
+      "system_name": "pencil.tip",
+      "fallback_system_name": "pencil",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "capture-extract-text",
+      "module": "截图",
+      "label_zh": "提取图中文字",
+      "kind": "system-symbol",
+      "system_name": "text.viewfinder",
+      "fallback_system_name": "text.alignleft",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "archive-browse",
+      "module": "压缩归档",
+      "label_zh": "归档浏览",
+      "kind": "system-symbol",
+      "system_name": "archivebox",
+      "fallback_system_name": "folder",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "archive-compress",
+      "module": "压缩归档",
+      "label_zh": "生成压缩包",
+      "kind": "system-symbol",
+      "system_name": "doc.zipper",
+      "fallback_system_name": "archivebox",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "archive-extract",
+      "module": "压缩归档",
+      "label_zh": "解压到目录",
+      "kind": "system-symbol",
+      "system_name": "arrow.down.to.line",
+      "fallback_system_name": "arrow.down",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "archive-destination",
+      "module": "压缩归档",
+      "label_zh": "选择目标目录",
+      "kind": "system-symbol",
+      "system_name": "folder",
+      "fallback_system_name": "doc",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "archive-encrypted",
+      "module": "压缩归档",
+      "label_zh": "加密归档",
+      "kind": "system-symbol",
+      "system_name": "lock",
+      "fallback_system_name": "exclamationmark.circle",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "file-open",
+      "module": "文件",
+      "label_zh": "文件",
+      "kind": "system-symbol",
+      "system_name": "doc",
+      "fallback_system_name": "doc",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "file-folder",
+      "module": "文件",
+      "label_zh": "文件夹",
+      "kind": "system-symbol",
+      "system_name": "folder",
+      "fallback_system_name": "doc",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "file-import",
+      "module": "文件",
+      "label_zh": "导入至当前模块",
+      "kind": "system-symbol",
+      "system_name": "square.and.arrow.down",
+      "fallback_system_name": "arrow.down",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "file-export",
+      "module": "文件",
+      "label_zh": "导出",
+      "kind": "system-symbol",
+      "system_name": "square.and.arrow.up",
+      "fallback_system_name": "arrow.up",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "file-reveal",
+      "module": "文件",
+      "label_zh": "在 Finder 中显示",
+      "kind": "system-symbol",
+      "system_name": "arrow.up.right.square",
+      "fallback_system_name": "folder",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "file-link",
+      "module": "文件",
+      "label_zh": "链接",
+      "kind": "system-symbol",
+      "system_name": "link",
+      "fallback_system_name": "doc",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "flow-start",
+      "module": "工作流",
+      "label_zh": "开始执行",
+      "kind": "system-symbol",
+      "system_name": "play.fill",
+      "fallback_system_name": "play",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "flow-pause",
+      "module": "工作流",
+      "label_zh": "暂停",
+      "kind": "system-symbol",
+      "system_name": "pause.fill",
+      "fallback_system_name": "pause",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "flow-stop",
+      "module": "工作流",
+      "label_zh": "停止",
+      "kind": "system-symbol",
+      "system_name": "stop.fill",
+      "fallback_system_name": "stop",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "flow-repeat",
+      "module": "工作流",
+      "label_zh": "重新执行",
+      "kind": "system-symbol",
+      "system_name": "arrow.clockwise",
+      "fallback_system_name": "arrow.right",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "flow-add-step",
+      "module": "工作流",
+      "label_zh": "新增步骤",
+      "kind": "system-symbol",
+      "system_name": "plus.circle",
+      "fallback_system_name": "plus",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "flow-success",
+      "module": "工作流",
+      "label_zh": "执行成功",
+      "kind": "system-symbol",
+      "system_name": "checkmark.circle",
+      "fallback_system_name": "checkmark",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "flow-failure",
+      "module": "工作流",
+      "label_zh": "失败或需处理",
+      "kind": "system-symbol",
+      "system_name": "exclamationmark.triangle",
+      "fallback_system_name": "exclamationmark.circle",
+      "secondary_fallback": "circle"
+    }
+  ],
+  "feature": [
+    {
+      "id": "island-hub",
+      "label_zh": "织岛",
+      "role": "织岛入口与导航标识",
+      "kind": "xcasset-template",
+      "asset_name": "wp-icon-island-hub",
+      "fallback_system_name": "rectangle",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "weave-desk",
+      "label_zh": "织台",
+      "role": "织台工作区入口",
+      "kind": "xcasset-template",
+      "asset_name": "wp-icon-weave-desk",
+      "fallback_system_name": "rectangle.split.2x1",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "weave-flow",
+      "label_zh": "织流",
+      "role": "织流工作流入口",
+      "kind": "xcasset-template",
+      "asset_name": "wp-icon-weave-flow",
+      "fallback_system_name": "arrow.triangle.branch",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "quick-collect",
+      "label_zh": "收入织台",
+      "role": "将当前选中内容收入织台",
+      "kind": "xcasset-template",
+      "asset_name": "wp-icon-quick-collect",
+      "fallback_system_name": "tray.and.arrow.down",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "capture-to-desk",
+      "label_zh": "截图入台",
+      "role": "截图后直接送入织台",
+      "kind": "xcasset-template",
+      "asset_name": "wp-icon-capture-to-desk",
+      "fallback_system_name": "viewfinder",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "clipboard-to-flow",
+      "label_zh": "剪贴送入织流",
+      "role": "从选中的剪贴板条目发送到织流",
+      "kind": "xcasset-template",
+      "asset_name": "wp-icon-clipboard-to-flow",
+      "fallback_system_name": "doc.on.clipboard",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "flow-presets",
+      "label_zh": "织流预设",
+      "role": "已有织流预设与模板",
+      "kind": "xcasset-template",
+      "asset_name": "wp-icon-flow-presets",
+      "fallback_system_name": "list.bullet.rectangle",
+      "secondary_fallback": "circle"
+    },
+    {
+      "id": "flow-results",
+      "label_zh": "织流结果",
+      "role": "查看已完成的织流产出",
+      "kind": "xcasset-template",
+      "asset_name": "wp-icon-flow-results",
+      "fallback_system_name": "checkmark.circle",
+      "secondary_fallback": "circle"
+    }
+  ],
+  "system_names": "Validate by NSImage(systemSymbolName:) on target macOS. The mapping does not ship Apple artwork."
+}

@@ -1,0 +1,288 @@
+{
+  "records": [
+    {
+      "out": "assets/backgrounds/interface/background-ink-wash-light-wide.png",
+      "file_size_bytes": 1570360,
+      "text_contrast_min": 10.0,
+      "text_contrast_p05": 10.19
+    },
+    {
+      "out": "assets/backgrounds/interface/background-ink-wash-light-wide.webp",
+      "file_size_bytes": 16718,
+      "text_contrast_min": 10.11,
+      "text_contrast_p05": 10.2
+    },
+    {
+      "out": "assets/backgrounds/interface/background-ink-wash-light-window.png",
+      "file_size_bytes": 997587,
+      "text_contrast_min": 10.02,
+      "text_contrast_p05": 10.19
+    },
+    {
+      "out": "assets/backgrounds/interface/background-ink-wash-light-window.webp",
+      "file_size_bytes": 10606,
+      "text_contrast_min": 10.11,
+      "text_contrast_p05": 10.2
+    },
+    {
+      "out": "assets/backgrounds/interface/background-ink-wash-light-card.png",
+      "file_size_bytes": 321115,
+      "text_contrast_min": 10.08,
+      "text_contrast_p05": 10.2
+    },
+    {
+      "out": "assets/backgrounds/interface/background-ink-wash-light-card.webp",
+      "file_size_bytes": 4330,
+      "text_contrast_min": 10.11,
+      "text_contrast_p05": 10.2
+    },
+    {
+      "out": "assets/backgrounds/interface/background-ink-wash-dark-wide.png",
+      "file_size_bytes": 1815570,
+      "text_contrast_min": 8.09,
+      "text_contrast_p05": 8.85
+    },
+    {
+      "out": "assets/backgrounds/interface/background-ink-wash-dark-wide.webp",
+      "file_size_bytes": 27246,
+      "text_contrast_min": 8.36,
+      "text_contrast_p05": 8.85
+    },
+    {
+      "out": "assets/backgrounds/interface/background-ink-wash-dark-window.png",
+      "file_size_bytes": 1189175,
+      "text_contrast_min": 8.2,
+      "text_contrast_p05": 8.96
+    },
+    {
+      "out": "assets/backgrounds/interface/background-ink-wash-dark-window.webp",
+      "file_size_bytes": 15614,
+      "text_contrast_min": 8.41,
+      "text_contrast_p05": 8.99
+    },
+    {
+      "out": "assets/backgrounds/interface/background-ink-wash-dark-card.png",
+      "file_size_bytes": 415899,
+      "text_contrast_min": 8.23,
+      "text_contrast_p05": 8.96
+    },
+    {
+      "out": "assets/backgrounds/interface/background-ink-wash-dark-card.webp",
+      "file_size_bytes": 6216,
+      "text_contrast_min": 8.44,
+      "text_contrast_p05": 8.99
+    },
+    {
+      "out": "assets/backgrounds/interface/background-bamboo-light-wide.png",
+      "file_size_bytes": 1742661,
+      "text_contrast_min": 6.42,
+      "text_contrast_p05": 9.76
+    },
+    {
+      "out": "assets/backgrounds/interface/background-bamboo-light-wide.webp",
+      "file_size_bytes": 27438,
+      "text_contrast_min": 6.61,
+      "text_contrast_p05": 9.82
+    },
+    {
+      "out": "assets/backgrounds/interface/background-bamboo-light-window.png",
+      "file_size_bytes": 1152664,
+      "text_contrast_min": 6.64,
+      "text_contrast_p05": 9.76
+    },
+    {
+      "out": "assets/backgrounds/interface/background-bamboo-light-window.webp",
+      "file_size_bytes": 20046,
+      "text_contrast_min": 6.65,
+      "text_contrast_p05": 9.82
+    },
+    {
+      "out": "assets/backgrounds/interface/background-bamboo-light-card.png",
+      "file_size_bytes": 402817,
+      "text_contrast_min": 6.07,
+      "text_contrast_p05": 9.78
+    },
+    {
+      "out": "assets/backgrounds/interface/background-bamboo-light-card.webp",
+      "file_size_bytes": 8642,
+      "text_contrast_min": 6.1,
+      "text_contrast_p05": 9.82
+    },
+    {
+      "out": "assets/backgrounds/interface/background-bamboo-dark-wide.png",
+      "file_size_bytes": 1987809,
+      "text_contrast_min": 8.41,
+      "text_contrast_p05": 9.23
+    },
+    {
+      "out": "assets/backgrounds/interface/background-bamboo-dark-wide.webp",
+      "file_size_bytes": 25780,
+      "text_contrast_min": 8.81,
+      "text_contrast_p05": 9.29
+    },
+    {
+      "out": "assets/backgrounds/interface/background-bamboo-dark-window.png",
+      "file_size_bytes": 1319688,
+      "text_contrast_min": 8.43,
+      "text_contrast_p05": 9.24
+    },
+    {
+      "out": "assets/backgrounds/interface/background-bamboo-dark-window.webp",
+      "file_size_bytes": 15684,
+      "text_contrast_min": 8.71,
+      "text_contrast_p05": 9.29
+    },
+    {
+      "out": "assets/backgrounds/interface/background-bamboo-dark-card.png",
+      "file_size_bytes": 461107,
+      "text_contrast_min": 8.57,
+      "text_contrast_p05": 9.25
+    },
+    {
+      "out": "assets/backgrounds/interface/background-bamboo-dark-card.webp",
+      "file_size_bytes": 5732,
+      "text_contrast_min": 8.85,
+      "text_contrast_p05": 9.29
+    },
+    {
+      "out": "assets/backgrounds/interface/background-celadon-light-wide.png",
+      "file_size_bytes": 1772613,
+      "text_contrast_min": 9.04,
+      "text_contrast_p05": 9.77
+    },
+    {
+      "out": "assets/backgrounds/interface/background-celadon-light-wide.webp",
+      "file_size_bytes": 19034,
+      "text_contrast_min": 9.11,
+      "text_contrast_p05": 9.81
+    },
+    {
+      "out": "assets/backgrounds/interface/background-celadon-light-window.png",
+      "file_size_bytes": 1162096,
+      "text_contrast_min": 8.98,
+      "text_contrast_p05": 9.68
+    },
+    {
+      "out": "assets/backgrounds/interface/background-celadon-light-window.webp",
+      "file_size_bytes": 12740,
+      "text_contrast_min": 9.17,
+      "text_contrast_p05": 9.7
+    },
+    {
+      "out": "assets/backgrounds/interface/background-celadon-light-card.png",
+      "file_size_bytes": 402685,
+      "text_contrast_min": 9.01,
+      "text_contrast_p05": 9.57
+    },
+    {
+      "out": "assets/backgrounds/interface/background-celadon-light-card.webp",
+      "file_size_bytes": 6298,
+      "text_contrast_min": 9.17,
+      "text_contrast_p05": 9.57
+    },
+    {
+      "out": "assets/backgrounds/interface/background-celadon-dark-wide.png",
+      "file_size_bytes": 1649757,
+      "text_contrast_min": 10.44,
+      "text_contrast_p05": 10.87
+    },
+    {
+      "out": "assets/backgrounds/interface/background-celadon-dark-wide.webp",
+      "file_size_bytes": 21346,
+      "text_contrast_min": 10.62,
+      "text_contrast_p05": 10.78
+    },
+    {
+      "out": "assets/backgrounds/interface/background-celadon-dark-window.png",
+      "file_size_bytes": 1062220,
+      "text_contrast_min": 10.43,
+      "text_contrast_p05": 10.88
+    },
+    {
+      "out": "assets/backgrounds/interface/background-celadon-dark-window.webp",
+      "file_size_bytes": 14172,
+      "text_contrast_min": 10.53,
+      "text_contrast_p05": 10.89
+    },
+    {
+      "out": "assets/backgrounds/interface/background-celadon-dark-card.png",
+      "file_size_bytes": 369413,
+      "text_contrast_min": 10.57,
+      "text_contrast_p05": 10.87
+    },
+    {
+      "out": "assets/backgrounds/interface/background-celadon-dark-card.webp",
+      "file_size_bytes": 6242,
+      "text_contrast_min": 10.62,
+      "text_contrast_p05": 10.75
+    }
+  ],
+  "tile_seams": {
+    "jade-vein-light": {
+      "wrap_step_to_interior_step_yx": [
+        0.937,
+        1.006
+      ],
+      "file_alpha_range": [
+        0,
+        55
+      ],
+      "webp_png_pixel_equal": true
+    },
+    "jade-vein-dark": {
+      "wrap_step_to_interior_step_yx": [
+        0.937,
+        1.006
+      ],
+      "file_alpha_range": [
+        0,
+        49
+      ],
+      "webp_png_pixel_equal": true
+    },
+    "paper-fibre-light": {
+      "wrap_step_to_interior_step_yx": [
+        0.956,
+        1.025
+      ],
+      "file_alpha_range": [
+        0,
+        45
+      ],
+      "webp_png_pixel_equal": true
+    },
+    "paper-fibre-dark": {
+      "wrap_step_to_interior_step_yx": [
+        0.956,
+        1.025
+      ],
+      "file_alpha_range": [
+        0,
+        41
+      ],
+      "webp_png_pixel_equal": true
+    },
+    "micro-grain-light": {
+      "wrap_step_to_interior_step_yx": [
+        1.007,
+        1.0
+      ],
+      "file_alpha_range": [
+        0,
+        31
+      ],
+      "webp_png_pixel_equal": true
+    },
+    "micro-grain-dark": {
+      "wrap_step_to_interior_step_yx": [
+        1.007,
+        1.0
+      ],
+      "file_alpha_range": [
+        0,
+        27
+      ],
+      "webp_png_pixel_equal": true
+    }
+  }
+}

@@ -1,0 +1,78 @@
+Building for debugging...
+[3 / 18] FusionDomain
+[5 / 19] FusionDomain
+[8 / 11] IslandFusionPoC-product
+[10 / 13] IslandFusionPoC-product
+[12 / 14] IslandFusionPoC-product
+[14 / 16] IslandFusionPoC-product
+Build complete! (1.69秒)
+Test Suite 'All tests' started at 2026-11-21 02:02:44.796.
+Test Suite 'FusionDomainTests.xctest' started at 2026-11-21 02:02:44.797.
+Test Suite 'FusionGeometryTests' started at 2026-11-21 02:02:44.797.
+Test Case '-[FusionDomainTests.FusionGeometryTests testCameraGapNeedsBothAuxiliaryAreas]' started.
+Test Case '-[FusionDomainTests.FusionGeometryTests testCameraGapNeedsBothAuxiliaryAreas]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.FusionGeometryTests testEveryFusedStateSharesOneCanvasAnchoredToTheScreenTop]' started.
+Test Case '-[FusionDomainTests.FusionGeometryTests testEveryFusedStateSharesOneCanvasAnchoredToTheScreenTop]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.FusionGeometryTests testForcedDetachedOnANotchedScreenStaysBelowTheSafeArea]' started.
+Test Case '-[FusionDomainTests.FusionGeometryTests testForcedDetachedOnANotchedScreenStaysBelowTheSafeArea]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.FusionGeometryTests testFusedSizesFollowTheIslandSpec]' started.
+Test Case '-[FusionDomainTests.FusionGeometryTests testFusedSizesFollowTheIslandSpec]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.FusionGeometryTests testMenuBarOcclusionIsZeroAtRestAndMeasuredWhenOpen]' started.
+Test Case '-[FusionDomainTests.FusionGeometryTests testMenuBarOcclusionIsZeroAtRestAndMeasuredWhenOpen]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.FusionGeometryTests testNotchFreeScreenGetsACapsuleBelowTheMenuBar]' started.
+Test Case '-[FusionDomainTests.FusionGeometryTests testNotchFreeScreenGetsACapsuleBelowTheMenuBar]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.FusionGeometryTests testPointerSamplingSchedule]' started.
+Test Case '-[FusionDomainTests.FusionGeometryTests testPointerSamplingSchedule]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.FusionGeometryTests testPointerZones]' started.
+Test Case '-[FusionDomainTests.FusionGeometryTests testPointerZones]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.FusionGeometryTests testRawNegativeAndNonFiniteSizesAreRejected]' started.
+Test Case '-[FusionDomainTests.FusionGeometryTests testRawNegativeAndNonFiniteSizesAreRejected]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.FusionGeometryTests testScreenTooSmallForTheCanvasIsRefused]' started.
+Test Case '-[FusionDomainTests.FusionGeometryTests testScreenTooSmallForTheCanvasIsRefused]' passed (0.000 seconds).
+Test Suite 'FusionGeometryTests' passed at 2026-11-21 02:02:44.799.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'IslandReducerTests' started at 2026-11-21 02:02:44.799.
+Test Case '-[FusionDomainTests.IslandReducerTests testArrivingAssetNeverInterruptsTypingAndReleasesKeyOtherwise]' started.
+Test Case '-[FusionDomainTests.IslandReducerTests testArrivingAssetNeverInterruptsTypingAndReleasesKeyOtherwise]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.IslandReducerTests testClickHoldsKeyForEscapeButDoesNotStartSearch]' started.
+Test Case '-[FusionDomainTests.IslandReducerTests testClickHoldsKeyForEscapeButDoesNotStartSearch]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.IslandReducerTests testEscapeClearsBeforeItCollapses]' started.
+Test Case '-[FusionDomainTests.IslandReducerTests testEscapeClearsBeforeItCollapses]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.IslandReducerTests testFailureOnlySurfacesWhileVisibleAndMustBeDismissed]' started.
+Test Case '-[FusionDomainTests.IslandReducerTests testFailureOnlySurfacesWhileVisibleAndMustBeDismissed]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.IslandReducerTests testHotkeyOpensTypingAndTogglesClosed]' started.
+Test Case '-[FusionDomainTests.IslandReducerTests testHotkeyOpensTypingAndTogglesClosed]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.IslandReducerTests testHoverAloneNeverTakesTheKeyboard]' started.
+Test Case '-[FusionDomainTests.IslandReducerTests testHoverAloneNeverTakesTheKeyboard]' passed (0.000 seconds).
+Test Suite 'IslandReducerTests' passed at 2026-11-21 02:02:44.800.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'SearchTests' started at 2026-11-21 02:02:44.800.
+Test Case '-[FusionDomainTests.SearchTests testEmptyQueryReturnsNothing]' started.
+Test Case '-[FusionDomainTests.SearchTests testEmptyQueryReturnsNothing]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.SearchTests testGroupsOrderLimitAndFolding]' started.
+Test Case '-[FusionDomainTests.SearchTests testGroupsOrderLimitAndFolding]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.SearchTests testMistShieldHidesContentButKeepsCommands]' started.
+Test Case '-[FusionDomainTests.SearchTests testMistShieldHidesContentButKeepsCommands]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.SearchTests testSessionEscapeSelectionAndSubmit]' started.
+Test Case '-[FusionDomainTests.SearchTests testSessionEscapeSelectionAndSubmit]' passed (0.000 seconds).
+Test Suite 'SearchTests' passed at 2026-11-21 02:02:44.801.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'SignatureTests' started at 2026-11-21 02:02:44.801.
+Test Case '-[FusionDomainTests.SignatureTests testFlightOnlyForDeliberateSameDisplayActions]' started.
+Test Case '-[FusionDomainTests.SignatureTests testFlightOnlyForDeliberateSameDisplayActions]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.SignatureTests testFlightPathEndpointsAndShrink]' started.
+Test Case '-[FusionDomainTests.SignatureTests testFlightPathEndpointsAndShrink]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.SignatureTests testInkBloomSettlesAndRespectsReduceMotion]' started.
+Test Case '-[FusionDomainTests.SignatureTests testInkBloomSettlesAndRespectsReduceMotion]' passed (0.000 seconds).
+Test Case '-[FusionDomainTests.SignatureTests testInkDropsStayBelowTheNeck]' started.
+Test Case '-[FusionDomainTests.SignatureTests testInkDropsStayBelowTheNeck]' passed (0.000 seconds).
+Test Suite 'SignatureTests' passed at 2026-11-21 02:02:44.802.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'FusionDomainTests.xctest' passed at 2026-11-21 02:02:44.802.
+	 Executed 24 tests, with 0 failures (0 unexpected) in 0.003 (0.005) seconds
+Test Suite 'All tests' passed at 2026-11-21 02:02:44.802.
+	 Executed 24 tests, with 0 failures (0 unexpected) in 0.003 (0.006) seconds
+􀟈  Test run started.
+􀄵  Testing Library Version: 2403
+􀄵  Target Platform: arm64e-apple-macos14.0
+􁁛  Test run with 0 tests in 0 suites passed after 0.001 seconds.

@@ -1,0 +1,10 @@
+Building for production...
+[3 / 10] NotchDomain
+[5 / 11] NotchDomain
+[10 / 11] NotchWindowPoC-product
+[11 / 12] NotchWindowPoC-product
+[14 / 16] NotchWindowPoC-product
+[15 / 16] NotchWindowPoC-product
+Build complete! (3.20秒)
+<REPO>/poc/notch-window/output/NotchWindowPoC.app
+<REPO>/poc/notch-window/output/NotchWindowPoC.app: replacing existing signature

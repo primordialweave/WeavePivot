@@ -1,89 +1,48 @@
-# WeavePivot — Technical Feasibility and PoC Plan V1.1
-> 2026-11-17 | Status: isolated notch/clipboard/self-process capture evidence recorded; overall hardware/privacy/system-state feasibility remains **not verified**.
+# 织枢 WeavePivot — 技术可行性评估与 PoC 验证规划 V2.0 正式定稿
 
-## 1. Purpose
-Validate platform-sensitive behavior before committing to production implementation. A conceptual screenshot does not prove API support. Record exact macOS version, hardware model, display topology, app sandbox mode and signing configuration for each experiment.
+> **文档版本**：V2.0 正式定稿 · **最后更新**：2026-11-18 · **目标系统基线**：macOS 26.0+（当前实测机：MacBook Pro M4 Pro，macOS 27.0.1，Xcode 27.2）
+> **状态总览**：M0 原生壳层及 M1a（刘海窗口）、M1b（剪贴板与缓存）、M1c（区域截图）三大隔离实验均已完成代码实现、自动化自检与实机关键路径探路；本文档汇总风险台账、已获验证的工程事实与剩余人工验收边界。
 
-## 2. Risk register
-| ID | Area | Risk | Severity | PoC | Fallback |
+---
+
+## 1. 平台技术风险登记册（Risk Register R1–R7）
+
+| 风险 ID | 领域 | 核心风险描述 | 等级 | 关联实验 | 当前验证进展与定稿应对方案 |
 |---|---|---|---|---|---|
-| R1 | Notch overlay | Incorrect placement or menu bar occlusion | High | POC-NOTCH | detached top capsule |
-| R2 | Spaces/fullscreen | panel disappears or steals focus | High | POC-NOTCH | menu bar/shortcut window |
-| R3 | Clipboard | polling energy cost, privacy behavior | High | POC-CLIP | lower frequency/manual capture |
-| R4 | Capture | permission, Retina coordinates, multi-display | High | POC-CAP | native system screenshot handoff |
-| R5 | Dock previews | unsupported window metadata or consent | High | POC-DOCK | app switcher without thumbnails |
-| R6 | Sandbox | bookmarks/drag-export limitations | Medium | POC-FILES | explicit import/export |
-| R7 | Distribution | Developer ID vs MAS restrictions | High | POC-DIST | supported channel split |
+| **R1** | 刘海光学贴合 | 坐标偏移产生亮缝、圆角漏边、半点坐标凸出或遮挡菜单栏 | 高 | `POC-NOTCH` | **已攻克静默态几何机制；全状态顶边融合仅有注入级证据（2026-11-21）**：通过双侧辅助顶区校验缺口、`NotchRestingShape` 平顶圆底、整数外框 + 精确半点内容遮罩消除裂缝与 0.5pt 凸出；无刘海屏自动降级顶部胶囊。ADR-004/017 的展开态顶边锚定、固定画布透明面板与动态鼠标穿透开关已在 `poc/island-fusion` 通过注入式自检（[POC-FUSION 报告](../testing/reports/2026-11-21/POC-FUSION.md)）；真实点击穿透、目视贴合与外接屏**未执行**。实测展开态每侧盖住菜单栏 `177.5 pt`，维护者 2026-11-23 裁决接受（ADR-004 裁决补充） |
+| **R2** | 多空间/全屏/焦点 | 切换 Spaces 面板丢失、后台任务完成抢占打字焦点 | 高 | `POC-NOTCH` | **状态机已解耦验证**：非激活 `NSPanel` + 代次令牌定时器已通过注入测试；全屏与多显示器物理插拔列入 M2 集成人工矩阵 |
+| **R3** | 剪贴板能耗与格式 | 高频轮询耗电、多表示含空字节导致误丢条目、macOS 粘贴板隐私提示 | 高 | `POC-CLIP` | **已完成能耗基线并定位关键坑点**：自适应退避（空闲 1.6s 零正文读取，CPU 中位数 `0.021%`）；发现单表示失败未回退问题，已写入 ADR-013 在 M3 强制实现多表示容错回退；macOS 26 原生支持 `accessBehavior` 查询 |
+| **R4** | 区域截图与多屏 | ScreenCaptureKit 点与像素混算偏移、权限拒绝或运行中撤回导致崩溃 | 高 | `POC-CAP` | **已验证 2x 精确四象限裁剪**：明确 `sourceRect` 用点、输出尺寸乘 `pointPixelScale`、校验原始负宽高；真实桌面交互与撤权恢复列入 M4 实机必测项 |
+| **R5** | 窗口预览（V0.2） | 最小化/受保护窗口缩略图受限及 TCC 授权门槛高 | 中 | `POC-DOCK` | **隔离延后至 V0.2 前置评估**：不阻塞 V0.1；绝不侵入或替换系统 Dock |
+| **R6** | 外部文件引用 | 外部文件移动、重命名或外接盘断开导致失效 | 中 | M3/M4 集成 | 采用独立分发（ADR-008）免除强制沙盒摩擦，配合 Bookmark 解析与「源文件不可访问」重定位 UI |
+| **R7** | 签名公证与分发 | Developer ID 强化运行时权限配置不当导致公证失败或拦截 | 高 | M5 发布前验证 | 已锁定 Developer ID + Hardened Runtime + `notarytool` 公证路线，杜绝测试态调试权限混入正式包 |
 
-## 3. POC-NOTCH
-Build minimal AppKit NSPanel with SwiftUI content, no feature services. Exercise dormant/hover/compact/expanded states. Detect screen frames and safe insets; use screen coordinate conversion and backingScaleFactor. Compare notch MacBook and notch-free monitor. Test external monitor hot-plug, Spaces, full-screen, auto-hide menu bar, menu extras, Stage Manager, sleep/wake, keyboard focus and mouse tracking. Never use private notch geometry APIs.
+---
 
-**Pass:** can display and dismiss without hiding critical menu bar UI, focus theft, hit-test gaps or crashes on target configurations. **Conditional:** fallback capsule required on some configurations. **Fail:** cannot reliably place or interact; ship detached capsule only.
+## 2. 三大先行 PoC 核心实测结论与技术沉淀
 
-## 4. POC-CLIP
-Observe NSPasteboard changeCount with adaptive polling. Test text, RTF, HTML, images, URLs and file URLs; repeated copies; rapid changes; large payloads; locked/sensitive source applications; application exclusion; pause and clear. Inspect current macOS pasteboard privacy prompts/indicators, without bypassing them.
+### 2.1 `POC-NOTCH`（M1a · 织岛窗口与刘海几何）
+- **实测证据**：详见 [POC-NOTCH 报告](../testing/reports/POC-NOTCH-2026-11-17.md) 及手工对齐记录 `docs/testing/reports/2026-11-17/poc-notch-manual/`。34 项几何与状态机 XCTest 全部通过，3 轮独立原生冒烟（每轮 51 项断言）全部通过。以上对应 11-17 早期源码快照；手工对齐迭代后的当前源码仅重跑单测（36 / 36 通过，2026-11-19），原生冒烟未重跑。
+- **关键工程收获**：
+  1. 14 英寸内置屏实测逻辑尺寸 `1512×982 pt`（2×），`safeAreaTop = 32 pt`，中央缺口 `[663.5, 848.5]` 宽 `185 pt`；
+  2. 解决了 `visibleFrame.maxY (949)` 与缺口底边 `(950)` 之间的 `1pt` 缝隙问题、下缘圆角侧缝问题，以及 WindowServer 半点取整导致的左下角 `0.5pt` 凸出问题（实机目视外观已确认贴合正常）。
+- **待在 M2 闭环的真机检查**：外接无刘海屏真机切换、全屏应用与自动隐藏菜单栏交互、真实开启 VoiceOver 与减少动态效果手测。
 
-**Pass:** reliable supported types, bounded idle cost, exclusions work, no silent data loss. **Fallback:** manual clipboard capture and explicit opt-in.
+### 2.2 `POC-CLIP`（M1b · 剪贴板观察与安全缓存）
+- **实测证据**：详见 [POC-CLIP 报告](../testing/reports/2026-11-17/POC-CLIP.md)。61 项 XCTest、3 轮原生命名粘贴板自检（每轮 38 项）及跨进程独立缓存写入/清空/重启验证全部通过。
+- **关键工程收获与待修项**：
+  1. 验证了 RTF 合成纯文本为空时优先保留原始富文本字节、暂停/清空时重设 `changeCount` 基线、弱引用定时循环防泄漏，以及基于目录 FD + `O_NOFOLLOW` 的安全 UUID Blob 缓存；
+  2. **必须在 M3 晋升时修复的已知缺口**：当前实验读取器遇到排在首位的空/损坏表示（如 0 字节 PNG + 有效 TIFF）会直接跳过整条记录；正式 `PasteboardAdapter` 必须遍历候选列表直至命中首个合法非空表示。
+  3. 真实 `NSPasteboard.general` 跨应用复制粘贴与系统粘贴板权限交互将在 M3 桌面界面中实测确认。
 
-## 5. POC-CAP
-Prototype region selection and capture using supported public APIs (ScreenCaptureKit where appropriate); verify consent flow, denied/revoked permissions, multi-display/Retina coordinate mapping, window/full-screen variants if supported, color fidelity and clipboard/Desk export. OCR with Vision is a separate subtest.
+### 2.3 `POC-CAP`（M1c · ScreenCaptureKit 精确裁剪与会话）
+- **实测证据**：详见 [POC-CAP 报告](../testing/reports/2026-11-17/POC-CAP.md)。30 项 XCTest 与 3 轮自进程合成四象限窗口真实截图裁剪（`128×96 pt` → `256×192 px`，单次中位耗时 `0.103s`）全部通过。
+- **关键工程收获**：验证了 AppKit 左下角点坐标向顶左像素坐标的精确换算、`CGRect` 原始负尺寸防御、单次截图无公开中途停止 API 时的代次丢弃守卫，以及手动复制时 `currentHostOnly` 局部剪贴板保护。
 
-**Pass:** user-initiated capture succeeds with correct coordinates; denied consent gives actionable recovery. **Fallback:** import screenshots created by macOS screenshot utility.
+---
 
-## 6. POC-DOCK
-Determine feasible app/window enumeration and thumbnails through supported Accessibility and ScreenCaptureKit/CGWindow APIs, respecting TCC permissions and protected content. Do not inject into, replace or modify system Dock. Test multiple windows per app, minimized windows, full-screen, closed windows and permission withdrawal.
+## 3. macOS 26+ Liquid Glass 专项兼容性评估
 
-**Pass:** accurate supported window list and thumbnails with graceful unsupported cases. **Fallback:** simple app/window switcher or defer V0.2 feature. Do not promise system Dock hover interception.
-
-## 7. POC-FILES / POC-DIST
-Test security-scoped bookmarks, file drag-in/out, file URL persistence, ZIP extraction safety, app sandbox, background/menu bar lifecycle, login item policies, signing and notarization. Test separate distribution builds if needed. No implicit persistent file access outside granted scope.
-
-## 8. Measurement protocol
-For each PoC: document device, OS, build config, steps, expected/actual behavior, screen recording or logs without sensitive content, idle CPU/memory/energy, permissions, defects, decision (pass/conditional/fail), owner and date. Performance targets are assigned after baseline, not invented.
-
-## 9. Exit criteria
-- R1–R4 have documented pass or approved fallback.
-- R5 can remain unproven for V0.1 but must not be marketed as shipped.
-- No private API or permission circumvention.
-- Each risk has a named owner and a dated decision.
-- Findings update PRD, Feature Matrix, Island Spec and Architecture.
-
-## 10. Open questions
-Exact target hardware and macOS baseline, sandbox strategy, distribution, user consent/retention policy and whether screenshots must work in full-screen apps. Answer before production code freeze.
-
-## 11. V1.1 reproducible PoC protocol
-For every PoC create a report with: issue ID, exact OS/build/Xcode, Mac model, screen resolution and scale, notch/no-notch, sandbox mode, entitlements, permission state, executable steps, observed result, sanitized evidence, performance baseline, severity, pass/conditional/fail, fallback decision, reviewer and date.
-
-### POC-NOTCH executable sequence
-1. Launch minimal panel with no other features; verify menu bar is unobstructed.
-2. Hover enter/exit ten times; record missed hit regions and accidental activation.
-3. Toggle compact/expanded with mouse and keyboard; verify Esc and outside click.
-4. Start simulated task, close panel, complete task; verify no focus theft and task remains intact.
-5. Enter/leave full-screen and switch Spaces; attach/detach external monitor; toggle menu bar auto-hide.
-6. Repeat on notch-free display; confirm detached capsule fallback.
-7. Turn on VoiceOver/Reduce Motion; repeat keyboard path.
-Pass only when all P0 checks pass or approved conditional fallback is recorded.
-
-### POC-CLIP executable sequence
-Copy text, image, URL and file URL; pause capture; copy again; verify no new records; clear history and inspect managed cache; simulate rapid repeated copies; test application exclusion only where source attribution is demonstrably reliable; measure idle resource usage.
-
-### POC-CAP executable sequence
-Request region screenshot; deny permission, retry after granting, revoke while app runs; test mixed-DPI external displays; Esc cancellation; copy/save/Desk export; validate no wrong-display cropping. OCR is optional and must not block P0 screenshot acceptance.
-
-### POC-DIST executable sequence
-Build both intended sandbox configurations if applicable; test entitlements, security-scoped bookmarks, background behavior, global shortcut, screen recording prompts, signature and notarization. Do not assert Mac App Store compatibility from a Developer ID build alone.
-
-## 12. Platform claims requiring verification
-The physical notch is hardware; only visual adjacency/integration is possible. ScreenCaptureKit, CGWindow and Accessibility APIs have different permission and availability constraints. Do not promise Dock-hover interception or protected-window thumbnails. On macOS, clipboard source attribution and password detection may be unavailable; these remain best-effort and must be disclosed.
-
-## 13. First POC-NOTCH evidence
-
-See [POC-NOTCH-2026-11-17](../testing/reports/POC-NOTCH-2026-11-17.md) and the [manual checklist](../../poc/notch-window/TEST_CHECKLIST.md). Public NSScreen safe/auxiliary-area geometry and native NSPanel launch/visibility/key handling have executable evidence on one internal notched display. Injected mouse/state events, forced capsule mode and Reduce Motion function tests do not verify physical input, notch-free hardware, fullscreen/Spaces or actual accessibility settings. R1/R2 remain open; R3–R7 are untested by this spike.
-
-## 14. POC-CLIP continuation
-
-[M1b report](../testing/reports/2026-11-17/POC-CLIP.md) records actual named-board parsing/observer/privacy gates, temporary owned-cache process restart/clear and short CPU/RSS/Mach-wakeup baseline. No general board was obtained. R3 remains open for general privacy prompts, cross-app/source behavior and accepted performance budgets; named access success cannot close that risk. ADR-009 defaults remain unresolved. M1c isolated work is in progress.
-
-## 15. POC-CAP continuation
-
-[M1c report](../testing/reports/2026-11-17/POC-CAP.md) records currentProcess exact synthetic-window SCK capture, actual2× four-quadrant pixel crop, named PNG copy/temp save and pure coordinate/cancel logic. No automatic desktop capture or permission request. Preflight true was observed; denied/revoked behavior, desktop sourceRect and mixed-DPI remain unverified. R4 is not closed. M1a raw-extent regression corrected with separate34-test evidence. No production API/default/deployment decision is frozen by these results.
+由于正式基线升级至 **macOS 26.0+**（ADR-007 / ADR-015），新增以下原生技术保障要点：
+1. **API 可用性核实**：本机 Xcode 27.2 SDK 已确认 SwiftUI `Glass`、`glassEffect(_:in:)`、`GlassEffectContainer`、`glassEffectID`、`glassEffectTransition` 及 AppKit `NSGlassEffectView`、`NSGlassEffectContainerView` 均自 `macOS 26.0` 起公开可用；仅 `NSGlassEffectView.effectIsInteractive` 标注为 `macOS 27.0+`，调用时须加 `#available(macOS 27.0, *)` 条件编译。
+2. **光学与可读性验证**：M2 阶段须在浅色/深色壁纸及开启「降低透明度」下实机核验织岛展开态与主窗口悬浮侧栏的文字对比度及帧率表现。

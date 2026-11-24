@@ -1,82 +1,67 @@
-# WeavePivot — Codex Execution Checklist V1.2
+# 织枢 WeavePivot — 里程碑研发执行核查单 V2.0 正式定稿
 
-Status: planned execution contract. No milestone is reported complete by this document. Follow AGENTS.md, FEATURE_MATRIX.md, PRD.md and DECISIONS.md.
+> **文档版本**：V2.0 正式定稿 · **最后更新**：2026-11-18
+> **遵循契约**：所有研发与 AI 协作任务必须严格遵守根目录 [AGENTS.md](../../AGENTS.md)、[DECISIONS.md](../decisions/DECISIONS.md)、[FEATURE_MATRIX.md](../product/FEATURE_MATRIX.md) 与 [PRD.md](../product/PRD.md)。
 
-## Rules for every Codex task
-Read relevant docs → inspect repository → list files to create/change → map requirement IDs and tests → implement smallest slice → execute available checks → report **implemented / compiled / automated tested / hardware verified** separately → commit focused changes. On non-macOS, mark macOS tests Not run.
+---
 
-## M0 — Repository and native build
-Input: ARCHITECTURE, REPOSITORY_STRUCTURE, ADR-007/008, AGENTS.
-Deliver: Xcode project/app shell, menu bar entry, basic smoke test, exact build commands and environment. Freeze provisional deployment target for PoC; final release target later.
-Gate: builds on a real Mac and app launches/quits; otherwise M0 remains blocked. Do not fabricate bundle ID/signing choices.
+## 1. 单次研发切片通用执行规程
 
-## M1a — POC-NOTCH (first Codex task)
-Input: WEAVE_ISLAND_SPEC, TECHNICAL_FEASIBILITY, DESIGN_SYSTEM, TEST_PLAN, ADR-004/012.
-Create under `poc/notch-window/`:
-- README.md with objective, exact public APIs, OS requirements, risks and run commands.
-- Minimal standalone SwiftUI/AppKit project and sources (window coordinator, display geometry, state machine, test harness; exact filenames determined by runnable project).
-- Tests for state transitions, stale timeout cancellation and task/UI decoupling.
-- `TEST_CHECKLIST.md` for notch/notchless, hover, click, drag, Esc, focus, full-screen, Spaces, menu bar auto-hide, screen attach/detach, Reduce Motion, VoiceOver.
-- `docs/testing/reports/POC-NOTCH-YYYY-MM-DD.md` with environment, actual results, screenshots only if real, limitations and pass/conditional/fail.
-Gate: real Mac tests or explicit 'not verified'; choose documented fallback if notch mode cannot meet safety constraints. No production feature code promotion without review.
+1. 按必读顺序审阅关联规格文档，检查当前 Git 工作区并完整保留用户已有修改；
+2. 列出本次切片的目标、关联需求 ID、测试用例 ID（`TC-*`）、涉及的公开 API、系统权限影响及受影响文件清单；
+3. 实现最小可独立验证的垂直切片，接入 `DesignSystem` 语义令牌与双语字符串目录；
+4. 编写对应的纯逻辑单元测试与适配器 Fake 契约测试；
+5. 在真实 macOS 环境执行编译与测试命令，**严格分开报告「已编码 / 已编译 / 自动化测试已通过 / 真机物理交互已验证」四层事实**（未执行的真机用例一律标注为 **未执行 Not Run**）。
 
-## M1b — POC-CLIP
-Input: PRD CLIP-01/02, TECHNICAL_FEASIBILITY, ADR-009/013.
-Deliver `poc/clipboard/` runnable observer, typed payload experiments, pause/clear, dedup, provenance best-effort, idle CPU/wakeups report and privacy test evidence.
-Gate: no unintended collection while paused; cache cleanup; acceptable measured idle cost; explicit source-attribution limits.
+---
 
-## M1c — POC-CAP
-Input: PRD CAP-01, TECHNICAL_FEASIBILITY, TEST_PLAN.
-Deliver `poc/screen-capture/` region capture demo, permission denied/revoked flows, coordinate/scale tests, copy/save demo and real hardware report.
-Gate: correct crop on tested displays, cancellation without asset, recoverable denial; OCR optional.
+## 2. M0 ～ M7 里程碑门禁检查表
 
-## M2 — Native UI foundation
-Input: approved M1 findings, Island annotations, Design System.
-Deliver `WeavePivot/App/`, `Features/Island/`, `DesignSystem/`, `Tests/Unit/` with stable Island state machine, display fallback, accessible controls and semantic tokens.
-Gate: ISL-01/02 and accessibility tests; screenshot comparison to approved annotations; no focus theft.
+### M0 — 原生工程壳层与决策定稿
+- **输入**：`ARCHITECTURE.md`、`REPOSITORY_STRUCTURE.md`、`DECISIONS.md`
+- **交付**：`WeavePivot.xcodeproj`、菜单栏状态项、主窗口与设置壳层、自动化冒烟脚本；V2.0 冻结 ADR-001～015。
+- **门禁**：真机编译启动/退出零残留进程；决策冲突清零。
 
-## M3 — Clipboard and persistence
-Input: M1b, ADR-009, domain schema.
-Deliver `Core/Domain/Asset*`, `Core/Infrastructure/` adapters, `Features/Clipboard/`, retention/clear settings, unit and integration tests.
-Gate: CLIP-01/02, DATA-01; no external source deletion; restart and migration behavior verified.
+### M1 — 三大平台可行性隔离实验（`poc/`）
+- **M1a（`poc/notch-window`）**：公开 API 刘海缺口检测、`NotchRestingShape` 平顶圆底贴合、整数外框 + 半点内容遮罩、正交状态机与代次令牌防竞态。
+- **M1b（`poc/clipboard`）**：命名粘贴板观察、自适应退避轮询、敏感标记门禁、SHA-256 去重、POSIX `O_NOFOLLOW` 安全缓存与跨进程清空验证。
+- **M1c（`poc/screen-capture`）**：`ScreenCaptureKit` 点/像素精确换算、四象限裁剪验证、权限预检与取消防泄漏。
+- **门禁**：核心技术风险获得实测验证或明确修复/降级方案；严禁直接把未重构的 `poc/` 代码硬塞入正式模块。
 
-## M4 — Capture + Desk closed loop
-Input: M1c, Desk/Capture annotations, M3 asset repository.
-Deliver `Features/Capture/`, `Features/Desk/`, drag/drop adapters and tests.
-Gate: CAP-01, DESK-01, clipboard or screenshot → Desk → copy/drag out end-to-end.
+### M2 — 液态青玉底座与织岛正式模块
+- **输入**：V2.0 设计系统、模块化织岛原型（`PROTO-ISL-01/02`）、M1a 几何经验
+- **交付**：工程部署目标升至 **`macOS 26.0+`**；`DesignSystem/`（含 Liquid Glass 封装、12 组件、品牌菜单栏模板）；`WeavePluginKit/` 最小契约、`WeaveKernel/StageHosts/` 织岛舞台；全局快捷键 `CORE-02`。
+- **门禁**：`TC-CORE-01/02` 与 `TC-ISL-01..06` 通过；浅深色、降低透明度与减少动态效果实机核验通过；零焦点窃取。
 
-## M5 — V0.1 beta readiness
-Deliver release evidence: tests on notch/notchless configurations, privacy deletion audit, VoiceOver/keyboard, resource baselines, localization, signed/notarized build for chosen channel, installation/uninstallation.
-Gate: all Must requirements pass, no open blocker/critical issues, ADR-007/008/009 closed; no claims for untested hardware.
+### M3 — 领域存储与剪贴板中枢
+- **输入**：`ADR-009/013`、`PROTO-CLIP-01`、M1b 经验（重点补齐多表示容错回退）
+- **交付**：`WeavePluginKit/` 素材模型、`WeaveKernel/Storage/`（数据库 + UUID 缓存池）、`Plugins/ClipboardPlugin/`、30天/500条保留与仅内存模式、暂停与排除应用。
+- **门禁**：`TC-CLIP-01..05` 与 `TC-DATA-01` 通过；暂停期零读取；清空绝不误删外部原文件。
 
-## M6 — V0.2 expansion
-Deliver user-visible Flow presets, ZIP safety and image conversion. Dock preview only if independent public-API PoC passes. Do not imply replacement of macOS Dock.
+### M4 — 区域截图与织台完整闭环
+- **输入**：`PROTO-CAP-01`、`PROTO-DESK-01`、M1c 经验、M3 统一素材仓储
+- **交付**：`Plugins/CapturePlugin/`（多屏框选、液态玻璃预览条、权限恢复引导）与 `Plugins/DeskPlugin/`（统一侧栏主窗口、双视图、多选浮岛、`NSItemProvider` 拖放）。
+- **门禁**：`TC-CAP-01..03` 与 `TC-DESK-01..04` 通过；完整跑通「采集 → 织台 → 跨应用拖出」闭环。
 
-## M7 — V0.3 workflow editor
-Deliver configurable task graph, validated parameters, retries, cancellation, history, persistence and destructive-action safety.
+### M5 — V0.1 Beta 稳定化与公证分发
+- **交付**：多显示器/Spaces/全屏/睡眠唤醒全量回归、全键盘与 VoiceOver 验收、Instruments 性能能耗报告、Developer ID 签名与 Apple 公证安装包。
+- **门禁**：所有 V0.1 **Must** 需求 100% 通过，零 Blocker/Critical 缺陷。
 
-## Milestone evidence template
-- Milestone and linked requirements:
-- Input docs/prototype IDs:
-- Files changed:
-- Actual build/test commands and outputs:
-- Test IDs Pass/Fail/Blocked/Not run:
-- Hardware/OS/permissions:
-- Accessibility/privacy checks:
-- Remaining decisions, fallback and rollback:
-- Reviewer approval and next milestone authorization:
+### M6 / M7 — V0.2 织流预设与 V0.3 可配置编排
+- **M6（V0.2）**：上线面向用户的织流预设、安全 ZIP 预览解压、图片格式转换及条件准入的窗口预览辅助。
+- **M7（V0.3）**：上线可配置串行工作流编排器、参数校验、中断重试与执行历史。
 
-## Stop conditions
-Conflicting requirements, private API dependency, unexplained permission, destructive file behavior, unverified hardware promise, user-content upload, major scope change or absent required reference: stop affected work and request decision.
+---
 
-## Execution record — 2026-11-17
+## 3. 真实执行台账（Execution Ledger）
 
-M1a implementation started in [poc/notch-window](../../poc/notch-window/README.md). [POC-NOTCH report](../testing/reports/POC-NOTCH-2026-11-17.md) separates compilation, automated checks and actual hardware coverage. Gate remains **Not verified** until the manual notched/notch-free and system-state matrix is completed/reviewed. No M2 promotion or production fallback is approved.
-
-At the end of M1a, M0's production Xcode app shell, M1b clipboard and M1c capture remained undelivered. The standalone SwiftPM/AppKit experiment does not mark M0 complete.
-
-Continuation: M1b [named clipboard experiment](../../poc/clipboard/README.md) and [report](../testing/reports/2026-11-17/POC-CLIP.md) added. XCTest61/61, native self-test38/38 each of3 launches, independent synthetic cache process sequence passed. Overall **Not verified** for general privacy/cross-app/source attribution/budget acceptance. M1c isolated geometry/session work has started; no production promotion.
-
-M1c [capture experiment](../../poc/screen-capture/README.md) and [report](../testing/reports/2026-11-17/POC-CAP.md):30/30 XCTest,20/20 self-process native checks each of3 launches, actual synthetic region PNG copy/save, expected-failure exit1 control passed. Desktop/denied/revoked/mixed-DPI/VO remain **Not run**, overall **Not verified**. M1a raw-negative geometry follow-up34/34 passed separately; original evidence retained. M2 and release configuration remain unapproved.
-
-M0 continuation: [root Xcode development shell](M0_NATIVE_BASELINE.md) and [report](../testing/reports/2026-11-17/M0-NATIVE-SHELL.md) added. Xcode Debug build/12 tests passed; native25/25 each of3 launches and expected negative-control exit1. **Local build/launch-quit gate Pass**, with temporary target/identity/ad-hoc signing only. Release/CI/global shortcut/physical keyboard/VO and M1/M2 gates remain separate; no PoC integration.
+- **2026-11-17 · M1a 织岛隔离实验**：落地 [poc/notch-window](../../poc/notch-window/README.md) 与 [POC-NOTCH 报告](../testing/reports/POC-NOTCH-2026-11-17.md)，34 项单元测试与 3×51 项原生冒烟通过；随后实机手工对齐解决了 `1pt` 顶缝、圆角侧缝与 `0.5pt` 半点外框凸出问题（记录于 `poc-notch-manual/`）。
+- **2026-11-17 · M1b 剪贴板隔离实验**：落地 [poc/clipboard](../../poc/clipboard/README.md) 与 [POC-CLIP 报告](../testing/reports/2026-11-17/POC-CLIP.md)，61 项单元测试、3×38 项原生命名板自检与独立缓存进程测试通过；评审定位出多表示回退缺口并记录于 `HANDOFF.MD` 待 M3 修复。
+- **2026-11-17 · M1c 截图隔离实验**：落地 [poc/screen-capture](../../poc/screen-capture/README.md) 与 [POC-CAP 报告](../testing/reports/2026-11-17/POC-CAP.md)，30 项单元测试、3×20 项自进程真实 2× 四象限截图裁剪与负向对照通过。
+- **2026-11-17 · M0 根工程原生壳层**：落地 `WeavePivot.xcodeproj` 与 [M0 报告](../testing/reports/2026-11-17/M0-NATIVE-SHELL.md)，12 项非托管测试与 3×25 项冒烟通过，本地启动/退出门禁 **Pass**。
+- **2026-11-18 · V2.0 全仓库规格文档正式定稿**：完成全套文档中文统一与深度扩充，正式批准冻结 ADR-007（`macOS 26.0+` 与 Liquid Glass）、ADR-008（Developer ID 独立分发）、ADR-009（30天/500条持久化 + 仅内存模式）、ADR-014（统一侧栏显隐边界）与 ADR-015（液态玻璃三层分离与刘海纯黑保护），彻底消除早期原型图与规格冲突。
+- **2026-11-18 · M1.5 模块化高保真原型体系完成（G2 设计标注门禁就绪）**：将 3 张早期概念图整齐归档至 `design/sources/legacy-concepts/`，基于品牌 V2、Batch 01/02 源资产与原生 macOS SF Symbols / WebKit 管线交付全套 **6 大模块、14 张 `@2x` Retina 原型图**（`PROTO-ISL-01/02`、`PROTO-DESK-01`、`PROTO-CLIP-01`、`PROTO-CAP-01/02`、`PROTO-SET-01`、`PROTO-FLOW-01/ARCH-01/FLOW-02`）、6 份模块工程批注单 `SPEC.md`、交互式总控工作台 [index.html](../../design/prototypes/index.html) 及 SHA-256 校验台账 `manifest-prototypes.csv`。下一阶段可直接启动 M2 正式工程推进。
+- **2026-11-21 · 织岛顶边融合与三项标志性体验隔离实验**：落地 [poc/island-fusion](../../poc/island-fusion/README.md) 与 [POC-FUSION 报告](../testing/reports/2026-11-21/POC-FUSION.md)，24 项单元测试、3×131 项注入式原生自检、负向对照与 28 项离屏像素检查通过（源码未入库，数字对应报告内的 `source-sha256.json`）。**真机手工、观感与真实掉帧未执行**；内容出现时主线程停顿 `20–94 ms`，展开态每侧盖住菜单栏 `177.5 pt`，均待裁决，不构成晋升授权。
+- **2026-11-22 · 织岛过渡真实掉帧实测（`TC-PERF-01`）**：新增 `poc/island-fusion/hitches.py` 与 [掉帧实测报告](../testing/reports/2026-11-22/POC-FUSION-HITCHES.md)。10 组 `xctrace` 录制，植入 `60 ms` 卡顿的对照 12/12 找回；默认配置每次 58–74 帧被主线程拖晚，无墨晕时相同，只画轮廓时 5 帧。同一份源码重跑 `verify.py` 通过（24 项单测、3×131 项自检、28 项离屏检查）。维护者目视看不出卡，但所看实例与测量条件不同（报告第 6 节）；手工清单其余项仍为 **未执行**。
+- **2026-11-23 · PoC 收口评估与刘海窗口冒烟补跑**：`poc/notch-window` 在当前源码上重跑 `verify.py`，36 项单测与 3×51 项冒烟通过（`docs/testing/reports/2026-11-23/poc-notch-smoke/`）。维护者裁决：接受悬停与展开类状态瞬时盖住两侧菜单栏，织岛贴顶展开（ADR-004 裁决补充）。
+- **2026-11-24 · 两项裁决与顶边磁吸隔离实验**：目录结构采用微内核加插件（ADR-016 裁决补充）；玉振水波与顶边磁吸保持 V0.1 Must，登记 `SIG-04..07` 与 `TC-SIG-04..07`（ADR-018 裁决补充）。落地 [poc/drag-magnet](../../poc/drag-magnet/README.md) 与 [POC-MAGNET 报告](../testing/reports/2026-11-24/POC-MAGNET.md)：22 项单测、3×86 项注入式自检与负向对照通过。三轮共 14 次真实的文件拖拽证实可以感知并接住投放（13 次投放全部接住），同时查清文件悬停约 `0.8 s` 后系统会激活本应用。两种办法在实验应用上各 3 次有效：立即交还，活动约 `57 ms`；拖拽期间禁止激活，一次都没有被激活。主窗口开着时的表现 **未执行**（实验应用没有主窗口）；文本拖拽、`Esc` 取消等其余手工项 **未执行**。维护者同日决定实验收口：正式模块在文件拖近时临时禁止激活、仍被激活则立即交还，未覆盖的情况并入 `TC-SIG-05`。

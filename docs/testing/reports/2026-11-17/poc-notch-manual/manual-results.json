@@ -1,0 +1,23 @@
+{
+  "externalDisplay": "unavailable per user",
+  "step1Initial": "Fail - user reported gap",
+  "measuredInitialQuartzY": 33,
+  "targetQuartzY": 32,
+  "gapFix": "public NSPanel frame constraint exception for validated resting gap only",
+  "step1Retest": "central gap fixed; user reported curved side gaps and no hover reaction",
+  "cornerRetest": "no gaps per user, but left-bottom protrusion and hover unresponsive",
+  "alignmentHoverRetest": "appearance normal per user; real awake events logged but visual feedback not perceived",
+  "visibleFeedbackRetest": "awaiting user",
+  "visualAppearance": "Pass per user after integer outer-frame/exact-content mask fix",
+  "hoverInput": "real pointerEntered/hoverElapsed/awake/pointerExited/dormant logged on previous build",
+  "hoverVisibleFeedback": "latest stronger cue/fixed-host-sizing build awaiting user confirmation",
+  "remainingGroups": [
+    "click/expand/Esc/outside-click",
+    "tasks/focus",
+    "drag priority",
+    "fullscreen/Spaces/menu auto-hide/sleep-wake",
+    "keyboard/VoiceOver/Reduce Motion",
+    "performance/quit",
+    "real notch-free/multi-screen unavailable"
+  ]
+}

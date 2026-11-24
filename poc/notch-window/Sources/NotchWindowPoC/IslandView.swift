@@ -18,16 +18,31 @@ struct IslandView: View {
         Group {
             if model.machine.presentation == .dormant || model.machine.presentation == .awake {
                 Button { model.invoke() } label: {
-                    RoundedRectangle(cornerRadius: model.placement?.mode == .notchAdjacent ? 0 : MotionTokens.radius)
-                        .fill(.black)
-                        .overlay {
-                            if model.machine.presentation == .awake {
-                                RoundedRectangle(cornerRadius: MotionTokens.radius)
-                                    .stroke(Color.accentColor.opacity(0.6), lineWidth: 1)
+                    Group {
+                        if model.placement?.mode == .notchAdjacent {
+                            NotchRestingShape(contentRect: model.placement?.restingContentRect).fill(.black).overlay {
+                                if model.machine.presentation == .awake {
+                                    NotchRestingShape(contentRect: model.placement?.restingContentRect)
+                                        .strokeBorder(Color(nsColor: .controlAccentColor), lineWidth: 2)
+                                }
+                            }.overlay(alignment: .bottom) {
+                                if model.machine.presentation == .awake {
+                                    Circle().fill(Color(nsColor: .controlAccentColor))
+                                        .frame(width: 4, height: 4).padding(.bottom, 2).accessibilityHidden(true)
+                                }
+                            }
+                        } else {
+                            RoundedRectangle(cornerRadius: MotionTokens.radius).fill(.black).overlay {
+                                if model.machine.presentation == .awake {
+                                    RoundedRectangle(cornerRadius: MotionTokens.radius)
+                                        .strokeBorder(Color(nsColor: .controlAccentColor), lineWidth: 2)
+                                }
                             }
                         }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea()
                 }
                 .buttonStyle(.plain)
+                .contentShape(NotchRestingShape(contentRect: model.placement?.restingContentRect))
                 .accessibilityLabel(L10n.text("island.open"))
             } else {
                 Group {

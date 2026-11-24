@@ -1,50 +1,93 @@
-# WeavePivot Interaction Specification V1.1
-> Cross-feature interaction contract. Applies to Island, Desk, Clipboard, Capture, Flow.
+# 织枢 WeavePivot — 全局交互规范 V2.0 正式定稿
 
-## 1. Global rules
-Every operation is discoverable, cancellable where possible, keyboard-accessible and has visible outcome. Never change user files without explicit intent. Prefer native macOS conventions over novel gestures. No surprise focus stealing; no full-screen overlays unless explicitly invoked.
+> **文档版本**：V2.0 正式定稿 · **最后更新**：2026-11-18 · **适用范围**：织岛（Island）、织台（Desk）、剪贴板（Clipboard）、区域截图（Capture）、织流（Flow）与偏好设置
+> **权威地位**：本文件定义跨模块统一的操作手势、快捷键映射、多选与拖放契约、异常反馈层级及焦点规则；织岛窗口几何与状态机细节同时受 [WEAVE_ISLAND_SPEC.md](WEAVE_ISLAND_SPEC.md) 约束。
 
-## 2. Navigation
-Menu bar icon opens quick actions and settings; global shortcut opens Island compact state (or accessible fallback). Desk uses sidebar + content area. Esc dismisses transient overlays; Cmd+, opens settings; Cmd+F focuses search when applicable. Other shortcuts are configurable and must check collisions.
+---
 
-## 3. Selection and drag
-Single click selects, Cmd-click toggles, Shift-click selects range in ordered views, double-click opens preview or default action. Dragging an asset exports appropriate UTType through NSItemProvider; drop targets highlight only valid types. File reference vs copied file must be communicated. Preserve original files unless user chooses destructive operation.
+## 1. 全局交互五大铁律
 
-## 4. Clipboard
-Observe changeCount with adaptive low-cost polling or appropriate system mechanism. Show origin/time/type when reliably available; never invent app attribution. Support pin, delete, copy again, search, pause capture, exclude apps, clear all. Sensitive content safeguards are best-effort and clearly disclosed. No automatic paste into another app without explicit user action and necessary permission.
+1. **可发现、可打断、可撤销**：所有高频操作均同时具备直观视觉入口与键盘快捷键；进行中的耗时动作支持 `Esc` 关闭浮层或显式点击取消；破坏性清理操作必须经过确认弹窗或提供即时撤销（Undo）。
+2. **绝不窃取焦点（Zero Focus Theft）**：剪贴板后台入库、缩略图生成、后台任务完成或织岛被动状态刷新时，**严禁激活织枢窗口或抢夺用户当前正在输入的应用焦点**。
+3. **非破坏性文件默认语义**：拖入、移除或清空操作默认仅作用于织枢自有索引与受管缓存，**任何情况下绝不静默修改、移动或删除用户的外部原始文件**。
+4. **顺应 macOS 原生肌肉记忆**：优先遵循 macOS 系统标准惯例（如 `⌘,` 打开设置、`⌘F` 页内搜索、`Space` 快速预览、`⌘+单击`多选、`Esc` 逐层退出），不生造反直觉私有手势。
+5. **全屏遮罩按需唤起**：除用户主动发起「区域截图框选」那一刻外，织枢不在屏幕常驻任何全屏透明拦截层。
 
-## 5. Screenshot
-V0.1 Must: user-initiated region capture. Window/full-screen capture are future enhancements only where supported. Escape cancels; screenshot goes to preview with Copy, Save, Add to Desk. OCR via Vision only after user action or opted-in workflow. Permission denial shows instructions and Retry; never repeatedly prompt without context. Respect scaled coordinates and color profiles.
+---
 
-## 6. Desk
-Asset model includes stable ID, type, creation time, provenance when known, preview metadata, retention policy, file bookmark/reference and processing status. Views: grid/list, category filters, search, multi-select, details, batch action. Empty, loading, unavailable file, corrupted preview and no results are distinct states. Destructive actions require confirmation or Undo.
+## 2. 导航体系与全局/局部快捷键契约
 
-## 7. Flow
-V0.1 provides internal single-operation task execution only; user-facing preset sequences (e.g. screenshot → OCR → copy) begin in V0.2. Each task shows queued/running/success/failure/cancelled where surfaced. V0.3 adds configurable chains. Task engine reports progress without blocking UI.
+### 2.1 三层协同导航模型
+1. **瞬态轻入口（织岛 + 全局热键）**：无需离开当前工作窗口，悬停屏幕顶部或按下热键即刻取用最近剪贴项、发起截图或拖入文件。
+2. **常驻控制锚点（系统菜单栏图标）**：提供全局状态速览（如剪贴板是否暂停）、打开主窗口、偏好设置与安全退出保底入口。
+3. **深度整理中枢（织枢主窗口 · ADR-014）**：采用 `NavigationSplitView` 悬浮液态玻璃侧栏，V0.1 展示「织台 / 剪贴板 / 截图记录 / 设置」，V0.2 原地扩展「织流 / 工具箱」。
 
-## 8. Feedback taxonomy
-Success: brief, nonmodal toast; information: inline hint; warning: actionable nonblocking panel; failure: persistent error with Retry/Details; destructive: confirmation or Undo. Notifications only when relevant and permitted. VoiceOver announcements concise and rate-limited.
+### 2.2 标准快捷键映射表（消除原型图热键冲突）
 
-## 9. Privacy and permissions
-Ask only at first use of protected feature. Explain why, what data is accessed and how to revoke. Local-first storage, clear retention controls and per-app exclusions. No telemetry containing clipboard text, images, file paths or OCR output. Permission withdrawal should degrade gracefully.
+> **冲突修复说明**：早期概念图 `原型早期.png` 将截图热键标为 `⇧⌘5`（与 macOS 系统截图面板冲突），`原型 1.png` 将织台搜索标为 `⌘K`（偏离 macOS 标准 `⌘F`）。现统一校准如下：
 
-## 10. Accessibility and system settings
-Support VoiceOver, full keyboard access, high contrast, Reduce Motion, Reduce Transparency, light/dark mode, localized labels, logical focus restoration. Hover-only interactions must have keyboard equivalents. Status never communicated by color alone.
+| 作用域 | 功能动作 | 默认推荐快捷键 | 冲突与回退规则 |
+|---|---|---|---|
+| **全局（可自定义）** | 唤起 / 收起织岛紧凑面板 | `⌥Space`（备选 `⇧⌘I`） | 启动时检测系统/第三方占用；若冲突在设置页与菜单栏提示重绑 |
+| **全局（可自定义）** | 快速呼出剪贴板悬浮面板 | `⇧⌘V` | 支持随时清空禁用，菜单栏始终保留直达项 |
+| **全局（可自定义）** | 发起区域截图 | `⇧⌘6` | 避开系统 `⇧⌘3 / ⇧⌘4 / ⇧⌘5`，零出厂冲突 |
+| **全局（可自定义）** | 打开 / 前置织枢主窗口 | `⇧⌘D` | 已打开时直接前置已有窗口实例，不重复创建新窗口 |
+| **窗口内（标准）** | 聚焦当前页面搜索框 | `⌘F`（兼容 `⌘K` 别名） | 同时响应标准 `⌘F` 与效率用户习惯的 `⌘K` |
+| **窗口内（标准）** | 快速大图/全文预览选中素材 | `Space`（空格键） | 类似 Finder Quick Look，再次按 `Space` 或 `Esc` 关闭预览 |
+| **窗口内（标准）** | 复制选中素材至系统剪贴板 | `⌘C` / `Return`（剪贴板页） | 写入成功后给出轻量非模态状态提示 |
+| **窗口内（标准）** | 全选当前筛选视图素材 | `⌘A` | 激活底部液态玻璃批量操作浮岛 |
+| **窗口内（标准）** | 移除选中织台引用或剪贴记录 | `⌫`（Delete） | 仅移除织枢记录，外部源文件完好保留 |
+| **窗口内（标准）** | 打开偏好设置 / 关闭当前浮层 | `⌘,` / `Esc` | `Esc` 严格按「子弹窗 → 预览层 → 展开织岛」由内向外逐级关闭 |
 
-## 11. Testing scenarios
-Copy text/image/file, capture region, send to Desk, multi-select and drag out, cancel task, deny/revoke permissions, unplug external monitor, switch Spaces, sleep/wake, switch appearance, enable Reduce Motion, no-notch fallback, keyboard-only task completion. Verify no data loss, no duplicate destructive action, no focus trap.
+---
 
-## 12. Decision hierarchy
-Platform safety and permissions > user control > functional clarity > accessibility > performance > visual flourish. Conflicts are documented in docs/decisions before implementation.
+## 3. 选择模型与跨应用拖放契约（Selection & Drag-and-Drop）
 
-## 13. V1.1 event and conflict resolution
-- Escape closes nested modal/preview first, then expanded Island; it does not cancel background tasks.
-- Active drag suppresses auto-collapse; invalid UTTypes show refusal without importing data.
-- Background task completion cannot activate a window or steal focus.
-- Destructive removal acts only on owned cache and metadata; deleting a reference must not delete the external file.
-- Global shortcuts must detect conflicts or provide a configurable alternative.
-- Search, selection and drag operations remain keyboard-operable.
-- Permission denial and revocation are distinct states, with Settings/retry actions where supported.
+### 3.1 统一选择规则
+- **鼠标与触控板**：单击选中单张卡片并清除其他选中；卡片右上角悬停浮现独立复选框，点击复选框直接追加/取消多选；`⌘ + 单击` 切换单项选中态；`Shift + 单击` 按当前网格/列表顺序连续区间选中；双击执行该类型默认动作（图片/文本打开详情预览，本地文件可选在 Finder 显示或打开）。
+- **纯键盘导航**：`Tab` / `Shift+Tab` 在「侧栏 → 顶部筛选搜索胶囊 → 内容网格/列表 → 底部批量操作栏」四大区域间流转；内容区内通过方向键移动焦点，`Space` 预览，`Shift + 方向键` 扩展多选。
 
-## 14. Screen state and flow traceability
-Map each interaction to a requirement ID: CORE-01, ISL-01/02, CLIP-01/02/03, CAP-01/02, DESK-01/02, DATA-01, A11Y-01. Each implemented screen must document idle/loading/empty/error/focus/permission-denied states as relevant. A UI prototype is not approved until annotations include actions, keyboard focus and responsive constraints.
+### 3.2 跨应用拖入与拖出 `UTType` 协议矩阵（`NSItemProvider`）
+
+| 素材类型（Asset Kind） | 拖入织岛 / 织台接收类型 | 拖出至外部应用导出优先级 | 文件与原件行为契约 |
+|---|---|---|---|
+| **本地文件（File）** | `public.file-url` | `public.file-url` | 默认记录外部文件引用（零双倍磁盘拷贝），拖出时直接传递有效文件 URL，绝不剪切移动原文件 |
+| **图像（Image）** | `public.png`、`public.tiff`、`public.jpeg`、`public.heic`、图像文件 URL | 内存/受管图像同时提供 `public.png` 与临时文件承诺（File Promise） | 兼容拖入 Figma/浏览器（读图像流）及拖入 Finder 桌面（自动落地 `.png` 文件） |
+| **纯文本/富文本（Text）** | `public.rtf`、`public.html`、`public.utf8-plain-text` | `public.utf8-plain-text`（若有富文本同步附带 `public.rtf`） | 拖入编辑器粘贴纯文本，拖入 Finder 可按需导出 `.txt` |
+| **网页链接（Link）** | `public.url` + 有效 `http/https` 文本 | `public.url` + `public.utf8-plain-text` | 拖入浏览器标签栏直接打开，拖入文档插入链接 |
+| **不支持/危险格式** | 损坏流、超限巨型裸字节或非法路径 | 拒绝接收 | 拖放框显示禁止角标与简短原因提示，松手后不产生任何脏记录 |
+
+---
+
+## 4. 各核心模块交互状态全集矩阵
+
+每个业务页面与浮层在编码落地前，必须完整覆盖下表中的全部状态，严禁只写「理想有数据态」：
+
+| 模块 | 空状态（Empty） | 正常加载/浏览态 | 搜索无结果态 | 异常与边界恢复态 |
+|---|---|---|---|---|
+| **织岛 Island** | 最近无素材时展示快捷动作磁贴 +「拖入文件或按 ⇧⌘6 截图」轻提示 | 六态平滑过渡（详见织岛专项规格），任务微徽标实时更新 | — | 几何异常自动退化为安全胶囊；热键冲突显示菜单栏提示；拖入非法格式红框抖动拒绝 |
+| **剪贴板 Clipboard** | 展示织结/水波低对比度留白插画 +「复制任意文本或图片即自动记录」说明 | 按时间倒序分组（已固定置顶），悬停显示复制/固定/入台/删除 | 显示「未找到匹配『关键词』的历史」+「清除筛选条件」按钮 | **已暂停态**：顶部常驻醒目琥珀色横幅「剪贴板记录已暂停 · 立即恢复」；单条超 10MB 优雅跳过或仅记文件引用 |
+| **区域截图 Capture** | — | 十字准星 + 实时像素尺寸角标 + 键盘微调提示；截完弹出液态玻璃预览条 | — | **未授权/被撤回态**：展示 `PermissionExplainer` 卡片（说明用途 + 请求权限 / 跳转系统设置 / 重试） |
+| **织台 Desk** | 竹影/青瓷低对比度留白空状态 +「将文件拖入此处、或从剪贴板/截图收入织台」 | 网格/列表双视图，多选时底部升起液态玻璃批量操作岛 | 显示无匹配提示，支持一键重置分类胶囊与关键词 | **源文件缺失态**：外部文件被移动/拔出时卡片置灰并标明「源文件不可访问」，提供「重新定位…」与「移除引用」 |
+| **织流 Flow（V0.2+）** | 预设模板引导页 | 步骤流水线卡片 + 实时进度条 + 可取消按钮 + 结果预览框 | — | 单步失败保留上下文与清晰中文原因（如「图片已损坏」），提供「重试当前步骤」 |
+
+---
+
+## 5. 五级反馈分类体系（Feedback Taxonomy）
+
+1. **轻量成功（Success）**：如「已复制到剪贴板」、「已收入织台」——采用织岛微提示或窗口角落 `600ms–1.2s` 非模态轻气泡（Toast），不打断操作流。
+2. **中性引导（Info）**：如首次拖入外部文件提示「仅保存引用，不占用额外磁盘空间」——采用内联说明文字。
+3. **可操作警告（Warning）**：如「剪贴板已暂停」、「全局热键已被占用」——采用不抢焦的顶部内联状态条，附带一键修复按钮。
+4. **持久错误（Error）**：如「屏幕录制权限未开启」、「导出目录无写入权限」——持久保留直至用户查看或点击「重试 / 打开设置」，绝不一闪而过。
+5. **破坏性确认（Destructive）**：如「清空全部 500 条剪贴板历史」——弹出原生 Sheet 明确告知不可恢复，同时安抚说明「不会删除磁盘上的外部原始文件」。
+
+---
+
+## 6. 事件冲突裁决规则（Event & Conflict Resolution）
+
+当多个交互事件同时发生时，全局严格遵循以下裁决优先级：
+**`系统权限/安全中断` > `正在进行的拖拽会话（Active Drag）` > `用户显式点击/按键` > `主动操作结果反馈` > `被动鼠标悬停` > `自动收起定时器（Timeout）`**
+
+- **规则 1（`Esc` 分层消解）**：存在模态确认框或大图预览时，`Esc` 仅关闭最顶层子弹窗；无子弹窗时收起展开的织岛或取消截图框选；**`Esc` 绝不终止后台正在运行的导出/OCR 任务**。
+- **规则 2（拖拽锁定保护）**：只要用户正在向织岛或织台拖拽有效素材，自动抑制一切超时收起与悬停离开折叠逻辑，直至松手完成导入或拖离取消。
+- **规则 3（无障碍与系统开关同步）**：所有悬停才显示的次级按钮（如卡片单条固定/删除），在键盘聚焦该卡片或开启右键上下文菜单（Context Menu）时必须 100% 等价可达。

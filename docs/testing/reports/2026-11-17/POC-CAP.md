@@ -1,81 +1,56 @@
-# POC-CAP — M1c native verification
+# POC-CAP — M1c 原生区域截图与像素裁剪验证报告
 
-Date:2026-11-17. **Overall Not verified.** Native self-process screenshot/region crop/PNG copy/save is implemented and executed on a real Mac. Manual desktop region selection, true permission denied/revoked flows, mixed-DPI hardware and accessibility acceptance remain Not run. No shipping feature, OCR, Desk integration, production promotion or release-target decision.
+> **执行日期**：2026-11-17 · **中文整理归档**：2026-11-18
+> **总体结论**：**自进程真实截图裁剪自动化验证通过；全桌面交互与权限撤回矩阵待 M4 闭环（Not Verified Overall）**。已在真机通过 `ScreenCaptureKit` 自进程合成窗口捕获、2× 四象限精确像素裁剪、PNG 编码复制与原子保存验证；真实跨屏框选与 TCC 拒绝/撤回手工流程见 [TEST_CHECKLIST.md](../../../../poc/screen-capture/TEST_CHECKLIST.md)。
 
-Requirement **CAP-01** maps to TEST_PLAN **CAP-01..03**. Inputs: PRD/FEATURE_MATRIX, TECHNICAL_FEASIBILITY, TEST_PLAN, EXECUTION_CHECKLIST, REPOSITORY_STRUCTURE, ARCHITECTURE/DECISIONS, DESIGN_SYSTEM/INTERACTION_SPEC, ASSET_INVENTORY and HANDOFF. PROTO-CAP-01 remains unapproved; no screenshot-based UI-fidelity claim or generated poster.
+---
 
-## Environment / identity
+## 1. 验证环境与安全隐私边界
 
-MacBook Pro Mac16,8/M4 Pro/24GB, macOS27.0.1 build26A434, Xcode27.2 build27B52, Swift6.4.2 compiler/Swift5 mode/tools5.9. One internal1512×982pt notched2× display. Experimental app bundle `local.weavepivot.poc.screen-capture`, ad-hoc local signature, no team/entitlements/sandbox, macOS14.4 provisional floor for currentProcess API; older runtime/channel compatibility Not run. [environment.json](poc-capture/environment.json) excludes hardware serial/UUID.
+- **关联需求**：`CAP-01`（对应 `TEST_PLAN.md` 中 `TC-CAP-01..03`）。
+- **实测环境**：MacBook Pro（`Mac16,8`，M4 Pro，24 GB），macOS `27.0.1`（Build `26A434`），Xcode `27.2`（Build `27B52`），内置 `1512×982 pt`（`2×`）刘海显示屏。脱敏环境见 [environment.json](poc-capture/environment.json)，源码哈希见 [source-sha256.json](poc-capture/source-sha256.json)（基于基准提交 `0fc4d8e`）。
+- **自动化自进程隔离机制**：采用公开 `SCShareableContent.currentProcess` 与 `SCScreenshotManager.captureImage`，强制匹配本进程创建的 `128×96 pt` 无边框白/黑/红/蓝四象限合成窗口精确 `windowID` 与自身 `PID`（不回退捕获桌面或其他窗口）；自动运行期间未请求或修改系统 TCC 权限，未采集或上传任何真实桌面画面。
 
-Exact source is identified by [source-sha256.json](poc-capture/source-sha256.json) on base commit `0fc4d8e`; the base alone is not this new code. Source manifest was checked against tested final files.
+---
 
-## Public API and privacy boundary
+## 2. 执行命令与实际测试结果
 
-Current SDK exposes SCScreenshotManager.captureImage at14.0 and SCShareableContent.currentProcess at14.4. The latter returns redacted content available to the current process under the documented self-process boundary. The automatic target must match **exact fixture windowID and own PID**, with UInt32 validation; no first-window/display fallback. Its opaque borderless128×96pt content is hardcoded white/black/red/blue quadrants. Cursor/audio are off and single-window shadows ignored. No other app titles, images or file paths are read into reports.
-
-Preflight was **true** in all automatic runs. No CGRequestScreenCaptureAccess was called and no TCC setting changed. Use of the documented currentProcess route here does **not empirically prove operation under false/denied preflight** or desktop permission recovery.
-
-Only manual, explicit Select/Request/Copy/Save enables desktop operations. Select uses CGPreflightScreenCaptureAccess; false maps to generic permissionNeeded, not an invented notDetermined/denied reason. Request calls the public CGRequest API on user action; System Settings opens the app via NSWorkspace, without changing settings. Desktop filter/ROI uses public selected-display IDs, point sourceRect and output pixel dimensions. Cancellation is checked before/after enumeration and before capture; returned stale results are discarded before asset retention/export. Already-started SCScreenshotManager work has no public stop method, so no guarantee that Cancel stops its internal work.
-
-Manual Copy writes PNG to general only on user action and with currentHostOnly, avoiding opting into Universal Clipboard. Manual Save is an atomic write through NSSavePanel's user-chosen destination. Preview is in-memory; no default cache/cloud store or uploaded screenshot. Automatic controls disable all manual actions and use only named pasteboard + own temporary file, cleared afterward. No screenshot/PNG is committed or displayed through a remote tool.
-
-## Commands and actual results
-
-From repository root:
+从仓库根目录运行验证脚本并以 **退出码 `0`** 完成：
 
 ```bash
 python3 poc/screen-capture/verify.py --evidence-dir docs/testing/reports/2026-11-17/poc-capture
 ```
 
-Completed **exit0**. Internally in `poc/screen-capture/`:
-
-| Actual command / check | Result | Evidence |
+| 执行命令 / 验证项 | 实际观测结果 | 归档证据链接 |
 |---|---|---|
-| `swift test` | **30 XCTest,30 passed,0 failed,0 skipped**: geometry17/session13 | [tests.log](poc-capture/tests.log), [summary](poc-capture/test-summary.json) |
-| `bash build.sh`, including `swift build -c release` | exit0; native `.app` produced | [build](poc-capture/release-build.log) |
-| `codesign --verify --strict --verbose=2 output/ScreenCapturePoC.app` | exit0 | [signature](poc-capture/signature.log) |
-| `output/ScreenCapturePoC.app/Contents/MacOS/ScreenCapturePoC --self-test` ×3 independent launches | Each **20/20 passed,0 failed/skipped,exit0** | [run1](poc-capture/native-run-1.jsonl), [run2](poc-capture/native-run-2.jsonl), [run3](poc-capture/native-run-3.jsonl) |
-| same executable `--negative-control` | **Expected exit1**, intentional total1/passed0/failed1; no image captured | [negative control](poc-capture/harness-negative-control.jsonl) |
-| `pgrep -x ScreenCapturePoC` after runs | exit1,zero matching processes (expected no-process result) | [cleanup](poc-capture/process-cleanup.log) |
+| `swift test` | **30 项 XCTest 全部通过（0 失败 / 0 跳过）**：几何 17 项、会话 13 项 | [tests.log](poc-capture/tests.log)、[test-summary.json](poc-capture/test-summary.json) |
+| `bash build.sh`（含 Release 构建） | `exit 0`，生成原生 `ScreenCapturePoC.app` | [release-build.log](poc-capture/release-build.log) |
+| `codesign --verify --strict --verbose=2` | `exit 0`，严格签名校验通过 | [signature.log](poc-capture/signature.log) |
+| `ScreenCapturePoC --self-test` × 3 轮独立启动 | 每轮均 **20 / 20 通过，0 失败，exit 0** | [run-1](poc-capture/native-run-1.jsonl)、[run-2](poc-capture/native-run-2.jsonl)、[run-3](poc-capture/native-run-3.jsonl) |
+| `ScreenCapturePoC --negative-control` 负向对照 | 按预期返回 **`exit 1`**（1 项故意失败且未捕获任何图像） | [harness-negative-control.jsonl](poc-capture/harness-negative-control.jsonl) |
+| 运行后 `pgrep -x ScreenCapturePoC` 进程检查 | `exit 1`（**0 个残留进程**，符合预期） | [process-cleanup.log](poc-capture/process-cleanup.log) |
 
-Also executed: `bash -n poc/screen-capture/build.sh` exit0, Python ast.parse passed, source hashes matched. Final test/build logs contain no compiler warning/error. XCTest30 is the executed suite; trailing Swift Testing zero-test message is a separate unused framework. No xcresult or production UI screenshot approval is asserted.
+---
 
-20 assertions repeated three times are not60 unique acceptance cases. Window-title comparison is not an AX tree/VoiceOver test. The late-completion check is a pure CaptureSession simulation, not a physical Cancel or real model/SDK callback-race test.
+## 3. 真实像素裁剪、耗时观测与关键收获
 
-## Real image/crop/export observation
+1. **像素比例与方向校验**：`128×96 pt` 合成窗口经 `ScreenCaptureKit` 捕获为 **`256×192 px`**（`pointPixelScale = 2`）；由 AppKit 点选区换算出的四个顶左像素裁剪区（如左上白区 `32×24 pt` → **`64×48 px`**）均通过尺寸、主色及 PNG 命名粘贴板/临时文件原子读写往返校验，证实 Y 轴翻转换算与 2× 缩放精确无误。
+2. **捕获延迟基线**：3 轮独立真实 API 截图耗时范围为 `0.10038s–0.10444s`，中位数 **`0.10290s`**（见 [capture-summary.json](poc-capture/capture-summary.json)）。
+3. **跨模块几何回归修复**：开发本实验期间发现 `CGRect.width/.height` 会自动标准化负原始尺寸，随即同步修复了 `poc/notch-window` 的显示器校验逻辑并完成独立 34 项单元测试验证。
+4. **隐私与回滚**：所有合成 PNG 与临时目录在测试结束时立即清除，日志仅保留布尔状态、尺寸与耗时；如需回滚可直接还原对应提交。
 
-ScreenCaptureKit captured the exact synthetic window at **256×192 pixels**, filter.pointPixelScale=2, corresponding to128×96pt. Full own-window capture first avoids assuming independent-window sourceRect reference coordinates. Four top-left pixel crops derived from AppKit point selections passed size and dominant-color checks for white/black/red/blue, verifying vertical orientation and2× conversion on this configuration.
+---
 
-The verified white region is32×24pt (**64×48px**); its cropped image was encoded to PNG, dimensions checked, copied/read back through a new named pasteboard and atomically saved/read back from a self-created temporary file, then removed. This closes the **synthetic own-window region→PNG export** slice, not desktop region→production preview→general/Finder acceptance.
+## 4. 逐用例证据边界（2026-11-19 复审时自 11-17 原始英文报告恢复）
 
-Actual captured images never leave the machine. Logs retain only booleans, type/counts, dimensions, timing and generic error domain/code. Fixture PNG/temp directory and windows are cleaned; force-kill/crash residual recovery is Not run.
-
-## TEST_PLAN / manual status
-
-| Case | Executed evidence / remaining gap |
+| 测试用例 | 结果与证据边界 |
 |---|---|
-| CAP-01 | Pure cancel/stale generation and real own-window crop/PNG export Pass. Physical desktop selector/Esc/model delayed SDK cancel, real general Copy/Finder Save: Not run |
-| CAP-02 | Synthetic false authorization state and automatic no-request guard Pass. Initial preflight true observed only; real not-authorized/denied/grant/revoke/relaunch recovery: Not run |
-| CAP-03 | Synthetic positive/negative origins, reverse/fractional drags, overflow/pixel budgets Pass; own fixture2× crop Pass. Actual mixed DPI, external attach/detach, wrong-display/edge cropping: Not run |
-| A11Y-01/02 | Keyboard selector and native localized controls implemented. Physical keyboard-only/VoiceOver/order/contrast/Reduce Motion/Transparency: Not run |
-| SYS/DIST | Fullscreen/Spaces/Stage Manager/sleep-wake, sandbox/notarized/channel/older macOS: Not run |
-| SEC/DATA | Only synthetic current-process images/named copy/temp save in automated evidence; no privacy content upload or system changes. User-data/crash retention audit: Not run |
+| `TC-CAP-01` | 纯取消/过期代次与自进程窗口裁剪、PNG 导出通过；真实桌面框选、`Esc`、通用剪贴板复制与 Finder 保存 **未执行** |
+| `TC-CAP-02` | 合成未授权状态与「不自动索权」守卫通过；预检仅观测到 `true`，真实未授权/拒绝/授权/撤回/重启恢复 **未执行** |
+| `TC-CAP-03` | 合成正负原点、反向/小数拖拽、溢出与像素预算通过，自有 2× 夹具裁剪通过；真实混合 DPI、外接屏插拔、跨屏与边缘裁剪 **未执行** |
+| `TC-A11Y-01/02` | 键盘框选器与本地化控件已实现；纯键盘、VoiceOver、对比度、减少动态效果、降低透明度 **未执行** |
+| 系统与分发 | 全屏/Spaces/台前调度/睡眠唤醒、公证 **未执行** |
+| 安全与数据 | 仅合成自进程图像；强杀/崩溃后的临时文件残留恢复 **未执行** |
 
-[Manual checklist](../../../../poc/screen-capture/TEST_CHECKLIST.md) includes executable steps. Product tokens/annotated geometry were not approved or rewritten by this experiment. The selector is user-invoked only; no idle full-screen overlay or system Dock replacement.
-
-## Timing and limitations
-
-[Capture metrics](poc-capture/capture-summary.json):3 independent actual API captures, latency0.10038–0.10444s, median**0.10290s**. Timer covers current-process content query + configuration + full fixture screenshot return, excluding later crop/PNG/file work. Three small images do not establish p95, desktop latency, large-image performance, CPU/RSS/idle wakeup/energy or an accepted budget. Instruments/long-run profiling: Not run.
-
-Geometry uses point sourceRect and filter point/pixel scale; min pixel floors/max pixel ceils. NaN/infinity/zero/outside/overflow and >64M pixels are rejected.64M is an experiment guard, not release budget. SCDisplay point dimensions are not treated as physical pixels. Manual desktop sourceRect still needs hardware crop tests.
-
-Source review led to cancellation checkpoints, exact nonnegative window IDs, local-only clipboard Copy and automatic termination guards. Closing the final self-test window cannot call terminate and swallow failure; negative control proves expected failed exit1. Earlier construction issues (CGRect initializer mixing Int/CGFloat; typed infinity/NaN; negative raw CGRect extents) were corrected before final proof. Raw `.width/.height` can standardize a negative stored size; display validation now checks raw size. See HANDOFF and the M1a follow-up regression.
-
-## Files, review and rollback
-
-Created `poc/screen-capture/` Package/build/verify/.gitignore/README/checklist; CaptureDomain geometry/session and two XCTest files; native AppKit+SwiftUI model/view/selector/service/native fixture harness/app bootstrap; English/Chinese strings. Added this report and sanitized evidence. Updated engineering tracker/README/HANDOFF. Also corrected raw negative display extents in isolated M1a with a separate34-test log; original evidence is preserved.
-
-Public frameworks only: AppKit, SwiftUI, CoreGraphics, ScreenCaptureKit, UniformTypeIdentifiers and NSBitmapImageRep. No dependency/service/telemetry/login item/permanent background capture. No secrets or production data retention/default/channel changes. Reviewer/maintainer acceptance pending; R4 remains open for desktop/permissions/mixed-DPI. M1a/M1b gates remain Not verified; M2/M3 promotion not authorized.
-
-Rollback: quit the PoC and revert the focused source/docs commit. Ignored build/output may be removed. No automatic user clipboard, TCC/accessibility settings or original files need restoring. Manually saved outputs are user-owned and must be preserved.
+- **耗时数据限定**：`0.103s` 中位数只覆盖 3 张小图的「内容查询 + 配置 + 截图返回」，不含裁剪/编码/写盘，不代表桌面延迟、大图性能或已批准预算；64M 像素上限是实验护栏而非发布预算。
+- **评审状态**：维护者评审待定；R4 在桌面交互、权限与混合 DPI 上仍开放；本报告不构成 M4 晋升授权。

@@ -1,80 +1,108 @@
-# Weave Island — Engineering Interaction Specification V1.1
-> Product: WeavePivot / 织枢. Status: proposed until notch-window PoC passes.
+# 织枢 WeavePivot — 织岛（Weave Island）工程与交互规格说明书 V2.0 正式定稿
 
-## 1. Goal and boundaries
-A low-interruption macOS top-edge entry point, visually fused with the physical notch where present. Third-party software cannot alter physical hardware or the system menu bar itself. No private APIs, no replacing system UI, no claiming to own the notch. On notch-free screens use a compact top-center capsule.
+> **文档版本**：V2.0 正式定稿（全状态刘海一体化融合修订） · **最后更新**：2026-11-18 · **适用范围**：织岛舞台（`WeaveKernel/StageHosts/` 与 `DesignSystem/Components/`）（对应需求 `ISL-01`、`ISL-02`、`ISL-03`）
+> **核心准则**：在受支持的有刘海 MacBook 显示屏上，**织岛在全部六种状态下均紧贴屏幕最顶边（`panel.frame.maxY == screen.frame.maxY`），从物理刘海内部自然向外生长与收拢，严禁脱离刘海在下方悬挂分离式面板**；仅在无刘海外接显示器上切换为顶部独立液态玻璃胶囊。
 
-## 2. Display geometry
-Derive placement from NSScreen frame/visibleFrame, safeAreaInsets where applicable, display scale and window coordinate conversion. Do **not** hardcode physical notch dimensions, assume screen origin (0,0), or use screenshot pixels as points. Store placement per display and recompute on screen, resolution, scale, menu bar, sleep/wake, full-screen and Spaces changes. Default target display: screen containing pointer or active window (setting configurable). Avoid overlap with menu extras; fall back to separate capsule if safe placement cannot be guaranteed.
+---
 
-## 3. States and transitions
-| State | Trigger | Appearance | Exit |
+## 1. 核心目标与系统边界（ADR-001 / ADR-004 / ADR-015）
+
+1. **全状态刘海无缝生长（True Notch Fusion）**：
+   - 物理刘海在浅色与深色系统外观下均为纯黑硬件；织岛无论是静默隐身（`dormant`）、悬停唤醒（`awake`）、轻量展开（`compact`）、完成微反馈（`result`）还是完整展开/异常提示（`expanded` / `error`），**窗口上沿始终与屏幕顶边零间距贴合**，采用顶部带内凹反向圆角（Concave Top-Shoulder Ears，半径 `10–12 pt`）的连续轮廓 `NotchIslandShape` 包裹物理刘海向外延展。
+   - **彻底禁止「刘海 + 下方分离胶囊/卡片」的双体割裂结构**。
+2. **仅用公开 API 实现**：通过自定义无边框非激活 `NSPanel`（`.borderless` + `.nonactivatingPanel`、`level = .statusBar`、重写公开方法 `constrainFrameRect(_:to:)` 放行顶边锚定）与 `NSScreen` 公开安全区/辅助顶区属性实现，零私有 API、不声称修改物理硬件。
+3. **摄像头避让安全区（`cameraExclusionRect`）与菜单栏友好**：
+   - 在织岛内部布局坐标系顶部中央，严格预留与物理缺口等大的避让矩形（如 14 英寸 MacBook Pro 实测 `185 × 32 pt`），任何文字、图标或可点击按钮严禁落入物理摄像头遮挡区内，自动分列于**刘海左翼（Left Wing）**、**刘海右翼（Right Wing）**及 **`safeAreaTop` 下方的一体延伸机身**。
+   - 常态（`dormant`）0% 遮挡系统菜单；展开类状态属于瞬态交互，允许盖住刘海两侧菜单栏（ADR-004 2026-11-23 裁决，实测展开态每侧 `177.5 pt`），按 `Esc` 或移开点击即在 `180ms` 内缩回刘海。微唤醒（`awake`）按本规格尺寸实测每侧盖 `36 pt`，维护者 2026-11-23 裁决接受；指针离开即收回。
+4. **无刘海屏幕一等公民降级（`detachedCapsule`）**：在外接无刘海显示器或无法校验双侧顶部辅助区的屏幕上，自动降级为菜单栏下方 `8pt` 居中的液态青玉胶囊。
+
+---
+
+## 2. 屏幕几何推导、`NotchIslandShape` 与曜黑青玉材质
+
+### 2.1 摄像头缺口（Camera Gap）精确判定
+对每个 `NSScreen` 动态读取 `frame`、`visibleFrame`、`safeAreaInsets.top`、`auxiliaryTopLeftArea` 与 `auxiliaryTopRightArea`：
+- 当 `safeAreaTop > 0` 且左右辅助顶区合法覆盖顶边两侧（容差 `≤ 0.5 pt`）时，中央物理缺口为 `gap = CGRect(x: left.maxX, y: frame.maxY - safeAreaTop, width: right.minX - left.maxX, height: safeAreaTop)`，启用 **`notchFused`（刘海一体融合模式）**；否则启用 **`detachedCapsule`（无刘海独立胶囊模式）**。
+- **半点坐标防凸出**：当 `gap.minX` 为半点（如 `663.5 pt`）时，`NSPanel` 外框使用 `floor/ceil` 整数点边界避免 WindowServer 取整产生 `0.5pt` 单侧凸出，内部 `NotchIslandShape` 按精确浮点中心绘制。
+
+### 2.2 `NotchIslandShape` 顶肩内凹曲线与曜黑渐融液态玻璃
+- **几何轮廓**：上沿 `y = 0` 紧贴屏幕顶边，左右顶角各向外延伸 `earRadius = 10 pt` 的内凹平滑二次/三次贝塞尔圆弧（使织岛如同从屏幕顶框自然流淌而出），两侧竖直向下并在底部以 `14–22 pt` 同心圆角收口。
+- **光学材质连续性**：有刘海屏上，织岛顶部领口带（`0 ... safeAreaTop`）固定采用 `#000000` 纯光学黑以 100% 消隐硬件刘海接缝；`safeAreaTop` 以下平滑渐融至**深曜青玉液态玻璃**（深邃墨玉基底 `rgba(11, 23, 20, 0.91)` + 背景动态折射模糊 + 底部/侧缘 `1pt` 温润青玉 `#67D0B1` 高光流线），在浅色与深色桌面壁纸上均浑然一体。
+
+---
+
+## 3. 六态正交模型与尺寸规范（`presentationState` × `activeTasks`）
+
+织岛可视展示态与后台任务队列（`activeTasks`）彻底正交解耦。**本表是织岛尺寸的唯一基准**（2026-11-19 维护者裁决：以六态曜黑原型 `PROTO-ISL-01/02` 为准），其余文档只引用不复述；数值为设计目标，真机安全区与菜单栏遮挡尚未验证：
+
+| 可视状态 | 有刘海屏一体融合形态与尺寸（均自屏幕最顶边 `top = 0` 算起） | 视觉与布局结构 |
+|---|---|---|
+| `dormant`（静默态） | 宽 `= gap.width`（如 `185 pt`），高 `= safeAreaTop`（`32 pt`） | 纯 `#000000` 完全隐入物理刘海，零发光、零遮挡、零存在感 |
+| `awake`（悬停感知态） | 宽 `gap.width + 56 pt`（约 `241 pt`），高 `safeAreaTop + 6 pt`（`38 pt`） | 顶边内凹圆肩微张，底缘浮现 `1pt` 青玉微光，左翼微显织枢单色标，右翼微显状态点 |
+| `compact`（轻量速览态） | 宽约 `460 pt`，高约 `70 pt`（顶带 `32 pt` 双翼 + 下沿 `38 pt` 一体快捷仓） | 顶部左翼展示「织枢徽记」、中央避让摄像头、右翼展示「正交后台进度」；下沿一体承载「剪贴板 `⇧⌘V` · 截图 `⇧⌘6` · 织台」单行胶囊 |
+| `result`（完成反馈态） | 宽约 `450 pt`，高约 `40–54 pt`（顶边双翼一体横向舒展） | 左翼绿色勾选 +「已收入织台」，中央物理摄像头，右翼缩略图 +「复制 / 查看」，驻留 `600ms` |
+| `expanded`（完整展开态） | 宽约 `520 pt`，总高 `220–290 pt`（顶带 `32 pt` + 一体延展曜黑青玉面板） | 顶部双翼放标题与 `Esc` 提示；一体机身内置 4 枚快捷磁贴、最近 3 项暂存卡片及底部防误收起拖放槽 |
+| `error`（异常提示态） | 宽约 `480 pt`，总高 `140–176 pt`（自刘海一体向下展开） | 顶部双翼显示告警徽标与关闭键，下方一体呈现未授权/失败说明及「打开系统设置 / 重试」按钮 |
+
+---
+
+## 4. 确定性状态流转与事件防抖铁律
+
+- **动效令牌（ADR-012）**：`hoverWake = 150ms`、`compactExpand = 220ms`、`fullExpand = 280ms`、`collapse = 180ms`、`completionHold = 600ms`（开启「减少动态效果」时退化为无弹跳快速切换）。
+- **核心保护规则**：
+  1. `pointerEntered` 仅触发视觉微唤醒，**绝不将面板设为 Key Window 抢夺打字焦点**；
+  2. 按下 `Esc` 或点击岛外空白处将面板平滑缩回物理刘海（`dormant`），**正在运行的后台任务继续执行绝不取消**；
+  3. 拖拽有效文件进入顶边感应区时自动从刘海展开 `expanded` 拖放槽并挂起一切超时收起定时器；
+  4. 织岛处于 `dormant` 时若后台任务完成，绝不强行撑开面板干扰正在编码或全屏演示的用户。
+
+---
+
+## 5. 确定性状态转换表（2026-11-19 自 V1.1 规格恢复，`poc/notch-window` 的 `IslandStateMachine` 19 项单测以此为准）
+
+> V2.0 改写时本表被删除，第 4 节的四条规则不足以实现状态机。本表与 ADR-012 一致；ADR-018 的顶边磁吸预判尚未并入本表。
+
+| 当前态 | 事件 | 下一态 | 规则 |
 |---|---|---|---|
-| dormant | idle | black integrated region; no logo, no glowing edge | hover/shortcut/task |
-| awake | pointer enters hit region | subtle edge highlight, optional tiny mark | leave/activate |
-| compact | click/shortcut or lightweight task | quick actions and task count | click/escape/timeout |
-| expanded | explicit expand or drag target | action tiles, recent material, progress | escape/outside click |
-| processing | background task | status + cancel if supported | completion/error |
-| result | task finished | brief result and open/copy actions | timeout/manual dismissal |
-| error | task failure | explanatory state with retry/details | retry/dismiss |
+| `dormant` | 指针进入 | `awake` | 经 `hoverWake` 防抖；绝不取 Key |
+| `awake` | 指针离开 | `dormant` | 存在拖拽目标或显式面板时除外 |
+| `dormant` / `awake` | 快捷键或单击 | `compact` | 仅显式操作触发 |
+| `compact` | 点击展开 | `expanded` | 恢复逻辑焦点 |
+| `compact` / `expanded` | `Esc` | `dormant` | 仅收面板，**不取消任务** |
+| `expanded` | 有效拖拽进入 | `expanded` | 启用拖放槽，抑制超时 |
+| `expanded` | 拖拽离开 | `expanded` | 清除高亮，超时恢复计时 |
+| 任意 | 任务开始 | 不变 | 只更新徽标，不自动展开 |
+| `compact` / `expanded` | 任务完成 | `result` | 仅在面板可见时展示瞬态结果 |
+| `dormant` / `awake` | 任务完成 | 不变 | 被动徽标，不抢焦 |
+| `result` | `completionHold` 到期 | `dormant` | 指针、焦点或拖拽仍在时除外 |
+| 任意 | 任务失败 | 仅可见时进入 `error` | 错误持久保存在任务历史 |
+| 任意 | 屏幕配置变化 | 保持逻辑态 | 重算位置，不安全时降级胶囊 |
 
-Priority: explicit user interaction > critical task feedback > passive hover. Background task updates must not steal keyboard focus. Never auto-expand while typing in another app.
+- **事件优先级**：权限/安全中断 > 进行中的拖拽 > 用户显式操作 > 任务结果 > 被动悬停 > 超时（与 `INTERACTION_SPEC.md` 第 6 节一致）。
+- **定时器**：每次转换递增代次，过期回调一律丢弃；`Esc` 先关子浮层再收面板；外部点击收起绝不删除或取消素材。
 
-## 4. Window and event behavior
-Use AppKit NSPanel/NSWindow with SwiftUI content. Prototype nonactivating panel and appropriate collectionBehavior; verify click, keyboard, dragging, Mission Control, full-screen and multi-space behavior on actual macOS. Use explicit mouse tracking areas and debounce; do not poll pointer position continuously. Escape closes topmost layer; outside click closes only when no drag/task action requires persistence. Use native pasteboard and drag providers.
+---
 
-## 5. Interaction
-- Hover: wake after brief debounce, no sound.
-- Click: compact actions; second explicit gesture expands.
-- Keyboard: configurable global shortcut with conflict detection; tab order predictable.
-- Drag in: expanded drop target appears, validates UTTypes, shows accepted/rejected feedback.
-- Drop: import as file reference or copy according to user preference, never delete source.
-- Progress: user can inspect status, cancel only cancellable tasks; errors are retained until acknowledged or visible in history.
-- Completion: transient success then retract; accessible announcement not repeated.
+## 6. V0.1 标志性体验规格（ADR-019，仅有注入级 PoC 证据，真机手工未执行）
 
-## 6. Initial geometry and timing hypotheses
-Compact width ~420pt, height ~44pt; expanded width ~520pt, content height 92–280pt; actual size computed from content and safe geometry. Use canonical motion tokens from DESIGN_SYSTEM: hoverWake 150ms, compactExpand 220ms, fullExpand 280ms, collapse 180ms, completionHold 600ms; all are provisional until device testing. These values are **design hypotheses**, not confirmed hardware constraints. Avoid expanding over system menu extras; use separate overlay fallback when needed.
+> 2026-11-21：`poc/island-fusion` 按本节数值实现并通过注入式自检，数值仍是起点而非定论；实测问题与待补规格见 [POC-FUSION 报告](../testing/reports/2026-11-21/POC-FUSION.md) 第 4、8 节。 2026-11-22 的真实掉帧数据见 [掉帧实测报告](../testing/reports/2026-11-22/POC-FUSION-HITCHES.md)。
 
-## 7. Compatibility and permissions
-Notch/no-notch MacBook, external displays, mixed DPI, multiple menu bars, auto-hide menu bar, full-screen apps, Spaces, Stage Manager, screen recording permission denied, Accessibility permission denied, Reduce Motion and Reduce Transparency. The island itself must not require Screen Recording permission simply to display.
+### 6.1 墨晕生长（`SIG-01`）
+- **做法**：把 `NotchIslandShape` 的遮罩先模糊再做阈值收敛，模糊半径在过渡前 `120 ms` 内由约 `10 pt` 降到 `0`，轮廓因此呈现由洇开到清晰的过程。织岛内容不参与模糊，只在轮廓稳定后淡入。
+- **范围**：只作用于 `safeAreaTop` 以下的机身；领口与中央摄像头避让区保持纯黑实边。无刘海胶囊同样适用。
+- **收起**：不反向晕开，按 `motion.collapse` 直接收回。
+- **降级**：减少动态效果时为 `100 ms` 不透明度淡入；降低透明度时使用实色遮罩。
+- **风险**：阈值收敛在浅色壁纸上可能出现灰边；120 Hz 下的开销未测。
 
-## 8. Failure and fallback
-If notch alignment is uncertain, render floating capsule rather than cover the menu bar. If global shortcut registration fails, provide menu bar entry and remapping. If task APIs fail, show actionable explanation. If dragging is unsupported for a data type, refuse with reason. Never silently lose captured material.
+### 6.2 归岛飞线（`SIG-02`）
+- **触发**：仅限区域截图完成与用户点击「收入织台」。
+- **路径**：自起点到织岛底缘中点的一条二次曲线，线宽 `1.5 pt`，颜色 `color.jade.primary`；最长 `32 pt` 的缩略图沿线移动并缩小，抵达时织岛进入 `result` 态。总时长 `320 ms`。
+- **窗口**：单个忽略鼠标事件的透明覆盖窗，只覆盖起点所在屏幕，动画结束即销毁。
+- **跨屏**：起点与织岛不在同一块屏幕时不画飞线，直接进入 `result` 态。
+- **降级**：减少动态效果时不画飞线。
 
-## 9. PoC acceptance checklist
-- Demonstrate dormant/awake/compact/expanded/result on a notch Mac and a notch-free display.
-- Verify no obscured menu bar controls across resolutions.
-- Test fullscreen, multiple Spaces, external display attach/detach, sleep/wake.
-- Validate pointer hover boundaries, outside-click dismissal, keyboard navigation and VoiceOver.
-- Measure idle CPU/GPU and animation smoothness; set quantitative budgets after baseline.
-- Document macOS versions and App Store/independent distribution constraints.
-
-## 10. Implementation outline
-IslandWindowCoordinator (screen and lifecycle); IslandStateMachine (pure state transitions); IslandView (SwiftUI); IslandDragController; IslandTaskPresenter; IslandAccessibilityAdapter. Unit test state transitions independent of window rendering. Do not implement all logic inside a single View.
-
-## 11. V1.1 deterministic transition contract
-Task state and visible Island state are **independent**. Processing may continue while Island is dormant. Model user-facing state as `presentationState`, with separate `activeTasks`, `dragSession`, `hasKeyboardFocus`, and `displayID`.
-
-| Current | Event | Next | Rule |
-|---|---|---|---|
-| dormant | pointerEnter | awake | debounce; never steal focus |
-| awake | pointerExit | dormant | unless drag target/explicit panel |
-| dormant/awake | shortcut | compact | explicit action |
-| compact | expandClick | expanded | restore logical focus |
-| compact/expanded | Escape | dormant | hide panel; **do not cancel task** |
-| expanded | dragEnter(valid) | expanded | enable drop target; suppress timeout |
-| expanded | dragExit | expanded | clear highlight; timeout may resume |
-| any | taskStarted | unchanged | update badge; only explicit user action expands |
-| compact/expanded | taskCompleted | result | show transient result when visible |
-| dormant/awake | taskCompleted | unchanged | passive badge; no focus steal |
-| result | completionHoldExpired | dormant | unless pointer/focus/drag present |
-| any | taskFailed | error only if visible | persist error in task history |
-| any | screenChanged | same logical state | recompute placement; fallback if unsafe |
-
-**Event priority:** permission/security interruption > active drag > explicit user interaction > task result > passive hover > timeout. Ignore stale timer callbacks by transition generation ID. Escape first closes a child dialog/preview, then Island panel. Task cancellation is a separate labeled action. Outside-click dismissal must never delete or cancel material.
-
-## 12. Geometry and hit testing
-`NSScreen.frame`, `visibleFrame`, `safeAreaInsets`, backing scale and screen-to-window coordinate transforms must be evaluated per display. Initial compact target 420×44 pt, expanded width 520 pt and height content-driven 92–280 pt, **not hard constraints**. Clamp to safe width; reposition or use detached capsule if menu extras overlap. The physical notch cannot be painted over or resized by the app. Do not infer notch geometry solely from screenshot pixel color.
-
-## 13. PoC and implementation acceptance
-Create isolated window PoC with manual test log per screen configuration. Validate hover/click/drag/focus/fullscreen/Spaces/auto-hide menu bar/external monitor/sleep-wake/VoiceOver. A failing notch-integrated mode triggers explicit ADR fallback, not silent disabling of the feature. Snapshot comparisons are supplemental; real interaction and OS constraints determine pass/fail.
+### 6.3 键盘优先检索（`SIG-03`）
+- **进入**：`⌥Space` 使织岛进入 `compact` 并成为 Key 窗口，输入焦点落在隐形输入域；首个可见字符出现时扩展为 `expanded` 并显示结果列表。悬停唤起的织岛不取 Key，不进入检索。
+- **结果**：分为剪贴板、织台、命令三组，每组最多 5 条；`150 ms` 输入防抖；匹配范围为文本正文、文件名、链接标题与命令名。
+- **按键**：`↑/↓` 移动，`Return` 执行默认动作（素材为复制，命令为执行），`⌘Return` 收入织台，`Esc` 先清空输入、再收起。
+- **隐私**：暂停记录期间仍可检索已有历史；雾隐开启时结果只显示类型与时间，不显示正文。
+- **状态机影响**：第 5 节转换表需增加「`compact` + 文本输入 → `expanded`」与「`dormant` / `awake` + 用户主动收入 → `result`」两行。PoC 已按此实现，是否并入待维护者裁决。

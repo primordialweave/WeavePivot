@@ -1,100 +1,94 @@
-# WeavePivot — Test Plan V1.1
+# 织枢 WeavePivot — 质量保障与测试计划 V2.0 正式定稿
 
-> Date: 2026-11-17 | Status: test specification, **not executed** | Applies to V0.1 unless otherwise noted.
+> **文档版本**：V2.0 正式定稿 · **最后更新**：2026-11-18 · **目标平台**：macOS 26.0+（Tahoe 及以上）
+> **编号冲突重大修复**：旧版测试计划中测试用例编号（如 `CLIP-02`、`CAP-02`）与 `PRD.md` 中的需求编号重名却含义不同（例如需求 `CAP-02` 指 OCR，而旧测试 `CAP-02` 指权限拒绝），极易引发误判。自 V2.0 定稿起，**所有测试用例统一增加 `TC-` 前缀**，并保留历史报告编号映射备查。
 
-## 1. Quality objectives
-Validate the complete journey: invoke Island → capture clipboard/screenshot → add to Desk → retrieve, copy or drag out. Protect user data, respect macOS permissions, avoid focus theft and preserve accessibility. This document defines *planned* tests; no result should be marked passed before execution on a real Mac.
+---
 
-## 2. Environments and coverage
-Record exact macOS version, Xcode build, CPU architecture, Mac model, display scale, notch presence, number of screens, sandbox/signing mode, menu bar auto-hide, full-screen/Spaces and accessibility preferences. Minimum matrix:
-- Notch-equipped MacBook, internal Retina display.
-- Notch-free Mac or external display, ideally mixed DPI.
-- Two macOS versions once deployment target is frozen.
-- Light/dark, increased contrast, Reduce Motion, Reduce Transparency, VoiceOver.
-- Screen Recording allowed, denied and revoked; file permission allowed/expired.
-- App freshly installed, upgraded, restarted, relaunched after crash and removed.
+## 1. 质量目标与真实性红线
 
-## 3. Test levels
-Unit tests: Island state machine, task cancellation, clipboard deduplication, retention, data models, file-path validation and error mapping. Integration: NSPasteboard, screenshot permission/capture, asset store, drag/drop and security-scoped bookmarks. Vision OCR is tested only when optional CAP-02 ships. UI: state transitions, keyboard navigation, menu bar, multi-display, accessibility. Manual exploratory: Spaces, Mission Control, sleep/wake, Stage Manager and focus behavior.
+1. **核心端到端旅程零断点**：确保「织岛唤起 → 剪贴板/区域截图采集 → 织台暂存整理 → 粘贴/跨应用拖出」全链路稳定流畅。
+2. **数据与隐私零事故**：确保外部原始文件 100% 不被误删、暂停期间零采集、敏感标记可靠跳过、日志零隐私明文泄露。
+3. **测试结果绝对诚实**：任何未在目标真机环境实际执行的用例必须标记为 **未执行（Not Run）** 或 **阻塞（Blocked）**，严禁仅凭代码阅读标记为通过（Pass）。
 
-## 4. Detailed cases
-| ID | Priority | Scenario | Expected outcome |
-|---|---|---|---|
-| CORE-01 | P0 | Launch and quit from menu bar | No orphan windows/processes |
-| CORE-02 | P0 | Global shortcut collision | Warning and configurable alternative |
-| ISL-01 | P0 | Default notch state | Visually integrated; no persistent separate pill on supported notch hardware |
-| ISL-02 | P0 | Hover/leave/expand/Esc | Deterministic reversible states |
-| ISL-03 | P0 | Non-notch display | Accessible top capsule fallback |
-| ISL-04 | P0 | External display attach/detach | Correct repositioning without crashes |
-| ISL-05 | P0 | Fullscreen/Spaces/menu extras | No critical system controls obscured |
-| ISL-06 | P1 | Background task completion | No focus stealing; dismissible feedback |
-| CLIP-01 | P0 | Copy plain text, Unicode, multiline | Correct content and search |
-| CLIP-02 | P0 for image; P1 for URL/file | Copy image, URL, file URL | Image required; URL/file optional, correct typed asset or documented unsupported state |
-| CLIP-03 | P0 | Pause history and exclude app | No new records from excluded source where detectable |
-| CLIP-04 | P0 | Clear history and restart | Metadata and owned cached payload removed |
-| CLIP-05 | P1 | Rapid copies/duplicates/large payload | Stable memory and documented deduplication |
-| CAP-01 | P0 | Select region, cancel with Esc | Cancel creates no asset |
-| CAP-02 | P0 | Deny/revoke Screen Recording | Actionable permission state; no crash |
-| CAP-03 | P0 | Mixed DPI multi-monitor capture | Coordinates and crop correct |
-| CAP-04 | P2/Optional | OCR mixed Chinese/English | Only test as release gate if CAP-02 is shipped |
-| DESK-01 | P0 for text/image; P1 for file/link | Add text/image/file/link | Text/image required; file/link optional, correct previews and metadata |
-| DESK-02 | P0 | Drag material to Finder/other app | Correct type; original source preserved |
-| DESK-03 | P0 | Delete temporary asset | Correct owned-cache cleanup, source not deleted |
-| DESK-04 | P1 | Search, multi-select, keyboard navigation | Consistent selection and focus |
-| DATA-01 | P0 | Restart during operation | No corrupted index or silent loss |
-| DATA-02 | P0 | External file moved/permission expired | Missing-source recovery UI |
-| A11Y-01 | P0 | Keyboard-only workflow | Every core task achievable |
-| A11Y-02 | P0 | VoiceOver/Reduce Motion | Logical order and reduced transitions |
-| SEC-01 | P0 | Logs and diagnostics | No clipboard text, OCR, screenshots or sensitive paths |
-| SEC-02 | P0 | Unsupported drag/file types | Graceful refusal, no unsafe execution |
-| DIST-01 | P0 | Signed/notarized install and uninstall | Correct entitlements and cleanup instructions |
+---
 
-## 5. Test data
-Use synthetic multilingual text, large images, empty/invalid file URLs, revoked bookmarks, duplicate clips and controlled dummy sensitive strings. Never store real passwords, personal documents or private screenshots in fixtures, logs or CI artifacts.
+## 2. 测试硬件与系统环境矩阵
 
-## 6. Performance protocol
-Use Instruments: Time Profiler, Allocations, Energy Log and relevant system diagnostics. Measure idle CPU, memory, wakeups, screenshot latency, search latency and animation frame stability. For each metric record hardware, 3+ runs, median, p95 when appropriate, sample count and regression against baseline. Numerical pass thresholds are **TBD after PoC baseline**, not invented here.
+每份测试报告必须如实记录：Mac 硬件型号、芯片与内存、macOS 版本与构建号、Xcode 版本、屏幕配置（是否有刘海、分辨率与缩放倍率）、签名与公证状态及辅助功能开关。V0.1 发布前最低覆盖矩阵：
+- **配置 A（主力刘海屏环境）**：Apple Silicon MacBook Pro（内置 Liquid Retina XDR 刘海屏，2× 默认及缩放分辨率）。
+- **配置 B（无刘海与多屏混合 DPI 环境）**：外接 4K/2K 无刘海显示器（包含主副屏切换、负坐标排布、热插拔与合盖模式）。
+- **系统外观与辅助功能组合**：浅色模式、深色模式、开启「降低透明度（Reduce Transparency）」、开启「减少动态效果（Reduce Motion）」、开启「增加对比度」、开启 VoiceOver 与全键盘控制。
+- **权限生命周期组合**：屏幕录制权限「首次未决 → 拒绝 → 引导跳转授权 → 正常运行 → 运行中撤回」。
 
-## 7. Defect classification
-Blocker: data loss, privacy exposure, destructive file modification, crash in core path, unsupported system UI interference. Critical: permissions fail without recovery, core workflow unusable, inaccessible keyboard path. Major: reproducible workflow friction or high resource usage. Minor: visual inconsistency without functional impact.
+---
 
-## 8. Release gates
-G0: requirements and supported macOS target frozen. G1: notch/clipboard/capture PoCs pass or fallback approved. G2: P0 unit/integration/UI tests executed. G3: zero open blockers or criticals, P0 cases pass on defined hardware matrix. G4: measured performance accepted, accessibility reviewed, signing/distribution tested. G5: beta feedback and rollback/migration plan documented.
+## 3. 四级测试分层体系
 
-## 9. Evidence and reporting
-Store test reports under `docs/testing/reports/YYYY-MM-DD/` with test ID, build SHA, environment, steps, expected/actual, screenshot or sanitized log, status (pass/fail/blocked/not-run), linked issue and retest result. Never report 'passed' based only on source review.
+1. **单元测试（Unit Tests · `Tests/Unit/`）**：覆盖纯值类型状态机（`ShellState`、`IslandStateMachine`、`CaptureSession`）、几何坐标与刘海缺口计算、多表示剪贴板选择策略、SHA-256 去重、30天/500条淘汰算法及路径安全校验；不依赖宿主窗口，毫秒级运行。
+2. **集成测试（Integration Tests · `Tests/Integration/`）**：使用命名 `NSPasteboard`、独立临时目录数据库与 UUID 缓存池、合成图像流验证跨模块读写、事务原子清空、进程重启恢复与孤儿缓存对账。
+3. **界面与无障碍测试（UI & A11Y Tests · `Tests/UI/`）**：验证主窗口侧栏切换、快捷键聚焦、Tab 焦点环流转、`Esc` 层级关闭、VoiceOver 可访问性树及 Liquid Glass 在降低透明度下的实底回退。
+4. **真机探索与系统协同测试（Manual Hardware Matrix）**：验证物理刘海光学贴合、多桌面 Spaces、全屏应用避让、台前调度（Stage Manager）、睡眠唤醒与跨第三方软件真实拖放。
 
-## 10. V0.2+ extensions
-ZIP extraction: path traversal, symlink, decompression bomb and overwrite safeguards. Dock preview: protected windows, permission denial, minimized/fullscreen windows, multi-display. Flow: retries, cancellation, idempotency, partial failure and history retention.
+---
 
-## 11. V1.1 test traceability and release policy
-| Requirement | Test IDs | V0.1 gate |
-|---|---|---|
-| CORE-01 | CORE-01, CORE-02 | Must |
-| ISL-01/02 | ISL-01..05 | Must, approved notch fallback permitted |
-| CLIP-01 | CLIP-01, image portion CLIP-02 | Must |
-| CLIP-02 | CLIP-03, CLIP-04 | Must with best-effort app attribution disclosed |
-| CAP-01 | CAP-01..03 | Must |
-| DESK-01 | DESK-01..03 (text/image) | Must |
-| DATA-01 | DATA-01..02, SEC-01..02 | Must |
-| A11Y-01 | A11Y-01..02 | Must |
-| CLIP-03/DESK-02 | optional parts CLIP-02, DESK-01, DESK-04 | Should |
-| CAP-02 | CAP-04 + annotation tests if shipped | Could |
-| FLOW-01 | V0.2 tests | Out of V0.1 |
+## 4. V0.1 核心验收测试用例库（`TC-*` 标准编号）
 
-The test IDs in the original table identify **test cases**, not requirement IDs; this mapping is authoritative. Only Must tests block V0.1; optional functionality must still be safe if shipped.
+| 用例编号（旧别名） | 关联需求 | 级别 | 测试场景与步骤摘要 | 预期通过标准 |
+|---|---|---|---|---|
+| **TC-CORE-01** (`CORE-01`) | `CORE-01` | Must | 启动菜单栏、复用打开主窗口与设置、切换中英文、关闭窗口后再执行菜单退出 | 关闭窗口保持常驻；实时切换双语；退出后零残留窗口与进程；V0.1 侧栏无空壳项 |
+| **TC-CORE-02** (`CORE-02`) | `CORE-02` | Must | 注册默认全局热键；人为构造快捷键冲突并修改重绑 | 默认 `⇧⌘6` 不冲突系统截图；冲突时显示非阻塞警告并提供重绑与菜单保底 |
+| **TC-ISL-01** (`ISL-01`) | `ISL-01` | Must | 有刘海 MacBook 静默态与悬停态多分辨率目视检查 | 纯黑平顶圆底无痕贴合刘海，无 1pt 顶缝、无圆角漏光、无 0.5pt 凸出，不挡菜单文字 |
+| **TC-ISL-02** (`ISL-02`) | `ISL-02` | Must | 连续 10 次鼠标悬停进出、点击轻量展开、二次完整展开、`Esc` 与外部点击收起 | 150ms 防抖准确，Liquid Glass 形变顺滑可打断，状态 100% 可逆 |
+| **TC-ISL-03** (`ISL-03`) | `ISL-01` | Must | 无刘海外接显示器或安全几何受限场景唤起织岛 | 自动切换顶部居中液态玻璃胶囊，交互与有刘海屏完全一致 |
+| **TC-ISL-04** (`ISL-04`) | `ISL-01/02` | Must | 织岛展开状态下热插拔外接显示器、修改分辨率或缩放比例 | 窗口自动重算安全坐标，无越界裁切、无半屏残留、零崩溃 |
+| **TC-ISL-05** (`ISL-05`) | `ISL-01/02` | Must | 全屏视频/演示应用、多 Spaces 桌面切换、自动隐藏菜单栏与台前调度 | 静默态不遮挡关键系统控件，展开类状态收起后全部恢复可点，全屏下不误触弹窗干扰 |
+| **TC-ISL-06** (`ISL-06`) | `ISL-02/03` | Must | 启动耗时后台任务后按 `Esc` 收起织岛，切到编辑器持续打字直至任务完成 | `Esc` 仅收面板不杀任务；任务完成**绝不抢占打字焦点** |
+| **TC-CLIP-01** (`CLIP-01`) | `CLIP-01` | Must | 复制中英混排多行文本、Emoji、代码片段 → 搜索过滤 → 回车写回并粘贴至外部应用 | 内容无损还原，重复复制幂等去重置顶，全文检索毫秒响应 |
+| **TC-CLIP-02** (`CLIP-02`) | `CLIP-01/03` | Must/Should | 复制含「0字节空表示 + 合法 TIFF/PNG」的多表示图像，以及本地文件与 URL | **多表示容错回退成功提取合法图像**（不误丢条目）；文件与链接预览准确 |
+| **TC-CLIP-03** (`CLIP-03`) | `CLIP-02` | Must | 开启暂停记录后复制敏感词再恢复；复制带 `ConcealedType` 标记内容；测试排除应用 | 暂停期零读取且恢复不回溯补采；敏感标记内容被可靠拦截 |
+| **TC-CLIP-04** (`CLIP-04`) | `CLIP-02/DATA-01` | Must | 验证 30天/500条配额与「仅内存模式」；执行「一键清空」并重启应用 | 仅内存模式退出零落盘；清空后数据库与 UUID 缓存彻底清零，外部原文件完好无损 |
+| **TC-CLIP-05** (`CLIP-05`) | `CLIP-01` | Should | 连续高频复制与 >10MB 超大剪贴载荷压力测试 | 内存平稳受控，超限大载荷按规则跳过或仅记文件引用，主线程不卡顿 |
+| **TC-CAP-01** (`CAP-01`) | `CAP-01` | Must | 发起区域截图（鼠标框选与键盘方向键微调），测试中途按 `Esc` 取消及完成后复制/保存/入台 | `Esc` 取消零内存与磁盘残留；复制/保存/收入织台图像清晰准确 |
+| **TC-CAP-02** (`CAP-02`) | `CAP-01` | Must | 拒绝屏幕录制权限后触发截图 → 通过引导卡授权恢复 → 运行中撤回权限再触发 | 全程展示友好中文引导卡，无假成功黑图、无循环弹窗、零崩溃 |
+| **TC-CAP-03** (`CAP-03`) | `CAP-01` | Must | 主副屏混合 DPI（2x 内置屏 + 1x/2x 负坐标外接屏）跨屏与边缘框选截图 | 截取内容与框选区域像素级重合，无上下颠倒或跨屏错位 |
+| **TC-CAP-04** (`CAP-04`) | `CAP-02` | Could | （若 V0.1 合入）截图后触发离线中英文 OCR 与基础标注撤销重做 | 断网正常识别中英文，大段识别可取消且不阻塞 UI |
+| **TC-DESK-01** (`DESK-01`) | `DESK-01` | Must | 从剪贴板、截图及外部拖入向织台添加图片/文本/文件/链接，切换网格与列表视图 | 四类卡片缩略图与元信息准确，布局同心圆角美观 |
+| **TC-DESK-02** (`DESK-02`) | `DESK-01` | Must | 从织台单选及多选素材拖出至 Finder、编辑器、浏览器或设计工具 | `NSItemProvider` 导出类型匹配，外部源文件保持原位不被剪切破坏 |
+| **TC-DESK-03** (`DESK-03`) | `DESK-01/DATA-01` | Must | 从织台移除外部文件引用项与自有截图项 | 自有截图缓存被回收；**外部用户原文件 100% 完好保留** |
+| **TC-DESK-04** (`DESK-04`) | `DESK-02` | Should | 分类胶囊过滤、关键词搜索、`⌘A`/`Shift` 多选与底部液态玻璃批量栏联动 | 计数实时同步，键盘与鼠标多选状态一致 |
+| **TC-DATA-01** (`DATA-01`) | `DATA-01` | Must | 模拟写入中途强退重启及遗留孤儿 Blob 对账 | 数据库索引不损坏，启动自动清理无主缓存文件 |
+| **TC-DATA-02** (`DATA-02`) | `DESK-02/DATA-01` | Must | 将织台引用的外部文件移动或改名后查看卡片并执行「重新定位」 | 显示清晰「源文件不可访问」状态，重定位后恢复正常预览 |
+| **TC-A11Y-01** (`A11Y-01`) | `A11Y-01` | Must | 拔掉鼠标仅用纯键盘走通「唤起 → 检索剪贴板 → 区域截图 → 织台管理 → 退出」 | 全程焦点环清晰可见，无键盘死胡同 |
+| **TC-A11Y-02** (`A11Y-02`) | `A11Y-01` | Must | 分别开启 VoiceOver、降低透明度、减少动态效果与增加对比度检查全界面 | Liquid Glass 自动退化为高对比实底，弹簧动画退化为平顺淡入，朗读顺序合理 |
+| **TC-SEC-01/02** (`SEC-01/02`) | `DATA-01` | Must | 审计运行日志/崩溃产物，并向织岛/织台拖入伪造符号链接与非法类型文件 | 日志零用户正文或敏感路径；符号链接穿越与非法类型被安全拦截 |
+| **TC-DIST-01** (`DIST-01`) | `DIST-01` | Must | 在干净 macOS 26+ 设备验证 Developer ID 签名与 Apple 公证安装包安装/启动/卸载 | `codesign` 与 `spctl` 校验通过，无测试专用调试权限残留 |
+| **TC-SIG-01** | `SIG-01` | Should | 浅色与深色壁纸下连续展开收起 20 次；分别开启减少动态效果、降低透明度后重复 | 晕染在约 120ms 内收敛，总时长不超过动效令牌；顶部领口无灰边；降级行为符合 ADR-019；展开期间无掉帧 |
+| **TC-SIG-02** | `SIG-02` | Should | 区域截图后收入织台；从剪贴板列表点击收入织台；普通复制一段文本；飞线途中点击下方应用 | 前两者出现飞线并落入刘海；普通复制不出现；点击正常穿透；覆盖窗在 400ms 内销毁；前台应用焦点不变 |
+| **TC-SIG-03** | `SIG-03` | Should | `⌥Space` 后直接输入中英文关键词；方向键选择并回车；暂停记录与雾隐开启时重复；连按 `Esc` | 首个按键即进入筛选；结果覆盖剪贴板、织台与命令；受保护内容不显示正文；`Esc` 先清空再收起且不取消后台任务 |
+| **TC-SIG-04** | `SIG-04` | Must | 把文件拖入织岛并松手；让一个任务完成；用外接鼠标重复；开启减少动态效果后重复 | 两种时机各出现一次涟漪并伴随触控板力反馈；普通悬停与点击不触发；外接鼠标无反馈且不报错；减少动态效果下无涟漪；领口无灰边；涟漪期间无掉帧 |
+| **TC-SIG-05** | `SIG-05` | Must | 从 Finder 拖拽文件靠近屏幕顶边再拖离；拖到织岛上悬停 3 秒以上再松手，主窗口开着与关着各做一遍；从织枢自己的窗口拖文件到织岛；拖拽一段选中文本靠近顶边；不拖拽只移动指针；拖拽途中按 `Esc` 取消 | 文件进入 `60pt` 内织岛微张，拖离或取消后收回；文本拖拽与普通移动不触发；前台应用与键盘焦点在悬停期间和松手后都不变，主窗口不被带到前面；从自己的窗口拖入时照常接住；未出现任何权限提示 |
+| **TC-SIG-06** | `SIG-06` | Should | 开启雾隐后查看剪贴板历史、织台与检索结果；悬停单条；关闭雾隐 | 正文与长度均不可见；悬停条目临时可见、移开即恢复；关闭后全部恢复 |
+| **TC-SIG-07** | `SIG-07` | Should | 启动一个耗时任务并观察刘海下缘；任务完成与取消；开启减少动态效果后重复 | 进行中才有流光，结束即消失；摄像头区保持纯黑；减少动态效果下为静态指示 |
 
-## 12. Executable case template
-For each case record: preconditions, exact device/OS, initial app and permission state, numbered steps, expected results at each step, actual results, evidence, build SHA, status, linked defect, retest. Example CAP-02:
-1. Revoke Screen Recording permission in system settings.
-2. Relaunch app and request screenshot.
-3. Expect clear permission explanation, no blank or misleading success.
-4. Grant permission using system controls, relaunch if required by OS.
-5. Retry; expect successful user-initiated capture and correct output.
-6. Revoke while running; expect failure recovery, not crash.
+> **`TC-SIG-05` 执行说明（2026-11-24，`poc/drag-magnet` 收口时补充）**：文件在接收拖放的窗口上悬停约 `0.8 s` 后，系统会激活该窗口所属的应用，与窗口是不是非激活面板无关（[POC-MAGNET 报告](../testing/reports/2026-11-24/POC-MAGNET.md)，6 个带时点的样本）。所以「悬停 3 秒以上」是必做步骤，不悬停测不出问题。实验里维护者目视 9 次都没有发现激活，其中 1 次应用当了 5 秒前台，所以「前台应用不变」以应用自记的前台状态为准，目视只作补充。`Esc` 取消的收回时机仍待裁决（报告第 6 节第 2 项）。
 
-## 13. Quantitative performance and security gates
-Measure idle CPU, wakeups, memory, screenshot latency, history search and UI frame stability on target hardware. Establish budgets only after baseline PoCs, then add numeric limits and confidence conditions to test reports. Check retained files, thumbnail cache, logs and crash reports after Clear All. No real private data in test artifacts.
+---
 
-## 14. Platform and distribution gates
-At least one notched Mac and one non-notched display configuration are required for the V0.1 claim. If not available, release must state unverified configurations and avoid promising seamless notch support. Test notarized distribution for the chosen channel; MAS compatibility requires separate validation.
+## 5. 测试数据安全红线与性能基准规程
+
+1. **禁止真实隐私夹具**：自动化测试与代码仓库严禁存放真实个人密码、私人聊天内容、真实桌面隐私截图或带用户姓名的敏感路径，一律使用确定性合成夹具（如四象限标准色块图、多语言合成样例字符串、独立临时目录）。
+2. **性能与能耗测量规程（Instruments）**：
+   - 使用 Xcode Instruments（Time Profiler、Allocations、Energy Log）与 Mach `task_info` / `getrusage` 在目标 Apple Silicon 设备上连续采样 **≥ 3 轮独立运行**，记录最小值、中位数与最大值；
+   - 核心关注指标：① 后台静默空闲 CPU 占用率与每秒内核中断唤醒次数；② 常驻物理内存（RSS）；③ 区域截图唤起与裁剪延迟；④ 500 条剪贴板/织台全文检索耗时；⑤ Liquid Glass 展开/收起帧率稳定性。
+
+---
+
+## 6. 缺陷严重度分级与发布门禁（G0 ～ G5）
+
+- **Blocker（阻塞级）**：任何外部原始文件损坏/误删、隐私数据泄露或违规上传、核心路径崩溃、静默态或收起后仍遮挡系统关键菜单（悬停与用户主动唤起的展开瞬态除外，见 ADR-004 2026-11-23 裁决）或篡改系统 UI —— **零容忍，必须清零方可发布**。
+- **Critical（严重级）**：权限被拒无恢复入口、纯键盘无法走通主流程、后台抢占输入焦点、降低透明度下文字不可读 —— **必须清零方可进入正式版**。
+- **Major（主要级）**：可复现的交互顿挫、特定多屏缩放轻微偏移或异常高内存占用。
+- **Minor（轻微级）**：不影响功能的细微间距或文案瑕疵。
+
+**测试报告归档规范**：所有实测证据统一归档于 `docs/testing/reports/YYYY-MM-DD/`，明确列出源码 SHA-256、硬件与系统构建号、执行命令、实际通过/失败/未跑统计与回滚说明。

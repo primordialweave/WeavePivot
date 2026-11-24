@@ -1,40 +1,33 @@
-# POC-CLIP — isolated clipboard validation
+# POC-CLIP — 剪贴板监听与安全缓存隔离实验（M1b）
 
-M1b experiment for CLIP-01/02, optional CLIP-03 and the limited owned-cache portion of DATA-01. **Overall acceptance: Not verified** until general-pasteboard privacy, cross-app behavior and resource budgets are reviewed. This is a developer CLI experiment, not the Clipboard product UI or an ADR-009 retention decision.
+> **所属里程碑**：M1b · **关联需求**：`CLIP-01`、`CLIP-02`、`CLIP-03` 及受管缓存部分的 `DATA-01`
+> **状态说明**：本命令行与平台实验包已在真机通过全部自动化自检（详见 [POC-CLIP 实测报告](../../docs/testing/reports/2026-11-17/POC-CLIP.md)）；真实跨应用 `NSPasteboard.general` 粘贴与系统隐私提示交互待在 M3 正式桌面模块中验收。
 
-Run from repository root:
+---
+
+## 1. 快速运行与可复现验证命令
+
+在仓库根目录执行：
 
 ```bash
+# 运行全部 61 项领域、存储与平台单元测试
 swift test --package-path poc/clipboard
+
+# 执行完整自动化构建、签名校验、3 轮原生命名板自检与 3 阶段跨进程缓存验证
 python3 poc/clipboard/verify.py
 ```
 
-`verify.py` saves local logs in ignored `output/evidence/` by default. Use `--evidence-dir <directory>` to choose a dated report location. It builds, verifies the local executable signature, runs three independent `--self-test` processes and three independent synthetic cache phases. It checks exit codes and nonempty test summaries; a successful launch alone is not a pass. [Dated report](../../docs/testing/reports/2026-11-17/POC-CLIP.md) contains exact results and remaining tests.
+默认证据日志输出至被忽略的 `output/evidence/`（可通过 `--evidence-dir <目录>` 指定归档目录）。
 
-## Scope and APIs
+---
 
-Every automated clipboard operation uses `NSPasteboard.withUniqueName()` and fixed synthetic fixtures. No `NSPasteboard.general` instance is obtained, read or overwritten; malformed CLI arguments cannot enable system observation. The self-test uses actual AppKit named-board writes/reads and the adaptive observer, then releases its boards.
+## 2. 实验范围、公开 API 与安全边界
 
-Public APIs: NSPasteboard/NSPasteboardItem/changeCount/data/writeObjects/accessBehavior, ImageIO image metadata, CryptoKit SHA256, Swift concurrency, FileManager plus POSIX `openat/O_NOFOLLOW/renameat/unlinkat`, and Darwin getrusage/Mach task_info metrics. Apple frameworks only. No network, telemetry, background installation, login item, user-file access or TCC setting change. Runtime tested OS is in the report; provisional macOS 12 floor does not freeze ADR-007. `accessBehavior` is guarded at macOS 15.4.
-
-Current SDK explicitly gives named boards a different default access policy from general. Named-board success is not evidence that general/privacy prompts, actual app exclusion or cross-app paste works. Actual reader provenance is always `.unknown`; synthetic verified-source tests exercise a supplied policy only. No frontmost app is falsely attributed as the copy source.
-
-## Behavior and bounds
-
-- Representation priority: file reference, PNG/TIFF image, URL, original RTF/HTML, plain UTF-8 text. Rich bytes are never rendered or imported. Links/file references are never followed; no original file is read or deleted. Image validation uses metadata, not a screenshot or OCR.
-- AppKit can advertise synthesized plain-text RTF conversion that returns nil; original rich bytes have priority. General multi-representation interoperability remains untested.
-- Pause cancels polling before payload read. Resume rebases changeCount and skips the paused interval. Clear rebases too, preventing recollection of unchanged content. Queued polls check paused/running/cancellation; releasing the observer cancels its weak Task.
-- Typed-byte dedup preserves record ID and updates the latest supplied provenance/date. It does not claim semantic image deduplication. Count/byte admission and optional strict unknown-source filtering are pure/testable.
-- Experiment history: 100 items, 4 MiB/payload, 16 MiB total. Reader: at most 16 items /16 MiB accepted in one batch. These are explicit PoC controls, not product retention defaults. A data(forType:) allocation happens before length is known; even these guards do not prevent that initial large/provider allocation or metadata-array allocation.
-- Adaptive timer: 0.1–1.6 seconds, doubles when idle and resets on change. Only the latest content at poll time can be collected. changeCount jumps are observations, not exact lost-copy counts; no lossless-history guarantee.
-- Concealed/Transient marker conventions skip payload reads when present. They are not an Apple password detector or absolute sensitive-data protection.
-
-## Temporary cache experiment
-
-OwnedClipCache stores UUID blobs plus metadata-only index in an explicit temporary directory. Per-cache experiment limits: 8 MiB/blob, 32 MiB total, 1024 records. Directory fd and no-follow/single-link guards prevent external-path traversal. Clear removes only proven owned regular files; unknown/symlink/hardlink entries survive with an explicit error, rather than a false zero-data claim.
-
-Blob bytes under an existing UUID are immutable until the index commit; metadata can change. load verifies blob digest, then ClipHistory.restoreEntries validates domain fingerprint and policy. Normal reload and independent process restart/clear are tested; power-loss, concurrent writers, migrations and product crash recovery are **Not run**.
-
-Internal fixture flags `--fixture-cache-write/clear/empty <owned-cache-dir>` are used only by verify.py in its own temporary directory. The clear phase checks exact synthetic payloads before deleting; it cannot clear arbitrary content as a successful fixture test. Source references are URL bytes only, and the native test verifies an outside-cache synthetic sentinel survives Clear before cleaning its own fixture parent.
-
-No real content is persisted or uploaded. Logs contain only check status, type, counts, sizes and resource numbers; no payload/hash, hardware serial/UUID or source identity. Synthetic caches are cleared/deleted and processes exit. There is no product UI/VoiceOver claim; [manual checklist](TEST_CHECKLIST.md) covers the remaining system path. Rollback: revert the focused M1b commit; ignored build/evidence artifacts may be removed separately. No global clipboard/system configuration needs restoration.
+- **严格隔离系统剪贴板**：所有自动化自检 100% 使用 `NSPasteboard.withUniqueName()` 创建唯一命名粘贴板与固定合成夹具，**绝不读取或覆盖用户真实的 `NSPasteboard.general` 系统剪贴板**。
+- **调用的公开框架**：`AppKit`（`NSPasteboard` / `NSPasteboardItem` / `changeCount` / `accessBehavior`）、`ImageIO`、`CryptoKit`（SHA-256）、Swift Concurrency、`FileManager` + POSIX（`openat` / `O_NOFOLLOW` / `renameat` / `unlinkat`）及 Darwin/Mach 资源采样接口。零第三方依赖、零联网、零 TCC 修改。
+- **实验行为规则**：
+  - 表示解析顺序：本地文件引用 → PNG/TIFF 图像 → 网页 URL → 原始 RTF/HTML（避免合成纯文本空值陷阱） → UTF-8 纯文本；（注：M1b 复审发现单表示为空时未继续回退后续表示的缺口，已在 `HANDOFF.MD` 与 ADR-013 中登记并于 M3 正式实现修复）。
+  - 暂停与清空：暂停立即阻断正文读取；恢复与清空同步重设 `changeCount` 基准，防止回溯补采；检测到 `Concealed` / `Transient` 敏感约定标记时跳过读取。
+  - 自适应退避计时器：`0.1s–1.6s` 动态倍增退避，有新复制时重置，空闲时零载荷读取。
+  - 实验配额参数（仅限本 PoC，正式产品默认配额以 ADR-009 的 30天/500条/≤10MB 为准）：内存历史 100 条 / 单条 4 MiB / 总计 16 MiB；受管缓存单块 8 MiB / 总计 32 MiB。
+- **安全缓存验证**：`OwnedClipCache` 仅操作 UUID 命名的普通文件与元数据索引，通过目录文件描述符与 `O_NOFOLLOW` 防止路径穿越、符号链接与硬链接攻击，外部哨兵文件在执行清空后 100% 完好保留。

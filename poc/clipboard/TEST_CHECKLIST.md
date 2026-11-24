@@ -1,19 +1,15 @@
-# POC-CLIP remaining/manual acceptance
+# POC-CLIP — 剩余跨应用与手工验收检查单
 
-These cases are planned unless marked executed in the [report](../../docs/testing/reports/2026-11-17/POC-CLIP.md). Do not enable real clipboard collection or upload contents merely because a case is listed. Use controlled fixtures and explicit point-of-use consent in a later manual adapter; this CLI does not expose general observation.
+> **说明**：自动化命名粘贴板与跨进程缓存结果见 [POC-CLIP 实测报告](../../docs/testing/reports/2026-11-17/POC-CLIP.md)。下表记录转入 M3 正式模块后需在真实桌面环境闭环的验收项；测试时严禁上传真实个人剪贴数据。
 
-| TEST_PLAN case | Expected | Current scope/status |
+| 用例编号 | 预期验收行为 | 当前实验覆盖范围与状态 |
 |---|---|---|
-| CLIP-01 | Copy text/Unicode/multiline → collect/search/delete → copy back → other app paste | Named-board/history path executed; general/other-app paste Not run |
-| CLIP-02 image | Copy PNG/TIFF from real app, correct preview/history/copy | Synthetic 8×8 PNG/TIFF metadata and byte-copy executed; real-app/large-image/color/profile combinations Not run |
-| CLIP-02 URL/file | Correct type/ref; missing file recoverable; source never deleted | Synthetic typed reference and outside-cache sentinel preservation executed; actual Finder URLs/missing-source UI Not run |
-| CLIP-03 | Pause before any payload read; resume skips paused copies; exclude only reliable sources | Named/fake reader pause+strict source gate executed; actual source attribution/general exclusion Not run |
-| CLIP-04 | Clear metadata/owned cache, restart remains empty, original files survive | Separate synthetic cache write/clear/empty processes executed; product restart/migration/storage policy Not run |
-| CLIP-05 | Rapid/multi-item/duplicate/large input has explicit bounds and limitations | Typed dedup, per-item/batch limits and latest-only burst executed; high-rate cross-app promised providers/latency Not run |
-| PRIV-CLIP | General default/ask/allow/deny behavior; user initiated vs programmatic access; no repeated prompt | Not run; named access policy only queried; current system settings not changed |
-| SEC-01 | No contents/hashes/paths in logs; app-owned deletion only | Synthetic diagnostic/source review executed; real-user/crash artifact audit Not run |
-| PERF-CLIP | 3+ independent CPU/RSS/wakeup measurements, budgets reviewed | Short Mach/getrusage/poll baseline executed; Instruments Energy/Allocations/long-run/accepted thresholds Not run |
-| A11Y-01/02 | Product keyboard/VoiceOver/settings permission path | Not run; developer CLI is not production Clipboard UI |
-| DIST-01 | Intended sandbox/channel/privacy/signing behavior | Local executable signature only; sandbox/notarization/older OS Not run |
-
-For later general tests, record exact OS/app identity/access policy; use only voluntarily copied synthetic text/images; explicitly record allow/deny/unavailable instead of treating nil as successful empty history. Do not invent source attribution from the foreground app or claim automatic password exclusion. ADR-009 defaults remain undecided.
+| `TC-CLIP-01` | 复制中英文/多行文本 → 采集/搜索/删除 → 写回剪贴板 → 外部应用粘贴 | 命名粘贴板与历史逻辑已通过；真实跨应用粘贴待 M3 界面执行 |
+| `TC-CLIP-02`（图像与多表示） | 从真实应用复制 PNG/TIFF 及含空前序表示的复合剪贴项，正确回退解析预览 | 合成 8×8 PNG/TIFF 已通过；多表示容错回退与真实跨应用色彩配置于 M3 闭环 |
+| `TC-CLIP-02`（文件/链接） | 正确识别类型与引用；原文件移走时可恢复提示；绝不删除外部原文件 | 合成引用与缓存外哨兵文件保留验证已通过；真实 Finder 文件缺失 UI 于 M3 验收 |
+| `TC-CLIP-03` | 暂停期间零正文读取且恢复不回溯；敏感标记跳过；启发式应用排除透明可控 | 命名板暂停门禁与敏感标记拦截已通过；真实密码管理器/排除应用联调于 M3 验收 |
+| `TC-CLIP-04` | 30天/500条保留与仅内存模式切换；清空历史后重启仍为空且外部原件完好 | 跨进程合成缓存写入/清空/空态验证已通过；正式数据库与 ADR-009 策略于 M3 验收 |
+| `TC-CLIP-05` | 快速连击复制、重复项去重与超大载荷保护边界明确 | 字节指纹去重、单批限额与高频最新项采集已通过；跨应用延迟提供者（Promised Data）于 M3 实测 |
+| `TC-PRIV-CLIP` | 验证 macOS 26+ `NSPasteboard.general` 默认访问策略与提示体验 | 命名板策略查询已验证；真实通用粘贴板首次交互于 M3 实机记录 |
+| `TC-SEC-01` | 日志不含正文、哈希明文样本或敏感路径；仅清理自有缓存 | 合成日志与源码审查已通过；正式版崩溃产物审计于 M5 执行 |
+| `TC-PERF-CLIP` | 3 轮以上独立空闲 CPU/内存/唤醒采样及 Instruments 能耗复核 | 短时 Mach/getrusage 基线已完成（CPU 中位数 `0.0211%`）；长时能耗剖析于 M5 执行 |

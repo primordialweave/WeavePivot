@@ -61,11 +61,24 @@ public struct DisplayGeometry: Sendable {
             ? .notchAdjacent : .detachedCapsule
         let isResting = presentation == .dormant || presentation == .awake
         if mode == .notchAdjacent && isResting, let gap {
-            let stripHeight: CGFloat = min(8, frame.height - safeAreaTop)
+            let visibleExtension: CGFloat = 8
+            // Overlap only the verified central camera band to fill the exposed
+            // lower-corner arcs. This never extends into the auxiliary side menus.
+            // The logical hit region covers the whole reserved camera band so a
+            // natural hover over the physical cutout can reach this owned window.
+            let cornerOverlap = safeAreaTop
+            // WindowServer rounds origins to whole points on this configuration.
+            // Keep an integral outer window, while the black content retains the
+            // exact half-point camera-gap bounds (transparent gutters only).
+            let outerX = floor(gap.minX)
+            let outerWidth = ceil(gap.maxX) - outerX
+            let height = visibleExtension + cornerOverlap
             return IslandPlacement(
-                frame: CGRect(x: gap.minX, y: gap.minY - stripHeight, width: gap.width, height: stripHeight),
+                frame: CGRect(x: outerX, y: gap.minY - visibleExtension,
+                              width: outerWidth, height: height),
                 mode: mode,
-                reason: "verified-gap-strip-at-notch-lower-edge"
+                reason: "verified-camera-band-hit-region-and-visible-extension",
+                restingContentRect: CGRect(x: gap.minX - outerX, y: 0, width: gap.width, height: height)
             )
         }
         let targetSize: CGSize
@@ -126,11 +139,13 @@ public struct IslandPlacement: Sendable {
     public let frame: CGRect
     public let mode: IslandPlacementMode
     public let reason: String
+    public let restingContentRect: CGRect?
 
-    public init(frame: CGRect, mode: IslandPlacementMode, reason: String) {
+    public init(frame: CGRect, mode: IslandPlacementMode, reason: String, restingContentRect: CGRect? = nil) {
         self.frame = frame
         self.mode = mode
         self.reason = reason
+        self.restingContentRect = restingContentRect
     }
 
     fileprivate static func unavailable(reason: String) -> IslandPlacement {

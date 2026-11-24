@@ -1,20 +1,16 @@
-# POC-CAP hardware/manual matrix
+# POC-CAP — 真机硬件与手工验收矩阵
 
-Statuses are planned unless the [report](../../docs/testing/reports/2026-11-17/POC-CAP.md) has actual evidence. No automatic desktop capture, TCC modification or screenshot upload is authorized by this checklist alone.
+> **说明**：自进程自动化截图与裁剪证据见 [POC-CAP 实测报告](../../docs/testing/reports/2026-11-17/POC-CAP.md)。下表为转入 M4 正式截图模块前后的真机手工验收项，未实机执行的项目须如实保持 **未执行（Not Run）**。
 
-| Case | Steps / expected outcome | Current scope |
+| 用例编号 | 操作步骤与预期结果 | 当前覆盖状态 |
 |---|---|---|
-| CAP-01 desktop region | Manually Select region, drag, Return/Enter; preview dimensions/content correct; Copy/Save | Not run; own-window screenshot/crop/named Copy/temp Save separately passed |
-| CAP-01 cancel | Esc during selection; Cancel during capture; retry; no retained image/file/clipboard output from cancelled request | Pure/native injected state checks passed; physical cancellation and delayed framework callback Not run |
-| CAP-02 not authorized | Start without permission; show explanation and Request/Settings/Retry; no success/blank misleading image | Synthetic false-preflight state passed; actual false state Not run on this machine |
-| CAP-02 denied | User denies the explicit system prompt; recovery remains usable; no repeated automatic request | Not run; no automatic request or setting change |
-| CAP-02 grant/revoke | User grants through OS controls, retry/relaunch as OS requires; later revoke while app runs | Not run; initial preflight true only observed |
-| CAP-03 mixed-DPI | Test each real screen and scale, nonzero/negative origins, cross-screen/edge selections, attach/detach | Not run on hardware; one internal2× display, synthetic multi-origin/scale tests passed |
-| A11Y keyboard | Tab controls → Select → arrow/Shift-arrow/Option → Return/Esc → Copy/Save | Implemented, physical flow Not run |
-| A11Y VoiceOver/contrast | Labels/order, image preview, high contrast, Reduce Motion/Transparency and both themes | Not run; native/localized controls are not acceptance evidence |
-| SYS | Fullscreen, Spaces, menu auto-hide, Stage Manager, sleep/wake and screen removal during selection | Not run |
-| DATA/SEC | Logs have no image/real paths/titles; Cancel drops image; Save is atomic/user-chosen; Copy currentHostOnly | Automatic synthetic path/source reviewed; manual outputs/user/crash artifact audit Not run |
-| PERF | Three+ real capture latency trials, large regions/CPU/RSS/energy/frame stability, thresholds reviewed | Small own-window latency measured; full performance/energy gate Not run |
-| DIST | Channel sandbox/entitlements, signing/notarization, installation/relaunch/older versions | Ad-hoc local bundle only; production/older OS Not run |
-
-Do not replace Screen Recording denial with private APIs or assert a false preflight reason. SDK self-process capability does not mean desktop permission was granted. Do not infer ScreenCaptureKit point sizes from screenshots or use one scale across displays. OCR/CAP-04 remains optional and unimplemented.
+| `TC-CAP-01`（桌面框选） | 手动点击选择区域、拖拽框选并回车确认；核对预览尺寸与画面内容，测试复制与另存为 | 桌面手测未执行（自进程四象限截图/裁剪/命名板复制/临时保存已通过） |
+| `TC-CAP-01`（中途取消） | 框选期间按 `Esc`、捕获期间点击取消并重试；确认不残留任何图像、文件或剪贴板脏数据 | 纯状态机与注入检查已通过；物理按键取消待 M4 手测 |
+| `TC-CAP-02`（未授权态） | 无屏幕录制权限时发起截图；展示中文说明与请求/系统设置/重试入口，不生成空白假图 | 合成 `preflight=false` 状态分支已通过；真机未授权态待实测 |
+| `TC-CAP-02`（拒绝与撤回） | 用户拒绝系统弹窗后界面可恢复且不死循环索权；授权成功后再于系统设置中运行期撤回权限 | 未执行（自动化测试期间未改动机器现有 TCC 授权） |
+| `TC-CAP-03`（混合 DPI 多屏） | 在不同缩放倍率（1x/2x）与负坐标外接屏上测试屏幕中心、边缘与跨屏框选，测试热插拔显示器 | 多原点/多倍率单元测试已通过；多显示器真机硬件待连接实测 |
+| `TC-A11Y-01`（纯键盘框选） | `Tab` 聚焦 → 唤起框选 → 方向键/`Shift+方向键`/`Option` 微调 → `Return`/`Esc` → 复制/保存 | 键盘逻辑已实现，物理全键盘流程待手测 |
+| `TC-A11Y-02`（辅助功能） | 开启 VoiceOver、高对比度、降低透明度、减少动态效果及深浅色主题核验 | 未执行 |
+| `TC-CAP-SYS`（系统状态） | 全屏应用、多桌面 Spaces、自动隐藏菜单栏、台前调度、睡眠唤醒下触发区域截图 | 未执行 |
+| `TC-SEC/DATA`（隐私安全） | 核查日志无图像字节、真实路径或第三方窗口标题；保存为原子写入；复制仅限本机 `currentHostOnly` | 自动化路径与源码审查已通过；崩溃残留审计于 M5 执行 |
+| `TC-PERF-CAP`（性能延迟） | 3 轮以上大图区域捕获耗时、CPU/内存/能耗与帧率稳定性剖析 | 小尺寸自进程截图耗时已测（中位数 `0.1029s`）；全屏大图剖析待 M4/M5 执行 |

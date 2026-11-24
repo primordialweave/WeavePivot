@@ -1,0 +1,3 @@
+{"cpuPercent":0.20999999999999999,"endState":"dormant","peakRSSMB":68.560000000000002,"probe":"idle-natural-schedule","samplesPerSecond":8,"wallSeconds":10}
+{"cpuPercent":0.79000000000000004,"endState":"dormant","peakRSSMB":68.659999999999997,"probe":"idle-pinned-60hz","samplesPerSecond":60,"wallSeconds":10}
+{"cpuPercent":0.17000000000000001,"endState":"dormant","peakRSSMB":68.659999999999997,"probe":"idle-pinned-8hz","samplesPerSecond":8,"wallSeconds":10.02}

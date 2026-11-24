@@ -1,56 +1,62 @@
-# AGENTS.md — WeavePivot AI Development Contract
-> Applies to repository root and all subdirectories unless superseded by a more specific AGENTS.md.
+# AGENTS.md — 织枢（WeavePivot）AI 协作研发强制契约
 
-## Mission
-Build WeavePivot (织枢), a native, privacy-first macOS productivity hub for Primordial Weave. Core interaction model: Island (entry) → Desk (materials) → Flow (processing).
+> 适用于仓库根目录及所有子目录（除非子目录存在更具体的 `AGENTS.md` 覆盖声明）。
 
-## Required reading order
-1. docs/product/PRODUCT_VISION.md
-2. docs/product/PRD.md
-3. docs/product/FEATURE_MATRIX.md
-4. docs/design/DESIGN_SYSTEM.md
-5. docs/design/INTERACTION_SPEC.md
-6. docs/design/WEAVE_ISLAND_SPEC.md
-7. docs/engineering/ARCHITECTURE.md and docs/decisions/DECISIONS.md when they exist.
+---
 
-Do not assume missing documents exist; note the gap and proceed only within approved scope.
+## 1. 核心使命（Mission）
+构建 **织枢 WeavePivot** —— Primordial Weave（原初织界）出品的 **macOS 26+** 原生、隐私优先、融合「温润青玉 × 液态玻璃（Liquid Celadon Glass）」美学的桌面效率与素材流转中枢。
+核心交互模型：**织岛 Island（感知入口） → 织台 Desk（统一素材承载） → 织流 Flow（串行处理流转）**。
 
-## Non-negotiable rules
-- SwiftUI + AppKit native implementation. No Electron/webview replacement for core UI.
-- Public macOS APIs only. Do not simulate modification of physical notch or override system Dock.
-- No screenshots, clipboard content, OCR text, file paths or user documents uploaded without explicit opt-in.
-- Respect permissions, sandbox/distribution constraints and user accessibility settings.
-- No embedded secrets, fabricated test results, fake screenshots presented as running app, or silent destructive file operations.
-- No new dependency, external service, background agent, login item or telemetry without documenting justification and privacy impact.
-- Do not rewrite frozen design tokens or interaction semantics merely to make implementation easier.
-- Prefer modular services and pure testable state machines over monolithic SwiftUI views.
-- Keep Chinese and English strings localizable; use SF Symbols for standard controls.
+---
 
-## Work protocol
-For each task: (1) restate goal and affected files; (2) identify permissions/API risks; (3) implement smallest vertical slice; (4) add tests; (5) run build/lint/tests when environment supports them; (6) report exact commands, results, limitations and remaining risks. If Xcode/macOS runtime unavailable, say so explicitly and do not claim a successful native build.
+## 2. 开工前必读文档顺序（Required Reading Order）
+1. `docs/decisions/DECISIONS.md`（最高决策基准 ADR-001～019）
+2. `docs/product/PRODUCT_VISION.md`
+3. `docs/product/FEATURE_MATRIX.md`
+4. `docs/product/PRD.md`
+5. `docs/design/DESIGN_SYSTEM.md`
+6. `docs/design/INTERACTION_SPEC.md`
+7. `docs/design/WEAVE_ISLAND_SPEC.md`
+8. `docs/engineering/ARCHITECTURE.md` 与 `HANDOFF.MD`
 
-## Priority
-V0.1: app shell, Island PoC, clipboard, capture, Desk integration. V0.2: user-facing Flow presets, archive/conversion and Dock preview only after feasibility tests. V0.3: configurable Flow. Avoid scope creep.
+脚手架与目录调整前必读 `docs/engineering/REPOSITORY_STRUCTURE.md`；UI 与资产接入前必读 `docs/design/ASSET_GUIDELINES.md` 与 `docs/design/ASSET_INVENTORY.md`；里程碑推进必读 `docs/engineering/EXECUTION_CHECKLIST.md` 与 `docs/engineering/TEST_PLAN.md`。严禁虚构不存在的文档内容。
 
-## UX fidelity
-Concept posters are inspiration, not production geometry. Follow design tokens and annotated independent prototypes. Default notch state visually merges with system black notch; no always-on neon capsule. Non-notch fallback required. All animations interruptible and Reduce Motion-aware.
+---
 
-## Git workflow
-Use focused commits; never force-push or rewrite history without approval. Update relevant docs and tests alongside behavior changes. PRs should include summary, screenshots when actually captured, tested environments, permissions, accessibility and known limitations. Preserve user-authored work.
+## 3. 不可逾越的研发红线（Non-Negotiable Rules）
+- **100% 原生实现**：仅采用 Swift 6 + SwiftUI + AppKit（目标基线 `macOS 26.0+`），严禁使用 Electron / Tauri / WebView 替代核心界面。
+- **仅限公开 API**：严禁调用 macOS 私有 API，严禁声称可控制或改变物理硬件刘海，严禁注入、拦截或替换系统 Dock 与系统菜单栏。
+- **隐私与数据安全至上**：默认 100% 本地离线运行；未经用户显式主动触发，严禁上传任何截图、剪贴板内容、OCR 文字、文件名或本地路径；日志与测试夹具严禁包含真实个人隐私数据。
+- **原文件非破坏性保护**：严格区分织枢自有受管缓存与外部用户文件引用；任何删除、移除或一键清空操作**绝不删除或损坏用户的外部原始文件**。
+- **绝对工程诚实**：严禁内置密钥、严禁伪造测试结果、严禁用 AI 生成概念图冒充真实运行截图、严禁在无 macOS/Xcode 实机验证时宣称原生编译或硬件验证已通过。
+- **最小依赖与零静默后台**：未经书面论证与隐私评估并写入 `DECISIONS.md`，严禁引入第三方依赖、外部联网服务、常驻后台守护进程、开机自启项或遥测 SDK。
+- **模块化与多语言无障碍**：优先编写零 UI 依赖的纯状态机与协议化服务，杜绝臃肿单体视图；所有界面文案通过 `Localizable.xcstrings` 支持简中与英文；标准操作使用 SF Symbols（配合 8 枚织枢专属模板图标）。
 
-## Definition of done
-Code compiles on supported macOS target, tests pass where available, permissions are handled, keyboard/VoiceOver paths exist, no known data loss, behavior matches approved spec, and deviations are documented. An unverified PoC is not a shipped feature.
+---
 
-## Stop and ask
-When API capability is uncertain, permissions cannot be justified, requirements conflict, implementation would replace system UI, or a change affects architecture/privacy/data retention, stop and request a decision rather than guessing.
+## 4. 视觉与交互保真纪律（UX & Liquid Glass Fidelity）
+- `design/sources/legacy-concepts/` 下的早期综合概念图（`原型*.png`）仅作美学氛围参考，严禁直接照搬已被 V2.0 修正的旧参数（如严禁用 `#27E684` 荧光绿，默认区域截图热键为 `⇧⌘6` 而非系统占用的 `⇧⌘5`）。
+- **Liquid Glass 分层铁律（ADR-015）**：`glassEffect` / `GlassEffectContainer` / `NSGlassEffectView` 仅用于悬浮导航栏、筛选胶囊、批量操作浮岛与瞬态展开面板；织岛贴合物理刘海的静默态必须保持 `#000000` 纯光学黑，密集素材卡片画布保持清晰实底（禁止玻璃叠玻璃）；无刘海屏幕必须提供顶部胶囊降级。
+- 一切动效必须可打断，并完整适配系统「减少动态效果（Reduce Motion）」与「降低透明度（Reduce Transparency）」。
 
-## V1.1 source-of-truth and escalation
-Safety, user privacy and public macOS API limits override all specifications. Accepted ADRs govern decisions; FEATURE_MATRIX governs version/tier, PRD behavior, INTERACTION_SPEC and WEAVE_ISLAND_SPEC interaction, DESIGN_SYSTEM visuals, ARCHITECTURE implementation. TEST_PLAN governs evidence. This file governs AI agent behavior; AI_DEVELOPMENT_GUIDE provides prompts and workflow.
+---
 
-If a conflict remains, **stop the affected task**, quote conflicting sections and request a decision. Never treat a Could/Should feature as a V0.1 release blocker. V0.1 internal task executor does not imply user-facing Flow presets. Do not claim a native build or hardware PoC without actual macOS evidence.
+## 5. 版本优先级与范围边界（Priority & Scope）
+- **V0.1（MVP）**：应用壳层与统一侧栏（仅开放已就绪模块）、织岛全状态交互、剪贴板历史（30天/500条持久化 + 仅内存模式 + 多表示容错回退）、区域截图、织台暂存与跨应用拖放；内部 `TaskEngine` 不等于面向用户的织流预设；Could 增强项绝不阻塞 V0.1 发布。
+- **V0.2**：面向用户的织流预设、安全 ZIP 解压预览与图片转换、经独立 PoC 验证可行的窗口预览辅助。
+- **V0.3**：可配置串行工作流编排器。
+- **V1.0**：全面稳定性、无障碍认证、性能优化与公证分发成熟化。
 
-## Mandatory task report
-Every implementation PR must list requirement IDs, changed files, public APIs, permissions, actual build/test commands and results, hardware/OS where tested, accessibility checks, data-handling effects, known limitations and rollback. Unexecuted tests are Not run.
+---
 
-## V1.2 mandatory execution references
-Before scaffolding, read `docs/engineering/REPOSITORY_STRUCTURE.md`. Before UI/asset work, read `docs/design/ASSET_INVENTORY.md`. For milestone tasks, read `docs/engineering/EXECUTION_CHECKLIST.md`. Do not invent directories, asset approvals, tests or build results. PoC experiments remain in `poc/` until reviewed for promotion into production modules.
+## 6. 标准执行规程与强制交付报告（Work Protocol & Task Report）
+每次开发任务必须执行：（1）重申目标、需求 ID 与受影响文件，完整保护用户已有改动；（2）识别公开 API 与权限风险；（3）实现最小可验证垂直切片；（4）补充单元测试/集成测试；（5）在环境支持时运行真实构建与测试；（6）提交结构化报告。
+
+**强制交付报告内容**：关联需求 ID（及 `TC-*` 用例 ID）、变更文件清单、调用的公开 API、系统权限影响、实际执行的构建/测试命令与输出、实测硬件与 macOS 版本、无障碍与降低透明度检查、数据处理安全性、已知局限与一键回滚方法。未执行的测试必须如实标记为 **未执行（Not Run）**。
+
+---
+
+## 7. 权威层级与冲突叫停机制（Source of Truth & Stop-and-Ask）
+权威顺序：**平台安全与隐私及公开 API 物理边界 > `DECISIONS.md` 已批准 ADR > `FEATURE_MATRIX.md`（版本/等级）与 `PRD.md`（行为验收） > `INTERACTION_SPEC.md` 与 `WEAVE_ISLAND_SPEC.md` > `DESIGN_SYSTEM.md` > `ARCHITECTURE.md` > `TEST_PLAN.md`**。
+当遇到 API 能力不确定、权限无法合理向用户解释、同级规格冲突或涉及架构/隐私/数据保留变更时，**立即暂停受影响切片**，引用具体章节向项目维护者请求裁决，严禁私自猜测。PoC 实验代码在未通过评审重构前保留在 `poc/` 目录内。

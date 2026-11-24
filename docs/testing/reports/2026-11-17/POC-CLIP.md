@@ -1,74 +1,70 @@
-# POC-CLIP — M1b execution evidence
+# POC-CLIP — M1b 剪贴板监听与安全缓存验证报告
 
-Date: 2026-11-17. **Overall: Not verified.** Implemented, compiled and automatically tested on a real Mac in an isolated named-pasteboard/synthetic-cache scope. General privacy prompts, cross-application behavior, true source exclusion and accepted performance budgets remain unverified. No production promotion or ADR-009 decision.
+> **执行日期**：2026-11-17 · **中文整理归档**：2026-11-18
+> **总体结论**：**隔离实验自动化验证通过；全系统跨应用综合门禁待 M3 闭环（Not Verified Overall）**。命名粘贴板解析、自适应观察器、隐私门禁与跨进程安全缓存已在真机完成实测；通用系统剪贴板跨应用粘贴与生产数据库保留配额将在 M3 正式桌面模块验收。
 
-Requirements: CLIP-01/02, optional CLIP-03, limited DATA-01 and SEC-01. Inputs: PRD/FEATURE_MATRIX, TECHNICAL_FEASIBILITY, TEST_PLAN, EXECUTION_CHECKLIST, REPOSITORY_STRUCTURE, ARCHITECTURE, accepted ADR-006/013 and unresolved ADR-009, HANDOFF.MD. No final UI/asset/prototype approval is claimed; this is a CLI/platform experiment.
+---
 
-## Actual environment and source
+## 1. 验证范围与测试环境
 
-MacBook Pro Mac16,8, M4 Pro/12 cores/24 GB; macOS 27.0.1 build26A434; Xcode27.2 build27B52; Swift6.4.2 compiler in Swift5 language mode/tools5.9. Local SwiftPM arm64 CLI, unsandboxed, no app bundle/team/entitlements selected. Provisional macOS12 compile floor; older runtime Not run. [environment.json](poc-clipboard/environment.json) excludes hardware serial/UUID. [source hashes](poc-clipboard/source-sha256.json) identify the exact source on base commit `757bb76`; base alone is not this new implementation.
+- **关联需求**：`CLIP-01`、`CLIP-02`、可选 `CLIP-03` 及自有缓存部分的 `DATA-01`、`SEC-01`。
+- **实测环境**：MacBook Pro（`Mac16,8`，M4 Pro 12 核，24 GB）；macOS `27.0.1`（Build `26A434`）；Xcode `27.2`（Build `27B52`）；Swift `6.4.2`。脱敏环境见 [environment.json](poc-clipboard/environment.json)，源码哈希见 [source-sha256.json](poc-clipboard/source-sha256.json)（基于基准提交 `757bb76`）。
+- **隐私隔离边界**：所有自动化测试均通过 `NSPasteboard.withUniqueName()` 获取独立命名粘贴板（实测 `accessBehavior` 为 `alwaysAllow`），全程未触碰用户真实的 `NSPasteboard.general` 系统剪贴板，未更改任何系统隐私开关。
 
-Only unique named NSPasteboard instances are obtained. Actual accessBehavior was `alwaysAllow`. The current public NSPasteboard.h documents different defaults for general (`ask`) and named boards; accessBehavior is public/macOS15.4+. No general permission prompt, system clipboard read/write or TCC change occurred.
+---
 
-## Commands and results
+## 2. 执行命令与实际测试结果
 
-Final command from repository root:
+从仓库根目录运行验证脚本并以 **退出码 `0`** 完成：
 
 ```bash
 python3 poc/clipboard/verify.py --evidence-dir docs/testing/reports/2026-11-17/poc-clipboard
 ```
 
-Completed **exit0**. Internally, with cwd `poc/clipboard/`:
-
-| Command / case | Actual result | Evidence |
+| 执行命令 / 验证阶段 | 实际结果 | 归档证据链接 |
 |---|---|---|
-| `swift test` | **61 XCTest /61 passed /0 failed /0 skipped**: Domain24, Storage19, Platform18 | [tests.log](poc-clipboard/tests.log), [summary](poc-clipboard/test-summary.json) |
-| `swift build -c release` | exit0, native CLI compiled | [build log](poc-clipboard/release-build.log) |
-| `codesign --verify --strict --verbose=2 <compiled ClipboardPoC>` | exit0 | [signature](poc-clipboard/signature.log) |
-| `<compiled ClipboardPoC> --self-test` ×3 independent processes | Each **38/38 passed**, 0 failures/skips, exit0 | [run1](poc-clipboard/native-run-1.jsonl), [run2](poc-clipboard/native-run-2.jsonl), [run3](poc-clipboard/native-run-3.jsonl) |
-| `--fixture-cache-write <synthetic-cache>`, new process `--fixture-cache-clear`, new process `--fixture-cache-empty` | Each one nonempty check passed, exit0; write created 2 blobs+index, clear removed them, next process found empty | [write](poc-clipboard/cache-process-write.jsonl), [clear](poc-clipboard/cache-process-clear.jsonl), [empty](poc-clipboard/cache-process-empty.jsonl) |
+| `swift test`（3 个测试 Target） | **61 项 XCTest 全部通过（0 失败 / 0 跳过）**：Domain 24、Storage 19、Platform 18 | [tests.log](poc-clipboard/tests.log)、[test-summary.json](poc-clipboard/test-summary.json) |
+| `swift build -c release` | `exit 0`，原生 CLI 编译成功 | [release-build.log](poc-clipboard/release-build.log) |
+| `codesign --verify --strict --verbose=2` | `exit 0`，严格签名验证通过 | [signature.log](poc-clipboard/signature.log) |
+| `ClipboardPoC --self-test` × 3 轮独立进程 | 每轮均 **38 / 38 通过，0 失败，exit 0** | [run-1](poc-clipboard/native-run-1.jsonl)、[run-2](poc-clipboard/native-run-2.jsonl)、[run-3](poc-clipboard/native-run-3.jsonl) |
+| 独立 3 进程缓存测试（写入 → 清空 → 重启查空） | 写入生成 2 个 Blob + 索引，清空后移除，第三进程读取确认空态，均 `exit 0` | [write](poc-clipboard/cache-process-write.jsonl)、[clear](poc-clipboard/cache-process-clear.jsonl)、[empty](poc-clipboard/cache-process-empty.jsonl) |
 
-38 repeated checks are not 114 unique release cases. The tail Swift Testing zero-test lines are separate frameworks; XCTest actually executed61 cases across3 targets. No screenshot/xcresult is fabricated.
+**覆盖场景明细**：Unicode/多行文本读写、关键词检索、类型化字节指纹去重、暂停前阻断载荷读取、恢复与清空时重置 `changeCount` 防止回溯补采、PNG/TIFF 解析与跨命名板写回、URL 与文件引用类型、原始富文本（RTF/HTML）保留、敏感标记前置拦截、超大输入拒绝、突发复制最新项采集、缓存摘要完整性核验、缓存目录外合成哨兵原文件保留验证及观察器释放防泄漏验证。
 
-Named native checks cover Unicode/multiline bytes, search, typed dedup, pause before payload reads, resume skip/backfill prevention, PNG/TIFF parsing and history-to-new-board copy, URL/file type, opaque rich data, sensitive-marker read gate, oversized input refusal, latest-only burst, cache reload/domain validation, external synthetic sentinel preservation, Clear rebasing and idle no-content reads/stop. Platform tests also prove batch admission and released-observer lifecycle with fake/named readers.
+---
 
-## Test-plan status and boundaries
+## 3. 短时资源基线采样
 
-| Case | Scope result |
-|---|---|
-| CLIP-01 | Named text/history/search/delete/copy subcases Pass; general/other-app paste Not run |
-| CLIP-02 | Synthetic PNG/TIFF byte-copy Pass; URL/file type Pass; actual apps/color profiles/expired file permission Not run |
-| CLIP-03 | Fake and named pause/read gates Pass; synthetic verified-source exclusion/unknown strict policy Pass; real app-source exclusion Not run |
-| CLIP-04 | Owned synthetic cache load/clear and separate process empty restart Pass; product persistence/migration/crash/power-loss Not run |
-| CLIP-05 | Typed-byte dedup, per-item/batch/retained-history guards and controlled latest-only burst Pass; all intermediate clips between polls cannot be guaranteed |
-| SEC-01 | Synthetic source/log/cache boundary review; no contents/hashes/private paths emitted. Real-user/crash artifact audit Not run |
-| A11Y/DIST | Product UI/VoiceOver/keyboard permission path, sandbox/notarization and old OS Not run |
+3 轮独立自检进程，每轮采样 3 段约 `4.07–4.27s` 空闲区间（共 9 组样本；空闲后退避至 `1.6s` 轮询，每段仅 2–3 次轻量计数检查且 **0 次正文读取**，详见 [performance-summary.json](poc-clipboard/performance-summary.json)）：
 
-[Manual checklist](../../../../poc/clipboard/TEST_CHECKLIST.md) keeps remaining scenarios explicit. Current reader provenance is always unknown; fake verifiedApplication metadata is not a real NSPasteboard origin API. Foreground application is not treated as copy source. Concealed/Transient markers are voluntary conventions, not automatic password protection.
-
-## Resource baseline
-
-Three independent self-test processes, three idle intervals each:9 samples, actual4.074–4.266s. After synthetic work, observer backed off to1.6s; each interval had2–3 polls and **zero payload reads**. [Metrics](poc-clipboard/performance-summary.json):
-
-| Metric | Minimum | Median | Maximum |
+| 指标 | 最小值 | 中位数 | 最大值 |
 |---|---:|---:|---:|
-| Process CPU | 0.0074% | 0.0211% | 0.0254% |
-| Resident memory | 17.59MiB | 27.78MiB | 27.91MiB |
-| Kernel task interrupt wakeups/s | 0.703 | 0.725 | 0.982 |
-| Kernel platform-idle wakeups/s | 0 | 0 | 0 |
+| 进程 CPU 占用率 | `0.0074%` | **`0.0211%`** | `0.0254%` |
+| 常驻内存（RSS） | `17.59 MiB` | **`27.78 MiB`** | `27.91 MiB` |
+| 内核任务中断唤醒（次/秒） | `0.703` | **`0.725`** | `0.982` |
+| 平台空闲唤醒（次/秒） | `0` | **`0`** | `0` |
 
-CPU uses getrusage deltas/wall time; resident memory and actual wakeup counters use public Mach task_info, status0 observed. Kernel wakeups include the harness/other process work and are **not all attributed to clipboard polling**. Poll count is a separate metric. No p95 from9 brief samples or acceptable-performance claim; Instruments Energy/Allocations, long run, provider latency and reviewed thresholds remain Not run.
+---
 
-## Data/API/implementation and retained pitfalls
+## 4. 关键技术沉淀与待修复缺口说明
 
-Public AppKit pasteboard/item APIs, ImageIO metadata, CryptoKit, Swift Task, Darwin/Mach measurement, and FileManager/POSIX directory-fd/no-follow/atomic rename were used. Apple frameworks only; no network/dependency/background agent/login item/telemetry/real file collection. Auto mode never requests a protected system clipboard read.
+1. **已修复的富文本合成陷阱**：首轮曾出现 1 项 RTF 测试失败（保留于 [initial-rich-format-failure.log](poc-clipboard/initial-rich-format-failure.log)），原因为 AppKit 为 RTF 声明了合成纯文本类型但读取返回 `nil`；调整为优先读取原始 RTF/HTML 字节后全部通过。
+2. **后续复审发现的多表示回退缺口（待 M3 晋升时修复）**：见根目录 `HANDOFF.MD` 第 2 节——当前 `PasteboardReader` 遇到首个候选表示为空字节（如 0 字节 PNG + 有效 TIFF）时会跳过整条记录；M3 正式实现必须按候选顺序向后回退读取合法表示。
+3. **安全与回滚**：全程零真实用户剪贴数据落盘或上传；如需回滚可还原对应提交并删除被忽略的构建产物。
 
-History experiment limits are100 items/4MiB per payload/16MiB retained; batch16 items/16MiB; cache defaults8MiB blob/32MiB total/1024 records. These are PoC parameters, **not product defaults**. data(forType:) allocates before length is known, and pasteboardItems metadata may also allocate before item guards. Rich data is opaque/no HTML importer. File URL bytes are copied into owned cache, never resolved to read/delete their target. All fixtures/cache are temporary/local; original files and current clipboard remain untouched.
+---
 
-Cache index contains metadata/digests, not raw payloads or a caller-controlled blob path. Blob names derive from UUID; fd/no-follow/single-link checks prevent path replacement, symlink and hardlink operations. Unknown entries are preserved with an error; Clear cannot falsely report zero. Existing IDs' bytes are immutable before index commit. Cache.load validates blob integrity; history.restoreEntries additionally validates logical fingerprint/policy. Normal and separate-process reload are verified; directory durability, multiwriter locking, migration and power-loss/crash recovery are not.
+## 5. 逐用例证据边界（2026-11-19 复审时自 11-17 原始英文报告恢复）
 
-Initial run executed58 tests with1 RTF failure. [Targeted failing retest](poc-clipboard/initial-rich-format-failure.log) retained: AppKit advertised plain-text RTF conversion but its data was nil, so original RTF/HTML now precedes plain fallback. This fixes the tested case, not every cross-app format provider. Other construction errors (missing test directory before subtask completion, verify helper cwd, actor annotation for fixture logging) were resolved before final evidence. Independent review led to explicit batch admission and weak timer lifecycle guards with regressions. Pitfalls are in [HANDOFF.MD](../../../../HANDOFF.MD).
+| 测试用例 | 结果与证据边界 |
+|---|---|
+| `TC-CLIP-01` | 命名板文本/历史/搜索/删除/复制子项通过；通用剪贴板与跨应用粘贴 **未执行** |
+| `TC-CLIP-02` | 合成 PNG/TIFF 字节复制、URL/文件类型通过；**多表示回退为已复现缺陷（未修复）**；真实应用、色彩配置、文件权限过期 **未执行** |
+| `TC-CLIP-03` | Fake 与命名板暂停/读取门禁、合成来源排除通过；真实应用来源排除 **未执行**（读取器来源恒为未知，前台应用不等于复制来源；`Concealed`/`Transient` 是自愿约定，不是自动密码保护） |
+| `TC-CLIP-04` | 自有合成缓存加载/清空与独立进程空态重启通过；产品持久化、迁移、崩溃与断电 **未执行** |
+| `TC-CLIP-05` | 类型化字节去重、单条/批量/历史上限与突发取最新通过；两次轮询之间的全部中间项**无法保证采集** |
+| `TC-SEC-01` | 合成来源/日志/缓存边界审查通过；真实用户与崩溃产物审计 **未执行** |
+| 无障碍 / 分发 | 产品界面、VoiceOver、键盘权限路径、公证 **未执行** |
 
-Created `poc/clipboard/` package, Domain/history, Storage/cache, Platform/reader+observer, CLI/metrics/native harness/independent cache phases, four XCTest files, verify.py, README/checklist and .gitignore. This report and dated sanitized logs were added; engineering tracker, root README and HANDOFF updated. No frozen product/design/privacy/default retention decision changed.
-
-Reviewer acceptance pending. R3 remains open for general privacy/cross-app/source attribution and approved budgets. M1a manual matrix remains Not verified. M3 production promotion is not approved. Rollback: revert the focused M1b commit; ignored build/evidence artifacts can be removed separately. No user clipboard, settings, credentials or original documents need restoring.
+- **性能数据限定**：内核唤醒计数包含测试宿主自身开销，不全部归因于剪贴板轮询；9 组短采样不声明 p95 或性能达标，Instruments Energy/Allocations 与长时运行 **未执行**。
+- **评审状态**：维护者评审待定；R3 在通用隐私、跨应用与来源归因上仍开放；本报告不构成 M3 晋升授权。

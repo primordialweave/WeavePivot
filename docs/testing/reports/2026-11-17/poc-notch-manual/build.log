@@ -1,0 +1,12 @@
+Building for production...
+[Planning deferred tasks]
+[6 / 18]
+[7 / 19] NotchDomain
+[9 / 20] NotchDomain
+[13 / 18] NotchWindowPoC-product
+[15 / 19] NotchWindowPoC-product
+[17 / 19] NotchWindowPoC-product
+[18 / 19] NotchWindowPoC-product
+Build complete! (3.21秒)
+<REPO>/poc/notch-window/output/NotchWindowPoC.app
+<REPO>/poc/notch-window/output/NotchWindowPoC.app: replacing existing signature

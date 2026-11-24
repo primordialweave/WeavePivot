@@ -1,0 +1,201 @@
+{
+  "frames": {
+    "default-1": {
+      "cpuPercent": 21.09,
+      "displayMaxFPS": 120,
+      "frameMs": 8.33,
+      "passes": 7056,
+      "passMedianMs": 0.06,
+      "passP99Ms": 6.16,
+      "passMaxMs": 90.96,
+      "passesOverOneFrame": 57,
+      "passesOverTwoFrames": 7,
+      "worstPassMsByTransition": {
+        "search-to-dormant": 7.84,
+        "to-awake": 13.24,
+        "to-compact": 42.16,
+        "to-dormant": 4.03,
+        "to-expanded": 26.4,
+        "to-results": 90.96,
+        "to-search": 27.74
+      },
+      "passesOverOneFrameByTransition": {
+        "to-awake": 3,
+        "to-compact": 11,
+        "to-expanded": 13,
+        "to-results": 18,
+        "to-search": 12
+      },
+      "linkGapsOver2xMedian": 23,
+      "peakRSSMB": 107.28
+    },
+    "default-2": {
+      "cpuPercent": 21.17,
+      "displayMaxFPS": 120,
+      "frameMs": 8.33,
+      "passes": 7071,
+      "passMedianMs": 0.06,
+      "passP99Ms": 6.62,
+      "passMaxMs": 38.19,
+      "passesOverOneFrame": 58,
+      "passesOverTwoFrames": 7,
+      "worstPassMsByTransition": {
+        "search-to-dormant": 11.02,
+        "to-awake": 14.57,
+        "to-compact": 38.06,
+        "to-dormant": 3.86,
+        "to-expanded": 25.1,
+        "to-results": 38.19,
+        "to-search": 31.49
+      },
+      "passesOverOneFrameByTransition": {
+        "search-to-dormant": 1,
+        "to-awake": 3,
+        "to-compact": 12,
+        "to-expanded": 13,
+        "to-results": 17,
+        "to-search": 12
+      },
+      "linkGapsOver2xMedian": 26,
+      "peakRSSMB": 107.58
+    },
+    "default-3": {
+      "cpuPercent": 21.4,
+      "displayMaxFPS": 120,
+      "frameMs": 8.33,
+      "passes": 7080,
+      "passMedianMs": 0.05,
+      "passP99Ms": 6.74,
+      "passMaxMs": 42.82,
+      "passesOverOneFrame": 58,
+      "passesOverTwoFrames": 7,
+      "worstPassMsByTransition": {
+        "search-to-dormant": 7.61,
+        "to-awake": 15.01,
+        "to-compact": 42.82,
+        "to-dormant": 3.67,
+        "to-expanded": 23.98,
+        "to-results": 18.09,
+        "to-search": 32.51
+      },
+      "passesOverOneFrameByTransition": {
+        "to-awake": 5,
+        "to-compact": 11,
+        "to-expanded": 13,
+        "to-results": 17,
+        "to-search": 12
+      },
+      "linkGapsOver2xMedian": 22,
+      "peakRSSMB": 107.02
+    },
+    "reduce-motion": {
+      "cpuPercent": 8.67,
+      "displayMaxFPS": 120,
+      "frameMs": 8.33,
+      "passes": 7098,
+      "passMedianMs": 0.04,
+      "passP99Ms": 5.53,
+      "passMaxMs": 36.89,
+      "passesOverOneFrame": 58,
+      "passesOverTwoFrames": 5,
+      "worstPassMsByTransition": {
+        "search-to-dormant": 11.65,
+        "to-awake": 4.5,
+        "to-compact": 36.89,
+        "to-dormant": 5.72,
+        "to-expanded": 28.98,
+        "to-results": 24.21,
+        "to-search": 17.24
+      },
+      "passesOverOneFrameByTransition": {
+        "search-to-dormant": 10,
+        "to-compact": 12,
+        "to-expanded": 12,
+        "to-results": 11,
+        "to-search": 13
+      },
+      "linkGapsOver2xMedian": 29,
+      "peakRSSMB": 101.77
+    },
+    "reduce-transparency": {
+      "cpuPercent": 21.21,
+      "displayMaxFPS": 120,
+      "frameMs": 8.33,
+      "passes": 7122,
+      "passMedianMs": 0.06,
+      "passP99Ms": 6.56,
+      "passMaxMs": 41.92,
+      "passesOverOneFrame": 57,
+      "passesOverTwoFrames": 9,
+      "worstPassMsByTransition": {
+        "search-to-dormant": 7.77,
+        "to-awake": 14.23,
+        "to-compact": 41.92,
+        "to-dormant": 4.31,
+        "to-expanded": 24.94,
+        "to-results": 17.55,
+        "to-search": 34.64
+      },
+      "passesOverOneFrameByTransition": {
+        "to-awake": 5,
+        "to-compact": 11,
+        "to-expanded": 13,
+        "to-results": 16,
+        "to-search": 12
+      },
+      "linkGapsOver2xMedian": 20,
+      "peakRSSMB": 106.88
+    },
+    "outline-only": {
+      "cpuPercent": 17.94,
+      "displayMaxFPS": 120,
+      "frameMs": 8.33,
+      "passes": 6650,
+      "passMedianMs": 0.07,
+      "passP99Ms": 4.06,
+      "passMaxMs": 24.27,
+      "passesOverOneFrame": 2,
+      "passesOverTwoFrames": 1,
+      "worstPassMsByTransition": {
+        "search-to-dormant": 1.61,
+        "to-awake": 24.27,
+        "to-compact": 4.63,
+        "to-dormant": 1.67,
+        "to-expanded": 5.08,
+        "to-results": 4.75,
+        "to-search": 6.53
+      },
+      "passesOverOneFrameByTransition": {
+        "to-awake": 2
+      },
+      "linkGapsOver2xMedian": 2,
+      "peakRSSMB": 75.44
+    }
+  },
+  "idle": [
+    {
+      "cpuPercent": 0.22,
+      "endState": "dormant",
+      "peakRSSMB": 68.5,
+      "probe": "idle-natural-schedule",
+      "samplesPerSecond": 8,
+      "wallSeconds": 10.02
+    },
+    {
+      "cpuPercent": 0.91,
+      "endState": "dormant",
+      "peakRSSMB": 68.61,
+      "probe": "idle-pinned-60hz",
+      "samplesPerSecond": 60,
+      "wallSeconds": 10
+    },
+    {
+      "cpuPercent": 0.15,
+      "endState": "dormant",
+      "peakRSSMB": 68.61,
+      "probe": "idle-pinned-8hz",
+      "samplesPerSecond": 8,
+      "wallSeconds": 10.02
+    }
+  ]
+}

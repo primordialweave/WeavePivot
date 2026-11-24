@@ -32,8 +32,9 @@ final class DisplayGeometryTests: XCTestCase {
         XCTAssertEqual(placement.mode, .notchAdjacent)
         XCTAssertEqual(placement.frame.width, 196)
         XCTAssertEqual(placement.frame.midX, 756)
-        XCTAssertEqual(placement.frame.height, 8)
-        XCTAssertEqual(placement.frame.maxY, 945)
+        XCTAssertEqual(placement.frame.height, 45)
+        XCTAssertEqual(placement.frame.minY, 937)
+        XCTAssertEqual(placement.frame.maxY, 982)
     }
 
     func testEveryStateStaysBelowSafeAreaAndVisibleMenuBar() {
@@ -50,11 +51,33 @@ final class DisplayGeometryTests: XCTestCase {
         let geometry = display()
         for state in [IslandPresentation.dormant, .awake] {
             let strip = geometry.placement(for: state).frame
-            XCTAssertEqual(strip.maxY, geometry.frame.maxY - geometry.safeAreaTop)
+            XCTAssertEqual(strip.minY, geometry.frame.maxY - geometry.safeAreaTop - 8)
+            XCTAssertEqual(strip.maxY, geometry.frame.maxY)
             XCTAssertEqual(strip.minX, geometry.auxiliaryTopLeft!.maxX)
             XCTAssertEqual(strip.maxX, geometry.auxiliaryTopRight!.minX)
             XCTAssertTrue(geometry.frame.contains(strip))
         }
+    }
+
+    func testRestingCornerOverlapNeverExceedsVerifiedCameraBand() {
+        let geometry = display(topInset: 4)
+        let strip = geometry.placement(for: .dormant).frame
+        XCTAssertEqual(strip.height, 12)
+        XCTAssertLessThanOrEqual(strip.maxY, geometry.frame.maxY)
+        XCTAssertEqual(strip.minX, geometry.auxiliaryTopLeft!.maxX)
+        XCTAssertEqual(strip.maxX, geometry.auxiliaryTopRight!.minX)
+    }
+
+    func testFractionalGapUsesIntegralWindowAndExactBlackContentBounds() {
+        let geometry = DisplayGeometry(id: 1, frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            visibleFrame: CGRect(x: 0, y: 84, width: 1512, height: 865), safeAreaTop: 32, scale: 2,
+            auxiliaryTopLeft: CGRect(x: 0, y: 950, width: 663.5, height: 32),
+            auxiliaryTopRight: CGRect(x: 848.5, y: 950, width: 663.5, height: 32))
+        let placement = geometry.placement(for: .dormant)
+        XCTAssertEqual(placement.frame, CGRect(x: 663, y: 942, width: 186, height: 40))
+        XCTAssertEqual(placement.restingContentRect, CGRect(x: 0.5, y: 0, width: 185, height: 40))
+        XCTAssertEqual(placement.frame.minX + placement.restingContentRect!.minX, 663.5)
+        XCTAssertEqual(placement.frame.minX + placement.restingContentRect!.maxX, 848.5)
     }
 
     func testNegativeScreenOriginIsPreserved() {

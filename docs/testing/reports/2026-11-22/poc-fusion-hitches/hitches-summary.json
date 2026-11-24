@@ -1,0 +1,2718 @@
+{
+ "control-stall": {
+  "configuration": "control-stall",
+  "arguments": [
+   "--frame-probe",
+   "--probe-delay",
+   "15",
+   "--probe-stall-ms",
+   "60"
+  ],
+  "launch": "LaunchServices (open -n -a), recorded by xctrace --attach with Hitches + os_signpost",
+  "frameMs": 8.333,
+  "clock": {
+   "signposts": 85,
+   "spreadMicroseconds": 433.0
+  },
+  "measured": {
+   "seconds": 29.18,
+   "displayFrames": 3171,
+   "islandCommits": 2824,
+   "islandFrames": 2824,
+   "steadyLifetimeMs": 31.34,
+   "commitToGlassMs": 23.02,
+   "lateIslandFrames": {
+    "frames": 97,
+    "latenessMs": 1939.09,
+    "latenessMsPerSecond": 66.45,
+    "displayFramesLate": 240,
+    "worstFrameMs": 108.77
+   },
+   "byMainThread": {
+    "frames": 66,
+    "latenessMs": 1703.6,
+    "latenessMsPerSecond": 58.38,
+    "displayFramesLate": 209,
+    "worstFrameMs": 108.77
+   },
+   "byMainThreadTwoFramesOrMore": {
+    "frames": 32,
+    "latenessMs": 1449.21,
+    "latenessMsPerSecond": 49.66,
+    "displayFramesLate": 175,
+    "worstFrameMs": 108.77
+   },
+   "withoutLongPass": {
+    "frames": 31,
+    "latenessMs": 235.49,
+    "latenessMsPerSecond": 8.07,
+    "displayFramesLate": 31,
+    "worstFrameMs": 9.14
+   },
+   "byTransition": {
+    "to-awake": {
+     "reps": 12,
+     "repsWithLateFrame": 3,
+     "latenessMsPerRep": [
+      23.09,
+      0,
+      0,
+      0,
+      0,
+      0,
+      18.21,
+      0,
+      0,
+      0,
+      5.81,
+      0
+     ],
+     "firstRepMs": 23.09,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 18.21,
+     "worstFrameMs": 23.09,
+     "lateFramesWithoutLongPass": 15
+    },
+    "to-compact": {
+     "reps": 12,
+     "repsWithLateFrame": 10,
+     "latenessMsPerRep": [
+      96.61,
+      5.11,
+      6.91,
+      5.03,
+      0,
+      0,
+      36.31,
+      9.55,
+      5.94,
+      8.98,
+      9.36,
+      8.45
+     ],
+     "firstRepMs": 96.61,
+     "laterRepsMedianMs": 6.91,
+     "laterRepsMaxMs": 36.31,
+     "worstFrameMs": 96.61,
+     "lateFramesWithoutLongPass": 6
+    },
+    "to-expanded": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      108.77,
+      75.41,
+      84.29,
+      75.23,
+      75.58,
+      75.23,
+      88.84,
+      83.57,
+      79.65,
+      75.37,
+      67.33,
+      66.83
+     ],
+     "firstRepMs": 108.77,
+     "laterRepsMedianMs": 75.41,
+     "laterRepsMaxMs": 88.84,
+     "worstFrameMs": 108.77,
+     "lateFramesWithoutLongPass": 1
+    },
+    "to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 0,
+     "latenessMsPerRep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 0,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 0,
+     "lateFramesWithoutLongPass": 3
+    },
+    "to-search": {
+     "reps": 12,
+     "repsWithLateFrame": 11,
+     "latenessMsPerRep": [
+      61.94,
+      10.3,
+      9.91,
+      10.43,
+      9.56,
+      0,
+      17.46,
+      20.02,
+      17.16,
+      13.22,
+      10.3,
+      6.98
+     ],
+     "firstRepMs": 61.94,
+     "laterRepsMedianMs": 10.3,
+     "laterRepsMaxMs": 20.02,
+     "worstFrameMs": 47.58,
+     "lateFramesWithoutLongPass": 2
+    },
+    "to-results": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      34.41,
+      17.18,
+      17.34,
+      25.56,
+      17.23,
+      17.25,
+      16.78,
+      25.23,
+      24.93,
+      16.46,
+      16.87,
+      17.56
+     ],
+     "firstRepMs": 34.41,
+     "laterRepsMedianMs": 17.25,
+     "laterRepsMaxMs": 25.56,
+     "worstFrameMs": 34.41,
+     "lateFramesWithoutLongPass": 0
+    },
+    "search-to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 7,
+     "latenessMsPerRep": [
+      16.02,
+      0,
+      0,
+      0,
+      0,
+      8.27,
+      8.67,
+      7.93,
+      0,
+      16.75,
+      7.98,
+      8.44
+     ],
+     "firstRepMs": 16.02,
+     "laterRepsMedianMs": 7.93,
+     "laterRepsMaxMs": 16.75,
+     "worstFrameMs": 8.67,
+     "lateFramesWithoutLongPass": 4
+    }
+   },
+   "instrumentHitches": {
+    "rows": 103,
+    "totalMs": 1999.98,
+    "maxMs": 108.33,
+    "msPerSecond": 68.54
+   }
+  },
+  "quiet": {
+   "seconds": 8.0,
+   "islandCommits": 0,
+   "islandPassesOverOneFrame": 0,
+   "instrumentHitches": {
+    "rows": 2,
+    "totalMs": 41.67,
+    "maxMs": 25.0,
+    "msPerSecond": 5.21
+   }
+  },
+  "instrument": {
+   "hitchRows": 107,
+   "rowsLabelledWithTheTarget": 107,
+   "rowsEndingWhenTheirFrameWasShown": 107,
+   "islandCommitsNotTiedToAFrame": 0,
+   "updateRowsFromOtherProcesses": 0
+  },
+  "probe": {
+   "wallSeconds": 29.18,
+   "cpuPercent": 25.24,
+   "passes": 6881,
+   "passMaxMs": 106.46,
+   "passP99Ms": 12.07,
+   "passesOverOneFrame": 97,
+   "passesOverTwoFrames": 45,
+   "inkCanvasDraws": 1007,
+   "reduceMotion": false,
+   "reduceTransparency": false,
+   "outlineOnly": false,
+   "stallMs": 60,
+   "bloomMs": 120,
+   "peakRSSMB": 104.02
+  },
+  "scheduling": {
+   "activeProcessorCount": 12,
+   "cpuSeconds": 7.365,
+   "darwinBackground": false,
+   "lowPowerMode": false,
+   "mainThreadQoSAtEnd": 33,
+   "mainThreadQoSAtStart": 33,
+   "performanceCoreCPUSeconds": 0.52,
+   "performanceCoreShare": 0.071,
+   "taskRole": 7,
+   "thermalState": 0
+  },
+  "loadAverage1m": 2.84,
+  "discardedRecordings": [],
+  "control": {
+   "plantedBlockMs": 60,
+   "at": "start of every to-expanded step",
+   "reps": 12,
+   "latenessMsPerRep": [
+    108.77,
+    75.41,
+    84.29,
+    75.23,
+    75.58,
+    75.23,
+    83.82,
+    83.57,
+    75.38,
+    75.37,
+    67.33,
+    66.83
+   ],
+   "repsFound": 12,
+   "instrumentLongestHitchMsPerRep": [
+    108.33,
+    75.0,
+    8.33,
+    8.33,
+    75.0,
+    75.0,
+    83.33,
+    83.33,
+    75.0,
+    75.0,
+    66.67,
+    66.67
+   ],
+   "passed": true
+  }
+ },
+ "default-1": {
+  "configuration": "default-1",
+  "arguments": [
+   "--frame-probe",
+   "--probe-delay",
+   "15"
+  ],
+  "launch": "LaunchServices (open -n -a), recorded by xctrace --attach with Hitches + os_signpost",
+  "frameMs": 8.333,
+  "clock": {
+   "signposts": 85,
+   "spreadMicroseconds": 319.7
+  },
+  "measured": {
+   "seconds": 28.36,
+   "displayFrames": 2939,
+   "islandCommits": 2804,
+   "islandFrames": 2805,
+   "steadyLifetimeMs": 31.04,
+   "commitToGlassMs": 22.79,
+   "lateIslandFrames": {
+    "frames": 106,
+    "latenessMs": 1382.12,
+    "latenessMsPerSecond": 48.74,
+    "displayFramesLate": 176,
+    "worstFrameMs": 51.36
+   },
+   "byMainThread": {
+    "frames": 74,
+    "latenessMs": 1133.28,
+    "latenessMsPerSecond": 39.97,
+    "displayFramesLate": 142,
+    "worstFrameMs": 51.36
+   },
+   "byMainThreadTwoFramesOrMore": {
+    "frames": 41,
+    "latenessMs": 874.05,
+    "latenessMsPerSecond": 30.82,
+    "displayFramesLate": 109,
+    "worstFrameMs": 51.36
+   },
+   "withoutLongPass": {
+    "frames": 32,
+    "latenessMs": 248.84,
+    "latenessMsPerSecond": 8.78,
+    "displayFramesLate": 34,
+    "worstFrameMs": 17.16
+   },
+   "byTransition": {
+    "to-awake": {
+     "reps": 12,
+     "repsWithLateFrame": 3,
+     "latenessMsPerRep": [
+      32.41,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      7.92,
+      14.4,
+      0
+     ],
+     "firstRepMs": 32.41,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 14.4,
+     "worstFrameMs": 32.41,
+     "lateFramesWithoutLongPass": 12
+    },
+    "to-compact": {
+     "reps": 12,
+     "repsWithLateFrame": 10,
+     "latenessMsPerRep": [
+      51.36,
+      5.21,
+      12.01,
+      18.18,
+      19.13,
+      5.18,
+      16.07,
+      0,
+      19.5,
+      16.14,
+      0,
+      12.73
+     ],
+     "firstRepMs": 51.36,
+     "laterRepsMedianMs": 12.73,
+     "laterRepsMaxMs": 19.5,
+     "worstFrameMs": 51.36,
+     "lateFramesWithoutLongPass": 9
+    },
+    "to-expanded": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      56.62,
+      16.91,
+      16.95,
+      16.86,
+      17.11,
+      16.8,
+      24.43,
+      17.1,
+      25.11,
+      16.89,
+      25.43,
+      17.31
+     ],
+     "firstRepMs": 56.62,
+     "laterRepsMedianMs": 17.1,
+     "laterRepsMaxMs": 25.43,
+     "worstFrameMs": 50.26,
+     "lateFramesWithoutLongPass": 0
+    },
+    "to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 0,
+     "latenessMsPerRep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 0,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 0,
+     "lateFramesWithoutLongPass": 1
+    },
+    "to-search": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      55.64,
+      20.78,
+      21.23,
+      7.91,
+      6.04,
+      13.53,
+      39.45,
+      5.55,
+      9.71,
+      26.31,
+      30.5,
+      10.6
+     ],
+     "firstRepMs": 55.64,
+     "laterRepsMedianMs": 13.53,
+     "laterRepsMaxMs": 39.45,
+     "worstFrameMs": 41.16,
+     "lateFramesWithoutLongPass": 7
+    },
+    "to-results": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      14.39,
+      24.89,
+      24.78,
+      25.5,
+      25.52,
+      25.47,
+      25.9,
+      17.62,
+      24.92,
+      25.76,
+      25.76,
+      25.33
+     ],
+     "firstRepMs": 14.39,
+     "laterRepsMedianMs": 25.47,
+     "laterRepsMaxMs": 25.9,
+     "worstFrameMs": 25.9,
+     "lateFramesWithoutLongPass": 0
+    },
+    "search-to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 9,
+     "latenessMsPerRep": [
+      8.41,
+      0,
+      13.39,
+      0,
+      0,
+      8.07,
+      8.41,
+      7.44,
+      8.51,
+      14.52,
+      17.48,
+      16.2
+     ],
+     "firstRepMs": 8.41,
+     "laterRepsMedianMs": 8.41,
+     "laterRepsMaxMs": 17.48,
+     "worstFrameMs": 14.52,
+     "lateFramesWithoutLongPass": 3
+    }
+   },
+   "instrumentHitches": {
+    "rows": 98,
+    "totalMs": 1320.82,
+    "maxMs": 58.33,
+    "msPerSecond": 46.58
+   }
+  },
+  "quiet": {
+   "seconds": 8.0,
+   "islandCommits": 0,
+   "islandPassesOverOneFrame": 0,
+   "instrumentHitches": {
+    "rows": 18,
+    "totalMs": 500.0,
+    "maxMs": 133.33,
+    "msPerSecond": 62.5
+   }
+  },
+  "instrument": {
+   "hitchRows": 136,
+   "rowsLabelledWithTheTarget": 136,
+   "rowsEndingWhenTheirFrameWasShown": 136,
+   "islandCommitsNotTiedToAFrame": 0,
+   "updateRowsFromOtherProcesses": 0
+  },
+  "probe": {
+   "wallSeconds": 28.36,
+   "cpuPercent": 29,
+   "passes": 6811,
+   "passMaxMs": 74.1,
+   "passP99Ms": 12.05,
+   "passesOverOneFrame": 102,
+   "passesOverTwoFrames": 41,
+   "inkCanvasDraws": 1014,
+   "reduceMotion": false,
+   "reduceTransparency": false,
+   "outlineOnly": false,
+   "stallMs": 0,
+   "bloomMs": 120,
+   "peakRSSMB": 103.95
+  },
+  "scheduling": {
+   "activeProcessorCount": 12,
+   "cpuSeconds": 8.223,
+   "darwinBackground": false,
+   "lowPowerMode": false,
+   "mainThreadQoSAtEnd": 33,
+   "mainThreadQoSAtStart": 33,
+   "performanceCoreCPUSeconds": 0.605,
+   "performanceCoreShare": 0.074,
+   "taskRole": 7,
+   "thermalState": 0
+  },
+  "loadAverage1m": 3.61,
+  "discardedRecordings": []
+ },
+ "no-bloom-1": {
+  "configuration": "no-bloom-1",
+  "arguments": [
+   "--frame-probe",
+   "--probe-delay",
+   "15",
+   "--bloom-ms",
+   "0"
+  ],
+  "launch": "LaunchServices (open -n -a), recorded by xctrace --attach with Hitches + os_signpost",
+  "frameMs": 8.333,
+  "clock": {
+   "signposts": 85,
+   "spreadMicroseconds": 324.5
+  },
+  "measured": {
+   "seconds": 28.39,
+   "displayFrames": 2841,
+   "islandCommits": 2751,
+   "islandFrames": 2752,
+   "steadyLifetimeMs": 31.46,
+   "commitToGlassMs": 23.05,
+   "lateIslandFrames": {
+    "frames": 151,
+    "latenessMs": 1795.76,
+    "latenessMsPerSecond": 63.26,
+    "displayFramesLate": 220,
+    "worstFrameMs": 53.57
+   },
+   "byMainThread": {
+    "frames": 78,
+    "latenessMs": 1186.23,
+    "latenessMsPerSecond": 41.79,
+    "displayFramesLate": 146,
+    "worstFrameMs": 53.57
+   },
+   "byMainThreadTwoFramesOrMore": {
+    "frames": 43,
+    "latenessMs": 916.51,
+    "latenessMsPerSecond": 32.29,
+    "displayFramesLate": 111,
+    "worstFrameMs": 53.57
+   },
+   "withoutLongPass": {
+    "frames": 73,
+    "latenessMs": 609.53,
+    "latenessMsPerSecond": 21.47,
+    "displayFramesLate": 74,
+    "worstFrameMs": 13.56
+   },
+   "byTransition": {
+    "to-awake": {
+     "reps": 12,
+     "repsWithLateFrame": 1,
+     "latenessMsPerRep": [
+      48.15,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 48.15,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 36.54,
+     "lateFramesWithoutLongPass": 27
+    },
+    "to-compact": {
+     "reps": 12,
+     "repsWithLateFrame": 11,
+     "latenessMsPerRep": [
+      53.57,
+      9.11,
+      23.54,
+      19.12,
+      20.74,
+      37.18,
+      7.21,
+      20.18,
+      19.5,
+      0,
+      18.87,
+      6.02
+     ],
+     "firstRepMs": 53.57,
+     "laterRepsMedianMs": 19.12,
+     "laterRepsMaxMs": 37.18,
+     "worstFrameMs": 53.57,
+     "lateFramesWithoutLongPass": 18
+    },
+    "to-expanded": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      41.75,
+      16.99,
+      17.03,
+      16.65,
+      16.42,
+      16.04,
+      16.72,
+      16.76,
+      16.96,
+      16.96,
+      25.18,
+      20.41
+     ],
+     "firstRepMs": 41.75,
+     "laterRepsMedianMs": 16.96,
+     "laterRepsMaxMs": 25.18,
+     "worstFrameMs": 41.75,
+     "lateFramesWithoutLongPass": 7
+    },
+    "to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 0,
+     "latenessMsPerRep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 0,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 0,
+     "lateFramesWithoutLongPass": 0
+    },
+    "to-search": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      49.46,
+      11.09,
+      34.57,
+      24.21,
+      20.08,
+      30.64,
+      5.33,
+      17.66,
+      17.16,
+      19.99,
+      17.57,
+      10.2
+     ],
+     "firstRepMs": 49.46,
+     "laterRepsMedianMs": 17.66,
+     "laterRepsMaxMs": 34.57,
+     "worstFrameMs": 41.26,
+     "lateFramesWithoutLongPass": 15
+    },
+    "to-results": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      26.11,
+      25.21,
+      25.35,
+      25.04,
+      25.39,
+      25.03,
+      25.5,
+      16.94,
+      25.43,
+      25.41,
+      25.27,
+      24.53
+     ],
+     "firstRepMs": 26.11,
+     "laterRepsMedianMs": 25.27,
+     "laterRepsMaxMs": 25.5,
+     "worstFrameMs": 26.11,
+     "lateFramesWithoutLongPass": 1
+    },
+    "search-to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 10,
+     "latenessMsPerRep": [
+      16.39,
+      8.12,
+      15.64,
+      8.36,
+      8.12,
+      16.45,
+      0,
+      7.94,
+      8.14,
+      16.35,
+      6.49,
+      0
+     ],
+     "firstRepMs": 16.39,
+     "laterRepsMedianMs": 8.12,
+     "laterRepsMaxMs": 16.45,
+     "worstFrameMs": 8.87,
+     "lateFramesWithoutLongPass": 5
+    }
+   },
+   "instrumentHitches": {
+    "rows": 142,
+    "totalMs": 1645.81,
+    "maxMs": 41.67,
+    "msPerSecond": 57.98
+   }
+  },
+  "quiet": {
+   "seconds": 8.0,
+   "islandCommits": 0,
+   "islandPassesOverOneFrame": 0,
+   "instrumentHitches": {
+    "rows": 0,
+    "totalMs": 0,
+    "maxMs": 0,
+    "msPerSecond": 0.0
+   }
+  },
+  "instrument": {
+   "hitchRows": 142,
+   "rowsLabelledWithTheTarget": 142,
+   "rowsEndingWhenTheirFrameWasShown": 142,
+   "islandCommitsNotTiedToAFrame": 0,
+   "updateRowsFromOtherProcesses": 0
+  },
+  "probe": {
+   "wallSeconds": 28.39,
+   "cpuPercent": 22.64,
+   "passes": 6900,
+   "passMaxMs": 63.68,
+   "passP99Ms": 10.76,
+   "passesOverOneFrame": 96,
+   "passesOverTwoFrames": 38,
+   "inkCanvasDraws": 60,
+   "reduceMotion": false,
+   "reduceTransparency": false,
+   "outlineOnly": false,
+   "stallMs": 0,
+   "bloomMs": 0,
+   "peakRSSMB": 102.58
+  },
+  "scheduling": {
+   "activeProcessorCount": 12,
+   "cpuSeconds": 6.426,
+   "darwinBackground": false,
+   "lowPowerMode": false,
+   "mainThreadQoSAtEnd": 33,
+   "mainThreadQoSAtStart": 33,
+   "performanceCoreCPUSeconds": 0.304,
+   "performanceCoreShare": 0.047,
+   "taskRole": 7,
+   "thermalState": 0
+  },
+  "loadAverage1m": 2.53,
+  "discardedRecordings": []
+ },
+ "default-2": {
+  "configuration": "default-2",
+  "arguments": [
+   "--frame-probe",
+   "--probe-delay",
+   "15"
+  ],
+  "launch": "LaunchServices (open -n -a), recorded by xctrace --attach with Hitches + os_signpost",
+  "frameMs": 8.333,
+  "clock": {
+   "signposts": 85,
+   "spreadMicroseconds": 104.4
+  },
+  "measured": {
+   "seconds": 28.36,
+   "displayFrames": 2993,
+   "islandCommits": 2814,
+   "islandFrames": 2814,
+   "steadyLifetimeMs": 31.31,
+   "commitToGlassMs": 23.01,
+   "lateIslandFrames": {
+    "frames": 97,
+    "latenessMs": 1500.56,
+    "latenessMsPerSecond": 52.91,
+    "displayFramesLate": 183,
+    "worstFrameMs": 211.94
+   },
+   "byMainThread": {
+    "frames": 61,
+    "latenessMs": 949.51,
+    "latenessMsPerSecond": 33.48,
+    "displayFramesLate": 115,
+    "worstFrameMs": 44.72
+   },
+   "byMainThreadTwoFramesOrMore": {
+    "frames": 34,
+    "latenessMs": 725.94,
+    "latenessMsPerSecond": 25.59,
+    "displayFramesLate": 88,
+    "worstFrameMs": 44.72
+   },
+   "withoutLongPass": {
+    "frames": 36,
+    "latenessMs": 551.05,
+    "latenessMsPerSecond": 19.43,
+    "displayFramesLate": 68,
+    "worstFrameMs": 211.94
+   },
+   "byTransition": {
+    "to-awake": {
+     "reps": 12,
+     "repsWithLateFrame": 3,
+     "latenessMsPerRep": [
+      15.32,
+      0,
+      0,
+      0,
+      0,
+      0,
+      12.97,
+      0,
+      15.41,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 15.32,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 15.41,
+     "worstFrameMs": 15.41,
+     "lateFramesWithoutLongPass": 6
+    },
+    "to-compact": {
+     "reps": 12,
+     "repsWithLateFrame": 10,
+     "latenessMsPerRep": [
+      44.72,
+      13.35,
+      5.05,
+      0,
+      4.99,
+      11.77,
+      6.96,
+      21.29,
+      16.35,
+      0,
+      7.95,
+      7.68
+     ],
+     "firstRepMs": 44.72,
+     "laterRepsMedianMs": 7.68,
+     "laterRepsMaxMs": 21.29,
+     "worstFrameMs": 44.72,
+     "lateFramesWithoutLongPass": 6
+    },
+    "to-expanded": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      41.78,
+      16.89,
+      8.87,
+      16.92,
+      17.29,
+      8.7,
+      17.22,
+      8.25,
+      25.42,
+      25.26,
+      17.1,
+      17.56
+     ],
+     "firstRepMs": 41.78,
+     "laterRepsMedianMs": 17.1,
+     "laterRepsMaxMs": 25.42,
+     "worstFrameMs": 41.78,
+     "lateFramesWithoutLongPass": 9
+    },
+    "to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 0,
+     "latenessMsPerRep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 0,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 0,
+     "lateFramesWithoutLongPass": 5
+    },
+    "to-search": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      54.12,
+      7.24,
+      10.36,
+      22.89,
+      5.54,
+      10.5,
+      26.92,
+      13.3,
+      43.34,
+      26.5,
+      8.17,
+      7.38
+     ],
+     "firstRepMs": 54.12,
+     "laterRepsMedianMs": 10.5,
+     "laterRepsMaxMs": 43.34,
+     "worstFrameMs": 37.1,
+     "lateFramesWithoutLongPass": 5
+    },
+    "to-results": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      14.37,
+      24.99,
+      25.37,
+      17.17,
+      25.2,
+      25.41,
+      25.01,
+      24.77,
+      24.25,
+      25.03,
+      17.24,
+      25.62
+     ],
+     "firstRepMs": 14.37,
+     "laterRepsMedianMs": 25.01,
+     "laterRepsMaxMs": 25.62,
+     "worstFrameMs": 25.62,
+     "lateFramesWithoutLongPass": 0
+    },
+    "search-to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 3,
+     "latenessMsPerRep": [
+      16.92,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      8.24,
+      8.59
+     ],
+     "firstRepMs": 16.92,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 8.59,
+     "worstFrameMs": 8.74,
+     "lateFramesWithoutLongPass": 5
+    }
+   },
+   "instrumentHitches": {
+    "rows": 94,
+    "totalMs": 1233.32,
+    "maxMs": 58.33,
+    "msPerSecond": 43.48
+   }
+  },
+  "quiet": {
+   "seconds": 8.0,
+   "islandCommits": 0,
+   "islandPassesOverOneFrame": 0,
+   "instrumentHitches": {
+    "rows": 2,
+    "totalMs": 66.67,
+    "maxMs": 50.0,
+    "msPerSecond": 8.33
+   }
+  },
+  "instrument": {
+   "hitchRows": 96,
+   "rowsLabelledWithTheTarget": 96,
+   "rowsEndingWhenTheirFrameWasShown": 96,
+   "islandCommitsNotTiedToAFrame": 0,
+   "updateRowsFromOtherProcesses": 0
+  },
+  "probe": {
+   "wallSeconds": 28.36,
+   "cpuPercent": 25.98,
+   "passes": 6868,
+   "passMaxMs": 88.61,
+   "passP99Ms": 11.64,
+   "passesOverOneFrame": 93,
+   "passesOverTwoFrames": 36,
+   "inkCanvasDraws": 1008,
+   "reduceMotion": false,
+   "reduceTransparency": false,
+   "outlineOnly": false,
+   "stallMs": 0,
+   "bloomMs": 120,
+   "peakRSSMB": 103.8
+  },
+  "scheduling": {
+   "activeProcessorCount": 12,
+   "cpuSeconds": 7.369,
+   "darwinBackground": false,
+   "lowPowerMode": false,
+   "mainThreadQoSAtEnd": 33,
+   "mainThreadQoSAtStart": 33,
+   "performanceCoreCPUSeconds": 0.515,
+   "performanceCoreShare": 0.07,
+   "taskRole": 7,
+   "thermalState": 0
+  },
+  "loadAverage1m": 3.16,
+  "discardedRecordings": []
+ },
+ "no-bloom-2": {
+  "configuration": "no-bloom-2",
+  "arguments": [
+   "--frame-probe",
+   "--probe-delay",
+   "15",
+   "--bloom-ms",
+   "0"
+  ],
+  "launch": "LaunchServices (open -n -a), recorded by xctrace --attach with Hitches + os_signpost",
+  "frameMs": 8.333,
+  "clock": {
+   "signposts": 85,
+   "spreadMicroseconds": 171.3
+  },
+  "measured": {
+   "seconds": 28.32,
+   "displayFrames": 2872,
+   "islandCommits": 2790,
+   "islandFrames": 2791,
+   "steadyLifetimeMs": 31.48,
+   "commitToGlassMs": 23.15,
+   "lateIslandFrames": {
+    "frames": 110,
+    "latenessMs": 1417.12,
+    "latenessMsPerSecond": 50.03,
+    "displayFramesLate": 173,
+    "worstFrameMs": 38.11
+   },
+   "byMainThread": {
+    "frames": 63,
+    "latenessMs": 973.88,
+    "latenessMsPerSecond": 34.38,
+    "displayFramesLate": 119,
+    "worstFrameMs": 38.11
+   },
+   "byMainThreadTwoFramesOrMore": {
+    "frames": 38,
+    "latenessMs": 768.28,
+    "latenessMsPerSecond": 27.13,
+    "displayFramesLate": 94,
+    "worstFrameMs": 38.11
+   },
+   "withoutLongPass": {
+    "frames": 47,
+    "latenessMs": 443.24,
+    "latenessMsPerSecond": 15.65,
+    "displayFramesLate": 54,
+    "worstFrameMs": 25.06
+   },
+   "byTransition": {
+    "to-awake": {
+     "reps": 12,
+     "repsWithLateFrame": 1,
+     "latenessMsPerRep": [
+      19.76,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 19.76,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 19.76,
+     "lateFramesWithoutLongPass": 15
+    },
+    "to-compact": {
+     "reps": 12,
+     "repsWithLateFrame": 11,
+     "latenessMsPerRep": [
+      37.64,
+      0,
+      9.41,
+      8.35,
+      19.96,
+      11.63,
+      21.21,
+      9.43,
+      26.41,
+      7.47,
+      14.77,
+      9.1
+     ],
+     "firstRepMs": 37.64,
+     "laterRepsMedianMs": 9.43,
+     "laterRepsMaxMs": 26.41,
+     "worstFrameMs": 37.64,
+     "lateFramesWithoutLongPass": 10
+    },
+    "to-expanded": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      33.73,
+      16.62,
+      16.9,
+      16.65,
+      16.49,
+      25.12,
+      16.29,
+      16.53,
+      16.99,
+      17.31,
+      16.44,
+      16.69
+     ],
+     "firstRepMs": 33.73,
+     "laterRepsMedianMs": 16.65,
+     "laterRepsMaxMs": 25.12,
+     "worstFrameMs": 33.73,
+     "lateFramesWithoutLongPass": 8
+    },
+    "to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 0,
+     "latenessMsPerRep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 0,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 0,
+     "lateFramesWithoutLongPass": 0
+    },
+    "to-search": {
+     "reps": 12,
+     "repsWithLateFrame": 9,
+     "latenessMsPerRep": [
+      52.33,
+      10.93,
+      4.74,
+      23.35,
+      0,
+      0,
+      0,
+      41.28,
+      29.75,
+      12.25,
+      4.57,
+      21.92
+     ],
+     "firstRepMs": 52.33,
+     "laterRepsMedianMs": 10.93,
+     "laterRepsMaxMs": 41.28,
+     "worstFrameMs": 38.11,
+     "lateFramesWithoutLongPass": 9
+    },
+    "to-results": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      17.66,
+      25.54,
+      25.49,
+      25.21,
+      25.46,
+      25.32,
+      16.92,
+      25.86,
+      24.96,
+      25.31,
+      16.88,
+      17.14
+     ],
+     "firstRepMs": 17.66,
+     "laterRepsMedianMs": 25.31,
+     "laterRepsMaxMs": 25.86,
+     "worstFrameMs": 25.86,
+     "lateFramesWithoutLongPass": 0
+    },
+    "search-to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 7,
+     "latenessMsPerRep": [
+      16.16,
+      7.96,
+      0,
+      0,
+      0,
+      7.89,
+      0,
+      0,
+      15.79,
+      8.27,
+      7.86,
+      16.18
+     ],
+     "firstRepMs": 16.16,
+     "laterRepsMedianMs": 7.86,
+     "laterRepsMaxMs": 16.18,
+     "worstFrameMs": 8.5,
+     "lateFramesWithoutLongPass": 5
+    }
+   },
+   "instrumentHitches": {
+    "rows": 106,
+    "totalMs": 1383.32,
+    "maxMs": 50.0,
+    "msPerSecond": 48.84
+   }
+  },
+  "quiet": {
+   "seconds": 8.0,
+   "islandCommits": 0,
+   "islandPassesOverOneFrame": 0,
+   "instrumentHitches": {
+    "rows": 2,
+    "totalMs": 33.33,
+    "maxMs": 25.0,
+    "msPerSecond": 4.17
+   }
+  },
+  "instrument": {
+   "hitchRows": 115,
+   "rowsLabelledWithTheTarget": 115,
+   "rowsEndingWhenTheirFrameWasShown": 115,
+   "islandCommitsNotTiedToAFrame": 0,
+   "updateRowsFromOtherProcesses": 0
+  },
+  "probe": {
+   "wallSeconds": 28.32,
+   "cpuPercent": 21.98,
+   "passes": 6899,
+   "passMaxMs": 52.63,
+   "passP99Ms": 10.01,
+   "passesOverOneFrame": 91,
+   "passesOverTwoFrames": 40,
+   "inkCanvasDraws": 60,
+   "reduceMotion": false,
+   "reduceTransparency": false,
+   "outlineOnly": false,
+   "stallMs": 0,
+   "bloomMs": 0,
+   "peakRSSMB": 102.67
+  },
+  "scheduling": {
+   "activeProcessorCount": 12,
+   "cpuSeconds": 6.225,
+   "darwinBackground": false,
+   "lowPowerMode": false,
+   "mainThreadQoSAtEnd": 33,
+   "mainThreadQoSAtStart": 33,
+   "performanceCoreCPUSeconds": 0.236,
+   "performanceCoreShare": 0.038,
+   "taskRole": 7,
+   "thermalState": 0
+  },
+  "loadAverage1m": 4.73,
+  "discardedRecordings": []
+ },
+ "default-3": {
+  "configuration": "default-3",
+  "arguments": [
+   "--frame-probe",
+   "--probe-delay",
+   "15"
+  ],
+  "launch": "LaunchServices (open -n -a), recorded by xctrace --attach with Hitches + os_signpost",
+  "frameMs": 8.333,
+  "clock": {
+   "signposts": 85,
+   "spreadMicroseconds": 128.1
+  },
+  "measured": {
+   "seconds": 28.39,
+   "displayFrames": 3040,
+   "islandCommits": 2833,
+   "islandFrames": 2833,
+   "steadyLifetimeMs": 31.16,
+   "commitToGlassMs": 22.85,
+   "lateIslandFrames": {
+    "frames": 88,
+    "latenessMs": 1066.54,
+    "latenessMsPerSecond": 37.57,
+    "displayFramesLate": 133,
+    "worstFrameMs": 46.66
+   },
+   "byMainThread": {
+    "frames": 58,
+    "latenessMs": 836.3,
+    "latenessMsPerSecond": 29.46,
+    "displayFramesLate": 103,
+    "worstFrameMs": 46.66
+   },
+   "byMainThreadTwoFramesOrMore": {
+    "frames": 26,
+    "latenessMs": 582.05,
+    "latenessMsPerSecond": 20.5,
+    "displayFramesLate": 71,
+    "worstFrameMs": 46.66
+   },
+   "withoutLongPass": {
+    "frames": 30,
+    "latenessMs": 230.24,
+    "latenessMsPerSecond": 8.11,
+    "displayFramesLate": 30,
+    "worstFrameMs": 9.38
+   },
+   "byTransition": {
+    "to-awake": {
+     "reps": 12,
+     "repsWithLateFrame": 3,
+     "latenessMsPerRep": [
+      20.19,
+      0,
+      7.17,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      5.03
+     ],
+     "firstRepMs": 20.19,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 7.17,
+     "worstFrameMs": 20.19,
+     "lateFramesWithoutLongPass": 12
+    },
+    "to-compact": {
+     "reps": 12,
+     "repsWithLateFrame": 11,
+     "latenessMsPerRep": [
+      46.66,
+      5.74,
+      6.12,
+      0,
+      12.39,
+      7.13,
+      9.78,
+      13.35,
+      5.91,
+      9.53,
+      10.41,
+      5.26
+     ],
+     "firstRepMs": 46.66,
+     "laterRepsMedianMs": 7.13,
+     "laterRepsMaxMs": 13.35,
+     "worstFrameMs": 46.66,
+     "lateFramesWithoutLongPass": 6
+    },
+    "to-expanded": {
+     "reps": 12,
+     "repsWithLateFrame": 11,
+     "latenessMsPerRep": [
+      46.06,
+      9.0,
+      8.96,
+      17.09,
+      16.94,
+      17.31,
+      16.87,
+      17.22,
+      0,
+      25.5,
+      16.84,
+      16.87
+     ],
+     "firstRepMs": 46.06,
+     "laterRepsMedianMs": 16.87,
+     "laterRepsMaxMs": 25.5,
+     "worstFrameMs": 46.06,
+     "lateFramesWithoutLongPass": 0
+    },
+    "to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 0,
+     "latenessMsPerRep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 0,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 0,
+     "lateFramesWithoutLongPass": 0
+    },
+    "to-search": {
+     "reps": 12,
+     "repsWithLateFrame": 11,
+     "latenessMsPerRep": [
+      38.23,
+      0,
+      17.13,
+      10.49,
+      5.16,
+      13.43,
+      10.75,
+      8.62,
+      6.0,
+      10.48,
+      6.78,
+      10.48
+     ],
+     "firstRepMs": 38.23,
+     "laterRepsMedianMs": 10.48,
+     "laterRepsMaxMs": 17.13,
+     "worstFrameMs": 38.23,
+     "lateFramesWithoutLongPass": 8
+    },
+    "to-results": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      21.22,
+      17.46,
+      25.0,
+      25.04,
+      17.48,
+      16.91,
+      25.69,
+      24.66,
+      25.62,
+      17.42,
+      17.24,
+      25.75
+     ],
+     "firstRepMs": 21.22,
+     "laterRepsMedianMs": 24.66,
+     "laterRepsMaxMs": 25.75,
+     "worstFrameMs": 25.75,
+     "lateFramesWithoutLongPass": 0
+    },
+    "search-to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 6,
+     "latenessMsPerRep": [
+      0,
+      0,
+      8.35,
+      0,
+      16.22,
+      0,
+      8.51,
+      0,
+      15.74,
+      0,
+      8.51,
+      8.6
+     ],
+     "firstRepMs": 0,
+     "laterRepsMedianMs": 8.35,
+     "laterRepsMaxMs": 16.22,
+     "worstFrameMs": 8.6,
+     "lateFramesWithoutLongPass": 4
+    }
+   },
+   "instrumentHitches": {
+    "rows": 97,
+    "totalMs": 1391.66,
+    "maxMs": 58.33,
+    "msPerSecond": 49.02
+   }
+  },
+  "quiet": {
+   "seconds": 8.0,
+   "islandCommits": 0,
+   "islandPassesOverOneFrame": 0,
+   "instrumentHitches": {
+    "rows": 1,
+    "totalMs": 16.67,
+    "maxMs": 16.67,
+    "msPerSecond": 2.08
+   }
+  },
+  "instrument": {
+   "hitchRows": 99,
+   "rowsLabelledWithTheTarget": 99,
+   "rowsEndingWhenTheirFrameWasShown": 99,
+   "islandCommitsNotTiedToAFrame": 0,
+   "updateRowsFromOtherProcesses": 0
+  },
+  "probe": {
+   "wallSeconds": 28.39,
+   "cpuPercent": 27.6,
+   "passes": 6918,
+   "passMaxMs": 59.6,
+   "passP99Ms": 10.92,
+   "passesOverOneFrame": 92,
+   "passesOverTwoFrames": 33,
+   "inkCanvasDraws": 1010,
+   "reduceMotion": false,
+   "reduceTransparency": false,
+   "outlineOnly": false,
+   "stallMs": 0,
+   "bloomMs": 120,
+   "peakRSSMB": 104.98
+  },
+  "scheduling": {
+   "activeProcessorCount": 12,
+   "cpuSeconds": 7.835,
+   "darwinBackground": false,
+   "lowPowerMode": false,
+   "mainThreadQoSAtEnd": 33,
+   "mainThreadQoSAtStart": 33,
+   "performanceCoreCPUSeconds": 0.518,
+   "performanceCoreShare": 0.066,
+   "taskRole": 7,
+   "thermalState": 0
+  },
+  "loadAverage1m": 4.0,
+  "discardedRecordings": []
+ },
+ "no-bloom-3": {
+  "configuration": "no-bloom-3",
+  "arguments": [
+   "--frame-probe",
+   "--probe-delay",
+   "15",
+   "--bloom-ms",
+   "0"
+  ],
+  "launch": "LaunchServices (open -n -a), recorded by xctrace --attach with Hitches + os_signpost",
+  "frameMs": 8.333,
+  "clock": {
+   "signposts": 85,
+   "spreadMicroseconds": 210.0
+  },
+  "measured": {
+   "seconds": 28.43,
+   "displayFrames": 3040,
+   "islandCommits": 2812,
+   "islandFrames": 2813,
+   "steadyLifetimeMs": 31.44,
+   "commitToGlassMs": 23.14,
+   "lateIslandFrames": {
+    "frames": 99,
+    "latenessMs": 1257.45,
+    "latenessMsPerSecond": 44.23,
+    "displayFramesLate": 154,
+    "worstFrameMs": 55.05
+   },
+   "byMainThread": {
+    "frames": 56,
+    "latenessMs": 873.45,
+    "latenessMsPerSecond": 30.72,
+    "displayFramesLate": 108,
+    "worstFrameMs": 55.05
+   },
+   "byMainThreadTwoFramesOrMore": {
+    "frames": 30,
+    "latenessMs": 664.82,
+    "latenessMsPerSecond": 23.38,
+    "displayFramesLate": 82,
+    "worstFrameMs": 55.05
+   },
+   "withoutLongPass": {
+    "frames": 43,
+    "latenessMs": 384.0,
+    "latenessMsPerSecond": 13.51,
+    "displayFramesLate": 46,
+    "worstFrameMs": 22.42
+   },
+   "byTransition": {
+    "to-awake": {
+     "reps": 12,
+     "repsWithLateFrame": 1,
+     "latenessMsPerRep": [
+      33.19,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 33.19,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 33.19,
+     "lateFramesWithoutLongPass": 13
+    },
+    "to-compact": {
+     "reps": 12,
+     "repsWithLateFrame": 10,
+     "latenessMsPerRep": [
+      55.05,
+      10.11,
+      10.2,
+      11.23,
+      6.66,
+      13.12,
+      0,
+      13.13,
+      13.82,
+      0,
+      17.15,
+      8.87
+     ],
+     "firstRepMs": 55.05,
+     "laterRepsMedianMs": 10.2,
+     "laterRepsMaxMs": 17.15,
+     "worstFrameMs": 55.05,
+     "lateFramesWithoutLongPass": 4
+    },
+    "to-expanded": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      41.62,
+      16.55,
+      8.66,
+      8.22,
+      8.7,
+      16.71,
+      16.58,
+      16.48,
+      16.82,
+      16.95,
+      16.56,
+      16.81
+     ],
+     "firstRepMs": 41.62,
+     "laterRepsMedianMs": 16.56,
+     "laterRepsMaxMs": 16.95,
+     "worstFrameMs": 41.62,
+     "lateFramesWithoutLongPass": 13
+    },
+    "to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 0,
+     "latenessMsPerRep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 0,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 0,
+     "lateFramesWithoutLongPass": 2
+    },
+    "to-search": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      27.51,
+      13.14,
+      4.73,
+      13.07,
+      5.61,
+      10.48,
+      7.71,
+      10.21,
+      4.76,
+      6.59,
+      11.36,
+      5.08
+     ],
+     "firstRepMs": 27.51,
+     "laterRepsMedianMs": 7.71,
+     "laterRepsMaxMs": 13.14,
+     "worstFrameMs": 22.51,
+     "lateFramesWithoutLongPass": 5
+    },
+    "to-results": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      17.59,
+      25.38,
+      25.49,
+      25.31,
+      25.13,
+      25.4,
+      25.2,
+      25.22,
+      25.13,
+      24.92,
+      25.41,
+      25.38
+     ],
+     "firstRepMs": 17.59,
+     "laterRepsMedianMs": 25.31,
+     "laterRepsMaxMs": 25.49,
+     "worstFrameMs": 25.49,
+     "lateFramesWithoutLongPass": 0
+    },
+    "search-to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 7,
+     "latenessMsPerRep": [
+      8.18,
+      7.84,
+      0,
+      0,
+      15.73,
+      7.6,
+      8.56,
+      8.69,
+      7.85,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 8.18,
+     "laterRepsMedianMs": 7.6,
+     "laterRepsMaxMs": 15.73,
+     "worstFrameMs": 8.69,
+     "lateFramesWithoutLongPass": 6
+    }
+   },
+   "instrumentHitches": {
+    "rows": 109,
+    "totalMs": 1524.99,
+    "maxMs": 66.67,
+    "msPerSecond": 53.64
+   }
+  },
+  "quiet": {
+   "seconds": 8.0,
+   "islandCommits": 0,
+   "islandPassesOverOneFrame": 0,
+   "instrumentHitches": {
+    "rows": 1,
+    "totalMs": 25.0,
+    "maxMs": 25.0,
+    "msPerSecond": 3.12
+   }
+  },
+  "instrument": {
+   "hitchRows": 113,
+   "rowsLabelledWithTheTarget": 113,
+   "rowsEndingWhenTheirFrameWasShown": 113,
+   "islandCommitsNotTiedToAFrame": 0,
+   "updateRowsFromOtherProcesses": 0
+  },
+  "probe": {
+   "wallSeconds": 28.43,
+   "cpuPercent": 22.09,
+   "passes": 6918,
+   "passMaxMs": 67.97,
+   "passP99Ms": 10.36,
+   "passesOverOneFrame": 87,
+   "passesOverTwoFrames": 36,
+   "inkCanvasDraws": 60,
+   "reduceMotion": false,
+   "reduceTransparency": false,
+   "outlineOnly": false,
+   "stallMs": 0,
+   "bloomMs": 0,
+   "peakRSSMB": 102.88
+  },
+  "scheduling": {
+   "activeProcessorCount": 12,
+   "cpuSeconds": 6.282,
+   "darwinBackground": false,
+   "lowPowerMode": false,
+   "mainThreadQoSAtEnd": 33,
+   "mainThreadQoSAtStart": 33,
+   "performanceCoreCPUSeconds": 0.251,
+   "performanceCoreShare": 0.04,
+   "taskRole": 7,
+   "thermalState": 0
+  },
+  "loadAverage1m": 5.41,
+  "discardedRecordings": []
+ },
+ "reduce-motion": {
+  "configuration": "reduce-motion",
+  "arguments": [
+   "--frame-probe",
+   "--probe-delay",
+   "15",
+   "--reduce-motion"
+  ],
+  "launch": "LaunchServices (open -n -a), recorded by xctrace --attach with Hitches + os_signpost",
+  "frameMs": 8.333,
+  "clock": {
+   "signposts": 85,
+   "spreadMicroseconds": 105.9
+  },
+  "measured": {
+   "seconds": 28.06,
+   "displayFrames": 1966,
+   "islandCommits": 1063,
+   "islandFrames": 1063,
+   "steadyLifetimeMs": 32.13,
+   "commitToGlassMs": 23.56,
+   "lateIslandFrames": {
+    "frames": 108,
+    "latenessMs": 1043.46,
+    "latenessMsPerSecond": 37.19,
+    "displayFramesLate": 132,
+    "worstFrameMs": 47.44
+   },
+   "byMainThread": {
+    "frames": 45,
+    "latenessMs": 520.18,
+    "latenessMsPerSecond": 18.54,
+    "displayFramesLate": 69,
+    "worstFrameMs": 47.44
+   },
+   "byMainThreadTwoFramesOrMore": {
+    "frames": 14,
+    "latenessMs": 294.59,
+    "latenessMsPerSecond": 10.5,
+    "displayFramesLate": 38,
+    "worstFrameMs": 47.44
+   },
+   "withoutLongPass": {
+    "frames": 63,
+    "latenessMs": 523.28,
+    "latenessMsPerSecond": 18.65,
+    "displayFramesLate": 63,
+    "worstFrameMs": 12.21
+   },
+   "byTransition": {
+    "to-awake": {
+     "reps": 12,
+     "repsWithLateFrame": 0,
+     "latenessMsPerRep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 0,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 0,
+     "lateFramesWithoutLongPass": 14
+    },
+    "to-compact": {
+     "reps": 12,
+     "repsWithLateFrame": 8,
+     "latenessMsPerRep": [
+      47.44,
+      0,
+      0,
+      7.75,
+      4.24,
+      4.17,
+      9.53,
+      0,
+      0,
+      4.25,
+      4.24,
+      7.57
+     ],
+     "firstRepMs": 47.44,
+     "laterRepsMedianMs": 4.24,
+     "laterRepsMaxMs": 9.53,
+     "worstFrameMs": 47.44,
+     "lateFramesWithoutLongPass": 7
+    },
+    "to-expanded": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      29.62,
+      6.64,
+      5.21,
+      12.77,
+      12.44,
+      20.25,
+      11.05,
+      15.77,
+      13.97,
+      12.33,
+      9.51,
+      5.09
+     ],
+     "firstRepMs": 29.62,
+     "laterRepsMedianMs": 12.33,
+     "laterRepsMaxMs": 20.25,
+     "worstFrameMs": 29.62,
+     "lateFramesWithoutLongPass": 24
+    },
+    "to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 0,
+     "latenessMsPerRep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 0,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 0,
+     "lateFramesWithoutLongPass": 1
+    },
+    "to-search": {
+     "reps": 12,
+     "repsWithLateFrame": 9,
+     "latenessMsPerRep": [
+      28.44,
+      6.97,
+      0,
+      5.59,
+      4.87,
+      6.21,
+      6.98,
+      7.64,
+      4.21,
+      0,
+      4.43,
+      0
+     ],
+     "firstRepMs": 28.44,
+     "laterRepsMedianMs": 4.87,
+     "laterRepsMaxMs": 7.64,
+     "worstFrameMs": 28.44,
+     "lateFramesWithoutLongPass": 3
+    },
+    "to-results": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      8.75,
+      12.95,
+      8.36,
+      21.78,
+      13.41,
+      23.43,
+      4.96,
+      20.84,
+      20.82,
+      13.1,
+      12.29,
+      10.91
+     ],
+     "firstRepMs": 8.75,
+     "laterRepsMedianMs": 13.1,
+     "laterRepsMaxMs": 23.43,
+     "worstFrameMs": 23.43,
+     "lateFramesWithoutLongPass": 5
+    },
+    "search-to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 4,
+     "latenessMsPerRep": [
+      8.29,
+      8.24,
+      0,
+      7.67,
+      0,
+      0,
+      0,
+      0,
+      5.2,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 8.29,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 8.24,
+     "worstFrameMs": 8.29,
+     "lateFramesWithoutLongPass": 9
+    }
+   },
+   "instrumentHitches": {
+    "rows": 161,
+    "totalMs": 2041.65,
+    "maxMs": 58.33,
+    "msPerSecond": 72.77
+   }
+  },
+  "quiet": {
+   "seconds": 8.0,
+   "islandCommits": 0,
+   "islandPassesOverOneFrame": 0,
+   "instrumentHitches": {
+    "rows": 1,
+    "totalMs": 16.67,
+    "maxMs": 16.67,
+    "msPerSecond": 2.08
+   }
+  },
+  "instrument": {
+   "hitchRows": 164,
+   "rowsLabelledWithTheTarget": 164,
+   "rowsEndingWhenTheirFrameWasShown": 164,
+   "islandCommitsNotTiedToAFrame": 0,
+   "updateRowsFromOtherProcesses": 0
+  },
+  "probe": {
+   "wallSeconds": 28.06,
+   "cpuPercent": 11.28,
+   "passes": 6928,
+   "passMaxMs": 54.23,
+   "passP99Ms": 8.07,
+   "passesOverOneFrame": 65,
+   "passesOverTwoFrames": 36,
+   "inkCanvasDraws": 0,
+   "reduceMotion": true,
+   "reduceTransparency": false,
+   "outlineOnly": false,
+   "stallMs": 0,
+   "bloomMs": 120,
+   "peakRSSMB": 98.59
+  },
+  "scheduling": {
+   "activeProcessorCount": 12,
+   "cpuSeconds": 3.164,
+   "darwinBackground": false,
+   "lowPowerMode": false,
+   "mainThreadQoSAtEnd": 33,
+   "mainThreadQoSAtStart": 33,
+   "performanceCoreCPUSeconds": 0.133,
+   "performanceCoreShare": 0.042,
+   "taskRole": 7,
+   "thermalState": 0
+  },
+  "loadAverage1m": 4.05,
+  "discardedRecordings": []
+ },
+ "reduce-transparency": {
+  "configuration": "reduce-transparency",
+  "arguments": [
+   "--frame-probe",
+   "--probe-delay",
+   "15",
+   "--reduce-transparency"
+  ],
+  "launch": "LaunchServices (open -n -a), recorded by xctrace --attach with Hitches + os_signpost",
+  "frameMs": 8.333,
+  "clock": {
+   "signposts": 85,
+   "spreadMicroseconds": 140.7
+  },
+  "measured": {
+   "seconds": 28.39,
+   "displayFrames": 3035,
+   "islandCommits": 2826,
+   "islandFrames": 2826,
+   "steadyLifetimeMs": 31.26,
+   "commitToGlassMs": 22.97,
+   "lateIslandFrames": {
+    "frames": 83,
+    "latenessMs": 1065.16,
+    "latenessMsPerSecond": 37.52,
+    "displayFramesLate": 133,
+    "worstFrameMs": 42.89
+   },
+   "byMainThread": {
+    "frames": 61,
+    "latenessMs": 889.17,
+    "latenessMsPerSecond": 31.32,
+    "displayFramesLate": 110,
+    "worstFrameMs": 42.89
+   },
+   "byMainThreadTwoFramesOrMore": {
+    "frames": 29,
+    "latenessMs": 639.35,
+    "latenessMsPerSecond": 22.52,
+    "displayFramesLate": 78,
+    "worstFrameMs": 42.89
+   },
+   "withoutLongPass": {
+    "frames": 22,
+    "latenessMs": 175.99,
+    "latenessMsPerSecond": 6.2,
+    "displayFramesLate": 23,
+    "worstFrameMs": 15.21
+   },
+   "byTransition": {
+    "to-awake": {
+     "reps": 12,
+     "repsWithLateFrame": 3,
+     "latenessMsPerRep": [
+      21.43,
+      0,
+      0,
+      4.85,
+      7.01,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 21.43,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 7.01,
+     "worstFrameMs": 21.43,
+     "lateFramesWithoutLongPass": 9
+    },
+    "to-compact": {
+     "reps": 12,
+     "repsWithLateFrame": 10,
+     "latenessMsPerRep": [
+      42.89,
+      5.39,
+      10.39,
+      0,
+      4.52,
+      12.17,
+      5.02,
+      10.81,
+      0,
+      5.69,
+      7.55,
+      12.66
+     ],
+     "firstRepMs": 42.89,
+     "laterRepsMedianMs": 5.69,
+     "laterRepsMaxMs": 12.66,
+     "worstFrameMs": 42.89,
+     "lateFramesWithoutLongPass": 1
+    },
+    "to-expanded": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      41.62,
+      17.06,
+      16.8,
+      16.99,
+      21.15,
+      17.09,
+      16.47,
+      25.04,
+      16.96,
+      16.99,
+      16.71,
+      17.0
+     ],
+     "firstRepMs": 41.62,
+     "laterRepsMedianMs": 16.99,
+     "laterRepsMaxMs": 25.04,
+     "worstFrameMs": 41.62,
+     "lateFramesWithoutLongPass": 0
+    },
+    "to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 0,
+     "latenessMsPerRep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 0,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 0,
+     "lateFramesWithoutLongPass": 0
+    },
+    "to-search": {
+     "reps": 12,
+     "repsWithLateFrame": 11,
+     "latenessMsPerRep": [
+      31.33,
+      5.62,
+      4.98,
+      5.51,
+      20.11,
+      4.36,
+      10.4,
+      8.74,
+      8.29,
+      10.38,
+      0,
+      10.58
+     ],
+     "firstRepMs": 31.33,
+     "laterRepsMedianMs": 8.29,
+     "laterRepsMaxMs": 20.11,
+     "worstFrameMs": 31.33,
+     "lateFramesWithoutLongPass": 7
+    },
+    "to-results": {
+     "reps": 12,
+     "repsWithLateFrame": 12,
+     "latenessMsPerRep": [
+      14.17,
+      25.68,
+      25.51,
+      25.3,
+      25.55,
+      25.31,
+      25.56,
+      25.74,
+      17.29,
+      25.32,
+      25.52,
+      17.14
+     ],
+     "firstRepMs": 14.17,
+     "laterRepsMedianMs": 25.51,
+     "laterRepsMaxMs": 25.74,
+     "worstFrameMs": 25.74,
+     "lateFramesWithoutLongPass": 1
+    },
+    "search-to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 8,
+     "latenessMsPerRep": [
+      17.14,
+      16.47,
+      0,
+      16.78,
+      0,
+      7.9,
+      8.49,
+      16.77,
+      8.4,
+      0,
+      8.57,
+      0
+     ],
+     "firstRepMs": 17.14,
+     "laterRepsMedianMs": 8.4,
+     "laterRepsMaxMs": 16.78,
+     "worstFrameMs": 8.76,
+     "lateFramesWithoutLongPass": 4
+    }
+   },
+   "instrumentHitches": {
+    "rows": 89,
+    "totalMs": 1341.66,
+    "maxMs": 50.0,
+    "msPerSecond": 47.26
+   }
+  },
+  "quiet": {
+   "seconds": 8.0,
+   "islandCommits": 0,
+   "islandPassesOverOneFrame": 0,
+   "instrumentHitches": {
+    "rows": 1,
+    "totalMs": 16.67,
+    "maxMs": 16.67,
+    "msPerSecond": 2.08
+   }
+  },
+  "instrument": {
+   "hitchRows": 91,
+   "rowsLabelledWithTheTarget": 91,
+   "rowsEndingWhenTheirFrameWasShown": 91,
+   "islandCommitsNotTiedToAFrame": 0,
+   "updateRowsFromOtherProcesses": 0
+  },
+  "probe": {
+   "wallSeconds": 28.39,
+   "cpuPercent": 26.29,
+   "passes": 6909,
+   "passMaxMs": 50.49,
+   "passP99Ms": 11.32,
+   "passesOverOneFrame": 92,
+   "passesOverTwoFrames": 36,
+   "inkCanvasDraws": 1019,
+   "reduceMotion": false,
+   "reduceTransparency": true,
+   "outlineOnly": false,
+   "stallMs": 0,
+   "bloomMs": 120,
+   "peakRSSMB": 104.69
+  },
+  "scheduling": {
+   "activeProcessorCount": 12,
+   "cpuSeconds": 7.464,
+   "darwinBackground": false,
+   "lowPowerMode": false,
+   "mainThreadQoSAtEnd": 33,
+   "mainThreadQoSAtStart": 33,
+   "performanceCoreCPUSeconds": 0.465,
+   "performanceCoreShare": 0.062,
+   "taskRole": 7,
+   "thermalState": 0
+  },
+  "loadAverage1m": 2.93,
+  "discardedRecordings": []
+ },
+ "outline-only": {
+  "configuration": "outline-only",
+  "arguments": [
+   "--frame-probe",
+   "--probe-delay",
+   "15",
+   "--outline-only"
+  ],
+  "launch": "LaunchServices (open -n -a), recorded by xctrace --attach with Hitches + os_signpost",
+  "frameMs": 8.333,
+  "clock": {
+   "signposts": 85,
+   "spreadMicroseconds": 308.4
+  },
+  "measured": {
+   "seconds": 27.51,
+   "displayFrames": 2980,
+   "islandCommits": 2829,
+   "islandFrames": 2829,
+   "steadyLifetimeMs": 31.72,
+   "commitToGlassMs": 23.38,
+   "lateIslandFrames": {
+    "frames": 42,
+    "latenessMs": 313.72,
+    "latenessMsPerSecond": 11.4,
+    "displayFramesLate": 43,
+    "worstFrameMs": 20.25
+   },
+   "byMainThread": {
+    "frames": 5,
+    "latenessMs": 48.84,
+    "latenessMsPerSecond": 1.78,
+    "displayFramesLate": 6,
+    "worstFrameMs": 20.25
+   },
+   "byMainThreadTwoFramesOrMore": {
+    "frames": 1,
+    "latenessMs": 20.25,
+    "latenessMsPerSecond": 0.74,
+    "displayFramesLate": 2,
+    "worstFrameMs": 20.25
+   },
+   "withoutLongPass": {
+    "frames": 37,
+    "latenessMs": 264.88,
+    "latenessMsPerSecond": 9.63,
+    "displayFramesLate": 37,
+    "worstFrameMs": 12.08
+   },
+   "byTransition": {
+    "to-awake": {
+     "reps": 12,
+     "repsWithLateFrame": 5,
+     "latenessMsPerRep": [
+      20.25,
+      0,
+      11.07,
+      5.52,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      5.86,
+      6.14
+     ],
+     "firstRepMs": 20.25,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 11.07,
+     "worstFrameMs": 20.25,
+     "lateFramesWithoutLongPass": 12
+    },
+    "to-compact": {
+     "reps": 12,
+     "repsWithLateFrame": 0,
+     "latenessMsPerRep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 0,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 0,
+     "lateFramesWithoutLongPass": 6
+    },
+    "to-expanded": {
+     "reps": 12,
+     "repsWithLateFrame": 0,
+     "latenessMsPerRep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 0,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 0,
+     "lateFramesWithoutLongPass": 1
+    },
+    "to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 0,
+     "latenessMsPerRep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 0,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 0,
+     "lateFramesWithoutLongPass": 0
+    },
+    "to-search": {
+     "reps": 12,
+     "repsWithLateFrame": 0,
+     "latenessMsPerRep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 0,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 0,
+     "lateFramesWithoutLongPass": 18
+    },
+    "to-results": {
+     "reps": 12,
+     "repsWithLateFrame": 0,
+     "latenessMsPerRep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 0,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 0,
+     "lateFramesWithoutLongPass": 0
+    },
+    "search-to-dormant": {
+     "reps": 12,
+     "repsWithLateFrame": 0,
+     "latenessMsPerRep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "firstRepMs": 0,
+     "laterRepsMedianMs": 0,
+     "laterRepsMaxMs": 0,
+     "worstFrameMs": 0,
+     "lateFramesWithoutLongPass": 0
+    }
+   },
+   "instrumentHitches": {
+    "rows": 51,
+    "totalMs": 474.99,
+    "maxMs": 33.33,
+    "msPerSecond": 17.26
+   }
+  },
+  "quiet": {
+   "seconds": 8.0,
+   "islandCommits": 0,
+   "islandPassesOverOneFrame": 0,
+   "instrumentHitches": {
+    "rows": 1,
+    "totalMs": 33.33,
+    "maxMs": 33.33,
+    "msPerSecond": 4.17
+   }
+  },
+  "instrument": {
+   "hitchRows": 54,
+   "rowsLabelledWithTheTarget": 54,
+   "rowsEndingWhenTheirFrameWasShown": 54,
+   "islandCommitsNotTiedToAFrame": 0,
+   "updateRowsFromOtherProcesses": 0
+  },
+  "probe": {
+   "wallSeconds": 27.51,
+   "cpuPercent": 20.17,
+   "passes": 6634,
+   "passMaxMs": 32.85,
+   "passP99Ms": 4.74,
+   "passesOverOneFrame": 7,
+   "passesOverTwoFrames": 2,
+   "inkCanvasDraws": 843,
+   "reduceMotion": false,
+   "reduceTransparency": false,
+   "outlineOnly": true,
+   "stallMs": 0,
+   "bloomMs": 120,
+   "peakRSSMB": 69.97
+  },
+  "scheduling": {
+   "activeProcessorCount": 12,
+   "cpuSeconds": 5.551,
+   "darwinBackground": false,
+   "lowPowerMode": false,
+   "mainThreadQoSAtEnd": 33,
+   "mainThreadQoSAtStart": 33,
+   "performanceCoreCPUSeconds": 0.013,
+   "performanceCoreShare": 0.002,
+   "taskRole": 7,
+   "thermalState": 0
+  },
+  "loadAverage1m": 3.13,
+  "discardedRecordings": []
+ }
+}

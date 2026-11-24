@@ -1,0 +1,18 @@
+{
+  "poc/notch-window/Package.swift": "416c2db12c58ccfb5e3292edee46c6ce789d3ee2e3213998d75b3bcc0f09cd2d",
+  "poc/notch-window/Sources/NotchDomain/DisplayGeometry.swift": "1af2e56f3e205bbb93f6efd07663b728583ece1e0c977c968d28c385af5cdd59",
+  "poc/notch-window/Sources/NotchDomain/IslandStateMachine.swift": "414e25fd3d30e6946f37bce62e42e9bcf3a02e3bfd43e8b2294e56b44b66c6ce",
+  "poc/notch-window/Sources/NotchWindowPoC/IslandPanel.swift": "3ea423250836cd0954c0bdcd3feec010536ca29b78465a45777da894a35d4190",
+  "poc/notch-window/Sources/NotchWindowPoC/IslandView.swift": "e07597c568474f1b1cb07afd4828aa55387d17dcef139c931df3476850564e24",
+  "poc/notch-window/Sources/NotchWindowPoC/IslandWindowCoordinator.swift": "101733f111918df4457a68a2c6c897ea22533c0a8836cec753e31d6832773f0a",
+  "poc/notch-window/Sources/NotchWindowPoC/ManualValidationLog.swift": "26070c624b9ed35489da63d68846cf38c7281eec14f656ad8f0bfbb0d6a48554",
+  "poc/notch-window/Sources/NotchWindowPoC/MotionTokens.swift": "3b870cb938082b565985ec92b984f75e883156620f9fcbbb9090fb77c0e5063d",
+  "poc/notch-window/Sources/NotchWindowPoC/NativeSmokeHarness.swift": "38ea5193687ec979d8894f6ffe41d441c0a3203bc6754d666135500ecb73ef6a",
+  "poc/notch-window/Sources/NotchWindowPoC/NotchRestingShape.swift": "fd311841c4aaeace9315fcdb4510b809d1f0c810b90417dc8d6a3b80658d0da8",
+  "poc/notch-window/Sources/NotchWindowPoC/NotchWindowPoCApp.swift": "6d437355698a368dca0f73cf1e28151f66493218664c5f7e81f9a1d4cc121783",
+  "poc/notch-window/Sources/NotchWindowPoC/Resources/en.lproj/Localizable.strings": "3ccb39b01203b0cf2b3aee9d6b4db8f33321ab40ec898505b5d913e2eae1cb48",
+  "poc/notch-window/Sources/NotchWindowPoC/Resources/zh-Hans.lproj/Localizable.strings": "8db56b521da3d49008c35a039a683047d154ff0df04aaa57458175be69b501d6",
+  "poc/notch-window/Tests/NotchDomainTests/DisplayGeometryTests.swift": "443a11deefa69cee9309204758ba96fda19c83efafea8492db18424e549fa532",
+  "poc/notch-window/Tests/NotchDomainTests/IslandStateMachineTests.swift": "82a5453c9689d84be79430860cab5a8427ceb1891d0f9d31e08236cba9fd5453",
+  "poc/notch-window/build.sh": "179bd09fc0a7b46442c194c73c08ec75ba387f7ba120377715d473a8ad15ddf1"
+}

@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-a11y="normal">
+<head>
+<meta charset="UTF-8" />
+<title>PROTO-SET-01 · 偏好设置：通用双语、权限诊断与品牌 V2 关于页（深色外观）</title>
+<style>/* 织枢 WeavePivot V2.0 — Liquid Celadon Glass (液态青玉) 原型设计令牌与组件样式 */
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
+
+:root, [data-theme="light"] {
+  --jade-primary: #67D0B1;
+  --jade-hover: #4FB08E;
+  --jade-deep: #2F7E6A;
+  --jade-ink: #173F35;
+  --jade-soft-bg: rgba(103, 208, 177, 0.14);
+  --jade-border: rgba(79, 176, 142, 0.42);
+  --surface-canvas: #F7FAF8;
+  --surface-card: #FFFFFF;
+  --surface-panel-subtle: #E6F2EE;
+  --surface-elevated: #F1F7F5;
+  --border-soft: rgba(31, 45, 42, 0.11);
+  --border-strong: #C8D1D6;
+  --text-primary: #1F2D2A;
+  --text-secondary: #607B78;
+  --text-muted: #829A97;
+  --state-success: #28B44B;
+  --state-success-bg: rgba(52, 199, 89, 0.13);
+  --state-warning: #D98A00;
+  --state-warning-bg: rgba(255, 180, 0, 0.15);
+  --state-error: #E54840;
+  --state-error-bg: rgba(255, 95, 86, 0.13);
+  --state-info: #3B82F6;
+  --state-info-bg: rgba(107, 167, 255, 0.15);
+
+  /* macOS 26 Liquid Glass Optical Tokens (Light) */
+  --lg-bg: linear-gradient(155deg, rgba(255,255,255,0.74) 0%, rgba(236,248,244,0.62) 55%, rgba(103,208,177,0.12) 100%);
+  --lg-pill-bg: linear-gradient(180deg, rgba(255,255,255,0.82) 0%, rgba(240,250,246,0.68) 100%);
+  --lg-border: rgba(255, 255, 255, 0.78);
+  --lg-outer-ring: rgba(31, 63, 53, 0.10);
+  --lg-shadow: 0 18px 42px rgba(17, 38, 33, 0.13), 0 2px 8px rgba(17, 38, 33, 0.06);
+  --lg-specular: inset 0 1.2px 0.8px rgba(255,255,255,0.92), inset 0 -0.8px 0.8px rgba(255,255,255,0.45);
+  --win-shell-bg: rgba(247, 250, 248, 0.94);
+  --win-shadow: 0 28px 70px rgba(14, 34, 29, 0.20), 0 0 0 1px rgba(23, 63, 53, 0.10);
+  --sheet-stage: #E5EFEA;
+}
+
+[data-theme="dark"] {
+  --jade-primary: #5AC4A5;
+  --jade-hover: #74DAC0;
+  --jade-deep: #A8EBD8;
+  --jade-ink: #D4EFE6;
+  --jade-soft-bg: rgba(90, 196, 165, 0.18);
+  --jade-border: rgba(103, 208, 177, 0.45);
+  --surface-canvas: #111716;
+  --surface-card: #192220;
+  --surface-panel-subtle: #1F2D2A;
+  --surface-elevated: #22302D;
+  --border-soft: rgba(237, 246, 240, 0.10);
+  --border-strong: #2D3D39;
+  --text-primary: #EDF6F0;
+  --text-secondary: #94ACA8;
+  --text-muted: #6E8783;
+  --state-success: #30D158;
+  --state-success-bg: rgba(48, 209, 88, 0.16);
+  --state-warning: #FFD60A;
+  --state-warning-bg: rgba(255, 214, 10, 0.15);
+  --state-error: #FF6961;
+  --state-error-bg: rgba(255, 105, 97, 0.16);
+  --state-info: #70B0FF;
+  --state-info-bg: rgba(112, 176, 255, 0.16);
+
+  /* macOS 26 Liquid Glass Optical Tokens (Dark) */
+  --lg-bg: linear-gradient(155deg, rgba(32,46,43,0.74) 0%, rgba(20,30,28,0.68) 60%, rgba(90,196,165,0.14) 100%);
+  --lg-pill-bg: linear-gradient(180deg, rgba(38,54,50,0.82) 0%, rgba(24,35,33,0.72) 100%);
+  --lg-border: rgba(220, 248, 238, 0.20);
+  --lg-outer-ring: rgba(0, 0, 0, 0.55);
+  --lg-shadow: 0 20px 48px rgba(0, 0, 0, 0.46), 0 2px 10px rgba(0, 0, 0, 0.28);
+  --lg-specular: inset 0 1px 0.6px rgba(230,255,246,0.26), inset 0 -0.8px 0.6px rgba(103,208,177,0.10);
+  --win-shell-bg: rgba(17, 23, 22, 0.96);
+  --win-shadow: 0 30px 76px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(212, 239, 230, 0.12);
+  --sheet-stage: #0B100F;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  color: var(--text-primary);
+  background: var(--sheet-stage);
+  font-size: 14px;
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mono { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 12px; line-height: 18px; }
+
+/* Layer 1: Liquid Glass Containers */
+.lg-surface {
+  background: var(--lg-bg);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid var(--lg-border);
+  box-shadow: var(--lg-shadow), var(--lg-specular), 0 0 0 0.5px var(--lg-outer-ring);
+}
+.lg-pill {
+  background: var(--lg-pill-bg);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  backdrop-filter: blur(22px) saturate(175%);
+  border: 1px solid var(--lg-border);
+  box-shadow: 0 6px 18px rgba(12, 28, 24, 0.08), var(--lg-specular);
+  border-radius: 999px;
+}
+[data-a11y="opaque"] .lg-surface, [data-a11y="opaque"] .lg-pill {
+  background: var(--surface-panel-subtle) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: 1.5px solid var(--border-strong) !important;
+  box-shadow: 0 6px 18px rgba(0,0,0,0.14) !important;
+}
+
+/* Layer 2: Crisp Opaque Content Surfaces (No Glass-on-Glass) */
+.card-solid {
+  background: var(--surface-card);
+  border: 1px solid var(--border-soft);
+  border-radius: 16px;
+  box-shadow: 0 2px 8px rgba(15, 32, 28, 0.04);
+}
+.card-selected {
+  border: 1.5px solid var(--jade-hover) !important;
+  box-shadow: 0 0 0 3px var(--jade-soft-bg), 0 6px 16px rgba(23, 63, 53, 0.08) !important;
+}
+
+/* Native SF Symbol & Custom WeaveIcon Masking */
+.sf-icon, .wp-icon {
+  display: inline-block;
+  width: 16px; height: 16px;
+  background-color: currentColor;
+  -webkit-mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  flex-shrink: 0;
+}
+.wp-svg { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.wp-svg svg { width: 100%; height: 100%; stroke: currentColor; }
+
+/* Buttons, Chips & Badges */
+.btn-jade {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 6px 14px; border-radius: 999px;
+  white-space: nowrap; flex-shrink: 0;
+  background: linear-gradient(180deg, #6FD7B8 0%, #52B998 100%);
+  color: #0D2620; font-weight: 600; font-size: 13px; line-height: 18px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.55), 0 3px 10px rgba(79,176,142,0.28);
+}
+.btn-jade .kbd {
+  background: rgba(13, 38, 32, 0.14);
+  color: #0B241E;
+  border-color: rgba(13, 38, 32, 0.22);
+}
+.btn-secondary {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 5px 12px; border-radius: 999px;
+  white-space: nowrap; flex-shrink: 0;
+  background: var(--surface-elevated); border: 1px solid var(--border-soft);
+  color: var(--text-primary); font-weight: 500; font-size: 12.5px; line-height: 18px;
+}
+.btn-danger {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 6px 14px; border-radius: 999px;
+  white-space: nowrap; flex-shrink: 0;
+  background: var(--state-error-bg); border: 1px solid rgba(255,95,86,0.35);
+  color: var(--state-error); font-weight: 600; font-size: 12.5px;
+}
+.kbd {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 1px 6px; border-radius: 5px;
+  white-space: nowrap; flex-shrink: 0;
+  font-family: "SF Pro Text", -apple-system, sans-serif;
+  font-size: 11px; line-height: 15px; font-weight: 500;
+  background: rgba(120, 145, 140, 0.14); color: var(--text-secondary);
+  border: 0.5px solid var(--border-soft);
+}
+.chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 500;
+  white-space: nowrap; flex-shrink: 0;
+  color: var(--text-secondary);
+}
+.chip.active {
+  background: var(--jade-primary); color: #0D2620; font-weight: 600;
+  box-shadow: 0 2px 8px rgba(79,176,142,0.28);
+}
+.badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 999px; font-size: 11px; line-height: 16px; font-weight: 600;
+  white-space: nowrap; flex-shrink: 0;
+}
+.badge-jade { background: var(--jade-soft-bg); color: var(--jade-deep); }
+.badge-warn { background: var(--state-warning-bg); color: var(--state-warning); }
+.badge-ok { background: var(--state-success-bg); color: var(--state-success); }
+.badge-err { background: var(--state-error-bg); color: var(--state-error); }
+.badge-info { background: var(--state-info-bg); color: var(--state-info); }
+
+/* macOS Traffic Lights & Window Frame */
+.traffic-lights { display: flex; gap: 8px; align-items: center; }
+.tl { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.18); }
+.tl.red { background: #FF5F57; } .tl.yellow { background: #FEBC2E; } .tl.green { background: #28C840; }
+
+/* True Top-Bezel Notch-Fused Island Silhouette (Zero Gap from Top Edge, Concave Top Ears) */
+.notch-fused-island {
+  position: relative;
+  margin: 0 auto;
+  background: linear-gradient(180deg, #000000 0px, #000000 31px, rgba(11, 23, 20, 0.91) 58px, rgba(14, 30, 26, 0.88) 100%);
+  -webkit-backdrop-filter: blur(30px) saturate(185%);
+  backdrop-filter: blur(30px) saturate(185%);
+  color: #EDF6F0;
+  border-radius: 0 0 20px 20px;
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.42),
+    inset 0 -1px 0 rgba(103, 208, 177, 0.34),
+    inset 1px 0 0 rgba(103, 208, 177, 0.18),
+    inset -1px 0 0 rgba(103, 208, 177, 0.18);
+}
+/* Concave top-left & top-right inverse shoulder fillets hugging y=0 screen bezel */
+.notch-fused-island::before,
+.notch-fused-island::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+.notch-fused-island::before {
+  left: -12px;
+  background: radial-gradient(circle at 0 100%, transparent 12px, #000000 12.4px);
+}
+.notch-fused-island::after {
+  right: -12px;
+  background: radial-gradient(circle at 100% 100%, transparent 12px, #000000 12.4px);
+}
+.notch-cutout {
+  background: #000000 !important;
+  color: #FFFFFF;
+  border-radius: 0 0 11px 11px;
+}
+.notch-cutout::before,
+.notch-cutout::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 9px;
+  height: 9px;
+}
+.notch-cutout::before {
+  left: -9px;
+  background: radial-gradient(circle at 0 100%, transparent 9px, #000000 9.4px);
+}
+.notch-cutout::after {
+  right: -9px;
+  background: radial-gradient(circle at 100% 100%, transparent 9px, #000000 9.4px);
+}
+.cam-lens {
+  width: 10px; height: 10px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #243B4A 0%, #0B131A 55%, #050709 100%);
+  box-shadow: inset 0 0 0 1.5px #121A20, 0 0 0 1px rgba(255,255,255,0.05);
+  display: inline-block; flex-shrink: 0;
+}
+.island-dark-tile {
+  background: rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(168, 235, 216, 0.14);
+  border-radius: 12px;
+  color: #EDF6F0;
+}
+.island-dark-pill {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 26px; padding: 0 10px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(168, 235, 216, 0.18);
+  color: #EDF6F0; font-size: 11.5px; font-weight: 500;
+  white-space: nowrap; flex-shrink: 0;
+}
+.island-dark-pill .kbd {
+  background: rgba(255,255,255,0.10);
+  color: #B9D8D0;
+  border-color: rgba(255,255,255,0.12);
+}
+
+/* Toggleable Engineering Spec Overlay (Hidden in Clean Visual Mode, Shown in Spec Mode) */
+.spec-badge, .focus-ring-num { display: none; }
+body.show-spec .spec-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  position: absolute; z-index: 90;
+  padding: 2px 7px; border-radius: 4px;
+  background: #0F3D32; color: #9EF5DC; border: 1px solid #5AC4A5;
+  font-family: "SF Mono", monospace; font-size: 10.5px; line-height: 14px; font-weight: 600;
+  box-shadow: 0 4px 10px rgba(0,0,0,0.28); pointer-events: none; white-space: nowrap;
+}
+body.show-spec .focus-ring-num {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; border-radius: 50%;
+  background: #FF6B2C; color: #FFF; font-size: 10.5px; font-weight: 700;
+  position: absolute; z-index: 95; box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+}
+</style>
+</head>
+<body style="width:1440px;height:800px;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;padding:18px 24px;">
+  <div style="display:flex;align-items:center;justify-content:space-between;height:34px;padding:0 4px;">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <span class="badge badge-jade" style="font-family:'SF Mono',monospace">PROTO-SET-01</span>
+      <span style="font-size:15px;font-weight:600;color:var(--text-primary)">偏好设置：通用双语、权限诊断与品牌 V2 关于页（深色外观）</span>
+      <span style="font-size:12px;color:var(--text-secondary)">关联需求：CORE-01, A11Y-01, ADR-008/010</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;font-size:11.5px;color:var(--text-secondary);">
+      <span>视口规格：1440 × 800 pt (@2x 2880×1600 px)</span>
+      <span>·</span>
+      <span>设计规范：V2.0 液态青玉（Liquid Celadon Glass）</span>
+    </div>
+  </div>
+  <div style="position:relative;flex:1;margin-top:10px;border-radius:20px;overflow:hidden;border:1px solid var(--border-soft);">
+    
+    <div style="width:100%;height:100%;padding:16px;background:var(--surface-canvas);display:grid;grid-template-columns:0.96fr 1.04fr;gap:16px;">
+      <!-- Left: General, Localization & File Reference Policy -->
+      <div class="card-solid" style="padding:22px;display:flex;flex-direction:column;gap:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border-soft);padding-bottom:12px;">
+          <span style="font-size:16px;font-weight:600">通用、语言与无障碍设置（深色外观）</span>
+          <span class="badge badge-jade">CORE-01 / A11Y-01</span>
+        </div>
+
+        <div style="padding:12px 14px;border-radius:12px;background:var(--surface-elevated);display:flex;justify-content:space-between;align-items:center;">
+          <div><div style="font-weight:600;font-size:13.5px">界面语言（免重启实时切换）</div><div style="font-size:11.5px;color:var(--text-secondary)">基于原生 Localizable.xcstrings 驱动菜单与全部视图</div></div>
+          <div style="display:flex;gap:4px;"><span class="chip" style="font-size:11.5px;padding:3px 9px">跟随系统</span><span class="chip active" style="font-size:11.5px;padding:3px 9px">简体中文</span><span class="chip" style="font-size:11.5px;padding:3px 9px">English</span></div>
+        </div>
+
+        <div style="padding:12px 14px;border-radius:12px;background:var(--surface-elevated);display:flex;justify-content:space-between;align-items:center;">
+          <div><div style="font-weight:600;font-size:13.5px">外部文件拖入织台默认方式</div><div style="font-size:11.5px;color:var(--text-secondary)">保存 Bookmark 引用不占双倍磁盘空间，移除记录绝不删原文件</div></div>
+          <span class="badge badge-jade">建立安全引用（推荐）▾</span>
+        </div>
+
+        <div style="padding:12px 14px;border-radius:12px;background:var(--surface-elevated);display:flex;justify-content:space-between;align-items:center;">
+          <div><div style="font-weight:600;font-size:13.5px">视觉与动效辅助功能</div><div style="font-size:11.5px;color:var(--text-secondary)">自动同步系统「降低透明度」与「减少动态效果」设置</div></div>
+          <span class="badge badge-ok">已联动 macOS 辅助功能</span>
+        </div>
+
+        <div style="margin-top:auto;padding:14px;border-radius:14px;border:1px solid var(--border-soft);display:flex;flex-direction:column;gap:8px;">
+          <div style="font-weight:600;font-size:13px">系统权限实时诊断面板</div>
+          <div style="display:flex;justify-content:space-between;font-size:12.5px;"><span>屏幕录制（区域截图按需使用）</span><span class="badge badge-ok">已授权</span></div>
+          <div style="display:flex;justify-content:space-between;font-size:12.5px;"><span>联网与云端遥测权限</span><span class="badge badge-jade">未请求（100% 本地离线）</span></div>
+        </div>
+      </div>
+
+      <!-- Right: Brand V2 About Card (3D Jade Mark + Seal + Provenance) -->
+      <div class="card-solid" style="position:relative;overflow:hidden;background:url('../../assets/backgrounds/interface/background-ink-wash-dark-card.png') center/cover;padding:28px;display:flex;flex-direction:column;justify-content:space-between;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="badge badge-jade">关于织枢 · 品牌资产 V2 正式呈现</span>
+          <span class="badge badge-jade">ADR-008 Developer ID 公证版</span>
+        </div>
+
+        <div style="display:flex;flex-direction:column;align-items:center;text-align:center;margin:auto 0;">
+          <img src="../../assets/branding/brand-weavepivot-mark-primary.png" style="width:156px;height:78px;object-fit:contain;filter:drop-shadow(0 10px 24px rgba(0,0,0,0.45))" />
+          <div style="display:flex;align-items:center;gap:10px;margin-top:16px;">
+            <span style="font-size:30px;font-weight:700;letter-spacing:2px;color:#EDF6F0">织枢</span>
+            <span style="font-size:26px;font-weight:600;color:#D4EFE6;font-family:Georgia,serif">WeavePivot</span>
+            <img src="../../assets/branding/brand-weavepivot-seal-vermilion.png" style="width:20px;height:32px;object-fit:contain" />
+          </div>
+          <div style="font-size:13.5px;color:#A8EBD8;margin-top:6px;letter-spacing:3px">以织为枢 · 事随心成</div>
+          <div style="margin-top:14px;display:flex;gap:8px;">
+            <span class="badge badge-jade mono">Version 0.1.0 (macOS 26.0+)</span>
+            <span class="badge badge-jade">Primordial Weave · 原初织界</span>
+          </div>
+        </div>
+
+        <div style="padding:12px 16px;border-radius:14px;background:rgba(15,24,22,0.74);-webkit-backdrop-filter:blur(14px);border:1px solid var(--border-soft);font-size:11.5px;color:var(--text-secondary);display:flex;justify-content:space-between;align-items:center;">
+          <span>零强制账号 · 零默认云上传 · 字标采用 SIL OFL 1.1 转曲路径（未打包第三方字体二进制）</span>
+          <span class="btn-secondary" style="font-size:11px;padding:3px 10px">查看开源与隐私声明</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

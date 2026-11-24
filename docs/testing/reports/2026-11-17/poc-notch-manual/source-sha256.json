@@ -1,0 +1,17 @@
+{
+  "poc/notch-window/Package.swift": "416c2db12c58ccfb5e3292edee46c6ce789d3ee2e3213998d75b3bcc0f09cd2d",
+  "poc/notch-window/Sources/NotchDomain/DisplayGeometry.swift": "6041222f07f5e7869507c4b9808b422df016c1bacf32e49f9a719ac2c3a5ea79",
+  "poc/notch-window/Sources/NotchDomain/IslandStateMachine.swift": "414e25fd3d30e6946f37bce62e42e9bcf3a02e3bfd43e8b2294e56b44b66c6ce",
+  "poc/notch-window/Sources/NotchWindowPoC/IslandPanel.swift": "859517c15859ccb1ead3c924cc4487686dd81a0fe2b9a4bcb79c8aa2f353630c",
+  "poc/notch-window/Sources/NotchWindowPoC/IslandView.swift": "2c032e051fbcb87d1d8769edff8077849d44839fad84e594d804c3ca81acf5eb",
+  "poc/notch-window/Sources/NotchWindowPoC/IslandWindowCoordinator.swift": "9626711b17c1c58bfaa0038782533cad65a12354998ad8663725f24640f4c694",
+  "poc/notch-window/Sources/NotchWindowPoC/ManualValidationLog.swift": "098fe2315da02371474c791fd070699a75bcb8e06ff75e51daca05f65490d33a",
+  "poc/notch-window/Sources/NotchWindowPoC/MotionTokens.swift": "3b870cb938082b565985ec92b984f75e883156620f9fcbbb9090fb77c0e5063d",
+  "poc/notch-window/Sources/NotchWindowPoC/NativeSmokeHarness.swift": "38ea5193687ec979d8894f6ffe41d441c0a3203bc6754d666135500ecb73ef6a",
+  "poc/notch-window/Sources/NotchWindowPoC/NotchWindowPoCApp.swift": "6d437355698a368dca0f73cf1e28151f66493218664c5f7e81f9a1d4cc121783",
+  "poc/notch-window/Sources/NotchWindowPoC/Resources/en.lproj/Localizable.strings": "3ccb39b01203b0cf2b3aee9d6b4db8f33321ab40ec898505b5d913e2eae1cb48",
+  "poc/notch-window/Sources/NotchWindowPoC/Resources/zh-Hans.lproj/Localizable.strings": "8db56b521da3d49008c35a039a683047d154ff0df04aaa57458175be69b501d6",
+  "poc/notch-window/Tests/NotchDomainTests/DisplayGeometryTests.swift": "1f8958ff6ce43a16cb2d7013bedfbf8d02468cdbed1672ef8c318d38a41ff4b5",
+  "poc/notch-window/Tests/NotchDomainTests/IslandStateMachineTests.swift": "82a5453c9689d84be79430860cab5a8427ceb1891d0f9d31e08236cba9fd5453",
+  "poc/notch-window/build.sh": "179bd09fc0a7b46442c194c73c08ec75ba387f7ba120377715d473a8ad15ddf1"
+}

@@ -1,0 +1,10 @@
+{
+  "poc/drag-magnet/Package.swift": "6b12d56869eea4ba3c27a2413420852bd646d9244dd27ed6a3b7130bad537bc5",
+  "poc/drag-magnet/Sources/DragMagnetPoC/App.swift": "cc6aee8da2b466a839ac2b17dac03acf664e6a811f435f545779e83dabb144a6",
+  "poc/drag-magnet/Sources/DragMagnetPoC/SmokeHarness.swift": "6425f9500ed6ad35ba71985d7038e647f9edceab1eae7e894b1dd7212fd8abf0",
+  "poc/drag-magnet/Sources/MagnetDomain/ActivationGuard.swift": "c9939619ccf2e0de710e804423ee26955b4aaa4327e2fbf40f64e29b834ed2e2",
+  "poc/drag-magnet/Sources/MagnetDomain/DragApproach.swift": "1917cc9be3d4a49d5db52833de3eac71f92b4759b59e2474d879a424098e760c",
+  "poc/drag-magnet/Tests/MagnetDomainTests/DragApproachTests.swift": "431e81bad4666124c2644c477021cbe5101816b17813d6a85c897b235c0797b6",
+  "poc/drag-magnet/build.sh": "735bad60ffeeaf4955988494571d44937a49233ab19cea78992a11283d40647c",
+  "poc/drag-magnet/verify.py": "cf95a21d21f3d43b7ff0d1874579d8d563473706b543f76407614ef530c7862d"
+}

@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>织枢 WeavePivot V2.0 — 模块化高保真原型工作台</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "PingFang SC", sans-serif; background: #0D1412; color: #EDF6F0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  header { height: 56px; padding: 0 22px; background: rgba(22,33,30,0.92); border-bottom: 1px solid rgba(103,208,177,0.22); display: flex; align-items: center; justify-content: space-between; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand h1 { font-size: 16px; font-weight: 600; }
+  .tag { padding: 2px 9px; border-radius: 999px; font-size: 11px; background: rgba(103,208,177,0.16); color: #8EEAD0; border: 1px solid rgba(103,208,177,0.35); }
+  .controls { display: flex; align-items: center; gap: 10px; }
+  .ctrl-btn { cursor: pointer; padding: 6px 14px; border-radius: 999px; border: 1px solid rgba(103,208,177,0.38); background: rgba(90,196,165,0.14); color: #D4EFE6; font-size: 12.5px; font-weight: 600; }
+  .ctrl-btn.on { background: #67D0B1; color: #0B221C; }
+  main { flex: 1; display: flex; overflow: hidden; }
+  aside { width: 300px; background: #121B19; border-right: 1px solid rgba(255,255,255,0.08); padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+  .nav-btn { cursor: pointer; text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid transparent; background: transparent; color: #B7CCC8; display: flex; flex-direction: column; gap: 3px; }
+  .nav-btn:hover { background: rgba(255,255,255,0.05); }
+  .nav-btn.active { background: rgba(103,208,177,0.16); border-color: rgba(103,208,177,0.42); color: #FFFFFF; }
+  .pid { font-family: "SF Mono", monospace; font-size: 10.5px; color: #67D0B1; font-weight: 600; }
+  .pname { font-size: 12.5px; font-weight: 500; line-height: 17px; }
+  .stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px; overflow: auto; background: radial-gradient(circle at center, #182623 0%, #0B100F 100%); }
+  iframe { border: none; border-radius: 14px; box-shadow: 0 24px 64px rgba(0,0,0,0.55); transform-origin: center center; background: #111716; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <img src="../assets/branding/app-icon/AppIcon.appiconset/app-icon-128@2x.png" style="width:28px;height:28px;border-radius:6px" />
+      <h1>织枢 WeavePivot V2.0 · 模块化高保真原型与工程批注总控台</h1>
+      <span class="tag">macOS 26+ Liquid Celadon Glass</span>
+    </div>
+    <div class="controls">
+      <button id="specBtn" class="ctrl-btn" onclick="toggleSpec()">显示工程测量批注浮层：关闭</button>
+      <a id="pngLink" class="ctrl-btn" href="#" target="_blank" style="text-decoration:none">打开 @2x 高清导出 PNG</a>
+    </div>
+  </header>
+  <main>
+    <aside><button class="nav-btn active" onclick="selectScreen(0, this)"><span class="pid">PROTO-ISL-01</span><span class="pname">织岛 Weave Island 全状态刘海一体化融合原型（浅色桌面）</span></button><button class="nav-btn " onclick="selectScreen(1, this)"><span class="pid">PROTO-ISL-01</span><span class="pname">织岛 Weave Island 全状态刘海一体化融合原型（深色桌面）</span></button><button class="nav-btn " onclick="selectScreen(2, this)"><span class="pid">PROTO-ISL-02</span><span class="pname">织岛刘海融合 vs 无刘海外接屏胶囊降级、菜单钳制与高对比无障碍对照</span></button><button class="nav-btn " onclick="selectScreen(3, this)"><span class="pid">PROTO-DESK-01</span><span class="pname">织枢主窗口与织台 Weave Desk 网格多选工作区（浅色）</span></button><button class="nav-btn " onclick="selectScreen(4, this)"><span class="pid">PROTO-DESK-01</span><span class="pname">织枢主窗口与织台 Weave Desk 网格多选工作区（深色）</span></button><button class="nav-btn " onclick="selectScreen(5, this)"><span class="pid">PROTO-DESK-01</span><span class="pname">织台列表视图、竹影留白空状态、拖放高亮与外部源文件缺失恢复态</span></button><button class="nav-btn " onclick="selectScreen(6, this)"><span class="pid">PROTO-CLIP-01</span><span class="pname">剪贴板轻量快取面板（⇧⌘V）与主窗口详情检视联动原型</span></button><button class="nav-btn " onclick="selectScreen(7, this)"><span class="pid">PROTO-CLIP-01</span><span class="pname">剪贴板隐私保护态：暂停记录横幅、敏感跳过、搜索无结果与原子清空确认（深色）</span></button><button class="nav-btn " onclick="selectScreen(8, this)"><span class="pid">PROTO-CAP-01</span><span class="pname">区域截图精确框选器（⇧⌘6）、像素放大镜与悬浮液态玻璃预览动作条</span></button><button class="nav-btn " onclick="selectScreen(9, this)"><span class="pid">PROTO-CAP-02</span><span class="pname">屏幕录制权限拒绝/撤回引导卡（Must）与离线 Vision OCR / 轻量标注（Could/V0.2）</span></button><button class="nav-btn " onclick="selectScreen(10, this)"><span class="pid">PROTO-SET-01</span><span class="pname">偏好设置：隐私与存储保留策略（30天/500条/仅内存模式）及全局热键冲突检测</span></button><button class="nav-btn " onclick="selectScreen(11, this)"><span class="pid">PROTO-SET-01</span><span class="pname">偏好设置：通用双语、权限诊断与品牌 V2 关于页（深色外观）</span></button><button class="nav-btn " onclick="selectScreen(12, this)"><span class="pid">PROTO-FLOW-01</span><span class="pname">V0.2 演进蓝图：织流预设中心（FLOW-01）与安全归档解压/图片转换工具箱（ARCH-01）</span></button><button class="nav-btn " onclick="selectScreen(13, this)"><span class="pid">PROTO-FLOW-02</span><span class="pname">V0.3 演进蓝图：可配置串行工作流编排器与执行历史回溯（深色外观）</span></button></aside>
+    <div class="stage" id="stageBox"><iframe id="protoFrame"></iframe></div>
+  </main>
+<script>
+const ITEMS = [{"proto_id": "PROTO-ISL-01", "label": "织岛 Weave Island 全状态刘海一体化融合原型（浅色桌面）", "rel_html": "island/source-island-states-light.html", "rel_png": "island/prototype-island-states-light-v2@2x.png", "width": 1440, "height": 860}, {"proto_id": "PROTO-ISL-01", "label": "织岛 Weave Island 全状态刘海一体化融合原型（深色桌面）", "rel_html": "island/source-island-states-dark.html", "rel_png": "island/prototype-island-states-dark-v2@2x.png", "width": 1440, "height": 860}, {"proto_id": "PROTO-ISL-02", "label": "织岛刘海融合 vs 无刘海外接屏胶囊降级、菜单钳制与高对比无障碍对照", "rel_html": "island/source-island-fallbacks.html", "rel_png": "island/prototype-island-fallbacks-v2@2x.png", "width": 1440, "height": 820}, {"proto_id": "PROTO-DESK-01", "label": "织枢主窗口与织台 Weave Desk 网格多选工作区（浅色）", "rel_html": "desk/source-desk-grid-multiselect-light.html", "rel_png": "desk/prototype-desk-grid-multiselect-light-v2@2x.png", "width": 1440, "height": 880}, {"proto_id": "PROTO-DESK-01", "label": "织枢主窗口与织台 Weave Desk 网格多选工作区（深色）", "rel_html": "desk/source-desk-grid-dark.html", "rel_png": "desk/prototype-desk-grid-dark-v2@2x.png", "width": 1440, "height": 880}, {"proto_id": "PROTO-DESK-01", "label": "织台列表视图、竹影留白空状态、拖放高亮与外部源文件缺失恢复态", "rel_html": "desk/source-desk-list-empty-drop.html", "rel_png": "desk/prototype-desk-list-empty-drop-light-v2@2x.png", "width": 1440, "height": 840}, {"proto_id": "PROTO-CLIP-01", "label": "剪贴板轻量快取面板（⇧⌘V）与主窗口详情检视联动原型", "rel_html": "clipboard/source-clipboard-quickpanel-and-hub.html", "rel_png": "clipboard/prototype-clipboard-quickpanel-and-hub-light-v2@2x.png", "width": 1440, "height": 840}, {"proto_id": "PROTO-CLIP-01", "label": "剪贴板隐私保护态：暂停记录横幅、敏感跳过、搜索无结果与原子清空确认（深色）", "rel_html": "clipboard/source-clipboard-privacy-and-dark.html", "rel_png": "clipboard/prototype-clipboard-privacy-and-dark-v2@2x.png", "width": 1440, "height": 820}, {"proto_id": "PROTO-CAP-01", "label": "区域截图精确框选器（⇧⌘6）、像素放大镜与悬浮液态玻璃预览动作条", "rel_html": "capture/source-capture-region-and-preview.html", "rel_png": "capture/prototype-capture-region-and-preview-v2@2x.png", "width": 1440, "height": 840}, {"proto_id": "PROTO-CAP-02", "label": "屏幕录制权限拒绝/撤回引导卡（Must）与离线 Vision OCR / 轻量标注（Could/V0.2）", "rel_html": "capture/source-capture-permission-and-ocr.html", "rel_png": "capture/prototype-capture-permission-and-ocr-v2@2x.png", "width": 1440, "height": 820}, {"proto_id": "PROTO-SET-01", "label": "偏好设置：隐私与存储保留策略（30天/500条/仅内存模式）及全局热键冲突检测", "rel_html": "settings/source-settings-privacy-and-shortcuts.html", "rel_png": "settings/prototype-settings-privacy-and-shortcuts-light-v2@2x.png", "width": 1440, "height": 820}, {"proto_id": "PROTO-SET-01", "label": "偏好设置：通用双语、权限诊断与品牌 V2 关于页（深色外观）", "rel_html": "settings/source-settings-general-and-about.html", "rel_png": "settings/prototype-settings-general-and-about-dark-v2@2x.png", "width": 1440, "height": 800}, {"proto_id": "PROTO-FLOW-01", "label": "V0.2 演进蓝图：织流预设中心（FLOW-01）与安全归档解压/图片转换工具箱（ARCH-01）", "rel_html": "flow/source-flow-presets-and-toolbox.html", "rel_png": "flow/prototype-flow-presets-and-toolbox-light-v2@2x.png", "width": 1440, "height": 860}, {"proto_id": "PROTO-FLOW-02", "label": "V0.3 演进蓝图：可配置串行工作流编排器与执行历史回溯（深色外观）", "rel_html": "flow/source-flow-configurable-editor.html", "rel_png": "flow/prototype-flow-configurable-editor-dark-v2@2x.png", "width": 1440, "height": 780}];
+let curIdx = 0, specOn = false;
+function applySpec() {
+  try {
+    const doc = document.getElementById('protoFrame').contentDocument;
+    if (doc && doc.body) doc.body.classList.toggle('show-spec', specOn);
+  } catch (e) {}
+}
+function fitFrame(w, h) {
+  const box = document.getElementById('stageBox');
+  const f = document.getElementById('protoFrame');
+  f.style.width = w + 'px'; f.style.height = h + 'px';
+  const s = Math.min((box.clientWidth - 32) / w, (box.clientHeight - 32) / h, 1);
+  f.style.transform = 'scale(' + s.toFixed(3) + ')';
+}
+function selectScreen(idx, btn) {
+  curIdx = idx;
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  const it = ITEMS[idx];
+  const f = document.getElementById('protoFrame');
+  f.onload = applySpec;
+  f.src = it.rel_html;
+  document.getElementById('pngLink').href = it.rel_png;
+  fitFrame(it.width, it.height);
+}
+function toggleSpec() {
+  specOn = !specOn;
+  const b = document.getElementById('specBtn');
+  b.classList.toggle('on', specOn);
+  b.textContent = '显示工程测量批注浮层：' + (specOn ? '已开启' : '关闭');
+  applySpec();
+}
+window.addEventListener('resize', () => fitFrame(ITEMS[curIdx].width, ITEMS[curIdx].height));
+selectScreen(0, document.querySelector('.nav-btn'));
+</script>
+</body>
+</html>

@@ -1,0 +1,68 @@
+Building for debugging...
+[3 / 20] MagnetDomain
+[5 / 21] MagnetDomain
+[8 / 12] DragMagnetPoC-product
+[11 / 15] DragMagnetPoC-product
+[12 / 15] DragMagnetPoC-product
+[14 / 15] DragMagnetPoC-product
+Build complete! (1.37秒)
+Test Suite 'All tests' started at 2026-11-24 18:36:25.658.
+Test Suite 'MagnetDomainTests.xctest' started at 2026-11-24 18:36:25.659.
+Test Suite 'ActivationGuardTests' started at 2026-11-24 18:36:25.659.
+Test Case '-[MagnetDomainTests.ActivationGuardTests testActivationDuringDragIsHandedBackWhenTheDragEnds]' started.
+Test Case '-[MagnetDomainTests.ActivationGuardTests testActivationDuringDragIsHandedBackWhenTheDragEnds]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.ActivationGuardTests testActivationShortlyAfterTheDropIsHandedBack]' started.
+Test Case '-[MagnetDomainTests.ActivationGuardTests testActivationShortlyAfterTheDropIsHandedBack]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.ActivationGuardTests testANewApproachForgetsTheOldDrag]' started.
+Test Case '-[MagnetDomainTests.ActivationGuardTests testANewApproachForgetsTheOldDrag]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.ActivationGuardTests testAtOnceHandsBackDuringTheDragAndAgainWhenItEnds]' started.
+Test Case '-[MagnetDomainTests.ActivationGuardTests testAtOnceHandsBackDuringTheDragAndAgainWhenItEnds]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.ActivationGuardTests testAtOnceLeavesUnrelatedActivationsAlone]' started.
+Test Case '-[MagnetDomainTests.ActivationGuardTests testAtOnceLeavesUnrelatedActivationsAlone]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.ActivationGuardTests testAtOnceStopsAskingAfterThreeTimesPerDrag]' started.
+Test Case '-[MagnetDomainTests.ActivationGuardTests testAtOnceStopsAskingAfterThreeTimesPerDrag]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.ActivationGuardTests testLateOrUnrelatedActivationIsLeftAlone]' started.
+Test Case '-[MagnetDomainTests.ActivationGuardTests testLateOrUnrelatedActivationIsLeftAlone]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.ActivationGuardTests testNothingToUndoWhenThisAppWasAlreadyInFront]' started.
+Test Case '-[MagnetDomainTests.ActivationGuardTests testNothingToUndoWhenThisAppWasAlreadyInFront]' passed (0.000 seconds).
+Test Suite 'ActivationGuardTests' passed at 2026-11-24 18:36:25.661.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'DragApproachTests' started at 2026-11-24 18:36:25.661.
+Test Case '-[MagnetDomainTests.DragApproachTests testButtonUpEndsAndCollapses]' started.
+Test Case '-[MagnetDomainTests.DragApproachTests testButtonUpEndsAndCollapses]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.DragApproachTests testDragStartedBetweenTwoPollsIsStillSeen]' started.
+Test Case '-[MagnetDomainTests.DragApproachTests testDragStartedBetweenTwoPollsIsStillSeen]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.DragApproachTests testFileDragApproachesAtSixtyPoints]' started.
+Test Case '-[MagnetDomainTests.DragApproachTests testFileDragApproachesAtSixtyPoints]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.DragApproachTests testFirstSampleWithButtonAlreadyDownNeverFires]' started.
+Test Case '-[MagnetDomainTests.DragApproachTests testFirstSampleWithButtonAlreadyDownNeverFires]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.DragApproachTests testHysteresisThenRetreat]' started.
+Test Case '-[MagnetDomainTests.DragApproachTests testHysteresisThenRetreat]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.DragApproachTests testNonFileDragIsIgnored]' started.
+Test Case '-[MagnetDomainTests.DragApproachTests testNonFileDragIsIgnored]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.DragApproachTests testOtherDisplayAndHorizontalLimit]' started.
+Test Case '-[MagnetDomainTests.DragApproachTests testOtherDisplayAndHorizontalLimit]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.DragApproachTests testPasteboardReplacedMidPressIsReclassified]' started.
+Test Case '-[MagnetDomainTests.DragApproachTests testPasteboardReplacedMidPressIsReclassified]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.DragApproachTests testSamplingIntervals]' started.
+Test Case '-[MagnetDomainTests.DragApproachTests testSamplingIntervals]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.DragApproachTests testSessionEndedAwayFromTheTopAndForOtherKinds]' started.
+Test Case '-[MagnetDomainTests.DragApproachTests testSessionEndedAwayFromTheTopAndForOtherKinds]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.DragApproachTests testSessionEndedWhileButtonDownStaysQuietUntilRelease]' started.
+Test Case '-[MagnetDomainTests.DragApproachTests testSessionEndedWhileButtonDownStaysQuietUntilRelease]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.DragApproachTests testSessionEndedWithoutADragDoesNothing]' started.
+Test Case '-[MagnetDomainTests.DragApproachTests testSessionEndedWithoutADragDoesNothing]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.DragApproachTests testStaleDragPasteboardNeverFires]' started.
+Test Case '-[MagnetDomainTests.DragApproachTests testStaleDragPasteboardNeverFires]' passed (0.000 seconds).
+Test Case '-[MagnetDomainTests.DragApproachTests testZoneRejectsBadGeometry]' started.
+Test Case '-[MagnetDomainTests.DragApproachTests testZoneRejectsBadGeometry]' passed (0.000 seconds).
+Test Suite 'DragApproachTests' passed at 2026-11-24 18:36:25.664.
+	 Executed 14 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
+Test Suite 'MagnetDomainTests.xctest' passed at 2026-11-24 18:36:25.664.
+	 Executed 22 tests, with 0 failures (0 unexpected) in 0.003 (0.005) seconds
+Test Suite 'All tests' passed at 2026-11-24 18:36:25.664.
+	 Executed 22 tests, with 0 failures (0 unexpected) in 0.003 (0.006) seconds
+􀟈  Test run started.
+􀄵  Testing Library Version: 2403
+􀄵  Target Platform: arm64e-apple-macos14.0
+􁁛  Test run with 0 tests in 0 suites passed after 0.001 seconds.

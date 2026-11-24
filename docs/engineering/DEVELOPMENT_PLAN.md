@@ -1,119 +1,72 @@
-# WeavePivot — Development Plan V1.1
-> 2026-11-17 | Status: proposed, milestones are gates not promises
+# 织枢 WeavePivot — 研发里程碑与迭代实施计划 V2.0 正式定稿
 
-## 1. Objective
-Deliver a usable V0.1 vertical slice: shortcut/menu bar → Island → clipboard or screenshot → Desk → copy/drag out. Avoid implementing a large set of isolated tools.
+> **文档版本**：V2.0 正式定稿 · **最后更新**：2026-11-18 · **目标平台**：macOS 26.0+（Swift 6 + SwiftUI + AppKit + Liquid Glass）
+> **状态校准**：消除旧版计划中「缺少 DECISIONS 与测试计划」的前后矛盾描述；当前 M0 壳层基线已打通，M1 三大隔离 PoC 已完成核心自动化验证，项目正处于 **「首轮文档定稿完成 → 第二轮独立界面原型完善 → M2–M5 正式工程推进」** 的关键节点。
 
-## 2. Preconditions
-Existing: product vision, PRD, feature matrix, design system, island spec, interaction spec, AGENTS. Missing before release: tested PoC reports, architecture decision record, annotated independent screen prototypes, approved brand assets, test plan, distribution decision.
+---
 
-## 3. Workstreams and phases
+## 1. 总体研发策略
 
-### M0 — Decisions and reproducible baseline
-- Confirm target macOS, Xcode version, distribution, bundle ID and signing.
-- Initialize native app shell, SwiftFormat/SwiftLint policy if chosen, tests and CI.
-- Review existing docs/decisions/DECISIONS.md and resolve milestone-critical open ADRs.
-**Exit:** reproducible local build on a Mac and one passing smoke test.
+拒绝一次性堆砌庞杂半成品，采用**「架构定稿 → 原型精修 → 垂直切片渐进交付」**的精品工程路径：
+1. 先在 V0.1 将「**织岛唤起 → 剪贴板/区域截图采集 → 织台统一暂存与拖出**」核心闭环打磨至商业级原生品质；
+2. 再于 V0.2 引入面向用户的「织流预设工作流」与「归档解压/图片转换」；
+3. 最后在 V0.3 演进为「可配置串行工作流编排器」，并于 V1.0 完成旗舰级稳定性与商业化公证分发。
 
-### M1 — Feasibility spikes (before polishing)
-- POC-NOTCH, POC-CLIP, POC-CAP in parallel if resources permit.
-- Record hardware and permissions, performance baseline, screenshots.
-- POC-DOCK research can proceed independently but does not block V0.1.
-**Exit:** R1–R4 pass or have explicit approved fallbacks.
+---
 
-### M2 — Design-to-code foundation
-- Semantic design tokens, core controls, localizable strings.
-- Island state machine and window coordinator; notch-free fallback.
-- UI snapshot/reference comparison and accessibility scaffolding.
-**Exit:** all Island states demonstrable without data services; keyboard and Reduce Motion paths exist.
+## 2. 里程碑全景路线与准出门禁（M0 ～ M7）
 
-### M3 — Clipboard + asset storage
-- NSPasteboard observer, typed Asset model, local persistence, retention.
-- History/search/delete/pause/exclusion, file reference and image previews.
-**Exit:** reliable supported pasteboard types, privacy controls and restart behavior.
+```mermaid
+flowchart LR
+    M0["M0 原生壳层基线<br/>(本地已跑通)"] --> M1["M1 三大技术 PoC<br/>(核心已验证)"]
+    M1 --> P["原型深化阶段<br/>(完善独立标注原型)"]
+    P --> M2["M2 液态青玉底座与织岛"]
+    M1 --> M3["M3 剪贴板与本地存储"]
+    M2 --> M4["M4 区域截图与织台闭环"]
+    M3 --> M4
+    M4 --> M5["M5 V0.1 稳定化与公证 Beta"]
+    M5 --> M6["M6 V0.2 织流预设与工具箱"]
+    M6 --> M7["M7 V0.3 可配置工作流"]
+```
 
-### M4 — Screenshot + Desk integration
-- Capture coordinator, permission flow, preview, copy/save/add-to-Desk.
-- Desk grid/list, drag/drop, selection, import/export, unavailable-file states.
-**Exit:** complete screenshot → Desk → export journey on notch and non-notch hardware.
+| 里程碑 | 阶段名称 | 核心交付物（Deliverables） | 阻塞准出门禁（Exit Gate） |
+|---|---|---|---|
+| **M0** | **决策与原生壳层基线** | 根 `WeavePivot.xcodeproj`、菜单栏入口、窗口复用、双语切换、ADR-001～015 正式定稿 | 真机编译通过 + 12 项单元测试与冒烟退出零残留（**本地基线已通过**） |
+| **M1** | **核心平台可行性探路** | `poc/notch-window`、`poc/clipboard`、`poc/screen-capture` 独立实验与实测报告 | R1–R4 核心机制跑通，明确刘海整数外框遮罩与粘贴板多表示回退方案（**自动化与刘海对齐已就绪**） |
+| **M1.5** | **模块化界面原型完善** | 基于 V2.0 液态青玉规范拆分制作 `design/prototypes/` 下织岛、织台、剪贴板、截图、设置独立原型 | 消除早期概念图历史偏差，明确尺寸、焦点顺序与空/错状态标注 |
+| **M2** | **液态青玉底座与织岛正式化** | 工程升级至 `macOS 26.0+`；落地 `DesignSystem`（语义令牌、Liquid Glass 容器、12 组件、品牌菜单栏模板）；建立 `WeavePluginKit/` 最小契约与 `WeaveKernel/StageHosts/` 织岛舞台，正式实现织岛与全局快捷键 `CORE-02` | `TC-CORE-01/02` 与 `TC-ISL-01..06` 通过；深浅色、降低透明度与减少动态效果实机达标；零焦点窃取 |
+| **M3** | **统一领域存储与剪贴板中枢** | `WeavePluginKit/` 素材模型与 `WeaveKernel/Storage/`（SQLite/SwiftData + UUID 安全缓存池）；正式实现多表示容错回退粘贴板监听、30天/500条保留、仅内存模式、暂停与一键清空；落地 `Plugins/ClipboardPlugin` | `TC-CLIP-01..05` 与 `TC-DATA-01` 通过；暂停零采集且恢复不回溯；清空不伤外部原件 |
+| **M4** | **区域截图与织台完整闭环** | 正式实现 `Plugins/CapturePlugin`（多屏/Retina 框选、液态玻璃预览条、权限恢复引导、可选 OCR）与 `Plugins/DeskPlugin`（统一侧栏主窗口、网格/列表、多选浮岛、`NSItemProvider` 拖入拖出） | `TC-CAP-01..03` 与 `TC-DESK-01..04` 通过；跑通「剪贴板/截图 → 织台 → 跨应用拖出」全链路 |
+| **M5** | **V0.1 稳定打磨与公证发布** | 多显示器/全屏/睡眠唤醒回归、全键盘与 VoiceOver 走查、Instruments 功耗内存调优、Developer ID 签名与 Apple 公证安装包 | 全部 V0.1 **Must** 用例 100% 通过，零 Blocker/Critical 缺陷，公证安装无拦截 |
+| **M6** | **V0.2 织流预设与工具箱** | 侧栏解锁「织流」预设（截图提取文字清洗、批量转图、素材归档）、安全 ZIP 预览解压、条件准入 `POC-DOCK` | V0.2 专项安全测试（防解压穿越/解压炸弹）与端到端预设流程通过 |
+| **M7** | **V0.3 可配置串行工作流** | 可配置工作流编排器、参数校验、中断取消、失败重试与运行历史记录 | 复杂异常中断下状态可恢复、幂等安全 |
 
-### M5 — Stabilization and V0.1 beta
-- Crash/error handling, cache cleanup, permission revocation, multiple displays, Spaces/fullscreen, accessibility and localization.
-- Measure CPU, memory, wakeups, animation frame timing and capture latency.
-- Fix release blockers, sign/notarize for chosen distribution.
-**Exit:** all V0.1 acceptance tests pass and known limitations are documented.
+---
 
-### M6 — V0.2 expansion (separate milestone)
-- User-facing Flow presets, ZIP extraction and preview, image conversion; Dock window preview only if PoC feasible.
-**Exit:** no destructive extraction vulnerabilities; permissions and fallbacks verified.
+## 3. 工作准备就绪（DoR）与完成定义（DoD）
 
-### M7 — V0.3 Flow
-- User-facing preset sequences introduced in V0.2 are upgraded to configurable workflows, task history, retry and cancellation.
-**Exit:** safe repeatability and deterministic failure handling.
+### 3.1 任务就绪标准（Definition of Ready）
+每个开发切片（Issue / 任务卡）开工前必须明确：① 关联的需求 ID（如 `ISL-02`）与测试用例编号（如 `TC-ISL-02`）；② 对应的模块设计原型或明确状态表；③ 涉及的公开 macOS API 与系统权限边界；④ 受影响的文件路径与回滚方案。
 
-## 4. Dependencies
-M0 → M1 → M2; M1 Clipboard → M3; M1 Capture + M3 → M4; M2 + M3 + M4 → M5. M6/M7 do not block V0.1.
+### 3.2 任务完成定义（Definition of Done）
+1. 在 `macOS 26.0+` 目标配置下零错误编译通过，无新增未解释编译警告；
+2. 纯逻辑具备非托管单元测试，平台适配器具备 Fake 契约测试或实机验证日志；
+3. 权限未授、被拒、撤回及外部文件丢失场景均有用户友好的中文恢复界面，零静默失败；
+4. 完整支持中英双语本地化、全键盘操作、VoiceOver 标签、深浅色、「降低透明度」与「减少动态效果」；
+5. 诊断日志零隐私泄露，删除逻辑零外部源文件破坏；
+6. 提交运行态真实截图（涉及 UI 改动时）及准确测试结果，未执行的真机项如实标记为 **未执行（Not Run）**。
 
-## 5. Task breakdown and estimated effort
-Effort estimates are planning ranges, not calendar commitments:
-| Milestone | Rough effort | Main uncertainty |
-|---|---|---|
-| M0 | 2–4 developer-days | signing/setup |
-| M1 | 5–12 | macOS permissions/window behavior |
-| M2 | 5–10 | notch animation/focus |
-| M3 | 6–12 | pasteboard types/storage |
-| M4 | 8–16 | capture/multi-display/drag |
-| M5 | 6–12 | regressions/distribution |
+---
 
-Re-estimate after PoC; do not interpret as fixed delivery dates.
+## 4. 近期十项标准推进序列（Next Actionable Sequence）
 
-## 6. Definition of ready
-Each issue includes user story, screenshot or written UI state, input/output, API constraints, error and privacy handling, accessibility, tests, acceptance and rollback plan.
-
-## 7. Definition of done
-Code reviewed; tests pass on actual macOS; no unhandled permission denial; no data loss; no privacy-sensitive logging; keyboard and VoiceOver paths; docs updated; measured performance; screenshots from running build rather than generated concept art.
-
-## 8. Issue labels and branches
-Labels: area:island/desk/clipboard/capture/core, type:feature/bug/spike/docs, priority:p0/p1/p2, risk:permission/platform/data. Use short-lived branches and PR review; no force-push. One milestone per GitHub milestone.
-
-## 9. AI coding workflow
-Read AGENTS and relevant docs; propose smallest vertical slice; identify public APIs and system constraints; implement; add tests; run commands on macOS; report actual outputs and deviations. If no Mac/Xcode runtime is available, do not claim builds or PoCs passed. No silent architecture changes.
-
-## 10. First ten executable issues
-1. Record macOS target/distribution ADR.
-2. Create native app shell with menu bar entry.
-3. Add design token package and accessibility previews.
-4. POC-NOTCH screen geometry and window.
-5. POC-NOTCH state machine and focus tests.
-6. POC-CLIP types, privacy and energy baseline.
-7. POC-CAP permission and multi-display capture.
-8. Define Asset model and local storage prototype.
-9. Integrate clipboard history into Desk.
-10. Integrate screenshot into Desk and run end-to-end tests.
-
-## 11. Release checklist
-Version/changelog; license and privacy policy; permission rationale; signed/notarized build if applicable; install/uninstall/cleanup; no debug entitlements; crash reporting opt-in if used; rollback and data migration plan.
-
-## 12. V1.1 milestone acceptance and requirements
-| Milestone | Deliverables | Blocking gate |
-|---|---|---|
-| M0 | runnable native shell, CI, ADR-007/008 initial decision | real macOS smoke build |
-| M1 | POC-NOTCH/CLIP/CAP reports | pass or approved fallback |
-| M2 | Island coordinator/state machine, tokens, keyboard/VoiceOver | ISL-01/02 tests |
-| M3 | clipboard store, pause/clear/exclusion best effort | CLIP-01/02 + DATA-01 |
-| M4 | screenshot + Desk export | CAP-01 + DESK-01 |
-| M5 | V0.1 beta, signed test build, regressions | all Must requirements |
-| M6 | V0.2 presets, ZIP, conversion; Dock conditional | scoped V0.2 acceptance |
-| M7 | V0.3 configurable workflows | cancellation/retry safety |
-
-### Change-management rule
-A feature moves versions only with synchronized changes to FEATURE_MATRIX, PRD, PRODUCT_VISION, TEST_PLAN, this plan and ADR-005. Internal Task Engine in V0.1 is **not** a user-visible Flow preset. Accessibility, privacy, error recovery and measured performance are required from M2–M5, not deferred to V1.0.
-
-### Execution order clarification
-M0 may include provisional deployment target for a disposable PoC; production target is frozen after M1. M2 and M3 may run in parallel only when domain interfaces and Island contracts are stable. Each issue should reference one or more requirement IDs and linked test IDs.
-
-### Effort disclaimer
-Developer-day estimates are rough planning assumptions, not commitments. Re-estimate after hardware feasibility results and account for localization, QA, signing, notarization and distribution.
-
-## 13. V1.2 execution contract and corrected prerequisites
-Use [EXECUTION_CHECKLIST.md](EXECUTION_CHECKLIST.md) for milestone inputs, outputs, evidence and gate checks, and [REPOSITORY_STRUCTURE.md](REPOSITORY_STRUCTURE.md) for file placement. `DECISIONS.md` already exists; M0 must **review and resolve relevant open ADRs**, not create that document anew. M0 establishes a provisional target for a runnable PoC; final release choices are frozen after feasibility work. Never treat a written milestone as completed without test evidence.
+1. 完成第二轮模块化高保真原型细化（`PROTO-ISL-01/02`、`PROTO-DESK-01`、`PROTO-CLIP-01`、`PROTO-CAP-01`、`PROTO-SET-01`）。
+2. 将根工程 `WeavePivot.xcodeproj` 部署目标升级至 `macOS 26.0`，接入品牌 V2 `AppIcon` 与 `20×18 pt` 菜单栏模板图标。
+3. 构建 `WeavePivot/DesignSystem/`：落地液态青玉双色令牌、字阶、动效令牌、`WeaveIcons` 及首批基础组件。
+4. 实现全局快捷键管理与冲突检测服务（`CORE-02`）。
+5. 建立 `WeavePluginKit/` 最小契约与 `PluginRegistry`，晋升并重构织岛正式模块（`WeaveKernel/StageHosts/` 与 `DesignSystem/Components/`）：整合 `NotchRestingShape` 像素级贴合、无刘海液态玻璃胶囊降级与六态正交状态机。
+6. 构建 `WeavePluginKit/` 素材模型与 `WeaveKernel/Storage/` 存储底座（数据库索引 + UUID 安全 Blob 池 + ADR-009 保留配额与仅内存模式）。
+7. 晋升并重构剪贴板模块（`Plugins/ClipboardPlugin/`）：补齐多表示容错回退、敏感标记拦截、暂停/排除应用与快取面板。
+8. 晋升并重构区域截图模块（`Plugins/CapturePlugin/`）：完成多屏精确框选、液态玻璃预览条与屏幕录制权限恢复闭环。
+9. 实现织台主工作区（`Plugins/DeskPlugin/`）与主窗口统一液态玻璃侧栏，打通 `NSItemProvider` 跨应用拖入拖出。
+10. 执行 M5 全量真机回归、能耗剖析、Developer ID 签名与 Apple 公证，发布 **织枢 V0.1 Beta**。
