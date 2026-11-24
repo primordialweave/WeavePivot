@@ -1,0 +1,18 @@
+{
+  "hardware": {
+    "machine_name": "MacBook Pro",
+    "machine_model": "Mac16,8",
+    "chip_type": "Apple M4 Pro",
+    "physical_memory": "24 GB",
+    "number_processors": "proc 12:0:8:4"
+  },
+  "os": "ProductName:\t\tmacOS\nProductVersion:\t\t27.2.1\nBuildVersion:\t\t26B131",
+  "xcode": "Xcode 27.2\nBuild version 27B52",
+  "swift": "swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)\nTarget: arm64-apple-macosx27.2.0",
+  "baseSHA": "d37054a104949f81ce7eab280574b8a502aa8eda",
+  "configuration": "Debug local development only",
+  "provisionalTarget": "14.4 shared development baseline, not shell API minimum/product ADR-007",
+  "identity": "local.weavepivot.development; ad-hoc, no team; ADR-008 unresolved",
+  "services": "no feature or PoC imports, clipboard/capture/storage/permission services",
+  "xcresultLocalPath": ".build/m0/Tests-40504de8f6224f718d955509c6cefc29.xcresult"
+}

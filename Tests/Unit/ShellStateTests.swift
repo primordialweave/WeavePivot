@@ -135,4 +135,21 @@ final class ShellStateTests: XCTestCase {
             XCTAssertEqual(state, stopped)
         }
     }
+
+    /// Swift 6 contract, enforced by the compiler rather than by the assertions: the pure
+    /// shell state crosses isolation domains (`Sendable`) and runs off the main actor.
+    /// Dropping `Sendable` from `ShellState`, or isolating `apply` to the main actor,
+    /// stops this test from compiling.
+    func testStateMachineIsSendableAndRunsOffTheMainActor() async {
+        var seed = ShellState()
+        _ = seed.apply(.openHub)
+        let opened = seed
+        let action = ShellAction.quit
+        let (effects, stopped) = await Task.detached { () -> ([ShellEffect], ShellState) in
+            var state = opened
+            return (state.apply(action), state)
+        }.value
+        XCTAssertEqual(effects, [.closeHub, .terminate])
+        XCTAssertFalse(stopped.isRunning)
+    }
 }

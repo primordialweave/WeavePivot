@@ -125,5 +125,6 @@ public protocol TaskExecuting: Sendable {
 - 当前仓库根工程 `WeavePivot.xcodeproj` 已实现 `WeavePivotApp`、`ApplicationController`、`ShellState`、`ShellMenuController`、`ShellWindowController` 与中英文 `Localizable.xcstrings`，不含任何 `poc/` 代码耦合（验证记录见 [M0 报告](../testing/reports/2026-11-17/M0-NATIVE-SHELL.md)）。
 - **进入 M2 正式开发的首要架构动作**：
   1. 将 `WeavePivot.xcodeproj` 的 `MACOSX_DEPLOYMENT_TARGET` 从临时 `14.4` 正式上调至 **`26.0`**，启用 Swift 6 严格并发检查与正式 Bundle ID（如 `com.primordialweave.weavepivot`）；
+     - **2026-11-25 进度**：部署目标 `26.0` 与 Swift 6 语言模式已完成（[实测报告](../testing/reports/2026-11-25/M2-SHELL-SWIFT6.md)）；正式 Bundle ID 未切换，标识尚未确定。
   2. 建立 `DesignSystem` 模块（落地液态青玉语义令牌、`GlassEffectContainer` 封装与 `WeaveIcons`），将菜单栏图标切换为品牌 V2 的 `20×18 pt` 原生模板；
   3. 按 [REPOSITORY_STRUCTURE.md](REPOSITORY_STRUCTURE.md) 的晋升六步法将 M1 验证成熟的几何与状态机逻辑重构迁入 `WeavePluginKit/`、`WeaveKernel/StageHosts/` 与 `DesignSystem/Components/`。

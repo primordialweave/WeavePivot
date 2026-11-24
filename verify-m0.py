@@ -43,21 +43,66 @@ def capture(argv):
     return subprocess.check_output(argv, cwd=ROOT, text=True, stderr=subprocess.STDOUT).strip()
 
 
+REQUIRED_DEPLOYMENT_TARGET = "26.0"  # ADR-007
+REQUIRED_SWIFT_LANGUAGE_MODE = "6"  # ADR-007
+TARGETS = {"WeavePivot", "WeavePivotTests"}
+SOURCES = ["verify-m0.py", "WeavePivot", "Tests", "WeavePivot.xcodeproj"]
+
+
+def build_settings(configuration):
+    """Resolved per-target settings, read from the project instead of written here by hand."""
+    result = subprocess.run(["xcodebuild", "-project", "WeavePivot.xcodeproj", "-alltargets", "-configuration", configuration,
+                             "-showBuildSettings", "-json"], cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if result.returncode:
+        print(f"Could not read the {configuration} build settings.", flush=True)
+        sys.exit(result.returncode)
+    keys = ["MACOSX_DEPLOYMENT_TARGET", "SWIFT_VERSION", "PRODUCT_BUNDLE_IDENTIFIER", "CODE_SIGN_IDENTITY"]
+    return {entry["target"]: {key: entry["buildSettings"].get(key) for key in keys} for entry in json.loads(result.stdout)}
+
+
 hardware = json.loads(capture(["system_profiler", "SPHardwareDataType", "-json"]))["SPHardwareDataType"][0]
 environment = {"hardware": {k: hardware.get(k) for k in ["machine_name", "machine_model", "chip_type", "physical_memory", "number_processors"]},
                "os": capture(["sw_vers"]), "xcode": capture(["xcodebuild", "-version"]), "swift": capture(["swift", "--version"]),
-               "baseSHA": capture(["git", "rev-parse", "HEAD"]), "configuration": "Debug local development only",
-               "provisionalTarget": "14.4 shared development baseline, not shell API minimum/product ADR-007",
-               "identity": "local.weavepivot.development; ad-hoc, no team; ADR-008 unresolved",
+               "baseSHA": capture(["git", "rev-parse", "HEAD"]),
+               "uncommittedSourceChanges": bool(capture(["git", "status", "--porcelain", "--", *SOURCES])),
+               "configuration": "Debug local development only",
+               "deploymentBaseline": "see adr-007-baseline.json, read from the project and the built binaries",
+               "identity": "ad-hoc local development signing, no team; the ADR-008 Developer ID identity and the formal bundle identifier are not applied yet",
                "services": "no feature or PoC imports, clipboard/capture/storage/permission services",
                "xcresultLocalPath": str(RESULT.relative_to(ROOT))}
 (EVIDENCE / "environment.json").write_text(json.dumps(environment, indent=2) + "\n")
 paths = [ROOT / "verify-m0.py", *ROOT.glob("WeavePivot/**/*.swift"), *ROOT.glob("WeavePivot/**/*.xcstrings"),
          *ROOT.glob("Tests/**/*.swift"), ROOT / "WeavePivot.xcodeproj/project.pbxproj", *ROOT.glob("WeavePivot.xcodeproj/xcshareddata/**/*.xcscheme")]
 (EVIDENCE / "source-sha256.json").write_text(json.dumps({str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(paths) if p.is_file()}, indent=2) + "\n")
+baseline = {"required": {"MACOSX_DEPLOYMENT_TARGET": REQUIRED_DEPLOYMENT_TARGET, "swiftLanguageMode": REQUIRED_SWIFT_LANGUAGE_MODE},
+            "buildSettings": {configuration: build_settings(configuration) for configuration in ["Debug", "Release"]}}
+
+
+def save_baseline():
+    (EVIDENCE / "adr-007-baseline.json").write_text(json.dumps(baseline, indent=2) + "\n")
+
+
+save_baseline()
+drift = [f"{configuration}/{target}" for configuration, targets in baseline["buildSettings"].items()
+         for target in sorted(TARGETS | targets.keys())
+         if targets.get(target, {}).get("MACOSX_DEPLOYMENT_TARGET") != REQUIRED_DEPLOYMENT_TARGET
+         or str(targets.get(target, {}).get("SWIFT_VERSION")).split(".")[0] != REQUIRED_SWIFT_LANGUAGE_MODE]
+if drift:
+    print("ADR-007 baseline rejected (deployment target or Swift language mode): " + ", ".join(drift), flush=True)
+    sys.exit(1)
 common = ["xcodebuild", "-project", "WeavePivot.xcodeproj", "-scheme", "WeavePivot", "-configuration", "Debug",
           "-destination", "platform=macOS,arch=arm64", "-derivedDataPath", str(DERIVED)]
-run("build.log", common + ["build"])
+# An incremental build may compile nothing, so the log can only disprove the language mode.
+baseline["swiftVersionFlagsInBuildLog"] = sorted(set(re.findall(r"-swift-version (\S+)", run("build.log", common + ["build"]))))
+baseline["binaryMinimumOS"] = {item.name: sorted(set(re.findall(r"^\s*minos (\S+)\s*$", subprocess.run(
+    ["xcrun", "vtool", "-show-build", str(item)], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout, re.M)))
+    for item in sorted((DERIVED / "Build/Products/Debug/WeavePivot.app/Contents/MacOS").iterdir())}
+save_baseline()
+if (not baseline["binaryMinimumOS"] or any(found != [REQUIRED_DEPLOYMENT_TARGET] for found in baseline["binaryMinimumOS"].values())
+        or any(mode != REQUIRED_SWIFT_LANGUAGE_MODE for mode in baseline["swiftVersionFlagsInBuildLog"])):
+    print("ADR-007 baseline rejected (built binaries or compiler flags): " + json.dumps(baseline["binaryMinimumOS"]) + " "
+          + json.dumps(baseline["swiftVersionFlagsInBuildLog"]), flush=True)
+    sys.exit(1)
 test_command = common.copy()
 test_command[test_command.index("-derivedDataPath") + 1] = str(TEST_DERIVED)
 run("tests.log", test_command + ["-resultBundlePath", str(RESULT), "test"])

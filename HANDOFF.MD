@@ -306,3 +306,42 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
 
 **下一步**：推不推送、要不要开 PR 由维护者定（已在会话里问）。M2 第一刀建议另开会话做：把正式工程的部署目标升到 `26.0`、语言模式升到 Swift 6，保持 `verify-m0.py` 通过；之后是 `DesignSystem/` 令牌与 `WeavePluginKit/` 最小契约。
 
+---
+
+## 8. 2026-11-25 — M2 第一刀：部署目标 `26.0` 与 Swift 6（已完成，已提交）
+
+- **入口**：[实测报告](docs/testing/reports/2026-11-25/M2-SHELL-SWIFT6.md)；证据在 `docs/testing/reports/2026-11-25/m2-shell-swift6/` 下的 `before/`（改动前对照）、`after/`（改动后）、`supplementary-checks/`（补充检查的脚本与输出）。复验：`python3 verify-m0.py`，约 1 分钟，会启动应用 4 次并短暂显示壳层窗口。
+- **结论**：`WeavePivot.xcodeproj` 的 Debug 与 Release 都已是 `MACOSX_DEPLOYMENT_TARGET = 26.0`、`SWIFT_VERSION = 6.0`（ADR-007）。**壳层 9 个 Swift 文件一行没改**：Swift 6 模式下零错误零警告，没有并发问题可修；它们的 SHA-256 与 11-17 的清单相同。
+- **实测**（MacBook Pro M4 Pro，macOS 27.2.1，Xcode 27.2，Swift 6.4.2，干净构建）：`verify-m0.py` 退出码 `0`；单测 13/13，冒烟 3×25，负向对照退出码 `1`，无残留进程；产物三个 Mach-O 都是 `minos 26.0`。同一天改动前跑的对照是单测 12/12、冒烟 3×25，25 个检查项逐条相同。数字对应 `after/source-sha256.json`。取证时这些改动还没有提交（`d37054a` 加未提交改动）；随后原样提交，提交里的源码与该清单逐个一致。
+- **多做的三件事**（都在任务范围的边上，交付报告里已单列）：
+  1. `Tests/Unit/ShellStateTests.swift` 加了 1 项编译期契约测试：`ShellState` 必须是 `Sendable` 且能在主线程之外运行。
+  2. `verify-m0.py` 加了 ADR-007 基线门禁（工程设置、产物 `minos`、编译日志里的 `-swift-version`），并把写死的 `14.4` 说明改成从工程读。任务范围没有列这个脚本；不改的话新证据里会留一句「14.4」的假话。
+  3. `ARCHITECTURE.md` 第 6 节加了一行进度。
+- **没做，也不在这一刀内**：正式 Bundle ID（标识未定）、Developer ID 签名与公证、品牌菜单栏图标、`@Observable` 迁移（ADR-007 第 2 条，壳层仍是 `ObservableObject`）。`DesignSystem/`、`WeavePluginKit/`、织岛模块未建。
+- **未执行**：在 `macOS 26.x` 上运行（本机是 27.2.1，`minos 26.0` 只是声明的下限）；物理点击、按键分发、目视；VoiceOver 与外观组合；Release 产物只编译未运行，`x86_64` 切片未运行。
+- **单测覆盖率**（提交前量了一次，`xcodebuild -enableCodeCoverage YES` 加 `xccov`）：单测只编译并执行 `ShellState.swift`，46/46 行；其余 8 个壳层文件不在测试目标里，单测覆盖为 0，只由冒烟走到，冒烟的覆盖率没有计量。按应用目标算是 46/402 行（`11.4%`）。`pyright`、`ruff`、`swiftlint` 本机都没装，Python 脚本只做了语法检查。
+- **版本库**：维护者 11-25 让提交。已提交到分支 `codex/poc-notch-window`，一次提交：改动 7 个文件，新增 `docs/testing/reports/2026-11-25/` 下 32 个文件（约 `0.35 MB`，主要是四份构建与测试日志）。就是包含本段文字的这次提交，`git log -1 -- HANDOFF.MD` 可查，父提交是 `d37054a`。**没有推送**，本地没有为这个分支配置上游。提交前在同一份源码上又跑了两次 `verify-m0.py`（第二次是干净构建），都是单测 13/13、冒烟 3×25；第一次取到退出码 `0`，第二次的退出码没取到（新坑第 13 条）。两次的证据写在被忽略的 `.build/m0/evidence/`，没有归档。`.build/m0/scratch/` 已清掉，没有应用进程在跑。
+
+**新坑**
+
+1. **证据里的环境说明不要手写**。`verify-m0.py` 原来把部署目标写成一句固定的字符串，工程升级后它会原样写进新证据。能从工程或产物读出来的一律去读（`xcodebuild -showBuildSettings -json`、`vtool -show-build`）。
+2. **`baseSHA` 在工作区有未提交改动时会误导**。这次的证据是在 `d37054a` 加未提交改动上取的，而 `d37054a` 本身还是 `14.4`。脚本现在多记一个 `uncommittedSourceChanges`；读证据以 `source-sha256.json` 为准。
+3. **「零错误零警告」本身要验证**。检查没开和代码没问题看起来一样。做法：副本里植入一个文件级全局 `var`，Swift 6 下应报 `[#MutableGlobalVariable]`，同一份源码加 `SWIFT_VERSION=5.0` 应通过。
+4. **只查构建设置拦不住语言模式被降级**。`OTHER_SWIFT_FLAGS = "-swift-version 5"` 可以在 `SWIFT_VERSION = 6.0` 不变的情况下把模式降回 5（日志里只剩 `-swift-version 5`）。所以门禁同时查编译日志里的实际参数；增量构建时日志里没有编译参数，这一项只能证伪。
+5. **默认主线程隔离（`SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`，Xcode 26 起新建工程的默认值）有两种加法，后果相反**：
+   - 加在工程级或命令行：测试目标编不过，`XCTestCase` 子类报三条「继承构造器隔离不一致」。我事先以为旧测试会悄悄继续编过，错了。
+   - **只加在应用目标上：应用和 13 项测试全部照常编过，没有任何检查察觉**，而应用里的 `ShellState` 已经变成绑定主线程。原因是 `ShellState.swift` 被两个目标各编一遍，测试目标编的是自己那份。新加的契约测试管不到这种情况。这是现存的缺口，补充检查里记为 `G1`；只要测试目标还是把这个源文件自己再编一遍，缺口就在。在那之前不要给应用目标开这个设置。
+6. **`-showBuildSettings` 的两个行为**：带 `-scheme` 只返回应用目标一个条目，`-alltargets` 才有测试目标（应用目标会出现两次）；CoreSimulator 的提示打在 stderr，和 stdout 合并后 JSON 解析会坏。
+7. **Xcode 日志里的 `=` 是转义过的**（`-default-isolation\=MainActor`）。按 `-default-isolation=` 检索得到空结果，差一点据此认为设置没生效。和 7.3 第 10 条同类：检索为空时先换一个更宽的模式确认。
+8. **Debug 应用包里有三个 Mach-O**（启动桩、`WeavePivot.debug.dylib`、`__preview.dylib`），查 `minos` 要都查。**Release 默认是 `arm64` + `x86_64` 双架构**（`ONLY_ACTIVE_ARCH` 只在 Debug 为 `YES`）。
+9. **系统在两次取证之间升级过**（11-17 是 27.0.1，现在 27.2.1）。直接拿旧证据当「改动前」会把系统差异和代码差异混在一起；改动前先在当天的系统上重跑一遍对照。
+10. **新测试写完，要找出「只有它能拦住」的退化再植入**。我第一版注释写的是「模块改成默认主线程隔离时这个文件编不过」，植入后发现旧文件本来就编不过，那句话把功劳记错了；又试了两种植入才找到新测试真正独有的两种（去掉 `Sendable`；`apply` 与测试类同时标 `@MainActor`）。
+11. **任务跨了零点**。会话在 11-24 开始，动手时已是 11-25；证据目录按实际执行日建。
+12. **提交会让文档里的「未提交」当场变成假话**。提交前检索 `未提交|没有提交|提交与否`，这次有 7 处要改（本节 4 处、执行台账 1 处、实测报告 2 处）。回滚说明也要跟着换：提交之后 `git restore <文件>` 不再能撤销这些改动；提交写不进自己的哈希，用 `git log --diff-filter=A --format=%H -- <该提交新增的文件>` 指向它。
+13. **命令行工具跑的是 zsh，`${PIPESTATUS[0]}` 在里面是空的**（zsh 用小写的 `pipestatus`，下标从 1 起）。提交前最后一次干净构建的复验，我在 `verify-m0.py` 后面接了管道，退出码因此没取到；那一次是靠脚本跑到最后一行、单测 13/13 与冒烟 3×25 判断通过的，此前在同一份源码上直接取到的两次退出码都是 `0`。要取管道里的退出码就用 `bash -c`，或者不接管道。
+
+**下一步**
+
+- 推不推送、要不要开 PR 由维护者定；这次只让提交。
+- 之后的切片（第 7 节已列，互不依赖）：`WeavePivot/DesignSystem/` 令牌与组件、`WeavePluginKit/` 最小契约与 `PluginRegistry`、`CORE-02` 全局快捷键服务。
+- 需要维护者给一句话的：正式 Bundle ID 用什么（`ARCHITECTURE.md` 写的 `com.primordialweave.weavepivot` 只是示例）；壳层何时迁到 `@Observable`。

@@ -1,6 +1,7 @@
 # 织枢 WeavePivot — M0 原生应用壳层开发基线说明
 
-> **文档版本**：V2.0 正式定稿 · **最后更新**：2026-11-18 · **实测报告**：[M0-NATIVE-SHELL.md](../testing/reports/2026-11-17/M0-NATIVE-SHELL.md)
+> **文档版本**：V2.0 正式定稿 · **最后更新**：2026-11-25 · **实测报告**：[M0-NATIVE-SHELL.md](../testing/reports/2026-11-17/M0-NATIVE-SHELL.md)（11-17，部署目标 `14.4`、Swift 5 模式）· [M2-SHELL-SWIFT6.md](../testing/reports/2026-11-25/M2-SHELL-SWIFT6.md)（11-25，部署目标 `26.0`、Swift 6 模式）
+> **当前状态（2026-11-25）**：部署目标 `26.0`，Swift 6 语言模式。壳层 9 个 Swift 文件与 11-17 逐字节相同；13 项非托管测试与 3×25 项冒烟通过。Bundle ID、签名与菜单栏图标仍是 M0 的临时配置（见第 4 节）。
 
 ---
 
@@ -24,7 +25,8 @@ xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug
 # 2. 手动启动应用壳层体验菜单栏与双语切换
 open .build/m0/AppDerivedData/Build/Products/Debug/WeavePivot.app
 
-# 3. 执行完整自动化构建 + 非托管单元测试 + 签名权限检查 + 3 轮冒烟验证
+# 3. 执行完整自动化验证：ADR-007 基线门禁 + 构建 + 非托管单元测试 + 签名权限检查 + 3 轮冒烟
+#    （会启动应用 4 次并短暂显示壳层窗口）
 python3 verify-m0.py
 ```
 
@@ -36,10 +38,19 @@ python3 verify-m0.py
 2. **多语言即时生效**：设置窗口支持切换「跟随系统 / English / 简体中文」，菜单栏与窗口标题无需重启即刻刷新（M0 阶段仅保存在进程内存中，M3 起接入正式偏好持久化）。
 3. **测试产物严格隔离**：Xcode 在构建测试包时可能注入测试专用权限（Testing Entitlements）；`verify-m0.py` 将普通应用构建于 `AppDerivedData`、非托管单元测试构建于独立的 `TestDerivedData`，并对普通应用执行严格的 `codesign --xml` 权限白名单校验，杜绝将测试包当作正式开发包验收。
 4. **负向对照防误判**：自动化冒烟在 Debug 模式下注入原生 Selector 校验，并专门运行 `--negative-control` 确保当断言失败时进程必然返回退出码 `1`，防止 `NSApplication.terminate` 吞掉错误码造成假通过。
+5. **ADR-007 基线门禁（2026-11-25 起）**：脚本不再手写部署目标，而是从工程读出 Debug 与 Release 两套配置下两个目标的 `MACOSX_DEPLOYMENT_TARGET` 与 `SWIFT_VERSION`，再核对产物内每个 Mach-O 的 `minos` 和编译日志里实际传给编译器的 `-swift-version`，结果写入证据目录的 `adr-007-baseline.json`。任何一处不是 `26.0` / Swift 6 即以退出码 `1` 结束。增量构建时日志里没有编译参数，最后一项只能证伪。
 
 ---
 
-## 4. 向 V2.0 定稿配置（M2 阶段）的迁移说明
+## 4. 向 V2.0 定稿配置的迁移状态
 
-当前 M0 工程内暂存的 `MACOSX_DEPLOYMENT_TARGET = 14.4`、`local.weavepivot.development` Bundle ID 与本地 Ad-hoc 签名仅为 M0 阶段未冻结 ADR 前的临时开发配置。
-随着 **ADR-007（最低支持 macOS 26.0+ 及 Liquid Glass）** 与 **ADR-008（Developer ID 独立分发）** 在 V2.0 正式拍板定稿，进入 M2 开发切片时将统一把部署目标上调至 **`26.0`** 并切换正式 Bundle ID 与品牌菜单栏模板图标。
+| 配置项 | M0（2026-11-17） | 现状（2026-11-25） | 说明 |
+|---|---|---|---|
+| 部署目标 | `14.4` | **`26.0`** | ADR-007；Debug 与 Release、应用与测试两个目标一致 |
+| Swift 语言模式 | Swift 5 | **Swift 6** | ADR-007；数据竞争检查为错误级 |
+| Bundle ID | `local.weavepivot.development` | 未变 | 正式标识未定，`ARCHITECTURE.md` 第 6 节只给了示例 |
+| 签名 | 本地 Ad-hoc，无团队 | 未变 | ADR-008 的 Developer ID 签名与公证未接入 |
+| 菜单栏图标 | SF Symbol `square.stack.3d.up` | 未变 | 品牌 `20×18 pt` 模板随 `DesignSystem/` 与资产目录接入 |
+| 响应式状态 | `ObservableObject` | 未变 | ADR-007 第 2 条要求的 `@Observable` 尚未迁移 |
+
+升级没有改动壳层源码：Swift 6 模式下 9 个 Swift 文件零错误零警告，其 SHA-256 与 11-17 的证据清单一致。测试目标新增 1 项编译期契约测试（`ShellState` 必须是 `Sendable` 且不绑定主线程）。

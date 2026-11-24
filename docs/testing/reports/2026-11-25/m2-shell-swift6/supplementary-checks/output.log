@@ -1,0 +1,47 @@
+P1  The Release configuration of the working tree compiles (expected: pass)
+    compiler flags: -swift-version 6 -target arm64-apple-macos26.0 -target x86_64-apple-macos26.0 
+    architectures: x86_64 arm64
+    minos per slice: 26.0 26.0 
+    compiler warnings: 0
+  -> exit 0, as expected (pass)
+N1  An unprotected global variable is planted in the app (expected: fail, Swift 6 rejects it)
+    WeavePivot/App/ShellL10n.swift:16:5: error: var 'plantedSharedCounter' is not concurrency-safe because it is nonisolated global shared mutable state [#MutableGlobalVariable]
+  -> exit 65, as expected (fail)
+N1' The same planted source with SWIFT_VERSION=5.0 on the command line (expected: pass, Swift 5 does not check it)
+  -> exit 0, as expected (pass)
+N2  ShellState loses Sendable; all 13 unit tests (expected: fail, the contract test stops compiling)
+    Tests/Unit/ShellStateTests.swift:148:40: error: type 'ShellState' does not conform to the 'Sendable' protocol
+    Tests/Unit/ShellStateTests.swift:148:45: error: type 'ShellState' does not conform to the 'Sendable' protocol
+    Tests/Unit/ShellStateTests.swift:151:11: error: type 'ShellState' does not conform to the 'Sendable' protocol
+  -> exit 65, as expected (fail)
+N2' The same planted change; only the 12 older tests (expected: pass, they do not notice)
+  -> exit 0, as expected (pass)
+N3  apply() bound to the main actor and the test class marked @MainActor; all 13 unit tests (expected: fail)
+    Tests/Unit/ShellStateTests.swift:150:27: error: main actor-isolated instance method 'apply' cannot be called from outside of the actor
+  -> exit 65, as expected (fail)
+N3' The same planted change; only the 12 older tests (expected: pass, they do not notice)
+  -> exit 0, as expected (pass)
+N4  SWIFT_DEFAULT_ACTOR_ISOLATION=MainActor on the command line; only the 12 older tests (expected: fail)
+    Tests/Unit/ShellStateTests.swift:4:41: error: main actor-isolated initializer 'init()' has different actor isolation from nonisolated overridden declaration
+    Tests/Unit/ShellStateTests.swift:4:41: error: main actor-isolated initializer 'init(invocation:)' has different actor isolation from nonisolated overridden declaration
+    Tests/Unit/ShellStateTests.swift:4:41: error: main actor-isolated initializer 'init(selector:)' has different actor isolation from nonisolated overridden declaration
+  -> exit 65, as expected (fail)
+G1  Known gap: default main-actor isolation set on the app target only; all 13 unit tests (expected: pass, nothing notices)
+    modules compiled with -default-isolation: -module-name WeavePivot 
+  -> exit 0, as expected (pass)
+N5  verify-m0.py with the Release deployment target put back to 14.4 (expected: fail before any build)
+    ADR-007 baseline rejected (deployment target or Swift language mode): Release/WeavePivot, Release/WeavePivotTests
+  -> exit 1, as expected (fail)
+    build log written: no
+N6  verify-m0.py with OTHER_SWIFT_FLAGS = -swift-version 5 slipped into Debug (expected: fail after the build)
+    build.log: exit=0
+    ADR-007 baseline rejected (built binaries or compiler flags): {"WeavePivot": ["26.0"], "WeavePivot.debug.dylib": ["26.0"], "__preview.dylib": ["26.0"]} ["5"]
+  -> exit 1, as expected (fail)
+N7  verify-m0.py with a dylib built for 14.4 planted inside the built app (expected: fail at the binary check)
+    build.log: exit=0
+    ADR-007 baseline rejected (built binaries or compiler flags): {"WeavePivot": ["26.0"], "WeavePivot.debug.dylib": ["26.0"], "__preview.dylib": ["26.0"], "planted.dylib": ["14.4"]} []
+  -> exit 1, as expected (fail)
+working tree sources unchanged by this script: yes
+leftover WeavePivot processes: 0
+steps: 12, unexpected: 0
+exit code: 0
