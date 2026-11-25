@@ -127,5 +127,6 @@ public protocol TaskExecuting: Sendable {
   1. 将 `WeavePivot.xcodeproj` 的 `MACOSX_DEPLOYMENT_TARGET` 从临时 `14.4` 正式上调至 **`26.0`**，启用 Swift 6 严格并发检查与正式 Bundle ID `com.willxue.pw.weavepivot`（维护者 2026-11-25 指定）；
      - **2026-11-25 进度**：部署目标 `26.0` 与 Swift 6 语言模式已完成（[实测报告](../testing/reports/2026-11-25/M2-SHELL-SWIFT6.md)）；同日第二刀切换到正式 Bundle ID，并把壳层迁到 `@Observable`（[实测报告](../testing/reports/2026-11-25/M2-BUNDLE-OBSERVABLE.md)）。
   2. 建立 `DesignSystem` 模块（落地液态青玉语义令牌、`GlassEffectContainer` 封装与 `WeaveIcons`），将菜单栏图标切换为品牌 V2 的 `20×18 pt` 原生模板；
-     - **2026-11-25 进度**：只落了语义令牌（`WeavePivot/DesignSystem/Tokens/`，[实测报告](../testing/reports/2026-11-25/M2-DESIGN-TOKENS.md)），尚无界面使用；`GlassEffectContainer` 封装、`WeaveIcons` 与菜单栏图标未开始。
+     - **2026-11-25 进度**：已落地语义令牌（[M2-DESIGN-TOKENS.md](../testing/reports/2026-11-25/M2-DESIGN-TOKENS.md)）及字体/动效桥接、`WeaveIcons` 系统符号映射（[M2-UNBLOCKED-FOUNDATIONS.md](../testing/reports/2026-11-25/M2-UNBLOCKED-FOUNDATIONS.md)），尚无界面使用；`GlassEffectContainer` 封装、12 组件与品牌菜单栏图标待裁决/目视后启动。
   3. 按 [REPOSITORY_STRUCTURE.md](REPOSITORY_STRUCTURE.md) 的晋升六步法将 M1 验证成熟的几何与状态机逻辑重构迁入 `WeavePluginKit/`、`WeaveKernel/StageHosts/` 与 `DesignSystem/Components/`。
+     - **2026-11-25 进度**：已落地 `WeavePluginKit/` 最小契约、`WeaveKernel/Registry/PluginRegistry`、`WeaveKernel/Security/CapabilityGate` 与 `WeaveKernel/Shortcuts/`（`CORE-02` 全局快捷键服务）；织岛 `StageHosts/` 待相关裁决落定后启动。

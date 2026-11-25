@@ -1,7 +1,7 @@
 # 织枢 WeavePivot — M0 原生应用壳层开发基线说明
 
-> **文档版本**：V2.0 正式定稿 · **最后更新**：2026-11-25 · **实测报告**：[M0-NATIVE-SHELL.md](../testing/reports/2026-11-17/M0-NATIVE-SHELL.md)（11-17，部署目标 `14.4`、Swift 5 模式）· [M2-SHELL-SWIFT6.md](../testing/reports/2026-11-25/M2-SHELL-SWIFT6.md)（11-25，部署目标 `26.0`、Swift 6 模式）· [M2-BUNDLE-OBSERVABLE.md](../testing/reports/2026-11-25/M2-BUNDLE-OBSERVABLE.md)（11-25，正式 Bundle ID、`@Observable`）
-> **当前状态（2026-11-25）**：部署目标 `26.0`，Swift 6 语言模式，Bundle ID `com.willxue.pw.weavepivot`，壳层状态由 `@Observable` 驱动。25 项非托管测试（壳层 13 项、设计令牌 12 项）与 3×27 项冒烟通过。签名与菜单栏图标仍是 M0 的临时配置（见第 4 节）。
+> **文档版本**：V2.0 正式定稿 · **最后更新**：2026-11-25 · **实测报告**：[M0-NATIVE-SHELL.md](../testing/reports/2026-11-17/M0-NATIVE-SHELL.md)（11-17，部署目标 `14.4`、Swift 5 模式）· [M2-SHELL-SWIFT6.md](../testing/reports/2026-11-25/M2-SHELL-SWIFT6.md)（11-25，部署目标 `26.0`、Swift 6 模式）· [M2-BUNDLE-OBSERVABLE.md](../testing/reports/2026-11-25/M2-BUNDLE-OBSERVABLE.md)（11-25，正式 Bundle ID、`@Observable`）· [M2-DESIGN-TOKENS.md](../testing/reports/2026-11-25/M2-DESIGN-TOKENS.md)（11-25，语义令牌）· [M2-UNBLOCKED-FOUNDATIONS.md](../testing/reports/2026-11-25/M2-UNBLOCKED-FOUNDATIONS.md)（11-25，桥接与图标、`WeavePluginKit`/`PluginRegistry`、`CORE-02` 全局快捷键）
+> **当前状态（2026-11-25）**：部署目标 `26.0`，Swift 6 语言模式，Bundle ID `com.willxue.pw.weavepivot`，壳层状态由 `@Observable` 驱动。41 项非托管测试（壳层 13、设计令牌 12、桥接与图标 5、插件微内核 6、全局快捷键 5）与 3×27 项冒烟通过。签名与菜单栏图标仍是 M0 的临时配置（见第 4 节）。
 
 ---
 

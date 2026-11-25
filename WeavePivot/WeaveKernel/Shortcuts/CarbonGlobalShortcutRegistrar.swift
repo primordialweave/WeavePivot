@@ -1,0 +1,163 @@
+import Carbon.HIToolbox
+import Foundation
+
+/// Public Carbon HIToolbox global hotkey registrar (CORE-02).
+/// Uses `RegisterEventHotKey` / `InstallEventHandler` exclusively — requires zero TCC permissions.
+@MainActor
+public final class CarbonGlobalShortcutRegistrar: GlobalShortcutRegistrar {
+    private static let signature: OSType = 0x5750_484B // 'WPHK'
+
+    private final class CallbackBox: @unchecked Sendable {
+        weak var owner: CarbonGlobalShortcutRegistrar?
+        init(owner: CarbonGlobalShortcutRegistrar) { self.owner = owner }
+    }
+
+    private struct ActiveRegistration {
+        let hotKeyRef: EventHotKeyRef
+        let combination: KeyCombination
+        let handler: @MainActor () -> Void
+    }
+
+    private var eventHandler: EventHandlerRef?
+    private var retainedCallbackBox: UnsafeMutableRawPointer?
+    private var nextID: UInt32 = 1
+    private var registrations: [UInt32: ActiveRegistration] = [:]
+
+    public init() {}
+
+    isolated deinit {
+        unregisterAll()
+    }
+
+    /// Converts platform-independent `ShortcutModifiers` into Carbon modifier flags.
+    public nonisolated static func carbonModifiers(from modifiers: ShortcutModifiers) -> UInt32 {
+        var mask: UInt32 = 0
+        if modifiers.contains(.command) { mask |= UInt32(cmdKey) }
+        if modifiers.contains(.option) { mask |= UInt32(optionKey) }
+        if modifiers.contains(.control) { mask |= UInt32(controlKey) }
+        if modifiers.contains(.shift) { mask |= UInt32(shiftKey) }
+        return mask
+    }
+
+    public func register(
+        combination: KeyCombination,
+        handler: @escaping @MainActor () -> Void
+    ) -> GlobalShortcutRegistrationResult {
+        // Reject exact duplicates within this registrar cleanly before hitting Carbon.
+        if registrations.values.contains(where: { $0.combination == combination }) {
+            return .failed(osStatus: OSStatus(eventHotKeyExistsErr))
+        }
+
+        let installStatus = installEventHandlerIfNeeded()
+        guard installStatus == noErr else {
+            return .failed(osStatus: installStatus)
+        }
+
+        let id = nextID
+        nextID &+= 1
+        if nextID == 0 { nextID = 1 }
+
+        let hotKeyID = EventHotKeyID(signature: Self.signature, id: id)
+        var hotKeyRef: EventHotKeyRef?
+        let status = RegisterEventHotKey(
+            combination.keyCode,
+            Self.carbonModifiers(from: combination.modifiers),
+            hotKeyID,
+            GetApplicationEventTarget(),
+            0,
+            &hotKeyRef
+        )
+
+        guard status == noErr, let hotKeyRef else {
+            if registrations.isEmpty { removeEventHandlerIfInstalled() }
+            return .failed(osStatus: status == noErr ? OSStatus(eventInternalErr) : status)
+        }
+
+        registrations[id] = ActiveRegistration(
+            hotKeyRef: hotKeyRef,
+            combination: combination,
+            handler: handler
+        )
+        return .registered(GlobalShortcutRegistrationToken(id: id))
+    }
+
+    public func unregister(token: GlobalShortcutRegistrationToken) {
+        guard let removed = registrations.removeValue(forKey: token.id) else { return }
+        UnregisterEventHotKey(removed.hotKeyRef)
+        if registrations.isEmpty {
+            removeEventHandlerIfInstalled()
+        }
+    }
+
+    public func unregisterAll() {
+        for registration in registrations.values {
+            UnregisterEventHotKey(registration.hotKeyRef)
+        }
+        registrations.removeAll()
+        removeEventHandlerIfInstalled()
+    }
+
+    private func handleHotKey(id: UInt32) {
+        registrations[id]?.handler()
+    }
+
+    private func installEventHandlerIfNeeded() -> OSStatus {
+        guard eventHandler == nil else { return noErr }
+        let box = CallbackBox(owner: self)
+        let pointer = Unmanaged.passRetained(box).toOpaque()
+        var spec = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        var installedRef: EventHandlerRef?
+        let status = InstallEventHandler(
+            GetApplicationEventTarget(),
+            { _, event, userData in
+                guard let event, let userData else { return OSStatus(eventNotHandledErr) }
+                var hotKeyID = EventHotKeyID()
+                let paramStatus = GetEventParameter(
+                    event,
+                    EventParamName(kEventParamDirectObject),
+                    EventParamType(typeEventHotKeyID),
+                    nil,
+                    MemoryLayout<EventHotKeyID>.size,
+                    nil,
+                    &hotKeyID
+                )
+                guard paramStatus == noErr, hotKeyID.signature == CarbonGlobalShortcutRegistrar.signature else {
+                    return OSStatus(eventNotHandledErr)
+                }
+                let box = Unmanaged<CallbackBox>.fromOpaque(userData).takeUnretainedValue()
+                let triggeredID = hotKeyID.id
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        box.owner?.handleHotKey(id: triggeredID)
+                    }
+                }
+                return noErr
+            },
+            1,
+            &spec,
+            pointer,
+            &installedRef
+        )
+        if status == noErr, let installedRef {
+            eventHandler = installedRef
+            retainedCallbackBox = pointer
+        } else {
+            Unmanaged<CallbackBox>.fromOpaque(pointer).release()
+        }
+        return status
+    }
+
+    private func removeEventHandlerIfInstalled() {
+        if let eventHandler {
+            RemoveEventHandler(eventHandler)
+            self.eventHandler = nil
+        }
+        if let retainedCallbackBox {
+            Unmanaged<CallbackBox>.fromOpaque(retainedCallbackBox).release()
+            self.retainedCallbackBox = nil
+        }
+    }
+}

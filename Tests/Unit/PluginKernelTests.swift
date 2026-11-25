@@ -1,0 +1,346 @@
+import Foundation
+import UniformTypeIdentifiers
+import XCTest
+
+private final class StubPlugin: WeavePlugin, HubSidebarContributing, QuickCommandContributing, DeskContextContributing, @unchecked Sendable {
+    let manifest: PluginManifest
+    let sidebarItem: HubSidebarDescriptor
+    let quickCommands: [QuickCommandDescriptor]
+    let deskContextActions: [DeskContextActionDescriptor]
+
+    private let lock = NSLock()
+    private var _activateCount = 0
+    private var _deactivateCount = 0
+    private var _lastContext: PluginContext?
+    private let shouldFailActivation: Bool
+    private let activationDelayNanoseconds: UInt64
+
+    var activateCount: Int { lock.withLock { _activateCount } }
+    var deactivateCount: Int { lock.withLock { _deactivateCount } }
+    var lastContext: PluginContext? { lock.withLock { _lastContext } }
+
+    init(
+        manifest: PluginManifest,
+        sidebarOrder: Int = 10,
+        quickCommands: [QuickCommandDescriptor] = [],
+        deskContextActions: [DeskContextActionDescriptor] = [],
+        shouldFailActivation: Bool = false,
+        activationDelayNanoseconds: UInt64 = 0
+    ) {
+        self.manifest = manifest
+        self.sidebarItem = HubSidebarDescriptor(
+            id: "\(manifest.id).sidebar",
+            titleKey: manifest.displayNameKey,
+            iconName: "doc",
+            order: sidebarOrder
+        )
+        self.quickCommands = quickCommands
+        self.deskContextActions = deskContextActions
+        self.shouldFailActivation = shouldFailActivation
+        self.activationDelayNanoseconds = activationDelayNanoseconds
+    }
+
+    func activate(context: PluginContext) async throws {
+        if activationDelayNanoseconds > 0 {
+            try? await Task.sleep(nanoseconds: activationDelayNanoseconds)
+        }
+        lock.withLock {
+            _activateCount += 1
+            _lastContext = context
+        }
+        if shouldFailActivation {
+            throw StubError.simulatedBootFailure
+        }
+    }
+
+    func deactivate() async {
+        lock.withLock { _deactivateCount += 1 }
+    }
+
+    enum StubError: Error { case simulatedBootFailure }
+}
+
+final class PluginKernelTests: XCTestCase {
+    func testADR009UserSettingsDefaultsAndNonDestructiveAssetSemantics() {
+        let settings = UserSettings.defaults
+        XCTAssertTrue(settings.clipboardPersistenceEnabled)
+        XCTAssertEqual(settings.clipboardRetentionDays, 30)
+        XCTAssertEqual(settings.clipboardMaxItems, 500)
+        XCTAssertEqual(settings.clipboardMaxSinglePayloadBytes, 10 * 1024 * 1024)
+        XCTAssertEqual(settings.clipboardManagedBlobSoftLimitBytes, 512 * 1024 * 1024)
+        XCTAssertFalse(settings.deskCopyExternalFilesOnImport)
+        XCTAssertNil(settings.deskUnpinnedCleanupReminderDays)
+        XCTAssertTrue(settings.excludedClipboardBundleIDs.isEmpty)
+
+        // External file references must never report an owned blob ID or be treated as owned cache.
+        let external = WeaveAsset(
+            kind: .file,
+            scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data([0x01]), lastKnownPath: "/tmp/example.txt"),
+            contentFingerprint: "sha256-external"
+        )
+        XCTAssertTrue(external.payloadLocation.isExternalUserFile)
+        XCTAssertNil(external.payloadLocation.ownedBlobID)
+        XCTAssertFalse(external.canDeleteOwnedBlobWhenClearingClipboard)
+
+        // Managed blob belonging only to clipboard can be cleaned when clearing clipboard;
+        // once promoted to Weave Desk it must survive clipboard clear.
+        let blobID = UUID()
+        var clipOnly = WeaveAsset(
+            kind: .image,
+            scopes: [.clipboardHistory],
+            payloadLocation: .managedBlob(blobID: blobID, fileExtension: "png"),
+            contentFingerprint: "sha256-img"
+        )
+        XCTAssertFalse(clipOnly.payloadLocation.isExternalUserFile)
+        XCTAssertEqual(clipOnly.payloadLocation.ownedBlobID, blobID)
+        XCTAssertTrue(clipOnly.canDeleteOwnedBlobWhenClearingClipboard)
+
+        clipOnly.scopes.insert(.deskResident)
+        XCTAssertFalse(clipOnly.canDeleteOwnedBlobWhenClearingClipboard)
+    }
+
+    func testManifestValidationAndKernelVersionCheck() async throws {
+        let badManifest = PluginManifest(
+            id: "invalid id",
+            displayNameKey: "  ",
+            version: "1.0",
+            minKernelVersion: "bad",
+            tier: .builtInCore,
+            requiredCapabilities: [],
+            canDisable: true
+        )
+        let errors = badManifest.validate()
+        XCTAssertEqual(errors.count, 4)
+
+        let registry = PluginRegistry(kernelVersion: SemanticVersion(major: 0, minor: 1, patch: 0))
+        let futurePlugin = StubPlugin(manifest: PluginManifest(
+            id: "builtin.future",
+            displayNameKey: "plugin.future",
+            version: "0.2.0",
+            minKernelVersion: "0.2.0",
+            tier: .builtInCore,
+            requiredCapabilities: [],
+            canDisable: true
+        ))
+
+        do {
+            try await registry.register(futurePlugin)
+            XCTFail("Expected incompatibleKernelVersion error")
+        } catch let error as PluginRegistryError {
+            XCTAssertEqual(
+                error,
+                .incompatibleKernelVersion(
+                    pluginID: "builtin.future",
+                    required: SemanticVersion(major: 0, minor: 2, patch: 0),
+                    current: SemanticVersion(major: 0, minor: 1, patch: 0)
+                )
+            )
+        }
+    }
+
+    func testCapabilityGateEnforcesTierBoundaries() throws {
+        let gate = CapabilityGate()
+        let allowedManifest = PluginManifest(
+            id: "builtin.clipboard",
+            displayNameKey: "plugin.clipboard",
+            version: "0.1.0",
+            minKernelVersion: "0.1.0",
+            tier: .builtInCore,
+            requiredCapabilities: [.pasteboardObserve, .pasteboardWrite, .assetStoreReadWrite],
+            canDisable: true
+        )
+        XCTAssertEqual(gate.evaluate(manifest: allowedManifest), .granted(allowedManifest.requiredCapabilities))
+
+        // JSC scripts cannot request screen capture or pasteboard observation.
+        let disallowedManifest = PluginManifest(
+            id: "community.sample",
+            displayNameKey: "plugin.sample",
+            version: "0.1.0",
+            minKernelVersion: "0.1.0",
+            tier: .jscScript,
+            requiredCapabilities: [.localProcessStatus, .screenCapture, .pasteboardObserve],
+            canDisable: true
+        )
+        XCTAssertEqual(gate.evaluate(manifest: disallowedManifest), .denied([.screenCapture, .pasteboardObserve]))
+
+        let ctx = PluginContext(
+            pluginID: "community.sample",
+            grantedCapabilities: [.localProcessStatus],
+            kernelVersion: SemanticVersion(major: 0, minor: 1, patch: 0)
+        )
+        XCTAssertNoThrow(try gate.require(.localProcessStatus, in: ctx))
+        XCTAssertThrowsError(try gate.require(.screenCapture, in: ctx)) { error in
+            XCTAssertEqual(
+                error as? CapabilityGateError,
+                .capabilityNotGranted(pluginID: "community.sample", capability: .screenCapture)
+            )
+        }
+    }
+
+    func testPluginLifecycleZeroCostDeactivationAndContributionVisibility() async throws {
+        let registry = PluginRegistry()
+        let desk = StubPlugin(
+            manifest: PluginManifest(
+                id: "builtin.desk",
+                displayNameKey: "plugin.desk",
+                version: "0.1.0",
+                minKernelVersion: "0.1.0",
+                tier: .builtInCore,
+                requiredCapabilities: [.assetStoreReadWrite],
+                canDisable: false
+            ),
+            sidebarOrder: 1,
+            quickCommands: [QuickCommandDescriptor(id: "desk.open", titleKey: "cmd.desk", iconSystemName: "rectangle.split.2x1")]
+        )
+        let ocr = StubPlugin(
+            manifest: PluginManifest(
+                id: "builtin.vision-ocr",
+                displayNameKey: "plugin.ocr",
+                version: "0.1.0",
+                minKernelVersion: "0.1.0",
+                tier: .builtInCore,
+                requiredCapabilities: [.localVision, .pasteboardWrite],
+                canDisable: true
+            ),
+            sidebarOrder: 2,
+            quickCommands: [QuickCommandDescriptor(id: "ocr.extract", titleKey: "cmd.ocr", iconSystemName: "text.viewfinder")],
+            deskContextActions: [
+                DeskContextActionDescriptor(
+                    id: "ocr.image",
+                    titleKey: "action.ocr",
+                    supportedTypeIdentifiers: [UTType.image.identifier],
+                    iconSystemName: "text.viewfinder"
+                )
+            ]
+        )
+
+        try await registry.register(ocr)
+        try await registry.register(desk)
+
+        // Duplicate IDs must be rejected.
+        do {
+            try await registry.register(desk)
+            XCTFail("Expected duplicatePluginID")
+        } catch let error as PluginRegistryError {
+            XCTAssertEqual(error, .duplicatePluginID("builtin.desk"))
+        }
+
+        // Before activation, no plugin contributes active sidebar items or commands.
+        let initialCommands = await registry.activeQuickCommands()
+        XCTAssertTrue(initialCommands.isEmpty)
+
+        let failures = await registry.activateAllEnabled()
+        XCTAssertTrue(failures.isEmpty)
+        XCTAssertEqual(desk.activateCount, 1)
+        XCTAssertEqual(ocr.activateCount, 1)
+
+        // Sidebar ordering follows descriptor `order` regardless of registration order.
+        let sidebar = await registry.activeSidebarItems()
+        XCTAssertEqual(sidebar.map(\.id), ["builtin.desk.sidebar", "builtin.vision-ocr.sidebar"])
+
+        // UTType conformance matching: PNG conforms to public.image, plain text does not.
+        let pngActions = await registry.activeDeskContextActions(for: .png)
+        let textActions = await registry.activeDeskContextActions(for: .utf8PlainText)
+        XCTAssertEqual(pngActions.map(\.id), ["ocr.image"])
+        XCTAssertTrue(textActions.isEmpty)
+
+        // Non-disableable core plugin rejects `setEnabled(false)`.
+        do {
+            try await registry.setEnabled(false, id: "builtin.desk")
+            XCTFail("Expected pluginCannotBeDisabled")
+        } catch let error as PluginRegistryError {
+            XCTAssertEqual(error, .pluginCannotBeDisabled("builtin.desk"))
+        }
+
+        // Disabling OCR calls deactivate() immediately and strips all its active contributions.
+        try await registry.setEnabled(false, id: "builtin.vision-ocr")
+        XCTAssertEqual(ocr.deactivateCount, 1)
+        let ocrState = await registry.snapshot(id: "builtin.vision-ocr")?.state
+        XCTAssertEqual(ocrState, .disabled)
+        let commandsAfterDisable = await registry.activeQuickCommands()
+        XCTAssertEqual(commandsAfterDisable.map(\.id), ["desk.open"])
+        let pngActionsAfterDisable = await registry.activeDeskContextActions(for: .png)
+        XCTAssertTrue(pngActionsAfterDisable.isEmpty)
+
+        // activateAllEnabled() must respect `.disabled` plugins and NOT revive them.
+        _ = await registry.activateAllEnabled()
+        XCTAssertEqual(ocr.activateCount, 1)
+
+        // Graceful shutdown deactivates remaining active plugins (including canDisable == false).
+        await registry.deactivateAll()
+        XCTAssertEqual(desk.deactivateCount, 1)
+        let deskStateAfterShutdown = await registry.snapshot(id: "builtin.desk")?.state
+        XCTAssertEqual(deskStateAfterShutdown, .registered)
+    }
+
+    func testFailingPluginDoesNotBlockSiblingPlugins() async throws {
+        let registry = PluginRegistry()
+        let broken = StubPlugin(
+            manifest: PluginManifest(
+                id: "builtin.broken",
+                displayNameKey: "plugin.broken",
+                version: "0.1.0",
+                minKernelVersion: "0.1.0",
+                tier: .builtInCore,
+                requiredCapabilities: [],
+                canDisable: true
+            ),
+            shouldFailActivation: true
+        )
+        let healthy = StubPlugin(
+            manifest: PluginManifest(
+                id: "builtin.healthy",
+                displayNameKey: "plugin.healthy",
+                version: "0.1.0",
+                minKernelVersion: "0.1.0",
+                tier: .builtInCore,
+                requiredCapabilities: [],
+                canDisable: true
+            )
+        )
+        try await registry.register(broken)
+        try await registry.register(healthy)
+
+        let failures = await registry.activateAllEnabled()
+        XCTAssertEqual(failures.count, 1)
+        XCTAssertNotNil(failures["builtin.broken"])
+
+        let healthyState = await registry.snapshot(id: "builtin.healthy")?.state
+        XCTAssertEqual(healthyState, .active)
+        if case .failed = await registry.snapshot(id: "builtin.broken")?.state {
+            // Expected
+        } else {
+            XCTFail("Broken plugin should be marked failed")
+        }
+    }
+
+    func testDeactivateDuringInFlightActivationCleansUpLateActivation() async throws {
+        let registry = PluginRegistry()
+        let slow = StubPlugin(
+            manifest: PluginManifest(
+                id: "builtin.slow",
+                displayNameKey: "plugin.slow",
+                version: "0.1.0",
+                minKernelVersion: "0.1.0",
+                tier: .builtInCore,
+                requiredCapabilities: [],
+                canDisable: true
+            ),
+            activationDelayNanoseconds: 60_000_000
+        )
+        try await registry.register(slow)
+
+        let activateTask = Task {
+            try? await registry.activate(id: "builtin.slow")
+        }
+        try await Task.sleep(nanoseconds: 15_000_000)
+        try await registry.setEnabled(false, id: "builtin.slow")
+        await activateTask.value
+
+        let finalState = await registry.snapshot(id: "builtin.slow")?.state
+        XCTAssertEqual(finalState, .disabled)
+        // Must have called deactivate at least once to clean up the superseded activation.
+        XCTAssertGreaterThanOrEqual(slow.deactivateCount, 1)
+    }
+}

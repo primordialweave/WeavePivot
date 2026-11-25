@@ -25,6 +25,31 @@
 		B00000000000000000000011 /* WeaveMetricTokens.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000F /* WeaveMetricTokens.swift */; };
 		B00000000000000000000012 /* WeaveTokenBridge.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000010 /* WeaveTokenBridge.swift */; };
 		B00000000000000000000013 /* DesignTokenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000011 /* DesignTokenTests.swift */; };
+		B00000000000000000000014 /* WeaveTypographyBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000012 /* WeaveTypographyBridge.swift */; };
+		B00000000000000000000015 /* WeaveMotionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000013 /* WeaveMotionBridge.swift */; };
+		B00000000000000000000016 /* WeaveIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000014 /* WeaveIcons.swift */; };
+		B00000000000000000000017 /* PluginManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000015 /* PluginManifest.swift */; };
+		B00000000000000000000018 /* AssetAndFlowModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000016 /* AssetAndFlowModels.swift */; };
+		B00000000000000000000019 /* WeavePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000017 /* WeavePlugin.swift */; };
+		B0000000000000000000001A /* CapabilityGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000018 /* CapabilityGate.swift */; };
+		B0000000000000000000001B /* PluginRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000019 /* PluginRegistry.swift */; };
+		B0000000000000000000001C /* GlobalShortcutModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000001A /* GlobalShortcutModels.swift */; };
+		B0000000000000000000001D /* GlobalShortcutManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000001B /* GlobalShortcutManager.swift */; };
+		B0000000000000000000001E /* CarbonGlobalShortcutRegistrar.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000001C /* CarbonGlobalShortcutRegistrar.swift */; };
+		B0000000000000000000001F /* WeaveTypographyBridge.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000012 /* WeaveTypographyBridge.swift */; };
+		B00000000000000000000020 /* WeaveMotionBridge.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000013 /* WeaveMotionBridge.swift */; };
+		B00000000000000000000021 /* WeaveIcons.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000014 /* WeaveIcons.swift */; };
+		B00000000000000000000022 /* PluginManifest.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000015 /* PluginManifest.swift */; };
+		B00000000000000000000023 /* AssetAndFlowModels.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000016 /* AssetAndFlowModels.swift */; };
+		B00000000000000000000024 /* WeavePlugin.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000017 /* WeavePlugin.swift */; };
+		B00000000000000000000025 /* CapabilityGate.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000018 /* CapabilityGate.swift */; };
+		B00000000000000000000026 /* PluginRegistry.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000019 /* PluginRegistry.swift */; };
+		B00000000000000000000027 /* GlobalShortcutModels.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000001A /* GlobalShortcutModels.swift */; };
+		B00000000000000000000028 /* GlobalShortcutManager.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000001B /* GlobalShortcutManager.swift */; };
+		B00000000000000000000029 /* CarbonGlobalShortcutRegistrar.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000001C /* CarbonGlobalShortcutRegistrar.swift */; };
+		B0000000000000000000002A /* DesignSystemBridgeAndIconsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000001D /* DesignSystemBridgeAndIconsTests.swift */; };
+		B0000000000000000000002B /* PluginKernelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000001E /* PluginKernelTests.swift */; };
+		B0000000000000000000002C /* GlobalShortcutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000001F /* GlobalShortcutTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -45,6 +70,20 @@
 		F0000000000000000000000F /* WeaveMetricTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeaveMetricTokens.swift; sourceTree = "<group>"; };
 		F00000000000000000000010 /* WeaveTokenBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeaveTokenBridge.swift; sourceTree = "<group>"; };
 		F00000000000000000000011 /* DesignTokenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignTokenTests.swift; sourceTree = "<group>"; };
+		F00000000000000000000012 /* WeaveTypographyBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeaveTypographyBridge.swift; sourceTree = "<group>"; };
+		F00000000000000000000013 /* WeaveMotionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeaveMotionBridge.swift; sourceTree = "<group>"; };
+		F00000000000000000000014 /* WeaveIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeaveIcons.swift; sourceTree = "<group>"; };
+		F00000000000000000000015 /* PluginManifest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginManifest.swift; sourceTree = "<group>"; };
+		F00000000000000000000016 /* AssetAndFlowModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssetAndFlowModels.swift; sourceTree = "<group>"; };
+		F00000000000000000000017 /* WeavePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeavePlugin.swift; sourceTree = "<group>"; };
+		F00000000000000000000018 /* CapabilityGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapabilityGate.swift; sourceTree = "<group>"; };
+		F00000000000000000000019 /* PluginRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginRegistry.swift; sourceTree = "<group>"; };
+		F0000000000000000000001A /* GlobalShortcutModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalShortcutModels.swift; sourceTree = "<group>"; };
+		F0000000000000000000001B /* GlobalShortcutManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalShortcutManager.swift; sourceTree = "<group>"; };
+		F0000000000000000000001C /* CarbonGlobalShortcutRegistrar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarbonGlobalShortcutRegistrar.swift; sourceTree = "<group>"; };
+		F0000000000000000000001D /* DesignSystemBridgeAndIconsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystemBridgeAndIconsTests.swift; sourceTree = "<group>"; };
+		F0000000000000000000001E /* PluginKernelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginKernelTests.swift; sourceTree = "<group>"; };
+		F0000000000000000000001F /* GlobalShortcutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalShortcutTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -60,7 +99,7 @@
 		};
 		A00000000000000000000002 /* WeavePivot */ = {
 			isa = PBXGroup;
-			children = (A00000000000000000000005 /* App */, A00000000000000000000008 /* DesignSystem */, A00000000000000000000006 /* Resources */);
+			children = (A00000000000000000000005 /* App */, A0000000000000000000000B /* WeavePluginKit */, A0000000000000000000000C /* WeaveKernel */, A00000000000000000000008 /* DesignSystem */, A00000000000000000000006 /* Resources */);
 			path = WeavePivot;
 			sourceTree = "<group>";
 		};
@@ -83,9 +122,15 @@
 			sourceTree = "<group>";
 		};
 		A00000000000000000000006 /* Resources */ = {isa = PBXGroup; children = (F0000000000000000000000A /* Localizable.xcstrings */); path = Resources; sourceTree = "<group>"; };
-		A00000000000000000000007 /* Unit */ = {isa = PBXGroup; children = (F0000000000000000000000B /* ShellStateTests.swift */, F00000000000000000000011 /* DesignTokenTests.swift */); path = Unit; sourceTree = "<group>"; };
-		A00000000000000000000008 /* DesignSystem */ = {isa = PBXGroup; children = (A00000000000000000000009 /* Tokens */); path = DesignSystem; sourceTree = "<group>"; };
-		A00000000000000000000009 /* Tokens */ = {isa = PBXGroup; children = (F0000000000000000000000E /* WeaveColorTokens.swift */, F0000000000000000000000F /* WeaveMetricTokens.swift */, F00000000000000000000010 /* WeaveTokenBridge.swift */); path = Tokens; sourceTree = "<group>"; };
+		A00000000000000000000007 /* Unit */ = {isa = PBXGroup; children = (F0000000000000000000000B /* ShellStateTests.swift */, F00000000000000000000011 /* DesignTokenTests.swift */, F0000000000000000000001D /* DesignSystemBridgeAndIconsTests.swift */, F0000000000000000000001E /* PluginKernelTests.swift */, F0000000000000000000001F /* GlobalShortcutTests.swift */); path = Unit; sourceTree = "<group>"; };
+		A00000000000000000000008 /* DesignSystem */ = {isa = PBXGroup; children = (A00000000000000000000009 /* Tokens */, A0000000000000000000000A /* Icons */); path = DesignSystem; sourceTree = "<group>"; };
+		A00000000000000000000009 /* Tokens */ = {isa = PBXGroup; children = (F0000000000000000000000E /* WeaveColorTokens.swift */, F0000000000000000000000F /* WeaveMetricTokens.swift */, F00000000000000000000010 /* WeaveTokenBridge.swift */, F00000000000000000000012 /* WeaveTypographyBridge.swift */, F00000000000000000000013 /* WeaveMotionBridge.swift */); path = Tokens; sourceTree = "<group>"; };
+		A0000000000000000000000A /* Icons */ = {isa = PBXGroup; children = (F00000000000000000000014 /* WeaveIcons.swift */); path = Icons; sourceTree = "<group>"; };
+		A0000000000000000000000B /* WeavePluginKit */ = {isa = PBXGroup; children = (F00000000000000000000015 /* PluginManifest.swift */, F00000000000000000000016 /* AssetAndFlowModels.swift */, F00000000000000000000017 /* WeavePlugin.swift */); path = WeavePluginKit; sourceTree = "<group>"; };
+		A0000000000000000000000C /* WeaveKernel */ = {isa = PBXGroup; children = (A0000000000000000000000D /* Registry */, A0000000000000000000000E /* Security */, A0000000000000000000000F /* Shortcuts */); path = WeaveKernel; sourceTree = "<group>"; };
+		A0000000000000000000000D /* Registry */ = {isa = PBXGroup; children = (F00000000000000000000019 /* PluginRegistry.swift */); path = Registry; sourceTree = "<group>"; };
+		A0000000000000000000000E /* Security */ = {isa = PBXGroup; children = (F00000000000000000000018 /* CapabilityGate.swift */); path = Security; sourceTree = "<group>"; };
+		A0000000000000000000000F /* Shortcuts */ = {isa = PBXGroup; children = (F0000000000000000000001A /* GlobalShortcutModels.swift */, F0000000000000000000001B /* GlobalShortcutManager.swift */, F0000000000000000000001C /* CarbonGlobalShortcutRegistrar.swift */); path = Shortcuts; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -160,13 +205,45 @@
 				B0000000000000000000000D /* WeaveColorTokens.swift in Sources */,
 				B0000000000000000000000E /* WeaveMetricTokens.swift in Sources */,
 				B0000000000000000000000F /* WeaveTokenBridge.swift in Sources */,
+				B00000000000000000000014 /* WeaveTypographyBridge.swift in Sources */,
+				B00000000000000000000015 /* WeaveMotionBridge.swift in Sources */,
+				B00000000000000000000016 /* WeaveIcons.swift in Sources */,
+				B00000000000000000000017 /* PluginManifest.swift in Sources */,
+				B00000000000000000000018 /* AssetAndFlowModels.swift in Sources */,
+				B00000000000000000000019 /* WeavePlugin.swift in Sources */,
+				B0000000000000000000001A /* CapabilityGate.swift in Sources */,
+				B0000000000000000000001B /* PluginRegistry.swift in Sources */,
+				B0000000000000000000001C /* GlobalShortcutModels.swift in Sources */,
+				B0000000000000000000001D /* GlobalShortcutManager.swift in Sources */,
+				B0000000000000000000001E /* CarbonGlobalShortcutRegistrar.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A00000000000000000000022 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (B0000000000000000000000B /* ShellState.swift in Test Sources */, B0000000000000000000000C /* ShellStateTests.swift in Sources */, B00000000000000000000010 /* WeaveColorTokens.swift in Test Sources */, B00000000000000000000011 /* WeaveMetricTokens.swift in Test Sources */, B00000000000000000000012 /* WeaveTokenBridge.swift in Test Sources */, B00000000000000000000013 /* DesignTokenTests.swift in Sources */);
+			files = (
+				B0000000000000000000000B /* ShellState.swift in Test Sources */,
+				B0000000000000000000000C /* ShellStateTests.swift in Sources */,
+				B00000000000000000000010 /* WeaveColorTokens.swift in Test Sources */,
+				B00000000000000000000011 /* WeaveMetricTokens.swift in Test Sources */,
+				B00000000000000000000012 /* WeaveTokenBridge.swift in Test Sources */,
+				B00000000000000000000013 /* DesignTokenTests.swift in Sources */,
+				B0000000000000000000001F /* WeaveTypographyBridge.swift in Test Sources */,
+				B00000000000000000000020 /* WeaveMotionBridge.swift in Test Sources */,
+				B00000000000000000000021 /* WeaveIcons.swift in Test Sources */,
+				B00000000000000000000022 /* PluginManifest.swift in Test Sources */,
+				B00000000000000000000023 /* AssetAndFlowModels.swift in Test Sources */,
+				B00000000000000000000024 /* WeavePlugin.swift in Test Sources */,
+				B00000000000000000000025 /* CapabilityGate.swift in Test Sources */,
+				B00000000000000000000026 /* PluginRegistry.swift in Test Sources */,
+				B00000000000000000000027 /* GlobalShortcutModels.swift in Test Sources */,
+				B00000000000000000000028 /* GlobalShortcutManager.swift in Test Sources */,
+				B00000000000000000000029 /* CarbonGlobalShortcutRegistrar.swift in Test Sources */,
+				B0000000000000000000002A /* DesignSystemBridgeAndIconsTests.swift in Sources */,
+				B0000000000000000000002B /* PluginKernelTests.swift in Sources */,
+				B0000000000000000000002C /* GlobalShortcutTests.swift in Sources */,
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */

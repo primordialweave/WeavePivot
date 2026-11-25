@@ -415,3 +415,28 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
 - **提交与推送**：维护者 2026-11-25 下午对「这两刀要提交吗？」答复「分两次提交」。已按切片提交两次：先是正式 Bundle ID 与 `@Observable`（`117cd1b`，父提交 `7a6c901`），再是语义令牌（就是包含本段文字的这次提交，`git log -1 -- HANDOFF.MD` 可查）。**没有推送**：维护者此前答复「先不推送」，这次只让提交；从 `757bb76` 起的提交都只在本机。
 - **两次提交前都从零重跑了 `verify-m0.py`**，退出码都是 `0`：第一次在导出的暂存树上，单测 13/13、冒烟 3×27；第二次在工作区，单测 25/25、冒烟 3×27。两次的源码清单都与各自归档的 `after/source-sha256.json` 一致。这两次复验的证据写在被忽略的 `.build/` 下，没有归档。第二次复验之后只改了本文件与令牌报告的文字。提交前另量了单测的行覆盖率：三个令牌文件 114 / 115 行，没被执行的是 SwiftUI 的 `color` 属性；壳层仍只有 `ShellState.swift` 被单测覆盖，其余由冒烟走到。
 - 之后的候选（都不依赖未决裁决）：`CORE-02` 全局快捷键服务；`WeavePluginKit/` 最小契约与 `PluginRegistry`；`DesignSystem/` 的字体与动画桥接、`WeaveIcons`。首批组件要先有上面第 1 项的裁决。织岛正式模块仍不开。
+
+---
+
+## 10. 2026-11-25 — M2 第四批（非阻塞底座三项）：字体/动效桥接与 `WeaveIcons`、`WeavePluginKit` + `PluginRegistry`、`CORE-02` 全局快捷键（已完成，已提交）
+
+- **入口**：[实测报告](docs/testing/reports/2026-11-25/M2-UNBLOCKED-FOUNDATIONS.md)；证据归档在 `docs/testing/reports/2026-11-25/m2-unblocked-foundations/after/`。
+- **已完成（全部不依赖未决裁决）**：
+  1. `DesignSystem/` 非阻塞补全：`WeaveTypographyBridge.swift`、`WeaveMotionBridge.swift`、`Icons/WeaveIcons.swift`（30 项系统 SF Symbols 真机存在性已验证 + 8 项专属图标模板回退；未改动色彩数值，未合入待目视的 `Assets.xcassets`）；
+  2. `WeavePluginKit/` 最小契约（`PluginManifest`、`AssetAndFlowModels` 含 ADR-009 默认值、`WeavePlugin` 六大贡献点协议，纯 `Foundation`/`UniformTypeIdentifiers` 无内核依赖）与 `WeaveKernel/`（`CapabilityGate` 进程内纪律门禁、`actor PluginRegistry` 含零开销停用、故障隔离与重入保护）；
+  3. `CORE-02` 全局快捷键服务（`WeaveKernel/Shortcuts/`：`GlobalShortcutModels` 冻结 `⌥Space`/`⇧⌘V`/`⇧⌘6`/`⇧⌘D` 并拦截 `⇧⌘3/4/5`、`GlobalShortcutManager`、`CarbonGlobalShortcutRegistrar`）及 12 条中英双语词条。
+- **实测（MacBook Pro M4 Pro，macOS 27.2.1，Xcode 27.2，Swift 6.4.2）**：
+  - `verify-m0.py` 退出码 `0`：**41/41** 非托管单元测试（原有 25 + 新增 16）、**3×27** 冒烟、负向对照 `exit 1`、签名与权限白名单通过；
+  - Debug、Test 与 Release（`arm64` + `x86_64`，`minos 26.0`）全部 **0 Swift 编译器警告**；
+  - `log show --predicate 'subsystem == "com.apple.TCC"'` 实测 **0** 条匹配记录（证实含真实 Carbon 注册测试的整轮运行零权限触发）；残留 `WeavePivot` 进程为 0。
+- **未执行（Not Run）**：物理按键触发 `TC-CORE-02`、界面接入与目视检查、`macOS 26.x` 实机运行、VoiceOver 与辅助功能系统开关实机验证。本批改动已随独立导出树验证通过后提交至分支 `codex/poc-notch-window`（`git log --diff-filter=A --format=%H -- docs/testing/reports/2026-11-25/M2-UNBLOCKED-FOUNDATIONS.md` 可查），未推送。
+
+**新坑 / 经验**
+
+1. **Swift 6 `@MainActor` 闭包可变捕获检查**：在闭包里读取后续才赋值的局部 `var token` 会触发 `mutated after capture by sendable closure` 警告；改用递增不可变 `let expectedGeneration` 后零警告且天然防止过期回调。
+2. **`PluginRegistry` 激活期重入**：若插件处于 `.activating` 挂起态被外部调用 `deactivate()`，不要在 `deactivate()` 内并发再调一次 `plugin.deactivate()`；递增 `generation` 让 `activate()` 恢复后自动执行单次清理，保证严格的 1-to-1 配对。
+3. **`isolated deinit`（Swift 6.2+ / `macOS 26.0+`）**：在 `@MainActor final class CarbonGlobalShortcutRegistrar` 上可直接用于安全清理 Carbon 句柄，Debug/Release 双架构零错误零警告。
+
+**下一步**
+
+- 待 7 组裁决冻结后随同 AA 对比度修复进入第二次提交。

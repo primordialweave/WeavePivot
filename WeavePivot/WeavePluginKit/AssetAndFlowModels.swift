@@ -1,0 +1,258 @@
+import Foundation
+import UniformTypeIdentifiers
+
+/// Core asset categories shared across Clipboard, Capture, Desk, and Flow (ADR-002, ARCHITECTURE.md section 3.1).
+public enum AssetKind: String, Codable, Sendable, CaseIterable {
+    case text
+    case image
+    case file
+    case link
+
+    public var primaryUTType: UTType {
+        switch self {
+        case .text: .utf8PlainText
+        case .image: .png
+        case .file: .fileURL
+        case .link: .url
+        }
+    }
+}
+
+/// Lifecycle retention ownership scopes for an asset (ADR-009).
+public enum RetentionScope: String, Codable, Sendable, Hashable, CaseIterable {
+    /// Subject to rolling retention limits (default 30 days / 500 items) or memory-only mode.
+    case clipboardHistory
+    /// Resident on Weave Desk until explicitly removed by the user.
+    case deskResident
+}
+
+/// Strictly separates WeavePivot-owned managed cache blobs from external user files (ADR-006, ADR-009).
+public enum PayloadStorageLocation: Codable, Sendable, Equatable {
+    case inlineText(String)
+    case managedBlob(blobID: UUID, fileExtension: String)
+    case externalReference(bookmarkData: Data, lastKnownPath: String)
+
+    /// True exclusively for external user files; deletion paths must never remove or mutate these.
+    public var isExternalUserFile: Bool {
+        if case .externalReference = self { return true }
+        return false
+    }
+
+    /// Returns the managed UUID blob identifier only when WeavePivot owns the cached file.
+    public var ownedBlobID: UUID? {
+        if case .managedBlob(let blobID, _) = self { return blobID }
+        return nil
+    }
+}
+
+public enum SourceAvailability: String, Codable, Sendable, Equatable {
+    case available
+    case missingExternalFile
+}
+
+/// Unified domain asset circulating between plugins via the kernel (ADR-002, ADR-016).
+public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
+    public let id: UUID
+    public let kind: AssetKind
+    public var scopes: Set<RetentionScope>
+    public var payloadLocation: PayloadStorageLocation
+    public let contentFingerprint: String
+    public var sourceBundleID: String?
+    public var isPinned: Bool
+    public var sourceAvailability: SourceAvailability
+    public let byteCount: Int64
+    public let createdAt: Date
+    public var updatedAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        kind: AssetKind,
+        scopes: Set<RetentionScope>,
+        payloadLocation: PayloadStorageLocation,
+        contentFingerprint: String,
+        sourceBundleID: String? = nil,
+        isPinned: Bool = false,
+        sourceAvailability: SourceAvailability = .available,
+        byteCount: Int64 = 0,
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.kind = kind
+        self.scopes = scopes
+        self.payloadLocation = payloadLocation
+        self.contentFingerprint = contentFingerprint
+        self.sourceBundleID = sourceBundleID
+        self.isPinned = isPinned
+        self.sourceAvailability = sourceAvailability
+        self.byteCount = max(0, byteCount)
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    /// Whether removing this asset from clipboard history should delete its owned blob.
+    /// Assets also pinned to Weave Desk keep their managed blob until removed from Desk as well.
+    public var canDeleteOwnedBlobWhenClearingClipboard: Bool {
+        payloadLocation.ownedBlobID != nil && !scopes.contains(.deskResident)
+    }
+}
+
+public struct AssetQuery: Sendable, Equatable {
+    public var scope: RetentionScope?
+    public var kind: AssetKind?
+    public var searchText: String?
+    public var pinnedOnly: Bool
+    public var limit: Int?
+
+    public init(
+        scope: RetentionScope? = nil,
+        kind: AssetKind? = nil,
+        searchText: String? = nil,
+        pinnedOnly: Bool = false,
+        limit: Int? = nil
+    ) {
+        self.scope = scope
+        self.kind = kind
+        self.searchText = searchText
+        self.pinnedOnly = pinnedOnly
+        self.limit = limit
+    }
+}
+
+/// Asynchronous task lifecycle decoupled from Weave Island display states (ADR-012, TASK-01).
+public enum TaskState: String, Codable, Sendable, Equatable {
+    case queued
+    case running
+    case succeeded
+    case failed
+    case cancelled
+
+    public var isTerminal: Bool {
+        switch self {
+        case .succeeded, .failed, .cancelled: true
+        case .queued, .running: false
+        }
+    }
+}
+
+public struct TaskRecord: Codable, Sendable, Equatable, Identifiable {
+    public let id: UUID
+    public let kind: String
+    public let inputAssetIDs: [UUID]
+    public var state: TaskState
+    public var progress: Double?
+    public let isCancellable: Bool
+    public var outputAssetIDs: [UUID]
+    public var errorSummary: String?
+    public let createdAt: Date
+    public var updatedAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        kind: String,
+        inputAssetIDs: [UUID] = [],
+        state: TaskState = .queued,
+        progress: Double? = nil,
+        isCancellable: Bool = true,
+        outputAssetIDs: [UUID] = [],
+        errorSummary: String? = nil,
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.kind = kind
+        self.inputAssetIDs = inputAssetIDs
+        self.state = state
+        self.progress = progress
+        self.isCancellable = isCancellable
+        self.outputAssetIDs = outputAssetIDs
+        self.errorSummary = errorSummary
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct TaskSubmission: Sendable, Equatable {
+    public let kind: String
+    public let inputAssetIDs: [UUID]
+    public let isCancellable: Bool
+
+    public init(kind: String, inputAssetIDs: [UUID] = [], isCancellable: Bool = true) {
+        self.kind = kind
+        self.inputAssetIDs = inputAssetIDs
+        self.isCancellable = isCancellable
+    }
+}
+
+public enum PermissionState: String, Codable, Sendable, Equatable {
+    case notDetermined
+    case granted
+    case denied
+    case revoked
+}
+
+/// Frozen ADR-009 retention and storage defaults.
+public struct UserSettings: Codable, Sendable, Equatable {
+    public static let allowedRetentionDays = [1, 7, 30, 90]
+    public static let allowedMaxItems = [100, 200, 500, 1000]
+    public static let defaultMaxSinglePayloadBytes: Int64 = 10 * 1024 * 1024
+    public static let defaultManagedBlobSoftLimitBytes: Int64 = 512 * 1024 * 1024
+
+    /// True = local persistent history; false = memory-only session mode (zero disk writes).
+    public var clipboardPersistenceEnabled: Bool
+    public var clipboardRetentionDays: Int
+    public var clipboardMaxItems: Int
+    public var clipboardMaxSinglePayloadBytes: Int64
+    public var clipboardManagedBlobSoftLimitBytes: Int64
+    /// False by default: external dropped files are stored as non-destructive references.
+    public var deskCopyExternalFilesOnImport: Bool
+    public var deskUnpinnedCleanupReminderDays: Int?
+    public var excludedClipboardBundleIDs: Set<String>
+
+    public init(
+        clipboardPersistenceEnabled: Bool = true,
+        clipboardRetentionDays: Int = 30,
+        clipboardMaxItems: Int = 500,
+        clipboardMaxSinglePayloadBytes: Int64 = UserSettings.defaultMaxSinglePayloadBytes,
+        clipboardManagedBlobSoftLimitBytes: Int64 = UserSettings.defaultManagedBlobSoftLimitBytes,
+        deskCopyExternalFilesOnImport: Bool = false,
+        deskUnpinnedCleanupReminderDays: Int? = nil,
+        excludedClipboardBundleIDs: Set<String> = []
+    ) {
+        self.clipboardPersistenceEnabled = clipboardPersistenceEnabled
+        self.clipboardRetentionDays = clipboardRetentionDays
+        self.clipboardMaxItems = clipboardMaxItems
+        self.clipboardMaxSinglePayloadBytes = clipboardMaxSinglePayloadBytes
+        self.clipboardManagedBlobSoftLimitBytes = clipboardManagedBlobSoftLimitBytes
+        self.deskCopyExternalFilesOnImport = deskCopyExternalFilesOnImport
+        self.deskUnpinnedCleanupReminderDays = deskUnpinnedCleanupReminderDays
+        self.excludedClipboardBundleIDs = excludedClipboardBundleIDs
+    }
+
+    public static let defaults = UserSettings()
+}
+
+// MARK: - Core Service Protocols (ARCHITECTURE.md section 4.1)
+
+public protocol AssetRepository: Sendable {
+    func upsert(_ asset: WeaveAsset) async throws -> WeaveAsset
+    func query(_ filter: AssetQuery) async throws -> [WeaveAsset]
+    /// Removes managed metadata and owned blobs only; never deletes external user files.
+    func remove(ids: Set<UUID>) async throws
+    /// Atomically clears clipboard-only records and their owned blobs without touching desk-resident items or external files.
+    func clearClipboardHistory() async throws
+    func reconcileOrphanedBlobs() async throws -> Int
+}
+
+public protocol ClipboardObserving: Sendable {
+    func start() async
+    func pause(duration: TimeInterval?) async
+    func resume() async
+    func stop() async
+}
+
+public protocol TaskExecuting: Sendable {
+    func submit(_ request: TaskSubmission) async -> UUID
+    func cancel(id: UUID) async
+    func snapshots() -> AsyncStream<[TaskRecord]>
+}
