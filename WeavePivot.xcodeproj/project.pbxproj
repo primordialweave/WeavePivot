@@ -204,7 +204,7 @@
 				INFOPLIST_KEY_NSHighResolutionCapable = YES;
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks");
 				MARKETING_VERSION = 0.0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = local.weavepivot.development;
+				PRODUCT_BUNDLE_IDENTIFIER = com.willxue.pw.weavepivot;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 			};
@@ -225,7 +225,7 @@
 					INFOPLIST_KEY_NSHighResolutionCapable = YES;
 					LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks");
 					MARKETING_VERSION = 0.0.1;
-					PRODUCT_BUNDLE_IDENTIFIER = local.weavepivot.development;
+					PRODUCT_BUNDLE_IDENTIFIER = com.willxue.pw.weavepivot;
 					PRODUCT_NAME = "$(TARGET_NAME)";
 					PROVISIONING_PROFILE_SPECIFIER = "";
 				};
@@ -245,7 +245,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks", "@loader_path/../Frameworks");
 				MARKETING_VERSION = 0.0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = local.weavepivot.development.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.willxue.pw.weavepivot.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				TEST_HOST = "";
@@ -266,7 +266,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks", "@loader_path/../Frameworks");
 				MARKETING_VERSION = 0.0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = local.weavepivot.development.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.willxue.pw.weavepivot.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				TEST_HOST = "";

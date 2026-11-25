@@ -45,7 +45,8 @@ def capture(argv):
 
 REQUIRED_DEPLOYMENT_TARGET = "26.0"  # ADR-007
 REQUIRED_SWIFT_LANGUAGE_MODE = "6"  # ADR-007
-TARGETS = {"WeavePivot", "WeavePivotTests"}
+BUNDLE_IDENTIFIERS = {"WeavePivot": "com.willxue.pw.weavepivot", "WeavePivotTests": "com.willxue.pw.weavepivot.tests"}
+TARGETS = set(BUNDLE_IDENTIFIERS)
 SOURCES = ["verify-m0.py", "WeavePivot", "Tests", "WeavePivot.xcodeproj"]
 
 
@@ -67,14 +68,15 @@ environment = {"hardware": {k: hardware.get(k) for k in ["machine_name", "machin
                "uncommittedSourceChanges": bool(capture(["git", "status", "--porcelain", "--", *SOURCES])),
                "configuration": "Debug local development only",
                "deploymentBaseline": "see adr-007-baseline.json, read from the project and the built binaries",
-               "identity": "ad-hoc local development signing, no team; the ADR-008 Developer ID identity and the formal bundle identifier are not applied yet",
+               "identity": "ad-hoc local development signing, no team; the ADR-008 Developer ID identity is not applied yet",
                "services": "no feature or PoC imports, clipboard/capture/storage/permission services",
                "xcresultLocalPath": str(RESULT.relative_to(ROOT))}
 (EVIDENCE / "environment.json").write_text(json.dumps(environment, indent=2) + "\n")
 paths = [ROOT / "verify-m0.py", *ROOT.glob("WeavePivot/**/*.swift"), *ROOT.glob("WeavePivot/**/*.xcstrings"),
          *ROOT.glob("Tests/**/*.swift"), ROOT / "WeavePivot.xcodeproj/project.pbxproj", *ROOT.glob("WeavePivot.xcodeproj/xcshareddata/**/*.xcscheme")]
 (EVIDENCE / "source-sha256.json").write_text(json.dumps({str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(paths) if p.is_file()}, indent=2) + "\n")
-baseline = {"required": {"MACOSX_DEPLOYMENT_TARGET": REQUIRED_DEPLOYMENT_TARGET, "swiftLanguageMode": REQUIRED_SWIFT_LANGUAGE_MODE},
+baseline = {"required": {"MACOSX_DEPLOYMENT_TARGET": REQUIRED_DEPLOYMENT_TARGET, "swiftLanguageMode": REQUIRED_SWIFT_LANGUAGE_MODE,
+                         "PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_IDENTIFIERS},
             "buildSettings": {configuration: build_settings(configuration) for configuration in ["Debug", "Release"]}}
 
 
@@ -86,9 +88,10 @@ save_baseline()
 drift = [f"{configuration}/{target}" for configuration, targets in baseline["buildSettings"].items()
          for target in sorted(TARGETS | targets.keys())
          if targets.get(target, {}).get("MACOSX_DEPLOYMENT_TARGET") != REQUIRED_DEPLOYMENT_TARGET
-         or str(targets.get(target, {}).get("SWIFT_VERSION")).split(".")[0] != REQUIRED_SWIFT_LANGUAGE_MODE]
+         or str(targets.get(target, {}).get("SWIFT_VERSION")).split(".")[0] != REQUIRED_SWIFT_LANGUAGE_MODE
+         or targets.get(target, {}).get("PRODUCT_BUNDLE_IDENTIFIER") != BUNDLE_IDENTIFIERS.get(target)]
 if drift:
-    print("ADR-007 baseline rejected (deployment target or Swift language mode): " + ", ".join(drift), flush=True)
+    print("Project baseline rejected (deployment target, Swift language mode or bundle identifier): " + ", ".join(drift), flush=True)
     sys.exit(1)
 common = ["xcodebuild", "-project", "WeavePivot.xcodeproj", "-scheme", "WeavePivot", "-configuration", "Debug",
           "-destination", "platform=macOS,arch=arm64", "-derivedDataPath", str(DERIVED)]
@@ -97,11 +100,14 @@ baseline["swiftVersionFlagsInBuildLog"] = sorted(set(re.findall(r"-swift-version
 baseline["binaryMinimumOS"] = {item.name: sorted(set(re.findall(r"^\s*minos (\S+)\s*$", subprocess.run(
     ["xcrun", "vtool", "-show-build", str(item)], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout, re.M)))
     for item in sorted((DERIVED / "Build/Products/Debug/WeavePivot.app/Contents/MacOS").iterdir())}
+baseline["builtInfoPlistBundleIdentifier"] = plistlib.loads(
+    (DERIVED / "Build/Products/Debug/WeavePivot.app/Contents/Info.plist").read_bytes()).get("CFBundleIdentifier")
 save_baseline()
 if (not baseline["binaryMinimumOS"] or any(found != [REQUIRED_DEPLOYMENT_TARGET] for found in baseline["binaryMinimumOS"].values())
-        or any(mode != REQUIRED_SWIFT_LANGUAGE_MODE for mode in baseline["swiftVersionFlagsInBuildLog"])):
-    print("ADR-007 baseline rejected (built binaries or compiler flags): " + json.dumps(baseline["binaryMinimumOS"]) + " "
-          + json.dumps(baseline["swiftVersionFlagsInBuildLog"]), flush=True)
+        or any(mode != REQUIRED_SWIFT_LANGUAGE_MODE for mode in baseline["swiftVersionFlagsInBuildLog"])
+        or baseline["builtInfoPlistBundleIdentifier"] != BUNDLE_IDENTIFIERS["WeavePivot"]):
+    print("Built-app baseline rejected (minimum OS, compiler flags or Info.plist identifier): " + json.dumps(baseline["binaryMinimumOS"]) + " "
+          + json.dumps(baseline["swiftVersionFlagsInBuildLog"]) + " " + json.dumps(baseline["builtInfoPlistBundleIdentifier"]), flush=True)
     sys.exit(1)
 test_command = common.copy()
 test_command[test_command.index("-derivedDataPath") + 1] = str(TEST_DERIVED)
@@ -128,6 +134,8 @@ for trial in range(1, 4):
     output = run(f"native-run-{trial}.jsonl", [str(binary), "--smoke"])
     records = [json.loads(s) for s in output.splitlines() if s.startswith("{")]
     results = [r for r in records if {"total", "passed", "failed", "skipped"} <= r.keys()]
+    if [r["bundleIdentifier"] for r in records if "bundleIdentifier" in r] != [BUNDLE_IDENTIFIERS["WeavePivot"]]:
+        print("Running app reported an unexpected bundle identifier.", flush=True); sys.exit(1)
     if len(results) != 1 or not results[0]["total"] or results[0]["passed"] != results[0]["total"] or results[0]["failed"] or results[0]["skipped"]:
         print("Native result rejected: " + json.dumps(results), flush=True); sys.exit(1)
     trials.extend(results); samples.extend(r for r in records if "idleSample" in r)

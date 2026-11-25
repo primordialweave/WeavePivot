@@ -1,14 +1,16 @@
 import AppKit
-import SwiftUI
+import Observation
 
 /// Composition/lifecycle only. No feature/PoC/data/permission adapter is imported.
 @MainActor
-final class ApplicationController: NSObject, ObservableObject {
-    @Published private(set) var state = ShellState()
+@Observable
+final class ApplicationController: NSObject {
+    /// The only property the SwiftUI shell views observe.
+    private(set) var state = ShellState()
     let automated: Bool
-    var exitCode: Int32 = 0
-    lazy var windows = ShellWindowController(controller: self)
-    lazy var menus = ShellMenuController(controller: self)
+    @ObservationIgnored var exitCode: Int32 = 0
+    @ObservationIgnored lazy var windows = ShellWindowController(controller: self)
+    @ObservationIgnored lazy var menus = ShellMenuController(controller: self)
 
     init(automated: Bool) { self.automated = automated; super.init() }
 

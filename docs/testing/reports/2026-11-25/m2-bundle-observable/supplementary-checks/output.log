@@ -1,0 +1,23 @@
+P1  The migrated shell as it is in the working tree (expected: pass, 27 of 27)
+    {"changedBytes":3940,"milliseconds":380.05300000077114,"rendering":"hub-view-follows-language"}
+    {"changedBytes":2820,"milliseconds":30.725541670108214,"rendering":"settings-view-follows-language"}
+    {"failed":0,"passed":27,"skipped":0,"total":27}
+  -> exit 0, as expected (pass)
+N1  Observation broken: the observed 'state' property marked @ObservationIgnored (expected: fail, only the two view checks)
+    {"changedBytes":0,"milliseconds":2015.9870833304012,"rendering":"hub-view-follows-language"}
+    {"check":"hub-view-follows-language","status":"fail"}
+    {"changedBytes":0,"milliseconds":2000.9817083337111,"rendering":"settings-view-follows-language"}
+    {"check":"settings-view-follows-language","status":"fail"}
+    {"failed":2,"passed":25,"skipped":0,"total":27}
+  -> exit 1, as expected (fail)
+N2  verify-m0.py with the Debug app identifier put back to the M0 one (expected: fail before any build)
+    Project baseline rejected (deployment target, Swift language mode or bundle identifier): Debug/WeavePivot
+  -> exit 1, as expected (fail)
+    build log written: no
+N3  verify-m0.py with the tests identifier changed in Release only (expected: fail before any build)
+    Project baseline rejected (deployment target, Swift language mode or bundle identifier): Release/WeavePivotTests
+  -> exit 1, as expected (fail)
+working tree sources unchanged by this script: yes
+leftover WeavePivot processes: 0
+steps: 4, unexpected: 0
+exit code: 0

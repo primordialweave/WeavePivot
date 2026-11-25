@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct ShellHubView: View {
-    @ObservedObject var controller: ApplicationController
+    let controller: ApplicationController
     var body: some View {
         VStack(spacing: 24) {
             Spacer()
@@ -16,7 +16,7 @@ struct ShellHubView: View {
 }
 
 struct ShellSettingsView: View {
-    @ObservedObject var controller: ApplicationController
+    let controller: ApplicationController
     var body: some View {
         Form {
             Picker(controller.text("settings.language"), selection: Binding(

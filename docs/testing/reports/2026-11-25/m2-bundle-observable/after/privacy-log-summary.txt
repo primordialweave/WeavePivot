@@ -1,0 +1,5 @@
+privacy log 2026-11-25 12:54:05 to 2026-11-25 12:54:58
+TCC lines naming the app: 56
+Accessibility lines naming the app: 0
+ScreenCapture lines naming the app: 0
+connections from the app to the accessibility prompt service: 0

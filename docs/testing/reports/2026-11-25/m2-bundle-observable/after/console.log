@@ -1,0 +1,14 @@
+build.log: exit=0
+tests.log: exit=0
+signature.log: exit=0
+entitlements.log: exit=0
+native-run-1.jsonl: exit=0
+Native trial 1: {"failed": 0, "passed": 27, "skipped": 0, "total": 27}
+native-run-2.jsonl: exit=0
+Native trial 2: {"failed": 0, "passed": 27, "skipped": 0, "total": 27}
+native-run-3.jsonl: exit=0
+Native trial 3: {"failed": 0, "passed": 27, "skipped": 0, "total": 27}
+Expected negative control exit1. Xcode/native evidence saved.
+VERIFY_EXIT=0
+leftover WeavePivot processes: 0
+finished 2026-11-25 12:54:57 CST

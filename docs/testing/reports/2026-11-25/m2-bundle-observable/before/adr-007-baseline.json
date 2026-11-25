@@ -1,0 +1,50 @@
+{
+  "required": {
+    "MACOSX_DEPLOYMENT_TARGET": "26.0",
+    "swiftLanguageMode": "6"
+  },
+  "buildSettings": {
+    "Debug": {
+      "WeavePivot": {
+        "MACOSX_DEPLOYMENT_TARGET": "26.0",
+        "SWIFT_VERSION": "6.0",
+        "PRODUCT_BUNDLE_IDENTIFIER": "local.weavepivot.development",
+        "CODE_SIGN_IDENTITY": "-"
+      },
+      "WeavePivotTests": {
+        "MACOSX_DEPLOYMENT_TARGET": "26.0",
+        "SWIFT_VERSION": "6.0",
+        "PRODUCT_BUNDLE_IDENTIFIER": "local.weavepivot.development.tests",
+        "CODE_SIGN_IDENTITY": "-"
+      }
+    },
+    "Release": {
+      "WeavePivot": {
+        "MACOSX_DEPLOYMENT_TARGET": "26.0",
+        "SWIFT_VERSION": "6.0",
+        "PRODUCT_BUNDLE_IDENTIFIER": "local.weavepivot.development",
+        "CODE_SIGN_IDENTITY": "-"
+      },
+      "WeavePivotTests": {
+        "MACOSX_DEPLOYMENT_TARGET": "26.0",
+        "SWIFT_VERSION": "6.0",
+        "PRODUCT_BUNDLE_IDENTIFIER": "local.weavepivot.development.tests",
+        "CODE_SIGN_IDENTITY": "-"
+      }
+    }
+  },
+  "swiftVersionFlagsInBuildLog": [
+    "6"
+  ],
+  "binaryMinimumOS": {
+    "WeavePivot": [
+      "26.0"
+    ],
+    "WeavePivot.debug.dylib": [
+      "26.0"
+    ],
+    "__preview.dylib": [
+      "26.0"
+    ]
+  }
+}
