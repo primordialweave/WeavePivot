@@ -7,35 +7,54 @@ import Observation
 final class ApplicationController: NSObject {
     /// The only property the SwiftUI shell views observe for shell lifecycle & language.
     private(set) var state = ShellState()
+    private(set) var disabledPluginIDs: Set<String> = []
     let automated: Bool
     @ObservationIgnored var exitCode: Int32 = 0
-    @ObservationIgnored let pluginRegistry = PluginRegistry()
+    @ObservationIgnored lazy var pluginRegistry = PluginRegistry()
     @ObservationIgnored let taskEngine = TaskEngine()
+    @ObservationIgnored lazy var thumbnailService = ThumbnailService(
+        mode: automated ? .memoryOnly : .persistent(cacheDirectory: ThumbnailService.defaultCacheDirectory())
+    )
+    @ObservationIgnored lazy var settingsStore = SettingsStore(
+        mode: automated ? .ephemeral : .persistent(fileURL: SettingsStore.defaultFileURL())
+    )
     @ObservationIgnored lazy var windows = ShellWindowController(controller: self)
     @ObservationIgnored lazy var menus = ShellMenuController(controller: self)
 
     @ObservationIgnored lazy var clipboardStore: ClipboardStore = {
         do {
+            let savedSettings = settingsStore.current.userSettings
             if automated {
                 let isolatedBoard = NSPasteboard(
                     name: NSPasteboard.Name("com.willxue.pw.weavepivot.smoke.\(ProcessInfo.processInfo.processIdentifier)")
                 )
-                return try ClipboardStore.makeDefault(memoryOnly: true, board: isolatedBoard)
+                return try ClipboardStore.makeDefault(
+                    memoryOnly: true,
+                    board: isolatedBoard,
+                    settings: savedSettings,
+                    thumbnailService: thumbnailService
+                )
             }
-            return try ClipboardStore.makeDefault(memoryOnly: false, board: .general)
+            return try ClipboardStore.makeDefault(
+                memoryOnly: !savedSettings.clipboardPersistenceEnabled,
+                board: .general,
+                settings: savedSettings,
+                thumbnailService: thumbnailService
+            )
         } catch {
             let blobStore = try! ManagedBlobStore(mode: .memoryOnly)
             let repo = try! SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
             let isolated = NSPasteboard(
                 name: NSPasteboard.Name("com.willxue.pw.weavepivot.fallback.\(ProcessInfo.processInfo.processIdentifier)")
             )
-            return ClipboardStore(repository: repo, broker: PasteboardBroker(board: isolated))
+            return ClipboardStore(repository: repo, broker: PasteboardBroker(board: isolated), thumbnailService: thumbnailService)
         }
     }()
 
     @ObservationIgnored lazy var deskStore = DeskStore(
         repository: clipboardStore.repository,
         taskEngine: taskEngine,
+        thumbnailService: thumbnailService,
         localize: { [weak self] key in self?.text(key) ?? key }
     )
 
@@ -44,6 +63,7 @@ final class ApplicationController: NSObject {
             let noOp = NoOpAutomatedCaptureBroker()
             return CaptureCoordinator(
                 repository: clipboardStore.repository,
+                taskEngine: taskEngine,
                 permissionProvider: noOp,
                 capturer: noOp,
                 localize: { [weak self] key in self?.text(key) ?? key }
@@ -51,6 +71,7 @@ final class ApplicationController: NSObject {
         }
         return CaptureCoordinator(
             repository: clipboardStore.repository,
+            taskEngine: taskEngine,
             permissionProvider: SystemScreenCapturePermissionProvider(),
             capturer: SystemScreenCaptureBroker(),
             localize: { [weak self] key in self?.text(key) ?? key }
@@ -105,12 +126,78 @@ final class ApplicationController: NSObject {
     func text(_ key: String) -> String { ShellL10n.text(key, language: state.language) }
 
     func launch() {
+        disabledPluginIDs = settingsStore.current.disabledPluginIDs
+        deskStore.copyExternalFilesOnImport = settingsStore.current.userSettings.deskCopyExternalFilesOnImport
+        let initialLanguage = settingsStore.current.language
+        if initialLanguage != state.language {
+            _ = state.apply(.chooseLanguage(initialLanguage))
+        }
         menus.install()
         wirePluginCallbacks()
         startObservingTaskEngine()
         islandHost.install(liveMonitoring: !automated)
+        if !settingsStore.current.customShortcuts.isEmpty {
+            islandHost.applyCustomShortcuts(settingsStore.current.customShortcuts)
+        }
         Task { @MainActor [weak self] in
             await self?.activateCorePlugins()
+        }
+    }
+
+    func isPluginEnabled(_ pluginID: String) -> Bool {
+        if pluginID == DeskPlugin.pluginID { return true }
+        return !disabledPluginIDs.contains(pluginID)
+    }
+
+    func setPluginEnabled(_ enabled: Bool, pluginID: String) async {
+        guard pluginID != DeskPlugin.pluginID else { return }
+        if enabled {
+            disabledPluginIDs.remove(pluginID)
+        } else {
+            disabledPluginIDs.insert(pluginID)
+        }
+        let updatedDisabled = disabledPluginIDs
+        _ = try? settingsStore.update { prefs in
+            prefs.disabledPluginIDs = updatedDisabled
+        }
+        do {
+            try await pluginRegistry.setEnabled(enabled, id: pluginID)
+        } catch {
+            // Plugin may not have been registered in an isolated unit harness.
+        }
+        menus.relabel()
+    }
+
+    func updateClipboardSettings(_ next: UserSettings) {
+        let updated = try? settingsStore.update { prefs in
+            prefs.userSettings = next
+        }
+        let effective = updated?.userSettings ?? next
+        deskStore.copyExternalFilesOnImport = effective.deskCopyExternalFilesOnImport
+        Task { @MainActor [weak self] in
+            await self?.clipboardStore.applySettings(effective)
+        }
+    }
+
+    @discardableResult
+    func rebindShortcut(_ combination: KeyCombination?, for action: GlobalShortcutAction) -> ShortcutBindingStatus {
+        let status = islandHost.rebindShortcut(combination, for: action)
+        if case .registered(let registeredCombo) = status {
+            _ = try? settingsStore.update { prefs in
+                prefs.customShortcuts[action] = registeredCombo
+            }
+        } else if status == .unassigned {
+            _ = try? settingsStore.update { prefs in
+                prefs.customShortcuts.removeValue(forKey: action)
+            }
+        }
+        return status
+    }
+
+    func resetShortcuts() {
+        islandHost.resetShortcutsToDefaults()
+        _ = try? settingsStore.update { prefs in
+            prefs.customShortcuts.removeAll()
         }
     }
 
@@ -118,6 +205,9 @@ final class ApplicationController: NSObject {
         for plugin in [deskPlugin as any WeavePlugin, clipboardPlugin, capturePlugin] {
             do {
                 try await pluginRegistry.register(plugin)
+                if plugin.manifest.canDisable && disabledPluginIDs.contains(plugin.manifest.id) {
+                    try? await pluginRegistry.deactivate(id: plugin.manifest.id, markDisabled: true)
+                }
             } catch PluginRegistryError.duplicatePluginID {
                 // Already registered.
             } catch {
@@ -145,6 +235,12 @@ final class ApplicationController: NSObject {
             case .closeHub: windows.closeHub()
             case .closeSettings: windows.closeSettings()
             case .relabel:
+                if !automated {
+                    let chosen = state.language
+                    _ = try? settingsStore.update { prefs in
+                        prefs.language = chosen
+                    }
+                }
                 menus.relabel()
                 windows.relabel()
                 islandHost.relabel()
@@ -158,7 +254,7 @@ final class ApplicationController: NSObject {
 
     @objc func toggleIsland(_ sender: Any?) { islandHost.toggleFromUserAction() }
     @objc func captureRegion(_ sender: Any?) {
-        guard !automated else { return }
+        guard !automated, isPluginEnabled(CapturePlugin.pluginID) else { return }
         _ = captureCoordinator.beginInteractiveCapture()
     }
     @objc func openHub(_ sender: Any?) { apply(.openHub) }
@@ -219,13 +315,22 @@ final class ApplicationController: NSObject {
                 await self.deskStore.replaceRepository(repo)
             }
         }
-        captureCoordinator.onAssetCollected = { [weak self] asset in
+        captureCoordinator.onAssetCollected = { [weak self] asset, region in
             guard let self else { return }
             Task { @MainActor in
                 await self.deskStore.reload()
             }
+            let centerPoint = CGPoint(x: region.globalPointsRect.midX, y: region.globalPointsRect.midY)
             self.islandHost.triggerDeliberateCollect(
                 summary: asset.defaultDisplayTitle,
+                sourcePoint: centerPoint,
+                sourceScreenID: region.displayID
+            )
+        }
+        captureCoordinator.onTextExtracted = { [weak self] _ in
+            guard let self else { return }
+            self.islandHost.triggerDeliberateCollect(
+                summary: self.text("capture.ocr.copied"),
                 sourcePoint: nil,
                 sourceScreenID: nil
             )

@@ -114,6 +114,37 @@ enum ShellSmokeHarness {
             controller.menus.item(.captureRegion)?.keyEquivalent == "6"
                 && controller.menus.item(.captureRegion)?.keyEquivalentModifierMask.contains([.shift, .command]) == true
         )
+        await controller.setPluginEnabled(false, pluginID: ClipboardPlugin.pluginID)
+        let disabledSnapshot = await controller.pluginRegistry.snapshot(id: ClipboardPlugin.pluginID)
+        await controller.setPluginEnabled(true, pluginID: ClipboardPlugin.pluginID)
+        let reenabledSnapshot = await controller.pluginRegistry.snapshot(id: ClipboardPlugin.pluginID)
+        check(
+            "plugin-disable-stops-clipboard-broker-and-reenables",
+            disabledSnapshot?.state == .disabled
+                && !controller.clipboardStore.broker.isRunning
+                && reenabledSnapshot?.state == .active
+                && controller.isPluginEnabled(ClipboardPlugin.pluginID)
+        )
+        check(
+            "brand-about-assets-bundled",
+            NSImage(named: NSImage.Name("brand-weavepivot-mark-primary")) != nil
+                && NSImage(named: NSImage.Name("brand-weavepivot-seal-vermilion")) != nil
+                && NSImage(named: NSImage.Name("brand-weavepivot-wordmark-zh")) != nil
+                && NSImage(named: NSImage.Name("brand-weavepivot-wordmark-en")) != nil
+        )
+        check("settings-store-ephemeral-in-smoke", controller.settingsStore.mode == .ephemeral)
+        check("thumbnail-service-memory-only-in-smoke", controller.thumbnailService.mode == .memoryOnly)
+        let reservedScreenshotAttempt = controller.rebindShortcut(
+            KeyCombination(keyCode: KeyCode.ansi4, modifiers: [.shift, .command]),
+            for: .captureRegion
+        )
+        let shortcutRejectedSystemConflict: Bool
+        if case .conflicted(_, .knownSystemReserved(.macOSScreenshotSelection)) = reservedScreenshotAttempt {
+            shortcutRejectedSystemConflict = true
+        } else {
+            shortcutRejectedSystemConflict = false
+        }
+        check("shortcut-conflict-protection-active", shortcutRejectedSystemConflict)
         check("launch-has-no-shell-window", NSApp.windows.filter { $0 is ShellWindow && $0.isVisible }.isEmpty)
         check("native-open-action", controller.menus.perform(.openHub))
         let firstHub = controller.windows.hub
@@ -163,7 +194,13 @@ enum ShellSmokeHarness {
         )
         await controller.deactivatePluginsForTeardown()
         let remainingActive = await controller.pluginRegistry.snapshots().filter(\.state.isActive)
-        check("quit-deactivated-plugins", remainingActive.isEmpty && !controller.clipboardStore.broker.isRunning)
+        check(
+            "quit-deactivated-plugins",
+            remainingActive.isEmpty
+                && !controller.clipboardStore.broker.isRunning
+                && controller.captureCoordinator.activePinnedWindowCount == 0
+        )
+        check("capture-pin-zero-at-teardown", controller.captureCoordinator.activePinnedWindowCount == 0)
         emit(["total": passed + failed, "passed": passed, "failed": failed, "skipped": 0])
         return failed == 0
     }

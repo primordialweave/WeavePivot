@@ -25,7 +25,9 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
     func showHub(activate: Bool) {
         guard let controller else { return }
         if hub == nil {
-            let window = ShellWindow(kind: .hub, frame: frame(width: 920, height: 600))
+            let hubFrame = frame(width: 1280, height: 800)
+            let window = ShellWindow(kind: .hub, frame: hubFrame)
+            window.minSize = NSSize(width: min(1024, hubFrame.width), height: min(640, hubFrame.height))
             window.contentView = NSHostingView(rootView: ShellHubView(controller: controller))
             window.delegate = self; window.ignoresMouseEvents = controller.automated
             hub = window
@@ -36,7 +38,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
     func showSettings(activate: Bool) {
         guard let controller else { return }
         if settings == nil {
-            let window = ShellWindow(kind: .settings, frame: frame(width: 440, height: 260))
+            let window = ShellWindow(kind: .settings, frame: frame(width: 560, height: 480))
             window.contentView = NSHostingView(rootView: ShellSettingsView(controller: controller))
             window.delegate = self; window.ignoresMouseEvents = controller.automated
             settings = window
@@ -45,7 +47,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
     }
 
     private func show(_ window: NSWindow?, activate: Bool) {
-        if activate { NSApp.activate(ignoringOtherApps: true); window?.makeKeyAndOrderFront(nil) }
+        if activate { NSApp?.activate(); window?.makeKeyAndOrderFront(nil) }
         else { window?.orderFrontRegardless() }
     }
 

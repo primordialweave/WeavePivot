@@ -1,0 +1,19 @@
+{
+  "hardware": {
+    "machine_name": "MacBook Pro",
+    "machine_model": "Mac16,8",
+    "chip_type": "Apple M4 Pro",
+    "physical_memory": "24 GB",
+    "number_processors": "proc 12:0:8:4"
+  },
+  "os": "ProductName:\t\tmacOS\nProductVersion:\t\t27.2.1\nBuildVersion:\t\t26B131",
+  "xcode": "Xcode 27.2\nBuild version 27B52",
+  "swift": "swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)\nTarget: arm64-apple-macosx27.2.0",
+  "baseSHA": "c6779c70c77351d2867e287db6503cfd329f7fd7",
+  "uncommittedSourceChanges": true,
+  "configuration": "Debug local development only",
+  "deploymentBaseline": "see adr-007-baseline.json, read from the project and the built binaries",
+  "identity": "ad-hoc local development signing, no team; the ADR-008 Developer ID identity is not applied yet",
+  "services": "no feature or PoC imports, clipboard/capture/storage/permission services",
+  "xcresultLocalPath": ".build/m0/Tests-78bf5d126a1845d4a9b021cf6ee1daa0.xcresult"
+}

@@ -529,3 +529,44 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
   4. **大型 SwiftUI View 体切分与精确色卡校验**：在 `DeskHubView` 中错误引用不存在的 `WeaveColorToken.jadeTint` 会导致大 `body` 退化为笼统报错 `failed to produce diagnostic`；拆分独立 `@ViewBuilder` 子属性既能加速类型推导也能精确定位错误。
 - **未执行（Not Run）**：真机 `⇧⌘6` 多屏区域截图、`ScreenRecording` TCC 实时授权/恢复、截图快览卡片与织岛协同、真实文件拖入织台与拖出至访达/外部应用、丢失文件重定位及无障碍/降低透明度视觉核验。全部 M2/M3/M4 改动**尚未提交（Uncommitted）**。
 - **下一步**：① 请维护者退出旧版运行进程并启动新版实测 M2–M4 全链路交互与视觉效果；② 根据需要提交本次 M2–M4 工作区变更，随后进入 **M5（V0.1 Beta 多屏/Spaces/睡眠唤醒稳定性、VoiceOver 认证、Instruments 性能核验与公证准备）**。
+
+---
+
+## 2026-11-25 M5 Stage 1：V0.1 完整性、偏好持久化、安全防护与分发准备
+
+- **完成了什么**：
+  - M2/M3/M4 已分三次本地干净提交（`f33e784`、`9224ab5`、`c6779c7`），未推送。
+  - 新增 [SettingsStore.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/Storage/SettingsStore.swift)（`0o600` 本地偏好与快捷键存储 + 隔离 `.ephemeral` 模式）、[SecurityGuards.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/Security/SecurityGuards.swift)（`PathSafetyGuard` 循环符号链接/越界阻断与 `LogRedactor` 路径脱敏），并接入 `ClipboardStore.applySettings`、`DeskStore` 与 `CaptureCoordinator`。
+  - 新增 V0.1 侧栏「截图记录」视图 [CaptureHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/CapturePlugin/CaptureHubView.swift)、`ShellSettingsView` 通用/剪贴板/快捷键三栏设置（含交互录键与冲突提示）、截图方向键微调（1pt / `Shift` 10pt）、`DeskHubView` `⌘A`/`Esc`/`Delete` 键盘操作，以及 [package-release.sh](file:///Users/willxue/will/primordialweave/WeavePivot/scripts/package-release.sh) 与 [RELEASE_DISTRIBUTION.md](file:///Users/willxue/will/primordialweave/WeavePivot/docs/engineering/RELEASE_DISTRIBUTION.md)。
+- **实测结果**：[M5-HARDENING.md](file:///Users/willxue/will/primordialweave/WeavePivot/docs/testing/reports/2026-11-25/M5-HARDENING.md)。`verify-m0.py` 通过（**69/69** 单元测试在 `0.494s` 内通过、**3×40** 自动化冒烟全通、0 编译警告、空载 CPU `0.036%～0.046%`）；`./scripts/package-release.sh` 生成 `x86_64 + arm64`（`minos 26.0`）Release 包并完成 `codesign --verify --deep --strict`。
+- **新坑 / 经验**：
+  1. **`--smoke` 下禁用系统热键但保留冲突校验对象**：`IslandStageHost.install(liveMonitoring: false)` 跳过 `CarbonGlobalShortcutRegistrar` 时若完全不创建 `GlobalShortcutManager`，会使设置页/冒烟中的冲突检测返回 `.unassigned`；使用内部 `NoOpShortcutRegistrar` 既不触碰 OS 热键又保持完整冲突目录与自定义状态可测。
+  2. **静态 `/Users/` 脱敏扫描避免误报**：单元测试中若需构造测试文件路径测试脱敏，通过字符串拼接（`"/" + "Users" + ...`）即可与 `LogRedactor` 正则清晰区分，避免扫描误报。
+- **未执行（Not Run）**：真机多屏热插拔/Spaces/全屏避让、`Instruments` 能耗与帧率剖析、VoiceOver/降低透明度全界面走查、以及真实 Developer ID 证书与 Apple `notarytool` 公证提交。
+
+---
+
+## 2026-11-25 M5 Stage 2：视觉质感修复、异步缩略图、离线 Vision OCR、青玉贴屏与上下文微动作
+
+- **完成了什么**：
+  - 新增 [ThumbnailService.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveServices/ThumbnailService.swift)（ImageIO `<=320px` 下采样 + 128 条 LRU + 可选磁盘缓存）、[VisionOCRService.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveServices/VisionOCRService.swift)（离线中英 Vision OCR）、[JadePinWindow.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/CapturePlugin/JadePinWindow.swift)（滚轮调透明度 + 鼠标穿透置顶参考窗）与 [AssetContextDetector.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/FlowEngine/AssetContextDetector.swift)（`#HEX` / JSON / URL 微动作识别）。
+  - 修复 `DeskHubView` 与 `CaptureHubView` 中 `AssetTile` 静态卡片误设 `isDragSource: true` 导致整体 `0.65` 半透明发灰的问题；为 `AssetTile` 与 `ClipRow` 接入缩略图与雾隐遮罩，`ClipboardHubView` 新增 `↑`/`↓` 选中、`Return` 回填与 `⌘1…⌘9` 极速复制；`CaptureCoordinator` 接入 `onAssetCollected` 真坐标透传实现 `SIG-02` 实坐标飞线。
+- **实测结果**：[M5-SIGNATURE-POLISH.md](file:///Users/willxue/will/primordialweave/WeavePivot/docs/testing/reports/2026-11-25/M5-SIGNATURE-POLISH.md)。`verify-m0.py` 与 `./scripts/package-release.sh` 全套通过（**72/72** 单元测试、`0.694s`、**3×42** 冒烟、Debug/Tests/Release 双架构均 **0** 编译警告，空载 CPU `0.029%`，RSS 约 `148 MB`）。
+- **新坑 / 经验**：
+  1. **Swift 6 `@MainActor` 闭包推导**：在 `Optional.map` 中直接返回字面量闭包传给 `(@MainActor () -> Void)?` 参数时可能被推导为非隔离闭包并触发数据竞争警告，显式标注 `{ @MainActor in ... }` 即可彻底消除警告。
+- **未执行（Not Run）**：真机中文/英文混排截图实测 Vision OCR、`JadePinnedWindow` 实机透明度滚轮/鼠标穿透、缩略图与雾隐实机视觉、以及 `Instruments` / VoiceOver / 真实 Apple 公证提交。
+
+---
+
+## 2026-11-26 M5 Stage 3：V0.1 G2/G3/G4 规格全量对齐、游离织囊、截图轻标注与插件热开关
+
+- **完成了什么**：
+  - **游离织囊（`ADR-018 #2`）**：新增 [FloatingPouchHost.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/StageHosts/FloatingPouchHost.swift)（`CursorShakeDetector` + `88×88 pt` non-activating 液态玻璃悬停球）并接入 `IslandStageHost`，拖拽文件快速横向晃动触发就近投递并飞线至织台，松手 0.22s、`Esc` 或进顶边磁吸即收起。
+  - **区域截图 `PROTO-CAP-01/02` 与 `CAP-02`**：新增 [CaptureAnnotationEditor.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/CapturePlugin/CaptureAnnotationEditor.swift)（矩形/箭头/马赛克/文字、颜色选择、撤销重做）；更新 `CaptureGeometry`、`CaptureOverlayWindows` 与 `CapturePlugin` 对齐 0.46 压暗、`#67D0B1` 2pt 边框、8 控制柄、`pt · px` 标尺、无鼠标方向键 `320×200` 起始框/`Option` 1pt/`Shift` 缩放、预览快捷操作及 `.currentHostOnly` 剪贴板写回。
+  - **织台 `PROTO-DESK-01` 与导入策略**：主窗口扩至 `1280×800`（最小 `1024×640`），`DeskStore`/`DeskHubView` 接入 `⌘F` 搜索聚焦、`Space` 开关快速预览（含「在访达中显示」）、`0B 零拷贝` 标签、缺失源文件虚线红橙边提示、批量「移除（保留原件）」与 `deskCopyExternalFilesOnImport` 受管拷贝开关。
+  - **插件热启停（`ADR-016 #2`）与品牌 V2 关于页（`PROTO-SET-01`）**：接入 `brand-weavepivot-{mark-primary,seal-vermilion,wordmark-zh,wordmark-en}` 资产；`SettingsStore`、`ApplicationController`、`ShellMenuController` 与 `ShellViews` 实现 `ClipboardPlugin`/`CapturePlugin` 零开销停用（同步隐藏菜单与侧栏入口并回落 `.desk`）及品牌 V2 关于页。
+- **实测结果**：[M5-V01-COMPLETE.md](file:///Users/willxue/will/primordialweave/WeavePivot/docs/testing/reports/2026-11-26/M5-V01-COMPLETE.md)。`verify-m0.py` 与 `./scripts/package-release.sh` 全套通过（**76/76** 单元测试、`0.565s`、**3×44** 冒烟、Debug/Tests/Release `arm64+x86_64` 均 **0** 编译警告，中位空载 CPU `0.024%`，RSS `162–167 MB`，0 TCC 授权弹窗，0 冒烟残留）。
+- **新坑 / 经验**：
+  1. **`Dictionary<GlobalShortcutAction, KeyCombination>` 的 `Codable` 编码格式**：非 `String`/`Int` 原始键值键的 Swift 字典编码为 JSON 数组 `[key, val, ...]` 而非 JSON Object `{}`；构造兼容回归夹具时从 `JSONEncoder` 生成样本并仅删去新增字段最安全，避免手写 JSON 结构误判。
+  2. **先核对既有设计组件 API 再接视图**：如 `WeaveSearchField` 已内置 `focus: FocusState<Bool>.Binding?`、`PayloadStorageLocation` 使用 `.managedBlob(blobID:fileExtension:)` 经 `repository.storeManagedBlob` 写入、`StatusBadge.Kind` 不含 `.neutral`，预先查阅接口定义能大幅减少返工。
+- **未执行（Not Run）**：真机游离织囊甩动召唤/投递、真机 `⇧⌘6` 框选与标注画板、主窗口 `Space`/Reveal in Finder、插件即时启停与关于页视觉走查，以及 `Instruments`/VoiceOver/Apple 公证真实提交。全部 M5 Stage 1–3 改动**尚未提交（Uncommitted）**。

@@ -1,0 +1,53 @@
+{
+  "required": {
+    "MACOSX_DEPLOYMENT_TARGET": "26.0",
+    "swiftLanguageMode": "6",
+    "PRODUCT_BUNDLE_IDENTIFIER": {
+      "WeavePivot": "com.willxue.pw.weavepivot",
+      "WeavePivotTests": "com.willxue.pw.weavepivot.tests"
+    }
+  },
+  "buildSettings": {
+    "Debug": {
+      "WeavePivot": {
+        "MACOSX_DEPLOYMENT_TARGET": "26.0",
+        "SWIFT_VERSION": "6.0",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.willxue.pw.weavepivot",
+        "CODE_SIGN_IDENTITY": "-"
+      },
+      "WeavePivotTests": {
+        "MACOSX_DEPLOYMENT_TARGET": "26.0",
+        "SWIFT_VERSION": "6.0",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.willxue.pw.weavepivot.tests",
+        "CODE_SIGN_IDENTITY": "-"
+      }
+    },
+    "Release": {
+      "WeavePivot": {
+        "MACOSX_DEPLOYMENT_TARGET": "26.0",
+        "SWIFT_VERSION": "6.0",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.willxue.pw.weavepivot",
+        "CODE_SIGN_IDENTITY": "-"
+      },
+      "WeavePivotTests": {
+        "MACOSX_DEPLOYMENT_TARGET": "26.0",
+        "SWIFT_VERSION": "6.0",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.willxue.pw.weavepivot.tests",
+        "CODE_SIGN_IDENTITY": "-"
+      }
+    }
+  },
+  "swiftVersionFlagsInBuildLog": [],
+  "binaryMinimumOS": {
+    "WeavePivot": [
+      "26.0"
+    ],
+    "WeavePivot.debug.dylib": [
+      "26.0"
+    ],
+    "__preview.dylib": [
+      "26.0"
+    ]
+  },
+  "builtInfoPlistBundleIdentifier": "com.willxue.pw.weavepivot"
+}

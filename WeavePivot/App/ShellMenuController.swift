@@ -54,6 +54,9 @@ final class ShellMenuController {
             (.quit, "app.quit", #selector(ApplicationController.quit(_:)), "q")
         ]
         for (action, key, selector, equivalent) in entries {
+            if action == .captureRegion && !controller.isPluginEnabled(CapturePlugin.pluginID) {
+                continue
+            }
             if action == .quit { menu.addItem(.separator()) }
             let item = NSMenuItem(title: controller.text(key), action: selector, keyEquivalent: equivalent)
             if action == .captureRegion {
