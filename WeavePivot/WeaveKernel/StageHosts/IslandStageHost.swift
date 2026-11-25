@@ -20,6 +20,7 @@ final class IslandStageHost {
     private(set) var rippleProgress: Double = 0
     private(set) var focusToken: UInt64 = 0
     private(set) var localizationGeneration: UInt64 = 0
+    private(set) var shortcutStatuses: [GlobalShortcutAction: ShortcutBindingStatus] = [:]
 
     var queryText: String = "" {
         didSet {
@@ -39,6 +40,7 @@ final class IslandStageHost {
     @ObservationIgnored private var shortcutManager: GlobalShortcutManager?
     @ObservationIgnored private var dragDetector = DragApproachDetector()
     @ObservationIgnored private var dragGuard = DragActivationGuard()
+    @ObservationIgnored private var shakeDetector = CursorShakeDetector()
     @ObservationIgnored private var searchSession = IslandSearchSession()
     @ObservationIgnored private var wingArbitrator = IslandWingArbitrator()
     @ObservationIgnored private var searchCatalog: [IslandSearchItem] = []
@@ -47,7 +49,26 @@ final class IslandStageHost {
     @ObservationIgnored private var completionHoldTimer: Timer?
     @ObservationIgnored private var dropGraceTimer: Timer?
     @ObservationIgnored private var policyRestoreTimer: Timer?
+    @ObservationIgnored private var pouchDismissTimer: Timer?
     @ObservationIgnored private var animationTimer: Timer?
+    @ObservationIgnored private lazy var floatingPouch = FloatingPouchHost(
+        localize: localize,
+        onFilesDropped: { [weak self] urls, dropPoint, screenID in
+            guard let self else { return }
+            self.isFloatingPouchVisible = false
+            self.pouchDismissTimer?.invalidate()
+            self.pouchDismissTimer = nil
+            self.shakeDetector.reset()
+            self.droppedInCurrentPress = true
+            self.triggerDeliberateCollect(
+                summary: urls.first?.lastPathComponent ?? self.localize("island.drop.defaultTitle"),
+                sourcePoint: dropPoint,
+                sourceScreenID: screenID
+            )
+            self.onFilesCollected(urls)
+        }
+    )
+    private(set) var isFloatingPouchVisible = false
     @ObservationIgnored private var pendingDropEnd = false
     @ObservationIgnored private var droppedInCurrentPress = false
     @ObservationIgnored private var enteredDropInCurrentPress = false
@@ -119,10 +140,10 @@ final class IslandStageHost {
         self.panel = createdPanel
         self.containerView = container
 
+        installShortcuts(useSystemRegistrar: liveMonitoring)
         guard liveMonitoring else { return }
 
         installWorkspaceAndAppObservers()
-        installShortcuts()
         pointerSampler.start { [weak self] snapshot in
             self?.handlePointerSnapshot(snapshot)
         }
@@ -130,6 +151,7 @@ final class IslandStageHost {
 
     func shutDown() {
         cancelAllTimers()
+        dismissFloatingPouch()
         pointerSampler.stop()
         removeClickOutsideMonitor()
         shortcutManager?.unregisterAll()
@@ -176,6 +198,10 @@ final class IslandStageHost {
 
     @discardableResult
     func handleEscape() -> Bool {
+        if isFloatingPouchVisible {
+            dismissFloatingPouch()
+            return true
+        }
         if context.state == .expanded && !queryText.isEmpty {
             _ = searchSession.handleEscape()
             queryText = ""
@@ -420,6 +446,24 @@ final class IslandStageHost {
             enteredDropInCurrentPress = false
         }
 
+        if snapshot.primaryButtonDown {
+            pouchDismissTimer?.invalidate()
+            pouchDismissTimer = nil
+            let dragHasFiles = dragPasteboard.types?.contains(.fileURL) == true
+            if dragHasFiles,
+               !context.isDragMagnetActive,
+               shakeDetector.ingest(CursorShakeDetector.Sample(point: snapshot.location, timestamp: snapshot.time)) {
+                let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(snapshot.location) }) ?? activeScreen()
+                floatingPouch.present(near: snapshot.location, on: targetScreen, presentsWindow: liveMonitoringEnabled)
+                isFloatingPouchVisible = floatingPouch.isVisible
+            }
+        } else {
+            shakeDetector.reset()
+            if isFloatingPouchVisible && pouchDismissTimer == nil {
+                scheduleFloatingPouchDismiss()
+            }
+        }
+
         // Hover wake & leave (suppressed while holding primary button down so drag magnet governs cleanly).
         if !snapshot.primaryButtonDown && !context.isDragMagnetActive {
             let insideHover = layout.containsInHoverZone(snapshot.location, currentlyInside: context.pointerInside)
@@ -439,6 +483,7 @@ final class IslandStageHost {
     private func handleDragSignal(_ signal: DragMagnetSignal, now: TimeInterval) {
         switch signal {
         case .approached:
+            dismissFloatingPouch()
             let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
             let selfPID = getpid()
             if dragGuard.beginApproachedDrag(frontmostPID: frontPID, selfPID: selfPID) {
@@ -702,8 +747,11 @@ final class IslandStageHost {
         )
     }
 
-    private func installShortcuts() {
-        let manager = GlobalShortcutManager(registrar: CarbonGlobalShortcutRegistrar())
+    private func installShortcuts(useSystemRegistrar: Bool) {
+        let registrar: any GlobalShortcutRegistrar = useSystemRegistrar
+            ? CarbonGlobalShortcutRegistrar()
+            : NoOpShortcutRegistrar()
+        let manager = GlobalShortcutManager(registrar: registrar)
         manager.onTrigger = { [weak self] action in
             self?.triggerShortcut(action)
         }
@@ -713,6 +761,39 @@ final class IslandStageHost {
             _ = manager.bind(alt, to: .toggleIsland)
         }
         self.shortcutManager = manager
+        self.shortcutStatuses = manager.statuses
+    }
+
+    func applyCustomShortcuts(_ custom: [GlobalShortcutAction: KeyCombination]) {
+        guard let shortcutManager else { return }
+        shortcutManager.resetToDefaults()
+        if case .conflicted = shortcutManager.status(for: .toggleIsland),
+           custom[.toggleIsland] == nil,
+           let alt = GlobalShortcutAction.toggleIsland.suggestedAlternative {
+            _ = shortcutManager.bind(alt, to: .toggleIsland)
+        }
+        for (action, combo) in custom {
+            _ = shortcutManager.bind(combo, to: action)
+        }
+        shortcutStatuses = shortcutManager.statuses
+    }
+
+    @discardableResult
+    func rebindShortcut(_ combination: KeyCombination?, for action: GlobalShortcutAction) -> ShortcutBindingStatus {
+        guard let shortcutManager else { return .unassigned }
+        let status = shortcutManager.bind(combination, to: action)
+        shortcutStatuses = shortcutManager.statuses
+        return status
+    }
+
+    func resetShortcutsToDefaults() {
+        guard let shortcutManager else { return }
+        shortcutManager.resetToDefaults()
+        if case .conflicted = shortcutManager.status(for: .toggleIsland),
+           let alt = GlobalShortcutAction.toggleIsland.suggestedAlternative {
+            _ = shortcutManager.bind(alt, to: .toggleIsland)
+        }
+        shortcutStatuses = shortcutManager.statuses
     }
 
     private func installClickOutsideMonitorIfNeeded() {
@@ -744,8 +825,30 @@ final class IslandStageHost {
         dropGraceTimer = nil
         policyRestoreTimer?.invalidate()
         policyRestoreTimer = nil
+        pouchDismissTimer?.invalidate()
+        pouchDismissTimer = nil
         animationTimer?.invalidate()
         animationTimer = nil
+    }
+
+    private func scheduleFloatingPouchDismiss() {
+        pouchDismissTimer?.invalidate()
+        pouchDismissTimer = Timer(timeInterval: 0.22, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.dismissFloatingPouch()
+            }
+        }
+        if let pouchDismissTimer {
+            RunLoop.main.add(pouchDismissTimer, forMode: .common)
+        }
+    }
+
+    private func dismissFloatingPouch() {
+        pouchDismissTimer?.invalidate()
+        pouchDismissTimer = nil
+        shakeDetector.reset()
+        floatingPouch.dismiss()
+        isFloatingPouchVisible = false
     }
 
     private func refreshAccessibilityFlags() {
@@ -795,4 +898,26 @@ final class IslandStageHost {
         )
         return IslandLayoutEngine.layout(state: state, on: fallbackScreen)!
     }
+}
+
+@MainActor
+private final class NoOpShortcutRegistrar: GlobalShortcutRegistrar {
+    private var nextID: UInt32 = 1
+
+    func register(
+        combination: KeyCombination,
+        handler: @escaping @MainActor () -> Void
+    ) -> GlobalShortcutRegistrationResult {
+        _ = combination
+        _ = handler
+        let token = GlobalShortcutRegistrationToken(id: nextID)
+        nextID &+= 1
+        return .registered(token)
+    }
+
+    func unregister(token: GlobalShortcutRegistrationToken) {
+        _ = token
+    }
+
+    func unregisterAll() {}
 }
