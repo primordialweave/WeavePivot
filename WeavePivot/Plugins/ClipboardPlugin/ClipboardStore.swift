@@ -39,9 +39,12 @@ public final class ClipboardStore {
     public private(set) var isMemoryOnly: Bool
     public private(set) var mistEnabled = false
     public private(set) var lastErrorSummary: String?
+    public private(set) var thumbnails: [UUID: NSImage] = [:]
 
     @ObservationIgnored public let persistentDatabaseURL: URL?
     @ObservationIgnored public let persistentBlobsURL: URL?
+    @ObservationIgnored public let thumbnailService: ThumbnailService?
+    @ObservationIgnored private var thumbnailLoadsInFlight: Set<UUID> = []
     @ObservationIgnored public var onSearchCatalogUpdated: (@MainActor ([IslandSearchItem]) -> Void)?
     @ObservationIgnored public var onWingClaimChanged: (@MainActor (IslandWingClaim?) -> Void)?
     @ObservationIgnored public var onDeliberateCollect: (@MainActor (String) -> Void)?
@@ -52,20 +55,23 @@ public final class ClipboardStore {
         broker: PasteboardBroker,
         settings: UserSettings = .defaults,
         persistentDatabaseURL: URL? = nil,
-        persistentBlobsURL: URL? = nil
+        persistentBlobsURL: URL? = nil,
+        thumbnailService: ThumbnailService? = nil
     ) {
         self.repository = repository
         self.broker = broker
         self.settings = settings
         self.persistentDatabaseURL = persistentDatabaseURL
         self.persistentBlobsURL = persistentBlobsURL
+        self.thumbnailService = thumbnailService
         self.isMemoryOnly = (repository.mode == .memoryOnly)
     }
 
     public static func makeDefault(
         memoryOnly: Bool,
         board: NSPasteboard = .general,
-        settings: UserSettings = .defaults
+        settings: UserSettings = .defaults,
+        thumbnailService: ThumbnailService? = nil
     ) throws -> ClipboardStore {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
@@ -95,8 +101,28 @@ public final class ClipboardStore {
             broker: broker,
             settings: effectiveSettings,
             persistentDatabaseURL: dbURL,
-            persistentBlobsURL: blobsURL
+            persistentBlobsURL: blobsURL,
+            thumbnailService: thumbnailService
         )
+    }
+
+    public func ensureThumbnail(for asset: WeaveAsset) {
+        guard asset.kind == .image,
+              let thumbnailService,
+              thumbnails[asset.id] == nil,
+              !thumbnailLoadsInFlight.contains(asset.id) else {
+            return
+        }
+        thumbnailLoadsInFlight.insert(asset.id)
+        let repo = repository
+        Task { @MainActor [weak self] in
+            let data = await thumbnailService.thumbnailData(for: asset, repository: repo)
+            guard let self else { return }
+            self.thumbnailLoadsInFlight.remove(asset.id)
+            if let data, let image = NSImage(data: data) {
+                self.thumbnails[asset.id] = image
+            }
+        }
     }
 
     public func startMonitoring() {
@@ -245,6 +271,18 @@ public final class ClipboardStore {
         return await copyBack(target)
     }
 
+    /// Writes transformed text (e.g. formatted JSON or SwiftUI color snippet) through the isolated pasteboard broker.
+    @discardableResult
+    public func copyText(_ text: String) -> Bool {
+        let ephemeral = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText(text),
+            contentFingerprint: "ephemeral-copy"
+        )
+        return broker.writeBack(asset: ephemeral, blobData: nil, currentHostOnly: true)
+    }
+
     public func togglePin(_ asset: WeaveAsset) async {
         _ = try? await repository.setPinned(id: asset.id, pinned: !asset.isPinned)
         await reload()
@@ -257,11 +295,13 @@ public final class ClipboardStore {
     }
 
     public func remove(_ asset: WeaveAsset) async {
+        thumbnails.removeValue(forKey: asset.id)
         try? await repository.remove(ids: [asset.id])
         await reload()
     }
 
     public func clearClipboardHistory() async {
+        thumbnails.removeAll()
         try? await repository.clearClipboardHistory()
         broker.suppressCurrent()
         await reload()
@@ -291,6 +331,17 @@ public final class ClipboardStore {
 
     public func setMistEnabled(_ enabled: Bool) {
         mistEnabled = enabled
+    }
+
+    /// Applies updated persisted `UserSettings` (retention limits, excluded apps, persistence toggle).
+    public func applySettings(_ next: UserSettings) async {
+        settings = next
+        broker.excludedBundleIDs = next.excludedClipboardBundleIDs
+        if next.clipboardPersistenceEnabled == isMemoryOnly {
+            await setMemoryOnly(!next.clipboardPersistenceEnabled)
+        }
+        _ = try? await repository.enforceRetention(settings: next)
+        await reload()
     }
 
     public func setMemoryOnly(_ enabled: Bool) async {

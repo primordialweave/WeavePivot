@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import ImageIO
 import Observation
 import UniformTypeIdentifiers
 
@@ -17,44 +18,64 @@ public final class CaptureCoordinator {
     public private(set) var lastErrorMessage: String?
 
     @ObservationIgnored public private(set) var repository: SQLiteAssetRepository
+    @ObservationIgnored public let taskEngine: TaskEngine
     @ObservationIgnored public let permissionProvider: any ScreenCapturePermissionProviding
     @ObservationIgnored public let capturer: any ScreenRegionCapturing
+    @ObservationIgnored public let textRecognizer: any TextRecognizing
     @ObservationIgnored private let pasteboardWriter: @MainActor (Data, CGImage) -> Void
+    @ObservationIgnored private let textPasteboardWriter: @MainActor (String) -> Void
     @ObservationIgnored private let localize: (String) -> String
     @ObservationIgnored private let presentsOverlays: Bool
-    @ObservationIgnored public var onAssetCollected: (@MainActor (WeaveAsset) -> Void)?
+    @ObservationIgnored public var onAssetCollected: (@MainActor (WeaveAsset, CaptureRegion) -> Void)?
+    @ObservationIgnored public var onTextExtracted: (@MainActor (String) -> Void)?
 
     @ObservationIgnored private var isSelectionOverlayActive = false
     @ObservationIgnored private var isPreviewOverlayActive = false
+    @ObservationIgnored private var isAnnotationOverlayActive = false
     @ObservationIgnored private var isPermissionOverlayActive = false
     @ObservationIgnored private var selectionWindows: [CaptureSelectionWindow] = []
     @ObservationIgnored private var previewPanel: CapturePreviewPanel?
+    @ObservationIgnored private var annotationWindow: CaptureAnnotationWindow?
     @ObservationIgnored private var permissionWindow: CapturePermissionWindow?
+    @ObservationIgnored private var pinnedWindows: [UUID: JadePinnedWindow] = [:]
+    @ObservationIgnored private var headlessPinCount: Int = 0
     @ObservationIgnored private var escapeMonitor: Any?
 
     public init(
         repository: SQLiteAssetRepository,
+        taskEngine: TaskEngine = TaskEngine(),
         permissionProvider: any ScreenCapturePermissionProviding = SystemScreenCapturePermissionProvider(),
         capturer: any ScreenRegionCapturing = SystemScreenCaptureBroker(),
+        textRecognizer: any TextRecognizing = AppleVisionOCRService(),
         pasteboardWriter: @escaping @MainActor (Data, CGImage) -> Void = CaptureCoordinator.defaultPasteboardWrite,
+        textPasteboardWriter: @escaping @MainActor (String) -> Void = CaptureCoordinator.defaultTextPasteboardWrite,
         localize: @escaping (String) -> String = { $0 },
         presentsOverlays: Bool = true
     ) {
         self.repository = repository
+        self.taskEngine = taskEngine
         self.permissionProvider = permissionProvider
         self.capturer = capturer
+        self.textRecognizer = textRecognizer
         self.pasteboardWriter = pasteboardWriter
+        self.textPasteboardWriter = textPasteboardWriter
         self.localize = localize
         self.presentsOverlays = presentsOverlays
         self.permissionState = permissionProvider.currentPermissionState()
     }
 
+    public var activePinnedWindowCount: Int {
+        max(pinnedWindows.count, headlessPinCount)
+    }
+
     public var hasActiveOverlays: Bool {
         isSelectionOverlayActive
             || isPreviewOverlayActive
+            || isAnnotationOverlayActive
             || isPermissionOverlayActive
             || !selectionWindows.isEmpty
             || previewPanel != nil
+            || annotationWindow != nil
             || permissionWindow != nil
     }
 
@@ -120,8 +141,8 @@ public final class CaptureCoordinator {
                 session.finishCapture(region)
                 presentPreviewPanel(output)
             } catch {
-                lastErrorMessage = error.localizedDescription
-                session.failCapture(error.localizedDescription)
+                lastErrorMessage = LogRedactor.redact(error.localizedDescription)
+                session.failCapture(LogRedactor.redact(error.localizedDescription))
             }
         }
     }
@@ -156,7 +177,7 @@ public final class CaptureCoordinator {
                 dismissPreviewPanel()
                 session.cancelOrDismiss()
             } catch {
-                lastErrorMessage = error.localizedDescription
+                lastErrorMessage = LogRedactor.redact(error.localizedDescription)
             }
         }
     }
@@ -199,13 +220,67 @@ public final class CaptureCoordinator {
                 searchText: "\(title) screenshot capture png"
             )
             lastCollectedAssetID = stored.id
-            onAssetCollected?(stored)
+            onAssetCollected?(stored, output.region)
             return stored
         } catch {
-            lastErrorMessage = error.localizedDescription
-            session.failCapture(error.localizedDescription)
+            lastErrorMessage = LogRedactor.redact(error.localizedDescription)
+            session.failCapture(LogRedactor.redact(error.localizedDescription))
             return nil
         }
+    }
+
+    /// Runs offline Apple Vision OCR on `lastOutput` via `TaskEngine` (`CAP-02`, `TC-CAP-04`).
+    @discardableResult
+    public func extractTextFromLastCapture() async -> UUID? {
+        guard let output = lastOutput else { return nil }
+        dismissPreviewPanel()
+        session.cancelOrDismiss()
+        return await runOCRTask(cgImage: output.cgImage, inputAssetIDs: [])
+    }
+
+    /// Runs offline Apple Vision OCR on a stored captured image asset via `TaskEngine`.
+    @discardableResult
+    public func extractText(from asset: WeaveAsset) async -> UUID? {
+        guard asset.kind == .image,
+              case .managedBlob(let blobID, let ext) = asset.payloadLocation,
+              let data = try? await repository.readManagedBlob(id: blobID, fileExtension: ext),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return nil
+        }
+        return await runOCRTask(cgImage: cgImage, inputAssetIDs: [asset.id])
+    }
+
+    /// Pins the most recent screenshot as an always-on-top Jade Pinning reference (`ADR-018 #4`).
+    public func pinLastCaptureToScreen() {
+        guard let output = lastOutput else { return }
+        let image = NSImage(
+            cgImage: output.cgImage,
+            size: NSSize(width: output.region.pixelWidth, height: output.region.pixelHeight)
+        )
+        dismissPreviewPanel()
+        session.cancelOrDismiss()
+        presentPinnedWindow(image: image)
+    }
+
+    /// Pins a stored Desk/Captures image asset as a Jade Pinning reference window.
+    public func pinAssetToScreen(_ asset: WeaveAsset) async {
+        guard asset.kind == .image,
+              case .managedBlob(let blobID, let ext) = asset.payloadLocation,
+              let data = try? await repository.readManagedBlob(id: blobID, fileExtension: ext),
+              let image = NSImage(data: data) else {
+            return
+        }
+        presentPinnedWindow(image: image)
+    }
+
+    public func closeAllPinnedWindows() {
+        headlessPinCount = 0
+        for window in pinnedWindows.values {
+            window.orderOut(nil)
+            window.close()
+        }
+        pinnedWindows.removeAll()
     }
 
     public func cancelOrDismiss() {
@@ -218,8 +293,41 @@ public final class CaptureCoordinator {
 
     public func shutDown() {
         dismissAllOverlays(resetSession: true)
+        closeAllPinnedWindows()
         lastOutput = nil
         lastErrorMessage = nil
+    }
+
+    private func runOCRTask(cgImage: CGImage, inputAssetIDs: [UUID]) async -> UUID {
+        let recognizer = textRecognizer
+        let writer = textPasteboardWriter
+        let callback = onTextExtracted
+        return await taskEngine.run(TaskSubmission(kind: "capture.ocr", inputAssetIDs: inputAssetIDs, isCancellable: true)) { _, report in
+            await report(0.2)
+            let text = try await recognizer.recognizeText(in: cgImage, languages: ["zh-Hans", "zh-Hant", "en-US"])
+            try Task.checkCancellation()
+            await MainActor.run {
+                writer(text)
+                callback?(text)
+            }
+            await report(1.0)
+            return []
+        }
+    }
+
+    private func presentPinnedWindow(image: NSImage) {
+        let pinID = UUID()
+        headlessPinCount += 1
+        guard presentsOverlays, NSApp != nil else { return }
+        let window = JadePinnedWindow(image: image) { [weak self] in
+            guard let self else { return }
+            self.pinnedWindows[pinID]?.orderOut(nil)
+            self.pinnedWindows[pinID]?.close()
+            self.pinnedWindows.removeValue(forKey: pinID)
+            self.headlessPinCount = max(0, self.headlessPinCount - 1)
+        }
+        pinnedWindows[pinID] = window
+        window.orderFrontRegardless()
     }
 
     // MARK: - Window Helpers
@@ -253,7 +361,7 @@ public final class CaptureCoordinator {
         for screen in screens {
             let window = CaptureSelectionWindow(
                 screen: screen,
-                badgeFormatter: { w, h in "\(w) × \(h) px" },
+                badgeFormatter: { ptW, ptH, pxW, pxH in "\(ptW) × \(ptH) pt · \(pxW) × \(pxH) px" },
                 onComplete: { [weak self] globalRect in
                     guard let self else { return }
                     Task {
@@ -285,6 +393,18 @@ public final class CaptureCoordinator {
             onSave: { [weak self] in
                 self?.presentSavePanelForLastCapture()
             },
+            onAnnotate: { [weak self] in
+                self?.presentAnnotationEditorForLastCapture()
+            },
+            onExtractText: { [weak self] in
+                guard let self else { return }
+                Task { @MainActor in
+                    _ = await self.extractTextFromLastCapture()
+                }
+            },
+            onPin: { [weak self] in
+                self?.pinLastCaptureToScreen()
+            },
             onCollectToDesk: { [weak self] in
                 guard let self else { return }
                 Task { @MainActor in
@@ -297,6 +417,35 @@ public final class CaptureCoordinator {
         )
         previewPanel = panel
         panel.orderFrontRegardless()
+    }
+
+    public func presentAnnotationEditorForLastCapture() {
+        guard let output = lastOutput else { return }
+        dismissPreviewPanel()
+        dismissAnnotationWindow()
+        isAnnotationOverlayActive = true
+        guard presentsOverlays, NSApp != nil else { return }
+
+        let editor = CaptureAnnotationWindow(
+            output: output,
+            localize: localize,
+            onCommit: { [weak self] updated in
+                guard let self else { return }
+                self.lastOutput = updated
+                self.dismissAnnotationWindow()
+                self.presentPreviewPanel(updated)
+            },
+            onCancel: { [weak self] in
+                guard let self else { return }
+                self.dismissAnnotationWindow()
+                if let current = self.lastOutput {
+                    self.presentPreviewPanel(current)
+                }
+            }
+        )
+        annotationWindow = editor
+        editor.makeKeyAndOrderFront(nil)
+        NSApp?.activate()
     }
 
     private func presentPermissionExplainer(for state: PermissionState) {
@@ -328,6 +477,7 @@ public final class CaptureCoordinator {
     private func dismissAllOverlays(resetSession: Bool) {
         dismissSelectionOverlays()
         dismissPreviewPanel()
+        dismissAnnotationWindow()
         dismissPermissionWindow()
         if resetSession {
             session.cancelOrDismiss()
@@ -354,6 +504,13 @@ public final class CaptureCoordinator {
         previewPanel = nil
     }
 
+    private func dismissAnnotationWindow() {
+        isAnnotationOverlayActive = false
+        annotationWindow?.orderOut(nil)
+        annotationWindow?.close()
+        annotationWindow = nil
+    }
+
     private func dismissPermissionWindow() {
         isPermissionOverlayActive = false
         permissionWindow?.orderOut(nil)
@@ -363,7 +520,7 @@ public final class CaptureCoordinator {
 
     public static func defaultPasteboardWrite(pngData: Data, cgImage: CGImage) {
         let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
+        pasteboard.prepareForNewContents(with: [.currentHostOnly])
         let item = NSPasteboardItem()
         item.setData(pngData, forType: .png)
         let rep = NSBitmapImageRep(cgImage: cgImage)
@@ -371,6 +528,12 @@ public final class CaptureCoordinator {
             item.setData(tiff, forType: .tiff)
         }
         pasteboard.writeObjects([item])
+    }
+
+    public static func defaultTextPasteboardWrite(_ text: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.prepareForNewContents(with: [.currentHostOnly])
+        pasteboard.setString(text, forType: .string)
     }
 }
 

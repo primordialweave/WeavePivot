@@ -62,6 +62,30 @@ public enum CaptureSelectionGeometry {
         )
     }
 
+    /// Shifts a selection rectangle by `(dx, dy)` while clamping cleanly within `bounds` without changing size.
+    public static func nudged(rect: CGRect, dx: CGFloat, dy: CGFloat, within bounds: CGRect) -> CGRect {
+        let normalized = rect.standardized
+        let clampedWidth = min(normalized.width, max(0, bounds.width))
+        let clampedHeight = min(normalized.height, max(0, bounds.height))
+        let maxX = max(bounds.minX, bounds.maxX - clampedWidth)
+        let maxY = max(bounds.minY, bounds.maxY - clampedHeight)
+        let nextX = min(max(bounds.minX, normalized.minX + dx), maxX)
+        let nextY = min(max(bounds.minY, normalized.minY + dy), maxY)
+        return CGRect(x: nextX, y: nextY, width: clampedWidth, height: clampedHeight)
+    }
+
+    /// Resizes a selection rectangle by `(dw, dh)` from its origin while clamping within `bounds` and `minimumSelectionPoints`.
+    public static func resized(rect: CGRect, dw: CGFloat, dh: CGFloat, within bounds: CGRect) -> CGRect {
+        let normalized = rect.standardized
+        let originX = min(max(bounds.minX, normalized.minX), max(bounds.minX, bounds.maxX - minimumSelectionPoints))
+        let originY = min(max(bounds.minY, normalized.minY), max(bounds.minY, bounds.maxY - minimumSelectionPoints))
+        let maxW = max(minimumSelectionPoints, bounds.maxX - originX)
+        let maxH = max(minimumSelectionPoints, bounds.maxY - originY)
+        let nextW = min(max(minimumSelectionPoints, normalized.width + dw), maxW)
+        let nextH = min(max(minimumSelectionPoints, normalized.height + dh), maxH)
+        return CGRect(x: originX, y: originY, width: nextW, height: nextH)
+    }
+
     public static func resolveRegion(
         globalRect: CGRect,
         displays: [CaptureDisplayGeometry],

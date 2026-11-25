@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 public enum ClipboardFilterChip: Hashable, Sendable {
@@ -12,6 +13,7 @@ public struct ClipboardHubView: View {
     let localize: (String) -> String
 
     @State private var showingClearConfirm = false
+    @State private var selectedIndex: Int = 0
 
     public init(store: ClipboardStore, localize: @escaping (String) -> String) {
         self.store = store
@@ -68,22 +70,8 @@ public struct ClipboardHubView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                        ForEach(store.items) { asset in
-                            ClipRow(
-                                model: ClipRowModel(
-                                    id: asset.id,
-                                    kind: asset.kind,
-                                    summary: asset.defaultDisplayTitle,
-                                    relativeTimeText: ClipboardStore.relativeTimeLabel(for: asset.updatedAt),
-                                    sizeText: ClipboardStore.formattedByteCount(asset.byteCount),
-                                    isPinned: asset.isPinned,
-                                    mistEnabled: store.mistEnabled
-                                ),
-                                onCopy: { Task { await store.copyBack(asset) } },
-                                onTogglePin: { Task { await store.togglePin(asset) } },
-                                onSendToDesk: { Task { await store.promoteToDesk(asset) } },
-                                onDelete: { Task { await store.remove(asset) } }
-                            )
+                        ForEach(Array(store.items.enumerated()), id: \.element.id) { index, asset in
+                            clipRow(for: asset, index: index)
                         }
                     }
                     .padding(.vertical, CGFloat(WeaveSpacing.xxs.rawValue))
@@ -92,6 +80,44 @@ public struct ClipboardHubView: View {
         }
         .padding(CGFloat(WeaveSpacing.lg.rawValue))
         .background(WeaveColorToken.surfaceCanvas.color)
+        .onKeyPress(.upArrow) {
+            guard !store.items.isEmpty else { return .ignored }
+            selectedIndex = max(0, selectedIndex - 1)
+            return .handled
+        }
+        .onKeyPress(.downArrow) {
+            guard !store.items.isEmpty else { return .ignored }
+            selectedIndex = min(store.items.count - 1, selectedIndex + 1)
+            return .handled
+        }
+        .onKeyPress(.return) {
+            guard !store.items.isEmpty else { return .ignored }
+            let safeIndex = min(max(0, selectedIndex), store.items.count - 1)
+            let chosen = store.items[safeIndex]
+            Task { await store.copyBack(chosen) }
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "123456789")) { press in
+            guard press.modifiers.contains(.command),
+                  let firstChar = press.characters.first,
+                  let num = Int(String(firstChar)),
+                  (1...9).contains(num) else {
+                return .ignored
+            }
+            let idx = num - 1
+            guard idx < store.items.count else { return .ignored }
+            selectedIndex = idx
+            let chosen = store.items[idx]
+            Task { await store.copyBack(chosen) }
+            return .handled
+        }
+        .onChange(of: store.items.count) { _, newCount in
+            if newCount == 0 {
+                selectedIndex = 0
+            } else if selectedIndex >= newCount {
+                selectedIndex = newCount - 1
+            }
+        }
         .sheet(isPresented: $showingClearConfirm) {
             ConfirmSheet(
                 model: ConfirmSheetModel(
@@ -108,6 +134,59 @@ public struct ClipboardHubView: View {
                 }
             )
             .padding(CGFloat(WeaveSpacing.md.rawValue))
+        }
+    }
+
+    @ViewBuilder
+    private func clipRow(for asset: WeaveAsset, index: Int) -> some View {
+        let hint: AssetContextHint? = {
+            guard asset.kind == .text || asset.kind == .link,
+                  case .inlineText(let text) = asset.payloadLocation else {
+                return nil
+            }
+            return AssetContextDetector.detect(in: text)
+        }()
+
+        let contextAction: (@MainActor () -> Void)? = hint.map { resolvedHint in
+            { @MainActor in
+                switch resolvedHint {
+                case .hexColor(_, let rgba):
+                    _ = store.copyText(AssetContextDetector.swiftUIColorSnippet(for: rgba))
+                case .prettyJSON(let formatted):
+                    _ = store.copyText(formatted)
+                case .webURL(let url):
+                    NSWorkspace.shared.open(url)
+                }
+            }
+        }
+
+        let shortcutHint = index < 9 ? "⌘\(index + 1)" : nil
+        ClipRow(
+            model: ClipRowModel(
+                id: asset.id,
+                kind: asset.kind,
+                summary: asset.defaultDisplayTitle,
+                relativeTimeText: ClipboardStore.relativeTimeLabel(for: asset.updatedAt),
+                sizeText: ClipboardStore.formattedByteCount(asset.byteCount),
+                isPinned: asset.isPinned,
+                mistEnabled: store.mistEnabled
+            ),
+            thumbnailImage: store.thumbnails[asset.id],
+            isSelected: index == selectedIndex,
+            shortcutHint: shortcutHint,
+            contextActionTitle: hint.map { localize($0.localizationKey) },
+            contextColorHex: hint?.colorHexValue,
+            onContextAction: contextAction,
+            onCopy: {
+                selectedIndex = index
+                Task { await store.copyBack(asset) }
+            },
+            onTogglePin: { Task { await store.togglePin(asset) } },
+            onSendToDesk: { Task { await store.promoteToDesk(asset) } },
+            onDelete: { Task { await store.remove(asset) } }
+        )
+        .onAppear {
+            store.ensureThumbnail(for: asset)
         }
     }
 

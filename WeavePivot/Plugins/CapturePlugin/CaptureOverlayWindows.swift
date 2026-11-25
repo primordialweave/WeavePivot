@@ -8,7 +8,7 @@ final class CaptureSelectionWindow: NSPanel {
 
     init(
         screen: NSScreen,
-        badgeFormatter: @escaping (Int, Int) -> String,
+        badgeFormatter: @escaping (Int, Int, Int, Int) -> String,
         onComplete: @escaping @MainActor (CGRect) -> Void,
         onCancel: @escaping @MainActor () -> Void
     ) {
@@ -44,7 +44,7 @@ final class CaptureSelectionWindow: NSPanel {
 /// Interactive AppKit marquee view converting drags cleanly into global screen coordinates.
 final class CaptureSelectionView: NSView {
     private let backingScaleFactor: CGFloat
-    private let badgeFormatter: (Int, Int) -> String
+    private let badgeFormatter: (Int, Int, Int, Int) -> String
     private let onComplete: @MainActor (CGRect) -> Void
     private let onCancel: @MainActor () -> Void
 
@@ -55,7 +55,7 @@ final class CaptureSelectionView: NSView {
     init(
         frame: CGRect,
         backingScaleFactor: CGFloat,
-        badgeFormatter: @escaping (Int, Int) -> String,
+        badgeFormatter: @escaping (Int, Int, Int, Int) -> String,
         onComplete: @escaping @MainActor (CGRect) -> Void,
         onCancel: @escaping @MainActor () -> Void
     ) {
@@ -99,6 +99,85 @@ final class CaptureSelectionView: NSView {
         if event.keyCode == 53 {
             onCancel()
             return
+        }
+        let bounds = window?.screen?.frame ?? .zero
+        guard bounds != .zero else {
+            super.keyDown(with: event)
+            return
+        }
+
+        let arrowKeyCodes: Set<UInt16> = [123, 124, 125, 126]
+        if dragOriginGlobal == nil || currentGlobal == nil {
+            if arrowKeyCodes.contains(event.keyCode) {
+                let defaultWidth = min(320, bounds.width * 0.6)
+                let defaultHeight = min(200, bounds.height * 0.6)
+                let initialRect = CGRect(
+                    x: (bounds.midX - defaultWidth / 2).rounded(),
+                    y: (bounds.midY - defaultHeight / 2).rounded(),
+                    width: defaultWidth,
+                    height: defaultHeight
+                )
+                dragOriginGlobal = initialRect.origin
+                currentGlobal = CGPoint(x: initialRect.maxX, y: initialRect.maxY)
+                needsDisplay = true
+                return
+            }
+            super.keyDown(with: event)
+            return
+        }
+
+        guard let origin = dragOriginGlobal, let current = currentGlobal else {
+            super.keyDown(with: event)
+            return
+        }
+        let step: CGFloat = event.modifierFlags.contains(.option) ? 1 : 10
+        let resizeMode = event.modifierFlags.contains(.shift)
+        let currentRect = CaptureSelectionGeometry.normalizedRect(from: origin, to: current)
+
+        switch event.keyCode {
+        case 123: // Left arrow
+            let updated = resizeMode
+                ? CaptureSelectionGeometry.resized(rect: currentRect, dw: -step, dh: 0, within: bounds)
+                : CaptureSelectionGeometry.nudged(rect: currentRect, dx: -step, dy: 0, within: bounds)
+            dragOriginGlobal = updated.origin
+            currentGlobal = CGPoint(x: updated.maxX, y: updated.maxY)
+            needsDisplay = true
+            return
+        case 124: // Right arrow
+            let updated = resizeMode
+                ? CaptureSelectionGeometry.resized(rect: currentRect, dw: step, dh: 0, within: bounds)
+                : CaptureSelectionGeometry.nudged(rect: currentRect, dx: step, dy: 0, within: bounds)
+            dragOriginGlobal = updated.origin
+            currentGlobal = CGPoint(x: updated.maxX, y: updated.maxY)
+            needsDisplay = true
+            return
+        case 125: // Down arrow (AppKit screen Y decreases downward)
+            let updated = resizeMode
+                ? CaptureSelectionGeometry.resized(rect: currentRect, dw: 0, dh: -step, within: bounds)
+                : CaptureSelectionGeometry.nudged(rect: currentRect, dx: 0, dy: -step, within: bounds)
+            dragOriginGlobal = updated.origin
+            currentGlobal = CGPoint(x: updated.maxX, y: updated.maxY)
+            needsDisplay = true
+            return
+        case 126: // Up arrow (AppKit screen Y increases upward)
+            let updated = resizeMode
+                ? CaptureSelectionGeometry.resized(rect: currentRect, dw: 0, dh: step, within: bounds)
+                : CaptureSelectionGeometry.nudged(rect: currentRect, dx: 0, dy: step, within: bounds)
+            dragOriginGlobal = updated.origin
+            currentGlobal = CGPoint(x: updated.maxX, y: updated.maxY)
+            needsDisplay = true
+            return
+        case 36, 76: // Return / Enter confirms active marquee
+            if currentRect.width >= CaptureSelectionGeometry.minimumSelectionPoints,
+               currentRect.height >= CaptureSelectionGeometry.minimumSelectionPoints {
+                dragOriginGlobal = nil
+                currentGlobal = nil
+                needsDisplay = true
+                onComplete(currentRect)
+                return
+            }
+        default:
+            break
         }
         super.keyDown(with: event)
     }
@@ -155,19 +234,42 @@ final class CaptureSelectionView: NSView {
         }
 
         scrim.windingRule = .evenOdd
-        NSColor.black.withAlphaComponent(0.24).setFill()
+        NSColor.black.withAlphaComponent(0.46).setFill()
         scrim.fill()
 
         guard let rect = localSelectionRect else { return }
 
-        let border = NSBezierPath(rect: rect.insetBy(dx: 0.75, dy: 0.75))
-        border.lineWidth = 1.5
-        NSColor(srgbRed: 0.145, green: 0.565, blue: 0.431, alpha: 0.95).setStroke()
+        let jadeStrokeColor = NSColor(srgbRed: 0.404, green: 0.816, blue: 0.694, alpha: 1.0)
+        let border = NSBezierPath(rect: rect.insetBy(dx: 1.0, dy: 1.0))
+        border.lineWidth = 2.0
+        jadeStrokeColor.setStroke()
         border.stroke()
 
+        let handlePositions = [
+            CGPoint(x: rect.minX, y: rect.minY),
+            CGPoint(x: rect.midX, y: rect.minY),
+            CGPoint(x: rect.maxX, y: rect.minY),
+            CGPoint(x: rect.minX, y: rect.midY),
+            CGPoint(x: rect.maxX, y: rect.midY),
+            CGPoint(x: rect.minX, y: rect.maxY),
+            CGPoint(x: rect.midX, y: rect.maxY),
+            CGPoint(x: rect.maxX, y: rect.maxY)
+        ]
+        for center in handlePositions {
+            let handleRect = CGRect(x: center.x - 3.5, y: center.y - 3.5, width: 7, height: 7)
+            let handlePath = NSBezierPath(ovalIn: handleRect)
+            NSColor.white.setFill()
+            handlePath.fill()
+            handlePath.lineWidth = 1.5
+            jadeStrokeColor.setStroke()
+            handlePath.stroke()
+        }
+
+        let pointW = max(1, Int(rect.width.rounded()))
+        let pointH = max(1, Int(rect.height.rounded()))
         let pixelW = max(1, Int((rect.width * backingScaleFactor).rounded()))
         let pixelH = max(1, Int((rect.height * backingScaleFactor).rounded()))
-        let label = badgeFormatter(pixelW, pixelH)
+        let label = badgeFormatter(pointW, pointH, pixelW, pixelH)
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
             .foregroundColor: NSColor.white
@@ -202,10 +304,13 @@ final class CapturePreviewPanel: NSPanel {
         localize: @escaping (String) -> String,
         onCopy: @escaping @MainActor () -> Void,
         onSave: @escaping @MainActor () -> Void,
+        onAnnotate: @escaping @MainActor () -> Void,
+        onExtractText: @escaping @MainActor () -> Void,
+        onPin: @escaping @MainActor () -> Void,
         onCollectToDesk: @escaping @MainActor () -> Void,
         onDismiss: @escaping @MainActor () -> Void
     ) {
-        let contentSize = CGSize(width: 400, height: 304)
+        let contentSize = CGSize(width: 540, height: 324)
         super.init(
             contentRect: CGRect(origin: .zero, size: contentSize),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -226,6 +331,9 @@ final class CapturePreviewPanel: NSPanel {
                 localize: localize,
                 onCopy: onCopy,
                 onSave: onSave,
+                onAnnotate: onAnnotate,
+                onExtractText: onExtractText,
+                onPin: onPin,
                 onCollectToDesk: onCollectToDesk,
                 onDismiss: onDismiss
             )
@@ -256,6 +364,9 @@ private struct CapturePreviewCardView: View {
     let localize: (String) -> String
     let onCopy: @MainActor () -> Void
     let onSave: @MainActor () -> Void
+    let onAnnotate: @MainActor () -> Void
+    let onExtractText: @MainActor () -> Void
+    let onPin: @MainActor () -> Void
     let onCollectToDesk: @MainActor () -> Void
     let onDismiss: @MainActor () -> Void
 
@@ -292,7 +403,7 @@ private struct CapturePreviewCardView: View {
             Image(nsImage: previewImage)
                 .resizable()
                 .scaledToFit()
-                .frame(maxWidth: 368, maxHeight: 196)
+                .frame(maxWidth: 508, maxHeight: 212)
                 .clipShape(RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous)
@@ -307,12 +418,35 @@ private struct CapturePreviewCardView: View {
                     surfaceStyle: .glass,
                     action: onCopy
                 )
+                .keyboardShortcut("c", modifiers: .command)
                 JadeButton(
                     localize("capture.action.save"),
                     systemIcon: .fileExport,
                     variant: .secondary,
                     surfaceStyle: .glass,
                     action: onSave
+                )
+                .keyboardShortcut("s", modifiers: .command)
+                JadeButton(
+                    localize("capture.action.annotate"),
+                    systemIcon: .captureAnnotate,
+                    variant: .secondary,
+                    surfaceStyle: .glass,
+                    action: onAnnotate
+                )
+                JadeButton(
+                    localize("capture.action.ocr"),
+                    systemIcon: .captureExtractText,
+                    variant: .secondary,
+                    surfaceStyle: .glass,
+                    action: onExtractText
+                )
+                JadeButton(
+                    localize("capture.action.pin"),
+                    systemIcon: .clipboardPin,
+                    variant: .secondary,
+                    surfaceStyle: .glass,
+                    action: onPin
                 )
                 Spacer()
                 JadeButton(
@@ -322,10 +456,11 @@ private struct CapturePreviewCardView: View {
                     surfaceStyle: .glass,
                     action: onCollectToDesk
                 )
+                .keyboardShortcut(.defaultAction)
             }
         }
         .padding(CGFloat(WeaveSpacing.md.rawValue))
-        .frame(width: 400, height: 304)
+        .frame(width: 540, height: 324)
         .weaveGlassSurface(
             in: RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.lg.value), style: .continuous),
             tinted: false,

@@ -17,6 +17,8 @@ public struct DeskHubView: View {
 
     @State private var isDropTargeted = false
     @State private var pendingRemovalIDs: Set<UUID>?
+    @State private var quickPreviewAsset: WeaveAsset?
+    @FocusState private var isSearchFocused: Bool
 
     public init(
         store: DeskStore,
@@ -51,6 +53,45 @@ public struct DeskHubView: View {
         }
         .sheet(isPresented: removalSheetPresented) {
             removalConfirmationSheet
+        }
+        .sheet(item: $quickPreviewAsset) { asset in
+            quickPreviewSheet(for: asset)
+        }
+        .onKeyPress(.escape) {
+            if quickPreviewAsset != nil {
+                quickPreviewAsset = nil
+                return .handled
+            }
+            guard !store.selection.selectedIDs.isEmpty else { return .ignored }
+            store.selection.clear()
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "fF")) { press in
+            guard press.modifiers.contains(.command) else { return .ignored }
+            isSearchFocused = true
+            return .handled
+        }
+        .onKeyPress(.space) {
+            guard !isSearchFocused else { return .ignored }
+            if quickPreviewAsset != nil {
+                quickPreviewAsset = nil
+                return .handled
+            }
+            let target = store.items.first(where: { store.selection.selectedIDs.contains($0.id) }) ?? store.items.first
+            guard let target else { return .ignored }
+            store.ensureThumbnail(for: target)
+            quickPreviewAsset = target
+            return .handled
+        }
+        .onKeyPress(.delete) {
+            guard !store.selection.selectedIDs.isEmpty else { return .ignored }
+            pendingRemovalIDs = store.selection.selectedIDs
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "aA")) { press in
+            guard press.modifiers.contains(.command), !store.items.isEmpty else { return .ignored }
+            store.selection.selectAll(store.items.map(\.id))
+            return .handled
         }
         .task {
             await store.reload()
@@ -114,7 +155,7 @@ public struct DeskHubView: View {
                     },
                     BatchActionItem(
                         id: "desk.batch.remove",
-                        title: localize("component.asset.removeReference"),
+                        title: localize("desk.batch.removeKeepOriginal"),
                         systemIcon: .clipboardClear,
                         variant: .destructive
                     ) {
@@ -165,7 +206,8 @@ public struct DeskHubView: View {
                         set: { store.searchText = $0 }
                     ),
                     placeholder: localize("desk.search.placeholder"),
-                    clearAccessibilityLabel: localize("component.search.clear")
+                    clearAccessibilityLabel: localize("component.search.clear"),
+                    focus: $isSearchFocused
                 ) { committed in
                     Task { await store.updateSearch(committed) }
                 }
@@ -242,6 +284,7 @@ public struct DeskHubView: View {
                     ForEach(store.items) { asset in
                         AssetTile(
                             model: makeTileModel(for: asset),
+                            thumbnailImage: store.thumbnails[asset.id],
                             missingBadgeText: localize("component.asset.missingSource"),
                             relocateTitle: localize("component.asset.relocate"),
                             removeTitle: localize("component.asset.removeReference"),
@@ -250,6 +293,9 @@ public struct DeskHubView: View {
                             onRelocateMissing: { store.presentRelocatePanel(for: asset) },
                             onRemove: { pendingRemovalIDs = [asset.id] }
                         )
+                        .onAppear {
+                            store.ensureThumbnail(for: asset)
+                        }
                         .onDrag {
                             store.dragItemProvider(for: asset)
                         }
@@ -277,10 +323,18 @@ public struct DeskHubView: View {
     private func deskListRow(_ asset: WeaveAsset) -> some View {
         let model = makeTileModel(for: asset)
         return HStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-            WeaveIcons.system(model.systemIcon)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(WeaveColorToken.jadeDeep.color)
-                .frame(width: 24)
+            if let thumb = store.thumbnails[asset.id], !(store.mistEnabled) {
+                Image(nsImage: thumb)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 28, height: 28)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            } else {
+                WeaveIcons.system(model.systemIcon)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(WeaveColorToken.jadeDeep.color)
+                    .frame(width: 24)
+            }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.title)
@@ -331,22 +385,81 @@ public struct DeskHubView: View {
         .onTapGesture {
             handleSelect(asset)
         }
+        .onAppear {
+            store.ensureThumbnail(for: asset)
+        }
     }
 
     private func makeTileModel(for asset: WeaveAsset) -> AssetTileModel {
-        AssetTileModel(
+        let formattedSize = ClipboardStore.formattedByteCount(asset.byteCount)
+        let isExternal = asset.payloadLocation.isExternalUserFile
+        return AssetTileModel(
             id: asset.id,
             kind: asset.kind,
             title: asset.defaultDisplayTitle,
             summary: asset.defaultSearchableText,
-            metadataText: ClipboardStore.formattedByteCount(asset.byteCount),
-            isExternalReference: asset.payloadLocation.isExternalUserFile,
+            metadataText: isExternal ? "\(localize("desk.badge.zeroCopy")) · \(formattedSize)" : formattedSize,
+            isExternalReference: isExternal,
             isMissingSource: asset.sourceAvailability == .missingExternalFile,
             isPinned: asset.isPinned,
             isSelected: store.selection.selectedIDs.contains(asset.id),
-            isDragSource: true,
+            isDragSource: false,
             mistEnabled: store.mistEnabled
         )
+    }
+
+    private func quickPreviewSheet(for asset: WeaveAsset) -> some View {
+        let model = makeTileModel(for: asset)
+        let revealURL = store.resolveExternalFileURL(for: asset)
+        return VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.md.rawValue)) {
+            HStack {
+                WeaveIcons.system(model.systemIcon)
+                    .foregroundStyle(WeaveColorToken.jadeDeep.color)
+                Text(model.title)
+                    .font(WeaveTypography.body.font.weight(.semibold))
+                    .lineLimit(1)
+                Spacer()
+                StatusBadge(
+                    kind: asset.sourceAvailability == .missingExternalFile ? .warning : .info,
+                    text: localize(model.isExternalReference ? "desk.preview.externalRef" : "desk.preview.managedCopy")
+                )
+            }
+
+            if let thumb = store.thumbnails[asset.id], !store.mistEnabled {
+                Image(nsImage: thumb)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: 460, maxHeight: 220)
+                    .clipShape(RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous))
+                    .frame(maxWidth: .infinity)
+            } else {
+                Text(model.visibleSummary(isPeeking: false))
+                    .font(WeaveTypography.body.font)
+                    .foregroundStyle(WeaveColorToken.textSecondary.color)
+                    .lineLimit(6)
+                    .padding(CGFloat(WeaveSpacing.sm.rawValue))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(WeaveColorToken.surfacePanelSubtle.color, in: RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous))
+            }
+
+            HStack {
+                Text(model.metadataText)
+                    .font(WeaveTypography.compactLabel.monospacedDigitFont)
+                    .foregroundStyle(WeaveColorToken.textSecondary.color)
+                Spacer()
+                if let revealURL {
+                    JadeButton(localize("desk.preview.revealInFinder"), systemIcon: .fileFolder, variant: .secondary) {
+                        NSWorkspace.shared.activateFileViewerSelecting([revealURL])
+                    }
+                }
+                JadeButton(localize("component.action.confirm"), variant: .primary) {
+                    quickPreviewAsset = nil
+                }
+            }
+        }
+        .padding(CGFloat(WeaveSpacing.lg.rawValue))
+        .frame(minWidth: 460)
+        .background(WeaveColorToken.surfaceCanvas.color)
     }
 
     private func handleSelect(_ asset: WeaveAsset) {

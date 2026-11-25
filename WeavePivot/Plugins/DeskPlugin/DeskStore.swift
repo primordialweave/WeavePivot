@@ -161,20 +161,45 @@ public final class DeskStore {
     public var selection = DeskSelectionModel()
     public private(set) var mistEnabled = false
     public private(set) var lastErrorMessage: String?
+    public private(set) var thumbnails: [UUID: NSImage] = [:]
 
     @ObservationIgnored public private(set) var repository: SQLiteAssetRepository
     @ObservationIgnored public let taskEngine: TaskEngine
+    @ObservationIgnored public let thumbnailService: ThumbnailService?
+    @ObservationIgnored public var copyExternalFilesOnImport: Bool = false
     @ObservationIgnored private let localize: (String) -> String
     @ObservationIgnored private var taskStreamTask: Task<Void, Never>?
+    @ObservationIgnored private var thumbnailLoadsInFlight: Set<UUID> = []
 
     public init(
         repository: SQLiteAssetRepository,
         taskEngine: TaskEngine,
+        thumbnailService: ThumbnailService? = nil,
         localize: @escaping (String) -> String = { $0 }
     ) {
         self.repository = repository
         self.taskEngine = taskEngine
+        self.thumbnailService = thumbnailService
         self.localize = localize
+    }
+
+    public func ensureThumbnail(for asset: WeaveAsset) {
+        guard asset.kind == .image,
+              let thumbnailService,
+              thumbnails[asset.id] == nil,
+              !thumbnailLoadsInFlight.contains(asset.id) else {
+            return
+        }
+        thumbnailLoadsInFlight.insert(asset.id)
+        let repo = repository
+        Task { @MainActor [weak self] in
+            let data = await thumbnailService.thumbnailData(for: asset, repository: repo)
+            guard let self else { return }
+            self.thumbnailLoadsInFlight.remove(asset.id)
+            if let data, let image = NSImage(data: data) {
+                self.thumbnails[asset.id] = image
+            }
+        }
     }
 
     public var visibleTaskRecords: [TaskRecord] {
@@ -233,7 +258,7 @@ public final class DeskStore {
             selection.prune(keeping: Set(validated.map(\.id)))
             lastErrorMessage = nil
         } catch {
-            lastErrorMessage = error.localizedDescription
+            lastErrorMessage = LogRedactor.redact(error.localizedDescription)
         }
     }
 
@@ -256,6 +281,19 @@ public final class DeskStore {
         mistEnabled = enabled
     }
 
+    public func resolveExternalFileURL(for asset: WeaveAsset) -> URL? {
+        guard case .externalReference(let bookmarkData, let lastKnownPath) = asset.payloadLocation else {
+            return nil
+        }
+        guard let resolved = DeskDragProviderFactory.resolveExternalURL(
+            bookmarkData: bookmarkData,
+            lastKnownPath: lastKnownPath
+        ), FileManager.default.fileExists(atPath: resolved.path) else {
+            return nil
+        }
+        return resolved
+    }
+
     /// Collects local file URLs into Weave Desk as non-destructive external references (`DESK-01`).
     @discardableResult
     public func ingestDroppedURLs(_ urls: [URL]) async -> [WeaveAsset] {
@@ -263,27 +301,48 @@ public final class DeskStore {
         let fm = FileManager.default
         let now = Date()
 
-        for url in urls where url.isFileURL {
-            let standardized = url.standardizedFileURL
+        for url in urls {
+            guard case .success(let validatedURL) = PathSafetyGuard.validateIncomingFileURL(url) else {
+                continue
+            }
+            let standardized = validatedURL.standardizedFileURL
             let bookmark = (try? standardized.bookmarkData(
                 options: [.minimalBookmark],
                 includingResourceValuesForKeys: nil,
                 relativeTo: nil
             )) ?? Data()
             let attrs = try? fm.attributesOfItem(atPath: standardized.path)
-            let byteCount = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
             let exists = fm.fileExists(atPath: standardized.path)
             let kind = Self.inferKind(for: standardized)
-            let fingerprint = Self.pathFingerprint(standardized.path)
+
+            var payloadLocation: PayloadStorageLocation = .externalReference(
+                bookmarkData: bookmark,
+                lastKnownPath: standardized.path
+            )
+            var byteCount = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+            var fingerprint = Self.pathFingerprint(standardized.path)
+
+            if copyExternalFilesOnImport,
+               exists,
+               let fileData = try? Data(contentsOf: standardized) {
+                let blobID = UUID()
+                let cleanExt = ManagedBlobStore.sanitizeExtension(standardized.pathExtension)
+                if let storedDigest = try? await repository.storeManagedBlob(
+                    id: blobID,
+                    data: fileData,
+                    fileExtension: cleanExt
+                ) {
+                    payloadLocation = .managedBlob(blobID: blobID, fileExtension: cleanExt)
+                    byteCount = Int64(fileData.count)
+                    fingerprint = "desk-copy:\(storedDigest)"
+                }
+            }
 
             let asset = WeaveAsset(
                 id: UUID(),
                 kind: kind,
                 scopes: [.deskResident],
-                payloadLocation: .externalReference(
-                    bookmarkData: bookmark,
-                    lastKnownPath: standardized.path
-                ),
+                payloadLocation: payloadLocation,
                 contentFingerprint: fingerprint,
                 sourceBundleID: nil,
                 isPinned: false,
@@ -301,7 +360,7 @@ public final class DeskStore {
                 )
                 added.append(stored)
             } catch {
-                lastErrorMessage = error.localizedDescription
+                lastErrorMessage = LogRedactor.redact(error.localizedDescription)
             }
         }
 
@@ -316,14 +375,17 @@ public final class DeskStore {
             _ = try await repository.setPinned(id: asset.id, pinned: !asset.isPinned)
             await reload()
         } catch {
-            lastErrorMessage = error.localizedDescription
+            lastErrorMessage = LogRedactor.redact(error.localizedDescription)
         }
     }
 
     /// Rebinds a missing external file reference cleanly after user relocation.
     @discardableResult
     public func relocateMissingAsset(_ asset: WeaveAsset, to url: URL) async -> WeaveAsset? {
-        let standardized = url.standardizedFileURL
+        guard case .success(let validatedURL) = PathSafetyGuard.validateIncomingFileURL(url) else {
+            return nil
+        }
+        let standardized = validatedURL.standardizedFileURL
         let bookmark = (try? standardized.bookmarkData(
             options: [.minimalBookmark],
             includingResourceValuesForKeys: nil,
@@ -340,7 +402,7 @@ public final class DeskStore {
             await reload()
             return updated
         } catch {
-            lastErrorMessage = error.localizedDescription
+            lastErrorMessage = LogRedactor.redact(error.localizedDescription)
             return nil
         }
     }
@@ -361,6 +423,9 @@ public final class DeskStore {
     /// Non-destructive removal: deletes only the Desk reference / managed blob, never external user files.
     public func removeAssets(ids: Set<UUID>) async {
         guard !ids.isEmpty else { return }
+        for id in ids {
+            thumbnails.removeValue(forKey: id)
+        }
         do {
             try await repository.remove(ids: ids)
             selection.clear()

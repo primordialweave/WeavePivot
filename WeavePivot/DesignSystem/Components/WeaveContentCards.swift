@@ -70,6 +70,7 @@ public struct AssetTileModel: Identifiable, Equatable, Sendable {
 /// Strictly solid surface (`color.surface.card`), never glass-on-glass.
 public struct AssetTile: View {
     private let model: AssetTileModel
+    private let thumbnailImage: NSImage?
     private let missingBadgeText: String
     private let relocateTitle: String
     private let removeTitle: String
@@ -82,6 +83,7 @@ public struct AssetTile: View {
 
     public init(
         model: AssetTileModel,
+        thumbnailImage: NSImage? = nil,
         missingBadgeText: String = "",
         relocateTitle: String = "",
         removeTitle: String = "",
@@ -91,6 +93,7 @@ public struct AssetTile: View {
         onRemove: @escaping @MainActor () -> Void = {}
     ) {
         self.model = model
+        self.thumbnailImage = thumbnailImage
         self.missingBadgeText = missingBadgeText
         self.relocateTitle = relocateTitle
         self.removeTitle = removeTitle
@@ -131,11 +134,33 @@ public struct AssetTile: View {
                 }
             }
 
-            Text(model.visibleSummary(isPeeking: isHovering))
-                .font(model.kind == .text ? WeaveTypography.codeSnippet.font : WeaveTypography.body.font)
-                .foregroundStyle(WeaveColorToken.textPrimary.color)
-                .lineLimit(3)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if let thumbnailImage {
+                ZStack {
+                    if model.mistEnabled && !isHovering {
+                        RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous)
+                            .fill(WeaveColorToken.surfacePanelSubtle.color)
+                            .overlay(
+                                WeaveIcons.system(.archiveEncrypted)
+                                    .font(.system(size: 20, weight: .medium))
+                                    .foregroundStyle(WeaveColorToken.jadeDeep.color.opacity(0.75))
+                            )
+                    } else {
+                        Image(nsImage: thumbnailImage)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(maxWidth: .infinity, minHeight: 112, maxHeight: 112)
+                            .clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous))
+                    }
+                }
+                .frame(height: 112)
+            } else {
+                Text(model.visibleSummary(isPeeking: isHovering))
+                    .font(model.kind == .text ? WeaveTypography.codeSnippet.font : WeaveTypography.body.font)
+                    .foregroundStyle(WeaveColorToken.textPrimary.color)
+                    .lineLimit(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             HStack {
                 Text(model.metadataText)
@@ -159,7 +184,16 @@ public struct AssetTile: View {
         }
         .padding(CGFloat(WeaveSpacing.md.rawValue))
         .weaveSolidCard(radius: .md, selected: model.isSelected)
-        .opacity(model.isDragSource ? 0.65 : (model.isMissingSource ? 0.88 : 1.0))
+        .overlay {
+            if model.isMissingSource {
+                RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.md.value), style: .continuous)
+                    .strokeBorder(
+                        WeaveColorToken.stateWarning.color,
+                        style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])
+                    )
+            }
+        }
+        .opacity(model.isDragSource ? 0.65 : (model.isMissingSource ? 0.92 : 1.0))
         .onHover { isHovering = $0 }
         .onTapGesture(perform: onSelect)
         .contextMenu {
@@ -215,6 +249,12 @@ public struct ClipRowModel: Identifiable, Equatable, Sendable {
 /// Layer 2 high-readability clipboard row (`ClipRow`, DESIGN_SYSTEM.md section 8, item 5).
 public struct ClipRow: View {
     private let model: ClipRowModel
+    private let thumbnailImage: NSImage?
+    private let isSelected: Bool
+    private let shortcutHint: String?
+    private let contextActionTitle: String?
+    private let contextColorHex: UInt32?
+    private let onContextAction: (@MainActor () -> Void)?
     private let onCopy: @MainActor () -> Void
     private let onTogglePin: @MainActor () -> Void
     private let onSendToDesk: @MainActor () -> Void
@@ -224,12 +264,24 @@ public struct ClipRow: View {
 
     public init(
         model: ClipRowModel,
+        thumbnailImage: NSImage? = nil,
+        isSelected: Bool = false,
+        shortcutHint: String? = nil,
+        contextActionTitle: String? = nil,
+        contextColorHex: UInt32? = nil,
+        onContextAction: (@MainActor () -> Void)? = nil,
         onCopy: @escaping @MainActor () -> Void = {},
         onTogglePin: @escaping @MainActor () -> Void = {},
         onSendToDesk: @escaping @MainActor () -> Void = {},
         onDelete: @escaping @MainActor () -> Void = {}
     ) {
         self.model = model
+        self.thumbnailImage = thumbnailImage
+        self.isSelected = isSelected
+        self.shortcutHint = shortcutHint
+        self.contextActionTitle = contextActionTitle
+        self.contextColorHex = contextColorHex
+        self.onContextAction = onContextAction
         self.onCopy = onCopy
         self.onTogglePin = onTogglePin
         self.onSendToDesk = onSendToDesk
@@ -238,10 +290,40 @@ public struct ClipRow: View {
 
     public var body: some View {
         HStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-            WeaveIcons.system(iconForKind)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(WeaveColorToken.jadeDeep.color)
-                .frame(width: 24, height: 24)
+            if let thumbnailImage {
+                Group {
+                    if model.mistEnabled && !isHovering {
+                        RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.xs.value), style: .continuous)
+                            .fill(WeaveColorToken.surfacePanelSubtle.color)
+                            .overlay(
+                                WeaveIcons.system(.archiveEncrypted)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(WeaveColorToken.jadeDeep.color)
+                            )
+                    } else {
+                        Image(nsImage: thumbnailImage)
+                            .resizable()
+                            .scaledToFill()
+                            .clipShape(RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.xs.value), style: .continuous))
+                    }
+                }
+                .frame(width: 34, height: 34)
+            } else if let contextColorHex, !(model.mistEnabled && !isHovering) {
+                Circle()
+                    .fill(Color(
+                        red: Double((contextColorHex >> 16) & 0xFF) / 255.0,
+                        green: Double((contextColorHex >> 8) & 0xFF) / 255.0,
+                        blue: Double(contextColorHex & 0xFF) / 255.0
+                    ))
+                    .frame(width: 18, height: 18)
+                    .overlay(Circle().strokeBorder(WeaveColorToken.borderSoft.color, lineWidth: 1))
+                    .frame(width: 24, height: 24)
+            } else {
+                WeaveIcons.system(iconForKind)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(WeaveColorToken.jadeDeep.color)
+                    .frame(width: 24, height: 24)
+            }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.visibleSummary(isPeeking: isHovering))
@@ -253,12 +335,21 @@ public struct ClipRow: View {
                     Text(model.relativeTimeText)
                     Text("·")
                     Text(model.sizeText)
+                    if let shortcutHint {
+                        Text("·")
+                        Text(shortcutHint)
+                            .foregroundStyle(WeaveColorToken.jadeDeep.color)
+                    }
                 }
                 .font(WeaveTypography.caption.monospacedDigitFont)
                 .foregroundStyle(WeaveColorToken.textSecondary.color)
             }
 
             Spacer(minLength: 8)
+
+            if let contextActionTitle, let onContextAction, !(model.mistEnabled && !isHovering) {
+                JadeButton(contextActionTitle, variant: .quiet, action: onContextAction)
+            }
 
             if isHovering || model.isPinned {
                 HStack(spacing: CGFloat(WeaveSpacing.xxs.rawValue)) {
@@ -277,7 +368,7 @@ public struct ClipRow: View {
         }
         .padding(.horizontal, CGFloat(WeaveSpacing.sm.rawValue))
         .padding(.vertical, CGFloat(WeaveSpacing.xs.rawValue))
-        .weaveSolidCard(radius: .sm, selected: false)
+        .weaveSolidCard(radius: .sm, selected: isSelected)
         .onHover { isHovering = $0 }
         .onTapGesture(perform: onCopy)
         .contextMenu {
