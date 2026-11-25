@@ -1,12 +1,13 @@
 import Foundation
 
-/// Global shortcut actions frozen for V0.1 CORE-02 (PRD.md section 3.3, INTERACTION_SPEC.md section 2.2).
-/// Note: SIG-06 ("Mist Shield") is intentionally omitted until its replacement key for `⇧⌘H` is decided.
+/// Global shortcut actions frozen for V0.1 CORE-02 (PRD.md section 3.3, INTERACTION_SPEC.md section 2.2)
+/// and SIG-06 (`⇧⌘M`, ADR-018 2026-11-25 ruling).
 public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hashable, Identifiable {
     case toggleIsland
     case showClipboard
     case captureRegion
     case openHub
+    case toggleMist
 
     public var id: String { rawValue }
 
@@ -16,10 +17,11 @@ public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hasha
         case .showClipboard: "shortcut.action.showClipboard"
         case .captureRegion: "shortcut.action.captureRegion"
         case .openHub: "shortcut.action.openHub"
+        case .toggleMist: "shortcut.action.toggleMist"
         }
     }
 
-    /// Out-of-the-box conflict-free defaults (explicitly avoiding macOS `⇧⌘3 / ⇧⌘4 / ⇧⌘5`).
+    /// Out-of-the-box conflict-free defaults (explicitly avoiding macOS `⇧⌘3 / ⇧⌘4 / ⇧⌘5`, Finder `⇧⌘H`, and `⌥⌘H`).
     public var defaultCombination: KeyCombination {
         switch self {
         case .toggleIsland:
@@ -30,6 +32,8 @@ public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hasha
             KeyCombination(keyCode: KeyCode.ansi6, modifiers: [.shift, .command])
         case .openHub:
             KeyCombination(keyCode: KeyCode.ansiD, modifiers: [.shift, .command])
+        case .toggleMist:
+            KeyCombination(keyCode: KeyCode.ansiM, modifiers: [.shift, .command])
         }
     }
 
@@ -38,7 +42,7 @@ public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hasha
         switch self {
         case .toggleIsland:
             KeyCombination(keyCode: KeyCode.ansiI, modifiers: [.shift, .command])
-        case .showClipboard, .captureRegion, .openHub:
+        case .showClipboard, .captureRegion, .openHub, .toggleMist:
             nil
         }
     }

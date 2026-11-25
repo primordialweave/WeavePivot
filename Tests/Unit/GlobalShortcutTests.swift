@@ -50,6 +50,7 @@ final class GlobalShortcutTests: XCTestCase {
         XCTAssertEqual(GlobalShortcutAction.showClipboard.defaultCombination.displayString, "⇧⌘V")
         XCTAssertEqual(GlobalShortcutAction.captureRegion.defaultCombination.displayString, "⇧⌘6")
         XCTAssertEqual(GlobalShortcutAction.openHub.defaultCombination.displayString, "⇧⌘D")
+        XCTAssertEqual(GlobalShortcutAction.toggleMist.defaultCombination.displayString, "⇧⌘M")
 
         let defaults = GlobalShortcutAction.allCases.map(\.defaultCombination)
         XCTAssertEqual(Set(defaults).count, defaults.count, "Factory defaults must not collide with each other")
@@ -157,7 +158,7 @@ final class GlobalShortcutTests: XCTestCase {
         XCTAssertEqual(triggered, [.captureRegion, .captureRegion])
 
         XCTAssertEqual(manager.bind(nil, to: .showClipboard), .unassigned)
-        XCTAssertEqual(fake.active.count, 2)
+        XCTAssertEqual(fake.active.count, GlobalShortcutAction.allCases.count - 2)
 
         manager.unregisterAll()
         XCTAssertTrue(fake.active.isEmpty)
