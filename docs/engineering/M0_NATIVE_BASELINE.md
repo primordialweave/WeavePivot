@@ -1,7 +1,7 @@
 # 织枢 WeavePivot — M0 原生应用壳层开发基线说明
 
-> **文档版本**：V2.0 正式定稿 · **最后更新**：2026-11-25 · **实测报告**：[M0-NATIVE-SHELL.md](../testing/reports/2026-11-17/M0-NATIVE-SHELL.md)（11-17，部署目标 `14.4`、Swift 5 模式）· [M2-SHELL-SWIFT6.md](../testing/reports/2026-11-25/M2-SHELL-SWIFT6.md)（11-25，部署目标 `26.0`、Swift 6 模式）· [M2-BUNDLE-OBSERVABLE.md](../testing/reports/2026-11-25/M2-BUNDLE-OBSERVABLE.md)（11-25，正式 Bundle ID、`@Observable`）· [M2-DESIGN-TOKENS.md](../testing/reports/2026-11-25/M2-DESIGN-TOKENS.md)（11-25，语义令牌）· [M2-UNBLOCKED-FOUNDATIONS.md](../testing/reports/2026-11-25/M2-UNBLOCKED-FOUNDATIONS.md)（11-25，桥接与图标、`WeavePluginKit`/`PluginRegistry`、`CORE-02` 全局快捷键）· [M2-DECISIONS-AND-TOKENS-AA.md](../testing/reports/2026-11-25/M2-DECISIONS-AND-TOKENS-AA.md)（11-25，裁决落地与 WCAG AA 修复）
-> **当前状态（2026-11-25）**：部署目标 `26.0`，Swift 6 语言模式，Bundle ID `com.willxue.pw.weavepivot`，壳层状态由 `@Observable` 驱动。42 项非托管测试（壳层 13、设计令牌 13、桥接与图标 5、插件微内核 6、全局快捷键 5）与 3×27 项冒烟通过。签名与菜单栏图标仍是 M0 的临时配置（见第 4 节）。
+> **文档版本**：V2.0 正式定稿 · **最后更新**：2026-11-25 · **实测报告**：[M0-NATIVE-SHELL.md](../testing/reports/2026-11-17/M0-NATIVE-SHELL.md)（11-17，部署目标 `14.4`、Swift 5 模式）· [M2-SHELL-SWIFT6.md](../testing/reports/2026-11-25/M2-SHELL-SWIFT6.md)（11-25，部署目标 `26.0`、Swift 6 模式）· [M2-BUNDLE-OBSERVABLE.md](../testing/reports/2026-11-25/M2-BUNDLE-OBSERVABLE.md)（11-25，正式 Bundle ID、`@Observable`）· [M2-DESIGN-TOKENS.md](../testing/reports/2026-11-25/M2-DESIGN-TOKENS.md)（11-25，语义令牌）· [M2-UNBLOCKED-FOUNDATIONS.md](../testing/reports/2026-11-25/M2-UNBLOCKED-FOUNDATIONS.md)（11-25，桥接与图标、`WeavePluginKit`/`PluginRegistry`、`CORE-02` 全局快捷键）· [M2-DECISIONS-AND-TOKENS-AA.md](../testing/reports/2026-11-25/M2-DECISIONS-AND-TOKENS-AA.md)（11-25，裁决落地与 WCAG AA 修复）· [M2-ASSETS-AND-COMPONENTS.md](../testing/reports/2026-11-25/M2-ASSETS-AND-COMPONENTS.md)（11-25，品牌资产与 12 组件）· [M2-ISLAND-STAGE.md](../testing/reports/2026-11-25/M2-ISLAND-STAGE.md)（11-25，菜单栏图标放大与织岛正式舞台）· [M3-STORAGE-CLIPBOARD.md](../testing/reports/2026-11-25/M3-STORAGE-CLIPBOARD.md)（11-25，织岛右缘修复与 M3 SQLite FTS5 + 剪贴板中枢）· [M4-CAPTURE-DESK.md](../testing/reports/2026-11-25/M4-CAPTURE-DESK.md)（11-25，M4 TaskEngine + 区域截图 + 织台闭环）
+> **当前状态（2026-11-25）**：部署目标 `26.0`，Swift 6 语言模式，Bundle ID `com.willxue.pw.weavepivot`，壳层状态由 `@Observable` 驱动，菜单栏图标已升级为品牌 `26×16 pt` 矢量 SVG 模板，已挂载织岛正式舞台、`CORE-02`/`SIG-06` 全局快捷键、SQLite FTS5 + POSIX Blob 存储、`TaskEngine` 以及 V0.1 全部三大内置核心插件（`DeskPlugin`、`ClipboardPlugin`、`CapturePlugin`）。65 项非托管测试与 3×38 项冒烟通过（测试与冒烟均走内存、命名粘贴板与 `NoOpAutomatedCaptureBroker` 隔离）。签名仍是本地 Ad-hoc（见第 4 节）。
 
 ---
 
@@ -51,7 +51,7 @@ python3 verify-m0.py
 | Swift 语言模式 | Swift 5 | **Swift 6** | ADR-007；数据竞争检查为错误级 |
 | Bundle ID | `local.weavepivot.development` | **`com.willxue.pw.weavepivot`** | 维护者 2026-11-25 指定；测试目标为 `….tests`。偏好与系统授权按标识归属，旧标识名下的不会带过来 |
 | 签名 | 本地 Ad-hoc，无团队 | 未变 | ADR-008 的 Developer ID 签名与公证未接入 |
-| 菜单栏图标 | SF Symbol `square.stack.3d.up` | 未变 | 品牌 `20×18 pt` 模板随 `DesignSystem/` 与资产目录接入 |
+| 菜单栏图标 | SF Symbol `square.stack.3d.up` | **品牌 `26×16 pt` 矢量 SVG 模板** | 收紧 `viewBox` 并改用 `NSStatusItem.variableLength`；真机浅/深色目视待核验 |
 | 响应式状态 | `ObservableObject` | **`@Observable`** | ADR-007 第 2 条；`ApplicationController` 只有 `state` 被视图观察 |
 
 部署目标与语言模式的升级没有改动壳层源码（Swift 6 模式下零错误零警告）；之后的 `@Observable` 迁移改了 `ApplicationController.swift`、`ShellViews.swift` 与冒烟代码，其余 6 个文件仍与 11-17 的证据清单一致。测试目标新增 1 项编译期契约测试（`ShellState` 必须是 `Sendable` 且不绑定主线程）。

@@ -1,6 +1,6 @@
 import AppKit
 
-enum ShellMenuAction: String { case openHub, settings, quit }
+enum ShellMenuAction: String { case toggleIsland, captureRegion, openHub, settings, quit }
 
 @MainActor
 final class ShellMenuController {
@@ -12,15 +12,14 @@ final class ShellMenuController {
 
     func install() {
         guard statusItem == nil else { return }
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         relabel()
     }
 
     func relabel() {
         guard let controller else { return }
         let name = controller.text("app.name")
-        let image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: name)
-        image?.isTemplate = true
+        let image = Self.menuBarTemplateImage(accessibilityDescription: name)
         statusItem?.button?.image = image
         statusItem?.button?.setAccessibilityLabel(name)
         statusMenu = makeMenu()
@@ -31,11 +30,25 @@ final class ShellMenuController {
         NSApp.mainMenu = main
     }
 
+    static func menuBarTemplateImage(accessibilityDescription: String) -> NSImage? {
+        if let brand = NSImage(named: NSImage.Name("icon-weavepivot-menu-bar-template")) {
+            brand.isTemplate = true
+            brand.size = NSSize(width: 26, height: 16)
+            brand.accessibilityDescription = accessibilityDescription
+            return brand
+        }
+        let fallback = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: accessibilityDescription)
+        fallback?.isTemplate = true
+        return fallback
+    }
+
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         guard let controller else { return menu }
         let entries: [(ShellMenuAction, String, Selector, String)] = [
+            (.toggleIsland, "shortcut.action.toggleIsland", #selector(ApplicationController.toggleIsland(_:)), ""),
+            (.captureRegion, "shortcut.action.captureRegion", #selector(ApplicationController.captureRegion(_:)), "6"),
             (.openHub, "shell.open", #selector(ApplicationController.openHub(_:)), "o"),
             (.settings, "settings.title", #selector(ApplicationController.openSettings(_:)), ","),
             (.quit, "app.quit", #selector(ApplicationController.quit(_:)), "q")
@@ -43,6 +56,9 @@ final class ShellMenuController {
         for (action, key, selector, equivalent) in entries {
             if action == .quit { menu.addItem(.separator()) }
             let item = NSMenuItem(title: controller.text(key), action: selector, keyEquivalent: equivalent)
+            if action == .captureRegion {
+                item.keyEquivalentModifierMask = [.shift, .command]
+            }
             item.target = controller
             item.isEnabled = !controller.automated
             item.identifier = NSUserInterfaceItemIdentifier(action.rawValue)

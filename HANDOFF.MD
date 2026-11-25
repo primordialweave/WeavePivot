@@ -456,3 +456,76 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
   6. **ADR-020（新增 · 存储选型）**：本地存储正式锁定 macOS 系统原生 **`libsqlite3` + FTS5 全文索引**（WAL + 外键，仅内存模式切 `:memory:`，受管二进制 `ManagedBlobs/` 配 `O_NOFOLLOW`，原子事务对账）。
 - **实测**：`verify-m0.py` 通过（**42/42** 非托管单测、3×27 冒烟、负向对照 `exit 1`、Debug/Release 双架构 0 Swift 警告、0 隐私泄露、0 残留进程）。真机 UI 目视、按键与辅助功能开关仍为 **未执行**。本批改动已提交至分支 `codex/poc-notch-window`（`git log --diff-filter=A --format=%H -- docs/testing/reports/2026-11-25/M2-DECISIONS-AND-TOKENS-AA.md` 可查），未推送。
 - **下一步**：进入 **品牌 `AppIcon` / `20×18 pt` 菜单栏模板接入（供维护者目视） + `DesignSystem/Components/` 12 大原生 Liquid Glass 组件**，随后落地 **织岛正式模块（`IslandStageHost` + `SIG-01..05/07`）**。
+
+---
+
+## 12. 2026-11-25 — M2 品牌资产接入与 `DesignSystem/Components/` 12 大原生组件（已完成，尚未提交）
+
+- **入口**：[实测报告](docs/testing/reports/2026-11-25/M2-ASSETS-AND-COMPONENTS.md)；证据归档在 `docs/testing/reports/2026-11-25/m2-assets-and-components/after/`。
+- **已完成**：
+  1. **运行时资产与品牌菜单栏模板**：创建 `WeavePivot/Resources/Assets.xcassets/`（品牌 V2 `AppIcon` 10 槽位、`20×18 pt` 菜单栏模板 `icon-weavepivot-menu-bar-template`、V0.1 4 枚专属模板图标），`ShellMenuController` 切换为品牌菜单栏模板，`ShellSmokeHarness` 新增 2 项资产与尺寸校验（冒烟 29 项）。
+  2. **Liquid Glass 分层与 12 大原生组件（`WeavePivot/DesignSystem/Components/`）**：
+     - 查清本机 Xcode 27.2 SDK `SwiftUICore` 签名（`Glass.regular` / `.tint` / `.interactive` / `.glassEffect(_:in:)` / `GlassEffectContainer(spacing:)`），实现 `WeaveGlassSurface`（需 `InsettableShape` 以支持 `strokeBorder` 降级描边）、`WeaveGlassGroup` 与第 2 层实底 `WeaveSolidCardModifier`；
+     - 落地 `JadeButton`、`StatusBadge`、`FilterChipBar`、`WeaveSearchField`（含 `WeaveSearchDebouncer` 150ms 防抖）、`BatchActionBar`、`AssetTile`、`ClipRow`（含 `MistShieldMask` 不泄露长度掩码）、`IslandActionTile`、`TaskProgressRow`、`EmptyStateView`、`PermissionExplainer`、`ConfirmSheet`，并补齐 11 条双语文案与 6 项单元测试。
+- **实测（MacBook Pro M4 Pro，macOS 27.2.1，Xcode 27.2，Swift 6.4.2）**：
+  - `verify-m0.py` 通过（**48/48** 非托管单测、**3×29** 冒烟、负向对照 `exit 1`，Debug/Test 0 Swift 警告）；Release 双架构（`arm64` / `x86_64`）编译通过且产物含 `AppIcon.icns` 与 `Assets.car`；TCC 权限查询 0 条，残留进程 0。
+- **新坑**：`strokeBorder` 仅定义在 `InsettableShape` 而非 `Shape` 上；使用 `Shape` 泛型调用 `.strokeBorder` 会导致 Swift 6.4.2 报出 `failed to produce diagnostic for expression`。自定义降级描边修饰器必须约束 `S: InsettableShape`。
+- **未执行（Not Run）**：品牌 `AppIcon`、菜单栏模板及 12 大组件在真机浅/深色/降低透明度/增加对比度下的目视审查，以及 VoiceOver 与 `macOS 26.x` 实机运行。改动**尚未提交（Uncommitted）**。
+- **下一步**：① 请维护者通过 `open .build/m0/AppDerivedData/Build/Products/Debug/WeavePivot.app` 确认菜单栏模板与图标效果（或直接继续）；② 开始将 `poc/notch-window` + `poc/island-fusion` + `poc/drag-magnet` 晋升重构为 **织岛正式模块（`WeaveKernel/StageHosts/` + `DesignSystem/Shaders/` 玉振水波 `SIG-04` + 顶边磁吸 `SIG-05`）**。
+
+---
+
+## 13. 2026-11-25 — 菜单栏图标放大（`26×16 pt` 矢量 SVG）与织岛正式舞台落地（已完成，尚未提交）
+
+- **入口**：[实测报告](docs/testing/reports/2026-11-25/M2-ISLAND-STAGE.md)；证据归档在 `docs/testing/reports/2026-11-25/m2-island-stage/after/`。
+- **已完成**：
+  1. **品牌菜单栏图标放大**：查清原 `icon-weavepivot-menu-bar-template` SVG 在 `20×18 pt` 画布内有效墨迹仅 `15.93×9.06 pt`（上下各留白近 45%）；将其运行时 `.imageset` 替换为收紧 `viewBox="-37.90 -53.97 1390.63 855.77"` 的纯矢量 SVG（`26×16 pt` 画布、有效墨迹 `24.61×14.00 pt`，开启 `preserves-vector-representation`），`ShellMenuController` 改用 `NSStatusItem.variableLength` 并新增「唤起或收起织岛」菜单项。
+  2. **织岛正式舞台（`WeaveServices/` + `WeaveKernel/StageHosts/` + `DesignSystem/`）**：落地统一 `PointerSampler`（`8 Hz` 空闲 / `60 Hz` 近顶边或按下，睡眠暂停）与 `HapticsService`；落地零 UI 纯领域层（`IslandGeometry`、`IslandStateMachine`、`IslandDragMagnet`、`IslandSignatureModels`、`IslandWingArbitrator`）；落地 `NotchIslandShape`、`WeaveRippleEffect`（`SIG-04`/`SIG-07`）、`IslandPanel`（贴顶 `.nonactivatingPanel` + `.fileURL` 拖放）、`ReturnFlightOverlay`（`SIG-02`）、`IslandStageView` 与 `IslandStageHost`，并将 `GlobalShortcutManager`（`⌥Space` 等热键）正式接入 `ApplicationController`。
+- **实测（MacBook Pro M4 Pro，macOS 27.2.1，Xcode 27.2，Swift 6.4.2）**：
+  - `verify-m0.py` 全量通过：**56/56** 非托管单测（+8 项织岛单测）、**3×34** 冒烟、负向对照 `exit 1`；Debug/Test/Release（`arm64`+`x86_64`）均为 **0 Swift 编译器警告**（仅有 Xcode 标准 `appintentsmetadataprocessor` 跳过提示）；
+  - TCC 日志仅见 WindowServer/HIToolbox 对 3 个冒烟进程的被动 `kTCCServiceListenEvent` `preflight=yes, query=1, desired_auth=0`（0 授权请求/弹窗）；隐私 `/Users/` 扫描 **0 命中**；无任何冒烟残留进程（仅维护者此前手动启动的旧版 `WeavePivot` PID `99471` 在运行）。
+- **新坑 / 经验**：
+  1. **Xcode 27.2 未自带 `MetalToolchain`**：直接将 `.metal` 加入 `Compile Sources` 会报 `cannot execute tool 'metal' due to missing Metal Toolchain`。按「不私自下载系统组件/保持开箱即编译」原则，`.metal` 源码保留在仓库但暂未列入 `PBXSourcesBuildPhase`，`WeaveRippleEffect` 在缺少 `default.metallib` 时自动启用纯 SwiftUI GPU 合成径向青玉水波（保留 `#000000` 刘海领口裁剪）。
+  2. **`project.pbxproj` 十六进制尾号碰撞**：手动新增 `PBXGroup` ID（如 `...011`）时曾与既有的 `PBXFrameworksBuildPhase`（`...011`/`...012`）碰撞导致 `xcodebuild` 报 `unrecognized selector`。后续编辑 `project.pbxproj` 新增分组统一从 `...041` 起跳并用 `xcodebuild -showBuildSettings` 首步验证。
+  3. **`NSApp.yieldActivation(to:)` 返回值**：macOS 26 SDK 中该方法返回 `Void` 而非 `Bool`，需先调用 `NSApp.yieldActivation(to: target)` 再调用 `target.activate(from: NSRunningApplication.current, options: [])`。
+  4. **zsh `log` 内置命令冲突**：zsh 将 bare `log` 视为数学内建函数，审计系统日志必须调用 `/usr/bin/log`。
+- **未执行（Not Run）**：`26×16 pt` 菜单栏图标与织岛真机刘海贴合度目视、`⌥Space` 实按、跨应用拖放 3s 悬停不抢焦（`TC-SIG-05`）、Force Touch 触感（`TC-SIG-04`）、编译期 `.metallib` 运行路径、外接屏热插拔及 VoiceOver/降低透明度开关实机检查。改动**尚未提交（Uncommitted）**。
+- **下一步**：请维护者先退出先前开启的旧版 `WeavePivot` 实例，再运行新包体验放大后的菜单栏图标与织岛交互；随后可先分批或整体提交 M2 成果，再开启 **M3（`WeaveKernel/Storage/` 原生 SQLite FTS5 + `ClipboardPlugin`）**。
+
+---
+
+## 14. 2026-11-25 — 织岛右缘裁剪修复 & M3 本地存储（SQLite FTS5 + POSIX Blob）与剪贴板中枢（已完成，尚未提交）
+
+- **入口**：[实测报告](docs/testing/reports/2026-11-25/M3-STORAGE-CLIPBOARD.md)；证据归档在 `docs/testing/reports/2026-11-25/m3-storage-clipboard/after/`。
+- **已修复（织岛右缘被遮挡与键盘检索导航）**：
+  1. 维护者真机截图反馈右侧 `⎋ Esc` 与搜索栏右框被裁掉约 `34 pt`；根因是 `IslandStageView.swift` 中先执行 `.offset(x: layout.islandRect.minX, ...)` 再执行 `.clipShape(NotchIslandShape(midX: layout.islandRect.width / 2, ...))`，导致偏右 `34 pt` 后落出裁剪范围外。调换为先 `.clipShape(...)` 后 `.offset(...)` 并对齐左右翼 `16 pt` 内边距，补入对称布局单测；同时为文本框补齐 `cancelOperation` / `onSubmit` / 上下箭头选中支持。
+  2. 正式将 `SIG-06` 雾隐护盾默认值 **`⇧⌘M`**（ADR-018 2026-11-25 裁决）合入 `GlobalShortcutAction.toggleMist`。
+- **已完成（M3 本地存储与剪贴板中枢）**：
+  1. `WeaveKernel/Storage/`：`ManagedBlobStore`（`.persistent` 目录 FD + `O_NOFOLLOW` + `.pending` `fsync` + `renameat` 原子写，及零落盘 `.memoryOnly` 与孤儿清理）与 `SQLiteAssetRepository`（系统原生 `libsqlite3` + FTS5 + 中文 `LIKE` 辅助检索、`BEGIN IMMEDIATE` 事务、SHA-256 去重与 Scope 合并、`30天/500条/512MB` 保留保护已固定和织台条目、绝不删除外部原文件、`:memory:` 热切换）。
+  2. `WeaveServices/PasteboardBroker.swift`：修复 M1b 遗留多表示回退缺口——当高优 `public.png` 为空或损坏时自动继续回退同条目后续合法表示（如 `public.utf8-plain-text`）；拦截敏感标记；支持 Continuity `6s` 异步等图、休眠暂停、`currentHostOnly` 写回抑制自采集。
+  3. `Plugins/ClipboardPlugin/` & `App/`：`ClipboardStore`、`ClipboardPlugin`（四大贡献点与 `PluginRegistry` 零开销停用）、`ClipboardHubView`、`DeskPreviewView`、`ShellViews.swift` 升级为仅含「剪贴板 / 织台」V0.1 模块的 `NavigationSplitView`（`920×600`），并贯通至织岛实时搜索与拖入暂存。
+- **实测（MacBook Pro M4 Pro，macOS 27.2.1，Xcode 27.2，Swift 6.4.2）**：
+  - `verify-m0.py` 全量通过：**61/61** 非托管单测（+5 项 M3 存储/粘贴板/插件单测）、**3×36** 冒烟、负向对照 `exit 1`，空闲中位 CPU **`0.045%`**；Debug/Test/Release（`arm64`+`x86_64`，`minos 26.0`）全部 **0 Swift 编译器警告**；
+  - `/usr/bin/log` TCC 查询 **0** 条，隐私 `/Users/` 扫描 **0** 命中，残留 `WeavePivot` 进程 **0**。
+- **新坑 / 经验**：
+  1. **SwiftUI `.offset` 与 `.clipShape` 顺序**：先 `.offset` 再在局部坐标系（`0...width`）做 `.clipShape` 会把偏移量直接从右侧切掉。局部坐标系裁剪必须先 `.clipShape` 再 `.offset` 到画布位置。
+  2. **Swift 6 `actor` `deinit` 访问非 `Sendable` `OpaquePointer`**：不能在 `actor` 非隔离 `deinit` 直接关闭 `OpaquePointer?`，改用轻量 `@unchecked Sendable` `ConnectionBox` 持有连接句柄并在其 `deinit` 与 `close()` 同步安全关闭，零警告通过。
+  3. **先读 `PluginManifest` 定义再写实现**：盲写假设参数名触发 10 条报错；先读契约仅一轮即一次性编译通过。
+- **未执行（Not Run）**：真机重开新版验证织岛右缘视觉完整、`~/Library/Application Support/WeavePivot/` 跨重启真实系统剪贴板恢复、Continuity 真实隔空传图、主窗口浅/深色/降低透明度与 VoiceOver 走查。改动**尚未提交（Uncommitted）**。
+
+---
+
+## 2026-11-25 M4 阶段：TaskEngine、区域截图（CAP-01）与织台完整闭环（DESK-01/02）
+
+- **完成了什么**：
+  - 落地 [TaskEngine.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/FlowEngine/TaskEngine.swift)（`actor TaskEngine: TaskExecuting`）及 `SQLiteAssetRepository` 的 `updateSourceAvailability` / `updateExternalReference`；接入 `IslandStageHost.setActiveTaskCount(_:)`（`SIG-07`）与「仅内存模式」切换时的跨 Store 仓储同步回调（`onRepositoryChanged`）。
+  - 落地 [CaptureGeometry.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/CapturePlugin/CaptureGeometry.swift)、[CaptureBroker.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveServices/CaptureBroker.swift)、[CaptureOverlayWindows.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/CapturePlugin/CaptureOverlayWindows.swift) 与 [CapturePlugin.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/CapturePlugin/CapturePlugin.swift)，完整实现多屏 AppKit→`SCStreamConfiguration` 坐标映射、选区挖空遮罩、液态玻璃快览条与 `PermissionExplainer` 权限恢复流，并支持 `--smoke` 无 TCC 的 `NoOpAutomatedCaptureBroker`。
+  - 落地 [DeskStore.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/DeskPlugin/DeskStore.swift)、[DeskPlugin.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/DeskPlugin/DeskPlugin.swift) 与 [DeskHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/DeskPlugin/DeskHubView.swift)，替换原 `ClipboardHubView` 中的临时 `DeskPreviewView`，完整实现网格/列表双视图、外部文件书签引用、缺失文件重定位、非破坏移除确认、`NSItemProvider` 跨应用拖出与 `TaskEngine` 异步导出；新增 [TaskCaptureDeskTests.swift](file:///Users/willxue/will/primordialweave/WeavePivot/Tests/Unit/TaskCaptureDeskTests.swift)。
+- **实测结果**：[M4 实测报告](file:///Users/willxue/will/primordialweave/WeavePivot/docs/testing/reports/2026-11-25/M4-CAPTURE-DESK.md)。`verify-m0.py` 全套通过（**65/65** 单元测试、`TaskCaptureDeskTests` 4/4、**3×38** 自动化冒烟，Debug/Release 双架构均 0 Swift 编译器警告，空闲 CPU 低至 `0.039%–0.043%`，内存约 `146 MB`）；`/Users/` 静态扫描 0 匹配。
+- **新坑 / 经验**：
+  1. **非托管 `xctest` 中 `NSApp == nil` 防护**：在无宿主 App 的 `xctest` 进程中调用 `NSApp.activate(ignoringOtherApps:)` 或实例化未加防护的 `NSPanel` 可能导致空指针或触发系统警告。协调器注入 `presentsOverlays: Bool = true` 并统一改用 macOS 26 `NSApp?.activate()` 及 `NSApp?.currentEvent`。
+  2. **跨模块/同目标 Swift 模块导入**：当前 `WeavePivot` 主目标与 `WeavePivotTests` 同编译 `WeavePluginKit/` 源码文件，不应额外写 `import WeavePluginKit`。
+  3. **多插件共享仓储时的模式切换联动**：在设置页切换「仅内存模式」会关闭旧 `SQLiteAssetRepository` 并新建实例；通过 `ClipboardStore.onRepositoryChanged` 同步更新 `DeskStore` 与 `CaptureCoordinator` 的仓储引用，可避免切换后访问已关闭数据库。
+  4. **大型 SwiftUI View 体切分与精确色卡校验**：在 `DeskHubView` 中错误引用不存在的 `WeaveColorToken.jadeTint` 会导致大 `body` 退化为笼统报错 `failed to produce diagnostic`；拆分独立 `@ViewBuilder` 子属性既能加速类型推导也能精确定位错误。
+- **未执行（Not Run）**：真机 `⇧⌘6` 多屏区域截图、`ScreenRecording` TCC 实时授权/恢复、截图快览卡片与织岛协同、真实文件拖入织台与拖出至访达/外部应用、丢失文件重定位及无障碍/降低透明度视觉核验。全部 M2/M3/M4 改动**尚未提交（Uncommitted）**。
+- **下一步**：① 请维护者退出旧版运行进程并启动新版实测 M2–M4 全链路交互与视觉效果；② 根据需要提交本次 M2–M4 工作区变更，随后进入 **M5（V0.1 Beta 多屏/Spaces/睡眠唤醒稳定性、VoiceOver 认证、Instruments 性能核验与公证准备）**。

@@ -25,7 +25,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
     func showHub(activate: Bool) {
         guard let controller else { return }
         if hub == nil {
-            let window = ShellWindow(kind: .hub, frame: frame(width: 640, height: 420))
+            let window = ShellWindow(kind: .hub, frame: frame(width: 920, height: 600))
             window.contentView = NSHostingView(rootView: ShellHubView(controller: controller))
             window.delegate = self; window.ignoresMouseEvents = controller.automated
             hub = window
@@ -36,7 +36,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
     func showSettings(activate: Bool) {
         guard let controller else { return }
         if settings == nil {
-            let window = ShellWindow(kind: .settings, frame: frame(width: 420, height: 180))
+            let window = ShellWindow(kind: .settings, frame: frame(width: 440, height: 260))
             window.contentView = NSHostingView(rootView: ShellSettingsView(controller: controller))
             window.delegate = self; window.ignoresMouseEvents = controller.automated
             settings = window

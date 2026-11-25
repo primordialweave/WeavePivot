@@ -60,6 +60,60 @@ enum ShellSmokeHarness {
               "bundleIdentifier": Bundle.main.bundleIdentifier ?? ""])
         check("status-entry-created", controller.menus.statusItem != nil)
         check("status-symbol-exists", controller.menus.statusItem?.button?.image != nil)
+        check(
+            "status-brand-template-metrics",
+            controller.menus.statusItem?.button?.image?.isTemplate == true
+                && controller.menus.statusItem?.button?.image?.size == NSSize(width: 26, height: 16)
+        )
+        check(
+            "v01-feature-icons-bundled",
+            ["wp-icon-island-hub", "wp-icon-weave-desk", "wp-icon-quick-collect", "wp-icon-capture-to-desk"].allSatisfy { assetName in
+                guard let image = Bundle.main.image(forResource: NSImage.Name(assetName)) else { return false }
+                image.isTemplate = true
+                return image.isTemplate
+            }
+        )
+        check("menu-toggle-island-item", controller.menus.item(.toggleIsland) != nil)
+        check(
+            "island-dormant-installed",
+            controller.islandHost.isInstalled
+                && controller.islandHost.context.state == .dormant
+                && controller.islandHost.panelIgnoresMouseEvents
+                && !controller.islandHost.panelIsKey
+        )
+        check(
+            "island-toggle-compact",
+            controller.menus.perform(.toggleIsland)
+                && controller.islandHost.context.state == .compact
+                && !controller.islandHost.panelIgnoresMouseEvents
+        )
+        check(
+            "island-escape-dormant",
+            controller.islandHost.handleEscape()
+                && controller.islandHost.context.state == .dormant
+                && controller.islandHost.panelIgnoresMouseEvents
+                && !controller.islandHost.panelIsKey
+        )
+        await controller.activateCorePlugins()
+        let deskSnapshot = await controller.pluginRegistry.snapshot(id: DeskPlugin.pluginID)
+        let clipboardSnapshot = await controller.pluginRegistry.snapshot(id: ClipboardPlugin.pluginID)
+        let captureSnapshot = await controller.pluginRegistry.snapshot(id: CapturePlugin.pluginID)
+        check(
+            "clipboard-plugin-registered",
+            clipboardSnapshot?.state == .active && controller.clipboardStore.isMemoryOnly && !controller.clipboardStore.broker.isRunning
+        )
+        check(
+            "v01-core-plugins-active",
+            deskSnapshot?.state == .active
+                && clipboardSnapshot?.state == .active
+                && captureSnapshot?.state == .active
+                && !controller.captureCoordinator.hasActiveOverlays
+        )
+        check(
+            "menu-capture-region-item",
+            controller.menus.item(.captureRegion)?.keyEquivalent == "6"
+                && controller.menus.item(.captureRegion)?.keyEquivalentModifierMask.contains([.shift, .command]) == true
+        )
         check("launch-has-no-shell-window", NSApp.windows.filter { $0 is ShellWindow && $0.isVisible }.isEmpty)
         check("native-open-action", controller.menus.perform(.openHub))
         let firstHub = controller.windows.hub
@@ -103,6 +157,13 @@ enum ShellSmokeHarness {
         check("quit-state-stopped", !controller.state.isRunning)
         check("quit-removed-status", controller.menus.statusItem == nil)
         check("quit-no-visible-shell-window", NSApp.windows.filter { $0 is ShellWindow && $0.isVisible }.isEmpty)
+        check(
+            "quit-torn-down-island",
+            !controller.islandHost.isInstalled && !NSApp.windows.contains { $0 is IslandPanel && $0.isVisible }
+        )
+        await controller.deactivatePluginsForTeardown()
+        let remainingActive = await controller.pluginRegistry.snapshots().filter(\.state.isActive)
+        check("quit-deactivated-plugins", remainingActive.isEmpty && !controller.clipboardStore.broker.isRunning)
         emit(["total": passed + failed, "passed": passed, "failed": failed, "skipped": 0])
         return failed == 0
     }

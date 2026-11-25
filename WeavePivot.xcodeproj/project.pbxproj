@@ -50,6 +50,73 @@
 		B0000000000000000000002A /* DesignSystemBridgeAndIconsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000001D /* DesignSystemBridgeAndIconsTests.swift */; };
 		B0000000000000000000002B /* PluginKernelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000001E /* PluginKernelTests.swift */; };
 		B0000000000000000000002C /* GlobalShortcutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000001F /* GlobalShortcutTests.swift */; };
+		B0000000000000000000002D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000020 /* Assets.xcassets */; };
+		B0000000000000000000002E /* WeaveGlassSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000021 /* WeaveGlassSurface.swift */; };
+		B0000000000000000000002F /* WeaveControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000022 /* WeaveControls.swift */; };
+		B00000000000000000000030 /* WeaveSearchAndBatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000023 /* WeaveSearchAndBatch.swift */; };
+		B00000000000000000000031 /* WeaveContentCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000024 /* WeaveContentCards.swift */; };
+		B00000000000000000000032 /* WeaveIslandAndTaskComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000025 /* WeaveIslandAndTaskComponents.swift */; };
+		B00000000000000000000033 /* WeaveGuidanceComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000026 /* WeaveGuidanceComponents.swift */; };
+		B00000000000000000000034 /* WeaveGlassSurface.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000021 /* WeaveGlassSurface.swift */; };
+		B00000000000000000000035 /* WeaveControls.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000022 /* WeaveControls.swift */; };
+		B00000000000000000000036 /* WeaveSearchAndBatch.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000023 /* WeaveSearchAndBatch.swift */; };
+		B00000000000000000000037 /* WeaveContentCards.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000024 /* WeaveContentCards.swift */; };
+		B00000000000000000000038 /* WeaveIslandAndTaskComponents.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000025 /* WeaveIslandAndTaskComponents.swift */; };
+		B00000000000000000000039 /* WeaveGuidanceComponents.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000026 /* WeaveGuidanceComponents.swift */; };
+		B0000000000000000000003A /* DesignSystemComponentsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000027 /* DesignSystemComponentsTests.swift */; };
+		B0000000000000000000003B /* IslandGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000028 /* IslandGeometry.swift */; };
+		B0000000000000000000003C /* IslandGeometry.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000028 /* IslandGeometry.swift */; };
+		B0000000000000000000003D /* IslandStateMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000029 /* IslandStateMachine.swift */; };
+		B0000000000000000000003E /* IslandStateMachine.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000029 /* IslandStateMachine.swift */; };
+		B0000000000000000000003F /* IslandDragMagnet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000002A /* IslandDragMagnet.swift */; };
+		B00000000000000000000040 /* IslandDragMagnet.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000002A /* IslandDragMagnet.swift */; };
+		B00000000000000000000041 /* IslandSignatureModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000002B /* IslandSignatureModels.swift */; };
+		B00000000000000000000042 /* IslandSignatureModels.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000002B /* IslandSignatureModels.swift */; };
+		B00000000000000000000043 /* IslandWingArbitrator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000002C /* IslandWingArbitrator.swift */; };
+		B00000000000000000000044 /* IslandWingArbitrator.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000002C /* IslandWingArbitrator.swift */; };
+		B00000000000000000000045 /* PointerSampler.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000002D /* PointerSampler.swift */; };
+		B00000000000000000000046 /* PointerSampler.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000002D /* PointerSampler.swift */; };
+		B00000000000000000000047 /* HapticsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000002E /* HapticsService.swift */; };
+		B00000000000000000000048 /* HapticsService.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000002E /* HapticsService.swift */; };
+		B0000000000000000000004A /* WeaveRippleEffect.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000030 /* WeaveRippleEffect.swift */; };
+		B0000000000000000000004B /* WeaveRippleEffect.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000030 /* WeaveRippleEffect.swift */; };
+		B0000000000000000000004C /* NotchIslandShape.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000031 /* NotchIslandShape.swift */; };
+		B0000000000000000000004D /* NotchIslandShape.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000031 /* NotchIslandShape.swift */; };
+		B0000000000000000000004E /* IslandPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000032 /* IslandPanel.swift */; };
+		B0000000000000000000004F /* ReturnFlightOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000033 /* ReturnFlightOverlay.swift */; };
+		B00000000000000000000050 /* IslandStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000034 /* IslandStageView.swift */; };
+		B00000000000000000000051 /* IslandStageHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000035 /* IslandStageHost.swift */; };
+		B00000000000000000000052 /* IslandStageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000036 /* IslandStageTests.swift */; };
+		B00000000000000000000053 /* ManagedBlobStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000037 /* ManagedBlobStore.swift */; };
+		B00000000000000000000054 /* ManagedBlobStore.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000037 /* ManagedBlobStore.swift */; };
+		B00000000000000000000055 /* SQLiteAssetRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000038 /* SQLiteAssetRepository.swift */; };
+		B00000000000000000000056 /* SQLiteAssetRepository.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000038 /* SQLiteAssetRepository.swift */; };
+		B00000000000000000000057 /* PasteboardBroker.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000039 /* PasteboardBroker.swift */; };
+		B00000000000000000000058 /* PasteboardBroker.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000039 /* PasteboardBroker.swift */; };
+		B00000000000000000000059 /* ClipboardStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000003A /* ClipboardStore.swift */; };
+		B0000000000000000000005A /* ClipboardStore.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000003A /* ClipboardStore.swift */; };
+		B0000000000000000000005B /* ClipboardPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000003B /* ClipboardPlugin.swift */; };
+		B0000000000000000000005C /* ClipboardPlugin.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000003B /* ClipboardPlugin.swift */; };
+		B0000000000000000000005D /* ClipboardHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000003C /* ClipboardHubView.swift */; };
+		B0000000000000000000005E /* ClipboardHubView.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000003C /* ClipboardHubView.swift */; };
+		B0000000000000000000005F /* StorageAndClipboardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000003D /* StorageAndClipboardTests.swift */; };
+		B00000000000000000000060 /* TaskEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000003E /* TaskEngine.swift */; };
+		B00000000000000000000061 /* TaskEngine.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000003E /* TaskEngine.swift */; };
+		B00000000000000000000062 /* CaptureBroker.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000003F /* CaptureBroker.swift */; };
+		B00000000000000000000063 /* CaptureBroker.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000003F /* CaptureBroker.swift */; };
+		B00000000000000000000064 /* CaptureGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000040 /* CaptureGeometry.swift */; };
+		B00000000000000000000065 /* CaptureGeometry.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000040 /* CaptureGeometry.swift */; };
+		B00000000000000000000066 /* CaptureOverlayWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000041 /* CaptureOverlayWindows.swift */; };
+		B00000000000000000000067 /* CaptureOverlayWindows.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000041 /* CaptureOverlayWindows.swift */; };
+		B00000000000000000000068 /* CapturePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000042 /* CapturePlugin.swift */; };
+		B00000000000000000000069 /* CapturePlugin.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000042 /* CapturePlugin.swift */; };
+		B0000000000000000000006A /* DeskStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000043 /* DeskStore.swift */; };
+		B0000000000000000000006B /* DeskStore.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000043 /* DeskStore.swift */; };
+		B0000000000000000000006C /* DeskPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000044 /* DeskPlugin.swift */; };
+		B0000000000000000000006D /* DeskPlugin.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000044 /* DeskPlugin.swift */; };
+		B0000000000000000000006E /* DeskHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000045 /* DeskHubView.swift */; };
+		B0000000000000000000006F /* DeskHubView.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000045 /* DeskHubView.swift */; };
+		B00000000000000000000070 /* TaskCaptureDeskTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000046 /* TaskCaptureDeskTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -84,6 +151,45 @@
 		F0000000000000000000001D /* DesignSystemBridgeAndIconsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystemBridgeAndIconsTests.swift; sourceTree = "<group>"; };
 		F0000000000000000000001E /* PluginKernelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginKernelTests.swift; sourceTree = "<group>"; };
 		F0000000000000000000001F /* GlobalShortcutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalShortcutTests.swift; sourceTree = "<group>"; };
+		F00000000000000000000020 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		F00000000000000000000021 /* WeaveGlassSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeaveGlassSurface.swift; sourceTree = "<group>"; };
+		F00000000000000000000022 /* WeaveControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeaveControls.swift; sourceTree = "<group>"; };
+		F00000000000000000000023 /* WeaveSearchAndBatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeaveSearchAndBatch.swift; sourceTree = "<group>"; };
+		F00000000000000000000024 /* WeaveContentCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeaveContentCards.swift; sourceTree = "<group>"; };
+		F00000000000000000000025 /* WeaveIslandAndTaskComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeaveIslandAndTaskComponents.swift; sourceTree = "<group>"; };
+		F00000000000000000000026 /* WeaveGuidanceComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeaveGuidanceComponents.swift; sourceTree = "<group>"; };
+		F00000000000000000000027 /* DesignSystemComponentsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystemComponentsTests.swift; sourceTree = "<group>"; };
+		F00000000000000000000028 /* IslandGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandGeometry.swift; sourceTree = "<group>"; };
+		F00000000000000000000029 /* IslandStateMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandStateMachine.swift; sourceTree = "<group>"; };
+		F0000000000000000000002A /* IslandDragMagnet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandDragMagnet.swift; sourceTree = "<group>"; };
+		F0000000000000000000002B /* IslandSignatureModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandSignatureModels.swift; sourceTree = "<group>"; };
+		F0000000000000000000002C /* IslandWingArbitrator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandWingArbitrator.swift; sourceTree = "<group>"; };
+		F0000000000000000000002D /* PointerSampler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointerSampler.swift; sourceTree = "<group>"; };
+		F0000000000000000000002E /* HapticsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticsService.swift; sourceTree = "<group>"; };
+		F0000000000000000000002F /* WeaveIslandShaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = WeaveIslandShaders.metal; sourceTree = "<group>"; };
+		F00000000000000000000030 /* WeaveRippleEffect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeaveRippleEffect.swift; sourceTree = "<group>"; };
+		F00000000000000000000031 /* NotchIslandShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchIslandShape.swift; sourceTree = "<group>"; };
+		F00000000000000000000032 /* IslandPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandPanel.swift; sourceTree = "<group>"; };
+		F00000000000000000000033 /* ReturnFlightOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReturnFlightOverlay.swift; sourceTree = "<group>"; };
+		F00000000000000000000034 /* IslandStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandStageView.swift; sourceTree = "<group>"; };
+		F00000000000000000000035 /* IslandStageHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandStageHost.swift; sourceTree = "<group>"; };
+		F00000000000000000000036 /* IslandStageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandStageTests.swift; sourceTree = "<group>"; };
+		F00000000000000000000037 /* ManagedBlobStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagedBlobStore.swift; sourceTree = "<group>"; };
+		F00000000000000000000038 /* SQLiteAssetRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SQLiteAssetRepository.swift; sourceTree = "<group>"; };
+		F00000000000000000000039 /* PasteboardBroker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasteboardBroker.swift; sourceTree = "<group>"; };
+		F0000000000000000000003A /* ClipboardStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardStore.swift; sourceTree = "<group>"; };
+		F0000000000000000000003B /* ClipboardPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardPlugin.swift; sourceTree = "<group>"; };
+		F0000000000000000000003C /* ClipboardHubView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardHubView.swift; sourceTree = "<group>"; };
+		F0000000000000000000003D /* StorageAndClipboardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageAndClipboardTests.swift; sourceTree = "<group>"; };
+		F0000000000000000000003E /* TaskEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskEngine.swift; sourceTree = "<group>"; };
+		F0000000000000000000003F /* CaptureBroker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureBroker.swift; sourceTree = "<group>"; };
+		F00000000000000000000040 /* CaptureGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureGeometry.swift; sourceTree = "<group>"; };
+		F00000000000000000000041 /* CaptureOverlayWindows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureOverlayWindows.swift; sourceTree = "<group>"; };
+		F00000000000000000000042 /* CapturePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapturePlugin.swift; sourceTree = "<group>"; };
+		F00000000000000000000043 /* DeskStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeskStore.swift; sourceTree = "<group>"; };
+		F00000000000000000000044 /* DeskPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeskPlugin.swift; sourceTree = "<group>"; };
+		F00000000000000000000045 /* DeskHubView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeskHubView.swift; sourceTree = "<group>"; };
+		F00000000000000000000046 /* TaskCaptureDeskTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskCaptureDeskTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -99,7 +205,7 @@
 		};
 		A00000000000000000000002 /* WeavePivot */ = {
 			isa = PBXGroup;
-			children = (A00000000000000000000005 /* App */, A0000000000000000000000B /* WeavePluginKit */, A0000000000000000000000C /* WeaveKernel */, A00000000000000000000008 /* DesignSystem */, A00000000000000000000006 /* Resources */);
+			children = (A00000000000000000000005 /* App */, A0000000000000000000000B /* WeavePluginKit */, A00000000000000000000041 /* WeaveServices */, A0000000000000000000000C /* WeaveKernel */, A00000000000000000000045 /* Plugins */, A00000000000000000000008 /* DesignSystem */, A00000000000000000000006 /* Resources */);
 			path = WeavePivot;
 			sourceTree = "<group>";
 		};
@@ -121,16 +227,26 @@
 			path = App;
 			sourceTree = "<group>";
 		};
-		A00000000000000000000006 /* Resources */ = {isa = PBXGroup; children = (F0000000000000000000000A /* Localizable.xcstrings */); path = Resources; sourceTree = "<group>"; };
-		A00000000000000000000007 /* Unit */ = {isa = PBXGroup; children = (F0000000000000000000000B /* ShellStateTests.swift */, F00000000000000000000011 /* DesignTokenTests.swift */, F0000000000000000000001D /* DesignSystemBridgeAndIconsTests.swift */, F0000000000000000000001E /* PluginKernelTests.swift */, F0000000000000000000001F /* GlobalShortcutTests.swift */); path = Unit; sourceTree = "<group>"; };
-		A00000000000000000000008 /* DesignSystem */ = {isa = PBXGroup; children = (A00000000000000000000009 /* Tokens */, A0000000000000000000000A /* Icons */); path = DesignSystem; sourceTree = "<group>"; };
+		A00000000000000000000006 /* Resources */ = {isa = PBXGroup; children = (F0000000000000000000000A /* Localizable.xcstrings */, F00000000000000000000020 /* Assets.xcassets */); path = Resources; sourceTree = "<group>"; };
+		A00000000000000000000007 /* Unit */ = {isa = PBXGroup; children = (F0000000000000000000000B /* ShellStateTests.swift */, F00000000000000000000011 /* DesignTokenTests.swift */, F0000000000000000000001D /* DesignSystemBridgeAndIconsTests.swift */, F0000000000000000000001E /* PluginKernelTests.swift */, F0000000000000000000001F /* GlobalShortcutTests.swift */, F00000000000000000000027 /* DesignSystemComponentsTests.swift */, F00000000000000000000036 /* IslandStageTests.swift */, F0000000000000000000003D /* StorageAndClipboardTests.swift */, F00000000000000000000046 /* TaskCaptureDeskTests.swift */); path = Unit; sourceTree = "<group>"; };
+		A00000000000000000000008 /* DesignSystem */ = {isa = PBXGroup; children = (A00000000000000000000009 /* Tokens */, A0000000000000000000000A /* Icons */, A00000000000000000000010 /* Components */, A00000000000000000000042 /* Shaders */); path = DesignSystem; sourceTree = "<group>"; };
 		A00000000000000000000009 /* Tokens */ = {isa = PBXGroup; children = (F0000000000000000000000E /* WeaveColorTokens.swift */, F0000000000000000000000F /* WeaveMetricTokens.swift */, F00000000000000000000010 /* WeaveTokenBridge.swift */, F00000000000000000000012 /* WeaveTypographyBridge.swift */, F00000000000000000000013 /* WeaveMotionBridge.swift */); path = Tokens; sourceTree = "<group>"; };
 		A0000000000000000000000A /* Icons */ = {isa = PBXGroup; children = (F00000000000000000000014 /* WeaveIcons.swift */); path = Icons; sourceTree = "<group>"; };
+		A00000000000000000000010 /* Components */ = {isa = PBXGroup; children = (F00000000000000000000021 /* WeaveGlassSurface.swift */, F00000000000000000000022 /* WeaveControls.swift */, F00000000000000000000023 /* WeaveSearchAndBatch.swift */, F00000000000000000000024 /* WeaveContentCards.swift */, F00000000000000000000025 /* WeaveIslandAndTaskComponents.swift */, F00000000000000000000026 /* WeaveGuidanceComponents.swift */, F00000000000000000000031 /* NotchIslandShape.swift */); path = Components; sourceTree = "<group>"; };
+		A00000000000000000000042 /* Shaders */ = {isa = PBXGroup; children = (F0000000000000000000002F /* WeaveIslandShaders.metal */, F00000000000000000000030 /* WeaveRippleEffect.swift */); path = Shaders; sourceTree = "<group>"; };
 		A0000000000000000000000B /* WeavePluginKit */ = {isa = PBXGroup; children = (F00000000000000000000015 /* PluginManifest.swift */, F00000000000000000000016 /* AssetAndFlowModels.swift */, F00000000000000000000017 /* WeavePlugin.swift */); path = WeavePluginKit; sourceTree = "<group>"; };
-		A0000000000000000000000C /* WeaveKernel */ = {isa = PBXGroup; children = (A0000000000000000000000D /* Registry */, A0000000000000000000000E /* Security */, A0000000000000000000000F /* Shortcuts */); path = WeaveKernel; sourceTree = "<group>"; };
+		A00000000000000000000041 /* WeaveServices */ = {isa = PBXGroup; children = (F0000000000000000000002D /* PointerSampler.swift */, F0000000000000000000002E /* HapticsService.swift */, F00000000000000000000039 /* PasteboardBroker.swift */, F0000000000000000000003F /* CaptureBroker.swift */); path = WeaveServices; sourceTree = "<group>"; };
+		A0000000000000000000000C /* WeaveKernel */ = {isa = PBXGroup; children = (A0000000000000000000000D /* Registry */, A0000000000000000000000E /* Security */, A0000000000000000000000F /* Shortcuts */, A00000000000000000000043 /* StageHosts */, A00000000000000000000044 /* Storage */, A00000000000000000000047 /* FlowEngine */); path = WeaveKernel; sourceTree = "<group>"; };
 		A0000000000000000000000D /* Registry */ = {isa = PBXGroup; children = (F00000000000000000000019 /* PluginRegistry.swift */); path = Registry; sourceTree = "<group>"; };
 		A0000000000000000000000E /* Security */ = {isa = PBXGroup; children = (F00000000000000000000018 /* CapabilityGate.swift */); path = Security; sourceTree = "<group>"; };
 		A0000000000000000000000F /* Shortcuts */ = {isa = PBXGroup; children = (F0000000000000000000001A /* GlobalShortcutModels.swift */, F0000000000000000000001B /* GlobalShortcutManager.swift */, F0000000000000000000001C /* CarbonGlobalShortcutRegistrar.swift */); path = Shortcuts; sourceTree = "<group>"; };
+		A00000000000000000000043 /* StageHosts */ = {isa = PBXGroup; children = (F00000000000000000000028 /* IslandGeometry.swift */, F00000000000000000000029 /* IslandStateMachine.swift */, F0000000000000000000002A /* IslandDragMagnet.swift */, F0000000000000000000002B /* IslandSignatureModels.swift */, F0000000000000000000002C /* IslandWingArbitrator.swift */, F00000000000000000000032 /* IslandPanel.swift */, F00000000000000000000033 /* ReturnFlightOverlay.swift */, F00000000000000000000034 /* IslandStageView.swift */, F00000000000000000000035 /* IslandStageHost.swift */); path = StageHosts; sourceTree = "<group>"; };
+		A00000000000000000000044 /* Storage */ = {isa = PBXGroup; children = (F00000000000000000000037 /* ManagedBlobStore.swift */, F00000000000000000000038 /* SQLiteAssetRepository.swift */); path = Storage; sourceTree = "<group>"; };
+		A00000000000000000000047 /* FlowEngine */ = {isa = PBXGroup; children = (F0000000000000000000003E /* TaskEngine.swift */); path = FlowEngine; sourceTree = "<group>"; };
+		A00000000000000000000045 /* Plugins */ = {isa = PBXGroup; children = (A00000000000000000000046 /* ClipboardPlugin */, A00000000000000000000048 /* CapturePlugin */, A00000000000000000000049 /* DeskPlugin */); path = Plugins; sourceTree = "<group>"; };
+		A00000000000000000000046 /* ClipboardPlugin */ = {isa = PBXGroup; children = (F0000000000000000000003A /* ClipboardStore.swift */, F0000000000000000000003B /* ClipboardPlugin.swift */, F0000000000000000000003C /* ClipboardHubView.swift */); path = ClipboardPlugin; sourceTree = "<group>"; };
+		A00000000000000000000048 /* CapturePlugin */ = {isa = PBXGroup; children = (F00000000000000000000040 /* CaptureGeometry.swift */, F00000000000000000000041 /* CaptureOverlayWindows.swift */, F00000000000000000000042 /* CapturePlugin.swift */); path = CapturePlugin; sourceTree = "<group>"; };
+		A00000000000000000000049 /* DeskPlugin */ = {isa = PBXGroup; children = (F00000000000000000000043 /* DeskStore.swift */, F00000000000000000000044 /* DeskPlugin.swift */, F00000000000000000000045 /* DeskHubView.swift */); path = DeskPlugin; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -184,7 +300,7 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		A00000000000000000000031 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (B0000000000000000000000A /* Localizable.xcstrings in Resources */); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000031 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (B0000000000000000000000A /* Localizable.xcstrings in Resources */, B0000000000000000000002D /* Assets.xcassets in Resources */); runOnlyForDeploymentPostprocessing = 0; };
 		A00000000000000000000032 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
@@ -216,6 +332,39 @@
 				B0000000000000000000001C /* GlobalShortcutModels.swift in Sources */,
 				B0000000000000000000001D /* GlobalShortcutManager.swift in Sources */,
 				B0000000000000000000001E /* CarbonGlobalShortcutRegistrar.swift in Sources */,
+				B0000000000000000000002E /* WeaveGlassSurface.swift in Sources */,
+				B0000000000000000000002F /* WeaveControls.swift in Sources */,
+				B00000000000000000000030 /* WeaveSearchAndBatch.swift in Sources */,
+				B00000000000000000000031 /* WeaveContentCards.swift in Sources */,
+				B00000000000000000000032 /* WeaveIslandAndTaskComponents.swift in Sources */,
+				B00000000000000000000033 /* WeaveGuidanceComponents.swift in Sources */,
+				B0000000000000000000003B /* IslandGeometry.swift in Sources */,
+				B0000000000000000000003D /* IslandStateMachine.swift in Sources */,
+				B0000000000000000000003F /* IslandDragMagnet.swift in Sources */,
+				B00000000000000000000041 /* IslandSignatureModels.swift in Sources */,
+				B00000000000000000000043 /* IslandWingArbitrator.swift in Sources */,
+				B00000000000000000000045 /* PointerSampler.swift in Sources */,
+				B00000000000000000000047 /* HapticsService.swift in Sources */,
+				B0000000000000000000004A /* WeaveRippleEffect.swift in Sources */,
+				B0000000000000000000004C /* NotchIslandShape.swift in Sources */,
+				B0000000000000000000004E /* IslandPanel.swift in Sources */,
+				B0000000000000000000004F /* ReturnFlightOverlay.swift in Sources */,
+				B00000000000000000000050 /* IslandStageView.swift in Sources */,
+				B00000000000000000000051 /* IslandStageHost.swift in Sources */,
+				B00000000000000000000053 /* ManagedBlobStore.swift in Sources */,
+				B00000000000000000000055 /* SQLiteAssetRepository.swift in Sources */,
+				B00000000000000000000057 /* PasteboardBroker.swift in Sources */,
+				B00000000000000000000059 /* ClipboardStore.swift in Sources */,
+				B0000000000000000000005B /* ClipboardPlugin.swift in Sources */,
+				B0000000000000000000005D /* ClipboardHubView.swift in Sources */,
+				B00000000000000000000060 /* TaskEngine.swift in Sources */,
+				B00000000000000000000062 /* CaptureBroker.swift in Sources */,
+				B00000000000000000000064 /* CaptureGeometry.swift in Sources */,
+				B00000000000000000000066 /* CaptureOverlayWindows.swift in Sources */,
+				B00000000000000000000068 /* CapturePlugin.swift in Sources */,
+				B0000000000000000000006A /* DeskStore.swift in Sources */,
+				B0000000000000000000006C /* DeskPlugin.swift in Sources */,
+				B0000000000000000000006E /* DeskHubView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -243,6 +392,39 @@
 				B0000000000000000000002A /* DesignSystemBridgeAndIconsTests.swift in Sources */,
 				B0000000000000000000002B /* PluginKernelTests.swift in Sources */,
 				B0000000000000000000002C /* GlobalShortcutTests.swift in Sources */,
+				B00000000000000000000034 /* WeaveGlassSurface.swift in Test Sources */,
+				B00000000000000000000035 /* WeaveControls.swift in Test Sources */,
+				B00000000000000000000036 /* WeaveSearchAndBatch.swift in Test Sources */,
+				B00000000000000000000037 /* WeaveContentCards.swift in Test Sources */,
+				B00000000000000000000038 /* WeaveIslandAndTaskComponents.swift in Test Sources */,
+				B00000000000000000000039 /* WeaveGuidanceComponents.swift in Test Sources */,
+				B0000000000000000000003A /* DesignSystemComponentsTests.swift in Sources */,
+				B0000000000000000000003C /* IslandGeometry.swift in Test Sources */,
+				B0000000000000000000003E /* IslandStateMachine.swift in Test Sources */,
+				B00000000000000000000040 /* IslandDragMagnet.swift in Test Sources */,
+				B00000000000000000000042 /* IslandSignatureModels.swift in Test Sources */,
+				B00000000000000000000044 /* IslandWingArbitrator.swift in Test Sources */,
+				B00000000000000000000046 /* PointerSampler.swift in Test Sources */,
+				B00000000000000000000048 /* HapticsService.swift in Test Sources */,
+				B0000000000000000000004B /* WeaveRippleEffect.swift in Test Sources */,
+				B0000000000000000000004D /* NotchIslandShape.swift in Test Sources */,
+				B00000000000000000000052 /* IslandStageTests.swift in Sources */,
+				B00000000000000000000054 /* ManagedBlobStore.swift in Test Sources */,
+				B00000000000000000000056 /* SQLiteAssetRepository.swift in Test Sources */,
+				B00000000000000000000058 /* PasteboardBroker.swift in Test Sources */,
+				B0000000000000000000005A /* ClipboardStore.swift in Test Sources */,
+				B0000000000000000000005C /* ClipboardPlugin.swift in Test Sources */,
+				B0000000000000000000005E /* ClipboardHubView.swift in Test Sources */,
+				B0000000000000000000005F /* StorageAndClipboardTests.swift in Sources */,
+				B00000000000000000000061 /* TaskEngine.swift in Test Sources */,
+				B00000000000000000000063 /* CaptureBroker.swift in Test Sources */,
+				B00000000000000000000065 /* CaptureGeometry.swift in Test Sources */,
+				B00000000000000000000067 /* CaptureOverlayWindows.swift in Test Sources */,
+				B00000000000000000000069 /* CapturePlugin.swift in Test Sources */,
+				B0000000000000000000006B /* DeskStore.swift in Test Sources */,
+				B0000000000000000000006D /* DeskPlugin.swift in Test Sources */,
+				B0000000000000000000006F /* DeskHubView.swift in Test Sources */,
+				B00000000000000000000070 /* TaskCaptureDeskTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -258,6 +440,10 @@
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				ONLY_ACTIVE_ARCH = YES;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -274,6 +460,10 @@
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsqlite3",
+				);
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -285,6 +475,7 @@
 		C00000000000000000000003 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
@@ -306,6 +497,7 @@
 		C00000000000000000000004 /* Release */ = {
 				isa = XCBuildConfiguration;
 				buildSettings = {
+					ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 					CODE_SIGN_IDENTITY = "-";
 					CODE_SIGN_STYLE = Manual;
 					COMBINE_HIDPI_IMAGES = YES;
