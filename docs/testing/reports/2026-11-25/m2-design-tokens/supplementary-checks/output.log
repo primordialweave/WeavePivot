@@ -1,0 +1,35 @@
+P1  The working tree as it is (expected: all pass)
+    Executed 25 tests, with 0 failures (0 unexpected)
+    failing tests: none
+  -> as expected
+N1  Bridge: dark detection inverted
+    Executed 25 tests, with 34 failures (0 unexpected)
+    failing tests: testDynamicBridgedColorFollowsTheDrawingAppearance
+  -> as expected
+N2  Bridge: fixed colour ignores the contrast setting
+    Executed 25 tests, with 19 failures (0 unexpected)
+    failing tests: testFixedBridgedColorsEqualTheTokenValues
+  -> as expected
+N3  Notch surface made dark grey in dark mode (ADR-015)
+    Executed 25 tests, with 1 failure (0 unexpected)
+    failing tests: testNotchSurfaceIsOpaqueBlackInEveryAppearance
+  -> as expected
+N4  Secondary text lightened in light mode (a new AA shortfall, on the card surface)
+    Executed 25 tests, with 1 failure (0 unexpected)
+    failing tests: testTextTokensMeetAAOnEverySurfaceExceptTheKnownShortfalls
+  -> as expected
+N5  Secondary text darkened in light mode (a known shortfall disappears; the pinned list must be updated)
+    Executed 25 tests, with 1 failure (0 unexpected)
+    failing tests: testTextTokensMeetAAOnEverySurfaceExceptTheKnownShortfalls
+  -> as expected
+N6  Collapse duration changed to 200 ms (ADR-012 says 180)
+    Executed 25 tests, with 1 failure (0 unexpected)
+    failing tests: testMotionDurationsMatchADR012
+  -> as expected
+N7  The retired neon green used as the hover colour
+    Executed 25 tests, with 1 failure (0 unexpected)
+    failing tests: testNoTokenUsesTheRetiredNeonGreen
+  -> as expected
+working tree sources unchanged by this script: yes
+steps: 8, unexpected: 0
+exit code: 0

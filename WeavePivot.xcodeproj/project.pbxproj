@@ -18,6 +18,13 @@
 		B0000000000000000000000A /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000A /* Localizable.xcstrings */; };
 		B0000000000000000000000B /* ShellState.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000009 /* ShellState.swift */; };
 		B0000000000000000000000C /* ShellStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000B /* ShellStateTests.swift */; };
+		B0000000000000000000000D /* WeaveColorTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000E /* WeaveColorTokens.swift */; };
+		B0000000000000000000000E /* WeaveMetricTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000F /* WeaveMetricTokens.swift */; };
+		B0000000000000000000000F /* WeaveTokenBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000010 /* WeaveTokenBridge.swift */; };
+		B00000000000000000000010 /* WeaveColorTokens.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000E /* WeaveColorTokens.swift */; };
+		B00000000000000000000011 /* WeaveMetricTokens.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000F /* WeaveMetricTokens.swift */; };
+		B00000000000000000000012 /* WeaveTokenBridge.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000010 /* WeaveTokenBridge.swift */; };
+		B00000000000000000000013 /* DesignTokenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000011 /* DesignTokenTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -34,6 +41,10 @@
 		F0000000000000000000000B /* ShellStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellStateTests.swift; sourceTree = "<group>"; };
 		F0000000000000000000000C /* WeavePivot.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WeavePivot.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F0000000000000000000000D /* WeavePivotTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = WeavePivotTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		F0000000000000000000000E /* WeaveColorTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeaveColorTokens.swift; sourceTree = "<group>"; };
+		F0000000000000000000000F /* WeaveMetricTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeaveMetricTokens.swift; sourceTree = "<group>"; };
+		F00000000000000000000010 /* WeaveTokenBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeaveTokenBridge.swift; sourceTree = "<group>"; };
+		F00000000000000000000011 /* DesignTokenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignTokenTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -49,7 +60,7 @@
 		};
 		A00000000000000000000002 /* WeavePivot */ = {
 			isa = PBXGroup;
-			children = (A00000000000000000000005 /* App */, A00000000000000000000006 /* Resources */);
+			children = (A00000000000000000000005 /* App */, A00000000000000000000008 /* DesignSystem */, A00000000000000000000006 /* Resources */);
 			path = WeavePivot;
 			sourceTree = "<group>";
 		};
@@ -72,7 +83,9 @@
 			sourceTree = "<group>";
 		};
 		A00000000000000000000006 /* Resources */ = {isa = PBXGroup; children = (F0000000000000000000000A /* Localizable.xcstrings */); path = Resources; sourceTree = "<group>"; };
-		A00000000000000000000007 /* Unit */ = {isa = PBXGroup; children = (F0000000000000000000000B /* ShellStateTests.swift */); path = Unit; sourceTree = "<group>"; };
+		A00000000000000000000007 /* Unit */ = {isa = PBXGroup; children = (F0000000000000000000000B /* ShellStateTests.swift */, F00000000000000000000011 /* DesignTokenTests.swift */); path = Unit; sourceTree = "<group>"; };
+		A00000000000000000000008 /* DesignSystem */ = {isa = PBXGroup; children = (A00000000000000000000009 /* Tokens */); path = DesignSystem; sourceTree = "<group>"; };
+		A00000000000000000000009 /* Tokens */ = {isa = PBXGroup; children = (F0000000000000000000000E /* WeaveColorTokens.swift */, F0000000000000000000000F /* WeaveMetricTokens.swift */, F00000000000000000000010 /* WeaveTokenBridge.swift */); path = Tokens; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -144,13 +157,16 @@
 				B00000000000000000000007 /* ShellSmokeHarness.swift in Sources */,
 				B00000000000000000000008 /* ShellProcessMetrics.swift in Sources */,
 				B00000000000000000000009 /* ShellState.swift in Sources */,
+				B0000000000000000000000D /* WeaveColorTokens.swift in Sources */,
+				B0000000000000000000000E /* WeaveMetricTokens.swift in Sources */,
+				B0000000000000000000000F /* WeaveTokenBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A00000000000000000000022 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (B0000000000000000000000B /* ShellState.swift in Test Sources */, B0000000000000000000000C /* ShellStateTests.swift in Sources */);
+			files = (B0000000000000000000000B /* ShellState.swift in Test Sources */, B0000000000000000000000C /* ShellStateTests.swift in Sources */, B00000000000000000000010 /* WeaveColorTokens.swift in Test Sources */, B00000000000000000000011 /* WeaveMetricTokens.swift in Test Sources */, B00000000000000000000012 /* WeaveTokenBridge.swift in Test Sources */, B00000000000000000000013 /* DesignTokenTests.swift in Sources */);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
