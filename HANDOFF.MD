@@ -429,7 +429,7 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
   - `verify-m0.py` 退出码 `0`：**41/41** 非托管单元测试（原有 25 + 新增 16）、**3×27** 冒烟、负向对照 `exit 1`、签名与权限白名单通过；
   - Debug、Test 与 Release（`arm64` + `x86_64`，`minos 26.0`）全部 **0 Swift 编译器警告**；
   - `log show --predicate 'subsystem == "com.apple.TCC"'` 实测 **0** 条匹配记录（证实含真实 Carbon 注册测试的整轮运行零权限触发）；残留 `WeavePivot` 进程为 0。
-- **未执行（Not Run）**：物理按键触发 `TC-CORE-02`、界面接入与目视检查、`macOS 26.x` 实机运行、VoiceOver 与辅助功能系统开关实机验证。本批改动已随独立导出树验证通过后提交至分支 `codex/poc-notch-window`（`git log --diff-filter=A --format=%H -- docs/testing/reports/2026-11-25/M2-UNBLOCKED-FOUNDATIONS.md` 可查），未推送。
+- **未执行（Not Run）**：物理按键触发 `TC-CORE-02`、界面接入与目视检查、`macOS 26.x` 实机运行、VoiceOver 与辅助功能系统开关实机验证。本批改动已提交至分支 `codex/poc-notch-window`（`ad795a5`），未推送。
 
 **新坑 / 经验**
 
@@ -437,6 +437,22 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
 2. **`PluginRegistry` 激活期重入**：若插件处于 `.activating` 挂起态被外部调用 `deactivate()`，不要在 `deactivate()` 内并发再调一次 `plugin.deactivate()`；递增 `generation` 让 `activate()` 恢复后自动执行单次清理，保证严格的 1-to-1 配对。
 3. **`isolated deinit`（Swift 6.2+ / `macOS 26.0+`）**：在 `@MainActor final class CarbonGlobalShortcutRegistrar` 上可直接用于安全清理 Carbon 句柄，Debug/Release 双架构零错误零警告。
 
-**下一步**
+**下一步（全部非阻塞底座已做完，接下来需要维护者裁决）**
 
-- 待 7 组裁决冻结后随同 AA 对比度修复进入第二次提交。
+- 裁决第 9 节与第 6/7 节的待决事项后，即可依次解锁：① 品牌 `AppIcon` / 菜单栏模板与 `DesignSystem/Components/` 12 大组件；② 织岛正式模块（`IslandStageHost` + `SIG-04/05`）；③ M3 存储底座（SQLite vs SwiftData）与 `ClipboardPlugin`。
+- 本批改动是否提交（以及是否分切片提交）、是否推送分支，待维护者指示。
+
+---
+
+## 11. 2026-11-25 — 全量裁决冻结、WCAG AA 对比度修复与早期版本对标体系（已完成，已提交）
+
+- **入口**：[实测报告](docs/testing/reports/2026-11-25/M2-DECISIONS-AND-TOKENS-AA.md)、[早期版本行业对标与超越基准](docs/product/COMPETITIVE_BENCHMARK.md)；证据在 `docs/testing/reports/2026-11-25/m2-decisions-tokens-aa/after/`。
+- **7 组裁决全部结案并写入 [DECISIONS.md](docs/decisions/DECISIONS.md)**：
+  1. **ADR-003（设计令牌与对比度）**：浅色 `color.text.secondary` 调深至 `#4F6966`（全表面 ≥ 5.16:1），`color.jade.deep` 调深至 `#29705E`（全表面 ≥ 5.12:1），48/48 组合全部满足 WCAG AA；锁定 `radius.lg = 24 pt`、`motion.collapse` 减少动态效果 = `80 ms` 线性淡出、`jadeGlassTint` 实色替代 = `surfacePanelSubtle + 1pt border.soft`；仅开「降低透明度」时仅玻璃层退化而不强套高对比列。
+  2. **ADR-016（微内核与外部扩展）**：正式批准并入 `PLUGIN_ARCHITECTURE.md` 第 6–11 节（`WeaveServices` 单一代理层、声明先行按需激活、翼位纯函数仲裁、三条协作通道、隔离与预算）；外部扩展开放时间统一为 **V1.x**（`EXT-01`）。
+  3. **ADR-017（织岛交互边界）**：悬停改自适应定时轮询 `NSEvent.mouseLocation`（空闲 8 Hz，与磁吸合并为 `PointerSampler`）；接受点击展开面板取 Key 以支持 `Esc` 收起（前台应用与菜单栏归属不变；悬停与磁吸禁取 Key）。
+  4. **ADR-018（`SIG-04/05/06` 排期与细节）**：`SIG-04` 与 `SIG-05` 排入 **M2** 随织岛落地；`SIG-05` 仅限织岛附近水平区、V0.1 仅认 `public.file-url`（文件承诺归 V0.2）、未碰过面板的 `Esc` 于松开鼠标后收回；`SIG-06` 雾隐护盾默认热键定为 **`⇧⌘M`**（系统冲突表同步加入 `⌥⌘H` 拦截）。
+  5. **ADR-019（墨晕与停顿）**：接受内容首次创建停顿现状进入正式模块（晋升时持续优化复用），保留 `SIG-01` 墨晕为 V0.1 Should；`WEAVE_ISLAND_SPEC.md` 第 5 节状态转换表已补全首字符展开、主动收入与磁吸 5 行转换。
+  6. **ADR-020（新增 · 存储选型）**：本地存储正式锁定 macOS 系统原生 **`libsqlite3` + FTS5 全文索引**（WAL + 外键，仅内存模式切 `:memory:`，受管二进制 `ManagedBlobs/` 配 `O_NOFOLLOW`，原子事务对账）。
+- **实测**：`verify-m0.py` 通过（**42/42** 非托管单测、3×27 冒烟、负向对照 `exit 1`、Debug/Release 双架构 0 Swift 警告、0 隐私泄露、0 残留进程）。真机 UI 目视、按键与辅助功能开关仍为 **未执行**。本批改动已提交至分支 `codex/poc-notch-window`（`git log --diff-filter=A --format=%H -- docs/testing/reports/2026-11-25/M2-DECISIONS-AND-TOKENS-AA.md` 可查），未推送。
+- **下一步**：进入 **品牌 `AppIcon` / `20×18 pt` 菜单栏模板接入（供维护者目视） + `DesignSystem/Components/` 12 大原生 Liquid Glass 组件**，随后落地 **织岛正式模块（`IslandStageHost` + `SIG-01..05/07`）**。

@@ -23,4 +23,15 @@ extension WeaveColorToken {
     }
 
     public var color: Color { Color(nsColor: nsColor) }
+
+    /// Resolves the solid glass fallback colour under Reduce Transparency / Increase Contrast.
+    /// Enabling Reduce Transparency alone returns standard-contrast `surfacePanelSubtle`.
+    public static func glassFallbackNSColor(
+        _ appearance: WeaveAppearance,
+        contrast: WeaveContrast,
+        reduceTransparency: Bool
+    ) -> NSColor {
+        let resolved = glassSurfaceFallback(reduceTransparency: reduceTransparency, contrast: contrast)
+        return resolved.fill.nsColor(appearance, contrast: contrast)
+    }
 }

@@ -28,8 +28,8 @@
 |---|---|---|---|---|
 | `color.jade.primary` | `#67D0B1` | `#5AC4A5` | `#2F7E6A` / `#7CE0C2` | 品牌主强调色、主按钮底色、激活指示点 |
 | `color.jade.hover` | `#4FB08E` | `#74DAC0` | `#256B59` / `#8EEAD0` | 悬停高亮态、可交互青玉控件过渡色 |
-| `color.jade.deep` | `#2F7E6A` | `#A8EBD8` | `#173F35` / `#C6F5E7` | 浅底深色图标/强调文字（深色模式下转为清透浅玉字色，保证 ≥4.5:1 对比度） |
-| `color.jade.glassTint` | `#67D0B1` (α 10%) | `#4FB08E` (α 14%) | 不透明实色替代 | 赋予 Liquid Glass 悬浮面板极克制的温润青玉光泽 |
+| `color.jade.deep` | `#29705E` | `#A8EBD8` | `#173F35` / `#C6F5E7` | 浅底深色图标/强调文字（2026-11-25 裁决由 `#2F7E6A` 微调至 `#29705E`，全浅色表面 ≥ 5.12:1；深色模式下转为清透浅玉字色，保证 ≥4.5:1 对比度） |
+| `color.jade.glassTint` | `#67D0B1` (α 10%) | `#4FB08E` (α 14%) | `color.surface.panelSubtle` + `1pt color.border.soft` | 赋予 Liquid Glass 悬浮面板极克制的温润青玉光泽；降低透明度/高对比下以实色面板与边框替代 |
 | `color.surface.canvas` | `#F7FAF8` | `#111716` | `#FFFFFF` / `#0D1211` | 主窗口底层内容画布背景（非玻璃实底，保证阅读清晰） |
 | `color.surface.card` | `#FFFFFF` | `#1A2321` | `#FFFFFF` / `#1E2826` | 织台素材卡片、剪贴板列表项承载底色 |
 | `color.surface.panelSubtle` | `#E6F2EE` | `#1F2D2A` | `#DCECE7` / `#263733` | 内嵌分组面板、筛选背景槽、详情侧栏底色 |
@@ -38,7 +38,7 @@
 | `color.border.jadeFocus` | `#4FB08E` | `#67D0B1` | 系统键盘焦点环色 | 键盘聚焦外环（2pt 描边 + 外扩偏移）、拖拽有效命中高亮 |
 | `color.text.primary` | `#1F2D2A` | `#EDF6F0` | `#000000` / `#FFFFFF` | 一级标题与核心正文（与 Batch 02 留白安全区色值完全对齐） |
 | `color.text.inkAccent` | `#173F35` | `#D4EFE6` | `#0E2922` / `#FFFFFF` | 欢迎页/空状态雅致墨玉标题字色 |
-| `color.text.secondary` | `#607B78` | `#94ACA8` | `#3D524F` / `#C2D6D2` | 次要说明、时间戳、字节/字数统计信息 |
+| `color.text.secondary` | `#4F6966` | `#94ACA8` | `#3D524F` / `#C2D6D2` | 次要说明、时间戳、字节/字数统计信息（2026-11-25 裁决由 `#607B78` 微调至 `#4F6966`，全浅色表面 ≥ 5.16:1） |
 | `color.state.success` | `#34C759` | `#30D158` | 配合 `checkmark.circle` | 任务完成、复制成功提示 |
 | `color.state.warning` | `#FFB400` | `#FFD60A` | 配合 `exclamationmark.triangle` | 权限未授、快捷键冲突、源文件移动提示 |
 | `color.state.error` | `#FF5F56` | `#FF6961` | 配合错误图标与文案 | 任务失败、非法格式拒绝、破坏性操作警示 |
@@ -75,7 +75,7 @@ flowchart TB
 4. **第 3 层 · 东方意境肌理层（Eastern Texture Layer）**
    - 宣纸、玉纹与山水留白仅用于空状态与欢迎区，使用纪律见第 6.2 节。
 5. **横切全部层级 · 降低透明度无障碍自动降级（Accessibility Fallback）**
-   - 监听 `@Environment(\.accessibilityReduceTransparency)` 与 `NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency`；开启时自动将自定义玻璃容器退化为高对比度实心背景（`color.surface.panelSubtle` + `1pt` 清晰边框）。
+   - 监听 `@Environment(\.accessibilityReduceTransparency)` 与 `NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency`；仅开启「降低透明度」（未开「增加对比度」）时，**仅玻璃层退化为高对比度实心背景（`color.surface.panelSubtle` + `1pt color.border.soft`）**，常规实底文字与卡片保持标准对比度（2026-11-25 裁决）。高对比色值列仅在「增加对比度」开启时启用。
 
 ---
 
@@ -114,7 +114,7 @@ flowchart TB
 - `radius.xs` = **8 pt**（紧凑按钮、小标签、织岛静默底边圆角）
 - `radius.sm` = **12 pt**（输入搜索框、二级操作磁贴、缩略图内框）
 - `radius.md` = **16 pt**（织台标准素材卡片 `AssetTile`、剪贴板详情卡）
-- `radius.lg` = **22–24 pt**（织岛展开态液态玻璃面板、底部悬浮批量操作岛、模态确认面板）
+- `radius.lg` = **24 pt**（织岛展开态液态玻璃面板、底部悬浮批量操作岛、模态确认面板；2026-11-25 自 `22–24 pt` 裁决锁定 `24 pt`）
 - `radius.pill` = **Capsule（全胶囊）**（顶部筛选胶囊、织岛无刘海降级胶囊、轻量状态条）
 
 ### 5.3 标准窗口与点击热区规格
@@ -150,7 +150,7 @@ flowchart TB
 | `motion.hoverWake` | **150 ms** | `easeOut` | 瞬时切换边框/微标可见性（0 ms） |
 | `motion.compactExpand` | **220 ms** | `spring(duration: 0.22, bounce: 0.15)` | `100 ms` 纯不透明度淡入，无尺寸弹跳 |
 | `motion.fullExpand` | **280 ms** | `spring(duration: 0.28, bounce: 0.12)` | `120 ms` 纯不透明度切换 |
-| `motion.collapse` | **180 ms** | `easeIn` | 瞬时隐藏或 `80 ms` 淡出 |
+| `motion.collapse` | **180 ms** | `easeIn` | `80 ms` 线性淡出（2026-11-25 裁决锁定） |
 | `motion.completionHold` | **600 ms** | 静态驻留后接 `collapse` | 保持相同可读驻留时长后直接淡出 |
 
 ---

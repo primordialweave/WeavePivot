@@ -63,6 +63,13 @@ final class GlobalShortcutTests: XCTestCase {
         let legacyCapture = KeyCombination(keyCode: KeyCode.ansi5, modifiers: [.shift, .command])
         XCTAssertNotEqual(GlobalShortcutAction.captureRegion.defaultCombination, legacyCapture)
         XCTAssertEqual(SystemShortcutConflictCatalog.conflict(for: legacyCapture), .macOSScreenshotPanel)
+
+        // System "Hide Others" (⌥⌘H) must be flagged as a known macOS conflict, while SIG-06's
+        // frozen default (⇧⌘M, ADR-018 2026-11-25 ruling) must remain conflict-free.
+        let hideOthers = KeyCombination(keyCode: KeyCode.ansiH, modifiers: [.option, .command])
+        XCTAssertEqual(SystemShortcutConflictCatalog.conflict(for: hideOthers), .hideOthers)
+        let mistShield = KeyCombination(keyCode: KeyCode.ansiM, modifiers: [.shift, .command])
+        XCTAssertNil(SystemShortcutConflictCatalog.conflict(for: mistShield))
     }
 
     func testKeyCodesAndCarbonModifierConversionMatchHIToolboxConstants() {

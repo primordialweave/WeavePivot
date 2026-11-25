@@ -42,7 +42,7 @@
 | **DESK-01** | 织台 Desk | 统一素材暂存席（文本/图片为核心 Must）、网格视图、拖入导入、原生 `NSItemProvider` 拖出至 Finder/第三方应用、仅清理自有缓存且绝不误删外部原件 | P0 | **Must** | Improve | Maintain | Harden | `AssetRepository`、受管 Blob 缓存 |
 | **DESK-02** | 织台 Desk | 网格/列表视图切换、类型筛选胶囊（全部/图片/文本/文件/链接）、全文与标签搜索、键盘/鼠标多选、液态玻璃底部批量操作栏与源文件丢失重定位 | P1 | **Should** | **Complete** | Improve | Harden | 全文检索索引、文件 Bookmark 解析 |
 | **TASK-01** | 内部底座 | 内部单步异步任务执行器（供截图保存、缩略图生成、批量导出与未来织流复用，非用户态编排界面） | P0 | **Must** | Maintain | Improve | Harden | Swift 6 `actor` 并发与协作式取消 |
-| **DATA-01** | 数据与安全 | SQLite/SwiftData 本地存储、UUID 二进制受管缓存、防符号链接/路径穿越校验、崩溃孤儿文件对账、脱敏诊断日志 | P0 | **Must** | Improve | Maintain | Harden | 本地存储层、POSIX 安全文件操作 |
+| **DATA-01** | 数据与安全 | SQLite（FTS5）本地存储（ADR-020 锁定，配 `:memory:` 仅内存模式）、UUID 二进制受管缓存、防符号链接/路径穿越校验、崩溃孤儿文件对账、脱敏诊断日志 | P0 | **Must** | Improve | Maintain | Harden | 系统 `libsqlite3`（FTS5）、POSIX 安全文件操作 |
 | **A11Y-01** | 无障碍与体验 | 全键盘可达、VoiceOver 语义标签与播报节流、浅/深色外观、降低透明度与减少动态效果适配、中英双语本地化 | P0 | **Must** | Improve | Improve | **Complete** | macOS 辅助功能 API、`Localizable.xcstrings` |
 | **DIST-01** | 构建与分发 | macOS 26.0+ 构建配置、Developer ID 签名、Hardened Runtime、Apple 官方公证（Notarization）、安装与干净卸载指引 | P0 | **Must** | Maintain | Maintain | **Complete** | Xcode 构建链、`notarytool` |
 | **FLOW-01** | 织流 Flow | **面向用户的预设工作流**（如：截图提取文字并清洗换行、图片批量压缩转格式、选中素材一键打包整理）及侧栏「织流」专区 | P1 | **Out** | **Must** | Improve | Harden | `TASK-01`、`Vision`、`ImageIO` |
@@ -56,7 +56,7 @@
 | **SIG-03** | 标志性体验 | 键盘优先检索：唤起织岛后直接打字，跨剪贴板、织台与插件命令筛选（ADR-019） | P1 | **Should** | Complete | Improve | Harden | 内存索引、插件命令贡献点 |
 | **SIG-04** | 标志性体验 | 玉振水波：文件拖入织岛或任务完成瞬间的 `360ms` 青玉涟漪与触控板力反馈，减少动态效果下静默降级（ADR-018，2026-11-24 裁决保持 Must） | P0 | **Must** | Maintain | Maintain | Harden | SwiftUI `ShaderLibrary`（Metal）、`NSHapticFeedbackManager` |
 | **SIG-05** | 标志性体验 | 引力唤岛：拖拽文件距屏幕顶边 `60pt` 时织岛提前微张迎接（ADR-018，2026-11-24 裁决保持 Must）；光标轻晃唤出游离织囊为 V0.1 Should，暂未单列 | P0 | **Must** | Complete | Maintain | Harden | 拖拽会话感知（公开 API 路线已由 `poc/drag-magnet` 实验确定，2026-11-24 收口）、织岛状态机 |
-| **SIG-06** | 标志性体验 | 雾隐护盾：一键为剪贴板与织台内容覆上不暴露字符长度的遮罩，支持悬停单条临时窥视（ADR-018）；默认快捷键待定，`⇧⌘H` 与 Finder 等应用内常用键冲突 | P1 | **Should** | Improve | Maintain | Harden | 内核全局雾隐状态、`DesignSystem` 遮罩组件 |
+| **SIG-06** | 标志性体验 | 雾隐护盾：一键为剪贴板与织台内容覆上不暴露字符长度的遮罩，支持悬停单条临时窥视（ADR-018）；默认快捷键定为 `⇧⌘M`（2026-11-25 裁决，避开 Finder `⇧⌘H` 与系统 `⌥⌘H`） | P1 | **Should** | Improve | Maintain | Harden | 内核全局雾隐状态、`DesignSystem` 遮罩组件 |
 | **SIG-07** | 标志性体验 | 织结流光：耗时任务进行时沿刘海下缘游走的进度流光（ADR-018），与 `ISL-03` 任务徽标配合 | P1 | **Should** | Improve | Maintain | Harden | SwiftUI `ShaderLibrary` 或 `Canvas`、内部任务引擎 |
 
 ---

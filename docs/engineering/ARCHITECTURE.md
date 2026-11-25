@@ -41,7 +41,7 @@ flowchart TB
         PROTO["领域接口 (AssetRepository / ClipboardObserving / ScreenCapturing)"]
     end
     subgraph INFRA["基础设施适配层 (WeaveKernel/Storage 与平台适配器 · Actor 隔离)"]
-        DB["本地索引数据库 (SQLite / SwiftData)"]
+        DB["本地索引数据库 (SQLite FTS5 · ADR-020)"]
         BLOB["UUID 受管二进制与缩略图缓存池 (POSIX O_NOFOLLOW)"]
         PB["粘贴板适配器 (自适应观察 + 多表示容错回退)"]
         SCK["截图与识别适配器 (ScreenCaptureKit + Vision OCR)"]
@@ -104,7 +104,7 @@ public protocol TaskExecuting: Sendable {
 ### 4.2 并发、存储与安全护栏
 1. **零主线程阻塞**：`NSPasteboard` 大载荷字节提取、`ImageIO` 缩略图下采样、`SCScreenshotManager` 异步截图、`Vision` 文本识别与磁盘写入一律在独立 `actor` 或结构化并发后台任务中执行；主线程仅接收轻量不可变视图状态。
 2. **双层本地持久化架构**：
-   - **结构化索引层**：采用 SQLite（配 FTS5 中英文分词索引）或 macOS 26 原生 `SwiftData` 存储元数据，存放于 `~/Library/Application Support/WeavePivot/Database/`；开启「仅内存模式」时切换为纯内存数据库实例。
+   - **结构化索引层**：采用系统原生 **SQLite（`libsqlite3` 配 FTS5 中英文全文索引，ADR-020 锁定）** 存储元数据，存放于 `~/Library/Application Support/WeavePivot/Database/`；开启「仅内存模式」时切换为纯内存 `:memory:` 数据库实例。
    - **UUID 受管二进制池**：截图 PNG、剪贴图片与富文本原始流以 `<UUID>.<ext>` 存入 `ManagedBlobs/`；继承 M1b 已验证的目录文件描述符（Directory FD）+ `O_NOFOLLOW` + 原子重命名（Atomic Rename）防护机制，杜绝符号链接劫持与半写入损坏。
 3. **跨应用文件引用**：外部拖入文件默认生成 Bookmark 数据与类型元数据，读取预览时校验可访问性；失联时返回 `.missingExternalFile` 状态供界面引导重定位。
 

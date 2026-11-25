@@ -45,47 +45,71 @@ final class DesignTokenTests: XCTestCase {
         for token in WeaveColorToken.allCases {
             for (appearance, contrast) in combinations {
                 let alpha = token.value(appearance, contrast: contrast).alpha
-                if token == .jadeGlassTint { XCTAssertEqual(alpha, appearance == .light ? 0.10 : 0.14) } else { XCTAssertEqual(alpha, 1, token.rawValue) }
+                if token == .jadeGlassTint && contrast == .standard {
+                    XCTAssertEqual(alpha, appearance == .light ? 0.10 : 0.14)
+                } else {
+                    XCTAssertEqual(alpha, 1, "\(token.rawValue) \(appearance) \(contrast)")
+                }
             }
         }
     }
 
     func testTokensWithoutAnIncreasedContrastValueKeepTheStandardOne() {
-        for token in WeaveColorToken.allCases where token.increasedContrastRule != .explicit {
+        for token in WeaveColorToken.allCases where token.increasedContrastRule == .sameAsStandard || token.increasedContrastRule == .systemFocusIndicator {
             for appearance in WeaveAppearance.allCases {
                 XCTAssertEqual(token.value(appearance, contrast: .increased), token.value(appearance), token.rawValue)
             }
         }
+        for appearance in WeaveAppearance.allCases {
+            XCTAssertEqual(
+                WeaveColorToken.jadeGlassTint.value(appearance, contrast: .increased),
+                WeaveColorToken.surfacePanelSubtle.value(appearance, contrast: .increased)
+            )
+        }
     }
 
-    /// ADR-003 asks for WCAG AA in all four appearance combinations. Body text needs 4.5:1.
-    /// The pairs listed here fall short with the values DESIGN_SYSTEM.md gives today; they are
-    /// pinned so that a change in either direction shows up, and are open for a ruling.
-    func testTextTokensMeetAAOnEverySurfaceExceptTheKnownShortfalls() {
-        let known: Set<String> = [
-            "color.text.secondary on color.surface.canvas, light standard",
-            "color.text.secondary on color.surface.panelSubtle, light standard",
-            "color.jade.deep on color.surface.panelSubtle, light standard",
-        ]
-        var found: Set<String> = []
+    /// ADR-003 (2026-11-25 ruling): all 48 body-text x surface x appearance/contrast combinations meet WCAG AA (>= 4.5:1).
+    func testAllTextTokensMeetWCAGAAOnEverySurfaceInAllAppearances() {
+        var shortfalls: [String] = []
         for text in [WeaveColorToken.textPrimary, .textInkAccent, .textSecondary, .jadeDeep] {
             for surface in surfaces {
                 for (appearance, contrast) in combinations {
                     let ratio = text.value(appearance, contrast: contrast).contrastRatio(against: surface.value(appearance, contrast: contrast))
-                    if ratio < 4.5 { found.insert("\(text.rawValue) on \(surface.rawValue), \(appearance) \(contrast)") }
+                    if ratio < 4.5 {
+                        shortfalls.append("\(text.rawValue) on \(surface.rawValue), \(appearance) \(contrast): \(ratio)")
+                    }
                 }
             }
         }
-        XCTAssertEqual(found, known)
+        XCTAssertTrue(shortfalls.isEmpty, "WCAG AA shortfalls: \(shortfalls)")
     }
 
     func testSpacingAndRadiusFollowTheFourPointGrid() {
         let spacing = WeaveSpacing.allCases.map(\.rawValue)
         XCTAssertEqual(spacing, [4, 8, 12, 16, 24, 32])
         XCTAssertTrue(spacing.allSatisfy { $0.truncatingRemainder(dividingBy: 4) == 0 })
+        XCTAssertEqual(WeaveRadius.allCases.map(\.value), [8, 12, 16, 24])
         let radii = WeaveRadius.allCases.map(\.points)
-        XCTAssertEqual(radii.map(\.lowerBound), [8, 12, 16, 22])
+        XCTAssertEqual(radii.map(\.lowerBound), [8, 12, 16, 24])
         XCTAssertEqual(radii.map(\.upperBound), [8, 12, 16, 24])
+    }
+
+    func testReduceTransparencyOnlyDegradesGlassWithoutForcingHighContrast() throws {
+        let standardGlass = WeaveColorToken.glassSurfaceFallback(reduceTransparency: false, contrast: .standard)
+        XCTAssertEqual(standardGlass.fill, .jadeGlassTint)
+        XCTAssertNil(standardGlass.border)
+
+        let reduceOnly = WeaveColorToken.glassSurfaceFallback(reduceTransparency: true, contrast: .standard)
+        XCTAssertEqual(reduceOnly.fill, .surfacePanelSubtle)
+        XCTAssertEqual(reduceOnly.border, .borderSoft)
+
+        for appearance in WeaveAppearance.allCases {
+            let ns = WeaveColorToken.glassFallbackNSColor(appearance, contrast: .standard, reduceTransparency: true)
+            let expectedStandard = WeaveColorToken.surfacePanelSubtle.value(appearance, contrast: .standard)
+            let highContrast = WeaveColorToken.surfacePanelSubtle.value(appearance, contrast: .increased)
+            XCTAssertEqual(try channels(ns), [expectedStandard.red, expectedStandard.green, expectedStandard.blue])
+            XCTAssertNotEqual([expectedStandard.red, expectedStandard.green, expectedStandard.blue], [highContrast.red, highContrast.green, highContrast.blue])
+        }
     }
 
     func testTypographyScaleIsOrderedAndLeavesLeading() {

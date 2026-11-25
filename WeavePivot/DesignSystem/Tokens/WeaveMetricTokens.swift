@@ -8,15 +8,19 @@ public enum WeaveSpacing: Double, CaseIterable, Sendable {
 public enum WeaveRadius: CaseIterable, Sendable {
     case xs, sm, md, lg
 
-    /// `lg` is a range in the specification ("22–24 pt"); the component picks within it.
+    /// `lg` is frozen at 24 pt per ADR-003 (2026-11-25 ruling).
     /// `radius.pill` is a capsule, not a number, and is left to the shape.
-    public var points: ClosedRange<Double> {
+    public var value: Double {
         switch self {
-        case .xs: 8...8
-        case .sm: 12...12
-        case .md: 16...16
-        case .lg: 22...24
+        case .xs: 8
+        case .sm: 12
+        case .md: 16
+        case .lg: 24
         }
+    }
+
+    public var points: ClosedRange<Double> {
+        value...value
     }
 }
 
@@ -44,8 +48,8 @@ public enum WeaveTypography: String, CaseIterable, Sendable {
     }
 }
 
-/// ADR-012. `reducedMotionMilliseconds` is the longest the Reduce Motion replacement may take;
-/// the replacement is an opacity change with no size animation.
+/// ADR-012 & DESIGN_SYSTEM.md section 7 (collapse Reduce Motion locked to 80 ms linear fade on 2026-11-25).
+/// `reducedMotionMilliseconds` is the opacity transition duration under Reduce Motion (no size bounce).
 public enum WeaveMotion: String, CaseIterable, Sendable {
     case hoverWake = "motion.hoverWake"
     case compactExpand = "motion.compactExpand"

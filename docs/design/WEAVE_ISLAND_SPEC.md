@@ -57,21 +57,26 @@
 
 ---
 
-## 5. 确定性状态转换表（2026-11-19 自 V1.1 规格恢复，`poc/notch-window` 的 `IslandStateMachine` 19 项单测以此为准）
+## 5. 确定性状态转换表（2026-11-25 已并入 `SIG-02/03/05` 全部裁决）
 
-> V2.0 改写时本表被删除，第 4 节的四条规则不足以实现状态机。本表与 ADR-012 一致；ADR-018 的顶边磁吸预判尚未并入本表。
+> 本表与 ADR-012、ADR-017、ADR-018、ADR-019 保持一致；`poc/notch-window` 19 项单测与后续正式 `IslandStateMachine` 均以此为准。
 
 | 当前态 | 事件 | 下一态 | 规则 |
 |---|---|---|---|
-| `dormant` | 指针进入 | `awake` | 经 `hoverWake` 防抖；绝不取 Key |
+| `dormant` | 指针进入 | `awake` | 经 `hoverWake` 防抖（自适应 `PointerSampler` 读指针）；绝不取 Key |
 | `awake` | 指针离开 | `dormant` | 存在拖拽目标或显式面板时除外 |
-| `dormant` / `awake` | 快捷键或单击 | `compact` | 仅显式操作触发 |
+| `dormant` / `awake` | 快捷键或单击 | `compact` | 仅显式操作触发；允许取 Key 以在零权限下支持 `Esc` 收起（前台应用与菜单栏归属不变） |
 | `compact` | 点击展开 | `expanded` | 恢复逻辑焦点 |
-| `compact` / `expanded` | `Esc` | `dormant` | 仅收面板，**不取消任务** |
+| `compact` | 首个可见字符输入 | `expanded` | `SIG-03` 键盘优先检索展开结果列表（2026-11-25 裁决并入） |
+| `compact` / `expanded` | `Esc` | `dormant` | 检索态先清空输入再收起；仅收面板，**不取消任务** |
+| `dormant` / `awake` | 文件拖近织岛顶边 `60pt` 内 | `awake`（磁吸迎接） | `SIG-05` 仅限织岛附近水平区、仅认 `public.file-url`；非前台时临时禁止激活、不取 Key、挂起自动收起 |
+| `awake`（磁吸迎接） | 文件拖离或松手/取消 | `dormant` | 碰过面板时 `draggingEnded` 即时收回；未碰过面板按 `Esc` 于松开鼠标后收回；恢复激活策略 |
+| `awake`（磁吸迎接） / `expanded` | 收到有效投放 | `result` | 触发 `SIG-04` 玉振水波与触觉、恢复激活策略（若仍被激活则立即交还前台） |
 | `expanded` | 有效拖拽进入 | `expanded` | 启用拖放槽，抑制超时 |
 | `expanded` | 拖拽离开 | `expanded` | 清除高亮，超时恢复计时 |
+| `dormant` / `awake` | 用户主动收入（截图/入台） | `result` | 主动操作配合 `SIG-02` 归岛飞线进入结果态，不抢焦（2026-11-25 裁决并入） |
 | 任意 | 任务开始 | 不变 | 只更新徽标，不自动展开 |
-| `compact` / `expanded` | 任务完成 | `result` | 仅在面板可见时展示瞬态结果 |
+| `compact` / `expanded` | 任务完成 | `result` | 仅在面板可见时展示瞬态结果并触发 `SIG-04` |
 | `dormant` / `awake` | 任务完成 | 不变 | 被动徽标，不抢焦 |
 | `result` | `completionHold` 到期 | `dormant` | 指针、焦点或拖拽仍在时除外 |
 | 任意 | 任务失败 | 仅可见时进入 `error` | 错误持久保存在任务历史 |
@@ -105,4 +110,4 @@
 - **结果**：分为剪贴板、织台、命令三组，每组最多 5 条；`150 ms` 输入防抖；匹配范围为文本正文、文件名、链接标题与命令名。
 - **按键**：`↑/↓` 移动，`Return` 执行默认动作（素材为复制，命令为执行），`⌘Return` 收入织台，`Esc` 先清空输入、再收起。
 - **隐私**：暂停记录期间仍可检索已有历史；雾隐开启时结果只显示类型与时间，不显示正文。
-- **状态机影响**：第 5 节转换表需增加「`compact` + 文本输入 → `expanded`」与「`dormant` / `awake` + 用户主动收入 → `result`」两行。PoC 已按此实现，是否并入待维护者裁决。
+- **状态机影响**：第 5 节转换表已于 2026-11-25 裁决正式并入「`compact` + 首个可见字符输入 → `expanded`」与「`dormant` / `awake` + 用户主动收入 → `result`」两行。

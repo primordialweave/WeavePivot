@@ -192,6 +192,7 @@ public enum KnownSystemConflictReason: String, Codable, Sendable, Equatable {
     case forceQuit
     case quitApplication
     case hideApplication
+    case hideOthers
 
     public var localizationKey: String {
         switch self {
@@ -203,7 +204,7 @@ public enum KnownSystemConflictReason: String, Codable, Sendable, Equatable {
             "shortcut.conflict.appSwitcher"
         case .forceQuit:
             "shortcut.conflict.forceQuit"
-        case .quitApplication, .hideApplication:
+        case .quitApplication, .hideApplication, .hideOthers:
             "shortcut.conflict.systemAppCommand"
         }
     }
@@ -257,6 +258,7 @@ public enum SystemShortcutConflictCatalog {
         case (KeyCode.escape, [.option, .command]): .forceQuit
         case (KeyCode.ansiQ, [.command]): .quitApplication
         case (KeyCode.ansiH, [.command]): .hideApplication
+        case (KeyCode.ansiH, [.option, .command]): .hideOthers
         default: nil
         }
     }

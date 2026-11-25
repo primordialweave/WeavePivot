@@ -54,6 +54,9 @@
   2. 东方山水留白、竹影、青瓷釉面、宣纸纤维、玉石细纹与织结纹样仅作为空状态、欢迎横幅与轻量定界装饰，严禁压低正文对比度或干扰高频操作。
   3. 所有色彩、字阶、圆角、间距与动效统一收敛至 `DesignSystem` 语义令牌，禁止业务视图硬编码色值。
 - **验证要求**：在浅色、深色、「降低透明度（Reduce Transparency）」与「增加对比度（Increase Contrast）」四种系统外观组合下均满足 WCAG AA 可读性标准。
+- **裁决补充（2026-11-25，维护者）**：
+  1. **消除浅色正文对比度缺口**：浅色 `color.text.secondary` 自 `#607B78` 微调至 **`#4F6966`**（对画布 `5.64`、卡片 `5.92`、浅青面板 `5.16`），浅色 `color.jade.deep` 自 `#2F7E6A` 微调至 **`#29705E`**（对画布 `5.59`、卡片 `5.88`、浅青面板 `5.12`），全表面 100% 满足 WCAG AA（≥ 4.5:1）。
+  2. **四处令牌写法定稿**：`radius.lg` 定值为 **`24 pt`**；`motion.collapse` 在减少动态效果下定为 **`80 ms` 线性淡出**；`color.jade.glassTint` 在降低透明度/高对比下的实色替代复用 **`color.surface.panelSubtle` + `1pt color.border.soft`**；仅开启「降低透明度」（未开「增加对比度」）时，仅玻璃层退化为实底表面，常规实底文字与卡片保持标准对比度（不强套高对比列）。
 
 ---
 
@@ -228,7 +231,8 @@
   1. **微内核极简化（`WeaveKernel`）**：宿主内核仅负责三大空间舞台（织岛、主窗口、悬浮层）、统一 `WeaveAsset` 存储总线、织流图调度器、能耗治理与权限沙箱门禁。
   2. **第一轨：内置一等公民原生插件（V0.1 起全面落地）**：织台（`builtin.desk`）、剪贴板（`builtin.clipboard`）、区域截图（`builtin.capture`）及后续的离线 OCR、归档解压、图片转换等**全部遵循 `WeavePluginKit` 协议实现**。禁用任一插件时，内核立即停止其后台轮询/监听并卸载其织岛与侧栏入口，实现被禁用插件 `0.0% CPU` 零开销。
   3. **第二轨：外部社区安全扩展（V0.3–V1.0 开放）**：采用 Apple 原生 **`ExtensionKit`（进程隔离扩展）** + 系统内置 **`JavaScriptCore`（免编译声明式液态青玉 UI 扩展，零 Node/Electron 依赖）** 双引擎，默认无网络权限（`.networkNone`），保障安全与统一颜值。
-- **裁决补充（2026-11-24，维护者）**：正式工程的目录结构**采用微内核加插件**，以 `REPOSITORY_STRUCTURE.md` 第 1 节的目录树为唯一基准（`WeavePluginKit/`、`WeaveKernel/`、`DesignSystem/`、`Plugins/`），不采用 `Core/` + `Features/` 的四层目录。`ARCHITECTURE.md` 的四层保留为依赖方向的说明，路径已按下表改写：`Core/Domain` → `WeavePluginKit/`；`Core/Application` → `WeaveKernel/`；`Core/Infrastructure` 的存储 → `WeaveKernel/Storage/`；`Features/Island` → `WeaveKernel/StageHosts/` 与 `DesignSystem/Components/`；`Features/Clipboard`、`Capture`、`Desk` → `Plugins/` 下对应插件；`Features/Flow` → `WeaveKernel/FlowEngine/`。**本次未裁决**：① 外部扩展的开放时间（本条写 V0.3–V1.0，`FEATURE_MATRIX.md` 的 `EXT-01` 写 V1.x）；② `PLUGIN_ARCHITECTURE.md` 第 6–11 节的细化提案（系统能力代理层等）是否并入本条，其中剪贴板与截图的平台适配器放在哪一层须在 M3 开工前定。同进程的 `CapabilityGate` 是纪律与 CI 检查，不是沙箱，对外文案不得写成隔离。
+- **裁决补充（2026-11-24，维护者）**：正式工程的目录结构**采用微内核加插件**，以 `REPOSITORY_STRUCTURE.md` 第 1 节的目录树为唯一基准（`WeavePluginKit/`、`WeaveKernel/`、`DesignSystem/`、`Plugins/`），不采用 `Core/` + `Features/` 的四层目录。`ARCHITECTURE.md` 的四层保留为依赖方向的说明，路径已按下表改写：`Core/Domain` → `WeavePluginKit/`；`Core/Application` → `WeaveKernel/`；`Core/Infrastructure` 的存储 → `WeaveKernel/Storage/`；`Features/Island` → `WeaveKernel/StageHosts/` 与 `DesignSystem/Components/`；`Features/Clipboard`、`Capture`、`Desk` → `Plugins/` 下对应插件；`Features/Flow` → `WeaveKernel/FlowEngine/`。同进程的 `CapabilityGate` 是纪律与 CI 检查，不是沙箱，对外文案不得写成隔离。
+- **裁决补充（2026-11-25，维护者）**：① 正式批准将 `PLUGIN_ARCHITECTURE.md` 第 6–11 节细化方案并入本 ADR——增设 **`WeaveServices` 系统能力代理层**（全应用单一粘贴板观察器、指针采样器、热键表与文件访问代理，隐私闸门与引用计数零开销启停收归代理层）、声明先行按需激活、织岛翼位纯函数仲裁、三条协作通道及单插件故障隔离预算；② 外部扩展（`ExtensionKit` / `JavaScriptCore`）开放时间统一以 `FEATURE_MATRIX.md` 的 `EXT-01`（**V1.x**）为准，消除原正文 V0.3–V1.0 冲突。
 
 ---
 
@@ -240,6 +244,7 @@
   1. **每屏固定最大边界透明 `NSPanel`**：每块激活显示器按 `CGDirectDisplayID` 维护唯一顶边锚定透明 `NSPanel`（尺寸固定覆盖展开态最大安全包络，动画期间绝不改动窗口 `frame`）；内部仅用单一 `NotchIslandShape` 通过 `AnimatablePair<CGFloat, CGFloat>` 连续插值顶肩内凹圆角与底角半径。
   2. **动态 `ignoresMouseEvents` 精准穿透**：根据指针坐标是否落在当前织岛实际可视路径内动态切换 `panel.ignoresMouseEvents`，实现非可视透明区域 100% 原生穿透点击底部菜单栏与应用，配合 `.activeAlways` 的 `NSTrackingArea` 维护正确光标形态。
   3. **连续互通异步剪贴流等待**：剪贴板插件检测到已声明图像类型但数据尚未送达（如 iPhone 隔空拷贝截图）时，启动最长 `6s` 轻量退避重试（若期间 `changeCount` 再次变化则立即放弃旧等待），无缝打通「iPhone 截屏复制 → 自动落入 Mac 织台」。
+- **裁决补充（2026-11-25，维护者）**：① 因静默态 `ignoresMouseEvents = true` 时 `NSTrackingArea` 收不到鼠标进入事件，正式采纳**自适应定时轮询 `NSEvent.mouseLocation`**（静默空闲 `8 Hz`，近顶边或展开时提频，并与 `SIG-05` 顶边磁吸合并为单一 `PointerSampler` 代理）；② **接受点击展开时织岛面板获取 Key 焦点**（以在零输入监控权限下响应 `Esc` 收起），约束是前台应用（`frontmostApplication`）与菜单栏归属（`menuBarOwningApplication`）不变，且悬停唤醒（`awake`）与拖拽磁吸仍严禁取 Key。
 
 ---
 
@@ -256,7 +261,8 @@
   6. **「织结流光」沿刘海轮廓进度灯带（V0.1 Should）**：多步或耗时任务进行时，一缕青玉流光沿物理刘海下缘弧线平滑游走，取代生硬矩形进度条。
   7. **「场景织席（Workspace Profiles）」插件组合一键切换（V0.2 Should）**：一键切换「编码研发席 / 视觉采集席 / 专注演示席」插件启停组合。
 - **裁决补充（2026-11-24，维护者）**：第 1 项「玉振水波」与第 2 项的顶边磁吸**保持 V0.1 Must，不降级**。变更流程已补齐：登记为 `SIG-04`、`SIG-05`（Must），第 3、6 项登记为 `SIG-06`、`SIG-07`（Should），并写入 `FEATURE_MATRIX.md`、`PRD.md` 与 `TEST_PLAN.md`（`TC-SIG-04..07`）。**四项均无任何 PoC 证据，用例全部未执行**；`SIG-04/05` 自此是 V0.1 发布的硬门槛（M5 门禁要求全部 Must 通过）。尚未确定：两项 Must 排入哪个里程碑；顶边磁吸感知其他应用内文件拖拽的公开 API 路线；`⇧⌘H` 的替代快捷键。第 2 项的游离织囊、第 4 项青玉贴屏、第 5 项灵犀上下文梭的 V0.1 部分仍未单列需求 ID。 同日补充：`SIG-05` 的隔离实验见 [POC-MAGNET 报告](../testing/reports/2026-11-24/POC-MAGNET.md)。三轮共 14 次真实的文件拖拽证实零权限下可以感知拖拽并接住投放（13 次投放全部接住），同时发现接住投放会使本应用成为前台应用（违反「不抢焦」）。原因在第 3 轮查清：文件在面板上悬停约 `0.8 s` 后系统会激活本应用。两种办法在实验应用上各 3 次真实拖放都有效：一被激活立即交还，活动约 `57 ms`；拖拽期间把激活策略改为禁止激活，一次都没有被激活；都没有丢投放。实验应用与正式应用同为 `LSUIElement` 辅助应用，但实验应用没有主窗口；主窗口开着时两种办法的表现 **未执行**。文本拖拽、`Esc` 取消 **未执行**。不构成 `SIG-05` 达标的结论。
-- **裁决补充（2026-11-24，维护者，顶边磁吸实验收口）**：`poc/drag-magnet` 到此收口，不做第 4 轮。感知的公开 API 路线已由实验确定：只读主键状态、指针位置与拖拽粘贴板的变更计数，不申请任何权限。实验同时查清，文件在织岛上悬停约 `0.8 s` 后系统会激活本应用。正式模块的对策：文件拖近时临时禁止激活，拖拽结束后恢复；仍被激活则立即把前台交还。`TC-SIG-05` 的「前台应用与键盘焦点不变」不放宽。实验没有覆盖的情况（主窗口开着、从自己的窗口拖入、文本拖拽、`Esc` 取消）并入 `TC-SIG-05`，在正式模块上验证。这不是 `SIG-05` 达标的结论，`TC-SIG-05` 仍为 **未执行**。触发范围、`Esc` 的收回时机、文件承诺、转换表补行四项仍待裁决（[POC-MAGNET 报告](../testing/reports/2026-11-24/POC-MAGNET.md) 第 6 节）。
+- **裁决补充（2026-11-24，维护者，顶边磁吸实验收口）**：`poc/drag-magnet` 到此收口，不做第 4 轮。感知的公开 API 路线已由实验确定：只读主键状态、指针位置与拖拽粘贴板的变更计数，不申请任何权限。实验同时查清，文件在织岛上悬停约 `0.8 s` 后系统会激活本应用。正式模块的对策：文件拖近时临时禁止激活，拖拽结束后恢复；仍被激活则立即把前台交还。`TC-SIG-05` 的「前台应用与键盘焦点不变」不放宽。实验没有覆盖的情况（主窗口开着、从自己的窗口拖入、文本拖拽、`Esc` 取消）并入 `TC-SIG-05`，在正式模块上验证。这不是 `SIG-05` 达标的结论，`TC-SIG-05` 仍为 **未执行**。
+- **裁决补充（2026-11-25，维护者，遗留细则与排期定稿）**：① `SIG-04`（玉振水波）与 `SIG-05`（引力唤岛）作为 V0.1 Must 正式排入 **M2** 随织岛模块一并落地；② `SIG-05` 触发范围限定为**织岛附近水平区域**（避免向浏览器标签栏等顶部两侧拖放时误触）；③ 无输入监控权限下，未碰过面板时的 `Esc` 取消接受「松开鼠标后收回」（碰过面板则靠 `draggingEnded` 即时收回），同步更新 `TC-SIG-05` 措辞；④ V0.1 磁吸仅识别 `public.file-url`，文件承诺（File Promise）排入 V0.2；⑤ `WEAVE_ISLAND_SPEC.md` 第 5 节状态转换表并入拖拽 3 行并与指针采样合并为单一采样器；⑥ `SIG-06`（雾隐护盾）避开 Finder `⇧⌘H` 与系统「隐藏其他」`⌥⌘H`，默认快捷键正式定为 **`⇧⌘M`**（Mist）。
 
 ---
 
@@ -275,3 +281,17 @@
   - 检索只在用户显式按下热键后让面板成为 Key 窗口，遵守暂停记录与雾隐状态，不建立额外的后台索引进程。
   - ADR-018 的其余特色不因本条改变。「玉振水波」经 2026-11-24 裁决保持 Must（见 ADR-018 裁决补充）。
 - **验证依据**：`TC-SIG-01..03`（`TEST_PLAN.md`）。2026-11-21 起有 `poc/island-fusion` 的注入级自动化证据（[POC-FUSION 报告](../testing/reports/2026-11-21/POC-FUSION.md)）；真机手工与观感仍为 **未执行**，墨晕的掉帧代理指标未达「展开期间无掉帧」。 2026-11-22 用 Instruments 实测：`SIG-01` 的「展开期间无掉帧」**不达标**，但去掉墨晕后掉帧不变，原因是内容视图的创建而非墨晕（[掉帧实测报告](../testing/reports/2026-11-22/POC-FUSION-HITCHES.md)）。 维护者 2026-11-23 答复目视看不出卡，但所看实例是终端直接启动的、也未含检索结果列表，与测量条件不同（同一报告第 6 节）。
+- **裁决补充（2026-11-25，维护者）**：① 接受 `poc/island-fusion` 内容首次创建停顿现状进入正式模块，晋升时同步优化视图复用并做真机复测；② 保留 `SIG-01` 墨晕作为 V0.1 Should，观感与降级在正式模块真机目视验收；③ 批准将「`compact` + 首个可见字符 → `expanded`」与「`dormant`/`awake` + 用户主动收入 → `result`」两行正式并入 `WEAVE_ISLAND_SPEC.md` 第 5 节状态转换表。
+
+---
+
+### ADR-020 — 本地结构化存储引擎锁定系统原生 SQLite（FTS5）
+- **日期**：2026-11-25（正式定稿批准）
+- **状态**：已批准（Accepted）
+- **背景**：先前规格在 `SQLite（FTS5）` 与 `SwiftData` 之间长期并列未定。剪贴板与织台需要毫秒级中英文全文检索、无痕「仅内存模式」零落盘无缝切换、显式事务原子清空（同步回收关联 UUID Blob 且零破坏外部文件）以及崩溃后确定性孤儿文件对账。
+- **决策**：
+  1. `WeaveKernel/Storage/` 正式锁定 macOS 系统内置 **`libsqlite3` + FTS5 全文索引**（零第三方依赖），开启 WAL 模式与外键约束；
+  2. 「仅内存模式」直接切换为 SQLite `:memory:` 数据库实例，保证应用退出零落盘、接口与持久化模式 100% 一致；
+  3. 元数据索引存放在 `~/Library/Application Support/WeavePivot/Database/`，受管二进制载荷独立存放于 `ManagedBlobs/`（POSIX 目录 FD + `O_NOFOLLOW` + 原子重命名），所有删除与一键清空走显式 SQLite 事务并对账回收 UUID Blob。
+- **影响与约束**：不再在生产工程引入 SwiftData 或第三方 SQLite ORM 包；M3 开工即围绕 `libsqlite3` 实现 `AssetRepository` 并补充事务崩溃恢复与孤儿对账集成测试（`TC-DATA-01`、`TC-CLIP-04`）。
+- **验证依据**：ADR-006、ADR-009、M1b 安全缓存验证报告（`POC-CLIP.md`）。
