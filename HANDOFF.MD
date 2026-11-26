@@ -585,4 +585,18 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
   1. **系统 `ImageIO` WebP 写入边界**：macOS 27.2.1 上 `CGImageSource` 支持解码 `.webp`，但 `CGImageDestinationCopyTypeIdentifiers` 对 `org.webmproject.webp` 返回不可写；`ImageConversionService` 明确仅解码 WebP、导出 `PNG`/`JPEG`/`HEIC`/`TIFF`，避免引入第三方 `libwebp`。
   2. **PKZIP 重名条目去重必须保留目录层级**：`ArchiveEntry` 重名去重时若只按 `lastPathComponent` 拼序号会扁平化子目录（如 `"docs/readme.txt"` 变成 `"readme-2.txt"`）；必须通过 `deletingLastPathComponent` 保留父路径。
   3. **`StatusBadge.Kind` 与 Swift 6 Release 编译零警告**：`StatusBadge.Kind` 枚举值为 `.running/.succeeded/.error/.paused/.info/.warning`；Swift 6 下 `XCTAssert*(await ...)` 需先绑定局部变量再断言；已在 `Sendable` 结构体上加多余 `nonisolated(unsafe)` 会在 Release `-O` 触发编译警告。
-- **未执行（Not Run）**：真机织流预设交互与桌面批选流转、真机恶意 ZIP 拖放预检/图片转换视觉走查、`WorkspaceProfile` 按钮实机交互、`DOCK-01` 独立 PoC 调研与接入、`Instruments`/VoiceOver/真实 Apple 公证提交。M6 全部改动**尚未提交（Uncommitted）**。
+- **未执行（Not Run）**：真机织流预设交互与桌面批选流转、真机恶意 ZIP 拖放预检/图片转换视觉走查、`WorkspaceProfile` 按钮实机交互、`DOCK-01` 独立 PoC 调研与接入、`Instruments`/VoiceOver/真实 Apple 公证提交。M6 全部改动后续已分 3 批本地提交（`e0c16d6` / `d999776` / `2ab9ed1`，未 push）。
+
+---
+
+## 2026-11-26 M7 阶段：V0.3 可配置串行织流编排器（FLOW-02）、轻量规则建议（AUTO-01）与织岛动态指令（SIG-03）
+
+- **完成了什么**：
+  - **M6 分批提交（本地，未 push）**：先将 M6 全量增量按 `Kernel/Services -> Plugins/Icons -> Shell/Tests/Docs` 拆分为 3 个本地提交：`e0c16d6`、`d999776`、`2ab9ed1`。
+  - **可配置串行织流编排器（`FLOW-02` · `PROTO-FLOW-02`）**：新增 [WorkflowModels.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/FlowEngine/WorkflowModels.swift)（6 类可组合步骤、静态类型链校验 `WorkflowValidator`、`WorkflowFilenameFormatter` 与 3 条可编辑预设模板）、扩展 [OCRTextCleaner.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/FlowEngine/OCRTextCleaner.swift)、新增 [WorkflowOrchestrator.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/FlowEngine/WorkflowOrchestrator.swift)（`TaskEngine` 串行驱动、`withThrowingTaskGroup` 单步超时与协作式取消、双失败策略、单步断点续跑重试、安全目录防覆盖导出与 `0o600` 脱敏历史持久化）；升级 [FlowPlugin.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/FlowPlugin/FlowPlugin.swift)（`0.3.0`）与 [FlowHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/FlowPlugin/FlowHubView.swift)（编排工坊与快捷预设双模式）。
+  - **轻量规则建议（`AUTO-01`）与织岛动态工作流指令（`SIG-03`）**：`UserSettings` 新增向后兼容的 `deskAutoRuleSuggestionsEnabled`；新增 [FlowRuleSuggestor.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/FlowEngine/FlowRuleSuggestor.swift) 并接入 `DeskStore`/`DeskHubView` 静默内联建议横幅与设置开关；`IslandStageHost` 新增 `registerPluginCommands(_:)`，通过 `ApplicationController` 与 `FlowPlugin` 状态实时同步织岛检索指令。
+- **实测结果**：[M7-CONFIGURABLE-FLOW.md](file:///Users/willxue/will/primordialweave/WeavePivot/docs/testing/reports/2026-11-26/M7-CONFIGURABLE-FLOW.md)。`verify-m0.py` 与 `./scripts/package-release.sh` 全套通过（**84/84** 单元测试、`1.786s`、**3×48** 冒烟、Debug/Tests/Release `arm64+x86_64` `minos 26.0` 均 **0** Swift 警告、中位空载 CPU `0.0781%`、RSS `169.4–193.5 MB`、TCC 0 弹窗、0 `--smoke` 残留、`/Users/` 隐私扫描仅命中 `SecurityGuards.swift` 脱敏正则）。
+- **新坑 / 经验**：
+  1. **Swift 6 `@Sendable` 闭包内状态累计与 `NSLock.withLock`**：在 `TaskEngine.run` 的 `@Sendable` 闭包里跨 `await` 读写局部 `var` 会被 Swift 6 严格并发拒绝，改用内部 `@MainActor private final class RunAccumulator` 安全累积步骤状态与已提交产物；同理 `async` 函数中应使用 `lock.withLock { ... }` 或同步 helper，不可直接调用 `lock.lock()` / `unlock()`。
+  2. **SwiftUI 复合表达式诊断退化**：`.overlay(RoundedRectangle(...).strokeBorder(style: ...).foregroundStyle(...))` 误用省略 `content` 的 `strokeBorder` 重载时，Xcode 27.2 Swift 编译器在大型 `@ViewBuilder` 中会触发 `failed to produce diagnostic for expression`；拆出小辅助子视图并补全 `.strokeBorder(color, style:)` 即清晰定位并零警告编过。
+- **未执行（Not Run）**：真机编排工坊/轻量规则建议/织岛自定义工作流检索交互、`DOCK-01` PoC 调研与接入、`Instruments`/VoiceOver 与真实 Apple 公证提交。M7 全部改动**尚未提交（Uncommitted）**。

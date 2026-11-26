@@ -109,11 +109,18 @@ struct ShellHubView: View {
                     onToggleMist: { enabled in controller.setMistEnabled(enabled) },
                     onSendToFlow: controller.isPluginEnabled(FlowPlugin.pluginID)
                         ? { @MainActor ids in controller.sendSelectionToFlow(ids) }
-                        : nil
+                        : nil,
+                    onRunRuleSuggestion: { @MainActor suggestion in
+                        controller.acceptFlowRuleSuggestion(suggestion)
+                    },
+                    onDisableRuleSuggestions: { @MainActor in
+                        controller.disableAutoRuleSuggestions()
+                    }
                 )
             case .flow:
                 FlowHubView(
                     runner: controller.flowRunner,
+                    orchestrator: controller.workflowOrchestrator,
                     localize: { key in controller.text(key) },
                     onCopyText: { text in
                         CaptureCoordinator.defaultTextPasteboardWrite(text)
@@ -214,6 +221,14 @@ struct ShellSettingsView: View {
                     set: { copyOnImport in
                         var updated = currentSettings
                         updated.deskCopyExternalFilesOnImport = copyOnImport
+                        controller.updateClipboardSettings(updated)
+                    }
+                ))
+                Toggle(controller.text("settings.desk.autoRuleSuggestions"), isOn: Binding(
+                    get: { currentSettings.deskAutoRuleSuggestionsEnabled },
+                    set: { enabled in
+                        var updated = currentSettings
+                        updated.deskAutoRuleSuggestionsEnabled = enabled
                         controller.updateClipboardSettings(updated)
                     }
                 ))
@@ -338,11 +353,11 @@ struct ShellSettingsView: View {
 
     private var pluginsTab: some View {
         let entries: [(id: String, titleKey: String, canDisable: Bool, version: String)] = [
-            (DeskPlugin.pluginID, "island.action.desk", false, "0.2.0"),
-            (FlowPlugin.pluginID, "flow.sidebar.title", true, "0.2.0"),
-            (ClipboardPlugin.pluginID, "island.action.clipboard", true, "0.2.0"),
-            (CapturePlugin.pluginID, "island.action.capture", true, "0.2.0"),
-            (ArchiveConvertPlugin.pluginID, "toolbox.sidebar.title", true, "0.2.0")
+            (DeskPlugin.pluginID, "island.action.desk", false, "0.3.0"),
+            (FlowPlugin.pluginID, "flow.sidebar.title", true, "0.3.0"),
+            (ClipboardPlugin.pluginID, "island.action.clipboard", true, "0.3.0"),
+            (CapturePlugin.pluginID, "island.action.capture", true, "0.3.0"),
+            (ArchiveConvertPlugin.pluginID, "toolbox.sidebar.title", true, "0.3.0")
         ]
         return Form {
             Section(controller.text("settings.plugins.profilesSection")) {

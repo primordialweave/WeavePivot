@@ -90,7 +90,15 @@ final class ApplicationController: NSObject {
         repository: clipboardStore.repository,
         taskEngine: taskEngine
     )
-    @ObservationIgnored lazy var flowPlugin = FlowPlugin(runner: flowRunner)
+    @ObservationIgnored lazy var workflowStore = WorkflowPersistenceStore(
+        mode: automated ? .ephemeral : .persistent(fileURL: WorkflowPersistenceStore.defaultFileURL())
+    )
+    @ObservationIgnored lazy var workflowOrchestrator = WorkflowOrchestrator(
+        repository: clipboardStore.repository,
+        store: workflowStore,
+        taskEngine: taskEngine
+    )
+    @ObservationIgnored lazy var flowPlugin = FlowPlugin(runner: flowRunner, orchestrator: workflowOrchestrator)
     @ObservationIgnored lazy var archiveConvertStore = ArchiveConvertStore(
         repository: clipboardStore.repository,
         taskEngine: taskEngine
@@ -122,6 +130,15 @@ final class ApplicationController: NSObject {
         },
         onSearchHitExecuted: { [weak self] hit in
             guard let self else { return }
+            if hit.id.hasPrefix("flow.workflow.") {
+                let rawID = String(hit.id.dropFirst("flow.workflow.".count))
+                if let workflowID = UUID(uuidString: rawID), self.isPluginEnabled(FlowPlugin.pluginID) {
+                    Task { @MainActor in
+                        _ = await self.workflowOrchestrator.runWorkflow(id: workflowID)
+                    }
+                }
+                return
+            }
             if hit.group == .clipboard || hit.group == .desk {
                 Task { @MainActor in
                     _ = await self.clipboardStore.copyBackByID(hit.id)
@@ -141,6 +158,7 @@ final class ApplicationController: NSObject {
         disabledPluginIDs = settingsStore.current.disabledPluginIDs
         activeWorkspaceProfile = settingsStore.current.activeProfile
         deskStore.copyExternalFilesOnImport = settingsStore.current.userSettings.deskCopyExternalFilesOnImport
+        deskStore.setAutoRuleSuggestionsEnabled(settingsStore.current.userSettings.deskAutoRuleSuggestionsEnabled)
         let initialLanguage = settingsStore.current.language
         if initialLanguage != state.language {
             _ = state.apply(.chooseLanguage(initialLanguage))
@@ -180,6 +198,7 @@ final class ApplicationController: NSObject {
         } catch {
             // Plugin may not have been registered in an isolated unit harness.
         }
+        syncIslandWorkflowCommands()
         menus.relabel()
     }
 
@@ -201,14 +220,33 @@ final class ApplicationController: NSObject {
             try? await pluginRegistry.setEnabled(shouldEnable, id: id)
         }
         setMistEnabled(profile.enablesMistShield)
+        syncIslandWorkflowCommands()
         menus.relabel()
     }
 
     func sendSelectionToFlow(_ assetIDs: Set<UUID>) {
         guard !assetIDs.isEmpty, isPluginEnabled(FlowPlugin.pluginID) else { return }
         flowRunner.stageAssets(assetIDs)
+        workflowOrchestrator.stageAssets(assetIDs)
         selectedHubTab = .flow
         apply(.openHub)
+    }
+
+    func acceptFlowRuleSuggestion(_ suggestion: FlowRuleSuggestion) {
+        deskStore.dismissRuleSuggestion()
+        let ids = Set(suggestion.assetIDs)
+        flowRunner.stageAssets(ids)
+        workflowOrchestrator.stageAssets(ids)
+        flowRunner.selectedPreset = suggestion.targetPreset
+        guard isPluginEnabled(FlowPlugin.pluginID) else { return }
+        selectedHubTab = .flow
+        apply(.openHub)
+    }
+
+    func disableAutoRuleSuggestions() {
+        var updated = settingsStore.current.userSettings
+        updated.deskAutoRuleSuggestionsEnabled = false
+        updateClipboardSettings(updated)
     }
 
     func updateClipboardSettings(_ next: UserSettings) {
@@ -217,6 +255,7 @@ final class ApplicationController: NSObject {
         }
         let effective = updated?.userSettings ?? next
         deskStore.copyExternalFilesOnImport = effective.deskCopyExternalFilesOnImport
+        deskStore.setAutoRuleSuggestionsEnabled(effective.deskAutoRuleSuggestionsEnabled)
         Task { @MainActor [weak self] in
             await self?.clipboardStore.applySettings(effective)
         }
@@ -258,6 +297,24 @@ final class ApplicationController: NSObject {
             }
         }
         _ = await pluginRegistry.activateAllEnabled()
+        syncIslandWorkflowCommands()
+    }
+
+    func syncIslandWorkflowCommands() {
+        guard isPluginEnabled(FlowPlugin.pluginID) else {
+            islandHost.registerPluginCommands([])
+            return
+        }
+        let items = workflowOrchestrator.workflows.map { wf in
+            IslandSearchItem(
+                id: "flow.workflow.\(wf.id.uuidString)",
+                group: .command,
+                title: wf.name,
+                body: "weave flow studio workflow",
+                kindLabel: "Flow"
+            )
+        }
+        islandHost.registerPluginCommands(items)
     }
 
     func deactivatePluginsForTeardown() async {
@@ -357,6 +414,7 @@ final class ApplicationController: NSObject {
             guard let self else { return }
             self.captureCoordinator.replaceRepository(repo)
             self.flowRunner.replaceRepository(repo)
+            self.workflowOrchestrator.replaceRepository(repo)
             self.archiveConvertStore.replaceRepository(repo)
             Task { @MainActor in
                 await self.deskStore.replaceRepository(repo)
@@ -373,6 +431,21 @@ final class ApplicationController: NSObject {
             if let first = produced.first {
                 self.islandHost.triggerDeliberateCollect(summary: first.defaultDisplayTitle, sourcePoint: nil, sourceScreenID: nil)
             }
+        }
+        workflowOrchestrator.onWritePasteboardText = { text in
+            CaptureCoordinator.defaultTextPasteboardWrite(text)
+        }
+        workflowOrchestrator.onAssetsProduced = { [weak self] produced in
+            guard let self else { return }
+            Task { @MainActor in
+                await self.deskStore.reload()
+            }
+            if let first = produced.first {
+                self.islandHost.triggerDeliberateCollect(summary: first.defaultDisplayTitle, sourcePoint: nil, sourceScreenID: nil)
+            }
+        }
+        workflowOrchestrator.onWorkflowsChanged = { [weak self] _ in
+            self?.syncIslandWorkflowCommands()
         }
         archiveConvertStore.onAssetsProduced = { [weak self] produced in
             guard let self else { return }

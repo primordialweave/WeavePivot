@@ -268,11 +268,16 @@ final class M6FlowAndArchiveTests: XCTestCase {
         let clipboardStore = ClipboardStore(repository: repo, broker: PasteboardBroker(board: board))
         let deskStore = DeskStore(repository: repo, taskEngine: engine)
         let flowRunner = FlowPresetRunner(repository: repo, taskEngine: engine)
+        let orchestrator = WorkflowOrchestrator(
+            repository: repo,
+            store: WorkflowPersistenceStore(mode: .ephemeral),
+            taskEngine: engine
+        )
         let archiveStore = ArchiveConvertStore(repository: repo, taskEngine: engine)
 
         let deskPlugin = DeskPlugin(store: deskStore)
         let clipboardPlugin = ClipboardPlugin(store: clipboardStore, liveMonitoring: true)
-        let flowPlugin = FlowPlugin(runner: flowRunner)
+        let flowPlugin = FlowPlugin(runner: flowRunner, orchestrator: orchestrator)
         let archivePlugin = ArchiveConvertPlugin(store: archiveStore)
 
         let registry = PluginRegistry()

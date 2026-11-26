@@ -153,6 +153,17 @@ enum ShellSmokeHarness {
                 && NSImage(named: NSImage.Name("brand-weavepivot-wordmark-en")) != nil
         )
         check("settings-store-ephemeral-in-smoke", controller.settingsStore.mode == .ephemeral)
+        check(
+            "v03-workflow-store-ephemeral-and-seeded",
+            controller.workflowStore.mode == .ephemeral && controller.workflowOrchestrator.workflows.count >= 3
+        )
+        let firstWorkflow = controller.workflowOrchestrator.workflows.first
+        controller.islandHost.queryText = firstWorkflow?.name ?? ""
+        let matchedWorkflowCommand = firstWorkflow.map { wf in
+            controller.islandHost.searchHits.contains { $0.id == "flow.workflow.\(wf.id.uuidString)" }
+        } ?? false
+        controller.islandHost.queryText = ""
+        check("v03-island-workflow-commands-registered", matchedWorkflowCommand)
         check("thumbnail-service-memory-only-in-smoke", controller.thumbnailService.mode == .memoryOnly)
         let reservedScreenshotAttempt = controller.rebindShortcut(
             KeyCombination(keyCode: KeyCode.ansi4, modifiers: [.shift, .command]),
