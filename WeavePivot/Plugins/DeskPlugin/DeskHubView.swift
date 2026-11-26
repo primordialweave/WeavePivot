@@ -14,6 +14,7 @@ public struct DeskHubView: View {
     @Bindable var store: DeskStore
     let localize: (String) -> String
     let onToggleMist: (Bool) -> Void
+    let onSendToFlow: (@MainActor (Set<UUID>) -> Void)?
 
     @State private var isDropTargeted = false
     @State private var pendingRemovalIDs: Set<UUID>?
@@ -23,11 +24,13 @@ public struct DeskHubView: View {
     public init(
         store: DeskStore,
         localize: @escaping (String) -> String,
-        onToggleMist: @escaping (Bool) -> Void = { _ in }
+        onToggleMist: @escaping (Bool) -> Void = { _ in },
+        onSendToFlow: (@MainActor (Set<UUID>) -> Void)? = nil
     ) {
         self.store = store
         self.localize = localize
         self.onToggleMist = onToggleMist
+        self.onSendToFlow = onSendToFlow
     }
 
     public var body: some View {
@@ -133,10 +136,8 @@ public struct DeskHubView: View {
     private var batchBarOverlay: some View {
         if !store.selection.selectedIDs.isEmpty {
             let count = store.selection.selectedIDs.count
-            BatchActionBar(
-                selectedCount: count,
-                selectedLabel: "\(count) \(localize("desk.selection.count"))",
-                actions: [
+            let batchItems: [BatchActionItem] = {
+                var list: [BatchActionItem] = [
                     BatchActionItem(
                         id: "desk.batch.export",
                         title: localize("desk.action.export"),
@@ -144,7 +145,21 @@ public struct DeskHubView: View {
                         variant: .primary
                     ) {
                         presentExportDestinationPanel()
-                    },
+                    }
+                ]
+                if let onSendToFlow {
+                    list.append(
+                        BatchActionItem(
+                            id: "desk.batch.sendToFlow",
+                            title: localize("desk.batch.sendToFlow"),
+                            systemIcon: .flowStart,
+                            variant: .secondary
+                        ) {
+                            onSendToFlow(store.selection.selectedIDs)
+                        }
+                    )
+                }
+                list.append(
                     BatchActionItem(
                         id: "desk.batch.clearSelection",
                         title: localize("component.action.cancel"),
@@ -152,7 +167,9 @@ public struct DeskHubView: View {
                         variant: .quiet
                     ) {
                         store.selection.clear()
-                    },
+                    }
+                )
+                list.append(
                     BatchActionItem(
                         id: "desk.batch.remove",
                         title: localize("desk.batch.removeKeepOriginal"),
@@ -161,7 +178,13 @@ public struct DeskHubView: View {
                     ) {
                         pendingRemovalIDs = store.selection.selectedIDs
                     }
-                ]
+                )
+                return list
+            }()
+            BatchActionBar(
+                selectedCount: count,
+                selectedLabel: "\(count) \(localize("desk.selection.count"))",
+                actions: batchItems
             )
             .padding(.bottom, CGFloat(WeaveSpacing.lg.rawValue))
         }
