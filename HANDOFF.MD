@@ -599,4 +599,19 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
 - **新坑 / 经验**：
   1. **Swift 6 `@Sendable` 闭包内状态累计与 `NSLock.withLock`**：在 `TaskEngine.run` 的 `@Sendable` 闭包里跨 `await` 读写局部 `var` 会被 Swift 6 严格并发拒绝，改用内部 `@MainActor private final class RunAccumulator` 安全累积步骤状态与已提交产物；同理 `async` 函数中应使用 `lock.withLock { ... }` 或同步 helper，不可直接调用 `lock.lock()` / `unlock()`。
   2. **SwiftUI 复合表达式诊断退化**：`.overlay(RoundedRectangle(...).strokeBorder(style: ...).foregroundStyle(...))` 误用省略 `content` 的 `strokeBorder` 重载时，Xcode 27.2 Swift 编译器在大型 `@ViewBuilder` 中会触发 `failed to produce diagnostic for expression`；拆出小辅助子视图并补全 `.strokeBorder(color, style:)` 即清晰定位并零警告编过。
-- **未执行（Not Run）**：真机编排工坊/轻量规则建议/织岛自定义工作流检索交互、`DOCK-01` PoC 调研与接入、`Instruments`/VoiceOver 与真实 Apple 公证提交。M7 全部改动**尚未提交（Uncommitted）**。
+- **未执行（Not Run）**：真机编排工坊/轻量规则建议/织岛自定义工作流检索交互、`DOCK-01` PoC 调研与接入、`Instruments`/VoiceOver 与真实 Apple 公证提交。M7 全部改动后续已分 3 批本地提交（`b55e485` / `c01ee1c` / `ff36ed1`，未 push）。
+
+---
+
+## 2026-11-26 M8 阶段：V1.0 旗舰稳定性、1,200+ 条检索性能、自愈与无障碍/Hardened Release 收官
+
+- **完成了什么**：
+  - **M7 分批提交（本地，未 push）**：先将 M7 全量增量按 `Kernel/Models -> Plugins/FlowStudio -> Shell/Tests/Docs` 拆分为 3 个本地提交：`b55e485`、`c01ee1c`、`ff36ed1`。
+  - **大库性能与自愈底座（`DATA-01` / `CLIP-01` / `DESK-02`）**：[SQLiteAssetRepository.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/Storage/SQLiteAssetRepository.swift) 新增 `PRAGMA user_version = 1`（`schemaVersion()`）、复合索引 `idx_assets_kind_order`、`summaryCounts(scope:)`（SQL `GROUP BY` 计数）、纯 ASCII 字母数字查询直通纯 FTS5 `MATCH` 以及 `verifyAndHealIndex()`（`PRAGMA quick_check(1)` + FTS5 失步事务自愈重建）；[ThumbnailService.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveServices/ThumbnailService.swift) 新增防符号链接（`lstat` `S_IFREG`）磁盘淘汰与孤儿对账，与 `ClipboardStore.reload()`/`remove`/`clearClipboardHistory`、`DeskStore.removeAssets` 及 `ApplicationController.performStartupSelfHeal()` 联动。
+  - **无障碍、脱敏诊断与 `1.0.0` Hardened Release（`A11Y-01` / `DIST-01`）**：新增 [VoiceOverAnnouncer.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveServices/VoiceOverAnnouncer.swift)（`1.2s` 节流播报）、新增 [DiagnosticReportBuilder.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/Security/DiagnosticReportBuilder.swift) 并接入关于页「复制脱敏诊断摘要」；补齐 `FlowHubView` `⌘R` 与双语无障碍标签；统一 `MARKETING_VERSION = 1.0.0` 及全部 5 个内置插件版本为 `1.0.0`；Release 目标开启 `ENABLE_HARDENED_RUNTIME = YES` 与 `CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO`，升级 [package-release.sh](file:///Users/willxue/will/primordialweave/WeavePivot/scripts/package-release.sh) 校验 Hardened Runtime、零 `get-task-allow` 与 `.zip`/`.sha256` 产物。
+- **实测结果**：[M8-V10-RELEASE-READINESS.md](file:///Users/willxue/will/primordialweave/WeavePivot/docs/testing/reports/2026-11-26/M8-V10-RELEASE-READINESS.md)。`verify-m0.py` 与 `CREATE_ZIP=1 ./scripts/package-release.sh` 全套通过（**88/88** 单元测试、`1.921s`、**3×51** 冒烟、Debug/Tests/Release `arm64+x86_64` `minos 26.0` 均 **0** Swift 警告、中位空载 CPU `0.0557%`、RSS `142.3–169.8 MiB`、Release 无 `get-task-allow` 权限且启用 Hardened Runtime，`.zip` SHA-256 `c2109f218c091b0a285561eff9d9b0745dcc30d4b5a1420a21de2011fd4f3655`，TCC 0 弹窗，0 `--smoke` 残留，`/Users/` 扫描仅命中 `SecurityGuards.swift` 正则）。
+- **新坑 / 经验**：
+  1. **Xcode Ad-hoc Release 仍会注入 `get-task-allow` 调试权限**：当 `CODE_SIGN_IDENTITY = "-"` 时，即便构建 `Release` 且开启 `ENABLE_HARDENED_RUNTIME = YES`，Xcode 默认 `ProcessProductPackaging` 仍会把 `com.apple.security.get-task-allow` 写入 `.xcent`；必须在 Release 构建设置中显式增加 `CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;` 才能生成纯净的 Hardened Release 产物。
+  2. **`set -euo pipefail` 下 `codesign -dv ... | grep -q` 会触发 `SIGPIPE` (`141`)**：先将 `codesign` 输出捕获进环境变量再 `grep -q ... <<< "$VAR"`，可彻底避免管道提前关闭退出码 `141`。
+  3. **`@MainActor` 状态盒代替 `var` 闭包捕获**：Swift 6 测试中跨 `@Sendable` 闭包（如 `isVoiceOverEnabled`/`sink`）读写可变标志应封装在 `@MainActor final class StateBox` 内，消除并发闭包可变捕获警告；构造含敏感路径词的测试串需避免源代码中硬编码 `/Users/` 触发静态隐私扫描误报。
+- **未执行（Not Run）**：真机 VoiceOver 实际听感与全键盘 Tab 流转、`Instruments` 实机曲线、`DOCK-01` PoC、`EXT-01`（V1.x）以及真实 Developer ID 证书签发与 Apple Notarization 提交。M8 全部改动已按 `Kernel/Services -> Plugins -> Shell/Release/Tests/Docs` 分 3 批本地提交（未 push）。

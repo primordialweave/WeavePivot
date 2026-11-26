@@ -127,7 +127,9 @@
     "settings.tab.about" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "About" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "关于" } } } },
     "settings.plugins.coreLocked" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Core (Always On)" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "核心内置（常驻）" } } } },
     "settings.plugins.tier.builtInCore" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Built-in Core" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "内置核心插件" } } } },
-    "settings.about.version" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Version 0.3.0 (V0.3 Configurable Workflows)" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "版本 0.3.0（V0.3 可配置织流编排）" } } } },
+    "settings.about.version" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Version 1.0.0 (macOS 26.0+)" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "版本 1.0.0（macOS 26.0+ 正式版）" } } } },
+    "settings.about.copyDiagnostics" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Copy Redacted Diagnostics" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "复制脱敏诊断摘要" } } } },
+    "settings.about.diagnosticsCopied" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Diagnostics Copied" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已复制脱敏摘要" } } } },
     "settings.about.copyright" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Primordial Weave · Native macOS 26+" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "原初织界 Primordial Weave · 原生 macOS 26+" } } } },
     "settings.about.localOnly" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "100% Local Offline · Zero Cloud" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "100% 本地离线 · 零云端上传" } } } },
     "desk.batch.sendToFlow" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Send to Flow" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "送入织流" } } } },
@@ -203,7 +205,13 @@
     "auto.rule.singleImageOCR" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Image added — extract text with offline OCR" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已新增图片，可一键离线 OCR 提字" } } } },
     "auto.rule.multiItemZip" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Multiple assets added — bundle into safe ZIP" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已新增多项素材，可一键打包安全 ZIP" } } } },
     "auto.rule.action.openFlow" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Open in Flow" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "前往织流" } } } },
-    "auto.rule.action.mute" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Mute" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "不再提示" } } } }
+    "auto.rule.action.mute" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Mute" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "不再提示" } } } },
+    "a11y.workflow.delete" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Delete Workflow" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "删除工作流" } } } },
+    "a11y.step.moveUp" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Move Step Up" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "上移步骤" } } } },
+    "a11y.step.moveDown" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Move Step Down" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "下移步骤" } } } },
+    "a11y.step.remove" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Remove Step" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "移除步骤" } } } },
+    "a11y.folder.clear" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Clear Export Folder" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "清除导出目录" } } } },
+    "a11y.excludedApp.remove" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Remove Excluded App" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "移除排除应用" } } } }
   },
   "version" : "1.0"
 }

@@ -1,24 +1,26 @@
 # 织枢 WeavePivot — Release 构建、签名公证与干净安装卸载指南（`DIST-01` / ADR-008）
 
-> **适用版本**：V0.1 Beta 及正式版（`macOS 26.0+` Universal Binary `arm64 + x86_64`）  
+> **适用版本**：`1.0.0`（`macOS 26.0+` Universal Binary `arm64 + x86_64`，Release 启用 Hardened Runtime）  
 > **安全红线**：仓库严禁内置证书、密钥或团队凭据；公证流程必须通过本地钥匙串 Profile 在维护者构建机运行。
 
 ---
 
-## 1. 本地无凭据验证构建（当前默认 Ad-hoc）
+## 1. 本地无凭据验证构建（当前默认 Ad-hoc + Hardened Runtime）
 
-在不持有 Developer ID 证书时，可使用脚本执行双架构 Release 构建与代码签名完整性校验：
+在不持有 Developer ID 证书时，可使用脚本执行双架构 Release 构建、Hardened Runtime 与零调试权限残留校验：
 
 ```bash
 chmod +x scripts/package-release.sh
-./scripts/package-release.sh
+CREATE_ZIP=1 ./scripts/package-release.sh
 ```
 
 脚本将校验：
-1. 生成 `.build/m0/ReleaseDerivedData/Build/Products/Release/WeavePivot.app`；
+1. 生成 `.build/m0/ReleaseDerivedData/Build/Products/Release/WeavePivot.app`（及开启 `CREATE_ZIP=1` 时生成 `WeavePivot-Release.zip` 与 `WeavePivot-Release.zip.sha256`）；
 2. `lipo -info` 包含 `x86_64` 与 `arm64`；
 3. `otool -l` 两个架构的 `minos` 均为 `26.0`；
-4. `codesign --verify --deep --strict` 通过，无 Test Entitlements 污染。
+4. `Info.plist` 内 `CFBundleShortVersionString == 1.0.0` 且 `LSUIElement == true`；
+5. `codesign -dv --verbose=4` 启用 Hardened Runtime（`flags=0x10002(adhoc,runtime)` / Developer ID 下为 `0x10000(runtime)`），且 Release Entitlements **绝不含** `com.apple.security.get-task-allow`；
+6. `codesign --verify --deep --strict` 通过。
 
 ---
 

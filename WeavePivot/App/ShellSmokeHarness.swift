@@ -164,6 +164,22 @@ enum ShellSmokeHarness {
         } ?? false
         controller.islandHost.queryText = ""
         check("v03-island-workflow-commands-registered", matchedWorkflowCommand)
+        let shortVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        check("v10-bundle-short-version", shortVersion == "1.0.0")
+        check(
+            "v10-plugins-unified-version",
+            controller.deskPlugin.manifest.version == "1.0.0"
+                && controller.flowPlugin.manifest.version == "1.0.0"
+                && controller.clipboardPlugin.manifest.version == "1.0.0"
+                && controller.capturePlugin.manifest.version == "1.0.0"
+                && controller.archiveConvertPlugin.manifest.version == "1.0.0"
+        )
+        let diagnosticJSON = await controller.buildDiagnosticJSON()
+        let rawHomePrefix = "/" + "Users" + "/"
+        check(
+            "v10-redacted-diagnostics-clean",
+            diagnosticJSON.contains("\"appVersion\" : \"1.0.0\"") && !diagnosticJSON.contains(rawHomePrefix)
+        )
         check("thumbnail-service-memory-only-in-smoke", controller.thumbnailService.mode == .memoryOnly)
         let reservedScreenshotAttempt = controller.rebindShortcut(
             KeyCombination(keyCode: KeyCode.ansi4, modifiers: [.shift, .command]),

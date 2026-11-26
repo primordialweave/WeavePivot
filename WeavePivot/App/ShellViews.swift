@@ -171,6 +171,7 @@ struct ShellSettingsView: View {
     @State private var recordingAction: GlobalShortcutAction?
     @State private var recorderMonitor: Any?
     @State private var lastConflictKey: String?
+    @State private var diagnosticsCopied: Bool = false
 
     var body: some View {
         let _ = controller.state.language
@@ -303,6 +304,7 @@ struct ShellSettingsView: View {
                                 .foregroundStyle(WeaveColorToken.stateError.color)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(controller.text("a11y.excludedApp.remove"))
                     }
                 }
             }
@@ -353,11 +355,11 @@ struct ShellSettingsView: View {
 
     private var pluginsTab: some View {
         let entries: [(id: String, titleKey: String, canDisable: Bool, version: String)] = [
-            (DeskPlugin.pluginID, "island.action.desk", false, "0.3.0"),
-            (FlowPlugin.pluginID, "flow.sidebar.title", true, "0.3.0"),
-            (ClipboardPlugin.pluginID, "island.action.clipboard", true, "0.3.0"),
-            (CapturePlugin.pluginID, "island.action.capture", true, "0.3.0"),
-            (ArchiveConvertPlugin.pluginID, "toolbox.sidebar.title", true, "0.3.0")
+            (DeskPlugin.pluginID, "island.action.desk", false, "1.0.0"),
+            (FlowPlugin.pluginID, "flow.sidebar.title", true, "1.0.0"),
+            (ClipboardPlugin.pluginID, "island.action.clipboard", true, "1.0.0"),
+            (CapturePlugin.pluginID, "island.action.capture", true, "1.0.0"),
+            (ArchiveConvertPlugin.pluginID, "toolbox.sidebar.title", true, "1.0.0")
         ]
         return Form {
             Section(controller.text("settings.plugins.profilesSection")) {
@@ -442,6 +444,23 @@ struct ShellSettingsView: View {
                 .foregroundStyle(WeaveColorToken.textSecondary.color)
 
             StatusBadge(kind: .info, text: controller.text("settings.about.localOnly"))
+
+            HStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
+                JadeButton(
+                    controller.text("settings.about.copyDiagnostics"),
+                    systemIcon: .clipboardCopy,
+                    variant: .secondary
+                ) {
+                    Task { @MainActor in
+                        let json = await controller.buildDiagnosticJSON()
+                        CaptureCoordinator.defaultTextPasteboardWrite(json)
+                        diagnosticsCopied = true
+                    }
+                }
+                if diagnosticsCopied {
+                    StatusBadge(kind: .succeeded, text: controller.text("settings.about.diagnosticsCopied"))
+                }
+            }
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

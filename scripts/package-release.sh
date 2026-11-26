@@ -21,9 +21,15 @@ xcodebuild \
   CODE_SIGNING_ALLOWED=YES \
   build
 
-echo "[2/4] Verifying Universal architectures and minimum OS version..."
+echo "[2/4] Verifying Universal architectures, Version, Hardened Runtime & minimum OS..."
 lipo -info "$APP_PATH/Contents/MacOS/WeavePivot"
 otool -l "$APP_PATH/Contents/MacOS/WeavePivot" | grep -E "cmd LC_BUILD_VERSION|minos" | head -n 6
+APP_VERSION="$(plutil -extract CFBundleShortVersionString raw "$APP_PATH/Contents/Info.plist")"
+APP_LSUI="$(plutil -extract LSUIElement raw "$APP_PATH/Contents/Info.plist")"
+if [[ "$APP_VERSION" != "1.0.0" || "$APP_LSUI" != "true" ]]; then
+  echo "Error: Unexpected Info.plist version=$APP_VERSION LSUIElement=$APP_LSUI" >&2
+  exit 1
+fi
 
 if [[ -n "${DEVELOPER_ID_SIGNING_IDENTITY:-}" ]]; then
   echo "[3/4] Re-signing with Developer ID + Hardened Runtime..."
@@ -32,12 +38,23 @@ if [[ -n "${DEVELOPER_ID_SIGNING_IDENTITY:-}" ]]; then
 fi
 
 codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+CODESIGN_INFO="$(codesign -dv --verbose=4 "$APP_PATH" 2>&1)"
+if ! grep -qE "flags=0x1000[02]\([^)]*runtime" <<< "$CODESIGN_INFO"; then
+  echo "Error: Release bundle does not enable Hardened Runtime" >&2
+  exit 1
+fi
+RELEASE_ENTS="$(codesign -d --entitlements - --xml "$APP_PATH" 2>/dev/null || true)"
+if grep -q "com.apple.security.get-task-allow" <<< "$RELEASE_ENTS"; then
+  echo "Error: Release bundle unexpectedly contains get-task-allow entitlement" >&2
+  exit 1
+fi
 
 if [[ "${CREATE_ZIP:-0}" == "1" ]]; then
   echo "[4/4] Packaging distribution archive..."
-  rm -f "$ZIP_PATH"
+  rm -f "$ZIP_PATH" "$ZIP_PATH.sha256"
   ditto -c -k --keepParent "$APP_PATH" "$ZIP_PATH"
-  echo "Created: $ZIP_PATH"
+  shasum -a 256 "$ZIP_PATH" > "$ZIP_PATH.sha256"
+  echo "Created: $ZIP_PATH (SHA-256 recorded at $ZIP_PATH.sha256)"
 
   if [[ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]]; then
     echo "Submitting to Apple Notary Service with profile '$NOTARY_KEYCHAIN_PROFILE'..."

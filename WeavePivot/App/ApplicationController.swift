@@ -104,6 +104,11 @@ final class ApplicationController: NSObject {
         taskEngine: taskEngine
     )
     @ObservationIgnored lazy var archiveConvertPlugin = ArchiveConvertPlugin(store: archiveConvertStore)
+    @ObservationIgnored lazy var voiceOverAnnouncer = VoiceOverAnnouncer(
+        isVoiceOverEnabled: { [weak self] in
+            !(self?.automated ?? true) && NSWorkspace.shared.isVoiceOverEnabled
+        }
+    )
     @ObservationIgnored private var taskStreamObserver: Task<Void, Never>?
 
     @ObservationIgnored lazy var islandHost = IslandStageHost(
@@ -298,6 +303,43 @@ final class ApplicationController: NSObject {
         }
         _ = await pluginRegistry.activateAllEnabled()
         syncIslandWorkflowCommands()
+        if !automated {
+            Task { @MainActor [weak self] in
+                await self?.performStartupSelfHeal()
+            }
+        }
+    }
+
+    func performStartupSelfHeal() async {
+        let repo = clipboardStore.repository
+        _ = try? await repo.verifyAndHealIndex()
+        _ = try? await repo.enforceRetention(settings: settingsStore.current.userSettings)
+        _ = try? await repo.reconcileOrphanedBlobs()
+        let activeAssets = (try? await repo.query(AssetQuery())) ?? []
+        _ = await thumbnailService.reconcileOrphanedThumbnails(keeping: activeAssets)
+    }
+
+    func buildDiagnosticJSON() async -> String {
+        let repo = clipboardStore.repository
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+        let schema = (try? await repo.schemaVersion()) ?? SQLiteAssetRepository.currentSchemaVersion
+        let clipSummary = try? await repo.summaryCounts(scope: .clipboardHistory)
+        let deskSummary = try? await repo.summaryCounts(scope: .deskResident)
+        let activeIDs = await pluginRegistry.snapshots()
+            .filter(\.state.isActive)
+            .map(\.id)
+        let snapshot = DiagnosticSnapshot(
+            appVersion: version,
+            osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
+            storageMode: repo.mode == .memoryOnly ? "memoryOnly" : "persistent",
+            schemaVersion: schema,
+            activePluginIDs: activeIDs,
+            clipboardItemCount: clipSummary?.totalCount ?? 0,
+            deskItemCount: deskSummary?.totalCount ?? 0,
+            customWorkflowCount: workflowOrchestrator.workflows.count,
+            mistShieldEnabled: clipboardStore.mistEnabled
+        )
+        return DiagnosticReportBuilder.buildJSON(snapshot)
     }
 
     func syncIslandWorkflowCommands() {
@@ -322,9 +364,13 @@ final class ApplicationController: NSObject {
     }
 
     func setMistEnabled(_ enabled: Bool) {
+        let changed = clipboardStore.mistEnabled != enabled
         clipboardStore.setMistEnabled(enabled)
         deskStore.setMistEnabled(enabled)
         islandHost.setMistEnabled(enabled)
+        if changed {
+            _ = voiceOverAnnouncer.announce(text("island.action.mist"))
+        }
     }
 
     func apply(_ action: ShellAction) {
@@ -430,6 +476,7 @@ final class ApplicationController: NSObject {
             }
             if let first = produced.first {
                 self.islandHost.triggerDeliberateCollect(summary: first.defaultDisplayTitle, sourcePoint: nil, sourceScreenID: nil)
+                _ = self.voiceOverAnnouncer.announce(first.defaultDisplayTitle)
             }
         }
         workflowOrchestrator.onWritePasteboardText = { text in
@@ -442,6 +489,7 @@ final class ApplicationController: NSObject {
             }
             if let first = produced.first {
                 self.islandHost.triggerDeliberateCollect(summary: first.defaultDisplayTitle, sourcePoint: nil, sourceScreenID: nil)
+                _ = self.voiceOverAnnouncer.announce(first.defaultDisplayTitle)
             }
         }
         workflowOrchestrator.onWorkflowsChanged = { [weak self] _ in
@@ -454,6 +502,7 @@ final class ApplicationController: NSObject {
             }
             if let first = produced.first {
                 self.islandHost.triggerDeliberateCollect(summary: first.defaultDisplayTitle, sourcePoint: nil, sourceScreenID: nil)
+                _ = self.voiceOverAnnouncer.announce(first.defaultDisplayTitle)
             }
         }
         captureCoordinator.onAssetCollected = { [weak self] asset, region in
