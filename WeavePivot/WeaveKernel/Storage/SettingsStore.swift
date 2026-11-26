@@ -1,5 +1,41 @@
 import Foundation
 
+/// Scene-based workspace plugin presets (`ADR-018 #7`).
+public enum WorkspaceProfile: String, CaseIterable, Codable, Sendable, Identifiable {
+    case allRound
+    case coding
+    case visualCapture
+    case focusPresentation
+
+    public var id: String { rawValue }
+
+    public var disabledPluginIDs: Set<String> {
+        switch self {
+        case .allRound:
+            []
+        case .coding:
+            ["builtin.capture"]
+        case .visualCapture:
+            ["builtin.clipboard"]
+        case .focusPresentation:
+            ["builtin.clipboard", "builtin.capture", "builtin.flow", "builtin.archiveConvert"]
+        }
+    }
+
+    public var enablesMistShield: Bool {
+        self == .focusPresentation
+    }
+
+    public var localizationKey: String {
+        switch self {
+        case .allRound: "profile.allRound"
+        case .coding: "profile.coding"
+        case .visualCapture: "profile.visualCapture"
+        case .focusPresentation: "profile.focusPresentation"
+        }
+    }
+}
+
 /// Offline persisted user preferences (`CORE-01`, `CORE-02`, `CLIP-02`).
 /// Stored locally in `~/Library/Application Support/WeavePivot/Preferences/settings.json` with `0o600` permissions.
 public struct PersistedPreferences: Codable, Sendable, Equatable {
@@ -7,24 +43,28 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
     public var userSettings: UserSettings
     public var customShortcuts: [GlobalShortcutAction: KeyCombination]
     public var disabledPluginIDs: Set<String>
+    public var activeProfileRawValue: String?
 
     enum CodingKeys: String, CodingKey {
         case languageRawValue
         case userSettings
         case customShortcuts
         case disabledPluginIDs
+        case activeProfileRawValue
     }
 
     public init(
         language: ShellLanguage = .system,
         userSettings: UserSettings = .defaults,
         customShortcuts: [GlobalShortcutAction: KeyCombination] = [:],
-        disabledPluginIDs: Set<String> = []
+        disabledPluginIDs: Set<String> = [],
+        activeProfile: WorkspaceProfile? = nil
     ) {
         self.languageRawValue = language.rawValue
         self.userSettings = Self.clamped(userSettings)
         self.customShortcuts = customShortcuts
         self.disabledPluginIDs = disabledPluginIDs
+        self.activeProfileRawValue = activeProfile?.rawValue
     }
 
     public init(from decoder: Decoder) throws {
@@ -34,11 +74,17 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         self.userSettings = Self.clamped(decodedSettings)
         self.customShortcuts = try container.decodeIfPresent([GlobalShortcutAction: KeyCombination].self, forKey: .customShortcuts) ?? [:]
         self.disabledPluginIDs = try container.decodeIfPresent(Set<String>.self, forKey: .disabledPluginIDs) ?? []
+        self.activeProfileRawValue = try container.decodeIfPresent(String.self, forKey: .activeProfileRawValue)
     }
 
     public var language: ShellLanguage {
         get { ShellLanguage(rawValue: languageRawValue) ?? .system }
         set { languageRawValue = newValue.rawValue }
+    }
+
+    public var activeProfile: WorkspaceProfile? {
+        get { activeProfileRawValue.flatMap(WorkspaceProfile.init(rawValue:)) }
+        set { activeProfileRawValue = newValue?.rawValue }
     }
 
     public static func clamped(_ settings: UserSettings) -> UserSettings {

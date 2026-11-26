@@ -1,0 +1,430 @@
+import CoreGraphics
+import CryptoKit
+import Foundation
+import ImageIO
+import Observation
+
+public enum FlowPresetID: String, CaseIterable, Codable, Sendable, Identifiable {
+    case captureExtractClean = "flow.preset.captureOCR"
+    case batchConvertImages = "flow.preset.batchConvert"
+    case bundleArchiveZip = "flow.preset.bundleZip"
+
+    public var id: String { rawValue }
+}
+
+public enum AssetPayloadReadError: Error, Equatable, Sendable {
+    case missingPayload
+    case unsafePath
+}
+
+/// Non-destructive kernel payload reader (`WeaveKernel` never depends on `Plugins/*`).
+public enum AssetPayloadReader {
+    public static func resolveExternalURL(bookmarkData: Data, lastKnownPath: String) -> URL? {
+        if !bookmarkData.isEmpty {
+            var isStale = false
+            if let resolved = try? URL(
+                resolvingBookmarkData: bookmarkData,
+                options: [.withoutUI, .withoutMounting],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            ) {
+                return resolved
+            }
+        }
+        guard !lastKnownPath.isEmpty else { return nil }
+        return URL(fileURLWithPath: lastKnownPath)
+    }
+
+    public static func readData(for asset: WeaveAsset, repository: SQLiteAssetRepository) async throws -> (data: Data, filename: String) {
+        switch asset.payloadLocation {
+        case .inlineText(let text):
+            let stem = sanitizeFilename(asset.defaultDisplayTitle, fallback: "note")
+            return (Data(text.utf8), "\(stem).txt")
+
+        case .managedBlob(let blobID, let fileExtension):
+            let cleanExt = ManagedBlobStore.sanitizeExtension(fileExtension)
+            let data = try await repository.readManagedBlob(id: blobID, fileExtension: cleanExt)
+            return (data, "\(blobID.uuidString).\(cleanExt)")
+
+        case .externalReference(let bookmarkData, let lastKnownPath):
+            guard let resolved = resolveExternalURL(bookmarkData: bookmarkData, lastKnownPath: lastKnownPath) else {
+                throw AssetPayloadReadError.missingPayload
+            }
+            guard case .success(let safeURL) = PathSafetyGuard.validateIncomingFileURL(resolved) else {
+                throw AssetPayloadReadError.unsafePath
+            }
+            let data = try Data(contentsOf: safeURL)
+            let name = sanitizeFilename(safeURL.lastPathComponent, fallback: "file")
+            return (data, name)
+        }
+    }
+
+    public static func loadCGImage(for asset: WeaveAsset, repository: SQLiteAssetRepository) async throws -> CGImage? {
+        let (data, _) = try await readData(for: asset, repository: repository)
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+
+    private static func sanitizeFilename(_ raw: String, fallback: String) -> String {
+        let cleaned = raw
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? fallback : String(cleaned.prefix(64))
+    }
+}
+
+/// Orchestrates V0.2 preset workflows (`FLOW-01`) over `TaskEngine` and `SQLiteAssetRepository`.
+@MainActor
+@Observable
+public final class FlowPresetRunner {
+    public var selectedPreset: FlowPresetID = .captureExtractClean
+    public var imageTargetFormat: ImageOutputFormat = .png
+    public var imageMaxDimension: Int? = nil
+    public var imageCompressionQuality: Double = 0.85
+    public var stripImageMetadata: Bool = false
+
+    public private(set) var stagedAssetIDs: Set<UUID> = []
+    public private(set) var lastCleanedOCRText: String = ""
+    public private(set) var lastRunDurationSeconds: [FlowPresetID: Double] = [:]
+    public private(set) var tasks: [TaskRecord] = []
+    public private(set) var lastErrorMessage: String?
+
+    @ObservationIgnored public private(set) var repository: SQLiteAssetRepository
+    @ObservationIgnored public let taskEngine: TaskEngine
+    @ObservationIgnored public let ocrService: any TextRecognizing
+    @ObservationIgnored public let imageConverter: ImageConversionService
+    @ObservationIgnored public let zipService: SafeZipArchiveService
+
+    @ObservationIgnored public var onWritePasteboardText: @MainActor (String) -> Void
+    @ObservationIgnored public var onAssetsProduced: @MainActor ([WeaveAsset]) -> Void
+    @ObservationIgnored public var onRequestImageForOCR: (@MainActor () async -> CGImage?)?
+
+    @ObservationIgnored private var taskStreamTask: Task<Void, Never>?
+
+    public init(
+        repository: SQLiteAssetRepository,
+        taskEngine: TaskEngine,
+        ocrService: any TextRecognizing = AppleVisionOCRService(),
+        imageConverter: ImageConversionService = ImageConversionService(),
+        zipService: SafeZipArchiveService = SafeZipArchiveService(),
+        onWritePasteboardText: @escaping @MainActor (String) -> Void = { _ in },
+        onAssetsProduced: @escaping @MainActor ([WeaveAsset]) -> Void = { _ in },
+        onRequestImageForOCR: (@MainActor () async -> CGImage?)? = nil
+    ) {
+        self.repository = repository
+        self.taskEngine = taskEngine
+        self.ocrService = ocrService
+        self.imageConverter = imageConverter
+        self.zipService = zipService
+        self.onWritePasteboardText = onWritePasteboardText
+        self.onAssetsProduced = onAssetsProduced
+        self.onRequestImageForOCR = onRequestImageForOCR
+    }
+
+    public var visibleTaskRecords: [TaskRecord] {
+        Array(tasks.prefix(4))
+    }
+
+    public func replaceRepository(_ repository: SQLiteAssetRepository) {
+        self.repository = repository
+    }
+
+    public func observeTasks() {
+        guard taskStreamTask == nil else { return }
+        let stream = taskEngine.snapshots()
+        taskStreamTask = Task { @MainActor [weak self] in
+            for await snapshot in stream {
+                guard !Task.isCancelled, let self else { break }
+                self.tasks = snapshot.filter { $0.kind.hasPrefix("flow.preset.") || $0.kind.hasPrefix("archive.") }
+            }
+        }
+    }
+
+    public func stopObservingTasks() {
+        taskStreamTask?.cancel()
+        taskStreamTask = nil
+    }
+
+    public func cancelTask(id: UUID) async {
+        await taskEngine.cancel(id: id)
+    }
+
+    public func stageAssets(_ ids: Set<UUID>) {
+        stagedAssetIDs = ids
+    }
+
+    public func clearStagedAssets() {
+        stagedAssetIDs.removeAll()
+    }
+
+    @discardableResult
+    public func runSelectedPreset() async -> [WeaveAsset] {
+        switch selectedPreset {
+        case .captureExtractClean:
+            if let asset = await runCaptureOCRPreset() { return [asset] }
+            return []
+        case .batchConvertImages:
+            return await runBatchImageConvertPreset()
+        case .bundleArchiveZip:
+            if let asset = await runBundleZipPreset() { return [asset] }
+            return []
+        }
+    }
+
+    /// Preset 1: Capture / Desk Image -> Vision OCR -> Line-Wrap Cleanup -> Pasteboard & Desk Text Asset.
+    @discardableResult
+    public func runCaptureOCRPreset(explicitImage: CGImage? = nil) async -> WeaveAsset? {
+        lastErrorMessage = nil
+        let start = ProcessInfo.processInfo.systemUptime
+        let repo = repository
+        let ocr = ocrService
+
+        var sourceImage = explicitImage
+        var sourceIDs: [UUID] = []
+        if sourceImage == nil {
+            if let asset = try? await resolveCandidateImageAsset(in: repo) {
+                sourceIDs = [asset.id]
+                sourceImage = try? await AssetPayloadReader.loadCGImage(for: asset, repository: repo)
+            }
+        }
+        if sourceImage == nil {
+            sourceImage = await onRequestImageForOCR?()
+        }
+        guard let image = sourceImage else {
+            lastErrorMessage = "No image available for OCR"
+            return nil
+        }
+
+        let box = UnsafeImageBox(image: image)
+        var createdAsset: WeaveAsset?
+        var producedText = ""
+
+        let taskID = await taskEngine.run(
+            TaskSubmission(kind: FlowPresetID.captureExtractClean.rawValue, inputAssetIDs: sourceIDs, isCancellable: true)
+        ) { _, reportProgress in
+            await reportProgress(0.20)
+            let rawText = try await ocr.recognizeText(in: box.image, languages: ["zh-Hans", "zh-Hant", "en-US"])
+            try Task.checkCancellation()
+            await reportProgress(0.65)
+            let cleaned = OCRTextCleaner.clean(rawText)
+            guard !cleaned.isEmpty else {
+                throw VisionOCRError.emptyRecognitionResult
+            }
+
+            let digest = ManagedBlobStore.sha256Hex(of: Data(cleaned.utf8))
+            let now = Date()
+            let asset = WeaveAsset(
+                id: UUID(),
+                kind: .text,
+                scopes: [.deskResident],
+                payloadLocation: .inlineText(cleaned),
+                contentFingerprint: "flow-ocr:\(digest)",
+                sourceBundleID: Bundle.main.bundleIdentifier,
+                isPinned: false,
+                sourceAvailability: .available,
+                byteCount: Int64(cleaned.utf8.count),
+                createdAt: now,
+                updatedAt: now
+            )
+            let stored = try await repo.upsert(asset, title: asset.defaultDisplayTitle, searchText: cleaned)
+            await MainActor.run {
+                createdAsset = stored
+                producedText = cleaned
+            }
+            await reportProgress(1.0)
+            return [stored.id]
+        }
+
+        await taskEngine.awaitCompletion(id: taskID)
+        if let record = await taskEngine.record(id: taskID), record.state == .failed {
+            lastErrorMessage = LogRedactor.redact(record.errorSummary ?? "OCR failed")
+        }
+        guard let stored = createdAsset else { return nil }
+
+        lastCleanedOCRText = producedText
+        lastRunDurationSeconds[.captureExtractClean] = max(0.001, ProcessInfo.processInfo.systemUptime - start)
+        onWritePasteboardText(producedText)
+        onAssetsProduced([stored])
+        return stored
+    }
+
+    /// Preset 2: Batch non-destructive ImageIO conversion of Desk / staged images into managed blobs.
+    @discardableResult
+    public func runBatchImageConvertPreset(explicitAssetIDs: [UUID]? = nil) async -> [WeaveAsset] {
+        lastErrorMessage = nil
+        let start = ProcessInfo.processInfo.systemUptime
+        let repo = repository
+        let converter = imageConverter
+        let options = ImageConversionOptions(
+            format: imageTargetFormat,
+            compressionQuality: imageCompressionQuality,
+            maxPixelDimension: imageMaxDimension,
+            stripMetadata: stripImageMetadata
+        )
+
+        let targets = await resolveTargetAssets(kind: .image, explicitIDs: explicitAssetIDs, in: repo)
+        guard !targets.isEmpty else {
+            lastErrorMessage = "No image assets to convert"
+            return []
+        }
+
+        var produced: [WeaveAsset] = []
+        let taskID = await taskEngine.run(
+            TaskSubmission(kind: FlowPresetID.batchConvertImages.rawValue, inputAssetIDs: targets.map(\.id), isCancellable: true)
+        ) { _, reportProgress in
+            var localAssets: [WeaveAsset] = []
+            let total = Double(targets.count)
+            for (index, sourceAsset) in targets.enumerated() {
+                try Task.checkCancellation()
+                let (rawData, filename) = try await AssetPayloadReader.readData(for: sourceAsset, repository: repo)
+                let converted = try converter.convert(imageData: rawData, sourceName: filename, options: options)
+                let blobID = UUID()
+                let ext = converted.format.fileExtension
+                let digest = try await repo.storeManagedBlob(id: blobID, data: converted.data, fileExtension: ext)
+                let now = Date()
+                let outAsset = WeaveAsset(
+                    id: UUID(),
+                    kind: .image,
+                    scopes: [.deskResident],
+                    payloadLocation: .managedBlob(blobID: blobID, fileExtension: ext),
+                    contentFingerprint: "flow-img:\(ext):\(digest)",
+                    sourceBundleID: Bundle.main.bundleIdentifier,
+                    isPinned: false,
+                    sourceAvailability: .available,
+                    byteCount: Int64(converted.data.count),
+                    createdAt: now,
+                    updatedAt: now
+                )
+                let title = "\(converted.pixelWidth) × \(converted.pixelHeight) \(converted.format.displayName)"
+                let stored = try await repo.upsert(
+                    outAsset,
+                    title: title,
+                    searchText: "\(converted.suggestedFilename) \(title)"
+                )
+                localAssets.append(stored)
+                await reportProgress(Double(index + 1) / total)
+            }
+            await MainActor.run {
+                produced = localAssets
+            }
+            return localAssets.map(\.id)
+        }
+
+        await taskEngine.awaitCompletion(id: taskID)
+        if let record = await taskEngine.record(id: taskID), record.state == .failed {
+            lastErrorMessage = LogRedactor.redact(record.errorSummary ?? "Conversion failed")
+        }
+        guard !produced.isEmpty else { return [] }
+
+        lastRunDurationSeconds[.batchConvertImages] = max(0.001, ProcessInfo.processInfo.systemUptime - start)
+        onAssetsProduced(produced)
+        return produced
+    }
+
+    /// Preset 3: Bundles selected/Desk assets read-only into a safe PKZIP `.zip` asset on Desk.
+    @discardableResult
+    public func runBundleZipPreset(
+        explicitAssetIDs: [UUID]? = nil,
+        archiveBaseName: String = "WeavePivot-Bundle"
+    ) async -> WeaveAsset? {
+        lastErrorMessage = nil
+        let start = ProcessInfo.processInfo.systemUptime
+        let repo = repository
+        let zipper = zipService
+
+        let targets = await resolveTargetAssets(kind: nil, explicitIDs: explicitAssetIDs, in: repo)
+        guard !targets.isEmpty else {
+            lastErrorMessage = "No assets to archive"
+            return nil
+        }
+
+        var producedAsset: WeaveAsset?
+        let taskID = await taskEngine.run(
+            TaskSubmission(kind: FlowPresetID.bundleArchiveZip.rawValue, inputAssetIDs: targets.map(\.id), isCancellable: true)
+        ) { _, reportProgress in
+            var entries: [ArchiveInputEntry] = []
+            let total = Double(targets.count)
+            for (index, asset) in targets.enumerated() {
+                try Task.checkCancellation()
+                let (data, filename) = try await AssetPayloadReader.readData(for: asset, repository: repo)
+                entries.append(ArchiveInputEntry(relativePath: filename, data: data))
+                await reportProgress(0.75 * Double(index + 1) / total)
+            }
+
+            let zipData = try zipper.createArchive(entries: entries)
+            let blobID = UUID()
+            let digest = try await repo.storeManagedBlob(id: blobID, data: zipData, fileExtension: "zip")
+            let now = Date()
+            let cleanStem = archiveBaseName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = (cleanStem.isEmpty ? "WeavePivot-Bundle" : cleanStem) + ".zip"
+            let zipAsset = WeaveAsset(
+                id: UUID(),
+                kind: .file,
+                scopes: [.deskResident],
+                payloadLocation: .managedBlob(blobID: blobID, fileExtension: "zip"),
+                contentFingerprint: "flow-zip:\(digest)",
+                sourceBundleID: Bundle.main.bundleIdentifier,
+                isPinned: false,
+                sourceAvailability: .available,
+                byteCount: Int64(zipData.count),
+                createdAt: now,
+                updatedAt: now
+            )
+            let stored = try await repo.upsert(
+                zipAsset,
+                title: title,
+                searchText: "\(title) zip archive bundle"
+            )
+            await MainActor.run {
+                producedAsset = stored
+            }
+            await reportProgress(1.0)
+            return [stored.id]
+        }
+
+        await taskEngine.awaitCompletion(id: taskID)
+        if let record = await taskEngine.record(id: taskID), record.state == .failed {
+            lastErrorMessage = LogRedactor.redact(record.errorSummary ?? "Archive failed")
+        }
+        guard let stored = producedAsset else { return nil }
+
+        lastRunDurationSeconds[.bundleArchiveZip] = max(0.001, ProcessInfo.processInfo.systemUptime - start)
+        onAssetsProduced([stored])
+        return stored
+    }
+
+    // MARK: - Candidate Resolution
+
+    private func resolveCandidateImageAsset(in repo: SQLiteAssetRepository) async throws -> WeaveAsset? {
+        let fetched = try await repo.query(AssetQuery(scope: .deskResident, kind: .image, limit: 200))
+        if !stagedAssetIDs.isEmpty,
+           let staged = fetched.first(where: { stagedAssetIDs.contains($0.id) }) {
+            return staged
+        }
+        return fetched.first
+    }
+
+    private func resolveTargetAssets(
+        kind: AssetKind?,
+        explicitIDs: [UUID]?,
+        in repo: SQLiteAssetRepository
+    ) async -> [WeaveAsset] {
+        guard let fetched = try? await repo.query(AssetQuery(scope: .deskResident, kind: kind, limit: 500)) else {
+            return []
+        }
+        if let explicitIDs {
+            let wanted = Set(explicitIDs)
+            return fetched.filter { wanted.contains($0.id) }
+        }
+        if !stagedAssetIDs.isEmpty {
+            let stagedMatches = fetched.filter { stagedAssetIDs.contains($0.id) }
+            if !stagedMatches.isEmpty { return stagedMatches }
+        }
+        return fetched
+    }
+}
+
+private struct UnsafeImageBox: @unchecked Sendable {
+    let image: CGImage
+}
