@@ -6,15 +6,58 @@ public struct OCRTextCleaner: Sendable {
     public init() {}
 
     public static func clean(_ raw: String) -> String {
+        clean(raw, mergeLineWraps: true, trimWhitespace: true, collapseBlankLines: true)
+    }
+
+    /// Configurable text cleanup used by both V0.2 presets (`FLOW-01`) and V0.3 serial workflows (`FLOW-02`).
+    public static func clean(
+        _ raw: String,
+        mergeLineWraps: Bool,
+        trimWhitespace: Bool,
+        collapseBlankLines: Bool
+    ) -> String {
         let normalized = raw
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
+        if mergeLineWraps {
+            return cleanMerged(normalized, trimWhitespace: trimWhitespace, collapseBlankLines: collapseBlankLines)
+        }
+
+        let lines = normalized.components(separatedBy: "\n")
+        var output: [String] = []
+        var sawBlank = false
+        for line in lines {
+            let processed = trimWhitespace ? line.trimmingCharacters(in: .whitespaces) : line
+            if processed.trimmingCharacters(in: .whitespaces).isEmpty {
+                if collapseBlankLines {
+                    if !output.isEmpty && !sawBlank {
+                        sawBlank = true
+                    }
+                } else {
+                    output.append("")
+                }
+            } else {
+                if sawBlank {
+                    output.append("")
+                    sawBlank = false
+                }
+                output.append(processed)
+            }
+        }
+        return output.joined(separator: "\n")
+    }
+
+    private static func cleanMerged(
+        _ normalized: String,
+        trimWhitespace: Bool,
+        collapseBlankLines: Bool
+    ) -> String {
         let rawLines = normalized.components(separatedBy: "\n")
         var resultParagraphs: [String] = []
         var currentLine = ""
 
         func flushCurrent() {
-            let trimmed = currentLine.trimmingCharacters(in: .whitespaces)
+            let trimmed = trimWhitespace ? currentLine.trimmingCharacters(in: .whitespaces) : currentLine
             if !trimmed.isEmpty {
                 resultParagraphs.append(trimmed)
             }
@@ -25,6 +68,9 @@ public struct OCRTextCleaner: Sendable {
             let rightTrimmed = line.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
             if rightTrimmed.trimmingCharacters(in: .whitespaces).isEmpty {
                 flushCurrent()
+                if !collapseBlankLines && !resultParagraphs.isEmpty {
+                    resultParagraphs.append("")
+                }
                 continue
             }
 
@@ -34,7 +80,7 @@ public struct OCRTextCleaner: Sendable {
                 continue
             }
 
-            let trimmedLine = rightTrimmed.trimmingCharacters(in: .whitespaces)
+            let trimmedLine = trimWhitespace ? rightTrimmed.trimmingCharacters(in: .whitespaces) : rightTrimmed
             if currentLine.isEmpty {
                 currentLine = trimmedLine
                 continue

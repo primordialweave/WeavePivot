@@ -44,6 +44,7 @@ final class IslandStageHost {
     @ObservationIgnored private var searchSession = IslandSearchSession()
     @ObservationIgnored private var wingArbitrator = IslandWingArbitrator()
     @ObservationIgnored private var searchCatalog: [IslandSearchItem] = []
+    @ObservationIgnored private var pluginCommandItems: [IslandSearchItem] = []
 
     @ObservationIgnored private var hoverWakeTimer: Timer?
     @ObservationIgnored private var completionHoldTimer: Timer?
@@ -304,6 +305,13 @@ final class IslandStageHost {
     func registerSearchItems(_ pluginItems: [IslandSearchItem]) {
         let baseCommands = searchCatalog.filter { $0.group == .command }
         searchCatalog = baseCommands + pluginItems
+        refreshSearchHits()
+    }
+
+    /// Registers dynamic plugin commands (e.g. V0.3 custom workflows) into `SIG-03` search catalog.
+    func registerPluginCommands(_ commands: [IslandSearchItem]) {
+        pluginCommandItems = commands
+        rebuildCommandSearchCatalog()
         refreshSearchHits()
     }
 
@@ -606,7 +614,7 @@ final class IslandStageHost {
                 body: "mist shield privacy",
                 kindLabel: "SIG-06"
             )
-        ] + searchCatalog.filter { $0.group != .command }
+        ] + pluginCommandItems + searchCatalog.filter { $0.group != .command }
     }
 
     // MARK: - Animations

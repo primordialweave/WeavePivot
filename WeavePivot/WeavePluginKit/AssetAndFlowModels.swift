@@ -208,6 +208,20 @@ public struct UserSettings: Codable, Sendable, Equatable {
     public var deskCopyExternalFilesOnImport: Bool
     public var deskUnpinnedCleanupReminderDays: Int?
     public var excludedClipboardBundleIDs: Set<String>
+    /// Could (`AUTO-01`, V0.3): lightweight non-intrusive rule banner when newly dropped assets enter Desk.
+    public var deskAutoRuleSuggestionsEnabled: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case clipboardPersistenceEnabled
+        case clipboardRetentionDays
+        case clipboardMaxItems
+        case clipboardMaxSinglePayloadBytes
+        case clipboardManagedBlobSoftLimitBytes
+        case deskCopyExternalFilesOnImport
+        case deskUnpinnedCleanupReminderDays
+        case excludedClipboardBundleIDs
+        case deskAutoRuleSuggestionsEnabled
+    }
 
     public init(
         clipboardPersistenceEnabled: Bool = true,
@@ -217,7 +231,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         clipboardManagedBlobSoftLimitBytes: Int64 = UserSettings.defaultManagedBlobSoftLimitBytes,
         deskCopyExternalFilesOnImport: Bool = false,
         deskUnpinnedCleanupReminderDays: Int? = nil,
-        excludedClipboardBundleIDs: Set<String> = []
+        excludedClipboardBundleIDs: Set<String> = [],
+        deskAutoRuleSuggestionsEnabled: Bool = true
     ) {
         self.clipboardPersistenceEnabled = clipboardPersistenceEnabled
         self.clipboardRetentionDays = clipboardRetentionDays
@@ -227,6 +242,22 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.deskCopyExternalFilesOnImport = deskCopyExternalFilesOnImport
         self.deskUnpinnedCleanupReminderDays = deskUnpinnedCleanupReminderDays
         self.excludedClipboardBundleIDs = excludedClipboardBundleIDs
+        self.deskAutoRuleSuggestionsEnabled = deskAutoRuleSuggestionsEnabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.clipboardPersistenceEnabled = try container.decodeIfPresent(Bool.self, forKey: .clipboardPersistenceEnabled) ?? true
+        self.clipboardRetentionDays = try container.decodeIfPresent(Int.self, forKey: .clipboardRetentionDays) ?? 30
+        self.clipboardMaxItems = try container.decodeIfPresent(Int.self, forKey: .clipboardMaxItems) ?? 500
+        self.clipboardMaxSinglePayloadBytes = try container.decodeIfPresent(Int64.self, forKey: .clipboardMaxSinglePayloadBytes)
+            ?? UserSettings.defaultMaxSinglePayloadBytes
+        self.clipboardManagedBlobSoftLimitBytes = try container.decodeIfPresent(Int64.self, forKey: .clipboardManagedBlobSoftLimitBytes)
+            ?? UserSettings.defaultManagedBlobSoftLimitBytes
+        self.deskCopyExternalFilesOnImport = try container.decodeIfPresent(Bool.self, forKey: .deskCopyExternalFilesOnImport) ?? false
+        self.deskUnpinnedCleanupReminderDays = try container.decodeIfPresent(Int.self, forKey: .deskUnpinnedCleanupReminderDays)
+        self.excludedClipboardBundleIDs = try container.decodeIfPresent(Set<String>.self, forKey: .excludedClipboardBundleIDs) ?? []
+        self.deskAutoRuleSuggestionsEnabled = try container.decodeIfPresent(Bool.self, forKey: .deskAutoRuleSuggestionsEnabled) ?? true
     }
 
     public static let defaults = UserSettings()
