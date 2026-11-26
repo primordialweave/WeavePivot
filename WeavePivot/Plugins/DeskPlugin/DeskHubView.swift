@@ -15,6 +15,8 @@ public struct DeskHubView: View {
     let localize: (String) -> String
     let onToggleMist: (Bool) -> Void
     let onSendToFlow: (@MainActor (Set<UUID>) -> Void)?
+    let onRunRuleSuggestion: (@MainActor (FlowRuleSuggestion) -> Void)?
+    let onDisableRuleSuggestions: (@MainActor () -> Void)?
 
     @State private var isDropTargeted = false
     @State private var pendingRemovalIDs: Set<UUID>?
@@ -25,12 +27,16 @@ public struct DeskHubView: View {
         store: DeskStore,
         localize: @escaping (String) -> String,
         onToggleMist: @escaping (Bool) -> Void = { _ in },
-        onSendToFlow: (@MainActor (Set<UUID>) -> Void)? = nil
+        onSendToFlow: (@MainActor (Set<UUID>) -> Void)? = nil,
+        onRunRuleSuggestion: (@MainActor (FlowRuleSuggestion) -> Void)? = nil,
+        onDisableRuleSuggestions: (@MainActor () -> Void)? = nil
     ) {
         self.store = store
         self.localize = localize
         self.onToggleMist = onToggleMist
         self.onSendToFlow = onSendToFlow
+        self.onRunRuleSuggestion = onRunRuleSuggestion
+        self.onDisableRuleSuggestions = onDisableRuleSuggestions
     }
 
     public var body: some View {
@@ -41,6 +47,7 @@ public struct DeskHubView: View {
                     .padding(.top, CGFloat(WeaveSpacing.md.rawValue))
                     .padding(.bottom, CGFloat(WeaveSpacing.sm.rawValue))
 
+                ruleSuggestionBanner
                 taskListSection
                 contentArea
             }
@@ -106,6 +113,36 @@ public struct DeskHubView: View {
             get: { pendingRemovalIDs != nil },
             set: { if !$0 { pendingRemovalIDs = nil } }
         )
+    }
+
+    @ViewBuilder
+    private var ruleSuggestionBanner: some View {
+        if let suggestion = store.activeRuleSuggestion {
+            HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
+                StatusBadge(kind: .info, text: localize(suggestion.titleKey))
+                Spacer()
+                JadeButton(localize(suggestion.actionTitleKey), systemIcon: .flowStart, variant: .primary) {
+                    onRunRuleSuggestion?(suggestion)
+                }
+                JadeButton(localize("auto.rule.action.mute"), variant: .quiet) {
+                    onDisableRuleSuggestions?()
+                }
+                Button {
+                    store.dismissRuleSuggestion()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(WeaveColorToken.textSecondary.color)
+                }
+                .buttonStyle(.plain)
+                .frame(width: 24, height: 24)
+            }
+            .padding(.horizontal, CGFloat(WeaveSpacing.sm.rawValue))
+            .padding(.vertical, CGFloat(WeaveSpacing.xs.rawValue))
+            .weaveSolidCard(radius: .sm, surface: .surfacePanelSubtle)
+            .padding(.horizontal, CGFloat(WeaveSpacing.lg.rawValue))
+            .padding(.bottom, CGFloat(WeaveSpacing.sm.rawValue))
+        }
     }
 
     @ViewBuilder

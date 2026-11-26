@@ -1,6 +1,6 @@
 import Foundation
 
-/// V0.2 Built-in Weave Flow Preset Plugin (`FLOW-01`, ADR-016).
+/// V0.2–V0.3 Built-in Weave Flow Plugin (`FLOW-01`, `FLOW-02`, ADR-016).
 /// Depends strictly on `WeavePluginKit` + `WeaveKernel/FlowEngine`; zero direct dependency on sibling plugins.
 public final class FlowPlugin: @unchecked Sendable,
     WeavePlugin,
@@ -46,14 +46,16 @@ public final class FlowPlugin: @unchecked Sendable,
     ]
 
     public let runner: FlowPresetRunner
+    public let orchestrator: WorkflowOrchestrator
     private var activeContext: PluginContext?
 
-    public init(runner: FlowPresetRunner) {
+    public init(runner: FlowPresetRunner, orchestrator: WorkflowOrchestrator) {
         self.runner = runner
+        self.orchestrator = orchestrator
         self.manifest = PluginManifest(
             id: Self.pluginID,
             displayNameKey: "flow.sidebar.title",
-            version: "0.2.0",
+            version: "0.3.0",
             minKernelVersion: "0.1.0",
             tier: .builtInCore,
             requiredCapabilities: [.assetStoreReadWrite, .localVision, .pasteboardWrite],

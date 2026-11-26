@@ -162,11 +162,13 @@ public final class DeskStore {
     public private(set) var mistEnabled = false
     public private(set) var lastErrorMessage: String?
     public private(set) var thumbnails: [UUID: NSImage] = [:]
+    public private(set) var activeRuleSuggestion: FlowRuleSuggestion?
 
     @ObservationIgnored public private(set) var repository: SQLiteAssetRepository
     @ObservationIgnored public let taskEngine: TaskEngine
     @ObservationIgnored public let thumbnailService: ThumbnailService?
     @ObservationIgnored public var copyExternalFilesOnImport: Bool = false
+    @ObservationIgnored public var autoRuleSuggestionsEnabled: Bool = true
     @ObservationIgnored private let localize: (String) -> String
     @ObservationIgnored private var taskStreamTask: Task<Void, Never>?
     @ObservationIgnored private var thumbnailLoadsInFlight: Set<UUID> = []
@@ -281,6 +283,17 @@ public final class DeskStore {
         mistEnabled = enabled
     }
 
+    public func dismissRuleSuggestion() {
+        activeRuleSuggestion = nil
+    }
+
+    public func setAutoRuleSuggestionsEnabled(_ enabled: Bool) {
+        autoRuleSuggestionsEnabled = enabled
+        if !enabled {
+            activeRuleSuggestion = nil
+        }
+    }
+
     public func resolveExternalFileURL(for asset: WeaveAsset) -> URL? {
         guard case .externalReference(let bookmarkData, let lastKnownPath) = asset.payloadLocation else {
             return nil
@@ -366,6 +379,10 @@ public final class DeskStore {
 
         if !added.isEmpty {
             await reload()
+            activeRuleSuggestion = FlowRuleSuggestor.evaluate(
+                newlyIngestedAssets: added,
+                enabled: autoRuleSuggestionsEnabled
+            )
         }
         return added
     }
