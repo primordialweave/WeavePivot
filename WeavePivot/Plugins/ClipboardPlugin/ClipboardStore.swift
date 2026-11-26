@@ -225,14 +225,10 @@ public final class ClipboardStore {
 
     public func reload() async {
         do {
-            let allClipboard = try await repository.query(AssetQuery(scope: .clipboardHistory))
-            totalClipboardCount = allClipboard.count
-            pinnedClipboardCount = allClipboard.filter(\.isPinned).count
-            var counts: [AssetKind: Int] = [:]
-            for kind in AssetKind.allCases {
-                counts[kind] = allClipboard.filter { $0.kind == kind }.count
-            }
-            allCountsByKind = counts
+            let summary = try await repository.summaryCounts(scope: .clipboardHistory)
+            totalClipboardCount = summary.totalCount
+            pinnedClipboardCount = summary.pinnedCount
+            allCountsByKind = summary.countsByKind
 
             let trimmedSearch = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             let filtered = try await repository.query(
@@ -240,14 +236,16 @@ public final class ClipboardStore {
                     scope: .clipboardHistory,
                     kind: selectedKind,
                     searchText: trimmedSearch.isEmpty ? nil : trimmedSearch,
-                    pinnedOnly: pinnedOnly
+                    pinnedOnly: pinnedOnly,
+                    limit: 500
                 )
             )
             items = filtered
 
-            let desk = try await repository.query(AssetQuery(scope: .deskResident))
+            let recentClipboard = try await repository.query(AssetQuery(scope: .clipboardHistory, limit: 60))
+            let desk = try await repository.query(AssetQuery(scope: .deskResident, limit: 60))
             deskItems = desk
-            publishSearchCatalog(clipboard: allClipboard, desk: desk)
+            publishSearchCatalog(clipboard: recentClipboard, desk: desk)
         } catch {
             lastErrorSummary = String(describing: error)
         }
@@ -297,12 +295,17 @@ public final class ClipboardStore {
     public func remove(_ asset: WeaveAsset) async {
         thumbnails.removeValue(forKey: asset.id)
         try? await repository.remove(ids: [asset.id])
+        if !asset.scopes.contains(.deskResident) {
+            await thumbnailService?.removeThumbnails(for: [asset])
+        }
         await reload()
     }
 
     public func clearClipboardHistory() async {
         thumbnails.removeAll()
         try? await repository.clearClipboardHistory()
+        let survivingDesk = (try? await repository.query(AssetQuery(scope: .deskResident))) ?? []
+        _ = await thumbnailService?.reconcileOrphanedThumbnails(keeping: survivingDesk)
         broker.suppressCurrent()
         await reload()
     }

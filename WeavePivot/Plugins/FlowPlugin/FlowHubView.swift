@@ -91,6 +91,7 @@ public struct FlowHubView: View {
                         _ = await runner.runSelectedPreset()
                     }
                 }
+                .keyboardShortcut("r", modifiers: .command)
             } else if orchestrator.activeRun != nil {
                 JadeButton(
                     localize("component.action.cancel"),
@@ -112,6 +113,7 @@ public struct FlowHubView: View {
                         _ = await orchestrator.runSelectedWorkflow()
                     }
                 }
+                .keyboardShortcut("r", modifiers: .command)
                 .disabled(!orchestrator.validationIssues.isEmpty || orchestrator.selectedWorkflow == nil)
             }
         }
@@ -352,6 +354,7 @@ public struct FlowHubView: View {
                     }
                     .buttonStyle(.plain)
                     .frame(width: 28, height: 28)
+                    .accessibilityLabel(localize("a11y.workflow.delete"))
                 }
             }
 
@@ -466,6 +469,7 @@ public struct FlowHubView: View {
                     Image(systemName: "chevron.up")
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(localize("a11y.step.moveUp"))
                 .disabled(index == 0)
 
                 Button {
@@ -474,6 +478,7 @@ public struct FlowHubView: View {
                     Image(systemName: "chevron.down")
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(localize("a11y.step.moveDown"))
                 .disabled(index + 1 >= totalCount)
 
                 Button {
@@ -483,6 +488,7 @@ public struct FlowHubView: View {
                         .foregroundStyle(WeaveColorToken.textSecondary.color)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(localize("a11y.step.remove"))
                 .disabled(totalCount <= 1)
             }
             .font(.system(size: 11, weight: .medium))
@@ -727,6 +733,7 @@ public struct FlowHubView: View {
                                 .foregroundStyle(WeaveColorToken.textSecondary.color)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(localize("a11y.folder.clear"))
                     }
                 }
             }

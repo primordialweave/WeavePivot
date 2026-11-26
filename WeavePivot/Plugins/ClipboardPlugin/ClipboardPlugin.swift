@@ -44,7 +44,7 @@ public final class ClipboardPlugin: @unchecked Sendable,
         self.manifest = PluginManifest(
             id: Self.pluginID,
             displayNameKey: "island.action.clipboard",
-            version: "0.1.0",
+            version: "1.0.0",
             minKernelVersion: "0.1.0",
             tier: .builtInCore,
             requiredCapabilities: [.pasteboardObserve, .pasteboardWrite, .assetStoreReadWrite],

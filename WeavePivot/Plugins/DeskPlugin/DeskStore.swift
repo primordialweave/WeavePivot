@@ -440,11 +440,13 @@ public final class DeskStore {
     /// Non-destructive removal: deletes only the Desk reference / managed blob, never external user files.
     public func removeAssets(ids: Set<UUID>) async {
         guard !ids.isEmpty else { return }
+        let removedNonClipboard = items.filter { ids.contains($0.id) && !$0.scopes.contains(.clipboardHistory) }
         for id in ids {
             thumbnails.removeValue(forKey: id)
         }
         do {
             try await repository.remove(ids: ids)
+            await thumbnailService?.removeThumbnails(for: removedNonClipboard)
             selection.clear()
             await reload()
         } catch {

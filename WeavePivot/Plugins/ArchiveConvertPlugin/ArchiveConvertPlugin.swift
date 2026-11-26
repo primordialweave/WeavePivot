@@ -302,7 +302,7 @@ public final class ArchiveConvertPlugin: @unchecked Sendable,
         self.manifest = PluginManifest(
             id: Self.pluginID,
             displayNameKey: "toolbox.sidebar.title",
-            version: "0.2.0",
+            version: "1.0.0",
             minKernelVersion: "0.1.0",
             tier: .builtInCore,
             requiredCapabilities: [.assetStoreReadWrite, .externalFileBookmark],

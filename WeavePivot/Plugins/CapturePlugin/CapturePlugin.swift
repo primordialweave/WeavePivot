@@ -563,7 +563,7 @@ public final class CapturePlugin: @unchecked Sendable,
         self.manifest = PluginManifest(
             id: Self.pluginID,
             displayNameKey: "island.action.capture",
-            version: "0.1.0",
+            version: "1.0.0",
             minKernelVersion: "0.1.0",
             tier: .builtInCore,
             requiredCapabilities: [.screenCapture, .assetStoreReadWrite, .pasteboardWrite],

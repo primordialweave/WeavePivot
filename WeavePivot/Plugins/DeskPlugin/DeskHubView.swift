@@ -136,6 +136,7 @@ public struct DeskHubView: View {
                 }
                 .buttonStyle(.plain)
                 .frame(width: 24, height: 24)
+                .accessibilityLabel(localize("component.action.cancel"))
             }
             .padding(.horizontal, CGFloat(WeaveSpacing.sm.rawValue))
             .padding(.vertical, CGFloat(WeaveSpacing.xs.rawValue))

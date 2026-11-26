@@ -55,7 +55,7 @@ public final class FlowPlugin: @unchecked Sendable,
         self.manifest = PluginManifest(
             id: Self.pluginID,
             displayNameKey: "flow.sidebar.title",
-            version: "0.3.0",
+            version: "1.0.0",
             minKernelVersion: "0.1.0",
             tier: .builtInCore,
             requiredCapabilities: [.assetStoreReadWrite, .localVision, .pasteboardWrite],
