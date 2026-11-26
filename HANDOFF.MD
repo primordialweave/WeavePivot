@@ -569,4 +569,20 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
 - **新坑 / 经验**：
   1. **`Dictionary<GlobalShortcutAction, KeyCombination>` 的 `Codable` 编码格式**：非 `String`/`Int` 原始键值键的 Swift 字典编码为 JSON 数组 `[key, val, ...]` 而非 JSON Object `{}`；构造兼容回归夹具时从 `JSONEncoder` 生成样本并仅删去新增字段最安全，避免手写 JSON 结构误判。
   2. **先核对既有设计组件 API 再接视图**：如 `WeaveSearchField` 已内置 `focus: FocusState<Bool>.Binding?`、`PayloadStorageLocation` 使用 `.managedBlob(blobID:fileExtension:)` 经 `repository.storeManagedBlob` 写入、`StatusBadge.Kind` 不含 `.neutral`，预先查阅接口定义能大幅减少返工。
-- **未执行（Not Run）**：真机游离织囊甩动召唤/投递、真机 `⇧⌘6` 框选与标注画板、主窗口 `Space`/Reveal in Finder、插件即时启停与关于页视觉走查，以及 `Instruments`/VoiceOver/Apple 公证真实提交。全部 M5 Stage 1–3 改动**尚未提交（Uncommitted）**。
+- **未执行（Not Run）**：真机游离织囊甩动召唤/投递、真机 `⇧⌘6` 框选与标注画板、主窗口 `Space`/Reveal in Finder、插件即时启停与关于页视觉走查，以及 `Instruments`/VoiceOver/Apple 公证真实提交。M5 全部增量后续已分 3 批本地提交（`77ad2af` / `596e421` / `c3ccef7`，未 push）。
+
+---
+
+## 2026-11-26 M6 阶段：V0.2 织流预设（FLOW-01）、安全归档转换工具箱（ARCH-01）与场景织席
+
+- **完成了什么**：
+  - **M5 分批提交（本地，未 push）**：先将 M5 Stage 1–3 全量增量按 `Kernel/Services -> Plugins/Capture/Desk -> Shell/Brand/Docs` 拆分为 3 个本地提交：`77ad2af`、`596e421`、`c3ccef7`。
+  - **V0.2 织流预设与内核通道（`FLOW-01` / `AST-ICON-02`）**：导入剩余 4 枚 V0.2 专属图标 `wp-icon-{weave-flow,clipboard-to-flow,flow-presets,flow-results}`；在 `WeaveKernel/FlowEngine/` 新增 [OCRTextCleaner.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/FlowEngine/OCRTextCleaner.swift) 与 [FlowPresetRunner.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/FlowEngine/FlowPresetRunner.swift)（内置 `AssetPayloadReader`，`WeaveKernel` 不依赖任何插件），串联 `TaskEngine` + `SQLiteAssetRepository` 实现 3 条串行预设（截图 OCR 提字并规整文本、批量转换图片格式、打包归档导出 ZIP）；新增 [FlowPlugin.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/FlowPlugin/FlowPlugin.swift) 与 [FlowHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/FlowPlugin/FlowHubView.swift)（`PROTO-FLOW-01`），并在 `DeskHubView` 批量浮动条接入「送入织流（`onSendToFlow`）」。
+  - **安全 ZIP 与非破坏性图片转换（`ARCH-01`）**：新增 [SafeZipArchiveService.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveServices/SafeZipArchiveService.swift)（纯 Swift 6 + 系统 `zlib` `-lz`，阻断路径穿越、UNIX 符号链接 `0o120000`、加密条目、ZIP 炸弹压缩比/条数/流式解压伪造头溢出与 CRC-32 校验失败，同名重复路径保留父目录层级去重）与 [ImageConversionService.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveServices/ImageConversionService.swift)（`ImageIO` / `CoreGraphics` 解码含 `.webp` 并安全导出 `PNG`/`JPEG`/`HEIC`/`TIFF`，支持最大边缩放与 EXIF 剥离）；新增 [ArchiveConvertPlugin.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/ArchiveConvertPlugin/ArchiveConvertPlugin.swift) 与 [ToolboxHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/ArchiveConvertPlugin/ToolboxHubView.swift)（`PROTO-ARCH-01`）。
+  - **场景织席（`ADR-018 #7`）**：`SettingsStore` 新增 `WorkspaceProfile`（全能织枢 / 极客研发 / 视觉采集 / 专注演示）及向后兼容 `activeProfileRawValue`，在 `ApplicationController` 与设置页插件标签接入一键切换与恢复；主侧栏开放 `.flow` 与 `.toolbox`。`DOCK-01` 因无 `poc/dock-preview/` 按 `FEATURE_MATRIX.md` Conditional 门禁保持未接入。
+- **实测结果**：[M6-FLOW-AND-TOOLBOX.md](file:///Users/willxue/will/primordialweave/WeavePivot/docs/testing/reports/2026-11-26/M6-FLOW-AND-TOOLBOX.md)。`verify-m0.py` 与 `./scripts/package-release.sh` 全套通过（**80/80** 单元测试、`0.604s`、**3×46** 冒烟、Debug/Tests/Release `arm64+x86_64` `minos 26.0` 均 **0** 编译警告，中位空载 CPU `0.055%`，RSS `159–171 MB`，0 TCC 授权弹窗，0 `--smoke` 残留，`/Users/` 隐私扫描仅命中 `SecurityGuards.swift` 脱敏正则）。
+- **新坑 / 经验**：
+  1. **系统 `ImageIO` WebP 写入边界**：macOS 27.2.1 上 `CGImageSource` 支持解码 `.webp`，但 `CGImageDestinationCopyTypeIdentifiers` 对 `org.webmproject.webp` 返回不可写；`ImageConversionService` 明确仅解码 WebP、导出 `PNG`/`JPEG`/`HEIC`/`TIFF`，避免引入第三方 `libwebp`。
+  2. **PKZIP 重名条目去重必须保留目录层级**：`ArchiveEntry` 重名去重时若只按 `lastPathComponent` 拼序号会扁平化子目录（如 `"docs/readme.txt"` 变成 `"readme-2.txt"`）；必须通过 `deletingLastPathComponent` 保留父路径。
+  3. **`StatusBadge.Kind` 与 Swift 6 Release 编译零警告**：`StatusBadge.Kind` 枚举值为 `.running/.succeeded/.error/.paused/.info/.warning`；Swift 6 下 `XCTAssert*(await ...)` 需先绑定局部变量再断言；已在 `Sendable` 结构体上加多余 `nonisolated(unsafe)` 会在 Release `-O` 触发编译警告。
+- **未执行（Not Run）**：真机织流预设交互与桌面批选流转、真机恶意 ZIP 拖放预检/图片转换视觉走查、`WorkspaceProfile` 按钮实机交互、`DOCK-01` 独立 PoC 调研与接入、`Instruments`/VoiceOver/真实 Apple 公证提交。M6 全部改动**尚未提交（Uncommitted）**。

@@ -96,18 +96,38 @@ enum ShellSmokeHarness {
         )
         await controller.activateCorePlugins()
         let deskSnapshot = await controller.pluginRegistry.snapshot(id: DeskPlugin.pluginID)
+        let flowSnapshot = await controller.pluginRegistry.snapshot(id: FlowPlugin.pluginID)
         let clipboardSnapshot = await controller.pluginRegistry.snapshot(id: ClipboardPlugin.pluginID)
         let captureSnapshot = await controller.pluginRegistry.snapshot(id: CapturePlugin.pluginID)
+        let toolboxSnapshot = await controller.pluginRegistry.snapshot(id: ArchiveConvertPlugin.pluginID)
         check(
             "clipboard-plugin-registered",
             clipboardSnapshot?.state == .active && controller.clipboardStore.isMemoryOnly && !controller.clipboardStore.broker.isRunning
         )
         check(
-            "v01-core-plugins-active",
+            "v02-core-plugins-active",
             deskSnapshot?.state == .active
+                && flowSnapshot?.state == .active
                 && clipboardSnapshot?.state == .active
                 && captureSnapshot?.state == .active
+                && toolboxSnapshot?.state == .active
                 && !controller.captureCoordinator.hasActiveOverlays
+        )
+        check(
+            "v02-feature-icons-bundled",
+            WeaveFeatureIcon.allCases.allSatisfy { icon in
+                Bundle.main.image(forResource: NSImage.Name(icon.assetName)) != nil
+            }
+        )
+        await controller.applyWorkspaceProfile(.focusPresentation)
+        let focusFlowSnapshot = await controller.pluginRegistry.snapshot(id: FlowPlugin.pluginID)
+        await controller.applyWorkspaceProfile(.allRound)
+        let restoredFlowSnapshot = await controller.pluginRegistry.snapshot(id: FlowPlugin.pluginID)
+        check(
+            "workspace-profile-focus-and-restore",
+            focusFlowSnapshot?.state == .disabled
+                && restoredFlowSnapshot?.state == .active
+                && !controller.clipboardStore.mistEnabled
         )
         check(
             "menu-capture-region-item",

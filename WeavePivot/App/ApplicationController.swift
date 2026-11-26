@@ -8,6 +8,8 @@ final class ApplicationController: NSObject {
     /// The only property the SwiftUI shell views observe for shell lifecycle & language.
     private(set) var state = ShellState()
     private(set) var disabledPluginIDs: Set<String> = []
+    private(set) var activeWorkspaceProfile: WorkspaceProfile?
+    var selectedHubTab: ShellHubSidebarTab = .desk
     let automated: Bool
     @ObservationIgnored var exitCode: Int32 = 0
     @ObservationIgnored lazy var pluginRegistry = PluginRegistry()
@@ -84,6 +86,16 @@ final class ApplicationController: NSObject {
     )
     @ObservationIgnored lazy var deskPlugin = DeskPlugin(store: deskStore)
     @ObservationIgnored lazy var capturePlugin = CapturePlugin(coordinator: captureCoordinator)
+    @ObservationIgnored lazy var flowRunner = FlowPresetRunner(
+        repository: clipboardStore.repository,
+        taskEngine: taskEngine
+    )
+    @ObservationIgnored lazy var flowPlugin = FlowPlugin(runner: flowRunner)
+    @ObservationIgnored lazy var archiveConvertStore = ArchiveConvertStore(
+        repository: clipboardStore.repository,
+        taskEngine: taskEngine
+    )
+    @ObservationIgnored lazy var archiveConvertPlugin = ArchiveConvertPlugin(store: archiveConvertStore)
     @ObservationIgnored private var taskStreamObserver: Task<Void, Never>?
 
     @ObservationIgnored lazy var islandHost = IslandStageHost(
@@ -127,6 +139,7 @@ final class ApplicationController: NSObject {
 
     func launch() {
         disabledPluginIDs = settingsStore.current.disabledPluginIDs
+        activeWorkspaceProfile = settingsStore.current.activeProfile
         deskStore.copyExternalFilesOnImport = settingsStore.current.userSettings.deskCopyExternalFilesOnImport
         let initialLanguage = settingsStore.current.language
         if initialLanguage != state.language {
@@ -156,9 +169,11 @@ final class ApplicationController: NSObject {
         } else {
             disabledPluginIDs.insert(pluginID)
         }
+        activeWorkspaceProfile = nil
         let updatedDisabled = disabledPluginIDs
         _ = try? settingsStore.update { prefs in
             prefs.disabledPluginIDs = updatedDisabled
+            prefs.activeProfile = nil
         }
         do {
             try await pluginRegistry.setEnabled(enabled, id: pluginID)
@@ -166,6 +181,34 @@ final class ApplicationController: NSObject {
             // Plugin may not have been registered in an isolated unit harness.
         }
         menus.relabel()
+    }
+
+    func applyWorkspaceProfile(_ profile: WorkspaceProfile) async {
+        activeWorkspaceProfile = profile
+        disabledPluginIDs = profile.disabledPluginIDs
+        _ = try? settingsStore.update { prefs in
+            prefs.activeProfile = profile
+            prefs.disabledPluginIDs = profile.disabledPluginIDs
+        }
+        let optionalIDs = [
+            ClipboardPlugin.pluginID,
+            CapturePlugin.pluginID,
+            FlowPlugin.pluginID,
+            ArchiveConvertPlugin.pluginID
+        ]
+        for id in optionalIDs {
+            let shouldEnable = !profile.disabledPluginIDs.contains(id)
+            try? await pluginRegistry.setEnabled(shouldEnable, id: id)
+        }
+        setMistEnabled(profile.enablesMistShield)
+        menus.relabel()
+    }
+
+    func sendSelectionToFlow(_ assetIDs: Set<UUID>) {
+        guard !assetIDs.isEmpty, isPluginEnabled(FlowPlugin.pluginID) else { return }
+        flowRunner.stageAssets(assetIDs)
+        selectedHubTab = .flow
+        apply(.openHub)
     }
 
     func updateClipboardSettings(_ next: UserSettings) {
@@ -202,7 +245,7 @@ final class ApplicationController: NSObject {
     }
 
     func activateCorePlugins() async {
-        for plugin in [deskPlugin as any WeavePlugin, clipboardPlugin, capturePlugin] {
+        for plugin in [deskPlugin as any WeavePlugin, flowPlugin, clipboardPlugin, capturePlugin, archiveConvertPlugin] {
             do {
                 try await pluginRegistry.register(plugin)
                 if plugin.manifest.canDisable && disabledPluginIDs.contains(plugin.manifest.id) {
@@ -267,6 +310,8 @@ final class ApplicationController: NSObject {
         captureCoordinator.shutDown()
         clipboardStore.stopMonitoring()
         deskStore.stopObservingTasks()
+        flowRunner.stopObservingTasks()
+        archiveConvertStore.stopObservingTasks()
         islandHost.shutDown()
         windows.shutDown()
         menus.uninstall()
@@ -311,8 +356,31 @@ final class ApplicationController: NSObject {
         clipboardStore.onRepositoryChanged = { [weak self] repo in
             guard let self else { return }
             self.captureCoordinator.replaceRepository(repo)
+            self.flowRunner.replaceRepository(repo)
+            self.archiveConvertStore.replaceRepository(repo)
             Task { @MainActor in
                 await self.deskStore.replaceRepository(repo)
+            }
+        }
+        flowRunner.onWritePasteboardText = { text in
+            CaptureCoordinator.defaultTextPasteboardWrite(text)
+        }
+        flowRunner.onAssetsProduced = { [weak self] produced in
+            guard let self else { return }
+            Task { @MainActor in
+                await self.deskStore.reload()
+            }
+            if let first = produced.first {
+                self.islandHost.triggerDeliberateCollect(summary: first.defaultDisplayTitle, sourcePoint: nil, sourceScreenID: nil)
+            }
+        }
+        archiveConvertStore.onAssetsProduced = { [weak self] produced in
+            guard let self else { return }
+            Task { @MainActor in
+                await self.deskStore.reload()
+            }
+            if let first = produced.first {
+                self.islandHost.triggerDeliberateCollect(summary: first.defaultDisplayTitle, sourcePoint: nil, sourceScreenID: nil)
             }
         }
         captureCoordinator.onAssetCollected = { [weak self] asset, region in

@@ -2,38 +2,60 @@ import SwiftUI
 
 enum ShellHubSidebarTab: String, CaseIterable, Hashable, Identifiable {
     case desk
+    case flow
     case clipboard
     case captures
+    case toolbox
 
     var id: String { rawValue }
 }
 
 struct ShellHubView: View {
     let controller: ApplicationController
-    @State private var selectedTab: ShellHubSidebarTab = .desk
 
     private var visibleTabs: [ShellHubSidebarTab] {
         var tabs: [ShellHubSidebarTab] = [.desk]
+        if controller.isPluginEnabled(FlowPlugin.pluginID) {
+            tabs.append(.flow)
+        }
         if controller.isPluginEnabled(ClipboardPlugin.pluginID) {
             tabs.append(.clipboard)
         }
         if controller.isPluginEnabled(CapturePlugin.pluginID) {
             tabs.append(.captures)
         }
+        if controller.isPluginEnabled(ArchiveConvertPlugin.pluginID) {
+            tabs.append(.toolbox)
+        }
         return tabs
     }
 
     var body: some View {
         let _ = controller.state.language
-        let activeTab = visibleTabs.contains(selectedTab) ? selectedTab : .desk
+        let activeTab = visibleTabs.contains(controller.selectedHubTab) ? controller.selectedHubTab : .desk
+        let selectionBinding = Binding<ShellHubSidebarTab>(
+            get: { activeTab },
+            set: { controller.selectedHubTab = $0 }
+        )
         NavigationSplitView {
-            List(visibleTabs, selection: $selectedTab) { tab in
+            List(visibleTabs, selection: selectionBinding) { tab in
                 switch tab {
                 case .desk:
                     Label {
                         Text(controller.text("island.action.desk"))
                     } icon: {
                         WeaveIcons.feature(.weaveDesk)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 15, height: 15)
+                            .foregroundStyle(WeaveColorToken.jadeDeep.color)
+                    }
+                    .tag(tab)
+                case .flow:
+                    Label {
+                        Text(controller.text("flow.sidebar.title"))
+                    } icon: {
+                        WeaveIcons.feature(.weaveFlow)
                             .resizable()
                             .scaledToFit()
                             .frame(width: 15, height: 15)
@@ -53,6 +75,14 @@ struct ShellHubView: View {
                         Text(controller.text("capture.sidebar.title"))
                     } icon: {
                         WeaveIcons.system(.captureRegion)
+                            .foregroundStyle(WeaveColorToken.jadeDeep.color)
+                    }
+                    .tag(tab)
+                case .toolbox:
+                    Label {
+                        Text(controller.text("toolbox.sidebar.title"))
+                    } icon: {
+                        WeaveIcons.system(.archiveBrowse)
                             .foregroundStyle(WeaveColorToken.jadeDeep.color)
                     }
                     .tag(tab)
@@ -76,7 +106,18 @@ struct ShellHubView: View {
                 DeskHubView(
                     store: controller.deskStore,
                     localize: { key in controller.text(key) },
-                    onToggleMist: { enabled in controller.setMistEnabled(enabled) }
+                    onToggleMist: { enabled in controller.setMistEnabled(enabled) },
+                    onSendToFlow: controller.isPluginEnabled(FlowPlugin.pluginID)
+                        ? { @MainActor ids in controller.sendSelectionToFlow(ids) }
+                        : nil
+                )
+            case .flow:
+                FlowHubView(
+                    runner: controller.flowRunner,
+                    localize: { key in controller.text(key) },
+                    onCopyText: { text in
+                        CaptureCoordinator.defaultTextPasteboardWrite(text)
+                    }
                 )
             case .clipboard:
                 ClipboardHubView(store: controller.clipboardStore) { key in
@@ -100,11 +141,16 @@ struct ShellHubView: View {
                         }
                     }
                 )
+            case .toolbox:
+                ToolboxHubView(
+                    store: controller.archiveConvertStore,
+                    localize: { key in controller.text(key) }
+                )
             }
         }
         .onChange(of: controller.disabledPluginIDs) { _, _ in
-            if !visibleTabs.contains(selectedTab) {
-                selectedTab = .desk
+            if !visibleTabs.contains(controller.selectedHubTab) {
+                controller.selectedHubTab = .desk
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -292,11 +338,29 @@ struct ShellSettingsView: View {
 
     private var pluginsTab: some View {
         let entries: [(id: String, titleKey: String, canDisable: Bool, version: String)] = [
-            (DeskPlugin.pluginID, "island.action.desk", false, "0.1.0"),
-            (ClipboardPlugin.pluginID, "island.action.clipboard", true, "0.1.0"),
-            (CapturePlugin.pluginID, "island.action.capture", true, "0.1.0")
+            (DeskPlugin.pluginID, "island.action.desk", false, "0.2.0"),
+            (FlowPlugin.pluginID, "flow.sidebar.title", true, "0.2.0"),
+            (ClipboardPlugin.pluginID, "island.action.clipboard", true, "0.2.0"),
+            (CapturePlugin.pluginID, "island.action.capture", true, "0.2.0"),
+            (ArchiveConvertPlugin.pluginID, "toolbox.sidebar.title", true, "0.2.0")
         ]
         return Form {
+            Section(controller.text("settings.plugins.profilesSection")) {
+                HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
+                    ForEach(WorkspaceProfile.allCases) { profile in
+                        let isActive = controller.activeWorkspaceProfile == profile
+                        JadeButton(
+                            controller.text(profile.localizationKey),
+                            variant: isActive ? .primary : .secondary
+                        ) {
+                            Task { @MainActor in
+                                await controller.applyWorkspaceProfile(profile)
+                            }
+                        }
+                    }
+                }
+            }
+
             Section {
                 ForEach(entries, id: \.id) { entry in
                     HStack {
