@@ -1,6 +1,18 @@
 import Foundation
 import SQLite3
 
+public struct AssetScopeSummary: Sendable, Equatable {
+    public let totalCount: Int
+    public let pinnedCount: Int
+    public let countsByKind: [AssetKind: Int]
+
+    public init(totalCount: Int, pinnedCount: Int, countsByKind: [AssetKind: Int]) {
+        self.totalCount = totalCount
+        self.pinnedCount = pinnedCount
+        self.countsByKind = countsByKind
+    }
+}
+
 public enum SQLiteRepositoryError: Error, Equatable, Sendable {
     case openFailed(Int32, String)
     case prepareFailed(Int32, String)
@@ -69,6 +81,8 @@ public actor SQLiteAssetRepository: AssetRepository {
         }
     }
 
+    public static let currentSchemaVersion: Int32 = 1
+
     public let mode: Mode
     public let blobStore: ManagedBlobStore
     private let connection: ConnectionBox
@@ -106,6 +120,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         do {
             try Self.configurePragmas(on: handle, persistent: mode != .memoryOnly)
             try Self.createSchema(on: handle)
+            try Self.migrateSchemaIfNeeded(on: handle)
         } catch {
             sqlite3_close_v2(handle)
             throw error
@@ -248,10 +263,15 @@ public actor SQLiteAssetRepository: AssetRepository {
         if !trimmedQuery.isEmpty {
             let escapedLike = "%" + Self.escapeLike(trimmedQuery) + "%"
             if let ftsQuery = Self.buildFTSMatchExpression(for: trimmedQuery) {
-                clauses.append("(a.id IN (SELECT asset_id FROM assets_fts WHERE assets_fts MATCH ?) OR LOWER(a.title) LIKE LOWER(?) ESCAPE '\\' OR LOWER(a.search_text) LIKE LOWER(?) ESCAPE '\\')")
-                bindings.append(.text(ftsQuery))
-                bindings.append(.text(escapedLike))
-                bindings.append(.text(escapedLike))
+                if Self.isPureASCIITokenQuery(trimmedQuery) {
+                    clauses.append("a.id IN (SELECT asset_id FROM assets_fts WHERE assets_fts MATCH ?)")
+                    bindings.append(.text(ftsQuery))
+                } else {
+                    clauses.append("(a.id IN (SELECT asset_id FROM assets_fts WHERE assets_fts MATCH ?) OR LOWER(a.title) LIKE LOWER(?) ESCAPE '\\' OR LOWER(a.search_text) LIKE LOWER(?) ESCAPE '\\')")
+                    bindings.append(.text(ftsQuery))
+                    bindings.append(.text(escapedLike))
+                    bindings.append(.text(escapedLike))
+                }
             } else {
                 clauses.append("(LOWER(a.title) LIKE LOWER(?) ESCAPE '\\' OR LOWER(a.search_text) LIKE LOWER(?) ESCAPE '\\')")
                 bindings.append(.text(escapedLike))
@@ -559,6 +579,96 @@ public actor SQLiteAssetRepository: AssetRepository {
         return idsToEvict.count
     }
 
+    /// Reads `PRAGMA user_version` for schema migration & diagnostic inspection (`DATA-01`).
+    public func schemaVersion() throws -> Int32 {
+        let db = try openHandle()
+        let stmt = try prepare("PRAGMA user_version;", on: db)
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW else {
+            throw SQLiteRepositoryError.executionFailed(sqlite3_errcode(db), Self.lastErrorMessage(db))
+        }
+        return Int32(sqlite3_column_int(stmt, 0))
+    }
+
+    /// Aggregates per-kind and pinned counts via SQL `GROUP BY` without decoding payloads.
+    public func summaryCounts(scope: RetentionScope) async throws -> AssetScopeSummary {
+        let db = try openHandle()
+        let sql = "SELECT kind, is_pinned, COUNT(*) FROM assets WHERE (scopes_mask & ?) != 0 GROUP BY kind, is_pinned;"
+        let stmt = try prepare(sql, on: db)
+        defer { sqlite3_finalize(stmt) }
+        bindInt64(Int64(Self.scopeBit(for: scope)), at: 1, in: stmt)
+
+        var total = 0
+        var pinned = 0
+        var byKind: [AssetKind: Int] = [:]
+        while true {
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_ROW {
+                let count = Int(sqlite3_column_int64(stmt, 2))
+                total += count
+                if sqlite3_column_int64(stmt, 1) != 0 {
+                    pinned += count
+                }
+                if let rawKind = Self.columnText(at: 0, in: stmt),
+                   let kind = AssetKind(rawValue: rawKind) {
+                    byKind[kind, default: 0] += count
+                }
+            } else if rc == SQLITE_DONE {
+                break
+            } else {
+                throw SQLiteRepositoryError.executionFailed(rc, Self.lastErrorMessage(db))
+            }
+        }
+        return AssetScopeSummary(totalCount: total, pinnedCount: pinned, countsByKind: byKind)
+    }
+
+    /// Runs `PRAGMA quick_check(1)` + FTS5 drift check and transactionally rebuilds `assets_fts` if out of sync.
+    /// Returns `true` if FTS5 index healing was performed.
+    @discardableResult
+    public func verifyAndHealIndex() async throws -> Bool {
+        let db = try openHandle()
+        let checkStmt = try prepare("PRAGMA quick_check(1);", on: db)
+        defer { sqlite3_finalize(checkStmt) }
+        if sqlite3_step(checkStmt) == SQLITE_ROW {
+            let status = Self.columnText(at: 0, in: checkStmt) ?? ""
+            guard status.lowercased() == "ok" else {
+                throw SQLiteRepositoryError.corruptRecord("quick_check failed: \(status)")
+            }
+        }
+
+        let assetCount = try scalarCount("SELECT COUNT(*) FROM assets;", on: db)
+        let ftsCount = try scalarCount("SELECT COUNT(*) FROM assets_fts;", on: db)
+        var integrityOK = (assetCount == ftsCount)
+        if integrityOK {
+            do {
+                try execute("INSERT INTO assets_fts(assets_fts) VALUES('integrity-check');", on: db)
+            } catch {
+                integrityOK = false
+            }
+        }
+        guard !integrityOK else { return false }
+
+        try execute("BEGIN IMMEDIATE;", on: db)
+        do {
+            try execute("DELETE FROM assets_fts;", on: db)
+            try execute("INSERT INTO assets_fts(asset_id, title, search_text) SELECT id, title, search_text FROM assets;", on: db)
+            try execute("COMMIT;", on: db)
+            return true
+        } catch {
+            try? execute("ROLLBACK;", on: db)
+            throw error
+        }
+    }
+
+    private func scalarCount(_ sql: String, on db: OpaquePointer) throws -> Int64 {
+        let stmt = try prepare(sql, on: db)
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW else {
+            throw SQLiteRepositoryError.executionFailed(sqlite3_errcode(db), Self.lastErrorMessage(db))
+        }
+        return sqlite3_column_int64(stmt, 0)
+    }
+
     public func reconcileOrphanedBlobs() async throws -> Int {
         let db = try openHandle()
         var validBlobIDs = Set<UUID>()
@@ -629,6 +739,7 @@ public actor SQLiteAssetRepository: AssetRepository {
                 updated_at REAL NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_assets_order ON assets(is_pinned DESC, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_assets_kind_order ON assets(kind, is_pinned DESC, updated_at DESC);
             CREATE VIRTUAL TABLE IF NOT EXISTS assets_fts USING fts5(
                 asset_id UNINDEXED,
                 title,
@@ -642,6 +753,28 @@ public actor SQLiteAssetRepository: AssetRepository {
         sqlite3_free(errMsg)
         if rc != SQLITE_OK {
             throw SQLiteRepositoryError.executionFailed(rc, msg)
+        }
+    }
+
+    private static func migrateSchemaIfNeeded(on db: OpaquePointer) throws {
+        let stmt = try {
+            var s: OpaquePointer?
+            let rc = sqlite3_prepare_v2(db, "PRAGMA user_version;", -1, &s, nil)
+            guard rc == SQLITE_OK, let s else {
+                throw SQLiteRepositoryError.prepareFailed(rc, lastErrorMessage(db))
+            }
+            return s
+        }()
+        defer { sqlite3_finalize(stmt) }
+        let version: Int32 = sqlite3_step(stmt) == SQLITE_ROW ? Int32(sqlite3_column_int(stmt, 0)) : 0
+        if version < currentSchemaVersion {
+            var errMsg: UnsafeMutablePointer<CChar>?
+            let rc = sqlite3_exec(db, "PRAGMA user_version = \(currentSchemaVersion);", nil, nil, &errMsg)
+            let msg = errMsg.map { String(cString: $0) } ?? ""
+            sqlite3_free(errMsg)
+            if rc != SQLITE_OK {
+                throw SQLiteRepositoryError.executionFailed(rc, msg)
+            }
         }
     }
 
@@ -847,6 +980,17 @@ public actor SQLiteAssetRepository: AssetRepository {
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "%", with: "\\%")
             .replacingOccurrences(of: "_", with: "\\_")
+    }
+
+    private static func isPureASCIITokenQuery(_ query: String) -> Bool {
+        var sawAlnum = false
+        for scalar in query.unicodeScalars {
+            guard scalar.isASCII else { return false }
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) { continue }
+            guard CharacterSet.alphanumerics.contains(scalar) else { return false }
+            sawAlnum = true
+        }
+        return sawAlnum
     }
 
     private static func buildFTSMatchExpression(for query: String) -> String? {

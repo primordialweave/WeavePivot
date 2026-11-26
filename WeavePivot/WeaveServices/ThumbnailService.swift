@@ -1,5 +1,6 @@
 import CoreGraphics
 import CryptoKit
+import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -11,6 +12,8 @@ public actor ThumbnailService {
         case persistent(cacheDirectory: URL)
         case memoryOnly
     }
+
+    public static let standardPixelSizes = [320, 640, 1280]
 
     public let mode: Mode
     public let maxEntries: Int
@@ -104,6 +107,89 @@ public actor ThumbnailService {
     public func clearMemoryCache() {
         memoryCache.removeAll()
         lruOrder.removeAll()
+    }
+
+    /// Removes memory and non-symlink disk thumbnails matching deleted assets (`DATA-01`, `ADR-009`).
+    public func removeThumbnails(
+        for assets: [WeaveAsset],
+        pixelSizes: [Int] = ThumbnailService.standardPixelSizes
+    ) {
+        guard !assets.isEmpty else { return }
+        let keys = assets.flatMap { asset in
+            pixelSizes.map { Self.cacheKey(for: asset, maxPixelSize: $0) }
+        }
+        let keySet = Set(keys)
+        for key in keySet {
+            memoryCache.removeValue(forKey: key)
+        }
+        lruOrder.removeAll { keySet.contains($0) }
+
+        guard case .persistent(let cacheDir) = mode else { return }
+        for key in keySet {
+            let fileURL = cacheDir.appendingPathComponent("\(key).png")
+            Self.removeRegularFileIfPresent(at: fileURL)
+        }
+    }
+
+    /// Reconciles disk & memory thumbnails against active repository assets, removing unreferenced orphans.
+    @discardableResult
+    public func reconcileOrphanedThumbnails(
+        keeping validAssets: [WeaveAsset],
+        pixelSizes: [Int] = ThumbnailService.standardPixelSizes
+    ) -> Int {
+        let validKeys = Set(
+            validAssets
+                .filter { $0.kind == .image }
+                .flatMap { asset in pixelSizes.map { Self.cacheKey(for: asset, maxPixelSize: $0) } }
+        )
+        for key in Array(memoryCache.keys) where !validKeys.contains(key) {
+            memoryCache.removeValue(forKey: key)
+        }
+        lruOrder.removeAll { !validKeys.contains($0) }
+
+        guard case .persistent(let cacheDir) = mode,
+              let entries = try? FileManager.default.contentsOfDirectory(
+                  at: cacheDir,
+                  includingPropertiesForKeys: nil,
+                  options: [.skipsSubdirectoryDescendants]
+              ) else {
+            return 0
+        }
+
+        var removed = 0
+        for fileURL in entries where fileURL.pathExtension.lowercased() == "png" {
+            let stem = fileURL.deletingPathExtension().lastPathComponent
+            guard !validKeys.contains(stem) else { continue }
+            if Self.removeRegularFileIfPresent(at: fileURL) {
+                removed += 1
+            }
+        }
+        return removed
+    }
+
+    public func purgeAllThumbnails() {
+        clearMemoryCache()
+        guard case .persistent(let cacheDir) = mode,
+              let entries = try? FileManager.default.contentsOfDirectory(
+                  at: cacheDir,
+                  includingPropertiesForKeys: nil,
+                  options: [.skipsSubdirectoryDescendants]
+              ) else {
+            return
+        }
+        for fileURL in entries where fileURL.pathExtension.lowercased() == "png" {
+            _ = Self.removeRegularFileIfPresent(at: fileURL)
+        }
+    }
+
+    @discardableResult
+    private static func removeRegularFileIfPresent(at url: URL) -> Bool {
+        var info = stat()
+        guard lstat(url.path, &info) == 0,
+              (info.st_mode & S_IFMT) == S_IFREG else {
+            return false
+        }
+        return (try? FileManager.default.removeItem(at: url)) != nil
     }
 
     private func loadSourceImageData(
