@@ -81,6 +81,7 @@ struct JadeAssetPreview: View {
     var item: JadeAssetPreviewItem
     var masked: Bool
     let text: (String) -> String
+    var relocate: (() -> Void)? = nil
     @State private var hoveredID: String?
     @State private var peekID: String?
     private var hidden: Bool { masked && hoveredID != item.id && peekID != item.id }
@@ -91,6 +92,11 @@ struct JadeAssetPreview: View {
                 .frame(height: 142)
                 .onHover { hovering in hoveredID = hovering && masked ? item.id : nil }
                 .accessibilityIdentifier("gallery.asset.preview.content")
+            if item.state == .missingSource, !masked, let relocate {
+                JadePill(text("component.asset.relocate"), icon: JadeIconName.files, emphasis: .soft,
+                         height: 30, action: relocate)
+                    .accessibilityIdentifier("gallery.asset.preview.relocate")
+            }
             if masked {
                 JadePill(text("gallery.asset.preview.peek"), icon: JadeIconName.eye, height: 29) {
                     peekID = item.id

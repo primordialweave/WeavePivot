@@ -12,6 +12,7 @@ struct GalleryAssetScenesView: View {
     @State private var current = "sample.0"
     @State private var state = JadeAssetPreviewState.ready
     @State private var masked = false
+    @State private var choosingReplacement = false
     @State private var options = ImageConversionOptions(format: .jpeg)
 
     init(kind: Kind, text: @escaping (String) -> String) {
@@ -123,7 +124,18 @@ struct GalleryAssetScenesView: View {
                 Spacer()
                 maskControl
             }
-            JadeAssetPreview(item: item, masked: masked, text: text)
+            JadeAssetPreview(item: item, masked: masked, text: text,
+                             relocate: item.kind == .file ? { choosingReplacement = true } : nil)
+        }
+        .sheet(isPresented: $choosingReplacement) {
+            JadeEditSheet(title: text("component.asset.relocate"), cancelTitle: text("component.action.cancel"),
+                          saveTitle: text("gallery.present.useSelection"), canSave: true,
+                          cancel: { choosingReplacement = false }, save: {
+                              state = .ready
+                              choosingReplacement = false
+                          }) {
+                JadeDetailRow(title: text("gallery.library.sampleFile"), value: item.title, icon: "doc")
+            }
         }
     }
 
