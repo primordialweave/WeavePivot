@@ -535,6 +535,31 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         let fieldKinds = ["search", "text", "multiline", "switch", "checkbox", "dropdown", "segments",
                           "filter", "slider", "color", "toolbarSearch", "tag", "count", "status", "keycap", "detail"]
         XCTAssertEqual(try sectionButton("fields").isAccessibilitySelected?(), true)
+        // The component library is inside the first settings segment. Drive its buttons
+        // through the same AX entry points as the other design-system pages.
+        let categories: [(String, [String])] = [
+            ("hints", ["hint.tooltip", "hint.format", "hint.validation", "hint.help"]),
+            ("feedback", ["feedback.receipt", "feedback.undo", "feedback.banner", "feedback.task",
+                          "feedback.error", "feedback.empty", "feedback.permission"]),
+            ("overlays", ["overlay.menu", "overlay.popover", "overlay.preview", "overlay.edit",
+                          "overlay.confirm", "overlay.alert", "overlay.system"])
+        ]
+        for (category, items) in categories {
+            let control = try XCTUnwrap(elements(in: host).first {
+                $0.accessibilityIdentifier?() == "gallery.library.category." + category
+            })
+            renderedKeys.removeAll()
+            XCTAssertEqual(control.accessibilityPerformPress?(), true)
+            try await Task.sleep(for: .milliseconds(50))
+            host.layoutSubtreeIfNeeded()
+            try await assertRendered(Set(items.map { "gallery.present." + $0 }))
+        }
+        let preview = try XCTUnwrap(elements(in: host).first {
+            $0.accessibilityIdentifier?() == "gallery.library.formPreview"
+        })
+        XCTAssertEqual(preview.accessibilityPerformPress?(), true)
+        try await Task.sleep(for: .milliseconds(50))
+        host.layoutSubtreeIfNeeded()
         try await assertRendered(Set(fieldKinds.map { "designSystem.field.\($0)" }))
 
         try await selectSection("tokens")

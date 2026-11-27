@@ -28,26 +28,32 @@ struct DesignSystemSettingsPage: View {
                     }
                     .padding([.horizontal, .top], 16)
                 }
-                ScrollView {
-                    Group {
-                        switch section {
-                        case .fields: DesignSystemFieldsView(text: text, width: width - 36)
-                        case .tokens: DesignSystemTokensView(text: text)
-                        case .materials: DesignSystemMaterialsView(text: text)
-                        case .icons: DesignSystemIconsView(text: text)
-                        }
-                    }
-                    .padding(18)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                switch section {
+                case .fields:
+                    GalleryComponentLibrary(text: text, width: width)
+                case .tokens:
+                    catalogPage { DesignSystemTokensView(text: text) }
+                case .materials:
+                    catalogPage { DesignSystemMaterialsView(text: text) }
+                case .icons:
+                    catalogPage { DesignSystemIconsView(text: text) }
                 }
-                .id(section)
-                .transition(.identity)
-                .animation(nil, value: section)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .jadeSurface(.shell, radius: 21)
         }
         .foregroundStyle(JadePalette.ink)
+    }
+
+    private func catalogPage(@ViewBuilder content: () -> some View) -> some View {
+        ScrollView {
+            content()
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .id(section)
+        .transition(.identity)
+        .animation(nil, value: section)
     }
 
     private var heading: some View {
@@ -62,7 +68,7 @@ struct DesignSystemSettingsPage: View {
 
     private var sectionTabs: some View {
         JadeSegmentedControl(
-            titles: Section.allCases.map { text($0.key) },
+            titles: Section.allCases.map { text($0 == .fields ? "gallery.library.components" : $0.key) },
             icons: ["slider.horizontal.3", "paintpalette", "diamond.fill", "square.grid.2x2"],
             selection: Binding(get: { section.rawValue }, set: { section = Section(rawValue: $0) ?? .fields }),
             height: 37, fontSize: 14,
@@ -71,7 +77,7 @@ struct DesignSystemSettingsPage: View {
     }
 }
 
-private struct DesignSystemFieldsView: View {
+struct DesignSystemFieldsView: View {
     private enum Item: String, CaseIterable {
         case text, image, file
         var key: String { "clipboard.filter.\(rawValue)" }
@@ -146,23 +152,14 @@ private struct DesignSystemFieldsView: View {
     }
 
     private func group(_ key: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            JadeSectionHeader(text(key), showsRule: true)
-            VStack(alignment: .leading, spacing: 8, content: content)
-                .padding(13)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .jadeSurface(.card, radius: 15)
-        }
+        let fields = content()
+        return JadeFormGroup(title: text(key)) { fields }
     }
 
     private func row(_ field: String, @ViewBuilder control: () -> some View) -> some View {
-        HStack(spacing: 10) {
-            Text(text("designSystem.field.\(field)"))
-                .font(JadeTypography.controlCompact)
-                .foregroundStyle(JadePalette.secondaryInk)
-                .frame(width: 110, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-            control()
+        let fieldControl = control()
+        return JadeAdaptiveFormRow(title: text("designSystem.field.\(field)"), labelWidth: 110) {
+            fieldControl
                 .accessibilityIdentifier("designSystem.field.\(field)")
                 .frame(maxWidth: .infinity, minHeight: 35, alignment: .trailing)
         }

@@ -245,6 +245,8 @@
 		BCDA8C1DE28E7564F54D04E5 /* GalleryPresentationFeedback.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = A4C1A410D005D287AF88FE94 /* GalleryPresentationFeedback.swift */; };
 		CDB106C810F37CF773666046 /* GalleryPresentationOverlays.swift in Sources */ = {isa = PBXBuildFile; fileRef = F73DD6BBF3117ED7F82DACB7 /* GalleryPresentationOverlays.swift */; };
 		8B921DE8D62DD84752559E5C /* GalleryPresentationOverlays.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F73DD6BBF3117ED7F82DACB7 /* GalleryPresentationOverlays.swift */; };
+		72B88670417E9A5990A8BC1A /* GalleryComponentLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4146BC3C7255277853AF1215 /* GalleryComponentLibrary.swift */; };
+		FC47FC5B82BED89B89182F2F /* GalleryComponentLibrary.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 4146BC3C7255277853AF1215 /* GalleryComponentLibrary.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -388,6 +390,7 @@
 		49AB503B1836B5597AA435EF /* GalleryPresentationHints.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryPresentationHints.swift; sourceTree = "<group>"; };
 		A4C1A410D005D287AF88FE94 /* GalleryPresentationFeedback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryPresentationFeedback.swift; sourceTree = "<group>"; };
 		F73DD6BBF3117ED7F82DACB7 /* GalleryPresentationOverlays.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryPresentationOverlays.swift; sourceTree = "<group>"; };
+		4146BC3C7255277853AF1215 /* GalleryComponentLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryComponentLibrary.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -425,6 +428,7 @@
 				49AB503B1836B5597AA435EF /* GalleryPresentationHints.swift */,
 				A4C1A410D005D287AF88FE94 /* GalleryPresentationFeedback.swift */,
 				F73DD6BBF3117ED7F82DACB7 /* GalleryPresentationOverlays.swift */,
+				4146BC3C7255277853AF1215 /* GalleryComponentLibrary.swift */,
 				F00000000000000000000075 /* DesignSystemSettingsPage.swift */,
 				F00000000000000000000076 /* DesignSystemTokensView.swift */,
 				F00000000000000000000077 /* DesignSystemIconsView.swift */,
@@ -543,6 +547,7 @@
 				38EDAF63B5BA44DCC0D58533 /* GalleryPresentationHints.swift in Sources */,
 				4901B660F243C605ABD16829 /* GalleryPresentationFeedback.swift in Sources */,
 				CDB106C810F37CF773666046 /* GalleryPresentationOverlays.swift in Sources */,
+				72B88670417E9A5990A8BC1A /* GalleryComponentLibrary.swift in Sources */,
 				B000000000000000000000C5 /* DesignSystemSettingsPage.swift in Sources */,
 				B000000000000000000000C7 /* DesignSystemTokensView.swift in Sources */,
 				B000000000000000000000C9 /* DesignSystemIconsView.swift in Sources */,
@@ -659,6 +664,7 @@
 				F5FD7823D07D07A06DC3E6FE /* GalleryPresentationHints.swift in Test Sources */,
 				BCDA8C1DE28E7564F54D04E5 /* GalleryPresentationFeedback.swift in Test Sources */,
 				8B921DE8D62DD84752559E5C /* GalleryPresentationOverlays.swift in Test Sources */,
+				FC47FC5B82BED89B89182F2F /* GalleryComponentLibrary.swift in Test Sources */,
 				B000000000000000000000C6 /* DesignSystemSettingsPage.swift in Test Sources */,
 				B000000000000000000000C8 /* DesignSystemTokensView.swift in Test Sources */,
 				B000000000000000000000CA /* DesignSystemIconsView.swift in Test Sources */,
