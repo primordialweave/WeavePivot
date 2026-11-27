@@ -1,0 +1,954 @@
+2026-11-26 14:23:14.759 xcodebuild[50940:8660764]  DVTErrorPresenter: Unable to load simulator devices.
+Domain: DVTCoreSimulatorAdditionsErrorDomain
+Code: 3
+Failure Reason: The version of the CoreSimulator framework installed on this Mac is out-of-date and not supported by this version of Xcode.
+Recovery Suggestion: Please ensure that you have installed all available updates to your Mac's software, and that you are running the most recent version of Xcode supported by macOS.
+--
+CoreSimulator is out of date. Current version (1171.7.0) is older than build version (1174.21.0).
+Domain: DVTCoreSimulatorAdditionsErrorDomain
+Code: 3
+--
+
+2026-11-26 14:23:14.759 xcodebuild[50940:8660764]  iOSSimulator: [SimServiceContext sharedServiceContextForDeveloperDir:error:] returned nil (Error Domain=DVTCoreSimulatorAdditionsErrorDomain Code=3 "CoreSimulator is out of date. Current version (1171.7.0) is older than build version (1174.21.0)." UserInfo={NSLocalizedDescription=CoreSimulator is out of date. Current version (1171.7.0) is older than build version (1174.21.0).}). Simulator device support disabled.
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug -destination platform=macOS,arch=arm64 -derivedDataPath <REPO>/.build/m0/TestDerivedData -resultBundlePath <REPO>/.build/m0/Tests-955d0ab1621448a19568c62b07a0ff7e.xcresult test
+
+Writing result bundle at path:
+	<REPO>/.build/m0/Tests-955d0ab1621448a19568c62b07a0ff7e.xcresult
+
+ComputePackagePrebuildTargetDependencyGraph
+
+Prepare packages
+
+CreateBuildRequest
+
+SendProjectDescription
+
+CreateBuildOperation
+
+ComputeTargetDependencyGraph
+note: Building targets in dependency order
+note: Target dependency graph (2 targets)
+    Target 'WeavePivotTests' in project 'WeavePivot' (no dependencies)
+    Target 'WeavePivot' in project 'WeavePivot' (no dependencies)
+
+GatherProvisioningInputs
+
+CreateBuildDescription
+
+ExecuteExternalTool /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -v -E -dM -isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk -x c -c /dev/null
+
+ExecuteExternalTool /Applications/Xcode.app/Contents/Developer/usr/bin/xcstringstool compile --dry-run --output-directory <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build <REPO>/WeavePivot/Resources/Localizable.xcstrings
+
+ExecuteExternalTool /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc --version
+
+ExecuteExternalTool /Applications/Xcode.app/Contents/Developer/usr/bin/actool --version --output-format xml1
+
+ExecuteExternalTool /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld -version_details
+
+Build description signature: 2c9b13ba4b3ca539b5cd978e4b7070d4
+Build description path: <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/XCBuildData/2c9b13ba4b3ca539b5cd978e4b7070d4.xcbuilddata
+ClangStatCache /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk <REPO>/.build/m0/TestDerivedData/SDKStatCaches.noindex/macosx27.2-26B118-a7ff82d74745d5ef33555b35c4238456.sdkstatcache
+    cd <REPO>/WeavePivot.xcodeproj
+    /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk -o <REPO>/.build/m0/TestDerivedData/SDKStatCaches.noindex/macosx27.2-26B118-a7ff82d74745d5ef33555b35c4238456.sdkstatcache
+
+WriteAuxiliaryFile <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.LinkFileList (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    write-file <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.LinkFileList
+
+WriteAuxiliaryFile <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.SwiftFileList (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    write-file <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.SwiftFileList
+
+WriteAuxiliaryFile <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.SwiftConstValuesFileList (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    write-file <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.SwiftConstValuesFileList
+
+WriteAuxiliaryFile <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot-OutputFileMap.json (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    write-file <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot-OutputFileMap.json
+
+SwiftDriver WeavePivot normal arm64 com.apple.xcode.tools.swift.compiler (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftDriver -- /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name WeavePivot -Onone @<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.SwiftFileList -DDEBUG -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk -target arm64-apple-macos26.0 -g -module-cache-path <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex -Xfrontend -serialize-debugging-options -index-store-path <REPO>/.build/m0/TestDerivedData/Index.noindex/DataStore -swift-version 6 -I <REPO>/.build/m0/TestDerivedData/Build/Products/Debug -F <REPO>/.build/m0/TestDerivedData/Build/Products/Debug -emit-localized-strings -emit-localized-strings-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64 -c -j12 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc <REPO>/.build/m0/TestDerivedData/SDKStatCaches.noindex/macosx27.2-26B118-a7ff82d74745d5ef33555b35c4238456.sdkstatcache -output-file-map <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot-OutputFileMap.json -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex -sdk-module-cache-path <REPO>/.build/m0/TestDerivedData/SDKExplicitPrecompiledModules -emit-dependencies -emit-module -emit-module-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.swiftmodule -serialize-diagnostics -dependency-scan-serialize-diagnostics-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot-dependency-scan.dia -validate-clang-modules-once -clang-build-session-file <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex/Session.modulevalidation -Xcc -fmodules-prune-interval\=86400 -Xcc -fmodules-prune-after\=345600 -emit-const-values -const-gather-protocols-list <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot_const_extract_protocols.json -Xcc -iquote -Xcc <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot-generated-files.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot-own-target-headers.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot-all-target-headers.hmap -Xcc -iquote -Xcc <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot-project-headers.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Products/Debug/include -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/DerivedSources-normal/arm64 -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/DerivedSources/arm64 -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/DerivedSources -emit-objc-header -emit-objc-header-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot-Swift.h -working-directory <REPO> -experimental-emit-module-separately -disable-cmo
+
+SwiftCompile normal arm64 Compiling\ WeaveControls.swift <REPO>/WeavePivot/DesignSystem/Components/WeaveControls.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/DesignSystem/Components/WeaveControls.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile WeaveControls.swift
+
+SwiftCompile normal arm64 Compiling\ DeskStore.swift <REPO>/WeavePivot/Plugins/DeskPlugin/DeskStore.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/DeskPlugin/DeskStore.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile DeskStore.swift
+
+SwiftCompile normal arm64 Compiling\ WeaveTraditionalComponents.swift <REPO>/WeavePivot/DesignSystem/Components/WeaveTraditionalComponents.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/DesignSystem/Components/WeaveTraditionalComponents.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile WeaveTraditionalComponents.swift
+
+SwiftCompile normal arm64 Compiling\ WeaveGuidanceComponents.swift <REPO>/WeavePivot/DesignSystem/Components/WeaveGuidanceComponents.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/DesignSystem/Components/WeaveGuidanceComponents.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile WeaveGuidanceComponents.swift
+
+SwiftCompile normal arm64 Compiling\ WeaveSearchAndBatch.swift <REPO>/WeavePivot/DesignSystem/Components/WeaveSearchAndBatch.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/DesignSystem/Components/WeaveSearchAndBatch.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile WeaveSearchAndBatch.swift
+
+SwiftCompile normal arm64 Compiling\ DeskHubView.swift <REPO>/WeavePivot/Plugins/DeskPlugin/DeskHubView.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/DeskPlugin/DeskHubView.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile DeskHubView.swift
+
+SwiftCompile normal arm64 Compiling\ WeaveContentCards.swift <REPO>/WeavePivot/DesignSystem/Components/WeaveContentCards.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/DesignSystem/Components/WeaveContentCards.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile WeaveContentCards.swift
+
+SwiftEmitModule normal arm64 Emitting\ module\ for\ WeavePivot (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    
+
+SwiftCompile normal arm64 Compiling\ ClipboardHubView.swift <REPO>/WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile ClipboardHubView.swift
+
+SwiftCompile normal arm64 Compiling\ ShellViews.swift <REPO>/WeavePivot/App/ShellViews.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/App/ShellViews.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile ShellViews.swift
+
+SwiftCompile normal arm64 Compiling\ ToolboxHubView.swift <REPO>/WeavePivot/Plugins/ArchiveConvertPlugin/ToolboxHubView.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/ArchiveConvertPlugin/ToolboxHubView.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile ToolboxHubView.swift
+
+SwiftCompile normal arm64 Compiling\ CaptureHubView.swift <REPO>/WeavePivot/Plugins/CapturePlugin/CaptureHubView.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/CapturePlugin/CaptureHubView.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile CaptureHubView.swift
+
+SwiftCompile normal arm64 Compiling\ FlowHubView.swift <REPO>/WeavePivot/Plugins/FlowPlugin/FlowHubView.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/FlowPlugin/FlowHubView.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile FlowHubView.swift
+
+SwiftDriverJobDiscovery normal arm64 Compiling WeaveTraditionalComponents.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling WeaveSearchAndBatch.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling WeaveGuidanceComponents.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling WeaveControls.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 Compiling\ WeaveIslandAndTaskComponents.swift <REPO>/WeavePivot/DesignSystem/Components/WeaveIslandAndTaskComponents.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/DesignSystem/Components/WeaveIslandAndTaskComponents.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile WeaveIslandAndTaskComponents.swift
+
+SwiftCompile normal arm64 Compiling\ IslandStageView.swift <REPO>/WeavePivot/WeaveKernel/StageHosts/IslandStageView.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/WeaveKernel/StageHosts/IslandStageView.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile IslandStageView.swift
+
+SwiftCompile normal arm64 Compiling\ CaptureAnnotationEditor.swift <REPO>/WeavePivot/Plugins/CapturePlugin/CaptureAnnotationEditor.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/CapturePlugin/CaptureAnnotationEditor.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile CaptureAnnotationEditor.swift
+
+SwiftCompile normal arm64 Compiling\ CaptureOverlayWindows.swift <REPO>/WeavePivot/Plugins/CapturePlugin/CaptureOverlayWindows.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/CapturePlugin/CaptureOverlayWindows.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile CaptureOverlayWindows.swift
+
+SwiftDriverJobDiscovery normal arm64 Compiling CaptureHubView.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling DeskStore.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 Compiling\ ShellWindowController.swift <REPO>/WeavePivot/App/ShellWindowController.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/App/ShellWindowController.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile ShellWindowController.swift
+
+SwiftCompile normal arm64 Compiling\ ApplicationController.swift <REPO>/WeavePivot/App/ApplicationController.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/App/ApplicationController.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile ApplicationController.swift
+
+SwiftDriverJobDiscovery normal arm64 Compiling ToolboxHubView.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 Compiling\ WeavePivotApp.swift <REPO>/WeavePivot/App/WeavePivotApp.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/App/WeavePivotApp.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile WeavePivotApp.swift
+
+SwiftDriverJobDiscovery normal arm64 Compiling WeaveIslandAndTaskComponents.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 Compiling\ DeskPlugin.swift <REPO>/WeavePivot/Plugins/DeskPlugin/DeskPlugin.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/DeskPlugin/DeskPlugin.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile DeskPlugin.swift
+
+SwiftDriverJobDiscovery normal arm64 Compiling CaptureOverlayWindows.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 Compiling\ ShellMenuController.swift <REPO>/WeavePivot/App/ShellMenuController.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/App/ShellMenuController.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile ShellMenuController.swift
+
+SwiftDriverJobDiscovery normal arm64 Compiling CaptureAnnotationEditor.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 Compiling\ ShellSmokeHarness.swift <REPO>/WeavePivot/App/ShellSmokeHarness.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/App/ShellSmokeHarness.swift (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile ShellSmokeHarness.swift
+
+SwiftDriverJobDiscovery normal arm64 Compiling WeaveContentCards.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling ClipboardHubView.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling DeskPlugin.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling WeavePivotApp.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling ShellWindowController.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling ShellMenuController.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling ApplicationController.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling IslandStageView.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling ShellSmokeHarness.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling ShellViews.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Emitting module for WeavePivot (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftDriver\ Compilation\ Requirements WeavePivot normal arm64 com.apple.xcode.tools.swift.compiler (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-Swift-Compilation-Requirements -- /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name WeavePivot -Onone @<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.SwiftFileList -DDEBUG -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk -target arm64-apple-macos26.0 -g -module-cache-path <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex -Xfrontend -serialize-debugging-options -index-store-path <REPO>/.build/m0/TestDerivedData/Index.noindex/DataStore -swift-version 6 -I <REPO>/.build/m0/TestDerivedData/Build/Products/Debug -F <REPO>/.build/m0/TestDerivedData/Build/Products/Debug -emit-localized-strings -emit-localized-strings-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64 -c -j12 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc <REPO>/.build/m0/TestDerivedData/SDKStatCaches.noindex/macosx27.2-26B118-a7ff82d74745d5ef33555b35c4238456.sdkstatcache -output-file-map <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot-OutputFileMap.json -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex -sdk-module-cache-path <REPO>/.build/m0/TestDerivedData/SDKExplicitPrecompiledModules -emit-dependencies -emit-module -emit-module-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.swiftmodule -serialize-diagnostics -dependency-scan-serialize-diagnostics-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot-dependency-scan.dia -validate-clang-modules-once -clang-build-session-file <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex/Session.modulevalidation -Xcc -fmodules-prune-interval\=86400 -Xcc -fmodules-prune-after\=345600 -emit-const-values -const-gather-protocols-list <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot_const_extract_protocols.json -Xcc -iquote -Xcc <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot-generated-files.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot-own-target-headers.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot-all-target-headers.hmap -Xcc -iquote -Xcc <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot-project-headers.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Products/Debug/include -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/DerivedSources-normal/arm64 -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/DerivedSources/arm64 -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/DerivedSources -emit-objc-header -emit-objc-header-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot-Swift.h -working-directory <REPO> -experimental-emit-module-separately -disable-cmo
+
+Copy <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.swiftmodule/arm64-apple-macos.swiftmodule <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.swiftmodule (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -strip-unsigned-binaries -strip-deterministic -strip-tool /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/strip -resolve-src-symlinks -rename <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.swiftmodule <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.swiftmodule/arm64-apple-macos.swiftmodule
+
+Copy <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.swiftmodule/arm64-apple-macos.swiftdoc <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.swiftdoc (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -strip-unsigned-binaries -strip-deterministic -strip-tool /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/strip -resolve-src-symlinks -rename <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.swiftdoc <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.swiftmodule/arm64-apple-macos.swiftdoc
+
+Copy <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.swiftmodule/arm64-apple-macos.abi.json <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.abi.json (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -strip-unsigned-binaries -strip-deterministic -strip-tool /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/strip -resolve-src-symlinks -rename <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.abi.json <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.swiftmodule/arm64-apple-macos.abi.json
+
+Copy <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.swiftmodule/Project/arm64-apple-macos.swiftsourceinfo <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.swiftsourceinfo (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -strip-unsigned-binaries -strip-deterministic -strip-tool /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/strip -resolve-src-symlinks -rename <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.swiftsourceinfo <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.swiftmodule/Project/arm64-apple-macos.swiftsourceinfo
+
+SwiftDriverJobDiscovery normal arm64 Compiling FlowHubView.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling DeskHubView.swift (in target 'WeavePivot' from project 'WeavePivot')
+
+SwiftDriver\ Compilation WeavePivot normal arm64 com.apple.xcode.tools.swift.compiler (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-Swift-Compilation -- /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name WeavePivot -Onone @<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.SwiftFileList -DDEBUG -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk -target arm64-apple-macos26.0 -g -module-cache-path <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex -Xfrontend -serialize-debugging-options -index-store-path <REPO>/.build/m0/TestDerivedData/Index.noindex/DataStore -swift-version 6 -I <REPO>/.build/m0/TestDerivedData/Build/Products/Debug -F <REPO>/.build/m0/TestDerivedData/Build/Products/Debug -emit-localized-strings -emit-localized-strings-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64 -c -j12 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc <REPO>/.build/m0/TestDerivedData/SDKStatCaches.noindex/macosx27.2-26B118-a7ff82d74745d5ef33555b35c4238456.sdkstatcache -output-file-map <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot-OutputFileMap.json -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex -sdk-module-cache-path <REPO>/.build/m0/TestDerivedData/SDKExplicitPrecompiledModules -emit-dependencies -emit-module -emit-module-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.swiftmodule -serialize-diagnostics -dependency-scan-serialize-diagnostics-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot-dependency-scan.dia -validate-clang-modules-once -clang-build-session-file <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex/Session.modulevalidation -Xcc -fmodules-prune-interval\=86400 -Xcc -fmodules-prune-after\=345600 -emit-const-values -const-gather-protocols-list <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot_const_extract_protocols.json -Xcc -iquote -Xcc <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot-generated-files.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot-own-target-headers.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot-all-target-headers.hmap -Xcc -iquote -Xcc <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot-project-headers.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Products/Debug/include -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/DerivedSources-normal/arm64 -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/DerivedSources/arm64 -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/DerivedSources -emit-objc-header -emit-objc-header-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot-Swift.h -working-directory <REPO> -experimental-emit-module-separately -disable-cmo
+
+Ld <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot.debug.dylib normal (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -Xlinker -reproducible -target arm64-apple-macos26.0 -dynamiclib -isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk -Os -Xlinker -no_warn_duplicate_libraries -L<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/EagerLinkingTBDs/Debug -L<REPO>/.build/m0/TestDerivedData/Build/Products/Debug -F<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/EagerLinkingTBDs/Debug -F<REPO>/.build/m0/TestDerivedData/Build/Products/Debug -filelist <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.LinkFileList -install_name @rpath/WeavePivot.debug.dylib -Xlinker -rpath -Xlinker @executable_path/../Frameworks -Xlinker -object_path_lto -Xlinker <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot_lto.o -rdynamic -Xlinker -dependency_info -Xlinker <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot_dependency_info.dat -fobjc-link-runtime -L/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/macosx -L/usr/lib/swift -Xlinker -add_ast_path -Xlinker <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.swiftmodule -lsqlite3 -lz -Xlinker -alias -Xlinker _main -Xlinker ___debug_main_executable_dylib_entry_point -Xlinker -no_adhoc_codesign -o <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot.debug.dylib
+
+ConstructStubExecutorLinkFileList <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot-ExecutorLinkFileList-normal-arm64.txt (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    construct-stub-executor-link-file-list <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot.debug.dylib /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/libPreviewsJITStubExecutor_no_swift_entry_point.a /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/libPreviewsJITStubExecutor.a --output <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot-ExecutorLinkFileList-normal-arm64.txt
+note: Using stub executor library with Swift entry point. (in target 'WeavePivot' from project 'WeavePivot')
+
+Ld <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot normal (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -Xlinker -reproducible -target arm64-apple-macos26.0 -isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk -Os -Xlinker -no_warn_duplicate_libraries -L<REPO>/.build/m0/TestDerivedData/Build/Products/Debug -F<REPO>/.build/m0/TestDerivedData/Build/Products/Debug -Xlinker -rpath -Xlinker @executable_path -Xlinker -rpath -Xlinker @executable_path/../Frameworks -rdynamic -e ___debug_blank_executor_main -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __debug_dylib -Xlinker <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot-DebugDylibPath-normal-arm64.txt -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __debug_instlnm -Xlinker <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot-DebugDylibInstallName-normal-arm64.txt -Xlinker -filelist -Xlinker <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot-ExecutorLinkFileList-normal-arm64.txt <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot.debug.dylib -Xlinker -no_adhoc_codesign -o <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot
+
+ExtractAppIntentsMetadata (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --module-name WeavePivot --sdk-root /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk --xcode-version 27B52 --platform-family macOS --deployment-target 26.0 --bundle-identifier com.willxue.pw.weavepivot --output <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/Resources --target-triple arm64-apple-macos26.0 --binary-file <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot --dependency-file <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot_dependency_info.dat --stringsdata-file <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.SwiftFileList --metadata-file-list <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot.DependencyMetadataFileList --static-metadata-file-list <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot.DependencyStaticMetadataFileList --swift-const-vals-list <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/Objects-normal/arm64/WeavePivot.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --no-app-shortcuts-localization
+2026-11-26 14:23:19.613 appintentsmetadataprocessor[51093:8661164] Starting App Intents metadata extraction
+2026-11-26 14:23:19.614 appintentsmetadataprocessor[51093:8661164] warning: Metadata extraction skipped, no AppIntents.framework dependency found
+
+CopySwiftLibs <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-swiftStdLibTool --copy --verbose --sign - --scan-executable <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot.debug.dylib --scan-folder <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/Frameworks --scan-folder <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/PlugIns --scan-folder <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/Library/SystemExtensions --scan-folder <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/Extensions --platform macosx --toolchain /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --destination <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/Frameworks --strip-bitcode --strip-bitcode-tool /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/bitcode_strip --emit-dependency-info <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/SwiftStdLibToolInputDependencies.dep --filter-for-swift-os
+
+ProcessInfoPlistFile <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/Info.plist <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/empty-WeavePivot.plist (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-infoPlistUtility <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/empty-WeavePivot.plist -producttype com.apple.product-type.application -genpkginfo <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/PkgInfo -expandbuildsettings -platform macosx -additionalcontentfile <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/assetcatalog_generated_info.plist -o <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/Info.plist
+
+WriteAuxiliaryFile <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.SwiftFileList (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    write-file <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.SwiftFileList
+
+WriteAuxiliaryFile <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.LinkFileList (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    write-file <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.LinkFileList
+
+WriteAuxiliaryFile <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.SwiftConstValuesFileList (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    write-file <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.SwiftConstValuesFileList
+
+WriteAuxiliaryFile <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests-OutputFileMap.json (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    write-file <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests-OutputFileMap.json
+
+ProcessInfoPlistFile <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.xctest/Contents/Info.plist <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/empty-WeavePivotTests.plist (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-infoPlistUtility <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/empty-WeavePivotTests.plist -producttype com.apple.product-type.bundle.unit-test -expandbuildsettings -platform macosx -o <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.xctest/Contents/Info.plist
+
+SwiftDriver WeavePivotTests normal arm64 com.apple.xcode.tools.swift.compiler (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftDriver -- /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name WeavePivotTests -Onone @<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.SwiftFileList -DDEBUG -plugin-path /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk -target arm64-apple-macos26.0 -g -module-cache-path <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex -Xfrontend -serialize-debugging-options -index-store-path <REPO>/.build/m0/TestDerivedData/Index.noindex/DataStore -swift-version 6 -I <REPO>/.build/m0/TestDerivedData/Build/Products/Debug -Isystem /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib -F <REPO>/.build/m0/TestDerivedData/Build/Products/Debug -F /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks -emit-localized-strings -emit-localized-strings-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64 -c -j12 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc <REPO>/.build/m0/TestDerivedData/SDKStatCaches.noindex/macosx27.2-26B118-a7ff82d74745d5ef33555b35c4238456.sdkstatcache -output-file-map <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests-OutputFileMap.json -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex -sdk-module-cache-path <REPO>/.build/m0/TestDerivedData/SDKExplicitPrecompiledModules -emit-dependencies -emit-module -emit-module-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.swiftmodule -serialize-diagnostics -dependency-scan-serialize-diagnostics-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests-dependency-scan.dia -validate-clang-modules-once -clang-build-session-file <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex/Session.modulevalidation -Xcc -fmodules-prune-interval\=86400 -Xcc -fmodules-prune-after\=345600 -emit-const-values -const-gather-protocols-list <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests_const_extract_protocols.json -Xcc -iquote -Xcc <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/WeavePivotTests-generated-files.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/WeavePivotTests-own-target-headers.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/WeavePivotTests-all-target-headers.hmap -Xcc -iquote -Xcc <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/WeavePivotTests-project-headers.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Products/Debug/include -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/DerivedSources-normal/arm64 -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/DerivedSources/arm64 -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/DerivedSources -emit-objc-header -emit-objc-header-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests-Swift.h -working-directory <REPO> -experimental-emit-module-separately -disable-cmo
+
+CodeSign <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot.debug.dylib (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    
+    Signing Identity:     "Sign to Run Locally"
+    
+    /usr/bin/codesign --force --sign - --timestamp\=none --generate-entitlement-der --strip-disallowed-xattrs <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot.debug.dylib
+
+CodeSign <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/__preview.dylib (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    
+    Signing Identity:     "Sign to Run Locally"
+    
+    /usr/bin/codesign --force --sign - --timestamp\=none --generate-entitlement-der --strip-disallowed-xattrs <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/__preview.dylib
+<REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/__preview.dylib: replacing existing signature
+
+CodeSign <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    
+    Signing Identity:     "Sign to Run Locally"
+    
+    /usr/bin/codesign --force --sign - --entitlements <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivot.build/WeavePivot.app.xcent --timestamp\=none --generate-entitlement-der --strip-disallowed-xattrs <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app
+
+Validate <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-validationUtility <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app -no-validate-extension -infoplist-subpath Contents/Info.plist
+
+RegisterWithLaunchServices <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app (in target 'WeavePivot' from project 'WeavePivot')
+    cd <REPO>
+    builtin-lsregisterurl --record-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/XCBuildData/registered-launchservices.txt -- /System/Library/Frameworks/CoreServices.framework/Versions/Current/Frameworks/LaunchServices.framework/Versions/Current/Support/lsregister -f -R -trusted <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivot.app
+
+SwiftCompile normal arm64 Compiling\ WeaveSearchAndBatch.swift <REPO>/WeavePivot/DesignSystem/Components/WeaveSearchAndBatch.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/DesignSystem/Components/WeaveSearchAndBatch.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile WeaveSearchAndBatch.swift
+
+SwiftCompile normal arm64 Compiling\ WeaveTraditionalComponents.swift <REPO>/WeavePivot/DesignSystem/Components/WeaveTraditionalComponents.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/DesignSystem/Components/WeaveTraditionalComponents.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile WeaveTraditionalComponents.swift
+
+SwiftCompile normal arm64 Compiling\ ClipboardHubView.swift <REPO>/WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile ClipboardHubView.swift
+
+SwiftCompile normal arm64 Compiling\ WeaveGuidanceComponents.swift <REPO>/WeavePivot/DesignSystem/Components/WeaveGuidanceComponents.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/DesignSystem/Components/WeaveGuidanceComponents.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile WeaveGuidanceComponents.swift
+
+SwiftCompile normal arm64 Compiling\ DeskStore.swift <REPO>/WeavePivot/Plugins/DeskPlugin/DeskStore.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/DeskPlugin/DeskStore.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile DeskStore.swift
+
+SwiftCompile normal arm64 Compiling\ WeaveControls.swift <REPO>/WeavePivot/DesignSystem/Components/WeaveControls.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/DesignSystem/Components/WeaveControls.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile WeaveControls.swift
+
+SwiftCompile normal arm64 Compiling\ WeaveContentCards.swift <REPO>/WeavePivot/DesignSystem/Components/WeaveContentCards.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/DesignSystem/Components/WeaveContentCards.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile WeaveContentCards.swift
+
+SwiftEmitModule normal arm64 Emitting\ module\ for\ WeavePivotTests (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    
+
+SwiftCompile normal arm64 Compiling\ FlowHubView.swift <REPO>/WeavePivot/Plugins/FlowPlugin/FlowHubView.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/FlowPlugin/FlowHubView.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile FlowHubView.swift
+
+SwiftCompile normal arm64 Compiling\ ToolboxHubView.swift <REPO>/WeavePivot/Plugins/ArchiveConvertPlugin/ToolboxHubView.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/ArchiveConvertPlugin/ToolboxHubView.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile ToolboxHubView.swift
+
+SwiftCompile normal arm64 Compiling\ CaptureHubView.swift <REPO>/WeavePivot/Plugins/CapturePlugin/CaptureHubView.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/CapturePlugin/CaptureHubView.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile CaptureHubView.swift
+
+SwiftCompile normal arm64 Compiling\ UIPolishAndAnimationTests.swift <REPO>/Tests/Unit/UIPolishAndAnimationTests.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/Tests/Unit/UIPolishAndAnimationTests.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile UIPolishAndAnimationTests.swift
+
+SwiftCompile normal arm64 Compiling\ DeskHubView.swift <REPO>/WeavePivot/Plugins/DeskPlugin/DeskHubView.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/DeskPlugin/DeskHubView.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile DeskHubView.swift
+
+SwiftDriverJobDiscovery normal arm64 Compiling WeaveTraditionalComponents.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling WeaveSearchAndBatch.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling WeaveGuidanceComponents.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling UIPolishAndAnimationTests.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling WeaveControls.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 Compiling\ CaptureOverlayWindows.swift <REPO>/WeavePivot/Plugins/CapturePlugin/CaptureOverlayWindows.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/CapturePlugin/CaptureOverlayWindows.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile CaptureOverlayWindows.swift
+
+SwiftCompile normal arm64 Compiling\ WeaveIslandAndTaskComponents.swift <REPO>/WeavePivot/DesignSystem/Components/WeaveIslandAndTaskComponents.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/DesignSystem/Components/WeaveIslandAndTaskComponents.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile WeaveIslandAndTaskComponents.swift
+
+SwiftCompile normal arm64 Compiling\ CaptureAnnotationEditor.swift <REPO>/WeavePivot/Plugins/CapturePlugin/CaptureAnnotationEditor.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/CapturePlugin/CaptureAnnotationEditor.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile CaptureAnnotationEditor.swift
+
+SwiftCompile normal arm64 Compiling\ DesignSystemComponentsTests.swift <REPO>/Tests/Unit/DesignSystemComponentsTests.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/Tests/Unit/DesignSystemComponentsTests.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile DesignSystemComponentsTests.swift
+
+SwiftDriverJobDiscovery normal arm64 Compiling CaptureHubView.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling DeskStore.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling DesignSystemComponentsTests.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 Compiling\ TaskCaptureDeskTests.swift <REPO>/Tests/Unit/TaskCaptureDeskTests.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/Tests/Unit/TaskCaptureDeskTests.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile TaskCaptureDeskTests.swift
+
+SwiftCompile normal arm64 Compiling\ DeskPlugin.swift <REPO>/WeavePivot/Plugins/DeskPlugin/DeskPlugin.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/WeavePivot/Plugins/DeskPlugin/DeskPlugin.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile DeskPlugin.swift
+
+SwiftCompile normal arm64 Compiling\ M6FlowAndArchiveTests.swift <REPO>/Tests/Unit/M6FlowAndArchiveTests.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/Tests/Unit/M6FlowAndArchiveTests.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile M6FlowAndArchiveTests.swift
+
+SwiftCompile normal arm64 Compiling\ M5CompleteV01Tests.swift <REPO>/Tests/Unit/M5CompleteV01Tests.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftCompile normal arm64 <REPO>/Tests/Unit/M5CompleteV01Tests.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-SwiftPerFileCompile M5CompleteV01Tests.swift
+
+SwiftDriverJobDiscovery normal arm64 Compiling ToolboxHubView.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling WeaveIslandAndTaskComponents.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling CaptureOverlayWindows.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling DeskPlugin.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling WeaveContentCards.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling CaptureAnnotationEditor.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling ClipboardHubView.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling TaskCaptureDeskTests.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling M5CompleteV01Tests.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling M6FlowAndArchiveTests.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Emitting module for WeavePivotTests (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriver\ Compilation\ Requirements WeavePivotTests normal arm64 com.apple.xcode.tools.swift.compiler (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-Swift-Compilation-Requirements -- /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name WeavePivotTests -Onone @<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.SwiftFileList -DDEBUG -plugin-path /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk -target arm64-apple-macos26.0 -g -module-cache-path <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex -Xfrontend -serialize-debugging-options -index-store-path <REPO>/.build/m0/TestDerivedData/Index.noindex/DataStore -swift-version 6 -I <REPO>/.build/m0/TestDerivedData/Build/Products/Debug -Isystem /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib -F <REPO>/.build/m0/TestDerivedData/Build/Products/Debug -F /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks -emit-localized-strings -emit-localized-strings-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64 -c -j12 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc <REPO>/.build/m0/TestDerivedData/SDKStatCaches.noindex/macosx27.2-26B118-a7ff82d74745d5ef33555b35c4238456.sdkstatcache -output-file-map <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests-OutputFileMap.json -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex -sdk-module-cache-path <REPO>/.build/m0/TestDerivedData/SDKExplicitPrecompiledModules -emit-dependencies -emit-module -emit-module-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.swiftmodule -serialize-diagnostics -dependency-scan-serialize-diagnostics-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests-dependency-scan.dia -validate-clang-modules-once -clang-build-session-file <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex/Session.modulevalidation -Xcc -fmodules-prune-interval\=86400 -Xcc -fmodules-prune-after\=345600 -emit-const-values -const-gather-protocols-list <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests_const_extract_protocols.json -Xcc -iquote -Xcc <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/WeavePivotTests-generated-files.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/WeavePivotTests-own-target-headers.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/WeavePivotTests-all-target-headers.hmap -Xcc -iquote -Xcc <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/WeavePivotTests-project-headers.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Products/Debug/include -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/DerivedSources-normal/arm64 -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/DerivedSources/arm64 -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/DerivedSources -emit-objc-header -emit-objc-header-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests-Swift.h -working-directory <REPO> -experimental-emit-module-separately -disable-cmo
+
+Copy <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.swiftmodule/arm64-apple-macos.swiftmodule <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.swiftmodule (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -strip-unsigned-binaries -strip-deterministic -strip-tool /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/strip -resolve-src-symlinks -rename <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.swiftmodule <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.swiftmodule/arm64-apple-macos.swiftmodule
+
+Copy <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.swiftmodule/arm64-apple-macos.abi.json <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.abi.json (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -strip-unsigned-binaries -strip-deterministic -strip-tool /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/strip -resolve-src-symlinks -rename <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.abi.json <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.swiftmodule/arm64-apple-macos.abi.json
+
+Copy <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.swiftmodule/arm64-apple-macos.swiftdoc <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.swiftdoc (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -strip-unsigned-binaries -strip-deterministic -strip-tool /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/strip -resolve-src-symlinks -rename <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.swiftdoc <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.swiftmodule/arm64-apple-macos.swiftdoc
+
+Copy <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.swiftmodule/Project/arm64-apple-macos.swiftsourceinfo <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.swiftsourceinfo (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -strip-unsigned-binaries -strip-deterministic -strip-tool /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/strip -resolve-src-symlinks -rename <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.swiftsourceinfo <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.swiftmodule/Project/arm64-apple-macos.swiftsourceinfo
+
+SwiftDriverJobDiscovery normal arm64 Compiling FlowHubView.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling DeskHubView.swift (in target 'WeavePivotTests' from project 'WeavePivot')
+
+SwiftDriver\ Compilation WeavePivotTests normal arm64 com.apple.xcode.tools.swift.compiler (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-Swift-Compilation -- /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name WeavePivotTests -Onone @<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.SwiftFileList -DDEBUG -plugin-path /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk -target arm64-apple-macos26.0 -g -module-cache-path <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex -Xfrontend -serialize-debugging-options -index-store-path <REPO>/.build/m0/TestDerivedData/Index.noindex/DataStore -swift-version 6 -I <REPO>/.build/m0/TestDerivedData/Build/Products/Debug -Isystem /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib -F <REPO>/.build/m0/TestDerivedData/Build/Products/Debug -F /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks -emit-localized-strings -emit-localized-strings-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64 -c -j12 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc <REPO>/.build/m0/TestDerivedData/SDKStatCaches.noindex/macosx27.2-26B118-a7ff82d74745d5ef33555b35c4238456.sdkstatcache -output-file-map <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests-OutputFileMap.json -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex -sdk-module-cache-path <REPO>/.build/m0/TestDerivedData/SDKExplicitPrecompiledModules -emit-dependencies -emit-module -emit-module-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.swiftmodule -serialize-diagnostics -dependency-scan-serialize-diagnostics-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests-dependency-scan.dia -validate-clang-modules-once -clang-build-session-file <REPO>/.build/m0/TestDerivedData/ModuleCache.noindex/Session.modulevalidation -Xcc -fmodules-prune-interval\=86400 -Xcc -fmodules-prune-after\=345600 -emit-const-values -const-gather-protocols-list <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests_const_extract_protocols.json -Xcc -iquote -Xcc <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/WeavePivotTests-generated-files.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/WeavePivotTests-own-target-headers.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/WeavePivotTests-all-target-headers.hmap -Xcc -iquote -Xcc <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/WeavePivotTests-project-headers.hmap -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Products/Debug/include -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/DerivedSources-normal/arm64 -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/DerivedSources/arm64 -Xcc -I<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/DerivedSources -emit-objc-header -emit-objc-header-path <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests-Swift.h -working-directory <REPO> -experimental-emit-module-separately -disable-cmo
+
+Ld <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.xctest/Contents/MacOS/WeavePivotTests normal (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -Xlinker -reproducible -target arm64-apple-macos26.0 -bundle -isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk -Os -Xlinker -no_warn_duplicate_libraries -L<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/EagerLinkingTBDs/Debug -L<REPO>/.build/m0/TestDerivedData/Build/Products/Debug -L/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib -F<REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/EagerLinkingTBDs/Debug -F<REPO>/.build/m0/TestDerivedData/Build/Products/Debug -F/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks -iframework /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks -filelist <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.LinkFileList -Xlinker -rpath -Xlinker @loader_path/../Frameworks -Xlinker -rpath -Xlinker @executable_path/../Frameworks -Xlinker -object_path_lto -Xlinker <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests_lto.o -Xlinker -dependency_info -Xlinker <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests_dependency_info.dat -fobjc-link-runtime -L/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/macosx -L/usr/lib/swift -Xlinker -add_ast_path -Xlinker <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.swiftmodule -lsqlite3 -lz -Xlinker -needed_framework -Xlinker XCTest -framework XCTest -Xlinker -needed-lXCTestSwiftSupport -lXCTestSwiftSupport -Xlinker -no_adhoc_codesign -o <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.xctest/Contents/MacOS/WeavePivotTests
+
+CopySwiftLibs <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.xctest (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    builtin-swiftStdLibTool --copy --verbose --sign - --scan-executable <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.xctest/Contents/MacOS/WeavePivotTests --scan-folder <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.xctest/Contents/Frameworks --scan-folder <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.xctest/Contents/PlugIns --scan-folder <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.xctest/Contents/Library/SystemExtensions --scan-folder <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.xctest/Contents/Extensions --platform macosx --toolchain /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --destination <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.xctest/Contents/Frameworks --strip-bitcode --scan-executable /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/libXCTestSwiftSupport.dylib --strip-bitcode-tool /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/bitcode_strip --emit-dependency-info <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/SwiftStdLibToolInputDependencies.dep --filter-for-swift-os
+
+ExtractAppIntentsMetadata (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --module-name WeavePivotTests --sdk-root /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk --xcode-version 27B52 --platform-family macOS --deployment-target 26.0 --bundle-identifier com.willxue.pw.weavepivot.tests --output <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.xctest/Contents/Resources --target-triple arm64-apple-macos26.0 --binary-file <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.xctest/Contents/MacOS/WeavePivotTests --dependency-file <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests_dependency_info.dat --stringsdata-file <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.SwiftFileList --metadata-file-list <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/WeavePivotTests.DependencyMetadataFileList --static-metadata-file-list <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/WeavePivotTests.DependencyStaticMetadataFileList --swift-const-vals-list <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/WeavePivot.build/Debug/WeavePivotTests.build/Objects-normal/arm64/WeavePivotTests.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --no-app-shortcuts-localization
+2026-11-26 14:23:23.433 appintentsmetadataprocessor[51193:8661473] Starting App Intents metadata extraction
+2026-11-26 14:23:23.435 appintentsmetadataprocessor[51193:8661473] warning: Metadata extraction skipped, no AppIntents.framework dependency found
+
+CodeSign <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.xctest (in target 'WeavePivotTests' from project 'WeavePivot')
+    cd <REPO>
+    
+    Signing Identity:     "Sign to Run Locally"
+    
+    /usr/bin/codesign --force --sign - --timestamp\=none --generate-entitlement-der --strip-disallowed-xattrs <REPO>/.build/m0/TestDerivedData/Build/Products/Debug/WeavePivotTests.xctest
+
+PruneExplicitPrecompiledModules <REPO>/.build/m0/TestDerivedData/SDKExplicitPrecompiledModules
+
+PruneExplicitPrecompiledModules <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules
+
+PruneExplicitPrecompiledModules <REPO>/.build/m0/TestDerivedData/Build/Intermediates.noindex/ExplicitPrecompiledModules
+
+2026-11-26 14:23:23.607 xcodebuild[50940:8660767]  DVTAssertions: Warning in IDEFrameworks/IDEFoundation/Execution/LaunchSystem/IDELaunchSession.m:395
+Details:  setRunnablePIDWithDiagnostics:logSection:andCompletionHandler: called without a completion handler - blocking until diagnostics setup completes. Callers should migrate to using a completion handler for better performance.
+Object:   <IDELaunchSession: 0x7954c17a80>
+Method:   -setRunnablePIDWithDiagnostics:logSection:andCompletionHandler:
+Thread:   <NSThread: 0x7955321640>{number = 7, name = (null)}
+Please file a bug at https://feedbackassistant.apple.com with this warning message and any useful information you can provide.
+Test Suite 'All tests' started at 2026-11-26 14:23:24.317.
+Test Suite 'WeavePivotTests.xctest' started at 2026-11-26 14:23:24.319.
+Test Suite 'DesignSystemBridgeAndIconsTests' started at 2026-11-26 14:23:24.319.
+Test Case '-[WeavePivotTests.DesignSystemBridgeAndIconsTests testAllEightFeatureIconsResolveSafelyWithFallback]' started.
+2026-11-26 14:23:24.372127+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.372163+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.372194+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.372206+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.372220+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.372228+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.384423+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.384504+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.384631+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.384672+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.384720+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.384735+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.387037+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.387072+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.387095+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.387105+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.387118+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.387125+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.387385+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.387406+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.387420+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.387428+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.387445+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.387476+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.391976+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.392027+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.392067+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.392091+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.392149+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.392157+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.392351+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.392460+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.392503+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.392522+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.392572+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.392610+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.395188+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.395210+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.395225+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.395239+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.395252+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.395258+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.395460+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.395473+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.395490+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.395499+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.395523+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.395530+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.397512+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.397543+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.397561+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.397570+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.397588+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.397645+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.397767+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.397776+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.397786+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.397792+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.397802+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.397827+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.400849+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.400913+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.400950+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.400979+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.401060+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.401074+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.401253+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.401266+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.401280+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.401287+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.401298+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.401318+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.403178+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.403192+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.403205+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.403211+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.403222+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.403270+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.403373+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.403384+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.403412+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.403420+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.403458+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.403467+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.405485+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.405518+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.405535+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.405550+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.405562+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.405628+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.405740+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.405747+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.405766+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.405773+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.405790+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+2026-11-26 14:23:24.405797+0800 xctest[51199:8661495] [framework] CoreUI: -[CUICatalog initWithName:fromBundle:error:] unable to find a bundle 'NSBundle </Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents> (loaded)' with identifier 'com.apple.dt.xctest.tool'
+Test Case '-[WeavePivotTests.DesignSystemBridgeAndIconsTests testAllEightFeatureIconsResolveSafelyWithFallback]' passed (0.088 seconds).
+Test Case '-[WeavePivotTests.DesignSystemBridgeAndIconsTests testAllThirtySystemIconsExistAsNativeSFSymbols]' started.
+Test Case '-[WeavePivotTests.DesignSystemBridgeAndIconsTests testAllThirtySystemIconsExistAsNativeSFSymbols]' passed (0.066 seconds).
+Test Case '-[WeavePivotTests.DesignSystemBridgeAndIconsTests testMotionBridgeHonorsADR012AndReduceMotion]' started.
+Test Case '-[WeavePivotTests.DesignSystemBridgeAndIconsTests testMotionBridgeHonorsADR012AndReduceMotion]' passed (0.003 seconds).
+Test Case '-[WeavePivotTests.DesignSystemBridgeAndIconsTests testSymbolResolutionFallbackChain]' started.
+Test Case '-[WeavePivotTests.DesignSystemBridgeAndIconsTests testSymbolResolutionFallbackChain]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.DesignSystemBridgeAndIconsTests testTypographyBridgeMatchesTokenSizesAndMonospacedFlag]' started.
+Test Case '-[WeavePivotTests.DesignSystemBridgeAndIconsTests testTypographyBridgeMatchesTokenSizesAndMonospacedFlag]' passed (0.013 seconds).
+Test Suite 'DesignSystemBridgeAndIconsTests' passed at 2026-11-26 14:23:24.491.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.171 (0.172) seconds
+Test Suite 'DesignSystemComponentsTests' started at 2026-11-26 14:23:24.491.
+Test Case '-[WeavePivotTests.DesignSystemComponentsTests testAllTwelveComponentViewsInstantiateCleanly]' started.
+Test Case '-[WeavePivotTests.DesignSystemComponentsTests testAllTwelveComponentViewsInstantiateCleanly]' passed (0.002 seconds).
+Test Case '-[WeavePivotTests.DesignSystemComponentsTests testCardAndGuidanceModelsHonorMistShieldAndPermissionStates]' started.
+Test Case '-[WeavePivotTests.DesignSystemComponentsTests testCardAndGuidanceModelsHonorMistShieldAndPermissionStates]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.DesignSystemComponentsTests testMistShieldMaskNeverLeaksTextLength]' started.
+Test Case '-[WeavePivotTests.DesignSystemComponentsTests testMistShieldMaskNeverLeaksTextLength]' passed (0.000 seconds).
+Test Case '-[WeavePivotTests.DesignSystemComponentsTests testSearchDebouncerCoalescesRapidInputAndFlushesCleanly]' started.
+Test Case '-[WeavePivotTests.DesignSystemComponentsTests testSearchDebouncerCoalescesRapidInputAndFlushesCleanly]' passed (0.230 seconds).
+Test Case '-[WeavePivotTests.DesignSystemComponentsTests testStatusBadgeKindsAllHaveValidSymbolsAndDistinctDualEncoding]' started.
+Test Case '-[WeavePivotTests.DesignSystemComponentsTests testStatusBadgeKindsAllHaveValidSymbolsAndDistinctDualEncoding]' passed (0.005 seconds).
+Test Case '-[WeavePivotTests.DesignSystemComponentsTests testTaskProgressDisplayModelClampsProgressAndDerivesActionVisibility]' started.
+Test Case '-[WeavePivotTests.DesignSystemComponentsTests testTaskProgressDisplayModelClampsProgressAndDerivesActionVisibility]' passed (0.001 seconds).
+Test Suite 'DesignSystemComponentsTests' passed at 2026-11-26 14:23:24.731.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.238 (0.240) seconds
+Test Suite 'DesignTokenTests' started at 2026-11-26 14:23:24.731.
+Test Case '-[WeavePivotTests.DesignTokenTests testAllTextTokensMeetWCAGAAOnEverySurfaceInAllAppearances]' started.
+Test Case '-[WeavePivotTests.DesignTokenTests testAllTextTokensMeetWCAGAAOnEverySurfaceInAllAppearances]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.DesignTokenTests testContrastRatioMatchesTheWCAGDefinition]' started.
+Test Case '-[WeavePivotTests.DesignTokenTests testContrastRatioMatchesTheWCAGDefinition]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.DesignTokenTests testDynamicBridgedColorFollowsTheDrawingAppearance]' started.
+system Increase Contrast during this test: standard
+Test Case '-[WeavePivotTests.DesignTokenTests testDynamicBridgedColorFollowsTheDrawingAppearance]' passed (0.010 seconds).
+Test Case '-[WeavePivotTests.DesignTokenTests testFixedBridgedColorsEqualTheTokenValues]' started.
+Test Case '-[WeavePivotTests.DesignTokenTests testFixedBridgedColorsEqualTheTokenValues]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.DesignTokenTests testMotionDurationsMatchADR012]' started.
+Test Case '-[WeavePivotTests.DesignTokenTests testMotionDurationsMatchADR012]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.DesignTokenTests testNotchSurfaceIsOpaqueBlackInEveryAppearance]' started.
+Test Case '-[WeavePivotTests.DesignTokenTests testNotchSurfaceIsOpaqueBlackInEveryAppearance]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.DesignTokenTests testNoTokenUsesTheRetiredNeonGreen]' started.
+Test Case '-[WeavePivotTests.DesignTokenTests testNoTokenUsesTheRetiredNeonGreen]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.DesignTokenTests testOnlyTheGlassTintIsTranslucent]' started.
+Test Case '-[WeavePivotTests.DesignTokenTests testOnlyTheGlassTintIsTranslucent]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.DesignTokenTests testReduceTransparencyOnlyDegradesGlassWithoutForcingHighContrast]' started.
+Test Case '-[WeavePivotTests.DesignTokenTests testReduceTransparencyOnlyDegradesGlassWithoutForcingHighContrast]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.DesignTokenTests testSpacingAndRadiusFollowTheFourPointGrid]' started.
+Test Case '-[WeavePivotTests.DesignTokenTests testSpacingAndRadiusFollowTheFourPointGrid]' passed (0.000 seconds).
+Test Case '-[WeavePivotTests.DesignTokenTests testTokenNamesAreUniqueAndFollowTheSpecificationPrefix]' started.
+Test Case '-[WeavePivotTests.DesignTokenTests testTokenNamesAreUniqueAndFollowTheSpecificationPrefix]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.DesignTokenTests testTokensWithoutAnIncreasedContrastValueKeepTheStandardOne]' started.
+Test Case '-[WeavePivotTests.DesignTokenTests testTokensWithoutAnIncreasedContrastValueKeepTheStandardOne]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.DesignTokenTests testTypographyScaleIsOrderedAndLeavesLeading]' started.
+Test Case '-[WeavePivotTests.DesignTokenTests testTypographyScaleIsOrderedAndLeavesLeading]' passed (0.001 seconds).
+Test Suite 'DesignTokenTests' passed at 2026-11-26 14:23:24.753.
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.018 (0.022) seconds
+Test Suite 'GlobalShortcutTests' started at 2026-11-26 14:23:24.753.
+Test Case '-[WeavePivotTests.GlobalShortcutTests testCarbonRegistrarLiveRoundTripAndDuplicateGuard]' started.
+Test Case '-[WeavePivotTests.GlobalShortcutTests testCarbonRegistrarLiveRoundTripAndDuplicateGuard]' passed (0.004 seconds).
+Test Case '-[WeavePivotTests.GlobalShortcutTests testFactoryDefaultsMatchSpecificationAndAvoidSystemScreenshotConflicts]' started.
+Test Case '-[WeavePivotTests.GlobalShortcutTests testFactoryDefaultsMatchSpecificationAndAvoidSystemScreenshotConflicts]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.GlobalShortcutTests testKeyCodesAndCarbonModifierConversionMatchHIToolboxConstants]' started.
+Test Case '-[WeavePivotTests.GlobalShortcutTests testKeyCodesAndCarbonModifierConversionMatchHIToolboxConstants]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.GlobalShortcutTests testManagerRegistersDefaultsDetectsConflictsAndRebindsCleanly]' started.
+Test Case '-[WeavePivotTests.GlobalShortcutTests testManagerRegistersDefaultsDetectsConflictsAndRebindsCleanly]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.GlobalShortcutTests testOSRegistrationRejectionIsIsolatedAndRecoverable]' started.
+Test Case '-[WeavePivotTests.GlobalShortcutTests testOSRegistrationRejectionIsIsolatedAndRecoverable]' passed (0.001 seconds).
+Test Suite 'GlobalShortcutTests' passed at 2026-11-26 14:23:24.761.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'IslandStageTests' started at 2026-11-26 14:23:24.761.
+Test Case '-[WeavePivotTests.IslandStageTests testDragApproachDetectorAndActivationGuardPreventFalseOpeningsAndSelfProhibit]' started.
+Test Case '-[WeavePivotTests.IslandStageTests testDragApproachDetectorAndActivationGuardPreventFalseOpeningsAndSelfProhibit]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.IslandStageTests testIslandSurfaceAndRippleViewModifiersInstantiateCleanlyWithoutMetalToolchain]' started.
+Test Case '-[WeavePivotTests.IslandStageTests testIslandSurfaceAndRippleViewModifiersInstantiateCleanlyWithoutMetalToolchain]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.IslandStageTests testMagnetZoneRespectsIslandHorizontalBoundsAndVerticalHysteresis]' started.
+Test Case '-[WeavePivotTests.IslandStageTests testMagnetZoneRespectsIslandHorizontalBoundsAndVerticalHysteresis]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.IslandStageTests testScreenGeometryValidatesNotchFallbackAndHalfPointProtection]' started.
+Test Case '-[WeavePivotTests.IslandStageTests testScreenGeometryValidatesNotchFallbackAndHalfPointProtection]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.IslandStageTests testSignatureModelsSamplingAndSearchMistShield]' started.
+Test Case '-[WeavePivotTests.IslandStageTests testSignatureModelsSamplingAndSearchMistShield]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.IslandStageTests testStateMachineIsSendableOffMainActor]' started.
+Test Case '-[WeavePivotTests.IslandStageTests testStateMachineIsSendableOffMainActor]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.IslandStageTests testStateMachineTransitionsAndOrthogonalTaskInvariants]' started.
+Test Case '-[WeavePivotTests.IslandStageTests testStateMachineTransitionsAndOrthogonalTaskInvariants]' passed (0.000 seconds).
+Test Case '-[WeavePivotTests.IslandStageTests testWingArbitratorEnforcesPriorityDwellAndOverflow]' started.
+Test Case '-[WeavePivotTests.IslandStageTests testWingArbitratorEnforcesPriorityDwellAndOverflow]' passed (0.001 seconds).
+Test Suite 'IslandStageTests' passed at 2026-11-26 14:23:24.767.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.004 (0.006) seconds
+Test Suite 'M5CompleteV01Tests' started at 2026-11-26 14:23:24.767.
+Test Case '-[WeavePivotTests.M5CompleteV01Tests testCaptureSelectionGeometryResizedAndAnnotationUndoRedoRenders]' started.
+Test Case '-[WeavePivotTests.M5CompleteV01Tests testCaptureSelectionGeometryResizedAndAnnotationUndoRedoRenders]' passed (0.007 seconds).
+Test Case '-[WeavePivotTests.M5CompleteV01Tests testCursorShakeDetectorTriggersOnRapidHorizontalReversalsAndClampsPouchFrame]' started.
+Test Case '-[WeavePivotTests.M5CompleteV01Tests testCursorShakeDetectorTriggersOnRapidHorizontalReversalsAndClampsPouchFrame]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.M5CompleteV01Tests testDeskStoreCopyExternalFilesOnImportCreatesManagedBlobAndPreservesOriginal]' started.
+Test Case '-[WeavePivotTests.M5CompleteV01Tests testDeskStoreCopyExternalFilesOnImportCreatesManagedBlobAndPreservesOriginal]' passed (0.007 seconds).
+Test Case '-[WeavePivotTests.M5CompleteV01Tests testPluginDisableStopsLivePasteboardBrokerAndSettingsDecodesLegacyPreferences]' started.
+Test Case '-[WeavePivotTests.M5CompleteV01Tests testPluginDisableStopsLivePasteboardBrokerAndSettingsDecodesLegacyPreferences]' passed (0.004 seconds).
+Test Suite 'M5CompleteV01Tests' passed at 2026-11-26 14:23:24.788.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.020 (0.021) seconds
+Test Suite 'M5HardeningAndSecurityTests' started at 2026-11-26 14:23:24.788.
+Test Case '-[WeavePivotTests.M5HardeningAndSecurityTests testCaptureSelectionGeometryNudgeClampingAndSecurityGuards]' started.
+Test Case '-[WeavePivotTests.M5HardeningAndSecurityTests testCaptureSelectionGeometryNudgeClampingAndSecurityGuards]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.M5HardeningAndSecurityTests testFiveHundredItemFTS5SearchLatencyAndOversizedBlobRejection]' started.
+Test Case '-[WeavePivotTests.M5HardeningAndSecurityTests testFiveHundredItemFTS5SearchLatencyAndOversizedBlobRejection]' passed (0.030 seconds).
+Test Case '-[WeavePivotTests.M5HardeningAndSecurityTests testSettingsStoreAtomicSavePermissionsClampingAndShortcutPersistence]' started.
+Test Case '-[WeavePivotTests.M5HardeningAndSecurityTests testSettingsStoreAtomicSavePermissionsClampingAndShortcutPersistence]' passed (0.002 seconds).
+Test Case '-[WeavePivotTests.M5HardeningAndSecurityTests testSQLitePersistenceAcrossReopenAndOrphanBlobReconciliation]' started.
+Test Case '-[WeavePivotTests.M5HardeningAndSecurityTests testSQLitePersistenceAcrossReopenAndOrphanBlobReconciliation]' passed (0.027 seconds).
+Test Suite 'M5HardeningAndSecurityTests' passed at 2026-11-26 14:23:24.849.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.060 (0.061) seconds
+Test Suite 'M5SignatureFeaturesTests' started at 2026-11-26 14:23:24.849.
+Test Case '-[WeavePivotTests.M5SignatureFeaturesTests testAssetContextDetectorHandlesHexColorsJSONAndURLs]' started.
+Test Case '-[WeavePivotTests.M5SignatureFeaturesTests testAssetContextDetectorHandlesHexColorsJSONAndURLs]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.M5SignatureFeaturesTests testJadePinOpacityModelOCRTaskAndReturnFlightRegionForwarding]' started.
+Test Case '-[WeavePivotTests.M5SignatureFeaturesTests testJadePinOpacityModelOCRTaskAndReturnFlightRegionForwarding]' passed (0.038 seconds).
+Test Case '-[WeavePivotTests.M5SignatureFeaturesTests testThumbnailServiceDownsamplesBoundsAndEnforcesMemoryOnlyAndLRU]' started.
+Test Case '-[WeavePivotTests.M5SignatureFeaturesTests testThumbnailServiceDownsamplesBoundsAndEnforcesMemoryOnlyAndLRU]' passed (0.034 seconds).
+Test Suite 'M5SignatureFeaturesTests' passed at 2026-11-26 14:23:24.923.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.073 (0.074) seconds
+Test Suite 'M6FlowAndArchiveTests' started at 2026-11-26 14:23:24.923.
+Test Case '-[WeavePivotTests.M6FlowAndArchiveTests testImageConversionServiceFormatsDownscalingAndSourceSafety]' started.
+2026-11-26 14:23:24.971858+0800 xctest[51199:8661495] 195411635992 11 AVE : Compiled AppleAVE2-913.63.1 on Oct 14 2026 23:12:51
+2026-11-26 14:23:24.971918+0800 xctest[51199:8661495] 195411636164 11 AVE : Temporary Path: /var/folders/h4/_dnvr_4x4t93j64lvqrndtb40000gn/T/
+2026-11-26 14:23:24.971948+0800 xctest[51199:8661495] 195411636203 11 AVE INFO: AVE_Plugin_HEVC_CreateInstance Enter 1752589105 0x1e2424fc8 0x7492bdaeb0 0
+2026-11-26 14:23:24.972326+0800 xctest[51199:8661495] 195411636579 12 AVE INFO: AVE_Session_HEVC_Create Enter 0x74930a8020 0x0
+2026-11-26 14:23:24.973613+0800 xctest[51199:8661495] 195411637862 12 AVE INFO: AVE_Session_HEVC_Create Exit 0x74930a8020 0x0 1700 1283 0
+2026-11-26 14:23:24.973645+0800 xctest[51199:8661495] 195411637901 11 AVE INFO: AVE_Plugin_HEVC_CreateInstance Exit 1752589105 0x1e2424fc8 0x7492bdaeb0 1700 0x74930a8000 0x74930a8020 2654 0 0
+2026-11-26 14:23:24.973672+0800 xctest[51199:8661495] 195411637929 11 AVE INFO: AVE_Plugin_HEVC_StartTileSession Enter 0x74930a8000 0x7492bdaea0 0x749368dce0 80 60 0x1e2424fc8 0
+2026-11-26 14:23:24.973697+0800 xctest[51199:8661495] 195411637955 12 AVE INFO: AVE_Session_HEVC_StartTileSession Enter 0x74930a8020 0x16f43e020
+2026-11-26 14:23:24.974003+0800 xctest[51199:8661495] 195411638259 12 AVE INFO: AVE_Session_HEVC_StartTileSession Exit 0x74930a8020 0x16f43e020 0
+2026-11-26 14:23:24.974025+0800 xctest[51199:8661495] 195411638283 11 AVE INFO: AVE_Plugin_HEVC_StartTileSession Exit 0x74930a8000 0x7492bdaea0 0x749368dce0 80 60 0x1e2424fc8 1700 354 0 0
+2026-11-26 14:23:24.974684+0800 xctest[51199:8661495] 195411638938 11 AVE INFO: AVE_Plugin_HEVC_PrepareToEncodeTiles Enter 0x74930a8000 0 0
+2026-11-26 14:23:24.974710+0800 xctest[51199:8661495] 195411638967 12 AVE INFO: AVE_Session_HEVC_Prepare Enter 0x74930a8020
+2026-11-26 14:23:24.975714+0800 xctest[51199:8661495] 195411639929 12 AVE INFO: AVE_Session_HEVC_Prepare Exit 0x74930a8020 0
+2026-11-26 14:23:24.975754+0800 xctest[51199:8661495] 195411640009 11 AVE INFO: AVE_Plugin_HEVC_PrepareToEncodeTiles Exit 0x74930a8000 0 1700 1071 0 0
+2026-11-26 14:23:24.985713+0800 xctest[51199:8661495] 195411649944 11 AVE INFO: AVE_Plugin_HEVC_Invalidate Enter 0x74930a8000 0
+2026-11-26 14:23:24.985749+0800 xctest[51199:8661495] 195411650006 12 AVE INFO: AVE_Session_HEVC_Stop Enter 0x74930a8020
+2026-11-26 14:23:24.985909+0800 xctest[51199:8661495] 195411650166 12 AVE INFO: AVE_Session_HEVC_Stop Exit 0x74930a8020 0
+2026-11-26 14:23:24.985934+0800 xctest[51199:8661495] 195411650192 11 AVE INFO: AVE_Plugin_HEVC_Invalidate Exit 0x74930a8000 1700 248 0 0
+2026-11-26 14:23:24.986061+0800 xctest[51199:8661495] 195411650317 11 AVE INFO: AVE_Plugin_HEVC_Finalize Enter 0x74930a8000 0
+2026-11-26 14:23:24.986083+0800 xctest[51199:8661495] 195411650341 12 AVE INFO: AVE_Session_HEVC_Destroy Enter 0x74930a8020
+2026-11-26 14:23:24.987710+0800 xctest[51199:8661495] 195411651942 2 AVE : ID: 1700 Type: 1 Enc: 2 | Input: 1 Proc: 1 Drop: 0
+2026-11-26 14:23:24.988518+0800 xctest[51199:8661495] 195411652763 12 AVE INFO: AVE_Session_HEVC_Destroy Exit 0x74930a8020 0
+2026-11-26 14:23:24.988547+0800 xctest[51199:8661495] 195411652806 11 AVE INFO: AVE_Plugin_HEVC_Finalize Exit 0x74930a8000 1700 2489 0 0
+Test Case '-[WeavePivotTests.M6FlowAndArchiveTests testImageConversionServiceFormatsDownscalingAndSourceSafety]' passed (0.068 seconds).
+Test Case '-[WeavePivotTests.M6FlowAndArchiveTests testOCRTextCleanerAndFlowPresetsEndToEnd]' started.
+Test Case '-[WeavePivotTests.M6FlowAndArchiveTests testOCRTextCleanerAndFlowPresetsEndToEnd]' passed (0.004 seconds).
+Test Case '-[WeavePivotTests.M6FlowAndArchiveTests testSafeZipRoundTripAndRejectsTraversalSymlinkAndZipBomb]' started.
+Test Case '-[WeavePivotTests.M6FlowAndArchiveTests testSafeZipRoundTripAndRejectsTraversalSymlinkAndZipBomb]' passed (0.004 seconds).
+Test Case '-[WeavePivotTests.M6FlowAndArchiveTests testWorkspaceProfilesTogglePluginsAndMistShield]' started.
+Test Case '-[WeavePivotTests.M6FlowAndArchiveTests testWorkspaceProfilesTogglePluginsAndMistShield]' passed (0.004 seconds).
+Test Suite 'M6FlowAndArchiveTests' passed at 2026-11-26 14:23:25.005.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.080 (0.081) seconds
+Test Suite 'M7ConfigurableFlowTests' started at 2026-11-26 14:23:25.005.
+Test Case '-[WeavePivotTests.M7ConfigurableFlowTests testAutoRuleSuggestorAndSettingsBackwardCompatibility]' started.
+Test Case '-[WeavePivotTests.M7ConfigurableFlowTests testAutoRuleSuggestorAndSettingsBackwardCompatibility]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.M7ConfigurableFlowTests testCheckpointRetryResumesFromFailedStepAndStepTimeout]' started.
+Test Case '-[WeavePivotTests.M7ConfigurableFlowTests testCheckpointRetryResumesFromFailedStepAndStepTimeout]' passed (1.021 seconds).
+Test Case '-[WeavePivotTests.M7ConfigurableFlowTests testCustomSerialWorkflowEndToEndWithRenameAndNonDestructiveExport]' started.
+Test Case '-[WeavePivotTests.M7ConfigurableFlowTests testCustomSerialWorkflowEndToEndWithRenameAndNonDestructiveExport]' passed (0.010 seconds).
+Test Case '-[WeavePivotTests.M7ConfigurableFlowTests testWorkflowStepEditingAndStaticChainValidation]' started.
+Test Case '-[WeavePivotTests.M7ConfigurableFlowTests testWorkflowStepEditingAndStaticChainValidation]' passed (0.001 seconds).
+Test Suite 'M7ConfigurableFlowTests' passed at 2026-11-26 14:23:26.039.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 1.033 (1.034) seconds
+Test Suite 'M8V10ReleaseReadinessTests' started at 2026-11-26 14:23:26.039.
+Test Case '-[WeavePivotTests.M8V10ReleaseReadinessTests testAtomicThumbnailPurgeAndColdStartOrphanReconciliation]' started.
+Test Case '-[WeavePivotTests.M8V10ReleaseReadinessTests testAtomicThumbnailPurgeAndColdStartOrphanReconciliation]' passed (0.013 seconds).
+Test Case '-[WeavePivotTests.M8V10ReleaseReadinessTests testLargeLibrary1200ItemsSearchAndSummaryPerformance]' started.
+Test Case '-[WeavePivotTests.M8V10ReleaseReadinessTests testLargeLibrary1200ItemsSearchAndSummaryPerformance]' passed (0.233 seconds).
+Test Case '-[WeavePivotTests.M8V10ReleaseReadinessTests testSQLiteSchemaVersionAndCorruptFTSIndexSelfHeal]' started.
+Test Case '-[WeavePivotTests.M8V10ReleaseReadinessTests testSQLiteSchemaVersionAndCorruptFTSIndexSelfHeal]' passed (0.011 seconds).
+Test Case '-[WeavePivotTests.M8V10ReleaseReadinessTests testVoiceOverAnnouncerThrottlingAndRedactedDiagnostics]' started.
+Test Case '-[WeavePivotTests.M8V10ReleaseReadinessTests testVoiceOverAnnouncerThrottlingAndRedactedDiagnostics]' passed (0.001 seconds).
+Test Suite 'M8V10ReleaseReadinessTests' passed at 2026-11-26 14:23:26.298.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.258 (0.259) seconds
+Test Suite 'PluginKernelTests' started at 2026-11-26 14:23:26.298.
+Test Case '-[WeavePivotTests.PluginKernelTests testADR009UserSettingsDefaultsAndNonDestructiveAssetSemantics]' started.
+Test Case '-[WeavePivotTests.PluginKernelTests testADR009UserSettingsDefaultsAndNonDestructiveAssetSemantics]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.PluginKernelTests testCapabilityGateEnforcesTierBoundaries]' started.
+Test Case '-[WeavePivotTests.PluginKernelTests testCapabilityGateEnforcesTierBoundaries]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.PluginKernelTests testDeactivateDuringInFlightActivationCleansUpLateActivation]' started.
+Test Case '-[WeavePivotTests.PluginKernelTests testDeactivateDuringInFlightActivationCleansUpLateActivation]' passed (0.064 seconds).
+Test Case '-[WeavePivotTests.PluginKernelTests testFailingPluginDoesNotBlockSiblingPlugins]' started.
+Test Case '-[WeavePivotTests.PluginKernelTests testFailingPluginDoesNotBlockSiblingPlugins]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.PluginKernelTests testManifestValidationAndKernelVersionCheck]' started.
+Test Case '-[WeavePivotTests.PluginKernelTests testManifestValidationAndKernelVersionCheck]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.PluginKernelTests testPluginLifecycleZeroCostDeactivationAndContributionVisibility]' started.
+Test Case '-[WeavePivotTests.PluginKernelTests testPluginLifecycleZeroCostDeactivationAndContributionVisibility]' passed (0.002 seconds).
+Test Suite 'PluginKernelTests' passed at 2026-11-26 14:23:26.368.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.069 (0.070) seconds
+Test Suite 'ShellStateTests' started at 2026-11-26 14:23:26.368.
+Test Case '-[WeavePivotTests.ShellStateTests testChoosingSameLanguageDoesNotRepeatRelabelEffect]' started.
+Test Case '-[WeavePivotTests.ShellStateTests testChoosingSameLanguageDoesNotRepeatRelabelEffect]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.ShellStateTests testClosingHubKeepsMenuShellRunningAndAllowsReopening]' started.
+Test Case '-[WeavePivotTests.ShellStateTests testClosingHubKeepsMenuShellRunningAndAllowsReopening]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.ShellStateTests testClosingSettingsDoesNotCloseHubOrTerminate]' started.
+Test Case '-[WeavePivotTests.ShellStateTests testClosingSettingsDoesNotCloseHubOrTerminate]' passed (0.000 seconds).
+Test Case '-[WeavePivotTests.ShellStateTests testHubOSCloseNotificationDoesNotSendRecursiveClose]' started.
+Test Case '-[WeavePivotTests.ShellStateTests testHubOSCloseNotificationDoesNotSendRecursiveClose]' passed (0.000 seconds).
+Test Case '-[WeavePivotTests.ShellStateTests testLanguageChangeRelabelsWithoutChangingWindowLifecycle]' started.
+Test Case '-[WeavePivotTests.ShellStateTests testLanguageChangeRelabelsWithoutChangingWindowLifecycle]' passed (0.000 seconds).
+Test Case '-[WeavePivotTests.ShellStateTests testNotificationAfterUserCloseIsHarmless]' started.
+Test Case '-[WeavePivotTests.ShellStateTests testNotificationAfterUserCloseIsHarmless]' passed (0.000 seconds).
+Test Case '-[WeavePivotTests.ShellStateTests testQuitClosesOpenWindowsBeforeTerminating]' started.
+Test Case '-[WeavePivotTests.ShellStateTests testQuitClosesOpenWindowsBeforeTerminating]' passed (0.000 seconds).
+Test Case '-[WeavePivotTests.ShellStateTests testQuitOnlyClosesTheWindowsThatWereOpen]' started.
+Test Case '-[WeavePivotTests.ShellStateTests testQuitOnlyClosesTheWindowsThatWereOpen]' passed (0.000 seconds).
+Test Case '-[WeavePivotTests.ShellStateTests testQuitRejectsLateOpenCloseAndLanguageActions]' started.
+Test Case '-[WeavePivotTests.ShellStateTests testQuitRejectsLateOpenCloseAndLanguageActions]' passed (0.000 seconds).
+Test Case '-[WeavePivotTests.ShellStateTests testQuitWithoutWindowsTerminatesOnlyOnce]' started.
+Test Case '-[WeavePivotTests.ShellStateTests testQuitWithoutWindowsTerminatesOnlyOnce]' passed (0.000 seconds).
+Test Case '-[WeavePivotTests.ShellStateTests testRepeatedInvocationShowsExistingWindowWithoutChangingModelState]' started.
+Test Case '-[WeavePivotTests.ShellStateTests testRepeatedInvocationShowsExistingWindowWithoutChangingModelState]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.ShellStateTests testSettingsOSCloseNotificationDoesNotSendRecursiveClose]' started.
+Test Case '-[WeavePivotTests.ShellStateTests testSettingsOSCloseNotificationDoesNotSendRecursiveClose]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.ShellStateTests testStateMachineIsSendableAndRunsOffTheMainActor]' started.
+Test Case '-[WeavePivotTests.ShellStateTests testStateMachineIsSendableAndRunsOffTheMainActor]' passed (0.001 seconds).
+Test Suite 'ShellStateTests' passed at 2026-11-26 14:23:26.378.
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.007 (0.010) seconds
+Test Suite 'StorageAndClipboardTests' started at 2026-11-26 14:23:26.378.
+Test Case '-[WeavePivotTests.StorageAndClipboardTests testIsolatedPasteboardBrokerPauseResumeSuppressAndPluginLifecycle]' started.
+Test Case '-[WeavePivotTests.StorageAndClipboardTests testIsolatedPasteboardBrokerPauseResumeSuppressAndPluginLifecycle]' passed (0.008 seconds).
+Test Case '-[WeavePivotTests.StorageAndClipboardTests testManagedBlobStoreSupportsPersistentAtomicOpsAndReconciliation]' started.
+Test Case '-[WeavePivotTests.StorageAndClipboardTests testManagedBlobStoreSupportsPersistentAtomicOpsAndReconciliation]' passed (0.003 seconds).
+Test Case '-[WeavePivotTests.StorageAndClipboardTests testPasteboardParserFallbackFixesM1bGapAndRespectsSensitiveMarkers]' started.
+Test Case '-[WeavePivotTests.StorageAndClipboardTests testPasteboardParserFallbackFixesM1bGapAndRespectsSensitiveMarkers]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.StorageAndClipboardTests testSQLiteRepositorySupportsFTS5CJKDeduplicationClearAndExternalFileSafety]' started.
+Test Case '-[WeavePivotTests.StorageAndClipboardTests testSQLiteRepositorySupportsFTS5CJKDeduplicationClearAndExternalFileSafety]' passed (0.007 seconds).
+Test Case '-[WeavePivotTests.StorageAndClipboardTests testSQLiteRetentionEvictsOldClipboardOnlyWhileProtectingPinnedAndDeskItems]' started.
+Test Case '-[WeavePivotTests.StorageAndClipboardTests testSQLiteRetentionEvictsOldClipboardOnlyWhileProtectingPinnedAndDeskItems]' passed (0.001 seconds).
+Test Suite 'StorageAndClipboardTests' passed at 2026-11-26 14:23:26.403.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.020 (0.025) seconds
+Test Suite 'TaskCaptureDeskTests' started at 2026-11-26 14:23:26.403.
+Test Case '-[WeavePivotTests.TaskCaptureDeskTests testCaptureCoordinatorPermissionDeactivationAndCollectToDesk]' started.
+Test Case '-[WeavePivotTests.TaskCaptureDeskTests testCaptureCoordinatorPermissionDeactivationAndCollectToDesk]' passed (0.033 seconds).
+Test Case '-[WeavePivotTests.TaskCaptureDeskTests testCaptureGeometryConvertsMultiDisplayAppKitToTopLeftPixelRect]' started.
+Test Case '-[WeavePivotTests.TaskCaptureDeskTests testCaptureGeometryConvertsMultiDisplayAppKitToTopLeftPixelRect]' passed (0.001 seconds).
+Test Case '-[WeavePivotTests.TaskCaptureDeskTests testDeskStoreExternalNonDestructiveRelocateDragOutAndBatchExport]' started.
+Test Case '-[WeavePivotTests.TaskCaptureDeskTests testDeskStoreExternalNonDestructiveRelocateDragOutAndBatchExport]' passed (0.007 seconds).
+Test Case '-[WeavePivotTests.TaskCaptureDeskTests testTaskEngineExecutesFailsAndCancelsCleanly]' started.
+Test Case '-[WeavePivotTests.TaskCaptureDeskTests testTaskEngineExecutesFailsAndCancelsCleanly]' passed (0.002 seconds).
+Test Suite 'TaskCaptureDeskTests' passed at 2026-11-26 14:23:26.447.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.043 (0.044) seconds
+Test Suite 'UIPolishAndAnimationTests' started at 2026-11-26 14:23:26.447.
+Test Case '-[WeavePivotTests.UIPolishAndAnimationTests testDeskStoreTracksSummaryCountsAndPasteboardRoundTrip]' started.
+Test Case '-[WeavePivotTests.UIPolishAndAnimationTests testDeskStoreTracksSummaryCountsAndPasteboardRoundTrip]' passed (0.004 seconds).
+Test Case '-[WeavePivotTests.UIPolishAndAnimationTests testExpandedIslandLayoutAccommodatesShelfWithoutClipping]' started.
+Test Case '-[WeavePivotTests.UIPolishAndAnimationTests testExpandedIslandLayoutAccommodatesShelfWithoutClipping]' passed (0.000 seconds).
+Test Case '-[WeavePivotTests.UIPolishAndAnimationTests testPolishedComponentsInstantiateCleanly]' started.
+Test Case '-[WeavePivotTests.UIPolishAndAnimationTests testPolishedComponentsInstantiateCleanly]' passed (0.001 seconds).
+Test Suite 'UIPolishAndAnimationTests' passed at 2026-11-26 14:23:26.453.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.005 (0.006) seconds
+Test Suite 'WeavePivotTests.xctest' passed at 2026-11-26 14:23:26.453.
+	 Executed 91 tests, with 0 failures (0 unexpected) in 2.106 (2.135) seconds
+Test Suite 'All tests' passed at 2026-11-26 14:23:26.453.
+	 Executed 91 tests, with 0 failures (0 unexpected) in 2.106 (2.136) seconds
+2026-11-26 14:23:26.729 xcodebuild[50940:8660639] [MT] IDETestOperationsObserverDebug: 3.222 elapsed -- Testing started completed.
+2026-11-26 14:23:26.729 xcodebuild[50940:8660639] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2026-11-26 14:23:26.729 xcodebuild[50940:8660639] [MT] IDETestOperationsObserverDebug: 3.222 sec, +3.222 sec -- end
+
+Test session results, code coverage, and logs:
+	<REPO>/.build/m0/Tests-955d0ab1621448a19568c62b07a0ff7e.xcresult
+
+** TEST SUCCEEDED **
+
+Testing started

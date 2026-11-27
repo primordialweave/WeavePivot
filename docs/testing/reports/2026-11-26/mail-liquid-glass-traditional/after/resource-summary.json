@@ -1,0 +1,42 @@
+{
+  "trials": [
+    {
+      "failed": 0,
+      "passed": 53,
+      "skipped": 0,
+      "total": 53
+    },
+    {
+      "failed": 0,
+      "passed": 53,
+      "skipped": 0,
+      "total": 53
+    },
+    {
+      "failed": 0,
+      "passed": 53,
+      "skipped": 0,
+      "total": 53
+    }
+  ],
+  "independentLaunches": 3,
+  "intervalSeconds": {
+    "sampleCount": 9,
+    "min": 3.0004046666435897,
+    "median": 3.0841154999798164,
+    "max": 3.1996231250232086
+  },
+  "processCPUPercent": {
+    "sampleCount": 9,
+    "min": 0.0058131846387031085,
+    "median": 0.06063982438449402,
+    "max": 1.6616757705843237
+  },
+  "residentBytes": {
+    "sampleCount": 9,
+    "min": 180387840,
+    "median": 182861824,
+    "max": 207503360
+  },
+  "budget": "TBD; Debug shell baseline only, no performance acceptance"
+}
