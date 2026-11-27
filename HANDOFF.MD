@@ -960,3 +960,9 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
   - `xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Release -destination 'generic/platform=macOS' -derivedDataPath "$D/ReleaseDerivedData" 'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO build` → **BUILD SUCCEEDED**。已更新 `.build/WeavePivot.app`，`lipo -archs .build/WeavePivot.app/Contents/MacOS/WeavePivot` 输出 `x86_64 arm64`，`codesign --verify --deep --strict --verbose=2 .build/WeavePivot.app` 通过。
   - 在装载正式资源的独立原生窗口验证中英文、两处设置入口、默认与最小宽度、分段按钮选中态、实底降级、浅深色与高对比度令牌预览、图标/令牌检索与清空。滚动 AX 树覆盖字段 **16/16**、令牌 **99/99**、图标与标识 **110/110**、玉材选择与光学属性 **18/18**。两种语言各核对 **201** 条相关编译文案。窗口渲染在 `.build/design-system-jade-review/after/`。
 - **环境边界与回滚**　人工 VoiceOver 朗读、实际切换系统级降低透明度及减少动态效果、macOS 26 与 Intel 实机验证均为 **未执行（Not Run）**。双击 `.build/design-system-jade-review/rollback.command` 或在仓库根目录运行它，会还原本轮源文件差异并原子换回本轮开始前的应用构建；运行中的应用由使用者决定何时重启。
+
+### 2026-11-28 青玉组件库先行接入设置图鉴
+
+- 已按维护者要求先用五次提交保存开工前状态，再在 `f2ffef4..04b1cdc` 范围内分批实现共享组件和图鉴。两处设置入口可操作基础 20 组、提示 4 组、反馈 7 组、弹窗与浮层 7 组、场景 12 个，并保留既有字段、令牌、材质和图标。向各业务页面推广等待维护者确认。
+- **踩坑**　文本编辑器会先消费方向键，搜索列表需要在真正的文本命令委派中区分方向键、回车与输入法组字。SwiftUI 拖入悬停阶段不能依赖 `DropInfo.itemProviders` 取得准确数量，使用公开拖放目的地的类型元信息作预检，松手后交给宿主。大图用 `scaledToFill` 时仅视觉裁剪仍可能留下过大的 AX 区域，应同时核对实际视口、点击和可访问边界。窄窗操作栏要单独验证主操作仍能直接触发，不能仅检查“更多”存在。
+- MacBook Pro `Mac16,8`、macOS 27.2.1、Xcode 27.2 上全量 XCTest **141/141**、Debug 冒烟 **53/53**，Universal Release 双架构和本地签名均通过。公开 API、权限与数据边界、完整文件清单、构建命令、双语实图、无障碍检查、未执行项与回滚均在[验收记录](docs/testing/reports/2026-11-28/JADE_COMPONENT_GALLERY.md)。本机一键还原本阶段源码与产物可运行 `.build/component-library/rollback.command`。
