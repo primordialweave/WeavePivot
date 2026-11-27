@@ -7,7 +7,12 @@ final class ShellWindow: NSWindow {
     let kind: Kind
     init(kind: Kind, frame: CGRect) {
         self.kind = kind
-        super.init(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        super.init(
+            contentRect: frame,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
         isReleasedWhenClosed = false
     }
     override func keyDown(with event: NSEvent) {
@@ -25,11 +30,21 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
     func showHub(activate: Bool) {
         guard let controller else { return }
         if hub == nil {
-            let hubFrame = frame(width: 1280, height: 800)
+            let hubFrame = frame(width: JadeLayout.windowDefaultWidth, height: JadeLayout.windowDefaultHeight)
             let window = ShellWindow(kind: .hub, frame: hubFrame)
-            window.minSize = NSSize(width: min(1024, hubFrame.width), height: min(640, hubFrame.height))
-            window.contentView = NSHostingView(rootView: ShellHubView(controller: controller))
-            window.delegate = self; window.ignoresMouseEvents = controller.automated
+            window.minSize = NSSize(
+                width: min(JadeLayout.windowMinWidth, hubFrame.width),
+                height: min(JadeLayout.windowMinHeight, hubFrame.height)
+            )
+            window.toolbarStyle = .unified
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            let hosting = NSHostingController(rootView: ShellHubView(controller: controller))
+            hosting.sizingOptions = []
+            window.contentViewController = hosting
+            window.setFrame(hubFrame, display: false)
+            window.delegate = self
+            window.ignoresMouseEvents = controller.automated
             hub = window
         }
         relabel(); show(hub, activate: activate)
@@ -38,9 +53,17 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
     func showSettings(activate: Bool) {
         guard let controller else { return }
         if settings == nil {
-            let window = ShellWindow(kind: .settings, frame: frame(width: 560, height: 480))
-            window.contentView = NSHostingView(rootView: ShellSettingsView(controller: controller))
-            window.delegate = self; window.ignoresMouseEvents = controller.automated
+            let settingsFrame = frame(width: 1120, height: 700)
+            let window = ShellWindow(kind: .settings, frame: settingsFrame)
+            window.contentMinSize = NSSize(width: min(820, settingsFrame.width), height: min(540, settingsFrame.height))
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            let hosting = NSHostingController(rootView: ShellSettingsView(controller: controller, standaloneWindow: true))
+            hosting.sizingOptions = []
+            window.contentViewController = hosting
+            window.setFrame(settingsFrame, display: false)
+            window.delegate = self
+            window.ignoresMouseEvents = controller.automated
             settings = window
         }
         relabel(); show(settings, activate: activate)
@@ -71,6 +94,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
     }
     func shutDown() {
         hub?.close(); settings?.close()
+        hub?.contentViewController = nil; settings?.contentViewController = nil
         hub?.contentView = nil; settings?.contentView = nil
         hub = nil; settings = nil
     }

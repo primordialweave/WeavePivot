@@ -615,3 +615,301 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
   2. **`set -euo pipefail` 下 `codesign -dv ... | grep -q` 会触发 `SIGPIPE` (`141`)**：先将 `codesign` 输出捕获进环境变量再 `grep -q ... <<< "$VAR"`，可彻底避免管道提前关闭退出码 `141`。
   3. **`@MainActor` 状态盒代替 `var` 闭包捕获**：Swift 6 测试中跨 `@Sendable` 闭包（如 `isVoiceOverEnabled`/`sink`）读写可变标志应封装在 `@MainActor final class StateBox` 内，消除并发闭包可变捕获警告；构造含敏感路径词的测试串需避免源代码中硬编码 `/Users/` 触发静态隐私扫描误报。
 - **未执行（Not Run）**：真机 VoiceOver 实际听感与全键盘 Tab 流转、`Instruments` 实机曲线、`DOCK-01` PoC、`EXT-01`（V1.x）以及真实 Developer ID 证书签发与 Apple Notarization 提交。M8 全部改动已按 `Kernel/Services -> Plugins -> Shell/Release/Tests/Docs` 分 3 批本地提交（未 push）。
+
+---
+
+## 2026-11-26 UI 视觉与交互动效精细打磨（对标 Alcove / Raycast / Paste / CleanShot X / Dropover）
+
+- **完成了什么**：
+  - **吸收对标产品精华**：
+    - **Alcove / Dynamic Island**：为 [IslandStageHost.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/StageHosts/IslandStageHost.swift) 接入基于 `WeaveMotion`（`hoverWake` / `compactExpand` / `fullExpand` / `collapse`）的可打断弹簧形变与内容缩放/淡入过渡，[NotchIslandShape.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/DesignSystem/Components/NotchIslandShape.swift) 新增底部青玉光泽渐变描边与微光（严格保留 `0...safeAreaTop` `#000000` 纯光学黑），展开高度提升至 `280 pt`（`belowNeckHeight = 248`）并新增「最近暂存架（Recent Staging Shelf）」3 卡直达与 `⌘V` 粘贴入台。
+    - **Raycast**：[ClipboardHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift) 升级为**左列表 + 右实时详情检视器**双栏分栏（含高清图、代码全文可选滚动、Hex 色板卡、元信息与回填/入台操作）、醒目琥珀色已暂停横幅、`WeaveKeycapBadge`（`⌘1..⌘9` / `⏎`）与点击 `0.9s` 勾选动效。
+    - **Paste / CleanShot X / Dropover**：[WeaveContentCards.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/DesignSystem/Components/WeaveContentCards.swift) 为 `AssetTile` 增加类型感知预览井（大图 `1px` 中性内描边 + 悬停快捷拷贝/预览按钮、代码/色板竖条预览、原生文件图标与扩展名胶囊、悬停轻微浮升）；[CaptureOverlayWindows.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/CapturePlugin/CaptureOverlayWindows.swift) 增加 `0.96 -> 1.0` 出现动效与键帽提示；[FlowHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/FlowPlugin/FlowHubView.swift) 升级为纵向连接时间轴；[ToolboxHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/ArchiveConvertPlugin/ToolboxHubView.swift) 与 [FloatingPouchHost.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/StageHosts/FloatingPouchHost.swift) 增加弹簧响应拖拽区；[ShellViews.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/App/ShellViews.swift) 新增侧栏品牌头、工作席快速切换、实时数字徽标与带图标偏好设置页签。
+  - **强化织枢东方青玉特色**：从 `design/assets/` 导入 5 组双外观东方艺术资源（`bg-bamboo-empty`、`bg-celadon-empty`、`bg-ink-wash-empty`、`pattern-ruyi-cloud`、`pattern-thread-divider`）驱动 [WeaveGuidanceComponents.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/DesignSystem/Components/WeaveGuidanceComponents.swift) 空状态与关于页英雄卡，严格在「降低透明度 / 提高对比度」时自动退化隐藏；新增 [WeaveControls.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/DesignSystem/Components/WeaveControls.swift) `WeavePressableButtonStyle`（`0.97` 按压缩放）与 `FilterChipBar` 滑动青玉玻璃指示胶囊。
+- **实测结果**：[UIPolishAndAnimationTests.swift](file:///Users/willxue/will/primordialweave/WeavePivot/Tests/Unit/UIPolishAndAnimationTests.swift) 与 `verify-m0.py` 全套通过（**91/91** 单元测试、`1.975s`、**3×53** 冒烟、负向对照 `exit=1`、**0** Swift 编译器警告、中位空载 CPU `0.0781%`、RSS `167.2–197.0 MiB`）；`CREATE_ZIP=1 ./scripts/package-release.sh` 通过，Universal `arm64 + x86_64` Hardened Runtime 压缩包仅 **`8.6 MiB`**（SHA-256 `1f0253e9b66b1274744d0373a19e1f8eb395b002aeb65347b06a1908a9f35343`），0 残留进程。改动目前**未提交（Uncommitted）**，待实机目视评审。
+- **新坑 / 经验**：
+  1. **`NSWindow` `.fullSizeContentView` + `NavigationSplitView` 会导致 `NSHostingView.cacheDisplay` 稳态比对超时**：在 [ShellWindowController.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/App/ShellWindowController.swift) 为 `ShellWindow` 强加 `.fullSizeContentView` 与 `titlebarAppearsTransparent = true` 后，后台非激活窗口下 `ShellSmokeHarness.settled(_:)` 与 `hub-view-follows-language` 读得 `changedBytes = 0`；保留标准 `.titled` 窗口样式后即恢复 `69,060` 字节重绘与 53/53 全通。
+  2. **Swift 6 `lazy var` 闭包过多时显式声明属性类型**：[ApplicationController.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/App/ApplicationController.swift) `lazy var islandHost: IslandStageHost = ...` 未显式写类型名且尾随闭包引用自身方法时触发 `circular reference` 编译错误，补全 `: IslandStageHost` 即可消除。
+  3. **`WeaveColor` / `WeaveRGBA` 转换复用**：`AssetContextHint.hexColor` 携带 `WeaveRGBA` 而非 `UInt32`；在 [WeaveTokenBridge.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/DesignSystem/Tokens/WeaveTokenBridge.swift) 提取 `WeaveRGBA.swiftUIColor` 统一供给 `AssetTile` 与 `ClipboardHubView`。
+- **未执行（Not Run）**：真机交互目视评审（深/浅色空状态留白、双栏剪贴板检视器、织岛展开弹簧形变与近期暂存架、120Hz `Instruments` 轨迹、游离织囊甩动动画及四档辅助功能叠加态视觉对比）。
+
+---
+
+## 2026-11-26 UI 像素级对齐 V2.0 旗舰原型图（`PROTO-DESK-01` / `PROTO-ISL-01` / `PROTO-CLIP-01` / `PROTO-FLOW-02`）
+
+- **完成了什么**：
+  - **定制青玉侧栏取代系统默认灰框**：[ShellViews.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/App/ShellViews.swift) 用 `232 pt` 定制青玉侧栏（`HStack` + `1pt` 柔和分割线）替代系统 `NavigationSplitView { List(...) }`，消除默认系统蓝选中底与多余标题栏空隙；顶部采用圆角白底品牌徽标框 + `织枢 / WeavePivot` 排版与工作席胶囊菜单，导航项采用柔和青玉选中胶囊（`jadePrimary` 浅底 + 细描边 + `jadeDeep` 加粗文字与等宽计数徽标）。
+  - **全套设计系统组件对齐 V2.0 原型**：
+    - [WeaveControls.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/DesignSystem/Components/WeaveControls.swift)：`JadeButton` 统一为全 `Capsule()` 胶囊按钮（主操作采用明快 `#67D0B1` 青玉实底 + 深墨绿 `#0B221C` 文字，危险操作采用柔和朱红胶囊）；`FilterChipBar` 取消未选态逐个套玻璃框的视觉杂音，改为「青玉实心选中胶囊 + 无框清爽未选文字」；`WeaveKeycapBadge` 新增 `.standard` / `.onPrimary` / `.onDark` 三档对比度。
+    - [WeaveSearchAndBatch.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/DesignSystem/Components/WeaveSearchAndBatch.swift)：`WeaveSearchField` 新增 `darkObsidian: Bool` 模式（彻底消除深色织岛内浅灰玻璃雾化问题）；`BatchActionBar` 升级为全胶囊悬浮操作条。
+    - [WeaveContentCards.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/DesignSystem/Components/WeaveContentCards.swift)：重做 `AssetTile` 对齐 `PROTO-DESK-01`（大图 150pt 满幅圆角 + 左上角 `0B`/`IMG` 磨砂胶囊 + 右上角 `#67D0B1` 圆形勾选徽标；文本/文件/链接卡片配备彩色类型小胶囊 + 112pt 浅底预览井 + 42pt 原生文件图标/扩展名徽章/色板）。
+    - [WeaveIslandAndTaskComponents.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/DesignSystem/Components/WeaveIslandAndTaskComponents.swift) & [IslandStageView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/StageHosts/IslandStageView.swift)：对齐 `PROTO-ISL-01`——移除深色曜黑织岛内子磁贴的 `.weaveGlassSurface()` 消除灰白雾化，改为清透曜黑半透明卡片（`Color.white.opacity(0.065)` + 细描边）；`compactBody` 采用 `1×1` 隐藏焦点输入框保留 `SIG-03` 键入即展开，腾出空间展示 3 枚舒展胶囊（`剪贴板 ⇧⌘V`、`区域截图 ⇧⌘6`、青玉实心 `打开织台 ⇧⌘D`）；`resultBody` 升级为青玉实心 `查看` 胶囊。
+    - [WeaveGuidanceComponents.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/DesignSystem/Components/WeaveGuidanceComponents.swift)：`EmptyStateView` 对齐 `PROTO-DESK-01` B（左对齐大图标卡 + 22pt 标题 + 说明 + 主按钮，配合从左至右渐隐遮罩露出右侧东方竹影/青玉/水墨底图与右下角如意云纹）。
+    - [DeskHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/DeskPlugin/DeskHubView.swift)、[ClipboardHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift)、[CaptureHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/CapturePlugin/CaptureHubView.swift)、[FlowHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/FlowPlugin/FlowHubView.swift)、[ToolboxHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/ArchiveConvertPlugin/ToolboxHubView.swift)：统一 5 大模块 26pt 粗体标题头、单行一体「筛选 + 搜索 + 视图切换」悬浮胶囊工具条以及 `minimum: 270` 三列舒展画布网格。
+- **实测结果**：证据归档于 [docs/testing/reports/2026-11-26/proto-v2-alignment/after/](file:///Users/willxue/will/primordialweave/WeavePivot/docs/testing/reports/2026-11-26/proto-v2-alignment/after)。`verify-m0.py` 全通（**91/91** 单元测试、`2.302s`、**3×53** 冒烟、负向对照 `exit=1`、**0** Swift 编译警告、0 `--smoke` 残留）；`CREATE_ZIP=1 ./scripts/package-release.sh` 通过，Universal `arm64 + x86_64`（`minos 26.0`、Hardened Runtime）`.zip` 体积 **`8.7 MiB`**（SHA-256 `0d0eaaa24fa6affcb8fac41cf1b654b76282a9f102db61c1f42b3728e485ca89`）。所有改动目前**未提交（Uncommitted）**，待实机目视评审确认后再分批提交。
+- **新坑 / 经验**：
+  1. **深色曜黑容器内禁止再叠系统浅色 `.glassEffect()`**：在 `#0B1714` 的 `IslandObsidianSurface` 内部对子磁贴或搜索栏叠加 `.weaveGlassSurface()` 会产生浑浊发灰的雾化光环；深色织岛内部子层级应使用 `Color.white.opacity(0.065–0.10)` + 细描边，主操作使用实心 `#67D0B1` + 深墨绿文字。
+  2. **筛选条避免「盒中套盒」**：给每个未选态筛选芯片单独套玻璃边框会造成视觉杂乱；用一条统一 `Capsule()` 工具条包裹「青玉实心选中胶囊 + 无框未选文字 + 搜索框」即可精准还原 `PROTO-DESK-01` 的清透层次。
+- **未执行（Not Run）**：真机启动 Release `.app` 的实屏目视对照（浅色/深色主题下侧栏、三列素材卡片、空状态东方底图、剪贴板双栏检视器及刘海屏织岛六态实景效果）。
+
+---
+
+## 2026-11-26 首页与主控台全面重构：macOS 26 邮件三栏液态玻璃架构 × 宋式中国传统 SwiftUI 组件 × 零杂色字体收敛
+
+- **完成了什么**：
+  - **新增纯 SwiftUI 中国传统元素自定义组件库**：新增并注册 [WeaveTraditionalComponents.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/DesignSystem/Components/WeaveTraditionalComponents.swift)（`BegoniaWindowShape` 宋式海棠花窗内凹四瓣 `InsettableShape`、`BegoniaMedallion` 海棠液态玻璃徽章、`JadeCornerFrame` 宋式玉线攒边回纹折角 `Canvas`、`RuyiKnotDivider` 如意盘长织结细线分隔、`CinnabarSealBadge` 微型朱砂方章、以及赋予 `.glassEffect()` 真实光学折射层次的 `CeladonAmbientBackdrop` 天青釉曲水环纹底衬，全面联动「降低透明度 / 增加对比度」自动降级）。
+  - **参考 macOS 26 自带邮件（Mail.app）重构三栏悬浮液态玻璃首页与主控台**：
+    - **第 1 栏 · 悬浮液态玻璃信箱侧栏**（[ShellViews.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/App/ShellViews.swift)）：离边 `10 pt` 悬浮圆角液态玻璃栏（`WeaveGlassGroup` + `.weaveGlassSurface`），顶部配海棠玻璃徽章与单枚「枢」字朱砂章；「织台」参照邮件「收件箱」内嵌智能子分类（图片 / 文本 / 文件 / 链接，带实时等宽计数），以 `RuyiKnotDivider` 分隔剪贴板、截图、织流、工具箱与底部设置栏。
+    - **第 2 栏（流式列表栏 `312 pt`）+ 第 3 栏（阅读与传统舞台画布）**（[DeskHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/DeskPlugin/DeskHubView.swift)）：顶部采用悬浮液态玻璃工具岛群（信箱标题胶囊 + 分栏/画廊切换 + 搜索胶囊 `⌘F` + 快捷动作玻璃胶囊组）；默认进入邮件三栏分栏模式（`DeskStore.viewMode = .list`）——中栏在空态下提供「粘贴入台 / 区域截图 / 导入文件」海棠玻璃快速采集卡，有素材时展示邮件式双行流式条目；右栏镶嵌 `JadeCornerFrame` 玉线回纹折角，空态呈现海棠液态玻璃徽章 + 竹影渐隐主场，单选态实时呈现大图/可选代码/链接/文件阅读器与悬浮液态玻璃操作条，多选态切换为批量归整舞台；同时保留一键切换全宽网格画廊模式（`.grid`）。
+    - **全工作区同步统一**：[ClipboardHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift)、[CaptureHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/CapturePlugin/CaptureHubView.swift)、[FlowHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/FlowPlugin/FlowHubView.swift) 与 [ToolboxHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/ArchiveConvertPlugin/ToolboxHubView.swift) 全部升级为悬浮液态玻璃顶栏与三栏/双栏统一圆角层级。
+  - **严格收敛全应用字体颜色（杜绝乱加彩色文字）**：全面重构 [WeaveControls.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/DesignSystem/Components/WeaveControls.swift)、[WeaveSearchAndBatch.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/DesignSystem/Components/WeaveSearchAndBatch.swift)、[WeaveContentCards.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/DesignSystem/Components/WeaveContentCards.swift) 与 [WeaveGuidanceComponents.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/DesignSystem/Components/WeaveGuidanceComponents.swift)——剔除所有正文、侧栏、链接、分类胶囊、安静按钮与状态标签上的绿色（`jadeDeep`）、蓝色（`stateInfo`）及自定义墨绿文字，严格统一为系统自适应 `Color.primary`（标题/正文/按钮）与 `Color.secondary`（时间/体积/计数/说明）；`JadeButton` 默认采用原生液态玻璃胶囊（`.primary` 仅对玻璃底做极克制青玉微染，字色保持纯净 `Color.primary`）。
+- **实测结果**：证据归档于 [docs/testing/reports/2026-11-26/mail-liquid-glass-traditional/after/](file:///Users/willxue/will/primordialweave/WeavePivot/docs/testing/reports/2026-11-26/mail-liquid-glass-traditional/after)。`verify-m0.py` 全通（**91/91** 单元测试、`2.106s`、**3×53** 原生冒烟、负向对照 `exit=1`、**0** Swift 编译警告、0 `--smoke` 残留）；`CREATE_ZIP=1 ./scripts/package-release.sh` 通过，Universal `arm64 + x86_64`（`minos 26.0`、Hardened Runtime）`.zip` 体积 **`9.0 MiB`**（SHA-256 `c23fb7187f929d43037614a30f124353cc52fb75459e0b795537282e1b798a0a`）。改动目前**未提交（Uncommitted）**，待实机目视评审。
+- **新坑 / 经验**：
+  1. **Liquid Glass 背后不能是纯平死白/纯黑单色底**：在毫无层次的纯平底色上调用 `.glassEffect()` 无法产生光学折射，视觉上与普通灰框无异；在根画布铺设极低对比度渐变与细水波纹（`CeladonAmbientBackdrop`）并将侧栏与工具栏做成离边悬浮层，液态玻璃的高光与景深折射才会真正显现。
+  2. **字体颜色克制铁律**：桌面效率工具切忌给侧栏、URL、分类徽标、次级按钮随意涂上品牌绿或链接蓝；将文字严格限制在 `Color.primary` / `Color.secondary`，把东方气质交给器型（海棠花窗、玉线折角、如意盘长结、单枚朱砂印）与液态玻璃材质，界面才能干净高级。
+- **未执行（Not Run）**：真机启动 Release `.app` 的实屏目视评审（浅色/深色模式下三栏邮件布局比例、液态玻璃折射质感、宋式自定义组件细节与织岛实景效果）。
+
+---
+
+## 2026-11-26 主窗口与高频操作实屏复核
+
+- **范围**：主窗口和设置 `CORE-01/02`，织台 `DESK-01/02`，剪贴板 `CLIP-01/02`，截图记录 `CAP-01`，织流 `FLOW-01/02`，工具箱 `ARCH-01`，织岛 `ISL-02/03`、`SIG-03`，以及 `A11Y-01`。关联 `TC-CORE-01/02`、`TC-DESK-01/02`、`TC-CLIP-01/03`、`TC-CAP-01/02`、`TC-ISL-02/06`、`TC-SIG-03`、`TC-A11Y-01/02`。下方记录实际覆盖的步骤。
+- **实屏发现**：旧版在 1024 × 640 pt 内容尺寸下左侧溢出，英文场景织席显示原始键名；用透明子视图的背景定义交互玻璃时，按钮与选中筛选的前景在实屏几乎消失。保留系统 `NavigationSplitView` 和原生选中状态，将素材、常用按钮、搜索框改为清晰实底。需要玻璃的悬浮按钮把材质修饰器施加于已定尺寸的标签。仅在空态保留竹影。
+- **交互踩坑**：侧栏 `List` 在鼠标点过之后可继续持有键盘焦点。剪贴板行单击应将焦点交给历史区域再处理方向键，Return 执行显式复制。宽图需要在 `scaledToFill` 后先限定实际图片大小再裁切。设置 `Form` 内的 `LabeledContent` 会将快捷键行合并成静态文本，实测按钮仍显示却从 AX 树消失。使用保留具名子按钮的行，实测五个录键按钮均进入 AX 树。只走冒烟重绘比较会漏掉这些问题。
+- **改动文件**：`App/{ShellViews,ShellWindowController}.swift`，`DesignSystem/Components/{WeaveControls,WeaveSearchAndBatch,WeaveContentCards,WeaveGuidanceComponents}.swift`，`Plugins/DeskPlugin/{DeskHubView,DeskStore}.swift`，`Plugins/{ClipboardPlugin/ClipboardHubView,CapturePlugin/CaptureHubView,FlowPlugin/FlowHubView,ArchiveConvertPlugin/ToolboxHubView}.swift`，`WeaveKernel/StageHosts/{IslandStageView,IslandStageHost}.swift`，`WeaveKernel/Storage/SQLiteAssetRepository.swift`，`WeavePluginKit/AssetAndFlowModels.swift`，`Resources/Localizable.xcstrings`，`Tests/Unit/TaskCaptureDeskTests.swift`。运行时文件路径相对于 `WeavePivot/`。
+- **公开 API 与数据**：使用 SwiftUI `NavigationSplitView`、`List`、`TabView`、`Form`、`FocusState`、`ScrollViewReader`、`glassEffect` 和 AppKit `NSWindow`、`NSEvent` 本地监听。截图记录按织台作用域、图片类型和已有指纹前缀查询，查询先匹配后限制 500 条，分类和搜索切换复用缓存。无权限、持久化结构、保留策略或外部文件处置变化。实屏检查使用临时 Debug 副本、内存仓库、命名粘贴板和合成内容。
+- **构建与测试**：MacBook Pro `Mac16,8`（Apple M4 Pro） · macOS 27.2.1（26B131） · Xcode 27.2（27B52）。`python3 verify-m0.py --evidence-dir .build/ui-refine/evidence` 执行 arm64 Debug 构建、XCTest、签名检查和三轮原生冒烟。92/92 单元测试与 3 × 53/53 冒烟通过，负向对照按设计退出 1。新增用例 `testCaptureHistoryIgnoresDeskFiltersAndExcludesOtherImages`。SDK 部署基线仍为 macOS 26.0。实际日志与源码摘要位于上述证据目录。
+- **实屏核验**：Computer Use 核查 1024 × 640 pt 窗口，英文浅色有数据、简中深色空态，侧栏切换、织台 `⌘F` / 无匹配、截图记录与织台文本筛选独立、剪贴板单击预览 / 方向键 / Return 复制反馈、织流预设切换、工具箱布局和设置录键取消。AX 树复核设置开关、录键按钮和主要动作名称。隔离版注入降低透明度分支观察背景纹理消失及徽章实底。
+- **未执行（Not Run）**：系统级辅助功能开关与全流程 VoiceOver、刘海实体屏六态与织岛检索滚动的实屏复核、实际区域截图 TCC 流程、跨应用拖放、macOS 26 实机与 Release 分发验证。本轮冒烟覆盖注入式窗口与状态变化。
+- **回滚**：从仓库根目录执行 `git apply -R .build/ui-refine/change.patch`，以本轮开工前已有未提交文件为基线。补丁含本轮源码、测试和本节记录。
+
+---
+
+## 2026-11-26 按系统邮件对照织台主窗口
+
+- **范围**：`CORE-01`、`DESK-01`、`A11Y-01`，覆盖 `TC-CORE-01`、`TC-DESK-01` 的视图切换、`TC-DESK-04` 的关键词筛选与 `TC-A11Y-01` 的局部键盘操作。对照本机 Mail 的窗口结构与 [Apple 的公开示例](https://support.apple.com/guide/mail/read-and-respond-to-emails-mlhlp1010/mac)。本机 Mail 分隔器在约 199.5 和 596.5 pt，本轮织台在 1024 pt 窗宽下测得约 223.5 和 623.5 pt。侧栏采用项目既有宽度范围。
+- **改动**：`WeavePivot/App/{ShellViews,ShellWindowController}.swift`、`WeavePivot/Plugins/DeskPlugin/DeskHubView.swift`、`WeavePivot/Resources/Localizable.xcstrings`。标题、动作和搜索接入原生统一标题栏。正文从带边距的卡片改为无缝三栏，素材行显示类型、时间和摘要，阅读区从顶部排列内容。网格仍从工具栏切换。
+- **实屏踩坑**：普通 `ToolbarItem` 里的标题文字会被套进圆形玻璃，`sharedBackgroundVisibility(.hidden)` 让标题回到 Mail 的裸文本层级。将列表与空态直接放进 `HSplitView` 的布局尺寸计算，搜索无结果时会把中栏压到最小。把栏尺寸定义在稳定的底层，用 `overlay` 承载列表、空态与正文，实测无匹配前后分隔器均为 623.5 pt，手动设定 554 pt 后清除查询也保持 554 pt。原生焦点环曾包住整块分栏，选中行改由系统选中色指示焦点。
+- **原生 API 与权限**：SwiftUI `NavigationSplitView`、`HSplitView`、`ToolbarItemGroup`、`ToolbarSpacer`、`searchable`、`FocusState`，AppKit `NSWindow.toolbarStyle`、`NSColor`。验证数据为内存仓库中的合成素材，未触发屏幕录制权限或修改任何真实素材。持久化与权限流程沿用现有实现。
+- **验证**：MacBook Pro `Mac16,8`（Apple M4 Pro）、macOS 27.2.1（26B131）、Xcode 27.2（27B52）。`python3 verify-m0.py --evidence-dir .build/mail-layout/evidence` 运行 macOS arm64 Debug 构建、XCTest 与原生冒烟。实屏用 1024 × 640 pt 隔离窗口检查了英文和简中、素材选中、文字与图片预览、原生工具栏搜索与取消、空结果保持栏宽、方向键和网格切换。最终分隔线经 AX 值调整成功，鼠标热区的最终实屏确认仍待补充。
+- **未执行（Not Run）**：完整 VoiceOver、系统降低透明度/减少动态效果开关联动、macOS 26 实机、外部应用拖放与 Release 分发。测试证据见 `.build/mail-layout/evidence`。
+- **回滚**：仓库根目录运行 `git apply -R .build/mail-layout/change.patch`，恢复本轮开工前的工作区内容。
+
+---
+
+## 2026-11-26 七张青玉参考图的原生布局原型
+
+- **范围**：对照 `design/` 根目录新加的织台、剪贴板、截图编辑、文件管理、织流、工具箱和设置七张图，关联既有 `CORE-01`、`DESK-01`、`CLIP-01`、`CAP-02`、`FLOW-02`、`ARCH-01`、`A11Y-01`。文件管理以视觉状态演示。布局和材质放在隔离的 [`poc/jade-workspace`](poc/jade-workspace/README.md)，适用于视觉评审，测试用例 `TC-CORE-01` 等正式门禁仍按产品实现验收。
+- **文件**：PoC 新增 `Package.swift`、`build.sh`、`README.md`、`Sources/JadeWorkspace/{JadeWorkspace,JadeComponents,JadeLandscape,JadeDeskPage,ClipboardAndFiles,WorkflowAndToolbox,SettingsAndEditor}.swift` 和本地缩放后的 `Resources/brand-mark.png`。新参考图片留在设计目录。
+- **公开 API、权限与数据**：SwiftUI `Canvas`、`glassEffect`、`GlassEffectContainer`、窗口场景与标准输入控件，AppKit `NSImage(contentsOf:)` 读取包内品牌图。全部交互数据为局部合成样例。无系统剪贴板、真实截图、网络、外部文件修改或新系统权限。低透明度与高对比走实底分支并隐藏装饰山水。样例图自身仍作为内容呈现。
+- **构建与实屏**：MacBook Pro `Mac16,8`（Apple M4 Pro）、macOS 27.2.1（26B131）、Xcode 27.2（27B52）。执行 `poc/jade-workspace/build.sh`，内部 `swift build` 编译、封装并通过 `codesign --verify --strict`。Computer Use 逐页对照七个原生布局，实测织台选择计数和查询、织流演示状态、主题切换与工具箱查询。默认原生窗口 1152 × 649 pt。素材、节点、控件和布局是实屏观察，代码绘制的插画笔触仍与原图有差异。
+- **踩坑**：SwiftPM 的包资源是普通 PNG 时，SwiftUI 的同名资源查找在此独立 App 显示为空白。用 `Bundle.module.url(forResource:withExtension:)` 获取文件再从 `NSImage` 加载后，实屏验证主标出现。侧栏宽度 120 pt 时固定横排标签的理想宽度并限制一行，避免三字入口折行。交互玻璃直接施加在控件标签上，内容卡片用实底玉色，避免二次玻璃叠层掩盖前景。
+- **未执行（Not Run）**：正式应用全套 XCTest、完整 VoiceOver、系统级降低透明度和提高对比走查、macOS 26 实机、多显示器和分发。该原型无需迁移原应用数据。回滚时移除新增的 `poc/jade-workspace/` 及本节即可。
+
+---
+
+## 2026-11-26 青玉原型统一左侧导航与移除织岛
+
+- **目标与用例**：七个页面共用一份左侧导航与同一窗口构图。织台素材区在右侧展开。根据标注图移除原型的织岛入口、弹出层、设置项、快捷键提示和演示文案。对应 `CORE-01`、`DESK-01`、`DESK-02`、`A11Y-01`，复核 `TC-CORE-01` 的导航部分、`TC-DESK-01/04` 的浏览与筛选部分及 `TC-A11Y-01` 的搜索焦点部分。
+- **变更文件**：`poc/jade-workspace/` 下的 `Sources/JadeWorkspace/{JadeWorkspace,JadeDeskPage,SettingsAndEditor,WorkflowAndToolbox}.swift`、`Sources/JadeWorkspace/Resources/Localizable.xcstrings`、`Package.swift` 与 `README.md`。新导航分组标记和更新后的截图触发提示支持简中与英文。
+- **排查所得**：上一版代码早已共用 `sidebar` 属性，但织台另有参考画布尺寸、居中缩放、侧栏宽度和横排品牌标识。实屏上整个左栏随切页位移。将页面分派收敛至右侧正文，工作区尺寸、侧栏布局和标题栏使用一套参数。设置的主题预览从主导航的页面枚举读取入口，避免预览继续展示已移除的菜单。
+- **构建和集成核验**：MacBook Pro `Mac16,8`（Apple M4 Pro），macOS 27.2.1（26B131），Xcode 27.2（27B52）。`poc/jade-workspace/build.sh` 编译并重新封装原生 `.app`，`codesign --verify --strict --verbose=2 poc/jade-workspace/.build/JadeWorkspace.app` 返回 `valid on disk` 和 `satisfies its Designated Requirement`。Computer Use 用断言核对 7/7 页面各有一组主导航、七个入口顺序一致、单一选中项、页面标题匹配和无织岛条目。对照织台与织流的 1152 × 649 pt 和 1002 × 564 pt 实屏，切页时左栏边缘和各项位置一致。核对织台选中计数、`⌘K` 聚焦、关键字筛选及清除、列表切换、设置主题预览、快捷键、任务通知入口与织流截图触发提示。
+- **公开 API、权限与无障碍**：SwiftUI `GeometryReader`、`Button`、`FocusState`、AX 容器与选中 traits、`glassEffect` 和 Foundation `String(localized:bundle:)`。AX 树可定位主导航与所选页面。按源码确认降低透明度时使用实底侧栏并关闭装饰山水。所有素材均为包内或内存合成样例，原型无需新增系统权限，操作无需访问真实文件、系统剪贴板或联网。
+- **未执行（Not Run）**：完整 VoiceOver、系统级降低透明度和提高对比开关的实屏组合、900 × 510 pt 尺寸下限、macOS 26 实机、正式应用 XCTest 与分发。正式应用的产品范围由现有 ADR 和验收用例定义。
+- **回滚**：从仓库根目录运行 `git apply -R .build/jade-sidebar/change.patch && poc/jade-workspace/build.sh`，恢复本轮开始前的原型和交接记录。
+
+---
+
+## 2026-11-26 青玉山水窗口背景与悬浮玻璃工具栏
+
+- **目标与用例**：独立青玉原型按用户提供的第一张图设置七页共用背景，参考 Mail 工具栏移除原有顶部卡片。对应 `CORE-01`、`DESK-02`、`A11Y-01`，覆盖 `TC-CORE-01` 的导航、`TC-DESK-04` 的搜索及 `TC-A11Y-01/02` 的焦点和材质降级部分。
+- **变更文件**：`poc/jade-workspace/Sources/JadeWorkspace/` 下的 `JadeWorkspace.swift`、`JadeLandscape.swift`、`JadeDeskPage.swift`、`ClipboardAndFiles.swift`、`WorkflowAndToolbox.swift`、`SettingsAndEditor.swift`、`Resources/{Localizable.xcstrings,bg-celadon-landscape-window-light.png}`，以及 `poc/jade-workspace/README.md` 和本节。
+- **实现与排查**：用户附件为 1586 × 992 px PNG，按比例填充，包内 SHA-256 与附件一致（`c98abd3e5981b1339d0f8e58a4743f2beb8c87a9a180003ce3da9eeefa5b8e10`）。一份本地 `NSImage` 同时供外壳和主题预览使用。保留内容样例的插图，清理了原来覆盖在窗口和内容面板上的装饰山水。顶部连续卡片改成页名、独立按钮胶囊与搜索胶囊。过去 `⌘K` 只能在空查询状态注册，现由常驻搜索按钮接收，并在切页时清空查询和释放焦点。截图编辑和设置原先显示搜索但未消费查询，现分别筛选标注工具、设置分类和设置项名称。
+- **真实构建及集成验证**：MacBook Pro `Mac16,8`（M4 Pro），macOS 27.2.1（26B131），Xcode 27.2（27B52）。`swift build --package-path poc/jade-workspace` 和 `poc/jade-workspace/build.sh` 成功。最终 Debug 构建用时 4.46 秒，`codesign --verify --strict --verbose=2 poc/jade-workspace/.build/JadeWorkspace.app` 返回 `valid on disk` 与 `satisfies its Designated Requirement`。Computer Use 核对 7/7 页的单一搜索框、三个悬浮按钮、紧凑页名和侧栏选中态。实屏检查 1152 × 649 pt 和 900 × 542 pt。验证 `⌘K` 聚焦、`Esc` 清空、织台素材筛选、设置匹配与空结果、截图工具筛选保留画布，以及三个按钮的独立弹出内容。最终构建复看主题预览与织台首页。
+- **公开 API、无障碍与数据**：使用 SwiftUI `glassEffect`、`GlassEffectContainer`、`FocusState`、`onKeyPress`、`popover` 与 AppKit `NSImage`。从 AX 树确认搜索标签、焦点和图标按钮名称。按源码核对降低透明度或提高对比时隐藏壁纸并使用实底胶囊。搜索仅匹配原型内存中的合成数据。图片从本地包资源加载，无新增系统权限。
+- **未执行（Not Run）**：完整 VoiceOver、系统级降低透明度或提高对比切换、900 × 510 pt 尺寸下限、macOS 26 实机、正式应用 XCTest 和发布构建。
+- **回滚**：从仓库根目录运行 `git apply -R .build/jade-floating-toolbar/change.patch && poc/jade-workspace/build.sh`，恢复本轮开始前的原型和交接记录。
+
+---
+
+## 2026-11-26 青玉原型原生双栏与窗口工具栏
+
+- **范围与用例**：七页移除详情区顶部重复页名，采用系统统一工具栏和可收展的 SwiftUI 侧栏。对应 `CORE-01`、`DESK-02`、`A11Y-01`，覆盖 `TC-CORE-01` 的导航、`TC-DESK-04` 的搜索，以及 `TC-A11Y-01` 的键盘焦点。
+- **变更文件**：`poc/jade-workspace/` 下的 `Sources/JadeWorkspace/JadeWorkspace.swift`、`Sources/JadeWorkspace/SettingsAndEditor.swift`、`Sources/JadeWorkspace/Resources/Localizable.xcstrings`、`README.md`，以及本节。
+- **实屏踩坑**：把自绘搜索框移入一项 `ToolbarItem` 后，macOS 仍将整组放在侧栏右边，单加 `ToolbarSpacer(.flexible)` 未改变位置。用 `.searchable(placement: .toolbar)` 让系统把搜索放在最右侧，搜索和操作胶囊与侧栏按钮同高。去掉整窗缩放后，详情按实际空间布局，小窗口只缩放详情区，保持系统控件的字号和点击区域。
+- **构建与集成验证**：MacBook Pro `Mac16,8`（M4 Pro），macOS 27.2.1（26B131），Xcode 27.2（27B52）。`swift build --package-path poc/jade-workspace` 与 `poc/jade-workspace/build.sh` 成功，最终 Debug 编译用时 2.06 秒。`codesign --verify --strict --verbose=2 poc/jade-workspace/.build/JadeWorkspace.app` 返回 `valid on disk` 和 `satisfies its Designated Requirement`。Computer Use 在 900 × 562 pt 窗口外框下核对 7/7 页的原生列表选中态、系统搜索框和详情。实测侧栏按钮双向切换、正文占用空出宽度、织台筛选词和选中计数跨收展保持、`⌘K` 聚焦与 `Esc` 清空。AX 中确认「显示」菜单的侧栏命令，分隔器可将宽度从 191.5 pt 调到 223.5 pt，随后恢复。
+- **公开 API、无障碍与数据**：使用 `NavigationSplitView`、`List(selection:)`、`SidebarCommands`、`windowToolbarStyle(.unified(showsTitle: false))`、`containerBackground(for: .window)`、`ToolbarItem` 和 `searchable` / `searchFocused`。AX 确认原生列表、按钮的「显示边栏／隐藏边栏」标签和搜索字段。源码核对背景和自定义按钮组在降低透明度时的实底分支，系统侧栏及搜索由 macOS 提供材质。原型读取包内壁纸和合成演示数据，零新增系统权限。
+- **未执行（Not Run）**：分隔线实际鼠标拖动未证实。完整 VoiceOver、系统级降低透明度和提高对比切换、macOS 26 实机、正式应用 XCTest 和发布构建未执行。
+- **回滚**：从仓库根目录运行 `git apply -R .build/jade-native-split/change.patch && poc/jade-workspace/build.sh`，恢复本轮开始前的青玉原型和交接记录。
+
+---
+
+## 2026-11-27 青玉侧栏延伸至原生窗口按钮
+
+- **范围与用例**　延续独立青玉原型的视觉评审，涉及 `CORE-01`、`DESK-02`、`A11Y-01`。覆盖 `TC-CORE-01` 的主导航、`TC-DESK-04` 的关键词筛选、`TC-A11Y-01` 的搜索焦点。正式产品仍按 ADR-014 验收。
+- **文件**　`poc/jade-workspace/` 下的 `Sources/JadeWorkspace/{JadeWorkspace.swift,SettingsAndEditor.swift,Resources/Localizable.xcstrings}`、`Package.swift`、`Tests/JadeWorkspaceTests/WorkspaceSidebarTests.swift`、`README.md`，以及本节。
+- **窗口与预览**　七页共用宽 120 pt 的固定侧栏。山水与侧栏底板在 `containerBackground(for: .window)` 中绘制，左、上、下各留 8 pt。品牌和导航排在标题栏安全区下方，设置固定在底部。装饰层关闭命中和无障碍朗读，窗口继续使用 AppKit 标准的关闭、最小化和缩放按钮。设置缩略预览同步了这一层级与包内品牌标识。
+- **工具栏与踩坑**　`searchable(placement: .toolbar)` 会在搜索前插入弹性空间；再在按钮前放同类间隔会把按钮推到窗口中部。统一工具栏改用一处弹性间隔、三个原生按钮、一个固定间隔和一个 `NSSearchField`。跨工具栏宿主使用 SwiftUI 焦点时，实机出现了快捷键未把输入送入文本框的情况。快捷键现在交给所属 `NSWindow.makeFirstResponder` 聚焦实际字段，搜索清除使用系统控件。复验了 `⌘K`、`⌘F`、`Esc`、织台的 ZIP 筛选、切页清除查询，以及三个按钮各自的弹出内容。
+- **原生构建和测试**　MacBook Pro `Mac16,8`，Apple M4 Pro，macOS 27.2.1（26B131），Xcode 27.2（27B52）。`poc/jade-workspace/build.sh` 完成 arm64 Debug 构建和签名。`swift test --package-path poc/jade-workspace` 执行 3 项 XCTest，全部通过，0 失败、0 跳过。窗口测试在两种尺寸下实际触发七个导航按钮，确认选中态、底部设置位置和三个系统窗口按钮的边界；另检查工具栏项顺序。`codesign --verify --strict --verbose=2 poc/jade-workspace/.build/JadeWorkspace.app` 返回 `valid on disk` 和 `satisfies its Designated Requirement`。编译后的英文字符串表通过 `plutil -lint`。
+- **实屏与尺寸**　Computer Use 核对了七页的入口、标签与搜索，复看了织台和设置的通高侧栏。窗口共享期间，macOS 可能将交通灯临时显示为紫色共享指示器。为记录正常状态，隔离测试副本使用同一份视图，只追加取证任务，通过 `SCShareableContent.currentProcess`、精确窗口 ID 和 `SCScreenshotManager` 截取本进程的合成窗口。实际窗口外框为 1152 × 649 pt 和 900 × 562 pt，均为 2×。两张原始图上下两条直边的白色描边都落在距对应窗口边缘 16 px 的位置，即 8 pt。三个系统按钮的左上角以窗口左上为原点分别为 (19, 19)、(42, 19)、(65, 19) pt，每个 14 × 14 pt。原图和坐标在 [默认窗口](.build/jade-restore-sidebar/proof/desk.png)、[窄窗口](.build/jade-restore-sidebar/proof/desk-compact.png)、[几何记录](.build/jade-restore-sidebar/proof/geometry.log)。
+- **权限、数据与无障碍**　原型仅使用本地包资源与内存中的合成数据，无新增权限、联网、外部文件读写或后台任务。仅隔离测试副本包含截图代码。AX 树确认主导航、单一选中入口、三项工具栏操作与搜索字段；源码复核降低透明度或提高对比度下的实底分支。完整 VoiceOver、系统级降低透明度／增加对比度／减少动态效果实屏、macOS 26 实机、正式应用测试与发布流程均为 **未执行（Not Run）**。
+- **回滚**　在仓库根目录运行 `git apply -R .build/jade-restore-sidebar/change.patch && poc/jade-workspace/build.sh`，恢复开始还原侧栏之前的本地原型。
+
+---
+
+## 2026-11-27 青玉原型抽离液态玻璃 × 温润立体玉质自定义组件库
+
+- **目标与关联需求**　对照 `design/` 根目录七张新青玉原型图，从 `poc/jade-workspace/` 抽离统一的「液态玻璃 × 温润立体玉质（Liquid Celadon Glass）」自定义 SwiftUI 组件库并重构全部七个原型页面，消除各页面重复拼装的扁平局部控件与视觉落差。关联既有 `CORE-01`、`DESK-01/02`、`CLIP-01`、`CAP-02`、`FLOW-02`、`ARCH-01`、`A11Y-01`；正式产品仍以 `DECISIONS.md` 与 `TEST_PLAN.md` 为验收基准。
+- **抽离的组件架构（`poc/jade-workspace/Sources/JadeWorkspace/`）**：
+  - `JadeComponents.swift`：统一语义令牌 `JadePalette`（3 档蛋面翡翠玉色阶、柔青选中阶、温润白玉瓷面阶）、可打断弹簧动效 `JadeMotion`（自动响应 `accessibilityReduceMotion`）、`JadeSurfaceTier` 四层材质层级（`.shell` / `.card` / `.inset` / `.floatingGlass`）与测试可控降级环境变量 `jadeForceOpaqueFallback`。
+  - `Components/JadeSurfaces.swift`：三维蛋面玉石填充 `JadeGemSurface`（三段玉色渐变 + 顶部凸面高光穹顶 + 底部透光反光 + 方向性倒角描边 + 彩色环境投影）、温润青玉选中胶囊 `JadeSelectionLozenge`、四层材质修饰器 `.jadeSurface(_:radius:selected:hovered:)`、原生 macOS 26 液态玻璃叠玉刃修饰器 `NativeJadeGlass` 及微压反馈样式 `JadePressableStyle`。
+  - `Components/JadeControls.swift`：三维玉胶囊按钮 `JadePill`（`.prominent` / `.soft` / `.regular`）、带平滑滑动指示器的分段控件 `JadeSegmentedControl`（`.gem` / `.celadon`）、液态玻璃悬浮圆钮 `JadeCircleButton`、工具栏图标钮与胶囊组 `JadeIconButton` / `JadeIconGroup`、垂直图文动作砖 `JadeCaptionAction`、自定义浮雕玉珠滑块 `JadeSlider`（支持拖拽与 AX `increment/decrement`）、自定义三维玉开关与复选框 `ToggleStyle.jadeSwitch` / `.jadeCheckbox`、自定义青玉胶囊下拉菜单 `JadeDropdown`。
+  - `Components/JadeDisplayComponents.swift`：雕玉图标徽章 `JadeGlyph`、三维玉珠勾选徽标 `JadeCheckBadge`、翡翠竖柱分节标题 `JadeSectionHeader`、统一可选行 `JadeSelectableRow`、液态玻璃悬浮操作条 `JadeFloatingBar`、元数据行 `JadeDetailRow`、标签胶囊 `JadeTagPill`、状态胶囊 `JadeStatusPill`、珠光色板点 `JadeColorSwatch`、半透明青玉三维文件夹 `JadeFolderGlyph` 及立体文件/压缩包徽章 `JadeFileBadge` / `JadeArchiveBadge`。
+- **七页全量重构**：`JadeWorkspace.swift`、`JadeDeskPage.swift`、`ClipboardAndFiles.swift`、`WorkflowAndToolbox.swift`、`SettingsAndEditor.swift` 全部迁移至新组件库，删除各文件私有重复控件，同时 100% 保持 120 pt 通高侧栏、交通灯边界与统一工具栏契约。
+- **新踩坑 / 经验**：
+  1. **macOS 26 上 `Menu().menuStyle(.borderlessButton)` 会剥离自定义胶囊外观**：在自定义 `label` 上叠 `.jadeSurface()` 或圆角底色时，AppKit 会忽略底板并把下拉箭头翻到左侧（导致剪贴板、织流、设置页下拉胶囊退化成裸文字）。改用自定义胶囊 `Button` + `.popover(arrowEdge: .bottom)` 选项列表后，既完整保留温润玉胶囊和右置箭头，也保持原生弹出定位与 `Esc` 关闭。
+  2. **`.glassEffect()` 应施加在 `.background` 玉釉层而非直接包住前景内容**：直接对带图标/文字的视图套 `.glassEffect` 在亮色山水底上容易冲淡前景对比度，且在离屏渲染时导致前景丢失；放在 `.background` 的 `ZStack`（底层极克制白玉微透 + `shape.fill(.clear).glassEffect(...)` + 顶缘高光）后前景始终锐利清晰。
+  3. **非玻璃缩略图卡片不要放进 `GlassEffectContainer`**：截图编辑器底部胶片条若包裹在 `GlassEffectContainer` 中，系统融合渲染会雾化内部缩略图；遵循 ADR-015 仅对同级液态玻璃控件使用 `GlassEffectContainer`，密集缩略图承载栏改用 `.jadeSurface(.shell)`。
+  4. **SwiftUI 自定义 `Slider` 与 `ToggleStyle` 的 AppKit AX 行为**：带 `.accessibilityAdjustableAction` 的自定义滑块在 macOS AX 树中把 `.accessibilityValue(String)` 映射到 `accessibilityValueDescription`；自定义 `ToggleStyle` 的 AX 角色为 `.checkBox` 而非 `.button`。
+- **构建、测试与视觉自检**：MacBook Pro `Mac16,8`（Apple M4 Pro）、macOS 27.2.1（26B131）、Xcode 27.2（27B52）。`poc/jade-workspace/build.sh` 编译通过（3.72s，0 Swift 警告）；`swift test --package-path poc/jade-workspace` **9/9 通过**（6 项新增组件/无障碍/降级渲染测试 + 3 项既有侧栏与工具栏测试，0 失败，2.598s）；`codesign --verify --strict --verbose=2 poc/jade-workspace/.build/JadeWorkspace.app` 返回 `valid on disk` 与 `satisfies its Designated Requirement`。离屏渲染自检图归档于 `.build/jade-components-proof/`（含组件总览、不透明降级对照与 7 页渲染图）。
+- **权限、数据与未执行边界**：仅使用公开 SwiftUI / AppKit API 与内存合成数据，零系统权限、零联网、零外部文件改动。**未执行（Not Run）**：真机交互窗口目视评审（含活体 Metal `glassEffect` 实时背景折射、指针悬停压感与 `.popover` 弹出交互）、系统级降低透明度/提高对比度/减少动态效果开关实屏切换、完整 VoiceOver 朗读、macOS 26 实机、正式应用 `WeavePivot` 主工程集成测试与 Release 分发。
+- **回滚**：移除 `poc/jade-workspace/Sources/JadeWorkspace/Components/` 与 `poc/jade-workspace/Tests/JadeWorkspaceTests/JadeComponentsTests.swift`，还原 `poc/jade-workspace/` 下已修改的 5 个页面文件与 `JadeComponents.swift`，再运行 `poc/jade-workspace/build.sh`。
+
+### 2026-11-27 追加打磨：青玉字体层级与温润青墨字色
+
+- **现状确认**：原型采用 macOS 系统原生字体栈（中文 PingFang SC、西文/数字 SF Pro、代码 SF Mono，遵循 ADR-010 不内嵌第三方字体）。
+- **改动**：在 `JadeComponents.swift` 软化墨色层级（主字 `#1C2E2A` / 次级标签 `#3A544F` / 辅助说明 `#55706B` / 选中深玉 `#176A4F`，全浅色面满足 WCAG AA）并建立统一 `JadeTypography` 字阶（常规项回落 `.regular`/`.medium` 消除满屏粗体拥挤感，辅助说明底线由 `9.5–10.5 pt` 抬升至 `11.5 pt`，保留 `.monospacedDigit()`），同步更新组件库与全部 7 个原型页面。
+- **验证**：`poc/jade-workspace/build.sh`（0 警告）、`swift test --package-path poc/jade-workspace` **9/9 通过**、`codesign --verify --strict --verbose=2` 通过；离屏渲染自检图输出至 `.build/jade-typography-proof/`，确认无文字截断。活体真机窗口目视复核仍为 **未执行（Not Run）**。
+
+### 2026-11-27 三维圆润玉石立体感与九玉种色彩材质体系（`JadeMaterial` + `JadeStoneSurface`）
+
+- **目标**：解决按钮与选中态偏扁平、缺少抛光玉石圆润弧度与温润透光特质的问题，并按不同玉种建立完整的玉石色彩材质体系。
+- **核心设计**：
+  1. 新增 [JadeMaterials.swift](poc/jade-workspace/Sources/JadeWorkspace/Components/JadeMaterials.swift)：定义 9 种传统玉石材质 `JadeMaterial`（`muttonFatWhite` 羊脂白玉、`celadonJade` 冰种青玉、`imperialEmerald` 帝王绿翡翠、`blueWater` 晴水蓝玉、`amberHoney` 黄沁蜜玉、`roseHibiscus` 芙蓉粉玉、`lavenderViolet` 春彩紫玉、`cinnabarRed` 朱砂红玉、`obsidianInk` 玄墨玉），每种材质提供完整的 `OpticalSpec`（玉冠/玉体/倒角深边/底部透光晕/玉缘高光/透光落影/前景色/光泽度）与柔色伴生选中态 `softSelectionSpec`。
+  2. 重造 [JadeSurfaces.swift](poc/jade-workspace/Sources/JadeWorkspace/Components/JadeSurfaces.swift) 的 `JadeStoneSurface`：用 SwiftUI 原生 `.shadow(.inner(...))` 塑造上下左右圆润凸面厚度，叠加下缘次表面透光池（radial caustic glow）、柔化内缩抛光玉冠高光（blurred inset specular crown）与双层接触/透光落影；在降低透明度与高对比下自动退化为高对比实底。
+  3. 全部组件接入玉种映射：常规按钮/下拉/滑块珠钮/开关珠钮使用**羊脂白玉**，选中导航与柔色操作使用**冰种青玉**（随主色动态衍生），主操作蛋面胶囊与激活分段/开关/勾选徽标使用当前主玉种（默认**帝王绿翡翠**），压缩包使用**黄沁蜜玉**，PDF 使用**朱砂红玉**，深色图标使用**玄墨玉**；`JadeWorkspaceView` 注入 `@Environment(\.jadeAccentMaterial)`，在设置页切换 5 种玉石色彩风格时全应用组件实时联动换玉。
+- **踩坑 / 经验**：在饱和玉石（如晴水蓝玉、芙蓉粉玉、帝王绿翡翠）上用 `.plusLighter` 叠次表面透光晕时，若中心偏上或透明度过高（>0.5）会冲淡居中白色文字对比度；将透光池中心下沉至 `UnitPoint(x: 0.5, y: 1.08)` 并把饱和石峰值控制在 `0.32–0.42`，既保留玉底透光质感，又保持按钮白字清晰锐利。
+- **构建与测试**：MacBook Pro `Mac16,8` · macOS 27.2.1 · Xcode 27.2。`poc/jade-workspace/build.sh`（0 警告）、`swift test --package-path poc/jade-workspace` **10/10 通过**（新增 `testJadeMaterialSpectrumCoversAllVarietiesAndAccentChoices`）、`codesign --verify --strict --verbose=2` 通过；离屏对照图位于 `.build/jade-3d-materials-proof/`。活体真机交互窗口目视评审、系统级无障碍开关实屏切换与完整 VoiceOver 仍为 **未执行（Not Run）**。
+
+
+### 2026-11-27 琢玉图标系统重绘（84 枚自定义雕玉矢量图标，零 SF Symbols 依赖）
+
+- **目标**：重绘 `poc/jade-workspace/` 全部图标，替代通用 SF Symbols，使其与「温润青玉 × 液态玻璃」及 9 种玉石材质体系高度统一，突出抛光玉器的温润弧度、玉胎半透层次与东方器物意象。
+- **设计规格与核心实现**：
+  1. 新增设计规范 [ICON_SYSTEM.md](poc/jade-workspace/ICON_SYSTEM.md)：确立「琢玉五法」（圆润玉角、双层玉胎、左上玉冠微光、东方器物隐喻、自适应光学线宽）、3 种渲染形态（`.relief` 浮雕玉器 / `.duoJade` 双色玉胎 / `.engraved` 阴刻单色）与 9 玉种语义色彩映射规则。
+  2. 新增 `Components/JadeIconSystem.swift`、`Components/JadeIconPathsCore.swift`、`Components/JadeIconPathsTools.swift`：构建 84 枚标准 `24 × 24` 四层矢量蓝图（`body` 玉体底胎 + `accentBody` 镶玉重点 + `strokes` 玉刃刻线 + `gleam` 左上弧形高光）及原生 SwiftUI `Canvas` 渲染器 `JadeIcon`，支持随 `@Environment(\.jadeAccentMaterial)` 实时换玉，并在降低透明度 / 提高对比度下自动退化为高对比扁平玉色（移除微光与投影）。
+  3. **全量替换**：完成 `JadeControls.swift`、`JadeDisplayComponents.swift`、`JadeWorkspace.swift`、`JadeDeskPage.swift`、`ClipboardAndFiles.swift`、`WorkflowAndToolbox.swift`、`SettingsAndEditor.swift` 的全量替换；`grep -rn 'Image(systemName:' poc/jade-workspace/Sources/` 确认 **0 处 SF Symbols 残留**。
+- **验证与自检**：MacBook Pro `Mac16,8` · macOS 27.2.1（26B131）· Xcode 27.2（27B52）。新增 `testJadeIconSystemCoversAllIconsWithNonEmptyVectorBlueprintsAndRendersAtlas` 与 `JadeIconAtlasShowcaseView`；执行 `poc/jade-workspace/build.sh`（0 Swift 警告）、`swift test --package-path poc/jade-workspace`（**11/11 通过**，0 失败）、`codesign --verify --strict --verbose=2`（`valid on disk`、`satisfies its Designated Requirement`）。离屏渲染全套 84 枚图标图谱与 7 页自检图位于 `.build/jade-icon-system-proof/`（含 `icon-system-atlas.png`）。活体真机窗口目视评审、系统级无障碍开关实屏切换、完整 VoiceOver 及主工程 `WeavePivot/` 接入仍为 **未执行（Not Run）**。
+
+
+### 2026-11-27 图标系统全面升级：参考 `kubai-icons` 重绘为 91 枚液态玻璃 × 玉石 × 传统器物动态图标系统
+
+- **目标**：解决上一版线框风图标缺少实体玉石温润透光质感与生命力的问题；参考 `kubai087/kubai-icons` 的分层动态构造、外描边遮罩、物理解析与 `460 ms cubic-bezier(0.22, 1, 0.36, 1)` 悬停形变规范，以 100% 原生 Swift 6 + SwiftUI `Canvas`（Metal）将全套 91 枚图标重绘升级为融合「液态玻璃 + 温润玉质 + 中国传统器物元素」的动态图标系统。
+- **核心架构与实现**：
+  1. 新增 [JadeIconEngine.swift](poc/jade-workspace/Sources/JadeWorkspace/Components/JadeIconEngine.swift)：构建标准化 `31 × 29` 几何工具库（含宋式八瓣梅花玉璧、祥云、如意云耳、曲面前扉 `frontPiece`、海棠星、阻尼波形 `dampedWave` 等）及三层液态玉器渲染器（`.backJade` 后片实体玉胎与次表面水头光 + `.ivory` 羊脂白玉/宣纸内容 + `.frontGlass` 半透明液态玉玻璃前片、斜向折射光带与顶缘高光 + `.destinationOut` 真外描边 + `.cinnabarSeal` 朱砂红玉印点缀）。
+  2. 升级 [JadeIconSystem.swift](poc/jade-workspace/Sources/JadeWorkspace/Components/JadeIconSystem.swift) 与全量三份动态蓝图（`JadeIconPathsCore.swift`、`JadeIconPathsContent.swift`、`JadeIconPathsTools.swift`）：全部 91 枚图标均具备独立中国传统器物隐喻（青玉书匣、三叠如意玉案、宋式梅花玉璧、青玉编钟、四格博古架、三扇玉屏风、青绿山水画、线装古籍、青瓷梅瓶、盘长中国结、玉柄拂尘、玉算盘、祥云、冰裂青瓷纹、狼毫玉管笔等）与按 `progress ∈ [0, 1]` 连续插值的专属悬停动效；通过 SwiftUI `Animatable` 实现仅在 `460 ms` 过渡期渲染（静止 0% 空转 CPU）并支持任意时刻中途折返与「减少动态效果」自动静默。
+  3. **父容器悬停联动与白玉光托**：新增 `.jadeHoverTrigger()` 环境修饰器并接入 `JadeGlyph`（升级为柔和白玉光托 `size * 0.80`，避免绿色底块淹没图标）、`JadeFolderGlyph`、`JadePill`、`JadeCircleButton`、`JadeIconButton`、`JadeCaptionAction`、`JadeSegmentedControl`、`JadeSelectableRow`、`SidebarNavItem`、`WorkspaceActionButton` 及 7 页交互卡片；源码内 `Image(systemName:)` 保持 **0 处残留**。
+- **新踩坑 / 经验**：
+  1. **Swift 6.2/6.4 严格并发下 `View` 同时遵守 `Animatable` 会触发 `#ConformanceIsolation`**：由于 `View` 为 `@MainActor` 隔离而 `Animatable.animatableData` 为非隔离要求，在纯值类型内部画布结构体 `JadeAnimatedIconCanvas` 上将 `progress` 与 `animatableData` 标记为 `nonisolated` 即可零警告、无 `unsafe` 通过 Swift 6 编译且确保 SwiftUI 始终可靠发现 `Animatable` 一致性。
+  2. **多段组合斜向图形（如荧光笔笔身与斜切笔尖）必须共享同一旋转枢轴**：否则绕不同枢轴旋转会产生微小脱节；统一枢轴 `(15.5, 12.5)` 后严丝合缝。
+  3. **小尺寸圆形按钮（如 `19 pt` 节点插入 `+` 钮与 `26 pt` 撤销/重做钮）内嵌图标不应再套一层实心方框/圆币背景**：改用双交玉条（`.plus`）与立体曲弧玉带（`.undo`/`.redo`）后在 11–18 pt 小尺寸和 42 pt 放大检视下都锐利清晰。
+- **验证与自检**：MacBook Pro `Mac16,8` · macOS 27.2.1（26B131）· Xcode 27.2（27B52）。更新 [ICON_SYSTEM.md](poc/jade-workspace/ICON_SYSTEM.md) 与 [JadeComponentsTests.swift](poc/jade-workspace/Tests/JadeWorkspaceTests/JadeComponentsTests.swift)（校验 91/91 图标在 `0% / 50% / 100%` 三帧均有非空几何并渲染 `icon-system-atlas.png` + `icon-motion-frames.png` 四帧动效自检表）；`poc/jade-workspace/build.sh`（0 Swift 警告）、`swift test --package-path poc/jade-workspace`（**11/11 通过**，0 失败）、`codesign --verify --strict --verbose=2` 通过；离屏自检图与四帧动效表归档于 `.build/jade-dynamic-icons-proof/`。活体真机窗口实时悬停交互目视评审、系统级无障碍开关实屏切换、完整 VoiceOver 及主工程 `WeavePivot/` 迁入仍为 **未执行（Not Run）**。
+
+
+### 2026-11-27 修复织台右上角液态玻璃钮与底部批量工具栏前景在活体窗口不可见的问题
+
+- **根因定位**：此前为了迎合离屏 `ImageRenderer` 截图，将 `NativeJadeGlass`（[JadeSurfaces.swift](poc/jade-workspace/Sources/JadeWorkspace/Components/JadeSurfaces.swift)）中的 `.glassEffect(...)` 塞进了 `.background { ZStack { shape.fill(...); shape.fill(.clear).glassEffect(...) } }`。在 macOS 26/27 **真实活体窗口**中，`GlassEffectContainer` 会把 `.glassEffect(...)` 对应的原生 `NSGlassEffectView` / 玻璃合成层提升绘制；当 `.glassEffect` 位于 `.background` 内的空形状而非直接施加在前景 `content` 上时，液态玻璃层会覆盖并遮挡前景文字与图标，导致织台右上角三个 `JadeCircleButton` 与底部 `JadeFloatingBar` 内容全不可见。
+- **修复**：
+  1. 恢复 `NativeJadeGlass` 为 Apple 规范与既有实屏验证版本（`WeaveGlassSurface.swift` / `window-fixture`）：将 `.glassEffect(interactive ? finish.interactive() : finish, in: shape)` **直接施加在前景 `content` 上**，外加 `0.85 pt` 纯白细描边；移除 `.background` 内的 `shape.fill(.clear).glassEffect(...)`。
+  2. 严格维护单层 `GlassEffectContainer`（不嵌套）：`JadeDeskPage.controls` 仅包裹右侧 3 枚 `JadeCircleButton`，`JadeFloatingBar` 独立使用一层 `GlassEffectContainer`，`ClipboardAndFiles.swift` 独立预览圆钮使用一层 `GlassEffectContainer`。
+  3. 同步将 `JadeDeskPage.batchBar` 末尾受 macOS 26 `.borderlessButton` 影响的 `Menu` 改为原生 `Button + .popover`，并把批量动作文字调深至 `JadePalette.ink` 保证玻璃上对比度。
+- **新踩坑**：**严禁为了迎合离屏 `ImageRenderer` 而把 `.glassEffect(...)` 移入 `.background`**。`ImageRenderer` 无法执行 Metal 活体玻璃合成，它看到的「前景消失」只是离屏渲染器限制；反向规避会导致真机活体窗口反向遮挡前景。
+- **构建与测试**：MacBook Pro `Mac16,8` · macOS 27.2.1 · Xcode 27.2。`poc/jade-workspace/build.sh`（0 警告）、`swift test --package-path poc/jade-workspace` **12/12 通过**（新增 `testDeskGlassButtonsAndBatchBarExposeLiveFramesAndRenderForegroundInLiveWindow` 校验活体 `NSWindow` 1152 × 649 下右上角 3 钮与底部 5 项批量控件的 AX 树与非零几何框）、`codesign --verify --strict --verbose=2` 通过。真机实屏目视确认待维护者重新打开 `poc/jade-workspace/.build/JadeWorkspace.app` 复核（当前标记为 **未执行（Not Run）**）。
+
+
+### 2026-11-27 修复 91 枚动态玉器图标垂直偏上偏移并补齐居中几何单测
+
+- **根因**：全部 91 枚图标沿用 Kubai `viewBox="0 -2 31 29"` 的光学中心 `(15.5, 12.5)`，而 `JadeIconRenderer.render`（[JadeIconEngine.swift](poc/jade-workspace/Sources/JadeWorkspace/Components/JadeIconEngine.swift)）按 `y ∈ [0, 29]`（中心 `14.5`）计算 `offsetY`，导致每枚图标整体向上偏出 `2.0` 逻辑单位（约图标高度的 `6.5%`）。
+- **修复**：改为以画布像素中心为原点直接映射 `JadeIconGeo.center = (15.5, 12.5)`（对称逻辑跨度 `31.5` 留足外描边与悬停位移动效余量），并同步微调几何自检中偏差超过 `0.95 / 1.1` 单位的 6 枚个案（`pin`、`pinFilled`、`tag`、`broom`、`cloudSync`、`highlighter`）。
+- **验证**：`JadeComponentsTests` 新增全部 91 枚图标的 `contentBounds.midY ≈ 12.5 (±0.95)` 与 `midX ≈ 15.5 (±1.1)` 自动断言；`poc/jade-workspace/build.sh`（0 警告）、`swift test --package-path poc/jade-workspace` **12/12 通过**、`codesign --verify --strict --verbose=2` 通过；离屏居中对照图位于 `.build/jade-center-fix-proof/`。真机活体窗口目视复核仍需重新打开应用确认（**未执行（Not Run）**）。
+
+
+### 2026-11-27 织台改版为剪贴板双卡样式（展示卡 + 详情卡）并保留底部液态玻璃批量栏
+
+- **目标**：将 [JadeDeskPage.swift](poc/jade-workspace/Sources/JadeWorkspace/JadeDeskPage.swift) 重构为剪贴板右侧双卡片构图（去除左侧分类栏）：左侧 `showcaseCard`（`.jadeSurface(.shell, radius: 20)`）承载筛选下拉、列表/网格切换、排序、更多操作与按日期分组的织台素材展示（含勾选框与收藏）；右侧 `detailCard`（`.jadeSurface(.shell, radius: 20)`，宽 `36.5%`）承载当前焦点素材的放大预览、详细信息元数据行与单条操作栏；底部完整保留 `JadeFloatingBar` 液态玻璃批量操作栏（`已选择 N 项 | 复制 · 移动 · 导出 · 批量处理 · 更多批量操作`）。
+- **验证**：更新 [JadeComponentsTests.swift](poc/jade-workspace/Tests/JadeWorkspaceTests/JadeComponentsTests.swift) 活体 `NSWindow` 检查全部 10 项织台双卡与底部批量栏控件 AX 暴露与非零几何框；执行 `poc/jade-workspace/build.sh`、`swift test --package-path poc/jade-workspace` 与 `codesign --verify --strict --verbose=2`，并输出 `page-desk.png` 视觉自检图至 `.build/jade-desk-dualcard-proof/`。活体真机实屏目视复核仍为 **未执行（Not Run）**。
+
+
+### 2026-11-27 扩大初始窗口与全局界面元素比例（1380 × 840 pt 舒展桌面尺度）
+
+- **目标**：解决原 `1152 × 649 pt` 窗口与 `120 pt` 侧栏、偏紧凑的字号/按钮/行高在大屏上显得拘谨小气的问题，从原生字阶、控件尺寸、图标体量与七页容器布局全面放大约 `15%–22%`，保持 1:1 清晰 Retina 像素而非粗暴缩放拉伸。
+- **核心改动**：
+  1. **窗口与通高侧栏**（[JadeWorkspace.swift](poc/jade-workspace/Sources/JadeWorkspace/JadeWorkspace.swift)）：默认窗口扩大至 `1380 × 840 pt`（最小 `1020 × 620 pt`），`minimumDetailSize` 抬升至 `1190 × 730 pt`，通高侧栏拓宽至 `148 pt`，品牌标 `54 × 45 pt`、导航项高 `44 pt`（图标 `24 pt`）、顶栏图标 `22 pt`、搜索栏 `296 × 38 pt`。
+  2. **字阶与通用控件**（[JadeComponents.swift](poc/jade-workspace/Sources/JadeWorkspace/JadeComponents.swift)、[JadeControls.swift](poc/jade-workspace/Sources/JadeWorkspace/Components/JadeControls.swift)、[JadeDisplayComponents.swift](poc/jade-workspace/Sources/JadeWorkspace/Components/JadeDisplayComponents.swift)）：正文/列表标题提升至 `15 pt`、标签/控件 `14 pt`、辅助说明 `13 pt`、面板标题 `19 pt`；胶囊按钮默认高 `37 pt`、分段控件 `35 pt`、下拉 `33 pt`、开关 `46 × 26 pt`、复选框 `21 pt`、滑块珠钮 `19.5–21 pt`、底部悬浮栏 `56 pt`、色板玉珠 `28 pt`、元数据行高 `33 pt`。
+  3. **七页舒展重排**：解除设置页 `height: min(..., 500)` 高度封顶与文件页 `- 40` 压缩，全面放大织台双卡与批量栏、剪贴板/文件卡片与预览、织流节点（`332 × 74 pt`）、工具箱卡片（`74 pt`）与截图编辑胶片条（`106 pt`）。
+- **新踩坑 / 经验**：
+  1. **SwiftUI 链式 3 层 `.shadow(.inner(...))` 在最后一层 `opacity(0)` 时会让 `JadeStoneSurface` 在降级模式丢填充**：离屏检查 `component-showcase-fallback.png`（`jadeForceOpaqueFallback = true` / 降低透明度）时发现所有深色玉胶囊填充消失、仅剩描边导致白字不可见。将 `JadeStoneSurface` 的 `flat` 分支改为直接实色 `shape.fill(spec.isLight ? spec.crown.mix(with: spec.body, by: 0.65, in: .perceptual) : spec.body)`（不挂多余 0 透明度内阴影）后，9 种玉石与全部控件在降低透明度/高对比下均恢复锐利实底高对比。
+- **验证**：MacBook Pro `Mac16,8` · macOS 27.2.1（26B131）· Xcode 27.2（27B52）。更新 `WorkspaceSidebarTests`（覆盖 `1020 × 620` 与 `1380 × 840`）与 `JadeComponentsTests`（按 `1380 × 840` 验证活体 `NSWindow` 控件框、按 `960 × 590` 验证组件总览与降级对照，并生成 7 页离屏渲染自检图 `.build/jade-enlarged-scale-proof/`）。`poc/jade-workspace/build.sh`（2.05s，0 Swift 警告）、`swift test --package-path poc/jade-workspace` **12/12 通过**（5.051s，0 失败）、`codesign --verify --strict --verbose=2` 通过、源码内 `Image(systemName:)` 为 **0 处**。活体真机窗口实屏观感与系统级无障碍开关切换待维护者重新打开确认（**未执行（Not Run）**）。
+
+### 2026-11-27 二次放大字阶与全套动态图标视觉体量（`logicalSpan = 29.0` + 字号再上调 1–2 pt）
+
+- **根因与目标**：在 `1380 × 840 pt` 窗口内进一步增强文字与图标的可读性与分量感。排查发现 `JadeIconRenderer` 此前使用 `logicalSpan = 31.5` 映射 `viewBox="0 -2 31 29"`，导致 91 枚图标的实体墨迹仅占标称尺寸的约 67%；同时侧栏、列表、按钮和详情行的字号与图标仍有充裕空间继续抬升。
+- **核心改动**：
+  1. **图标画幅充盈度与徽章填充**（[JadeIconEngine.swift](poc/jade-workspace/Sources/JadeWorkspace/Components/JadeIconEngine.swift)、[JadeDisplayComponents.swift](poc/jade-workspace/Sources/JadeWorkspace/Components/JadeDisplayComponents.swift)）：将 `JadeIconRenderer.logicalSpan` 从 `31.5` 收紧至精确对齐 Kubai `29` 高度的 **`29.0`**（保持中心 `(15.5, 12.5)` 严格居中，所有图标天然饱满 +8.6% 且经 91 枚四帧关键帧自检无裁切），并将 `JadeGlyph` 内部图标占比由 `0.80` 提至 `0.84`。
+  2. **字阶与组件再放大**（[JadeComponents.swift](poc/jade-workspace/Sources/JadeWorkspace/JadeComponents.swift)、[JadeWorkspace.swift](poc/jade-workspace/Sources/JadeWorkspace/JadeWorkspace.swift)、[JadeControls.swift](poc/jade-workspace/Sources/JadeWorkspace/Components/JadeControls.swift)）：`JadeTypography` 整体再上调 `1–2 pt`（正文/导航/卡片标题 `15 → 16.5 pt`、标签/控件 `14 → 15.5 pt`、说明 `13 → 14 pt`、分节标题 `15.5 → 17 pt`、面板标题 `19 → 21 pt`、品牌标题 `21 → 23 pt`）；侧栏拓宽至 **`158 pt`**（导航项高 `47 pt`、图标 `27 pt`，顶栏操作图标 `25 pt`）；通用控件图标同步上调（`JadePill` `21 pt`、`JadeSegmentedControl` `20 pt`、`JadeCircleButton` `0.62×`、`JadeIconButton` `0.68×`、`JadeCaptionAction` `23/26 pt`、`JadeDetailRow` `20 pt`）。
+  3. **七页同步微调与防折行修复**：[JadeDeskPage.swift](poc/jade-workspace/Sources/JadeWorkspace/JadeDeskPage.swift)、[ClipboardAndFiles.swift](poc/jade-workspace/Sources/JadeWorkspace/ClipboardAndFiles.swift)、[WorkflowAndToolbox.swift](poc/jade-workspace/Sources/JadeWorkspace/WorkflowAndToolbox.swift)、[SettingsAndEditor.swift](poc/jade-workspace/Sources/JadeWorkspace/SettingsAndEditor.swift) 同步放大行高、预览图标、节点尺寸与批量栏（`60 pt` 高、`24 pt` 图标、`16–17 pt` 字号）；顺手修复文件页详情区「标签」遗留的 `11 pt` 字号与顶部路径胶囊「我的文件」单行锁定。
+- **验证**：MacBook Pro `Mac16,8` · macOS 27.2.1（26B131）· Xcode 27.2（27B52）。`poc/jade-workspace/build.sh`（2.86s，0 Swift 警告）、`JADE_RENDER_PROOF_DIR="$PWD/.build/jade-larger-font-icon-proof" swift test --package-path poc/jade-workspace` **12/12 通过**（3.816s，0 失败）、`codesign --verify --strict --verbose=2` 通过、`Image(systemName:)` 残留 **0 处**；目视逐页确认 7 张 `1380 × 840` 渲染图、组件总览与 91 枚动态图标四帧关键帧均无裁切或截断。真机桌面活体窗口观感复核仍为 **未执行（Not Run）**。
+
+### 2026-11-27 收窄织台与剪贴板右侧预览区并统一底部操作按钮样式
+
+- **改动**：
+  1. **收窄右侧预览区**：[JadeDeskPage.swift](poc/jade-workspace/Sources/JadeWorkspace/JadeDeskPage.swift) 右侧详情卡由 `0.365` 收窄至 **`0.310`**（`~370 pt`）；[ClipboardAndFiles.swift](poc/jade-workspace/Sources/JadeWorkspace/ClipboardAndFiles.swift) 剪贴板右侧检视区由 `0.340` 收窄至 **`0.292`**（`~349 pt`）、左侧分类栏微调为 `0.228`，为主展示与历史列表释放更多横向空间。
+  2. **统一底部按钮样式**：[JadeControls.swift](poc/jade-workspace/Sources/JadeWorkspace/Components/JadeControls.swift) 为 `JadeCaptionAction` 增补 `selected: Bool = false` 激活态（冰种青玉柔和高亮）；织台（`复制 · 置顶 · 收藏 · 移除 · 预览`）与剪贴板（`复制 · 置顶 · 收藏 · 删除 · 预览`）预览区底部 5 枚按钮全部统一为等宽等高（`52 pt`）的立式羊脂白玉图文砖并收入统一内凹玉槽（`.jadeSurface(.inset, radius: 14)`），消除此前绿胶囊 + 方形砖 + 小圆钮混排割裂感，与文件页检视栏操作坞保持三页视觉一致。
+- **验证**：[JadeComponentsTests.swift](poc/jade-workspace/Tests/JadeWorkspaceTests/JadeComponentsTests.swift) 扩展织台活体 `NSWindow` 检查覆盖全部 5 枚统一底部动作砖；执行 `poc/jade-workspace/build.sh`（4.43s，0 警告）、`JADE_RENDER_PROOF_DIR="$PWD/.build/jade-preview-unify-proof" swift test --package-path poc/jade-workspace` **12/12 通过**（3.776s）、`codesign --verify --strict --verbose=2` 通过、`Image(systemName:)` 残留 **0 处**，并目视核对 `.build/jade-preview-unify-proof/page-desk.png` 与 `page-clipboard.png` 无截断或拥挤。真机桌面活体窗口观感复核为 **未执行（Not Run）**。
+
+### 2026-11-27 七页全量统一多栏尺寸网格（以文件页为唯一基准 `JadeLayout`）
+
+- **目标**：消除各页面切换时的分栏跳动，按文件页的三栏尺寸建立全局唯一多栏常量 [JadeLayout](poc/jade-workspace/Sources/JadeWorkspace/JadeComponents.swift)（`leadingColumnRatio = 0.156`、`trailingColumnRatio = 0.264`、`columnSpacing = 10`）：
+  - **三栏页面**（文件、剪贴板、织流、设置、截图）：全部严格使用 `[15.6%, 自适应, 26.4%]` 与 `10 pt` 栏间距。
+  - **两栏页面**（织台、工具箱）：最右侧栏全部严格使用 `26.4%` 与 `10 pt` 栏间距。
+- **窄栏自适应微调**：
+  - 剪贴板（[ClipboardAndFiles.swift](poc/jade-workspace/Sources/JadeWorkspace/ClipboardAndFiles.swift)）与织流（[WorkflowAndToolbox.swift](poc/jade-workspace/Sources/JadeWorkspace/WorkflowAndToolbox.swift)）左栏将顶部「分组 / 新建流程」圆形按钮下移至「智能分组 / 快速创建」分节标题右侧，使顶部分段控件铺满 `15.6%` 栏宽不挤压，并收紧快速创建卡片去除冗余右箭头。
+  - 织台（[JadeDeskPage.swift](poc/jade-workspace/Sources/JadeWorkspace/JadeDeskPage.swift)）与剪贴板右栏微调标题行与 `5` 钮统一操作坞内边距，完全对齐文件页右侧检视栏。
+  - 设置页（[SettingsAndEditor.swift](poc/jade-workspace/Sources/JadeWorkspace/SettingsAndEditor.swift)）右栏将「应用图标样式」4 枚图标独立排在标题下方、收窄其余行标签宽至 `64 pt` 并为 `JadeDropdown` 增加 `minimumScaleFactor(0.85)`，确保 `系统默认（PingFang SC）` 与 `山水意境 / 纯色/渐变` 完整不截断。
+- **验证**：MacBook Pro `Mac16,8` · macOS 27.2.1（26B131）· Xcode 27.2（27B52）。`poc/jade-workspace/build.sh`（3.42s，0 Swift 警告）、`JADE_RENDER_PROOF_DIR="$PWD/.build/jade-unified-columns-proof" swift test --package-path poc/jade-workspace` **12/12 通过**（3.921s，0 失败）、`codesign --verify --strict --verbose=2` 通过、`Image(systemName:)` 残留 **0 处**；逐页目视检查 `.build/jade-unified-columns-proof/page-*.png` 全部 7 页确认栏缝像素级对齐且零截断。真机桌面活体窗口多页切换观感为 **未执行（Not Run）**。
+
+### 2026-11-27 放大并上移左上角织枢品牌标与文字
+
+- **改动**：[JadeWorkspace.swift](poc/jade-workspace/Sources/JadeWorkspace/JadeWorkspace.swift) 侧栏品牌区将 `JadeBrandMark` 由 `58 × 48` 放大并匹配 `brand-mark.png`（约 `2:1` 纵横比）调整为 **`82 × 44 pt`**（宽度放大约 41% 且消除上下多余透明留白）；品牌区顶部留白由 `.padding(.top, 22)` 收紧至 **`.padding(.top, 2)`**（位于系统统一标题栏安全区下方，与交通灯保持安全净空同时整体上移约 `28 pt`），内部垂直间距由 `4 → 2 pt`、底部留白 `14 → 12 pt`，使「织枢 / WeavePivot」紧贴 Logo 上移。
+- **验证**：MacBook Pro `Mac16,8` · macOS 27.2.1（26B131）· Xcode 27.2（27B52）。`poc/jade-workspace/build.sh`（2.42s，0 Swift 警告）、`JADE_RENDER_PROOF_DIR="$PWD/.build/jade-logo-polish-proof" swift test --package-path poc/jade-workspace` **12/12 通过**（3.939s，含交通灯位于通高侧栏内边界测试）、`codesign --verify --strict --verbose=2` 通过、`Image(systemName:)` 残留 **0 处**；已目视核对 `.build/jade-logo-polish-proof/page-desk.png`。真机桌面活体窗口实屏观感为 **未执行（Not Run）**。
+
+### 2026-11-27 青玉液态玻璃设计系统、91 枚动态玉器图标与校验全量迁入主工程 `WeavePivot/`
+
+- **目标**：将已在 `poc/jade-workspace/` 打磨定型的「温润青玉 × 液态玻璃（Liquid Celadon Glass）」9 种玉石组件库、91 枚传统器物动态图标引擎、统一多栏尺度（`1380 × 840` 窗、`158 pt` 通高侧栏 + `82 × 44` 左上角织枢标、`JadeLayout` `[15.6%, .infinity, 26.4%]` 与 `[.infinity, 26.4%]` 分栏、检视区底部统一 5 钮白玉操作坞）以及**完整图标校验与组件无障碍单测**迁入生产 Xcode 主工程 `WeavePivot/` 与 `WeavePivotTests`，同时 100% 保留全部真实业务逻辑（SQLite 仓库、`DeskStore`、`ClipboardStore`、`CaptureCoordinator`、`FlowPresetRunner`、`WorkflowOrchestrator`、`ArchiveConvertStore`、`SettingsStore`、迷雾隐匿、零拷贝外部文件保护、双语本地化与既有 16 组旧单测）。
+- **核心改动**：
+  1. **设计系统与资产晋升**：新增 `WeavePivot/Resources/Assets.xcassets/bg-celadon-landscape-window-light.imageset` 与 `brand-jade-mark.imageset`；在 `WeavePivot/DesignSystem/Jade/` 下落地 10 份核心源码（`JadeTokens.swift`、`JadeMaterials.swift`、`JadeSurfaces.swift`、`JadeControls.swift`、`JadeDisplayComponents.swift`、`JadeIconEngine.swift`、`JadeIconSystem.swift`、`JadeIconPathsCore.swift`、`JadeIconPathsContent.swift`、`JadeIconPathsTools.swift`），并同时注册到 `WeavePivot` 与 `WeavePivotTests` 两个目标；在 `JadeTokens.swift` 中为 `WeaveSystemIcon`（30 枚）与 `WeaveFeatureIcon`（8 枚）建立向 `JadeIconName` 的桥接。
+  2. **玉种偏好持久化与多语言**：`SettingsStore.swift` 为 `PersistedPreferences` 增加向后兼容的 `accentMaterialRawValue`（默认 `imperialEmerald`），`ApplicationController.swift` 接入 `accentMaterial` 状态与 `setAccentMaterial(_:)` 持久化；`Localizable.xcstrings` 增补 34 条简中/英文键值（共 268 条）。
+  3. **壳层窗口、侧栏与全部 6 个真实业务视图迁移**：
+     - [ShellWindowController.swift](WeavePivot/App/ShellWindowController.swift)：Hub 窗口升级至 `1380 × 840`（最小 `1020 × 620`），Settings 窗口升级至 `1120 × 700`（最小 `820 × 540`），改用 `NSHostingController`（`sizingOptions = []`）原生承接 `.toolbar` 统一标题栏。
+     - [ShellViews.swift](WeavePivot/App/ShellViews.swift)：`ShellHubView` 升级为 `158 pt` 通高液态玻璃侧栏（顶部 `82 × 44` `JadeBrandMark`、6 枚 `27 pt` 动态玉器导航项、底部固定设置入口）+ 统一顶栏（迷雾隐匿、工作区预设切换、关于浮层与实时搜索栏）；`ShellSettingsView` 升级为 `JadeLayout` 三栏结构（含 5 枚玉种色珠实时切换与微缩主题预览）。
+     - [DeskHubView.swift](WeavePivot/Plugins/DeskPlugin/DeskHubView.swift)（2 栏 + 保留底部 `60 pt` 液态玻璃批量栏 + 检视区统一 5 钮操作坞）、[ClipboardHubView.swift](WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift)（3 栏 + 检视区统一 5 钮操作坞 + `⌘1..9`/上下文检测/暂停采集）、[CaptureHubView.swift](WeavePivot/Plugins/CapturePlugin/CaptureHubView.swift)（3 栏 + 底部 `108 pt` 截图胶片条）、[FlowHubView.swift](WeavePivot/Plugins/FlowPlugin/FlowHubView.swift)（3 栏 + 节点点阵画布/预设中心/步骤参数与运行历史检视器）、[ToolboxHubView.swift](WeavePivot/Plugins/ArchiveConvertPlugin/ToolboxHubView.swift)（2 栏 + 安全 ZIP 校验/无损图片转换 + 右侧快捷工具与实时任务队列），所有公开 `init` 签名与业务状态 100% 保持兼容。
+  4. **图标校验与组件测试迁入主工程**：新增 [JadeDesignSystemAndIconsTests.swift](Tests/Unit/JadeDesignSystemAndIconsTests.swift) 并注册到 `WeavePivotTests`，完整迁移 91 枚动态玉器图标校验（唯一性、`0% / 35% / 50% / 70% / 100%` 五关键帧非空几何、光学居中 `midX ≈ 15.5 ± 1.1` / `midY ≈ 12.5 ± 0.95`、`logicalSpan = 29.0` 零裁切边界、2× 图鉴与 4 帧动效自检表渲染、30 系统图标 + 8 特性图标桥接校验）、9 种玉石与偏好向后兼容持久化、统一分栏常量、Reduce Motion、活体窗口控件无障碍（分段/开关/复选/滑块/下拉/统一图文砖）、标准与不透明降级双模式渲染以及 5 个真实生产 Hub 视图挂载测试。
+- **新踩坑 / 经验（极关键）**：
+  1. **macOS 27.2.1 上 `Glass.regular.tint(...)` 会导致整窗 AppKit `NSView.cacheDisplay(in:to:)` 返回全零位图**：在主工程 `--smoke` 中表现为 `hub-view-follows-language` 失败（`changedBytes: 0`）。经最小控制变量实验证实：将 `NativeJadeGlass` 中的 `Glass.regular.tint(tint)` 改为先绘制 `.background(tint, in: shape)` 再施加无染色 `.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)`，可在保留完整原生液态玻璃折射与青玉润色的同时彻底恢复 `cacheDisplay` 完整绘制（`changedBytes: 114,449` 通过）；另外 `.containerBackground(for: .window)` 也会将背景移出 `window.contentView`，需保持在 `ZStack` 内以维持 `contentView` 位图一致性。
+  2. **Debug（`-Onone`）下 18.5 MB Retina 位图逐字节 `Array` 循环超过 2 秒**：Hub 窗口扩大至 `1380 × 840 @ 2×`（18,547,200 字节）后，原 `ShellSmokeHarness.difference` 单次循环耗时约 2.6 秒导致 `settled` 2 秒窗口超时返回 `nil`。改为 `memcmp` 快路径 + 8 字节 `UInt64` 跳字等价比对（语义 100% 不变，无任何阈值放宽）后，单次比对降至 `< 1s` 且不超时。
+  3. **Xcode `WeavePivotTests` 直接编译源文件而非 `@testable import WeavePivot`**：向主工程新增设计系统或视图文件时，必须在 `project.pbxproj` 中同时加入 App 目标（`A000...0021`）与测试目标（`A000...0022`）的 `Sources` 构建阶段。
+- **构建与验证（实测环境：MacBook Pro `Mac16,8` · macOS `27.2.1 (26B131)` · Xcode `27.2 (27B52)`）**：
+  - 全量 Xcode 单测：`TEST_RUNNER_JADE_RENDER_PROOF_DIR="..." xcodebuild test -project WeavePivot.xcodeproj -scheme WeavePivot -destination 'platform=macOS'` → **`100 / 100` 通过（0 失败，4.001s）**，0 编译警告，覆盖全部 16 组既有业务单测与新增 `JadeDesignSystemAndIconsTests` 8 项校验（含全部 91 枚动态玉器图标几何与居中校验）。
+  - 主应用原生冒烟：`WeavePivot.app/Contents/MacOS/WeavePivot --smoke` → **`53 / 53` 通过（0 失败，0 跳过，`SMOKE_EXIT=0`）**，其中 `hub-view-follows-language` 重绘 `114,449` 字节通过、`settings-view-follows-language` 重绘 `225,761` 字节通过、空转第 3 样本 CPU 降至 `0.0037%`、退出清理全项通过。
+  - 离屏视觉自检图已检查：`prod-icon-system-atlas.png`（91 枚图标）、`prod-icon-motion-frames.png`（16 枚四帧关键帧）、`prod-component-showcase.png` 与 `prod-component-showcase-fallback.png`（标准与降低透明度/高对比降级态）均清晰无裁切。
+  - **未执行（Not Run）**：主工程 `WeavePivot.app` 桌面交互式活体窗口目视复核、系统设置中手动切换「减少动态效果 / 降低透明度 / VoiceOver」实屏验收、`macOS 26.x` 实机验证及 Release 归档公证。
+
+### 2026-11-27 修复主窗口侧栏包裹红绿灯并新增 `JadeBadge` 计数徽标与增强 `JadeTagPill` 标签组件
+
+- **根因**：此前 `ShellHubView` 将 `sidebar` 的液态玻璃背景挂在位于 `HStack.padding(8)` 内部的 `.background { ... .ignoresSafeArea(.container, edges: .top) }` 上；由于祖先 `HStack` 已在安全区下方加了 `8 pt` 内边距，SwiftUI 不再向上穿透顶部标题栏安全区，导致侧栏起点落在红绿灯下方。
+- **修复与新增组件**：
+  1. [ShellViews.swift](WeavePivot/App/ShellViews.swift)：将 `sidebarSurface` 提升至根 `ZStack(alignment: .leading)` 内的全窗 `.ignoresSafeArea()` 容器中（`width: 158`, `padding([.leading, .vertical], 8)`），精确形成 `(8, 8, 158, windowHeight - 16)` 的通高圆角青玉玻璃轨，完整包裹关闭/最小化/缩放三枚红绿灯同时保持 `NSView.cacheDisplay` 全像素绘制。
+  2. [JadeDisplayComponents.swift](WeavePivot/DesignSystem/Jade/JadeDisplayComponents.swift)：新增自定义计数徽标组件 **`JadeBadge`**（支持 `.subtle` 羊脂白玉、`.selected` 选中态高亮白玉描边、`.accent` 玉石主色三种样式与 `999+` 溢出格式化），并增强 **`JadeTagPill`** 支持可选图标（`icon:`）、三档强调（`.soft` / `.prominent` / `.neutral`）及可移除关闭动作（`onRemove:`）。
+  3. 全量接入 [ShellViews.swift](WeavePivot/App/ShellViews.swift) 侧栏导航项、[ClipboardHubView.swift](WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift) 分类计数、[FlowHubView.swift](WeavePivot/Plugins/FlowPlugin/FlowHubView.swift) 步骤计数与 [CaptureHubView.swift](WeavePivot/Plugins/CapturePlugin/CaptureHubView.swift) 胶片条计数。
+  4. [JadeDesignSystemAndIconsTests.swift](Tests/Unit/JadeDesignSystemAndIconsTests.swift)：新增 `testFullHeightSidebarRailWrapsTrafficLightsAtMinAndDefaultSizes`（实测验证 `1020 × 620` 与 `1380 × 840` 两尺寸下三枚系统红绿灯严格落在侧栏玻璃轨内）与 `testJadeBadgeAndTagPillFormattingAndAccessibility`。
+- **最终回归与分批入库**：`Mac16,8` · `macOS 27.2.1 (26B131)` · `Xcode 27.2 (27B52)` 下全量单测 **`102 / 102` 通过**（`3.597s`）、原生 `--smoke` **`53 / 53` 通过**、Universal Release（`generic/platform=macOS`）**0 Swift 警告**构建通过；应用产物已规范输出至 `.build/WeavePivot.app`（`codesign --verify --deep --strict` 通过，`/tmp` 临时缓存已清除）。2026-11-26～2026-11-27 全部增量已按「设计原型与 PoC 归档 → 青玉设计系统与 91 枚动态图标 → 内核/插件视图迁移 → 壳层/工程/测试与文档」分 4 批提交至本地分支 `codex/poc-notch-window`（**未推送远端**）。

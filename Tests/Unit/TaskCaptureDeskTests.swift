@@ -223,6 +223,50 @@ final class TaskCaptureDeskTests: XCTestCase {
     }
 
     @MainActor
+    func testCaptureHistoryIgnoresDeskFiltersAndExcludesOtherImages() async throws {
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
+        let deskStore = DeskStore(repository: repo, taskEngine: TaskEngine())
+        let capture = WeaveAsset(
+            kind: .image,
+            scopes: [.deskResident],
+            payloadLocation: .inlineText("Screenshot"),
+            contentFingerprint: "capture-png:test"
+        )
+        let otherImage = WeaveAsset(
+            kind: .image,
+            scopes: [.deskResident],
+            payloadLocation: .inlineText("Other image"),
+            contentFingerprint: "imported-png:test",
+            updatedAt: capture.updatedAt.addingTimeInterval(1)
+        )
+        _ = try await repo.upsert(capture, title: "Screenshot", searchText: "Screenshot")
+        _ = try await repo.upsert(otherImage, title: "Other image", searchText: "Other image")
+
+        let limited = try await repo.query(
+            AssetQuery(scope: .deskResident, kind: .image, limit: 1, contentFingerprintPrefix: "capture-png:")
+        )
+        XCTAssertEqual(limited.map(\.id), [capture.id])
+
+        await deskStore.reload()
+        XCTAssertEqual(deskStore.items.map(\.id), [otherImage.id, capture.id])
+        XCTAssertEqual(deskStore.captureItems.map(\.id), [capture.id])
+
+        await deskStore.setFilter(kind: .text)
+        XCTAssertTrue(deskStore.items.isEmpty)
+        XCTAssertEqual(deskStore.captureItems.map(\.id), [capture.id])
+
+        await deskStore.setFilter(kind: nil)
+        await deskStore.updateSearch("Other image")
+        XCTAssertEqual(deskStore.items.map(\.id), [otherImage.id])
+        XCTAssertEqual(deskStore.captureItems.map(\.id), [capture.id])
+
+        await deskStore.removeAssets(ids: [capture.id])
+        XCTAssertTrue(deskStore.captureItems.isEmpty)
+        XCTAssertEqual(deskStore.items.map(\.id), [otherImage.id])
+    }
+
+    @MainActor
     func testDeskStoreExternalNonDestructiveRelocateDragOutAndBatchExport() async throws {
         let tempDir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: tempDir) }

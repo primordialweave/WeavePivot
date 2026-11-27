@@ -9,6 +9,7 @@ final class ApplicationController: NSObject {
     private(set) var state = ShellState()
     private(set) var disabledPluginIDs: Set<String> = []
     private(set) var activeWorkspaceProfile: WorkspaceProfile?
+    private(set) var accentMaterial: JadeMaterial = .imperialEmerald
     var selectedHubTab: ShellHubSidebarTab = .desk
     let automated: Bool
     @ObservationIgnored var exitCode: Int32 = 0
@@ -111,7 +112,7 @@ final class ApplicationController: NSObject {
     )
     @ObservationIgnored private var taskStreamObserver: Task<Void, Never>?
 
-    @ObservationIgnored lazy var islandHost = IslandStageHost(
+    @ObservationIgnored lazy var islandHost: IslandStageHost = IslandStageHost(
         localize: { [weak self] key in self?.text(key) ?? key },
         onOpenHub: { [weak self] in self?.apply(.openHub) },
         onOpenSettings: { [weak self] in self?.apply(.openSettings) },
@@ -152,6 +153,21 @@ final class ApplicationController: NSObject {
         },
         onToggleMistRequested: { [weak self] enabled in
             self?.setMistEnabled(enabled)
+        },
+        onPasteToDeskRequested: { [weak self] in
+            guard let self, !self.automated else { return }
+            Task { @MainActor in
+                let added = await self.deskStore.pasteFromSystemPasteboard()
+                if let first = added.first {
+                    self.islandHost.triggerDeliberateCollect(summary: first.defaultDisplayTitle, sourcePoint: nil, sourceScreenID: nil)
+                }
+            }
+        },
+        onShelfItemClicked: { [weak self] item in
+            guard let self else { return }
+            Task { @MainActor in
+                _ = await self.clipboardStore.copyBackByID(item.id)
+            }
         }
     )
 
@@ -162,6 +178,7 @@ final class ApplicationController: NSObject {
     func launch() {
         disabledPluginIDs = settingsStore.current.disabledPluginIDs
         activeWorkspaceProfile = settingsStore.current.activeProfile
+        accentMaterial = JadeMaterial(rawValue: settingsStore.current.accentMaterialRawValue) ?? .imperialEmerald
         deskStore.copyExternalFilesOnImport = settingsStore.current.userSettings.deskCopyExternalFilesOnImport
         deskStore.setAutoRuleSuggestionsEnabled(settingsStore.current.userSettings.deskAutoRuleSuggestionsEnabled)
         let initialLanguage = settingsStore.current.language
@@ -288,6 +305,32 @@ final class ApplicationController: NSObject {
         }
     }
 
+    func syncIslandShelf() {
+        let source = !deskStore.items.isEmpty ? deskStore.items : clipboardStore.items
+        var thumbs: [String: NSImage] = [:]
+        let shelfItems = source.prefix(3).map { asset -> IslandShelfItem in
+            let idString = asset.id.uuidString
+            if let image = deskStore.thumbnails[asset.id] ?? clipboardStore.thumbnails[asset.id] {
+                thumbs[idString] = image
+            } else if asset.kind == .image {
+                deskStore.ensureThumbnail(for: asset)
+                clipboardStore.ensureThumbnail(for: asset)
+            }
+            return IslandShelfItem(
+                id: idString,
+                kind: asset.kind,
+                title: asset.defaultDisplayTitle,
+                subtitle: ClipboardStore.formattedByteCount(asset.byteCount)
+            )
+        }
+        islandHost.updateShelf(
+            items: shelfItems,
+            thumbnails: thumbs,
+            clipboardCount: clipboardStore.totalClipboardCount,
+            deskCount: deskStore.totalDeskCount
+        )
+    }
+
     func activateCorePlugins() async {
         for plugin in [deskPlugin as any WeavePlugin, flowPlugin, clipboardPlugin, capturePlugin, archiveConvertPlugin] {
             do {
@@ -361,6 +404,15 @@ final class ApplicationController: NSObject {
 
     func deactivatePluginsForTeardown() async {
         await pluginRegistry.deactivateAll()
+    }
+
+    func setAccentMaterial(_ material: JadeMaterial) {
+        accentMaterial = material
+        if !automated {
+            _ = try? settingsStore.update { prefs in
+                prefs.accentMaterialRawValue = material.rawValue
+            }
+        }
     }
 
     func setMistEnabled(_ enabled: Bool) {
@@ -440,6 +492,10 @@ final class ApplicationController: NSObject {
     private func wirePluginCallbacks() {
         clipboardStore.onSearchCatalogUpdated = { [weak self] items in
             self?.islandHost.registerSearchItems(items)
+            self?.syncIslandShelf()
+        }
+        deskStore.onItemsChanged = { [weak self] in
+            self?.syncIslandShelf()
         }
         clipboardStore.onWingClaimChanged = { [weak self] claim in
             guard let self else { return }

@@ -22,9 +22,42 @@ enum ShellSmokeHarness {
     /// Bytes that differ by more than rendering noise; nil when the two cannot be compared.
     static func difference(_ first: [UInt8]?, _ second: [UInt8]?) -> Int? {
         guard let first, let second, first.count == second.count else { return nil }
-        var count = 0
-        for index in first.indices where abs(Int(first[index]) - Int(second[index])) > 24 { count += 1 }
-        return count
+        let byteCount = first.count
+        guard byteCount > 0 else { return 0 }
+        return first.withUnsafeBytes { lhsRaw in
+            second.withUnsafeBytes { rhsRaw in
+                guard let lp = lhsRaw.baseAddress, let rp = rhsRaw.baseAddress else { return 0 }
+                if memcmp(lp, rp, byteCount) == 0 { return 0 }
+                var count = 0
+                let wordCount = byteCount / 8
+                let lw = lp.assumingMemoryBound(to: UInt64.self)
+                let rw = rp.assumingMemoryBound(to: UInt64.self)
+                let lb = lp.assumingMemoryBound(to: UInt8.self)
+                let rb = rp.assumingMemoryBound(to: UInt8.self)
+                var w = 0
+                while w < wordCount {
+                    if lw[w] != rw[w] {
+                        let base = w &* 8
+                        var j = 0
+                        while j < 8 {
+                            let a = lb[base &+ j]
+                            let b = rb[base &+ j]
+                            if (a >= b ? a &- b : b &- a) > 24 { count &+= 1 }
+                            j &+= 1
+                        }
+                    }
+                    w &+= 1
+                }
+                var tail = wordCount &* 8
+                while tail < byteCount {
+                    let a = lb[tail]
+                    let b = rb[tail]
+                    if (a >= b ? a &- b : b &- a) > 24 { count &+= 1 }
+                    tail &+= 1
+                }
+                return count
+            }
+        }
     }
     static func run(_ controller: ApplicationController) async -> Bool {
         var passed = 0; var failed = 0
@@ -152,6 +185,21 @@ enum ShellSmokeHarness {
                 && NSImage(named: NSImage.Name("brand-weavepivot-wordmark-zh")) != nil
                 && NSImage(named: NSImage.Name("brand-weavepivot-wordmark-en")) != nil
         )
+        check(
+            "ui-polish-eastern-assets-bundled",
+            ["bg-bamboo-empty", "bg-celadon-empty", "bg-ink-wash-empty", "pattern-ruyi-cloud", "pattern-thread-divider"].allSatisfy {
+                NSImage(named: NSImage.Name($0)) != nil
+            }
+        )
+        let smokeShelfItem = IslandShelfItem(id: "smoke-shelf-1", kind: .text, title: "Smoke", subtitle: "5 B")
+        controller.islandHost.updateShelf(items: [smokeShelfItem], thumbnails: [:], clipboardCount: 1, deskCount: 1)
+        check(
+            "ui-polish-island-shelf-sync",
+            controller.islandHost.recentShelfItems == [smokeShelfItem]
+                && controller.islandHost.clipboardTotalCount == 1
+                && controller.islandHost.deskTotalCount == 1
+        )
+        controller.syncIslandShelf()
         check("settings-store-ephemeral-in-smoke", controller.settingsStore.mode == .ephemeral)
         check(
             "v03-workflow-store-ephemeral-and-seeded",
