@@ -434,64 +434,11 @@ private struct ShellSidebarNavItem: View {
     }
 }
 
-private struct ShellWorkspaceSearchField: NSViewRepresentable {
-    let prompt: String
-    @Binding var text: String
-    let focusRequest: Int
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, focusRequest: focusRequest)
-    }
-
-    func makeNSView(context: Context) -> NSSearchField {
-        let field = NSSearchField()
-        field.controlSize = .large
-        field.sendsSearchStringImmediately = true
-        field.delegate = context.coordinator
-        field.target = context.coordinator
-        field.action = #selector(Coordinator.updateQuery(_:))
-        field.setAccessibilityIdentifier("workspace-search")
-        return field
-    }
-
-    func updateNSView(_ field: NSSearchField, context: Context) {
-        let coordinator = context.coordinator
-        if field.placeholderString != prompt {
-            field.placeholderString = prompt
-            field.setAccessibilityLabel(prompt)
-        }
-        if field.stringValue != text { field.stringValue = text }
-        if coordinator.focusRequest != focusRequest, let window = field.window {
-            coordinator.focusRequest = focusRequest
-            window.makeFirstResponder(field)
-        }
-    }
-
-    @MainActor
-    final class Coordinator: NSObject, NSSearchFieldDelegate {
-        let text: Binding<String>
-        var focusRequest: Int
-
-        init(text: Binding<String>, focusRequest: Int) {
-            self.text = text
-            self.focusRequest = focusRequest
-        }
-
-        func controlTextDidChange(_ notification: Notification) {
-            if let field = notification.object as? NSSearchField { updateQuery(field) }
-        }
-
-        @objc func updateQuery(_ field: NSSearchField) {
-            if text.wrappedValue != field.stringValue { text.wrappedValue = field.stringValue }
-        }
-    }
-}
-
 // MARK: - Unified 3-Column Jade Settings View (`JadeLayout`)
 
 struct ShellSettingsView: View {
     private enum TabSelection: String, CaseIterable, Hashable, Identifiable {
-        case general, clipboard, shortcuts, plugins, about
+        case general, clipboard, shortcuts, plugins, designSystem, about
 
         var id: String { rawValue }
 
@@ -501,6 +448,7 @@ struct ShellSettingsView: View {
             case .clipboard: .clipboard
             case .shortcuts: .command
             case .plugins: .toolbox
+            case .designSystem: .sketchGem
             case .about: .info
             }
         }
@@ -511,6 +459,7 @@ struct ShellSettingsView: View {
             case .clipboard: "settings.tab.clipboard"
             case .shortcuts: "settings.tab.shortcuts"
             case .plugins: "settings.tab.plugins"
+            case .designSystem: "settings.tab.designSystem"
             case .about: "settings.tab.about"
             }
         }
@@ -572,11 +521,13 @@ struct ShellSettingsView: View {
         GeometryReader { geometry in
             HStack(alignment: .top, spacing: JadeLayout.columnSpacing) {
                 navigationColumn
-                    .frame(width: geometry.size.width * JadeLayout.leadingColumnRatio)
+                    .frame(width: max(170, geometry.size.width * JadeLayout.leadingColumnRatio))
                 contentColumn
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                previewColumn
-                    .frame(width: geometry.size.width * JadeLayout.trailingColumnRatio)
+                if selectedTab != .designSystem {
+                    previewColumn
+                        .frame(width: geometry.size.width * JadeLayout.trailingColumnRatio)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
@@ -592,7 +543,8 @@ struct ShellSettingsView: View {
                     radius: 14,
                     fontSize: 15.5,
                     horizontalPadding: 9,
-                    spacing: 8
+                    spacing: 8,
+                    titleLineLimit: 2
                 ) {
                     selectedTab = tab
                 } leading: {
@@ -604,6 +556,7 @@ struct ShellSettingsView: View {
                     )
                     .frame(width: 25)
                 }
+                .accessibilityIdentifier(tab.titleKey)
             }
             Spacer(minLength: 0)
         }
@@ -613,7 +566,19 @@ struct ShellSettingsView: View {
         .jadeSurface(.shell, radius: 21)
     }
 
-    private var contentColumn: some View {
+    @ViewBuilder private var contentColumn: some View {
+        switch selectedTab {
+        case .designSystem:
+            DesignSystemSettingsPage(text: controller.text)
+        case .general: settingsPanel { generalTab }
+        case .clipboard: settingsPanel { clipboardTab }
+        case .shortcuts: settingsPanel { shortcutsTab }
+        case .plugins: settingsPanel { pluginsTab }
+        case .about: settingsPanel { aboutTab }
+        }
+    }
+
+    private func settingsPanel(@ViewBuilder content: () -> some View) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 11) {
@@ -624,13 +589,7 @@ struct ShellSettingsView: View {
                     Spacer(minLength: 0)
                 }
 
-                switch selectedTab {
-                case .general: generalTab
-                case .clipboard: clipboardTab
-                case .shortcuts: shortcutsTab
-                case .plugins: pluginsTab
-                case .about: aboutTab
-                }
+                content()
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .topLeading)

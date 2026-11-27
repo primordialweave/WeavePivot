@@ -203,6 +203,7 @@ struct JadeSelectableRow<Leading: View, Trailing: View>: View {
     var fontSize: CGFloat = 13
     var horizontalPadding: CGFloat = 10
     var spacing: CGFloat = 9
+    var titleLineLimit: Int = 1
     var raised = false
     let action: () -> Void
     let leading: Leading
@@ -216,6 +217,7 @@ struct JadeSelectableRow<Leading: View, Trailing: View>: View {
         fontSize: CGFloat = 13,
         horizontalPadding: CGFloat = 10,
         spacing: CGFloat = 9,
+        titleLineLimit: Int = 1,
         raised: Bool = false,
         action: @escaping () -> Void,
         @ViewBuilder leading: () -> Leading,
@@ -228,6 +230,7 @@ struct JadeSelectableRow<Leading: View, Trailing: View>: View {
         self.fontSize = fontSize
         self.horizontalPadding = horizontalPadding
         self.spacing = spacing
+        self.titleLineLimit = titleLineLimit
         self.raised = raised
         self.action = action
         self.leading = leading()
@@ -241,7 +244,8 @@ struct JadeSelectableRow<Leading: View, Trailing: View>: View {
                 Text(title)
                     .font(.system(size: fontSize, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? accentMaterial.softSelectionSpec.foreground : JadePalette.ink)
-                    .lineLimit(1)
+                    .lineLimit(titleLineLimit)
+                    .multilineTextAlignment(.leading)
                 Spacer(minLength: 2)
                 trailing
             }

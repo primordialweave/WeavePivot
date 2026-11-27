@@ -70,9 +70,35 @@ public enum JadeTypography {
 
 /// Interruptible motion curves that automatically collapse when Reduce Motion is enabled.
 public enum JadeMotion {
-    public static let interactive = Animation.spring(duration: 0.22, bounce: 0.16)
-    public static let selection = Animation.spring(duration: 0.26, bounce: 0.14)
-    public static let hover = Animation.easeOut(duration: 0.14)
+    enum Preset: String, CaseIterable {
+        case interactive, selection, hover
+
+        var milliseconds: Int {
+            switch self {
+            case .interactive: 220
+            case .selection: 260
+            case .hover: 140
+            }
+        }
+
+        var bounce: Double? {
+            switch self {
+            case .interactive: 0.16
+            case .selection: 0.14
+            case .hover: nil
+            }
+        }
+
+        var animation: Animation {
+            let duration = Double(milliseconds) / 1000
+            if let bounce { return .spring(duration: duration, bounce: bounce) }
+            return .easeOut(duration: duration)
+        }
+    }
+
+    public static let interactive = Preset.interactive.animation
+    public static let selection = Preset.selection.animation
+    public static let hover = Preset.hover.animation
 
     public static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation? {
         reduceMotion ? nil : animation
@@ -95,7 +121,7 @@ public enum JadeLayout {
 }
 
 /// Visual elevation tiers balancing native macOS 26 Liquid Glass with sculpted porcelain-jade clarity.
-public enum JadeSurfaceTier: Sendable {
+public enum JadeSurfaceTier: String, CaseIterable, Sendable {
     /// Translucent outer column/workspace container floating over the misty mountain wallpaper.
     case shell
     /// Crisp elevated porcelain-jade content card (asset tile, flow node, tool card, clipboard row).

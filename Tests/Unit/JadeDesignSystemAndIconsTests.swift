@@ -474,6 +474,79 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         }
     }
 
+    // MARK: - Settings design system catalog
+
+    func testSettingsDesignSystemNavigatesAndRendersCompleteCatalog() async throws {
+        var renderedKeys = Set<String>()
+        let window = makeHostWindow(
+            content: DesignSystemSettingsPage(text: { key in
+                renderedKeys.insert(key)
+                return key.components(separatedBy: ".").last?.capitalized ?? key
+            }),
+            size: NSSize(width: 620, height: 490)
+        )
+        defer { window.orderOut(nil) }
+        let host = try XCTUnwrap(window.contentView)
+
+        func selectSection(_ name: String) async throws {
+            let segment = try XCTUnwrap(elements(in: host).first { element in
+                element.accessibilityRole?() == .radioButton && element.accessibilityLabel?() == name
+            })
+            renderedKeys.removeAll()
+            _ = segment.accessibilityPerformPress?()
+            try await Task.sleep(for: .milliseconds(40))
+            host.layoutSubtreeIfNeeded()
+        }
+
+        // Visit every viewport so SwiftUI instantiates the actual lazy cells and requests
+        // their display text. This works in unhosted XCTest without desktop AX permission.
+        func assertRendered(_ expected: Set<String>) async throws {
+            let scroller = try XCTUnwrap(
+                sequence(first: [host], next: { views in
+                    let children = views.flatMap(\.subviews)
+                    return children.isEmpty ? nil : children
+                }).joined().compactMap { $0 as? NSScrollView }.first
+            )
+            let document = try XCTUnwrap(scroller.documentView)
+            let viewport = scroller.contentView.bounds.height
+            XCTAssertGreaterThan(viewport, 0)
+            var offset: CGFloat = 0
+            while !expected.isSubset(of: renderedKeys) {
+                let end = max(0, document.frame.height - viewport)
+                scroller.contentView.scroll(to: NSPoint(x: 0, y: min(offset, end)))
+                scroller.reflectScrolledClipView(scroller.contentView)
+                try await Task.sleep(for: .milliseconds(20))
+                host.layoutSubtreeIfNeeded()
+                if offset >= document.frame.height - viewport { break }
+                offset += max(1, viewport * 0.75)
+            }
+            XCTAssertEqual(expected.subtracting(renderedKeys).sorted(), [])
+        }
+
+        let fieldKinds = ["search", "text", "multiline", "switch", "checkbox", "dropdown", "segments",
+                          "filter", "slider", "color", "toolbarSearch", "tag", "count", "status", "keycap", "detail"]
+        try await assertRendered(Set(fieldKinds.map { "designSystem.field.\($0)" }))
+
+        try await selectSection("Tokens")
+        let tokenGroups = ["colors", "jadePalette", "type", "jadeType", "spacing", "radii", "layout", "motion", "surfaces"]
+        try await assertRendered(Set(tokenGroups.map { "design.tokens.\($0)" }))
+
+        try await selectSection("Materials")
+        let opticalProperties = ["crown", "body", "deepEdge", "caustic", "rimLight", "castShadow", "foreground", "luster", "isLight"]
+        try await assertRendered(Set(
+            JadeMaterial.allCases.map { "jade.material.\($0.rawValue)" }
+            + opticalProperties.map { "designSystem.optics.\($0)" }
+        ))
+
+        try await selectSection("Icons")
+        try await assertRendered(Set(
+            JadeIconName.allCases.map { "designSystem.icon.\($0.rawValue)" }
+            + WeaveFeatureIcon.allCases.map { "designSystem.feature.\($0.rawValue)" }
+            + DesignSystemBrandAsset.allCases.map { "designSystem.brand.\($0.rawValue)" }
+            + ["file", "archive", "check", "seal"].map { "designSystem.badge.\($0)" }
+        ))
+    }
+
     // MARK: - Helpers
 
     private func savePNG(_ cgImage: CGImage, to url: URL) throws {

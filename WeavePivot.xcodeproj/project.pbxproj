@@ -201,6 +201,14 @@
 		B000000000000000000000C2 /* WeaveWeftView.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000073 /* WeaveWeftView.swift */; };
 		B000000000000000000000C3 /* ClipboardPhase3Engines.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000074 /* ClipboardPhase3Engines.swift */; };
 		B000000000000000000000C4 /* ClipboardPhase3Engines.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000074 /* ClipboardPhase3Engines.swift */; };
+		B000000000000000000000C5 /* DesignSystemSettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000075 /* DesignSystemSettingsPage.swift */; };
+		B000000000000000000000C6 /* DesignSystemSettingsPage.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000075 /* DesignSystemSettingsPage.swift */; };
+		B000000000000000000000C7 /* DesignSystemTokensView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000076 /* DesignSystemTokensView.swift */; };
+		B000000000000000000000C8 /* DesignSystemTokensView.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000076 /* DesignSystemTokensView.swift */; };
+		B000000000000000000000C9 /* DesignSystemIconsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000077 /* DesignSystemIconsView.swift */; };
+		B000000000000000000000CB /* ShellWorkspaceSearchField.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000078 /* ShellWorkspaceSearchField.swift */; };
+		B000000000000000000000CA /* DesignSystemIconsView.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000077 /* DesignSystemIconsView.swift */; };
+		B000000000000000000000CC /* ShellWorkspaceSearchField.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000078 /* ShellWorkspaceSearchField.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -320,6 +328,10 @@
 		F00000000000000000000072 /* WeaveWeftHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeaveWeftHost.swift; sourceTree = "<group>"; };
 		F00000000000000000000073 /* WeaveWeftView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeaveWeftView.swift; sourceTree = "<group>"; };
 		F00000000000000000000074 /* ClipboardPhase3Engines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardPhase3Engines.swift; sourceTree = "<group>"; };
+		F00000000000000000000075 /* DesignSystemSettingsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystemSettingsPage.swift; sourceTree = "<group>"; };
+		F00000000000000000000076 /* DesignSystemTokensView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystemTokensView.swift; sourceTree = "<group>"; };
+		F00000000000000000000077 /* DesignSystemIconsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystemIconsView.swift; sourceTree = "<group>"; };
+		F00000000000000000000078 /* ShellWorkspaceSearchField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellWorkspaceSearchField.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -349,6 +361,10 @@
 				F00000000000000000000003 /* ShellWindowController.swift */,
 				F00000000000000000000004 /* ShellMenuController.swift */,
 				F00000000000000000000005 /* ShellViews.swift */,
+				F00000000000000000000075 /* DesignSystemSettingsPage.swift */,
+				F00000000000000000000076 /* DesignSystemTokensView.swift */,
+				F00000000000000000000077 /* DesignSystemIconsView.swift */,
+				F00000000000000000000078 /* ShellWorkspaceSearchField.swift */,
 				F00000000000000000000006 /* ShellL10n.swift */,
 				F00000000000000000000007 /* ShellSmokeHarness.swift */,
 				F00000000000000000000008 /* ShellProcessMetrics.swift */,
@@ -447,6 +463,10 @@
 				B00000000000000000000003 /* ShellWindowController.swift in Sources */,
 				B00000000000000000000004 /* ShellMenuController.swift in Sources */,
 				B00000000000000000000005 /* ShellViews.swift in Sources */,
+				B000000000000000000000C5 /* DesignSystemSettingsPage.swift in Sources */,
+				B000000000000000000000C7 /* DesignSystemTokensView.swift in Sources */,
+				B000000000000000000000C9 /* DesignSystemIconsView.swift in Sources */,
+				B000000000000000000000CB /* ShellWorkspaceSearchField.swift in Sources */,
 				B00000000000000000000006 /* ShellL10n.swift in Sources */,
 				B00000000000000000000007 /* ShellSmokeHarness.swift in Sources */,
 				B00000000000000000000008 /* ShellProcessMetrics.swift in Sources */,
@@ -543,6 +563,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B000000000000000000000C6 /* DesignSystemSettingsPage.swift in Test Sources */,
+				B000000000000000000000C8 /* DesignSystemTokensView.swift in Test Sources */,
+				B000000000000000000000CA /* DesignSystemIconsView.swift in Test Sources */,
+				B000000000000000000000CC /* ShellWorkspaceSearchField.swift in Test Sources */,
 				B0000000000000000000000B /* ShellState.swift in Test Sources */,
 				B0000000000000000000000C /* ShellStateTests.swift in Sources */,
 				B00000000000000000000010 /* WeaveColorTokens.swift in Test Sources */,

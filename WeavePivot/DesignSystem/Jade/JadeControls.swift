@@ -539,15 +539,24 @@ struct JadeSlider: View {
             }
             .frame(height: 22)
             .onHover { isHovered = $0 }
+            .focusable()
+            .onKeyPress(.leftArrow) {
+                adjust(by: -step)
+                return .handled
+            }
+            .onKeyPress(.rightArrow) {
+                adjust(by: step)
+                return .handled
+            }
             .accessibilityElement()
             .accessibilityLabel(label)
             .accessibilityValue(display)
             .accessibilityAdjustableAction { direction in
                 switch direction {
                 case .increment:
-                    value = min(range.upperBound, value + step)
+                    adjust(by: step)
                 case .decrement:
-                    value = max(range.lowerBound, value - step)
+                    adjust(by: -step)
                 @unknown default:
                     break
                 }
@@ -559,6 +568,10 @@ struct JadeSlider: View {
                 .lineLimit(1)
                 .frame(width: readoutWidth, alignment: .trailing)
         }
+    }
+
+    private func adjust(by delta: Double) {
+        value = min(range.upperBound, max(range.lowerBound, value + delta))
     }
 }
 
