@@ -104,6 +104,13 @@ public enum PasteboardMultiRepresentationParser {
     ]
 
     public static func parse(
+        pasteboardItem item: NSPasteboardItem,
+        maxPayloadBytes: Int = Int(UserSettings.defaultMaxSinglePayloadBytes)
+    ) -> PasteboardParseOutcome {
+        parse(item: AppKitPasteboardItemAdapter(item: item), maxPayloadBytes: maxPayloadBytes)
+    }
+
+    public static func parse(
         item: any PasteboardItemInspecting,
         maxPayloadBytes: Int = Int(UserSettings.defaultMaxSinglePayloadBytes)
     ) -> PasteboardParseOutcome {

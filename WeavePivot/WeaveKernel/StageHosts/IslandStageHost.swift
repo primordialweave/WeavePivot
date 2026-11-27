@@ -2,6 +2,21 @@ import AppKit
 import Observation
 import SwiftUI
 
+/// Lightweight recent item rendered inside the expanded Weave Island quick shelf.
+public struct IslandShelfItem: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let kind: AssetKind
+    public let title: String
+    public let subtitle: String
+
+    public init(id: String, kind: AssetKind, title: String, subtitle: String) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
+    }
+}
+
 /// Production coordinator for the Weave Island stage (ISL-01..03, SIG-01..05, SIG-07, CORE-02).
 /// Owns `IslandPanel`, unified `PointerSampler`, `GlobalShortcutManager`, `DragActivationGuard`,
 /// and accessibility/screen observers while staying strictly decoupled from feature plugins.
@@ -21,6 +36,10 @@ final class IslandStageHost {
     private(set) var focusToken: UInt64 = 0
     private(set) var localizationGeneration: UInt64 = 0
     private(set) var shortcutStatuses: [GlobalShortcutAction: ShortcutBindingStatus] = [:]
+    private(set) var recentShelfItems: [IslandShelfItem] = []
+    @ObservationIgnored private(set) var shelfThumbnails: [String: NSImage] = [:]
+    private(set) var clipboardTotalCount: Int = 0
+    private(set) var deskTotalCount: Int = 0
 
     var queryText: String = "" {
         didSet {
@@ -84,6 +103,8 @@ final class IslandStageHost {
     @ObservationIgnored private let onFilesCollected: @MainActor ([URL]) -> Void
     @ObservationIgnored private let onSearchHitExecuted: @MainActor (IslandSearchHit) -> Void
     @ObservationIgnored private let onToggleMistRequested: @MainActor (Bool) -> Void
+    @ObservationIgnored private let onPasteToDeskRequested: @MainActor () -> Void
+    @ObservationIgnored private let onShelfItemClicked: @MainActor (IslandShelfItem) -> Void
 
     init(
         haptics: any WeaveHapticsPerforming = SystemHapticsPerformer(),
@@ -93,7 +114,9 @@ final class IslandStageHost {
         onShortcutAction: @escaping @MainActor (GlobalShortcutAction) -> Void = { _ in },
         onFilesCollected: @escaping @MainActor ([URL]) -> Void = { _ in },
         onSearchHitExecuted: @escaping @MainActor (IslandSearchHit) -> Void = { _ in },
-        onToggleMistRequested: @escaping @MainActor (Bool) -> Void = { _ in }
+        onToggleMistRequested: @escaping @MainActor (Bool) -> Void = { _ in },
+        onPasteToDeskRequested: @escaping @MainActor () -> Void = {},
+        onShelfItemClicked: @escaping @MainActor (IslandShelfItem) -> Void = { _ in }
     ) {
         self.haptics = haptics
         self.localize = localize
@@ -103,6 +126,8 @@ final class IslandStageHost {
         self.onFilesCollected = onFilesCollected
         self.onSearchHitExecuted = onSearchHitExecuted
         self.onToggleMistRequested = onToggleMistRequested
+        self.onPasteToDeskRequested = onPasteToDeskRequested
+        self.onShelfItemClicked = onShelfItemClicked
         self.layout = Self.resolveLayout(state: .dormant, screen: NSScreen.main ?? NSScreen.screens.first)
         refreshAccessibilityFlags()
         rebuildCommandSearchCatalog()
@@ -118,6 +143,10 @@ final class IslandStageHost {
 
     func text(_ key: String) -> String {
         localize(key)
+    }
+
+    func shortcutHint(for action: GlobalShortcutAction) -> String? {
+        shortcutStatuses[action]?.registeredCombination?.displayString
     }
 
     /// Creates and mounts the top-edge `IslandPanel` in `dormant` state (`ignoresMouseEvents = true`).
@@ -315,6 +344,40 @@ final class IslandStageHost {
         refreshSearchHits()
     }
 
+    func updateShelf(
+        items: [IslandShelfItem],
+        thumbnails: [String: NSImage],
+        clipboardCount: Int,
+        deskCount: Int
+    ) {
+        recentShelfItems = Array(items.prefix(3))
+        shelfThumbnails = thumbnails
+        clipboardTotalCount = max(0, clipboardCount)
+        deskTotalCount = max(0, deskCount)
+    }
+
+    func requestPasteToDesk() {
+        onPasteToDeskRequested()
+    }
+
+    func selectShelfItem(_ item: IslandShelfItem) {
+        onShelfItemClicked(item)
+    }
+
+    func transitionAnimation(from previous: IslandDisplayState, to next: IslandDisplayState) -> Animation? {
+        guard previous != next else { return nil }
+        switch next {
+        case .dormant:
+            return WeaveMotion.collapse.animation(reduceMotion: reduceMotion)
+        case .awake:
+            return WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion)
+        case .compact, .result, .error:
+            return WeaveMotion.compactExpand.animation(reduceMotion: reduceMotion)
+        case .expanded:
+            return WeaveMotion.fullExpand.animation(reduceMotion: reduceMotion)
+        }
+    }
+
     func executeSearchHit(_ hit: IslandSearchHit) {
         switch hit.id {
         case "cmd.openHub":
@@ -340,7 +403,8 @@ final class IslandStageHost {
         let effects = IslandStateMachine.reduce(&context, event: event)
 
         if previousState != context.state || previousMagnet != context.isDragMagnetActive {
-            recomputeLayout(for: activeScreen())
+            let animation = transitionAnimation(from: previousState, to: context.state)
+            recomputeLayout(for: activeScreen(), animation: animation)
         }
         syncPanelWindowState(previousHoldsKey: previousHoldsKey)
 
@@ -588,7 +652,7 @@ final class IslandStageHost {
 
     private func refreshSearchHits() {
         searchHits = IslandSearchEngine.search(queryText, in: searchCatalog, mistEnabled: mistEnabled)
-        searchSelection = min(searchSelection, max(0, searchHits.count - 1))
+        moveSearchSelection(delta: 0)
     }
 
     private func rebuildCommandSearchCatalog() {
@@ -598,7 +662,7 @@ final class IslandStageHost {
                 group: .command,
                 title: text("island.command.openHub"),
                 body: "weave desk hub",
-                kindLabel: "⌘⇧D"
+                kindLabel: shortcutHint(for: .openHub) ?? ""
             ),
             IslandSearchItem(
                 id: "cmd.openSettings",
@@ -612,7 +676,7 @@ final class IslandStageHost {
                 group: .command,
                 title: text("island.command.toggleMist"),
                 body: "mist shield privacy",
-                kindLabel: "SIG-06"
+                kindLabel: shortcutHint(for: .toggleMist) ?? ""
             )
         ] + pluginCommandItems + searchCatalog.filter { $0.group != .command }
     }
@@ -710,14 +774,10 @@ final class IslandStageHost {
             _ = self?.handleEscape()
         }
         panelCallbacks.onMoveSelection = { [weak self] delta in
-            guard let self else { return }
-            self.searchSession.moveSelection(delta: delta, hitCount: self.searchHits.count)
-            self.searchSelection = self.searchSession.selectedIndex
+            self?.moveSearchSelection(delta: delta)
         }
         panelCallbacks.onSubmitSelection = { [weak self] in
-            guard let self, !self.searchHits.isEmpty else { return }
-            let hit = self.searchHits[min(self.searchSelection, self.searchHits.count - 1)]
-            self.executeSearchHit(hit)
+            self?.submitCurrentSearchSelection()
         }
         panelCallbacks.onKeyFocusLost = { [weak self] in
             self?.dispatch(.keyFocusLost)
@@ -769,7 +829,7 @@ final class IslandStageHost {
             _ = manager.bind(alt, to: .toggleIsland)
         }
         self.shortcutManager = manager
-        self.shortcutStatuses = manager.statuses
+        updateShortcutStatuses(manager.statuses)
     }
 
     func applyCustomShortcuts(_ custom: [GlobalShortcutAction: KeyCombination]) {
@@ -783,14 +843,14 @@ final class IslandStageHost {
         for (action, combo) in custom {
             _ = shortcutManager.bind(combo, to: action)
         }
-        shortcutStatuses = shortcutManager.statuses
+        updateShortcutStatuses(shortcutManager.statuses)
     }
 
     @discardableResult
     func rebindShortcut(_ combination: KeyCombination?, for action: GlobalShortcutAction) -> ShortcutBindingStatus {
         guard let shortcutManager else { return .unassigned }
         let status = shortcutManager.bind(combination, to: action)
-        shortcutStatuses = shortcutManager.statuses
+        updateShortcutStatuses(shortcutManager.statuses)
         return status
     }
 
@@ -801,7 +861,13 @@ final class IslandStageHost {
            let alt = GlobalShortcutAction.toggleIsland.suggestedAlternative {
             _ = shortcutManager.bind(alt, to: .toggleIsland)
         }
-        shortcutStatuses = shortcutManager.statuses
+        updateShortcutStatuses(shortcutManager.statuses)
+    }
+
+    private func updateShortcutStatuses(_ statuses: [GlobalShortcutAction: ShortcutBindingStatus]) {
+        shortcutStatuses = statuses
+        rebuildCommandSearchCatalog()
+        refreshSearchHits()
     }
 
     private func installClickOutsideMonitorIfNeeded() {
@@ -869,13 +935,21 @@ final class IslandStageHost {
         return NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main ?? NSScreen.screens.first
     }
 
-    private func recomputeLayout(for screen: NSScreen?) {
+    private func recomputeLayout(for screen: NSScreen?, animation: Animation? = nil) {
         let nextLayout = Self.resolveLayout(state: context.state, screen: screen)
-        layout = nextLayout
+        if let animation {
+            withAnimation(animation) {
+                layout = nextLayout
+            }
+        } else {
+            layout = nextLayout
+        }
         if let screen, let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
             currentDisplayID = number.uint32Value
         }
-        panel?.setFrame(nextLayout.panelFrame, display: false)
+        if let panel, panel.frame != nextLayout.panelFrame {
+            panel.setFrame(nextLayout.panelFrame, display: false)
+        }
     }
 
     private static func resolveLayout(state: IslandDisplayState, screen: NSScreen?) -> IslandLayout {

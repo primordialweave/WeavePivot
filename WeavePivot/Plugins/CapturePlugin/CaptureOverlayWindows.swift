@@ -360,6 +360,10 @@ final class CapturePreviewPanel: NSPanel {
 }
 
 private struct CapturePreviewCardView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
+
     let output: CaptureOutput
     let localize: (String) -> String
     let onCopy: @MainActor () -> Void
@@ -378,6 +382,7 @@ private struct CapturePreviewCardView: View {
     }
 
     var body: some View {
+        let imageOutline = colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.10)
         VStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
             HStack {
                 HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
@@ -396,7 +401,7 @@ private struct CapturePreviewCardView: View {
                         .foregroundStyle(WeaveColorToken.textSecondary.color)
                         .frame(width: 24, height: 24)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
                 .accessibilityLabel(localize("component.action.cancel"))
             }
 
@@ -407,56 +412,62 @@ private struct CapturePreviewCardView: View {
                 .clipShape(RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous)
-                        .strokeBorder(WeaveColorToken.borderSoft.color, lineWidth: 1)
+                        .inset(by: 0.5)
+                        .strokeBorder(imageOutline, lineWidth: 1)
                 )
 
-            HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                JadeButton(
-                    localize("capture.action.copy"),
-                    systemIcon: .clipboardCopy,
-                    variant: .secondary,
-                    surfaceStyle: .glass,
-                    action: onCopy
-                )
-                .keyboardShortcut("c", modifiers: .command)
-                JadeButton(
-                    localize("capture.action.save"),
-                    systemIcon: .fileExport,
-                    variant: .secondary,
-                    surfaceStyle: .glass,
-                    action: onSave
-                )
-                .keyboardShortcut("s", modifiers: .command)
-                JadeButton(
-                    localize("capture.action.annotate"),
-                    systemIcon: .captureAnnotate,
-                    variant: .secondary,
-                    surfaceStyle: .glass,
-                    action: onAnnotate
-                )
-                JadeButton(
-                    localize("capture.action.ocr"),
-                    systemIcon: .captureExtractText,
-                    variant: .secondary,
-                    surfaceStyle: .glass,
-                    action: onExtractText
-                )
-                JadeButton(
-                    localize("capture.action.pin"),
-                    systemIcon: .clipboardPin,
-                    variant: .secondary,
-                    surfaceStyle: .glass,
-                    action: onPin
-                )
-                Spacer()
-                JadeButton(
-                    localize("capture.action.collect"),
-                    systemIcon: .fileImport,
-                    variant: .primary,
-                    surfaceStyle: .glass,
-                    action: onCollectToDesk
-                )
-                .keyboardShortcut(.defaultAction)
+            WeaveGlassGroup(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
+                HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
+                    JadeButton(
+                        localize("capture.action.copy"),
+                        systemIcon: .clipboardCopy,
+                        shortcutHint: "⌘C",
+                        variant: .secondary,
+                        surfaceStyle: .glass,
+                        action: onCopy
+                    )
+                    .keyboardShortcut("c", modifiers: .command)
+                    JadeButton(
+                        localize("capture.action.save"),
+                        systemIcon: .fileExport,
+                        shortcutHint: "⌘S",
+                        variant: .secondary,
+                        surfaceStyle: .glass,
+                        action: onSave
+                    )
+                    .keyboardShortcut("s", modifiers: .command)
+                    JadeButton(
+                        localize("capture.action.annotate"),
+                        systemIcon: .captureAnnotate,
+                        variant: .secondary,
+                        surfaceStyle: .glass,
+                        action: onAnnotate
+                    )
+                    JadeButton(
+                        localize("capture.action.ocr"),
+                        systemIcon: .captureExtractText,
+                        variant: .secondary,
+                        surfaceStyle: .glass,
+                        action: onExtractText
+                    )
+                    JadeButton(
+                        localize("capture.action.pin"),
+                        systemIcon: .clipboardPin,
+                        variant: .secondary,
+                        surfaceStyle: .glass,
+                        action: onPin
+                    )
+                    Spacer()
+                    JadeButton(
+                        localize("capture.action.collect"),
+                        systemIcon: .fileImport,
+                        shortcutHint: "⏎",
+                        variant: .primary,
+                        surfaceStyle: .glass,
+                        action: onCollectToDesk
+                    )
+                    .keyboardShortcut(.defaultAction)
+                }
             }
         }
         .padding(CGFloat(WeaveSpacing.md.rawValue))
@@ -466,6 +477,17 @@ private struct CapturePreviewCardView: View {
             tinted: false,
             interactive: true
         )
+        .scaleEffect(appeared ? 1.0 : 0.96)
+        .opacity(appeared ? 1.0 : 0.0)
+        .onAppear {
+            if reduceMotion {
+                appeared = true
+            } else {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    appeared = true
+                }
+            }
+        }
     }
 }
 

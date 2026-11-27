@@ -44,6 +44,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
     public var customShortcuts: [GlobalShortcutAction: KeyCombination]
     public var disabledPluginIDs: Set<String>
     public var activeProfileRawValue: String?
+    public var accentMaterialRawValue: String
 
     enum CodingKeys: String, CodingKey {
         case languageRawValue
@@ -51,6 +52,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         case customShortcuts
         case disabledPluginIDs
         case activeProfileRawValue
+        case accentMaterialRawValue
     }
 
     public init(
@@ -58,13 +60,15 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         userSettings: UserSettings = .defaults,
         customShortcuts: [GlobalShortcutAction: KeyCombination] = [:],
         disabledPluginIDs: Set<String> = [],
-        activeProfile: WorkspaceProfile? = nil
+        activeProfile: WorkspaceProfile? = nil,
+        accentMaterialRawValue: String = "imperialEmerald"
     ) {
         self.languageRawValue = language.rawValue
         self.userSettings = Self.clamped(userSettings)
         self.customShortcuts = customShortcuts
         self.disabledPluginIDs = disabledPluginIDs
         self.activeProfileRawValue = activeProfile?.rawValue
+        self.accentMaterialRawValue = accentMaterialRawValue
     }
 
     public init(from decoder: Decoder) throws {
@@ -75,6 +79,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         self.customShortcuts = try container.decodeIfPresent([GlobalShortcutAction: KeyCombination].self, forKey: .customShortcuts) ?? [:]
         self.disabledPluginIDs = try container.decodeIfPresent(Set<String>.self, forKey: .disabledPluginIDs) ?? []
         self.activeProfileRawValue = try container.decodeIfPresent(String.self, forKey: .activeProfileRawValue)
+        self.accentMaterialRawValue = try container.decodeIfPresent(String.self, forKey: .accentMaterialRawValue) ?? "imperialEmerald"
     }
 
     public var language: ShellLanguage {

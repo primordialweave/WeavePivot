@@ -258,6 +258,10 @@ public actor SQLiteAssetRepository: AssetRepository {
         if filter.pinnedOnly {
             clauses.append("a.is_pinned = 1")
         }
+        if let prefix = filter.contentFingerprintPrefix {
+            clauses.append("instr(a.content_fingerprint, ?) = 1")
+            bindings.append(.text(prefix))
+        }
 
         let trimmedQuery = filter.searchText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !trimmedQuery.isEmpty {

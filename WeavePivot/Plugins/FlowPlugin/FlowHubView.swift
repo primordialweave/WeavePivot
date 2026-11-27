@@ -6,15 +6,18 @@ public enum FlowWorkspaceMode: String, CaseIterable, Hashable, Sendable {
     case studio
 }
 
-/// V0.2–V0.3 Weave Flow Hub (`FLOW-01` Preset Center + `FLOW-02` Configurable Serial Studio).
-/// Strictly uses Liquid Glass on top mode pills and crisp solid cards on editor/inspector/history (ADR-015).
+/// V0.2–V0.3 Weave Flow Hub (`FLOW-01` Preset Center + `FLOW-02` Configurable Serial Studio)
+/// rendered in the unified 3-column Jade layout (`15.6% / .infinity / 26.4%`).
 public struct FlowHubView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var runner: FlowPresetRunner
     @Bindable var orchestrator: WorkflowOrchestrator
     let localize: (String) -> String
     let onCopyText: @MainActor (String) -> Void
 
     @State private var workspaceMode: FlowWorkspaceMode = .studio
+    @State private var inspectorTab: Int = 0
+    @State private var copiedOCRText = false
 
     public init(
         runner: FlowPresetRunner,
@@ -29,411 +32,289 @@ public struct FlowHubView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.md.rawValue)) {
-                headerBar
-                if workspaceMode == .presets {
-                    presetsContent
-                } else {
-                    studioContent
-                }
+        GeometryReader { geometry in
+            HStack(alignment: .top, spacing: JadeLayout.columnSpacing) {
+                libraryColumn
+                    .frame(width: geometry.size.width * JadeLayout.leadingColumnRatio)
+                    .frame(maxHeight: .infinity)
+
+                canvasColumn
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                inspectorColumn
+                    .frame(width: geometry.size.width * JadeLayout.trailingColumnRatio)
+                    .frame(maxHeight: .infinity)
             }
-            .padding(CGFloat(WeaveSpacing.lg.rawValue))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(WeaveColorToken.surfaceCanvas.color)
+        .foregroundStyle(JadePalette.ink)
         .task {
             runner.observeTasks()
         }
     }
 
-    private var headerBar: some View {
-        HStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-            WeaveIcons.feature(.weaveFlow)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 20, height: 20)
-                .foregroundStyle(WeaveColorToken.jadeDeep.color)
+    // MARK: - Leading Column (`15.6%`)
 
-            Text(localize("flow.sidebar.title"))
-                .font(WeaveTypography.sectionTitle.font)
-                .foregroundStyle(WeaveColorToken.textPrimary.color)
-
-            FilterChipBar(
-                items: [
-                    FilterChipItem(id: FlowWorkspaceMode.studio, title: localize("flow.mode.studio")),
-                    FilterChipItem(id: FlowWorkspaceMode.presets, title: localize("flow.mode.presets"))
-                ],
-                selection: $workspaceMode
+    private var libraryColumn: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            JadeSegmentedControl(
+                titles: [localize("flow.mode.studio"), localize("flow.mode.presets")],
+                selection: Binding(
+                    get: { workspaceMode == .studio ? 0 : 1 },
+                    set: { workspaceMode = $0 == 0 ? .studio : .presets }
+                ),
+                style: .gem,
+                height: 36,
+                fontSize: 13.5
             )
 
-            let stagedCount = workspaceMode == .studio ? orchestrator.stagedAssetIDs.count : runner.stagedAssetIDs.count
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(spacing: 3) {
+                        ForEach(orchestrator.workflows) { workflow in
+                            let selected = workspaceMode == .studio && orchestrator.selectedWorkflowID == workflow.id
+                            JadeSelectableRow(
+                                workflow.name,
+                                selected: selected,
+                                height: 42,
+                                radius: 11,
+                                fontSize: 14.5,
+                                horizontalPadding: 8,
+                                spacing: 7
+                            ) {
+                                orchestrator.selectedWorkflowID = workflow.id
+                                workspaceMode = .studio
+                            } leading: {
+                                JadeIcon(
+                                    name: .flow,
+                                    size: 21,
+                                    style: selected ? .relief : .duoJade,
+                                    useSemanticMaterial: true
+                                )
+                                .frame(width: 22)
+                            } trailing: {
+                                JadeBadge(
+                                    count: workflow.steps.count,
+                                    style: selected ? .selected : .subtle,
+                                    compact: true
+                                )
+                            }
+                        }
+                    }
+                    .padding(5)
+                    .jadeSurface(.inset, radius: 15)
+
+                    HStack(spacing: 6) {
+                        JadeSectionHeader(localize("flow.mode.presets"), showsRule: true)
+                        JadeIconButton(icon: .plus, title: localize("flow.studio.action.newWorkflow"), size: 28) {
+                            _ = orchestrator.createNewWorkflow(name: localize("flow.studio.defaultName"))
+                            workspaceMode = .studio
+                        }
+                    }
+
+                    VStack(spacing: 8) {
+                        presetQuickCard(
+                            id: .captureExtractClean,
+                            icon: .ocr,
+                            title: localize("flow.preset.captureOCR.title")
+                        )
+                        presetQuickCard(
+                            id: .batchConvertImages,
+                            icon: .convert,
+                            title: localize("flow.preset.batchConvert.title")
+                        )
+                        presetQuickCard(
+                            id: .bundleArchiveZip,
+                            icon: .archive,
+                            title: localize("flow.preset.bundleZip.title")
+                        )
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .jadeSurface(.shell, radius: 20)
+    }
+
+    private func presetQuickCard(id: FlowPresetID, icon: JadeIconName, title: String) -> some View {
+        let isSelected = workspaceMode == .presets && runner.selectedPreset == id
+        return Button {
+            runner.selectedPreset = id
+            workspaceMode = .presets
+        } label: {
+            HStack(spacing: 8) {
+                JadeGlyph(icon, size: 34)
+                Text(title)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(JadePalette.ink)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .jadeSurface(.card, radius: 14, selected: isSelected)
+        }
+        .buttonStyle(JadePressableStyle(scale: 0.98))
+        .jadeHoverTrigger()
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    // MARK: - Center Canvas Column (`.infinity`)
+
+    private var canvasColumn: some View {
+        VStack(spacing: 10) {
+            if workspaceMode == .studio {
+                studioBar
+                studioCanvas
+            } else {
+                presetsBar
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        presetsContent
+                    }
+                    .padding(4)
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+        .padding(10)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .jadeSurface(.shell, radius: 22)
+    }
+
+    private var studioBar: some View {
+        let stagedCount = orchestrator.stagedAssetIDs.count
+        return HStack(spacing: 8) {
+            JadeGlyph(.flow, size: 38)
+
+            TextField(
+                localize("flow.studio.namePlaceholder"),
+                text: Binding(
+                    get: { orchestrator.selectedWorkflow?.name ?? "" },
+                    set: { next in
+                        orchestrator.mutateSelectedWorkflow { $0.name = next }
+                    }
+                )
+            )
+            .textFieldStyle(.roundedBorder)
+            .frame(maxWidth: 210)
+
             if stagedCount > 0 {
-                StatusBadge(kind: .info, text: "\(stagedCount) \(localize("desk.selection.count"))")
-                Button(localize("component.search.clear")) {
+                JadeStatusPill(text: "\(stagedCount) \(localize("desk.selection.count"))", active: true)
+                JadeIconButton(icon: .broom, title: localize("component.search.clear"), size: 30) {
                     runner.clearStagedAssets()
                     orchestrator.clearStagedAssets()
                 }
-                .buttonStyle(.plain)
-                .font(WeaveTypography.compactLabel.font)
-                .foregroundStyle(WeaveColorToken.jadeDeep.color)
             }
 
-            Spacer()
+            Spacer(minLength: 4)
 
-            if workspaceMode == .presets {
-                JadeButton(
-                    localize("flow.action.runSelected"),
-                    systemIcon: .flowStart,
-                    variant: .primary,
-                    surfaceStyle: .glass
-                ) {
-                    Task { @MainActor in
-                        _ = await runner.runSelectedPreset()
-                    }
+            if orchestrator.workflows.count > 1, let currentID = orchestrator.selectedWorkflow?.id {
+                JadeIconButton(icon: .trash, title: localize("a11y.workflow.delete"), size: 34) {
+                    orchestrator.deleteWorkflow(id: currentID)
                 }
-                .keyboardShortcut("r", modifiers: .command)
-            } else if orchestrator.activeRun != nil {
-                JadeButton(
-                    localize("component.action.cancel"),
-                    systemIcon: .flowStop,
-                    variant: .destructive
-                ) {
-                    Task { @MainActor in
-                        await orchestrator.cancelActiveRun()
-                    }
+            }
+
+            if orchestrator.activeRun != nil {
+                JadePill(localize("component.action.cancel"), icon: .power, emphasis: .regular, height: 38, horizontalPadding: 14) {
+                    Task { await orchestrator.cancelActiveRun() }
                 }
             } else {
-                JadeButton(
+                JadePill(
                     localize("flow.studio.action.saveAndRun"),
-                    systemIcon: .flowStart,
-                    variant: .primary,
-                    surfaceStyle: .glass
+                    icon: .play,
+                    selected: true,
+                    height: 38,
+                    horizontalPadding: 14
                 ) {
-                    Task { @MainActor in
-                        _ = await orchestrator.runSelectedWorkflow()
-                    }
+                    Task { _ = await orchestrator.runSelectedWorkflow() }
                 }
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(!orchestrator.validationIssues.isEmpty || orchestrator.selectedWorkflow == nil)
             }
         }
+        .frame(minHeight: 40)
     }
 
-    // MARK: - V0.2 Presets Mode
-
-    @ViewBuilder
-    private var presetsContent: some View {
-        captureOCRPresetCard
-
-        HStack(alignment: .top, spacing: CGFloat(WeaveSpacing.md.rawValue)) {
-            batchImageConvertCard
-            bundleArchiveCard
-        }
-
-        if let error = runner.lastErrorMessage {
-            StatusBadge(kind: .warning, text: error)
-        }
-
-        taskQueueSection
-    }
-
-    private var captureOCRPresetCard: some View {
-        let isSelected = runner.selectedPreset == .captureExtractClean
-        return VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-            HStack {
-                WeaveIcons.system(.captureExtractText)
-                    .foregroundStyle(WeaveColorToken.jadeDeep.color)
-                Text(localize("flow.preset.captureOCR.title"))
-                    .font(WeaveTypography.body.font.weight(.semibold))
-                    .foregroundStyle(WeaveColorToken.textPrimary.color)
-                Spacer()
-                if let duration = runner.lastRunDurationSeconds[.captureExtractClean] {
-                    StatusBadge(kind: .succeeded, text: String(format: "%.2fs", duration))
-                }
-                JadeButton(localize("flow.action.run"), systemIcon: .flowStart, variant: .secondary) {
-                    runner.selectedPreset = .captureExtractClean
-                    Task { @MainActor in
-                        _ = await runner.runCaptureOCRPreset()
+    private var studioCanvas: some View {
+        ZStack(alignment: .top) {
+            Canvas { context, size in
+                for x in stride(from: 8.0, to: Double(size.width), by: 13) {
+                    for y in stride(from: 9.0, to: Double(size.height), by: 13) {
+                        let dot = CGRect(x: x, y: y, width: 1.2, height: 1.2)
+                        context.fill(Path(ellipseIn: dot), with: .color(JadePalette.gemMid.opacity(0.22)))
                     }
                 }
             }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
 
-            HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                stepPill(systemIcon: .captureRegion, title: localize("flow.step.image"))
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(WeaveColorToken.textSecondary.color)
-                stepPill(systemIcon: .captureExtractText, title: localize("flow.step.visionOCR"))
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(WeaveColorToken.textSecondary.color)
-                stepPill(featureIcon: .flowResults, title: localize("flow.step.cleanLineBreaks"))
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(WeaveColorToken.textSecondary.color)
-                stepPill(systemIcon: .clipboardPaste, title: localize("flow.step.pasteboard"))
-            }
-
-            if !runner.lastCleanedOCRText.isEmpty {
-                HStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-                    Text(runner.lastCleanedOCRText)
-                        .font(WeaveTypography.caption.font)
-                        .foregroundStyle(WeaveColorToken.textPrimary.color)
-                        .lineLimit(2)
-                    Spacer()
-                    JadeButton(localize("capture.action.copy"), systemIcon: .clipboardCopy, variant: .secondary) {
-                        onCopyText(runner.lastCleanedOCRText)
+            ScrollView {
+                VStack(spacing: 0) {
+                    if let firstIssue = orchestrator.validationIssues.first {
+                        HStack(spacing: 8) {
+                            JadeIcon(name: .info, size: 18, style: .relief, material: .amberHoney)
+                            Text(localize(firstIssue.localizationKey))
+                                .font(JadeTypography.caption)
+                                .foregroundStyle(JadePalette.ink)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .jadeSurface(.card, radius: 12)
+                        .padding(.bottom, 12)
                     }
-                }
-                .padding(CGFloat(WeaveSpacing.sm.rawValue))
-                .background(WeaveColorToken.surfacePanelSubtle.color, in: RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous))
-            }
-        }
-        .padding(CGFloat(WeaveSpacing.md.rawValue))
-        .weaveSolidCard(radius: .md, selected: isSelected)
-        .onTapGesture {
-            runner.selectedPreset = .captureExtractClean
-        }
-    }
 
-    private var batchImageConvertCard: some View {
-        let isSelected = runner.selectedPreset == .batchConvertImages
-        return VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-            HStack {
-                WeaveIcons.system(.capturePreview)
-                    .foregroundStyle(WeaveColorToken.jadeDeep.color)
-                Text(localize("flow.preset.batchConvert.title"))
-                    .font(WeaveTypography.body.font.weight(.semibold))
-                    .lineLimit(1)
-                Spacer()
-                if let duration = runner.lastRunDurationSeconds[.batchConvertImages] {
-                    StatusBadge(kind: .succeeded, text: String(format: "%.2fs", duration))
-                }
-            }
+                    if let workflow = orchestrator.selectedWorkflow {
+                        let displayedStepRecords: [WorkflowStepRunRecord] = orchestrator.activeRun?.workflowID == workflow.id
+                            ? (orchestrator.activeRun?.stepRecords ?? [])
+                            : (orchestrator.runHistory.first(where: { $0.workflowID == workflow.id })?.stepRecords ?? [])
 
-            HStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-                Picker("", selection: $runner.imageTargetFormat) {
-                    ForEach(ImageOutputFormat.allCases) { format in
-                        Text(format.displayName).tag(format)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 96)
+                        ForEach(Array(workflow.steps.enumerated()), id: \.element.id) { index, step in
+                            stepNodeCard(
+                                index: index,
+                                totalCount: workflow.steps.count,
+                                step: step,
+                                stepRun: displayedStepRecords.first(where: { $0.id == step.id })
+                            )
 
-                Picker("", selection: Binding(
-                    get: { runner.imageMaxDimension ?? 0 },
-                    set: { runner.imageMaxDimension = $0 == 0 ? nil : $0 }
-                )) {
-                    Text(localize("toolbox.image.originalSize")).tag(0)
-                    Text("2560 px").tag(2560)
-                    Text("1920 px").tag(1920)
-                    Text("1280 px").tag(1280)
-                }
-                .labelsHidden()
-                .frame(width: 112)
-
-                Toggle(localize("toolbox.image.stripMetadata"), isOn: $runner.stripImageMetadata)
-                    .toggleStyle(.checkbox)
-            }
-
-            HStack {
-                Spacer()
-                JadeButton(localize("flow.action.run"), systemIcon: .flowStart, variant: .secondary) {
-                    runner.selectedPreset = .batchConvertImages
-                    Task { @MainActor in
-                        _ = await runner.runBatchImageConvertPreset()
-                    }
-                }
-            }
-        }
-        .padding(CGFloat(WeaveSpacing.md.rawValue))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .weaveSolidCard(radius: .md, selected: isSelected)
-        .onTapGesture {
-            runner.selectedPreset = .batchConvertImages
-        }
-    }
-
-    private var bundleArchiveCard: some View {
-        let isSelected = runner.selectedPreset == .bundleArchiveZip
-        return VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-            HStack {
-                WeaveIcons.system(.archiveCompress)
-                    .foregroundStyle(WeaveColorToken.jadeDeep.color)
-                Text(localize("flow.preset.bundleZip.title"))
-                    .font(WeaveTypography.body.font.weight(.semibold))
-                    .lineLimit(1)
-                Spacer()
-                if let duration = runner.lastRunDurationSeconds[.bundleArchiveZip] {
-                    StatusBadge(kind: .succeeded, text: String(format: "%.2fs", duration))
-                }
-            }
-
-            HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                stepPill(systemIcon: .fileFolder, title: localize("island.action.desk"))
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(WeaveColorToken.textSecondary.color)
-                stepPill(systemIcon: .archiveCompress, title: "PKZIP")
-            }
-
-            HStack {
-                Spacer()
-                JadeButton(localize("flow.action.run"), systemIcon: .flowStart, variant: .secondary) {
-                    runner.selectedPreset = .bundleArchiveZip
-                    Task { @MainActor in
-                        _ = await runner.runBundleZipPreset()
-                    }
-                }
-            }
-        }
-        .padding(CGFloat(WeaveSpacing.md.rawValue))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .weaveSolidCard(radius: .md, selected: isSelected)
-        .onTapGesture {
-            runner.selectedPreset = .bundleArchiveZip
-        }
-    }
-
-    @ViewBuilder
-    private var taskQueueSection: some View {
-        if !runner.visibleTaskRecords.isEmpty {
-            VStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                ForEach(runner.visibleTaskRecords) { record in
-                    TaskProgressRow(
-                        model: TaskProgressDisplayModel(record: record, title: localize(presetTitleKey(for: record.kind))),
-                        statusText: localize(taskStatusKey(for: record.state)),
-                        cancelTitle: localize("component.action.cancel"),
-                        retryTitle: localize("component.action.retry"),
-                        onCancel: {
-                            Task { @MainActor in
-                                await runner.cancelTask(id: record.id)
+                            if index < workflow.steps.count - 1 {
+                                stepConnector
                             }
                         }
-                    )
-                }
-            }
-        }
-    }
+                        .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: workflow.steps.map(\.id))
 
-    // MARK: - V0.3 Configurable Studio (`PROTO-FLOW-02`)
-
-    private var studioContent: some View {
-        HStack(alignment: .top, spacing: CGFloat(WeaveSpacing.md.rawValue)) {
-            workflowGraphCard
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-
-            inspectorAndHistoryCard
-                .frame(width: 390, alignment: .topLeading)
-        }
-    }
-
-    private var workflowGraphCard: some View {
-        VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-            HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                Picker("", selection: Binding(
-                    get: { orchestrator.selectedWorkflowID ?? orchestrator.workflows.first?.id ?? UUID() },
-                    set: { orchestrator.selectedWorkflowID = $0 }
-                )) {
-                    ForEach(orchestrator.workflows) { workflow in
-                        Text(workflow.name).tag(workflow.id)
+                        addStepMenu
+                            .padding(.top, 14)
                     }
                 }
-                .labelsHidden()
-
-                JadeButton(localize("flow.studio.action.newWorkflow"), systemIcon: .flowAddStep, variant: .secondary) {
-                    _ = orchestrator.createNewWorkflow(name: localize("flow.studio.defaultName"))
-                }
-
-                if orchestrator.workflows.count > 1, let currentID = orchestrator.selectedWorkflow?.id {
-                    Button {
-                        orchestrator.deleteWorkflow(id: currentID)
-                    } label: {
-                        Image(systemName: "trash")
-                            .foregroundStyle(WeaveColorToken.stateError.color)
-                    }
-                    .buttonStyle(.plain)
-                    .frame(width: 28, height: 28)
-                    .accessibilityLabel(localize("a11y.workflow.delete"))
-                }
+                .padding(.vertical, 20)
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity)
             }
-
-            if let workflow = orchestrator.selectedWorkflow {
-                workflowEditorBody(for: workflow)
-            }
+            .scrollIndicators(.hidden)
         }
-        .padding(CGFloat(WeaveSpacing.md.rawValue))
-        .weaveSolidCard(radius: .md)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .jadeSurface(.inset, radius: 19)
+        .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
     }
 
-    @ViewBuilder
-    private func workflowEditorBody(for workflow: SerialWorkflowDefinition) -> some View {
-        let displayedStepRecords: [WorkflowStepRunRecord] = orchestrator.activeRun?.workflowID == workflow.id
-            ? (orchestrator.activeRun?.stepRecords ?? [])
-            : (orchestrator.runHistory.first(where: { $0.workflowID == workflow.id })?.stepRecords ?? [])
-
-        TextField(
-            localize("flow.studio.namePlaceholder"),
-            text: Binding(
-                get: { orchestrator.selectedWorkflow?.name ?? "" },
-                set: { next in
-                    orchestrator.mutateSelectedWorkflow { $0.name = next }
-                }
-            )
-        )
-        .textFieldStyle(.roundedBorder)
-
-        if let firstIssue = orchestrator.validationIssues.first {
-            StatusBadge(kind: .warning, text: localize(firstIssue.localizationKey))
-        }
-
-        VStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-            ForEach(Array(workflow.steps.enumerated()), id: \.element.id) { index, step in
-                stepRowCard(
-                    index: index,
-                    totalCount: workflow.steps.count,
-                    step: step,
-                    stepRun: displayedStepRecords.first(where: { $0.id == step.id })
-                )
-            }
-        }
-
-        addStepMenu
-    }
-
-    private var addStepMenu: some View {
-        Menu {
-            ForEach(WorkflowStepTemplate.allCases) { template in
-                Button(localize(template.localizationKey)) {
-                    orchestrator.appendStep(template: template)
-                }
-            }
-        } label: {
-            HStack {
-                WeaveIcons.system(.flowAddStep)
-                Text(localize("flow.studio.action.addStep"))
-                    .font(WeaveTypography.caption.font.weight(.semibold))
-            }
-            .foregroundStyle(WeaveColorToken.jadeDeep.color)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 9)
-            .overlay(
-                RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous)
-                    .strokeBorder(WeaveColorToken.borderJadeFocus.color, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-            )
-        }
-        .menuStyle(.borderlessButton)
-    }
-
-    private func stepRowCard(
+    private func stepNodeCard(
         index: Int,
         totalCount: Int,
         step: WorkflowStep,
         stepRun: WorkflowStepRunRecord?
     ) -> some View {
         let isSelected = orchestrator.selectedStep?.id == step.id
-        return HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-            Toggle("", isOn: Binding(
+        let stepTitle = localize(step.kind.template.localizationKey)
+
+        return HStack(spacing: 10) {
+            Toggle(stepTitle, isOn: Binding(
                 get: { step.isEnabled },
                 set: { enabled in
                     orchestrator.mutateSelectedWorkflow { wf in
@@ -444,146 +325,409 @@ public struct FlowHubView: View {
                 }
             ))
             .labelsHidden()
-            .toggleStyle(.checkbox)
+            .toggleStyle(.jadeCheckbox)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(index + 1). \(localize(step.kind.template.localizationKey))")
-                    .font(WeaveTypography.body.font.weight(.medium))
-                    .foregroundStyle(step.isEnabled ? WeaveColorToken.textPrimary.color : WeaveColorToken.textSecondary.color)
-                Text(stepSummaryTag(for: step))
-                    .font(WeaveTypography.compactLabel.monospacedDigitFont)
-                    .foregroundStyle(WeaveColorToken.textSecondary.color)
-                    .lineLimit(1)
-            }
-
-            Spacer()
-
-            if let stepRun {
-                StatusBadge(kind: statusBadgeKind(for: stepRun.state), text: localize(taskStatusKey(for: stepRun.state)))
-            }
-
-            HStack(spacing: 2) {
-                Button {
-                    orchestrator.mutateSelectedWorkflow { _ = $0.moveStepUp(id: step.id) }
-                } label: {
-                    Image(systemName: "chevron.up")
+            Button {
+                orchestrator.selectedStepID = step.id
+                inspectorTab = 0
+            } label: {
+                HStack(spacing: 12) {
+                    JadeGlyph(icon(for: step.kind), size: 46)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("\(index + 1). \(stepTitle)")
+                                .font(JadeTypography.sectionHeader)
+                                .foregroundStyle(step.isEnabled ? JadePalette.ink : JadePalette.muted)
+                                .lineLimit(1)
+                            if let stepRun {
+                                StatusBadge(kind: statusBadgeKind(for: stepRun.state), text: localize(taskStatusKey(for: stepRun.state)))
+                            }
+                        }
+                        if let summary = stepSummary(for: step) {
+                            Text(summary)
+                                .font(JadeTypography.caption.monospacedDigit())
+                                .foregroundStyle(JadePalette.muted)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                    Spacer(minLength: 4)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(localize("a11y.step.moveUp"))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+            JadeIconGroup {
+                JadeIconButton(icon: .arrowLeft, title: localize("a11y.step.moveUp"), size: 28, standAlone: false) {
+                    orchestrator.mutateSelectedWorkflow { _ = $0.moveStepUp(id: step.id) }
+                }
                 .disabled(index == 0)
 
-                Button {
+                JadeIconButton(icon: .arrowRight, title: localize("a11y.step.moveDown"), size: 28, standAlone: false) {
                     orchestrator.mutateSelectedWorkflow { _ = $0.moveStepDown(id: step.id) }
-                } label: {
-                    Image(systemName: "chevron.down")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(localize("a11y.step.moveDown"))
                 .disabled(index + 1 >= totalCount)
 
-                Button {
+                JadeIconButton(icon: .trash, title: localize("a11y.step.remove"), size: 28, standAlone: false) {
                     orchestrator.mutateSelectedWorkflow { _ = $0.removeStep(id: step.id) }
-                } label: {
-                    Image(systemName: "xmark.circle")
-                        .foregroundStyle(WeaveColorToken.textSecondary.color)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(localize("a11y.step.remove"))
                 .disabled(totalCount <= 1)
             }
-            .font(.system(size: 11, weight: .medium))
         }
-        .padding(.horizontal, CGFloat(WeaveSpacing.sm.rawValue))
-        .padding(.vertical, CGFloat(WeaveSpacing.xs.rawValue))
-        .weaveSolidCard(radius: .sm, selected: isSelected, surface: .surfacePanelSubtle)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            orchestrator.selectedStepID = step.id
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 480)
+        .jadeSurface(.card, radius: 18, selected: isSelected)
+        .jadeHoverTrigger()
+    }
+
+    private var stepConnector: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(JadePalette.gemMid.opacity(0.75)).frame(width: 1.8, height: 18)
+            JadeIcon(name: .chevronDown, size: 12, style: .engraved, monochromeColor: JadePalette.gemMid)
+        }
+        .frame(height: 32)
+        .accessibilityHidden(true)
+    }
+
+    private var addStepMenu: some View {
+        Menu {
+            ForEach(WorkflowStepTemplate.allCases) { template in
+                Button(localize(template.localizationKey)) {
+                    if reduceMotion {
+                        orchestrator.appendStep(template: template)
+                    } else {
+                        withAnimation(JadeMotion.selection) {
+                            orchestrator.appendStep(template: template)
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 7) {
+                JadeIcon(name: .plus, size: 17, style: .duoJade)
+                Text(localize("flow.studio.action.addStep"))
+                    .font(JadeTypography.control)
+                    .foregroundStyle(JadePalette.ink)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            .background {
+                JadeStoneSurface(shape: Capsule(), material: .muttonFatWhite, elevation: 0.72)
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+
+    // MARK: - V0.2 Presets Mode Content
+
+    private var presetsBar: some View {
+        let stagedCount = runner.stagedAssetIDs.count
+        return HStack(spacing: 10) {
+            JadeGlyph(.regexSparkles, size: 38)
+            Text(localize("flow.mode.presets"))
+                .font(JadeTypography.panelTitle)
+                .accessibilityAddTraits(.isHeader)
+
+            if stagedCount > 0 {
+                JadeStatusPill(text: "\(stagedCount) \(localize("desk.selection.count"))", active: true)
+                JadeIconButton(icon: .broom, title: localize("component.search.clear"), size: 30) {
+                    runner.clearStagedAssets()
+                    orchestrator.clearStagedAssets()
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            JadePill(localize("flow.action.runSelected"), icon: .play, selected: true, height: 38, horizontalPadding: 14) {
+                Task { _ = await runner.runSelectedPreset() }
+            }
+            .keyboardShortcut("r", modifiers: .command)
+        }
+        .frame(minHeight: 40)
+    }
+
+    @ViewBuilder
+    private var presetsContent: some View {
+        captureOCRPresetCard
+        batchImageConvertCard
+        bundleArchiveCard
+
+        if let error = runner.lastErrorMessage {
+            StatusBadge(kind: .warning, text: error)
+        }
+
+        if !runner.visibleTaskRecords.isEmpty {
+            VStack(spacing: 6) {
+                ForEach(runner.visibleTaskRecords) { record in
+                    TaskProgressRow(
+                        model: TaskProgressDisplayModel(record: record, title: localize(presetTitleKey(for: record.kind))),
+                        statusText: localize(taskStatusKey(for: record.state)),
+                        cancelTitle: localize("component.action.cancel"),
+                        retryTitle: localize("component.action.retry"),
+                        onCancel: { Task { @MainActor in await runner.cancelTask(id: record.id) } }
+                    )
+                }
+            }
         }
     }
 
-    private var inspectorAndHistoryCard: some View {
-        VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.md.rawValue)) {
-            if let step = orchestrator.selectedStep, let workflow = orchestrator.selectedWorkflow {
-                Text(localize("flow.studio.inspector.title"))
-                    .font(WeaveTypography.body.font.weight(.semibold))
-                    .foregroundStyle(WeaveColorToken.textPrimary.color)
-
-                stepParametersInspector(step: step)
-
-                Divider()
-
-                VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                    HStack {
-                        Text(localize("flow.studio.inspector.timeout"))
-                            .font(WeaveTypography.caption.font)
-                        Spacer()
-                        Picker("", selection: Binding(
-                            get: { Int(step.timeoutSeconds) },
-                            set: { next in
-                                orchestrator.mutateSelectedWorkflow { wf in
-                                    var copy = step
-                                    copy.timeoutSeconds = Double(next)
-                                    wf.updateStep(copy)
-                                }
-                            }
-                        )) {
-                            Text("10 s").tag(10)
-                            Text("30 s").tag(30)
-                            Text("60 s").tag(60)
-                            Text("120 s").tag(120)
-                        }
-                        .labelsHidden()
-                        .frame(width: 96)
-                    }
-
-                    HStack {
-                        Text(localize("flow.studio.inspector.failurePolicy"))
-                            .font(WeaveTypography.caption.font)
-                        Spacer()
-                        Picker("", selection: Binding(
-                            get: { workflow.failurePolicy },
-                            set: { policy in
-                                orchestrator.mutateSelectedWorkflow { $0.failurePolicy = policy }
-                            }
-                        )) {
-                            ForEach(WorkflowFailurePolicy.allCases) { policy in
-                                Text(localize(policy.localizationKey)).tag(policy)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 170)
-                    }
+    private var captureOCRPresetCard: some View {
+        let isSelected = runner.selectedPreset == .captureExtractClean
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                JadeGlyph(.ocr, size: 40)
+                Text(localize("flow.preset.captureOCR.title"))
+                    .font(JadeTypography.sectionHeader)
+                Spacer()
+                if let duration = runner.lastRunDurationSeconds[.captureExtractClean] {
+                    StatusBadge(kind: .succeeded, text: String(format: "%.2fs", duration))
+                }
+                JadePill(localize("flow.action.run"), icon: .play, emphasis: .soft, height: 34, horizontalPadding: 12) {
+                    runner.selectedPreset = .captureExtractClean
+                    Task { @MainActor in _ = await runner.runCaptureOCRPreset() }
                 }
             }
 
-            Divider()
+            HStack(spacing: 6) {
+                JadeTagPill(title: localize("flow.step.image"))
+                JadeTagPill(title: localize("flow.step.visionOCR"))
+                JadeTagPill(title: localize("flow.step.cleanLineBreaks"))
+                JadeTagPill(title: localize("flow.step.pasteboard"))
+            }
 
-            Text(localize("flow.studio.history.title"))
-                .font(WeaveTypography.body.font.weight(.semibold))
-                .foregroundStyle(WeaveColorToken.textPrimary.color)
-
-            if orchestrator.runHistory.isEmpty {
-                Text(localize("flow.studio.history.empty"))
-                    .font(WeaveTypography.caption.font)
-                    .foregroundStyle(WeaveColorToken.textSecondary.color)
-            } else {
-                VStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                    ForEach(Array(orchestrator.runHistory.prefix(5))) { record in
-                        historyRow(record)
+            if !runner.lastCleanedOCRText.isEmpty {
+                HStack(spacing: 10) {
+                    Text(runner.lastCleanedOCRText)
+                        .font(JadeTypography.caption)
+                        .lineLimit(2)
+                    Spacer()
+                    JadePill(
+                        localize(copiedOCRText ? "clipboard.copied" : "capture.action.copy"),
+                        icon: copiedOCRText ? .check : .copy,
+                        emphasis: .soft,
+                        height: 30,
+                        horizontalPadding: 10
+                    ) {
+                        onCopyText(runner.lastCleanedOCRText)
+                        copiedOCRText = true
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(0.9))
+                            copiedOCRText = false
+                        }
                     }
                 }
+                .padding(10)
+                .jadeSurface(.inset, radius: 12)
             }
         }
-        .padding(CGFloat(WeaveSpacing.md.rawValue))
-        .weaveSolidCard(radius: .md)
+        .padding(14)
+        .jadeSurface(.card, radius: 17, selected: isSelected)
+        .onTapGesture { runner.selectedPreset = .captureExtractClean }
+    }
+
+    private var batchImageConvertCard: some View {
+        let isSelected = runner.selectedPreset == .batchConvertImages
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                JadeGlyph(.convert, size: 40)
+                Text(localize("flow.preset.batchConvert.title"))
+                    .font(JadeTypography.sectionHeader)
+                Spacer()
+                if let duration = runner.lastRunDurationSeconds[.batchConvertImages] {
+                    StatusBadge(kind: .succeeded, text: String(format: "%.2fs", duration))
+                }
+                JadePill(localize("flow.action.run"), icon: .play, emphasis: .soft, height: 34, horizontalPadding: 12) {
+                    runner.selectedPreset = .batchConvertImages
+                    Task { @MainActor in _ = await runner.runBatchImageConvertPreset() }
+                }
+            }
+
+            HStack(spacing: 10) {
+                JadeDropdown(
+                    label: localize("toolbox.image.format"),
+                    value: Binding(
+                        get: { runner.imageTargetFormat.displayName },
+                        set: { name in
+                            if let fmt = ImageOutputFormat.allCases.first(where: { $0.displayName == name }) {
+                                runner.imageTargetFormat = fmt
+                            }
+                        }
+                    ),
+                    options: ImageOutputFormat.allCases.map(\.displayName),
+                    height: 34,
+                    radius: 17,
+                    fontSize: 14,
+                    fixedWidth: 108
+                )
+
+                JadeDropdown(
+                    label: localize("toolbox.image.originalSize"),
+                    value: Binding(
+                        get: { dimensionLabel(runner.imageMaxDimension) },
+                        set: { runner.imageMaxDimension = dimensionValue(from: $0) }
+                    ),
+                    options: dimensionOptions,
+                    height: 34,
+                    radius: 17,
+                    fontSize: 14,
+                    fixedWidth: 128
+                )
+
+                Toggle(localize("toolbox.image.stripMetadata"), isOn: $runner.stripImageMetadata)
+                    .toggleStyle(.jadeCheckbox)
+                    .font(JadeTypography.caption)
+            }
+        }
+        .padding(14)
+        .jadeSurface(.card, radius: 17, selected: isSelected)
+        .onTapGesture { runner.selectedPreset = .batchConvertImages }
+    }
+
+    private var bundleArchiveCard: some View {
+        let isSelected = runner.selectedPreset == .bundleArchiveZip
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                JadeGlyph(.archive, size: 40)
+                Text(localize("flow.preset.bundleZip.title"))
+                    .font(JadeTypography.sectionHeader)
+                Spacer()
+                if let duration = runner.lastRunDurationSeconds[.bundleArchiveZip] {
+                    StatusBadge(kind: .succeeded, text: String(format: "%.2fs", duration))
+                }
+                JadePill(localize("flow.action.run"), icon: .play, emphasis: .soft, height: 34, horizontalPadding: 12) {
+                    runner.selectedPreset = .bundleArchiveZip
+                    Task { @MainActor in _ = await runner.runBundleZipPreset() }
+                }
+            }
+
+            HStack(spacing: 6) {
+                JadeTagPill(title: localize("island.action.desk"))
+                JadeTagPill(title: "ZIP", material: .amberHoney)
+            }
+        }
+        .padding(14)
+        .jadeSurface(.card, radius: 17, selected: isSelected)
+        .onTapGesture { runner.selectedPreset = .bundleArchiveZip }
+    }
+
+    // MARK: - Trailing Inspector (`26.4%`)
+
+    private var inspectorColumn: some View {
+        VStack(spacing: 12) {
+            JadeSegmentedControl(
+                titles: [localize("flow.studio.inspector.title"), localize("flow.studio.history.title")],
+                icons: ["slider.horizontal.3", "clock"],
+                selection: $inspectorTab,
+                style: .gem,
+                height: 37,
+                fontSize: 13.5
+            )
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if inspectorTab == 0 {
+                        if let step = orchestrator.selectedStep, let workflow = orchestrator.selectedWorkflow {
+                            HStack(spacing: 10) {
+                                JadeGlyph(icon(for: step.kind), size: 40)
+                                Text(localize(step.kind.template.localizationKey))
+                                    .font(JadeTypography.sectionHeader)
+                                    .lineLimit(2)
+                                Spacer()
+                            }
+
+                            stepParametersInspector(step: step)
+
+                            Divider().overlay(JadePalette.divider.opacity(0.14))
+
+                            HStack {
+                                Text(localize("flow.studio.inspector.timeout"))
+                                    .font(JadeTypography.caption)
+                                    .foregroundStyle(JadePalette.secondaryInk)
+                                Spacer()
+                                JadeDropdown(
+                                    label: localize("flow.studio.inspector.timeout"),
+                                    value: Binding(
+                                        get: { "\(Int(step.timeoutSeconds)) s" },
+                                        set: { raw in
+                                            let seconds = Int(raw.replacingOccurrences(of: " s", with: "")) ?? 30
+                                            orchestrator.mutateSelectedWorkflow { wf in
+                                                var copy = step
+                                                copy.timeoutSeconds = Double(seconds)
+                                                wf.updateStep(copy)
+                                            }
+                                        }
+                                    ),
+                                    options: ["10 s", "30 s", "60 s", "120 s"],
+                                    height: 33,
+                                    radius: 16.5,
+                                    fontSize: 13.5,
+                                    fixedWidth: 94
+                                )
+                            }
+
+                            HStack {
+                                Text(localize("flow.studio.inspector.failurePolicy"))
+                                    .font(JadeTypography.caption)
+                                    .foregroundStyle(JadePalette.secondaryInk)
+                                Spacer()
+                                JadeDropdown(
+                                    label: localize("flow.studio.inspector.failurePolicy"),
+                                    value: Binding(
+                                        get: { localize(workflow.failurePolicy.localizationKey) },
+                                        set: { title in
+                                            if let match = WorkflowFailurePolicy.allCases.first(where: { localize($0.localizationKey) == title }) {
+                                                orchestrator.mutateSelectedWorkflow { $0.failurePolicy = match }
+                                            }
+                                        }
+                                    ),
+                                    options: WorkflowFailurePolicy.allCases.map { localize($0.localizationKey) },
+                                    height: 33,
+                                    radius: 16.5,
+                                    fontSize: 13.5,
+                                    fixedWidth: 150
+                                )
+                            }
+                        } else {
+                            Text(localize("flow.studio.inspector.title"))
+                                .font(JadeTypography.caption)
+                                .foregroundStyle(JadePalette.muted)
+                        }
+                    } else {
+                        if orchestrator.runHistory.isEmpty {
+                            Text(localize("flow.studio.history.empty"))
+                                .font(JadeTypography.caption)
+                                .foregroundStyle(JadePalette.muted)
+                                .frame(maxWidth: .infinity, minHeight: 80)
+                        } else {
+                            VStack(spacing: 8) {
+                                ForEach(Array(orchestrator.runHistory.prefix(8))) { record in
+                                    historyRow(record)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(14)
+            }
+            .scrollIndicators(.hidden)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .jadeSurface(.card, radius: 18)
+        }
+        .padding(12)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .jadeSurface(.shell, radius: 22)
     }
 
     @ViewBuilder
     private func stepParametersInspector(step: WorkflowStep) -> some View {
         switch step.kind {
         case .ocrExtract(let languages, let cleanWraps):
-            VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
+            VStack(alignment: .leading, spacing: 8) {
                 ForEach(OCRLanguageOption.allCases) { lang in
                     let isOn = languages.contains(lang)
                     Toggle(lang.displayName, isOn: Binding(
@@ -598,86 +742,113 @@ public struct FlowHubView: View {
                             updateStepKind(step, to: .ocrExtract(languages: updatedLangs, cleanLineWraps: cleanWraps))
                         }
                     ))
-                    .toggleStyle(.checkbox)
+                    .toggleStyle(.jadeCheckbox)
+                    .font(JadeTypography.label)
                 }
                 Toggle(localize("flow.step.cleanLineBreaks"), isOn: Binding(
                     get: { cleanWraps },
                     set: { updateStepKind(step, to: .ocrExtract(languages: languages, cleanLineWraps: $0)) }
                 ))
-                .toggleStyle(.checkbox)
+                .toggleStyle(.jadeCheckbox)
+                .font(JadeTypography.label)
             }
 
         case .cleanText(let mergeWraps, let trimWS, let collapseBlanks):
-            VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
+            VStack(alignment: .leading, spacing: 8) {
                 Toggle(localize("flow.step.cleanLineBreaks"), isOn: Binding(
                     get: { mergeWraps },
                     set: { updateStepKind(step, to: .cleanText(mergeLineWraps: $0, trimWhitespace: trimWS, collapseBlankLines: collapseBlanks)) }
                 ))
-                .toggleStyle(.checkbox)
+                .toggleStyle(.jadeCheckbox)
+                .font(JadeTypography.label)
+
                 Toggle(localize("flow.studio.param.trimWhitespace"), isOn: Binding(
                     get: { trimWS },
                     set: { updateStepKind(step, to: .cleanText(mergeLineWraps: mergeWraps, trimWhitespace: $0, collapseBlankLines: collapseBlanks)) }
                 ))
-                .toggleStyle(.checkbox)
+                .toggleStyle(.jadeCheckbox)
+                .font(JadeTypography.label)
+
                 Toggle(localize("flow.studio.param.collapseBlanks"), isOn: Binding(
                     get: { collapseBlanks },
                     set: { updateStepKind(step, to: .cleanText(mergeLineWraps: mergeWraps, trimWhitespace: trimWS, collapseBlankLines: $0)) }
                 ))
-                .toggleStyle(.checkbox)
+                .toggleStyle(.jadeCheckbox)
+                .font(JadeTypography.label)
             }
 
         case .convertImage(let format, let quality, let maxDim, let stripMeta):
-            VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text(localize("toolbox.image.format")).font(WeaveTypography.caption.font)
+                    Text(localize("toolbox.image.format"))
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadePalette.secondaryInk)
                     Spacer()
-                    Picker("", selection: Binding(
-                        get: { format },
-                        set: { updateStepKind(step, to: .convertImage(format: $0, compressionQuality: quality, maxPixelDimension: maxDim, stripMetadata: stripMeta)) }
-                    )) {
-                        ForEach(ImageOutputFormat.allCases) { f in Text(f.displayName).tag(f) }
-                    }
-                    .labelsHidden()
-                    .frame(width: 100)
+                    JadeDropdown(
+                        label: localize("toolbox.image.format"),
+                        value: Binding(
+                            get: { format.displayName },
+                            set: { name in
+                                if let f = ImageOutputFormat.allCases.first(where: { $0.displayName == name }) {
+                                    updateStepKind(step, to: .convertImage(format: f, compressionQuality: quality, maxPixelDimension: maxDim, stripMetadata: stripMeta))
+                                }
+                            }
+                        ),
+                        options: ImageOutputFormat.allCases.map(\.displayName),
+                        height: 33,
+                        radius: 16.5,
+                        fontSize: 13.5,
+                        fixedWidth: 102
+                    )
                 }
+
                 HStack {
-                    Text(localize("toolbox.image.originalSize")).font(WeaveTypography.caption.font)
+                    Text(localize("toolbox.image.originalSize"))
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadePalette.secondaryInk)
                     Spacer()
-                    Picker("", selection: Binding(
-                        get: { maxDim ?? 0 },
-                        set: { updateStepKind(step, to: .convertImage(format: format, compressionQuality: quality, maxPixelDimension: $0 == 0 ? nil : $0, stripMetadata: stripMeta)) }
-                    )) {
-                        Text(localize("toolbox.image.originalSize")).tag(0)
-                        Text("2560 px").tag(2560)
-                        Text("1920 px").tag(1920)
-                        Text("1280 px").tag(1280)
-                    }
-                    .labelsHidden()
-                    .frame(width: 112)
+                    JadeDropdown(
+                        label: localize("toolbox.image.originalSize"),
+                        value: Binding(
+                            get: { dimensionLabel(maxDim) },
+                            set: { label in
+                                updateStepKind(step, to: .convertImage(format: format, compressionQuality: quality, maxPixelDimension: dimensionValue(from: label), stripMetadata: stripMeta))
+                            }
+                        ),
+                        options: dimensionOptions,
+                        height: 33,
+                        radius: 16.5,
+                        fontSize: 13.5,
+                        fixedWidth: 118
+                    )
                 }
+
                 if format.supportsLossyQuality {
-                    HStack {
-                        Text("\(Int((quality * 100).rounded()))%")
-                            .font(WeaveTypography.compactLabel.monospacedDigitFont)
-                        Slider(
-                            value: Binding(
-                                get: { quality },
-                                set: { updateStepKind(step, to: .convertImage(format: format, compressionQuality: $0, maxPixelDimension: maxDim, stripMetadata: stripMeta)) }
-                            ),
-                            in: 0.2...1.0,
-                            step: 0.05
-                        )
-                    }
+                    JadeSlider(
+                        label: localize("toolbox.image.quality"),
+                        value: Binding(
+                            get: { quality * 100.0 },
+                            set: { pct in
+                                updateStepKind(step, to: .convertImage(format: format, compressionQuality: pct / 100.0, maxPixelDimension: maxDim, stripMetadata: stripMeta))
+                            }
+                        ),
+                        range: 20...100,
+                        step: 5,
+                        display: "\(Int((quality * 100).rounded()))%",
+                        readoutWidth: 46
+                    )
                 }
+
                 Toggle(localize("toolbox.image.stripMetadata"), isOn: Binding(
                     get: { stripMeta },
                     set: { updateStepKind(step, to: .convertImage(format: format, compressionQuality: quality, maxPixelDimension: maxDim, stripMetadata: $0)) }
                 ))
-                .toggleStyle(.checkbox)
+                .toggleStyle(.jadeCheckbox)
+                .font(JadeTypography.label)
             }
 
         case .renamePattern(let template):
-            VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
+            VStack(alignment: .leading, spacing: 8) {
                 TextField(
                     "weave_{date}_{index}",
                     text: Binding(
@@ -687,8 +858,8 @@ public struct FlowHubView: View {
                 )
                 .textFieldStyle(.roundedBorder)
                 Text(WorkflowFilenameFormatter.format(template: template, originalStem: "asset", fileExtension: "png", oneBasedIndex: 1) + ".png")
-                    .font(WeaveTypography.compactLabel.monospacedDigitFont)
-                    .foregroundStyle(WeaveColorToken.jadeDeep.color)
+                    .font(JadeTypography.caption.monospacedDigit())
+                    .foregroundStyle(JadePalette.muted)
             }
 
         case .bundleZip(let archiveBaseName):
@@ -702,38 +873,35 @@ public struct FlowHubView: View {
             .textFieldStyle(.roundedBorder)
 
         case .deliverOutput(let copyText, let saveDesk, let exportDir):
-            VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
+            VStack(alignment: .leading, spacing: 8) {
                 Toggle(localize("flow.step.pasteboard"), isOn: Binding(
                     get: { copyText },
                     set: { updateStepKind(step, to: .deliverOutput(copyTextToPasteboard: $0, saveToDesk: saveDesk, exportDirectoryPath: exportDir)) }
                 ))
-                .toggleStyle(.checkbox)
+                .toggleStyle(.jadeCheckbox)
+                .font(JadeTypography.label)
 
                 Toggle(localize("island.action.desk"), isOn: Binding(
                     get: { saveDesk },
                     set: { updateStepKind(step, to: .deliverOutput(copyTextToPasteboard: copyText, saveToDesk: $0, exportDirectoryPath: exportDir)) }
                 ))
-                .toggleStyle(.checkbox)
+                .toggleStyle(.jadeCheckbox)
+                .font(JadeTypography.label)
 
-                HStack {
-                    JadeButton(localize("flow.studio.param.chooseFolder"), systemIcon: .archiveDestination, variant: .secondary) {
+                HStack(spacing: 6) {
+                    JadePill(localize("flow.studio.param.chooseFolder"), icon: .files, emphasis: .soft, height: 32, horizontalPadding: 10) {
                         presentDirectoryPicker { selectedPath in
                             updateStepKind(step, to: .deliverOutput(copyTextToPasteboard: copyText, saveToDesk: saveDesk, exportDirectoryPath: selectedPath))
                         }
                     }
                     if let exportDir, !exportDir.isEmpty {
                         Text(URL(fileURLWithPath: exportDir).lastPathComponent)
-                            .font(WeaveTypography.compactLabel.font)
-                            .foregroundStyle(WeaveColorToken.textSecondary.color)
+                            .font(JadeTypography.caption)
+                            .foregroundStyle(JadePalette.muted)
                             .lineLimit(1)
-                        Button {
+                        JadeIconButton(icon: .trash, title: localize("a11y.folder.clear"), size: 26) {
                             updateStepKind(step, to: .deliverOutput(copyTextToPasteboard: copyText, saveToDesk: saveDesk, exportDirectoryPath: nil))
-                        } label: {
-                            Image(systemName: "xmark.circle")
-                                .foregroundStyle(WeaveColorToken.textSecondary.color)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(localize("a11y.folder.clear"))
                     }
                 }
             }
@@ -742,11 +910,10 @@ public struct FlowHubView: View {
 
     private func historyRow(_ record: WorkflowRunRecord) -> some View {
         let timeString = Self.timeFormatter.string(from: record.startedAt)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
                 Text("\(timeString) · \(record.workflowName)")
-                    .font(WeaveTypography.caption.monospacedDigitFont)
-                    .foregroundStyle(WeaveColorToken.textPrimary.color)
+                    .font(JadeTypography.captionMedium.monospacedDigit())
                     .lineLimit(1)
                 Spacer()
                 StatusBadge(
@@ -755,28 +922,49 @@ public struct FlowHubView: View {
                 )
             }
             if record.state == .failed {
-                HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
+                HStack(spacing: 6) {
                     if let err = record.errorSummary {
                         Text(err)
-                            .font(WeaveTypography.compactLabel.font)
+                            .font(JadeTypography.micro)
                             .foregroundStyle(WeaveColorToken.stateError.color)
                             .lineLimit(1)
                     }
                     Spacer()
-                    JadeButton(localize("flow.studio.action.retry"), systemIcon: .flowRepeat, variant: .secondary) {
-                        Task { @MainActor in
-                            _ = await orchestrator.retryRun(runID: record.id)
-                        }
+                    JadePill(localize("flow.studio.action.retry"), icon: .refresh, emphasis: .soft, height: 28, horizontalPadding: 10) {
+                        Task { @MainActor in _ = await orchestrator.retryRun(runID: record.id) }
                     }
                 }
             }
         }
-        .padding(.horizontal, CGFloat(WeaveSpacing.sm.rawValue))
-        .padding(.vertical, CGFloat(WeaveSpacing.xs.rawValue))
-        .background(
-            WeaveColorToken.surfacePanelSubtle.color,
-            in: RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous)
-        )
+        .padding(9)
+        .jadeSurface(.inset, radius: 12)
+    }
+
+    // MARK: - Helpers
+
+    private var dimensionOptions: [String] {
+        [localize("toolbox.image.originalSize"), "2560 px", "1920 px", "1280 px"]
+    }
+
+    private func dimensionLabel(_ value: Int?) -> String {
+        guard let value else { return localize("toolbox.image.originalSize") }
+        return "\(value) px"
+    }
+
+    private func dimensionValue(from label: String) -> Int? {
+        if label == localize("toolbox.image.originalSize") { return nil }
+        return Int(label.replacingOccurrences(of: " px", with: ""))
+    }
+
+    private func icon(for kind: WorkflowStepKind) -> JadeIconName {
+        switch kind {
+        case .ocrExtract: .ocr
+        case .cleanText: .textClean
+        case .convertImage: .convert
+        case .renamePattern: .tag
+        case .bundleZip: .archive
+        case .deliverOutput: .export
+        }
     }
 
     private func updateStepKind(_ step: WorkflowStep, to newKind: WorkflowStepKind) {
@@ -798,20 +986,21 @@ public struct FlowHubView: View {
         }
     }
 
-    private func stepSummaryTag(for step: WorkflowStep) -> String {
+    private func stepSummary(for step: WorkflowStep) -> String? {
         switch step.kind {
         case .ocrExtract(let langs, _):
-            langs.map(\.rawValue).joined(separator: ",")
-        case .cleanText(let wrap, _, _):
-            wrap ? "wrap+trim" : "trim"
+            langs.isEmpty ? nil : langs.map(\.displayName).joined(separator: " · ")
+        case .cleanText:
+            nil
         case .convertImage(let format, _, let maxDim, _):
             maxDim.map { "\(format.displayName) · \($0)px" } ?? format.displayName
         case .renamePattern(let template):
             template
         case .bundleZip(let base):
             "\(base).zip"
-        case .deliverOutput(_, _, let dir):
-            dir.map { URL(fileURLWithPath: $0).lastPathComponent } ?? localize("island.action.desk")
+        case .deliverOutput(_, let saveToDesk, let dir):
+            dir.map { URL(fileURLWithPath: $0).lastPathComponent }
+                ?? (saveToDesk ? localize("island.action.desk") : nil)
         }
     }
 
@@ -822,33 +1011,6 @@ public struct FlowHubView: View {
         case .failed: .error
         case .cancelled: .paused
         }
-    }
-
-    private func stepPill(
-        systemIcon: WeaveSystemIcon? = nil,
-        featureIcon: WeaveFeatureIcon? = nil,
-        title: String
-    ) -> some View {
-        HStack(spacing: 4) {
-            if let featureIcon {
-                WeaveIcons.feature(featureIcon)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 12, height: 12)
-                    .foregroundStyle(WeaveColorToken.jadeDeep.color)
-            } else if let systemIcon {
-                WeaveIcons.system(systemIcon)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(WeaveColorToken.jadeDeep.color)
-            }
-            Text(title)
-                .font(WeaveTypography.compactLabel.font)
-                .foregroundStyle(WeaveColorToken.textPrimary.color)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(WeaveColorToken.surfacePanelSubtle.color, in: RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous))
     }
 
     private func presetTitleKey(for kind: String) -> String {

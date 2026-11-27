@@ -103,19 +103,22 @@ public struct AssetQuery: Sendable, Equatable {
     public var searchText: String?
     public var pinnedOnly: Bool
     public var limit: Int?
+    public var contentFingerprintPrefix: String?
 
     public init(
         scope: RetentionScope? = nil,
         kind: AssetKind? = nil,
         searchText: String? = nil,
         pinnedOnly: Bool = false,
-        limit: Int? = nil
+        limit: Int? = nil,
+        contentFingerprintPrefix: String? = nil
     ) {
         self.scope = scope
         self.kind = kind
         self.searchText = searchText
         self.pinnedOnly = pinnedOnly
         self.limit = limit
+        self.contentFingerprintPrefix = contentFingerprintPrefix
     }
 }
 

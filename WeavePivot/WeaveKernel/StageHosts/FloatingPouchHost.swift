@@ -264,6 +264,9 @@ private final class FloatingPouchDropView: NSView {
 }
 
 private struct FloatingPouchBadgeView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
+
     let isTargeted: Bool
     let title: String
 
@@ -274,6 +277,7 @@ private struct FloatingPouchBadgeView: View {
                 .scaledToFit()
                 .frame(width: 24, height: 24)
                 .foregroundStyle(WeaveColorToken.jadePrimary.color)
+                .scaleEffect(isTargeted ? 1.08 : 1.0)
 
             Text(title)
                 .font(WeaveTypography.compactLabel.font.weight(.semibold))
@@ -293,6 +297,25 @@ private struct FloatingPouchBadgeView: View {
                     lineWidth: isTargeted ? 2.5 : 1.0
                 )
         )
-        .scaleEffect(isTargeted ? 1.06 : 1.0)
+        .shadow(
+            color: (isTargeted ? WeaveColorToken.jadePrimary.color : Color.black).opacity(isTargeted ? 0.34 : 0.18),
+            radius: isTargeted ? 14 : 8,
+            y: 4
+        )
+        .scaleEffect(appeared ? (isTargeted ? 1.06 : 1.0) : 0.90)
+        .opacity(appeared ? 1.0 : 0.0)
+        .animation(
+            reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.16),
+            value: isTargeted
+        )
+        .onAppear {
+            if reduceMotion {
+                appeared = true
+            } else {
+                withAnimation(.spring(duration: 0.22, bounce: 0.16)) {
+                    appeared = true
+                }
+            }
+        }
     }
 }

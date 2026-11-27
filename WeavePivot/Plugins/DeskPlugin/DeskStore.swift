@@ -154,8 +154,11 @@ public enum DeskDragProviderFactory {
 @Observable
 public final class DeskStore {
     public private(set) var items: [WeaveAsset] = []
+    public private(set) var captureItems: [WeaveAsset] = []
+    public private(set) var allCountsByKind: [AssetKind: Int] = [:]
+    public private(set) var totalDeskCount: Int = 0
     public private(set) var tasks: [TaskRecord] = []
-    public var viewMode: DeskViewMode = .grid
+    public var viewMode: DeskViewMode = .list
     public var selectedKind: AssetKind?
     public var searchText: String = ""
     public var selection = DeskSelectionModel()
@@ -169,6 +172,7 @@ public final class DeskStore {
     @ObservationIgnored public let thumbnailService: ThumbnailService?
     @ObservationIgnored public var copyExternalFilesOnImport: Bool = false
     @ObservationIgnored public var autoRuleSuggestionsEnabled: Bool = true
+    @ObservationIgnored public var onItemsChanged: (@MainActor () -> Void)?
     @ObservationIgnored private let localize: (String) -> String
     @ObservationIgnored private var taskStreamTask: Task<Void, Never>?
     @ObservationIgnored private var thumbnailLoadsInFlight: Set<UUID> = []
@@ -225,7 +229,28 @@ public final class DeskStore {
     }
 
     public func reload() async {
+        await reload(refreshingCaptures: true)
+    }
+
+    private func reload(refreshingCaptures: Bool) async {
         do {
+            let summary = try await repository.summaryCounts(scope: .deskResident)
+            totalDeskCount = summary.totalCount
+            allCountsByKind = summary.countsByKind
+            if refreshingCaptures {
+                let captureRepository = repository
+                let captures = try await captureRepository.query(
+                    AssetQuery(
+                        scope: .deskResident,
+                        kind: .image,
+                        limit: 500,
+                        contentFingerprintPrefix: "capture-png:"
+                    )
+                )
+                guard captureRepository === repository else { return }
+                captureItems = captures
+            }
+
             let fetched = try await repository.query(
                 AssetQuery(
                     scope: .deskResident,
@@ -259,22 +284,84 @@ public final class DeskStore {
             items = validated
             selection.prune(keeping: Set(validated.map(\.id)))
             lastErrorMessage = nil
+            onItemsChanged?()
         } catch {
             lastErrorMessage = LogRedactor.redact(error.localizedDescription)
         }
     }
 
+    @discardableResult
+    public func copyToPasteboard(_ asset: WeaveAsset, board: NSPasteboard = .general) async -> Bool {
+        var blobData: Data?
+        if case .managedBlob(let blobID, let ext) = asset.payloadLocation {
+            blobData = try? await repository.readManagedBlob(id: blobID, fileExtension: ext)
+        }
+        let tempBroker = PasteboardBroker(board: board)
+        return tempBroker.writeBack(asset: asset, blobData: blobData, currentHostOnly: true)
+    }
+
+    /// Reads the current system pasteboard on explicit user click (`⌘V`) and collects into Weave Desk.
+    @discardableResult
+    public func pasteFromSystemPasteboard(board: NSPasteboard = .general) async -> [WeaveAsset] {
+        guard let pasteboardItems = board.pasteboardItems, !pasteboardItems.isEmpty else {
+            return []
+        }
+        var added: [WeaveAsset] = []
+        let now = Date()
+        for item in pasteboardItems.prefix(8) {
+            guard case .payload(let parsed) = PasteboardMultiRepresentationParser.parse(pasteboardItem: item) else {
+                continue
+            }
+            if parsed.kind == .file {
+                let url = URL(fileURLWithPath: parsed.searchableText)
+                added.append(contentsOf: await ingestDroppedURLs([url]))
+                continue
+            }
+            let location: PayloadStorageLocation
+            if parsed.kind == .image || parsed.contentType == "public.rtf" || parsed.contentType == "public.html" {
+                let blobID = UUID()
+                guard (try? await repository.storeManagedBlob(id: blobID, data: parsed.data, fileExtension: parsed.fileExtension)) != nil else {
+                    continue
+                }
+                location = .managedBlob(blobID: blobID, fileExtension: parsed.fileExtension)
+            } else {
+                location = .inlineText(parsed.searchableText)
+            }
+            let asset = WeaveAsset(
+                kind: parsed.kind,
+                scopes: [.deskResident],
+                payloadLocation: location,
+                contentFingerprint: parsed.fingerprint,
+                byteCount: Int64(parsed.data.count),
+                createdAt: now,
+                updatedAt: now
+            )
+            if let saved = try? await repository.upsert(asset, title: asset.defaultDisplayTitle, searchText: parsed.searchableText) {
+                added.append(saved)
+            }
+        }
+        if !added.isEmpty {
+            await reload()
+            activeRuleSuggestion = FlowRuleSuggestor.evaluate(
+                newlyIngestedAssets: added,
+                enabled: autoRuleSuggestionsEnabled
+            )
+        }
+        return added
+    }
+
     public func setFilter(kind: AssetKind?) async {
         selectedKind = kind
-        await reload()
+        await reload(refreshingCaptures: false)
     }
 
     public func updateSearch(_ query: String) async {
         searchText = query
-        await reload()
+        await reload(refreshingCaptures: false)
     }
 
     public func replaceRepository(_ repository: SQLiteAssetRepository) async {
+        captureItems = []
         self.repository = repository
         await reload()
     }
@@ -440,7 +527,9 @@ public final class DeskStore {
     /// Non-destructive removal: deletes only the Desk reference / managed blob, never external user files.
     public func removeAssets(ids: Set<UUID>) async {
         guard !ids.isEmpty else { return }
-        let removedNonClipboard = items.filter { ids.contains($0.id) && !$0.scopes.contains(.clipboardHistory) }
+        let removedNonClipboard = (items + captureItems).filter {
+            ids.contains($0.id) && !$0.scopes.contains(.clipboardHistory)
+        }
         for id in ids {
             thumbnails.removeValue(forKey: id)
         }

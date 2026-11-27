@@ -2,26 +2,27 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-private enum DeskFilterChip: Hashable, Sendable {
-    case all
-    case kind(AssetKind)
-}
-
-/// Full Weave Desk staging workspace (`DESK-01`, `DESK-02`, ADR-009, ADR-015):
-/// Grid/List layout, Finder drop-in & drag-out, missing-source relocation, batch actions,
-/// non-destructive confirmation, and TaskEngine progress tracking.
 public struct DeskHubView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
+
     @Bindable var store: DeskStore
     let localize: (String) -> String
     let onToggleMist: (Bool) -> Void
     let onSendToFlow: (@MainActor (Set<UUID>) -> Void)?
     let onRunRuleSuggestion: (@MainActor (FlowRuleSuggestion) -> Void)?
     let onDisableRuleSuggestions: (@MainActor () -> Void)?
+    let onStartCapture: (@MainActor () -> Void)?
 
     @State private var isDropTargeted = false
     @State private var pendingRemovalIDs: Set<UUID>?
     @State private var quickPreviewAsset: WeaveAsset?
-    @FocusState private var isSearchFocused: Bool
+    @State private var copiedAssetID: UUID?
+    @State private var isStagePeeking = false
+    @State private var isReversed = false
+    @State private var showingBatchMenu = false
+    @State private var searchDebouncer = WeaveSearchDebouncer()
+    @FocusState private var isListFocused: Bool
 
     public init(
         store: DeskStore,
@@ -29,7 +30,8 @@ public struct DeskHubView: View {
         onToggleMist: @escaping (Bool) -> Void = { _ in },
         onSendToFlow: (@MainActor (Set<UUID>) -> Void)? = nil,
         onRunRuleSuggestion: (@MainActor (FlowRuleSuggestion) -> Void)? = nil,
-        onDisableRuleSuggestions: (@MainActor () -> Void)? = nil
+        onDisableRuleSuggestions: (@MainActor () -> Void)? = nil,
+        onStartCapture: (@MainActor () -> Void)? = nil
     ) {
         self.store = store
         self.localize = localize
@@ -37,24 +39,74 @@ public struct DeskHubView: View {
         self.onSendToFlow = onSendToFlow
         self.onRunRuleSuggestion = onRunRuleSuggestion
         self.onDisableRuleSuggestions = onDisableRuleSuggestions
+        self.onStartCapture = onStartCapture
+    }
+
+    private var displayedItems: [WeaveAsset] {
+        isReversed ? Array(store.items.reversed()) : store.items
+    }
+
+    private var inspectedAsset: WeaveAsset? {
+        if let anchor = store.selection.anchorID,
+           let anchored = displayedItems.first(where: { $0.id == anchor }) {
+            return anchored
+        }
+        if let selectedFirst = displayedItems.first(where: { store.selection.selectedIDs.contains($0.id) }) {
+            return selectedFirst
+        }
+        return displayedItems.first
+    }
+
+    private var selectedVisibleCount: Int {
+        displayedItems.filter { store.selection.selectedIDs.contains($0.id) }.count
+    }
+
+    private var filterOptions: [(kind: AssetKind?, title: String)] {
+        [
+            (nil, localize("clipboard.filter.all")),
+            (.image, localize("clipboard.filter.image")),
+            (.text, localize("clipboard.filter.text")),
+            (.file, localize("clipboard.filter.file")),
+            (.link, localize("clipboard.filter.link"))
+        ]
+    }
+
+    private var activeFilterTitle: String {
+        filterOptions.first(where: { $0.kind == store.selectedKind })?.title
+            ?? localize("clipboard.filter.all")
     }
 
     public var body: some View {
-        ZStack(alignment: .bottom) {
-            VStack(spacing: 0) {
-                headerToolbar
-                    .padding(.horizontal, CGFloat(WeaveSpacing.lg.rawValue))
-                    .padding(.top, CGFloat(WeaveSpacing.md.rawValue))
-                    .padding(.bottom, CGFloat(WeaveSpacing.sm.rawValue))
-
+        GeometryReader { geometry in
+            VStack(spacing: 10) {
                 ruleSuggestionBanner
                 taskListSection
-                contentArea
-            }
-            .background(WeaveColorToken.surfaceCanvas.color)
 
-            batchBarOverlay
+                HStack(alignment: .top, spacing: JadeLayout.columnSpacing) {
+                    showcaseCard
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    detailCard
+                        .frame(width: geometry.size.width * JadeLayout.trailingColumnRatio)
+                        .frame(maxHeight: .infinity)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                batchBar
+            }
         }
+        .padding(.horizontal, 2)
+        .padding(.bottom, 2)
+        .foregroundStyle(JadePalette.ink)
+        .onChange(of: store.searchText) { _, query in
+            if query.isEmpty {
+                searchDebouncer.flushImmediately(query, onCommit: updateSearch)
+            } else {
+                searchDebouncer.submit(query, onCommit: updateSearch)
+            }
+        }
+        .onDisappear { searchDebouncer.cancel() }
+        .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: store.selection.selectedIDs.count)
+        .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: store.activeRuleSuggestion?.id)
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
         }
@@ -76,21 +128,13 @@ public struct DeskHubView: View {
             store.selection.clear()
             return .handled
         }
-        .onKeyPress(characters: CharacterSet(charactersIn: "fF")) { press in
-            guard press.modifiers.contains(.command) else { return .ignored }
-            isSearchFocused = true
-            return .handled
-        }
         .onKeyPress(.space) {
-            guard !isSearchFocused else { return .ignored }
             if quickPreviewAsset != nil {
                 quickPreviewAsset = nil
                 return .handled
             }
-            let target = store.items.first(where: { store.selection.selectedIDs.contains($0.id) }) ?? store.items.first
-            guard let target else { return .ignored }
-            store.ensureThumbnail(for: target)
-            quickPreviewAsset = target
+            guard let target = inspectedAsset else { return .ignored }
+            openQuickLook(for: target)
             return .handled
         }
         .onKeyPress(.delete) {
@@ -99,12 +143,694 @@ public struct DeskHubView: View {
             return .handled
         }
         .onKeyPress(characters: CharacterSet(charactersIn: "aA")) { press in
-            guard press.modifiers.contains(.command), !store.items.isEmpty else { return .ignored }
-            store.selection.selectAll(store.items.map(\.id))
+            guard press.modifiers.contains(.command), !displayedItems.isEmpty else { return .ignored }
+            store.selection.selectAll(displayedItems.map(\.id))
             return .handled
         }
         .task {
             await store.reload()
+        }
+    }
+
+    // MARK: - Left Card: Showcase (Unified Desk Canvas)
+
+    private var showcaseCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            showcaseToolbar
+
+            if displayedItems.isEmpty {
+                emptyWorkspace
+            } else if store.viewMode == .grid {
+                galleryGridWorkspace
+            } else {
+                assetList
+            }
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .jadeSurface(.shell, radius: 20)
+    }
+
+    private var showcaseToolbar: some View {
+        HStack(spacing: 8) {
+            JadeDropdown(
+                label: localize("clipboard.filter.all"),
+                value: Binding(
+                    get: { activeFilterTitle },
+                    set: { selectedTitle in
+                        let nextKind = filterOptions.first(where: { $0.title == selectedTitle })?.kind
+                        Task { await store.setFilter(kind: nextKind) }
+                    }
+                ),
+                options: filterOptions.map(\.title),
+                height: 38,
+                radius: 19,
+                fontSize: 15,
+                fixedWidth: 132
+            )
+
+            JadeIconGroup {
+                JadeIconButton(icon: .plus, title: localize("desk.action.import"), size: 35, standAlone: false) {
+                    presentImportPanel()
+                }
+                JadeIconButton(icon: .clipboard, title: localize("desk.action.pasteToDesk"), size: 35, standAlone: false) {
+                    pasteIntoDesk()
+                }
+                if let onStartCapture {
+                    JadeIconButton(icon: .capture, title: localize("shortcut.action.captureRegion"), size: 35, standAlone: false) {
+                        onStartCapture()
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            JadeIconGroup {
+                JadeIconButton(
+                    icon: .list,
+                    title: localize("desk.view.list"),
+                    selected: store.viewMode == .list,
+                    size: 35,
+                    standAlone: false
+                ) {
+                    store.viewMode = .list
+                }
+                JadeIconButton(
+                    icon: .grid,
+                    title: localize("desk.view.grid"),
+                    selected: store.viewMode == .grid,
+                    size: 35,
+                    standAlone: false
+                ) {
+                    store.viewMode = .grid
+                }
+            }
+
+            JadeIconButton(
+                icon: .sortOrder,
+                title: localize("desk.view.list"),
+                selected: isReversed,
+                size: 38
+            ) {
+                isReversed.toggle()
+            }
+
+            JadeIconButton(
+                icon: store.mistEnabled ? .shield : .eye,
+                title: localize("island.action.mist"),
+                selected: store.mistEnabled,
+                size: 38
+            ) {
+                onToggleMist(!store.mistEnabled)
+            }
+        }
+    }
+
+    private var assetList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 6) {
+                    ForEach(displayedItems) { asset in
+                        deskShowcaseRow(asset)
+                            .id(asset.id)
+                            .onAppear { store.ensureThumbnail(for: asset) }
+                            .onDrag { store.dragItemProvider(for: asset) }
+                    }
+                }
+                .padding(2)
+            }
+            .scrollIndicators(.hidden)
+            .accessibilityLabel(localize("island.action.desk"))
+            .onChange(of: store.selection.anchorID) { _, id in
+                if let id { proxy.scrollTo(id) }
+            }
+        }
+        .focusable()
+        .focused($isListFocused)
+        .focusEffectDisabled()
+        .onKeyPress(.upArrow) { moveListSelection(by: -1) }
+        .onKeyPress(.downArrow) { moveListSelection(by: 1) }
+    }
+
+    private func deskShowcaseRow(_ asset: WeaveAsset) -> some View {
+        let model = makeTileModel(for: asset)
+        let isFocused = inspectedAsset?.id == asset.id
+        let isChecked = store.selection.selectedIDs.contains(asset.id)
+
+        return HStack(spacing: 8) {
+            Button {
+                store.selection.toggle(asset.id)
+            } label: {
+                JadeCheckBadge(selected: isChecked, size: 24, unselectedShape: .roundedSquare)
+                    .frame(width: 30, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(JadePressableStyle(scale: 0.90))
+            .accessibilityLabel(model.title)
+            .accessibilityAddTraits(isChecked ? .isSelected : [])
+
+            Button {
+                handleStreamRowClick(asset)
+                isListFocused = true
+            } label: {
+                HStack(spacing: 12) {
+                    rowThumbnail(asset, model: model)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.title)
+                            .font(JadeTypography.cardTitle)
+                            .foregroundStyle(JadePalette.ink)
+                            .lineLimit(1)
+                        Text(rowDetail(asset, model: model))
+                            .font(JadeTypography.caption)
+                            .foregroundStyle(JadePalette.muted)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isFocused ? .isSelected : [])
+            .simultaneousGesture(TapGesture(count: 2).onEnded { openQuickLook(for: asset) })
+
+            Button {
+                Task { await store.togglePin(asset) }
+            } label: {
+                JadeIcon(
+                    name: asset.isPinned ? .pinFilled : .pin,
+                    size: 22,
+                    style: asset.isPinned ? .relief : .duoJade,
+                    material: asset.isPinned ? .cinnabarRed : nil
+                )
+                .frame(width: 32, height: 34)
+            }
+            .buttonStyle(JadePressableStyle(scale: 0.90))
+            .accessibilityLabel(localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"))
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 78)
+        .jadeSurface(.card, radius: 16, selected: isFocused)
+        .jadeHoverTrigger()
+        .contextMenu { assetActions(asset) }
+    }
+
+    private var galleryGridWorkspace: some View {
+        ScrollView {
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 2),
+                spacing: 10
+            ) {
+                ForEach(displayedItems) { asset in
+                    deskGridTile(asset)
+                        .onAppear { store.ensureThumbnail(for: asset) }
+                        .onDrag { store.dragItemProvider(for: asset) }
+                }
+            }
+            .padding(2)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func deskGridTile(_ asset: WeaveAsset) -> some View {
+        let model = makeTileModel(for: asset)
+        let isFocused = inspectedAsset?.id == asset.id
+        let isChecked = store.selection.selectedIDs.contains(asset.id)
+
+        return Button {
+            handleGridSelect(asset)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack(alignment: .topTrailing) {
+                    previewSurface(for: asset, model: model, height: 118, interactive: false)
+                    Button {
+                        store.selection.toggle(asset.id)
+                    } label: {
+                        JadeCheckBadge(selected: isChecked, size: 22, unselectedShape: .roundedSquare)
+                            .padding(7)
+                    }
+                    .buttonStyle(JadePressableStyle(scale: 0.90))
+                    .accessibilityLabel(model.title)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.title)
+                        .font(JadeTypography.control)
+                        .foregroundStyle(JadePalette.ink)
+                        .lineLimit(1)
+                    Text(model.metadataText)
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadePalette.muted)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 3)
+            }
+            .padding(10)
+            .jadeSurface(.card, radius: 16, selected: isFocused)
+        }
+        .buttonStyle(JadePressableStyle(scale: 0.98))
+        .jadeHoverTrigger()
+        .accessibilityAddTraits(isFocused ? .isSelected : [])
+        .simultaneousGesture(TapGesture(count: 2).onEnded { openQuickLook(for: asset) })
+        .contextMenu { assetActions(asset) }
+    }
+
+    @ViewBuilder
+    private func rowThumbnail(_ asset: WeaveAsset, model: AssetTileModel) -> some View {
+        if let thumb = store.thumbnails[asset.id] {
+            if store.mistEnabled {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(JadePalette.recessedWell)
+                    JadeIcon(name: .shield, size: 24, style: .relief)
+                }
+                .frame(width: 78, height: 54)
+            } else {
+                Image(nsImage: thumb)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 78, height: 54)
+                    .clipShape(.rect(cornerRadius: 10))
+                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.65), lineWidth: 0.8) }
+                    .accessibilityHidden(true)
+            }
+        } else if asset.kind == .file {
+            if let ext = resolvedExtensionBadge(for: asset) {
+                if ext == "ZIP" {
+                    JadeArchiveBadge(width: 50, height: 54)
+                } else {
+                    JadeFileBadge(symbol: "doc.fill", code: String(ext.prefix(3)), color: ext == "PDF" ? JadePalette.pdfRed : JadePalette.linkBlue, size: 52)
+                        .frame(width: 54, height: 54)
+                }
+            } else if let icon = resolvedFileIcon(for: asset) {
+                Image(nsImage: icon)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 48, height: 48)
+            } else {
+                JadeGlyph(jadeIcon(for: asset), size: 52)
+            }
+        } else {
+            JadeGlyph(jadeIcon(for: asset), size: 52)
+        }
+    }
+
+    // MARK: - Right Card: Detail Inspector (`26.4%` Unified Width)
+
+    private var detailCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let asset = inspectedAsset {
+                let model = makeTileModel(for: asset)
+                let copied = copiedAssetID == asset.id
+                let revealURL = store.resolveExternalFileURL(for: asset)
+
+                HStack(spacing: 6) {
+                    JadeGlyph(jadeIcon(for: asset), size: 38)
+                    Text(kindTitle(for: asset.kind))
+                        .font(.system(size: 19, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.84)
+                    Spacer(minLength: 4)
+                    JadePill(
+                        localize("detail.action.openWindow"),
+                        icon: .openExternal,
+                        height: 34,
+                        horizontalPadding: 9
+                    ) {
+                        openQuickLook(for: asset)
+                    }
+                }
+
+                previewSurface(for: asset, model: model, height: 158, interactive: true)
+                    .onHover { isStagePeeking = $0 }
+                    .task(id: asset.id) { store.ensureThumbnail(for: asset) }
+
+                JadeSectionHeader(localize("detail.section.info"), showsRule: true)
+                    .padding(.top, 2)
+
+                VStack(spacing: 0) {
+                    JadeDetailRow(title: localize("detail.field.name"), value: model.title, icon: "doc")
+                    JadeDetailRow(title: localize("detail.field.type"), value: kindTitle(for: asset.kind), icon: "clipboard")
+                    JadeDetailRow(title: localize("detail.field.size"), value: ClipboardStore.formattedByteCount(asset.byteCount), icon: "doc.zipper")
+                    JadeDetailRow(title: localize("detail.field.time"), value: ClipboardStore.relativeTimeLabel(for: asset.updatedAt), icon: "clock")
+                    JadeDetailRow(
+                        title: localize("detail.field.source"),
+                        value: model.isExternalReference
+                            ? localize("desk.preview.externalRef")
+                            : (asset.sourceBundleID ?? localize("desk.preview.managedCopy")),
+                        icon: "folder"
+                    )
+                }
+
+                Spacer(minLength: 4)
+
+                // Unified 5-tile carved jade inspector action dock
+                HStack(spacing: 4) {
+                    JadeCaptionAction(
+                        icon: copied ? .check : .copy,
+                        title: localize(copied ? "clipboard.copied" : "capture.action.copy"),
+                        height: 52,
+                        selected: copied
+                    ) {
+                        copyAsset(asset)
+                    }
+
+                    JadeCaptionAction(
+                        icon: asset.isPinned ? .pinFilled : .pin,
+                        title: localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"),
+                        height: 52,
+                        selected: asset.isPinned
+                    ) {
+                        Task { await store.togglePin(asset) }
+                    }
+
+                    if let onSendToFlow {
+                        JadeCaptionAction(
+                            icon: .flow,
+                            title: localize("flow.sidebar.title"),
+                            height: 52
+                        ) {
+                            onSendToFlow([asset.id])
+                        }
+                    } else if let revealURL {
+                        JadeCaptionAction(
+                            icon: .files,
+                            title: localize("desk.preview.revealInFinder"),
+                            height: 52
+                        ) {
+                            NSWorkspace.shared.activateFileViewerSelecting([revealURL])
+                        }
+                    } else {
+                        JadeCaptionAction(
+                            icon: .export,
+                            title: localize("desk.action.export"),
+                            height: 52
+                        ) {
+                            store.selection.selectSingle(asset.id)
+                            presentExportDestinationPanel()
+                        }
+                    }
+
+                    JadeCaptionAction(
+                        icon: .trash,
+                        title: localize("component.asset.removeReference"),
+                        height: 52
+                    ) {
+                        pendingRemovalIDs = [asset.id]
+                    }
+
+                    JadeCaptionAction(
+                        icon: .eye,
+                        title: localize("desk.action.preview"),
+                        height: 52
+                    ) {
+                        openQuickLook(for: asset)
+                    }
+                }
+                .padding(4)
+                .jadeSurface(.inset, radius: 13)
+            } else {
+                VStack(spacing: 10) {
+                    JadeIcon(name: .desk, size: 36, style: .relief)
+                    Text(localize("desk.preview.noSelection"))
+                        .font(JadeTypography.sectionHeader)
+                        .foregroundStyle(JadePalette.muted)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .jadeSurface(.shell, radius: 20)
+    }
+
+    @ViewBuilder
+    private func previewSurface(for asset: WeaveAsset, model: AssetTileModel, height: CGFloat, interactive: Bool) -> some View {
+        let isMasked = store.mistEnabled && !(interactive && isStagePeeking)
+        if asset.sourceAvailability == .missingExternalFile {
+            VStack(spacing: 10) {
+                StatusBadge(kind: .missingSource, text: localize("component.asset.missingSource"))
+                if interactive {
+                    JadePill(localize("component.asset.relocate"), icon: .files, selected: true, height: 34) {
+                        store.presentRelocatePanel(for: asset)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .jadeSurface(.inset, radius: 13)
+        } else if let thumb = store.thumbnails[asset.id] {
+            if isMasked {
+                ZStack {
+                    JadeIcon(name: .shield, size: 34, style: .relief)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: height)
+                .jadeSurface(.inset, radius: 13)
+            } else {
+                Image(nsImage: thumb)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity)
+                    .frame(height: height)
+                    .clipShape(.rect(cornerRadius: 12))
+                    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.68), lineWidth: 0.9) }
+                    .accessibilityLabel(model.title)
+            }
+        } else if asset.kind == .file {
+            VStack(spacing: 7) {
+                if let ext = resolvedExtensionBadge(for: asset), ext == "ZIP" {
+                    JadeArchiveBadge(width: 48, height: 52)
+                } else if let icon = resolvedFileIcon(for: asset) {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 48, height: 48)
+                } else {
+                    JadeFileBadge(symbol: "doc.fill", code: String((resolvedExtensionBadge(for: asset) ?? "DOC").prefix(3)), color: JadePalette.linkBlue, size: 48)
+                }
+                Text(model.title)
+                    .font(JadeTypography.control)
+                    .foregroundStyle(JadePalette.ink)
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .jadeSurface(.inset, radius: 13)
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if interactive,
+                       case .inlineText(let rawText) = asset.payloadLocation,
+                       !isMasked,
+                       let hint = AssetContextDetector.detect(in: rawText) {
+                        switch hint {
+                        case .hexColor(let hex, let rgba):
+                            HStack(spacing: 8) {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(rgba.swiftUIColor)
+                                    .frame(width: 26, height: 26)
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 7).strokeBorder(.white.opacity(0.75), lineWidth: 1)
+                                    }
+                                Text(hex)
+                                    .font(JadeTypography.code.weight(.semibold))
+                                    .foregroundStyle(JadePalette.ink)
+                            }
+                        case .webURL(let url):
+                            JadePill(url.host ?? url.absoluteString, icon: .link, emphasis: .soft, height: 30, horizontalPadding: 10) {
+                                NSWorkspace.shared.open(url)
+                            }
+                        case .prettyJSON:
+                            EmptyView()
+                        }
+                    }
+
+                    Text(model.visibleSummary(isPeeking: interactive && isStagePeeking))
+                        .font(asset.kind == .text ? JadeTypography.code : JadeTypography.body)
+                        .foregroundStyle(JadePalette.ink)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(11)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .jadeSurface(.inset, radius: 13)
+        }
+    }
+
+    // MARK: - Retained Bottom Floating Liquid-Glass Batch Toolbar
+
+    private var batchBar: some View {
+        let count = selectedVisibleCount
+        let hasSelection = count > 0
+        return JadeFloatingBar(radius: 23, height: 60, horizontalPadding: 18) {
+            HStack(spacing: 14) {
+                HStack(spacing: 10) {
+                    JadeCheckBadge(selected: hasSelection, size: 28)
+                    Text("\(count) \(localize("desk.selection.count"))")
+                        .font(.system(size: 16.5, weight: .medium))
+                        .foregroundStyle(JadePalette.ink)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                .frame(minWidth: 144, alignment: .leading)
+
+                Rectangle()
+                    .fill(JadePalette.divider.opacity(0.16))
+                    .frame(width: 1, height: 28)
+
+                DeskBatchActionButton(
+                    title: localize("capture.action.copy"),
+                    icon: .copy,
+                    disabled: inspectedAsset == nil
+                ) {
+                    if let target = inspectedAsset { copyAsset(target) }
+                }
+
+                DeskBatchActionButton(
+                    title: localize("desk.action.export"),
+                    icon: .export,
+                    disabled: !hasSelection
+                ) {
+                    presentExportDestinationPanel()
+                }
+
+                if let onSendToFlow {
+                    DeskBatchActionButton(
+                        title: localize("desk.batch.sendToFlow"),
+                        icon: .flow,
+                        disabled: !hasSelection
+                    ) {
+                        onSendToFlow(store.selection.selectedIDs)
+                    }
+                }
+
+                DeskBatchActionButton(
+                    title: localize("component.asset.removeReference"),
+                    icon: .trash,
+                    disabled: !hasSelection
+                ) {
+                    pendingRemovalIDs = store.selection.selectedIDs
+                }
+
+                Button {
+                    showingBatchMenu.toggle()
+                } label: {
+                    JadeIcon(name: .more, size: 22, style: .relief, active: showingBatchMenu)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(JadePressableStyle(scale: 0.92))
+                .accessibilityLabel(localize("component.action.more"))
+                .popover(isPresented: $showingBatchMenu, arrowEdge: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Button(localize("clipboard.filter.all")) {
+                            store.selection.selectAll(displayedItems.map(\.id))
+                            showingBatchMenu = false
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 10)
+                        .frame(height: 28, alignment: .leading)
+                        .disabled(displayedItems.isEmpty)
+
+                        Button(localize("component.action.cancel")) {
+                            store.selection.clear()
+                            showingBatchMenu = false
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 10)
+                        .frame(height: 28, alignment: .leading)
+                        .disabled(store.selection.selectedIDs.isEmpty)
+                    }
+                    .font(JadeTypography.label)
+                    .padding(6)
+                    .frame(minWidth: 124, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    // MARK: - Empty State, Banners, Sheets & Helpers
+
+    @ViewBuilder
+    private var emptyWorkspace: some View {
+        let isFiltered = store.selectedKind != nil || !store.searchText.isEmpty
+        VStack(spacing: 10) {
+            JadeIcon(name: isFiltered ? .search : .desk, size: 38, style: .relief)
+            Text(localize(isFiltered ? "component.results.none" : "desk.empty.title"))
+                .font(JadeTypography.sectionHeader)
+                .foregroundStyle(JadePalette.secondaryInk)
+            if isFiltered {
+                Text(localize("component.results.tryAnotherSearch"))
+                    .font(JadeTypography.caption)
+                    .foregroundStyle(JadePalette.muted)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private var ruleSuggestionBanner: some View {
+        if let suggestion = store.activeRuleSuggestion {
+            HStack(spacing: 10) {
+                StatusBadge(kind: .info, text: localize(suggestion.titleKey))
+                Spacer()
+                JadePill(localize(suggestion.actionTitleKey), icon: .play, selected: true, height: 32, horizontalPadding: 12) {
+                    onRunRuleSuggestion?(suggestion)
+                }
+                JadePill(localize("auto.rule.action.mute"), emphasis: .regular, height: 32, horizontalPadding: 11) {
+                    onDisableRuleSuggestions?()
+                }
+                JadeIconButton(icon: .power, title: localize("component.action.cancel"), size: 28) {
+                    store.dismissRuleSuggestion()
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .jadeSurface(.card, radius: 14)
+            .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+        }
+    }
+
+    @ViewBuilder
+    private var taskListSection: some View {
+        if !store.visibleTaskRecords.isEmpty {
+            VStack(spacing: 6) {
+                ForEach(store.visibleTaskRecords) { record in
+                    TaskProgressRow(
+                        model: TaskProgressDisplayModel(record: record, title: localize("desk.task.export")),
+                        statusText: localize(taskStatusKey(for: record.state)),
+                        cancelTitle: localize("component.action.cancel"),
+                        retryTitle: localize("component.action.retry"),
+                        onCancel: { Task { await store.cancelTask(id: record.id) } }
+                    )
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var dropTargetOverlay: some View {
+        if isDropTargeted {
+            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+            shape
+                .fill(accentMaterial.spec.body.opacity(0.08))
+                .overlay(
+                    shape.strokeBorder(
+                        accentMaterial.spec.body,
+                        style: StrokeStyle(lineWidth: 2, dash: [8, 6])
+                    )
+                )
+                .allowsHitTesting(false)
+                .transition(.opacity)
         }
     }
 
@@ -113,131 +839,6 @@ public struct DeskHubView: View {
             get: { pendingRemovalIDs != nil },
             set: { if !$0 { pendingRemovalIDs = nil } }
         )
-    }
-
-    @ViewBuilder
-    private var ruleSuggestionBanner: some View {
-        if let suggestion = store.activeRuleSuggestion {
-            HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                StatusBadge(kind: .info, text: localize(suggestion.titleKey))
-                Spacer()
-                JadeButton(localize(suggestion.actionTitleKey), systemIcon: .flowStart, variant: .primary) {
-                    onRunRuleSuggestion?(suggestion)
-                }
-                JadeButton(localize("auto.rule.action.mute"), variant: .quiet) {
-                    onDisableRuleSuggestions?()
-                }
-                Button {
-                    store.dismissRuleSuggestion()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(WeaveColorToken.textSecondary.color)
-                }
-                .buttonStyle(.plain)
-                .frame(width: 24, height: 24)
-                .accessibilityLabel(localize("component.action.cancel"))
-            }
-            .padding(.horizontal, CGFloat(WeaveSpacing.sm.rawValue))
-            .padding(.vertical, CGFloat(WeaveSpacing.xs.rawValue))
-            .weaveSolidCard(radius: .sm, surface: .surfacePanelSubtle)
-            .padding(.horizontal, CGFloat(WeaveSpacing.lg.rawValue))
-            .padding(.bottom, CGFloat(WeaveSpacing.sm.rawValue))
-        }
-    }
-
-    @ViewBuilder
-    private var taskListSection: some View {
-        if !store.visibleTaskRecords.isEmpty {
-            VStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                ForEach(store.visibleTaskRecords) { record in
-                    TaskProgressRow(
-                        model: TaskProgressDisplayModel(
-                            record: record,
-                            title: localize("desk.task.export")
-                        ),
-                        statusText: localize(taskStatusKey(for: record.state)),
-                        cancelTitle: localize("component.action.cancel"),
-                        retryTitle: localize("component.action.retry"),
-                        onCancel: {
-                            Task { await store.cancelTask(id: record.id) }
-                        }
-                    )
-                }
-            }
-            .padding(.horizontal, CGFloat(WeaveSpacing.lg.rawValue))
-            .padding(.bottom, CGFloat(WeaveSpacing.sm.rawValue))
-        }
-    }
-
-    @ViewBuilder
-    private var batchBarOverlay: some View {
-        if !store.selection.selectedIDs.isEmpty {
-            let count = store.selection.selectedIDs.count
-            let batchItems: [BatchActionItem] = {
-                var list: [BatchActionItem] = [
-                    BatchActionItem(
-                        id: "desk.batch.export",
-                        title: localize("desk.action.export"),
-                        systemIcon: .fileExport,
-                        variant: .primary
-                    ) {
-                        presentExportDestinationPanel()
-                    }
-                ]
-                if let onSendToFlow {
-                    list.append(
-                        BatchActionItem(
-                            id: "desk.batch.sendToFlow",
-                            title: localize("desk.batch.sendToFlow"),
-                            systemIcon: .flowStart,
-                            variant: .secondary
-                        ) {
-                            onSendToFlow(store.selection.selectedIDs)
-                        }
-                    )
-                }
-                list.append(
-                    BatchActionItem(
-                        id: "desk.batch.clearSelection",
-                        title: localize("component.action.cancel"),
-                        systemIcon: .flowStop,
-                        variant: .quiet
-                    ) {
-                        store.selection.clear()
-                    }
-                )
-                list.append(
-                    BatchActionItem(
-                        id: "desk.batch.remove",
-                        title: localize("desk.batch.removeKeepOriginal"),
-                        systemIcon: .clipboardClear,
-                        variant: .destructive
-                    ) {
-                        pendingRemovalIDs = store.selection.selectedIDs
-                    }
-                )
-                return list
-            }()
-            BatchActionBar(
-                selectedCount: count,
-                selectedLabel: "\(count) \(localize("desk.selection.count"))",
-                actions: batchItems
-            )
-            .padding(.bottom, CGFloat(WeaveSpacing.lg.rawValue))
-        }
-    }
-
-    @ViewBuilder
-    private var dropTargetOverlay: some View {
-        if isDropTargeted {
-            let shape = RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.lg.value), style: .continuous)
-            shape
-                .fill(WeaveColorToken.jadePrimary.color.opacity(0.08))
-                .overlay(shape.strokeBorder(WeaveColorToken.borderJadeFocus.color, lineWidth: 2))
-                .padding(CGFloat(WeaveSpacing.xs.rawValue))
-                .allowsHitTesting(false)
-        }
     }
 
     private var removalConfirmationSheet: some View {
@@ -258,197 +859,152 @@ public struct DeskHubView: View {
         )
     }
 
-    private var headerToolbar: some View {
-        VStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-            HStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-                WeaveSearchField(
-                    query: Binding(
-                        get: { store.searchText },
-                        set: { store.searchText = $0 }
-                    ),
-                    placeholder: localize("desk.search.placeholder"),
-                    clearAccessibilityLabel: localize("component.search.clear"),
-                    focus: $isSearchFocused
-                ) { committed in
-                    Task { await store.updateSearch(committed) }
-                }
-
-                Picker("", selection: $store.viewMode) {
-                    Image(systemName: "square.grid.2x2")
-                        .tag(DeskViewMode.grid)
-                        .accessibilityLabel(localize("desk.view.grid"))
-                    Image(systemName: "list.bullet")
-                        .tag(DeskViewMode.list)
-                        .accessibilityLabel(localize("desk.view.list"))
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 84)
-
-                JadeButton(
-                    localize("island.action.mist"),
-                    systemIcon: store.mistEnabled ? .archiveEncrypted : .capturePreview,
-                    variant: store.mistEnabled ? .primary : .secondary,
-                    surfaceStyle: .glass
-                ) {
-                    onToggleMist(!store.mistEnabled)
-                }
-
-                JadeButton(
-                    localize("desk.action.import"),
-                    systemIcon: .fileImport,
-                    variant: .secondary,
-                    surfaceStyle: .glass
-                ) {
-                    presentImportPanel()
-                }
+    private func quickPreviewSheet(for asset: WeaveAsset) -> some View {
+        let model = makeTileModel(for: asset)
+        let revealURL = store.resolveExternalFileURL(for: asset)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                JadeGlyph(jadeIcon(for: asset), size: 32)
+                Text(model.title)
+                    .font(JadeTypography.panelTitle)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                JadeTagPill(title: localize(model.isExternalReference ? "desk.preview.externalRef" : "desk.preview.managedCopy"))
             }
 
-            FilterChipBar(
-                items: [
-                    FilterChipItem(id: .all, title: localize("clipboard.filter.all")),
-                    FilterChipItem(id: .kind(.file), title: localize("clipboard.filter.file")),
-                    FilterChipItem(id: .kind(.image), title: localize("clipboard.filter.image")),
-                    FilterChipItem(id: .kind(.text), title: localize("clipboard.filter.text")),
-                    FilterChipItem(id: .kind(.link), title: localize("clipboard.filter.link"))
-                ],
-                selection: Binding<DeskFilterChip>(
-                    get: { store.selectedKind.map(DeskFilterChip.kind) ?? .all },
-                    set: { next in
-                        let kind: AssetKind? = switch next {
-                        case .all: nil
-                        case .kind(let k): k
-                        }
-                        Task { await store.setFilter(kind: kind) }
+            previewSurface(for: asset, model: model, height: 240, interactive: true)
+
+            HStack {
+                Text(model.metadataText)
+                    .font(JadeTypography.caption.monospacedDigit())
+                    .foregroundStyle(JadePalette.muted)
+                Spacer()
+                if let revealURL {
+                    JadePill(localize("desk.preview.revealInFinder"), icon: .files, emphasis: .soft, height: 34) {
+                        NSWorkspace.shared.activateFileViewerSelecting([revealURL])
                     }
-                )
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                JadePill(localize("component.action.confirm"), selected: true, height: 34) {
+                    quickPreviewAsset = nil
+                }
+                .keyboardShortcut(.defaultAction)
+            }
         }
+        .padding(22)
+        .frame(minWidth: 500)
+        .foregroundStyle(JadePalette.ink)
     }
 
     @ViewBuilder
-    private var contentArea: some View {
-        if store.items.isEmpty {
-            EmptyStateView(
-                title: localize("desk.empty.title"),
-                subtitle: localize("desk.empty.subtitle"),
-                featureIcon: .weaveDesk,
-                actionTitle: localize("desk.action.import"),
-                onAction: { presentImportPanel() }
+    private func assetActions(_ asset: WeaveAsset) -> some View {
+        Button {
+            copyAsset(asset)
+        } label: {
+            Label(localize("capture.action.copy"), systemImage: "document.on.document")
+        }
+        Button {
+            openQuickLook(for: asset)
+        } label: {
+            Label(localize("desk.action.preview"), systemImage: "eye")
+        }
+        if let url = store.resolveExternalFileURL(for: asset) {
+            Button {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            } label: {
+                Label(localize("desk.preview.revealInFinder"), systemImage: "folder")
+            }
+        }
+        if let onSendToFlow {
+            Button {
+                onSendToFlow([asset.id])
+            } label: {
+                Label(localize("desk.batch.sendToFlow"), systemImage: "arrow.right")
+            }
+        }
+        Button {
+            Task { await store.togglePin(asset) }
+        } label: {
+            Label(
+                localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"),
+                systemImage: asset.isPinned ? "pin.slash" : "pin"
             )
-        } else if store.viewMode == .grid {
-            ScrollView {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 220, maximum: 280), spacing: CGFloat(WeaveSpacing.md.rawValue))],
-                    spacing: CGFloat(WeaveSpacing.md.rawValue)
-                ) {
-                    ForEach(store.items) { asset in
-                        AssetTile(
-                            model: makeTileModel(for: asset),
-                            thumbnailImage: store.thumbnails[asset.id],
-                            missingBadgeText: localize("component.asset.missingSource"),
-                            relocateTitle: localize("component.asset.relocate"),
-                            removeTitle: localize("component.asset.removeReference"),
-                            onSelect: { handleSelect(asset) },
-                            onTogglePin: { Task { await store.togglePin(asset) } },
-                            onRelocateMissing: { store.presentRelocatePanel(for: asset) },
-                            onRemove: { pendingRemovalIDs = [asset.id] }
-                        )
-                        .onAppear {
-                            store.ensureThumbnail(for: asset)
-                        }
-                        .onDrag {
-                            store.dragItemProvider(for: asset)
-                        }
-                    }
-                }
-                .padding(CGFloat(WeaveSpacing.lg.rawValue))
-                .padding(.bottom, store.selection.selectedIDs.isEmpty ? 0 : 72)
-            }
-        } else {
-            ScrollView {
-                LazyVStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                    ForEach(store.items) { asset in
-                        deskListRow(asset)
-                            .onDrag {
-                                store.dragItemProvider(for: asset)
-                            }
-                    }
-                }
-                .padding(CGFloat(WeaveSpacing.lg.rawValue))
-                .padding(.bottom, store.selection.selectedIDs.isEmpty ? 0 : 72)
-            }
+        }
+        Button(role: .destructive) {
+            pendingRemovalIDs = [asset.id]
+        } label: {
+            Label(localize("component.asset.removeReference"), systemImage: "trash")
         }
     }
 
-    private func deskListRow(_ asset: WeaveAsset) -> some View {
-        let model = makeTileModel(for: asset)
-        return HStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-            if let thumb = store.thumbnails[asset.id], !(store.mistEnabled) {
-                Image(nsImage: thumb)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 28, height: 28)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            } else {
-                WeaveIcons.system(model.systemIcon)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(WeaveColorToken.jadeDeep.color)
-                    .frame(width: 24)
-            }
+    private func updateSearch(_ query: String) {
+        Task { await store.updateSearch(query) }
+    }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.title)
-                    .font(WeaveTypography.body.font.weight(.medium))
-                    .foregroundStyle(WeaveColorToken.textPrimary.color)
-                    .lineLimit(1)
-                Text(model.visibleSummary(isPeeking: false))
-                    .font(WeaveTypography.caption.font)
-                    .foregroundStyle(WeaveColorToken.textSecondary.color)
-                    .lineLimit(1)
-            }
-
-            Spacer()
-
-            if asset.sourceAvailability == .missingExternalFile {
-                StatusBadge(kind: .warning, text: localize("component.asset.missingSource"))
-                JadeButton(localize("component.asset.relocate"), variant: .secondary) {
-                    store.presentRelocatePanel(for: asset)
-                }
-            }
-
-            Text(model.metadataText)
-                .font(WeaveTypography.compactLabel.monospacedDigitFont)
-                .foregroundStyle(WeaveColorToken.textSecondary.color)
-
-            Button {
-                Task { await store.togglePin(asset) }
-            } label: {
-                WeaveIcons.system(.clipboardPin)
-                    .font(.system(size: 12))
-                    .foregroundStyle(asset.isPinned ? WeaveColorToken.jadePrimary.color : WeaveColorToken.textSecondary.color)
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                pendingRemovalIDs = [asset.id]
-            } label: {
-                WeaveIcons.system(.clipboardClear)
-                    .font(.system(size: 12))
-                    .foregroundStyle(WeaveColorToken.textSecondary.color)
-            }
-            .buttonStyle(.plain)
+    private func moveListSelection(by offset: Int) -> KeyPress.Result {
+        guard let asset = inspectedAsset,
+              let index = displayedItems.firstIndex(where: { $0.id == asset.id }) else {
+            return .ignored
         }
-        .padding(.horizontal, CGFloat(WeaveSpacing.md.rawValue))
-        .padding(.vertical, CGFloat(WeaveSpacing.sm.rawValue))
-        .weaveSolidCard(radius: .sm, selected: model.isSelected)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            handleSelect(asset)
+        let next = min(max(index + offset, 0), displayedItems.count - 1)
+        store.selection.selectSingle(displayedItems[next].id)
+        return .handled
+    }
+
+    private func pasteIntoDesk() {
+        Task { await store.pasteFromSystemPasteboard() }
+    }
+
+    private func copyAsset(_ asset: WeaveAsset) {
+        Task {
+            guard await store.copyToPasteboard(asset) else { return }
+            copiedAssetID = asset.id
+            try? await Task.sleep(for: .seconds(0.9))
+            if copiedAssetID == asset.id { copiedAssetID = nil }
         }
-        .onAppear {
-            store.ensureThumbnail(for: asset)
+    }
+
+    private func jadeIcon(for asset: WeaveAsset) -> JadeIconName {
+        switch asset.kind {
+        case .image: .image
+        case .text: .text
+        case .link: .link
+        case .file: resolvedExtensionBadge(for: asset) == "ZIP" ? .archive : .document
         }
+    }
+
+    private func kindTitle(for kind: AssetKind) -> String {
+        switch kind {
+        case .image: localize("clipboard.filter.image")
+        case .text: localize("clipboard.filter.text")
+        case .file: localize("clipboard.filter.file")
+        case .link: localize("clipboard.filter.link")
+        }
+    }
+
+    private func rowDetail(_ asset: WeaveAsset, model: AssetTileModel) -> String {
+        let summary = model.visibleSummary(isPeeking: false)
+        let detail = summary.hasPrefix(model.title) ? String(summary.dropFirst(model.title.count)) : summary
+        let snippet = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        if asset.kind == .text && !snippet.isEmpty { return "\(model.metadataText) · \(snippet)" }
+        return "\(kindTitle(for: asset.kind)) · \(model.metadataText) · \(ClipboardStore.relativeTimeLabel(for: asset.updatedAt))"
+    }
+
+    private func resolvedFileIcon(for asset: WeaveAsset) -> NSImage? {
+        guard asset.kind == .file, let url = store.resolveExternalFileURL(for: asset) else {
+            return nil
+        }
+        return NSWorkspace.shared.icon(forFile: url.path)
+    }
+
+    private func resolvedExtensionBadge(for asset: WeaveAsset) -> String? {
+        guard asset.kind == .file else { return nil }
+        let ext = (asset.defaultDisplayTitle as NSString).pathExtension
+        return ext.isEmpty ? nil : ext.uppercased()
+    }
+
+    private func openQuickLook(for asset: WeaveAsset) {
+        store.ensureThumbnail(for: asset)
+        quickPreviewAsset = asset
     }
 
     private func makeTileModel(for asset: WeaveAsset) -> AssetTileModel {
@@ -469,68 +1025,23 @@ public struct DeskHubView: View {
         )
     }
 
-    private func quickPreviewSheet(for asset: WeaveAsset) -> some View {
-        let model = makeTileModel(for: asset)
-        let revealURL = store.resolveExternalFileURL(for: asset)
-        return VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.md.rawValue)) {
-            HStack {
-                WeaveIcons.system(model.systemIcon)
-                    .foregroundStyle(WeaveColorToken.jadeDeep.color)
-                Text(model.title)
-                    .font(WeaveTypography.body.font.weight(.semibold))
-                    .lineLimit(1)
-                Spacer()
-                StatusBadge(
-                    kind: asset.sourceAvailability == .missingExternalFile ? .warning : .info,
-                    text: localize(model.isExternalReference ? "desk.preview.externalRef" : "desk.preview.managedCopy")
-                )
-            }
-
-            if let thumb = store.thumbnails[asset.id], !store.mistEnabled {
-                Image(nsImage: thumb)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: 460, maxHeight: 220)
-                    .clipShape(RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous))
-                    .frame(maxWidth: .infinity)
-            } else {
-                Text(model.visibleSummary(isPeeking: false))
-                    .font(WeaveTypography.body.font)
-                    .foregroundStyle(WeaveColorToken.textSecondary.color)
-                    .lineLimit(6)
-                    .padding(CGFloat(WeaveSpacing.sm.rawValue))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(WeaveColorToken.surfacePanelSubtle.color, in: RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous))
-            }
-
-            HStack {
-                Text(model.metadataText)
-                    .font(WeaveTypography.compactLabel.monospacedDigitFont)
-                    .foregroundStyle(WeaveColorToken.textSecondary.color)
-                Spacer()
-                if let revealURL {
-                    JadeButton(localize("desk.preview.revealInFinder"), systemIcon: .fileFolder, variant: .secondary) {
-                        NSWorkspace.shared.activateFileViewerSelecting([revealURL])
-                    }
-                }
-                JadeButton(localize("component.action.confirm"), variant: .primary) {
-                    quickPreviewAsset = nil
-                }
-            }
-        }
-        .padding(CGFloat(WeaveSpacing.lg.rawValue))
-        .frame(minWidth: 460)
-        .background(WeaveColorToken.surfaceCanvas.color)
-    }
-
-    private func handleSelect(_ asset: WeaveAsset) {
+    private func handleStreamRowClick(_ asset: WeaveAsset) {
         let flags = NSApp?.currentEvent?.modifierFlags ?? []
         if flags.contains(.shift) {
-            store.selection.extendRange(to: asset.id, in: store.items.map(\.id))
+            store.selection.extendRange(to: asset.id, in: displayedItems.map(\.id))
         } else if flags.contains(.command) {
             store.selection.toggle(asset.id)
         } else {
-            store.selection.toggle(asset.id)
+            store.selection.selectSingle(asset.id)
+        }
+    }
+
+    private func handleGridSelect(_ asset: WeaveAsset) {
+        let flags = NSApp?.currentEvent?.modifierFlags ?? []
+        if flags.contains(.shift) {
+            store.selection.extendRange(to: asset.id, in: displayedItems.map(\.id))
+        } else {
+            store.selection.selectSingle(asset.id)
         }
     }
 
@@ -590,5 +1101,47 @@ public struct DeskHubView: View {
         case .failed: "desk.task.status.failed"
         case .cancelled: "desk.task.status.cancelled"
         }
+    }
+}
+
+private struct DeskBatchActionButton: View {
+    @State private var isHovered = false
+
+    let title: String
+    let icon: JadeIconName
+    let disabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                JadeIcon(
+                    name: icon,
+                    size: 23,
+                    style: isHovered && !disabled ? .relief : .duoJade,
+                    active: isHovered && !disabled
+                )
+                Text(title)
+                    .font(.system(size: 15.5, weight: .medium))
+                    .foregroundStyle(
+                        disabled
+                            ? JadePalette.muted.opacity(0.65)
+                            : (isHovered ? JadePalette.deep : JadePalette.ink)
+                    )
+                    .lineLimit(1)
+            }
+            .fixedSize()
+            .frame(maxWidth: .infinity)
+            .frame(height: 42)
+            .background {
+                if isHovered && !disabled {
+                    Capsule().fill(.white.opacity(0.55))
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(JadePressableStyle(scale: 0.97))
+        .onHover { isHovered = $0 }
+        .disabled(disabled)
     }
 }

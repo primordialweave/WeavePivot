@@ -147,9 +147,9 @@ public struct IslandSizeSpec: Sendable, Equatable {
         case .expanded:
             return IslandSizeSpec(
                 width: IslandLayoutEngine.maxBodyWidth,
-                belowNeckHeight: 232,
+                belowNeckHeight: 248,
                 earRadius: notchEar,
-                bottomRadius: 22
+                bottomRadius: 24
             )
         case .error:
             return IslandSizeSpec(

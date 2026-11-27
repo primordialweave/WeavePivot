@@ -2,11 +2,19 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// V0.2 Safe ZIP Archive Inspector & Non-Destructive ImageIO Converter (`ARCH-01`, `PROTO-ARCH-01`).
+/// V0.2 Safe ZIP Archive Inspector & Non-Destructive ImageIO Converter (`ARCH-01`, `PROTO-ARCH-01`)
+/// rendered in the unified 2-column Jade layout (`.infinity / 26.4%`).
 public struct ToolboxHubView: View {
+    private enum ToolCategory: Hashable {
+        case all
+        case zip
+        case image
+    }
+
     @Bindable var store: ArchiveConvertStore
     let localize: (String) -> String
 
+    @State private var activeCategory: ToolCategory = .all
     @State private var isZipDropTargeted = false
     @State private var isImageDropTargeted = false
 
@@ -16,49 +24,81 @@ public struct ToolboxHubView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.md.rawValue)) {
-                headerBar
+        GeometryReader { geometry in
+            HStack(alignment: .top, spacing: JadeLayout.columnSpacing) {
+                catalogColumn
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-                HStack(alignment: .top, spacing: CGFloat(WeaveSpacing.md.rawValue)) {
-                    zipInspectorCard
-                    imageConverterCard
-                }
-
-                if let error = store.lastErrorMessage {
-                    StatusBadge(kind: .error, text: error)
-                }
-
-                taskQueueSection
+                shortcutRail
+                    .frame(width: geometry.size.width * JadeLayout.trailingColumnRatio)
+                    .frame(maxHeight: .infinity)
             }
-            .padding(CGFloat(WeaveSpacing.lg.rawValue))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .background(WeaveColorToken.surfaceCanvas.color)
+        .foregroundStyle(JadePalette.ink)
         .task {
             store.observeTasks()
         }
     }
 
-    private var headerBar: some View {
-        HStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-            WeaveIcons.system(.archiveBrowse)
-                .foregroundStyle(WeaveColorToken.jadeDeep.color)
-            Text(localize("toolbox.sidebar.title"))
-                .font(WeaveTypography.sectionTitle.font)
-                .foregroundStyle(WeaveColorToken.textPrimary.color)
-            Spacer()
+    // MARK: - Main Catalog Column (`.infinity`)
+
+    private var catalogColumn: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                JadePill(localize("toolbox.sidebar.title"), icon: .toolbox, selected: activeCategory == .all, height: 37, horizontalPadding: 12) {
+                    activeCategory = .all
+                }
+                JadePill(localize("toolbox.zip.title"), icon: .archive, selected: activeCategory == .zip, height: 37, horizontalPadding: 12) {
+                    activeCategory = .zip
+                }
+                JadePill(localize("toolbox.image.title"), icon: .convert, selected: activeCategory == .image, height: 37, horizontalPadding: 12) {
+                    activeCategory = .image
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(7)
+            .jadeSurface(.shell, radius: 20)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let error = store.lastErrorMessage {
+                        HStack(spacing: 8) {
+                            JadeIcon(name: .info, size: 19, style: .relief, material: .amberHoney)
+                            Text(error)
+                                .font(JadeTypography.caption)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(11)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .jadeSurface(.card, radius: 14)
+                    }
+
+                    if activeCategory == .all || activeCategory == .zip {
+                        zipInspectorCard
+                    }
+
+                    if activeCategory == .all || activeCategory == .image {
+                        imageConverterCard
+                    }
+                }
+                .padding(14)
+            }
+            .scrollIndicators(.hidden)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .jadeSurface(.shell, radius: 20)
         }
     }
 
     private var zipInspectorCard: some View {
-        VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-            HStack {
-                WeaveIcons.system(.archiveCompress)
-                    .foregroundStyle(WeaveColorToken.jadeDeep.color)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                JadeArchiveBadge(width: 44, height: 48)
                 Text(localize("toolbox.zip.title"))
-                    .font(WeaveTypography.body.font.weight(.semibold))
+                    .font(JadeTypography.sectionHeader)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
-                JadeButton(localize("toolbox.zip.choose"), systemIcon: .fileOpen, variant: .secondary) {
+                JadePill(localize("toolbox.zip.choose"), icon: .archive, emphasis: .soft, height: 34, horizontalPadding: 12) {
                     presentZipChooser()
                 }
             }
@@ -66,17 +106,27 @@ public struct ToolboxHubView: View {
             if let report = store.inspectedReport {
                 if report.isSafe {
                     let sizeSummary = "\(ClipboardStore.formattedByteCount(Int64(report.totalCompressedBytes))) → \(ClipboardStore.formattedByteCount(Int64(report.totalUncompressedBytes)))"
-                    StatusBadge(kind: .succeeded, text: "\(localize("toolbox.zip.safePass")) · \(sizeSummary)")
+                    HStack(spacing: 10) {
+                        StatusBadge(kind: .succeeded, text: localize("toolbox.zip.safePass"))
+                        Text(sizeSummary)
+                            .font(JadeTypography.caption.monospacedDigit())
+                            .foregroundStyle(JadePalette.muted)
+                    }
                 } else {
-                    StatusBadge(kind: .error, text: violationSummary(report.violations))
+                    HStack(spacing: 8) {
+                        JadeIcon(name: .info, size: 18, style: .relief, material: .cinnabarRed)
+                        Text(violationSummary(report.violations))
+                            .font(JadeTypography.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
 
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
+                    LazyVStack(alignment: .leading, spacing: 5) {
                         ForEach(report.entries) { entry in
-                            HStack(spacing: 6) {
+                            HStack(spacing: 8) {
                                 if !entry.isDirectory {
-                                    Toggle("", isOn: Binding(
+                                    Toggle(entry.path, isOn: Binding(
                                         get: { store.selectedEntryIDs.contains(entry.id) },
                                         set: { selected in
                                             if selected {
@@ -87,53 +137,52 @@ public struct ToolboxHubView: View {
                                         }
                                     ))
                                     .labelsHidden()
-                                    .toggleStyle(.checkbox)
+                                    .toggleStyle(.jadeCheckbox)
                                 }
                                 Text(entry.path)
-                                    .font(WeaveTypography.caption.monospacedDigitFont)
+                                    .font(JadeTypography.caption.monospacedDigit())
                                     .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .help(entry.path)
                                 Spacer()
                                 if !entry.isDirectory {
                                     Text(ClipboardStore.formattedByteCount(Int64(entry.uncompressedBytes)))
-                                        .font(WeaveTypography.compactLabel.monospacedDigitFont)
-                                        .foregroundStyle(WeaveColorToken.textSecondary.color)
+                                        .font(JadeTypography.micro.monospacedDigit())
+                                        .foregroundStyle(JadePalette.muted)
                                 }
                             }
                             .padding(.vertical, 2)
                         }
                     }
+                    .padding(10)
                 }
-                .frame(minHeight: 160, maxHeight: 240)
-                .padding(CGFloat(WeaveSpacing.xs.rawValue))
-                .background(WeaveColorToken.surfacePanelSubtle.color, in: RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous))
+                .frame(minHeight: 140, maxHeight: 210)
+                .jadeSurface(.inset, radius: 14)
 
-                HStack {
-                    JadeButton(localize("toolbox.zip.extractDesk"), systemIcon: .fileImport, variant: .secondary) {
-                        Task { @MainActor in
-                            _ = await store.extractSelectedEntriesToDesk()
-                        }
+                HStack(spacing: 10) {
+                    JadePill(localize("toolbox.zip.extractDesk"), icon: .download, emphasis: .soft, height: 36, horizontalPadding: 13) {
+                        Task { _ = await store.extractSelectedEntriesToDesk() }
                     }
                     .disabled(!report.isSafe)
 
                     Spacer()
 
-                    JadeButton(localize("toolbox.zip.extractFolder"), systemIcon: .archiveExtract, variant: .primary) {
+                    JadePill(localize("toolbox.zip.extractFolder"), icon: .unarchive, selected: true, height: 36, horizontalPadding: 14) {
                         presentFolderDestinationChooser()
                     }
                     .disabled(!report.isSafe)
                 }
             } else {
-                EmptyStateView(
-                    title: localize("toolbox.zip.emptyTitle"),
-                    subtitle: localize("toolbox.zip.emptySubtitle"),
-                    systemIcon: .archiveBrowse
+                dropTarget(
+                    title: localize("toolbox.drop.zipHint"),
+                    icon: .archive,
+                    isTargeted: isZipDropTargeted
                 )
-                .frame(minHeight: 190)
             }
         }
-        .padding(CGFloat(WeaveSpacing.md.rawValue))
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .weaveSolidCard(radius: .md, selected: isZipDropTargeted)
+        .jadeSurface(.card, radius: 18, selected: isZipDropTargeted)
         .onDrop(of: [.fileURL], isTargeted: $isZipDropTargeted) { providers in
             handleDroppedURLs(providers) { urls in
                 if let zipURL = urls.first {
@@ -144,87 +193,108 @@ public struct ToolboxHubView: View {
     }
 
     private var imageConverterCard: some View {
-        VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-            HStack {
-                WeaveIcons.system(.capturePreview)
-                    .foregroundStyle(WeaveColorToken.jadeDeep.color)
+        let formatIndexBinding = Binding<Int>(
+            get: { ImageOutputFormat.allCases.firstIndex(of: store.conversionOptions.format) ?? 0 },
+            set: { index in
+                if ImageOutputFormat.allCases.indices.contains(index) {
+                    store.conversionOptions.format = ImageOutputFormat.allCases[index]
+                }
+            }
+        )
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                JadeGlyph(.convert, size: 44)
                 Text(localize("toolbox.image.title"))
-                    .font(WeaveTypography.body.font.weight(.semibold))
+                    .font(JadeTypography.sectionHeader)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
-                JadeButton(localize("toolbox.image.choose"), systemIcon: .fileOpen, variant: .secondary) {
+                JadePill(localize("toolbox.image.choose"), icon: .image, emphasis: .soft, height: 34, horizontalPadding: 12) {
                     presentImageChooser()
                 }
             }
 
             if !store.selectedImageURLs.isEmpty {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
+                    LazyVStack(alignment: .leading, spacing: 6) {
                         ForEach(store.selectedImageURLs, id: \.path) { url in
-                            HStack {
-                                WeaveIcons.system(.capturePreview)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(WeaveColorToken.jadeDeep.color)
+                            HStack(spacing: 8) {
+                                JadeIcon(name: .image, size: 18, style: .duoJade, useSemanticMaterial: true)
                                 Text(url.lastPathComponent)
-                                    .font(WeaveTypography.caption.font)
+                                    .font(JadeTypography.caption)
                                     .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .help(url.lastPathComponent)
                                 Spacer()
                             }
                         }
                     }
+                    .padding(10)
                 }
-                .frame(minHeight: 80, maxHeight: 130)
-                .padding(CGFloat(WeaveSpacing.xs.rawValue))
-                .background(WeaveColorToken.surfacePanelSubtle.color, in: RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous))
+                .frame(minHeight: 76, maxHeight: 132)
+                .jadeSurface(.inset, radius: 14)
+            } else {
+                dropTarget(
+                    title: localize("toolbox.drop.imageHint"),
+                    icon: .image,
+                    isTargeted: isImageDropTargeted
+                )
             }
 
-            Picker(localize("toolbox.image.format"), selection: $store.conversionOptions.format) {
-                ForEach(ImageOutputFormat.allCases) { format in
-                    Text(format.displayName).tag(format)
-                }
-            }
-            .pickerStyle(.segmented)
+            JadeSegmentedControl(
+                titles: ImageOutputFormat.allCases.map(\.displayName),
+                selection: formatIndexBinding,
+                style: .gem,
+                height: 36,
+                fontSize: 14
+            )
 
-            HStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-                Picker("", selection: Binding(
-                    get: { store.conversionOptions.maxPixelDimension ?? 0 },
-                    set: { store.conversionOptions.maxPixelDimension = $0 == 0 ? nil : $0 }
-                )) {
-                    Text(localize("toolbox.image.originalSize")).tag(0)
-                    Text("2560 px").tag(2560)
-                    Text("1920 px").tag(1920)
-                    Text("1280 px").tag(1280)
-                }
-                .labelsHidden()
-                .frame(width: 112)
+            HStack(spacing: 12) {
+                JadeDropdown(
+                    label: localize("toolbox.image.originalSize"),
+                    value: Binding(
+                        get: { dimensionLabel(store.conversionOptions.maxPixelDimension) },
+                        set: { store.conversionOptions.maxPixelDimension = dimensionValue(from: $0) }
+                    ),
+                    options: dimensionOptions,
+                    height: 35,
+                    radius: 17.5,
+                    fontSize: 14,
+                    fixedWidth: 132
+                )
 
                 Toggle(localize("toolbox.image.stripMetadata"), isOn: $store.conversionOptions.stripMetadata)
-                    .toggleStyle(.checkbox)
+                    .toggleStyle(.jadeCheckbox)
+                    .font(JadeTypography.label)
+
+                Spacer(minLength: 0)
             }
 
             if store.conversionOptions.format.supportsLossyQuality {
-                HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                    Text("\(Int((store.conversionOptions.compressionQuality * 100).rounded()))%")
-                        .font(WeaveTypography.compactLabel.monospacedDigitFont)
-                        .frame(width: 42, alignment: .leading)
-                    Slider(value: $store.conversionOptions.compressionQuality, in: 0.2...1.0, step: 0.05)
-                }
+                JadeSlider(
+                    label: localize("toolbox.image.quality"),
+                    value: Binding(
+                        get: { store.conversionOptions.compressionQuality * 100.0 },
+                        set: { store.conversionOptions.compressionQuality = $0 / 100.0 }
+                    ),
+                    range: 20...100,
+                    step: 5,
+                    display: "\(Int((store.conversionOptions.compressionQuality * 100).rounded()))%",
+                    readoutWidth: 48
+                )
             }
-
-            Spacer(minLength: 8)
 
             HStack {
                 Spacer()
-                JadeButton(localize("toolbox.image.convert"), systemIcon: .flowStart, variant: .primary) {
-                    Task { @MainActor in
-                        _ = await store.convertSelectedFilesToDesk()
-                    }
+                JadePill(localize("toolbox.image.convert"), icon: .convert, selected: true, height: 38, horizontalPadding: 16) {
+                    Task { _ = await store.convertSelectedFilesToDesk() }
                 }
                 .disabled(store.selectedImageURLs.isEmpty)
             }
         }
-        .padding(CGFloat(WeaveSpacing.md.rawValue))
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .weaveSolidCard(radius: .md, selected: isImageDropTargeted)
+        .jadeSurface(.card, radius: 18, selected: isImageDropTargeted)
         .onDrop(of: [.fileURL], isTargeted: $isImageDropTargeted) { providers in
             handleDroppedURLs(providers) { urls in
                 store.setSelectedImages(urls)
@@ -232,25 +302,140 @@ public struct ToolboxHubView: View {
         }
     }
 
-    @ViewBuilder
-    private var taskQueueSection: some View {
-        if !store.tasks.isEmpty {
-            VStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                ForEach(store.tasks.prefix(4)) { record in
-                    TaskProgressRow(
-                        model: TaskProgressDisplayModel(record: record, title: localize("toolbox.sidebar.title")),
-                        statusText: localize(taskStatusKey(for: record.state)),
-                        cancelTitle: localize("component.action.cancel"),
-                        retryTitle: localize("component.action.retry"),
-                        onCancel: {
-                            Task { @MainActor in
-                                await store.cancelTask(id: record.id)
-                            }
-                        }
-                    )
+    private func dropTarget(title: String, icon: JadeIconName, isTargeted: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return VStack(spacing: 8) {
+            JadeIcon(name: icon, size: 30, style: .relief, useSemanticMaterial: true, active: isTargeted)
+            Text(title)
+                .font(JadeTypography.caption)
+                .foregroundStyle(JadePalette.secondaryInk)
+                .multilineTextAlignment(.center)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 110)
+        .jadeSurface(.inset, radius: 14)
+        .overlay {
+            shape.strokeBorder(
+                isTargeted ? JadePalette.gemMid : JadePalette.divider.opacity(0.24),
+                style: StrokeStyle(lineWidth: isTargeted ? 1.8 : 1, dash: [6, 5])
+            )
+            .allowsHitTesting(false)
+        }
+    }
+
+    // MARK: - Trailing Shortcut & Recent Tasks Rail (`26.4%`)
+
+    private var shortcutRail: some View {
+        VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 8) {
+                    JadeIcon(name: .bolt, size: 22, style: .relief, useSemanticMaterial: true)
+                    Text(localize("toolbox.quick.title"))
+                        .font(JadeTypography.sectionHeader)
+                }
+                .accessibilityAddTraits(.isHeader)
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
+                    quickActionTile(icon: .archive, title: localize("toolbox.zip.choose"), disabled: false) {
+                        activeCategory = .zip
+                        presentZipChooser()
+                    }
+                    quickActionTile(
+                        icon: .unarchive,
+                        title: localize("toolbox.zip.extractDesk"),
+                        disabled: !(store.inspectedReport?.isSafe ?? false)
+                    ) {
+                        Task { _ = await store.extractSelectedEntriesToDesk() }
+                    }
+                    quickActionTile(icon: .image, title: localize("toolbox.image.choose"), disabled: false) {
+                        activeCategory = .image
+                        presentImageChooser()
+                    }
+                    quickActionTile(
+                        icon: .convert,
+                        title: localize("toolbox.image.convert"),
+                        disabled: store.selectedImageURLs.isEmpty
+                    ) {
+                        Task { _ = await store.convertSelectedFilesToDesk() }
+                    }
                 }
             }
+            .padding(14)
+            .jadeSurface(.shell, radius: 20)
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    JadeIcon(name: .clock, size: 22, style: .relief, useSemanticMaterial: true)
+                    Text(localize("flow.studio.history.title"))
+                        .font(JadeTypography.sectionHeader)
+                    Spacer()
+                }
+                .accessibilityAddTraits(.isHeader)
+
+                if store.tasks.isEmpty {
+                    Text(localize("flow.studio.history.empty"))
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadePalette.muted)
+                        .frame(maxWidth: .infinity, minHeight: 78)
+                } else {
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            ForEach(store.tasks.prefix(6)) { record in
+                                TaskProgressRow(
+                                    model: TaskProgressDisplayModel(record: record, title: localize("toolbox.sidebar.title")),
+                                    statusText: localize(taskStatusKey(for: record.state)),
+                                    cancelTitle: localize("component.action.cancel"),
+                                    retryTitle: localize("component.action.retry"),
+                                    onCancel: {
+                                        Task { @MainActor in await store.cancelTask(id: record.id) }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                }
+            }
+            .padding(14)
+            .frame(maxHeight: .infinity, alignment: .topLeading)
+            .jadeSurface(.shell, radius: 20)
         }
+    }
+
+    private func quickActionTile(icon: JadeIconName, title: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                JadeGlyph(icon, size: 42)
+                Text(title)
+                    .font(JadeTypography.captionMedium)
+                    .foregroundStyle(disabled ? JadePalette.muted : JadePalette.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+            }
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, minHeight: 86, maxHeight: 86)
+            .jadeSurface(.card, radius: 15)
+        }
+        .buttonStyle(JadePressableStyle(scale: 0.96))
+        .jadeHoverTrigger()
+        .disabled(disabled)
+        .opacity(disabled ? 0.62 : 1)
+    }
+
+    // MARK: - Helpers
+
+    private var dimensionOptions: [String] {
+        [localize("toolbox.image.originalSize"), "2560 px", "1920 px", "1280 px"]
+    }
+
+    private func dimensionLabel(_ value: Int?) -> String {
+        guard let value else { return localize("toolbox.image.originalSize") }
+        return "\(value) px"
+    }
+
+    private func dimensionValue(from label: String) -> Int? {
+        if label == localize("toolbox.image.originalSize") { return nil }
+        return Int(label.replacingOccurrences(of: " px", with: ""))
     }
 
     private func violationSummary(_ violations: [ZipSecurityViolation]) -> String {

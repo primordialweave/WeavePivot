@@ -2,11 +2,12 @@ import SwiftUI
 
 /// SwiftUI stage rendered inside `IslandPanel` (`WEAVE_ISLAND_SPEC` section 3).
 /// Enforces camera-cutout avoidance (`cameraExclusionRect`), solid `#000000` collar,
-/// `SIG-01`/`SIG-03`/`SIG-04`/`SIG-07` visual layers, and clean spatial minimalism.
+/// `SIG-01`/`SIG-03`/`SIG-04`/`SIG-07` visual layers, animated transitions, and live Recent Staging Shelf.
 struct IslandStageView: View {
     @Bindable var host: IslandStageHost
     @FocusState private var compactSearchFocused: Bool
     @FocusState private var expandedSearchFocused: Bool
+    @State private var copiedShelfItemID: String?
 
     var body: some View {
         let _ = host.localizationGeneration
@@ -59,7 +60,11 @@ struct IslandStageView: View {
                         )
                     )
                     .offset(x: layout.islandRect.minX, y: layout.islandRect.minY)
-                    .transition(.identity)
+                    .transition(
+                        host.reduceMotion
+                            ? .opacity
+                            : .opacity.combined(with: .scale(scale: 0.97, anchor: .top))
+                    )
             }
 
             if host.context.activeTasks > 0 && state != .dormant {
@@ -108,7 +113,7 @@ struct IslandStageView: View {
                 case .compact:
                     compactBody
                 case .result:
-                    resultBody
+                    resultBody(layout: layout)
                 case .expanded:
                     expandedBody
                 case .error:
@@ -141,7 +146,15 @@ struct IslandStageView: View {
 
     @ViewBuilder
     private func leftWingContent(state: IslandDisplayState) -> some View {
-        if let claim = host.wingResult.activeLeft, state != .error {
+        if state == .result {
+            HStack(spacing: 5) {
+                resultIcon
+                Text(host.text("island.result.collected"))
+                    .font(WeaveTypography.compactLabel.font)
+                    .foregroundStyle(Color.white)
+                    .lineLimit(1)
+            }
+        } else if let claim = host.wingResult.activeLeft, state != .error {
             HStack(spacing: 5) {
                 Image(systemName: claim.symbolName)
                     .font(.system(size: 11, weight: .semibold))
@@ -149,16 +162,6 @@ struct IslandStageView: View {
                 Text(claim.label)
                     .font(WeaveTypography.compactLabel.font)
                     .foregroundStyle(Color.white.opacity(0.92))
-                    .lineLimit(1)
-            }
-        } else if state == .result {
-            HStack(spacing: 5) {
-                WeaveIcons.system(.flowSuccess)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(WeaveColorToken.stateSuccess.color)
-                Text(host.text("island.result.collected"))
-                    .font(WeaveTypography.compactLabel.font)
-                    .foregroundStyle(Color.white)
                     .lineLimit(1)
             }
         } else if state == .error {
@@ -181,8 +184,8 @@ struct IslandStageView: View {
 
                 if state == .compact || state == .expanded {
                     Text(host.text("app.name"))
-                        .font(WeaveTypography.compactLabel.font)
-                        .foregroundStyle(Color.white.opacity(0.92))
+                        .font(WeaveTypography.compactLabel.font.weight(.semibold))
+                        .foregroundStyle(Color.white.opacity(0.94))
                         .lineLimit(1)
                 }
             }
@@ -191,7 +194,9 @@ struct IslandStageView: View {
 
     @ViewBuilder
     private func rightWingContent(state: IslandDisplayState) -> some View {
-        if let claim = host.wingResult.activeRight, state != .error {
+        if state == .result {
+            resultOpenButton
+        } else if let claim = host.wingResult.activeRight, state != .error {
             HStack(spacing: 5) {
                 Text(claim.label)
                     .font(WeaveTypography.compactLabel.monospacedDigitFont)
@@ -211,17 +216,28 @@ struct IslandStageView: View {
                     .foregroundStyle(WeaveColorToken.jadePrimary.color)
             }
         } else if state == .expanded || state == .compact {
-            Button {
-                host.handleEscape()
-            } label: {
-                Text("⎋ Esc")
-                    .font(WeaveTypography.compactLabel.monospacedDigitFont)
-                    .foregroundStyle(Color.white.opacity(0.70))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.white.opacity(0.10), in: Capsule())
+            HStack(spacing: 6) {
+                Button {
+                    host.handleEscape()
+                } label: {
+                    WeaveKeycapBadge("⎋ Esc", tone: .onDark)
+                }
+                .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
+
+                if state == .expanded {
+                    Button {
+                        host.openSettingsFromIsland()
+                    } label: {
+                        WeaveIcons.system("gearshape", fallback: "gear")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.76))
+                            .frame(width: 22, height: 22)
+                            .background(Color.white.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
+                    .accessibilityLabel(host.text("settings.title"))
+                }
             }
-            .buttonStyle(.plain)
         } else if state == .awake {
             Circle()
                 .fill(host.context.isDragMagnetActive ? WeaveColorToken.jadePrimary.color : WeaveColorToken.jadeHover.color)
@@ -260,48 +276,46 @@ struct IslandStageView: View {
     }
 
     private var compactBody: some View {
-        HStack(spacing: 8) {
-            // Unobtrusive keyboard-first input for SIG-03; typing any character expands immediately.
-            HStack(spacing: 6) {
-                WeaveIcons.system(.clipboardSearch)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(WeaveColorToken.jadePrimary.color.opacity(0.85))
-                TextField(host.text("island.search.placeholder"), text: $host.queryText)
-                    .textFieldStyle(.plain)
-                    .font(WeaveTypography.caption.font)
-                    .foregroundStyle(Color.white)
-                    .focused($compactSearchFocused)
-                    .onSubmit { host.submitCurrentSearchSelection() }
-                    .onKeyPress(.escape) {
-                        _ = host.handleEscape()
-                        return .handled
-                    }
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .background(Color.white.opacity(0.08), in: Capsule())
+        ZStack(alignment: .leading) {
+            TextField("", text: $host.queryText)
+                .textFieldStyle(.plain)
+                .frame(width: 1, height: 1)
+                .opacity(0.01)
+                .focused($compactSearchFocused)
+                .onSubmit { host.submitCurrentSearchSelection() }
+                .onKeyPress(.escape) {
+                    _ = host.handleEscape()
+                    return .handled
+                }
+                .accessibilityHidden(true)
 
-            compactShortcutChip(
-                title: host.text("island.action.clipboard"),
-                shortcut: "⇧⌘V",
-                icon: .clipboardHistory
-            ) {
-                host.triggerShortcut(.showClipboard)
+            HStack(spacing: 8) {
+                compactShortcutChip(
+                    title: host.text("island.action.clipboard"),
+                    shortcut: host.shortcutHint(for: .showClipboard),
+                    icon: .clipboardHistory,
+                    isPrimary: false
+                ) {
+                    host.triggerShortcut(.showClipboard)
+                }
+                compactShortcutChip(
+                    title: host.text("island.action.capture"),
+                    shortcut: host.shortcutHint(for: .captureRegion),
+                    icon: .captureRegion,
+                    isPrimary: false
+                ) {
+                    host.triggerShortcut(.captureRegion)
+                }
+                compactShortcutChip(
+                    title: host.text("island.action.desk"),
+                    shortcut: host.shortcutHint(for: .openHub),
+                    icon: .fileOpen,
+                    isPrimary: true
+                ) {
+                    host.triggerShortcut(.openHub)
+                }
             }
-            compactShortcutChip(
-                title: host.text("island.action.capture"),
-                shortcut: "⇧⌘6",
-                icon: .captureRegion
-            ) {
-                host.triggerShortcut(.captureRegion)
-            }
-            compactShortcutChip(
-                title: host.text("island.action.desk"),
-                shortcut: "⇧⌘D",
-                icon: .fileOpen
-            ) {
-                host.triggerShortcut(.openHub)
-            }
+            .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
@@ -309,36 +323,50 @@ struct IslandStageView: View {
 
     private func compactShortcutChip(
         title: String,
-        shortcut: String,
+        shortcut: String?,
         icon: WeaveSystemIcon,
+        isPrimary: Bool,
         action: @escaping @MainActor () -> Void
     ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
+        let darkInk = Color(red: 11.0 / 255.0, green: 34.0 / 255.0, blue: 28.0 / 255.0)
+        return Button(action: action) {
+            HStack(spacing: 5) {
                 WeaveIcons.system(icon)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(WeaveColorToken.jadePrimary.color)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(isPrimary ? darkInk : WeaveColorToken.jadePrimary.color)
                 Text(title)
-                    .font(WeaveTypography.compactLabel.font)
-                    .foregroundStyle(Color.white)
+                    .font(WeaveTypography.compactLabel.font.weight(isPrimary ? .semibold : .medium))
+                    .foregroundStyle(isPrimary ? darkInk : Color.white.opacity(0.95))
                     .lineLimit(1)
-                Text(shortcut)
-                    .font(WeaveTypography.compactLabel.monospacedDigitFont)
-                    .foregroundStyle(Color.white.opacity(0.55))
+                if let shortcut {
+                    WeaveKeycapBadge(shortcut, tone: isPrimary ? .onPrimary : .onDark)
+                }
             }
-            .padding(.horizontal, 8)
-            .frame(height: 26)
-            .background(Color.white.opacity(0.10), in: Capsule())
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(
+                isPrimary
+                    ? AnyShapeStyle(WeaveColorToken.jadePrimary.color)
+                    : AnyShapeStyle(Color.white.opacity(0.085)),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    isPrimary ? Color.white.opacity(0.18) : Color.white.opacity(0.12),
+                    lineWidth: 0.75
+                )
+            )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.96))
     }
 
     private var expandedBody: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             WeaveSearchField(
                 query: $host.queryText,
                 placeholder: host.text("island.search.placeholder"),
                 clearAccessibilityLabel: host.text("component.search.clear"),
+                darkObsidian: true,
                 focus: $expandedSearchFocused
             )
             .onSubmit { host.submitCurrentSearchSelection() }
@@ -356,108 +384,206 @@ struct IslandStageView: View {
             }
 
             if host.queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     IslandActionTile(
                         title: host.text("island.action.clipboard"),
                         systemIcon: .clipboardHistory,
-                        shortcutHint: "⇧⌘V"
+                        shortcutHint: host.shortcutHint(for: .showClipboard),
+                        badgeText: host.clipboardTotalCount > 0 ? "\(host.clipboardTotalCount)" : nil
                     ) {
                         host.triggerShortcut(.showClipboard)
                     }
                     IslandActionTile(
                         title: host.text("island.action.capture"),
                         featureIcon: .captureToDesk,
-                        shortcutHint: "⇧⌘6"
+                        shortcutHint: host.shortcutHint(for: .captureRegion)
                     ) {
                         host.triggerShortcut(.captureRegion)
                     }
                     IslandActionTile(
+                        title: host.text("desk.action.pasteToDesk"),
+                        featureIcon: .quickCollect
+                    ) {
+                        host.requestPasteToDesk()
+                    }
+                    IslandActionTile(
                         title: host.text("island.action.desk"),
                         featureIcon: .weaveDesk,
-                        shortcutHint: "⇧⌘D"
+                        shortcutHint: host.shortcutHint(for: .openHub),
+                        badgeText: host.deskTotalCount > 0 ? "\(host.deskTotalCount)" : nil
                     ) {
                         host.triggerShortcut(.openHub)
                     }
-                    IslandActionTile(
-                        title: host.text("island.action.mist"),
-                        systemIcon: host.mistEnabled ? .archiveEncrypted : .capturePreview,
-                        shortcutHint: host.mistEnabled ? "ON" : "OFF"
-                    ) {
-                        host.setMistEnabled(!host.mistEnabled)
-                    }
                 }
 
-                RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous)
-                    .strokeBorder(
-                        host.context.isDropHovered
-                            ? WeaveColorToken.jadePrimary.color
-                            : Color.white.opacity(0.18),
-                        style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])
-                    )
-                    .background(
-                        RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous)
-                            .fill(host.context.isDropHovered ? WeaveColorToken.jadePrimary.color.opacity(0.14) : Color.white.opacity(0.04))
-                    )
-                    .overlay {
-                        HStack(spacing: 8) {
-                            WeaveIcons.feature(.quickCollect)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 15, height: 15)
-                                .foregroundStyle(WeaveColorToken.jadePrimary.color)
-                            Text(host.text("island.drop.prompt"))
-                                .font(WeaveTypography.caption.font)
-                                .foregroundStyle(Color.white.opacity(0.82))
-                        }
-                    }
-                    .frame(height: 62)
+                if !host.recentShelfItems.isEmpty {
+                    recentShelfRow
+                }
+
+                dropStrip(compactHeight: host.recentShelfItems.isEmpty ? 54 : 36)
             } else {
                 searchResultsList
             }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
+    }
+
+    private var recentShelfRow: some View {
+        HStack(spacing: 8) {
+            ForEach(host.recentShelfItems.prefix(3)) { item in
+                let isCopied = copiedShelfItemID == item.id
+                Button {
+                    host.selectShelfItem(item)
+                    copiedShelfItemID = item.id
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(0.9))
+                        if copiedShelfItemID == item.id {
+                            copiedShelfItemID = nil
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if let thumb = host.shelfThumbnails[item.id], !host.mistEnabled {
+                            Image(nsImage: thumb)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 24, height: 24)
+                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+                                )
+                        } else {
+                            WeaveIcons.system(isCopied ? .flowSuccess : shelfIcon(for: item.kind))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(isCopied ? WeaveColorToken.stateSuccess.color : WeaveColorToken.jadePrimary.color)
+                                .frame(width: 24, height: 24)
+                                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        }
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(host.mistEnabled ? MistShieldMask.fixedPlaceholder : item.title)
+                                .font(WeaveTypography.compactLabel.font.weight(.medium))
+                                .foregroundStyle(Color.white.opacity(0.92))
+                                .lineLimit(1)
+                            Text(item.subtitle)
+                                .font(.system(size: 9.5, weight: .regular))
+                                .foregroundStyle(Color.white.opacity(0.54))
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(
+                                isCopied ? WeaveColorToken.stateSuccess.color.opacity(0.7) : Color.white.opacity(0.10),
+                                lineWidth: 0.75
+                            )
+                    )
+                }
+                .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.96))
+            }
+        }
+    }
+
+    private func dropStrip(compactHeight: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous)
+        return shape
+            .strokeBorder(
+                host.context.isDropHovered
+                    ? WeaveColorToken.jadePrimary.color
+                    : Color.white.opacity(0.20),
+                style: StrokeStyle(lineWidth: host.context.isDropHovered ? 1.5 : 1.0, dash: [5, 4])
+            )
+            .background(
+                shape.fill(host.context.isDropHovered ? WeaveColorToken.jadePrimary.color.opacity(0.16) : Color.white.opacity(0.04))
+            )
+            .overlay {
+                HStack(spacing: 8) {
+                    WeaveIcons.feature(.quickCollect)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 14, height: 14)
+                        .foregroundStyle(WeaveColorToken.jadePrimary.color)
+                    Text(host.text("island.drop.prompt"))
+                        .font(WeaveTypography.compactLabel.font)
+                        .foregroundStyle(Color.white.opacity(0.84))
+                }
+            }
+            .frame(height: compactHeight)
+            .scaleEffect(host.context.isDropHovered && !host.reduceMotion ? 1.01 : 1.0)
+            .animation(host.reduceMotion ? nil : .easeOut(duration: 0.14), value: host.context.isDropHovered)
     }
 
     @ViewBuilder
     private var searchResultsList: some View {
         if host.searchHits.isEmpty {
-            Spacer()
+            Text(host.text("island.search.noMatches"))
+                .font(WeaveTypography.caption.font)
+                .foregroundStyle(Color.white.opacity(0.70))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
         } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(host.searchHits.enumerated()), id: \.element.id) { index, hit in
-                        let selected = index == host.searchSelection
-                        Button {
-                            host.executeSearchHit(hit)
-                        } label: {
-                            HStack(spacing: 8) {
-                                WeaveIcons.system(iconForGroup(hit.group))
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(WeaveColorToken.jadePrimary.color)
-                                Text(hit.isRedacted ? MistShieldMask.maskedSummary(for: hit.displayTitle) : hit.displayTitle)
-                                    .font(WeaveTypography.caption.font)
-                                    .foregroundStyle(Color.white)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text(hit.detailLabel)
-                                    .font(WeaveTypography.compactLabel.monospacedDigitFont)
-                                    .foregroundStyle(Color.white.opacity(0.62))
-                                    .lineLimit(1)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(selected ? WeaveColorToken.jadePrimary.color.opacity(0.22) : Color.white.opacity(0.05))
-                            )
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        // The same asset can appear under both Clipboard and Desk.
+                        ForEach(Array(host.searchHits.enumerated()), id: \.offset) { index, hit in
+                            searchResultRow(hit, selected: index == host.searchSelection)
                         }
-                        .buttonStyle(.plain)
                     }
+                }
+                .onChange(of: host.searchSelection, initial: true) { _, index in
+                    proxy.scrollTo(index)
+                }
+                .onChange(of: host.queryText) { _, _ in
+                    proxy.scrollTo(host.searchSelection)
                 }
             }
         }
+    }
+
+    private func searchResultRow(_ hit: IslandSearchHit, selected: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return Button {
+            host.executeSearchHit(hit)
+        } label: {
+            HStack(spacing: 8) {
+                WeaveIcons.system(iconForGroup(hit.group))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(WeaveColorToken.jadePrimary.color)
+                Text(hit.isRedacted ? MistShieldMask.maskedSummary(for: hit.displayTitle) : hit.displayTitle)
+                    .font(WeaveTypography.caption.font)
+                    .foregroundStyle(Color.white)
+                    .lineLimit(1)
+                Spacer()
+                if !hit.detailLabel.isEmpty {
+                    Text(hit.detailLabel)
+                        .font(WeaveTypography.compactLabel.monospacedDigitFont)
+                        .foregroundStyle(Color.white.opacity(0.62))
+                        .lineLimit(1)
+                }
+                if selected {
+                    WeaveKeycapBadge("⏎", tone: .onDark)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(selected ? WeaveColorToken.jadePrimary.color.opacity(0.24) : Color.white.opacity(0.05), in: shape)
+            .overlay {
+                shape.strokeBorder(selected ? WeaveColorToken.jadePrimary.color.opacity(0.55) : Color.clear, lineWidth: 0.75)
+            }
+        }
+        .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.98))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func iconForGroup(_ group: IslandSearchGroup) -> WeaveSystemIcon {
@@ -468,32 +594,62 @@ struct IslandStageView: View {
         }
     }
 
-    private var resultBody: some View {
-        HStack(spacing: 10) {
-            if host.layout.mode == .detachedCapsule {
-                WeaveIcons.system(.flowSuccess)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(WeaveColorToken.stateSuccess.color)
-            }
-            Text(host.context.resultSummary ?? host.text("island.result.collected"))
-                .font(WeaveTypography.caption.font)
-                .foregroundStyle(Color.white.opacity(0.9))
-                .lineLimit(1)
-            Spacer()
-            Button {
-                host.openHubFromIsland()
-            } label: {
-                Text(host.text("island.result.open"))
-                    .font(WeaveTypography.compactLabel.font)
-                    .foregroundStyle(WeaveColorToken.jadePrimary.color)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 3)
-                    .background(Color.white.opacity(0.10), in: Capsule())
-            }
-            .buttonStyle(.plain)
+    private func shelfIcon(for kind: AssetKind) -> WeaveSystemIcon {
+        switch kind {
+        case .text: .clipboardPaste
+        case .image: .capturePreview
+        case .file: .fileOpen
+        case .link: .fileLink
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
+    }
+
+    @ViewBuilder
+    private func resultBody(layout: IslandLayout) -> some View {
+        let status = host.text("island.result.collected")
+        let summary = host.mistEnabled ? nil : host.context.resultSummary
+        if layout.mode == .notchFused {
+            if let summary, summary != status {
+                Text(summary)
+                    .font(WeaveTypography.compactLabel.font)
+                    .foregroundStyle(Color.white.opacity(0.78))
+                    .lineLimit(1)
+                    .padding(.horizontal, 24)
+            }
+        } else {
+            HStack(spacing: 8) {
+                resultIcon
+                Text(summary ?? status)
+                    .font(WeaveTypography.caption.font.weight(.medium))
+                    .foregroundStyle(Color.white.opacity(0.94))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                resultOpenButton
+            }
+            .padding(.horizontal, 12)
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    private var resultIcon: some View {
+        WeaveIcons.system(.flowSuccess)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(WeaveColorToken.stateSuccess.color)
+            .accessibilityHidden(true)
+    }
+
+    private var resultOpenButton: some View {
+        let darkInk = Color(red: 11.0 / 255.0, green: 34.0 / 255.0, blue: 28.0 / 255.0)
+        return Button {
+            host.openHubFromIsland()
+        } label: {
+            Text(host.text("island.result.open"))
+                .font(WeaveTypography.compactLabel.font.weight(.semibold))
+                .foregroundStyle(darkInk)
+                .padding(.horizontal, 11)
+                .frame(height: 24)
+                .background(WeaveColorToken.jadePrimary.color, in: Capsule())
+        }
+        .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.96))
     }
 
     private var errorBody: some View {
