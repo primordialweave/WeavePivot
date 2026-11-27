@@ -221,6 +221,15 @@
 		341B3317B52D0F94D9B84F93 /* JadeFoundationControls.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 3F99AA4CF9560801547706F3 /* JadeFoundationControls.swift */; };
 		485397823EBC8A3CF43047AA /* JadeFoundationLayouts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DD337AB50F5D870E4DB3FF3 /* JadeFoundationLayouts.swift */; };
 		E9EE6122AB8E4C2E169B4799 /* JadeFoundationLayouts.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = 7DD337AB50F5D870E4DB3FF3 /* JadeFoundationLayouts.swift */; };
+		539C10697A5A9A5EA45B372C /* JadeAssetTagEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92F65C51C13E8B874E6E5AC /* JadeAssetTagEditor.swift */; };
+		9BA87CD57ED21D9831DA8BC3 /* JadeAssetTagEditor.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = D92F65C51C13E8B874E6E5AC /* JadeAssetTagEditor.swift */; };
+		828AF770BE59EC21690295A2 /* JadeAssetDropTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3DC431B7C58CE5899502F26 /* JadeAssetDropTarget.swift */; };
+		881F8530E7F49F76339C075E /* JadeAssetDropTarget.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = D3DC431B7C58CE5899502F26 /* JadeAssetDropTarget.swift */; };
+		7A2B736E1D1DFE78C1A2C159 /* JadeAssetPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE924031A9478B47CE0E2AE3 /* JadeAssetPreview.swift */; };
+		CB490840DBD8D11139AB710A /* JadeAssetPreview.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = FE924031A9478B47CE0E2AE3 /* JadeAssetPreview.swift */; };
+		17977EB6425181060B90A541 /* JadeAssetEditingControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9785A33EE92D1BEE5D616C4 /* JadeAssetEditingControls.swift */; };
+		D2293809AC4B8BD6F0FE76CC /* JadeAssetEditingControls.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = C9785A33EE92D1BEE5D616C4 /* JadeAssetEditingControls.swift */; };
+		16A86BFB064F721B92E58C50 /* GalleryAssetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A999E32EACD1842F508627C2 /* GalleryAssetTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -351,6 +360,11 @@
 		DAD5486261D0976524E4CBD4 /* GalleryPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryPresentationTests.swift; sourceTree = "<group>"; };
 		3F99AA4CF9560801547706F3 /* JadeFoundationControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeFoundationControls.swift; sourceTree = "<group>"; };
 		7DD337AB50F5D870E4DB3FF3 /* JadeFoundationLayouts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeFoundationLayouts.swift; sourceTree = "<group>"; };
+		D92F65C51C13E8B874E6E5AC /* JadeAssetTagEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeAssetTagEditor.swift; sourceTree = "<group>"; };
+		D3DC431B7C58CE5899502F26 /* JadeAssetDropTarget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeAssetDropTarget.swift; sourceTree = "<group>"; };
+		FE924031A9478B47CE0E2AE3 /* JadeAssetPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeAssetPreview.swift; sourceTree = "<group>"; };
+		C9785A33EE92D1BEE5D616C4 /* JadeAssetEditingControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeAssetEditingControls.swift; sourceTree = "<group>"; };
+		A999E32EACD1842F508627C2 /* GalleryAssetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryAssetTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -394,12 +408,12 @@
 			sourceTree = "<group>";
 		};
 		A00000000000000000000006 /* Resources */ = {isa = PBXGroup; children = (F0000000000000000000000A /* Localizable.xcstrings */, F00000000000000000000020 /* Assets.xcassets */); path = Resources; sourceTree = "<group>"; };
-		A00000000000000000000007 /* Unit */ = {isa = PBXGroup; children = (8FD6446754C8316F6E585027 /* GalleryDesktopFieldTests.swift */, DAD5486261D0976524E4CBD4 /* GalleryPresentationTests.swift */, F0000000000000000000000B /* ShellStateTests.swift */, F00000000000000000000011 /* DesignTokenTests.swift */, F0000000000000000000001D /* DesignSystemBridgeAndIconsTests.swift */, F0000000000000000000001E /* PluginKernelTests.swift */, F0000000000000000000001F /* GlobalShortcutTests.swift */, F00000000000000000000027 /* DesignSystemComponentsTests.swift */, F00000000000000000000036 /* IslandStageTests.swift */, F0000000000000000000003D /* StorageAndClipboardTests.swift */, F00000000000000000000046 /* TaskCaptureDeskTests.swift */, F0000000000000000000004A /* M5HardeningAndSecurityTests.swift */, F0000000000000000000004F /* M5SignatureFeaturesTests.swift */, F00000000000000000000052 /* M5CompleteV01Tests.swift */, F0000000000000000000005B /* M6FlowAndArchiveTests.swift */, F0000000000000000000005F /* M7ConfigurableFlowTests.swift */, F00000000000000000000062 /* M8V10ReleaseReadinessTests.swift */, F00000000000000000000063 /* UIPolishAndAnimationTests.swift */, F0000000000000000000006F /* JadeDesignSystemAndIconsTests.swift */); path = Unit; sourceTree = "<group>"; };
+		A00000000000000000000007 /* Unit */ = {isa = PBXGroup; children = (8FD6446754C8316F6E585027 /* GalleryDesktopFieldTests.swift */, DAD5486261D0976524E4CBD4 /* GalleryPresentationTests.swift */, A999E32EACD1842F508627C2 /* GalleryAssetTests.swift */, F0000000000000000000000B /* ShellStateTests.swift */, F00000000000000000000011 /* DesignTokenTests.swift */, F0000000000000000000001D /* DesignSystemBridgeAndIconsTests.swift */, F0000000000000000000001E /* PluginKernelTests.swift */, F0000000000000000000001F /* GlobalShortcutTests.swift */, F00000000000000000000027 /* DesignSystemComponentsTests.swift */, F00000000000000000000036 /* IslandStageTests.swift */, F0000000000000000000003D /* StorageAndClipboardTests.swift */, F00000000000000000000046 /* TaskCaptureDeskTests.swift */, F0000000000000000000004A /* M5HardeningAndSecurityTests.swift */, F0000000000000000000004F /* M5SignatureFeaturesTests.swift */, F00000000000000000000052 /* M5CompleteV01Tests.swift */, F0000000000000000000005B /* M6FlowAndArchiveTests.swift */, F0000000000000000000005F /* M7ConfigurableFlowTests.swift */, F00000000000000000000062 /* M8V10ReleaseReadinessTests.swift */, F00000000000000000000063 /* UIPolishAndAnimationTests.swift */, F0000000000000000000006F /* JadeDesignSystemAndIconsTests.swift */); path = Unit; sourceTree = "<group>"; };
 		A00000000000000000000008 /* DesignSystem */ = {isa = PBXGroup; children = (A00000000000000000000009 /* Tokens */, A0000000000000000000000A /* Icons */, A00000000000000000000010 /* Components */, A0000000000000000000004C /* Jade */, A00000000000000000000042 /* Shaders */); path = DesignSystem; sourceTree = "<group>"; };
 		A0000000000000000000004C /* Jade */ = {isa = PBXGroup; children = (F00000000000000000000065 /* JadeTokens.swift */, F00000000000000000000066 /* JadeMaterials.swift */, F00000000000000000000067 /* JadeSurfaces.swift */, F00000000000000000000068 /* JadeControls.swift */, F00000000000000000000069 /* JadeDisplayComponents.swift */, F0000000000000000000006A /* JadeIconEngine.swift */, F0000000000000000000006B /* JadeIconSystem.swift */, F0000000000000000000006C /* JadeIconPathsCore.swift */, F0000000000000000000006D /* JadeIconPathsContent.swift */, F0000000000000000000006E /* JadeIconPathsTools.swift */); path = Jade; sourceTree = "<group>"; };
 		A00000000000000000000009 /* Tokens */ = {isa = PBXGroup; children = (F0000000000000000000000E /* WeaveColorTokens.swift */, F0000000000000000000000F /* WeaveMetricTokens.swift */, F00000000000000000000010 /* WeaveTokenBridge.swift */, F00000000000000000000012 /* WeaveTypographyBridge.swift */, F00000000000000000000013 /* WeaveMotionBridge.swift */); path = Tokens; sourceTree = "<group>"; };
 		A0000000000000000000000A /* Icons */ = {isa = PBXGroup; children = (F00000000000000000000014 /* WeaveIcons.swift */); path = Icons; sourceTree = "<group>"; };
-		A00000000000000000000010 /* Components */ = {isa = PBXGroup; children = (AA5A4383847415F4DD78EBE3 /* JadeDesktopFields.swift */, 00776A73E9435EDAC03347A6 /* JadePresentationComponents.swift */, 3F99AA4CF9560801547706F3 /* JadeFoundationControls.swift */, 7DD337AB50F5D870E4DB3FF3 /* JadeFoundationLayouts.swift */, F00000000000000000000021 /* WeaveGlassSurface.swift */, F00000000000000000000022 /* WeaveControls.swift */, F00000000000000000000023 /* WeaveSearchAndBatch.swift */, F00000000000000000000024 /* WeaveContentCards.swift */, F00000000000000000000025 /* WeaveIslandAndTaskComponents.swift */, F00000000000000000000026 /* WeaveGuidanceComponents.swift */, F00000000000000000000031 /* NotchIslandShape.swift */, F00000000000000000000064 /* WeaveTraditionalComponents.swift */); path = Components; sourceTree = "<group>"; };
+		A00000000000000000000010 /* Components */ = {isa = PBXGroup; children = (AA5A4383847415F4DD78EBE3 /* JadeDesktopFields.swift */, 00776A73E9435EDAC03347A6 /* JadePresentationComponents.swift */, 3F99AA4CF9560801547706F3 /* JadeFoundationControls.swift */, 7DD337AB50F5D870E4DB3FF3 /* JadeFoundationLayouts.swift */, D92F65C51C13E8B874E6E5AC /* JadeAssetTagEditor.swift */, D3DC431B7C58CE5899502F26 /* JadeAssetDropTarget.swift */, FE924031A9478B47CE0E2AE3 /* JadeAssetPreview.swift */, C9785A33EE92D1BEE5D616C4 /* JadeAssetEditingControls.swift */, F00000000000000000000021 /* WeaveGlassSurface.swift */, F00000000000000000000022 /* WeaveControls.swift */, F00000000000000000000023 /* WeaveSearchAndBatch.swift */, F00000000000000000000024 /* WeaveContentCards.swift */, F00000000000000000000025 /* WeaveIslandAndTaskComponents.swift */, F00000000000000000000026 /* WeaveGuidanceComponents.swift */, F00000000000000000000031 /* NotchIslandShape.swift */, F00000000000000000000064 /* WeaveTraditionalComponents.swift */); path = Components; sourceTree = "<group>"; };
 		A00000000000000000000042 /* Shaders */ = {isa = PBXGroup; children = (F0000000000000000000002F /* WeaveIslandShaders.metal */, F00000000000000000000030 /* WeaveRippleEffect.swift */); path = Shaders; sourceTree = "<group>"; };
 		A0000000000000000000000B /* WeavePluginKit */ = {isa = PBXGroup; children = (F00000000000000000000015 /* PluginManifest.swift */, F00000000000000000000016 /* AssetAndFlowModels.swift */, F00000000000000000000017 /* WeavePlugin.swift */); path = WeavePluginKit; sourceTree = "<group>"; };
 		A00000000000000000000041 /* WeaveServices */ = {isa = PBXGroup; children = (F0000000000000000000002D /* PointerSampler.swift */, F0000000000000000000002E /* HapticsService.swift */, F00000000000000000000039 /* PasteboardBroker.swift */, F0000000000000000000003F /* CaptureBroker.swift */, F0000000000000000000004B /* ThumbnailService.swift */, F0000000000000000000004C /* VisionOCRService.swift */, F00000000000000000000053 /* SafeZipArchiveService.swift */, F00000000000000000000054 /* ImageConversionService.swift */, F00000000000000000000060 /* VoiceOverAnnouncer.swift */, F00000000000000000000070 /* ClipboardAssistServices.swift */, F00000000000000000000074 /* ClipboardPhase3Engines.swift */); path = WeaveServices; sourceTree = "<group>"; };
@@ -488,6 +502,10 @@
 				6BB8216283E2B736C36A9AAD /* JadePresentationComponents.swift in Sources */,
 				3CD97DD02BC8C6774BE9C5E6 /* JadeFoundationControls.swift in Sources */,
 				485397823EBC8A3CF43047AA /* JadeFoundationLayouts.swift in Sources */,
+				539C10697A5A9A5EA45B372C /* JadeAssetTagEditor.swift in Sources */,
+				828AF770BE59EC21690295A2 /* JadeAssetDropTarget.swift in Sources */,
+				7A2B736E1D1DFE78C1A2C159 /* JadeAssetPreview.swift in Sources */,
+				17977EB6425181060B90A541 /* JadeAssetEditingControls.swift in Sources */,
 				B000000000000000000000C5 /* DesignSystemSettingsPage.swift in Sources */,
 				B000000000000000000000C7 /* DesignSystemTokensView.swift in Sources */,
 				B000000000000000000000C9 /* DesignSystemIconsView.swift in Sources */,
@@ -593,6 +611,10 @@
 				2319FDAF5C9B920055D869C0 /* JadePresentationComponents.swift in Test Sources */,
 				341B3317B52D0F94D9B84F93 /* JadeFoundationControls.swift in Test Sources */,
 				E9EE6122AB8E4C2E169B4799 /* JadeFoundationLayouts.swift in Test Sources */,
+				9BA87CD57ED21D9831DA8BC3 /* JadeAssetTagEditor.swift in Test Sources */,
+				881F8530E7F49F76339C075E /* JadeAssetDropTarget.swift in Test Sources */,
+				CB490840DBD8D11139AB710A /* JadeAssetPreview.swift in Test Sources */,
+				D2293809AC4B8BD6F0FE76CC /* JadeAssetEditingControls.swift in Test Sources */,
 				B000000000000000000000C6 /* DesignSystemSettingsPage.swift in Test Sources */,
 				B000000000000000000000C8 /* DesignSystemTokensView.swift in Test Sources */,
 				B000000000000000000000CA /* DesignSystemIconsView.swift in Test Sources */,
@@ -637,6 +659,7 @@
 				B000000000000000000000BA /* JadeDesignSystemAndIconsTests.swift in Test Sources */,
 				7F84FFFA660089F3A0F81090 /* GalleryDesktopFieldTests.swift in Sources */,
 				8C7CE96115084C050DAB1CA3 /* GalleryPresentationTests.swift in Sources */,
+				16A86BFB064F721B92E58C50 /* GalleryAssetTests.swift in Sources */,
 				B0000000000000000000003A /* DesignSystemComponentsTests.swift in Sources */,
 				B0000000000000000000003C /* IslandGeometry.swift in Test Sources */,
 				B0000000000000000000003E /* IslandStateMachine.swift in Test Sources */,
