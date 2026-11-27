@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SQLite3
 import XCTest
 
 final class StorageAndClipboardTests: XCTestCase {
@@ -720,6 +721,337 @@ final class StorageAndClipboardTests: XCTestCase {
         XCTAssertEqual(grantedOutcome, .pastedDirectly)
         XCTAssertEqual(spy.yieldedCount, 1)
         XCTAssertEqual(spy.postedCount, 1)
+    }
+
+    // MARK: - Phase 3 Tests (`CLP-18`..`CLP-24`)
+
+    @MainActor
+    func testPasteQueueFIFOLIFOSkipOrdinalsAndZeroPermissionFallback() async throws {
+        let board = NSPasteboard(name: NSPasteboard.Name("test.p3.queue.\(UUID().uuidString)"))
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
+        let broker = PasteboardBroker(board: board)
+        let store = ClipboardStore(repository: repo, broker: broker, settings: .defaults)
+
+        @MainActor final class WingBox {
+            var latestLabel: String?
+            var queueCounts: [Int] = []
+        }
+        let box = WingBox()
+        store.onQueueChanged = { q in box.queueCounts.append(q.count) }
+        store.onQueueWingClaimChanged = { claim in box.latestLabel = claim?.label }
+
+        store.togglePasteQueue()
+        XCTAssertTrue(store.pasteQueue.isActive)
+
+        let p1 = ParsedPasteboardPayload(kind: .text, contentType: "public.utf8-plain-text", data: Data("Alpha".utf8), searchableText: "Alpha", plainText: "Alpha", fileExtension: "txt")
+        let p2 = ParsedPasteboardPayload(kind: .text, contentType: "public.utf8-plain-text", data: Data("Beta".utf8), searchableText: "Beta", plainText: "Beta", fileExtension: "txt")
+        let p3 = ParsedPasteboardPayload(kind: .text, contentType: "public.utf8-plain-text", data: Data("Gamma".utf8), searchableText: "Gamma", plainText: "Gamma", fileExtension: "txt")
+
+        let rawA1 = await store.ingest(payload: p1, sourceBundleID: nil)
+        let rawA2 = await store.ingest(payload: p2, sourceBundleID: nil)
+        let rawA3 = await store.ingest(payload: p3, sourceBundleID: nil)
+        let a1 = try XCTUnwrap(rawA1)
+        let a2 = try XCTUnwrap(rawA2)
+        let a3 = try XCTUnwrap(rawA3)
+
+        XCTAssertEqual(store.pasteQueue.count, 3)
+        XCTAssertEqual(store.pasteQueue.ordinalByAssetID[a1.id], 1)
+        XCTAssertEqual(store.pasteQueue.ordinalByAssetID[a2.id], 2)
+        XCTAssertEqual(store.pasteQueue.ordinalByAssetID[a3.id], 3)
+        XCTAssertEqual(ClipboardPasteQueue.circledBadge(for: 1), "①")
+        XCTAssertNotNil(box.latestLabel)
+
+        // Skip moves Alpha to the back -> Beta becomes #1.
+        store.skipNextInPasteQueue()
+        XCTAssertEqual(store.pasteQueue.ordinalByAssetID[a2.id], 1)
+
+        // Pop in FIFO mode writes Beta to pasteboard cleanly even with auto-paste off.
+        let outcome1 = await store.popAndPasteNextFromQueue(yieldFocus: false)
+        XCTAssertEqual(outcome1, .copiedOnly)
+        XCTAssertEqual(board.string(forType: .string), "Beta")
+        XCTAssertEqual(store.pasteQueue.count, 2)
+
+        // Switch to LIFO -> Alpha (which was rotated to tail) pops first.
+        store.setPasteQueueMode(.lifo)
+        XCTAssertEqual(store.pasteQueue.ordinalByAssetID[a1.id], 1)
+        _ = await store.popAndPasteNextFromQueue(yieldFocus: false)
+        XCTAssertEqual(board.string(forType: .string), "Alpha")
+
+        store.clearPasteQueue()
+        store.setPasteQueueActive(false)
+        XCTAssertTrue(store.pasteQueue.isEmpty)
+        XCTAssertNil(box.latestLabel)
+    }
+
+    @MainActor
+    func testBatchMergeWithSeparatorsAndBulkOperations() async throws {
+        let board = NSPasteboard(name: NSPasteboard.Name("test.p3.merge.\(UUID().uuidString)"))
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
+        let broker = PasteboardBroker(board: board)
+        let store = ClipboardStore(repository: repo, broker: broker, settings: .defaults)
+
+        let rawS1 = await store.createSnippet(text: "Line One", pinned: false)
+        let rawS2 = await store.createSnippet(text: "Line Two", pinned: false)
+        let rawS3 = await store.createSnippet(text: "Line Three", pinned: false)
+        let s1 = try XCTUnwrap(rawS1)
+        let s2 = try XCTUnwrap(rawS2)
+        let s3 = try XCTUnwrap(rawS3)
+
+        XCTAssertEqual(
+            ClipboardBatchMerger.mergeText(from: [s1, s2, s3], separator: MergeSeparatorPreset.comma.separatorString),
+            "Line One, Line Two, Line Three"
+        )
+        _ = await store.mergeAndCopy([s1, s2], separator: " | ")
+        XCTAssertEqual(board.string(forType: .string), "Line One | Line Two")
+
+        await store.promoteBatchToDesk([s1.id, s2.id])
+        let deskItems = try await repo.query(AssetQuery(scope: .deskResident))
+        XCTAssertEqual(Set(deskItems.map(\.id)), [s1.id, s2.id])
+
+        await store.removeBatch([s3.id])
+        XCTAssertFalse(store.items.contains { $0.id == s3.id })
+    }
+
+    @MainActor
+    func testSmartGroupsCustomAliasTagsAndSQLiteV1ToV2Migration() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("wp-p3-mig-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let dbURL = tempDir.appendingPathComponent("legacy-v1.sqlite")
+        let blobsURL = tempDir.appendingPathComponent("blobs", isDirectory: true)
+
+        // Manually seed an authentic v1 database lacking `custom_alias` and `tags_json`.
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &rawDB), SQLITE_OK)
+        let legacySQL = """
+            CREATE TABLE assets (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                scopes_mask INTEGER NOT NULL,
+                storage_kind TEXT NOT NULL,
+                inline_text TEXT,
+                blob_id TEXT,
+                blob_ext TEXT,
+                bookmark_data BLOB,
+                last_known_path TEXT,
+                title TEXT NOT NULL,
+                search_text TEXT NOT NULL,
+                content_fingerprint TEXT NOT NULL UNIQUE,
+                source_bundle_id TEXT,
+                is_pinned INTEGER NOT NULL,
+                source_availability TEXT NOT NULL,
+                byte_count INTEGER NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            );
+            CREATE VIRTUAL TABLE assets_fts USING fts5(asset_id UNINDEXED, title, search_text, tokenize = 'unicode61');
+            INSERT INTO assets VALUES (
+                '\(UUID().uuidString)', 'text', 1, 'inline', 'legacy v1 body', NULL, NULL, NULL, NULL,
+                'legacy v1 body', 'legacy v1 body', 'fp-v1-seed', 'com.apple.Notes', 0, 'available', 14, 1700000000, 1700000000
+            );
+            PRAGMA user_version = 1;
+            """
+        XCTAssertEqual(sqlite3_exec(rawDB, legacySQL, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(rawDB)
+
+        // Opening via SQLiteAssetRepository smoothly migrates schema v1 -> v2 preserving legacy row.
+        let blobStore = try ManagedBlobStore(mode: .persistent(rootURL: blobsURL))
+        let repo = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: blobStore)
+        let version = try await repo.schemaVersion()
+        XCTAssertEqual(version, 2)
+
+        let migrated = try await repo.query(AssetQuery(scope: .clipboardHistory))
+        XCTAssertEqual(migrated.count, 1)
+        let legacyAsset = try XCTUnwrap(migrated.first)
+        XCTAssertNil(legacyAsset.customAlias)
+        XCTAssertTrue(legacyAsset.tags.isEmpty)
+
+        // Update alias & tags and verify searchability + distinctTags (`CLP-20`).
+        let rawUpdated = try await repo.updateMetadata(
+            id: legacyAsset.id,
+            customAlias: "Prod ReadOnly Hint",
+            tags: ["ops", "prod", "OPS"]
+        )
+        let updated = try XCTUnwrap(rawUpdated)
+        XCTAssertEqual(updated.preferredDisplayTitle, "Prod ReadOnly Hint")
+        XCTAssertEqual(updated.tags, ["ops", "prod"])
+
+        let aliasHits = try await repo.query(AssetQuery(scope: .clipboardHistory, searchText: "ReadOnly"))
+        XCTAssertEqual(aliasHits.map(\.id), [legacyAsset.id])
+        let tags = try await repo.distinctTags(scope: .clipboardHistory)
+        XCTAssertEqual(Set(tags), ["ops", "prod"])
+
+        // Smart dynamic group classifiers (`CLP-20`).
+        let now = Date()
+        let codeAsset = WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("func weave() {\n  return 42\n}"), contentFingerprint: "c1", updatedAt: now)
+        let colorAsset = WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("#2E7D6B"), contentFingerprint: "c2", updatedAt: now)
+        let emailAsset = WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("Contact: team@primordialweave.dev"), contentFingerprint: "c3", updatedAt: now)
+        let linkAsset = WeaveAsset(kind: .link, scopes: [.clipboardHistory], payloadLocation: .inlineText("https://example.com/weave"), contentFingerprint: "c4", updatedAt: now)
+
+        XCTAssertTrue(ClipboardSmartGroupClassifier.matches(codeAsset, group: .code, now: now))
+        XCTAssertTrue(ClipboardSmartGroupClassifier.matches(codeAsset, group: .today, now: now))
+        XCTAssertTrue(ClipboardSmartGroupClassifier.matches(colorAsset, group: .color, now: now))
+        XCTAssertTrue(ClipboardSmartGroupClassifier.matches(emailAsset, group: .email, now: now))
+        XCTAssertTrue(ClipboardSmartGroupClassifier.matches(linkAsset, group: .link, now: now))
+        XCTAssertFalse(ClipboardSmartGroupClassifier.matches(colorAsset, group: .email, now: now))
+    }
+
+    func testTimelineGroupingPinyinRegexSearchAndSearchHighlighting() {
+        let cal = Calendar(identifier: .gregorian)
+        let now = cal.date(from: DateComponents(year: 2026, month: 11, day: 27, hour: 18))!
+        let yesterday = cal.date(byAdding: .day, value: -1, to: now)!
+        let threeDaysAgo = cal.date(byAdding: .day, value: -3, to: now)!
+        let twentyDaysAgo = cal.date(byAdding: .day, value: -20, to: now)!
+
+        let pinned = WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("织枢工作台"), contentFingerprint: "t0", isPinned: true, updatedAt: twentyDaysAgo)
+        let today = WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("err_404_not_found"), contentFingerprint: "t1", updatedAt: now)
+        let yest = WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("Yesterday Memo"), contentFingerprint: "t2", updatedAt: yesterday)
+        let week = WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("Weekly Sync"), contentFingerprint: "t3", updatedAt: threeDaysAgo)
+        let old = WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("Older Archive"), contentFingerprint: "t4", updatedAt: twentyDaysAgo)
+
+        let buckets = ClipboardTimelineGrouper.group([pinned, today, yest, week, old], now: now, calendar: cal)
+        XCTAssertEqual(buckets.map(\.section), [.pinned, .today, .yesterday, .thisWeek, .earlier])
+
+        // Pinyin initials & full pinyin matching (`CLP-21`).
+        XCTAssertTrue(ClipboardAdvancedMatcher.matches(asset: pinned, query: "zs", mode: .standard, mistEnabled: false))
+        XCTAssertTrue(ClipboardAdvancedMatcher.matches(asset: pinned, query: "zhishu", mode: .standard, mistEnabled: false))
+        XCTAssertFalse(ClipboardAdvancedMatcher.matches(asset: pinned, query: "zs", mode: .standard, mistEnabled: true))
+
+        // Regex search & invalid regex safety (`CLP-21`).
+        XCTAssertTrue(ClipboardAdvancedMatcher.matches(asset: today, query: #"^err_[0-9]+_"#, mode: .regex, mistEnabled: false))
+        XCTAssertFalse(ClipboardAdvancedMatcher.matches(asset: yest, query: #"^err_[0-9]+_"#, mode: .regex, mistEnabled: false))
+        XCTAssertFalse(ClipboardAdvancedMatcher.isValidRegex("[unclosed"))
+        XCTAssertFalse(ClipboardAdvancedMatcher.matches(asset: today, query: "[unclosed", mode: .regex, mistEnabled: false))
+
+        // Search highlight produces runs with background color when Mist is off and zero highlight when Mist is on.
+        let highlighted = ClipboardSearchHighlighter.attributedText("Hello WeavePivot", query: "weave", mode: .standard, mistEnabled: false)
+        let coloredRuns = highlighted.runs.filter { $0.backgroundColor != nil }
+        XCTAssertEqual(coloredRuns.count, 1)
+
+        let masked = ClipboardSearchHighlighter.attributedText("Hello WeavePivot", query: "weave", mode: .standard, mistEnabled: true)
+        XCTAssertTrue(masked.runs.allSatisfy { $0.backgroundColor == nil })
+    }
+
+    @MainActor
+    func testSensitiveContentRegexFilterCapturePolicyAndEphemeralBurn() async throws {
+        // 1. Sensitive content regex shield (`CLP-22`)
+        let filter = SensitiveContentFilter(isEnabled: true, customPatterns: [#"\bINTERNAL-[0-9]{6}\b"#])
+        XCTAssertNotNil(filter.match(in: "-----BEGIN RSA PRIVATE KEY-----\nabc"))
+        XCTAssertNotNil(filter.match(in: "export OPENAI_API_KEY=sk-proj_1234567890abcdefghij"))
+        XCTAssertNotNil(filter.match(in: "token=ghp_1234567890abcdefghij123456"))
+        XCTAssertNotNil(filter.match(in: "Secret ticket INTERNAL-987654"))
+        XCTAssertNil(filter.match(in: "Normal architecture design note"))
+
+        let board = NSPasteboard(name: NSPasteboard.Name("test.p3.policy.\(UUID().uuidString)"))
+        let broker = PasteboardBroker(board: board, frontmostBundleIDProvider: { "com.apple.TextEdit" })
+        broker.sensitiveFilter = filter
+        @MainActor final class CapturedBox {
+            var count = 0
+        }
+        let captured = CapturedBox()
+        broker.start { payloads, _ in captured.count += payloads.count }
+        defer { broker.stop() }
+
+        // Sensitive secret string is rejected before hitting onCapture.
+        board.clearContents()
+        board.setString("sk-1234567890abcdefghijklmnop", forType: .string)
+        let secretOutcomes = broker.pollOnce()
+        XCTAssertEqual(secretOutcomes, [.rejected(.sensitiveContentPattern)])
+        XCTAssertEqual(captured.count, 0)
+
+        // Per-type capture policy disables text capture cleanly (`CLP-23`).
+        broker.capturePolicy = ClipboardCapturePolicy(captureText: false, captureImages: true, captureLinks: true, captureFiles: true, captureUniversalClipboard: false)
+        board.clearContents()
+        board.setString("Ordinary note skipped by policy", forType: .string)
+        let policyOutcomes = broker.pollOnce()
+        XCTAssertEqual(policyOutcomes, [.rejected(.filteredByPolicy)])
+        XCTAssertEqual(captured.count, 0)
+
+        // Remote Universal Clipboard marker skipped when disabled (`CLP-23`).
+        let remoteItem = NSPasteboardItem()
+        remoteItem.setData(Data(), forType: NSPasteboard.PasteboardType("com.apple.is-remote-clipboard"))
+        remoteItem.setString("https://example.com", forType: .URL)
+        board.clearContents()
+        board.writeObjects([remoteItem])
+        let remoteOutcomes = broker.pollOnce()
+        XCTAssertEqual(remoteOutcomes, [.rejected(.filteredByPolicy)])
+
+        // 2. Short-lived ephemeral auto-burn (`CLP-23`): burns stale temp clipboard items, keeps pinned & Desk items.
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
+        let now = Date()
+        let oldTemp = WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("old temp"), contentFingerprint: "b1", isPinned: false, updatedAt: now.addingTimeInterval(-20 * 60))
+        let freshTemp = WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("fresh temp"), contentFingerprint: "b2", isPinned: false, updatedAt: now.addingTimeInterval(-5 * 60))
+        let oldPinned = WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("old pinned"), contentFingerprint: "b3", isPinned: true, updatedAt: now.addingTimeInterval(-30 * 60))
+        let oldDesk = WeaveAsset(kind: .text, scopes: [.clipboardHistory, .deskResident], payloadLocation: .inlineText("old desk"), contentFingerprint: "b4", isPinned: false, updatedAt: now.addingTimeInterval(-30 * 60))
+
+        for item in [oldTemp, freshTemp, oldPinned, oldDesk] {
+            _ = try await repo.upsert(item)
+        }
+        var burnSettings = UserSettings.defaults
+        burnSettings.ephemeralBurnMinutes = 15
+        let evicted = try await repo.enforceRetention(settings: burnSettings, now: now)
+        XCTAssertEqual(evicted, 1)
+        let survivors = try await repo.query(AssetQuery(scope: .clipboardHistory))
+        XCTAssertEqual(Set(survivors.map(\.id)), [freshTemp.id, oldPinned.id, oldDesk.id])
+
+        // Verify backward-compatible UserSettings decoding for all Phase 3 fields.
+        let legacyJSON = #"{"clipboardPersistenceEnabled":true}"#
+        let decoded = try JSONDecoder().decode(UserSettings.self, from: Data(legacyJSON.utf8))
+        XCTAssertTrue(decoded.captureTextEnabled)
+        XCTAssertTrue(decoded.sensitiveRegexFilterEnabled)
+        XCTAssertNil(decoded.ephemeralBurnMinutes)
+        XCTAssertFalse(decoded.captureAutoHangToWeft)
+        XCTAssertFalse(decoded.watchSystemScreenshotsEnabled)
+
+        // Installed app scanner executes safely without throwing.
+        _ = InstalledAppScanner.discoverApps(includeApplicationsFolder: false)
+    }
+
+    @MainActor
+    func testSystemScreenshotWatcherDetectsDeduplicatesAndPreservesOriginalFile() async throws {
+        let watchDir = FileManager.default.temporaryDirectory.appendingPathComponent("wp-p3-shots-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: watchDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: watchDir) }
+
+        @MainActor final class WatchBox {
+            var detected: [URL] = []
+        }
+        let box = WatchBox()
+        let watcher = SystemScreenshotWatcher()
+        XCTAssertTrue(watcher.start(directory: watchDir) { url in
+            box.detected.append(url)
+        })
+        defer { watcher.stop() }
+
+        let pngData = try makeTinyPNGData(width: 8, height: 6)
+        let shotURL = watchDir.appendingPathComponent("Screenshot 2026-11-27 at 22.30.00.png")
+        let noteURL = watchDir.appendingPathComponent("random-note.txt")
+        try pngData.write(to: shotURL)
+        try Data("ignore me".utf8).write(to: noteURL)
+
+        let scanned = watcher.scanForNewScreenshots()
+        XCTAssertEqual(scanned.map(\.lastPathComponent), [shotURL.lastPathComponent])
+        XCTAssertEqual(box.detected.count, 1)
+
+        // Ingesting the same screenshot twice deduplicates via SHA-256 and never deletes the user's original file.
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
+        let board = NSPasteboard(name: NSPasteboard.Name("test.p3.shot.\(UUID().uuidString)"))
+        let store = ClipboardStore(repository: repo, broker: PasteboardBroker(board: board))
+
+        let rawFirst = await store.ingestScreenshotFile(shotURL)
+        let rawSecond = await store.ingestScreenshotFile(shotURL)
+        let first = try XCTUnwrap(rawFirst)
+        let second = try XCTUnwrap(rawSecond)
+        XCTAssertEqual(first.id, second.id)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: shotURL.path))
+
+        watcher.stop()
+        XCTAssertFalse(watcher.isWatching)
     }
 
     private func makeTinyPNGData(width: Int, height: Int) throws -> Data {

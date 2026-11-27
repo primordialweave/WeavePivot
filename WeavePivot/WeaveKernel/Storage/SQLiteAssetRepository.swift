@@ -35,6 +35,14 @@ public enum SQLiteRepositoryError: Error, Equatable, Sendable {
 private let sqliteTransientDestructor = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 extension WeaveAsset {
+    /// Returns the user-assigned alias when present, falling back to `defaultDisplayTitle` (`CLP-20`).
+    public var preferredDisplayTitle: String {
+        if let customAlias, !customAlias.isEmpty {
+            return customAlias
+        }
+        return defaultDisplayTitle
+    }
+
     /// Concise single-line display summary derived from `payloadLocation` and companion `plainText`.
     public var defaultDisplayTitle: String {
         switch payloadLocation {
@@ -52,20 +60,24 @@ extension WeaveAsset {
     }
 
     public var defaultSearchableText: String {
-        switch payloadLocation {
-        case .inlineText(let text):
-            return String(text.prefix(65_536))
-        case .managedBlob(let blobID, let fileExtension):
-            if let plainText, !plainText.isEmpty {
-                if kind == .image {
-                    return "\(kind.rawValue) \(fileExtension) \(String(plainText.prefix(65_536)))"
+        let base: String = {
+            switch payloadLocation {
+            case .inlineText(let text):
+                return String(text.prefix(65_536))
+            case .managedBlob(let blobID, let fileExtension):
+                if let plainText, !plainText.isEmpty {
+                    if kind == .image {
+                        return "\(kind.rawValue) \(fileExtension) \(String(plainText.prefix(65_536)))"
+                    }
+                    return String(plainText.prefix(65_536))
                 }
-                return String(plainText.prefix(65_536))
+                return "\(kind.rawValue) \(fileExtension) \(blobID.uuidString)"
+            case .externalReference(_, let lastKnownPath):
+                return lastKnownPath
             }
-            return "\(kind.rawValue) \(fileExtension) \(blobID.uuidString)"
-        case .externalReference(_, let lastKnownPath):
-            return lastKnownPath
-        }
+        }()
+        let meta = ([customAlias].compactMap { $0 } + tags).joined(separator: " ")
+        return meta.isEmpty ? base : "\(meta)\n\(base)"
     }
 
     private static func conciseDisplayTitle(from text: String, fallback: String) -> String {
@@ -105,7 +117,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         }
     }
 
-    public static let currentSchemaVersion: Int32 = 1
+    public static let currentSchemaVersion: Int32 = 2
 
     public let mode: Mode
     public let blobStore: ManagedBlobStore
@@ -186,6 +198,12 @@ public actor SQLiteAssetRepository: AssetRepository {
                 if let incomingPlain = asset.plainText, !incomingPlain.isEmpty {
                     merged.plainText = incomingPlain
                 }
+                if let incomingAlias = asset.customAlias, !incomingAlias.isEmpty {
+                    merged.customAlias = incomingAlias
+                }
+                if !asset.tags.isEmpty {
+                    merged.tags = WeaveAsset.normalizedTags(merged.tags + asset.tags)
+                }
                 let mergedMask = Self.encodeScopes(merged.scopes)
                 let persistedInlineText: String? = {
                     switch merged.payloadLocation {
@@ -194,10 +212,13 @@ public actor SQLiteAssetRepository: AssetRepository {
                     case .externalReference: return nil
                     }
                 }()
+                let effectiveTitle = merged.customAlias ?? title
+                let metaTokens = ([merged.customAlias].compactMap { $0 } + merged.tags).joined(separator: " ")
+                let effectiveSearchText = metaTokens.isEmpty ? searchText : "\(metaTokens)\n\(searchText)"
 
                 let updateSQL = """
                     UPDATE assets
-                    SET scopes_mask = ?, source_bundle_id = ?, updated_at = ?, title = ?, search_text = ?, inline_text = ?
+                    SET scopes_mask = ?, source_bundle_id = ?, updated_at = ?, title = ?, search_text = ?, inline_text = ?, custom_alias = ?, tags_json = ?
                     WHERE id = ?;
                     """
                 let stmt = try prepare(updateSQL, on: db)
@@ -205,13 +226,15 @@ public actor SQLiteAssetRepository: AssetRepository {
                 bindInt64(Int64(mergedMask), at: 1, in: stmt)
                 bindOptionalText(merged.sourceBundleID, at: 2, in: stmt)
                 bindDouble(merged.updatedAt.timeIntervalSince1970, at: 3, in: stmt)
-                bindText(title, at: 4, in: stmt)
-                bindText(searchText, at: 5, in: stmt)
+                bindText(effectiveTitle, at: 4, in: stmt)
+                bindText(effectiveSearchText, at: 5, in: stmt)
                 bindOptionalText(persistedInlineText, at: 6, in: stmt)
-                bindText(merged.id.uuidString, at: 7, in: stmt)
+                bindOptionalText(merged.customAlias, at: 7, in: stmt)
+                bindOptionalText(Self.encodeTagsJSON(merged.tags), at: 8, in: stmt)
+                bindText(merged.id.uuidString, at: 9, in: stmt)
                 try stepDone(stmt, on: db)
 
-                try upsertFTSEntry(id: merged.id, title: title, searchText: searchText, on: db)
+                try upsertFTSEntry(id: merged.id, title: effectiveTitle, searchText: effectiveSearchText, on: db)
                 try execute("COMMIT;", on: db)
                 return merged
             }
@@ -220,8 +243,9 @@ public actor SQLiteAssetRepository: AssetRepository {
                 INSERT INTO assets (
                     id, kind, scopes_mask, storage_kind, inline_text, blob_id, blob_ext,
                     bookmark_data, last_known_path, title, search_text, content_fingerprint,
-                    source_bundle_id, is_pinned, source_availability, byte_count, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                    source_bundle_id, is_pinned, source_availability, byte_count, created_at, updated_at,
+                    custom_alias, tags_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """
             let stmt = try prepare(insertSQL, on: db)
             defer { sqlite3_finalize(stmt) }
@@ -261,6 +285,8 @@ public actor SQLiteAssetRepository: AssetRepository {
             bindInt64(asset.byteCount, at: 16, in: stmt)
             bindDouble(asset.createdAt.timeIntervalSince1970, at: 17, in: stmt)
             bindDouble(asset.updatedAt.timeIntervalSince1970, at: 18, in: stmt)
+            bindOptionalText(asset.customAlias, at: 19, in: stmt)
+            bindOptionalText(Self.encodeTagsJSON(asset.tags), at: 20, in: stmt)
             try stepDone(stmt, on: db)
 
             try upsertFTSEntry(id: asset.id, title: title, searchText: searchText, on: db)
@@ -327,7 +353,8 @@ public actor SQLiteAssetRepository: AssetRepository {
         let sql = """
             SELECT a.id, a.kind, a.scopes_mask, a.storage_kind, a.inline_text, a.blob_id, a.blob_ext,
                    a.bookmark_data, a.last_known_path, a.content_fingerprint, a.source_bundle_id,
-                   a.is_pinned, a.source_availability, a.byte_count, a.created_at, a.updated_at
+                   a.is_pinned, a.source_availability, a.byte_count, a.created_at, a.updated_at,
+                   a.custom_alias, a.tags_json
             FROM assets a
             \(whereClause)
             ORDER BY a.is_pinned DESC, a.updated_at DESC
@@ -584,10 +611,15 @@ public actor SQLiteAssetRepository: AssetRepository {
         }
     }
 
-    /// Enforces ADR-009 rolling retention caps (age days, max item count, soft blob limit) on unpinned clipboard-only items.
+    /// Enforces ADR-009 rolling retention caps (age days, optional short-lived ephemeral burn, max item count,
+    /// soft blob limit) exclusively on unpinned clipboard-only items (`CLP-23`).
     @discardableResult
     public func enforceRetention(settings: UserSettings, now: Date = Date()) async throws -> Int {
-        let cutoff = now.addingTimeInterval(-Double(max(1, settings.clipboardRetentionDays)) * 86_400).timeIntervalSince1970
+        var cutoff = now.addingTimeInterval(-Double(max(1, settings.clipboardRetentionDays)) * 86_400).timeIntervalSince1970
+        if let burnMinutes = settings.ephemeralBurnMinutes, burnMinutes > 0 {
+            let burnCutoff = now.addingTimeInterval(-Double(burnMinutes) * 60.0).timeIntervalSince1970
+            cutoff = max(cutoff, burnCutoff)
+        }
         let clipboardItems = try await query(AssetQuery(scope: .clipboardHistory))
         let unpinnedClipboardOnly = clipboardItems.filter { item in
             !item.isPinned && !item.scopes.contains(.deskResident)
@@ -813,6 +845,90 @@ public actor SQLiteAssetRepository: AssetRepository {
         }
     }
 
+    /// Updates user-assigned alias and custom tags on an existing asset and synchronizes `assets_fts` (`CLP-20`).
+    @discardableResult
+    public func updateMetadata(
+        id: UUID,
+        customAlias: String?,
+        tags: [String]
+    ) async throws -> WeaveAsset? {
+        let db = try openHandle()
+        try execute("BEGIN IMMEDIATE;", on: db)
+        do {
+            guard var existing = try fetchByID(id, on: db) else {
+                try execute("ROLLBACK;", on: db)
+                return nil
+            }
+            let trimmedAlias = customAlias?.trimmingCharacters(in: .whitespacesAndNewlines)
+            existing.customAlias = (trimmedAlias?.isEmpty == false) ? trimmedAlias : nil
+            existing.tags = WeaveAsset.normalizedTags(tags)
+
+            let title = existing.preferredDisplayTitle
+            let searchText = existing.defaultSearchableText
+            let stmt = try prepare(
+                """
+                UPDATE assets
+                SET custom_alias = ?, tags_json = ?, title = ?, search_text = ?
+                WHERE id = ?;
+                """,
+                on: db
+            )
+            defer { sqlite3_finalize(stmt) }
+            bindOptionalText(existing.customAlias, at: 1, in: stmt)
+            bindOptionalText(Self.encodeTagsJSON(existing.tags), at: 2, in: stmt)
+            bindText(title, at: 3, in: stmt)
+            bindText(searchText, at: 4, in: stmt)
+            bindText(id.uuidString, at: 5, in: stmt)
+            try stepDone(stmt, on: db)
+
+            try upsertFTSEntry(id: id, title: title, searchText: searchText, on: db)
+            let reloaded = try fetchByID(id, on: db)
+            try execute("COMMIT;", on: db)
+            return reloaded
+        } catch {
+            try? execute("ROLLBACK;", on: db)
+            throw error
+        }
+    }
+
+    /// Returns distinct custom tags currently attached to assets in `scope`, sorted by frequency (`CLP-20`).
+    public func distinctTags(scope: RetentionScope, limit: Int = 24) async throws -> [String] {
+        let db = try openHandle()
+        let sql = "SELECT tags_json FROM assets WHERE (scopes_mask & ?) != 0 AND tags_json IS NOT NULL;"
+        let stmt = try prepare(sql, on: db)
+        defer { sqlite3_finalize(stmt) }
+        bindInt64(Int64(Self.scopeBit(for: scope)), at: 1, in: stmt)
+
+        var counts: [String: (label: String, count: Int)] = [:]
+        while true {
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_ROW {
+                if let raw = Self.columnText(at: 0, in: stmt) {
+                    for tag in Self.decodeTagsJSON(raw) {
+                        let key = tag.lowercased()
+                        if var entry = counts[key] {
+                            entry.count += 1
+                            counts[key] = entry
+                        } else {
+                            counts[key] = (label: tag, count: 1)
+                        }
+                    }
+                }
+            } else if rc == SQLITE_DONE {
+                break
+            } else {
+                throw SQLiteRepositoryError.executionFailed(rc, Self.lastErrorMessage(db))
+            }
+        }
+        return counts.values
+            .sorted { lhs, rhs in
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.label.localizedCaseInsensitiveCompare(rhs.label) == .orderedAscending
+            }
+            .prefix(max(0, limit))
+            .map(\.label)
+    }
+
     /// Aggregates per-kind and pinned counts via SQL `GROUP BY` without decoding payloads.
     public func summaryCounts(scope: RetentionScope) async throws -> AssetScopeSummary {
         let db = try openHandle()
@@ -959,7 +1075,9 @@ public actor SQLiteAssetRepository: AssetRepository {
                 source_availability TEXT NOT NULL,
                 byte_count INTEGER NOT NULL,
                 created_at REAL NOT NULL,
-                updated_at REAL NOT NULL
+                updated_at REAL NOT NULL,
+                custom_alias TEXT,
+                tags_json TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_assets_order ON assets(is_pinned DESC, updated_at DESC);
             CREATE INDEX IF NOT EXISTS idx_assets_kind_order ON assets(kind, is_pinned DESC, updated_at DESC);
@@ -990,15 +1108,45 @@ public actor SQLiteAssetRepository: AssetRepository {
         }()
         defer { sqlite3_finalize(stmt) }
         let version: Int32 = sqlite3_step(stmt) == SQLITE_ROW ? Int32(sqlite3_column_int(stmt, 0)) : 0
-        if version < currentSchemaVersion {
-            var errMsg: UnsafeMutablePointer<CChar>?
-            let rc = sqlite3_exec(db, "PRAGMA user_version = \(currentSchemaVersion);", nil, nil, &errMsg)
-            let msg = errMsg.map { String(cString: $0) } ?? ""
-            sqlite3_free(errMsg)
-            if rc != SQLITE_OK {
-                throw SQLiteRepositoryError.executionFailed(rc, msg)
+        if version < 2 {
+            // Smooth v1 -> v2 migration (`CLP-20`): add custom_alias and tags_json if missing.
+            let existingColumns = try tableColumnNames("assets", on: db)
+            if !existingColumns.contains("custom_alias") {
+                try execStatic("ALTER TABLE assets ADD COLUMN custom_alias TEXT;", on: db)
+            }
+            if !existingColumns.contains("tags_json") {
+                try execStatic("ALTER TABLE assets ADD COLUMN tags_json TEXT;", on: db)
             }
         }
+        if version < currentSchemaVersion {
+            try execStatic("PRAGMA user_version = \(currentSchemaVersion);", on: db)
+        }
+    }
+
+    private static func execStatic(_ sql: String, on db: OpaquePointer) throws {
+        var errMsg: UnsafeMutablePointer<CChar>?
+        let rc = sqlite3_exec(db, sql, nil, nil, &errMsg)
+        let msg = errMsg.map { String(cString: $0) } ?? ""
+        sqlite3_free(errMsg)
+        if rc != SQLITE_OK {
+            throw SQLiteRepositoryError.executionFailed(rc, msg)
+        }
+    }
+
+    private static func tableColumnNames(_ table: String, on db: OpaquePointer) throws -> Set<String> {
+        var stmt: OpaquePointer?
+        let rc = sqlite3_prepare_v2(db, "PRAGMA table_info(\(table));", -1, &stmt, nil)
+        guard rc == SQLITE_OK, let stmt else {
+            throw SQLiteRepositoryError.prepareFailed(rc, lastErrorMessage(db))
+        }
+        defer { sqlite3_finalize(stmt) }
+        var names = Set<String>()
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let name = columnText(at: 1, in: stmt) {
+                names.insert(name)
+            }
+        }
+        return names
     }
 
     private func upsertFTSEntry(id: UUID, title: String, searchText: String, on db: OpaquePointer) throws {
@@ -1019,7 +1167,8 @@ public actor SQLiteAssetRepository: AssetRepository {
         let sql = """
             SELECT id, kind, scopes_mask, storage_kind, inline_text, blob_id, blob_ext,
                    bookmark_data, last_known_path, content_fingerprint, source_bundle_id,
-                   is_pinned, source_availability, byte_count, created_at, updated_at
+                   is_pinned, source_availability, byte_count, created_at, updated_at,
+                   custom_alias, tags_json
             FROM assets WHERE id = ? LIMIT 1;
             """
         let stmt = try prepare(sql, on: db)
@@ -1039,7 +1188,8 @@ public actor SQLiteAssetRepository: AssetRepository {
         let sql = """
             SELECT id, kind, scopes_mask, storage_kind, inline_text, blob_id, blob_ext,
                    bookmark_data, last_known_path, content_fingerprint, source_bundle_id,
-                   is_pinned, source_availability, byte_count, created_at, updated_at
+                   is_pinned, source_availability, byte_count, created_at, updated_at,
+                   custom_alias, tags_json
             FROM assets WHERE content_fingerprint = ? LIMIT 1;
             """
         let stmt = try prepare(sql, on: db)
@@ -1090,6 +1240,9 @@ public actor SQLiteAssetRepository: AssetRepository {
             throw SQLiteRepositoryError.corruptRecord("Unknown storage_kind \(storageKind)")
         }
 
+        let customAlias = columnText(at: 16, in: stmt)
+        let tags = decodeTagsJSON(columnText(at: 17, in: stmt))
+
         return WeaveAsset(
             id: id,
             kind: kind,
@@ -1102,8 +1255,28 @@ public actor SQLiteAssetRepository: AssetRepository {
             sourceAvailability: availability,
             byteCount: sqlite3_column_int64(stmt, 13),
             createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 14)),
-            updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 15))
+            updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 15)),
+            customAlias: customAlias,
+            tags: tags
         )
+    }
+
+    private static func encodeTagsJSON(_ tags: [String]) -> String? {
+        let cleaned = WeaveAsset.normalizedTags(tags)
+        guard !cleaned.isEmpty,
+              let data = try? JSONEncoder().encode(cleaned),
+              let json = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        return json
+    }
+
+    private static func decodeTagsJSON(_ raw: String?) -> [String] {
+        guard let raw, let data = raw.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return WeaveAsset.normalizedTags(decoded)
     }
 
     private func execute(_ sql: String, on db: OpaquePointer) throws {

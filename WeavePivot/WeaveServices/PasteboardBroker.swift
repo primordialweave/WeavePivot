@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 
 public enum PasteboardReadRejection: String, Sendable, Equatable {
     case sensitiveMarker
+    case sensitiveContentPattern
+    case filteredByPolicy
     case emptyOrUnavailable
     case accessDenied
     case pendingContinuityImage
@@ -394,6 +396,10 @@ public final class PasteboardBroker {
     public private(set) var isRunning = false
     public private(set) var isPaused = false
     public var excludedBundleIDs: Set<String> = []
+    /// Per-type passive capture toggles (`CLP-23`).
+    public var capturePolicy: ClipboardCapturePolicy = .allowAll
+    /// Precompiled sensitive token/private-key regex filter (`CLP-22`).
+    public var sensitiveFilter: SensitiveContentFilter = SensitiveContentFilter()
 
     private var lastChangeCount: Int
     private var backoff: PasteboardBackoffPolicy
@@ -535,18 +541,37 @@ public final class PasteboardBroker {
         var needsContinuityRetry = false
 
         for item in items.prefix(16) {
+            if !capturePolicy.captureUniversalClipboard,
+               item.types.contains(where: { $0.rawValue == "com.apple.is-remote-clipboard" }) {
+                outcomes.append(.rejected(.filteredByPolicy))
+                continue
+            }
             let outcome = PasteboardMultiRepresentationParser.parse(
                 item: AppKitPasteboardItemAdapter(item: item),
                 maxPayloadBytes: maxPayloadBytes
             )
-            outcomes.append(outcome)
             switch outcome {
             case .payload(let parsed):
+                guard capturePolicy.allows(kind: parsed.kind) else {
+                    outcomes.append(.rejected(.filteredByPolicy))
+                    continue
+                }
+                let textToCheck = parsed.plainText ?? (parsed.kind == .text || parsed.kind == .link ? parsed.searchableText : nil)
+                if let textToCheck, sensitiveFilter.shouldIgnore(textToCheck) {
+                    outcomes.append(.rejected(.sensitiveContentPattern))
+                    continue
+                }
+                outcomes.append(outcome)
                 payloads.append(parsed)
             case .rejected(.pendingContinuityImage):
-                needsContinuityRetry = true
+                if capturePolicy.captureUniversalClipboard && capturePolicy.captureImages {
+                    outcomes.append(outcome)
+                    needsContinuityRetry = true
+                } else {
+                    outcomes.append(.rejected(.filteredByPolicy))
+                }
             case .rejected:
-                break
+                outcomes.append(outcome)
             }
         }
 

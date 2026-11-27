@@ -341,7 +341,10 @@ struct ShellHubView: View {
         case .clipboard:
             ClipboardHubView(
                 store: controller.clipboardStore,
-                onToggleMist: { enabled in controller.setMistEnabled(enabled) }
+                onToggleMist: { enabled in controller.setMistEnabled(enabled) },
+                onSendToFlow: controller.isPluginEnabled(FlowPlugin.pluginID)
+                    ? { @MainActor ids in controller.sendSelectionToFlow(ids) }
+                    : nil
             ) { key in
                 controller.text(key)
             }
@@ -520,6 +523,11 @@ struct ShellSettingsView: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var selectedTab: TabSelection = .general
     @State private var newExcludedBundleID: String = ""
+    @State private var showingAppPicker = false
+    @State private var discoveredApps: [DiscoverableApp] = []
+    @State private var appPickerFilter: String = ""
+    @State private var newSensitivePattern: String = ""
+    @State private var sensitiveSandboxInput: String = ""
     @State private var recordingAction: GlobalShortcutAction?
     @State private var recorderMonitor: Any?
     @State private var diagnosticsCopied: Bool = false
@@ -1078,6 +1086,111 @@ struct ShellSettingsView: View {
             .padding(14)
             .jadeSurface(.card, radius: 16)
 
+            JadeSectionHeader(controller.text("settings.clipboard.captureTypes"), showsRule: true)
+
+            VStack(spacing: 10) {
+                toggleCardRow(
+                    title: controller.text("clipboard.filter.text"),
+                    isOn: Binding(
+                        get: { currentSettings.captureTextEnabled },
+                        set: { enabled in
+                            var updated = currentSettings
+                            updated.captureTextEnabled = enabled
+                            controller.updateClipboardSettings(updated)
+                        }
+                    )
+                )
+                toggleCardRow(
+                    title: controller.text("clipboard.filter.image"),
+                    isOn: Binding(
+                        get: { currentSettings.captureImagesEnabled },
+                        set: { enabled in
+                            var updated = currentSettings
+                            updated.captureImagesEnabled = enabled
+                            controller.updateClipboardSettings(updated)
+                        }
+                    )
+                )
+                toggleCardRow(
+                    title: controller.text("clipboard.filter.link"),
+                    isOn: Binding(
+                        get: { currentSettings.captureLinksEnabled },
+                        set: { enabled in
+                            var updated = currentSettings
+                            updated.captureLinksEnabled = enabled
+                            controller.updateClipboardSettings(updated)
+                        }
+                    )
+                )
+                toggleCardRow(
+                    title: controller.text("clipboard.filter.file"),
+                    isOn: Binding(
+                        get: { currentSettings.captureFilesEnabled },
+                        set: { enabled in
+                            var updated = currentSettings
+                            updated.captureFilesEnabled = enabled
+                            controller.updateClipboardSettings(updated)
+                        }
+                    )
+                )
+                toggleCardRow(
+                    title: controller.text("settings.clipboard.universalClipboard"),
+                    isOn: Binding(
+                        get: { currentSettings.captureUniversalClipboardEnabled },
+                        set: { enabled in
+                            var updated = currentSettings
+                            updated.captureUniversalClipboardEnabled = enabled
+                            controller.updateClipboardSettings(updated)
+                        }
+                    )
+                )
+                HStack(spacing: 10) {
+                    Text(controller.text("settings.clipboard.ephemeralBurn"))
+                        .font(JadeTypography.label)
+                        .foregroundStyle(JadePalette.secondaryInk)
+                        .frame(width: 148, alignment: .leading)
+                    JadeDropdown(
+                        label: controller.text("settings.clipboard.ephemeralBurn"),
+                        value: Binding(
+                            get: { ephemeralBurnDisplayName(currentSettings.ephemeralBurnMinutes) },
+                            set: { choice in
+                                var updated = currentSettings
+                                updated.ephemeralBurnMinutes = ephemeralBurnMinutes(fromDisplayName: choice)
+                                controller.updateClipboardSettings(updated)
+                            }
+                        ),
+                        options: [ephemeralBurnDisplayName(nil)] + UserSettings.allowedEphemeralBurnMinutes.map { ephemeralBurnDisplayName($0) },
+                        height: 36,
+                        radius: 18,
+                        fontSize: 14.5
+                    )
+                }
+                toggleCardRow(
+                    title: controller.text("settings.capture.autoHangToWeft"),
+                    isOn: Binding(
+                        get: { currentSettings.captureAutoHangToWeft },
+                        set: { enabled in
+                            var updated = currentSettings
+                            updated.captureAutoHangToWeft = enabled
+                            controller.updateClipboardSettings(updated)
+                        }
+                    )
+                )
+                toggleCardRow(
+                    title: controller.text("settings.capture.watchSystemScreenshots"),
+                    isOn: Binding(
+                        get: { currentSettings.watchSystemScreenshotsEnabled },
+                        set: { enabled in
+                            var updated = currentSettings
+                            updated.watchSystemScreenshotsEnabled = enabled
+                            controller.updateClipboardSettings(updated)
+                        }
+                    )
+                )
+            }
+            .padding(14)
+            .jadeSurface(.card, radius: 16)
+
             JadeSectionHeader(controller.text("settings.clipboard.excludedApps"), showsRule: true)
 
             VStack(alignment: .leading, spacing: 10) {
@@ -1093,7 +1206,7 @@ struct ShellSettingsView: View {
                         icon: .plus,
                         emphasis: .soft,
                         height: 34,
-                        horizontalPadding: 13
+                        horizontalPadding: 12
                     ) {
                         guard !bundleIDToAdd.isEmpty, !currentSettings.excludedClipboardBundleIDs.contains(bundleIDToAdd) else { return }
                         var updated = currentSettings
@@ -1102,12 +1215,36 @@ struct ShellSettingsView: View {
                         newExcludedBundleID = ""
                     }
                     .disabled(bundleIDToAdd.isEmpty || currentSettings.excludedClipboardBundleIDs.contains(bundleIDToAdd))
+
+                    JadePill(
+                        controller.text("settings.clipboard.pickApp"),
+                        icon: .desktop,
+                        emphasis: .regular,
+                        height: 34,
+                        horizontalPadding: 11
+                    ) {
+                        discoveredApps = InstalledAppScanner.discoverApps()
+                        appPickerFilter = ""
+                        showingAppPicker = true
+                    }
+                    .popover(isPresented: $showingAppPicker, arrowEdge: .bottom) {
+                        excludedAppPickerPopover(currentSettings: currentSettings)
+                    }
                 }
 
                 ForEach(Array(currentSettings.excludedClipboardBundleIDs).sorted(), id: \.self) { bundleID in
-                    HStack {
-                        Text(bundleID)
+                    let appInfo = SourceAppMetadataResolver.shared.resolve(bundleID: bundleID, fallbackName: bundleID)
+                    HStack(spacing: 8) {
+                        if let icon = appInfo.icon {
+                            Image(nsImage: icon)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 16, height: 16)
+                                .accessibilityHidden(true)
+                        }
+                        Text(appInfo.displayName == bundleID ? bundleID : "\(appInfo.displayName) · \(bundleID)")
                             .font(JadeTypography.code)
+                            .lineLimit(1)
                         Spacer()
                         JadeIconButton(icon: .trash, title: controller.text("a11y.excludedApp.remove"), size: 30) {
                             var updated = currentSettings
@@ -1123,7 +1260,152 @@ struct ShellSettingsView: View {
             }
             .padding(14)
             .jadeSurface(.card, radius: 16)
+
+            JadeSectionHeader(controller.text("settings.clipboard.sensitiveSection"), showsRule: true)
+
+            sensitiveRegexSettingsCard(currentSettings: currentSettings)
         }
+    }
+
+    private func excludedAppPickerPopover(currentSettings: UserSettings) -> some View {
+        let query = appPickerFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = discoveredApps.filter { app in
+            query.isEmpty
+                || app.displayName.lowercased().contains(query)
+                || app.bundleID.lowercased().contains(query)
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            TextField(controller.text("nav.search.placeholder"), text: $appPickerFilter)
+                .textFieldStyle(.roundedBorder)
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    ForEach(filtered) { app in
+                        let excluded = currentSettings.excludedClipboardBundleIDs.contains(app.bundleID)
+                        let info = SourceAppMetadataResolver.shared.resolve(bundleID: app.bundleID, fallbackName: app.displayName)
+                        Button {
+                            var updated = currentSettings
+                            if excluded {
+                                updated.excludedClipboardBundleIDs.remove(app.bundleID)
+                            } else {
+                                updated.excludedClipboardBundleIDs.insert(app.bundleID)
+                            }
+                            controller.updateClipboardSettings(updated)
+                        } label: {
+                            HStack(spacing: 8) {
+                                if let icon = info.icon {
+                                    Image(nsImage: icon)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(width: 18, height: 18)
+                                }
+                                Text(app.displayName)
+                                    .font(JadeTypography.label)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                if excluded {
+                                    JadeIcon(name: .checkCircle, size: 16, style: .relief)
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .frame(height: 240)
+        }
+        .padding(12)
+        .frame(width: 300)
+    }
+
+    private func sensitiveRegexSettingsCard(currentSettings: UserSettings) -> some View {
+        let trimmedPattern = newSensitivePattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        let patternValid = trimmedPattern.isEmpty || ClipboardAdvancedMatcher.isValidRegex(trimmedPattern)
+        let activeFilter = SensitiveContentFilter(
+            isEnabled: currentSettings.sensitiveRegexFilterEnabled,
+            customPatterns: currentSettings.customSensitiveRegexPatterns
+        )
+        let sandboxMatch = sensitiveSandboxInput.isEmpty ? nil : activeFilter.match(in: sensitiveSandboxInput)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            toggleCardRow(
+                title: controller.text("settings.clipboard.sensitiveEnabled"),
+                isOn: Binding(
+                    get: { currentSettings.sensitiveRegexFilterEnabled },
+                    set: { enabled in
+                        var updated = currentSettings
+                        updated.sensitiveRegexFilterEnabled = enabled
+                        controller.updateClipboardSettings(updated)
+                    }
+                )
+            )
+
+            HStack(spacing: 8) {
+                TextField(
+                    controller.text("settings.clipboard.customRegexPlaceholder"),
+                    text: $newSensitivePattern
+                )
+                .textFieldStyle(.roundedBorder)
+                .font(JadeTypography.code)
+                JadePill(
+                    controller.text("settings.clipboard.addExcluded"),
+                    icon: .plus,
+                    emphasis: .soft,
+                    height: 32,
+                    horizontalPadding: 11
+                ) {
+                    guard !trimmedPattern.isEmpty,
+                          patternValid,
+                          !currentSettings.customSensitiveRegexPatterns.contains(trimmedPattern) else { return }
+                    var updated = currentSettings
+                    updated.customSensitiveRegexPatterns.append(trimmedPattern)
+                    controller.updateClipboardSettings(updated)
+                    newSensitivePattern = ""
+                }
+                .disabled(trimmedPattern.isEmpty || !patternValid)
+            }
+
+            ForEach(currentSettings.customSensitiveRegexPatterns, id: \.self) { pattern in
+                HStack {
+                    Text(pattern)
+                        .font(JadeTypography.code)
+                        .lineLimit(1)
+                    Spacer()
+                    JadeIconButton(icon: .trash, title: controller.text("a11y.step.remove"), size: 28) {
+                        var updated = currentSettings
+                        updated.customSensitiveRegexPatterns.removeAll { $0 == pattern }
+                        controller.updateClipboardSettings(updated)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .jadeSurface(.inset, radius: 10)
+            }
+
+            HStack(spacing: 8) {
+                TextField(
+                    controller.text("settings.clipboard.sandboxPlaceholder"),
+                    text: $sensitiveSandboxInput
+                )
+                .textFieldStyle(.roundedBorder)
+                .font(JadeTypography.code)
+
+                if !sensitiveSandboxInput.isEmpty {
+                    JadeTagPill(
+                        title: sandboxMatch != nil
+                            ? controller.text("settings.clipboard.sandboxBlocked")
+                            : controller.text("settings.clipboard.sandboxAllowed"),
+                        icon: sandboxMatch != nil ? .shield : .checkCircle,
+                        material: sandboxMatch != nil ? .amberHoney : .imperialEmerald,
+                        emphasis: .soft
+                    )
+                }
+            }
+        }
+        .padding(14)
+        .jadeSurface(.card, radius: 16)
     }
 
     private var shortcutsTab: some View {
@@ -1372,6 +1654,15 @@ struct ShellSettingsView: View {
 
     private func weftSize(fromDisplayName name: String) -> WeaveWeftSize {
         WeaveWeftSize.allCases.first { weftSizeDisplayName($0) == name } ?? .medium
+    }
+
+    private func ephemeralBurnDisplayName(_ minutes: Int?) -> String {
+        guard let minutes else { return controller.text("settings.clipboard.ephemeralBurn.off") }
+        return String(format: controller.text("settings.clipboard.ephemeralBurn.minutes"), minutes)
+    }
+
+    private func ephemeralBurnMinutes(fromDisplayName name: String) -> Int? {
+        UserSettings.allowedEphemeralBurnMinutes.first { ephemeralBurnDisplayName($0) == name }
     }
 
     private func displayCombination(for status: ShortcutBindingStatus) -> KeyCombination? {

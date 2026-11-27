@@ -65,6 +65,10 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
     public let byteCount: Int64
     public let createdAt: Date
     public var updatedAt: Date
+    /// Optional human-readable alias note assigned by the user (`CLP-20`).
+    public var customAlias: String?
+    /// Optional custom tags displayed as `JadeTagPill` badges and indexed in FTS5 (`CLP-20`).
+    public var tags: [String]
 
     public init(
         id: UUID = UUID(),
@@ -78,7 +82,9 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
         sourceAvailability: SourceAvailability = .available,
         byteCount: Int64 = 0,
         createdAt: Date = Date(),
-        updatedAt: Date = Date()
+        updatedAt: Date = Date(),
+        customAlias: String? = nil,
+        tags: [String] = []
     ) {
         self.id = id
         self.kind = kind
@@ -92,6 +98,23 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
         self.byteCount = max(0, byteCount)
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        let trimmedAlias = customAlias?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.customAlias = (trimmedAlias?.isEmpty == false) ? trimmedAlias : nil
+        self.tags = Self.normalizedTags(tags)
+    }
+
+    public static func normalizedTags(_ raw: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for entry in raw {
+            let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = trimmed.lowercased()
+            if seen.insert(key).inserted {
+                result.append(String(trimmed.prefix(32)))
+            }
+        }
+        return result
     }
 
     /// Readable plain-text payload for inline text/links and dual-track rich-text blobs (RTF/HTML).
@@ -262,10 +285,45 @@ public enum WeaveWeftSize: String, Codable, CaseIterable, Sendable, Equatable, I
     }
 }
 
+/// Per-type passive clipboard capture switches (`CLP-23`).
+public struct ClipboardCapturePolicy: Codable, Sendable, Equatable {
+    public var captureText: Bool
+    public var captureImages: Bool
+    public var captureLinks: Bool
+    public var captureFiles: Bool
+    public var captureUniversalClipboard: Bool
+
+    public init(
+        captureText: Bool = true,
+        captureImages: Bool = true,
+        captureLinks: Bool = true,
+        captureFiles: Bool = true,
+        captureUniversalClipboard: Bool = true
+    ) {
+        self.captureText = captureText
+        self.captureImages = captureImages
+        self.captureLinks = captureLinks
+        self.captureFiles = captureFiles
+        self.captureUniversalClipboard = captureUniversalClipboard
+    }
+
+    public func allows(kind: AssetKind) -> Bool {
+        switch kind {
+        case .text: captureText
+        case .image: captureImages
+        case .link: captureLinks
+        case .file: captureFiles
+        }
+    }
+
+    public static let allowAll = ClipboardCapturePolicy()
+}
+
 /// Frozen ADR-009 retention and storage defaults.
 public struct UserSettings: Codable, Sendable, Equatable {
     public static let allowedRetentionDays = [1, 7, 30, 90]
     public static let allowedMaxItems = [100, 200, 500, 1000]
+    public static let allowedEphemeralBurnMinutes = [5, 15, 30, 60]
     public static let defaultMaxSinglePayloadBytes: Int64 = 10 * 1024 * 1024
     public static let defaultManagedBlobSoftLimitBytes: Int64 = 512 * 1024 * 1024
     /// Default password managers & credential vaults excluded from passive clipboard capture (`CLP-04`, ADR-013).
@@ -303,6 +361,31 @@ public struct UserSettings: Codable, Sendable, Equatable {
     public var weftSize: WeaveWeftSize
     /// Could (`AUTO-01`, V0.3): lightweight non-intrusive rule banner when newly dropped assets enter Desk.
     public var deskAutoRuleSuggestionsEnabled: Bool
+    /// Per-type passive clipboard capture switches (`CLP-23`, all default `true`).
+    public var captureTextEnabled: Bool
+    public var captureImagesEnabled: Bool
+    public var captureLinksEnabled: Bool
+    public var captureFilesEnabled: Bool
+    public var captureUniversalClipboardEnabled: Bool
+    /// Optional short-lived auto-burn in minutes for unpinned temporary clipboard entries (`CLP-23`).
+    public var ephemeralBurnMinutes: Int?
+    /// Built-in & custom regex filter that drops sensitive keys/tokens before storage (`CLP-22`).
+    public var sensitiveRegexFilterEnabled: Bool
+    public var customSensitiveRegexPatterns: [String]
+    /// Optional `⇧⌘6` capture auto-hang to Golden Weft & Desk (`CLP-24`).
+    public var captureAutoHangToWeft: Bool
+    /// Optional non-destructive macOS screenshot folder watcher (`CLP-24`, defaults strictly `false`).
+    public var watchSystemScreenshotsEnabled: Bool
+
+    public var capturePolicy: ClipboardCapturePolicy {
+        ClipboardCapturePolicy(
+            captureText: captureTextEnabled,
+            captureImages: captureImagesEnabled,
+            captureLinks: captureLinksEnabled,
+            captureFiles: captureFilesEnabled,
+            captureUniversalClipboard: captureUniversalClipboardEnabled
+        )
+    }
 
     enum CodingKeys: String, CodingKey {
         case clipboardPersistenceEnabled
@@ -319,6 +402,16 @@ public struct UserSettings: Codable, Sendable, Equatable {
         case weftHoverZoomEnabled
         case weftSize
         case deskAutoRuleSuggestionsEnabled
+        case captureTextEnabled
+        case captureImagesEnabled
+        case captureLinksEnabled
+        case captureFilesEnabled
+        case captureUniversalClipboardEnabled
+        case ephemeralBurnMinutes
+        case sensitiveRegexFilterEnabled
+        case customSensitiveRegexPatterns
+        case captureAutoHangToWeft
+        case watchSystemScreenshotsEnabled
     }
 
     public init(
@@ -335,7 +428,17 @@ public struct UserSettings: Codable, Sendable, Equatable {
         weftHoverEnabled: Bool = true,
         weftHoverZoomEnabled: Bool = false,
         weftSize: WeaveWeftSize = .medium,
-        deskAutoRuleSuggestionsEnabled: Bool = true
+        deskAutoRuleSuggestionsEnabled: Bool = true,
+        captureTextEnabled: Bool = true,
+        captureImagesEnabled: Bool = true,
+        captureLinksEnabled: Bool = true,
+        captureFilesEnabled: Bool = true,
+        captureUniversalClipboardEnabled: Bool = true,
+        ephemeralBurnMinutes: Int? = nil,
+        sensitiveRegexFilterEnabled: Bool = true,
+        customSensitiveRegexPatterns: [String] = [],
+        captureAutoHangToWeft: Bool = false,
+        watchSystemScreenshotsEnabled: Bool = false
     ) {
         self.clipboardPersistenceEnabled = clipboardPersistenceEnabled
         self.clipboardRetentionDays = clipboardRetentionDays
@@ -351,6 +454,16 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.weftHoverZoomEnabled = weftHoverZoomEnabled
         self.weftSize = weftSize
         self.deskAutoRuleSuggestionsEnabled = deskAutoRuleSuggestionsEnabled
+        self.captureTextEnabled = captureTextEnabled
+        self.captureImagesEnabled = captureImagesEnabled
+        self.captureLinksEnabled = captureLinksEnabled
+        self.captureFilesEnabled = captureFilesEnabled
+        self.captureUniversalClipboardEnabled = captureUniversalClipboardEnabled
+        self.ephemeralBurnMinutes = ephemeralBurnMinutes
+        self.sensitiveRegexFilterEnabled = sensitiveRegexFilterEnabled
+        self.customSensitiveRegexPatterns = customSensitiveRegexPatterns
+        self.captureAutoHangToWeft = captureAutoHangToWeft
+        self.watchSystemScreenshotsEnabled = watchSystemScreenshotsEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -372,6 +485,16 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.weftHoverZoomEnabled = try container.decodeIfPresent(Bool.self, forKey: .weftHoverZoomEnabled) ?? false
         self.weftSize = try container.decodeIfPresent(WeaveWeftSize.self, forKey: .weftSize) ?? .medium
         self.deskAutoRuleSuggestionsEnabled = try container.decodeIfPresent(Bool.self, forKey: .deskAutoRuleSuggestionsEnabled) ?? true
+        self.captureTextEnabled = try container.decodeIfPresent(Bool.self, forKey: .captureTextEnabled) ?? true
+        self.captureImagesEnabled = try container.decodeIfPresent(Bool.self, forKey: .captureImagesEnabled) ?? true
+        self.captureLinksEnabled = try container.decodeIfPresent(Bool.self, forKey: .captureLinksEnabled) ?? true
+        self.captureFilesEnabled = try container.decodeIfPresent(Bool.self, forKey: .captureFilesEnabled) ?? true
+        self.captureUniversalClipboardEnabled = try container.decodeIfPresent(Bool.self, forKey: .captureUniversalClipboardEnabled) ?? true
+        self.ephemeralBurnMinutes = try container.decodeIfPresent(Int.self, forKey: .ephemeralBurnMinutes)
+        self.sensitiveRegexFilterEnabled = try container.decodeIfPresent(Bool.self, forKey: .sensitiveRegexFilterEnabled) ?? true
+        self.customSensitiveRegexPatterns = try container.decodeIfPresent([String].self, forKey: .customSensitiveRegexPatterns) ?? []
+        self.captureAutoHangToWeft = try container.decodeIfPresent(Bool.self, forKey: .captureAutoHangToWeft) ?? false
+        self.watchSystemScreenshotsEnabled = try container.decodeIfPresent(Bool.self, forKey: .watchSystemScreenshotsEnabled) ?? false
     }
 
     public static let defaults = UserSettings()

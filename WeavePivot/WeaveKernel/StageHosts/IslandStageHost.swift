@@ -264,6 +264,8 @@ final class IslandStageHost {
             onOpenHub()
         case .showClipboard:
             showClipboardPanel()
+        case .pasteQueueNext:
+            break
         case .captureRegion:
             dispatch(.outsideClicked)
         case .toggleMist:

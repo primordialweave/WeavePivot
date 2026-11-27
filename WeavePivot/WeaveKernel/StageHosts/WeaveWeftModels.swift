@@ -7,8 +7,8 @@ import Foundation
 public enum WeaveWeftLayout {
     public static let ropeTop: CGFloat = 10
     public static let pinAbove: CGFloat = 9.5
-    public static let cardFrameInset: CGFloat = 4
-    public static let cardCornerRadius: CGFloat = 15
+    public static let cardFrameInset: CGFloat = 6
+    public static let cardCornerRadius: CGFloat = 16
 
     public static func photoMaxHeight(size: WeaveWeftSize) -> CGFloat {
         (104 * size.scale).rounded()
@@ -161,13 +161,18 @@ public enum WeaveWeftCatalog {
                     return asset.kind.rawValue.lowercased().contains(trimmed)
                 }
                 let haystack = [
+                    asset.customAlias ?? "",
+                    asset.tags.joined(separator: " "),
                     asset.defaultDisplayTitle,
                     asset.defaultSearchableText,
                     asset.readableText ?? "",
                     asset.ocrText ?? "",
                     asset.sourceBundleID ?? ""
-                ].joined(separator: "\n").lowercased()
-                return haystack.contains(trimmed)
+                ].joined(separator: "\n")
+                if haystack.lowercased().contains(trimmed) {
+                    return true
+                }
+                return ClipboardPinyinHelper.matchesPinyin(query: trimmed, in: haystack)
             }
             // In search mode, newest match hangs prominently without knot separation.
             return (Array(matches.prefix(16).reversed()), 0)

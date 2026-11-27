@@ -5,6 +5,7 @@ import Foundation
 public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hashable, Identifiable {
     case toggleIsland
     case showClipboard
+    case pasteQueueNext
     case captureRegion
     case openHub
     case toggleMist
@@ -15,6 +16,7 @@ public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hasha
         switch self {
         case .toggleIsland: "shortcut.action.toggleIsland"
         case .showClipboard: "shortcut.action.showClipboard"
+        case .pasteQueueNext: "shortcut.action.pasteQueueNext"
         case .captureRegion: "shortcut.action.captureRegion"
         case .openHub: "shortcut.action.openHub"
         case .toggleMist: "shortcut.action.toggleMist"
@@ -28,6 +30,8 @@ public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hasha
             KeyCombination(keyCode: KeyCode.space, modifiers: [.option])
         case .showClipboard:
             KeyCombination(keyCode: KeyCode.ansiV, modifiers: [.shift, .command])
+        case .pasteQueueNext:
+            KeyCombination(keyCode: KeyCode.ansiV, modifiers: [.control, .shift])
         case .captureRegion:
             KeyCombination(keyCode: KeyCode.ansi6, modifiers: [.shift, .command])
         case .openHub:
@@ -42,7 +46,7 @@ public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hasha
         switch self {
         case .toggleIsland:
             KeyCombination(keyCode: KeyCode.ansiI, modifiers: [.shift, .command])
-        case .showClipboard, .captureRegion, .openHub, .toggleMist:
+        case .showClipboard, .pasteQueueNext, .captureRegion, .openHub, .toggleMist:
             nil
         }
     }

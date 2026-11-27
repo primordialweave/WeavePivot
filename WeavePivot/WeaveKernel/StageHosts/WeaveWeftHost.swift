@@ -159,6 +159,7 @@ public final class WeaveWeftHost {
     public private(set) var reduceTransparency = false
     public private(set) var hoverZoomEnabled = false
     public private(set) var hoverEnabled = true
+    private(set) var accentMaterial: JadeMaterial = .imperialEmerald
 
     public private(set) var allAssets: [WeaveAsset] = []
     public private(set) var displayedItems: [WeaveAsset] = []
@@ -168,6 +169,7 @@ public final class WeaveWeftHost {
     public private(set) var copiedIDs: Set<UUID> = []
     public private(set) var copiedFeedbackByID: [UUID: String] = [:]
     public private(set) var heldAssetIDs: Set<UUID> = []
+    public private(set) var queueOrdinalByID: [UUID: Int] = [:]
     public private(set) var hoveredAssetID: UUID?
     public private(set) var gustToken: UInt64 = 0
     public private(set) var searchFocusToken: UInt64 = 0
@@ -294,8 +296,16 @@ public final class WeaveWeftHost {
         heldAssetIDs = ids
     }
 
+    public func setQueueOrdinals(_ ordinals: [UUID: Int]) {
+        queueOrdinalByID = ordinals
+    }
+
     public func relabel() {
         localizationGeneration &+= 1
+    }
+
+    func setAccentMaterial(_ material: JadeMaterial) {
+        accentMaterial = material
     }
 
     public func refreshAccessibilityFlags() {
@@ -568,16 +578,14 @@ public final class WeaveWeftHost {
         }
     }
 
-    public func copySelectedItemsMerged() {
+    public func copySelectedItemsMerged(separator: String = "\n") {
         let targets = displayedItems.filter { selectedIDs.contains($0.id) }
         guard !targets.isEmpty else { return }
         if targets.count == 1, let single = targets.first {
             triggerCopy(for: single, plainTextOnly: false)
             return
         }
-        let texts = targets.compactMap(\.readableText)
-        if !texts.isEmpty {
-            let joined = texts.joined(separator: "\n")
+        if let joined = ClipboardBatchMerger.mergeText(from: targets, separator: separator) {
             if onCopyText?(joined) == true {
                 haptics.perform(.confirmation, reduceMotion: reduceMotion)
                 for item in targets {
@@ -848,7 +856,11 @@ public final class WeaveWeftHost {
         let zoom = zoomPanel ?? WeaveWeftZoomPanel()
         zoomPanel = zoom
         let thumb = thumbnailProvider?(asset.id)
-        let preview = WeaveWeftZoomPreviewView(asset: asset, thumbnail: thumb)
+        let preview = WeaveWeftZoomPreviewView(
+            asset: asset,
+            thumbnail: thumb,
+            accentMaterial: accentMaterial
+        )
         zoom.contentView = NSHostingView(rootView: preview)
         if let screen = screenUnderPointer() {
             let size = NSSize(width: 440, height: 320)
@@ -918,6 +930,7 @@ public final class WeaveWeftHost {
 private struct WeaveWeftZoomPreviewView: View {
     let asset: WeaveAsset
     let thumbnail: NSImage?
+    let accentMaterial: JadeMaterial
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -926,9 +939,10 @@ private struct WeaveWeftZoomPreviewView: View {
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .jadeSurface(.inset, radius: 12)
             } else {
-                Text(asset.defaultDisplayTitle)
+                Text(asset.preferredDisplayTitle)
                     .font(JadeTypography.cardTitleProminent)
                     .foregroundStyle(JadePalette.ink)
                     .lineLimit(1)
@@ -937,15 +951,15 @@ private struct WeaveWeftZoomPreviewView: View {
                         .font(JadeTypography.code)
                         .foregroundStyle(JadePalette.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
                 }
+                .jadeSurface(.inset, radius: 12)
             }
         }
-        .padding(14)
+        .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(JadePalette.milky.opacity(0.95), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color(red: 223.0 / 255.0, green: 190.0 / 255.0, blue: 122.0 / 255.0).opacity(0.65), lineWidth: 1.2)
-        )
+        .jadeSurface(.card, radius: 18, selected: true)
+        .environment(\.jadeAccentMaterial, accentMaterial)
+        .environment(\.colorScheme, .light)
     }
 }

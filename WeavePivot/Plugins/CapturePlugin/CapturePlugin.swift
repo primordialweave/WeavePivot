@@ -28,6 +28,8 @@ public final class CaptureCoordinator {
     @ObservationIgnored private let presentsOverlays: Bool
     @ObservationIgnored public var onAssetCollected: (@MainActor (WeaveAsset, CaptureRegion) -> Void)?
     @ObservationIgnored public var onTextExtracted: (@MainActor (String) -> Void)?
+    /// When enabled (`CLP-24`), region capture directly hangs onto Golden Weft & Desk and copies to pasteboard.
+    @ObservationIgnored public var autoHangToWeft = false
 
     @ObservationIgnored private var isSelectionOverlayActive = false
     @ObservationIgnored private var isPreviewOverlayActive = false
@@ -138,8 +140,14 @@ public final class CaptureCoordinator {
             do {
                 let output = try await capturer.capture(region: region)
                 lastOutput = output
-                session.finishCapture(region)
-                presentPreviewPanel(output)
+                if autoHangToWeft {
+                    pasteboardWriter(output.pngData, output.cgImage)
+                    _ = await collectCaptureToDesk(output)
+                    session.cancelOrDismiss()
+                } else {
+                    session.finishCapture(region)
+                    presentPreviewPanel(output)
+                }
             } catch {
                 lastErrorMessage = LogRedactor.redact(error.localizedDescription)
                 session.failCapture(LogRedactor.redact(error.localizedDescription))

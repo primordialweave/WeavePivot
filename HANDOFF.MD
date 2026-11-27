@@ -923,3 +923,13 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
   3. **Swift 6 并发与 AppKit 边界**：`kAXTrustedCheckOptionPrompt` 在 Swift 6 严格并发下会触发共享可变全局报错，使用不可变字面量 `"AXTrustedCheckOptionPrompt"` 规避；`WeaveHapticKind` 仅包含 `.alignment` 与 `.confirmation`；`#if DEBUG` 会在 Release 构建中剥离 `--smoke`，冒烟验证须在 Debug 产物上执行，Universal Release 产物（`.build/WeavePivot.app`）则通过 `codesign --verify --deep --strict` 与 `lipo -info` 验收。
   4. **静默金线功耗红线（ADR-021）**：默认 `.pulseOnEvent` 在 `1.2 s` 流光扫过后立即释放定时器（实测空转 CPU `0.015%`）；可选 `.ambientFlow`（≤18fps）在 `state != .dormant`、`isWeftVisible`、全屏空间（`WeaveWeftFullScreenDetector`）、低电量模式或 Reduce Motion 时自动停表。
 - **验证结果（`Mac16,8` · `macOS 27.2.1 (26B131)` · `Xcode 27.2 (27B52)`）**：全量 Xcode 单测 **`117 / 117` 通过（0 失败，3.757s）**、Debug `--smoke` **`53 / 53` 通过**、Universal Release（`x86_64` + `arm64`）**0 Swift 警告**构建通过并更新 `.build/WeavePivot.app`（`codesign --verify --deep --strict` 通过）。活体屏幕交互/多屏实测与 VoiceOver 朗读仍标记为 **未执行（Not Run）**。
+
+### 2026-11-27 剪贴板 Phase 3 全部 7 项收官（`CLP-18` ~ `CLP-24`，总台账 `24 / 24` 完成）
+
+- **交付概览**：Phase 2 已提交至 `4fa21ba`；本轮落地 Phase 3 全部 7 项能力（顺序粘贴队列 `⌃⇧V`、多选合并、SQLite `v1 → v2` 别名与标签迁移及智能分组、时间轴/拼音/正则/高亮检索、图形化排除应用与敏感正则拦截沙盒、按类型采集开关与临时自动焚毁、`⇧⌘6` 截图直挂与 `DispatchSource` 零轮询系统截图去重监听）。
+- **关键踩坑与工程经验**：
+  1. **`JadeIconName` 为模块内 `internal` 类型**：跨层共享辅助文件（如 `WeaveServices/ClipboardPhase3Engines.swift`）中暴露给视图层的 `jadeIcon` 计算属性应保持 `internal`，避免 `public` 属性泄露 `internal` 类型；且需核对实际 91 枚目录（例如用 `.bookmark` 而非不存在的 `.email`）。
+  2. **Swift 6 `NSRegularExpression` 已为 `Sendable`**：静态编译正则常量无需添加 `nonisolated(unsafe)`，否则触发冗余修饰符警告；`MainActor.assumeIsolated` 内调用 `@discardableResult` 方法若未显式 `_ =` 也会触发 `unused result` 警告。
+  3. **SQLite `v1 → v2` 幂等迁移与重复指纹合并**：升级 `currentSchemaVersion` 至 `2` 时先检查 `PRAGMA table_info(assets)` 再按需 `ALTER TABLE ADD COLUMN custom_alias / tags_json`，同时在 `upsert` 指纹去重分支保留既有 `customAlias` 与 `tags` 并写入 `assets_fts`，避免重复复制冲掉用户备注与标签。
+  4. **织岛左右双翼独立插件命名空间**：剪贴板「暂停（左翼 `builtin.clipboard`）」与「顺序粘贴队列（右翼 `builtin.clipboard.queue`）」使用独立 `pluginID` 提交与撤销，互不覆盖。
+- **验证结果（`Mac16,8` · `macOS 27.2.1 (26B131)` · `Xcode 27.2 (27B52)`）**：全量 Xcode 单测 **`123 / 123` 通过（0 失败，5.269s）**、Debug `--smoke` **`53 / 53` 通过**（空转第 3 样本 CPU **`0.0044%`**）、Universal Release（`x86_64` + `arm64`）**0 Swift 编译警告**构建通过并更新 `.build/WeavePivot.app`（`codesign --verify --deep --strict` 通过）。真机活体桌面多屏/手势/热键与 VoiceOver 实屏验收为 **未执行（Not Run）**。

@@ -13,8 +13,8 @@
 | **Phase 0：现有底层硬伤止血（必须先修）** | 4 | 4 | 0 | 0 | ✅ 已完成 |
 | **Phase 1：P0 核心体验闭环** | 7 | 7 | 0 | 0 | ✅ 已完成 |
 | **Phase 2：织岛「金纬」悬带深度集成（借鉴 Tendedero）** | 6 | 6 | 0 | 0 | ✅ 已完成 |
-| **Phase 3：P1 效率进阶与差异化超越** | 7 | 0 | 0 | 7 | 待开工 |
-| **合计** | **24** | **17** | **0** | **7** | **17 / 24（70.8%）** |
+| **Phase 3：P1 效率进阶与差异化超越** | 7 | 7 | 0 | 0 | ✅ 已完成 |
+| **合计** | **24** | **24** | **0** | **0** | **24 / 24（100.0%）** |
 
 ---
 
@@ -29,16 +29,16 @@
 | **富文本保真 + 纯文本切换** | ❌ 强制纯文本 | ✅ `⌥⇧⏎` | ✅ Paste as | ✅ 格式预设 | ✅ `⇧⏎` | ✅ 保留样式 | ✅ **双轨保真 + `⇧⏎` 纯文本** | ✅ 双轨存储 + `⏎` 保真 / `⇧⏎` 纯文本 |
 | **图片内文字本地 OCR 检索** | ❌ | ✅ | ✅ (+二维码) | ✅ | ✅ | ✅ Vision | ✅ **端侧 Vision 自动索引 + 一键提字** | ✅ 端侧 Vision 自动索引 + 一键提字 |
 | **来源 App 图标与按应用筛选** | 基础 | ✅ | ✅ | ✅ 前台自动筛 | ✅ | ❌ | ✅ **真实图标 + 侧栏按来源筛选** | ✅ 真实记录 + 图标展示 + 按来源筛选 |
-| **顺序粘贴队列 (Paste Stack)** | ❌ | ❌ | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ 队列模式 + 金纬序号珠/织岛双翼进度 |
-| **多选批量合并复制/粘贴** | ❌ | ❌ | ❌ | ⚠️ | ✅ | ✅ 多选拖/拷 | ⚠️ **金纬已支持 `⇧` 多选合并复制**（主窗待 CLP-19） | ✅ 主窗与金纬均支持多选合并/批处理 |
+| **顺序粘贴队列 (Paste Stack)** | ❌ | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ **队列模式（FIFO/LIFO + `⌃⇧V` + 金纬序号珠 + 织岛右翼）** | ✅ 队列模式 + 金纬序号珠/织岛双翼进度 |
+| **多选批量合并复制/粘贴** | ❌ | ❌ | ❌ | ⚠️ | ✅ | ✅ 多选拖/拷 | ✅ **主窗（`⌘`/`⇧`多选 + 4 种分隔符/织台/织流）与金纬全支持** | ✅ 主窗与金纬均支持多选合并/批处理 |
 | **粘贴前就地编辑 / 常用片段** | ❌ | ❌ | ✅ | ⚠️ | ✅ | ✅ 长按编辑 | ✅ **主窗/金纬均支持就地编辑 + 撤销 + 新建片段** | ✅ 就地编辑 + 手动新建常用片段 |
 | **内置文本快捷变换** | ❌ | ❌ | ⚠️ 格式 | ⚠️ 预设 | ✅ 50+ | ❌ | ✅ **12 种离线变换 + 5 色值格式** | ✅ 清洗/大小写/编码/JSON/Markdown/色值 |
-| **智能分组 / 自定义标签 / 别名** | ❌ 无置顶 | 仅置顶 | 置顶+片段 | 智能列表 | 收藏板 | 绳结左置顶 | ⚠️ **金纬织结左置顶 + 主窗置顶/4类型** | ✅ 智能组 + `JadeTagPill` 标签 + 别名 |
+| **智能分组 / 自定义标签 / 别名** | ❌ 无置顶 | 仅置顶 | 置顶+片段 | 智能列表 | 收藏板 | 绳结左置顶 | ✅ **5 智能组 + `JadeTagPill` 标签 + 别名 + SQLite v2 迁移** | ✅ 智能组 + `JadeTagPill` 标签 + 别名 |
 | **列表直接拖出 & QuickLook** | ⚠️ | ❌ | ⚠️ | ✅ | ✅ | ✅ 全手势 | ✅ **主窗/金纬拖出 + `Space` QuickLook + 悬停放大** | ✅ `onDrag` 跨应用拖出 + `Space` 预览 + 悬停放大 |
 | **摘下置顶悬浮对照（贴屏）** | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ Hold | ✅ **青玉贴屏（图片透传/透明度 + 文本划词多窗）** | ✅ 青玉贴屏（图片可透传、文本可划词） |
-| **时间轴分段 & 模糊/高亮检索** | 基础 | ✅ 模糊/正则 | ✅ | ✅ 正则 | ✅ | 行内过滤 | 仅平铺列表 | ✅ 时间分组 + 关键词高亮 + 拼音/正则 |
-| **隐私防护（排除/正则/脱敏）** | 仅定时清空 | ✅ 密码器 | ✅ 加密+排除 | ✅ 正则拦截 | ✅ 应用排除 | ✅ 隐私过滤 | ✅ **雾隐+内存+预置密码器排除**（缺正则） | ✅ 雾隐 + 内存零落盘 + 密码器预置 + 正则拦截 |
-| **跨模块协同（截图/暂存/批处理）** | ❌ | ❌ | 扩展 | ❌ | ❌ | 仅截图+剪贴 | ✅ 岛/台/流 | ✅ 织岛金纬 × 织台 × 织流一体化闭环 |
+| **时间轴分段 & 模糊/高亮检索** | 基础 | ✅ 模糊/正则 | ✅ | ✅ 正则 | ✅ | 行内过滤 | ✅ **5 段轻时间轴 + 青玉高亮 + 拼音首字母/全拼 + 正则** | ✅ 时间分组 + 关键词高亮 + 拼音/正则 |
+| **隐私防护（排除/正则/脱敏）** | 仅定时清空 | ✅ 密码器 | ✅ 加密+排除 | ✅ 正则拦截 | ✅ 应用排除 | ✅ 隐私过滤 | ✅ **雾隐 + 内存 + 图形化应用排除 + 敏感正则与沙盒 + 自动焚毁** | ✅ 雾隐 + 内存零落盘 + 密码器预置 + 正则拦截 |
+| **跨模块协同（截图/暂存/批处理）** | ❌ | ❌ | 扩展 | ❌ | ❌ | 仅截图+剪贴 | ✅ **织岛金纬 × 织台 × 织流 + 截图直挂/系统截图监听去重** | ✅ 织岛金纬 × 织台 × 织流一体化闭环 |
 
 ---
 
@@ -82,13 +82,13 @@
 
 | ID | 状态 | 任务项 | 核心能力说明 | 验收标准 | 关联文件 / 落地记录 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
-| `CLP-18` | `[ ]` | **顺序粘贴队列（Paste Stack / Queue）× 金纬/织岛联动** | 开启队列后连续复制按 FIFO/LIFO 入队；金纬挂 `① ② ③` 序号珠，织岛双翼显示剩余进度；按队列热键依次吐出下一项 | 支持切换 FIFO/LIFO、跳过/重排/清空；无辅助功能权限时每次按热键顺序回填下一项不卡死 | `ClipboardPasteQueue.swift`, `IslandStageView.swift` |
-| `CLP-19` | `[ ]` | **多选批量合并粘贴（Merge Copy / Paste）** | 主窗与金纬多选多条文本后支持按「换行 / 逗号 / 空格 / 自定义分隔符」合并为单条复制，或批量收入织台/送入织流 | 多选交互符合 macOS 原生 `⌘`/`⇧` 习惯 | `ClipboardStore.swift`, `ClipboardHubView.swift` |
-| `CLP-20` | `[ ]` | **智能动态分组 + 自定义 `JadeTagPill` 标签与条目别名** | 侧栏增加智能分组（代码 / 颜色 / 链接 / 邮箱 / 今日）；支持给条目打自定义标签、设人类可读别名备注（如「生产只读库密码提示」），并支持按标签/别名检索 | SQLite schema 平滑升级（`user_version` 迁移）且兼容旧库 | `SQLiteAssetRepository.swift`, `ClipboardHubView.swift` |
-| `CLP-21` | `[ ]` | **时间轴分组 + 搜索词高亮 + 拼音/正则检索** | 列表按「今天 / 昨天 / 本周 / 更早」轻分段；命中搜索词柔和青玉高亮；支持开关正则搜索与中文拼音首字母检索 | 搜索防抖与大列表滚动保持 60fps+ | `ClipboardHubView.swift`, `SQLiteAssetRepository.swift` |
-| `CLP-22` | `[ ]` | **图形化排除应用选择器 + 敏感内容正则自动忽略** | 设置页支持直接从 `/Applications` 或运行中应用点选加入排除列表；内置并可自定义敏感正则规则（如 RSA 私钥、`sk-` API Key），命中即跳过不落盘 | 规则预编译零主线程卡顿；提供安全测试沙盒验证规则 | `PasteboardBroker.swift`, `ShellViews.swift` |
-| `CLP-23` | `[ ]` | **精细自动清理与按类型采集开关** | 支持像 Tendedero 一样分别开关是否记录「文本 / 图片 / 链接 / 文件 / 通用剪贴板」；支持「临时条目短时自动焚毁（如 15 分钟）」 | 开关实时生效且持久化于 `SettingsStore` | `UserSettings`, `PasteboardBroker.swift`, `ShellViews.swift` |
-| `CLP-24` | `[ ]` | **系统原生截图接管（可选）与桌面零杂乱联动** | 可选开启「截图直挂金纬」模式（与织枢区域截图 `⇧⌘6` 及可选监听系统截图目录协同），退出或关闭时完整恢复用户原系统设置 | 绝不破坏用户既有截图配置；与织台素材统一去重不重复占用磁盘 | `CapturePlugin`, `WeaveWeftCoordinator` |
+| `CLP-18` | `[x]` | **顺序粘贴队列（Paste Stack / Queue）× 金纬/织岛联动** | 纯值类型状态机 `ClipboardPasteQueue` 支持 `FIFO/LIFO` 切换、跳过、重排与清空；新增全局热键 `⌃⇧V`（`.pasteQueueNext`）顺序吐出下一项；金纬卡片挂暖金 `① ② ③` 序号珠，织岛右翼显示实时剩余队列计数；无辅助功能权限自动降级写回粘贴板零卡死 | 完整联动主窗队列横幅、金纬与织岛双翼；单测 `testPasteQueueFIFOLIFOSkipOrdinalsAndZeroPermissionFallback` 与 `GlobalShortcutTests` 通过 | `ClipboardPhase3Engines.swift`, `GlobalShortcutModels.swift`, `ClipboardStore.swift`, `ClipboardHubView.swift`, `WeaveWeftHost.swift`, `WeaveWeftView.swift`, `ApplicationController.swift` |
+| `CLP-19` | `[x]` | **多选批量合并粘贴（Merge Copy / Paste）** | 主窗支持原生 `⌘`-单击多选与 `⇧`-单击区间连选，底部浮现青玉批量操作栏，支持按「换行 / 逗号 / 空格 / 自定义分隔符」合并复制、批量加入粘贴队列、批量收入织台、批量送入织流与批量删除；金纬右键同步提供 3 种分隔符合并菜单 | 原文件零破坏；单测 `testBatchMergeWithSeparatorsAndBulkOperations` 通过 | `ClipboardPhase3Engines.swift`, `ClipboardStore.swift`, `ClipboardHubView.swift`, `WeaveWeftHost.swift`, `WeaveWeftView.swift`, `ShellViews.swift` |
+| `CLP-20` | `[x]` | **智能动态分组 + 自定义 `JadeTagPill` 标签与条目别名** | 侧栏新增 5 个智能动态分组（今日 / 代码 / 颜色 / 链接 / 邮箱）与标签过滤区；检视栏支持行内编辑条目别名与增删 `JadeTagPill` 自定义标签；SQLite 平滑升级 `user_version` `1 → 2`（幂等追加 `custom_alias` / `tags_json` 列并同步 `assets_fts`） | 实测真实旧版 v1 SQLite 磁盘库零丢失升级至 v2；单测 `testSmartGroupsCustomAliasTagsAndSQLiteV1ToV2Migration` 通过 | `AssetAndFlowModels.swift`, `SQLiteAssetRepository.swift`, `ClipboardPhase3Engines.swift`, `ClipboardStore.swift`, `ClipboardHubView.swift` |
+| `CLP-21` | `[x]` | **时间轴分组 + 搜索词高亮 + 拼音/正则检索** | 列表按「已置顶 / 今天 / 昨天 / 本周 / 更早」轻分段；命中搜索词自动施加柔和青玉高亮（雾隐态严格禁用高亮）；内置基于 `CFStringTransform` + `NSCache` 缓存的中文拼音首字母/全拼检索与工具栏正则检索开关（非法正则零崩溃） | 金纬行内检索同步受益于拼音与别名匹配；单测 `testTimelineGroupingPinyinRegexSearchAndSearchHighlighting` 通过 | `ClipboardPhase3Engines.swift`, `ClipboardStore.swift`, `ClipboardHubView.swift`, `WeaveWeftModels.swift` |
+| `CLP-22` | `[x]` | **图形化排除应用选择器 + 敏感内容正则自动忽略** | `InstalledAppScanner` 扫描运行中应用与 `/Applications` 并在设置页提供带真实图标与搜索过滤的图形化排除选择器；`SensitiveContentFilter` 预编译 4 类内置密钥正则（PEM 私钥、`sk-/pk_` API Key、GitHub/AWS Token、JWT）+ 自定义正则规则，命中即在入库前拦截；设置页内置实时「测试沙盒」 | 零主线程编译抖动；单测 `testSensitiveContentRegexFilterCapturePolicyAndEphemeralBurn` 通过 | `ClipboardPhase3Engines.swift`, `PasteboardBroker.swift`, `AssetAndFlowModels.swift`, `ClipboardStore.swift`, `ShellViews.swift` |
+| `CLP-23` | `[x]` | **精细自动清理与按类型采集开关** | `UserSettings` 与 `PasteboardBroker` 落地按类型开关（文本 / 图片 / 链接 / 文件 / 通用剪贴板 `com.apple.is-remote-clipboard`）；新增临时条目短时自动焚毁（关闭 / 5 / 15 / 30 / 60 分钟），仅清理未置顶纯剪贴板条目，严格保护置顶项、织台资产与外部原文件（关闭态零定时器开销） | 实时生效并持久化于 `SettingsStore`；单测 `testSensitiveContentRegexFilterCapturePolicyAndEphemeralBurn` 通过 | `AssetAndFlowModels.swift`, `PasteboardBroker.swift`, `SQLiteAssetRepository.swift`, `ClipboardStore.swift`, `ShellViews.swift` |
+| `CLP-24` | `[x]` | **系统原生截图接管（可选）与桌面零杂乱联动** | 新增两项可选开关：① `⇧⌘6` 区域截图直挂金纬与织台并自动复制；② 基于零轮询 `DispatchSource` 的 `SystemScreenshotWatcher` 监听系统截图目录（只读系统偏好绝不篡改用户原生设置），按 SHA-256 与织台/剪贴板统一去重不重复占盘，退出时完整释放监听句柄且绝不删改用户原文件 | 100% 公开 API 非破坏性接入；单测 `testSystemScreenshotWatcherDetectsDeduplicatesAndPreservesOriginalFile` 通过 | `ClipboardPhase3Engines.swift`, `CapturePlugin.swift`, `ClipboardStore.swift`, `ApplicationController.swift`, `ShellViews.swift` |
 
 ---
 
@@ -108,4 +108,5 @@
 | 2026-11-27 | — | 初始化剪贴板竞品对标矩阵与 24 项全量打磨台账 | 文档落盘 | — |
 | 2026-11-27 | `CLP-01` ~ `CLP-04` | 完成 Phase 0 全部 4 项底层修补：真实 `sourceBundleID` 采集与应用名解析、RTF/HTML 双轨存储检索与保真/纯文本写回（`⇧⏎`/`⇧⌘1..9`）、非 PNG 图片真实 UTI 与 HEIC 兼容副表示写回、9 款密码管理器默认排除名单与中英相对时间/暂停态本地化 | Xcode 106/106 单测全绿 + 53/53 原生 `--smoke` 通过 + 0 Swift 编译警告 | `d6de275` |
 | 2026-11-27 | `CLP-05` ~ `CLP-11` | 完成 Phase 1 全部 7 项 P0 核心闭环：来源应用图标缓存与侧栏筛选、剪贴板图片本地 Vision OCR 自动索引与一键提字、文本/图片富元信息与 5 格式色值复制、新建片段/就地编辑/单步撤销、12 种离线文本变换、列表 `onDrag` 拖出与 `Space` 原生 QuickLook、可选辅助功能直贴（默认关闭、零权限降级） | Xcode 112/112 单测全绿 + 53/53 原生 `--smoke` 通过 + Universal Release 构建与 `codesign` 通过 + 0 Swift 编译警告 | `d6de275` |
-| 2026-11-27 | `CLP-12` ~ `CLP-17` | 完成 Phase 2 织岛「金纬（Weave Weft）」悬带全量 6 项深度集成：ADR-021 静默流光金线三档与全屏/低电量护栏、顶部微弧悬索与玉扣阻尼摆动引擎、同心织结左置顶/右流转分界、完整手势/多选/`⌘Z` 撤销/悬停放大/拖放、`⇧⌘V` 行内检索（含图内 OCR 与雾隐保护）及多窗图片+划词文本「青玉贴屏」 | Xcode 117/117 单测全绿 + 53/53 原生 `--smoke` 通过（空转 CPU `0.015%`）+ Universal Release（`x86_64`+`arm64`）构建与 `codesign` 通过 + 0 Swift 编译警告 | 待入库 |
+| 2026-11-27 | `CLP-12` ~ `CLP-17` | 完成 Phase 2 织岛「金纬（Weave Weft）」悬带全量 6 项深度集成：ADR-021 静默流光金线三档与全屏/低电量护栏、顶部微弧悬索与玉扣阻尼摆动引擎、同心织结左置顶/右流转分界、完整手势/多选/`⌘Z` 撤销/悬停放大/拖放、`⇧⌘V` 行内检索（含图内 OCR 与雾隐保护）及多窗图片+划词文本「青玉贴屏」 | Xcode 117/117 单测全绿 + 53/53 原生 `--smoke` 通过（空转 CPU `0.015%`）+ Universal Release（`x86_64`+`arm64`）构建与 `codesign` 通过 + 0 Swift 编译警告 | `4fa21ba` |
+| 2026-11-27 | `CLP-18` ~ `CLP-24` | 完成 Phase 3 全部 7 项 P1 效率进阶与差异化超越（总进度 24/24）：顺序粘贴队列（FIFO/LIFO + `⌃⇧V` + 金纬序号珠 + 织岛右翼）、主窗/金纬多选批量合并与织台/织流联动、5 智能动态分组 + `JadeTagPill` 自定义标签/别名 + SQLite `v1 → v2` 幂等迁移、5 段轻时间轴 + 青玉高亮 + 拼音/正则检索、图形化排除应用选择器 + 敏感内容正则拦截与实时沙盒、按类型采集开关与短时自动焚毁、`⇧⌘6` 截图直挂金纬与 `DispatchSource` 零轮询系统截图去重监听 | Xcode 123/123 单测全绿 + 53/53 原生 `--smoke` 通过（空转 CPU `0.0044%`）+ Universal Release（`x86_64`+`arm64`）构建与 `codesign` 通过 + 0 Swift 编译警告 | 待入库 |

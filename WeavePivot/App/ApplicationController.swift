@@ -126,6 +126,7 @@ final class ApplicationController: NSObject {
         localize: { [weak self] key in self?.text(key) ?? key }
     )
     @ObservationIgnored lazy var jadePinManager = JadePinOverlayManager()
+    @ObservationIgnored lazy var screenshotWatcher = SystemScreenshotWatcher()
 
     @ObservationIgnored lazy var islandHost: IslandStageHost = IslandStageHost(
         localize: { [weak self] key in self?.text(key) ?? key },
@@ -138,6 +139,10 @@ final class ApplicationController: NSObject {
                 self.apply(.openHub)
             case .captureRegion:
                 self.captureRegion(nil)
+            case .pasteQueueNext:
+                Task { @MainActor in
+                    _ = await self.clipboardStore.popAndPasteNextFromQueue(yieldFocus: true)
+                }
             case .toggleIsland, .showClipboard, .toggleMist:
                 break
             }
@@ -194,11 +199,14 @@ final class ApplicationController: NSObject {
         disabledPluginIDs = settingsStore.current.disabledPluginIDs
         activeWorkspaceProfile = settingsStore.current.activeProfile
         accentMaterial = JadeMaterial(rawValue: settingsStore.current.accentMaterialRawValue) ?? .imperialEmerald
+        weftHost.setAccentMaterial(accentMaterial)
         let savedSettings = settingsStore.current.userSettings
         deskStore.copyExternalFilesOnImport = savedSettings.deskCopyExternalFilesOnImport
         deskStore.setAutoRuleSuggestionsEnabled(savedSettings.deskAutoRuleSuggestionsEnabled)
+        captureCoordinator.autoHangToWeft = savedSettings.captureAutoHangToWeft
         islandHost.applyGoldRimSettings(savedSettings)
         weftHost.applySettings(savedSettings)
+        syncScreenshotWatcher(enabled: savedSettings.watchSystemScreenshotsEnabled)
         let initialLanguage = settingsStore.current.language
         if initialLanguage != state.language {
             _ = state.apply(.chooseLanguage(initialLanguage))
@@ -297,10 +305,31 @@ final class ApplicationController: NSObject {
         let effective = updated?.userSettings ?? next
         deskStore.copyExternalFilesOnImport = effective.deskCopyExternalFilesOnImport
         deskStore.setAutoRuleSuggestionsEnabled(effective.deskAutoRuleSuggestionsEnabled)
+        captureCoordinator.autoHangToWeft = effective.captureAutoHangToWeft
         islandHost.applyGoldRimSettings(effective)
         weftHost.applySettings(effective)
+        syncScreenshotWatcher(enabled: effective.watchSystemScreenshotsEnabled)
         Task { @MainActor [weak self] in
             await self?.clipboardStore.applySettings(effective)
+        }
+    }
+
+    private func syncScreenshotWatcher(enabled: Bool) {
+        guard !automated, enabled else {
+            screenshotWatcher.stop()
+            return
+        }
+        guard !screenshotWatcher.isWatching else { return }
+        _ = screenshotWatcher.start { [weak self] fileURL in
+            guard let self else { return }
+            Task { @MainActor in
+                if await self.clipboardStore.ingestScreenshotFile(fileURL) != nil {
+                    await self.deskStore.reload()
+                    self.syncWeftAssets()
+                    self.islandHost.triggerGoldRimPulse()
+                    self.weftHost.triggerBreeze()
+                }
+            }
         }
     }
 
@@ -492,6 +521,7 @@ final class ApplicationController: NSObject {
 
     func setAccentMaterial(_ material: JadeMaterial) {
         accentMaterial = material
+        weftHost.setAccentMaterial(material)
         if !automated {
             _ = try? settingsStore.update { prefs in
                 prefs.accentMaterialRawValue = material.rawValue
@@ -554,6 +584,7 @@ final class ApplicationController: NSObject {
         deskStore.stopObservingTasks()
         flowRunner.stopObservingTasks()
         archiveConvertStore.stopObservingTasks()
+        screenshotWatcher.stop()
         weftHost.shutDown()
         jadePinManager.dismissAll()
         islandHost.shutDown()
@@ -696,6 +727,17 @@ final class ApplicationController: NSObject {
                 self.islandHost.submitWingClaim(claim)
             } else {
                 self.islandHost.withdrawWingClaims(forPluginID: ClipboardPlugin.pluginID)
+            }
+        }
+        clipboardStore.onQueueChanged = { [weak self] queue in
+            self?.weftHost.setQueueOrdinals(queue.ordinalByAssetID)
+        }
+        clipboardStore.onQueueWingClaimChanged = { [weak self] claim in
+            guard let self else { return }
+            if let claim {
+                self.islandHost.submitWingClaim(claim)
+            } else {
+                self.islandHost.withdrawWingClaims(forPluginID: "builtin.clipboard.queue")
             }
         }
         clipboardStore.onDeliberateCollect = { [weak self] summary in
