@@ -222,6 +222,7 @@ public struct BatchActionItem: Identifiable, Sendable {
     public let title: String
     public let systemIcon: WeaveSystemIcon
     public let variant: JadeButton.Variant
+    public let isEnabled: Bool
     public let action: @MainActor () -> Void
 
     public init(
@@ -229,13 +230,27 @@ public struct BatchActionItem: Identifiable, Sendable {
         title: String,
         systemIcon: WeaveSystemIcon,
         variant: JadeButton.Variant = .secondary,
+        isEnabled: Bool = true,
         action: @escaping @MainActor () -> Void
     ) {
         self.id = id
         self.title = title
         self.systemIcon = systemIcon
         self.variant = variant
+        self.isEnabled = isEnabled
         self.action = action
+    }
+}
+
+public struct BatchActionMenu: Sendable {
+    let title: String
+    let systemIcon: WeaveSystemIcon
+    let choices: [BatchActionItem]
+
+    public init(title: String, systemIcon: WeaveSystemIcon, choices: [BatchActionItem]) {
+        self.title = title
+        self.systemIcon = systemIcon
+        self.choices = choices
     }
 }
 
@@ -244,19 +259,64 @@ public struct BatchActionBar: View {
     private let selectedCount: Int
     private let selectedLabel: String
     private let actions: [BatchActionItem]
+    private let additionalMenu: BatchActionMenu?
+    private let overflowTitle: String?
+    private let showsWhenEmpty: Bool
 
     public init(
         selectedCount: Int,
         selectedLabel: String,
-        actions: [BatchActionItem]
+        actions: [BatchActionItem],
+        additionalMenu: BatchActionMenu? = nil,
+        overflowTitle: String? = nil,
+        showsWhenEmpty: Bool = false
     ) {
         self.selectedCount = selectedCount
         self.selectedLabel = selectedLabel
         self.actions = actions
+        self.additionalMenu = additionalMenu
+        self.overflowTitle = overflowTitle
+        self.showsWhenEmpty = showsWhenEmpty
     }
 
     public var body: some View {
-        if selectedCount > 0 {
+        if let overflowTitle, selectedCount > 0 || showsWhenEmpty {
+            JadeFloatingBar {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        selectionLabel
+                        ForEach(actions) { item in
+                            JadePill(item.title, icon: item.systemIcon.jadeIcon, emphasis: .regular, height: 30,
+                                     horizontalPadding: 10, action: item.action)
+                                .disabled(!item.isEnabled)
+                        }
+                        if let additionalMenu {
+                            Menu {
+                                menuItems(additionalMenu.choices)
+                            } label: { menuLabel(additionalMenu.title, icon: additionalMenu.systemIcon.jadeIcon) }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .disabled(!additionalMenu.choices.contains(where: \.isEnabled))
+                        }
+                    }.fixedSize()
+                    HStack {
+                        selectionLabel
+                        Spacer(minLength: 4)
+                        Menu {
+                            menuItems(actions)
+                            if let additionalMenu {
+                                Menu(additionalMenu.title) { menuItems(additionalMenu.choices) }
+                                    .disabled(!additionalMenu.choices.contains(where: \.isEnabled))
+                            }
+                        } label: { menuLabel(overflowTitle, icon: .more) }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                    }
+                }
+            }
+        } else if selectedCount > 0 {
             WeaveGlassGroup(spacing: 8) {
                 HStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
                     HStack(spacing: 6) {
@@ -279,6 +339,7 @@ public struct BatchActionBar: View {
                             surfaceStyle: .solid,
                             action: item.action
                         )
+                        .disabled(!item.isEnabled)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -286,6 +347,29 @@ public struct BatchActionBar: View {
                 .weaveGlassSurface(in: Capsule(), tinted: true, interactive: true)
                 .shadow(color: Color.black.opacity(0.12), radius: 18, x: 0, y: 8)
             }
+        }
+    }
+
+    private var selectionLabel: some View {
+        HStack(spacing: 5) { JadeCheckBadge(selected: selectedCount > 0, size: 16); Text(selectedLabel) }
+            .font(JadeTypography.captionMedium)
+            .accessibilityElement(children: .combine)
+    }
+
+    private func menuLabel(_ title: String, icon: JadeIconName) -> some View {
+        HStack(spacing: 5) {
+            JadeIcon(name: icon, size: 16, style: .duoJade)
+            Text(title).font(JadeTypography.captionMedium)
+            JadeIcon(name: .chevronDown, size: 12, style: .engraved)
+        }
+        .padding(.horizontal, 9)
+        .frame(height: 30)
+        .jadeSurface(.inset, radius: 15)
+    }
+
+    private func menuItems(_ items: [BatchActionItem]) -> some View {
+        ForEach(items) { item in
+            Button(item.title, action: item.action).disabled(!item.isEnabled)
         }
     }
 }
