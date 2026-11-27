@@ -165,6 +165,7 @@ struct JadeSegmentedControl: View {
     var height: CGFloat = 38
     var fontSize: CGFloat = 15
     var accessibilityIdentifiers: [String] = []
+    var disabledIndices: Set<Int> = []
 
     var body: some View {
         HStack(spacing: 2) {
@@ -211,6 +212,8 @@ struct JadeSegmentedControl: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .disabled(disabledIndices.contains(index))
+                .opacity(disabledIndices.contains(index) ? 0.48 : 1)
                 .onHover { hovering in
                     hoveredIndex = hovering ? index : (hoveredIndex == index ? nil : hoveredIndex)
                 }

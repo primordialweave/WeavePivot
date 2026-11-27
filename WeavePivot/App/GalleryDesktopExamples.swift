@@ -122,7 +122,9 @@ struct GalleryBatchBarExample: View {
     }
 
     private var widthControl: some View {
-        Toggle(text("gallery.library.compact"), isOn: $compact).toggleStyle(.jadeCheckbox)
+        Toggle(text("gallery.library.compact"), isOn: $compact)
+            .toggleStyle(.jadeCheckbox)
+            .accessibilityIdentifier("gallery.library.batch.compact")
     }
 
     private func merge(separator: String) {

@@ -314,10 +314,14 @@ struct JadeFloatingBar<Content: View>: View {
 
 struct JadeDetailRow: View {
     let title: String
-    let value: String
+    let value: String?
     var icon: String? = nil
+    var wrapsValue = false
+    var emptyPlaceholder = ""
+    var copy: (label: String, perform: (String) -> Void)?
 
     var body: some View {
+        let display = value.flatMap { $0.isEmpty ? nil : $0 } ?? emptyPlaceholder
         HStack(spacing: 8) {
             if let icon {
                 JadeIcon(
@@ -330,19 +334,26 @@ struct JadeDetailRow: View {
             Text(title)
                 .foregroundStyle(JadePalette.muted)
             Spacer(minLength: 4)
-            Text(value)
+            Text(verbatim: display)
                 .foregroundStyle(JadePalette.ink)
                 .monospacedDigit()
-                .lineLimit(1)
+                .lineLimit(wrapsValue ? nil : 1)
+                .fixedSize(horizontal: false, vertical: wrapsValue)
+            if let copy, let value, !value.isEmpty {
+                JadeIconButton(icon: .copy, title: copy.label, size: 28, standAlone: false) {
+                    copy.perform(value)
+                }
+            }
         }
         .font(JadeTypography.label)
-        .frame(height: 35)
+        .padding(.vertical, wrapsValue ? 4 : 0)
+        .frame(minHeight: 35, maxHeight: wrapsValue ? nil : 35)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(JadePalette.divider.opacity(0.10))
                 .frame(height: 0.6)
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: copy == nil ? .combine : .contain)
     }
 }
 

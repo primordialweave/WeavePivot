@@ -21,6 +21,10 @@ struct JadeFileLocationField: View {
                 Text(verbatim: url?.path(percentEncoded: false) ?? placeholder)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .help(url?.path(percentEncoded: false) ?? placeholder)
+                    .accessibilityLabel(label)
+                    .accessibilityValue(url?.path(percentEncoded: false) ?? placeholder)
+                    .accessibilityIdentifier("gallery.library.location.value")
                     .font(JadeTypography.caption)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if url != nil {
@@ -34,6 +38,7 @@ struct JadeFileLocationField: View {
                 HStack(spacing: 6) {
                     JadeIcon(name: .info, size: 16, style: .relief, material: .amberHoney)
                     Text(unavailableLabel).font(JadeTypography.caption)
+                        .accessibilityIdentifier("gallery.library.location.error")
                 }
             }
         }
@@ -80,6 +85,9 @@ struct JadeShortcutRecorder: View {
                         .font(JadeTypography.caption)
                 }
                 .accessibilityElement(children: .combine)
+                .accessibilityLabel(text(conflict.localizationKey))
+                .accessibilityValue(rejected.displayString)
+                .accessibilityIdentifier("gallery.library.shortcut.conflict")
             }
         }
         .background {
@@ -109,6 +117,9 @@ struct JadeShortcutRecorder: View {
             Text(text("settings.shortcuts.recording")).font(JadeTypography.captionMedium)
         } else if let combination = draft.combination {
             WeaveKeycapBadge(combination.displayString)
+                .accessibilityLabel(label)
+                .accessibilityValue(combination.displayString)
+                .accessibilityIdentifier("gallery.library.shortcut.value")
         } else {
             Text(text("gallery.library.unassigned")).font(JadeTypography.caption)
         }

@@ -263,12 +263,21 @@ public struct BatchActionBar: View {
     private let overflowTitle: String?
     private let showsWhenEmpty: Bool
 
+    public init(selectedCount: Int, selectedLabel: String, actions: [BatchActionItem]) {
+        self.selectedCount = selectedCount
+        self.selectedLabel = selectedLabel
+        self.actions = actions
+        self.additionalMenu = nil
+        self.overflowTitle = nil
+        self.showsWhenEmpty = false
+    }
+
     public init(
         selectedCount: Int,
         selectedLabel: String,
         actions: [BatchActionItem],
         additionalMenu: BatchActionMenu? = nil,
-        overflowTitle: String? = nil,
+        overflowTitle: String,
         showsWhenEmpty: Bool = false
     ) {
         self.selectedCount = selectedCount
@@ -291,28 +300,31 @@ public struct BatchActionBar: View {
                                 .disabled(!item.isEnabled)
                         }
                         if let additionalMenu {
-                            Menu {
+                            JadeCommandMenu(title: additionalMenu.title, icon: additionalMenu.systemIcon.jadeIcon) {
                                 menuItems(additionalMenu.choices)
-                            } label: { menuLabel(additionalMenu.title, icon: additionalMenu.systemIcon.jadeIcon) }
-                            .menuStyle(.borderlessButton)
-                            .menuIndicator(.hidden)
-                            .fixedSize()
+                            }
                             .disabled(!additionalMenu.choices.contains(where: \.isEnabled))
                         }
                     }.fixedSize()
                     HStack {
                         selectionLabel
                         Spacer(minLength: 4)
-                        Menu {
-                            menuItems(actions)
-                            if let additionalMenu {
-                                Menu(additionalMenu.title) { menuItems(additionalMenu.choices) }
-                                    .disabled(!additionalMenu.choices.contains(where: \.isEnabled))
+                        if let primary = actions.first {
+                            JadeIconButton(icon: primary.systemIcon.jadeIcon, title: primary.title,
+                                           size: 30, standAlone: false, action: primary.action)
+                                .disabled(!primary.isEnabled)
+                                .accessibilityIdentifier("batchAction.primary." + primary.id)
+                        }
+                        if actions.count > 1 || additionalMenu != nil {
+                            JadeCommandMenu(title: overflowTitle, icon: .more) {
+                                menuItems(Array(actions.dropFirst()))
+                                if let additionalMenu {
+                                    Menu(additionalMenu.title) { menuItems(additionalMenu.choices) }
+                                        .disabled(!additionalMenu.choices.contains(where: \.isEnabled))
+                                }
                             }
-                        } label: { menuLabel(overflowTitle, icon: .more) }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
+                            .accessibilityIdentifier("batchAction.overflow")
+                        }
                     }
                 }
             }
@@ -351,20 +363,12 @@ public struct BatchActionBar: View {
     }
 
     private var selectionLabel: some View {
-        HStack(spacing: 5) { JadeCheckBadge(selected: selectedCount > 0, size: 16); Text(selectedLabel) }
+        HStack(spacing: 5) {
+            JadeCheckBadge(selected: selectedCount > 0, size: 16)
+            Text(selectedLabel)
+        }
             .font(JadeTypography.captionMedium)
             .accessibilityElement(children: .combine)
-    }
-
-    private func menuLabel(_ title: String, icon: JadeIconName) -> some View {
-        HStack(spacing: 5) {
-            JadeIcon(name: icon, size: 16, style: .duoJade)
-            Text(title).font(JadeTypography.captionMedium)
-            JadeIcon(name: .chevronDown, size: 12, style: .engraved)
-        }
-        .padding(.horizontal, 9)
-        .frame(height: 30)
-        .jadeSurface(.inset, radius: 15)
     }
 
     private func menuItems(_ items: [BatchActionItem]) -> some View {
