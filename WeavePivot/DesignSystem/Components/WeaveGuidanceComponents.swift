@@ -149,6 +149,7 @@ public struct PermissionExplainerModel: Equatable, Sendable {
 /// Solid high-readability permission recovery card (DESIGN_SYSTEM.md section 8, item 11).
 public struct PermissionExplainer: View {
     private let model: PermissionExplainerModel
+    private let compact: Bool
     private let statusText: String
     private let requestTitle: String
     private let openSettingsTitle: String
@@ -160,6 +161,7 @@ public struct PermissionExplainer: View {
     public init(
         model: PermissionExplainerModel,
         statusText: String,
+        compact: Bool = false,
         requestTitle: String,
         openSettingsTitle: String,
         recheckTitle: String,
@@ -168,6 +170,7 @@ public struct PermissionExplainer: View {
         onRecheck: @escaping @MainActor () -> Void
     ) {
         self.model = model
+        self.compact = compact
         self.statusText = statusText
         self.requestTitle = requestTitle
         self.openSettingsTitle = openSettingsTitle
@@ -178,6 +181,37 @@ public struct PermissionExplainer: View {
     }
 
     public var body: some View {
+        if compact {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(model.permissionTitle).font(JadeTypography.cardTitle)
+                    Spacer()
+                    JadeTagPill(title: statusText, icon: .shield)
+                }
+                Text(model.purposeText).font(JadeTypography.caption)
+                Text(model.dataScopeText).font(JadeTypography.caption).foregroundStyle(JadePalette.secondaryInk)
+                ViewThatFits(in: .horizontal) {
+                    HStack { compactActions }
+                    VStack(alignment: .leading) { compactActions }
+                }
+            }
+            .padding(12)
+            .jadeSurface(.inset, radius: 12)
+        } else {
+            standard
+        }
+    }
+
+    @ViewBuilder private var compactActions: some View {
+        if model.state == .notDetermined {
+            JadePill(requestTitle, icon: .shield, emphasis: .soft, height: 30, action: onRequestPermission)
+        } else if model.state != .granted {
+            JadePill(openSettingsTitle, icon: .settings, emphasis: .soft, height: 30, action: onOpenSystemSettings)
+        }
+        JadePill(recheckTitle, icon: .refresh, height: 30, action: onRecheck)
+    }
+
+    private var standard: some View {
         VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.md.rawValue)) {
             HStack {
                 Text(model.permissionTitle)
@@ -235,20 +269,35 @@ public struct ConfirmSheetModel: Equatable, Sendable {
 /// Explicitly states that external user files will never be deleted (ADR-009).
 public struct ConfirmSheet: View {
     private let model: ConfirmSheetModel
+    @FocusState private var cancelFocused: Bool
+    private let safeCancelFocus: Bool
     private let onCancel: @MainActor () -> Void
     private let onConfirm: @MainActor () -> Void
 
     public init(
         model: ConfirmSheetModel,
+        safeCancelFocus: Bool = false,
         onCancel: @escaping @MainActor () -> Void,
         onConfirm: @escaping @MainActor () -> Void
     ) {
+        self.safeCancelFocus = safeCancelFocus
         self.model = model
         self.onCancel = onCancel
         self.onConfirm = onConfirm
     }
 
     public var body: some View {
+        if safeCancelFocus {
+            sheetContent
+                .defaultFocus($cancelFocused, true)
+                .onExitCommand(perform: onCancel)
+                .task { await Task.yield(); cancelFocused = true }
+        } else {
+            sheetContent
+        }
+    }
+
+    private var sheetContent: some View {
         VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.md.rawValue)) {
             HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
                 WeaveIcons.system(.flowFailure)
@@ -277,7 +326,14 @@ public struct ConfirmSheet: View {
 
             HStack {
                 Spacer()
-                JadeButton(model.cancelTitle, variant: .secondary, action: onCancel)
+                if safeCancelFocus {
+                    JadeButton(model.cancelTitle, variant: .secondary, action: onCancel)
+                        .focusable()
+                        .focused($cancelFocused)
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    JadeButton(model.cancelTitle, variant: .secondary, action: onCancel)
+                }
                 JadeButton(model.confirmTitle, systemIcon: .clipboardClear, variant: .destructive, action: onConfirm)
             }
         }

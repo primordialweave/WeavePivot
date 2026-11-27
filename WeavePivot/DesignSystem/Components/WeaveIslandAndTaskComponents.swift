@@ -162,8 +162,8 @@ public struct TaskProgressRow: View {
     private let statusText: String
     private let cancelTitle: String
     private let retryTitle: String
-    private let onCancel: @MainActor () -> Void
-    private let onRetry: @MainActor () -> Void
+    private let onCancel: (@MainActor () -> Void)?
+    private let onRetry: (@MainActor () -> Void)?
 
     public init(
         model: TaskProgressDisplayModel,
@@ -179,6 +179,19 @@ public struct TaskProgressRow: View {
         self.retryTitle = retryTitle
         self.onCancel = onCancel
         self.onRetry = onRetry
+    }
+
+    /// Actions are rendered only when the host can actually perform them.
+    public init(
+        model: TaskProgressDisplayModel, statusText: String, cancelTitle: String, retryTitle: String,
+        cancelAction: (@MainActor () -> Void)?, retryAction: (@MainActor () -> Void)?
+    ) {
+        self.model = model
+        self.statusText = statusText
+        self.cancelTitle = cancelTitle
+        self.retryTitle = retryTitle
+        self.onCancel = cancelAction
+        self.onRetry = retryAction
     }
 
     public var body: some View {
@@ -217,13 +230,13 @@ public struct TaskProgressRow: View {
                     .foregroundStyle(WeaveColorToken.stateError.color)
             }
 
-            if model.showsCancelButton || model.showsRetryButton {
+            if (model.showsCancelButton && onCancel != nil) || (model.showsRetryButton && onRetry != nil) {
                 HStack {
                     Spacer()
-                    if model.showsCancelButton {
+                    if model.showsCancelButton, let onCancel {
                         JadeButton(cancelTitle, variant: .quiet, action: onCancel)
                     }
-                    if model.showsRetryButton {
+                    if model.showsRetryButton, let onRetry {
                         JadeButton(retryTitle, systemIcon: .flowRepeat, variant: .secondary, action: onRetry)
                     }
                 }
