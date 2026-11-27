@@ -138,6 +138,18 @@ public struct IslandObsidianSurface: View, Animatable {
         ZStack {
             Rectangle()
                 .fill(LinearGradient(stops: gradientStops, startPoint: .top, endPoint: .bottom))
+                .overlay(alignment: .bottom) {
+                    if showSheen && !reduceTransparency {
+                        LinearGradient(
+                            colors: [
+                                WeaveColorToken.jadePrimary.color.opacity(0.09),
+                                Color.clear
+                            ],
+                            startPoint: .bottom,
+                            endPoint: .center
+                        )
+                    }
+                }
                 // Gradient dithering is never pure #000000; solid fill locks the notch collar (ADR-015).
                 .overlay(alignment: .top) {
                     if safeAreaTop > 0 && shape.isNotchFused {
@@ -148,7 +160,17 @@ public struct IslandObsidianSurface: View, Animatable {
 
             if showSheen {
                 shape
-                    .stroke(WeaveColorToken.jadePrimary.color.opacity(0.42), lineWidth: 1)
+                    .stroke(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.10),
+                                WeaveColorToken.jadePrimary.color.opacity(0.54)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 1
+                    )
                     .mask(alignment: .top) {
                         Rectangle().padding(.top, shape.isNotchFused ? safeAreaTop + 1 : 0)
                     }

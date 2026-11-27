@@ -47,15 +47,19 @@ public final class WeaveSearchDebouncer {
     }
 }
 
-/// Layer 1 floating Liquid Glass search capsule (DESIGN_SYSTEM.md section 8, item 3).
+/// Prototype-aligned search capsule (`PROTO-DESK-01` / `PROTO-ISL-01`).
+/// Supports both Hub light/dark mode and crisp `darkObsidian` mode inside Weave Island (avoiding foggy light glass on `#0B1714`).
 public struct WeaveSearchField: View {
     @Binding private var query: String
     private let placeholder: String
     private let clearAccessibilityLabel: String
     private let noResultsMessage: String?
+    private let shortcutBadge: String?
+    private let darkObsidian: Bool
     private let externalFocus: FocusState<Bool>.Binding?
     private let onDebouncedChange: @MainActor (String) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var localFocused: Bool
     @State private var debouncer = WeaveSearchDebouncer()
 
@@ -64,6 +68,8 @@ public struct WeaveSearchField: View {
         placeholder: String,
         clearAccessibilityLabel: String,
         noResultsMessage: String? = nil,
+        shortcutBadge: String? = nil,
+        darkObsidian: Bool = false,
         focus: FocusState<Bool>.Binding? = nil,
         onDebouncedChange: @escaping @MainActor (String) -> Void = { _ in }
     ) {
@@ -71,6 +77,8 @@ public struct WeaveSearchField: View {
         self.placeholder = placeholder
         self.clearAccessibilityLabel = clearAccessibilityLabel
         self.noResultsMessage = noResultsMessage
+        self.shortcutBadge = shortcutBadge
+        self.darkObsidian = darkObsidian
         self.externalFocus = focus
         self.onDebouncedChange = onDebouncedChange
     }
@@ -79,17 +87,25 @@ public struct WeaveSearchField: View {
         externalFocus ?? $localFocused
     }
 
+    private var isCurrentlyFocused: Bool {
+        externalFocus?.wrappedValue ?? localFocused
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.xxs.rawValue)) {
             HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
                 WeaveIcons.system(.clipboardSearch)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(WeaveColorToken.textSecondary.color)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(
+                        darkObsidian
+                            ? Color.white.opacity(isCurrentlyFocused ? 0.92 : 0.62)
+                            : (isCurrentlyFocused ? Color.primary : Color.secondary)
+                    )
 
                 TextField(placeholder, text: $query)
                     .textFieldStyle(.plain)
-                    .font(WeaveTypography.body.font)
-                    .foregroundStyle(WeaveColorToken.textPrimary.color)
+                    .font(WeaveTypography.caption.font)
+                    .foregroundStyle(darkObsidian ? Color.white : Color.primary)
                     .focused(isFocusedBinding)
                     .onChange(of: query) { _, newValue in
                         if newValue.isEmpty {
@@ -105,30 +121,45 @@ public struct WeaveSearchField: View {
                         debouncer.flushImmediately("", onCommit: onDebouncedChange)
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 13))
-                            .foregroundStyle(WeaveColorToken.textSecondary.color)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(darkObsidian ? Color.white.opacity(0.65) : Color.secondary)
                     }
-                    .buttonStyle(.plain)
-                    .frame(minWidth: 24, minHeight: 24)
+                    .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
+                    .frame(minWidth: 22, minHeight: 22)
                     .accessibilityLabel(clearAccessibilityLabel)
+                } else if let shortcutBadge, !isCurrentlyFocused {
+                    WeaveKeycapBadge(shortcutBadge, tone: darkObsidian ? .onDark : .standard)
                 }
             }
-            .padding(.horizontal, CGFloat(WeaveSpacing.sm.rawValue))
-            .frame(minHeight: 32)
-            .weaveGlassSurface(in: Capsule(), tinted: false, interactive: true)
-            .overlay(
-                Capsule().strokeBorder(
-                    (externalFocus?.wrappedValue ?? localFocused)
-                        ? WeaveColorToken.borderJadeFocus.color
-                        : Color.clear,
-                    lineWidth: 2
-                )
-            )
+            .padding(.horizontal, 12)
+            .frame(minHeight: 30)
+            .background {
+                if darkObsidian {
+                    Capsule()
+                        .fill(Color.white.opacity(isCurrentlyFocused ? 0.11 : 0.08))
+                        .overlay(
+                            Capsule().strokeBorder(
+                                isCurrentlyFocused ? WeaveColorToken.jadePrimary.color : Color.white.opacity(0.14),
+                                lineWidth: isCurrentlyFocused ? 1.25 : 0.75
+                            )
+                        )
+                } else {
+                    Capsule()
+                        .fill(WeaveColorToken.surfaceCard.color)
+                        .overlay(
+                            Capsule().strokeBorder(
+                                isCurrentlyFocused ? WeaveColorToken.borderJadeFocus.color : WeaveColorToken.borderSoft.color,
+                                lineWidth: isCurrentlyFocused ? 1.25 : 0.75
+                            )
+                        )
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isCurrentlyFocused)
 
             if let noResultsMessage, !query.isEmpty {
                 Text(noResultsMessage)
                     .font(WeaveTypography.caption.font)
-                    .foregroundStyle(WeaveColorToken.textSecondary.color)
+                    .foregroundStyle(darkObsidian ? Color.white.opacity(0.68) : Color.secondary)
                     .padding(.horizontal, CGFloat(WeaveSpacing.xs.rawValue))
             }
         }
@@ -157,7 +188,7 @@ public struct BatchActionItem: Identifiable, Sendable {
     }
 }
 
-/// Layer 1 bottom floating Liquid Glass batch action island (`radius.lg = 24 pt`, item 6).
+/// Layer 1 bottom floating Liquid Glass batch action island.
 public struct BatchActionBar: View {
     private let selectedCount: Int
     private let selectedLabel: String
@@ -175,11 +206,16 @@ public struct BatchActionBar: View {
 
     public var body: some View {
         if selectedCount > 0 {
-            WeaveGlassGroup(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
+            WeaveGlassGroup(spacing: 8) {
                 HStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-                    Text(selectedLabel)
-                        .font(WeaveTypography.caption.monospacedDigitFont.weight(.medium))
-                        .foregroundStyle(WeaveColorToken.textPrimary.color)
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.primary)
+                        Text(selectedLabel)
+                            .font(WeaveTypography.caption.monospacedDigitFont.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                    }
 
                     Divider()
                         .frame(height: 18)
@@ -189,18 +225,15 @@ public struct BatchActionBar: View {
                             item.title,
                             systemIcon: item.systemIcon,
                             variant: item.variant,
-                            surfaceStyle: .glass,
+                            surfaceStyle: .solid,
                             action: item.action
                         )
                     }
                 }
-                .padding(.horizontal, CGFloat(WeaveSpacing.md.rawValue))
-                .padding(.vertical, CGFloat(WeaveSpacing.xs.rawValue))
-                .weaveGlassSurface(
-                    in: RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.lg.value), style: .continuous),
-                    tinted: true,
-                    interactive: true
-                )
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .weaveGlassSurface(in: Capsule(), tinted: true, interactive: true)
+                .shadow(color: Color.black.opacity(0.12), radius: 18, x: 0, y: 8)
             }
         }
     }

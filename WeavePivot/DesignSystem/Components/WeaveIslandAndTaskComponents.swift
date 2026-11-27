@@ -1,13 +1,17 @@
 import Foundation
 import SwiftUI
 
-/// Layer 1 compact quick-action tile inside Weave Island (`IslandActionTile`, item 7).
-/// Enforces pointer target >= 36 x 36 pt (DESIGN_SYSTEM.md section 5.3).
+/// Obsidian-celadon quick-action tile inside Weave Island (`PROTO-ISL-01` ⑤).
+/// Uses crisp translucent obsidian surfaces (never light `.glassEffect` haze on top of `#0B1714`).
 public struct IslandActionTile: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering = false
+
     private let title: String
     private let systemIcon: WeaveSystemIcon?
     private let featureIcon: WeaveFeatureIcon?
     private let shortcutHint: String?
+    private let badgeText: String?
     private let action: @MainActor () -> Void
 
     public init(
@@ -15,53 +19,81 @@ public struct IslandActionTile: View {
         systemIcon: WeaveSystemIcon? = nil,
         featureIcon: WeaveFeatureIcon? = nil,
         shortcutHint: String? = nil,
+        badgeText: String? = nil,
         action: @escaping @MainActor () -> Void
     ) {
         self.title = title
         self.systemIcon = systemIcon
         self.featureIcon = featureIcon
         self.shortcutHint = shortcutHint
+        self.badgeText = badgeText
         self.action = action
     }
 
     public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous)
+        let sublabel = badgeText ?? shortcutHint
         Button(action: action) {
-            VStack(spacing: CGFloat(WeaveSpacing.xxs.rawValue)) {
+            HStack(spacing: 8) {
                 Group {
                     if let featureIcon {
                         WeaveIcons.feature(featureIcon)
                             .resizable()
                             .scaledToFit()
-                            .frame(width: 18, height: 18)
+                            .frame(width: 16, height: 16)
                     } else if let systemIcon {
                         WeaveIcons.system(systemIcon)
-                            .font(.system(size: 16, weight: .medium))
+                            .font(.system(size: 15, weight: .medium))
                     }
                 }
                 .foregroundStyle(WeaveColorToken.jadePrimary.color)
+                .frame(width: 24, height: 24)
+                .background(WeaveColorToken.jadePrimary.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
-                Text(title)
-                    .font(WeaveTypography.compactLabel.font)
-                    .foregroundStyle(Color.white)
-                    .lineLimit(1)
-
-                if let shortcutHint {
-                    Text(shortcutHint)
-                        .font(WeaveTypography.compactLabel.monospacedDigitFont)
-                        .foregroundStyle(WeaveColorToken.jadePrimary.color.opacity(0.85))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(WeaveTypography.compactLabel.font.weight(.semibold))
+                        .foregroundStyle(Color.white.opacity(0.95))
                         .lineLimit(1)
+
+                    if let sublabel, !sublabel.isEmpty {
+                        Text(sublabel)
+                            .font(.system(size: 10, weight: .regular).monospacedDigit())
+                            .foregroundStyle(Color.white.opacity(0.56))
+                            .lineLimit(1)
+                    }
                 }
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, CGFloat(WeaveSpacing.xs.rawValue))
-            .padding(.vertical, CGFloat(WeaveSpacing.xs.rawValue))
-            .frame(minWidth: 64, minHeight: 52)
-            .weaveGlassSurface(
-                in: RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous),
-                tinted: true,
-                interactive: true
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+            .background(
+                shape.fill(
+                    isHovering
+                        ? WeaveColorToken.jadePrimary.color.opacity(0.16)
+                        : Color.white.opacity(0.065)
+                )
+            )
+            .overlay(
+                shape.strokeBorder(
+                    isHovering
+                        ? WeaveColorToken.jadePrimary.color.opacity(0.55)
+                        : Color.white.opacity(0.10),
+                    lineWidth: 1
+                )
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.96))
+        .onHover { hovering in
+            if reduceMotion {
+                isHovering = hovering
+            } else {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    isHovering = hovering
+                }
+            }
+        }
     }
 }
 

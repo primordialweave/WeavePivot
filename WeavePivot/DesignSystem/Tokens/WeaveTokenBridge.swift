@@ -35,3 +35,14 @@ extension WeaveColorToken {
         return resolved.fill.nsColor(appearance, contrast: contrast)
     }
 }
+
+extension WeaveRGBA {
+    public var swiftUIColor: Color {
+        Color(
+            red: Double(red) / 255.0,
+            green: Double(green) / 255.0,
+            blue: Double(blue) / 255.0,
+            opacity: alpha
+        )
+    }
+}

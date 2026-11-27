@@ -1,12 +1,18 @@
 import SwiftUI
 
-/// Layer 2/3 empty state canvas (DESIGN_SYSTEM.md section 8, item 10).
-/// Decorative icon is strictly `.accessibilityHidden(true)`.
+/// Layer 2/3 empty state canvas aligned with `PROTO-DESK-01` B:
+/// Left-aligned crisp typography in the high-contrast safe zone (`x = 8%–56%`) framed by
+/// Batch 01/02 Eastern wash art on the right + bottom-right `pattern-ruyi-cloud` accent.
 public struct EmptyStateView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
     private let title: String
     private let subtitle: String
     private let featureIcon: WeaveFeatureIcon?
     private let systemIcon: WeaveSystemIcon?
+    private let backdropAssetName: String?
     private let actionTitle: String?
     private let onAction: (@MainActor () -> Void)?
 
@@ -15,6 +21,7 @@ public struct EmptyStateView: View {
         subtitle: String,
         featureIcon: WeaveFeatureIcon? = nil,
         systemIcon: WeaveSystemIcon? = nil,
+        backdropAssetName: String? = nil,
         actionTitle: String? = nil,
         onAction: (@MainActor () -> Void)? = nil
     ) {
@@ -22,45 +29,89 @@ public struct EmptyStateView: View {
         self.subtitle = subtitle
         self.featureIcon = featureIcon
         self.systemIcon = systemIcon
+        self.backdropAssetName = backdropAssetName
         self.actionTitle = actionTitle
         self.onAction = onAction
     }
 
     public var body: some View {
-        VStack(spacing: CGFloat(WeaveSpacing.md.rawValue)) {
-            Group {
-                if let featureIcon {
-                    WeaveIcons.feature(featureIcon)
+        let hideDecorativeArt = reduceTransparency || colorSchemeContrast == .increased
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        ZStack {
+            if let backdropAssetName, !hideDecorativeArt {
+                GeometryReader { proxy in
+                    Image(backdropAssetName)
                         .resizable()
-                        .scaledToFit()
-                        .frame(width: 40, height: 40)
-                } else if let systemIcon {
-                    WeaveIcons.system(systemIcon)
-                        .font(.system(size: 36, weight: .regular))
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                        .opacity(colorScheme == .dark ? 0.34 : 0.62)
+                        .overlay {
+                            RadialGradient(
+                                colors: [
+                                    WeaveColorToken.surfaceCanvas.color.opacity(0.92),
+                                    WeaveColorToken.surfaceCanvas.color.opacity(0.72),
+                                    WeaveColorToken.surfaceCanvas.color.opacity(0.28)
+                                ],
+                                center: .center,
+                                startRadius: 30,
+                                endRadius: 360
+                            )
+                        }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+
+            if !hideDecorativeArt {
+                JadeCornerFrame(armLength: 20, inset: 14, opacity: 0.15)
+            }
+
+            VStack(spacing: 16) {
+                BegoniaMedallion(size: 62, tinted: true) {
+                    Group {
+                        if let featureIcon {
+                            WeaveIcons.feature(featureIcon)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 26, height: 26)
+                        } else if let systemIcon {
+                            WeaveIcons.system(systemIcon)
+                                .font(.system(size: 23, weight: .medium))
+                        }
+                    }
+                    .foregroundStyle(Color.primary)
+                }
+                .accessibilityHidden(true)
+
+                VStack(spacing: 6) {
+                    Text(title)
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(Color.primary)
+
+                    Text(subtitle)
+                        .font(WeaveTypography.body.font)
+                        .foregroundStyle(Color.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 360)
+                }
+
+                if !hideDecorativeArt {
+                    RuyiKnotDivider()
+                        .frame(width: 148)
+                }
+
+                if let actionTitle, let onAction {
+                    JadeButton(actionTitle, variant: .primary, surfaceStyle: .glass, action: onAction)
+                        .padding(.top, 2)
                 }
             }
-            .foregroundStyle(WeaveColorToken.jadeDeep.color.opacity(0.8))
-            .accessibilityHidden(true)
-
-            VStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                Text(title)
-                    .font(WeaveTypography.sectionTitle.font)
-                    .foregroundStyle(WeaveColorToken.textInkAccent.color)
-                    .multilineTextAlignment(.center)
-
-                Text(subtitle)
-                    .font(WeaveTypography.body.font)
-                    .foregroundStyle(WeaveColorToken.textSecondary.color)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 420)
-            }
-
-            if let actionTitle, let onAction {
-                JadeButton(actionTitle, variant: .primary, action: onAction)
-            }
+            .padding(32)
         }
-        .padding(CGFloat(WeaveSpacing.xl.rawValue))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(WeaveColorToken.surfaceCard.color.opacity(hideDecorativeArt ? 0.96 : 0.72), in: shape)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(WeaveColorToken.borderSoft.color.opacity(0.7), lineWidth: 1))
     }
 }
 
@@ -215,10 +266,10 @@ public struct ConfirmSheet: View {
             HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
                 WeaveIcons.system(.fileOpen)
                     .font(.system(size: 12))
-                    .foregroundStyle(WeaveColorToken.jadeDeep.color)
+                    .foregroundStyle(Color.secondary)
                 Text(model.externalFilesNotice)
                     .font(WeaveTypography.caption.font)
-                    .foregroundStyle(WeaveColorToken.jadeDeep.color)
+                    .foregroundStyle(Color.secondary)
             }
             .padding(CGFloat(WeaveSpacing.sm.rawValue))
             .frame(maxWidth: .infinity, alignment: .leading)

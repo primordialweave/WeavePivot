@@ -66,32 +66,71 @@ public struct WeaveGlassGroup<Content: View>: View {
     }
 }
 
-/// Layer 2 high-density content surface modifier (never glass-on-glass, ADR-015).
+/// Layer 2 high-density content surface modifier (never glass-on-glass, ADR-015)
+/// with subtle layered elevation shadows in Light mode and top specular hairline in Dark mode.
 public struct WeaveSolidCardModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private let cornerRadius: CGFloat
     private let selected: Bool
+    private let isHovered: Bool
     private let surface: WeaveColorToken
 
     public init(
         cornerRadius: CGFloat = CGFloat(WeaveRadius.md.value),
         selected: Bool = false,
+        isHovered: Bool = false,
         surface: WeaveColorToken = .surfaceCard
     ) {
         self.cornerRadius = cornerRadius
         self.selected = selected
+        self.isHovered = isHovered
         self.surface = surface
     }
 
     public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let borderColor: Color = if selected {
+            WeaveColorToken.borderJadeFocus.color
+        } else if isHovered {
+            WeaveColorToken.jadePrimary.color.opacity(0.45)
+        } else {
+            WeaveColorToken.borderSoft.color
+        }
+        let shadowAlpha: Double = if colorScheme == .dark {
+            isHovered ? 0.24 : 0.14
+        } else {
+            isHovered ? 0.08 : 0.035
+        }
         content
             .background(surface.color, in: shape)
+            .overlay {
+                if colorScheme == .dark {
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(isHovered ? 0.12 : 0.06),
+                                Color.clear
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 1
+                    )
+                }
+            }
             .overlay(
-                shape.strokeBorder(
-                    selected ? WeaveColorToken.borderJadeFocus.color : WeaveColorToken.borderSoft.color,
-                    lineWidth: selected ? 2 : 1
-                )
+                shape.strokeBorder(borderColor, lineWidth: selected ? 2 : 1)
             )
+            .shadow(
+                color: Color.black.opacity(shadowAlpha),
+                radius: isHovered ? 12 : 5,
+                x: 0,
+                y: isHovered ? 4 : 1.5
+            )
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isHovered)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: selected)
     }
 }
 
@@ -99,8 +138,16 @@ extension View {
     public func weaveSolidCard(
         radius: WeaveRadius = .md,
         selected: Bool = false,
+        isHovered: Bool = false,
         surface: WeaveColorToken = .surfaceCard
     ) -> some View {
-        modifier(WeaveSolidCardModifier(cornerRadius: CGFloat(radius.value), selected: selected, surface: surface))
+        modifier(
+            WeaveSolidCardModifier(
+                cornerRadius: CGFloat(radius.value),
+                selected: selected,
+                isHovered: isHovered,
+                surface: surface
+            )
+        )
     }
 }
