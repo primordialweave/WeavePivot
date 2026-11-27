@@ -164,6 +164,7 @@ struct JadeSegmentedControl: View {
     var style: Style = .gem
     var height: CGFloat = 38
     var fontSize: CGFloat = 15
+    var accessibilityIdentifiers: [String] = []
 
     var body: some View {
         HStack(spacing: 2) {
@@ -213,6 +214,10 @@ struct JadeSegmentedControl: View {
                 .onHover { hovering in
                     hoveredIndex = hovering ? index : (hoveredIndex == index ? nil : hoveredIndex)
                 }
+                .accessibilityIdentifier(
+                    accessibilityIdentifiers.indices.contains(index) ? accessibilityIdentifiers[index] : "",
+                    isEnabled: accessibilityIdentifiers.indices.contains(index)
+                )
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }

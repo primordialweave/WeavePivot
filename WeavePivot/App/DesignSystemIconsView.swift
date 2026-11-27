@@ -3,11 +3,13 @@ import SwiftUI
 
 struct DesignSystemIconsView: View {
     let text: (String) -> String
-    @State private var style: JadeIconStyle = .relief
+    @State private var styleIndex = 0
     @State private var query = ""
     @State private var filter = ""
 
-    private let columns = [GridItem(.adaptive(minimum: 100), spacing: 8, alignment: .top)]
+    private let columns = [GridItem(.adaptive(minimum: 94), spacing: 8, alignment: .top)]
+
+    private var style: JadeIconStyle { JadeIconStyle.allCases[styleIndex] }
 
     var body: some View {
         let jade = JadeIconName.allCases.filter { matches("designSystem.icon.\($0.rawValue)", id: $0.rawValue) }
@@ -22,22 +24,24 @@ struct DesignSystemIconsView: View {
                     query: $query,
                     placeholder: text("designSystem.iconSearch"),
                     clearAccessibilityLabel: text("component.search.clear"),
-                    noResultsMessage: empty ? text("designSystem.iconSearch.empty") : nil
+                    noResultsMessage: empty ? text("designSystem.iconSearch.empty") : nil,
+                    presentation: .jade
                 ) {
                     filter = $0.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
                 .accessibilityIdentifier("designSystem.iconSearch")
 
                 if !jade.isEmpty {
-                    Picker(text("designSystem.iconStyle"), selection: $style) {
-                        ForEach(JadeIconStyle.allCases, id: \.self) { style in
-                            Text(text("designSystem.iconStyle.\(style.rawValue)")).tag(style)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    .frame(minHeight: 30)
+                    JadeSegmentedControl(
+                        titles: JadeIconStyle.allCases.map { text("designSystem.iconStyle.\($0.rawValue)") },
+                        selection: $styleIndex,
+                        style: .celadon,
+                        height: 31,
+                        fontSize: 14
+                    )
+                    .frame(maxWidth: 276)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(text("designSystem.iconStyle"))
                     .accessibilityIdentifier("designSystem.iconStyle")
                 }
             }
@@ -46,10 +50,12 @@ struct DesignSystemIconsView: View {
                 gallerySection(category.titleKey, items: jade.filter { $0.category == category }) { icon in
                     let key = "designSystem.icon.\(icon.rawValue)"
                     specimen(title: text(key), identifier: key) {
-                        JadeIcon(
-                            name: icon, size: 42, style: style, useSemanticMaterial: true,
-                            monochromeColor: style == .engraved ? JadePalette.deep : nil
-                        )
+                        if style == .relief {
+                            JadeGlyph(icon, size: 48)
+                        } else {
+                            JadeIcon(name: icon, size: 40, style: style, useSemanticMaterial: true,
+                                     monochromeColor: style == .engraved ? JadePalette.deep : nil)
+                        }
                     }
                     .jadeHoverTrigger()
                     .help(icon.rawValue)
@@ -98,10 +104,14 @@ struct DesignSystemIconsView: View {
         _ titleKey: String, items: [Item], @ViewBuilder item: @escaping (Item) -> some View
     ) -> some View {
         if !items.isEmpty {
-            JadeSectionHeader(text(titleKey), showsRule: true)
-            LazyVGrid(columns: columns, spacing: 10) {
-                ForEach(items, id: \.self, content: item)
+            VStack(alignment: .leading, spacing: 11) {
+                JadeSectionHeader(text(titleKey), showsRule: true)
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(items, id: \.self, content: item)
+                }
             }
+            .padding(14)
+            .jadeSurface(.card, radius: 16)
         }
     }
 
@@ -111,7 +121,7 @@ struct DesignSystemIconsView: View {
         VStack(spacing: 5) {
             graphic()
                 .frame(maxWidth: .infinity)
-                .frame(height: 48)
+                .frame(height: 51)
                 .accessibilityHidden(true)
             Text(title)
                 .font(JadeTypography.caption)
@@ -193,49 +203,52 @@ struct DesignSystemMaterialsView: View {
     private var material: JadeMaterial { selected ?? accentMaterial }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 129), spacing: 9)], spacing: 9) {
-                ForEach(JadeMaterial.allCases) { stone in
-                    let title = text("jade.material.\(stone.rawValue)")
-                    let isSelected = material == stone
-                    Button {
-                        selected = stone
-                    } label: {
-                        HStack(spacing: 8) {
-                            JadeStoneSurface(shape: Circle(), material: stone)
-                                .frame(width: 28, height: 28)
-                            Text(title)
-                                .font(JadeTypography.captionMedium)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .multilineTextAlignment(.leading)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                        .background(isSelected ? JadePalette.selectedCardTop : JadePalette.milky,
-                                    in: .rect(cornerRadius: 9))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 9)
-                                .strokeBorder(isSelected ? JadePalette.deep : JadePalette.divider.opacity(0.20),
-                                              lineWidth: isSelected ? 1.5 : 1)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(title)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    .accessibilityIdentifier("designSystem.material.\(stone.rawValue)")
-                }
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 14) {
+                stonePicker(columns: [GridItem(.flexible())])
+                    .frame(width: 194)
+                inspector.frame(minWidth: 390)
             }
+            VStack(alignment: .leading, spacing: 14) {
+                stonePicker(columns: [GridItem(.adaptive(minimum: 154), spacing: 6)])
+                inspector
+            }
+        }
+    }
 
+    private func stonePicker(columns: [GridItem]) -> some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 4) {
+            ForEach(JadeMaterial.allCases) { stone in
+                let title = text("jade.material.\(stone.rawValue)")
+                JadeSelectableRow(
+                    title, selected: material == stone,
+                    height: 46, radius: 12, fontSize: 14.5, horizontalPadding: 8,
+                    spacing: 8, titleLineLimit: 2
+                ) {
+                    selected = stone
+                } leading: {
+                    JadeStoneSurface(shape: Circle(), material: stone)
+                        .frame(width: 28, height: 28)
+                        .accessibilityHidden(true)
+                }
+                .environment(\.jadeAccentMaterial, stone)
+                .accessibilityLabel(title)
+                .accessibilityIdentifier("designSystem.material.\(stone.rawValue)")
+            }
+        }
+        .padding(9)
+        .jadeSurface(.card, radius: 16)
+    }
+
+    private var inspector: some View {
+        VStack(alignment: .leading, spacing: 14) {
             JadeSectionHeader(text("jade.material.\(material.rawValue)"), showsRule: true)
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 9) {
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                 GridRow {
                     Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                    Text(text("designSystem.optics.base"))
-                    Text(text("designSystem.optics.soft"))
+                    JadeTagPill(title: text("designSystem.optics.base"), material: material, emphasis: .prominent)
+                    JadeTagPill(title: text("designSystem.optics.soft"), material: material, emphasis: .soft)
                 }
-                .font(JadeTypography.captionMedium)
-                .foregroundStyle(JadePalette.secondaryInk)
 
                 opticalColor("crown", \.crown)
                 opticalColor("body", \.body)
@@ -244,6 +257,9 @@ struct DesignSystemMaterialsView: View {
                 opticalColor("rimLight", \.rimLight)
                 opticalColor("castShadow", \.castShadow)
                 opticalColor("foreground", \.foreground)
+
+                RuyiKnotDivider().gridCellUnsizedAxes(.horizontal)
+
                 opticalRow("luster") { spec in
                     Text(spec.luster, format: .percent.precision(.fractionLength(0)))
                         .monospacedDigit()
@@ -254,6 +270,9 @@ struct DesignSystemMaterialsView: View {
             }
             .font(JadeTypography.caption)
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .jadeSurface(.card, radius: 16)
     }
 
     private func opticalRow<Content: View>(
@@ -262,8 +281,11 @@ struct DesignSystemMaterialsView: View {
         GridRow {
             Text(text("designSystem.optics.\(field)"))
                 .foregroundStyle(JadePalette.secondaryInk)
+                .frame(maxWidth: .infinity, alignment: .leading)
             value(material.spec)
+                .frame(maxWidth: .infinity, alignment: .leading)
             value(material.softSelectionSpec)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("designSystem.optics.\(field)")

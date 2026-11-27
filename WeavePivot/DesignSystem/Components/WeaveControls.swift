@@ -300,9 +300,11 @@ public struct FilterChipBar<ID: Hashable & Sendable>: View {
     @State private var hoveredID: ID?
 
     private let items: [FilterChipItem<ID>]
+    private let jadeStyle: Bool
     @Binding private var selection: ID
 
-    public init(items: [FilterChipItem<ID>], selection: Binding<ID>) {
+    public init(items: [FilterChipItem<ID>], selection: Binding<ID>, jadeStyle: Bool = false) {
+        self.jadeStyle = jadeStyle
         self.items = items
         self._selection = selection
     }
@@ -336,9 +338,14 @@ public struct FilterChipBar<ID: Hashable & Sendable>: View {
                     .frame(minHeight: 28)
                     .background {
                         if isSelected {
-                            Capsule()
-                                .fill(WeaveColorToken.surfacePanelSubtle.color)
-                                .matchedGeometryEffect(id: "weave.filter.active", in: chipNamespace)
+                            Group {
+                                if jadeStyle {
+                                    JadeSelectionLozenge(radius: 14, hovered: isHovered)
+                                } else {
+                                    Capsule().fill(WeaveColorToken.surfacePanelSubtle.color)
+                                }
+                            }
+                            .matchedGeometryEffect(id: "weave.filter.active", in: chipNamespace)
                         } else if isHovered {
                             Capsule()
                                 .fill(Color.primary.opacity(0.05))
@@ -348,6 +355,13 @@ public struct FilterChipBar<ID: Hashable & Sendable>: View {
                 .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.96))
                 .onHover { hoveredID = $0 ? item.id : (hoveredID == item.id ? nil : hoveredID) }
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(jadeStyle ? 3 : 0)
+        .background {
+            if jadeStyle {
+                Color.clear.jadeSurface(.inset, radius: 18)
+                    .accessibilityHidden(true)
             }
         }
     }

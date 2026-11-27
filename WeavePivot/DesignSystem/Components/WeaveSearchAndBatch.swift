@@ -50,12 +50,15 @@ public final class WeaveSearchDebouncer {
 /// Prototype-aligned search capsule (`PROTO-DESK-01` / `PROTO-ISL-01`).
 /// Supports both Hub light/dark mode and crisp `darkObsidian` mode inside Weave Island (avoiding foggy light glass on `#0B1714`).
 public struct WeaveSearchField: View {
+    public enum Presentation { case standard, jade }
+
     @Binding private var query: String
     private let placeholder: String
     private let clearAccessibilityLabel: String
     private let noResultsMessage: String?
     private let shortcutBadge: String?
     private let darkObsidian: Bool
+    private let presentation: Presentation
     private let externalFocus: FocusState<Bool>.Binding?
     private let onDebouncedChange: @MainActor (String) -> Void
 
@@ -71,6 +74,7 @@ public struct WeaveSearchField: View {
         shortcutBadge: String? = nil,
         darkObsidian: Bool = false,
         focus: FocusState<Bool>.Binding? = nil,
+        presentation: Presentation = .standard,
         onDebouncedChange: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         self._query = query
@@ -79,6 +83,7 @@ public struct WeaveSearchField: View {
         self.noResultsMessage = noResultsMessage
         self.shortcutBadge = shortcutBadge
         self.darkObsidian = darkObsidian
+        self.presentation = presentation
         self.externalFocus = focus
         self.onDebouncedChange = onDebouncedChange
     }
@@ -93,74 +98,120 @@ public struct WeaveSearchField: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.xxs.rawValue)) {
-            HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                WeaveIcons.system(.clipboardSearch)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(
-                        darkObsidian
-                            ? Color.white.opacity(isCurrentlyFocused ? 0.92 : 0.62)
-                            : (isCurrentlyFocused ? Color.primary : Color.secondary)
-                    )
-
-                TextField(placeholder, text: $query)
-                    .textFieldStyle(.plain)
-                    .font(WeaveTypography.caption.font)
-                    .foregroundStyle(darkObsidian ? Color.white : Color.primary)
-                    .focused(isFocusedBinding)
-                    .onChange(of: query) { _, newValue in
-                        if newValue.isEmpty {
-                            debouncer.flushImmediately("", onCommit: onDebouncedChange)
-                        } else {
-                            debouncer.submit(newValue, onCommit: onDebouncedChange)
-                        }
-                    }
-
-                if !query.isEmpty {
-                    Button {
-                        query = ""
-                        debouncer.flushImmediately("", onCommit: onDebouncedChange)
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(darkObsidian ? Color.white.opacity(0.65) : Color.secondary)
-                    }
-                    .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
-                    .frame(minWidth: 22, minHeight: 22)
-                    .accessibilityLabel(clearAccessibilityLabel)
-                } else if let shortcutBadge, !isCurrentlyFocused {
-                    WeaveKeycapBadge(shortcutBadge, tone: darkObsidian ? .onDark : .standard)
-                }
+            if presentation == .jade {
+                JadeSearchCapsule(hasQuery: !query.isEmpty, focused: isCurrentlyFocused,
+                                  clearLabel: clearAccessibilityLabel, shortcut: shortcutBadge,
+                                  clear: { query = "" }) { editor }
+            } else {
+                standardCapsule
             }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 30)
-            .background {
-                if darkObsidian {
-                    Capsule()
-                        .fill(Color.white.opacity(isCurrentlyFocused ? 0.11 : 0.08))
-                        .overlay(
-                            Capsule().strokeBorder(
-                                isCurrentlyFocused ? WeaveColorToken.jadePrimary.color : Color.white.opacity(0.14),
-                                lineWidth: isCurrentlyFocused ? 1.25 : 0.75
-                            )
-                        )
-                } else {
-                    Capsule()
-                        .fill(WeaveColorToken.surfaceCard.color)
-                        .overlay(
-                            Capsule().strokeBorder(
-                                isCurrentlyFocused ? WeaveColorToken.borderJadeFocus.color : WeaveColorToken.borderSoft.color,
-                                lineWidth: isCurrentlyFocused ? 1.25 : 0.75
-                            )
-                        )
-                }
-            }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isCurrentlyFocused)
 
             if let noResultsMessage, !query.isEmpty {
                 Text(noResultsMessage)
                     .font(WeaveTypography.caption.font)
                     .foregroundStyle(darkObsidian ? Color.white.opacity(0.68) : Color.secondary)
                     .padding(.horizontal, CGFloat(WeaveSpacing.xs.rawValue))
+            }
+        }
+    }
+
+    private var editor: some View {
+        TextField(placeholder, text: $query)
+            .textFieldStyle(.plain)
+            .font(presentation == .jade ? JadeTypography.caption : WeaveTypography.caption.font)
+            .foregroundStyle(presentation == .jade ? JadePalette.ink : (darkObsidian ? Color.white : Color.primary))
+            .focused(isFocusedBinding)
+            .onChange(of: query) { _, newValue in
+                if newValue.isEmpty {
+                    debouncer.flushImmediately("", onCommit: onDebouncedChange)
+                } else {
+                    debouncer.submit(newValue, onCommit: onDebouncedChange)
+                }
+            }
+    }
+
+    private var standardCapsule: some View {
+        HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
+            WeaveIcons.system(.clipboardSearch)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(
+                    darkObsidian
+                        ? Color.white.opacity(isCurrentlyFocused ? 0.92 : 0.62)
+                        : (isCurrentlyFocused ? Color.primary : Color.secondary)
+                )
+
+            editor
+
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                    debouncer.flushImmediately("", onCommit: onDebouncedChange)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(darkObsidian ? Color.white.opacity(0.65) : Color.secondary)
+                }
+                .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
+                .frame(minWidth: 22, minHeight: 22)
+                .accessibilityLabel(clearAccessibilityLabel)
+            } else if let shortcutBadge, !isCurrentlyFocused {
+                WeaveKeycapBadge(shortcutBadge, tone: darkObsidian ? .onDark : .standard)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 30)
+        .background {
+            if darkObsidian {
+                Capsule()
+                    .fill(Color.white.opacity(isCurrentlyFocused ? 0.11 : 0.08))
+                    .overlay(
+                        Capsule().strokeBorder(
+                            isCurrentlyFocused ? WeaveColorToken.jadePrimary.color : Color.white.opacity(0.14),
+                            lineWidth: isCurrentlyFocused ? 1.25 : 0.75
+                        )
+                    )
+            } else {
+                Capsule()
+                    .fill(WeaveColorToken.surfaceCard.color)
+                    .overlay(
+                        Capsule().strokeBorder(
+                            isCurrentlyFocused ? WeaveColorToken.borderJadeFocus.color : WeaveColorToken.borderSoft.color,
+                            lineWidth: isCurrentlyFocused ? 1.25 : 0.75
+                        )
+                    )
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isCurrentlyFocused)
+    }
+}
+
+/// One visual treatment for the SwiftUI search editor and the toolbar's AppKit responder.
+struct JadeSearchCapsule<Editor: View>: View {
+    let hasQuery: Bool
+    let focused: Bool
+    let clearLabel: String
+    let shortcut: String?
+    let clear: () -> Void
+    @ViewBuilder var editor: () -> Editor
+
+    var body: some View {
+        HStack(spacing: 7) {
+            JadeIcon(name: .search, size: 19, style: .duoJade)
+            editor()
+            if hasQuery {
+                JadeIconButton(icon: .broom, title: clearLabel, size: 24, standAlone: false, action: clear)
+            } else if let shortcut, !focused {
+                WeaveKeycapBadge(shortcut)
+            }
+        }
+        .padding(.horizontal, 11)
+        .frame(minHeight: 35)
+        .jadeSurface(.inset, radius: 18)
+        .overlay {
+            if focused {
+                Capsule().strokeBorder(WeaveColorToken.borderJadeFocus.color, lineWidth: 1.5)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
     }

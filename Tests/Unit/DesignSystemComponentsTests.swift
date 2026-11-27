@@ -12,6 +12,39 @@ final class DesignSystemComponentsTests: XCTestCase {
     }
 
     @MainActor
+    func testReusedToolbarSearchUpdatesTheActiveWorkspaceBinding() throws {
+        var desk = "desk"
+        var clipboard = "clipboard"
+        let first = ShellWorkspaceSearchField(prompt: "Desk", clearLabel: "Clear",
+                                              text: Binding(get: { desk }, set: { desk = $0 }), focusRequest: 0)
+        let host = NSHostingView(rootView: first)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 280, height: 42),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+
+        func findEditor(in view: NSView) -> NSSearchField? {
+            if let editor = view as? NSSearchField { return editor }
+            for child in view.subviews {
+                if let editor = findEditor(in: child) { return editor }
+            }
+            return nil
+        }
+
+        let editor = try XCTUnwrap(findEditor(in: host))
+        XCTAssertEqual(editor.stringValue, desk)
+        host.rootView = ShellWorkspaceSearchField(prompt: "Clipboard", clearLabel: "Clear",
+                                                text: Binding(get: { clipboard }, set: { clipboard = $0 }), focusRequest: 1)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertTrue(findEditor(in: host) === editor)
+        XCTAssertEqual(editor.stringValue, clipboard)
+        editor.stringValue = "updated"
+        XCTAssertTrue(editor.sendAction(editor.action, to: editor.target))
+        XCTAssertEqual(clipboard, "updated")
+        XCTAssertEqual(desk, "desk")
+    }
+
+    @MainActor
     func testSearchDebouncerCoalescesRapidInputAndFlushesCleanly() async {
         let debouncer = WeaveSearchDebouncer(delayMilliseconds: 60)
         var committed: [String] = []

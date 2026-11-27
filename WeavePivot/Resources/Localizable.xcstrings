@@ -2456,6 +2456,40 @@
         }
       }
     },
+    "design.tokens.search": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find a token by name or value"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索令牌名称或数值"
+          }
+        }
+      }
+    },
+    "design.tokens.search.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching design tokens"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的设计令牌"
+          }
+        }
+      }
+    },
     "design.tokens.semibold": {
       "extractionState": "manual",
       "localizations": {
@@ -3285,6 +3319,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "文本输入"
+          }
+        }
+      }
+    },
+    "designSystem.fields.noMatches": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching samples"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的样例"
+          }
+        }
+      }
+    },
+    "designSystem.fields.preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live preview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时预览"
           }
         }
       }

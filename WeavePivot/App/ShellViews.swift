@@ -193,24 +193,27 @@ struct ShellHubView: View {
                 ToolbarItem(placement: .primaryAction) {
                     ShellWorkspaceSearchField(
                         prompt: activeSearchPrompt,
+                        clearLabel: controller.text("component.search.clear"),
                         text: activeSearchBinding,
                         focusRequest: searchFocusRequest
                     )
                     .frame(width: 268, height: 36)
                 }
-                .sharedBackgroundVisibility(.visible)
+                .sharedBackgroundVisibility(.hidden)
             }
         }
         .background {
             HStack {
-                Button(controller.text("nav.search.placeholder")) {
-                    searchFocusRequest += 1
+                if activeTab == .desk || activeTab == .clipboard {
+                    Button(controller.text("nav.search.placeholder")) {
+                        searchFocusRequest += 1
+                    }
+                    .keyboardShortcut("f", modifiers: .command)
+                    Button(controller.text("nav.search.placeholder")) {
+                        searchFocusRequest += 1
+                    }
+                    .keyboardShortcut("k", modifiers: .command)
                 }
-                .keyboardShortcut("f", modifiers: .command)
-                Button(controller.text("nav.search.placeholder")) {
-                    searchFocusRequest += 1
-                }
-                .keyboardShortcut("k", modifiers: .command)
                 Button(controller.text("settings.title")) {
                     controller.apply(.openSettings)
                 }

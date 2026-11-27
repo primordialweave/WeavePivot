@@ -48,67 +48,121 @@ struct DesignSystemTokensView: View {
     @Environment(\.fontResolutionContext) private var fontContext
     @State private var appearance: WeaveAppearance = .light
     @State private var previewsIncreasedContrast = false
+    @State private var query = ""
+    @State private var filter = ""
+
+    private struct Entry: Identifiable {
+        enum Sample {
+            case swatch(Color, border: Color?, backdrop: Color)
+            case typography(Font)
+            case gap(Double)
+            case radius(Double)
+            case capsule
+            case surface(JadeSurfaceTier)
+            case metric
+        }
+
+        let id: String
+        let name: String
+        let value: String
+        let sample: Sample
+
+        init(_ id: String, name: String? = nil, value: String, sample: Sample = .metric) {
+            self.id = id
+            self.name = name ?? id
+            self.value = value
+            self.sample = sample
+        }
+    }
+
+    private struct TokenGroup: Identifiable {
+        let id: String
+        let entries: [Entry]
+        let minimumWidth: CGFloat
+
+        init(_ id: String, _ entries: [Entry], width: CGFloat) {
+            self.id = id
+            self.entries = entries
+            self.minimumWidth = width
+        }
+    }
 
     var body: some View {
+        let groups = matchingGroups
         LazyVStack(alignment: .leading, spacing: WeaveSpacing.lg.rawValue) {
-            semanticColors
-            section("jadePalette") {
-                ForEach(DesignSystemTokenCatalog.palette, id: \.name) { field in
-                    swatch(
-                        field.name, id: "JadePalette.\(field.name)", color: field.value,
-                        value: field.value.designSystemHex(in: EnvironmentValues())
-                    )
-                }
+            WeaveSearchField(
+                query: $query,
+                placeholder: text("design.tokens.search"),
+                clearAccessibilityLabel: text("component.search.clear"),
+                noResultsMessage: groups.isEmpty ? text("design.tokens.search.empty") : nil,
+                presentation: .jade
+            ) { filter = $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .accessibilityIdentifier("designSystem.tokenSearch")
+
+            ForEach(groups) { group in
+                section(group)
             }
-            section("type") {
-                ForEach(WeaveTypography.allCases, id: \.self) { token in
-                    let metrics = token.metrics
-                    typeSpecimen(token.rawValue, id: token.rawValue, font: token.font, lineHeight: metrics.lineHeight)
-                }
-            }
-            section("jadeType") {
-                ForEach(DesignSystemTokenCatalog.typography, id: \.name) { field in
-                    typeSpecimen(field.name, id: "JadeTypography.\(field.name)", font: field.value)
-                }
-            }
-            layout
-            motion
-            surfaces
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("designSystem.tokens")
     }
 
-    private var semanticColors: some View {
-        VStack(alignment: .leading, spacing: WeaveSpacing.sm.rawValue) {
-            HStack {
-                heading("colors")
-                Spacer()
-                Toggle(text("design.tokens.highContrast"), isOn: Binding(
-                    get: { previewsIncreasedContrast || contrast == .increased },
-                    set: { previewsIncreasedContrast = $0 }
-                ))
-                .toggleStyle(.checkbox)
-                .disabled(contrast == .increased)
-                .accessibilityIdentifier("designSystem.tokens.highContrast")
-                Picker(text("design.tokens.appearance"), selection: $appearance) {
-                    Text(text("design.tokens.light")).tag(WeaveAppearance.light)
-                    Text(text("design.tokens.dark")).tag(WeaveAppearance.dark)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .accessibilityIdentifier("designSystem.tokens.appearance")
+    private var matchingGroups: [TokenGroup] {
+        guard !filter.isEmpty else { return groups }
+        return groups.compactMap { group in
+            if text("design.tokens.\(group.id)").localizedStandardContains(filter) { return group }
+            let entries = group.entries.filter { entry in
+                entry.id.localizedStandardContains(filter) || entry.value.localizedStandardContains(filter)
             }
-            grid {
-                ForEach(WeaveColorToken.allCases, id: \.self) { token in
-                    semanticSwatch(token)
-                }
-            }
+            return entries.isEmpty ? nil : TokenGroup(group.id, entries, width: group.minimumWidth)
         }
     }
 
-    private func semanticSwatch(_ token: WeaveColorToken) -> some View {
+    private var groups: [TokenGroup] {
+        let palette = DesignSystemTokenCatalog.palette.map { name, color in
+            Entry("JadePalette.\(name)", name: name, value: color.designSystemHex(in: EnvironmentValues()),
+                  sample: .swatch(color, border: nil, backdrop: .clear))
+        }
+        let semanticType = WeaveTypography.allCases.map { token in
+            typeEntry(token.rawValue, font: token.font, lineHeight: token.metrics.lineHeight)
+        }
+        let jadeType = DesignSystemTokenCatalog.typography.map { name, font in
+            typeEntry("JadeTypography.\(name)", name: name, font: font)
+        }
+        let spacing = WeaveSpacing.allCases.map { token in
+            Entry("spacing.\(token)", value: "\(token.rawValue.formatted()) pt", sample: .gap(token.rawValue))
+        }
+        let radii = WeaveRadius.allCases.map { token in
+            Entry("radius.\(token)", value: "\(token.value.formatted()) pt", sample: .radius(token.value))
+        } + [Entry("radius.pill", value: text("design.tokens.capsule"), sample: .capsule)]
+        let layout = DesignSystemTokenCatalog.layoutPoints.map { name, value in
+            Entry("JadeLayout.\(name)", name: name, value: "\(value.formatted()) pt")
+        } + DesignSystemTokenCatalog.layoutRatios.map { name, value in
+            Entry("JadeLayout.\(name)", name: name, value: Double(value).formatted(.percent.precision(.fractionLength(1))))
+        }
+        let motion = WeaveMotion.allCases.map { token in
+            motionEntry(token.rawValue, duration: token.milliseconds, reduced: token.reducedMotionMilliseconds, curve: token.curve)
+        } + JadeMotion.Preset.allCases.map { preset in
+            motionEntry("JadeMotion.\(preset.rawValue)", name: preset.rawValue, duration: preset.milliseconds,
+                        reduced: 0, curve: preset.bounce.map { .spring(bounce: $0) } ?? .easeOut)
+        }
+        let surfaces = JadeSurfaceTier.allCases.map { tier in
+            Entry("JadeSurfaceTier.\(tier.rawValue)", name: tier.rawValue, value: "", sample: .surface(tier))
+        }
+        return [
+            TokenGroup("colors", WeaveColorToken.allCases.map(semanticColor), width: 150),
+            TokenGroup("jadePalette", palette, width: 150),
+            TokenGroup("type", semanticType, width: 188),
+            TokenGroup("jadeType", jadeType, width: 188),
+            TokenGroup("spacing", spacing, width: 150),
+            TokenGroup("radii", radii, width: 150),
+            TokenGroup("layout", layout, width: 150),
+            TokenGroup("motion", motion, width: 188),
+            TokenGroup("surfaces", surfaces, width: 150)
+        ]
+    }
+
+    private func semanticColor(_ token: WeaveColorToken) -> Entry {
         let contrast: WeaveContrast = self.contrast == .increased || previewsIncreasedContrast ? .increased : .standard
         let fallback = WeaveColorToken.glassSurfaceFallback(reduceTransparency: reduceTransparency, contrast: contrast)
         let fill = token == .jadeGlassTint ? fallback.fill : token
@@ -118,31 +172,12 @@ struct DesignSystemTokensView: View {
         let value = focusRing ? text("design.tokens.systemFocus")
             : (rgba.alpha == 1 ? hex : "\(hex) · \(rgba.alpha.formatted(.percent))")
         let border = token == .jadeGlassTint ? fallback.border?.value(appearance, contrast: contrast).swiftUIColor : nil
-        return swatch(
-            token.rawValue, id: token.rawValue, color: Color(nsColor: fill.nsColor(appearance, contrast: contrast)),
-            value: value, border: border, backdrop: WeaveColorToken.surfaceCanvas.value(appearance, contrast: contrast).swiftUIColor
-        )
-        .environment(\.colorScheme, appearance == .dark ? .dark : .light)
+        let backdrop = WeaveColorToken.surfaceCanvas.value(appearance, contrast: contrast).swiftUIColor
+        return Entry(token.rawValue, value: value, sample: .swatch(Color(nsColor: fill.nsColor(appearance, contrast: contrast)),
+                                                                  border: border, backdrop: backdrop))
     }
 
-    private func swatch(
-        _ name: String, id: String, color: Color, value: String, border: Color? = nil, backdrop: Color = .clear
-    ) -> some View {
-        HStack(spacing: WeaveSpacing.xs.rawValue) {
-            let shape = RoundedRectangle(cornerRadius: WeaveRadius.xs.value)
-            shape.fill(color)
-                .background(backdrop, in: shape)
-                .overlay { shape.strokeBorder(border ?? JadePalette.muted.opacity(0.45), lineWidth: 1) }
-                .frame(width: 32, height: 32)
-                .accessibilityHidden(true)
-            keyValue(name, value)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("designSystem.token.\(id)")
-    }
-
-    private func typeSpecimen(_ name: String, id: String, font: Font, lineHeight: Double? = nil) -> some View {
+    private func typeEntry(_ id: String, name: String? = nil, font: Font, lineHeight: Double? = nil) -> Entry {
         let resolved = font.resolve(in: fontContext)
         let size = resolved.pointSize.formatted()
         let dimensions = lineHeight.map { "\(size) / \($0.formatted()) pt" } ?? "\(size) pt"
@@ -151,85 +186,10 @@ struct DesignSystemTokensView: View {
         case .medium: text("design.tokens.medium")
         default: text("design.tokens.regular")
         }
-        return VStack(alignment: .leading, spacing: WeaveSpacing.xxs.rawValue) {
-            Text(verbatim: text("design.tokens.sample"))
-                .font(font)
-                .foregroundStyle(JadePalette.ink)
-                .frame(height: WeaveSpacing.xl.rawValue, alignment: .bottomLeading)
-                .accessibilityHidden(true)
-            keyValue(name, "\(dimensions) · \(weight)")
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("designSystem.token.\(id)")
+        return Entry(id, name: name, value: "\(dimensions) · \(weight)", sample: .typography(font))
     }
 
-    @ViewBuilder
-    private var layout: some View {
-        section("spacing") {
-            ForEach(WeaveSpacing.allCases, id: \.self) { token in
-                let id = "spacing.\(token)"
-                HStack(spacing: WeaveSpacing.sm.rawValue) {
-                    HStack(spacing: token.rawValue) {
-                        Rectangle().frame(width: 2)
-                        Rectangle().frame(width: 2)
-                    }
-                    .foregroundStyle(JadePalette.deep)
-                    .background(JadePalette.selectionTop)
-                    .frame(width: 46, height: 20, alignment: .leading)
-                    .accessibilityHidden(true)
-                    keyValue(id, "\(token.rawValue.formatted()) pt")
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("designSystem.token.\(id)")
-            }
-        }
-        section("radii") {
-            ForEach(WeaveRadius.allCases, id: \.self) { token in
-                radius("radius.\(token)", value: "\(token.value.formatted()) pt", shape: RoundedRectangle(cornerRadius: token.value))
-            }
-            radius("radius.pill", value: text("design.tokens.capsule"), shape: Capsule())
-        }
-        section("layout") {
-            ForEach(DesignSystemTokenCatalog.layoutPoints, id: \.name) { field in
-                keyValue(field.name, "\(field.value.formatted()) pt")
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("designSystem.token.JadeLayout.\(field.name)")
-            }
-            ForEach(DesignSystemTokenCatalog.layoutRatios, id: \.name) { field in
-                keyValue(field.name, Double(field.value).formatted(.percent.precision(.fractionLength(1))))
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("designSystem.token.JadeLayout.\(field.name)")
-            }
-        }
-    }
-
-    private func radius<S: InsettableShape>(_ id: String, value: String, shape: S) -> some View {
-        HStack(spacing: WeaveSpacing.sm.rawValue) {
-            shape.fill(JadePalette.selectionTop)
-                .overlay { shape.strokeBorder(JadePalette.deep, lineWidth: 1) }
-                .frame(width: 66, height: 52)
-                .accessibilityHidden(true)
-            keyValue(id, value)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("designSystem.token.\(id)")
-    }
-
-    private var motion: some View {
-        section("motion") {
-            ForEach(WeaveMotion.allCases, id: \.self) { token in
-                motionRow(token.rawValue, id: token.rawValue, duration: token.milliseconds,
-                          reduced: token.reducedMotionMilliseconds, curve: token.curve)
-            }
-            ForEach(JadeMotion.Preset.allCases, id: \.self) { preset in
-                motionRow(preset.rawValue, id: "JadeMotion.\(preset.rawValue)", duration: preset.milliseconds,
-                          reduced: 0, curve: preset.bounce.map { .spring(bounce: $0) } ?? .easeOut)
-            }
-        }
-    }
-
-    private func motionRow(_ name: String, id: String, duration: Int, reduced: Int, curve: WeaveMotion.Curve) -> some View {
+    private func motionEntry(_ id: String, name: String? = nil, duration: Int, reduced: Int, curve: WeaveMotion.Curve) -> Entry {
         let curveName: String = switch curve {
         case .easeIn: "easeIn"
         case .easeOut: "easeOut"
@@ -237,49 +197,132 @@ struct DesignSystemTokensView: View {
         case .spring(let bounce): "spring(\(bounce.formatted()))"
         }
         let reducedLabel = String(format: text("design.tokens.reducedDuration"), reduced)
-        return keyValue(name, "\(duration) ms · \(curveName)\n\(reducedLabel)")
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("designSystem.token.\(id)")
+        return Entry(id, name: name, value: "\(duration) ms · \(curveName)\n\(reducedLabel)")
     }
 
-    private var surfaces: some View {
-        section("surfaces") {
-            ForEach(JadeSurfaceTier.allCases, id: \.self) { tier in
-                Text(verbatim: tier.rawValue)
-                    .font(JadeTypography.controlCompact)
-                    .foregroundStyle(JadePalette.ink)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .jadeSurface(tier, radius: WeaveRadius.sm.value)
-                    .accessibilityIdentifier("designSystem.token.JadeSurfaceTier.\(tier.rawValue)")
-            }
-        }
-    }
-
-    private func section<Content: View>(_ key: String, @ViewBuilder content: () -> Content) -> some View {
+    private func section(_ group: TokenGroup) -> some View {
         VStack(alignment: .leading, spacing: WeaveSpacing.sm.rawValue) {
-            heading(key)
-            grid(content: content)
+            let title = JadeSectionHeader(text("design.tokens.\(group.id)"), showsRule: true)
+                .accessibilityAddTraits(.isHeader)
+            if group.id == "colors" {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) {
+                        title
+                        colorOptions
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        title
+                        colorOptions
+                    }
+                }
+            } else {
+                title
+            }
+
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: group.minimumWidth), spacing: 16, alignment: .topLeading)],
+                alignment: .leading, spacing: 18
+            ) {
+                ForEach(group.entries) { entry in
+                    specimen(entry)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text(verbatim: entry.id))
+                        .accessibilityValue(Text(verbatim: entry.value))
+                        .accessibilityIdentifier("designSystem.token.\(entry.id)")
+                }
+            }
+            .padding(14)
+            .jadeSurface(.card, radius: WeaveRadius.md.value)
         }
     }
 
-    private func heading(_ key: String) -> some View {
-        JadeSectionHeader(text("design.tokens.\(key)"), showsRule: true)
-            .accessibilityAddTraits(.isHeader)
+    private var colorOptions: some View {
+        HStack(spacing: WeaveSpacing.sm.rawValue) {
+            Toggle(text("design.tokens.highContrast"), isOn: Binding(
+                get: { previewsIncreasedContrast || contrast == .increased },
+                set: { previewsIncreasedContrast = $0 }
+            ))
+            .font(JadeTypography.micro)
+            .toggleStyle(.jadeCheckbox)
+            .fixedSize()
+            .disabled(contrast == .increased)
+            .accessibilityIdentifier("designSystem.tokens.highContrast")
+
+            JadeSegmentedControl(
+                titles: [text("design.tokens.light"), text("design.tokens.dark")],
+                selection: Binding(get: { appearance == .light ? 0 : 1 }, set: { appearance = $0 == 0 ? .light : .dark }),
+                style: .celadon, height: 27, fontSize: 13
+            )
+            .frame(width: 120)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(text("design.tokens.appearance"))
+            .accessibilityIdentifier("designSystem.tokens.appearance")
+        }
     }
 
-    private func grid<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 210), spacing: WeaveSpacing.md.rawValue, alignment: .leading)],
-            alignment: .leading, spacing: WeaveSpacing.md.rawValue, content: content
-        )
-    }
-
-    private func keyValue(_ name: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: name)
-                .font(WeaveTypography.body.font)
+    @ViewBuilder
+    private func specimen(_ entry: Entry) -> some View {
+        switch entry.sample {
+        case .swatch(let color, let border, let backdrop):
+            VStack(alignment: .leading, spacing: 7) {
+                let shape = RoundedRectangle(cornerRadius: WeaveRadius.xs.value)
+                shape.fill(color)
+                    .background(backdrop, in: shape)
+                    .overlay { shape.strokeBorder(border ?? JadePalette.muted.opacity(0.36), lineWidth: 1) }
+                    .frame(height: 32)
+                    .environment(\.colorScheme, appearance == .dark ? .dark : .light)
+                keyValue(entry)
+            }
+        case .typography(let font):
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: text("design.tokens.sample"))
+                    .font(font)
+                    .lineLimit(1)
+                    .foregroundStyle(JadePalette.ink)
+                    .frame(height: 34, alignment: .bottomLeading)
+                keyValue(entry)
+            }
+        case .gap(let width):
+            HStack(spacing: 10) {
+                HStack(spacing: width) {
+                    Rectangle().frame(width: 2)
+                    Rectangle().frame(width: 2)
+                }
+                .foregroundStyle(JadePalette.deep)
+                .background(JadePalette.selectionTop)
+                .frame(width: 42, height: 22, alignment: .leading)
+                keyValue(entry)
+            }
+        case .radius(let value):
+            radius(entry, shape: RoundedRectangle(cornerRadius: value))
+        case .capsule:
+            radius(entry, shape: Capsule())
+        case .surface(let tier):
+            Text(verbatim: entry.name)
+                .font(JadeTypography.controlCompact)
                 .foregroundStyle(JadePalette.ink)
-            Text(verbatim: value)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .jadeSurface(tier, radius: WeaveRadius.sm.value)
+        case .metric:
+            keyValue(entry)
+        }
+    }
+
+    private func radius<S: InsettableShape>(_ entry: Entry, shape: S) -> some View {
+        HStack(spacing: 10) {
+            shape.fill(JadePalette.selectionTop)
+                .overlay { shape.strokeBorder(JadePalette.deep, lineWidth: 1) }
+                .frame(width: 54, height: 50)
+            keyValue(entry)
+        }
+    }
+
+    private func keyValue(_ entry: Entry) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: entry.name)
+                .font(JadeTypography.micro)
+                .foregroundStyle(JadePalette.ink)
+            Text(verbatim: entry.value)
                 .font(WeaveTypography.caption.monospacedDigitFont)
                 .foregroundStyle(JadePalette.muted)
         }

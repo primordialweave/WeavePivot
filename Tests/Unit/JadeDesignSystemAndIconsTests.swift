@@ -482,20 +482,29 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
             content: DesignSystemSettingsPage(text: { key in
                 renderedKeys.insert(key)
                 return key.components(separatedBy: ".").last?.capitalized ?? key
-            }),
+            })
+            .transaction {
+                $0.animation = nil
+                $0.disablesAnimations = true
+            },
             size: NSSize(width: 620, height: 490)
         )
         defer { window.orderOut(nil) }
         let host = try XCTUnwrap(window.contentView)
 
+        func sectionButton(_ name: String) throws -> AnyObject {
+            try XCTUnwrap(elements(in: host).first { element in
+                element.accessibilityRole?() == .button
+                    && element.accessibilityIdentifier?() == "designSystem.section.\(name)"
+            }, "Missing Jade section button: \(name)")
+        }
         func selectSection(_ name: String) async throws {
-            let segment = try XCTUnwrap(elements(in: host).first { element in
-                element.accessibilityRole?() == .radioButton && element.accessibilityLabel?() == name
-            })
+            let segment = try sectionButton(name)
             renderedKeys.removeAll()
-            _ = segment.accessibilityPerformPress?()
+            XCTAssertEqual(segment.accessibilityPerformPress?(), true)
             try await Task.sleep(for: .milliseconds(40))
             host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(try sectionButton(name).isAccessibilitySelected?(), true)
         }
 
         // Visit every viewport so SwiftUI instantiates the actual lazy cells and requests
@@ -525,20 +534,21 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
 
         let fieldKinds = ["search", "text", "multiline", "switch", "checkbox", "dropdown", "segments",
                           "filter", "slider", "color", "toolbarSearch", "tag", "count", "status", "keycap", "detail"]
+        XCTAssertEqual(try sectionButton("fields").isAccessibilitySelected?(), true)
         try await assertRendered(Set(fieldKinds.map { "designSystem.field.\($0)" }))
 
-        try await selectSection("Tokens")
+        try await selectSection("tokens")
         let tokenGroups = ["colors", "jadePalette", "type", "jadeType", "spacing", "radii", "layout", "motion", "surfaces"]
         try await assertRendered(Set(tokenGroups.map { "design.tokens.\($0)" }))
 
-        try await selectSection("Materials")
+        try await selectSection("materials")
         let opticalProperties = ["crown", "body", "deepEdge", "caustic", "rimLight", "castShadow", "foreground", "luster", "isLight"]
         try await assertRendered(Set(
             JadeMaterial.allCases.map { "jade.material.\($0.rawValue)" }
             + opticalProperties.map { "designSystem.optics.\($0)" }
         ))
 
-        try await selectSection("Icons")
+        try await selectSection("icons")
         try await assertRendered(Set(
             JadeIconName.allCases.map { "designSystem.icon.\($0.rawValue)" }
             + WeaveFeatureIcon.allCases.map { "designSystem.feature.\($0.rawValue)" }

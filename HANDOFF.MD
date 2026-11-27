@@ -947,3 +947,16 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
   - 两条真实设置入口、中文与英文、独立窗口 1120 × 700 与 820 × 540、主窗口 1380 × 840 均留有本地窗口渲染。滚动 AX 树核对字段 **16/16**、令牌 **99/99**、图标 **110/110**、材质选择与光学字段 **18/18**。实际输入 `wp-icon-quick-collect` 后仅出现对应模板，清空恢复全集。中英资源各 **197/197** 个相关键与编译产物一致。
 - **辅助功能边界与证据**　已查看浅/深语义色样、深色系统外观下沿用既有浅玉设置壳层的效果，以及强制实底降级的图标渲染。系统级降低透明度、减少动态效果、增加对比度逐一切换、人工 VoiceOver 朗读、Intel 实机运行及 macOS 26.0 实机验证为 **未执行（Not Run）**。截图与完整 AX 结果在 `.build/design-system-settings/visual-proof/`。
 - **回滚**　已生成 `.build/design-system-settings/rollback.command`，可从 Finder 双击或在仓库根目录执行。它反向应用本任务相对于开工前工作区的补丁，并原子换回 `.build/design-system-settings/previous/WeavePivot.app` 中的旧构建；不会修改其他未提交改动，也不会终止已运行的应用。
+
+### 2026-11-28 按青玉成品重做设计系统图鉴（CORE-01、A11Y-01）
+
+- **参考与交付**　对照正式通用设置窗口、青玉工作区的 `JadeSettingsPage` 和已渲染的 `.build/jade-logo-polish-proof/page-settings.png`。图鉴采用同款玉面、成组对齐的设置行、自绘分段、筛选和编辑外观。宽窗右侧用既有山水背景及玉器图标实时展示样例的呈现效果，窄窗改为纵向。图标、材质和令牌页共用相同的选择与分组样式，令牌支持按字段、分组和数值查找。
+- **改动文件**　`WeavePivot/App/{DesignSystemSettingsPage,DesignSystemIconsView,DesignSystemTokensView,ShellViews,ShellWorkspaceSearchField}.swift`、`WeavePivot/DesignSystem/Components/{WeaveSearchAndBatch,WeaveControls}.swift`、`WeavePivot/DesignSystem/Jade/JadeControls.swift`、`WeavePivot/Resources/Localizable.xcstrings`、`Tests/Unit/{JadeDesignSystemAndIconsTests,DesignSystemComponentsTests}.swift`、本记录。
+- **实测踩坑**　原有 AppKit 工具栏搜索协调器把首次织台的 Binding 存成常量，切到剪贴板后仍可能把输入写回织台。将工具栏整体换为 SwiftUI FocusState 的试验又出现快捷键事件已处理、编辑器却没有取得 first responder 的情况。现由共享的 `JadeSearchCapsule` 绘制搜索图标、清空按钮及玉面，并在工具栏使用无边框、隐藏系统搜索与取消图标的 `NSSearchField` 承担输入法与显式聚焦；每次 `updateNSView` 重新绑定当前页。新测试覆盖同一编辑器切换 Binding，隔离应用窗口中另外实测两个快捷键、输入和清空。检查设计稿还须看实际窗口分组、留白和对齐，只有图鉴数量通过无法验证视觉一致性。
+- **API、权限与数据**　使用公开 SwiftUI `View`、`Button`、`ScrollView`、`FocusState`、`TextField`、`TextEditor`、`Canvas` 及 AppKit `NSSearchField`、`NSSearchFieldCell`、`NSWindow.makeFirstResponder`。图鉴取用应用包资源和当前视图的临时样例，操作不写入用户偏好，也不请求权限或传输素材。
+- **已执行**　MacBook Pro `Mac16,8`、macOS 27.2.1（26B131）、Xcode 27.2（27B52），检查范围为 `TC-CORE-01` 和 `TC-A11Y-01/02` 的设置/图鉴切片。以下命令从仓库根目录运行，`D=.build/design-system-jade-review`。
+  - `xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$D/DerivedData" -parallel-testing-enabled NO -resultBundlePath "$D/Full.xcresult" test` → **125/125 通过，0 失败、0 跳过**。xcresult 另有此前已记录的织台 DeskHubView FocusState 运行时提示。
+  - `"$D/DerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot" --smoke` → **53/53 通过，0 失败、0 跳过**。
+  - `xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Release -destination 'generic/platform=macOS' -derivedDataPath "$D/ReleaseDerivedData" 'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO build` → **BUILD SUCCEEDED**。已更新 `.build/WeavePivot.app`，`lipo -archs .build/WeavePivot.app/Contents/MacOS/WeavePivot` 输出 `x86_64 arm64`，`codesign --verify --deep --strict --verbose=2 .build/WeavePivot.app` 通过。
+  - 在装载正式资源的独立原生窗口验证中英文、两处设置入口、默认与最小宽度、分段按钮选中态、实底降级、浅深色与高对比度令牌预览、图标/令牌检索与清空。滚动 AX 树覆盖字段 **16/16**、令牌 **99/99**、图标与标识 **110/110**、玉材选择与光学属性 **18/18**。两种语言各核对 **201** 条相关编译文案。窗口渲染在 `.build/design-system-jade-review/after/`。
+- **环境边界与回滚**　人工 VoiceOver 朗读、实际切换系统级降低透明度及减少动态效果、macOS 26 与 Intel 实机验证均为 **未执行（Not Run）**。双击 `.build/design-system-jade-review/rollback.command` 或在仓库根目录运行它，会还原本轮源文件差异并原子换回本轮开始前的应用构建；运行中的应用由使用者决定何时重启。
