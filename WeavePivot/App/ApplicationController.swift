@@ -27,6 +27,7 @@ final class ApplicationController: NSObject {
     @ObservationIgnored lazy var clipboardStore: ClipboardStore = {
         do {
             let savedSettings = settingsStore.current.userSettings
+            let localizer: @MainActor (String) -> String = { [weak self] key in self?.text(key) ?? key }
             if automated {
                 let isolatedBoard = NSPasteboard(
                     name: NSPasteboard.Name("com.willxue.pw.weavepivot.smoke.\(ProcessInfo.processInfo.processIdentifier)")
@@ -35,14 +36,18 @@ final class ApplicationController: NSObject {
                     memoryOnly: true,
                     board: isolatedBoard,
                     settings: savedSettings,
-                    thumbnailService: thumbnailService
+                    thumbnailService: thumbnailService,
+                    autoOCRImages: false,
+                    localize: localizer
                 )
             }
             return try ClipboardStore.makeDefault(
                 memoryOnly: !savedSettings.clipboardPersistenceEnabled,
                 board: .general,
                 settings: savedSettings,
-                thumbnailService: thumbnailService
+                thumbnailService: thumbnailService,
+                autoOCRImages: true,
+                localize: localizer
             )
         } catch {
             let blobStore = try! ManagedBlobStore(mode: .memoryOnly)
@@ -50,7 +55,12 @@ final class ApplicationController: NSObject {
             let isolated = NSPasteboard(
                 name: NSPasteboard.Name("com.willxue.pw.weavepivot.fallback.\(ProcessInfo.processInfo.processIdentifier)")
             )
-            return ClipboardStore(repository: repo, broker: PasteboardBroker(board: isolated), thumbnailService: thumbnailService)
+            return ClipboardStore(
+                repository: repo,
+                broker: PasteboardBroker(board: isolated),
+                thumbnailService: thumbnailService,
+                localize: { [weak self] key in self?.text(key) ?? key }
+            )
         }
     }()
 
@@ -147,7 +157,7 @@ final class ApplicationController: NSObject {
             }
             if hit.group == .clipboard || hit.group == .desk {
                 Task { @MainActor in
-                    _ = await self.clipboardStore.copyBackByID(hit.id)
+                    _ = await self.clipboardStore.pasteOrCopyByID(hit.id, yieldFocus: true)
                 }
             }
         },
@@ -166,7 +176,7 @@ final class ApplicationController: NSObject {
         onShelfItemClicked: { [weak self] item in
             guard let self else { return }
             Task { @MainActor in
-                _ = await self.clipboardStore.copyBackByID(item.id)
+                _ = await self.clipboardStore.pasteOrCopyByID(item.id, yieldFocus: true)
             }
         }
     )
@@ -442,6 +452,7 @@ final class ApplicationController: NSObject {
                 menus.relabel()
                 windows.relabel()
                 islandHost.relabel()
+                clipboardStore.refreshLocalizedOutputs()
             case .terminate:
                 cleanUp()
                 // The smoke owner must record its result before stopping the run loop.

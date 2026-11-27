@@ -910,6 +910,49 @@ struct ShellSettingsView: View {
                     )
                 )
 
+                toggleCardRow(
+                    title: controller.text("settings.clipboard.autoPaste"),
+                    isOn: Binding(
+                        get: { currentSettings.clipboardAutoPasteEnabled },
+                        set: { enabled in
+                            var updated = currentSettings
+                            updated.clipboardAutoPasteEnabled = enabled
+                            controller.updateClipboardSettings(updated)
+                        }
+                    )
+                )
+
+                if currentSettings.clipboardAutoPasteEnabled {
+                    let trusted = controller.clipboardStore.directPasteService.isAccessibilityTrusted
+                    HStack(spacing: 8) {
+                        JadeTagPill(
+                            title: controller.text(
+                                trusted
+                                    ? "settings.clipboard.accessibilityGranted"
+                                    : "settings.clipboard.accessibilityRequired"
+                            ),
+                            icon: trusted ? .checkCircle : .shield,
+                            material: trusted ? .imperialEmerald : .amberHoney,
+                            emphasis: .soft
+                        )
+                        Spacer(minLength: 0)
+                        if !trusted {
+                            JadePill(
+                                controller.text("settings.clipboard.grantAccessibility"),
+                                icon: .shield,
+                                emphasis: .soft,
+                                height: 30,
+                                horizontalPadding: 11
+                            ) {
+                                _ = controller.clipboardStore.directPasteService.requestAccessibilityPermission()
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .jadeSurface(.inset, radius: 11)
+                }
+
                 HStack(spacing: 10) {
                     Text(controller.text("settings.clipboard.retentionDays"))
                         .font(JadeTypography.label)

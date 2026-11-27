@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 public enum PasteboardReadRejection: String, Sendable, Equatable {
     case sensitiveMarker
@@ -17,6 +18,8 @@ public struct ParsedPasteboardPayload: Sendable, Equatable {
     public let contentType: String
     public let data: Data
     public let searchableText: String
+    /// Companion readable plain text for text and rich-text (RTF/HTML) payloads (`CLP-02`).
+    public let plainText: String?
     public let fileExtension: String
     public let fingerprint: String
 
@@ -25,12 +28,14 @@ public struct ParsedPasteboardPayload: Sendable, Equatable {
         contentType: String,
         data: Data,
         searchableText: String,
+        plainText: String? = nil,
         fileExtension: String
     ) {
         self.kind = kind
         self.contentType = contentType
         self.data = data
         self.searchableText = searchableText
+        self.plainText = plainText
         self.fileExtension = fileExtension
         self.fingerprint = Self.computeFingerprint(kind: kind, contentType: contentType, data: data)
     }
@@ -97,6 +102,7 @@ public enum PasteboardMultiRepresentationParser {
         ("public.png", .image, "png"),
         ("public.tiff", .image, "tiff"),
         ("public.heic", .image, "heic"),
+        ("public.jpeg", .image, "jpg"),
         ("public.url", .link, "url"),
         ("public.rtf", .text, "rtf"),
         ("public.html", .text, "html"),
@@ -124,13 +130,23 @@ public enum PasteboardMultiRepresentationParser {
         var sawAnyCandidate = false
 
         let plainSiblingText: String? = {
-            guard types.contains("public.utf8-plain-text"),
-                  let raw = item.data(forType: "public.utf8-plain-text"),
-                  !raw.isEmpty,
-                  raw.count <= maxPayloadBytes else {
-                return nil
+            if types.contains("public.utf8-plain-text"),
+               let raw = item.data(forType: "public.utf8-plain-text"),
+               !raw.isEmpty,
+               raw.count <= maxPayloadBytes,
+               let utf8 = String(data: raw, encoding: .utf8),
+               !utf8.isEmpty {
+                return utf8
             }
-            return String(data: raw, encoding: .utf8)
+            if types.contains("public.utf16-plain-text"),
+               let raw = item.data(forType: "public.utf16-plain-text"),
+               !raw.isEmpty,
+               raw.count <= maxPayloadBytes,
+               let utf16 = String(data: raw, encoding: .utf16),
+               !utf16.isEmpty {
+                return utf16
+            }
+            return nil
         }()
 
         for candidate in priorityCandidates where types.contains(candidate.type) {
@@ -204,18 +220,30 @@ public enum PasteboardMultiRepresentationParser {
                             contentType: candidate.type,
                             data: data,
                             searchableText: text,
+                            plainText: text,
                             fileExtension: "txt"
                         )
                     )
                 } else {
-                    // Rich RTF/HTML kept opaque (no HTML/script execution); prefer plain-text sibling for search index.
-                    let preview = plainSiblingText ?? String(data: data, encoding: .utf8) ?? candidate.type
+                    // Rich RTF/HTML kept offline without script/WebKit execution; extract companion plain text for search, preview, and plain-text copy (`CLP-02`).
+                    let extractedPlain: String?
+                    if let plainSiblingText, !plainSiblingText.isEmpty {
+                        extractedPlain = plainSiblingText
+                    } else if candidate.type == "public.rtf" {
+                        extractedPlain = extractPlainTextFromRTF(data)
+                    } else if candidate.type == "public.html" {
+                        extractedPlain = extractPlainTextFromHTML(data)
+                    } else {
+                        extractedPlain = String(data: data, encoding: .utf8)
+                    }
+                    let searchable = (extractedPlain?.isEmpty == false ? extractedPlain! : candidate.type)
                     return .payload(
                         ParsedPasteboardPayload(
                             kind: .text,
                             contentType: candidate.type,
                             data: data,
-                            searchableText: preview,
+                            searchableText: searchable,
+                            plainText: extractedPlain,
                             fileExtension: candidate.ext
                         )
                     )
@@ -230,6 +258,100 @@ public enum PasteboardMultiRepresentationParser {
             return .rejected(.tooLarge)
         }
         return .rejected(sawAnyCandidate ? .unsupportedOrInvalid : .emptyOrUnavailable)
+    }
+
+    /// Extracts plain text locally from raw RTF bytes via Foundation/AppKit without external I/O.
+    public static func extractPlainTextFromRTF(_ data: Data) -> String? {
+        guard !data.isEmpty,
+              let attributed = NSAttributedString(rtf: data, documentAttributes: nil) else {
+            return nil
+        }
+        let text = attributed.string.trimmingCharacters(in: .newlines)
+        return text.isEmpty ? nil : attributed.string
+    }
+
+    /// Extracts plain text offline from raw HTML bytes using pure Swift stripping (never launches WebKit or loads remote resources).
+    public static func extractPlainTextFromHTML(_ data: Data) -> String? {
+        guard !data.isEmpty,
+              let raw = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else {
+            return nil
+        }
+        var text = raw
+        // Strip script and style blocks completely before tag removal.
+        for pattern in ["(?is)<script[^>]*>.*?</script>", "(?is)<style[^>]*>.*?</style>", "(?is)<!--.*?-->"] {
+            text = text.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+        }
+        // Preserve basic paragraph/line breaks.
+        text = text.replacingOccurrences(of: "(?i)<br\\s*/?>", with: "\n", options: .regularExpression)
+        text = text.replacingOccurrences(of: "(?i)</(p|div|li|tr|h[1-6]|blockquote|pre)>", with: "\n", options: .regularExpression)
+        // Strip remaining tags.
+        text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        text = decodeCommonHTMLEntities(text)
+        // Collapse excessive blank lines while keeping meaningful structure.
+        let lines = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        var compacted: [String] = []
+        var previousWasEmpty = true
+        for line in lines {
+            if line.isEmpty {
+                if !previousWasEmpty {
+                    compacted.append("")
+                    previousWasEmpty = true
+                }
+            } else {
+                compacted.append(line)
+                previousWasEmpty = false
+            }
+        }
+        while compacted.last == "" { compacted.removeLast() }
+        let result = compacted.joined(separator: "\n")
+        return result.isEmpty ? nil : result
+    }
+
+    private static func decodeCommonHTMLEntities(_ input: String) -> String {
+        var output = input
+        let named: [(String, String)] = [
+            ("&nbsp;", " "),
+            ("&lt;", "<"),
+            ("&gt;", ">"),
+            ("&quot;", "\""),
+            ("&#39;", "'"),
+            ("&apos;", "'"),
+            ("&mdash;", "—"),
+            ("&ndash;", "–"),
+            ("&hellip;", "…")
+        ]
+        for (entity, replacement) in named {
+            output = output.replacingOccurrences(of: entity, with: replacement)
+        }
+        // Decode numeric entities (&#123; and &#x1F600;).
+        if let regex = try? NSRegularExpression(pattern: "&#(x[0-9A-Fa-f]+|[0-9]+);") {
+            let ns = output as NSString
+            let matches = regex.matches(in: output, range: NSRange(location: 0, length: ns.length))
+            if !matches.isEmpty {
+                var rebuilt = output
+                for match in matches.reversed() {
+                    let body = ns.substring(with: match.range(at: 1))
+                    let scalarValue: UInt32?
+                    if body.lowercased().hasPrefix("x") {
+                        scalarValue = UInt32(body.dropFirst(), radix: 16)
+                    } else {
+                        scalarValue = UInt32(body, radix: 10)
+                    }
+                    if let scalarValue, let scalar = UnicodeScalar(scalarValue),
+                       let swiftRange = Range(match.range, in: rebuilt) {
+                        rebuilt.replaceSubrange(swiftRange, with: String(scalar))
+                    }
+                }
+                output = rebuilt
+            }
+        }
+        // Decode `&amp;` last so double-encoded entities like `&amp;lt;` stay accurate.
+        output = output.replacingOccurrences(of: "&amp;", with: "&")
+        return output
     }
 
     private static func isValidImageData(_ data: Data) -> Bool {
@@ -281,17 +403,22 @@ public final class PasteboardBroker {
     private var onCapture: (@MainActor ([ParsedPasteboardPayload], String?) -> Void)?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var pausedBySleep = false
+    private let frontmostBundleIDProvider: @MainActor () -> String?
 
     public init(
         board: NSPasteboard = .general,
         maxPayloadBytes: Int = Int(UserSettings.defaultMaxSinglePayloadBytes),
         minimumInterval: TimeInterval = 0.15,
-        maximumInterval: TimeInterval = 1.5
+        maximumInterval: TimeInterval = 1.5,
+        frontmostBundleIDProvider: @escaping @MainActor () -> String? = {
+            NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        }
     ) {
         self.board = board
         self.maxPayloadBytes = maxPayloadBytes
         self.lastChangeCount = board.changeCount
         self.backoff = PasteboardBackoffPolicy(minimum: minimumInterval, maximum: maximumInterval)
+        self.frontmostBundleIDProvider = frontmostBundleIDProvider
     }
 
     public func start(onCapture: @escaping @MainActor ([ParsedPasteboardPayload], String?) -> Void) {
@@ -390,7 +517,7 @@ public final class PasteboardBroker {
         continuityRetryTask?.cancel()
         continuityRetryTask = nil
 
-        let frontBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let frontBundleID = frontmostBundleIDProvider()
         if let frontBundleID, excludedBundleIDs.contains(frontBundleID) {
             return []
         }
@@ -424,39 +551,81 @@ public final class PasteboardBroker {
         }
 
         if !payloads.isEmpty {
-            onCapture?(payloads, nil)
+            onCapture?(payloads, frontBundleID)
         } else if needsContinuityRetry && isRunning {
-            scheduleContinuityRetry(forChangeCount: currentCount)
+            scheduleContinuityRetry(forChangeCount: currentCount, sourceBundleID: frontBundleID)
         }
         return outcomes
     }
 
     /// Writes an asset back to the pasteboard while suppressing immediate self-recollection.
+    /// Preserves native rich text (`.rtf`/`.html` + plain sibling) and exact image UTIs (`CLP-02`, `CLP-03`),
+    /// and supports explicit plain-text stripping when `plainTextOnly == true`.
     @discardableResult
     public func writeBack(
         asset: WeaveAsset,
         blobData: Data?,
+        plainTextOnly: Bool = false,
         currentHostOnly: Bool = true
     ) -> Bool {
         let options: NSPasteboard.ContentsOptions = currentHostOnly ? [.currentHostOnly] : []
         board.prepareForNewContents(with: options)
 
         var wrote = false
+        if plainTextOnly {
+            if let plain = resolvedPlainText(for: asset, blobData: blobData) {
+                wrote = board.setString(plain, forType: .string)
+                suppressCurrent()
+                return wrote
+            }
+        }
+
         switch asset.payloadLocation {
         case .inlineText(let text):
             switch asset.kind {
             case .link:
-                wrote = board.setString(text, forType: .URL) || board.setString(text, forType: .string)
+                let item = NSPasteboardItem()
+                item.setString(text, forType: .URL)
+                item.setString(text, forType: .string)
+                wrote = board.writeObjects([item])
             case .text, .file, .image:
                 wrote = board.setString(text, forType: .string)
             }
-        case .managedBlob:
+        case .managedBlob(_, let ext):
             if let blobData {
+                let normalizedExt = ext.lowercased()
                 if asset.kind == .image {
-                    wrote = board.setData(blobData, forType: .png)
+                    let item = NSPasteboardItem()
+                    let nativeType = Self.imagePasteboardType(forExtension: normalizedExt)
+                    item.setData(blobData, forType: nativeType)
+                    if nativeType != .png && nativeType != .tiff,
+                       let pngFallback = Self.transcodeToPNGData(blobData) {
+                        item.setData(pngFallback, forType: .png)
+                    }
+                    wrote = board.writeObjects([item])
+                } else if asset.kind == .text && normalizedExt == "rtf" {
+                    let item = NSPasteboardItem()
+                    item.setData(blobData, forType: .rtf)
+                    if let plain = resolvedPlainText(for: asset, blobData: blobData) {
+                        item.setString(plain, forType: .string)
+                    }
+                    wrote = board.writeObjects([item])
+                } else if asset.kind == .text && normalizedExt == "html" {
+                    let item = NSPasteboardItem()
+                    item.setData(blobData, forType: .html)
+                    if let plain = resolvedPlainText(for: asset, blobData: blobData) {
+                        item.setString(plain, forType: .string)
+                    }
+                    wrote = board.writeObjects([item])
+                } else if let plain = resolvedPlainText(for: asset, blobData: blobData) {
+                    wrote = board.setString(plain, forType: .string)
+                } else if let utf8 = String(data: blobData, encoding: .utf8) {
+                    wrote = board.setString(utf8, forType: .string)
                 } else {
-                    wrote = board.setData(blobData, forType: .string)
+                    wrote = board.setData(blobData, forType: NSPasteboard.PasteboardType(normalizedExt))
                 }
+            } else if let plain = asset.readableText {
+                wrote = board.setString(plain, forType: .string)
             }
         case .externalReference(_, let lastKnownPath):
             let url = URL(fileURLWithPath: lastKnownPath) as NSURL
@@ -465,6 +634,52 @@ public final class PasteboardBroker {
 
         suppressCurrent()
         return wrote
+    }
+
+    public static func imagePasteboardType(forExtension ext: String) -> NSPasteboard.PasteboardType {
+        switch ext.lowercased() {
+        case "png": return .png
+        case "tiff", "tif": return .tiff
+        case "heic": return NSPasteboard.PasteboardType("public.heic")
+        case "jpg", "jpeg": return NSPasteboard.PasteboardType("public.jpeg")
+        case "webp": return NSPasteboard.PasteboardType("org.webmproject.webp")
+        case "gif": return NSPasteboard.PasteboardType("com.compuserve.gif")
+        default: return .png
+        }
+    }
+
+    private func resolvedPlainText(for asset: WeaveAsset, blobData: Data?) -> String? {
+        if let readable = asset.readableText, !readable.isEmpty {
+            return readable
+        }
+        guard let blobData, case .managedBlob(_, let ext) = asset.payloadLocation else { return nil }
+        switch ext.lowercased() {
+        case "rtf":
+            return PasteboardMultiRepresentationParser.extractPlainTextFromRTF(blobData)
+        case "html":
+            return PasteboardMultiRepresentationParser.extractPlainTextFromHTML(blobData)
+        default:
+            return String(data: blobData, encoding: .utf8)
+        }
+    }
+
+    private static func transcodeToPNGData(_ data: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return nil
+        }
+        let destinationData = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            destinationData,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ) else {
+            return nil
+        }
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return destinationData as Data
     }
 
     private func startPollingTask() {
@@ -490,7 +705,7 @@ public final class PasteboardBroker {
     }
 
     /// ADR-017 §3: Continuity async image wait up to 6.0 s; aborts cleanly if `changeCount` changes.
-    private func scheduleContinuityRetry(forChangeCount expectedChangeCount: Int) {
+    private func scheduleContinuityRetry(forChangeCount expectedChangeCount: Int, sourceBundleID: String?) {
         continuityRetryTask?.cancel()
         let retryDelaysSeconds: [Double] = [0.25, 0.5, 1.0, 1.75, 2.5]
         continuityRetryTask = Task { [weak self] in
@@ -514,7 +729,7 @@ public final class PasteboardBroker {
                     return nil
                 }
                 if !resolved.isEmpty {
-                    self.onCapture?(resolved, nil)
+                    self.onCapture?(resolved, sourceBundleID)
                     return
                 }
             }

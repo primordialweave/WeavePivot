@@ -474,12 +474,12 @@ public struct DeskHubView: View {
                     JadeDetailRow(title: localize("detail.field.name"), value: model.title, icon: "doc")
                     JadeDetailRow(title: localize("detail.field.type"), value: kindTitle(for: asset.kind), icon: "clipboard")
                     JadeDetailRow(title: localize("detail.field.size"), value: ClipboardStore.formattedByteCount(asset.byteCount), icon: "doc.zipper")
-                    JadeDetailRow(title: localize("detail.field.time"), value: ClipboardStore.relativeTimeLabel(for: asset.updatedAt), icon: "clock")
+                    JadeDetailRow(title: localize("detail.field.time"), value: ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize), icon: "clock")
                     JadeDetailRow(
                         title: localize("detail.field.source"),
                         value: model.isExternalReference
                             ? localize("desk.preview.externalRef")
-                            : (asset.sourceBundleID ?? localize("desk.preview.managedCopy")),
+                            : ClipboardStore.sourceAppDisplayName(forBundleID: asset.sourceBundleID, fallback: localize("desk.preview.managedCopy")),
                         icon: "folder"
                     )
                 }
@@ -986,7 +986,7 @@ public struct DeskHubView: View {
         let detail = summary.hasPrefix(model.title) ? String(summary.dropFirst(model.title.count)) : summary
         let snippet = detail.trimmingCharacters(in: .whitespacesAndNewlines)
         if asset.kind == .text && !snippet.isEmpty { return "\(model.metadataText) · \(snippet)" }
-        return "\(kindTitle(for: asset.kind)) · \(model.metadataText) · \(ClipboardStore.relativeTimeLabel(for: asset.updatedAt))"
+        return "\(kindTitle(for: asset.kind)) · \(model.metadataText) · \(ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize))"
     }
 
     private func resolvedFileIcon(for asset: WeaveAsset) -> NSImage? {

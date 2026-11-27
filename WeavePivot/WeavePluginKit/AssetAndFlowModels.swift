@@ -56,6 +56,8 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
     public let kind: AssetKind
     public var scopes: Set<RetentionScope>
     public var payloadLocation: PayloadStorageLocation
+    /// Companion plain-text body for rich-text managed blobs (RTF/HTML), enabling search, preview, and plain-text copy (`CLP-02`).
+    public var plainText: String?
     public let contentFingerprint: String
     public var sourceBundleID: String?
     public var isPinned: Bool
@@ -69,6 +71,7 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
         kind: AssetKind,
         scopes: Set<RetentionScope>,
         payloadLocation: PayloadStorageLocation,
+        plainText: String? = nil,
         contentFingerprint: String,
         sourceBundleID: String? = nil,
         isPinned: Bool = false,
@@ -81,6 +84,7 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
         self.kind = kind
         self.scopes = scopes
         self.payloadLocation = payloadLocation
+        self.plainText = plainText
         self.contentFingerprint = contentFingerprint
         self.sourceBundleID = sourceBundleID
         self.isPinned = isPinned
@@ -88,6 +92,38 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
         self.byteCount = max(0, byteCount)
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+
+    /// Readable plain-text payload for inline text/links and dual-track rich-text blobs (RTF/HTML).
+    public var readableText: String? {
+        switch payloadLocation {
+        case .inlineText(let text):
+            return text
+        case .managedBlob:
+            guard kind == .text, let plainText, !plainText.isEmpty else { return nil }
+            return plainText
+        case .externalReference:
+            return nil
+        }
+    }
+
+    /// Locally recognized Vision OCR text indexed for image assets (`CLP-06`).
+    public var ocrText: String? {
+        guard kind == .image, let plainText, !plainText.isEmpty else { return nil }
+        return plainText
+    }
+
+    /// True when this asset stores styled rich text (RTF/HTML) as a managed blob.
+    public var isRichText: Bool {
+        guard kind == .text, case .managedBlob(_, let ext) = payloadLocation else { return false }
+        let lower = ext.lowercased()
+        return lower == "rtf" || lower == "html"
+    }
+
+    /// Concise rich-text format tag (`RTF` / `HTML`) for UI indicators.
+    public var richTextFormatLabel: String? {
+        guard isRichText, case .managedBlob(_, let ext) = payloadLocation else { return nil }
+        return ext.uppercased()
     }
 
     /// Whether removing this asset from clipboard history should delete its owned blob.
@@ -101,6 +137,7 @@ public struct AssetQuery: Sendable, Equatable {
     public var scope: RetentionScope?
     public var kind: AssetKind?
     public var searchText: String?
+    public var sourceBundleID: String?
     public var pinnedOnly: Bool
     public var limit: Int?
     public var contentFingerprintPrefix: String?
@@ -109,6 +146,7 @@ public struct AssetQuery: Sendable, Equatable {
         scope: RetentionScope? = nil,
         kind: AssetKind? = nil,
         searchText: String? = nil,
+        sourceBundleID: String? = nil,
         pinnedOnly: Bool = false,
         limit: Int? = nil,
         contentFingerprintPrefix: String? = nil
@@ -116,6 +154,7 @@ public struct AssetQuery: Sendable, Equatable {
         self.scope = scope
         self.kind = kind
         self.searchText = searchText
+        self.sourceBundleID = sourceBundleID
         self.pinnedOnly = pinnedOnly
         self.limit = limit
         self.contentFingerprintPrefix = contentFingerprintPrefix
@@ -200,6 +239,18 @@ public struct UserSettings: Codable, Sendable, Equatable {
     public static let allowedMaxItems = [100, 200, 500, 1000]
     public static let defaultMaxSinglePayloadBytes: Int64 = 10 * 1024 * 1024
     public static let defaultManagedBlobSoftLimitBytes: Int64 = 512 * 1024 * 1024
+    /// Default password managers & credential vaults excluded from passive clipboard capture (`CLP-04`, ADR-013).
+    public static let defaultExcludedClipboardBundleIDs: Set<String> = [
+        "com.apple.Passwords",
+        "com.apple.keychainaccess",
+        "com.1password.1password",
+        "com.agilebits.onepassword7",
+        "com.bitwarden.desktop",
+        "org.keepassxc.keepassxc",
+        "com.dashlane.Dashlane",
+        "com.lastpass.LastPass",
+        "com.enpass.Enpass-Desktop"
+    ]
 
     /// True = local persistent history; false = memory-only session mode (zero disk writes).
     public var clipboardPersistenceEnabled: Bool
@@ -211,6 +262,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
     public var deskCopyExternalFilesOnImport: Bool
     public var deskUnpinnedCleanupReminderDays: Int?
     public var excludedClipboardBundleIDs: Set<String>
+    /// Optional opt-in Accessibility direct paste into frontmost app (`CLP-11`, defaults strictly `false`).
+    public var clipboardAutoPasteEnabled: Bool
     /// Could (`AUTO-01`, V0.3): lightweight non-intrusive rule banner when newly dropped assets enter Desk.
     public var deskAutoRuleSuggestionsEnabled: Bool
 
@@ -223,6 +276,7 @@ public struct UserSettings: Codable, Sendable, Equatable {
         case deskCopyExternalFilesOnImport
         case deskUnpinnedCleanupReminderDays
         case excludedClipboardBundleIDs
+        case clipboardAutoPasteEnabled
         case deskAutoRuleSuggestionsEnabled
     }
 
@@ -234,7 +288,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         clipboardManagedBlobSoftLimitBytes: Int64 = UserSettings.defaultManagedBlobSoftLimitBytes,
         deskCopyExternalFilesOnImport: Bool = false,
         deskUnpinnedCleanupReminderDays: Int? = nil,
-        excludedClipboardBundleIDs: Set<String> = [],
+        excludedClipboardBundleIDs: Set<String> = UserSettings.defaultExcludedClipboardBundleIDs,
+        clipboardAutoPasteEnabled: Bool = false,
         deskAutoRuleSuggestionsEnabled: Bool = true
     ) {
         self.clipboardPersistenceEnabled = clipboardPersistenceEnabled
@@ -245,6 +300,7 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.deskCopyExternalFilesOnImport = deskCopyExternalFilesOnImport
         self.deskUnpinnedCleanupReminderDays = deskUnpinnedCleanupReminderDays
         self.excludedClipboardBundleIDs = excludedClipboardBundleIDs
+        self.clipboardAutoPasteEnabled = clipboardAutoPasteEnabled
         self.deskAutoRuleSuggestionsEnabled = deskAutoRuleSuggestionsEnabled
     }
 
@@ -259,7 +315,9 @@ public struct UserSettings: Codable, Sendable, Equatable {
             ?? UserSettings.defaultManagedBlobSoftLimitBytes
         self.deskCopyExternalFilesOnImport = try container.decodeIfPresent(Bool.self, forKey: .deskCopyExternalFilesOnImport) ?? false
         self.deskUnpinnedCleanupReminderDays = try container.decodeIfPresent(Int.self, forKey: .deskUnpinnedCleanupReminderDays)
-        self.excludedClipboardBundleIDs = try container.decodeIfPresent(Set<String>.self, forKey: .excludedClipboardBundleIDs) ?? []
+        self.excludedClipboardBundleIDs = try container.decodeIfPresent(Set<String>.self, forKey: .excludedClipboardBundleIDs)
+            ?? UserSettings.defaultExcludedClipboardBundleIDs
+        self.clipboardAutoPasteEnabled = try container.decodeIfPresent(Bool.self, forKey: .clipboardAutoPasteEnabled) ?? false
         self.deskAutoRuleSuggestionsEnabled = try container.decodeIfPresent(Bool.self, forKey: .deskAutoRuleSuggestionsEnabled) ?? true
     }
 

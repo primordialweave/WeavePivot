@@ -70,7 +70,9 @@ final class PluginKernelTests: XCTestCase {
         XCTAssertEqual(settings.clipboardManagedBlobSoftLimitBytes, 512 * 1024 * 1024)
         XCTAssertFalse(settings.deskCopyExternalFilesOnImport)
         XCTAssertNil(settings.deskUnpinnedCleanupReminderDays)
-        XCTAssertTrue(settings.excludedClipboardBundleIDs.isEmpty)
+        XCTAssertEqual(settings.excludedClipboardBundleIDs, UserSettings.defaultExcludedClipboardBundleIDs)
+        XCTAssertTrue(settings.excludedClipboardBundleIDs.contains("com.apple.Passwords"))
+        XCTAssertTrue(settings.excludedClipboardBundleIDs.contains("com.1password.1password"))
 
         // External file references must never report an owned blob ID or be treated as owned cache.
         let external = WeaveAsset(

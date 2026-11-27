@@ -191,6 +191,8 @@
 		B000000000000000000000B8 /* JadeIconPathsTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000006E /* JadeIconPathsTools.swift */; };
 		B000000000000000000000B9 /* JadeIconPathsTools.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000006E /* JadeIconPathsTools.swift */; };
 		B000000000000000000000BA /* JadeDesignSystemAndIconsTests.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000006F /* JadeDesignSystemAndIconsTests.swift */; };
+		B000000000000000000000BB /* ClipboardAssistServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000070 /* ClipboardAssistServices.swift */; };
+		B000000000000000000000BC /* ClipboardAssistServices.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000070 /* ClipboardAssistServices.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -305,6 +307,7 @@
 		F0000000000000000000006D /* JadeIconPathsContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeIconPathsContent.swift; sourceTree = "<group>"; };
 		F0000000000000000000006E /* JadeIconPathsTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeIconPathsTools.swift; sourceTree = "<group>"; };
 		F0000000000000000000006F /* JadeDesignSystemAndIconsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeDesignSystemAndIconsTests.swift; sourceTree = "<group>"; };
+		F00000000000000000000070 /* ClipboardAssistServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardAssistServices.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -351,7 +354,7 @@
 		A00000000000000000000010 /* Components */ = {isa = PBXGroup; children = (F00000000000000000000021 /* WeaveGlassSurface.swift */, F00000000000000000000022 /* WeaveControls.swift */, F00000000000000000000023 /* WeaveSearchAndBatch.swift */, F00000000000000000000024 /* WeaveContentCards.swift */, F00000000000000000000025 /* WeaveIslandAndTaskComponents.swift */, F00000000000000000000026 /* WeaveGuidanceComponents.swift */, F00000000000000000000031 /* NotchIslandShape.swift */, F00000000000000000000064 /* WeaveTraditionalComponents.swift */); path = Components; sourceTree = "<group>"; };
 		A00000000000000000000042 /* Shaders */ = {isa = PBXGroup; children = (F0000000000000000000002F /* WeaveIslandShaders.metal */, F00000000000000000000030 /* WeaveRippleEffect.swift */); path = Shaders; sourceTree = "<group>"; };
 		A0000000000000000000000B /* WeavePluginKit */ = {isa = PBXGroup; children = (F00000000000000000000015 /* PluginManifest.swift */, F00000000000000000000016 /* AssetAndFlowModels.swift */, F00000000000000000000017 /* WeavePlugin.swift */); path = WeavePluginKit; sourceTree = "<group>"; };
-		A00000000000000000000041 /* WeaveServices */ = {isa = PBXGroup; children = (F0000000000000000000002D /* PointerSampler.swift */, F0000000000000000000002E /* HapticsService.swift */, F00000000000000000000039 /* PasteboardBroker.swift */, F0000000000000000000003F /* CaptureBroker.swift */, F0000000000000000000004B /* ThumbnailService.swift */, F0000000000000000000004C /* VisionOCRService.swift */, F00000000000000000000053 /* SafeZipArchiveService.swift */, F00000000000000000000054 /* ImageConversionService.swift */, F00000000000000000000060 /* VoiceOverAnnouncer.swift */); path = WeaveServices; sourceTree = "<group>"; };
+		A00000000000000000000041 /* WeaveServices */ = {isa = PBXGroup; children = (F0000000000000000000002D /* PointerSampler.swift */, F0000000000000000000002E /* HapticsService.swift */, F00000000000000000000039 /* PasteboardBroker.swift */, F0000000000000000000003F /* CaptureBroker.swift */, F0000000000000000000004B /* ThumbnailService.swift */, F0000000000000000000004C /* VisionOCRService.swift */, F00000000000000000000053 /* SafeZipArchiveService.swift */, F00000000000000000000054 /* ImageConversionService.swift */, F00000000000000000000060 /* VoiceOverAnnouncer.swift */, F00000000000000000000070 /* ClipboardAssistServices.swift */); path = WeaveServices; sourceTree = "<group>"; };
 		A0000000000000000000000C /* WeaveKernel */ = {isa = PBXGroup; children = (A0000000000000000000000D /* Registry */, A0000000000000000000000E /* Security */, A0000000000000000000000F /* Shortcuts */, A00000000000000000000043 /* StageHosts */, A00000000000000000000044 /* Storage */, A00000000000000000000047 /* FlowEngine */); path = WeaveKernel; sourceTree = "<group>"; };
 		A0000000000000000000000D /* Registry */ = {isa = PBXGroup; children = (F00000000000000000000019 /* PluginRegistry.swift */); path = Registry; sourceTree = "<group>"; };
 		A0000000000000000000000E /* Security */ = {isa = PBXGroup; children = (F00000000000000000000018 /* CapabilityGate.swift */, F00000000000000000000048 /* SecurityGuards.swift */, F00000000000000000000061 /* DiagnosticReportBuilder.swift */); path = Security; sourceTree = "<group>"; };
@@ -515,6 +518,7 @@
 				B00000000000000000000099 /* WorkflowOrchestrator.swift in Sources */,
 				B0000000000000000000009B /* FlowRuleSuggestor.swift in Sources */,
 				B0000000000000000000009E /* VoiceOverAnnouncer.swift in Sources */,
+				B000000000000000000000BB /* ClipboardAssistServices.swift in Sources */,
 				B000000000000000000000A0 /* DiagnosticReportBuilder.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -614,6 +618,7 @@
 				B0000000000000000000009C /* FlowRuleSuggestor.swift in Test Sources */,
 				B0000000000000000000009D /* M7ConfigurableFlowTests.swift in Sources */,
 				B0000000000000000000009F /* VoiceOverAnnouncer.swift in Test Sources */,
+				B000000000000000000000BC /* ClipboardAssistServices.swift in Test Sources */,
 				B000000000000000000000A1 /* DiagnosticReportBuilder.swift in Test Sources */,
 				B000000000000000000000A2 /* M8V10ReleaseReadinessTests.swift in Sources */,
 				B000000000000000000000A3 /* UIPolishAndAnimationTests.swift in Sources */,

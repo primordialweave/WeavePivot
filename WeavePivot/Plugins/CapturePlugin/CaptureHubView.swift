@@ -278,7 +278,7 @@ public struct CaptureHubView: View {
                     JadeDetailRow(title: localize("detail.field.name"), value: asset.defaultDisplayTitle, icon: "doc")
                     JadeDetailRow(title: localize("detail.field.type"), value: localize("clipboard.filter.image"), icon: "photo")
                     JadeDetailRow(title: localize("detail.field.size"), value: ClipboardStore.formattedByteCount(asset.byteCount), icon: "doc.zipper")
-                    JadeDetailRow(title: localize("detail.field.time"), value: ClipboardStore.relativeTimeLabel(for: asset.updatedAt), icon: "clock")
+                    JadeDetailRow(title: localize("detail.field.time"), value: ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize), icon: "clock")
                 }
 
                 Spacer(minLength: 4)

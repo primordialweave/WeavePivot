@@ -47,7 +47,7 @@ public final class ClipboardPlugin: @unchecked Sendable,
             version: "1.0.0",
             minKernelVersion: "0.1.0",
             tier: .builtInCore,
-            requiredCapabilities: [.pasteboardObserve, .pasteboardWrite, .assetStoreReadWrite],
+            requiredCapabilities: [.pasteboardObserve, .pasteboardWrite, .assetStoreReadWrite, .localVision],
             canDisable: true
         )
     }

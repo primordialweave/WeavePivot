@@ -331,6 +331,7 @@ public final class DeskStore {
                 kind: parsed.kind,
                 scopes: [.deskResident],
                 payloadLocation: location,
+                plainText: parsed.plainText,
                 contentFingerprint: parsed.fingerprint,
                 byteCount: Int64(parsed.data.count),
                 createdAt: now,

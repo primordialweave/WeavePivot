@@ -1,6 +1,17 @@
 import Foundation
 import SQLite3
 
+public struct SourceAppCount: Sendable, Equatable, Identifiable {
+    public let bundleID: String
+    public let count: Int
+    public var id: String { bundleID }
+
+    public init(bundleID: String, count: Int) {
+        self.bundleID = bundleID
+        self.count = count
+    }
+}
+
 public struct AssetScopeSummary: Sendable, Equatable {
     public let totalCount: Int
     public let pinnedCount: Int
@@ -24,16 +35,15 @@ public enum SQLiteRepositoryError: Error, Equatable, Sendable {
 private let sqliteTransientDestructor = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 extension WeaveAsset {
-    /// Concise single-line display summary derived from `payloadLocation`.
+    /// Concise single-line display summary derived from `payloadLocation` and companion `plainText`.
     public var defaultDisplayTitle: String {
         switch payloadLocation {
         case .inlineText(let text):
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { return kind.rawValue }
-            let firstLine = trimmed.split(whereSeparator: \.isNewline).first.map(String.init) ?? trimmed
-            if firstLine.count <= 96 { return firstLine }
-            return String(firstLine.prefix(96))
+            return Self.conciseDisplayTitle(from: text, fallback: kind.rawValue)
         case .managedBlob(_, let fileExtension):
+            if kind == .text, let plainText, !plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return Self.conciseDisplayTitle(from: plainText, fallback: "\(kind.rawValue.uppercased()) (\(fileExtension))")
+            }
             return "\(kind.rawValue.uppercased()) (\(fileExtension))"
         case .externalReference(_, let lastKnownPath):
             let name = URL(fileURLWithPath: lastKnownPath).lastPathComponent
@@ -46,10 +56,24 @@ extension WeaveAsset {
         case .inlineText(let text):
             return String(text.prefix(65_536))
         case .managedBlob(let blobID, let fileExtension):
+            if let plainText, !plainText.isEmpty {
+                if kind == .image {
+                    return "\(kind.rawValue) \(fileExtension) \(String(plainText.prefix(65_536)))"
+                }
+                return String(plainText.prefix(65_536))
+            }
             return "\(kind.rawValue) \(fileExtension) \(blobID.uuidString)"
         case .externalReference(_, let lastKnownPath):
             return lastKnownPath
         }
+    }
+
+    private static func conciseDisplayTitle(from text: String, fallback: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return fallback }
+        let firstLine = trimmed.split(whereSeparator: \.isNewline).first.map(String.init) ?? trimmed
+        if firstLine.count <= 96 { return firstLine }
+        return String(firstLine.prefix(96))
     }
 }
 
@@ -159,11 +183,21 @@ public actor SQLiteAssetRepository: AssetRepository {
                 merged.scopes.formUnion(asset.scopes)
                 merged.updatedAt = asset.updatedAt
                 if asset.sourceBundleID != nil { merged.sourceBundleID = asset.sourceBundleID }
+                if let incomingPlain = asset.plainText, !incomingPlain.isEmpty {
+                    merged.plainText = incomingPlain
+                }
                 let mergedMask = Self.encodeScopes(merged.scopes)
+                let persistedInlineText: String? = {
+                    switch merged.payloadLocation {
+                    case .inlineText(let text): return text
+                    case .managedBlob: return merged.plainText
+                    case .externalReference: return nil
+                    }
+                }()
 
                 let updateSQL = """
                     UPDATE assets
-                    SET scopes_mask = ?, source_bundle_id = ?, updated_at = ?, title = ?, search_text = ?
+                    SET scopes_mask = ?, source_bundle_id = ?, updated_at = ?, title = ?, search_text = ?, inline_text = ?
                     WHERE id = ?;
                     """
                 let stmt = try prepare(updateSQL, on: db)
@@ -173,7 +207,8 @@ public actor SQLiteAssetRepository: AssetRepository {
                 bindDouble(merged.updatedAt.timeIntervalSince1970, at: 3, in: stmt)
                 bindText(title, at: 4, in: stmt)
                 bindText(searchText, at: 5, in: stmt)
-                bindText(merged.id.uuidString, at: 6, in: stmt)
+                bindOptionalText(persistedInlineText, at: 6, in: stmt)
+                bindText(merged.id.uuidString, at: 7, in: stmt)
                 try stepDone(stmt, on: db)
 
                 try upsertFTSEntry(id: merged.id, title: title, searchText: searchText, on: db)
@@ -204,7 +239,7 @@ public actor SQLiteAssetRepository: AssetRepository {
                 sqlite3_bind_null(stmt, 9)
             case .managedBlob(let blobID, let ext):
                 bindText("blob", at: 4, in: stmt)
-                sqlite3_bind_null(stmt, 5)
+                bindOptionalText(asset.plainText, at: 5, in: stmt)
                 bindText(blobID.uuidString, at: 6, in: stmt)
                 bindText(ext, at: 7, in: stmt)
                 sqlite3_bind_null(stmt, 8)
@@ -254,6 +289,10 @@ public actor SQLiteAssetRepository: AssetRepository {
         if let kind = filter.kind {
             clauses.append("a.kind = ?")
             bindings.append(.text(kind.rawValue))
+        }
+        if let sourceBundleID = filter.sourceBundleID, !sourceBundleID.isEmpty {
+            clauses.append("a.source_bundle_id = ?")
+            bindings.append(.text(sourceBundleID))
         }
         if filter.pinnedOnly {
             clauses.append("a.is_pinned = 1")
@@ -594,6 +633,186 @@ public actor SQLiteAssetRepository: AssetRepository {
         return Int32(sqlite3_column_int(stmt, 0))
     }
 
+    /// Aggregates top recorded source application bundle IDs for filtering (`CLP-05`).
+    public func distinctSourceBundleIDs(scope: RetentionScope, limit: Int = 12) async throws -> [SourceAppCount] {
+        let db = try openHandle()
+        let sql = """
+            SELECT source_bundle_id, COUNT(*) AS item_count
+            FROM assets
+            WHERE (scopes_mask & ?) != 0 AND source_bundle_id IS NOT NULL AND source_bundle_id != ''
+            GROUP BY source_bundle_id
+            ORDER BY item_count DESC, MAX(updated_at) DESC
+            LIMIT ?;
+            """
+        let stmt = try prepare(sql, on: db)
+        defer { sqlite3_finalize(stmt) }
+        bindInt64(Int64(Self.scopeBit(for: scope)), at: 1, in: stmt)
+        bindInt64(Int64(max(1, limit)), at: 2, in: stmt)
+
+        var results: [SourceAppCount] = []
+        while true {
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_ROW {
+                if let bundleID = Self.columnText(at: 0, in: stmt), !bundleID.isEmpty {
+                    results.append(SourceAppCount(bundleID: bundleID, count: Int(sqlite3_column_int64(stmt, 1))))
+                }
+            } else if rc == SQLITE_DONE {
+                break
+            } else {
+                throw SQLiteRepositoryError.executionFailed(rc, Self.lastErrorMessage(db))
+            }
+        }
+        return results
+    }
+
+    /// Indexes locally recognized Vision OCR text on an image asset for full-text search & quick copy (`CLP-06`).
+    @discardableResult
+    public func updateImageOCRText(id: UUID, ocrText: String) async throws -> WeaveAsset? {
+        let cleaned = ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        let db = try openHandle()
+        try execute("BEGIN IMMEDIATE;", on: db)
+        do {
+            guard var existing = try fetchByID(id, on: db), existing.kind == .image else {
+                try execute("COMMIT;", on: db)
+                return nil
+            }
+            existing.plainText = cleaned
+            let title = existing.defaultDisplayTitle
+            let searchText = existing.defaultSearchableText
+
+            let stmt = try prepare(
+                "UPDATE assets SET inline_text = ?, search_text = ? WHERE id = ?;",
+                on: db
+            )
+            defer { sqlite3_finalize(stmt) }
+            bindText(cleaned, at: 1, in: stmt)
+            bindText(searchText, at: 2, in: stmt)
+            bindText(id.uuidString, at: 3, in: stmt)
+            try stepDone(stmt, on: db)
+
+            try upsertFTSEntry(id: id, title: title, searchText: searchText, on: db)
+            let updated = try fetchByID(id, on: db)
+            try execute("COMMIT;", on: db)
+            return updated
+        } catch {
+            try? execute("ROLLBACK;", on: db)
+            throw error
+        }
+    }
+
+    /// Updates a text asset in place to edited inline text while synchronizing FTS5 index & fingerprint (`CLP-08`).
+    @discardableResult
+    public func updateTextContent(
+        id: UUID,
+        newText: String,
+        newFingerprint: String,
+        now: Date = Date()
+    ) async throws -> WeaveAsset? {
+        let db = try openHandle()
+        var oldBlobToDelete: (UUID, String)?
+
+        try execute("BEGIN IMMEDIATE;", on: db)
+        do {
+            guard let existing = try fetchByID(id, on: db) else {
+                try execute("COMMIT;", on: db)
+                return nil
+            }
+            // If another record already holds the exact target fingerprint, bump & merge into it cleanly.
+            if let collision = try fetchByFingerprint(newFingerprint, on: db), collision.id != id {
+                let mergedScopes = collision.scopes.union(existing.scopes)
+                let mergedPinned = collision.isPinned || existing.isPinned
+                let stmt = try prepare(
+                    "UPDATE assets SET scopes_mask = ?, is_pinned = ?, updated_at = ? WHERE id = ?;",
+                    on: db
+                )
+                defer { sqlite3_finalize(stmt) }
+                bindInt64(Int64(Self.encodeScopes(mergedScopes)), at: 1, in: stmt)
+                bindInt64(mergedPinned ? 1 : 0, at: 2, in: stmt)
+                bindDouble(now.timeIntervalSince1970, at: 3, in: stmt)
+                bindText(collision.id.uuidString, at: 4, in: stmt)
+                try stepDone(stmt, on: db)
+
+                if case .managedBlob(let blobID, let ext) = existing.payloadLocation {
+                    oldBlobToDelete = (blobID, ext)
+                }
+                let delFTS = try prepare("DELETE FROM assets_fts WHERE asset_id = ?;", on: db)
+                bindText(id.uuidString, at: 1, in: delFTS)
+                try stepDone(delFTS, on: db)
+                sqlite3_finalize(delFTS)
+
+                let delRow = try prepare("DELETE FROM assets WHERE id = ?;", on: db)
+                bindText(id.uuidString, at: 1, in: delRow)
+                try stepDone(delRow, on: db)
+                sqlite3_finalize(delRow)
+
+                let resolved = try fetchByID(collision.id, on: db)
+                try execute("COMMIT;", on: db)
+                if let (blobID, ext) = oldBlobToDelete {
+                    try? await blobStore.deleteBlob(id: blobID, fileExtension: ext)
+                }
+                return resolved
+            }
+
+            if case .managedBlob(let blobID, let ext) = existing.payloadLocation {
+                oldBlobToDelete = (blobID, ext)
+            }
+            let updatedAsset = WeaveAsset(
+                id: existing.id,
+                kind: existing.kind == .link ? .link : .text,
+                scopes: existing.scopes,
+                payloadLocation: .inlineText(newText),
+                plainText: nil,
+                contentFingerprint: newFingerprint,
+                sourceBundleID: existing.sourceBundleID,
+                isPinned: existing.isPinned,
+                sourceAvailability: .available,
+                byteCount: Int64(newText.utf8.count),
+                createdAt: existing.createdAt,
+                updatedAt: now
+            )
+            let title = updatedAsset.defaultDisplayTitle
+            let searchText = updatedAsset.defaultSearchableText
+
+            let stmt = try prepare(
+                """
+                UPDATE assets
+                SET storage_kind = 'inline',
+                    inline_text = ?,
+                    blob_id = NULL,
+                    blob_ext = NULL,
+                    title = ?,
+                    search_text = ?,
+                    content_fingerprint = ?,
+                    byte_count = ?,
+                    updated_at = ?
+                WHERE id = ?;
+                """,
+                on: db
+            )
+            defer { sqlite3_finalize(stmt) }
+            bindText(newText, at: 1, in: stmt)
+            bindText(title, at: 2, in: stmt)
+            bindText(searchText, at: 3, in: stmt)
+            bindText(newFingerprint, at: 4, in: stmt)
+            bindInt64(updatedAsset.byteCount, at: 5, in: stmt)
+            bindDouble(now.timeIntervalSince1970, at: 6, in: stmt)
+            bindText(id.uuidString, at: 7, in: stmt)
+            try stepDone(stmt, on: db)
+
+            try upsertFTSEntry(id: id, title: title, searchText: searchText, on: db)
+            let reloaded = try fetchByID(id, on: db)
+            try execute("COMMIT;", on: db)
+            if let (blobID, ext) = oldBlobToDelete {
+                try? await blobStore.deleteBlob(id: blobID, fileExtension: ext)
+            }
+            return reloaded
+        } catch {
+            try? execute("ROLLBACK;", on: db)
+            throw error
+        }
+    }
+
     /// Aggregates per-kind and pinned counts via SQL `GROUP BY` without decoding payloads.
     public func summaryCounts(scope: RetentionScope) async throws -> AssetScopeSummary {
         let db = try openHandle()
@@ -852,6 +1071,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         let scopes = decodeScopes(scopesMask)
 
         let payload: PayloadStorageLocation
+        var companionPlainText: String? = nil
         switch storageKind {
         case "inline":
             payload = .inlineText(columnText(at: 4, in: stmt) ?? "")
@@ -860,6 +1080,7 @@ public actor SQLiteAssetRepository: AssetRepository {
                   let blobID = UUID(uuidString: blobStr) else {
                 throw SQLiteRepositoryError.corruptRecord("Invalid blob_id")
             }
+            companionPlainText = columnText(at: 4, in: stmt)
             payload = .managedBlob(blobID: blobID, fileExtension: columnText(at: 6, in: stmt) ?? "bin")
         case "external":
             let bookmark = columnBlob(at: 7, in: stmt) ?? Data()
@@ -874,6 +1095,7 @@ public actor SQLiteAssetRepository: AssetRepository {
             kind: kind,
             scopes: scopes,
             payloadLocation: payload,
+            plainText: companionPlainText,
             contentFingerprint: fingerprint,
             sourceBundleID: columnText(at: 10, in: stmt),
             isPinned: sqlite3_column_int64(stmt, 11) != 0,
