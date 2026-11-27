@@ -30,6 +30,9 @@ struct IslandStageView: View {
                 safeAreaTop: layout.safeAreaTop,
                 canvasHeight: layout.panelFrame.height,
                 showSheen: state != .dormant,
+                showDormantGoldRim: state == .dormant && host.goldRimStyle != .hidden && !host.isWeftVisible,
+                goldShimmerPhase: host.goldShimmerPhase,
+                goldShimmerIntensity: host.goldShimmerIntensity,
                 reduceMotion: host.reduceMotion,
                 reduceTransparency: host.reduceTransparency
             )

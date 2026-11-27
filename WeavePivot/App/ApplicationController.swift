@@ -121,6 +121,11 @@ final class ApplicationController: NSObject {
         }
     )
     @ObservationIgnored private var taskStreamObserver: Task<Void, Never>?
+    @ObservationIgnored private var lastWeftTopUpdatedAt: Date?
+    @ObservationIgnored lazy var weftHost = WeaveWeftHost(
+        localize: { [weak self] key in self?.text(key) ?? key }
+    )
+    @ObservationIgnored lazy var jadePinManager = JadePinOverlayManager()
 
     @ObservationIgnored lazy var islandHost: IslandStageHost = IslandStageHost(
         localize: { [weak self] key in self?.text(key) ?? key },
@@ -189,8 +194,11 @@ final class ApplicationController: NSObject {
         disabledPluginIDs = settingsStore.current.disabledPluginIDs
         activeWorkspaceProfile = settingsStore.current.activeProfile
         accentMaterial = JadeMaterial(rawValue: settingsStore.current.accentMaterialRawValue) ?? .imperialEmerald
-        deskStore.copyExternalFilesOnImport = settingsStore.current.userSettings.deskCopyExternalFilesOnImport
-        deskStore.setAutoRuleSuggestionsEnabled(settingsStore.current.userSettings.deskAutoRuleSuggestionsEnabled)
+        let savedSettings = settingsStore.current.userSettings
+        deskStore.copyExternalFilesOnImport = savedSettings.deskCopyExternalFilesOnImport
+        deskStore.setAutoRuleSuggestionsEnabled(savedSettings.deskAutoRuleSuggestionsEnabled)
+        islandHost.applyGoldRimSettings(savedSettings)
+        weftHost.applySettings(savedSettings)
         let initialLanguage = settingsStore.current.language
         if initialLanguage != state.language {
             _ = state.apply(.chooseLanguage(initialLanguage))
@@ -199,6 +207,7 @@ final class ApplicationController: NSObject {
         wirePluginCallbacks()
         startObservingTaskEngine()
         islandHost.install(liveMonitoring: !automated)
+        weftHost.install(liveMonitoring: !automated)
         if !settingsStore.current.customShortcuts.isEmpty {
             islandHost.applyCustomShortcuts(settingsStore.current.customShortcuts)
         }
@@ -288,6 +297,8 @@ final class ApplicationController: NSObject {
         let effective = updated?.userSettings ?? next
         deskStore.copyExternalFilesOnImport = effective.deskCopyExternalFilesOnImport
         deskStore.setAutoRuleSuggestionsEnabled(effective.deskAutoRuleSuggestionsEnabled)
+        islandHost.applyGoldRimSettings(effective)
+        weftHost.applySettings(effective)
         Task { @MainActor [weak self] in
             await self?.clipboardStore.applySettings(effective)
         }
@@ -338,6 +349,69 @@ final class ApplicationController: NSObject {
             thumbnails: thumbs,
             clipboardCount: clipboardStore.totalClipboardCount,
             deskCount: deskStore.totalDeskCount
+        )
+    }
+
+    /// Merges deduplicated clipboard & desk assets (including screenshots) onto the top-edge Golden Weft (`金纬`, `CLP-14`).
+    func syncWeftAssets() {
+        var mergedByID: [UUID: WeaveAsset] = [:]
+        for asset in clipboardStore.items {
+            mergedByID[asset.id] = asset
+        }
+        for asset in deskStore.items {
+            if let existing = mergedByID[asset.id] {
+                var combined = existing
+                combined.scopes = existing.scopes.union(asset.scopes)
+                combined.isPinned = existing.isPinned || asset.isPinned
+                combined.updatedAt = max(existing.updatedAt, asset.updatedAt)
+                mergedByID[asset.id] = combined
+            } else {
+                mergedByID[asset.id] = asset
+            }
+        }
+        let combinedList = Array(mergedByID.values)
+        weftHost.updateAssets(combinedList)
+
+        if let newestDate = combinedList.map(\.updatedAt).max() {
+            if let previous = lastWeftTopUpdatedAt, newestDate > previous {
+                islandHost.triggerGoldRimPulse()
+                weftHost.triggerBreeze()
+            }
+            lastWeftTopUpdatedAt = newestDate
+        }
+    }
+
+    /// Pins any hanging image or text artifact as a floating `青玉贴屏` window linked to the Golden Weft (`CLP-17`, ADR-018 #4).
+    func holdAssetOnScreen(_ asset: WeaveAsset) async {
+        if jadePinManager.isHeld(asset.id) {
+            jadePinManager.unpin(assetID: asset.id)
+            return
+        }
+        if asset.kind == .image {
+            var resolvedImage: NSImage?
+            if case .managedBlob(let blobID, let ext) = asset.payloadLocation,
+               let data = try? await clipboardStore.repository.readManagedBlob(id: blobID, fileExtension: ext) {
+                resolvedImage = NSImage(data: data)
+            }
+            if resolvedImage == nil {
+                resolvedImage = clipboardStore.thumbnails[asset.id] ?? deskStore.thumbnails[asset.id]
+            }
+            if let resolvedImage {
+                jadePinManager.pin(assetID: asset.id, payload: .image(resolvedImage), presentWindow: !automated)
+                return
+            }
+        }
+        let body = asset.readableText ?? asset.defaultSearchableText
+        jadePinManager.pin(
+            assetID: asset.id,
+            payload: .text(
+                title: asset.defaultDisplayTitle,
+                body: body.isEmpty ? asset.defaultDisplayTitle : body,
+                onCopy: { [weak self] text in
+                    _ = self?.clipboardStore.copyText(text)
+                }
+            ),
+            presentWindow: !automated
         )
     }
 
@@ -430,6 +504,7 @@ final class ApplicationController: NSObject {
         clipboardStore.setMistEnabled(enabled)
         deskStore.setMistEnabled(enabled)
         islandHost.setMistEnabled(enabled)
+        weftHost.setMistEnabled(enabled)
         if changed {
             _ = voiceOverAnnouncer.announce(text("island.action.mist"))
         }
@@ -452,6 +527,7 @@ final class ApplicationController: NSObject {
                 menus.relabel()
                 windows.relabel()
                 islandHost.relabel()
+                weftHost.relabel()
                 clipboardStore.refreshLocalizedOutputs()
             case .terminate:
                 cleanUp()
@@ -478,6 +554,8 @@ final class ApplicationController: NSObject {
         deskStore.stopObservingTasks()
         flowRunner.stopObservingTasks()
         archiveConvertStore.stopObservingTasks()
+        weftHost.shutDown()
+        jadePinManager.dismissAll()
         islandHost.shutDown()
         windows.shutDown()
         menus.uninstall()
@@ -501,12 +579,116 @@ final class ApplicationController: NSObject {
     }
 
     private func wirePluginCallbacks() {
+        islandHost.onWeftRevealRequested = { [weak self] screen, openSearch in
+            guard let self else { return }
+            self.syncWeftAssets()
+            self.weftHost.reveal(on: screen, openSearch: openSearch, ignoreFullScreenCheck: openSearch)
+        }
+        islandHost.onPointerSampledForWeft = { [weak self] location, insideIsland in
+            self?.weftHost.handlePointerSample(location: location, insideIslandZone: insideIsland)
+        }
+        jadePinManager.onHeldAssetIDsChanged = { [weak self] ids in
+            self?.weftHost.setHeldAssetIDs(ids)
+        }
+
+        weftHost.onVisibilityChanged = { [weak self] visible in
+            self?.islandHost.setWeftVisible(visible)
+        }
+        weftHost.onCopyAsset = { [weak self] asset, plainTextOnly, yieldFocus in
+            guard let self else { return .copiedOnly }
+            return await self.clipboardStore.pasteOrCopy(asset, plainTextOnly: plainTextOnly, yieldFocus: yieldFocus)
+        }
+        weftHost.onCopyText = { [weak self] text in
+            self?.clipboardStore.copyText(text) ?? false
+        }
+        weftHost.onTogglePin = { [weak self] asset in
+            guard let self else { return }
+            await self.clipboardStore.togglePin(asset)
+            await self.deskStore.reload()
+            self.syncWeftAssets()
+        }
+        weftHost.onRemoveAsset = { [weak self] asset in
+            guard let self else { return }
+            await self.clipboardStore.remove(asset)
+            await self.deskStore.reload()
+            self.syncWeftAssets()
+        }
+        weftHost.onRestoreAssets = { [weak self] assets in
+            guard let self else { return }
+            for asset in assets {
+                _ = try? await self.clipboardStore.repository.upsert(
+                    asset,
+                    title: asset.defaultDisplayTitle,
+                    searchText: asset.defaultSearchableText
+                )
+            }
+            await self.clipboardStore.reload()
+            await self.deskStore.reload()
+            self.syncWeftAssets()
+        }
+        weftHost.onPromoteToDesk = { [weak self] asset in
+            guard let self else { return }
+            await self.clipboardStore.promoteToDesk(asset)
+            await self.deskStore.reload()
+            self.syncWeftAssets()
+        }
+        weftHost.onExtractOCR = { [weak self] asset in
+            guard let self else { return nil }
+            let result = await self.clipboardStore.extractTextFromImage(asset, copyToPasteboard: true)
+            self.syncWeftAssets()
+            return result
+        }
+        weftHost.onUpdateText = { [weak self] asset, nextText in
+            guard let self else { return }
+            _ = await self.clipboardStore.updateTextAsset(asset, newText: nextText, saveAsNew: false)
+            self.syncWeftAssets()
+        }
+        weftHost.onApplyTransform = { [weak self] kind, asset in
+            guard let self else { return nil }
+            return await self.clipboardStore.applyTransform(kind, to: asset, replaceInPlace: false)
+        }
+        weftHost.onQuickLook = { [weak self] asset in
+            guard let self else { return }
+            _ = await self.clipboardStore.previewWithQuickLook(asset)
+        }
+        weftHost.onOpenInHub = { [weak self] asset in
+            guard let self else { return }
+            self.selectedHubTab = asset.scopes.contains(.clipboardHistory) ? .clipboard : .desk
+            self.apply(.openHub)
+        }
+        weftHost.onDropExternalFiles = { [weak self] urls in
+            guard let self else { return }
+            _ = await self.deskStore.ingestDroppedURLs(urls)
+            await self.clipboardStore.reload()
+            self.syncWeftAssets()
+            self.weftHost.triggerBreeze()
+        }
+        weftHost.onHoldOnScreen = { [weak self] asset in
+            guard let self else { return }
+            await self.holdAssetOnScreen(asset)
+        }
+        weftHost.makeDragProvider = { [weak self] asset in
+            guard let self else { return NSItemProvider(object: asset.defaultDisplayTitle as NSString) }
+            return self.clipboardStore.makeDragItemProvider(for: asset)
+        }
+        weftHost.thumbnailProvider = { [weak self] id in
+            guard let self else { return nil }
+            return self.clipboardStore.thumbnails[id] ?? self.deskStore.thumbnails[id]
+        }
+        weftHost.requestThumbnail = { [weak self] asset in
+            guard let self else { return }
+            self.clipboardStore.ensureThumbnail(for: asset)
+            self.deskStore.ensureThumbnail(for: asset)
+        }
+
         clipboardStore.onSearchCatalogUpdated = { [weak self] items in
             self?.islandHost.registerSearchItems(items)
             self?.syncIslandShelf()
+            self?.syncWeftAssets()
         }
         deskStore.onItemsChanged = { [weak self] in
             self?.syncIslandShelf()
+            self?.syncWeftAssets()
         }
         clipboardStore.onWingClaimChanged = { [weak self] claim in
             guard let self else { return }
@@ -576,6 +758,7 @@ final class ApplicationController: NSObject {
             guard let self else { return }
             Task { @MainActor in
                 await self.deskStore.reload()
+                self.syncWeftAssets()
             }
             let centerPoint = CGPoint(x: region.globalPointsRect.midX, y: region.globalPointsRect.midY)
             self.islandHost.triggerDeliberateCollect(
@@ -583,6 +766,8 @@ final class ApplicationController: NSObject {
                 sourcePoint: centerPoint,
                 sourceScreenID: region.displayID
             )
+            self.islandHost.triggerGoldRimPulse()
+            self.weftHost.triggerBreeze()
         }
         captureCoordinator.onTextExtracted = { [weak self] _ in
             guard let self else { return }

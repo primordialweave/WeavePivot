@@ -913,3 +913,13 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
   3. 全量接入 [ShellViews.swift](WeavePivot/App/ShellViews.swift) 侧栏导航项、[ClipboardHubView.swift](WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift) 分类计数、[FlowHubView.swift](WeavePivot/Plugins/FlowPlugin/FlowHubView.swift) 步骤计数与 [CaptureHubView.swift](WeavePivot/Plugins/CapturePlugin/CaptureHubView.swift) 胶片条计数。
   4. [JadeDesignSystemAndIconsTests.swift](Tests/Unit/JadeDesignSystemAndIconsTests.swift)：新增 `testFullHeightSidebarRailWrapsTrafficLightsAtMinAndDefaultSizes`（实测验证 `1020 × 620` 与 `1380 × 840` 两尺寸下三枚系统红绿灯严格落在侧栏玻璃轨内）与 `testJadeBadgeAndTagPillFormattingAndAccessibility`。
 - **最终回归与分批入库**：`Mac16,8` · `macOS 27.2.1 (26B131)` · `Xcode 27.2 (27B52)` 下全量单测 **`102 / 102` 通过**（`3.597s`）、原生 `--smoke` **`53 / 53` 通过**、Universal Release（`generic/platform=macOS`）**0 Swift 警告**构建通过；应用产物已规范输出至 `.build/WeavePivot.app`（`codesign --verify --deep --strict` 通过，`/tmp` 临时缓存已清除）。2026-11-26～2026-11-27 全部增量已按「设计原型与 PoC 归档 → 青玉设计系统与 91 枚动态图标 → 内核/插件视图迁移 → 壳层/工程/测试与文档」分 4 批提交至本地分支 `codex/poc-notch-window`（**未推送远端**）。
+
+### 2026-11-27 剪贴板 Phase 0 / Phase 1（`d6de275`）与 Phase 2 织岛「金纬（Weave Weft）」悬带集成（`CLP-01` ~ `CLP-17`）
+
+- **交付概览**：完成 `docs/product/CLIPBOARD_ROADMAP_TRACKER.md` 前三阶段共 **17 / 24（70.8%）** 项能力落地，同步新增项目本地 `jade-icons` skill（`62caac6`）与 ADR-021（静默金线与金纬悬索规格）。
+- **关键踩坑与工程约束记录**：
+  1. **内核 StageHosts 严禁反向耦合插件**：`WeaveWeftView.swift` 若引用 `ClipboardStore.sourceAppIcon` 会违反微内核隔离，应直接调用 `WeaveServices/ClipboardAssistServices.swift` 内的 `SourceAppMetadataResolver.shared.resolve(...)`。
+  2. **`WeaveAsset.ocrText` 零迁移复用 `plainText`**：图片资产的端侧 Vision OCR 结果与富文本伴生纯文本共用 `assets.inline_text` 列与 `assets_fts` 索引（`ocrText` 为 `kind == .image` 时的计算属性），测试构造时应传 `plainText:` 而非不存在的 `ocrText:` 参数。
+  3. **Swift 6 并发与 AppKit 边界**：`kAXTrustedCheckOptionPrompt` 在 Swift 6 严格并发下会触发共享可变全局报错，使用不可变字面量 `"AXTrustedCheckOptionPrompt"` 规避；`WeaveHapticKind` 仅包含 `.alignment` 与 `.confirmation`；`#if DEBUG` 会在 Release 构建中剥离 `--smoke`，冒烟验证须在 Debug 产物上执行，Universal Release 产物（`.build/WeavePivot.app`）则通过 `codesign --verify --deep --strict` 与 `lipo -info` 验收。
+  4. **静默金线功耗红线（ADR-021）**：默认 `.pulseOnEvent` 在 `1.2 s` 流光扫过后立即释放定时器（实测空转 CPU `0.015%`）；可选 `.ambientFlow`（≤18fps）在 `state != .dormant`、`isWeftVisible`、全屏空间（`WeaveWeftFullScreenDetector`）、低电量模式或 Reduce Motion 时自动停表。
+- **验证结果（`Mac16,8` · `macOS 27.2.1 (26B131)` · `Xcode 27.2 (27B52)`）**：全量 Xcode 单测 **`117 / 117` 通过（0 失败，3.757s）**、Debug `--smoke` **`53 / 53` 通过**、Universal Release（`x86_64` + `arm64`）**0 Swift 警告**构建通过并更新 `.build/WeavePivot.app`（`codesign --verify --deep --strict` 通过）。活体屏幕交互/多屏实测与 VoiceOver 朗读仍标记为 **未执行（Not Run）**。

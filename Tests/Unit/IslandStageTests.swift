@@ -333,6 +333,9 @@ final class IslandStageTests: XCTestCase {
             safeAreaTop: 32,
             canvasHeight: 310,
             showSheen: true,
+            showDormantGoldRim: true,
+            goldShimmerPhase: 0.45,
+            goldShimmerIntensity: 0.85,
             reduceMotion: false,
             reduceTransparency: false
         )
@@ -345,5 +348,294 @@ final class IslandStageTests: XCTestCase {
             reduceMotion: false
         )
         _ = WeaveProgressGlowView(activeTasks: 2, reduceMotion: false)
+    }
+
+    // MARK: - Phase 2: Golden Weft (`金纬`, ADR-021, CLP-12..CLP-17)
+
+    func testWeaveWeftLayoutCatenaryKnotScrollAndAspectFitting() {
+        let width: CGFloat = 1440
+        let leftY = WeaveWeftLayout.ropeY(x: 0, width: width)
+        let midY = WeaveWeftLayout.ropeY(x: width / 2, width: width)
+        let rightY = WeaveWeftLayout.ropeY(x: width, width: width)
+        XCTAssertEqual(leftY, WeaveWeftLayout.ropeTop, accuracy: 0.01)
+        XCTAssertEqual(rightY, WeaveWeftLayout.ropeTop, accuracy: 0.01)
+        XCTAssertEqual(midY, WeaveWeftLayout.ropeTop + WeaveWeftLayout.sag(width: width), accuracy: 0.01)
+        XCTAssertGreaterThan(midY, leftY)
+
+        XCTAssertNil(WeaveWeftLayout.knotX(pinnedCount: 0, totalCount: 5, width: width, size: .medium, scrollOffset: 0))
+
+        let visible = WeaveWeftLayout.visibleCapacity(width: width, size: .medium)
+        XCTAssertGreaterThanOrEqual(visible, 4)
+        XCTAssertEqual(WeaveWeftLayout.maxScrollOffset(count: visible, width: width, size: .medium, pinnedCount: 1), 0)
+
+        let overflowCount = visible + 4
+        let maxOffset = WeaveWeftLayout.maxScrollOffset(count: overflowCount, width: width, size: .medium, pinnedCount: 2)
+        XCTAssertGreaterThan(maxOffset, 0)
+
+        let pinnedAtZero = WeaveWeftLayout.itemX(index: 0, count: overflowCount, width: width, size: .medium, scrollOffset: 0, pinnedCount: 2)
+        let pinnedScrolled = WeaveWeftLayout.itemX(index: 0, count: overflowCount, width: width, size: .medium, scrollOffset: 160, pinnedCount: 2)
+        XCTAssertEqual(pinnedAtZero, pinnedScrolled, accuracy: 0.01)
+
+        let looseAtZero = WeaveWeftLayout.itemX(index: 3, count: overflowCount, width: width, size: .medium, scrollOffset: 0, pinnedCount: 2)
+        let looseScrolled = WeaveWeftLayout.itemX(index: 3, count: overflowCount, width: width, size: .medium, scrollOffset: 160, pinnedCount: 2)
+        XCTAssertEqual(looseScrolled - looseAtZero, 160, accuracy: 0.01)
+
+        let knot = WeaveWeftLayout.knotX(pinnedCount: 2, totalCount: overflowCount, width: width, size: .medium, scrollOffset: 0)
+        XCTAssertNotNil(knot)
+        let lastPinnedX = WeaveWeftLayout.itemX(index: 1, count: overflowCount, width: width, size: .medium, scrollOffset: 0, pinnedCount: 2)
+        XCTAssertGreaterThan(knot ?? 0, lastPinnedX)
+
+        let wideFitted = WeaveWeftLayout.fittedContentSize(for: CGSize(width: 1920, height: 1080), size: .medium)
+        XCTAssertLessThanOrEqual(wideFitted.width, WeaveWeftLayout.cardWidth(size: .medium))
+        XCTAssertLessThanOrEqual(wideFitted.height, WeaveWeftLayout.photoMaxHeight(size: .medium))
+        XCTAssertGreaterThanOrEqual(wideFitted.height, 54)
+    }
+
+    func testWeaveWeftCatalogOrdersPinnedLeftNewestRightAndRespectsOCRAndMistShield() {
+        let t1 = Date(timeIntervalSince1970: 1_000)
+        let t2 = Date(timeIntervalSince1970: 2_000)
+        let t3 = Date(timeIntervalSince1970: 3_000)
+
+        let pinned = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Pinned Contract"),
+            contentFingerprint: "p1",
+            isPinned: true,
+            createdAt: t1,
+            updatedAt: t1
+        )
+        let olderLoose = WeaveAsset(
+            kind: .image,
+            scopes: [.deskResident],
+            payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+            plainText: "InvoiceTotal 4280 RMB",
+            contentFingerprint: "i1",
+            isPinned: false,
+            createdAt: t2,
+            updatedAt: t2
+        )
+        let newestLoose = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Latest Note"),
+            contentFingerprint: "n1",
+            isPinned: false,
+            createdAt: t3,
+            updatedAt: t3
+        )
+
+        let normal = WeaveWeftCatalog.orderedItems(
+            from: [newestLoose, olderLoose, pinned],
+            hiddenIDs: [],
+            searchQuery: "",
+            mistEnabled: false
+        )
+        XCTAssertEqual(normal.pinnedCount, 1)
+        XCTAssertEqual(normal.items.map(\.id), [pinned.id, olderLoose.id, newestLoose.id])
+
+        // OCR image search matches while Mist Shield is off (`CLP-16`).
+        let ocrHit = WeaveWeftCatalog.orderedItems(
+            from: [newestLoose, olderLoose, pinned],
+            hiddenIDs: [],
+            searchQuery: "4280",
+            mistEnabled: false
+        )
+        XCTAssertEqual(ocrHit.pinnedCount, 0)
+        XCTAssertEqual(ocrHit.items.map(\.id), [olderLoose.id])
+
+        // Mist Shield prevents searching secret text or OCR strings.
+        let mistBlocked = WeaveWeftCatalog.orderedItems(
+            from: [newestLoose, olderLoose, pinned],
+            hiddenIDs: [],
+            searchQuery: "4280",
+            mistEnabled: true
+        )
+        XCTAssertTrue(mistBlocked.items.isEmpty)
+
+        // Hidden IDs are filtered non-destructively.
+        let hidden = WeaveWeftCatalog.orderedItems(
+            from: [newestLoose, olderLoose, pinned],
+            hiddenIDs: [olderLoose.id],
+            searchQuery: "",
+            mistEnabled: false
+        )
+        XCTAssertEqual(hidden.items.map(\.id), [pinned.id, newestLoose.id])
+    }
+
+    @MainActor
+    func testWeaveWeftHostMultiSelectUndoInlineEditAndExternalFileSafety() async {
+        @MainActor final class CaptureBox {
+            var copiedTexts: [String] = []
+            var removedIDs: [UUID] = []
+            var restoredIDs: [UUID] = []
+            var toggledPinIDs: [UUID] = []
+            var editedUpdates: [(UUID, String)] = []
+        }
+        let box = CaptureBox()
+
+        let host = WeaveWeftHost()
+        host.onCopyText = { text in
+            box.copiedTexts.append(text)
+            return true
+        }
+        host.onRemoveAsset = { asset in
+            box.removedIDs.append(asset.id)
+        }
+        host.onRestoreAssets = { assets in
+            box.restoredIDs.append(contentsOf: assets.map(\.id))
+        }
+        host.onTogglePin = { asset in
+            box.toggledPinIDs.append(asset.id)
+        }
+        host.onUpdateText = { asset, next in
+            box.editedUpdates.append((asset.id, next))
+        }
+
+        let textA = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("First line"),
+            contentFingerprint: "ta",
+            createdAt: Date(timeIntervalSince1970: 10),
+            updatedAt: Date(timeIntervalSince1970: 10)
+        )
+        let textB = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Second line"),
+            contentFingerprint: "tb",
+            createdAt: Date(timeIntervalSince1970: 20),
+            updatedAt: Date(timeIntervalSince1970: 20)
+        )
+        let externalFile = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/non-destructive-spec.pdf"),
+            contentFingerprint: "ef",
+            createdAt: Date(timeIntervalSince1970: 30),
+            updatedAt: Date(timeIntervalSince1970: 30)
+        )
+        let pinnedItem = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Pinned"),
+            contentFingerprint: "tp",
+            isPinned: true,
+            createdAt: Date(timeIntervalSince1970: 5),
+            updatedAt: Date(timeIntervalSince1970: 5)
+        )
+
+        host.updateAssets([textA, textB, externalFile, pinnedItem])
+        host.reveal(openSearch: true, ignoreFullScreenCheck: true)
+        XCTAssertTrue(host.isRevealed)
+        XCTAssertTrue(host.isSearchActive)
+
+        // Shift-click multi-select + merged copy (`CLP-15`).
+        host.handleCardClick(textA, shiftHeld: true)
+        host.handleCardClick(textB, shiftHeld: true)
+        XCTAssertEqual(host.selectedIDs, [textA.id, textB.id])
+        host.copySelectedItemsMerged()
+        XCTAssertEqual(box.copiedTexts.last, "First line\nSecond line")
+
+        // Escape clears selection first before closing the Golden Weft.
+        host.handleEscape()
+        XCTAssertTrue(host.selectedIDs.isEmpty)
+        XCTAssertTrue(host.isRevealed)
+
+        // Taking down an external file hides it from the Weft WITHOUT calling onRemoveAsset; Cmd+Z restores it.
+        host.takeDown(externalFile)
+        XCTAssertTrue(host.hiddenFromWeftIDs.contains(externalFile.id))
+        XCTAssertTrue(box.removedIDs.isEmpty)
+        XCTAssertTrue(host.undoLastAction())
+        XCTAssertFalse(host.hiddenFromWeftIDs.contains(externalFile.id))
+
+        // Taking down a pinned item unpins rather than deleting.
+        host.takeDown(pinnedItem)
+        try? await Task.sleep(nanoseconds: 40_000_000)
+        XCTAssertEqual(box.toggledPinIDs, [pinnedItem.id])
+        XCTAssertTrue(box.removedIDs.isEmpty)
+
+        // Taking down an unpinned managed item removes & allows Cmd+Z snapshot restore.
+        host.takeDown(textA)
+        try? await Task.sleep(nanoseconds: 40_000_000)
+        XCTAssertEqual(box.removedIDs, [textA.id])
+        XCTAssertTrue(host.undoLastAction())
+        try? await Task.sleep(nanoseconds: 40_000_000)
+        XCTAssertEqual(box.restoredIDs, [textA.id])
+
+        // Long-press inline edit commits cleanly (`CLP-15`).
+        host.handleCardLongPress(textB)
+        XCTAssertEqual(host.editingAsset?.id, textB.id)
+        host.editingDraftText = "Edited Second Line"
+        host.commitInlineEdit()
+        try? await Task.sleep(nanoseconds: 40_000_000)
+        XCTAssertNil(host.editingAsset)
+        XCTAssertEqual(box.editedUpdates.last?.0, textB.id)
+        XCTAssertEqual(box.editedUpdates.last?.1, "Edited Second Line")
+
+        // Instantiate WeaveWeftView cleanly on main actor.
+        _ = WeaveWeftView(host: host)
+        host.dismiss()
+        XCTAssertFalse(host.isRevealed)
+    }
+
+    @MainActor
+    func testJadePinOverlayManagerSupportsImageAndSelectableTextHold() {
+        @MainActor final class HoldBox {
+            var observedSets: [Set<UUID>] = []
+        }
+        let box = HoldBox()
+        let manager = JadePinOverlayManager()
+        manager.onHeldAssetIDsChanged = { ids in
+            box.observedSets.append(ids)
+        }
+
+        let imageID = UUID()
+        let textID = UUID()
+        let sampleImage = NSImage(size: NSSize(width: 240, height: 160))
+
+        manager.pin(assetID: imageID, payload: .image(sampleImage), presentWindow: false)
+        manager.pin(assetID: textID, payload: .text(title: "Snippet", body: "let jade = true", onCopy: { _ in }), presentWindow: false)
+
+        XCTAssertEqual(manager.count, 2)
+        XCTAssertTrue(manager.isHeld(imageID))
+        XCTAssertTrue(manager.isHeld(textID))
+        XCTAssertEqual(box.observedSets.last, [imageID, textID])
+
+        // Idempotent re-pin does not duplicate windows.
+        manager.pin(assetID: textID, payload: .text(title: "Snippet", body: "let jade = true", onCopy: { _ in }), presentWindow: false)
+        XCTAssertEqual(manager.count, 2)
+
+        manager.unpin(assetID: imageID)
+        XCTAssertEqual(manager.heldAssetIDs, [textID])
+
+        manager.dismissAll()
+        XCTAssertEqual(manager.count, 0)
+        XCTAssertEqual(box.observedSets.last, [])
+    }
+
+    func testUserSettingsPhase2GoldRimAndWeftDefaultsAndLegacyDecoding() throws {
+        let defaults = UserSettings.defaults
+        XCTAssertEqual(defaults.islandGoldRimStyle, .pulseOnEvent)
+        XCTAssertTrue(defaults.weftHoverEnabled)
+        XCTAssertFalse(defaults.weftHoverZoomEnabled)
+        XCTAssertEqual(defaults.weftSize, .medium)
+
+        // Legacy JSON missing all Phase 2 fields decodes safely with approved defaults.
+        let legacyJSON = #"{"clipboardPersistenceEnabled":true,"clipboardRetentionDays":30,"clipboardMaxItems":500}"#
+        let decodedLegacy = try JSONDecoder().decode(UserSettings.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decodedLegacy.islandGoldRimStyle, .pulseOnEvent)
+        XCTAssertTrue(decodedLegacy.weftHoverEnabled)
+        XCTAssertFalse(decodedLegacy.weftHoverZoomEnabled)
+        XCTAssertEqual(decodedLegacy.weftSize, .medium)
+
+        var custom = UserSettings.defaults
+        custom.islandGoldRimStyle = .ambientFlow
+        custom.weftHoverEnabled = false
+        custom.weftHoverZoomEnabled = true
+        custom.weftSize = .large
+        let roundTrip = try JSONDecoder().decode(UserSettings.self, from: JSONEncoder().encode(custom))
+        XCTAssertEqual(roundTrip, custom)
     }
 }

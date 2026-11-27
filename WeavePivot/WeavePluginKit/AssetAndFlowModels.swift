@@ -233,6 +233,35 @@ public enum PermissionState: String, Codable, Sendable, Equatable {
     case revoked
 }
 
+/// Dormant island border golden thread cadence (`ADR-021`, `CLP-12`).
+public enum DormantGoldRimStyle: String, Codable, CaseIterable, Sendable, Equatable, Identifiable {
+    /// Default: calm static warm-gold hairline + 1.2s shimmer sweep on new clip/capture or top-edge approach (0% idle CPU).
+    case pulseOnEvent
+    /// Optional toggle: gentle low-frequency ambient shimmer (<=20fps), automatically frozen in full-screen / Low Power / Reduce Motion.
+    case ambientFlow
+    /// Pure optical-black dormant mode (original ADR-015 zero-glow fallback).
+    case hidden
+
+    public var id: String { rawValue }
+}
+
+/// Hanging card scale preset for the Golden Weft (`金纬`) top-edge suspension line (`CLP-13`).
+public enum WeaveWeftSize: String, Codable, CaseIterable, Sendable, Equatable, Identifiable {
+    case small
+    case medium
+    case large
+
+    public var id: String { rawValue }
+
+    public var scale: CGFloat {
+        switch self {
+        case .small: 0.82
+        case .medium: 1.0
+        case .large: 1.28
+        }
+    }
+}
+
 /// Frozen ADR-009 retention and storage defaults.
 public struct UserSettings: Codable, Sendable, Equatable {
     public static let allowedRetentionDays = [1, 7, 30, 90]
@@ -264,6 +293,14 @@ public struct UserSettings: Codable, Sendable, Equatable {
     public var excludedClipboardBundleIDs: Set<String>
     /// Optional opt-in Accessibility direct paste into frontmost app (`CLP-11`, defaults strictly `false`).
     public var clipboardAutoPasteEnabled: Bool
+    /// Dormant Weave Island golden border style (`ADR-021`, `CLP-12`, defaults `.pulseOnEvent`).
+    public var islandGoldRimStyle: DormantGoldRimStyle
+    /// Whether hovering Weave Island unfurls the Golden Weft (`金纬`) top-edge suspension line (`CLP-13`).
+    public var weftHoverEnabled: Bool
+    /// Optional centered hover-zoom preview over hanging Golden Weft cards (`CLP-15`).
+    public var weftHoverZoomEnabled: Bool
+    /// Card scale on the Golden Weft (`CLP-13`, defaults `.medium`).
+    public var weftSize: WeaveWeftSize
     /// Could (`AUTO-01`, V0.3): lightweight non-intrusive rule banner when newly dropped assets enter Desk.
     public var deskAutoRuleSuggestionsEnabled: Bool
 
@@ -277,6 +314,10 @@ public struct UserSettings: Codable, Sendable, Equatable {
         case deskUnpinnedCleanupReminderDays
         case excludedClipboardBundleIDs
         case clipboardAutoPasteEnabled
+        case islandGoldRimStyle
+        case weftHoverEnabled
+        case weftHoverZoomEnabled
+        case weftSize
         case deskAutoRuleSuggestionsEnabled
     }
 
@@ -290,6 +331,10 @@ public struct UserSettings: Codable, Sendable, Equatable {
         deskUnpinnedCleanupReminderDays: Int? = nil,
         excludedClipboardBundleIDs: Set<String> = UserSettings.defaultExcludedClipboardBundleIDs,
         clipboardAutoPasteEnabled: Bool = false,
+        islandGoldRimStyle: DormantGoldRimStyle = .pulseOnEvent,
+        weftHoverEnabled: Bool = true,
+        weftHoverZoomEnabled: Bool = false,
+        weftSize: WeaveWeftSize = .medium,
         deskAutoRuleSuggestionsEnabled: Bool = true
     ) {
         self.clipboardPersistenceEnabled = clipboardPersistenceEnabled
@@ -301,6 +346,10 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.deskUnpinnedCleanupReminderDays = deskUnpinnedCleanupReminderDays
         self.excludedClipboardBundleIDs = excludedClipboardBundleIDs
         self.clipboardAutoPasteEnabled = clipboardAutoPasteEnabled
+        self.islandGoldRimStyle = islandGoldRimStyle
+        self.weftHoverEnabled = weftHoverEnabled
+        self.weftHoverZoomEnabled = weftHoverZoomEnabled
+        self.weftSize = weftSize
         self.deskAutoRuleSuggestionsEnabled = deskAutoRuleSuggestionsEnabled
     }
 
@@ -318,6 +367,10 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.excludedClipboardBundleIDs = try container.decodeIfPresent(Set<String>.self, forKey: .excludedClipboardBundleIDs)
             ?? UserSettings.defaultExcludedClipboardBundleIDs
         self.clipboardAutoPasteEnabled = try container.decodeIfPresent(Bool.self, forKey: .clipboardAutoPasteEnabled) ?? false
+        self.islandGoldRimStyle = try container.decodeIfPresent(DormantGoldRimStyle.self, forKey: .islandGoldRimStyle) ?? .pulseOnEvent
+        self.weftHoverEnabled = try container.decodeIfPresent(Bool.self, forKey: .weftHoverEnabled) ?? true
+        self.weftHoverZoomEnabled = try container.decodeIfPresent(Bool.self, forKey: .weftHoverZoomEnabled) ?? false
+        self.weftSize = try container.decodeIfPresent(WeaveWeftSize.self, forKey: .weftSize) ?? .medium
         self.deskAutoRuleSuggestionsEnabled = try container.decodeIfPresent(Bool.self, forKey: .deskAutoRuleSuggestionsEnabled) ?? true
     }
 

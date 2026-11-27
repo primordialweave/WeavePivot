@@ -94,6 +94,9 @@ public struct IslandObsidianSurface: View, Animatable {
     public let safeAreaTop: CGFloat
     public let canvasHeight: CGFloat
     public let showSheen: Bool
+    public let showDormantGoldRim: Bool
+    public let goldShimmerPhase: Double
+    public let goldShimmerIntensity: Double
     public let reduceMotion: Bool
     public let reduceTransparency: Bool
 
@@ -103,6 +106,9 @@ public struct IslandObsidianSurface: View, Animatable {
         safeAreaTop: CGFloat,
         canvasHeight: CGFloat,
         showSheen: Bool,
+        showDormantGoldRim: Bool = false,
+        goldShimmerPhase: Double = 0,
+        goldShimmerIntensity: Double = 0,
         reduceMotion: Bool,
         reduceTransparency: Bool
     ) {
@@ -111,6 +117,9 @@ public struct IslandObsidianSurface: View, Animatable {
         self.safeAreaTop = safeAreaTop
         self.canvasHeight = canvasHeight
         self.showSheen = showSheen
+        self.showDormantGoldRim = showDormantGoldRim
+        self.goldShimmerPhase = goldShimmerPhase
+        self.goldShimmerIntensity = goldShimmerIntensity
         self.reduceMotion = reduceMotion
         self.reduceTransparency = reduceTransparency
     }
@@ -175,9 +184,59 @@ public struct IslandObsidianSurface: View, Animatable {
                         Rectangle().padding(.top, shape.isNotchFused ? safeAreaTop + 1 : 0)
                     }
                     .opacity(Double(1 - min(max(bloomAmount, 0), 1)))
+            } else if showDormantGoldRim {
+                dormantGoldRimOverlay
             }
         }
         .accessibilityHidden(true)
+    }
+
+    /// Subtle 1 pt shimmering warm-gold silk thread framing the dormant Weave Island (`ADR-021`, `CLP-12`).
+    /// Keeps the top `y = 0` notch hardware seam cleanly black while tracing the sides & bottom arc.
+    @ViewBuilder
+    private var dormantGoldRimOverlay: some View {
+        let warmGold = Color(red: 223.0 / 255.0, green: 190.0 / 255.0, blue: 122.0 / 255.0)
+        let amberGold = Color(red: 184.0 / 255.0, green: 139.0 / 255.0, blue: 66.0 / 255.0)
+        let brightSilk = Color(red: 255.0 / 255.0, green: 240.0 / 255.0, blue: 196.0 / 255.0)
+        let baseStroke = LinearGradient(
+            colors: [
+                amberGold.opacity(0.24),
+                warmGold.opacity(0.46),
+                amberGold.opacity(0.24)
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+        let shimmerPos = min(1.0, max(0.0, goldShimmerPhase))
+        let glintIntensity = reduceMotion ? 0.0 : min(1.0, max(0.0, goldShimmerIntensity))
+
+        ZStack {
+            shape
+                .stroke(baseStroke, lineWidth: 1.0)
+
+            if glintIntensity > 0.01 {
+                let startLoc = max(0.0, shimmerPos - 0.22)
+                let endLoc = min(1.0, shimmerPos + 0.22)
+                let shimmerGrad = LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .clear, location: startLoc),
+                        .init(color: brightSilk.opacity(0.92 * glintIntensity), location: shimmerPos),
+                        .init(color: warmGold.opacity(0.42 * glintIntensity), location: min(1.0, shimmerPos + 0.08)),
+                        .init(color: .clear, location: endLoc),
+                        .init(color: .clear, location: 1)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                shape
+                    .stroke(shimmerGrad, lineWidth: 1.35)
+                    .shadow(color: warmGold.opacity(0.42 * glintIntensity), radius: 2.5, y: 0.5)
+            }
+        }
+        .mask(alignment: .top) {
+            Rectangle().padding(.top, shape.isNotchFused ? 1.5 : 0)
+        }
     }
 
     @ViewBuilder

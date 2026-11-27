@@ -40,6 +40,11 @@ final class IslandStageHost {
     @ObservationIgnored private(set) var shelfThumbnails: [String: NSImage] = [:]
     private(set) var clipboardTotalCount: Int = 0
     private(set) var deskTotalCount: Int = 0
+    private(set) var goldRimStyle: DormantGoldRimStyle = .pulseOnEvent
+    private(set) var goldShimmerPhase: Double = 0
+    private(set) var goldShimmerIntensity: Double = 0
+    private(set) var isWeftVisible = false
+    private(set) var weftHoverEnabled = true
 
     var queryText: String = "" {
         didSet {
@@ -71,6 +76,10 @@ final class IslandStageHost {
     @ObservationIgnored private var policyRestoreTimer: Timer?
     @ObservationIgnored private var pouchDismissTimer: Timer?
     @ObservationIgnored private var animationTimer: Timer?
+    @ObservationIgnored private var goldRimTimer: Timer?
+    @ObservationIgnored private var wasNearTopForGoldRim = false
+    @ObservationIgnored var onWeftRevealRequested: (@MainActor (NSScreen?, Bool) -> Void)?
+    @ObservationIgnored var onPointerSampledForWeft: (@MainActor (CGPoint, Bool) -> Void)?
     @ObservationIgnored private lazy var floatingPouch = FloatingPouchHost(
         localize: localize,
         onFilesDropped: { [weak self] urls, dropPoint, screenID in
@@ -177,6 +186,7 @@ final class IslandStageHost {
         pointerSampler.start { [weak self] snapshot in
             self?.handlePointerSnapshot(snapshot)
         }
+        syncGoldRimAmbientState()
     }
 
     func shutDown() {
@@ -264,8 +274,108 @@ final class IslandStageHost {
     }
 
     func showClipboardPanel() {
+        if liveMonitoringEnabled, let onWeftRevealRequested {
+            onWeftRevealRequested(activeScreen(), true)
+            return
+        }
         dispatch(.expandRequested)
         focusToken &+= 1
+    }
+
+    /// Applies persisted Golden Weft & dormant rim preferences (`ADR-021`, `CLP-12`/`CLP-13`).
+    func applyGoldRimSettings(_ settings: UserSettings) {
+        goldRimStyle = settings.islandGoldRimStyle
+        weftHoverEnabled = settings.weftHoverEnabled
+        syncGoldRimAmbientState()
+    }
+
+    func setWeftVisible(_ visible: Bool) {
+        guard isWeftVisible != visible else { return }
+        isWeftVisible = visible
+        if !visible && context.state == .awake && !context.isDragMagnetActive {
+            dispatch(.pointerLeft)
+        }
+        syncGoldRimAmbientState()
+    }
+
+    /// Plays a one-shot 1.2s shimmering silk sweep along the dormant gold rim (`ADR-021`, `CLP-12`).
+    /// Leaves 0% idle CPU after completion when `goldRimStyle == .pulseOnEvent`.
+    func triggerGoldRimPulse() {
+        guard liveMonitoringEnabled,
+              goldRimStyle != .hidden,
+              !reduceMotion,
+              context.state == .dormant,
+              !isWeftVisible else {
+            return
+        }
+        if WeaveWeftFullScreenDetector.isFrontmostAppFullScreen(on: activeScreen()) {
+            return
+        }
+        goldRimTimer?.invalidate()
+        let start = ProcessInfo.processInfo.systemUptime
+        let duration: TimeInterval = 1.2
+        goldShimmerPhase = 0
+        goldShimmerIntensity = 0.1
+        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let elapsed = ProcessInfo.processInfo.systemUptime - start
+                let progress = min(1.0, max(0.0, elapsed / duration))
+                self.goldShimmerPhase = progress
+                self.goldShimmerIntensity = sin(progress * .pi)
+                if progress >= 1.0 || self.context.state != .dormant || self.isWeftVisible {
+                    self.goldRimTimer?.invalidate()
+                    self.goldRimTimer = nil
+                    self.goldShimmerIntensity = 0
+                    self.goldShimmerPhase = 0
+                    self.syncGoldRimAmbientState()
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        goldRimTimer = timer
+    }
+
+    private func syncGoldRimAmbientState() {
+        let shouldRunAmbient = liveMonitoringEnabled
+            && goldRimStyle == .ambientFlow
+            && context.state == .dormant
+            && !isWeftVisible
+            && !reduceMotion
+            && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            && !WeaveWeftFullScreenDetector.isFrontmostAppFullScreen(on: activeScreen())
+
+        guard shouldRunAmbient else {
+            goldRimTimer?.invalidate()
+            goldRimTimer = nil
+            goldShimmerIntensity = 0
+            return
+        }
+        guard goldRimTimer == nil else { return }
+        let start = ProcessInfo.processInfo.systemUptime
+        let period: TimeInterval = 5.4
+        let timer = Timer(timeInterval: 1.0 / 18.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.goldRimStyle != .ambientFlow
+                    || self.context.state != .dormant
+                    || self.isWeftVisible
+                    || self.reduceMotion
+                    || ProcessInfo.processInfo.isLowPowerModeEnabled
+                    || WeaveWeftFullScreenDetector.isFrontmostAppFullScreen(on: self.activeScreen()) {
+                    self.goldRimTimer?.invalidate()
+                    self.goldRimTimer = nil
+                    self.goldShimmerIntensity = 0
+                    return
+                }
+                let elapsed = ProcessInfo.processInfo.systemUptime - start
+                let phase = (elapsed.truncatingRemainder(dividingBy: period)) / period
+                self.goldShimmerPhase = phase
+                self.goldShimmerIntensity = 0.55 * sin(phase * .pi)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        goldRimTimer = timer
     }
 
     func openHubFromIsland() {
@@ -411,6 +521,19 @@ final class IslandStageHost {
         for effect in effects {
             applyEffect(effect)
         }
+
+        if previousState != context.state {
+            syncGoldRimAmbientState()
+        }
+
+        if case .hoverWakeExpired = event,
+           previousState == .dormant,
+           context.state == .awake,
+           !context.isDragMagnetActive,
+           weftHoverEnabled,
+           liveMonitoringEnabled {
+            onWeftRevealRequested?(activeScreen(), false)
+        }
     }
 
     private func applyEffect(_ effect: IslandEffect) {
@@ -536,18 +659,31 @@ final class IslandStageHost {
             }
         }
 
+        // Dormant golden silk approach shimmer (`ADR-021`, `CLP-12`).
+        let nearGoldBand = (layout.screenFrame.maxY - snapshot.location.y) <= 80
+            && abs(snapshot.location.x - layout.islandScreenRect.midX) <= 180
+        if nearGoldBand && !wasNearTopForGoldRim && context.state == .dormant && !isWeftVisible {
+            triggerGoldRimPulse()
+        }
+        wasNearTopForGoldRim = nearGoldBand
+
         // Hover wake & leave (suppressed while holding primary button down so drag magnet governs cleanly).
+        var insideHover = context.pointerInside
         if !snapshot.primaryButtonDown && !context.isDragMagnetActive {
-            let insideHover = layout.containsInHoverZone(snapshot.location, currentlyInside: context.pointerInside)
+            insideHover = layout.containsInHoverZone(snapshot.location, currentlyInside: context.pointerInside)
             if insideHover != context.pointerInside {
                 dispatch(insideHover ? .pointerEntered : .pointerLeft)
             }
         }
 
+        if isWeftVisible {
+            onPointerSampledForWeft?(snapshot.location, insideHover)
+        }
+
         let nearTop = (layout.screenFrame.maxY - snapshot.location.y) <= 100
         pointerSampler.updateActivity(
             nearTopEdge: nearTop,
-            islandVisible: context.state != .dormant,
+            islandVisible: context.state != .dormant || isWeftVisible,
             primaryButtonDown: snapshot.primaryButtonDown
         )
     }
@@ -903,6 +1039,10 @@ final class IslandStageHost {
         pouchDismissTimer = nil
         animationTimer?.invalidate()
         animationTimer = nil
+        goldRimTimer?.invalidate()
+        goldRimTimer = nil
+        goldShimmerIntensity = 0
+        goldShimmerPhase = 0
     }
 
     private func scheduleFloatingPouchDismiss() {
@@ -928,6 +1068,7 @@ final class IslandStageHost {
     private func refreshAccessibilityFlags() {
         reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        syncGoldRimAmbientState()
     }
 
     private func activeScreen() -> NSScreen? {

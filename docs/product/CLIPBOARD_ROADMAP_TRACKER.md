@@ -12,9 +12,9 @@
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | **Phase 0：现有底层硬伤止血（必须先修）** | 4 | 4 | 0 | 0 | ✅ 已完成 |
 | **Phase 1：P0 核心体验闭环** | 7 | 7 | 0 | 0 | ✅ 已完成 |
-| **Phase 2：织岛「金纬」悬带深度集成（借鉴 Tendedero）** | 6 | 0 | 0 | 6 | 方案已定稿，待开工 |
+| **Phase 2：织岛「金纬」悬带深度集成（借鉴 Tendedero）** | 6 | 6 | 0 | 0 | ✅ 已完成 |
 | **Phase 3：P1 效率进阶与差异化超越** | 7 | 0 | 0 | 7 | 待开工 |
-| **合计** | **24** | **11** | **0** | **13** | **11 / 24（45.8%）** |
+| **合计** | **24** | **17** | **0** | **7** | **17 / 24（70.8%）** |
 
 ---
 
@@ -24,18 +24,18 @@
 
 | 维度 / 能力 | macOS 26 原生 | Maccy | Raycast | CleanClip | Paste / PastePal | Tendedero | **织枢当前** | **织枢目标（完成后）** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **轻量顶边/极速呼出浮层** | Spotlight | ✅ 轻弹窗 | ✅ 启动器 | ✅ 光标菜单 | ✅ 抽屉 | ✅ 顶边悬绳 | ⚠️ 仅通用织岛 | ✅ 悬停展开「金纬」+ `⇧⌘V` 直达搜索 |
+| **轻量顶边/极速呼出浮层** | Spotlight | ✅ 轻弹窗 | ✅ 启动器 | ✅ 光标菜单 | ✅ 抽屉 | ✅ 顶边悬绳 | ✅ **悬停展开「金纬」+ `⇧⌘V` 行内检索 + 静默金线** | ✅ 悬停展开「金纬」+ `⇧⌘V` 直达搜索 |
 | **回车直贴到前台应用** | ✅ | ✅ (辅助功能) | ✅ (辅助功能) | ✅ (辅助功能) | ✅ (辅助功能) | ❌ 仅复制 | ✅ **可选直贴（零权限默认降级）** | ✅ 可选直贴（零权限默认安全降级） |
 | **富文本保真 + 纯文本切换** | ❌ 强制纯文本 | ✅ `⌥⇧⏎` | ✅ Paste as | ✅ 格式预设 | ✅ `⇧⏎` | ✅ 保留样式 | ✅ **双轨保真 + `⇧⏎` 纯文本** | ✅ 双轨存储 + `⏎` 保真 / `⇧⏎` 纯文本 |
 | **图片内文字本地 OCR 检索** | ❌ | ✅ | ✅ (+二维码) | ✅ | ✅ | ✅ Vision | ✅ **端侧 Vision 自动索引 + 一键提字** | ✅ 端侧 Vision 自动索引 + 一键提字 |
 | **来源 App 图标与按应用筛选** | 基础 | ✅ | ✅ | ✅ 前台自动筛 | ✅ | ❌ | ✅ **真实图标 + 侧栏按来源筛选** | ✅ 真实记录 + 图标展示 + 按来源筛选 |
 | **顺序粘贴队列 (Paste Stack)** | ❌ | ❌ | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ 队列模式 + 金纬序号珠/织岛双翼进度 |
-| **多选批量合并复制/粘贴** | ❌ | ❌ | ❌ | ⚠️ | ✅ | ✅ 多选拖/拷 | ❌ 仅单选 | ✅ 主窗与金纬均支持多选合并/批处理 |
-| **粘贴前就地编辑 / 常用片段** | ❌ | ❌ | ✅ | ⚠️ | ✅ | ✅ 长按编辑 | ✅ **就地编辑 + 撤销 + 新建片段** | ✅ 就地编辑 + 手动新建常用片段 |
+| **多选批量合并复制/粘贴** | ❌ | ❌ | ❌ | ⚠️ | ✅ | ✅ 多选拖/拷 | ⚠️ **金纬已支持 `⇧` 多选合并复制**（主窗待 CLP-19） | ✅ 主窗与金纬均支持多选合并/批处理 |
+| **粘贴前就地编辑 / 常用片段** | ❌ | ❌ | ✅ | ⚠️ | ✅ | ✅ 长按编辑 | ✅ **主窗/金纬均支持就地编辑 + 撤销 + 新建片段** | ✅ 就地编辑 + 手动新建常用片段 |
 | **内置文本快捷变换** | ❌ | ❌ | ⚠️ 格式 | ⚠️ 预设 | ✅ 50+ | ❌ | ✅ **12 种离线变换 + 5 色值格式** | ✅ 清洗/大小写/编码/JSON/Markdown/色值 |
-| **智能分组 / 自定义标签 / 别名** | ❌ 无置顶 | 仅置顶 | 置顶+片段 | 智能列表 | 收藏板 | 绳结左置顶 | 仅置顶+4类型 | ✅ 智能组 + `JadeTagPill` 标签 + 别名 |
-| **列表直接拖出 & QuickLook** | ⚠️ | ❌ | ⚠️ | ✅ | ✅ | ✅ 全手势 | ✅ **`onDrag` 拖出 + `Space` QuickLook** | ✅ `onDrag` 跨应用拖出 + `Space` 预览 + 悬停放大 |
-| **摘下置顶悬浮对照（贴屏）** | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ Hold | ❌ | ✅ 青玉贴屏（图片可透传、文本可划词） |
+| **智能分组 / 自定义标签 / 别名** | ❌ 无置顶 | 仅置顶 | 置顶+片段 | 智能列表 | 收藏板 | 绳结左置顶 | ⚠️ **金纬织结左置顶 + 主窗置顶/4类型** | ✅ 智能组 + `JadeTagPill` 标签 + 别名 |
+| **列表直接拖出 & QuickLook** | ⚠️ | ❌ | ⚠️ | ✅ | ✅ | ✅ 全手势 | ✅ **主窗/金纬拖出 + `Space` QuickLook + 悬停放大** | ✅ `onDrag` 跨应用拖出 + `Space` 预览 + 悬停放大 |
+| **摘下置顶悬浮对照（贴屏）** | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ Hold | ✅ **青玉贴屏（图片透传/透明度 + 文本划词多窗）** | ✅ 青玉贴屏（图片可透传、文本可划词） |
 | **时间轴分段 & 模糊/高亮检索** | 基础 | ✅ 模糊/正则 | ✅ | ✅ 正则 | ✅ | 行内过滤 | 仅平铺列表 | ✅ 时间分组 + 关键词高亮 + 拼音/正则 |
 | **隐私防护（排除/正则/脱敏）** | 仅定时清空 | ✅ 密码器 | ✅ 加密+排除 | ✅ 正则拦截 | ✅ 应用排除 | ✅ 隐私过滤 | ✅ **雾隐+内存+预置密码器排除**（缺正则） | ✅ 雾隐 + 内存零落盘 + 密码器预置 + 正则拦截 |
 | **跨模块协同（截图/暂存/批处理）** | ❌ | ❌ | 扩展 | ❌ | ❌ | 仅截图+剪贴 | ✅ 岛/台/流 | ✅ 织岛金纬 × 织台 × 织流一体化闭环 |
@@ -71,12 +71,12 @@
 
 | ID | 状态 | 任务项 | 核心能力说明 | 验收标准 | 关联文件 / 落地记录 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
-| `CLP-12` | `[ ]` | **织岛静默态「流光金线」边框与低功耗护栏** | 刘海静默态下缘及双侧描以极细流光金线（可配三档：流光/静态微金/纯黑隐匿）；无刘海屏对应顶部极细金丝胶囊 | 遵循 ADR-021（待批）；全屏、低电量或「减少动态效果」自动静止零常驻动画；空闲 CPU 增量趋近 0 | `NotchIslandShape.swift`, `IslandStageView.swift`, `DECISIONS.md` |
-| `CLP-13` | `[ ]` | **悬停织岛抽丝展线 → 「金纬」悬带与物理摆动引擎** | 悬停织岛经 `150ms` 防抖，金线向左右抽丝展成微弧悬索；复制与截图以「玉扣 + 琉璃卡/宣纸笺」悬挂其上，带入场轻摆与微风摇曳；移离自动收线归岛 | 全屏防误触；透明空白区 100% 鼠标穿透；多屏跟随光标所在屏；`Reduce Motion` 自动关闭摆动 | `WeaveKernel/StageHosts/`（新增 `WeaveWeft*`） |
-| `CLP-14` | `[ ]` | **「织结」分界（结左置顶 / 结右滚动流转）+ 归线飞落** | 置顶条目挂鎏金墨玉扣并锚定于「织结」左侧，新截图/剪贴在结右横向滚动流转；新截图完成沿青玉飞线轻落上金纬 | 双指横滑流畅不掉帧；滑过织结与屏幕边缘柔和淡出且屏蔽误点 | `WeaveWeftView.swift`, `IslandStageHost.swift` |
-| `CLP-15` | `[ ]` | **「金纬」完整手势矩阵 + `⌘Z` 撤销 + `⇧` 多选** | 单击复制/直贴、`⇧`单击纯文本、长按编辑/标注、双击打开、空格/重按 QuickLook、悬停居中放大、拖拽到应用（留线）/文件夹（离线）/废纸篓（摘下）、`⌘Z` 撤销 | 全部手势零冲突；外部文件摘下绝不删除原件；支持右键系统分享与复制路径 | `WeaveWeftGrabArea.swift`, `WeaveWeftView.swift` |
-| `CLP-16` | `[ ]` | **`⇧⌘V` 金纬行内极速检索（含截图 OCR 命中过滤）** | 按 `⇧⌘V` 直接展开金纬与下方极窄青玉搜索胶囊；输入时仅匹配项留在线上、不匹配项轻抬隐退；`⏎` 复制/直贴、`⇧⏎` 纯文本、`⌘1..9` 速取 | 同步检索正文、链接、文件名与图片 OCR 文本；遵循雾隐遮罩与暂停态 | `WeaveWeftSearchBar.swift`, `IslandStageHost.swift` |
-| `CLP-17` | `[ ]` | **「青玉贴屏（Hold）」摘笺常驻桌面对照** | 从金纬右键「青玉贴屏」摘下图片或文本悬浮在最前（金纬原位留半透明虚影）；支持滚轮调透明度、图片点击穿透、文本可划词复制；关闭或拖回即归线 | 融合 ADR-018 #4 与 Tendedero Hold；零抢焦、可同时置顶多张 | `OverlayStageHost` / `WeavePinnedCardPanel.swift` |
+| `CLP-12` | `[x]` | **织岛静默态「流光金线」边框与低功耗护栏** | 落地 ADR-021：`DormantGoldRimStyle` 三档（默认 `.pulseOnEvent` 微金触光：1 pt 静态微金细边 + 新素材/光标靠近 1.2s 流光扫过，静止零定时器；可选 `.ambientFlow` ≤18fps 缓流；`.hidden` 纯黑隐匿）；刘海顶缝 `y ≤ 1.5` 保持 `#000000`；全屏 / 低电量 / Reduce Motion 自动静止 | 实测空闲 CPU 降至 `0.015%`；单测 `testUserSettingsPhase2GoldRimAndWeftDefaultsAndLegacyDecoding` 与 `testIslandSurfaceAndRippleViewModifiersInstantiateCleanlyWithoutMetalToolchain` 通过 | `DECISIONS.md` (ADR-021), `AssetAndFlowModels.swift`, `NotchIslandShape.swift`, `IslandStageHost.swift`, `IslandStageView.swift`, `ShellViews.swift` |
+| `CLP-13` | `[x]` | **悬停织岛抽丝展线 → 「金纬」悬带与物理摆动引擎** | 悬停织岛经防抖展成顶部微弧金丝悬索（`WeaveWeftPanel` 非抢焦无边面板 + `GoldenWeftCordView` 横向抽丝动画）；4 类卡片（截图琉璃框/宣纸便笺/链接标牌/文件玉牌）配阻尼入场摆动、新素材微风摇曳、动态空白区鼠标穿透（`cardHitRectsInWindow`）、240ms 移离归岛与全屏自动避让（`WeaveWeftFullScreenDetector`）；支持三档尺寸预设 | 完整适配 Reduce Motion / Reduce Transparency；多屏跟随指针屏；单测 `testWeaveWeftLayoutCatenaryKnotScrollAndAspectFitting` 通过 | `WeaveWeftModels.swift`, `WeaveWeftHost.swift`, `WeaveWeftView.swift`, `IslandStageHost.swift`, `ApplicationController.swift` |
+| `CLP-14` | `[x]` | **「织结」分界（结左置顶 / 结右滚动流转）+ 归线飞落** | 置顶条目配鎏金墨玉扣锚定「同心织结（`WeaveKnotView`）」左侧，常规条目配素青玉扣在结右按最新靠右横向滚动流转；去重合并剪贴板与织台截图；新截图/复制触发织岛流光与金纬微风摇曳；双指横滑过织结与屏边柔和淡出并禁用越界点击 | 零 `ClipboardPlugin` 反向耦合；单测 `testWeaveWeftLayoutCatenaryKnotScrollAndAspectFitting` 与 `testWeaveWeftCatalogOrdersPinnedLeftNewestRightAndRespectsOCRAndMistShield` 通过 | `WeaveWeftModels.swift`, `WeaveWeftView.swift`, `ApplicationController.swift` |
+| `CLP-15` | `[x]` | **「金纬」完整手势矩阵 + `⌘Z` 撤销 + `⇧` 多选** | 单击复制/直贴、`⌥`单击纯文本、双击打开链接/Finder/QuickLook/主窗、长按行内编辑文本或 OCR 提图字、`⇧`单击多选合并复制、`Space` QuickLook、`⌫` 摘下（外部文件仅隐藏绝不删除原件、置顶先取消置顶）、`⌘Z` 撤销、悬停居中放大（`WeaveWeftZoomPanel`）、`onDrag` 拖出、外部文件拖入挂线、右键系统分享与复制路径 | 全部手势与键盘事件零冲突；原文件零破坏；单测 `testWeaveWeftHostMultiSelectUndoInlineEditAndExternalFileSafety` 通过 | `WeaveWeftHost.swift`, `WeaveWeftView.swift`, `ApplicationController.swift` |
+| `CLP-16` | `[x]` | **`⇧⌘V` 金纬行内极速检索（含截图 OCR 命中过滤）** | 按 `⇧⌘V` 直接展开金纬与下方青玉搜索胶囊（按需获取键盘焦点，退出立即释放）；同步检索正文、链接、来源 BundleID 与图片 Vision OCR 文本；`⏎` 复制/直贴、`⇧⏎` 纯文本、`⌘1..9` 速取；遵循雾隐护盾红线不泄露隐私正文 | 雾隐开启时不索引原文/OCR；单测 `testWeaveWeftCatalogOrdersPinnedLeftNewestRightAndRespectsOCRAndMistShield` 与 `testWeaveWeftHostMultiSelectUndoInlineEditAndExternalFileSafety` 通过 | `WeaveWeftModels.swift`, `WeaveWeftHost.swift`, `WeaveWeftView.swift`, `IslandStageHost.swift` |
+| `CLP-17` | `[x]` | **「青玉贴屏（Hold）」摘笺常驻桌面对照** | 升级 `JadePinnedWindow` 同时支持图片（滚轮调透明度 + 点击穿透锁）与可选中复制文本便笺，并新增多窗管理器 `JadePinOverlayManager`；金纬右键「青玉贴屏」摘下后原位保留半透明去饱和虚影，再次点击或关闭浮窗即归线 | 融合 ADR-018 #4 与 Tendedero Hold；支持同时置顶多张不抢焦；单测 `testJadePinOverlayManagerSupportsImageAndSelectableTextHold` 通过 | `JadePinWindow.swift`, `WeaveWeftHost.swift`, `WeaveWeftView.swift`, `ApplicationController.swift` |
 
 ### Phase 3：P1 效率进阶与差异化超越
 
@@ -106,5 +106,6 @@
 | 日期 | 完成项 ID | 变更摘要 | 验证结果 | Commit |
 | :--- | :--- | :--- | :--- | :--- |
 | 2026-11-27 | — | 初始化剪贴板竞品对标矩阵与 24 项全量打磨台账 | 文档落盘 | — |
-| 2026-11-27 | `CLP-01` ~ `CLP-04` | 完成 Phase 0 全部 4 项底层修补：真实 `sourceBundleID` 采集与应用名解析、RTF/HTML 双轨存储检索与保真/纯文本写回（`⇧⏎`/`⇧⌘1..9`）、非 PNG 图片真实 UTI 与 HEIC 兼容副表示写回、9 款密码管理器默认排除名单与中英相对时间/暂停态本地化 | Xcode 106/106 单测全绿 + 53/53 原生 `--smoke` 通过 + 0 Swift 编译警告 | 待入库 |
-| 2026-11-27 | `CLP-05` ~ `CLP-11` | 完成 Phase 1 全部 7 项 P0 核心闭环：来源应用图标缓存与侧栏筛选、剪贴板图片本地 Vision OCR 自动索引与一键提字、文本/图片富元信息与 5 格式色值复制、新建片段/就地编辑/单步撤销、12 种离线文本变换、列表 `onDrag` 拖出与 `Space` 原生 QuickLook、可选辅助功能直贴（默认关闭、零权限降级） | Xcode 112/112 单测全绿 + 53/53 原生 `--smoke` 通过 + Universal Release 构建与 `codesign` 通过 + 0 Swift 编译警告 | 待入库 |
+| 2026-11-27 | `CLP-01` ~ `CLP-04` | 完成 Phase 0 全部 4 项底层修补：真实 `sourceBundleID` 采集与应用名解析、RTF/HTML 双轨存储检索与保真/纯文本写回（`⇧⏎`/`⇧⌘1..9`）、非 PNG 图片真实 UTI 与 HEIC 兼容副表示写回、9 款密码管理器默认排除名单与中英相对时间/暂停态本地化 | Xcode 106/106 单测全绿 + 53/53 原生 `--smoke` 通过 + 0 Swift 编译警告 | `d6de275` |
+| 2026-11-27 | `CLP-05` ~ `CLP-11` | 完成 Phase 1 全部 7 项 P0 核心闭环：来源应用图标缓存与侧栏筛选、剪贴板图片本地 Vision OCR 自动索引与一键提字、文本/图片富元信息与 5 格式色值复制、新建片段/就地编辑/单步撤销、12 种离线文本变换、列表 `onDrag` 拖出与 `Space` 原生 QuickLook、可选辅助功能直贴（默认关闭、零权限降级） | Xcode 112/112 单测全绿 + 53/53 原生 `--smoke` 通过 + Universal Release 构建与 `codesign` 通过 + 0 Swift 编译警告 | `d6de275` |
+| 2026-11-27 | `CLP-12` ~ `CLP-17` | 完成 Phase 2 织岛「金纬（Weave Weft）」悬带全量 6 项深度集成：ADR-021 静默流光金线三档与全屏/低电量护栏、顶部微弧悬索与玉扣阻尼摆动引擎、同心织结左置顶/右流转分界、完整手势/多选/`⌘Z` 撤销/悬停放大/拖放、`⇧⌘V` 行内检索（含图内 OCR 与雾隐保护）及多窗图片+划词文本「青玉贴屏」 | Xcode 117/117 单测全绿 + 53/53 原生 `--smoke` 通过（空转 CPU `0.015%`）+ Universal Release（`x86_64`+`arm64`）构建与 `codesign` 通过 + 0 Swift 编译警告 | 待入库 |

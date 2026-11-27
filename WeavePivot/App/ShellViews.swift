@@ -1004,6 +1004,80 @@ struct ShellSettingsView: View {
             .padding(14)
             .jadeSurface(.card, radius: 16)
 
+            JadeSectionHeader(controller.text("settings.weft.section"), showsRule: true)
+
+            VStack(spacing: 12) {
+                HStack(spacing: 10) {
+                    Text(controller.text("settings.weft.goldRimStyle"))
+                        .font(JadeTypography.label)
+                        .foregroundStyle(JadePalette.secondaryInk)
+                        .frame(width: 148, alignment: .leading)
+                    JadeDropdown(
+                        label: controller.text("settings.weft.goldRimStyle"),
+                        value: Binding(
+                            get: { goldRimDisplayName(currentSettings.islandGoldRimStyle) },
+                            set: { selected in
+                                var updated = currentSettings
+                                updated.islandGoldRimStyle = goldRimStyle(fromDisplayName: selected)
+                                controller.updateClipboardSettings(updated)
+                            }
+                        ),
+                        options: DormantGoldRimStyle.allCases.map { goldRimDisplayName($0) },
+                        height: 36,
+                        radius: 18,
+                        fontSize: 14.5
+                    )
+                }
+
+                toggleCardRow(
+                    title: controller.text("settings.weft.hoverReveal"),
+                    isOn: Binding(
+                        get: { currentSettings.weftHoverEnabled },
+                        set: { enabled in
+                            var updated = currentSettings
+                            updated.weftHoverEnabled = enabled
+                            controller.updateClipboardSettings(updated)
+                        }
+                    )
+                )
+
+                toggleCardRow(
+                    title: controller.text("settings.weft.hoverZoom"),
+                    isOn: Binding(
+                        get: { currentSettings.weftHoverZoomEnabled },
+                        set: { enabled in
+                            var updated = currentSettings
+                            updated.weftHoverZoomEnabled = enabled
+                            controller.updateClipboardSettings(updated)
+                        }
+                    )
+                )
+
+                HStack(spacing: 10) {
+                    Text(controller.text("settings.weft.size"))
+                        .font(JadeTypography.label)
+                        .foregroundStyle(JadePalette.secondaryInk)
+                        .frame(width: 148, alignment: .leading)
+                    JadeDropdown(
+                        label: controller.text("settings.weft.size"),
+                        value: Binding(
+                            get: { weftSizeDisplayName(currentSettings.weftSize) },
+                            set: { selected in
+                                var updated = currentSettings
+                                updated.weftSize = weftSize(fromDisplayName: selected)
+                                controller.updateClipboardSettings(updated)
+                            }
+                        ),
+                        options: WeaveWeftSize.allCases.map { weftSizeDisplayName($0) },
+                        height: 36,
+                        radius: 18,
+                        fontSize: 14.5
+                    )
+                }
+            }
+            .padding(14)
+            .jadeSurface(.card, radius: 16)
+
             JadeSectionHeader(controller.text("settings.clipboard.excludedApps"), showsRule: true)
 
             VStack(alignment: .leading, spacing: 10) {
@@ -1274,6 +1348,30 @@ struct ShellSettingsView: View {
         if name == "简体中文" { return .zhHans }
         if name == "English" { return .en }
         return .system
+    }
+
+    private func goldRimDisplayName(_ style: DormantGoldRimStyle) -> String {
+        switch style {
+        case .pulseOnEvent: controller.text("settings.weft.goldRim.pulse")
+        case .ambientFlow: controller.text("settings.weft.goldRim.ambient")
+        case .hidden: controller.text("settings.weft.goldRim.hidden")
+        }
+    }
+
+    private func goldRimStyle(fromDisplayName name: String) -> DormantGoldRimStyle {
+        DormantGoldRimStyle.allCases.first { goldRimDisplayName($0) == name } ?? .pulseOnEvent
+    }
+
+    private func weftSizeDisplayName(_ size: WeaveWeftSize) -> String {
+        switch size {
+        case .small: controller.text("settings.weft.size.small")
+        case .medium: controller.text("settings.weft.size.medium")
+        case .large: controller.text("settings.weft.size.large")
+        }
+    }
+
+    private func weftSize(fromDisplayName name: String) -> WeaveWeftSize {
+        WeaveWeftSize.allCases.first { weftSizeDisplayName($0) == name } ?? .medium
     }
 
     private func displayCombination(for status: ShortcutBindingStatus) -> KeyCombination? {
