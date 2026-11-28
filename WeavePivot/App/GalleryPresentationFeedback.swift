@@ -10,8 +10,10 @@ struct GalleryFeedbackView: View {
                 GalleryPresentationCard(key: "feedback.banner", text: text) { GalleryActionNoticeExample(text: text) }
             }
             GalleryPresentationCard(key: "feedback.undo", text: text) { GalleryUndoExample(text: text) }
-            GalleryPresentationCard(key: "feedback.task", text: text) { GalleryTaskExample(text: text) }
-            GalleryPresentationCard(key: "feedback.error", text: text) { GalleryErrorExample(text: text) }
+            GalleryPresentationPair {
+                GalleryPresentationCard(key: "feedback.task", text: text) { GalleryTaskExample(text: text) }
+                GalleryPresentationCard(key: "feedback.error", text: text) { GalleryErrorExample(text: text) }
+            }
             GalleryPresentationCard(key: "feedback.empty", text: text) { GalleryEmptyExample(text: text) }
             GalleryPresentationCard(key: "feedback.permission", text: text) { GalleryPermissionExample(text: text) }
         }
@@ -37,6 +39,14 @@ private struct GalleryReceiptExample: View {
                     // The sample's private copy buffer keeps the system pasteboard untouched.
                     copyBuffer = "WEAVE-01"
                     receipt.present(receipt.latest + 1, at: location == 0 ? .inline : .toast)
+                    if location == 1 {
+                        JadeToastPresenter.shared.show(
+                            text("gallery.present.copied"),
+                            tone: .success,
+                            icon: .checkCircle,
+                            duration: 1.8
+                        )
+                    }
                     _ = announcer.announce(text("gallery.present.copied"))
                 }
                 Spacer(minLength: 4)
@@ -54,10 +64,10 @@ struct GalleryActionNoticeExample: View {
 
     var body: some View {
         if paused {
-            JadeActionBanner(tone: .warning, message: text("gallery.present.paused"),
+            JadeActionBanner(tone: .warning, icon: .pause, message: text("gallery.present.paused"),
                              actionTitle: text("gallery.present.resume")) { paused = false }
         } else {
-            JadePill(text("gallery.present.pause"), icon: .clock, height: 32) { paused = true }
+            JadePill(text("gallery.present.pause"), icon: .pause, emphasis: .soft, height: 32) { paused = true }
         }
     }
 }
@@ -72,8 +82,8 @@ private struct GalleryUndoExample: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             JadeFoundationEditor(title: text("gallery.present.sampleText"), value: $draft)
-            HStack {
-                JadePill(text("gallery.present.save"), icon: .check, emphasis: .soft, height: 32) {
+            HStack(spacing: 8) {
+                JadePill(text("gallery.present.save"), icon: .save, emphasis: .soft, height: 32) {
                     previous = current
                     current = draft
                     showReceipt = true
@@ -81,13 +91,15 @@ private struct GalleryUndoExample: View {
                 .disabled(current == draft)
                 JadeIconButton(icon: .undo, title: text("gallery.present.undo"), size: 32, action: undo)
                     .disabled(previous == nil)
-                Text(verbatim: current).font(JadeTypography.caption)
+                Text(verbatim: current)
+                    .font(JadeTypography.captionMedium)
+                    .foregroundStyle(JadePalette.secondaryInk)
             }
             if showReceipt {
-                HStack {
+                HStack(spacing: 8) {
                     JadeActionBanner(tone: .success, message: text("gallery.present.updated"),
                                      actionTitle: text("gallery.present.undo"), action: undo)
-                    JadeIconButton(icon: .chevronDown, title: text("gallery.present.hideNotice"), size: 28) { showReceipt = false }
+                    JadeIconButton(icon: .xmark, title: text("gallery.present.hideNotice"), size: 28) { showReceipt = false }
                 }
             }
         }
@@ -174,9 +186,9 @@ private struct GalleryErrorExample: View {
                             cancelTitle: text("gallery.present.cancel"), retryTitle: text("gallery.present.retry"),
                             cancelAction: nil, retryAction: recoverability == 0 ? start : nil)
             if recoverability == 1, state == .failed {
-                JadePill(text("gallery.present.useDemoFolder"), icon: .files, height: 30, action: start)
+                JadePill(text("gallery.present.useDemoFolder"), icon: .folderOpen, height: 30, action: start)
             } else if state == .succeeded {
-                JadePill(text("gallery.present.repeatError"), icon: .refresh, height: 30) { state = .failed }
+                JadePill(text("gallery.present.repeatError"), icon: .errorCircle, height: 30) { state = .failed }
             }
         }
         .task(id: attempt) {
@@ -217,9 +229,10 @@ private struct GalleryEmptyExample: View {
                     JadePill(text("gallery.present.reset"), height: 30) { load(hasSample: false) }
                 }
             } else {
+                let emptyIcon: JadeIconName = kind == 0 ? .desk : (kind == 1 ? .search : .missingFile)
                 EmptyStateView(title: text("gallery.present." + kinds[kind]),
                                subtitle: text("gallery.present." + kinds[kind] + "Hint"),
-                               featureIcon: .weaveDesk, actionTitle: text("gallery.present." + actions[kind])) { load(hasSample: true) }
+                               jadeIcon: emptyIcon, actionTitle: text("gallery.present." + actions[kind])) { load(hasSample: true) }
             }
         }
         .task(id: revision) {
@@ -260,25 +273,28 @@ struct GalleryPermissionExample: View {
                                 onRequestPermission: { requestOpen = true }, onOpenSystemSettings: { requestOpen = true },
                                 onRecheck: recheck)
             if resumed {
-                JadeTagPill(title: text("gallery.present.resumed"), icon: .check)
+                JadeTagPill(title: text("gallery.present.resumed"), icon: .checkCircle)
             } else if checked {
                 Text(text("gallery.present.checked") + " · " + title(state)).font(JadeTypography.caption)
             }
         }
         .sheet(isPresented: $requestOpen, onDismiss: recheck) {
             VStack(alignment: .leading, spacing: 14) {
-                JadeSectionHeader(text("gallery.present.demoPermission"))
-                Text(text("gallery.present.captureScope")).font(JadeTypography.label)
-                HStack {
-                    JadePill(text("gallery.present.cancel"), height: 32) { requestOpen = false }.keyboardShortcut(.cancelAction)
-                    JadePill(text("gallery.present.deny"), height: 32) { simulatedSystem = .denied; requestOpen = false }
-                    JadePill(text("gallery.present.allow"), emphasis: .soft, height: 32) {
+                JadeSectionHeader(text("gallery.present.demoPermission"), showsRule: true)
+                Text(text("gallery.present.captureScope")).font(JadeTypography.label).foregroundStyle(JadePalette.secondaryInk)
+                HStack(spacing: 8) {
+                    Spacer()
+                    JadePill(text("gallery.present.cancel"), emphasis: .regular, height: 32) { requestOpen = false }.keyboardShortcut(.cancelAction)
+                    JadePill(text("gallery.present.deny"), emphasis: .regular, height: 32) { simulatedSystem = .denied; requestOpen = false }
+                    JadePill(text("gallery.present.allow"), emphasis: .prominent, height: 32) {
                         simulatedSystem = .granted; requestOpen = false
                     }
                 }
             }
             .padding(20)
-            .frame(minWidth: 348)
+            .frame(minWidth: 360)
+            .foregroundStyle(JadePalette.ink)
+            .background(JadePalette.milky)
         }
     }
 

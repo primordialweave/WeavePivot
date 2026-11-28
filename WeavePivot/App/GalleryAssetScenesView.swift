@@ -111,10 +111,17 @@ struct GalleryAssetScenesView: View {
         var item = types.first(where: { $0.id == current }) ?? types[0]
         item.state = state
         return VStack(alignment: .leading, spacing: 12) {
-            JadeSegmentedControl(titles: types.map { t("kind." + $0.kind.rawValue) }, selection: Binding(
-                get: { types.firstIndex { $0.id == current } ?? 0 },
-                set: { if types.indices.contains($0) { current = types[$0].id } }
-            ), style: .celadon, height: 34, fontSize: 14)
+            JadeSegmentedControl(
+                titles: types.map { t("kind." + $0.kind.rawValue) },
+                jadeIcons: types.map(\.icon),
+                selection: Binding(
+                    get: { types.firstIndex { $0.id == current } ?? 0 },
+                    set: { if types.indices.contains($0) { current = types[$0].id } }
+                ),
+                style: .celadon,
+                height: 34,
+                fontSize: 14
+            )
             HStack {
                 JadeChoicePicker(label: t("preview.state"),
                     choices: JadeAssetPreviewState.allCases.map { JadeChoice(id: $0, title: t("preview." + $0.rawValue)) },
@@ -150,7 +157,9 @@ struct GalleryAssetScenesView: View {
     }
 
     private var maskControl: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
+            JadeIcon(name: .mistVeil, size: 17, style: .duoJade)
+                .accessibilityHidden(true)
             Text(t("preview.mist")).font(JadeTypography.captionMedium).accessibilityHidden(true)
             Toggle(t("preview.mist"), isOn: $masked).toggleStyle(.jadeSwitch)
                 .accessibilityLabel(t("preview.mist"))

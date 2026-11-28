@@ -11,6 +11,7 @@ public struct ToolboxHubView: View {
         case image
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: ArchiveConvertStore
     let localize: (String) -> String
 
@@ -47,13 +48,19 @@ public struct ToolboxHubView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 JadePill(localize("toolbox.sidebar.title"), icon: .toolbox, selected: activeCategory == .all, height: 37, horizontalPadding: 12) {
-                    activeCategory = .all
+                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                        activeCategory = .all
+                    }
                 }
                 JadePill(localize("toolbox.zip.title"), icon: .archive, selected: activeCategory == .zip, height: 37, horizontalPadding: 12) {
-                    activeCategory = .zip
+                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                        activeCategory = .zip
+                    }
                 }
                 JadePill(localize("toolbox.image.title"), icon: .convert, selected: activeCategory == .image, height: 37, horizontalPadding: 12) {
-                    activeCategory = .image
+                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                        activeCategory = .image
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -64,7 +71,7 @@ public struct ToolboxHubView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if let error = store.lastErrorMessage {
                         HStack(spacing: 8) {
-                            JadeIcon(name: .info, size: 19, style: .relief, material: .amberHoney)
+                            JadeIcon(name: .warning, size: 19, style: .relief, material: .amberHoney)
                             Text(error)
                                 .font(JadeTypography.caption)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -72,17 +79,22 @@ public struct ToolboxHubView: View {
                         .padding(11)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .jadeSurface(.card, radius: 14)
+                        .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -6))
                     }
 
                     if activeCategory == .all || activeCategory == .zip {
                         zipInspectorCard
+                            .transition(JadeMotion.scaleRevealTransition(reduceMotion: reduceMotion))
                     }
 
                     if activeCategory == .all || activeCategory == .image {
                         imageConverterCard
+                            .transition(JadeMotion.scaleRevealTransition(reduceMotion: reduceMotion))
                     }
                 }
                 .padding(14)
+                .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: activeCategory)
+                .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.lastErrorMessage)
             }
             .scrollIndicators(.hidden)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -98,7 +110,7 @@ public struct ToolboxHubView: View {
                     .font(JadeTypography.sectionHeader)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                JadePill(localize("toolbox.zip.choose"), icon: .archive, emphasis: .soft, height: 34, horizontalPadding: 12) {
+                JadePill(localize("toolbox.zip.choose"), icon: .folderOpen, emphasis: .soft, height: 34, horizontalPadding: 12) {
                     presentZipChooser()
                 }
             }
@@ -114,7 +126,7 @@ public struct ToolboxHubView: View {
                     }
                 } else {
                     HStack(spacing: 8) {
-                        JadeIcon(name: .info, size: 18, style: .relief, material: .cinnabarRed)
+                        JadeIcon(name: .errorCircle, size: 18, style: .relief, material: .cinnabarRed)
                         Text(violationSummary(report.violations))
                             .font(JadeTypography.caption)
                             .fixedSize(horizontal: false, vertical: true)
@@ -143,7 +155,7 @@ public struct ToolboxHubView: View {
                                     .font(JadeTypography.caption.monospacedDigit())
                                     .lineLimit(1)
                                     .truncationMode(.middle)
-                                    .help(entry.path)
+                                    .jadeTooltip(entry.path, icon: .document)
                                 Spacer()
                                 if !entry.isDirectory {
                                     Text(ClipboardStore.formattedByteCount(Int64(entry.uncompressedBytes)))
@@ -183,6 +195,7 @@ public struct ToolboxHubView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .jadeSurface(.card, radius: 18, selected: isZipDropTargeted)
+        .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.inspectedReport?.isSafe)
         .onDrop(of: [.fileURL], isTargeted: $isZipDropTargeted) { providers in
             handleDroppedURLs(providers) { urls in
                 if let zipURL = urls.first {
@@ -224,7 +237,7 @@ public struct ToolboxHubView: View {
                                     .font(JadeTypography.caption)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
-                                    .help(url.lastPathComponent)
+                                    .jadeTooltip(url.lastPathComponent, icon: .image)
                                 Spacer()
                             }
                         }
@@ -282,6 +295,7 @@ public struct ToolboxHubView: View {
                     display: "\(Int((store.conversionOptions.compressionQuality * 100).rounded()))%",
                     readoutWidth: 48
                 )
+                .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -4))
             }
 
             HStack {
@@ -295,6 +309,8 @@ public struct ToolboxHubView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .jadeSurface(.card, radius: 18, selected: isImageDropTargeted)
+        .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.conversionOptions.format.supportsLossyQuality)
+        .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.selectedImageURLs.isEmpty)
         .onDrop(of: [.fileURL], isTargeted: $isImageDropTargeted) { providers in
             handleDroppedURLs(providers) { urls in
                 store.setSelectedImages(urls)
@@ -321,6 +337,8 @@ public struct ToolboxHubView: View {
             )
             .allowsHitTesting(false)
         }
+        .scaleEffect(isTargeted && !reduceMotion ? 1.012 : 1.0)
+        .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: isTargeted)
     }
 
     // MARK: - Trailing Shortcut & Recent Tasks Rail (`26.4%`)

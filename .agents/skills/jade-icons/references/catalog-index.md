@@ -1,4 +1,4 @@
-# WeavePivot Jade Icon Catalog Index (91 Icons)
+# WeavePivot Jade Icon Catalog Index (122 Icons)
 
 Check this catalog before adding any new icon so duplicate concepts are never created and new icons land in the right `JadeIconPaths*.swift` file. Update this table whenever `JadeIconName` changes.
 
@@ -6,14 +6,14 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 
 | File | Categories | Current Count |
 | :--- | :--- | :---: |
-| `WeavePivot/DesignSystem/Jade/JadeIconPathsCore.swift` | `modules` (8) + `actions` (32) | 40 |
-| `WeavePivot/DesignSystem/Jade/JadeIconPathsContent.swift` | `content` (19) + `settings` (8) | 27 |
-| `WeavePivot/DesignSystem/Jade/JadeIconPathsTools.swift` | `tools` (15) + `editor` (9) | 24 |
-| **Total** | **6 Categories** | **91** |
+| `WeavePivot/DesignSystem/Jade/JadeIconPathsCore.swift` | `modules` (12) + `actions` (42) | 54 |
+| `WeavePivot/DesignSystem/Jade/JadeIconPathsContent.swift` | `content` (22) + `settings` (19) | 41 |
+| `WeavePivot/DesignSystem/Jade/JadeIconPathsTools.swift` | `tools` (18) + `editor` (9) | 27 |
+| **Total** | **6 Categories** | **122** |
 
 ---
 
-## Category A — Core Workspace Modules (`JadeIconPathsCore.swift`, 8)
+## Category A — Core Workspace Modules (`JadeIconPathsCore.swift`, 12)
 
 | `JadeIconName` | Display | Artifact Motif & Hover Action | Semantic Stone |
 | :--- | :--- | :--- | :--- |
@@ -25,8 +25,12 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 | `.files` | 文件 | 青玉书匣卷夹 · 悬停启扉 | Active accent |
 | `.toolbox` | 工具箱 | 百宝青玉匣 · 悬停掀盖 | Active accent |
 | `.settings` | 设置 | 宋式梅花玉璧 · 悬停旋璧 | Active accent |
+| `.plugins` | 插件 | 榫卯玉件 · 悬停契合 | Active accent |
+| `.designSystem` | 设计系统 | 规矩玉尺 · 悬停度量 | Active accent |
+| `.workspaceProfiles` | 场景织席 | 织席玉盘 · 悬停换席 | Active accent |
+| `.mistVeil` | 雾隐护盾 | 云雾玉屏 · 悬停掩雾 | Active accent |
 
-## Category B — Toolbar & High-Frequency Actions (`JadeIconPathsCore.swift`, 32)
+## Category B — Toolbar & High-Frequency Actions (`JadeIconPathsCore.swift`, 42)
 
 | `JadeIconName` | Display | Artifact Motif & Hover Action | Semantic Stone |
 | :--- | :--- | :--- | :--- |
@@ -51,19 +55,29 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 | `.trash` | 删除 | 青玉鼎簏 · 悬停掀盖 | Active accent |
 | `.more` | 更多 | 三珠玉串 · 悬停涌动 | Active accent |
 | `.plus` | 新建 | 玉印加号 · 悬停旋展 | Active accent |
+| `.minus` | 减少 | 玉印减号 · 悬停轻收 | Active accent |
+| `.xmark` | 关闭 | 交玉轻阖 · 悬停轻旋 | Active accent |
 | `.check` | 完成 | 玉印成钩 · 悬停落笔 | Active accent |
 | `.checkCircle` | 确认 | 玉印成钩 · 悬停落笔 | Active accent |
 | `.play` | 运行 | 玉圭启行 · 悬停前推 | Active accent |
+| `.pause` | 暂停 | 双柱玉停 · 悬停并峙 | `.amberHoney` |
+| `.stop` | 停止 | 止步玉印 · 悬停落稳 | `.cinnabarRed` |
 | `.undo` | 撤销 | 回纹返步 · 悬停回旋 | Active accent |
 | `.redo` | 重做 | 回纹进步 · 悬停前旋 | Active accent |
 | `.refresh` | 刷新 | 双弧玉环 · 悬停半周 | Active accent |
 | `.arrowLeft` | 返回 | 玉镞指路 · 悬停轻移 | Active accent |
 | `.arrowRight` | 前进 | 玉镞指路 · 悬停轻移 | Active accent |
+| `.arrowUp` | 上移 | 玉镞指路 · 悬停轻移 | Active accent |
+| `.arrowDown` | 下移 | 玉镞指路 · 悬停轻移 | Active accent |
 | `.chevronRight` | 进入 | 玉镞指路 · 悬停轻移 | Active accent |
 | `.chevronDown` | 展开 | 玉镞指路 · 悬停轻移 | Active accent |
 | `.expand` | 放大 | 展卷四方 · 悬停撑展 | Active accent |
+| `.save` | 保存 | 藏玉存卷 · 悬停入匣 | Active accent |
+| `.folderOpen` | 打开目录 | 启匣选卷 · 悬停展盖 | Active accent |
+| `.merge` | 合并 | 合璧玉扣 · 悬停汇流 | Active accent |
+| `.locateFile` | 重新定位 | 寻卷玉针 · 悬停定标 | `.blueWater` |
 
-## Category C — Content Types & Files (`JadeIconPathsContent.swift`, 19)
+## Category C — Content Types & Files (`JadeIconPathsContent.swift`, 21)
 
 | `JadeIconName` | Display | Artifact Motif & Hover Action | Semantic Stone |
 | :--- | :--- | :--- | :--- |
@@ -85,9 +99,12 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 | `.palette` | 外观 | 青玉砚盘 · 悬停色珠涌动 | `.roseHibiscus` |
 | `.flask` | 科研 | 青瓷梅瓶 · 悬停玉液涌泡 | `.lavenderViolet` |
 | `.numberHash` | 计数 | 井田玉印 · 悬停紧合 | Active accent |
-| `.sketchGem` | 设计稿 | 琢玉宝钻 · 悬停折光 | `.amberHoney` |
+| `.sketchGem` | 材质 | 琢玉宝钻 · 悬停折光 | `.amberHoney` |
+| `.mail` | 邮件 | 青玉信笺 · 悬停启封 | `.blueWater` |
+| `.missingFile` | 源文件缺失 | 断签残卷 · 悬停微离 | `.amberHoney` |
+| `.sourceApp` | 来源应用 | 玉窗溯源 · 悬停映印 | Active accent |
 
-## Category D — Flow & Toolbox (`JadeIconPathsTools.swift`, 15)
+## Category D — Flow & Toolbox (`JadeIconPathsTools.swift`, 18)
 
 | `JadeIconName` | Display | Artifact Motif & Hover Action | Semantic Stone |
 | :--- | :--- | :--- | :--- |
@@ -106,8 +123,11 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 | `.command` | 快捷键 | 盘长中国结 · 悬停旋结 | Active accent |
 | `.bolt` | 快捷 | 蜜玉雷纹 · 悬停疾闪 | `.amberHoney` |
 | `.laptop` | 办公 | 折屏玉案 · 悬停展屏 | Active accent |
+| `.queue` | 粘贴队列 | 玉简序列 · 悬停递进 | `.amberHoney` |
+| `.presets` | 预设中心 | 织方玉册 · 悬停展方 | `.lavenderViolet` |
+| `.actualSize` | 原寸比例 | 原寸玉尺 · 悬停回正 | Active accent |
 
-## Category E — System & Settings (`JadeIconPathsContent.swift`, 8)
+## Category E — System & Settings (`JadeIconPathsContent.swift`, 19)
 
 | `JadeIconName` | Display | Artifact Motif & Hover Action | Semantic Stone |
 | :--- | :--- | :--- | :--- |
@@ -116,9 +136,20 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 | `.cloudSync` | 同步 | 祥云流转 · 悬停云升 | `.blueWater` |
 | `.shield` | 隐私 | 玉盾护符 · 悬停落印 | Active accent |
 | `.info` | 信息 | 玉璧铭文 · 悬停浮珠 | Active accent |
+| `.warning` | 警告 | 悬钟玉警 · 悬停微震 | `.amberHoney` |
+| `.errorCircle` | 错误 | 朱砂止印 · 悬停微颤 | `.cinnabarRed` |
+| `.permissionKey` | 系统授权 | 玉钥启权 · 悬停转钥 | `.amberHoney` |
 | `.globe` | 语言 | 浑仪玉球 · 悬停经纬旋 | `.blueWater` |
 | `.sunHorizon` | 深浅色 | 山岚旭日 · 悬停初升 | `.amberHoney` |
 | `.bookmark` | 书签 | 朱玉流苏签 · 悬停垂穗 | `.cinnabarRed` |
+| `.componentBlock` | 组件 | 玉积构件 · 悬停拼合 | Active accent |
+| `.designTokens` | 设计令牌 | 玉律色阶 · 悬停展阶 | `.roseHibiscus` |
+| `.iconAtlas` | 图标图鉴 | 百印玉谱 · 悬停亮印 | `.blueWater` |
+| `.lightbulbHint` | 提示 | 灵犀玉灯 · 悬停生辉 | `.amberHoney` |
+| `.feedbackWave` | 反馈 | 玉磬回响 · 悬停传声 | Active accent |
+| `.overlayLayers` | 弹窗浮层 | 重阁玉窗 · 悬停浮窗 | Active accent |
+| `.scenarioStage` | 场景组合 | 百戏玉台 · 悬停启幕 | Active accent |
+| `.formLab` | 表单预览 | 玉笺联览 · 悬停试调 | Active accent |
 
 ## Category F — Screenshot Editor Tools (`JadeIconPathsTools.swift`, 9)
 

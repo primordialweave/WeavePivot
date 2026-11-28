@@ -80,6 +80,7 @@ public struct DeskHubView: View {
         GeometryReader { geometry in
             VStack(spacing: 10) {
                 ruleSuggestionBanner
+                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -6))
                 taskListSection
 
                 HStack(alignment: .top, spacing: JadeLayout.columnSpacing) {
@@ -158,13 +159,21 @@ public struct DeskHubView: View {
         VStack(alignment: .leading, spacing: 9) {
             showcaseToolbar
 
-            if displayedItems.isEmpty {
-                emptyWorkspace
-            } else if store.viewMode == .grid {
-                galleryGridWorkspace
-            } else {
-                assetList
+            ZStack {
+                if displayedItems.isEmpty {
+                    emptyWorkspace
+                        .transition(reduceMotion ? .identity : .opacity)
+                } else if store.viewMode == .grid {
+                    galleryGridWorkspace
+                        .transition(reduceMotion ? .identity : .opacity)
+                } else {
+                    assetList
+                        .transition(reduceMotion ? .identity : .opacity)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion), value: store.viewMode)
+            .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: isReversed)
         }
         .padding(11)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -213,7 +222,9 @@ public struct DeskHubView: View {
                     size: 35,
                     standAlone: false
                 ) {
-                    store.viewMode = .list
+                    withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
+                        store.viewMode = .list
+                    }
                 }
                 JadeIconButton(
                     icon: .grid,
@@ -222,21 +233,25 @@ public struct DeskHubView: View {
                     size: 35,
                     standAlone: false
                 ) {
-                    store.viewMode = .grid
+                    withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
+                        store.viewMode = .grid
+                    }
                 }
             }
 
             JadeIconButton(
                 icon: .sortOrder,
-                title: localize("desk.view.list"),
+                title: localize("desk.action.sortReverse"),
                 selected: isReversed,
                 size: 38
             ) {
-                isReversed.toggle()
+                withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                    isReversed.toggle()
+                }
             }
 
             JadeIconButton(
-                icon: store.mistEnabled ? .shield : .eye,
+                icon: .mistVeil,
                 title: localize("island.action.mist"),
                 selected: store.mistEnabled,
                 size: 38
@@ -327,19 +342,23 @@ public struct DeskHubView: View {
                 .frame(width: 32, height: 34)
             }
             .buttonStyle(JadePressableStyle(scale: 0.90))
+            .jadeTooltip(
+                localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"),
+                icon: asset.isPinned ? .pinFilled : .pin
+            )
             .accessibilityLabel(localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"))
         }
         .padding(.horizontal, 12)
         .frame(height: 78)
         .jadeSurface(.card, radius: 16, selected: isFocused)
         .jadeHoverTrigger()
-        .contextMenu { assetActions(asset) }
+        .jadeContextMenu { assetMenuEntries(asset) }
     }
 
     private var galleryGridWorkspace: some View {
         ScrollView {
             LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 2),
+                columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3),
                 spacing: 10
             ) {
                 ForEach(displayedItems) { asset in
@@ -394,7 +413,7 @@ public struct DeskHubView: View {
         .jadeHoverTrigger()
         .accessibilityAddTraits(isFocused ? .isSelected : [])
         .simultaneousGesture(TapGesture(count: 2).onEnded { openQuickLook(for: asset) })
-        .contextMenu { assetActions(asset) }
+        .jadeContextMenu { assetMenuEntries(asset) }
     }
 
     @ViewBuilder
@@ -404,7 +423,7 @@ public struct DeskHubView: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(JadePalette.recessedWell)
-                    JadeIcon(name: .shield, size: 24, style: .relief)
+                    JadeIcon(name: .mistVeil, size: 24, style: .relief)
                 }
                 .frame(width: 78, height: 54)
             } else {
@@ -470,29 +489,35 @@ public struct DeskHubView: View {
                 JadeSectionHeader(localize("detail.section.info"), showsRule: true)
                     .padding(.top, 2)
 
+                let sourceInfo = SourceAppMetadataResolver.shared.resolve(
+                    bundleID: asset.sourceBundleID,
+                    fallbackName: localize("desk.preview.managedCopy")
+                )
                 VStack(spacing: 0) {
-                    JadeDetailRow(title: localize("detail.field.name"), value: model.title, icon: "doc")
-                    JadeDetailRow(title: localize("detail.field.type"), value: kindTitle(for: asset.kind), icon: "clipboard")
-                    JadeDetailRow(title: localize("detail.field.size"), value: ClipboardStore.formattedByteCount(asset.byteCount), icon: "doc.zipper")
-                    JadeDetailRow(title: localize("detail.field.time"), value: ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize), icon: "clock")
+                    JadeDetailRow(title: localize("detail.field.name"), value: model.title, jadeIcon: .document)
+                    JadeDetailRow(title: localize("detail.field.type"), value: kindTitle(for: asset.kind), jadeIcon: .tag)
+                    JadeDetailRow(title: localize("detail.field.size"), value: ClipboardStore.formattedByteCount(asset.byteCount), jadeIcon: .actualSize)
+                    JadeDetailRow(title: localize("detail.field.time"), value: ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize), jadeIcon: .clock)
                     JadeDetailRow(
                         title: localize("detail.field.source"),
                         value: model.isExternalReference
                             ? localize("desk.preview.externalRef")
-                            : ClipboardStore.sourceAppDisplayName(forBundleID: asset.sourceBundleID, fallback: localize("desk.preview.managedCopy")),
-                        icon: "folder"
+                            : sourceInfo.displayName,
+                        jadeIcon: .sourceApp,
+                        valueImage: model.isExternalReference ? nil : sourceInfo.icon
                     )
                 }
 
                 Spacer(minLength: 4)
 
-                // Unified 5-tile carved jade inspector action dock
+                // Unified 5-tile icon-only carved jade inspector action dock (hover shows JadeTooltip)
                 HStack(spacing: 4) {
                     JadeCaptionAction(
                         icon: copied ? .check : .copy,
                         title: localize(copied ? "clipboard.copied" : "capture.action.copy"),
-                        height: 52,
-                        selected: copied
+                        height: 42,
+                        selected: copied,
+                        showsTitle: false
                     ) {
                         copyAsset(asset)
                     }
@@ -500,8 +525,9 @@ public struct DeskHubView: View {
                     JadeCaptionAction(
                         icon: asset.isPinned ? .pinFilled : .pin,
                         title: localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"),
-                        height: 52,
-                        selected: asset.isPinned
+                        height: 42,
+                        selected: asset.isPinned,
+                        showsTitle: false
                     ) {
                         Task { await store.togglePin(asset) }
                     }
@@ -510,15 +536,17 @@ public struct DeskHubView: View {
                         JadeCaptionAction(
                             icon: .flow,
                             title: localize("flow.sidebar.title"),
-                            height: 52
+                            height: 42,
+                            showsTitle: false
                         ) {
                             onSendToFlow([asset.id])
                         }
                     } else if let revealURL {
                         JadeCaptionAction(
-                            icon: .files,
+                            icon: .folderOpen,
                             title: localize("desk.preview.revealInFinder"),
-                            height: 52
+                            height: 42,
+                            showsTitle: false
                         ) {
                             NSWorkspace.shared.activateFileViewerSelecting([revealURL])
                         }
@@ -526,7 +554,8 @@ public struct DeskHubView: View {
                         JadeCaptionAction(
                             icon: .export,
                             title: localize("desk.action.export"),
-                            height: 52
+                            height: 42,
+                            showsTitle: false
                         ) {
                             store.selection.selectSingle(asset.id)
                             presentExportDestinationPanel()
@@ -536,7 +565,8 @@ public struct DeskHubView: View {
                     JadeCaptionAction(
                         icon: .trash,
                         title: localize("component.asset.removeReference"),
-                        height: 52
+                        height: 42,
+                        showsTitle: false
                     ) {
                         pendingRemovalIDs = [asset.id]
                     }
@@ -544,7 +574,8 @@ public struct DeskHubView: View {
                     JadeCaptionAction(
                         icon: .eye,
                         title: localize("desk.action.preview"),
-                        height: 52
+                        height: 42,
+                        showsTitle: false
                     ) {
                         openQuickLook(for: asset)
                     }
@@ -565,6 +596,8 @@ public struct DeskHubView: View {
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .jadeSurface(.shell, radius: 20)
+        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: inspectedAsset?.id)
+        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isStagePeeking)
     }
 
     @ViewBuilder
@@ -574,7 +607,7 @@ public struct DeskHubView: View {
             VStack(spacing: 10) {
                 StatusBadge(kind: .missingSource, text: localize("component.asset.missingSource"))
                 if interactive {
-                    JadePill(localize("component.asset.relocate"), icon: .files, selected: true, height: 34) {
+                    JadePill(localize("component.asset.relocate"), icon: .locateFile, selected: true, height: 34) {
                         store.presentRelocatePanel(for: asset)
                     }
                 }
@@ -585,7 +618,7 @@ public struct DeskHubView: View {
         } else if let thumb = store.thumbnails[asset.id] {
             if isMasked {
                 ZStack {
-                    JadeIcon(name: .shield, size: 34, style: .relief)
+                    JadeIcon(name: .mistVeil, size: 34, style: .relief)
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
@@ -673,17 +706,20 @@ public struct DeskHubView: View {
             HStack(spacing: 14) {
                 HStack(spacing: 10) {
                     JadeCheckBadge(selected: hasSelection, size: 28)
-                    Text("\(count) \(localize("desk.selection.count"))")
-                        .font(.system(size: 16.5, weight: .medium))
-                        .foregroundStyle(JadePalette.ink)
-                        .monospacedDigit()
-                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text("\(count)")
+                            .contentTransition(reduceMotion ? .identity : .numericText(value: Double(count)))
+                        Text(localize("desk.selection.count"))
+                    }
+                    .font(.system(size: 16.5, weight: .medium))
+                    .foregroundStyle(JadePalette.ink)
+                    .monospacedDigit()
+                    .lineLimit(1)
                 }
                 .frame(minWidth: 144, alignment: .leading)
 
-                Rectangle()
-                    .fill(JadePalette.divider.opacity(0.16))
-                    .frame(width: 1, height: 28)
+                JadeDivider(orientation: .vertical)
+                    .frame(height: 30)
 
                 DeskBatchActionButton(
                     title: localize("capture.action.copy"),
@@ -727,30 +763,38 @@ public struct DeskHubView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(JadePressableStyle(scale: 0.92))
+                .jadeTooltip(localize("component.action.more"), icon: .more)
                 .accessibilityLabel(localize("component.action.more"))
-                .popover(isPresented: $showingBatchMenu, arrowEdge: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Button(localize("clipboard.filter.all")) {
-                            store.selection.selectAll(displayedItems.map(\.id))
-                            showingBatchMenu = false
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 10)
-                        .frame(height: 28, alignment: .leading)
+                .jadePopover(isPresented: $showingBatchMenu, edge: .top) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        JadeSelectableRow(
+                            localize("clipboard.filter.all"),
+                            selected: false,
+                            height: 30,
+                            radius: 9,
+                            action: {
+                                store.selection.selectAll(displayedItems.map(\.id))
+                                showingBatchMenu = false
+                            },
+                            leading: { JadeIcon(name: .checkCircle, size: 15, style: .duoJade) }
+                        )
                         .disabled(displayedItems.isEmpty)
 
-                        Button(localize("component.action.cancel")) {
-                            store.selection.clear()
-                            showingBatchMenu = false
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 10)
-                        .frame(height: 28, alignment: .leading)
+                        JadeSelectableRow(
+                            localize("component.action.cancel"),
+                            selected: false,
+                            height: 30,
+                            radius: 9,
+                            action: {
+                                store.selection.clear()
+                                showingBatchMenu = false
+                            },
+                            leading: { JadeIcon(name: .xmark, size: 14, style: .engraved, monochromeColor: JadePalette.secondaryInk) }
+                        )
                         .disabled(store.selection.selectedIDs.isEmpty)
                     }
-                    .font(JadeTypography.label)
                     .padding(6)
-                    .frame(minWidth: 124, alignment: .leading)
+                    .frame(minWidth: 146, alignment: .leading)
                 }
             }
         }
@@ -789,7 +833,7 @@ public struct DeskHubView: View {
                 JadePill(localize("auto.rule.action.mute"), emphasis: .regular, height: 32, horizontalPadding: 11) {
                     onDisableRuleSuggestions?()
                 }
-                JadeIconButton(icon: .power, title: localize("component.action.cancel"), size: 28) {
+                JadeIconButton(icon: .xmark, title: localize("component.action.cancel"), size: 28) {
                     store.dismissRuleSuggestion()
                 }
             }
@@ -862,77 +906,60 @@ public struct DeskHubView: View {
     private func quickPreviewSheet(for asset: WeaveAsset) -> some View {
         let model = makeTileModel(for: asset)
         let revealURL = store.resolveExternalFileURL(for: asset)
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                JadeGlyph(jadeIcon(for: asset), size: 32)
-                Text(model.title)
-                    .font(JadeTypography.panelTitle)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
+        return JadeSheetContainer(
+            title: model.title,
+            icon: jadeIcon(for: asset),
+            minWidth: 500,
+            headerTrailing: {
                 JadeTagPill(title: localize(model.isExternalReference ? "desk.preview.externalRef" : "desk.preview.managedCopy"))
             }
-
+        ) {
             previewSurface(for: asset, model: model, height: 240, interactive: true)
-
-            HStack {
-                Text(model.metadataText)
-                    .font(JadeTypography.caption.monospacedDigit())
-                    .foregroundStyle(JadePalette.muted)
-                Spacer()
-                if let revealURL {
-                    JadePill(localize("desk.preview.revealInFinder"), icon: .files, emphasis: .soft, height: 34) {
-                        NSWorkspace.shared.activateFileViewerSelecting([revealURL])
-                    }
+        } footer: {
+            Text(model.metadataText)
+                .font(JadeTypography.caption.monospacedDigit())
+                .foregroundStyle(JadePalette.muted)
+            Spacer()
+            if let revealURL {
+                JadePill(localize("desk.preview.revealInFinder"), icon: .folderOpen, emphasis: .soft, height: 34) {
+                    NSWorkspace.shared.activateFileViewerSelecting([revealURL])
                 }
-                JadePill(localize("component.action.confirm"), selected: true, height: 34) {
-                    quickPreviewAsset = nil
-                }
-                .keyboardShortcut(.defaultAction)
             }
+            JadePill(localize("component.action.confirm"), selected: true, height: 34) {
+                quickPreviewAsset = nil
+            }
+            .keyboardShortcut(.defaultAction)
         }
-        .padding(22)
-        .frame(minWidth: 500)
-        .foregroundStyle(JadePalette.ink)
     }
 
-    @ViewBuilder
-    private func assetActions(_ asset: WeaveAsset) -> some View {
-        Button {
+    @JadeMenuBuilder
+    private func assetMenuEntries(_ asset: WeaveAsset) -> [JadeMenuEntry] {
+        JadeMenuEntry.item(localize("capture.action.copy"), icon: .copy) {
             copyAsset(asset)
-        } label: {
-            Label(localize("capture.action.copy"), systemImage: "document.on.document")
         }
-        Button {
+        JadeMenuEntry.item(localize("desk.action.preview"), icon: .eye) {
             openQuickLook(for: asset)
-        } label: {
-            Label(localize("desk.action.preview"), systemImage: "eye")
         }
         if let url = store.resolveExternalFileURL(for: asset) {
-            Button {
+            JadeMenuEntry.item(localize("desk.preview.revealInFinder"), icon: .folderOpen) {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
-            } label: {
-                Label(localize("desk.preview.revealInFinder"), systemImage: "folder")
             }
         }
         if let onSendToFlow {
-            Button {
+            JadeMenuEntry.item(localize("desk.batch.sendToFlow"), icon: .arrowRight) {
                 onSendToFlow([asset.id])
-            } label: {
-                Label(localize("desk.batch.sendToFlow"), systemImage: "arrow.right")
             }
         }
-        Button {
+        JadeMenuEntry.divider(id: "desk.ctx.1.\(asset.id)")
+        JadeMenuEntry.item(
+            localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"),
+            icon: asset.isPinned ? .pinFilled : .pin
+        ) {
             Task { await store.togglePin(asset) }
-        } label: {
-            Label(
-                localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"),
-                systemImage: asset.isPinned ? "pin.slash" : "pin"
-            )
         }
-        Button(role: .destructive) {
+        JadeMenuEntry.divider(id: "desk.ctx.2.\(asset.id)")
+        JadeMenuEntry.item(localize("component.asset.removeReference"), icon: .trash, role: .destructive) {
             pendingRemovalIDs = [asset.id]
-        } label: {
-            Label(localize("component.asset.removeReference"), systemImage: "trash")
         }
     }
 
@@ -1105,6 +1132,7 @@ public struct DeskHubView: View {
 }
 
 private struct DeskBatchActionButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     let title: String
@@ -1135,13 +1163,18 @@ private struct DeskBatchActionButton: View {
             .frame(height: 42)
             .background {
                 if isHovered && !disabled {
-                    Capsule().fill(.white.opacity(0.55))
+                    Capsule()
+                        .fill(.white.opacity(0.38))
+                        .overlay {
+                            Capsule().strokeBorder(.white.opacity(0.58), lineWidth: 0.8)
+                        }
                 }
             }
             .contentShape(Capsule())
         }
         .buttonStyle(JadePressableStyle(scale: 0.97))
         .onHover { isHovered = $0 }
+        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
         .disabled(disabled)
     }
 }

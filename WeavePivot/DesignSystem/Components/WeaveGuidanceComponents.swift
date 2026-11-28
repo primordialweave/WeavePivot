@@ -12,6 +12,7 @@ public struct EmptyStateView: View {
     private let subtitle: String
     private let featureIcon: WeaveFeatureIcon?
     private let systemIcon: WeaveSystemIcon?
+    private let jadeIconOverride: JadeIconName?
     private let backdropAssetName: String?
     private let actionTitle: String?
     private let onAction: (@MainActor () -> Void)?
@@ -29,14 +30,37 @@ public struct EmptyStateView: View {
         self.subtitle = subtitle
         self.featureIcon = featureIcon
         self.systemIcon = systemIcon
+        self.jadeIconOverride = nil
         self.backdropAssetName = backdropAssetName
         self.actionTitle = actionTitle
         self.onAction = onAction
     }
 
+    init(
+        title: String,
+        subtitle: String,
+        jadeIcon: JadeIconName,
+        backdropAssetName: String? = nil,
+        actionTitle: String? = nil,
+        onAction: (@MainActor () -> Void)? = nil
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.featureIcon = nil
+        self.systemIcon = nil
+        self.jadeIconOverride = jadeIcon
+        self.backdropAssetName = backdropAssetName
+        self.actionTitle = actionTitle
+        self.onAction = onAction
+    }
+
+    private var resolvedJadeIcon: JadeIconName {
+        jadeIconOverride ?? featureIcon?.jadeIcon ?? systemIcon?.jadeIcon ?? .desk
+    }
+
     public var body: some View {
         let hideDecorativeArt = reduceTransparency || colorSchemeContrast == .increased
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         ZStack {
             if let backdropAssetName, !hideDecorativeArt {
                 GeometryReader { proxy in
@@ -45,13 +69,13 @@ public struct EmptyStateView: View {
                         .scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
-                        .opacity(colorScheme == .dark ? 0.34 : 0.62)
+                        .opacity(colorScheme == .dark ? 0.34 : 0.52)
                         .overlay {
                             RadialGradient(
                                 colors: [
-                                    WeaveColorToken.surfaceCanvas.color.opacity(0.92),
-                                    WeaveColorToken.surfaceCanvas.color.opacity(0.72),
-                                    WeaveColorToken.surfaceCanvas.color.opacity(0.28)
+                                    JadePalette.milky.opacity(0.90),
+                                    JadePalette.milky.opacity(0.68),
+                                    JadePalette.milky.opacity(0.24)
                                 ],
                                 center: .center,
                                 startRadius: 30,
@@ -64,54 +88,42 @@ public struct EmptyStateView: View {
             }
 
             if !hideDecorativeArt {
-                JadeCornerFrame(armLength: 20, inset: 14, opacity: 0.15)
+                JadeCornerFrame(armLength: 18, inset: 12, opacity: 0.14)
             }
 
-            VStack(spacing: 16) {
-                BegoniaMedallion(size: 62, tinted: true) {
-                    Group {
-                        if let featureIcon {
-                            WeaveIcons.feature(featureIcon)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 26, height: 26)
-                        } else if let systemIcon {
-                            WeaveIcons.system(systemIcon)
-                                .font(.system(size: 23, weight: .medium))
-                        }
-                    }
-                    .foregroundStyle(Color.primary)
-                }
-                .accessibilityHidden(true)
+            VStack(spacing: 14) {
+                JadeGlyph(resolvedJadeIcon, size: 54)
+                    .accessibilityHidden(true)
 
-                VStack(spacing: 6) {
+                VStack(spacing: 5) {
                     Text(title)
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(Color.primary)
+                        .font(JadeTypography.cardTitleProminent)
+                        .foregroundStyle(JadePalette.ink)
 
                     Text(subtitle)
-                        .font(WeaveTypography.body.font)
-                        .foregroundStyle(Color.secondary)
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadePalette.secondaryInk)
                         .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: 360)
                 }
 
                 if !hideDecorativeArt {
                     RuyiKnotDivider()
-                        .frame(width: 148)
+                        .frame(width: 132)
                 }
 
                 if let actionTitle, let onAction {
-                    JadeButton(actionTitle, variant: .primary, surfaceStyle: .glass, action: onAction)
+                    JadePill(actionTitle, emphasis: .prominent, height: 34, horizontalPadding: 16, action: onAction)
                         .padding(.top, 2)
                 }
             }
-            .padding(32)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 22)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(WeaveColorToken.surfaceCard.color.opacity(hideDecorativeArt ? 0.96 : 0.72), in: shape)
+        .frame(maxWidth: .infinity)
+        .jadeSurface(.inset, radius: 16)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(WeaveColorToken.borderSoft.color.opacity(0.7), lineWidth: 1))
     }
 }
 
@@ -182,21 +194,30 @@ public struct PermissionExplainer: View {
 
     public var body: some View {
         if compact {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(model.permissionTitle).font(JadeTypography.cardTitle)
-                    Spacer()
-                    JadeTagPill(title: statusText, icon: .shield)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text(model.permissionTitle)
+                        .font(JadeTypography.cardTitle)
+                        .foregroundStyle(JadePalette.ink)
+                    Spacer(minLength: 6)
+                    StatusBadge(kind: model.badgeKind, text: statusText)
                 }
-                Text(model.purposeText).font(JadeTypography.caption)
-                Text(model.dataScopeText).font(JadeTypography.caption).foregroundStyle(JadePalette.secondaryInk)
+                Text(model.purposeText)
+                    .font(JadeTypography.label)
+                    .foregroundStyle(JadePalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(model.dataScopeText)
+                    .font(JadeTypography.caption)
+                    .foregroundStyle(JadePalette.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
                 ViewThatFits(in: .horizontal) {
-                    HStack { compactActions }
-                    VStack(alignment: .leading) { compactActions }
+                    HStack(spacing: 8) { compactActions }
+                    VStack(alignment: .leading, spacing: 8) { compactActions }
                 }
+                .padding(.top, 2)
             }
-            .padding(12)
-            .jadeSurface(.inset, radius: 12)
+            .padding(14)
+            .jadeSurface(.inset, radius: 14)
         } else {
             standard
         }
@@ -204,42 +225,44 @@ public struct PermissionExplainer: View {
 
     @ViewBuilder private var compactActions: some View {
         if model.state == .notDetermined {
-            JadePill(requestTitle, icon: .shield, emphasis: .soft, height: 30, action: onRequestPermission)
+            JadePill(requestTitle, icon: .permissionKey, emphasis: .prominent, height: 32, horizontalPadding: 13, action: onRequestPermission)
         } else if model.state != .granted {
-            JadePill(openSettingsTitle, icon: .settings, emphasis: .soft, height: 30, action: onOpenSystemSettings)
+            JadePill(openSettingsTitle, icon: .settings, emphasis: .soft, height: 32, horizontalPadding: 13, action: onOpenSystemSettings)
         }
-        JadePill(recheckTitle, icon: .refresh, height: 30, action: onRecheck)
+        JadePill(recheckTitle, icon: .refresh, emphasis: .regular, height: 32, horizontalPadding: 13, action: onRecheck)
     }
 
     private var standard: some View {
         VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.md.rawValue)) {
             HStack {
                 Text(model.permissionTitle)
-                    .font(WeaveTypography.sectionTitle.font)
-                    .foregroundStyle(WeaveColorToken.textPrimary.color)
+                    .font(JadeTypography.sectionHeader)
+                    .foregroundStyle(JadePalette.ink)
                 Spacer()
                 StatusBadge(kind: model.badgeKind, text: statusText)
             }
 
             Text(model.purposeText)
-                .font(WeaveTypography.body.font)
-                .foregroundStyle(WeaveColorToken.textPrimary.color)
+                .font(JadeTypography.label)
+                .foregroundStyle(JadePalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
 
             Text(model.dataScopeText)
-                .font(WeaveTypography.caption.font)
-                .foregroundStyle(WeaveColorToken.textSecondary.color)
+                .font(JadeTypography.caption)
+                .foregroundStyle(JadePalette.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
                 if model.allowsDirectPrompt {
-                    JadeButton(requestTitle, systemIcon: .captureStart, variant: .primary, action: onRequestPermission)
+                    JadePill(requestTitle, icon: .permissionKey, emphasis: .prominent, height: 34, action: onRequestPermission)
                 } else {
-                    JadeButton(openSettingsTitle, variant: .primary, action: onOpenSystemSettings)
+                    JadePill(openSettingsTitle, icon: .settings, emphasis: .prominent, height: 34, action: onOpenSystemSettings)
                 }
-                JadeButton(recheckTitle, systemIcon: .flowRepeat, variant: .secondary, action: onRecheck)
+                JadePill(recheckTitle, icon: .refresh, emphasis: .regular, height: 34, action: onRecheck)
             }
         }
         .padding(CGFloat(WeaveSpacing.lg.rawValue))
-        .weaveSolidCard(radius: .lg, selected: false)
+        .jadeSurface(.card, radius: 18)
     }
 }
 
@@ -297,48 +320,53 @@ public struct ConfirmSheet: View {
         }
     }
 
+    @ViewBuilder
     private var sheetContent: some View {
-        VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.md.rawValue)) {
-            HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                WeaveIcons.system(.flowFailure)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(WeaveColorToken.stateError.color)
+        let isCancelFocused = cancelFocused
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 11) {
+                JadeGlyph(.warning, size: 36, material: .cinnabarRed)
                 Text(model.title)
-                    .font(WeaveTypography.sectionTitle.font)
-                    .foregroundStyle(WeaveColorToken.textPrimary.color)
+                    .font(JadeTypography.sectionHeader)
+                    .foregroundStyle(JadePalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Text(model.scopeSummary)
-                .font(WeaveTypography.body.font)
-                .foregroundStyle(WeaveColorToken.textPrimary.color)
+                .font(JadeTypography.label)
+                .foregroundStyle(JadePalette.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                WeaveIcons.system(.fileOpen)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color.secondary)
+            HStack(alignment: .top, spacing: 8) {
+                JadeIcon(name: .shield, size: 17, style: .relief, material: .imperialEmerald)
+                    .padding(.top, 1)
                 Text(model.externalFilesNotice)
-                    .font(WeaveTypography.caption.font)
-                    .foregroundStyle(Color.secondary)
+                    .font(JadeTypography.caption)
+                    .foregroundStyle(JadePalette.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(CGFloat(WeaveSpacing.sm.rawValue))
+            .padding(11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .weaveSolidCard(radius: .sm, selected: false, surface: .surfacePanelSubtle)
+            .jadeSurface(.inset, radius: 12)
 
-            HStack {
+            HStack(spacing: 10) {
                 Spacer()
                 if safeCancelFocus {
                     JadeButton(model.cancelTitle, variant: .secondary, action: onCancel)
                         .focusable()
                         .focused($cancelFocused)
+                        .jadeFocusRing(isCancelFocused, in: Capsule())
                         .keyboardShortcut(.defaultAction)
                 } else {
                     JadeButton(model.cancelTitle, variant: .secondary, action: onCancel)
                 }
                 JadeButton(model.confirmTitle, systemIcon: .clipboardClear, variant: .destructive, action: onConfirm)
             }
+            .padding(.top, 4)
         }
-        .padding(CGFloat(WeaveSpacing.lg.rawValue))
-        .frame(minWidth: 380, maxWidth: 460)
-        .weaveSolidCard(radius: .lg, selected: false)
+        .padding(22)
+        .frame(minWidth: 400, maxWidth: 460)
+        .foregroundStyle(JadePalette.ink)
+        .background(JadePalette.milky)
     }
 }

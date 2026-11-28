@@ -390,62 +390,111 @@ private struct CaptureAnnotationStudioView: View {
     }
 
     private var toolbar: some View {
-        HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-            Picker("", selection: $activeTool) {
-                Image(systemName: "rectangle").tag(CaptureAnnotationTool.rectangle)
-                Image(systemName: "arrow.up.right").tag(CaptureAnnotationTool.arrow)
-                Image(systemName: "checkerboard.rectangle").tag(CaptureAnnotationTool.mosaic)
-                Image(systemName: "textformat").tag(CaptureAnnotationTool.text)
+        let toolItems: [(CaptureAnnotationTool, JadeIconName, String)] = [
+            (.rectangle, .rectShape, localize("gallery.asset.tool.rect")),
+            (.arrow, .arrowDiagonal, localize("gallery.asset.tool.arrow")),
+            (.mosaic, .mosaic, localize("gallery.asset.tool.mosaic")),
+            (.text, .text, localize("gallery.asset.tool.text"))
+        ]
+
+        return HStack(spacing: 10) {
+            JadeIconGroup {
+                ForEach(toolItems, id: \.0) { tool, icon, label in
+                    JadeIconButton(
+                        icon: icon,
+                        title: label,
+                        selected: activeTool == tool,
+                        size: 31,
+                        standAlone: false
+                    ) {
+                        activeTool = tool
+                    }
+                }
             }
-            .pickerStyle(.segmented)
-            .frame(width: 180)
 
             if activeTool == .text {
-                TextField(localize("capture.annotate.textPlaceholder"), text: $textAnnotationInput)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 150)
+                JadeTextField(
+                    placeholder: localize("capture.annotate.textPlaceholder"),
+                    text: $textAnnotationInput,
+                    height: 31,
+                    radius: 10
+                )
+                .frame(width: 164)
             }
 
             HStack(spacing: 6) {
                 ForEach(palette, id: \.self) { hex in
+                    let isSelected = activeColorHex == hex
                     Button {
                         activeColorHex = hex
                     } label: {
-                        Circle()
-                            .fill(Color(
-                                red: Double((hex >> 16) & 0xFF) / 255.0,
-                                green: Double((hex >> 8) & 0xFF) / 255.0,
-                                blue: Double(hex & 0xFF) / 255.0
-                            ))
-                            .frame(width: 18, height: 18)
-                            .overlay(
-                                Circle().strokeBorder(
-                                    activeColorHex == hex ? WeaveColorToken.borderJadeFocus.color : WeaveColorToken.borderSoft.color,
-                                    lineWidth: activeColorHex == hex ? 2 : 1
-                                )
+                        ZStack {
+                            JadeStoneSurface(
+                                shape: Circle(),
+                                material: annotationSwatchMaterial(for: hex),
+                                elevation: isSelected ? 1.05 : 0.72
                             )
+                            .frame(width: 22, height: 22)
+                            if isSelected {
+                                Circle()
+                                    .strokeBorder(JadePalette.deep, lineWidth: 2)
+                                    .frame(width: 28, height: 28)
+                            }
+                        }
+                        .frame(width: 30, height: 30)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(JadePressableStyle(scale: 0.94))
+                    .jadeTooltip(annotationColorLabel(for: hex))
+                    .accessibilityLabel(annotationColorLabel(for: hex))
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
 
             Spacer()
 
-            Button {
-                _ = document.undo()
-            } label: {
-                Image(systemName: "arrow.uturn.backward")
-            }
-            .disabled(!document.canUndo)
-            .keyboardShortcut("z", modifiers: .command)
+            JadeIconGroup {
+                JadeIconButton(
+                    icon: .undo,
+                    title: localize("gallery.asset.annotation.undo"),
+                    size: 30,
+                    standAlone: false,
+                    shortcut: "⌘Z"
+                ) {
+                    _ = document.undo()
+                }
+                .disabled(!document.canUndo)
+                .keyboardShortcut("z", modifiers: .command)
 
-            Button {
-                _ = document.redo()
-            } label: {
-                Image(systemName: "arrow.uturn.forward")
+                JadeIconButton(
+                    icon: .redo,
+                    title: localize("gallery.asset.annotation.redo"),
+                    size: 30,
+                    standAlone: false,
+                    shortcut: "⇧⌘Z"
+                ) {
+                    _ = document.redo()
+                }
+                .disabled(!document.canRedo)
+                .keyboardShortcut("z", modifiers: [.shift, .command])
             }
-            .disabled(!document.canRedo)
-            .keyboardShortcut("z", modifiers: [.shift, .command])
+        }
+    }
+
+    private func annotationSwatchMaterial(for hex: UInt32) -> JadeMaterial {
+        switch hex {
+        case 0x67D0B1: .imperialEmerald
+        case 0xD94F3D: .cinnabarRed
+        case 0xE6A23C: .amberHoney
+        default: .muttonFatWhite
+        }
+    }
+
+    private func annotationColorLabel(for hex: UInt32) -> String {
+        switch hex {
+        case 0x67D0B1: localize("gallery.asset.color.jade")
+        case 0xD94F3D: localize("gallery.asset.color.red")
+        case 0xE6A23C: localize("gallery.asset.color.amber")
+        default: localize("gallery.asset.color.white")
         }
     }
 

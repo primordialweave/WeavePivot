@@ -226,14 +226,18 @@ struct JadeSelectionLozenge: View {
 
 private struct JadeSurfaceModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.jadeIconHovered) private var envHovered
 
     let tier: JadeSurfaceTier
     let radius: CGFloat
     let selected: Bool
     let hovered: Bool
+    let filigree: Bool
+    let skipTopLeftCornerFiligree: Bool
 
     private var flat: Bool {
         forceOpaqueFallback || reduceTransparency || contrast == .increased
@@ -246,7 +250,26 @@ private struct JadeSurfaceModifier: ViewModifier {
 
         switch tier {
         case .floatingGlass:
-            content.nativeJadeGlass(in: shape, tint: JadePalette.milky.opacity(0.46), interactive: false)
+            let glassSurface = content
+                .nativeJadeGlass(in: shape, tint: JadePalette.milky.opacity(0.24), interactive: false)
+                .overlay {
+                    if filigree {
+                        JadeFiligreeBorder(
+                            tier: .floatingGlass,
+                            radius: radius,
+                            selected: selected,
+                            hovered: hovered,
+                            skipTopLeftCornerFlourish: skipTopLeftCornerFiligree
+                        )
+                        .clipShape(shape)
+                    }
+                }
+            if flat {
+                glassSurface
+                    .shadow(color: JadePalette.deep.opacity(0.10), radius: 8, y: 3)
+            } else {
+                glassSurface
+            }
 
         case .shell:
             content
@@ -270,10 +293,23 @@ private struct JadeSurfaceModifier: ViewModifier {
                     .shadow(color: JadePalette.deep.opacity(flat ? 0 : 0.06), radius: 2, y: 1)
                 }
                 .overlay {
-                    bevelStroke(shape: shape, highlighted: false, accentSpec: accentSpec)
+                    ZStack {
+                        bevelStroke(shape: shape, highlighted: false, accentSpec: accentSpec)
+                        if filigree {
+                            JadeFiligreeBorder(
+                                tier: .shell,
+                                radius: radius,
+                                selected: selected,
+                                hovered: hovered,
+                                skipTopLeftCornerFlourish: skipTopLeftCornerFiligree
+                            )
+                            .clipShape(shape)
+                        }
+                    }
                 }
 
         case .card:
+            let activeHover = hovered || envHovered
             content
                 .background {
                     ZStack {
@@ -285,8 +321,8 @@ private struct JadeSurfaceModifier: ViewModifier {
                                         softSpec.body.opacity(flat ? 0.45 : 0.36)
                                     ]
                                     : [
-                                        JadeMaterial.muttonFatWhite.spec.crown.opacity(flat ? 1.0 : (hovered ? 0.99 : 0.95)),
-                                        JadeMaterial.muttonFatWhite.spec.body.opacity(flat ? 1.0 : (hovered ? 0.94 : 0.88))
+                                        JadeMaterial.muttonFatWhite.spec.crown.opacity(flat ? 1.0 : (activeHover ? 0.99 : 0.95)),
+                                        JadeMaterial.muttonFatWhite.spec.body.opacity(flat ? 1.0 : (activeHover ? 0.94 : 0.88))
                                     ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
@@ -324,9 +360,9 @@ private struct JadeSurfaceModifier: ViewModifier {
                     }
                     .shadow(
                         color: (selected ? accentSpec.castShadow : JadePalette.deep)
-                            .opacity(flat ? 0.08 : (selected ? 0.24 : (hovered ? 0.16 : 0.12))),
-                        radius: selected ? 9.5 : (hovered ? 7.5 : 5.5),
-                        y: selected ? 4 : (hovered ? 3.2 : 2.5)
+                            .opacity(flat ? 0.08 : (selected ? 0.24 : (activeHover ? 0.17 : 0.12))),
+                        radius: selected ? 9.5 : (activeHover ? 8.0 : 5.5),
+                        y: selected ? 4 : (activeHover ? 3.4 : 2.5)
                     )
                     .shadow(
                         color: JadePalette.deep.opacity(flat ? 0 : 0.06),
@@ -335,8 +371,22 @@ private struct JadeSurfaceModifier: ViewModifier {
                     )
                 }
                 .overlay {
-                    bevelStroke(shape: shape, highlighted: selected, accentSpec: accentSpec)
+                    ZStack {
+                        bevelStroke(shape: shape, highlighted: selected, accentSpec: accentSpec)
+                        if filigree {
+                            JadeFiligreeBorder(
+                                tier: .card,
+                                radius: radius,
+                                selected: selected,
+                                hovered: activeHover,
+                                skipTopLeftCornerFlourish: skipTopLeftCornerFiligree
+                            )
+                            .clipShape(shape)
+                        }
+                    }
                 }
+                .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: activeHover)
+                .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: selected)
 
         case .inset:
             content
@@ -354,16 +404,28 @@ private struct JadeSurfaceModifier: ViewModifier {
                     )
                 }
                 .overlay {
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: flat
-                                ? [JadePalette.deep.opacity(0.35), JadePalette.deep.opacity(0.35)]
-                                : [JadePalette.deep.opacity(0.14), .white.opacity(0.88)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.9
-                    )
+                    ZStack {
+                        shape.strokeBorder(
+                            LinearGradient(
+                                colors: flat
+                                    ? [JadePalette.deep.opacity(0.35), JadePalette.deep.opacity(0.35)]
+                                    : [JadePalette.deep.opacity(0.14), .white.opacity(0.88)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.9
+                        )
+                        if filigree {
+                            JadeFiligreeBorder(
+                                tier: .inset,
+                                radius: radius,
+                                selected: selected,
+                                hovered: hovered,
+                                skipTopLeftCornerFlourish: skipTopLeftCornerFiligree
+                            )
+                            .clipShape(shape)
+                        }
+                    }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 }
@@ -440,10 +502,9 @@ struct NativeJadeGlass<Surface: InsettableShape>: ViewModifier {
         } else {
             let finish = interactive ? Glass.regular.interactive() : Glass.regular
             content
-                .background(tint, in: shape)
                 .glassEffect(finish, in: shape)
                 .overlay {
-                    shape.strokeBorder(.white.opacity(0.68), lineWidth: 0.85)
+                    shape.strokeBorder(.white.opacity(0.72), lineWidth: 0.9)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -464,24 +525,368 @@ struct JadePressableStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed && !reduceMotion ? scale : 1.0)
             .brightness(configuration.isPressed ? -0.02 : 0)
             .opacity(isEnabled ? 1.0 : 0.48)
-            .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: configuration.isPressed)
+            .animation(
+                JadeMotion.resolve(
+                    configuration.isPressed
+                        ? .timingCurve(0.23, 1.0, 0.32, 1.0, duration: 0.11)
+                        : JadeMotion.interactive,
+                    reduceMotion: reduceMotion
+                ),
+                value: configuration.isPressed
+            )
+            .focusEffectDisabled()
+    }
+}
+
+// MARK: - Custom Jade Keyboard Focus Ring (Replaces System Blue NSFocusRing)
+
+/// Suppresses the default macOS blue system focus halo and draws a refined
+/// Liquid Celadon Jade focus ring matching the control's exact shape.
+struct JadeFocusRingModifier<Surface: InsettableShape>: ViewModifier {
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let isFocused: Bool
+    let shape: Surface
+    var outset: CGFloat = 2
+
+    func body(content: Content) -> some View {
+        let highContrast = contrast == .increased
+        let strokeColor = highContrast ? JadePalette.deep : accentMaterial.spec.body.opacity(0.90)
+        content
+            .focusEffectDisabled()
+            .overlay {
+                if isFocused {
+                    shape
+                        .strokeBorder(strokeColor, lineWidth: highContrast ? 2.2 : 1.8)
+                        .shadow(
+                            color: highContrast ? .clear : accentMaterial.spec.body.opacity(0.28),
+                            radius: 3.5
+                        )
+                        .padding(-outset)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isFocused)
+    }
+}
+
+// MARK: - Song-Dynasty Celadon Filigree Surface Border (`宋式青玉嵌丝边饰`)
+
+/// Tier- and geometry-aware vector filigree motif etched directly onto `.floatingGlass`, `.shell`,
+/// `.card`, and sizable `.inset` surfaces: double jade hairline, corner scroll arcs with inset
+/// jade diamond pins, top/bottom endless-weave knots (`盘长织结`), and mid-edge vertical weave nodes.
+struct JadeFiligreeBorder: View {
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
+
+    let tier: JadeSurfaceTier
+    let radius: CGFloat
+    var selected: Bool = false
+    var hovered: Bool = false
+    var skipTopLeftCornerFlourish: Bool = false
+
+    private var flat: Bool {
+        forceOpaqueFallback || reduceTransparency || contrast == .increased
+    }
+
+    var body: some View {
+        let spec = accentMaterial.spec
+        let deepInk = spec.deepEdge
+        let midJade = spec.body
+        let crownJade = spec.crown
+        let cornerRadius = radius
+        let activeTier = tier
+        let isSelected = selected
+        let isHovered = hovered
+        let skipTopLeft = skipTopLeftCornerFlourish
+        let isFlat = flat
+
+        Canvas { ctx, size in
+            let w = size.width
+            let h = size.height
+
+            // Compact inset wells (`JadeTextField`, `JadeSegmentedControl`, `JadeIconGroup`) stay crisp without filigree.
+            if activeTier == .inset {
+                guard w >= 150, h >= 104 else { return }
+            } else {
+                guard w >= 68, h >= 44 else { return }
+            }
+
+            let inset: CGFloat = switch activeTier {
+            case .floatingGlass: min(w, h) >= 56 ? 4.5 : 3.0
+            case .shell: 4.0
+            case .card: 3.2
+            case .inset: 3.5
+            }
+            let innerRect = CGRect(x: inset, y: inset, width: w - inset * 2, height: h - inset * 2)
+            guard innerRect.width > 16, innerRect.height > 16 else { return }
+            let innerR = max(5, cornerRadius - inset)
+
+            // Reduce Transparency / Increased Contrast: quiet crisp inner hairline on outer structural tiers only.
+            if isFlat {
+                if activeTier == .floatingGlass || activeTier == .shell {
+                    let framePath = Path(roundedRect: innerRect, cornerRadius: innerR, style: .continuous)
+                    ctx.stroke(framePath, with: .color(deepInk.opacity(0.24)), style: StrokeStyle(lineWidth: 0.85))
+                }
+                return
+            }
+
+            let emphasisBoost: Double = isSelected ? 1.45 : (isHovered ? 1.20 : 1.0)
+            let edgeOpacity: Double = switch activeTier {
+            case .floatingGlass: 0.28
+            case .shell: 0.22
+            case .card: min(0.38, 0.19 * emphasisBoost)
+            case .inset: 0.16
+            }
+            let midOpacity: Double = switch activeTier {
+            case .floatingGlass: 0.09
+            case .shell: 0.07
+            case .card: min(0.16, 0.065 * emphasisBoost)
+            case .inset: 0.05
+            }
+            let lineWidth: CGFloat = switch activeTier {
+            case .floatingGlass: 0.80
+            case .shell: 0.75
+            case .card: isSelected ? 0.80 : 0.70
+            case .inset: 0.65
+            }
+
+            // 1. Etched inner celadon filigree hairline tracing the rounded perimeter
+            let framePath = Path(roundedRect: innerRect, cornerRadius: innerR, style: .continuous)
+            ctx.stroke(
+                framePath,
+                with: .linearGradient(
+                    Gradient(stops: [
+                        .init(color: midJade.opacity(edgeOpacity), location: 0.0),
+                        .init(color: deepInk.opacity(midOpacity * 1.35), location: 0.22),
+                        .init(color: deepInk.opacity(midOpacity), location: 0.50),
+                        .init(color: deepInk.opacity(midOpacity * 1.45), location: 0.78),
+                        .init(color: midJade.opacity(edgeOpacity * 1.05), location: 1.0)
+                    ]),
+                    startPoint: CGPoint(x: 0, y: 0),
+                    endPoint: CGPoint(x: w, y: h)
+                ),
+                style: StrokeStyle(lineWidth: lineWidth)
+            )
+
+            // 2. Four-corner filigree double-arc + inset jade diamond pin
+            let cornerGap: CGFloat = switch activeTier {
+            case .floatingGlass: 3.5
+            case .shell: 3.2
+            case .card: 2.8
+            case .inset: 2.8
+            }
+            let cornerOffset = inset + cornerGap
+            let cornerR = max(5, cornerRadius - cornerOffset)
+            let showCorners: Bool = switch activeTier {
+            case .floatingGlass: w >= 88 && h >= 50
+            case .shell: w >= 110 && h >= 72
+            case .card: w >= 96 && h >= 52
+            case .inset: w >= 160 && h >= 110
+            }
+
+            if showCorners {
+                let arcOpacity: Double = switch activeTier {
+                case .floatingGlass: 0.34
+                case .shell: 0.26
+                case .card: min(0.42, 0.24 * emphasisBoost)
+                case .inset: 0.18
+                }
+                let beadRadius: CGFloat = switch activeTier {
+                case .floatingGlass: 1.65
+                case .shell: 1.45
+                case .card: 1.30
+                case .inset: 1.10
+                }
+                let arcStyle = StrokeStyle(lineWidth: activeTier == .floatingGlass ? 0.95 : 0.82, lineCap: .round)
+
+                func drawCornerFlourish(cx: CGFloat, cy: CGFloat, startDeg: Double, endDeg: Double, diagX: CGFloat, diagY: CGFloat) {
+                    var arc = Path()
+                    arc.addArc(
+                        center: CGPoint(x: cx, y: cy),
+                        radius: cornerR,
+                        startAngle: .degrees(startDeg),
+                        endAngle: .degrees(endDeg),
+                        clockwise: false
+                    )
+                    ctx.stroke(arc, with: .color(midJade.opacity(arcOpacity)), style: arcStyle)
+
+                    guard activeTier != .inset else { return }
+                    let midDist = cornerR + cornerGap * 0.5
+                    let bx = cx + diagX * midDist * 0.7071
+                    let by = cy + diagY * midDist * 0.7071
+                    var bead = Path()
+                    bead.move(to: CGPoint(x: bx, y: by - beadRadius))
+                    bead.addLine(to: CGPoint(x: bx + beadRadius, y: by))
+                    bead.addLine(to: CGPoint(x: bx, y: by + beadRadius))
+                    bead.addLine(to: CGPoint(x: bx - beadRadius, y: by))
+                    bead.closeSubpath()
+                    ctx.fill(bead, with: .color(midJade.opacity(arcOpacity * 1.28)))
+                }
+
+                if !skipTopLeft {
+                    drawCornerFlourish(cx: cornerOffset + cornerR, cy: cornerOffset + cornerR, startDeg: 186, endDeg: 264, diagX: -1, diagY: -1)
+                }
+                drawCornerFlourish(cx: w - cornerOffset - cornerR, cy: cornerOffset + cornerR, startDeg: 276, endDeg: 354, diagX: 1, diagY: -1)
+                drawCornerFlourish(cx: w - cornerOffset - cornerR, cy: h - cornerOffset - cornerR, startDeg: 6, endDeg: 84, diagX: 1, diagY: 1)
+                drawCornerFlourish(cx: cornerOffset + cornerR, cy: h - cornerOffset - cornerR, startDeg: 96, endDeg: 174, diagX: -1, diagY: 1)
+            }
+
+            // 3. Top-center & Bottom-center Endless-Weave Finials (`盘长织结印`)
+            let showHorizontalKnots: Bool = switch activeTier {
+            case .floatingGlass: w >= 124 && h >= 44
+            case .shell: w >= 156 && h >= 116
+            case .card: w >= 184 && h >= 104
+            case .inset: false
+            }
+
+            if showHorizontalKnots {
+                let knotHalfW: CGFloat = activeTier == .card ? 8.8 : 10.5
+                let knotHalfH: CGFloat = activeTier == .card ? 2.3 : 2.8
+                let knotOpacity: Double = switch activeTier {
+                case .floatingGlass: 0.44
+                case .shell: 0.34
+                case .card: min(0.46, 0.30 * emphasisBoost)
+                case .inset: 0.0
+                }
+                let wingStart = knotHalfW + 9.0
+                let wingEnd = min(w * 0.24, knotHalfW + 21.0)
+
+                func drawHorizontalWeaveKnot(y: CGFloat) {
+                    let mx = w / 2
+                    var outer = Path()
+                    outer.move(to: CGPoint(x: mx - knotHalfW, y: y))
+                    outer.addLine(to: CGPoint(x: mx, y: y - knotHalfH))
+                    outer.addLine(to: CGPoint(x: mx + knotHalfW, y: y))
+                    outer.addLine(to: CGPoint(x: mx, y: y + knotHalfH))
+                    outer.closeSubpath()
+                    ctx.fill(outer, with: .color(.white.opacity(0.62)))
+                    ctx.stroke(outer, with: .color(midJade.opacity(knotOpacity)), style: StrokeStyle(lineWidth: 0.85, lineJoin: .round))
+
+                    var core = Path()
+                    let cw = knotHalfW * 0.28
+                    let ch = knotHalfH * 0.48
+                    core.move(to: CGPoint(x: mx - cw, y: y))
+                    core.addLine(to: CGPoint(x: mx, y: y - ch))
+                    core.addLine(to: CGPoint(x: mx + cw, y: y))
+                    core.addLine(to: CGPoint(x: mx, y: y + ch))
+                    core.closeSubpath()
+                    ctx.fill(core, with: .color(midJade.opacity(knotOpacity * 1.15)))
+
+                    let beadOffset = knotHalfW + 4.8
+                    let beadR: CGFloat = activeTier == .card ? 1.0 : 1.18
+                    for dir in [-1.0, 1.0] {
+                        let bx = mx + CGFloat(dir) * beadOffset
+                        ctx.fill(
+                            Path(ellipseIn: CGRect(x: bx - beadR, y: y - beadR, width: beadR * 2, height: beadR * 2)),
+                            with: .color(midJade.opacity(knotOpacity * 0.86))
+                        )
+                        if wingEnd > wingStart + 3 {
+                            var wing = Path()
+                            wing.move(to: CGPoint(x: mx + CGFloat(dir) * wingStart, y: y))
+                            wing.addLine(to: CGPoint(x: mx + CGFloat(dir) * wingEnd, y: y))
+                            ctx.stroke(wing, with: .color(crownJade.opacity(knotOpacity * 0.82)), style: StrokeStyle(lineWidth: 0.85, lineCap: .round))
+                        }
+                    }
+                }
+                drawHorizontalWeaveKnot(y: inset)
+                drawHorizontalWeaveKnot(y: h - inset)
+            }
+
+            // 4. Left & Right Mid-Edge Vertical Warp-Weft Nodes (`左右织纬菱节`)
+            let showVerticalNodes: Bool = switch activeTier {
+            case .floatingGlass: h >= 220
+            case .shell: h >= 260
+            case .card: h >= 240
+            case .inset: false
+            }
+
+            if showVerticalNodes {
+                let nodeOpacity: Double = switch activeTier {
+                case .floatingGlass: 0.40
+                case .shell: 0.30
+                case .card: min(0.42, 0.28 * emphasisBoost)
+                case .inset: 0.0
+                }
+                func drawVerticalWeaveNode(x: CGFloat) {
+                    let my = h / 2
+                    var diamond = Path()
+                    diamond.move(to: CGPoint(x: x, y: my - 7.8))
+                    diamond.addLine(to: CGPoint(x: x + 2.3, y: my))
+                    diamond.addLine(to: CGPoint(x: x, y: my + 7.8))
+                    diamond.addLine(to: CGPoint(x: x - 2.3, y: my))
+                    diamond.closeSubpath()
+                    ctx.fill(diamond, with: .color(.white.opacity(0.60)))
+                    ctx.stroke(diamond, with: .color(midJade.opacity(nodeOpacity)), style: StrokeStyle(lineWidth: 0.82, lineJoin: .round))
+
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: x - 1.05, y: my - 1.05, width: 2.1, height: 2.1)),
+                        with: .color(midJade.opacity(nodeOpacity * 1.15))
+                    )
+                    for dir in [-1.0, 1.0] {
+                        let by = my + CGFloat(dir) * 12.4
+                        ctx.fill(
+                            Path(ellipseIn: CGRect(x: x - 1.0, y: by - 1.0, width: 2.0, height: 2.0)),
+                            with: .color(midJade.opacity(nodeOpacity * 0.80))
+                        )
+                    }
+                }
+                drawVerticalWeaveNode(x: inset)
+                drawVerticalWeaveNode(x: w - inset)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
 // MARK: - View Extensions
 
 extension View {
+    func jadeFocusRing<Surface: InsettableShape>(
+        _ isFocused: Bool,
+        in shape: Surface,
+        outset: CGFloat = 2
+    ) -> some View {
+        modifier(JadeFocusRingModifier(isFocused: isFocused, shape: shape, outset: outset))
+    }
+
     func jadeSurface(
         _ tier: JadeSurfaceTier,
         radius: CGFloat = 19,
         selected: Bool = false,
-        hovered: Bool = false
+        hovered: Bool = false,
+        filigree: Bool = true,
+        skipTopLeftCornerFiligree: Bool = false
     ) -> some View {
-        modifier(JadeSurfaceModifier(tier: tier, radius: radius, selected: selected, hovered: hovered))
+        modifier(
+            JadeSurfaceModifier(
+                tier: tier,
+                radius: radius,
+                selected: selected,
+                hovered: hovered,
+                filigree: filigree,
+                skipTopLeftCornerFiligree: skipTopLeftCornerFiligree
+            )
+        )
     }
 
     func jadePanel(radius: CGFloat = 19, strong: Bool = false, selected: Bool = false) -> some View {
-        modifier(JadeSurfaceModifier(tier: strong ? .card : .shell, radius: radius, selected: selected, hovered: false))
+        modifier(
+            JadeSurfaceModifier(
+                tier: strong ? .card : .shell,
+                radius: radius,
+                selected: selected,
+                hovered: false,
+                filigree: true,
+                skipTopLeftCornerFiligree: false
+            )
+        )
     }
 
     func nativeJadeGlass<Surface: InsettableShape>(

@@ -10,6 +10,7 @@ public enum FlowWorkspaceMode: String, CaseIterable, Hashable, Sendable {
 /// rendered in the unified 3-column Jade layout (`15.6% / .infinity / 26.4%`).
 public struct FlowHubView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var workflowListNamespace
     @Bindable var runner: FlowPresetRunner
     @Bindable var orchestrator: WorkflowOrchestrator
     let localize: (String) -> String
@@ -61,7 +62,11 @@ public struct FlowHubView: View {
                 titles: [localize("flow.mode.studio"), localize("flow.mode.presets")],
                 selection: Binding(
                     get: { workspaceMode == .studio ? 0 : 1 },
-                    set: { workspaceMode = $0 == 0 ? .studio : .presets }
+                    set: { next in
+                        withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
+                            workspaceMode = next == 0 ? .studio : .presets
+                        }
+                    }
                 ),
                 style: .gem,
                 height: 36,
@@ -80,10 +85,14 @@ public struct FlowHubView: View {
                                 radius: 11,
                                 fontSize: 14.5,
                                 horizontalPadding: 8,
-                                spacing: 7
+                                spacing: 7,
+                                selectionNamespace: workflowListNamespace,
+                                selectionMatchID: "flow-workflow-selection"
                             ) {
-                                orchestrator.selectedWorkflowID = workflow.id
-                                workspaceMode = .studio
+                                withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                                    orchestrator.selectedWorkflowID = workflow.id
+                                    workspaceMode = .studio
+                                }
                             } leading: {
                                 JadeIcon(
                                     name: .flow,
@@ -143,8 +152,10 @@ public struct FlowHubView: View {
     private func presetQuickCard(id: FlowPresetID, icon: JadeIconName, title: String) -> some View {
         let isSelected = workspaceMode == .presets && runner.selectedPreset == id
         return Button {
-            runner.selectedPreset = id
-            workspaceMode = .presets
+            withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
+                runner.selectedPreset = id
+                workspaceMode = .presets
+            }
         } label: {
             HStack(spacing: 8) {
                 JadeGlyph(icon, size: 34)
@@ -168,24 +179,31 @@ public struct FlowHubView: View {
     // MARK: - Center Canvas Column (`.infinity`)
 
     private var canvasColumn: some View {
-        VStack(spacing: 10) {
+        ZStack {
             if workspaceMode == .studio {
-                studioBar
-                studioCanvas
-            } else {
-                presetsBar
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        presetsContent
-                    }
-                    .padding(4)
+                VStack(spacing: 10) {
+                    studioBar
+                    studioCanvas
                 }
-                .scrollIndicators(.hidden)
+                .transition(reduceMotion ? .identity : .opacity)
+            } else {
+                VStack(spacing: 10) {
+                    presetsBar
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            presetsContent
+                        }
+                        .padding(4)
+                    }
+                    .scrollIndicators(.hidden)
+                }
+                .transition(reduceMotion ? .identity : .opacity)
             }
         }
         .padding(10)
         .frame(maxHeight: .infinity, alignment: .top)
         .jadeSurface(.shell, radius: 22)
+        .animation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion), value: workspaceMode)
     }
 
     private var studioBar: some View {
@@ -193,16 +211,17 @@ public struct FlowHubView: View {
         return HStack(spacing: 8) {
             JadeGlyph(.flow, size: 38)
 
-            TextField(
-                localize("flow.studio.namePlaceholder"),
+            JadeTextField(
+                placeholder: localize("flow.studio.namePlaceholder"),
                 text: Binding(
                     get: { orchestrator.selectedWorkflow?.name ?? "" },
                     set: { next in
                         orchestrator.mutateSelectedWorkflow { $0.name = next }
                     }
-                )
+                ),
+                height: 32,
+                radius: 10
             )
-            .textFieldStyle(.roundedBorder)
             .frame(maxWidth: 210)
 
             if stagedCount > 0 {
@@ -222,7 +241,7 @@ public struct FlowHubView: View {
             }
 
             if orchestrator.activeRun != nil {
-                JadePill(localize("component.action.cancel"), icon: .power, emphasis: .regular, height: 38, horizontalPadding: 14) {
+                JadePill(localize("component.action.cancel"), icon: .stop, emphasis: .regular, height: 38, horizontalPadding: 14) {
                     Task { await orchestrator.cancelActiveRun() }
                 }
             } else {
@@ -259,7 +278,7 @@ public struct FlowHubView: View {
                 VStack(spacing: 0) {
                     if let firstIssue = orchestrator.validationIssues.first {
                         HStack(spacing: 8) {
-                            JadeIcon(name: .info, size: 18, style: .relief, material: .amberHoney)
+                            JadeIcon(name: .warning, size: 18, style: .relief, material: .amberHoney)
                             Text(localize(firstIssue.localizationKey))
                                 .font(JadeTypography.caption)
                                 .foregroundStyle(JadePalette.ink)
@@ -328,8 +347,10 @@ public struct FlowHubView: View {
             .toggleStyle(.jadeCheckbox)
 
             Button {
-                orchestrator.selectedStepID = step.id
-                inspectorTab = 0
+                withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                    orchestrator.selectedStepID = step.id
+                    inspectorTab = 0
+                }
             } label: {
                 HStack(spacing: 12) {
                     JadeGlyph(icon(for: step.kind), size: 46)
@@ -360,18 +381,24 @@ public struct FlowHubView: View {
             .accessibilityAddTraits(isSelected ? .isSelected : [])
 
             JadeIconGroup {
-                JadeIconButton(icon: .arrowLeft, title: localize("a11y.step.moveUp"), size: 28, standAlone: false) {
-                    orchestrator.mutateSelectedWorkflow { _ = $0.moveStepUp(id: step.id) }
+                JadeIconButton(icon: .arrowUp, title: localize("a11y.step.moveUp"), size: 28, standAlone: false) {
+                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                        orchestrator.mutateSelectedWorkflow { _ = $0.moveStepUp(id: step.id) }
+                    }
                 }
                 .disabled(index == 0)
 
-                JadeIconButton(icon: .arrowRight, title: localize("a11y.step.moveDown"), size: 28, standAlone: false) {
-                    orchestrator.mutateSelectedWorkflow { _ = $0.moveStepDown(id: step.id) }
+                JadeIconButton(icon: .arrowDown, title: localize("a11y.step.moveDown"), size: 28, standAlone: false) {
+                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                        orchestrator.mutateSelectedWorkflow { _ = $0.moveStepDown(id: step.id) }
+                    }
                 }
                 .disabled(index + 1 >= totalCount)
 
                 JadeIconButton(icon: .trash, title: localize("a11y.step.remove"), size: 28, standAlone: false) {
-                    orchestrator.mutateSelectedWorkflow { _ = $0.removeStep(id: step.id) }
+                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                        orchestrator.mutateSelectedWorkflow { _ = $0.removeStep(id: step.id) }
+                    }
                 }
                 .disabled(totalCount <= 1)
             }
@@ -393,9 +420,17 @@ public struct FlowHubView: View {
     }
 
     private var addStepMenu: some View {
-        Menu {
-            ForEach(WorkflowStepTemplate.allCases) { template in
-                Button(localize(template.localizationKey)) {
+        JadeCommandMenu(
+            title: localize("flow.studio.action.addStep"),
+            icon: .plus,
+            height: 36
+        ) {
+            WorkflowStepTemplate.allCases.map { template in
+                JadeMenuEntry.item(
+                    localize(template.localizationKey),
+                    id: "flow.step.\(template.id)",
+                    icon: .flow
+                ) {
                     if reduceMotion {
                         orchestrator.appendStep(template: template)
                     } else {
@@ -405,21 +440,7 @@ public struct FlowHubView: View {
                     }
                 }
             }
-        } label: {
-            HStack(spacing: 7) {
-                JadeIcon(name: .plus, size: 17, style: .duoJade)
-                Text(localize("flow.studio.action.addStep"))
-                    .font(JadeTypography.control)
-                    .foregroundStyle(JadePalette.ink)
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 36)
-            .background {
-                JadeStoneSurface(shape: Capsule(), material: .muttonFatWhite, elevation: 0.72)
-            }
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
         .fixedSize()
     }
 
@@ -428,7 +449,7 @@ public struct FlowHubView: View {
     private var presetsBar: some View {
         let stagedCount = runner.stagedAssetIDs.count
         return HStack(spacing: 10) {
-            JadeGlyph(.regexSparkles, size: 38)
+            JadeGlyph(.presets, size: 38)
             Text(localize("flow.mode.presets"))
                 .font(JadeTypography.panelTitle)
                 .accessibilityAddTraits(.isHeader)
@@ -621,7 +642,7 @@ public struct FlowHubView: View {
         VStack(spacing: 12) {
             JadeSegmentedControl(
                 titles: [localize("flow.studio.inspector.title"), localize("flow.studio.history.title")],
-                icons: ["slider.horizontal.3", "clock"],
+                jadeIcons: [.sliders, .clock],
                 selection: $inspectorTab,
                 style: .gem,
                 height: 37,
@@ -642,7 +663,7 @@ public struct FlowHubView: View {
 
                             stepParametersInspector(step: step)
 
-                            Divider().overlay(JadePalette.divider.opacity(0.14))
+                            JadeDivider(opacity: 0.14)
 
                             HStack {
                                 Text(localize("flow.studio.inspector.timeout"))
@@ -717,6 +738,8 @@ public struct FlowHubView: View {
             .scrollIndicators(.hidden)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .jadeSurface(.card, radius: 18)
+            .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: inspectorTab)
+            .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: orchestrator.selectedStep?.id)
         }
         .padding(12)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -849,28 +872,29 @@ public struct FlowHubView: View {
 
         case .renamePattern(let template):
             VStack(alignment: .leading, spacing: 8) {
-                TextField(
-                    "weave_{date}_{index}",
+                JadeTextField(
+                    placeholder: "weave_{date}_{index}",
                     text: Binding(
                         get: { template },
                         set: { updateStepKind(step, to: .renamePattern(template: $0)) }
-                    )
+                    ),
+                    monospaced: true,
+                    height: 32
                 )
-                .textFieldStyle(.roundedBorder)
                 Text(WorkflowFilenameFormatter.format(template: template, originalStem: "asset", fileExtension: "png", oneBasedIndex: 1) + ".png")
                     .font(JadeTypography.caption.monospacedDigit())
                     .foregroundStyle(JadePalette.muted)
             }
 
         case .bundleZip(let archiveBaseName):
-            TextField(
-                "WeavePivot-Workflow",
+            JadeTextField(
+                placeholder: "WeavePivot-Workflow",
                 text: Binding(
                     get: { archiveBaseName },
                     set: { updateStepKind(step, to: .bundleZip(archiveBaseName: $0)) }
-                )
+                ),
+                height: 32
             )
-            .textFieldStyle(.roundedBorder)
 
         case .deliverOutput(let copyText, let saveDesk, let exportDir):
             VStack(alignment: .leading, spacing: 8) {
@@ -889,7 +913,7 @@ public struct FlowHubView: View {
                 .font(JadeTypography.label)
 
                 HStack(spacing: 6) {
-                    JadePill(localize("flow.studio.param.chooseFolder"), icon: .files, emphasis: .soft, height: 32, horizontalPadding: 10) {
+                    JadePill(localize("flow.studio.param.chooseFolder"), icon: .folderOpen, emphasis: .soft, height: 32, horizontalPadding: 10) {
                         presentDirectoryPicker { selectedPath in
                             updateStepKind(step, to: .deliverOutput(copyTextToPasteboard: copyText, saveToDesk: saveDesk, exportDirectoryPath: selectedPath))
                         }
@@ -899,7 +923,7 @@ public struct FlowHubView: View {
                             .font(JadeTypography.caption)
                             .foregroundStyle(JadePalette.muted)
                             .lineLimit(1)
-                        JadeIconButton(icon: .trash, title: localize("a11y.folder.clear"), size: 26) {
+                        JadeIconButton(icon: .xmark, title: localize("a11y.folder.clear"), size: 26) {
                             updateStepKind(step, to: .deliverOutput(copyTextToPasteboard: copyText, saveToDesk: saveDesk, exportDirectoryPath: nil))
                         }
                     }

@@ -27,30 +27,54 @@ struct JadeScopeCheckbox<ID: Hashable>: View {
     let scope: Set<ID>
     @Binding var selection: Set<ID>
     @Environment(\.jadeAccentMaterial) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
     private var state: JadeSelectionScope.State { JadeSelectionScope.state(scope, selected: selection) }
 
     var body: some View {
         Button {
-            selection = JadeSelectionScope.toggled(scope, selected: selection)
+            withAnimation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion)) {
+                selection = JadeSelectionScope.toggled(scope, selected: selection)
+            }
         } label: {
             HStack(spacing: 9) {
                 ZStack {
-                    let shape = RoundedRectangle(cornerRadius: 6)
+                    let shape = RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                     if state == .empty {
-                        shape.fill(JadePalette.pearl).overlay { shape.strokeBorder(JadePalette.muted, lineWidth: 1) }
+                        shape
+                            .fill(
+                                JadePalette.milky
+                                    .shadow(.inner(color: JadePalette.deep.opacity(0.18), radius: 2, x: 0, y: 1.5))
+                            )
+                            .overlay {
+                                shape.strokeBorder(JadePalette.deep.opacity(isHovered ? 0.52 : 0.32), lineWidth: 1)
+                            }
                     } else {
-                        JadeGemSurface(shape: shape)
+                        JadeGemSurface(shape: shape, hovered: isHovered)
                         if state == .mixed {
-                            Capsule().fill(accent.spec.foreground).frame(width: 11, height: 2)
+                            Capsule()
+                                .fill(accent.spec.foreground)
+                                .frame(width: 11.5, height: 2.4)
                         } else {
-                            JadeIcon(name: .check, size: 15, style: .engraved, monochromeColor: accent.spec.foreground)
+                            JadeIcon(
+                                name: .check,
+                                size: 15,
+                                style: .engraved,
+                                monochromeColor: accent.spec.foreground,
+                                strokeScale: 1.15
+                            )
                         }
                     }
-                }.frame(width: 22, height: 22)
+                }
+                .frame(width: 22, height: 22)
                 Text(title)
-            }.contentShape(Rectangle())
+                    .font(JadeTypography.controlCompact)
+                    .foregroundStyle(JadePalette.ink)
+            }
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(JadePressableStyle(scale: 0.98))
+        .onHover { isHovered = $0 }
         .disabled(scope.isEmpty)
         .accessibilityRepresentation {
             Toggle(sources: Array(scope).map { id in
@@ -68,24 +92,66 @@ struct JadeRadioChoices<ID: Hashable>: View {
     @Binding var selection: ID
     @FocusState private var focused: Bool
     @Environment(\.jadeAccentMaterial) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hoveredID: ID?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let isFocused = focused
+        VStack(alignment: .leading, spacing: 5) {
             ForEach(choices) { choice in
-                HStack(spacing: 8) {
+                let isSelected = choice.id == selection
+                let isHovered = hoveredID == choice.id && choice.enabled
+                HStack(spacing: 9) {
                     ZStack {
-                        Circle().strokeBorder(choice.id == selection ? accent.spec.deepEdge : JadePalette.muted, lineWidth: 1.3)
-                        if choice.id == selection { JadeGemSurface(shape: Circle()).padding(4) }
-                    }.frame(width: 18, height: 18)
-                    Text(choice.title).font(JadeTypography.controlCompact)
+                        if isSelected {
+                            JadeGemSurface(shape: Circle(), hovered: isHovered)
+                            Circle()
+                                .fill(accent.spec.foreground)
+                                .frame(width: 7.5, height: 7.5)
+                                .shadow(color: accent.spec.deepEdge.opacity(0.32), radius: 1, y: 0.5)
+                        } else {
+                            Circle()
+                                .fill(
+                                    JadePalette.milky
+                                        .shadow(.inner(color: JadePalette.deep.opacity(0.18), radius: 2, x: 0, y: 1.5))
+                                )
+                                .overlay {
+                                    Circle()
+                                        .strokeBorder(JadePalette.deep.opacity(isHovered ? 0.52 : 0.32), lineWidth: 1)
+                                }
+                        }
+                    }
+                    .frame(width: 20, height: 20)
+                    Text(choice.title)
+                        .font(JadeTypography.controlCompact)
+                        .foregroundStyle(JadePalette.ink)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background {
+                    if isHovered {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(JadePalette.celadonMist.opacity(0.55))
+                    }
                 }
                 .opacity(choice.enabled ? 1 : 0.48)
-                .contentShape(Rectangle())
-                .onTapGesture { if choice.enabled { selection = choice.id; focused = true } }
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .onHover { hovering in
+                    hoveredID = hovering ? choice.id : (hoveredID == choice.id ? nil : hoveredID)
+                }
+                .onTapGesture {
+                    guard choice.enabled else { return }
+                    withAnimation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion)) {
+                        selection = choice.id
+                    }
+                    focused = true
+                }
             }
         }
-        .padding(5)
+        .padding(4)
         .focusable().focused($focused)
+        .jadeFocusRing(isFocused, in: RoundedRectangle(cornerRadius: 10, style: .continuous), outset: 1)
         .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { key in
             let ids = choices.filter(\.enabled).map(\.id)
             guard !ids.isEmpty else { return .ignored }
@@ -129,72 +195,101 @@ struct JadeChoicePicker<ID: Hashable>: View {
     @State private var presented = false
     @State private var query = ""
     @State private var highlighted: ID?
+    @State private var isHovered = false
     @FocusState private var triggerFocused: Bool
     @State private var searchFocused = false
+    @Environment(\.jadeAccentMaterial) private var accent
     private var visible: [JadeChoice<ID>] {
         query.isEmpty ? choices : choices.filter { $0.title.localizedStandardContains(query) || $0.detail.localizedStandardContains(query) }
     }
 
     var body: some View {
         let selected = choices.first { $0.id == selection }
+        let isTriggerFocused = triggerFocused
         Button {
             query = ""
             highlighted = selection
             presented = true
         } label: {
-            HStack {
-                Text(selected?.title ?? placeholder).font(JadeTypography.controlCompact)
+            HStack(spacing: 6) {
+                Text(selected?.title ?? placeholder)
+                    .font(JadeTypography.controlCompact)
+                    .foregroundStyle(selected == nil ? JadePalette.muted : JadePalette.ink)
+                    .lineLimit(1)
                 if let selected, !selected.detail.isEmpty {
-                    Text(selected.detail).font(JadeTypography.caption).foregroundStyle(JadePalette.muted)
+                    Text(selected.detail)
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadePalette.muted)
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                JadeIcon(name: .chevronDown, size: 15, style: .engraved, monochromeColor: JadePalette.muted)
+                JadeIcon(name: .chevronDown, size: 14.5, style: .engraved, monochromeColor: JadePalette.muted, active: isHovered || presented)
             }
-            .padding(.horizontal, 13).frame(minHeight: 36)
-            .background { JadeStoneSurface(shape: Capsule(), material: .muttonFatWhite) }
+            .padding(.horizontal, 13)
+            .frame(minHeight: 35)
+            .background {
+                JadeStoneSurface(
+                    shape: Capsule(),
+                    material: .muttonFatWhite,
+                    hovered: isHovered || presented,
+                    elevation: 0.72
+                )
+            }
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain).focused($triggerFocused)
+        .buttonStyle(JadePressableStyle(scale: 0.98))
+        .onHover { isHovered = $0 }
+        .focused($triggerFocused)
+        .jadeFocusRing(isTriggerFocused, in: Capsule())
         .accessibilityLabel(label)
         .accessibilityValue([selected?.title, selected?.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
-        .popover(isPresented: $presented) {
+        .jadePopover(isPresented: $presented, edge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
                 if let searchLabel {
                     JadeSearchCapsule(hasQuery: !query.isEmpty, focused: searchFocused, clearLabel: clearLabel,
                                       shortcut: nil, clear: { query = "" }) {
                         JadeChoiceQueryEditor(query: $query, focused: $searchFocused, label: searchLabel,
                                               move: moveHighlight, submit: commitHighlighted, cancel: { presented = false })
-                    }.frame(width: 235)
+                    }.frame(width: 240)
                     if visible.isEmpty { Text(emptyLabel).font(JadeTypography.caption).foregroundStyle(JadePalette.muted) }
                 }
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 3) {
                             ForEach(visible) { choice in
-                                JadeSelectableRow(choice.title, selected: choice.id == highlighted, height: 36, action: {
+                                let isChosen = selection == choice.id
+                                JadeSelectableRow(choice.title, selected: choice.id == highlighted, height: 34, action: {
                                     choose(choice.id)
                                 }, leading: {
-                                    JadeIcon(name: selection == choice.id ? .checkCircle : .document, size: 19, style: .duoJade)
+                                    JadeIcon(
+                                        name: .check,
+                                        size: 14,
+                                        style: .engraved,
+                                        monochromeColor: accent.softSelectionSpec.foreground
+                                    )
+                                    .opacity(isChosen ? 1 : 0)
+                                    .frame(width: 16)
                                 }, trailing: {
                                     Text(choice.detail).font(WeaveTypography.caption.font).foregroundStyle(JadePalette.muted)
                                 })
                                 .disabled(!choice.enabled)
-                                .accessibilityAddTraits(choice.id == selection ? .isSelected : [])
+                                .accessibilityAddTraits(isChosen ? .isSelected : [])
                                 .id(choice.id)
                             }
                         }
                     }
-                    .frame(width: 235, height: min(210, CGFloat(visible.count) * 39))
+                    .frame(width: 240, height: min(210, CGFloat(visible.count) * 37))
                     .onChange(of: highlighted) { _, id in if let id { proxy.scrollTo(id) } }
                 }
                 if searchLabel != nil, selection != nil {
-                    JadePill(clearSelectionLabel ?? clearLabel, icon: JadeIconName.broom, emphasis: .regular, height: 29) {
+                    JadePill(clearSelectionLabel ?? clearLabel, icon: JadeIconName.xmark, emphasis: .regular, height: 29) {
                         selection = nil
                         presented = false
                     }
                 }
             }
             .padding(10)
+            .foregroundStyle(JadePalette.ink)
             .onMoveCommand { direction in
                 guard !searchFocused, direction == .down || direction == .up else { return }
                 moveHighlight(direction == .down ? 1 : -1)
@@ -299,33 +394,66 @@ struct JadeFoundationEditor: View {
     }
 
     var body: some View {
+        let isFocused = focused
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(JadeTypography.captionMedium).foregroundStyle(JadePalette.secondaryInk)
-            Group {
-                if readOnly {
-                    Text(verbatim: value).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                } else if multiline {
-                    TextEditor(text: $value).scrollContentBackground(.hidden).frame(minHeight: 54)
-                } else {
-                    TextField(placeholder, text: $value).textFieldStyle(.plain)
-                        .onSubmit { if validateValue() { onSubmit() } }
+            HStack(alignment: multiline ? .top : .center, spacing: 6) {
+                Group {
+                    if readOnly {
+                        Text(verbatim: value)
+                            .foregroundStyle(JadePalette.secondaryInk)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else if multiline {
+                        TextEditor(text: $value)
+                            .scrollContentBackground(.hidden)
+                            .frame(minHeight: 54)
+                    } else {
+                        TextField(placeholder, text: $value)
+                            .textFieldStyle(.plain)
+                            .onSubmit { if validateValue() { onSubmit() } }
+                    }
+                }
+                .accessibilityLabel(title)
+                .accessibilityHint(error ?? help)
+                .font(JadeTypography.controlCompact)
+                .focusEffectDisabled()
+                .focused($focused)
+
+                if error != nil, !multiline {
+                    JadeIcon(name: .errorCircle, size: 16, style: .relief, material: .cinnabarRed)
+                        .accessibilityHidden(true)
                 }
             }
-            .accessibilityLabel(title)
-            .accessibilityHint(error ?? help)
-            .font(JadeTypography.controlCompact).focused($focused)
-            .padding(.horizontal, 11).padding(.vertical, 7)
-            .frame(minHeight: 35).jadeSurface(.inset, radius: 11)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .frame(minHeight: 35)
+            .jadeSurface(.inset, radius: 11)
             .overlay {
-                if error != nil || focused {
-                    RoundedRectangle(cornerRadius: 11)
-                        .strokeBorder(error != nil ? JadeMaterial.cinnabarRed.spec.deepEdge : WeaveColorToken.borderJadeFocus.color, lineWidth: 1.5)
+                if error != nil || isFocused {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(
+                            error != nil ? JadeMaterial.cinnabarRed.spec.deepEdge : WeaveColorToken.borderJadeFocus.color,
+                            lineWidth: 1.5
+                        )
                         .allowsHitTesting(false)
                 }
             }
             .opacity(enabled ? 1 : 0.55)
-            if let error { Text(error).font(WeaveTypography.caption.font).foregroundStyle(JadeMaterial.cinnabarRed.spec.deepEdge) }
-            else if !help.isEmpty { Text(help).font(WeaveTypography.caption.font).foregroundStyle(JadePalette.muted) }
+            if let error {
+                HStack(spacing: 5) {
+                    if multiline {
+                        JadeIcon(name: .errorCircle, size: 14, style: .relief, material: .cinnabarRed)
+                    }
+                    Text(error)
+                        .font(WeaveTypography.caption.font)
+                        .foregroundStyle(JadeMaterial.cinnabarRed.spec.deepEdge)
+                }
+            } else if !help.isEmpty {
+                Text(help)
+                    .font(WeaveTypography.caption.font)
+                    .foregroundStyle(JadePalette.muted)
+            }
         }
         .onChange(of: focused) { was, now in if was && !now { _ = validateValue() } }
         .onChange(of: value) { _, _ in if error != nil && !Self.hasMarkedText { error = validate(value) } }
@@ -370,31 +498,79 @@ struct JadePreciseNumber: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text(label).font(JadeTypography.controlCompact)
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                Text(label)
+                    .font(JadeTypography.controlCompact)
+                    .foregroundStyle(JadePalette.ink)
                 Spacer(minLength: 4)
-                Button("−") { change(to: value - scale.step) }
-                    .font(JadeTypography.control).frame(width: 29, height: 29)
-                    .buttonStyle(.plain).jadeSurface(.inset, radius: 14)
-                    .accessibilityLabel(minusLabel)
+                HStack(spacing: 3) {
+                    JadeIconButton(icon: .minus, title: minusLabel, size: 28, standAlone: false) {
+                        change(to: value - scale.step)
+                    }
                     .disabled(value - scale.step < scale.range.lowerBound)
-                TextField("", text: $draft).textFieldStyle(.plain).monospacedDigit()
-                    .accessibilityLabel(label).accessibilityHint(invalidHint)
-                    .focused($focused).frame(width: 42).multilineTextAlignment(.trailing)
-                    .padding(6).jadeSurface(.inset, radius: 7)
-                    .onSubmit { commit() }
-                    .onExitCommand { draft = String(value); invalid = false; focused = false }
-                Text(unit)
-                JadeIconButton(icon: .plus, title: plusLabel) { change(to: value + scale.step) }
+
+                    HStack(spacing: 2) {
+                        TextField("", text: $draft)
+                            .textFieldStyle(.plain)
+                            .font(JadeTypography.controlCompact.monospacedDigit())
+                            .accessibilityLabel(label)
+                            .accessibilityHint(invalidHint)
+                            .focusEffectDisabled()
+                            .focused($focused)
+                            .frame(width: 38)
+                            .multilineTextAlignment(.trailing)
+                            .onSubmit { commit() }
+                            .onExitCommand { draft = String(value); invalid = false; focused = false }
+                        if !unit.isEmpty {
+                            Text(unit)
+                                .font(JadeTypography.captionMedium)
+                                .foregroundStyle(JadePalette.muted)
+                        }
+                    }
+                    .padding(.horizontal, 7)
+                    .frame(height: 28)
+                    .background {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(JadePalette.milky.opacity(0.94))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(
+                                        invalid
+                                            ? JadeMaterial.cinnabarRed.spec.deepEdge
+                                            : (focused ? WeaveColorToken.borderJadeFocus.color : JadePalette.deep.opacity(0.14)),
+                                        lineWidth: invalid || focused ? 1.4 : 0.8
+                                    )
+                            }
+                    }
+
+                    JadeIconButton(icon: .plus, title: plusLabel, size: 28, standAlone: false) {
+                        change(to: value + scale.step)
+                    }
                     .disabled(value + scale.step > scale.range.upperBound)
+                }
+                .padding(3)
+                .jadeSurface(.inset, radius: 17)
             }
-            if invalid { Text(invalidHint).font(WeaveTypography.caption.font).foregroundStyle(JadeMaterial.cinnabarRed.spec.deepEdge) }
+            if invalid {
+                HStack(spacing: 5) {
+                    JadeIcon(name: .errorCircle, size: 14, style: .relief, material: .cinnabarRed)
+                    Text(invalidHint)
+                        .font(WeaveTypography.caption.font)
+                        .foregroundStyle(JadeMaterial.cinnabarRed.spec.deepEdge)
+                }
+            }
             let steps = (scale.range.upperBound - scale.range.lowerBound) / scale.step
-            JadeSlider(label: label, value: Binding(
-                get: { Double(value - scale.range.lowerBound) / Double(scale.step) },
-                set: { change(to: scale.range.lowerBound + Int($0.rounded()) * scale.step) }
-            ), range: 0...Double(steps), display: "\(value)\(unit)")
+            JadeSlider(
+                label: label,
+                value: Binding(
+                    get: { Double(value - scale.range.lowerBound) / Double(scale.step) },
+                    set: { change(to: scale.range.lowerBound + Int($0.rounded()) * scale.step) }
+                ),
+                range: 0...Double(steps),
+                display: "\(value)\(unit)",
+                showsReadout: false
+            )
         }
         .onAppear { draft = String(value) }
         .onChange(of: focused) { was, now in if was && !now { commit() } }

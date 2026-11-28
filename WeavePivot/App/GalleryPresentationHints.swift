@@ -1,5 +1,25 @@
 import SwiftUI
 
+/// Shared equal-height specimen card used across Design System catalog views.
+struct GallerySpecimenCard<Content: View>: View {
+    let title: String
+    var headerIdentifier: String? = nil
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            JadeSectionHeader(title, showsRule: true)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier(headerIdentifier ?? "", isEnabled: headerIdentifier != nil)
+            content
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .jadeSurface(.card, radius: 18)
+    }
+}
+
 /// Shared size, ordering and accessibility anchors for the three presentation catalog pages.
 struct GalleryPresentationCard<Content: View>: View {
     let key: String
@@ -7,18 +27,16 @@ struct GalleryPresentationCard<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            JadeSectionHeader(text("gallery.present." + key), showsRule: true)
-                .accessibilityIdentifier("gallery.present." + key)
+        GallerySpecimenCard(
+            title: text("gallery.present." + key),
+            headerIdentifier: "gallery.present." + key
+        ) {
             content
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .jadeSurface(.card, radius: 16)
     }
 }
 
-/// Keep each example in the same view identity while windows move between one and two columns.
+/// Keep each example in the same view identity while equalizing sibling heights in two-column mode.
 struct GalleryPresentationPair: Layout {
     let spacing: CGFloat = 14
     let minimumColumnWidth: CGFloat = 310
@@ -35,7 +53,7 @@ struct GalleryPresentationPair: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let sideBySide = bounds.width >= 2 * minimumColumnWidth + spacing
         let width = sideBySide ? (bounds.width - spacing) / 2 : bounds.width
-        let childSize = ProposedViewSize(width: width, height: nil)
+        let childSize = ProposedViewSize(width: width, height: sideBySide ? bounds.height : nil)
         var origin = bounds.origin
         for view in subviews {
             view.place(at: origin, anchor: .topLeading, proposal: childSize)
@@ -60,12 +78,42 @@ struct GalleryHintsView: View {
             GalleryPresentationPair {
                 GalleryPresentationCard(key: "hint.tooltip", text: text) {
                     let title = t(pinned ? "unpin" : "pin")
-                    JadeIconButton(icon: pinned ? .pinFilled : .pin, title: title, selected: pinned, size: 36) {
-                        pinned.toggle()
+                    HStack(spacing: 12) {
+                        JadeIconButton(
+                            icon: pinned ? .pinFilled : .pin,
+                            title: title,
+                            selected: pinned,
+                            size: 36,
+                            shortcut: "⌘P"
+                        ) {
+                            pinned.toggle()
+                        }
+                        .accessibilityHint(t("pinHint"))
+                        .accessibilityIdentifier("gallery.present.pin")
+
+                        JadeIconGroup {
+                            JadeIconButton(
+                                icon: .copy,
+                                title: text("capture.action.copy"),
+                                size: 31,
+                                standAlone: false,
+                                shortcut: "⌘C"
+                            ) {}
+                            JadeIconButton(
+                                icon: .mistVeil,
+                                title: text("island.action.mist"),
+                                size: 31,
+                                standAlone: false,
+                                shortcut: "⇧⌘M"
+                            ) {}
+                        }
+
+                        JadeTooltipBubble(
+                            title,
+                            icon: pinned ? .pinFilled : .pin,
+                            shortcut: "⌘P"
+                        )
                     }
-                    .help(title)
-                    .accessibilityHint(t("pinHint"))
-                    .accessibilityIdentifier("gallery.present.pin")
                 }
                 GalleryPresentationCard(key: "hint.help", text: text) {
                     HStack {
@@ -84,9 +132,9 @@ struct GalleryHintsView: View {
                                          help: t("regexHint"), focusRequest: focusRequest,
                                          validate: validate, onSubmit: save)
                     HStack {
-                        JadePill(t("save"), icon: .check, emphasis: .soft, height: 32, action: save)
+                        JadePill(t("save"), icon: .save, emphasis: .soft, height: 32, action: save)
                         if savedPattern == pattern {
-                            JadeTagPill(title: t("saved"), icon: .check)
+                            JadeTagPill(title: t("saved"), icon: .checkCircle)
                         }
                     }
                 }

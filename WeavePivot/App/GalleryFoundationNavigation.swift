@@ -20,6 +20,7 @@ struct GalleryFoundationNavigation: View {
     @State private var copiedKey: String?
     @FocusState private var inspectorTrigger: Bool
     @FocusState private var draftFocused: Bool
+    @FocusState private var folderFocused: Bool
 
     private func t(_ key: String) -> String { text("gallery.base." + key) }
     private var items: [String] { ["landscape", "draft", "notes"] }
@@ -32,7 +33,7 @@ struct GalleryFoundationNavigation: View {
                 JadeStableSegments(choices: tabs, selection: $tab)
                 ForEach(tabs) { item in
                     JadeSelectableRow(item.title, selected: item.id == tab, titleLineLimit: 2, action: { tab = item.id },
-                                      leading: { JadeIcon(name: item.id == "desk" ? .desk : item.id == "notes" ? .text : .archive, size: 23, style: .relief) })
+                                      leading: { JadeIcon(name: tabIcon(item.id), size: 22, style: .relief) })
                         .accessibilityAddTraits(item.id == tab ? .isSelected : [])
                 }
             }
@@ -42,8 +43,15 @@ struct GalleryFoundationNavigation: View {
             VStack(alignment: .leading, spacing: 10) {
                 Toggle(t("compact"), isOn: $compact).toggleStyle(.jadeCheckbox)
                 JadeAdaptiveFormRow(title: t("destination"), compact: compact) {
-                    TextField(t("sampleFolder"), text: $folder).textFieldStyle(.plain)
-                        .accessibilityLabel(t("destination")).padding(8).jadeSurface(.inset, radius: 9)
+                    let isFolderFocused = folderFocused
+                    TextField(t("sampleFolder"), text: $folder)
+                        .textFieldStyle(.plain)
+                        .focusEffectDisabled()
+                        .focused($folderFocused)
+                        .accessibilityLabel(t("destination"))
+                        .padding(8)
+                        .jadeSurface(.inset, radius: 9, selected: isFolderFocused)
+                        .jadeFocusRing(isFolderFocused, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
                 JadeAdaptiveFormRow(title: t("includeInspector"), compact: compact) {
                     Toggle(t("includeInspector"), isOn: $showsInspector).labelsHidden().toggleStyle(.jadeSwitch)
@@ -54,36 +62,96 @@ struct GalleryFoundationNavigation: View {
                                      expandedLabel: t("expanded"), collapsedLabel: t("collapsed")) {
                 Toggle(t("includeInspector"), isOn: $showsInspector).toggleStyle(.jadeCheckbox)
             }
+        case .dividers:
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(t("divider.filigree"))
+                        .font(JadeTypography.micro)
+                        .foregroundStyle(JadePalette.muted)
+                    JadeDivider()
+                }
+                JadeDivider(label: t("divider.labeled"))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(t("divider.hairline"))
+                        .font(JadeTypography.micro)
+                        .foregroundStyle(JadePalette.muted)
+                    JadeDivider(style: .hairline)
+                }
+                HStack(spacing: 12) {
+                    Text(t("desk"))
+                        .font(JadeTypography.controlCompact)
+                        .foregroundStyle(JadePalette.ink)
+                    JadeDivider(orientation: .vertical)
+                        .frame(height: 30)
+                    Text(t("notes"))
+                        .font(JadeTypography.controlCompact)
+                        .foregroundStyle(JadePalette.ink)
+                    JadeDivider(orientation: .vertical, style: .hairline)
+                        .frame(height: 22)
+                    Text(t("archive"))
+                        .font(JadeTypography.controlCompact)
+                        .foregroundStyle(JadePalette.ink)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .jadeSurface(.inset, radius: 11)
+            }
         case .table:
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 15) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
                     sortButton("name")
                     JadeBadge(count: selected.count).accessibilityLabel(t("selected") + " \(selected.count)")
                     Spacer()
                     sortButton("date").frame(minWidth: 76, alignment: .trailing)
                 }
-                List(selection: $selected) {
-                    Section(t("assets")) {
-                        ForEach(orderedItems, id: \.self) { item in
-                            HStack {
-                                JadeIcon(name: item == "notes" ? .text : .document, size: 20, style: .duoJade)
-                                Text(t(item)).font(JadeTypography.controlCompact)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(t("assets"))
+                        .font(JadeTypography.micro)
+                        .foregroundStyle(JadePalette.muted)
+                        .padding(.horizontal, 6)
+                        .padding(.top, 2)
+                    ForEach(orderedItems, id: \.self) { item in
+                        let isSelected = selected.contains(item)
+                        Button {
+                            if isSelected { selected.remove(item) } else { selected.insert(item) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                JadeCheckBadge(selected: isSelected, size: 17, unselectedShape: .roundedSquare)
+                                JadeIcon(name: itemIcon(item), size: 19, style: isSelected ? .relief : .duoJade)
+                                Text(t(item))
+                                    .font(JadeTypography.controlCompact)
+                                    .foregroundStyle(JadePalette.ink)
                                 Spacer()
                                 if item == "notes" { StatusBadge(kind: .warning, text: t("missing")) }
-                                Text(date(for: item), format: .number.grouping(.never)).monospacedDigit()
+                                Text(date(for: item), format: .number.grouping(.never))
+                                    .font(JadeTypography.caption.monospacedDigit())
                                     .foregroundStyle(JadePalette.muted)
-                            }.tag(item)
+                            }
+                            .padding(.horizontal, 8)
+                            .frame(minHeight: 34)
+                            .background {
+                                if isSelected {
+                                    JadeSelectionLozenge(radius: 9)
+                                }
+                            }
+                            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                         }
+                        .buttonStyle(.plain)
+                        .focusEffectDisabled()
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
-                }.listStyle(.inset).scrollContentBackground(.hidden).frame(height: 145)
+                }
+                .padding(7)
+                .jadeSurface(.inset, radius: 12)
             }
         case .details:
             VStack(alignment: .leading, spacing: 8) {
-                JadeDetailRow(title: t("name"), value: t("landscape"), icon: "doc")
+                JadeDetailRow(title: t("name"), value: t("landscape"), icon: "photo")
                 JadeDetailRow(title: t("annotation"), value: t("longValue"), wrapsValue: true,
                               copy: (t("copyDetails"), { _ in copiedKey = "longValue" }))
                 JadeDetailRow(title: t("source"), value: nil, emptyPlaceholder: "—")
-                HStack {
+                HStack(spacing: 8) {
                     JadeTagPill(title: t("draft"), icon: .tag)
                     JadeBadge(count: 3, compact: true)
                     StatusBadge(kind: .succeeded, text: t("ready"))
@@ -97,24 +165,31 @@ struct GalleryFoundationNavigation: View {
                     VStack(alignment: .leading, spacing: 7) { inspectorControls }
                 }
                 JadeResponsiveInspector(compact: compact, showsSidebar: showsSidebar, showsInspector: showsInspector) {
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 4) {
                         ForEach(items, id: \.self) { id in
                             JadeSelectableRow(t(id), selected: choice == id, titleLineLimit: 2, action: { choice = id },
-                                              leading: { JadeIcon(name: .document, size: 17, style: .duoJade) })
+                                              leading: { JadeIcon(name: itemIcon(id), size: 17, style: .duoJade) })
                         }
                     }
+                    .padding(6)
+                    .jadeSurface(.inset, radius: 12)
                 } content: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        JadeGlyph(.desk, size: 35)
+                    VStack(alignment: .leading, spacing: 7) {
+                        JadeGlyph(itemIcon(choice), size: 36)
                         Text(t(choice)).font(JadeTypography.control)
-                    }.frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
+                    .jadeSurface(.inset, radius: 12)
                 } inspector: {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(t("annotation")).font(JadeTypography.captionMedium)
+                        Text(t("annotation")).font(JadeTypography.captionMedium).foregroundStyle(JadePalette.secondaryInk)
                         TextField(t("note"), text: Binding(get: { drafts[choice] ?? "" }, set: { drafts[choice] = $0 }))
-                            .textFieldStyle(.plain).focused($draftFocused).accessibilityLabel(t("annotation"))
-                            .padding(7).jadeSurface(.inset, radius: 8)
+                            .textFieldStyle(.plain).focusEffectDisabled().focused($draftFocused).accessibilityLabel(t("annotation"))
+                            .padding(.horizontal, 9).padding(.vertical, 7).jadeSurface(.inset, radius: 9)
                     }
+                    .padding(10)
+                    .jadeSurface(.inset, radius: 12)
                 }
                 .onChange(of: showsInspector) { _, visible in
                     if visible { draftFocused = true } else { inspectorTrigger = true }
@@ -135,10 +210,30 @@ struct GalleryFoundationNavigation: View {
     }
 
     @ViewBuilder private var inspectorControls: some View {
+        let isInspectorFocused = inspectorTrigger
         Toggle(t("compact"), isOn: $compact).toggleStyle(.jadeCheckbox)
         Toggle(t("sidebar"), isOn: $showsSidebar).toggleStyle(.jadeCheckbox)
-        Toggle(t("inspector"), isOn: $showsInspector).toggleStyle(.jadeCheckbox).focused($inspectorTrigger)
+        Toggle(t("inspector"), isOn: $showsInspector)
+            .toggleStyle(.jadeCheckbox)
+            .focused($inspectorTrigger)
+            .jadeFocusRing(isInspectorFocused, in: RoundedRectangle(cornerRadius: 8, style: .continuous), outset: 2)
     }
+    private func tabIcon(_ id: String) -> JadeIconName {
+        switch id {
+        case "desk": .desk
+        case "notes": .book
+        default: .archive
+        }
+    }
+
+    private func itemIcon(_ id: String) -> JadeIconName {
+        switch id {
+        case "landscape": .image
+        case "notes": .text
+        default: .document
+        }
+    }
+
     private func date(for id: String) -> Int { id == "landscape" ? 20260308 : id == "draft" ? 20260414 : 20260121 }
     private var orderedItems: [String] {
         let sorted = items.sorted {

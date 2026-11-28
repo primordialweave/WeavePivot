@@ -14,6 +14,7 @@ Author and maintain WeavePivot's native Swift 6 + SwiftUI `Canvas` (Metal) dynam
 | `WeavePivot/DesignSystem/Jade/JadeIconEngine.swift` | `JadeIconGeo` geometry kit (`31 × 29` canvas), `JadeIconLayer`, `JadeMarkRole`, `JadeIconScene`, and Metal-backed `JadeIconRenderer` (reuse as-is unless adding a reusable geometric primitive) |
 | `WeavePivot/DesignSystem/Jade/JadeMaterials.swift` | 9 authentic jade stone varieties (`JadeMaterial`) and `OpticalSpec` / `softSelectionSpec` |
 | `WeavePivot/DesignSystem/Jade/JadeIconSystem.swift` | `JadeIconName` enum (`category`, `displayName`, `artifactMotif`, `semanticMaterial`, `fromLegacySymbol`), `JadeIconStyle`, `JadeIcon`, and `jadeHoverTrigger()` |
+| `WeavePivot/DesignSystem/Jade/JadeTooltip.swift` | Custom Liquid Celadon Glass hover tooltip (`JadeTooltipBubble`, `JadeTooltipPresenter`, `.jadeTooltip(...)`) mandatory for all icon hovers |
 | `WeavePivot/DesignSystem/Jade/JadeIconPathsCore.swift` | `JadeIconScene.forIcon` router + Categories **A** (`modules`) & **B** (`actions`) |
 | `WeavePivot/DesignSystem/Jade/JadeIconPathsContent.swift` | Categories **C** (`content`) & **E** (`settings`) |
 | `WeavePivot/DesignSystem/Jade/JadeIconPathsTools.swift` | Categories **D** (`tools`) & **F** (`editor`) |
@@ -25,7 +26,7 @@ Load only what the task requires:
 
 - **Hard visual, geometry, optical & motion rules**: Read [references/design-rules.md](references/design-rules.md) before designing any new or modified icon.
 - **Swift API & 6 canonical structural recipes**: Read [references/swift-api-and-patterns.md](references/swift-api-and-patterns.md) when writing `JadeIconScene` Swift code.
-- **Current 91-icon catalog & semantic materials**: Read [references/catalog-index.md](references/catalog-index.md) first to verify an icon does not already exist and to match neighboring motifs.
+- **Current 121-icon catalog & semantic materials**: Read [references/catalog-index.md](references/catalog-index.md) first to verify an icon does not already exist and to match neighboring motifs.
 - **Deterministic verification script**: Run `scripts/verify_jade_icons.sh` after every icon change (supports `--proof-dir <dir>` to render `@2x` PNG atlas & 5-keyframe motion storyboard for visual inspection).
 
 ## Step-by-Step Workflow
@@ -54,6 +55,7 @@ Wire all 4 touchpoints:
 2. Add the `case .<name>:` scene builder in the matching `JadeIconPaths*.swift` file for its category.
 3. Update the expected total count in `Tests/Unit/JadeDesignSystemAndIconsTests.swift` (`XCTAssertEqual(JadeIconName.allCases.count, N)` and unique rawValue count) and update [references/catalog-index.md](references/catalog-index.md).
 4. If the icon sits inside a button, card, or selectable row, attach `.jadeHoverTrigger()` on the parent container so hover propagates smoothly into the nested `JadeIcon`.
+5. **Mandatory Custom Tooltip (`JadeTooltip`)**: Every hoverable icon button, toolbar icon, icon tile, or compact swatch MUST use `.jadeTooltip(...)` (`JadeTooltip.swift`) instead of system `.help(...)`. `JadeIconButton`, `JadeCircleButton`, and `JadeColorSwatch` wire `.jadeTooltip(...)` automatically.
 
 ### 5. Run Mandatory Verification & Visual QA
 Run the bundled verification script:
@@ -69,6 +71,7 @@ Verify every check passes with **0 failures and 0 Swift warnings**:
 4. Clean up `/tmp/jade-icon-proof` after inspection.
 
 ## Non-Negotiable Guardrails
+- **Missing Icons MUST Be Generated Here**: Whenever a UI surface needs an icon that does not yet exist in `JadeIconName` (or would otherwise fall back to an SF Symbol or reuse a semantically unrelated icon), ALWAYS author a new dedicated dynamic Liquid-Glass Jade icon with this skill and verify it with `scripts/verify_jade_icons.sh`.
 - **100% Native Swift 6 + SwiftUI `Canvas` (Metal)**: Zero third-party deps, zero WebView/SVG runtime, zero raw SF Symbols in Jade UI controls.
 - **0% Idle CPU**: Never add `TimelineView` or infinite loops inside icons; all animation must be driven solely by `progress ∈ [0, 1]` through `JadeAnimatedIconCanvas` (`460 ms cubic-bezier(0.22, 1, 0.36, 1)`), collapsing cleanly under `accessibilityReduceMotion`.
 - **Accessibility & Opaque Fallback**: Every icon must stay legible when `flat == true` (`Reduce Transparency` / `Increased Contrast`) and under `.engraved` monochrome mode.

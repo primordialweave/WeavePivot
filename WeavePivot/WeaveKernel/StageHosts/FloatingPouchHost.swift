@@ -272,12 +272,13 @@ private struct FloatingPouchBadgeView: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            WeaveIcons.feature(.quickCollect)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 24, height: 24)
-                .foregroundStyle(WeaveColorToken.jadePrimary.color)
-                .scaleEffect(isTargeted ? 1.08 : 1.0)
+            JadeIcon(
+                name: .download,
+                size: 24,
+                style: .engraved,
+                monochromeColor: WeaveColorToken.jadePrimary.color
+            )
+            .scaleEffect(isTargeted ? 1.08 : 1.0)
 
             Text(title)
                 .font(WeaveTypography.compactLabel.font.weight(.semibold))
@@ -287,8 +288,11 @@ private struct FloatingPouchBadgeView: View {
         .frame(width: 88, height: 88)
         .weaveGlassSurface(
             in: Circle(),
-            tinted: isTargeted,
+            tinted: false,
             interactive: true
+        )
+        .overlay(
+            Circle().fill(WeaveColorToken.jadePrimary.color.opacity(isTargeted ? 0.14 : 0))
         )
         .overlay(
             Circle()

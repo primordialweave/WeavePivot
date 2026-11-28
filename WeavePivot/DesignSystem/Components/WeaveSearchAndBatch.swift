@@ -118,6 +118,7 @@ public struct WeaveSearchField: View {
     private var editor: some View {
         TextField(placeholder, text: $query)
             .textFieldStyle(.plain)
+            .focusEffectDisabled()
             .font(presentation == .jade ? JadeTypography.caption : WeaveTypography.caption.font)
             .foregroundStyle(presentation == .jade ? JadePalette.ink : (darkObsidian ? Color.white : Color.primary))
             .focused(isFocusedBinding)
@@ -147,12 +148,16 @@ public struct WeaveSearchField: View {
                     query = ""
                     debouncer.flushImmediately("", onCommit: onDebouncedChange)
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(darkObsidian ? Color.white.opacity(0.65) : Color.secondary)
+                    JadeIcon(
+                        name: .xmark,
+                        size: 12,
+                        style: .engraved,
+                        monochromeColor: darkObsidian ? Color.white.opacity(0.75) : JadePalette.muted
+                    )
+                    .frame(width: 22, height: 22)
                 }
-                .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
-                .frame(minWidth: 22, minHeight: 22)
+                .buttonStyle(JadePressableStyle(scale: 0.94))
+                .jadeTooltip(clearAccessibilityLabel, icon: .xmark)
                 .accessibilityLabel(clearAccessibilityLabel)
             } else if let shortcutBadge, !isCurrentlyFocused {
                 WeaveKeycapBadge(shortcutBadge, tone: darkObsidian ? .onDark : .standard)
@@ -199,7 +204,7 @@ struct JadeSearchCapsule<Editor: View>: View {
             JadeIcon(name: .search, size: 19, style: .duoJade)
             editor()
             if hasQuery {
-                JadeIconButton(icon: .broom, title: clearLabel, size: 24, standAlone: false, action: clear)
+                JadeIconButton(icon: .xmark, title: clearLabel, size: 24, standAlone: false, action: clear)
             } else if let shortcut, !focused {
                 WeaveKeycapBadge(shortcut)
             }
@@ -245,12 +250,25 @@ public struct BatchActionItem: Identifiable, Sendable {
 public struct BatchActionMenu: Sendable {
     let title: String
     let systemIcon: WeaveSystemIcon
+    let jadeIconOverride: JadeIconName?
     let choices: [BatchActionItem]
 
     public init(title: String, systemIcon: WeaveSystemIcon, choices: [BatchActionItem]) {
         self.title = title
         self.systemIcon = systemIcon
+        self.jadeIconOverride = nil
         self.choices = choices
+    }
+
+    init(title: String, jadeIcon: JadeIconName, choices: [BatchActionItem]) {
+        self.title = title
+        self.systemIcon = .clipboardCopy
+        self.jadeIconOverride = jadeIcon
+        self.choices = choices
+    }
+
+    var resolvedJadeIcon: JadeIconName {
+        jadeIconOverride ?? systemIcon.jadeIcon
     }
 }
 
@@ -300,8 +318,8 @@ public struct BatchActionBar: View {
                                 .disabled(!item.isEnabled)
                         }
                         if let additionalMenu {
-                            JadeCommandMenu(title: additionalMenu.title, icon: additionalMenu.systemIcon.jadeIcon) {
-                                menuItems(additionalMenu.choices)
+                            JadeCommandMenu(title: additionalMenu.title, icon: additionalMenu.resolvedJadeIcon, height: 30) {
+                                menuEntries(additionalMenu.choices)
                             }
                             .disabled(!additionalMenu.choices.contains(where: \.isEnabled))
                         }
@@ -316,11 +334,17 @@ public struct BatchActionBar: View {
                                 .accessibilityIdentifier("batchAction.primary." + primary.id)
                         }
                         if actions.count > 1 || additionalMenu != nil {
-                            JadeCommandMenu(title: overflowTitle, icon: .more) {
-                                menuItems(Array(actions.dropFirst()))
+                            JadeCommandMenu(title: overflowTitle, icon: .more, height: 30) {
+                                menuEntries(Array(actions.dropFirst()))
                                 if let additionalMenu {
-                                    Menu(additionalMenu.title) { menuItems(additionalMenu.choices) }
-                                        .disabled(!additionalMenu.choices.contains(where: \.isEnabled))
+                                    JadeMenuEntry.divider(id: "batch.additional.divider")
+                                    JadeMenuEntry.submenu(
+                                        additionalMenu.title,
+                                        id: "batch.additional.\(additionalMenu.title)",
+                                        icon: additionalMenu.resolvedJadeIcon,
+                                        enabled: additionalMenu.choices.contains(where: \.isEnabled),
+                                        items: menuEntries(additionalMenu.choices)
+                                    )
                                 }
                             }
                             .accessibilityIdentifier("batchAction.overflow")
@@ -332,15 +356,13 @@ public struct BatchActionBar: View {
             WeaveGlassGroup(spacing: 8) {
                 HStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
                     HStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color.primary)
+                        JadeCheckBadge(selected: true, size: 16)
                         Text(selectedLabel)
                             .font(WeaveTypography.caption.monospacedDigitFont.weight(.semibold))
                             .foregroundStyle(Color.primary)
                     }
 
-                    Divider()
+                    JadeDivider(orientation: .vertical)
                         .frame(height: 18)
 
                     ForEach(actions) { item in
@@ -366,14 +388,23 @@ public struct BatchActionBar: View {
         HStack(spacing: 5) {
             JadeCheckBadge(selected: selectedCount > 0, size: 16)
             Text(selectedLabel)
+                .lineLimit(1)
+                .fixedSize()
         }
             .font(JadeTypography.captionMedium)
             .accessibilityElement(children: .combine)
     }
 
-    private func menuItems(_ items: [BatchActionItem]) -> some View {
-        ForEach(items) { item in
-            Button(item.title, action: item.action).disabled(!item.isEnabled)
+    private func menuEntries(_ items: [BatchActionItem]) -> [JadeMenuEntry] {
+        items.map { item in
+            JadeMenuEntry.item(
+                item.title,
+                id: "batch.\(item.id)",
+                icon: item.systemIcon.jadeIcon,
+                role: item.variant == .destructive ? .destructive : .standard,
+                enabled: item.isEnabled,
+                action: item.action
+            )
         }
     }
 }

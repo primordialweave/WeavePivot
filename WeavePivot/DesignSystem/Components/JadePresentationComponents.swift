@@ -30,8 +30,8 @@ enum JadeNoticeTone {
         switch self {
         case .info: .info
         case .success: .checkCircle
-        case .warning: .bell
-        case .error: .shield
+        case .warning: .warning
+        case .error: .errorCircle
         }
     }
 
@@ -47,30 +47,74 @@ enum JadeNoticeTone {
 
 /// A persistent, nonmodal message. Its host decides when the underlying condition is resolved.
 struct JadeActionBanner: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
+
     let tone: JadeNoticeTone
+    var icon: JadeIconName? = nil
     let message: String
+    var subtitle: String? = nil
     let actionTitle: String
     let action: () -> Void
 
+    private var flat: Bool {
+        forceOpaqueFallback || reduceTransparency || contrast == .increased
+    }
+
     var body: some View {
+        let softSpec = tone.material.softSelectionSpec
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { messageView; Spacer(minLength: 4); actionButton }
+            HStack(spacing: 10) { messageView; Spacer(minLength: 6); actionButton }
             VStack(alignment: .leading, spacing: 8) { messageView; actionButton }
         }
-        .padding(10)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .jadeSurface(.inset, radius: 12)
+        .background {
+            shape.fill(
+                LinearGradient(
+                    colors: [
+                        softSpec.crown.opacity(flat ? 1.0 : 0.72),
+                        softSpec.body.opacity(flat ? 0.34 : 0.24)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .shadow(.inner(color: .white.opacity(flat ? 0 : 0.72), radius: 1.5, x: 0, y: 1))
+            )
+        }
+        .overlay {
+            shape.strokeBorder(
+                softSpec.deepEdge.opacity(flat ? 0.58 : 0.34),
+                lineWidth: 1
+            )
+            .allowsHitTesting(false)
+        }
     }
 
     private var messageView: some View {
-        HStack(spacing: 8) {
-            JadeIcon(name: tone.icon, size: 20, style: .relief, material: tone.material)
-            Text(message).font(JadeTypography.label).fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: subtitle == nil ? .center : .top, spacing: 9) {
+            JadeIcon(name: icon ?? tone.icon, size: 20, style: .relief, material: tone.material)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(message)
+                    .font(JadeTypography.label)
+                    .foregroundStyle(tone.material.softSelectionSpec.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadePalette.secondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
     }
 
     private var actionButton: some View {
-        JadePill(actionTitle, emphasis: .soft, height: 30, horizontalPadding: 10, action: action)
+        JadePill(actionTitle, emphasis: .regular, height: 30, horizontalPadding: 12, action: action)
     }
 }
 
@@ -79,12 +123,16 @@ struct JadeTransientNotice: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            JadeIcon(name: .checkCircle, size: 20, style: .relief, material: .imperialEmerald)
-            Text(message).font(JadeTypography.captionMedium)
+            JadeIcon(name: .checkCircle, size: 19, style: .relief, material: .imperialEmerald)
+            Text(message)
+                .font(JadeTypography.captionMedium)
+                .foregroundStyle(JadePalette.ink)
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 32)
-        .jadeSurface(.card, radius: 16)
+        .padding(.horizontal, 13)
+        .frame(minHeight: 33)
+        .background {
+            JadeStoneSurface(shape: Capsule(), material: .muttonFatWhite, elevation: 0.95)
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(message)
         .accessibilityAddTraits(.isStaticText)
@@ -100,18 +148,36 @@ struct JadeHelpPopover: View {
     @FocusState private var triggerFocused: Bool
 
     var body: some View {
-        JadeCircleButton(icon: .help, label: title, size: 32) { restoringFocus = false; open = true }
+        let isTriggerFocused = triggerFocused
+        JadeCircleButton(icon: .help, label: title, size: 32) { restoringFocus = false; open.toggle() }
             .focusable()
             .focused($triggerFocused)
-            .popover(isPresented: $open) {
+            .jadeFocusRing(isTriggerFocused, in: Circle())
+            .jadePopover(isPresented: $open, edge: .bottom) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(title).font(JadeTypography.cardTitleProminent).accessibilityAddTraits(.isHeader)
-                    Text(explanation).font(JadeTypography.label).fixedSize(horizontal: false, vertical: true)
-                    JadePill(closeTitle, height: 28) { restoringFocus = true; open = false }
+                    HStack(spacing: 7) {
+                        JadeIcon(name: .lightbulbHint, size: 19, style: .relief, material: .celadonJade)
+                        Text(title)
+                            .font(JadeTypography.cardTitleProminent)
+                            .foregroundStyle(JadePalette.ink)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    Text(explanation)
+                        .font(JadeTypography.label)
+                        .foregroundStyle(JadePalette.secondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Spacer()
+                        JadePill(closeTitle, emphasis: .regular, height: 28, horizontalPadding: 12) {
+                            restoringFocus = true
+                            open = false
+                        }
                         .keyboardShortcut(.cancelAction)
+                    }
                 }
                 .padding(14)
                 .frame(width: 286, alignment: .leading)
+                .foregroundStyle(JadePalette.ink)
             }
             .onChange(of: open) { _, shown in if !shown && restoringFocus { triggerFocused = true } }
     }
@@ -121,16 +187,16 @@ struct JadeLoadingPlaceholder: View {
     let label: String
 
     var body: some View {
-        HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 8).frame(width: 42, height: 38)
-            VStack(alignment: .leading, spacing: 6) {
-                Capsule().frame(maxWidth: 148).frame(height: 8)
-                Capsule().frame(maxWidth: 94).frame(height: 6)
+        HStack(spacing: 11) {
+            JadeSkeleton(width: 42, height: 38, cornerRadius: 9)
+            VStack(alignment: .leading, spacing: 7) {
+                JadeSkeleton(width: 152, height: 9, cornerRadius: 4.5)
+                JadeSkeleton(width: 96, height: 7, cornerRadius: 3.5)
             }
             Spacer()
         }
-        .foregroundStyle(JadePalette.celadonMist)
-        .padding(8)
+        .padding(10)
+        .jadeSurface(.inset, radius: 13)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
     }
@@ -148,7 +214,115 @@ struct JadePopoverContent<Content: View>: View {
         .padding(14)
         .frame(minWidth: 220, idealWidth: 274)
         .foregroundStyle(JadePalette.ink)
+    }
+}
+
+/// Unified sculpted Liquid Celadon Jade sheet chrome shared across modal editors, previews, and alerts (P1).
+struct JadeSheetContainer<HeaderTrailing: View, Content: View, Footer: View>: View {
+    let title: String
+    var icon: JadeIconName? = nil
+    var iconMaterial: JadeMaterial = .celadonJade
+    var minWidth: CGFloat = 340
+    var idealWidth: CGFloat? = nil
+    @ViewBuilder var headerTrailing: () -> HeaderTrailing
+    @ViewBuilder var content: () -> Content
+    @ViewBuilder var footer: () -> Footer
+
+    init(
+        title: String,
+        icon: JadeIconName? = nil,
+        iconMaterial: JadeMaterial = .celadonJade,
+        minWidth: CGFloat = 340,
+        idealWidth: CGFloat? = nil,
+        @ViewBuilder headerTrailing: @escaping () -> HeaderTrailing = { EmptyView() },
+        @ViewBuilder content: @escaping () -> Content,
+        @ViewBuilder footer: @escaping () -> Footer
+    ) {
+        self.title = title
+        self.icon = icon
+        self.iconMaterial = iconMaterial
+        self.minWidth = minWidth
+        self.idealWidth = idealWidth
+        self.headerTrailing = headerTrailing
+        self.content = content
+        self.footer = footer
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                if let icon {
+                    JadeGlyph(icon, size: 32, material: iconMaterial)
+                }
+                Text(title)
+                    .font(JadeTypography.sectionHeader)
+                    .foregroundStyle(JadePalette.ink)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                headerTrailing()
+            }
+
+            JadeDivider()
+
+            content()
+
+            JadeDivider()
+
+            HStack(spacing: 10) {
+                footer()
+            }
+        }
+        .padding(20)
+        .frame(minWidth: minWidth, idealWidth: idealWidth)
+        .foregroundStyle(JadePalette.ink)
         .background(JadePalette.milky)
+    }
+}
+
+/// Sculpted blocking alert dialog replacing macOS native `.alert(...)` (P0).
+struct JadeAlertDialog: View {
+    let tone: JadeNoticeTone
+    var icon: JadeIconName? = nil
+    let title: String
+    let message: String
+    let confirmTitle: String
+    let cancelTitle: String
+    var destructive: Bool = false
+    let onCancel: @MainActor () -> Void
+    let onConfirm: @MainActor () -> Void
+
+    @FocusState private var cancelFocused: Bool
+
+    var body: some View {
+        let isCancelFocused = cancelFocused
+        JadeSheetContainer(
+            title: title,
+            icon: icon ?? tone.icon,
+            iconMaterial: tone.material,
+            minWidth: 380,
+            idealWidth: 420
+        ) {
+            Text(message)
+                .font(JadeTypography.label)
+                .foregroundStyle(JadePalette.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+        } footer: {
+            Spacer()
+            JadeButton(cancelTitle, variant: .secondary, action: onCancel)
+                .focusable()
+                .focused($cancelFocused)
+                .jadeFocusRing(isCancelFocused, in: Capsule())
+                .keyboardShortcut(.cancelAction)
+            JadeButton(
+                confirmTitle,
+                variant: destructive ? .destructive : .primary,
+                action: onConfirm
+            )
+            .keyboardShortcut(.defaultAction)
+        }
+        .onAppear { cancelFocused = true }
     }
 }
 
@@ -162,21 +336,20 @@ struct JadeEditSheet<Editor: View>: View {
     @ViewBuilder let editor: Editor
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            JadeSectionHeader(title, showsRule: true)
+        JadeSheetContainer(
+            title: title,
+            icon: .pencil,
+            minWidth: 330,
+            idealWidth: 400
+        ) {
             editor
-            HStack {
-                Spacer()
-                JadePill(cancelTitle, height: 32, action: cancel).keyboardShortcut(.cancelAction)
-                JadePill(saveTitle, icon: .check, emphasis: .prominent, height: 32, action: save)
-                    .disabled(!canSave)
-                    .keyboardShortcut(.return, modifiers: .command)
-            }
+        } footer: {
+            Spacer()
+            JadePill(cancelTitle, emphasis: .regular, height: 32, action: cancel).keyboardShortcut(.cancelAction)
+            JadePill(saveTitle, icon: .save, emphasis: .prominent, height: 32, action: save)
+                .disabled(!canSave)
+                .keyboardShortcut(.return, modifiers: .command)
         }
-        .padding(20)
-        .frame(minWidth: 330, idealWidth: 400)
-        .foregroundStyle(JadePalette.ink)
-        .background(JadePalette.milky)
     }
 }
 
@@ -208,14 +381,17 @@ struct JadeQuickPreviewSheet<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            JadeSectionHeader(title, showsRule: true)
+        JadeSheetContainer(
+            title: title,
+            icon: .eye,
+            minWidth: 360
+        ) {
             content
-            JadePill(closeTitle, height: 32, action: dismiss)
+        } footer: {
+            Spacer()
+            JadePill(closeTitle, emphasis: .regular, height: 32, action: dismiss)
                 .keyboardShortcut(.space, modifiers: [])
         }
-        .padding(20)
-        .frame(minWidth: 340)
         .onExitCommand(perform: dismiss)
     }
 }

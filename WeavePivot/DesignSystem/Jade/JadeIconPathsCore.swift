@@ -10,7 +10,7 @@ extension JadeIconScene {
         return JadeIconScene(layers: [])
     }
 
-    // MARK: - Categories A (Core Modules: 8) & B (Toolbar & Actions: 32)
+    // MARK: - Categories A (Core Modules: 12) & B (Toolbar & Actions: 42)
 
     private static func coreScene(_ icon: JadeIconName, t: CGFloat) -> JadeIconScene? {
         let g = JadeIconGeo.self
@@ -178,7 +178,98 @@ extension JadeIconScene {
                 .frontGlass(hub, shadow: true)
             ])
 
-        // MARK: Category B — Window Toolbar & Common Actions (32)
+        case .plugins:
+            // 榫卯玉件 · Traditional Chinese mortise-and-tenon jade puzzle blocks gliding cleanly into lock (zero internal seam)
+            let slide = g.lerp(0, -1.6, t)
+            let leftBlock = g.poly([
+                (4.4, 4.0), (16.4, 4.0), (16.4, 9.2), (13.4, 9.2),
+                (13.4, 15.8), (16.4, 15.8), (16.4, 21.0), (4.4, 21.0)
+            ], radii: [kr, 1.5, 0.9, 1.4, 1.4, 0.9, 1.5, kr])
+            let rightBlock = g.transformed(
+                g.poly([
+                    (17.6, 4.0), (26.6, 4.0), (26.6, 21.0), (17.6, 21.0),
+                    (17.6, 15.6), (14.4, 15.6), (14.4, 9.4), (17.6, 9.4)
+                ], radii: [1.5, kr, kr, 1.5, 0.8, 1.5, 1.5, 0.8]),
+                translate: (slide, 0)
+            )
+            let pin = g.transformed(
+                g.circle(22.0, 12.5, g.lerp(1.4, 1.8, t)),
+                translate: (slide, 0)
+            )
+            return JadeIconScene(layers: [
+                .backJade(leftBlock, bandHeight: 17.0),
+                .frontGlass(rightBlock, bandHeight: 17.0, shadow: true),
+                .fill(pin, role: .cinnabarSeal)
+            ])
+
+        case .designSystem:
+            // 规矩玉尺 · Traditional jade L-square ruler paired with luminous rotating drafting compass disc
+            let ruler = g.poly([
+                (5.2, 2.6), (11.6, 2.6), (11.6, 16.0),
+                (25.8, 16.0), (25.8, 22.4), (5.2, 22.4)
+            ], radii: [kr, 1.4, 1.2, 1.4, kr, kr])
+            let ticks = Path { p in
+                for y in [6.4, 9.6, 12.8] as [CGFloat] {
+                    p.move(to: CGPoint(x: 5.8, y: y)); p.addLine(to: CGPoint(x: 8.6, y: y))
+                }
+                for x in [15.4, 18.8, 22.2] as [CGFloat] {
+                    p.move(to: CGPoint(x: x, y: 19.2)); p.addLine(to: CGPoint(x: x, y: 21.8))
+                }
+            }
+            let rot = g.lerp(0, 45, t)
+            let disc = g.circle(18.6, 9.4, g.lerp(6.4, 6.9, t))
+            let cross = g.transformed(
+                Path { p in
+                    p.move(to: CGPoint(x: 15.8, y: 9.4)); p.addLine(to: CGPoint(x: 21.4, y: 9.4))
+                    p.move(to: CGPoint(x: 18.6, y: 6.6)); p.addLine(to: CGPoint(x: 18.6, y: 12.2))
+                },
+                rotateDeg: rot,
+                pivot: CGPoint(x: 18.6, y: 9.4)
+            )
+            return JadeIconScene(layers: [
+                .backJade(ruler),
+                .stroke(ticks, width: 1.5, role: .whiteMark, opacity: 0.85),
+                .frontGlass(disc, shadow: true),
+                .stroke(cross, width: 1.7, role: .deepMark),
+                .fill(g.circle(18.6, 9.4, 1.5), role: .cinnabarSeal)
+            ])
+
+        case .workspaceProfiles:
+            // 织席玉盘 · Three stepped jade workspace profile plaques fanning smoothly
+            let fan = g.lerp(0, 1.3, t)
+            let back = g.rect(4.2 - fan * 0.5, 3.4 - fan * 0.5, 15.6, 12.6, r: kr)
+            let mid = g.rect(7.7, 6.2, 15.6, 12.6, r: kr)
+            let front = g.rect(11.2 + fan * 0.5, 9.0 + fan * 0.5, 15.6, 12.6, r: kr)
+            return JadeIconScene(layers: [
+                .backJade(back),
+                .ivory(mid, outline: true),
+                .frontGlass(front, bandHeight: 12.6, shadow: true),
+                .stroke(g.lines(x: 14.2 + fan * 0.5, y: 13.4 + fan * 0.5, widths: [7.6, 5.2], spacing: 3.1), width: 1.5, role: .deepMark),
+                .fill(g.circle(23.6 + fan * 0.5, 12.4 + fan * 0.5, 1.3), role: .cinnabarSeal)
+            ])
+
+        case .mistVeil:
+            // 云雾玉屏 · Jade screen plaque with clear upper eye veiled by rising celadon auspicious cloud band
+            let plaque = g.rect(4.4, 3.0, 22.2, 19.0, r: kr)
+            let eyeArc = Path { p in
+                p.move(to: CGPoint(x: 9.0, y: 9.0))
+                p.addQuadCurve(to: CGPoint(x: 22.0, y: 9.0), control: CGPoint(x: 15.5, y: 4.4))
+                p.addQuadCurve(to: CGPoint(x: 9.0, y: 9.0), control: CGPoint(x: 15.5, y: 13.6))
+                p.closeSubpath()
+            }
+            let lift = g.lerp(0, -2.8, t)
+            let l: (CGFloat, CGFloat, CGFloat) = (10.2, 19.2 + lift, 3.9)
+            let top: (CGFloat, CGFloat, CGFloat) = (15.5, 16.8 + lift, 4.7)
+            let r: (CGFloat, CGFloat, CGFloat) = (20.8, 19.2 + lift, 3.8)
+            let veilCloud = g.cloud(left: l, top: top, right: r)
+            return JadeIconScene(layers: [
+                .backJade(plaque, bandHeight: 19.0),
+                .ivory(eyeArc),
+                .fill(g.circle(15.5, 9.0, 2.0), role: .deepMark),
+                .frontGlass(veilCloud, shadow: true)
+            ])
+
+        // MARK: Category B — Window Toolbar & Common Actions (42)
 
         case .bell:
             // 青玉编钟 · Traditional Chinese chime bell swinging with smooth damped pendulum oscillation
@@ -522,6 +613,27 @@ extension JadeIconScene {
                 .frontGlass(vBar, shadow: true)
             ])
 
+        case .minus:
+            // 玉印减号 · Clean plump horizontal carved jade bar (symmetric twin of `.plus`)
+            let sx = g.lerp(1.0, 0.86, t)
+            let hBar = g.transformed(g.rect(6.2, 10.1, 18.6, 4.8, r: 2.4), scaleX: sx, scaleY: 1.0)
+            let glassHalf = g.transformed(g.rect(13.2, 10.1, 11.6, 4.8, r: 2.4), scaleX: sx, scaleY: 1.0)
+            return JadeIconScene(layers: [
+                .backJade(hBar),
+                .frontGlass(glassHalf, shadow: false, outline: false)
+            ])
+
+        case .xmark:
+            // 交玉轻阖 · Two crossed carved jade bars rotating cleanly on hover
+            let rot = g.lerp(0, 90, t)
+            let s = g.lerp(1.0, 0.92, t)
+            let b1 = g.transformed(g.rect(6.2, 10.2, 18.6, 4.6, r: 2.3), rotateDeg: 45 + rot, scaleX: s)
+            let b2 = g.transformed(g.rect(6.2, 10.2, 18.6, 4.6, r: 2.3), rotateDeg: -45 + rot, scaleX: s)
+            return JadeIconScene(layers: [
+                .backJade(b1),
+                .frontGlass(b2, shadow: true)
+            ])
+
         case .check:
             // 玉钩 · Crisp carved jade check mark sweeping smoothly on hover
             let s = g.lerp(1.0, 1.12, t)
@@ -553,6 +665,28 @@ extension JadeIconScene {
             return JadeIconScene(layers: [
                 .backJade(disc),
                 .frontGlass(tri, shadow: true)
+            ])
+
+        case .pause:
+            // 双柱玉停 · Amber jade medallion with twin frosted glass pause pillars breathing subtly apart
+            let disc = g.circle(15.5, 12.5, 11.4)
+            let shift = g.lerp(0, 0.9, t)
+            let leftBar = g.rect(10.0 - shift, 7.2, 3.8, 10.6, r: 1.7)
+            let rightBar = g.rect(17.2 + shift, 7.2, 3.8, 10.6, r: 1.7)
+            return JadeIconScene(layers: [
+                .backJade(disc),
+                .frontGlass(leftBar, shadow: true),
+                .frontGlass(rightBar, shadow: true)
+            ])
+
+        case .stop:
+            // 止步玉印 · Cinnabar jade medallion with frosted rounded-square stop seal settling firmly
+            let disc = g.circle(15.5, 12.5, 11.4)
+            let s = g.lerp(1.0, 0.88, t)
+            let seal = g.transformed(g.rect(10.4, 7.4, 10.2, 10.2, r: 2.3), scaleX: s)
+            return JadeIconScene(layers: [
+                .backJade(disc),
+                .frontGlass(seal, shadow: true)
             ])
 
         case .undo:
@@ -611,6 +745,20 @@ extension JadeIconScene {
                 .fill(g.arrowHead(tip: (23.6 + shift, 12.5), dir: (1, 0), length: 4.8, halfWidth: 3.6), role: .deepMark)
             ])
 
+        case .arrowUp:
+            let shift = g.lerp(0, -1.8, t)
+            return JadeIconScene(layers: [
+                .stroke(g.polyline([(15.5, 19.6 + shift), (15.5, 8.2 + shift)]), width: 2.6, role: .deepMark),
+                .fill(g.arrowHead(tip: (15.5, 5.2 + shift), dir: (0, -1), length: 4.8, halfWidth: 3.6), role: .deepMark)
+            ])
+
+        case .arrowDown:
+            let shift = g.lerp(0, 1.8, t)
+            return JadeIconScene(layers: [
+                .stroke(g.polyline([(15.5, 5.4 + shift), (15.5, 16.8 + shift)]), width: 2.6, role: .deepMark),
+                .fill(g.arrowHead(tip: (15.5, 19.8 + shift), dir: (0, 1), length: 4.8, halfWidth: 3.6), role: .deepMark)
+            ])
+
         case .chevronRight:
             let shift = g.lerp(0, 1.6, t)
             return JadeIconScene(layers: [
@@ -638,6 +786,86 @@ extension JadeIconScene {
                 .fill(h1, role: .whiteMark),
                 .stroke(s2, width: 2.1, role: .deepMark),
                 .fill(h2, role: .deepMark)
+            ])
+
+        case .save:
+            // 藏玉存卷 · Chamfered jade archival coffer with sliding frosted shutter & ivory slip
+            let body = g.poly([
+                (5.2, 2.2), (21.6, 2.2), (25.8, 6.4), (25.8, 22.8), (5.2, 22.8)
+            ], radii: [kr, 1.0, 1.0, kr, kr])
+            let shutter = g.rect(8.8 + g.lerp(0, 1.4, t), 2.2, 10.2, 7.2, radii: (0.8, 0.8, 1.6, 1.6))
+            let slip = g.rect(8.4, g.lerp(12.6, 11.8, t), 14.2, 8.6, r: cr)
+            return JadeIconScene(layers: [
+                .backJade(body, bandHeight: 20.6),
+                .ivory(slip),
+                .stroke(g.lines(x: 11.2, y: g.lerp(15.6, 14.8, t), widths: [8.6, 5.8], spacing: 2.8), width: 1.4, role: .softLine),
+                .frontGlass(shutter, shadow: true),
+                .fill(g.rect(15.2 + g.lerp(0, 1.4, t), 4.0, 2.2, 3.6, r: 0.7), role: .deepMark)
+            ])
+
+        case .folderOpen:
+            // 启匣选卷 · Wide-mouthed jade folio with splayed open frosted front cover
+            let back = g.ruyiFolderBack(x: 4.2, y: 2.8, w: 20.4, h: 19.4, tabW: 7.8, tabH: 2.8)
+            let slip = g.rect(7.8, g.lerp(7.6, 5.8, t), 14.6, 8.8, r: cr)
+            let flare = g.lerp(0, 1.2, t)
+            let front = g.poly([
+                (6.8 + flare * 0.4, g.lerp(10.6, 12.0, t)),
+                (27.0 + flare * 0.6, g.lerp(10.6, 12.0, t)),
+                (24.6, 22.2),
+                (4.2, 22.2)
+            ], radii: [1.8, 1.8, kr, kr])
+            return JadeIconScene(layers: [
+                .backJade(back, bandHeight: 19.4),
+                .ivory(slip, outline: true),
+                .frontGlass(front, bandHeight: 10.6, shadow: true)
+            ])
+
+        case .merge:
+            // 合璧玉扣 · Jade plaque with twin upper channels converging into one downward arrow
+            let plaque = g.rect(5.2, 2.2, 20.6, 20.6, r: kr)
+            let pinch = g.lerp(0, 1.1, t)
+            let leftBranch = Path { p in
+                p.move(to: CGPoint(x: 10.4 + pinch, y: 6.8))
+                p.addQuadCurve(to: CGPoint(x: 15.5, y: 12.6), control: CGPoint(x: 10.4 + pinch, y: 11.4))
+            }
+            let rightBranch = Path { p in
+                p.move(to: CGPoint(x: 20.6 - pinch, y: 6.8))
+                p.addQuadCurve(to: CGPoint(x: 15.5, y: 12.6), control: CGPoint(x: 20.6 - pinch, y: 11.4))
+            }
+            let stem = g.polyline([(15.5, 12.0), (15.5, 17.6 + pinch * 0.5)])
+            let head = g.arrowHead(tip: (15.5, 20.4 + pinch * 0.5), dir: (0, 1), length: 3.6, halfWidth: 2.8)
+            return JadeIconScene(layers: [
+                .backJade(plaque),
+                .frontGlass(g.rect(5.2, 13.8, 20.6, 9.0, radii: (1.8, 1.8, kr, kr))),
+                .stroke(leftBranch, width: 2.1, role: .whiteMark),
+                .stroke(rightBranch, width: 2.1, role: .whiteMark),
+                .fill(g.circle(10.4 + pinch, 6.8, 1.7), role: .whiteMark),
+                .fill(g.circle(20.6 - pinch, 6.8, 1.7), role: .whiteMark),
+                .stroke(stem, width: 2.2, role: .deepMark),
+                .fill(head, role: .deepMark)
+            ])
+
+        case .locateFile:
+            // 寻卷玉针 · Jade document paired with a rotating liquid-glass compass target
+            let page = g.rect(5.4, 2.2, 16.4, 20.2, r: kr)
+            let target = g.circle(19.6, 16.2, 6.4)
+            let rot = g.lerp(0, 35, t)
+            let ticks = g.transformed(
+                Path { p in
+                    p.move(to: CGPoint(x: 19.6, y: 11.2)); p.addLine(to: CGPoint(x: 19.6, y: 13.0))
+                    p.move(to: CGPoint(x: 19.6, y: 19.4)); p.addLine(to: CGPoint(x: 19.6, y: 21.2))
+                    p.move(to: CGPoint(x: 14.6, y: 16.2)); p.addLine(to: CGPoint(x: 16.4, y: 16.2))
+                    p.move(to: CGPoint(x: 22.8, y: 16.2)); p.addLine(to: CGPoint(x: 24.6, y: 16.2))
+                },
+                rotateDeg: rot,
+                pivot: CGPoint(x: 19.6, y: 16.2)
+            )
+            return JadeIconScene(layers: [
+                .backJade(page, bandHeight: 20.2),
+                .stroke(g.lines(x: 8.6, y: 6.4, widths: [9.6, 7.2], spacing: 3.2), width: 1.6, role: .whiteMark),
+                .frontGlass(target, shadow: true),
+                .stroke(ticks, width: 1.7, role: .deepMark),
+                .fill(g.circle(19.6, 16.2, 1.8), role: .cinnabarSeal)
             ])
 
         default:

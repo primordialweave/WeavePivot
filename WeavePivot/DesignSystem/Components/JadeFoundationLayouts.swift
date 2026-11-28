@@ -15,7 +15,7 @@ struct JadeBusyAction: View {
             HStack(spacing: 6) {
                 ZStack {
                     if isBusy {
-                        ProgressView().controlSize(.small).tint(accent.spec.foreground)
+                        JadeSpinner(size: 15, lineWidth: 1.9, tint: accent.spec.foreground)
                     } else {
                         JadeIcon(name: icon, size: 17, style: .engraved, monochromeColor: accent.spec.foreground)
                     }
@@ -32,34 +32,215 @@ struct JadeBusyAction: View {
     }
 }
 
-struct JadeCommandMenu<Commands: View>: View {
+struct JadeCommandMenu: View {
     let title: String
     var optionsLabel = ""
     var icon: JadeIconName?
+    var material: JadeMaterial = .muttonFatWhite
+    var height: CGFloat = 34
+    var fullWidth = false
     var primary: (() -> Void)?
-    @ViewBuilder var commands: () -> Commands
+    var entries: @MainActor () -> [JadeMenuEntry]
+
+    @State private var token = UUID()
+    @State private var isHovered = false
+    @State private var isPrimaryHovered = false
+    @State private var isMenuOpen = false
+    @State private var anchorView: NSView?
+    @FocusState private var primaryFocused: Bool
+    @FocusState private var triggerFocused: Bool
+    @Environment(\.jadeAccentMaterial) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+        title: String,
+        optionsLabel: String = "",
+        icon: JadeIconName? = nil,
+        material: JadeMaterial = .muttonFatWhite,
+        height: CGFloat = 34,
+        fullWidth: Bool = false,
+        primary: (() -> Void)? = nil,
+        @JadeMenuBuilder entries: @escaping @MainActor () -> [JadeMenuEntry]
+    ) {
+        self.title = title
+        self.optionsLabel = optionsLabel
+        self.icon = icon
+        self.material = material
+        self.height = height
+        self.fullWidth = fullWidth
+        self.primary = primary
+        self.entries = entries
+    }
 
     var body: some View {
-        HStack(spacing: 1) {
+        let isPrimaryFocused = primaryFocused
+        let isTriggerFocused = triggerFocused
+        let needsProbe = isHovered || isPrimaryHovered || isTriggerFocused || isMenuOpen
+
+        HStack(spacing: 0) {
             if let primary {
-                Button(title, action: primary)
-                    .buttonStyle(.plain).padding(.horizontal, 11)
-                Divider().frame(height: 16)
-            }
-            Menu { commands() } label: {
-                HStack(spacing: 5) {
-                    if let icon { JadeIcon(name: icon, size: 17, style: .duoJade) }
-                    if primary == nil { Text(title) }
-                    JadeIcon(name: .chevronDown, size: 12, style: .engraved, monochromeColor: JadePalette.deep)
+                Button(action: primary) {
+                    HStack(spacing: 6) {
+                        if let icon {
+                            JadeIcon(name: icon, size: 16.5, style: .duoJade, active: isPrimaryHovered)
+                        }
+                        Text(title)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .padding(.leading, 12)
+                    .padding(.trailing, 10)
+                    .frame(minHeight: height)
+                    .background {
+                        if isPrimaryHovered {
+                            UnevenRoundedRectangle(
+                                topLeadingRadius: height / 2,
+                                bottomLeadingRadius: height / 2,
+                                bottomTrailingRadius: 0,
+                                topTrailingRadius: 0,
+                                style: .continuous
+                            )
+                            .fill(accent.softSelectionSpec.body.opacity(0.22))
+                        }
+                    }
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 8).frame(minWidth: 30, minHeight: 32).contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .focused($primaryFocused)
+                .jadeFocusRing(
+                    isPrimaryFocused,
+                    in: UnevenRoundedRectangle(
+                        topLeadingRadius: height / 2,
+                        bottomLeadingRadius: height / 2,
+                        bottomTrailingRadius: 0,
+                        topTrailingRadius: 0,
+                        style: .continuous
+                    ),
+                    outset: 1
+                )
+                .onHover { isPrimaryHovered = $0 }
+
+                Rectangle()
+                    .fill(JadePalette.deep.opacity(0.14))
+                    .frame(width: 1, height: max(14, height * 0.48))
             }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-            .accessibilityLabel(primary == nil ? title : optionsLabel)
+
+            Button {
+                toggleMenu()
+            } label: {
+                HStack(spacing: 5.5) {
+                    if primary == nil {
+                        if let icon {
+                            JadeIcon(name: icon, size: 16.5, style: .duoJade, active: isHovered || isMenuOpen)
+                        }
+                        Text(title)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: !fullWidth, vertical: false)
+                        if fullWidth {
+                            Spacer(minLength: 4)
+                        }
+                    }
+                    JadeIcon(
+                        name: .chevronDown,
+                        size: 11.5,
+                        style: .engraved,
+                        monochromeColor: JadePalette.deep
+                    )
+                    .rotationEffect(.degrees(isMenuOpen ? 180 : 0))
+                    .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: isMenuOpen)
+                }
+                .padding(.horizontal, primary == nil ? 12 : 10)
+                .frame(maxWidth: fullWidth && primary == nil ? .infinity : nil, minHeight: height)
+                .background {
+                    if isHovered || isMenuOpen {
+                        if primary != nil {
+                            UnevenRoundedRectangle(
+                                topLeadingRadius: 0,
+                                bottomLeadingRadius: 0,
+                                bottomTrailingRadius: height / 2,
+                                topTrailingRadius: height / 2,
+                                style: .continuous
+                            )
+                            .fill(accent.softSelectionSpec.body.opacity(isMenuOpen ? 0.30 : 0.20))
+                        }
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focused($triggerFocused)
+            .jadeFocusRing(
+                isTriggerFocused,
+                in: Capsule(),
+                outset: 1.5
+            )
+            .onHover { isHovered = $0 }
+            .jadeTooltip(primary != nil && !optionsLabel.isEmpty ? optionsLabel : "", icon: .chevronDown)
+            .accessibilityLabel(primary == nil ? title : (optionsLabel.isEmpty ? title : optionsLabel))
         }
         .font(JadeTypography.controlCompact)
-        .padding(.horizontal, 4)
-        .background { JadeStoneSurface(shape: Capsule(), material: .muttonFatWhite) }
+        .foregroundStyle(JadePalette.ink)
+        .frame(maxWidth: fullWidth ? .infinity : nil)
+        .background {
+            JadeStoneSurface(
+                shape: Capsule(),
+                material: material,
+                hovered: isHovered || isPrimaryHovered || isMenuOpen,
+                elevation: isMenuOpen ? 0.92 : 0.78
+            )
+        }
+        .overlay {
+            if isMenuOpen {
+                Capsule()
+                    .strokeBorder(accent.spec.body.opacity(0.42), lineWidth: 1.1)
+                    .allowsHitTesting(false)
+            }
+        }
+        .background {
+            if needsProbe {
+                JadeMenuAnchorProbe { view in
+                    anchorView = view
+                    if isMenuOpen && !JadeMenuPresenter.shared.isShowing(token: token) {
+                        present(from: view)
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .onDisappear {
+            if JadeMenuPresenter.shared.isShowing(token: token) {
+                JadeMenuPresenter.shared.dismiss()
+            }
+            isMenuOpen = false
+        }
+    }
+
+    private func toggleMenu() {
+        if JadeMenuPresenter.shared.isShowing(token: token) {
+            JadeMenuPresenter.shared.dismiss()
+            isMenuOpen = false
+            return
+        }
+        isMenuOpen = true
+        if let anchorView {
+            present(from: anchorView)
+        }
+    }
+
+    private func present(from view: NSView) {
+        let items = entries()
+        guard !items.isEmpty else {
+            isMenuOpen = false
+            return
+        }
+        JadeMenuPresenter.shared.presentDropdown(
+            token: token,
+            from: view,
+            entries: items,
+            accentMaterial: accent
+        ) {
+            isMenuOpen = false
+        }
     }
 }
 
@@ -68,18 +249,35 @@ struct JadeInlineAction: View {
     var destination: String?
     let action: () -> Void
     @FocusState private var focused: Bool
+    @State private var isHovered = false
+
     var body: some View {
+        let isFocused = focused
         Button(action: action) {
-            HStack(spacing: 4) {
-                Text(title).underline()
-                if destination != nil { JadeIcon(name: .openExternal, size: 14, style: .engraved, monochromeColor: JadePalette.deep) }
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(JadeTypography.controlCompact)
+                    .underline()
+                if destination != nil {
+                    JadeIcon(name: .openExternal, size: 15, style: .duoJade, active: isHovered)
+                }
             }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background {
+                if isHovered {
+                    Capsule().fill(JadePalette.celadonMist.opacity(0.72))
+                }
+            }
+            .contentShape(Capsule())
         }
-        .buttonStyle(.plain).foregroundStyle(JadePalette.deep)
+        .buttonStyle(.plain)
+        .foregroundStyle(JadePalette.deep)
+        .onHover { isHovered = $0 }
         .focused($focused)
-        .overlay { if focused { RoundedRectangle(cornerRadius: 3).strokeBorder(WeaveColorToken.borderJadeFocus.color) } }
+        .jadeFocusRing(isFocused, in: Capsule(), outset: 1.5)
         .accessibilityHint(destination ?? "")
-        .help(destination ?? title)
+        .jadeTooltip(destination ?? title, icon: destination != nil ? .openExternal : nil)
     }
 }
 
@@ -121,25 +319,212 @@ struct JadeAdaptiveFormRow<Control: View>: View {
 
 struct JadeFoundationDisclosure<Content: View>: View {
     let title: String
+    var icon: JadeIconName = .sliders
     @Binding var expanded: Bool
     let expandedLabel: String
     let collapsedLabel: String
     @ViewBuilder var content: () -> Content
     @FocusState private var headerFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.jadeAccentMaterial) private var accent
+    @State private var isHovered = false
+
+    private var flat: Bool {
+        forceOpaqueFallback || reduceTransparency || contrast == .increased
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button { expanded.toggle() } label: {
-                HStack {
-                    JadeSectionHeader(title, showsRule: true)
-                    JadeIcon(name: .chevronDown, size: 17, style: .engraved, monochromeColor: JadePalette.deep)
+        let isHeaderFocused = headerFocused
+        let containerShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let softSpec = accent.softSelectionSpec
+
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion)) {
+                    expanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        JadeStoneSurface(
+                            shape: RoundedRectangle(cornerRadius: 8.5, style: .continuous),
+                            material: .muttonFatWhite,
+                            hovered: isHovered || expanded,
+                            elevation: expanded ? 0.78 : 0.45
+                        )
+                        JadeIcon(
+                            name: icon,
+                            size: 16,
+                            style: .relief,
+                            active: isHovered || expanded
+                        )
+                    }
+                    .frame(width: 28, height: 28)
+                    .overlay {
+                        if expanded {
+                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                .strokeBorder(accent.spec.body.opacity(0.36), lineWidth: 0.9)
+                                .allowsHitTesting(false)
+                        }
+                    }
+
+                    Text(title)
+                        .font(JadeTypography.control)
+                        .foregroundStyle(JadePalette.ink)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 8)
+
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(expanded ? accent.spec.body : JadePalette.muted.opacity(0.55))
+                            .frame(width: 5.5, height: 5.5)
+                        Text(expanded ? expandedLabel : collapsedLabel)
+                            .font(JadeTypography.captionMedium)
+                            .foregroundStyle(expanded ? softSpec.foreground : JadePalette.secondaryInk)
+                    }
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 3.5)
+                    .background {
+                        Capsule()
+                            .fill(
+                                expanded
+                                    ? softSpec.body.opacity(flat ? 0.28 : 0.34)
+                                    : JadePalette.milky.opacity(flat ? 1 : 0.85)
+                            )
+                            .overlay {
+                                Capsule()
+                                    .strokeBorder(
+                                        expanded
+                                            ? accent.spec.body.opacity(0.28)
+                                            : JadePalette.deep.opacity(0.12),
+                                        lineWidth: 0.7
+                                    )
+                            }
+                    }
+
+                    ZStack {
+                        JadeStoneSurface(
+                            shape: Circle(),
+                            material: expanded ? .celadonJade : .muttonFatWhite,
+                            hovered: isHovered,
+                            elevation: 0.42
+                        )
+                        JadeIcon(
+                            name: .chevronDown,
+                            size: 11,
+                            style: .engraved,
+                            monochromeColor: expanded ? softSpec.foreground : JadePalette.deep
+                        )
                         .rotationEffect(.degrees(expanded ? 0 : -90))
-                }.frame(maxWidth: .infinity).contentShape(Rectangle())
+                    }
+                    .frame(width: 24, height: 24)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background {
+                    if expanded {
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: 14,
+                            bottomLeadingRadius: 0,
+                            bottomTrailingRadius: 0,
+                            topTrailingRadius: 14,
+                            style: .continuous
+                        )
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    softSpec.crown.opacity(flat ? 0.14 : 0.26),
+                                    softSpec.body.opacity(flat ? 0.08 : 0.12)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                    } else if isHovered {
+                        containerShape.fill(JadePalette.celadonMist.opacity(0.52))
+                    }
+                }
+                .contentShape(containerShape)
             }
-            .buttonStyle(.plain).focused($headerFocused)
+            .buttonStyle(.plain)
+            .onHover { isHovered = $0 }
+            .focused($headerFocused)
+            .jadeFocusRing(isHeaderFocused, in: containerShape, outset: 1.5)
             .accessibilityValue(expanded ? expandedLabel : collapsedLabel)
-            if expanded { Divider(); content() }
+
+            if expanded {
+                JadeDivider(opacity: 0.22)
+                    .padding(.horizontal, 12)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    content()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
+            }
         }
+        .background {
+            if expanded {
+                if flat {
+                    containerShape.fill(JadePalette.milky)
+                } else {
+                    containerShape.fill(
+                        LinearGradient(
+                            colors: [JadePalette.milky.opacity(0.96), JadePalette.pearl.opacity(0.92)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .shadow(.inner(color: .white.opacity(0.92), radius: 1.4, x: 0, y: 1))
+                        .shadow(.inner(color: JadePalette.deep.opacity(0.06), radius: 2, x: 0, y: -1))
+                    )
+                }
+            } else {
+                containerShape
+                    .fill(
+                        flat
+                            ? AnyShapeStyle(JadePalette.milky)
+                            : AnyShapeStyle(
+                                LinearGradient(
+                                    colors: [
+                                        JadePalette.recessedWell.opacity(0.62),
+                                        JadePalette.milky.opacity(0.76)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                                .shadow(.inner(color: JadePalette.deep.opacity(0.07), radius: 2.2, x: 0, y: 1.2))
+                                .shadow(.inner(color: .white.opacity(0.82), radius: 1.2, x: 0, y: -1))
+                            )
+                    )
+            }
+        }
+        .overlay {
+            containerShape.strokeBorder(
+                LinearGradient(
+                    colors: flat
+                        ? [JadePalette.deep.opacity(0.45), JadePalette.deep.opacity(0.45)]
+                        : (expanded
+                            ? [.white.opacity(0.92), accent.spec.body.opacity(0.28), JadePalette.deep.opacity(0.15)]
+                            : [.white.opacity(0.75), JadePalette.deep.opacity(0.13)]),
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: flat ? 1.05 : 0.9
+            )
+            .allowsHitTesting(false)
+        }
+        .shadow(
+            color: JadePalette.deep.opacity(expanded ? (flat ? 0.08 : 0.11) : 0),
+            radius: expanded ? 10 : 0,
+            y: expanded ? 4 : 0
+        )
         .onChange(of: expanded) { _, open in if !open { headerFocused = true } }
     }
 }
@@ -151,6 +536,8 @@ struct JadeSortHeader: View {
     let ascendingLabel: String
     let descendingLabel: String
     let action: () -> Void
+    @State private var isHovered = false
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
@@ -162,9 +549,19 @@ struct JadeSortHeader: View {
             }
             .font(JadeTypography.captionMedium)
             .foregroundStyle(active ? JadePalette.deep : JadePalette.secondaryInk)
+            .padding(.horizontal, 6)
             .padding(.vertical, 4)
+            .background {
+                if isHovered {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(JadePalette.celadonMist.opacity(0.65))
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .onHover { isHovered = $0 }
         .accessibilityValue(active ? (ascending ? ascendingLabel : descendingLabel) : "")
     }
 }
@@ -224,50 +621,97 @@ struct JadeHierarchyBrowser: View {
     @Binding var selection: String
     @Binding var expanded: Set<String>
     @FocusState private var focused: Bool
+    @State private var pathPopoverPresented = false
 
     var body: some View {
         let path = root.path(to: selection) ?? [root]
+        let isTreeFocused = focused
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 if path.count > 2 {
-                    pathButton(path[0])
-                    Menu("…") {
-                        ForEach(path.dropFirst().dropLast()) { item in Button(item.title) { select(item) } }
-                    }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel(pathLabel)
-                    pathButton(path[path.count - 1])
+                    pathButton(path[0], isCurrent: false)
+                    crumbSeparator
+                    Button {
+                        pathPopoverPresented.toggle()
+                    } label: {
+                        Text("…")
+                            .font(JadeTypography.captionMedium)
+                            .foregroundStyle(JadePalette.deep)
+                            .padding(.horizontal, 7)
+                            .frame(height: 22)
+                            .background {
+                                JadeStoneSurface(shape: Capsule(), material: .muttonFatWhite, elevation: 0.45)
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                    .accessibilityLabel(pathLabel)
+                    .jadePopover(isPresented: $pathPopoverPresented, edge: .bottom) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(path.dropFirst().dropLast()) { item in
+                                JadeSelectableRow(item.title, selected: false, height: 32, action: {
+                                    select(item)
+                                    pathPopoverPresented = false
+                                }, leading: {
+                                    JadeIcon(name: .folderOpen, size: 16, style: .duoJade)
+                                })
+                            }
+                        }
+                        .padding(6)
+                        .frame(minWidth: 160)
+                        .foregroundStyle(JadePalette.ink)
+                    }
+                    crumbSeparator
+                    pathButton(path[path.count - 1], isCurrent: true)
                 } else {
-                    ForEach(path) { pathButton($0) }
+                    ForEach(Array(path.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 { crumbSeparator }
+                        pathButton(item, isCurrent: index == path.count - 1)
+                    }
                 }
+                Spacer(minLength: 0)
             }
-            Divider()
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .jadeSurface(.inset, radius: 10)
+
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(root.visible(expanded: expanded)) { item in
                     let isFolder = !item.children.isEmpty
+                    let isExpanded = expanded.contains(item.id)
                     HStack(spacing: 5) {
                         if isFolder {
                             Button { toggle(item) } label: {
-                                JadeIcon(name: .chevronDown, size: 14, style: .engraved, monochromeColor: JadePalette.deep)
-                                    .rotationEffect(.degrees(expanded.contains(item.id) ? 0 : -90))
-                                    .frame(width: 23, height: 25)
+                                JadeIcon(name: .chevronDown, size: 13, style: .engraved, monochromeColor: JadePalette.deep)
+                                    .rotationEffect(.degrees(isExpanded ? 0 : -90))
+                                    .frame(width: 22, height: 24)
                             }
                             .buttonStyle(.plain)
+                            .focusEffectDisabled()
                             .accessibilityLabel(item.title)
-                            .accessibilityValue(expanded.contains(item.id) ? expandedLabel : collapsedLabel)
-                        } else { Spacer().frame(width: 23) }
+                            .accessibilityValue(isExpanded ? expandedLabel : collapsedLabel)
+                        } else { Spacer().frame(width: 22) }
                         Button { select(item) } label: {
                             HStack(spacing: 6) {
-                                JadeIcon(name: isFolder ? .files : .document, size: 19, style: .duoJade)
-                                Text(item.title).font(JadeTypography.controlCompact)
+                                JadeIcon(
+                                    name: isFolder ? (isExpanded ? .folderOpen : .files) : .document,
+                                    size: 18,
+                                    style: .duoJade
+                                )
+                                Text(item.title)
+                                    .font(JadeTypography.controlCompact)
+                                    .foregroundStyle(JadePalette.ink)
                                 Spacer(minLength: 0)
                             }.contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityAddTraits(selection == item.id ? .isSelected : [])
+                        }.buttonStyle(.plain).focusEffectDisabled().accessibilityAddTraits(selection == item.id ? .isSelected : [])
                     }
-                    .padding(.leading, CGFloat((root.path(to: item.id)?.count ?? 1) - 1) * 13)
+                    .padding(.leading, CGFloat((root.path(to: item.id)?.count ?? 1) - 1) * 14)
                     .padding(.horizontal, 5).frame(minHeight: 29)
                     .background { if item.id == selection { JadeSelectionLozenge(radius: 8) } }
                 }
             }
             .focusable().focused($focused)
+            .jadeFocusRing(isTreeFocused, in: RoundedRectangle(cornerRadius: 10, style: .continuous), outset: 1)
             .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { key in
                 let visible = root.visible(expanded: expanded)
                 guard let index = visible.firstIndex(where: { $0.id == selection }) else { select(root); return .handled }
@@ -288,9 +732,18 @@ struct JadeHierarchyBrowser: View {
         }
     }
 
-    private func pathButton(_ item: JadeOutlineItem) -> some View {
-        Button(item.title) { select(item) }.buttonStyle(.plain)
-            .font(JadeTypography.captionMedium).foregroundStyle(JadePalette.deep)
+    private var crumbSeparator: some View {
+        JadeIcon(name: .chevronRight, size: 11, style: .engraved, monochromeColor: JadePalette.muted)
+            .accessibilityHidden(true)
+    }
+
+    private func pathButton(_ item: JadeOutlineItem, isCurrent: Bool) -> some View {
+        Button(item.title) { select(item) }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .font(JadeTypography.captionMedium)
+            .foregroundStyle(isCurrent ? JadePalette.ink : JadePalette.deep)
+            .lineLimit(1)
     }
     private func toggle(_ item: JadeOutlineItem) {
         if expanded.contains(item.id) {

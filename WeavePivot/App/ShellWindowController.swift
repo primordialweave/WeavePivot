@@ -36,6 +36,10 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
                 width: min(JadeLayout.windowMinWidth, hubFrame.width),
                 height: min(JadeLayout.windowMinHeight, hubFrame.height)
             )
+            // Attach an empty unified NSToolbar (0 items) so macOS 26 positions the traffic lights
+            // at the modern inset (19, 19) concentrically inside the floatingGlass sidebar rail,
+            // while keeping the top bar 100% custom Jade controls with zero system toolbar chrome.
+            window.toolbar = NSToolbar(identifier: "WeavePivotHubTitlebar")
             window.toolbarStyle = .unified
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true

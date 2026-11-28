@@ -4,6 +4,9 @@ import SwiftUI
 /// Captures saved to Weave Desk and the entry point for a new region capture,
 /// using the unified 3-column Jade layout (`15.6% / .infinity / 26.4%`) + bottom filmstrip.
 public struct CaptureHubView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var toolRailNamespace
+
     @Bindable var deskStore: DeskStore
     let permissionState: PermissionState
     let localize: (String) -> String
@@ -130,9 +133,13 @@ public struct CaptureHubView: View {
                         radius: 12,
                         fontSize: 15,
                         horizontalPadding: 8,
-                        spacing: 8
+                        spacing: 8,
+                        selectionNamespace: toolRailNamespace,
+                        selectionMatchID: "capture-tool-selection"
                     ) {
-                        selectedToolIndex = index
+                        withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                            selectedToolIndex = index
+                        }
                     } leading: {
                         JadeIcon(
                             name: tool.icon,
@@ -165,7 +172,12 @@ public struct CaptureHubView: View {
                     label: localize("capture.sidebar.title"),
                     value: Binding(
                         get: { "\(zoomPercent)%" },
-                        set: { zoomPercent = Int($0.replacingOccurrences(of: "%", with: "")) ?? 100 }
+                        set: { next in
+                            let parsed = Int(next.replacingOccurrences(of: "%", with: "")) ?? 100
+                            withAnimation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion)) {
+                                zoomPercent = parsed
+                            }
+                        }
                     ),
                     options: ["50%", "75%", "100%", "125%"],
                     height: 36,
@@ -175,8 +187,10 @@ public struct CaptureHubView: View {
                     fixedWidth: 96
                 )
 
-                JadeIconButton(icon: .capture, title: "100%", size: 36) {
-                    zoomPercent = 100
+                JadeIconButton(icon: .actualSize, title: "100%", size: 36) {
+                    withAnimation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion)) {
+                        zoomPercent = 100
+                    }
                 }
 
                 Spacer(minLength: 0)
@@ -200,7 +214,7 @@ public struct CaptureHubView: View {
                     if let thumb = deskStore.thumbnails[asset.id] {
                         if deskStore.mistEnabled {
                             VStack(spacing: 8) {
-                                JadeIcon(name: .shield, size: 38, style: .relief)
+                                JadeIcon(name: .mistVeil, size: 38, style: .relief)
                                 Text(MistShieldMask.fixedPlaceholder)
                                     .font(JadeTypography.label)
                                     .foregroundStyle(JadePalette.muted)
@@ -224,11 +238,15 @@ public struct CaptureHubView: View {
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                             }
                             .onDrag { deskStore.dragItemProvider(for: asset) }
-                            .contextMenu { captureContextMenu(for: asset) }
+                            .jadeContextMenu { captureContextMenuEntries(for: asset) }
                         }
                     } else {
-                        ProgressView()
-                            .onAppear { deskStore.ensureThumbnail(for: asset) }
+                        ZStack {
+                            JadeSkeleton(height: 210, cornerRadius: 12)
+                            JadeSpinner(size: 22, lineWidth: 2.2)
+                        }
+                        .padding(12)
+                        .onAppear { deskStore.ensureThumbnail(for: asset) }
                     }
                 } else {
                     VStack(spacing: 12) {
@@ -250,6 +268,8 @@ public struct CaptureHubView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .jadeSurface(.inset, radius: 18)
+            .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: zoomPercent)
+            .animation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion), value: selectedCapture?.id)
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 9)
@@ -335,6 +355,7 @@ public struct CaptureHubView: View {
         .padding(14)
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .jadeSurface(.shell, radius: 21)
+        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: selectedCapture?.id)
     }
 
     // MARK: - Bottom Filmstrip (`height: 108`)
@@ -354,38 +375,19 @@ public struct CaptureHubView: View {
                 HStack(spacing: 10) {
                     ForEach(deskStore.captureItems) { asset in
                         let isSelected = selectedCapture?.id == asset.id
-                        Button {
-                            selectedCaptureID = asset.id
-                        } label: {
-                            ZStack(alignment: .topTrailing) {
-                                if let thumb = deskStore.thumbnails[asset.id], !deskStore.mistEnabled {
-                                    Image(nsImage: thumb)
-                                        .resizable()
-                                        .scaledToFill()
-                                } else {
-                                    ZStack {
-                                        JadePalette.recessedWell
-                                        JadeIcon(name: deskStore.mistEnabled ? .shield : .image, size: 22, style: .relief)
-                                    }
-                                }
-                                if isSelected {
-                                    JadeCheckBadge(selected: true, size: 20)
-                                        .padding(4)
-                                }
-                            }
-                            .frame(width: 104, height: 70)
-                            .clipShape(.rect(cornerRadius: 10))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(isSelected ? JadePalette.gemMid : .white.opacity(0.76), lineWidth: isSelected ? 2 : 1)
+                        CaptureFilmstripTile(
+                            title: asset.defaultDisplayTitle,
+                            thumbnail: deskStore.thumbnails[asset.id],
+                            mistEnabled: deskStore.mistEnabled,
+                            isSelected: isSelected
+                        ) {
+                            withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
+                                selectedCaptureID = asset.id
                             }
                         }
-                        .buttonStyle(JadePressableStyle(scale: 0.96))
-                        .accessibilityLabel(asset.defaultDisplayTitle)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                         .onAppear { deskStore.ensureThumbnail(for: asset) }
                         .onDrag { deskStore.dragItemProvider(for: asset) }
-                        .contextMenu { captureContextMenu(for: asset) }
+                        .jadeContextMenu { captureContextMenuEntries(for: asset) }
                     }
                 }
                 .padding(.vertical, 4)
@@ -393,9 +395,8 @@ public struct CaptureHubView: View {
             .scrollIndicators(.hidden)
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Rectangle()
-                .fill(JadePalette.divider.opacity(0.16))
-                .frame(width: 1, height: 54)
+            JadeDivider(orientation: .vertical)
+                .frame(height: 54)
 
             JadeCaptionAction(
                 icon: .copy,
@@ -444,7 +445,7 @@ public struct CaptureHubView: View {
 
     private var permissionNotice: some View {
         HStack(spacing: 10) {
-            JadeIcon(name: .info, size: 20, style: .relief, material: .amberHoney)
+            JadeIcon(name: .warning, size: 20, style: .relief, material: .amberHoney)
             Text(localize("capture.permission.status.denied"))
                 .font(JadeTypography.caption)
                 .foregroundStyle(JadePalette.ink)
@@ -462,27 +463,20 @@ public struct CaptureHubView: View {
         .jadeSurface(.card, radius: 13)
     }
 
-    @ViewBuilder
-    private func captureContextMenu(for asset: WeaveAsset) -> some View {
-        Button {
+    @JadeMenuBuilder
+    private func captureContextMenuEntries(for asset: WeaveAsset) -> [JadeMenuEntry] {
+        JadeMenuEntry.item(localize("capture.action.copy"), icon: .copy) {
             copyCapture(asset)
-        } label: {
-            Label(localize("capture.action.copy"), systemImage: "document.on.document")
         }
-        Button {
+        JadeMenuEntry.item(localize("capture.action.pin"), icon: .pin) {
             onPinAsset(asset)
-        } label: {
-            Label(localize("capture.action.pin"), systemImage: WeaveSystemIcon.clipboardPin.preferredSymbolName)
         }
-        Button {
+        JadeMenuEntry.item(localize("capture.action.ocr"), icon: .ocr) {
             onExtractText(asset)
-        } label: {
-            Label(localize("capture.action.ocr"), systemImage: WeaveSystemIcon.captureExtractText.preferredSymbolName)
         }
-        Button(role: .destructive) {
+        JadeMenuEntry.divider(id: "capture.ctx.\(asset.id)")
+        JadeMenuEntry.item(localize("component.asset.removeReference"), icon: .trash, role: .destructive) {
             pendingRemovalIDs = [asset.id]
-        } label: {
-            Label(localize("component.asset.removeReference"), systemImage: "trash")
         }
     }
 
@@ -493,5 +487,55 @@ public struct CaptureHubView: View {
             try? await Task.sleep(for: .seconds(0.9))
             if copiedAssetID == asset.id { copiedAssetID = nil }
         }
+    }
+}
+
+private struct CaptureFilmstripTile: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    let title: String
+    let thumbnail: NSImage?
+    let mistEnabled: Bool
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack(alignment: .topTrailing) {
+                if let thumb = thumbnail, !mistEnabled {
+                    Image(nsImage: thumb)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    ZStack {
+                        JadePalette.recessedWell
+                        JadeIcon(name: mistEnabled ? .mistVeil : .image, size: 22, style: .relief)
+                    }
+                }
+                if isSelected {
+                    JadeCheckBadge(selected: true, size: 20)
+                        .padding(4)
+                        .transition(JadeMotion.scaleRevealTransition(reduceMotion: reduceMotion, scale: 0.72))
+                }
+            }
+            .frame(width: 104, height: 70)
+            .clipShape(.rect(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? JadePalette.gemMid : (isHovered ? JadePalette.gemMid.opacity(0.45) : .white.opacity(0.76)),
+                        lineWidth: isSelected ? 2 : 1
+                    )
+            }
+            .scaleEffect(isHovered && !reduceMotion ? 1.035 : 1.0)
+            .shadow(color: JadePalette.deep.opacity(isHovered ? 0.16 : 0.08), radius: isHovered ? 7 : 3, y: isHovered ? 3 : 1.5)
+        }
+        .buttonStyle(JadePressableStyle(scale: 0.96))
+        .onHover { isHovered = $0 }
+        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: isSelected)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

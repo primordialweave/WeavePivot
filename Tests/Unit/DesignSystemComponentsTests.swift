@@ -23,8 +23,8 @@ final class DesignSystemComponentsTests: XCTestCase {
         window.contentView = host
         host.layoutSubtreeIfNeeded()
 
-        func findEditor(in view: NSView) -> NSSearchField? {
-            if let editor = view as? NSSearchField { return editor }
+        func findEditor(in view: NSView) -> NSTextField? {
+            if let editor = view as? NSTextField { return editor }
             for child in view.subviews {
                 if let editor = findEditor(in: child) { return editor }
             }

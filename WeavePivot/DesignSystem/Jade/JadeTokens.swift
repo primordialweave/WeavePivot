@@ -75,16 +75,16 @@ public enum JadeMotion {
 
         var milliseconds: Int {
             switch self {
-            case .interactive: 220
-            case .selection: 260
+            case .interactive: 180
+            case .selection: 240
             case .hover: 140
             }
         }
 
         var bounce: Double? {
             switch self {
-            case .interactive: 0.16
-            case .selection: 0.14
+            case .interactive: 0.14
+            case .selection: 0.12
             case .hover: nil
             }
         }
@@ -92,16 +92,33 @@ public enum JadeMotion {
         var animation: Animation {
             let duration = Double(milliseconds) / 1000
             if let bounce { return .spring(duration: duration, bounce: bounce) }
-            return .easeOut(duration: duration)
+            return .timingCurve(0.23, 1.0, 0.32, 1.0, duration: duration)
         }
     }
 
     public static let interactive = Preset.interactive.animation
     public static let selection = Preset.selection.animation
     public static let hover = Preset.hover.animation
+    /// Critically damped page / view-mode transition (`210 ms`, zero overshoot).
+    public static let page = Animation.spring(duration: 0.21, bounce: 0.0)
+    /// Crisp entrance spring for banners, floating action bars, and inspector panels (`230 ms`).
+    public static let enter = Animation.spring(duration: 0.23, bounce: 0.08)
 
     public static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation? {
         reduceMotion ? nil : animation
+    }
+
+    public static func revealTransition(reduceMotion: Bool, offsetY: CGFloat = 5) -> AnyTransition {
+        guard !reduceMotion else { return .identity }
+        return .asymmetric(
+            insertion: .opacity.combined(with: .offset(y: offsetY)),
+            removal: .opacity
+        )
+    }
+
+    public static func scaleRevealTransition(reduceMotion: Bool, scale: CGFloat = 0.97) -> AnyTransition {
+        guard !reduceMotion else { return .identity }
+        return .opacity.combined(with: .scale(scale: scale))
     }
 }
 
@@ -139,21 +156,27 @@ extension EnvironmentValues {
 /// Misty celadon mountain window backdrop with automatic opaque fallback under
 /// Reduce Transparency or Increased Contrast.
 public struct JadeWallpaper: View {
+    private static let cachedLandscapeImage: NSImage? = NSImage(named: NSImage.Name("bg-celadon-landscape-window-light"))
+
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
 
-    public init() {}
+    public let alignment: Alignment
+
+    public init(alignment: Alignment = .center) {
+        self.alignment = alignment
+    }
 
     public var body: some View {
         GeometryReader { proxy in
             if !forceOpaqueFallback, !reduceTransparency, contrast != .increased,
-               let image = NSImage(named: NSImage.Name("bg-celadon-landscape-window-light")) {
+               let image = Self.cachedLandscapeImage {
                 Image(nsImage: image)
                     .resizable()
-                    .interpolation(.high)
+                    .interpolation(.medium)
                     .scaledToFill()
-                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: alignment)
                     .clipped()
             } else {
                 LinearGradient(
@@ -185,7 +208,7 @@ public struct JadeBrandMark: View {
     }
 }
 
-/// Bridges legacy `WeaveSystemIcon` & `WeaveFeatureIcon` identifiers onto the 91-icon Liquid-Glass Jade system.
+/// Bridges legacy `WeaveSystemIcon` & `WeaveFeatureIcon` identifiers onto the 121-icon Liquid-Glass Jade system.
 extension WeaveSystemIcon {
     var jadeIcon: JadeIconName {
         switch self {
@@ -204,7 +227,7 @@ extension WeaveSystemIcon {
         case .archiveBrowse: .archive
         case .archiveCompress: .archive
         case .archiveExtract: .unarchive
-        case .archiveDestination: .files
+        case .archiveDestination: .folderOpen
         case .archiveEncrypted: .shield
         case .fileOpen: .document
         case .fileFolder: .files
@@ -213,12 +236,12 @@ extension WeaveSystemIcon {
         case .fileReveal: .openExternal
         case .fileLink: .link
         case .flowStart: .play
-        case .flowPause: .clock
-        case .flowStop: .power
+        case .flowPause: .pause
+        case .flowStop: .stop
         case .flowRepeat: .refresh
         case .flowAddStep: .plus
         case .flowSuccess: .checkCircle
-        case .flowFailure: .info
+        case .flowFailure: .warning
         }
     }
 }
@@ -232,7 +255,7 @@ extension WeaveFeatureIcon {
         case .quickCollect: .download
         case .captureToDesk: .capture
         case .clipboardToFlow: .clipboard
-        case .flowPresets: .regexSparkles
+        case .flowPresets: .presets
         case .flowResults: .checkCircle
         }
     }

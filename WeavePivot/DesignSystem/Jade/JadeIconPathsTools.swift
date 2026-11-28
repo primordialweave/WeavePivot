@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension JadeIconScene {
-    // MARK: - Categories D (Flow & Toolbox: 15) & F (Screenshot Editor Tools: 9)
+    // MARK: - Categories D (Flow & Toolbox: 18) & F (Screenshot Editor Tools: 9)
 
     static func toolsAndEditorScene(_ icon: JadeIconName, t: CGFloat) -> JadeIconScene? {
         let g = JadeIconGeo.self
@@ -284,6 +284,56 @@ extension JadeIconScene {
                 .ivory(canvas),
                 .stroke(g.lines(x: 10.6, y: 8.6, widths: [g.lerp(6.4, 9.6, t), 5.4]), width: 1.5, role: .accent),
                 .frontGlass(deck, shadow: true)
+            ])
+
+        case .queue:
+            // 玉简序列 · Three stepped amber jade slips advancing forward in sequential paste order
+            let shift = g.lerp(0, 1.6, t)
+            let topSlip = g.rect(4.6, 3.0, 21.8, 5.4, r: 1.8)
+            let midSlip = g.rect(4.6 + shift * 0.4, 9.8, 21.8 - shift * 0.4, 5.4, r: 1.8)
+            let botSlip = g.rect(4.6 + shift, 16.6, 21.8 - shift, 5.4, r: 1.8)
+            return JadeIconScene(layers: [
+                .backJade(topSlip),
+                .ivory(midSlip, outline: true),
+                .frontGlass(botSlip, shadow: true),
+                .fill(g.circle(8.4 + shift, 19.3, 1.5), role: .cinnabarSeal),
+                .stroke(g.lines(x: 11.8 + shift, y: 19.3, widths: [9.8 - shift]), width: 1.7, role: .deepMark)
+            ])
+
+        case .presets:
+            // 织方玉册 · Layered lavender jade preset recipe cards fanning open with star crest
+            let spread = g.lerp(0, 1.4, t)
+            let backCard = g.transformed(
+                g.rect(4.8, 2.6, 17.6, 19.2, r: kr),
+                translate: (-spread * 0.4, -spread * 0.3),
+                rotateDeg: g.lerp(0, -6, t)
+            )
+            let frontCard = g.rect(8.4 + spread * 0.3, 3.4 + spread * 0.2, 17.6, 19.2, r: kr)
+            let starCrest = g.transformed(
+                g.star(cx: 17.2 + spread * 0.3, cy: 11.4 + spread * 0.2, points: 4, rOut: 4.4, rIn: 1.9, corner: 0.45),
+                rotateDeg: g.lerp(0, 45, t),
+                pivot: CGPoint(x: 17.2 + spread * 0.3, y: 11.4 + spread * 0.2)
+            )
+            return JadeIconScene(layers: [
+                .backJade(backCard, bandHeight: 19.2),
+                .frontGlass(frontCard, bandHeight: 19.2, shadow: true),
+                .ivory(starCrest, outline: true),
+                .stroke(g.lines(x: 12.2 + spread * 0.3, y: 18.2 + spread * 0.2, widths: [10.0]), width: 1.6, role: .deepMark)
+            ])
+
+        case .actualSize:
+            // 原寸玉尺 · Jade scale plaque with crisp `1 : 1` carved marks tightening cleanly
+            let frame = g.rect(4.6, 3.2, 21.8, 18.6, r: kr)
+            let pull = g.lerp(0, 0.7, t)
+            let leftOne = g.polyline([(9.6 + pull, 9.6), (11.2 + pull, 8.2), (11.2 + pull, 16.4)])
+            let rightOne = g.polyline([(18.8 - pull, 9.6), (20.4 - pull, 8.2), (20.4 - pull, 16.4)])
+            return JadeIconScene(layers: [
+                .backJade(frame),
+                .frontGlass(g.rect(4.6, 14.4, 21.8, 7.4, radii: (1.6, 1.6, kr, kr))),
+                .stroke(leftOne, width: 2.1, role: .whiteMark),
+                .stroke(rightOne, width: 2.1, role: .whiteMark),
+                .fill(g.circle(15.5, 10.4, 1.35), role: .whiteMark),
+                .fill(g.circle(15.5, 15.0, 1.35), role: .deepMark)
             ])
 
         // MARK: Category F — Screenshot Editor Annotation Tools (9)

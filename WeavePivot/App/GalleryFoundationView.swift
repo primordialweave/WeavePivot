@@ -2,12 +2,12 @@ import SwiftUI
 
 enum GalleryFoundationGroup: String, CaseIterable, Identifiable {
     case buttons, iconButtons, menus, links, switches, checkboxes, radio, pickers, editors, numbers, tags, colors
-    case navigation, toolbar, forms, disclosure, table, details, inspector, hierarchy
+    case navigation, toolbar, forms, disclosure, dividers, table, details, inspector, hierarchy
 
     var id: Self { self }
     var isNavigation: Bool {
         switch self {
-        case .navigation, .toolbar, .forms, .disclosure, .table, .details, .inspector, .hierarchy: true
+        case .navigation, .toolbar, .forms, .disclosure, .dividers, .table, .details, .inspector, .hierarchy: true
         default: false
         }
     }
@@ -16,44 +16,48 @@ enum GalleryFoundationGroup: String, CaseIterable, Identifiable {
 struct GalleryFoundationView: View {
     let text: (String) -> String
     @State private var family = 0
-    @State private var pairsFit = false
     private var rows: [[GalleryFoundationGroup]] {
         if family == 0 {
             return [[.buttons, .iconButtons], [.menus, .links], [.checkboxes, .radio],
-                    [.switches, .colors], [.pickers], [.editors], [.numbers], [.tags]]
+                    [.switches, .colors], [.pickers], [.editors], [.numbers, .tags]]
         }
-        return [[.navigation, .disclosure], [.toolbar], [.forms, .details], [.table], [.inspector], [.hierarchy]]
+        return [[.navigation, .disclosure], [.dividers, .details], [.toolbar], [.forms], [.table], [.inspector], [.hierarchy]]
     }
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 16) {
-            JadeSegmentedControl(titles: [text("gallery.base.actionFamily"), text("gallery.base.navigationFamily")],
-                                 selection: $family, style: .celadon, height: 31, fontSize: 13,
-                                 accessibilityIdentifiers: ["gallery.base.family.actions", "gallery.base.family.navigation"])
-                .frame(maxWidth: 400)
+        LazyVStack(alignment: .leading, spacing: 14) {
+            JadeSegmentedControl(
+                titles: [text("gallery.base.actionFamily"), text("gallery.base.navigationFamily")],
+                jadeIcons: [.sliders, .layoutSplit],
+                selection: $family,
+                style: .celadon,
+                height: 32,
+                fontSize: 13.5,
+                accessibilityIdentifiers: ["gallery.base.family.actions", "gallery.base.family.navigation"]
+            )
+            .frame(maxWidth: 380)
+
             ForEach(rows, id: \.self) { row in
                 if row.count == 1, let group = row.first {
                     section(group)
                 } else {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .topLeading),
-                                             count: pairsFit ? 2 : 1),
-                              alignment: .leading, spacing: 14) {
+                    GalleryPresentationPair {
                         ForEach(row) { section($0) }
                     }
                 }
             }
         }
-        .onGeometryChange(for: Bool.self) { $0.size.width >= 556 } action: { pairsFit = $0 }
     }
 
     private func section(_ group: GalleryFoundationGroup) -> some View {
-        JadeFormGroup(title: text("gallery.base.group." + group.rawValue)) {
+        let groupID = "gallery.base.group." + group.rawValue
+        return GallerySpecimenCard(title: text(groupID)) {
             Group {
                 if group.isNavigation { GalleryFoundationNavigation(group: group, text: text) }
                 else { GalleryFoundationActions(group: group, text: text) }
             }
             .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("gallery.base.group." + group.rawValue)
+            .accessibilityIdentifier(groupID)
         }
     }
 }
@@ -95,10 +99,10 @@ private struct GalleryFoundationActions: View {
                 if !feedback.isEmpty { Text(feedback == "items" ? "\(t("items")) \(count)" : t(feedback)).font(JadeTypography.caption).foregroundStyle(JadePalette.muted) }
             }.onDisappear { task?.cancel(); busy = false }
         case .iconButtons:
-            HStack {
+            HStack(spacing: 10) {
                 JadeIconGroup {
                     JadeIconButton(icon: .copy, title: t("duplicate"), size: 31, standAlone: false) { count += 1 }
-                    JadeIconButton(icon: .shield, title: t("mist"), selected: mist, size: 31, standAlone: false) { mist.toggle() }
+                    JadeIconButton(icon: .mistVeil, title: t("mist"), selected: mist, size: 31, standAlone: false) { mist.toggle() }
                         .accessibilityValue(t(mist ? "on" : "off"))
                 }
                 JadeCircleButton(icon: .undo, label: t("undo")) { count = max(0, count - 1) }
@@ -107,40 +111,70 @@ private struct GalleryFoundationActions: View {
             }
         case .menus:
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    JadeCommandMenu(title: t("pause"), optionsLabel: t("options")) {
-                        Button(t("shortPause")) { feedback = "shortPause" }
-                        Button(t("longPause")) { feedback = "longPause" }
+                HStack(spacing: 10) {
+                    JadeCommandMenu(title: t("pause"), optionsLabel: t("options"), icon: .pause) {
+                        JadeMenuEntry.item(t("shortPause"), icon: .clock) { feedback = "shortPause" }
+                        JadeMenuEntry.item(t("longPause"), icon: .clock) { feedback = "longPause" }
                     }
-                    JadeCommandMenu(title: t("merge"), optionsLabel: t("mergeOptions"), primary: { feedback = "mergedLines" }) {
-                        Button(t("byLine")) { feedback = "mergedLines" }
-                        Button(t("bySpace")) { feedback = "mergedSpace" }
+                    JadeCommandMenu(title: t("merge"), optionsLabel: t("mergeOptions"), icon: .merge, primary: { feedback = "mergedLines" }) {
+                        JadeMenuEntry.item(t("byLine"), icon: .merge) { feedback = "mergedLines" }
+                        JadeMenuEntry.item(t("bySpace"), icon: .text) { feedback = "mergedSpace" }
                     }
                 }
-                if !feedback.isEmpty { Text(feedback == "items" ? "\(t("items")) \(count)" : t(feedback)).font(JadeTypography.caption) }
+                if !feedback.isEmpty { Text(feedback == "items" ? "\(t("items")) \(count)" : t(feedback)).font(JadeTypography.caption).foregroundStyle(JadePalette.secondaryInk) }
             }
         case .links:
             VStack(alignment: .leading, spacing: 8) {
                 JadeInlineAction(title: t("showLocation")) { showLocation.toggle() }
                 if showLocation {
-                    HStack { JadeIcon(name: .files, size: 18, style: .relief); Text(t("sampleFolder")).font(JadeTypography.caption) }
+                    HStack(spacing: 6) {
+                        JadeIcon(name: .folderOpen, size: 18, style: .relief)
+                        Text(t("sampleFolder")).font(JadeTypography.caption).foregroundStyle(JadePalette.secondaryInk)
+                    }
                 }
-                JadeInlineAction(title: t("macGuide"), destination: "https://example.invalid/help") { showDestination = true }
-                    .popover(isPresented: $showDestination) {
-                        Text(verbatim: "https://example.invalid/help").font(JadeTypography.caption).padding(14)
+                JadeInlineAction(title: t("macGuide"), destination: "https://example.invalid/help") { showDestination.toggle() }
+                    .jadePopover(isPresented: $showDestination, edge: .bottom) {
+                        HStack(spacing: 7) {
+                            JadeIcon(name: .openExternal, size: 15, style: .duoJade)
+                            Text(verbatim: "https://example.invalid/help")
+                                .font(JadeTypography.caption)
+                                .foregroundStyle(JadePalette.ink)
+                        }
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 10)
                     }
             }
         case .switches:
-            VStack(alignment: .leading, spacing: 9) {
-                Toggle(t("pause"), isOn: $paused).toggleStyle(.jadeSwitch).accessibilityValue(t(paused ? "on" : "off"))
-                Toggle(t("record"), isOn: $mist).toggleStyle(.jadeSwitch).disabled(paused)
-                    .accessibilityValue(t(mist ? "on" : "off"))
-                if paused { Text(t("pausedReason")).font(JadeTypography.caption).foregroundStyle(JadePalette.muted) }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(t("pause"))
+                        .font(JadeTypography.controlCompact)
+                        .foregroundStyle(JadePalette.ink)
+                    Spacer(minLength: 8)
+                    Toggle(t("pause"), isOn: $paused)
+                        .toggleStyle(.jadeSwitch)
+                        .accessibilityValue(t(paused ? "on" : "off"))
+                }
+                HStack {
+                    Text(t("record"))
+                        .font(JadeTypography.controlCompact)
+                        .foregroundStyle(paused ? JadePalette.muted : JadePalette.ink)
+                    Spacer(minLength: 8)
+                    Toggle(t("record"), isOn: $mist)
+                        .toggleStyle(.jadeSwitch)
+                        .disabled(paused)
+                        .accessibilityValue(t(mist ? "on" : "off"))
+                }
+                if paused {
+                    Text(t("pausedReason"))
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadePalette.muted)
+                }
             }
         case .checkboxes:
             VStack(alignment: .leading, spacing: 8) {
                 JadeScopeCheckbox(title: t("selectAll"), scope: Set(names.indices), selection: $scope)
-                Divider()
+                JadeDivider()
                 ForEach(names.indices, id: \.self) { index in
                     Toggle(names[index], isOn: Binding(get: { scope.contains(index) }, set: {
                         if $0 { scope.insert(index) } else { scope.remove(index) }
@@ -189,20 +223,23 @@ private struct GalleryFoundationActions: View {
                     .font(JadeTypography.caption).foregroundStyle(JadePalette.secondaryInk)
             }
         case .colors:
-            VStack(alignment: .leading, spacing: 9) {
-                HStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
                     ForEach([JadeMaterial.celadonJade, .roseHibiscus, .blueWater, .amberHoney]) { stone in
-                        JadeColorSwatch(material: stone, selected: material == stone) { material = stone }
-                            .overlay(alignment: .bottomTrailing) {
-                                if material == stone { JadeCheckBadge(selected: true, size: 13).allowsHitTesting(false).accessibilityHidden(true) }
-                            }
-                            .accessibilityLabel(text("jade.material." + stone.rawValue))
+                        let label = text("jade.material." + stone.rawValue)
+                        JadeColorSwatch(material: stone, selected: material == stone, tooltipLabel: label) {
+                            material = stone
+                        }
                     }
                 }
                 HStack {
-                    Text(text("jade.material." + material.rawValue)).font(JadeTypography.captionMedium)
+                    Text(text("jade.material." + material.rawValue))
+                        .font(JadeTypography.captionMedium)
+                        .foregroundStyle(JadePalette.ink)
                     Spacer()
-                    Text(t("shortcut")).font(JadeTypography.caption)
+                    Text(t("shortcut"))
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadePalette.secondaryInk)
                     WeaveKeycapBadge("⌘K")
                 }
             }

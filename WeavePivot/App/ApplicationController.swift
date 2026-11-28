@@ -199,6 +199,7 @@ final class ApplicationController: NSObject {
         disabledPluginIDs = settingsStore.current.disabledPluginIDs
         activeWorkspaceProfile = settingsStore.current.activeProfile
         accentMaterial = JadeMaterial(rawValue: settingsStore.current.accentMaterialRawValue) ?? .imperialEmerald
+        islandHost.setAccentMaterial(accentMaterial)
         weftHost.setAccentMaterial(accentMaterial)
         let savedSettings = settingsStore.current.userSettings
         deskStore.copyExternalFilesOnImport = savedSettings.deskCopyExternalFilesOnImport
@@ -356,9 +357,22 @@ final class ApplicationController: NSObject {
     }
 
     func syncIslandShelf() {
-        let source = !deskStore.items.isEmpty ? deskStore.items : clipboardStore.items
+        var seen: Set<UUID> = []
+        var combined: [WeaveAsset] = []
+        for asset in deskStore.items where seen.insert(asset.id).inserted {
+            combined.append(asset)
+        }
+        for asset in clipboardStore.items where seen.insert(asset.id).inserted {
+            combined.append(asset)
+        }
+        combined.sort { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
+            return lhs.updatedAt > rhs.updatedAt
+        }
+
         var thumbs: [String: NSImage] = [:]
-        let shelfItems = source.prefix(3).map { asset -> IslandShelfItem in
+        var sourceIcons: [String: NSImage] = [:]
+        let shelfItems = combined.prefix(8).map { asset -> IslandShelfItem in
             let idString = asset.id.uuidString
             if let image = deskStore.thumbnails[asset.id] ?? clipboardStore.thumbnails[asset.id] {
                 thumbs[idString] = image
@@ -366,16 +380,37 @@ final class ApplicationController: NSObject {
                 deskStore.ensureThumbnail(for: asset)
                 clipboardStore.ensureThumbnail(for: asset)
             }
+            let filePath: String? = {
+                if case .externalReference(_, let lastKnownPath) = asset.payloadLocation {
+                    return deskStore.resolveExternalFileURL(for: asset)?.path ?? lastKnownPath
+                }
+                return nil
+            }()
+            var resolvedAppName: String? = nil
+            if let bundleID = asset.sourceBundleID, !bundleID.isEmpty {
+                let info = SourceAppMetadataResolver.shared.resolve(bundleID: bundleID, fallbackName: bundleID)
+                resolvedAppName = info.displayName
+                if let icon = info.icon {
+                    sourceIcons[idString] = icon
+                }
+            }
             return IslandShelfItem(
                 id: idString,
                 kind: asset.kind,
                 title: asset.defaultDisplayTitle,
-                subtitle: ClipboardStore.formattedByteCount(asset.byteCount)
+                subtitle: ClipboardStore.formattedByteCount(asset.byteCount),
+                assetUUID: asset.id,
+                previewText: asset.readableText ?? asset.ocrText,
+                filePath: filePath,
+                isPinned: asset.isPinned,
+                sourceBundleID: asset.sourceBundleID,
+                sourceAppName: resolvedAppName
             )
         }
         islandHost.updateShelf(
             items: shelfItems,
             thumbnails: thumbs,
+            sourceIcons: sourceIcons,
             clipboardCount: clipboardStore.totalClipboardCount,
             deskCount: deskStore.totalDeskCount
         )
@@ -521,6 +556,7 @@ final class ApplicationController: NSObject {
 
     func setAccentMaterial(_ material: JadeMaterial) {
         accentMaterial = material
+        islandHost.setAccentMaterial(material)
         weftHost.setAccentMaterial(material)
         if !automated {
             _ = try? settingsStore.update { prefs in
@@ -559,6 +595,12 @@ final class ApplicationController: NSObject {
                 islandHost.relabel()
                 weftHost.relabel()
                 clipboardStore.refreshLocalizedOutputs()
+                syncIslandShelf()
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let records = await self.taskEngine.currentSnapshots()
+                    self.syncIslandTasks(records)
+                }
             case .terminate:
                 cleanUp()
                 // The smoke owner must record its result before stopping the run loop.
@@ -603,10 +645,52 @@ final class ApplicationController: NSObject {
         taskStreamObserver = Task { @MainActor [weak self] in
             for await records in stream {
                 guard !Task.isCancelled, let self else { break }
-                let active = records.filter { !$0.state.isTerminal }.count
-                self.islandHost.setActiveTaskCount(active)
+                self.syncIslandTasks(records)
             }
         }
+    }
+
+    private func syncIslandTasks(_ records: [TaskRecord]) {
+        let visibleRecords = records.filter { !$0.state.isTerminal || $0.state == .failed }
+        let models = visibleRecords.prefix(5).map { record in
+            TaskProgressDisplayModel(record: record, title: taskDisplayTitle(for: record.kind))
+        }
+        islandHost.updateTasks(models)
+    }
+
+    private func taskDisplayTitle(for kind: String) -> String {
+        switch kind {
+        case "desk.export":
+            return text("desk.task.export")
+        case "capture.ocr":
+            return text("island.task.ocr")
+        case "archive.extractToDesk", "archive.extractToFolder":
+            return text("island.task.extractArchive")
+        case "archive.convertImages":
+            return text("island.task.convertImages")
+        default:
+            if let preset = FlowPresetID(rawValue: kind) {
+                switch preset {
+                case .captureExtractClean:
+                    return text("flow.preset.captureOCR.title")
+                case .batchConvertImages:
+                    return text("flow.preset.batchConvert.title")
+                case .bundleArchiveZip:
+                    return text("flow.preset.bundleZip.title")
+                }
+            }
+            if kind.hasPrefix("flow.studio."),
+               let uuid = UUID(uuidString: String(kind.dropFirst("flow.studio.".count))),
+               let workflow = workflowOrchestrator.workflows.first(where: { $0.id == uuid }) {
+                return workflow.name
+            }
+            return text("island.task.workflow")
+        }
+    }
+
+    private func lookupAsset(id: UUID) -> WeaveAsset? {
+        deskStore.items.first(where: { $0.id == id })
+            ?? clipboardStore.items.first(where: { $0.id == id })
     }
 
     private func wirePluginCallbacks() {
@@ -615,13 +699,74 @@ final class ApplicationController: NSObject {
             self.syncWeftAssets()
             self.weftHost.reveal(on: screen, openSearch: openSearch, ignoreFullScreenCheck: openSearch)
         }
+        islandHost.onWeftDismissRequested = { [weak self] in
+            self?.weftHost.dismiss()
+        }
         islandHost.onPointerSampledForWeft = { [weak self] location, insideIsland in
             self?.weftHost.handlePointerSample(location: location, insideIslandZone: insideIsland)
+        }
+        islandHost.onFilesHungToWeft = { [weak self] urls in
+            guard let self else { return }
+            Task { @MainActor in
+                _ = await self.deskStore.ingestDroppedURLs(urls)
+                await self.clipboardStore.reload()
+                self.syncIslandShelf()
+                self.syncWeftAssets()
+                self.weftHost.triggerBreeze()
+                self.islandHost.triggerGoldRimPulse()
+            }
+        }
+        islandHost.onCancelTask = { [weak self] id in
+            await self?.taskEngine.cancel(id: id)
+        }
+        islandHost.onTogglePasteQueueRequested = { [weak self] in
+            self?.clipboardStore.togglePasteQueue()
+        }
+        islandHost.onClearPasteQueueRequested = { [weak self] in
+            self?.clipboardStore.clearPasteQueue()
+        }
+        islandHost.onShelfCopy = { [weak self] id in
+            guard let self, let asset = self.lookupAsset(id: id) else { return }
+            _ = await self.clipboardStore.pasteOrCopy(asset, plainTextOnly: false, yieldFocus: false)
+        }
+        islandHost.onShelfTogglePin = { [weak self] id in
+            guard let self, let asset = self.lookupAsset(id: id) else { return }
+            await self.clipboardStore.togglePin(asset)
+            await self.deskStore.reload()
+            self.syncIslandShelf()
+            self.syncWeftAssets()
+        }
+        islandHost.onShelfRemove = { [weak self] id in
+            guard let self, let asset = self.lookupAsset(id: id) else { return }
+            await self.clipboardStore.remove(asset)
+            await self.deskStore.reload()
+            self.syncIslandShelf()
+            self.syncWeftAssets()
+        }
+        islandHost.onShelfPromoteToDesk = { [weak self] id in
+            guard let self, let asset = self.lookupAsset(id: id) else { return }
+            await self.clipboardStore.promoteToDesk(asset)
+            await self.deskStore.reload()
+            self.syncIslandShelf()
+            self.syncWeftAssets()
+        }
+        islandHost.onShelfQuickLook = { [weak self] id in
+            guard let self, let asset = self.lookupAsset(id: id) else { return }
+            _ = await self.clipboardStore.previewWithQuickLook(asset)
+        }
+        islandHost.makeShelfDragProvider = { [weak self] id in
+            guard let self, let asset = self.lookupAsset(id: id) else {
+                return NSItemProvider()
+            }
+            return self.clipboardStore.makeDragItemProvider(for: asset)
         }
         jadePinManager.onHeldAssetIDsChanged = { [weak self] ids in
             self?.weftHost.setHeldAssetIDs(ids)
         }
 
+        weftHost.onBeforeReveal = { [weak self] in
+            self?.islandHost.collapseForExternalStage()
+        }
         weftHost.onVisibilityChanged = { [weak self] visible in
             self?.islandHost.setWeftVisible(visible)
         }
@@ -731,6 +876,7 @@ final class ApplicationController: NSObject {
         }
         clipboardStore.onQueueChanged = { [weak self] queue in
             self?.weftHost.setQueueOrdinals(queue.ordinalByAssetID)
+            self?.islandHost.updatePasteQueue(active: queue.isActive, count: queue.count, mode: queue.mode)
         }
         clipboardStore.onQueueWingClaimChanged = { [weak self] claim in
             guard let self else { return }
@@ -766,8 +912,18 @@ final class ApplicationController: NSObject {
                 await self.deskStore.reload()
             }
             if let first = produced.first {
-                self.islandHost.triggerDeliberateCollect(summary: first.defaultDisplayTitle, sourcePoint: nil, sourceScreenID: nil)
-                _ = self.voiceOverAnnouncer.announce(first.defaultDisplayTitle)
+                self.islandHost.triggerDeliberateCollect(
+                    summary: first.defaultDisplayTitle,
+                    sourcePoint: nil,
+                    sourceScreenID: nil,
+                    assetUUID: first.id,
+                    kind: first.kind,
+                    thumbnail: self.deskStore.thumbnails[first.id] ?? self.clipboardStore.thumbnails[first.id],
+                    isPinned: first.isPinned
+                )
+                _ = self.voiceOverAnnouncer.announce(
+                    self.clipboardStore.mistEnabled ? MistShieldMask.fixedPlaceholder : first.defaultDisplayTitle
+                )
             }
         }
         workflowOrchestrator.onWritePasteboardText = { text in
@@ -779,8 +935,18 @@ final class ApplicationController: NSObject {
                 await self.deskStore.reload()
             }
             if let first = produced.first {
-                self.islandHost.triggerDeliberateCollect(summary: first.defaultDisplayTitle, sourcePoint: nil, sourceScreenID: nil)
-                _ = self.voiceOverAnnouncer.announce(first.defaultDisplayTitle)
+                self.islandHost.triggerDeliberateCollect(
+                    summary: first.defaultDisplayTitle,
+                    sourcePoint: nil,
+                    sourceScreenID: nil,
+                    assetUUID: first.id,
+                    kind: first.kind,
+                    thumbnail: self.deskStore.thumbnails[first.id] ?? self.clipboardStore.thumbnails[first.id],
+                    isPinned: first.isPinned
+                )
+                _ = self.voiceOverAnnouncer.announce(
+                    self.clipboardStore.mistEnabled ? MistShieldMask.fixedPlaceholder : first.defaultDisplayTitle
+                )
             }
         }
         workflowOrchestrator.onWorkflowsChanged = { [weak self] _ in
@@ -792,24 +958,45 @@ final class ApplicationController: NSObject {
                 await self.deskStore.reload()
             }
             if let first = produced.first {
-                self.islandHost.triggerDeliberateCollect(summary: first.defaultDisplayTitle, sourcePoint: nil, sourceScreenID: nil)
-                _ = self.voiceOverAnnouncer.announce(first.defaultDisplayTitle)
+                self.islandHost.triggerDeliberateCollect(
+                    summary: first.defaultDisplayTitle,
+                    sourcePoint: nil,
+                    sourceScreenID: nil,
+                    assetUUID: first.id,
+                    kind: first.kind,
+                    thumbnail: self.deskStore.thumbnails[first.id] ?? self.clipboardStore.thumbnails[first.id],
+                    isPinned: first.isPinned
+                )
+                _ = self.voiceOverAnnouncer.announce(
+                    self.clipboardStore.mistEnabled ? MistShieldMask.fixedPlaceholder : first.defaultDisplayTitle
+                )
             }
         }
         captureCoordinator.onAssetCollected = { [weak self] asset, region in
             guard let self else { return }
+            let centerPoint = CGPoint(x: region.globalPointsRect.midX, y: region.globalPointsRect.midY)
             Task { @MainActor in
+                var previewThumb = self.deskStore.thumbnails[asset.id] ?? self.clipboardStore.thumbnails[asset.id]
+                if previewThumb == nil,
+                   case .managedBlob(let blobID, let ext) = asset.payloadLocation,
+                   let data = try? await self.clipboardStore.repository.blobStore.readBlob(id: blobID, fileExtension: ext) {
+                    previewThumb = NSImage(data: data)
+                }
+                self.islandHost.triggerDeliberateCollect(
+                    summary: asset.defaultDisplayTitle,
+                    sourcePoint: centerPoint,
+                    sourceScreenID: region.displayID,
+                    assetUUID: asset.id,
+                    kind: asset.kind,
+                    thumbnail: previewThumb,
+                    isPinned: asset.isPinned
+                )
+                self.islandHost.triggerGoldRimPulse()
+                self.weftHost.triggerBreeze()
                 await self.deskStore.reload()
+                self.syncIslandShelf()
                 self.syncWeftAssets()
             }
-            let centerPoint = CGPoint(x: region.globalPointsRect.midX, y: region.globalPointsRect.midY)
-            self.islandHost.triggerDeliberateCollect(
-                summary: asset.defaultDisplayTitle,
-                sourcePoint: centerPoint,
-                sourceScreenID: region.displayID
-            )
-            self.islandHost.triggerGoldRimPulse()
-            self.weftHost.triggerBreeze()
         }
         captureCoordinator.onTextExtracted = { [weak self] _ in
             guard let self else { return }

@@ -219,7 +219,7 @@ public enum ClipboardSmartGroup: String, CaseIterable, Codable, Sendable, Equata
         case .code: .code
         case .color: .palette
         case .link: .link
-        case .email: .bookmark
+        case .email: .mail
         }
     }
 }

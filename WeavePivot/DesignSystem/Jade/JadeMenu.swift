@@ -1,0 +1,1132 @@
+import AppKit
+import SwiftUI
+
+// MARK: - Custom Liquid Celadon Jade Menu Model
+
+enum JadeMenuRole: Sendable, Equatable {
+    case standard
+    case destructive
+}
+
+struct JadeMenuEntry: Identifiable {
+    enum Kind {
+        case action(
+            title: String,
+            icon: JadeIconName?,
+            shortcut: String?,
+            role: JadeMenuRole,
+            isSelected: Bool,
+            isEnabled: Bool,
+            action: @MainActor () -> Void
+        )
+        case submenu(
+            title: String,
+            icon: JadeIconName?,
+            isEnabled: Bool,
+            children: [JadeMenuEntry]
+        )
+        case divider
+        case section(String)
+    }
+
+    let id: String
+    let kind: Kind
+
+    var isFocusable: Bool {
+        switch kind {
+        case let .action(_, _, _, _, _, isEnabled, _):
+            return isEnabled
+        case let .submenu(_, _, isEnabled, children):
+            return isEnabled && !children.isEmpty
+        case .divider, .section:
+            return false
+        }
+    }
+
+    var isSelectedAction: Bool {
+        if case let .action(_, _, _, _, isSelected, _, _) = kind {
+            return isSelected
+        }
+        return false
+    }
+
+    static func item(
+        _ title: String,
+        id: String? = nil,
+        icon: JadeIconName? = nil,
+        shortcut: String? = nil,
+        role: JadeMenuRole = .standard,
+        selected: Bool = false,
+        enabled: Bool = true,
+        action: @escaping @MainActor () -> Void
+    ) -> JadeMenuEntry {
+        JadeMenuEntry(
+            id: id ?? "item:\(title):\(icon?.rawValue ?? ""):\(shortcut ?? "")",
+            kind: .action(
+                title: title,
+                icon: icon,
+                shortcut: shortcut,
+                role: role,
+                isSelected: selected,
+                isEnabled: enabled,
+                action: action
+            )
+        )
+    }
+
+    static func submenu(
+        _ title: String,
+        id: String? = nil,
+        icon: JadeIconName? = nil,
+        enabled: Bool = true,
+        items: [JadeMenuEntry]
+    ) -> JadeMenuEntry {
+        JadeMenuEntry(
+            id: id ?? "submenu:\(title)",
+            kind: .submenu(title: title, icon: icon, isEnabled: enabled, children: items)
+        )
+    }
+
+    static func submenu(
+        _ title: String,
+        id: String? = nil,
+        icon: JadeIconName? = nil,
+        enabled: Bool = true,
+        @JadeMenuBuilder items: () -> [JadeMenuEntry]
+    ) -> JadeMenuEntry {
+        .submenu(title, id: id, icon: icon, enabled: enabled, items: items())
+    }
+
+    static func divider(id: String = UUID().uuidString) -> JadeMenuEntry {
+        JadeMenuEntry(id: "divider:\(id)", kind: .divider)
+    }
+
+    static func section(_ title: String, id: String? = nil) -> JadeMenuEntry {
+        JadeMenuEntry(id: id ?? "section:\(title)", kind: .section(title))
+    }
+}
+
+@resultBuilder
+enum JadeMenuBuilder {
+    static func buildBlock(_ components: [JadeMenuEntry]...) -> [JadeMenuEntry] {
+        components.flatMap { $0 }
+    }
+
+    static func buildExpression(_ expression: JadeMenuEntry) -> [JadeMenuEntry] {
+        [expression]
+    }
+
+    static func buildExpression(_ expression: [JadeMenuEntry]) -> [JadeMenuEntry] {
+        expression
+    }
+
+    static func buildOptional(_ component: [JadeMenuEntry]?) -> [JadeMenuEntry] {
+        component ?? []
+    }
+
+    static func buildEither(first component: [JadeMenuEntry]) -> [JadeMenuEntry] {
+        component
+    }
+
+    static func buildEither(second component: [JadeMenuEntry]) -> [JadeMenuEntry] {
+        component
+    }
+
+    static func buildArray(_ components: [[JadeMenuEntry]]) -> [JadeMenuEntry] {
+        components.flatMap { $0 }
+    }
+}
+
+// MARK: - Pure Screen-Space Placement Math (AppKit Bottom-Up Coordinates)
+
+enum JadeMenuPlacement {
+    static let defaultGap: CGFloat = 6
+    static let defaultScreenMargin: CGFloat = 8
+
+    static func computeDropdownOrigin(
+        menuSize: CGSize,
+        anchorFrame: CGRect,
+        visibleScreenFrame: CGRect,
+        gap: CGFloat = defaultGap,
+        margin: CGFloat = defaultScreenMargin
+    ) -> CGPoint {
+        let minY = visibleScreenFrame.minY + margin
+        let maxY = visibleScreenFrame.maxY - margin - menuSize.height
+        let belowY = anchorFrame.minY - gap - menuSize.height
+        let aboveY = anchorFrame.maxY + gap
+
+        let resolvedY: CGFloat
+        if belowY >= minY {
+            resolvedY = belowY
+        } else if aboveY <= maxY {
+            resolvedY = aboveY
+        } else {
+            let spaceBelow = anchorFrame.minY - visibleScreenFrame.minY
+            let spaceAbove = visibleScreenFrame.maxY - anchorFrame.maxY
+            resolvedY = spaceAbove > spaceBelow ? aboveY : belowY
+        }
+
+        let clampedX = clamp(
+            anchorFrame.minX,
+            min: visibleScreenFrame.minX + margin,
+            max: max(visibleScreenFrame.minX + margin, visibleScreenFrame.maxX - margin - menuSize.width)
+        )
+        let clampedY = clamp(resolvedY, min: minY, max: max(minY, maxY))
+        return CGPoint(x: round(clampedX), y: round(clampedY))
+    }
+
+    static func computeContextOrigin(
+        menuSize: CGSize,
+        cursorPoint: CGPoint,
+        visibleScreenFrame: CGRect,
+        margin: CGFloat = defaultScreenMargin
+    ) -> CGPoint {
+        let minX = visibleScreenFrame.minX + margin
+        let maxX = max(minX, visibleScreenFrame.maxX - margin - menuSize.width)
+        let minY = visibleScreenFrame.minY + margin
+        let maxY = max(minY, visibleScreenFrame.maxY - margin - menuSize.height)
+
+        let preferredRightX = cursorPoint.x + 2
+        let resolvedX = (preferredRightX + menuSize.width <= visibleScreenFrame.maxX - margin)
+            ? preferredRightX
+            : (cursorPoint.x - menuSize.width - 2)
+
+        let preferredBelowY = cursorPoint.y - menuSize.height - 2
+        let resolvedY = (preferredBelowY >= minY)
+            ? preferredBelowY
+            : (cursorPoint.y + 2)
+
+        return CGPoint(
+            x: round(clamp(resolvedX, min: minX, max: maxX)),
+            y: round(clamp(resolvedY, min: minY, max: maxY))
+        )
+    }
+
+    static func computeSubmenuOrigin(
+        submenuSize: CGSize,
+        parentMenuFrame: CGRect,
+        rowTopOffsetFromMenuTop: CGFloat,
+        visibleScreenFrame: CGRect,
+        margin: CGFloat = defaultScreenMargin
+    ) -> CGPoint {
+        let minX = visibleScreenFrame.minX + margin
+        let maxX = max(minX, visibleScreenFrame.maxX - margin - submenuSize.width)
+        let minY = visibleScreenFrame.minY + margin
+        let maxY = max(minY, visibleScreenFrame.maxY - margin - submenuSize.height)
+
+        let rightX = parentMenuFrame.maxX - 4
+        let leftX = parentMenuFrame.minX - submenuSize.width + 4
+        let resolvedX = (rightX + submenuSize.width <= visibleScreenFrame.maxX - margin) ? rightX : leftX
+
+        let rowTopY = parentMenuFrame.maxY - rowTopOffsetFromMenuTop + 5
+        let resolvedY = rowTopY - submenuSize.height
+
+        return CGPoint(
+            x: round(clamp(resolvedX, min: minX, max: maxX)),
+            y: round(clamp(resolvedY, min: minY, max: maxY))
+        )
+    }
+
+    static func nextFocusableID(
+        in entries: [JadeMenuEntry],
+        current: String?,
+        step: Int
+    ) -> String? {
+        let focusable = entries.filter(\.isFocusable)
+        guard !focusable.isEmpty else { return nil }
+        guard let current, let idx = focusable.firstIndex(where: { $0.id == current }) else {
+            return step >= 0 ? focusable.first?.id : focusable.last?.id
+        }
+        let next = (idx + step + focusable.count) % focusable.count
+        return focusable[next].id
+    }
+
+    private static func clamp(_ value: CGFloat, min lower: CGFloat, max upper: CGFloat) -> CGFloat {
+        Swift.min(Swift.max(value, lower), upper)
+    }
+}
+
+// MARK: - Menu Highlight Session State
+
+@Observable
+@MainActor
+final class JadeMenuHighlightModel {
+    var highlightedID: String?
+    var activeSubmenuID: String?
+}
+
+// MARK: - Sculpted Liquid Celadon Jade Menu Surface
+
+/// Sculpted floating menu surface used by dropdowns, split buttons, submenus, and right-click context menus.
+struct JadeMenuSurface: View {
+    let entries: [JadeMenuEntry]
+    @Bindable var highlight: JadeMenuHighlightModel
+    var onExecute: (@MainActor () -> Void) -> Void
+    var onHoverSubmenu: ((String, CGFloat, [JadeMenuEntry]) -> Void)?
+    var onLeaveSubmenu: (() -> Void)?
+
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var flat: Bool {
+        forceOpaqueFallback || reduceTransparency || contrast == .increased
+    }
+
+    private var showsSelectionGutter: Bool {
+        entries.contains(where: \.isSelectedAction)
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 13.5, style: .continuous)
+        let softSpec = accentMaterial.softSelectionSpec
+
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                entryRow(entry, index: index)
+            }
+        }
+        .padding(5)
+        .frame(minWidth: 168, maxWidth: 288, alignment: .leading)
+        .background {
+            if flat {
+                shape.fill(JadePalette.milky)
+            } else {
+                shape.fill(
+                    LinearGradient(
+                        colors: [
+                            JadePalette.milky.opacity(0.985),
+                            JadePalette.pearl.opacity(0.965)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .shadow(.inner(color: .white.opacity(0.96), radius: 1.5, x: 0, y: 1.2))
+                    .shadow(.inner(color: softSpec.deepEdge.opacity(0.14), radius: 2.6, x: 0, y: -1.5))
+                )
+            }
+        }
+        .overlay {
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: flat
+                        ? [JadePalette.deep.opacity(0.55), JadePalette.deep.opacity(0.55)]
+                        : [.white.opacity(0.94), accentMaterial.spec.body.opacity(0.28), JadePalette.deep.opacity(0.19)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: flat ? 1.1 : 0.95
+            )
+            .allowsHitTesting(false)
+        }
+        .shadow(color: JadePalette.deep.opacity(flat ? 0.14 : 0.20), radius: flat ? 6 : 16, y: flat ? 3 : 7)
+        .shadow(color: JadePalette.deep.opacity(flat ? 0 : 0.08), radius: 3, y: 1.5)
+        .foregroundStyle(JadePalette.ink)
+    }
+
+    @ViewBuilder
+    private func entryRow(_ entry: JadeMenuEntry, index: Int) -> some View {
+        switch entry.kind {
+        case .divider:
+            JadeDivider(opacity: 0.22)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 1)
+
+        case let .section(heading):
+            Text(heading)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(JadePalette.muted)
+                .lineLimit(1)
+                .padding(.horizontal, 9)
+                .padding(.top, index == 0 ? 3 : 6)
+                .padding(.bottom, 2)
+                .accessibilityAddTraits(.isHeader)
+
+        case let .action(title, icon, shortcut, role, isSelected, isEnabled, action):
+            let isHighlighted = highlight.highlightedID == entry.id && isEnabled
+            let isDestructive = role == .destructive
+            Button {
+                guard isEnabled else { return }
+                onExecute(action)
+            } label: {
+                HStack(spacing: 7.5) {
+                    if showsSelectionGutter {
+                        JadeIcon(
+                            name: .check,
+                            size: 12.5,
+                            style: .engraved,
+                            monochromeColor: isDestructive
+                                ? JadeMaterial.cinnabarRed.spec.body
+                                : accentMaterial.softSelectionSpec.foreground
+                        )
+                        .opacity(isSelected ? 1 : 0)
+                        .frame(width: 13)
+                    }
+
+                    if let icon {
+                        menuRowIcon(icon, isDestructive: isDestructive, isHighlighted: isHighlighted, isEnabled: isEnabled)
+                            .frame(width: 16, height: 16)
+                    }
+
+                    Text(title)
+                        .font(JadeTypography.controlCompact)
+                        .foregroundStyle(rowForeground(isDestructive: isDestructive, isEnabled: isEnabled, isHighlighted: isHighlighted))
+                        .lineLimit(1)
+
+                    Spacer(minLength: 10)
+
+                    if let shortcut, !shortcut.isEmpty {
+                        WeaveKeycapBadge(shortcut)
+                            .fixedSize()
+                    }
+                }
+                .padding(.horizontal, 9)
+                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                .background {
+                    rowHighlightBackground(isHighlighted: isHighlighted, isDestructive: isDestructive)
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .disabled(!isEnabled)
+            .onHover { hovering in
+                guard isEnabled else { return }
+                if hovering {
+                    highlight.highlightedID = entry.id
+                    if highlight.activeSubmenuID != nil {
+                        highlight.activeSubmenuID = nil
+                        onLeaveSubmenu?()
+                    }
+                } else if highlight.highlightedID == entry.id {
+                    highlight.highlightedID = nil
+                }
+            }
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+        case let .submenu(title, icon, isEnabled, children):
+            let isOpen = highlight.activeSubmenuID == entry.id
+            let isHighlighted = (highlight.highlightedID == entry.id || isOpen) && isEnabled
+            let estimatedRowOffset = estimateRowOffset(at: index)
+            Button {
+                guard isEnabled, !children.isEmpty else { return }
+                highlight.highlightedID = entry.id
+                highlight.activeSubmenuID = entry.id
+                onHoverSubmenu?(entry.id, estimatedRowOffset, children)
+            } label: {
+                HStack(spacing: 7.5) {
+                    if showsSelectionGutter {
+                        Color.clear.frame(width: 13, height: 1)
+                    }
+
+                    if let icon {
+                        menuRowIcon(icon, isDestructive: false, isHighlighted: isHighlighted, isEnabled: isEnabled)
+                            .frame(width: 16, height: 16)
+                    }
+
+                    Text(title)
+                        .font(JadeTypography.controlCompact)
+                        .foregroundStyle(rowForeground(isDestructive: false, isEnabled: isEnabled, isHighlighted: isHighlighted))
+                        .lineLimit(1)
+
+                    Spacer(minLength: 12)
+
+                    JadeIcon(
+                        name: .chevronRight,
+                        size: 11,
+                        style: .engraved,
+                        monochromeColor: isEnabled ? JadePalette.deep.opacity(isHighlighted ? 0.95 : 0.65) : JadePalette.muted
+                    )
+                }
+                .padding(.horizontal, 9)
+                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                .background {
+                    rowHighlightBackground(isHighlighted: isHighlighted, isDestructive: false)
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .disabled(!isEnabled || children.isEmpty)
+            .onHover { hovering in
+                guard isEnabled, !children.isEmpty else { return }
+                if hovering {
+                    highlight.highlightedID = entry.id
+                    highlight.activeSubmenuID = entry.id
+                    onHoverSubmenu?(entry.id, estimatedRowOffset, children)
+                } else if highlight.highlightedID == entry.id && !isOpen {
+                    highlight.highlightedID = nil
+                }
+            }
+            .accessibilityLabel(title)
+        }
+    }
+
+    @ViewBuilder
+    private func menuRowIcon(
+        _ icon: JadeIconName,
+        isDestructive: Bool,
+        isHighlighted: Bool,
+        isEnabled: Bool
+    ) -> some View {
+        if isDestructive {
+            JadeIcon(
+                name: icon,
+                size: 15,
+                style: .relief,
+                material: .cinnabarRed,
+                active: isHighlighted
+            )
+            .opacity(isEnabled ? 1 : 0.45)
+        } else {
+            JadeIcon(
+                name: icon,
+                size: 15.5,
+                style: .duoJade,
+                active: isHighlighted
+            )
+            .opacity(isEnabled ? 1 : 0.45)
+        }
+    }
+
+    private func rowForeground(isDestructive: Bool, isEnabled: Bool, isHighlighted: Bool) -> Color {
+        if !isEnabled { return JadePalette.muted }
+        if isDestructive { return JadeMaterial.cinnabarRed.spec.deepEdge }
+        return isHighlighted ? accentMaterial.softSelectionSpec.foreground : JadePalette.ink
+    }
+
+    @ViewBuilder
+    private func rowHighlightBackground(isHighlighted: Bool, isDestructive: Bool) -> some View {
+        if isHighlighted {
+            let shape = RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+            let spec = isDestructive
+                ? JadeMaterial.cinnabarRed.softSelectionSpec
+                : accentMaterial.softSelectionSpec
+            if flat {
+                shape.fill(spec.body.opacity(0.24))
+                    .overlay(shape.strokeBorder(spec.deepEdge.opacity(0.35), lineWidth: 0.9))
+            } else {
+                shape.fill(
+                    LinearGradient(
+                        colors: [
+                            spec.crown.opacity(isDestructive ? 0.34 : 0.56),
+                            spec.body.opacity(isDestructive ? 0.24 : 0.42)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .overlay {
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(0.75), spec.deepEdge.opacity(0.18)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
+                }
+            }
+        }
+    }
+
+    private func estimateRowOffset(at targetIndex: Int) -> CGFloat {
+        var y: CGFloat = 5
+        for idx in 0..<targetIndex {
+            switch entries[idx].kind {
+            case .divider: y += 10
+            case .section: y += 22
+            case .action, .submenu: y += 32
+            }
+        }
+        return y
+    }
+}
+
+// MARK: - Single Floating Jade Menu Presenter (Dropdown + Split + Submenu + Context Menu)
+
+@MainActor
+final class JadeMenuPresenter {
+    static let shared = JadeMenuPresenter()
+
+    private static let shadowInset: CGFloat = 18
+
+    private var panel: NSPanel?
+    private var submenuPanel: NSPanel?
+    private var activeToken: UUID?
+    private weak var activeTriggerView: NSView?
+    private weak var hostWindow: NSWindow?
+    private var currentEntries: [JadeMenuEntry] = []
+    private var currentSubmenuEntries: [JadeMenuEntry] = []
+    private var currentAccent: JadeMaterial = .celadonJade
+    private var rootHighlight = JadeMenuHighlightModel()
+    private var submenuHighlight = JadeMenuHighlightModel()
+    private var onDismiss: (@MainActor () -> Void)?
+
+    private var localMouseMonitor: Any?
+    private var globalMouseMonitor: Any?
+    private var localKeyMonitor: Any?
+    private var localScrollMonitor: Any?
+    private var resignWindowObserver: NSObjectProtocol?
+    private var resignAppObserver: NSObjectProtocol?
+
+    private(set) var isVisible = false
+
+    private init() {}
+
+    func isShowing(token: UUID) -> Bool {
+        isVisible && activeToken == token
+    }
+
+    func presentDropdown(
+        token: UUID,
+        from anchorView: NSView,
+        entries: [JadeMenuEntry],
+        accentMaterial: JadeMaterial,
+        onDismiss: (@MainActor () -> Void)? = nil
+    ) {
+        guard !entries.isEmpty, let window = anchorView.window, window.isVisible else {
+            onDismiss?()
+            return
+        }
+        let anchorInWindow = anchorView.convert(anchorView.bounds, to: nil)
+        let anchorInScreen = window.convertToScreen(anchorInWindow)
+        guard anchorInScreen.width > 0, anchorInScreen.height > 0 else {
+            onDismiss?()
+            return
+        }
+
+        let visibleFrame = (window.screen ?? NSScreen.main)?.visibleFrame
+            ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+        present(
+            token: token,
+            hostWindow: window,
+            triggerView: anchorView,
+            entries: entries,
+            accentMaterial: accentMaterial,
+            originResolver: { menuSize in
+                JadeMenuPlacement.computeDropdownOrigin(
+                    menuSize: menuSize,
+                    anchorFrame: anchorInScreen,
+                    visibleScreenFrame: visibleFrame
+                )
+            },
+            onDismiss: onDismiss
+        )
+    }
+
+    func presentContextMenu(
+        at cursorPoint: CGPoint,
+        in hostWindow: NSWindow?,
+        entries: [JadeMenuEntry],
+        accentMaterial: JadeMaterial,
+        onDismiss: (@MainActor () -> Void)? = nil
+    ) {
+        guard !entries.isEmpty else {
+            onDismiss?()
+            return
+        }
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(cursorPoint) })
+            ?? hostWindow?.screen
+            ?? NSScreen.main
+        let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+        present(
+            token: UUID(),
+            hostWindow: hostWindow,
+            triggerView: nil,
+            entries: entries,
+            accentMaterial: accentMaterial,
+            originResolver: { menuSize in
+                JadeMenuPlacement.computeContextOrigin(
+                    menuSize: menuSize,
+                    cursorPoint: cursorPoint,
+                    visibleScreenFrame: visibleFrame
+                )
+            },
+            onDismiss: onDismiss
+        )
+    }
+
+    func dismiss() {
+        let callback = onDismiss
+        onDismiss = nil
+        activeToken = nil
+        activeTriggerView = nil
+        hostWindow = nil
+        currentEntries = []
+        currentSubmenuEntries = []
+        rootHighlight.highlightedID = nil
+        rootHighlight.activeSubmenuID = nil
+        submenuHighlight.highlightedID = nil
+        submenuHighlight.activeSubmenuID = nil
+        isVisible = false
+        removeMonitors()
+        submenuPanel?.orderOut(nil)
+        panel?.orderOut(nil)
+        callback?()
+    }
+
+    private func present(
+        token: UUID,
+        hostWindow: NSWindow?,
+        triggerView: NSView?,
+        entries: [JadeMenuEntry],
+        accentMaterial: JadeMaterial,
+        originResolver: (CGSize) -> CGPoint,
+        onDismiss: (@MainActor () -> Void)?
+    ) {
+        if isVisible {
+            dismiss()
+        }
+        JadeTooltipPresenter.shared.hideImmediate()
+
+        self.activeToken = token
+        self.activeTriggerView = triggerView
+        self.hostWindow = hostWindow
+        self.currentEntries = entries
+        self.currentAccent = accentMaterial
+        self.rootHighlight = JadeMenuHighlightModel()
+        self.submenuHighlight = JadeMenuHighlightModel()
+        self.onDismiss = onDismiss
+
+        let surface = JadeMenuSurface(
+            entries: entries,
+            highlight: rootHighlight,
+            onExecute: { [weak self] action in
+                self?.dismiss()
+                action()
+            },
+            onHoverSubmenu: { [weak self] id, rowOffset, children in
+                self?.presentSubmenu(id: id, rowOffset: rowOffset, children: children)
+            },
+            onLeaveSubmenu: { [weak self] in
+                self?.dismissSubmenu()
+            }
+        )
+        .padding(Self.shadowInset)
+        .environment(\.jadeAccentMaterial, accentMaterial)
+        .environment(\.colorScheme, .light)
+
+        let hosting = NSHostingView(rootView: surface)
+        let paddedSize = hosting.fittingSize
+        let menuSize = CGSize(
+            width: max(1, paddedSize.width - Self.shadowInset * 2),
+            height: max(1, paddedSize.height - Self.shadowInset * 2)
+        )
+        let menuOrigin = originResolver(menuSize)
+        let panelFrame = CGRect(
+            x: menuOrigin.x - Self.shadowInset,
+            y: menuOrigin.y - Self.shadowInset,
+            width: paddedSize.width,
+            height: paddedSize.height
+        )
+
+        let panel = ensurePanel(&self.panel)
+        let requiredLevel = max(
+            NSWindow.Level.popUpMenu.rawValue,
+            (hostWindow?.level.rawValue ?? NSWindow.Level.statusBar.rawValue) + 2
+        )
+        panel.level = NSWindow.Level(rawValue: requiredLevel)
+        panel.contentView = hosting
+        panel.setFrame(panelFrame, display: true)
+        showAnimated(panel)
+
+        isVisible = true
+        installMonitors(for: hostWindow)
+    }
+
+    private func presentSubmenu(id: String, rowOffset: CGFloat, children: [JadeMenuEntry]) {
+        guard isVisible, let parentPanel = panel, !children.isEmpty else { return }
+        currentSubmenuEntries = children
+        submenuHighlight = JadeMenuHighlightModel()
+
+        let surface = JadeMenuSurface(
+            entries: children,
+            highlight: submenuHighlight,
+            onExecute: { [weak self] action in
+                self?.dismiss()
+                action()
+            }
+        )
+        .padding(Self.shadowInset)
+        .environment(\.jadeAccentMaterial, currentAccent)
+        .environment(\.colorScheme, .light)
+
+        let hosting = NSHostingView(rootView: surface)
+        let paddedSize = hosting.fittingSize
+        let subSize = CGSize(
+            width: max(1, paddedSize.width - Self.shadowInset * 2),
+            height: max(1, paddedSize.height - Self.shadowInset * 2)
+        )
+        let parentMenuFrame = parentPanel.frame.insetBy(dx: Self.shadowInset, dy: Self.shadowInset)
+        let visibleFrame = (parentPanel.screen ?? NSScreen.main)?.visibleFrame
+            ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+        let origin = JadeMenuPlacement.computeSubmenuOrigin(
+            submenuSize: subSize,
+            parentMenuFrame: parentMenuFrame,
+            rowTopOffsetFromMenuTop: rowOffset,
+            visibleScreenFrame: visibleFrame
+        )
+        let subFrame = CGRect(
+            x: origin.x - Self.shadowInset,
+            y: origin.y - Self.shadowInset,
+            width: paddedSize.width,
+            height: paddedSize.height
+        )
+
+        let subPanel = ensurePanel(&self.submenuPanel)
+        subPanel.level = NSWindow.Level(rawValue: parentPanel.level.rawValue + 1)
+        subPanel.contentView = hosting
+        subPanel.setFrame(subFrame, display: true)
+        showAnimated(subPanel)
+    }
+
+    private func dismissSubmenu() {
+        currentSubmenuEntries = []
+        submenuHighlight.highlightedID = nil
+        rootHighlight.activeSubmenuID = nil
+        submenuPanel?.orderOut(nil)
+    }
+
+    private func ensurePanel(_ slot: inout NSPanel?) -> NSPanel {
+        if let existing = slot { return existing }
+        let created = NSPanel(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        created.isOpaque = false
+        created.backgroundColor = .clear
+        created.hasShadow = false
+        created.ignoresMouseEvents = false
+        created.becomesKeyOnlyIfNeeded = true
+        created.acceptsMouseMovedEvents = true
+        created.hidesOnDeactivate = true
+        created.level = .popUpMenu
+        created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        slot = created
+        return created
+    }
+
+    private func showAnimated(_ target: NSPanel) {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if reduceMotion {
+            target.alphaValue = 1
+            target.orderFrontRegardless()
+        } else {
+            target.alphaValue = 0
+            target.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.14
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1.0, 0.32, 1.0)
+                target.animator().alphaValue = 1
+            }
+        }
+    }
+
+    private func installMonitors(for window: NSWindow?) {
+        removeMonitors()
+
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] event in
+            guard let self, self.isVisible else { return event }
+            if event.window === self.panel || event.window === self.submenuPanel {
+                return event
+            }
+            let clickInTrigger = self.isEventInsideTrigger(event)
+            self.dismiss()
+            return clickInTrigger && event.type == .leftMouseDown ? nil : event
+        }
+
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.dismiss()
+            }
+        }
+
+        localScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, self.isVisible else { return event }
+            if event.window !== self.panel && event.window !== self.submenuPanel {
+                self.dismiss()
+            }
+            return event
+        }
+
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.isVisible else { return event }
+            return self.handleKeyDown(event)
+        }
+
+        if let window {
+            resignWindowObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.dismiss()
+                }
+            }
+        }
+
+        resignAppObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.dismiss()
+            }
+        }
+    }
+
+    private func isEventInsideTrigger(_ event: NSEvent) -> Bool {
+        guard let trigger = activeTriggerView,
+              let triggerWindow = trigger.window,
+              event.window === triggerWindow else {
+            return false
+        }
+        let point = trigger.convert(event.locationInWindow, from: nil)
+        return trigger.bounds.contains(point)
+    }
+
+    private func handleKeyDown(_ event: NSEvent) -> NSEvent? {
+        let submenuActive = !(submenuPanel?.isVisible ?? false) ? false : !currentSubmenuEntries.isEmpty
+        switch event.keyCode {
+        case 53: // Escape
+            if submenuActive {
+                dismissSubmenu()
+            } else {
+                dismiss()
+            }
+            return nil
+        case 125: // Down Arrow
+            if submenuActive {
+                submenuHighlight.highlightedID = JadeMenuPlacement.nextFocusableID(
+                    in: currentSubmenuEntries,
+                    current: submenuHighlight.highlightedID,
+                    step: 1
+                )
+            } else {
+                rootHighlight.highlightedID = JadeMenuPlacement.nextFocusableID(
+                    in: currentEntries,
+                    current: rootHighlight.highlightedID,
+                    step: 1
+                )
+            }
+            return nil
+        case 126: // Up Arrow
+            if submenuActive {
+                submenuHighlight.highlightedID = JadeMenuPlacement.nextFocusableID(
+                    in: currentSubmenuEntries,
+                    current: submenuHighlight.highlightedID,
+                    step: -1
+                )
+            } else {
+                rootHighlight.highlightedID = JadeMenuPlacement.nextFocusableID(
+                    in: currentEntries,
+                    current: rootHighlight.highlightedID,
+                    step: -1
+                )
+            }
+            return nil
+        case 124: // Right Arrow -> open submenu if highlighted
+            if !submenuActive,
+               let id = rootHighlight.highlightedID,
+               let idx = currentEntries.firstIndex(where: { $0.id == id }),
+               case let .submenu(_, _, isEnabled, children) = currentEntries[idx].kind,
+               isEnabled, !children.isEmpty {
+                rootHighlight.activeSubmenuID = id
+                presentSubmenu(id: id, rowOffset: CGFloat(idx) * 32 + 5, children: children)
+                submenuHighlight.highlightedID = JadeMenuPlacement.nextFocusableID(
+                    in: children,
+                    current: nil,
+                    step: 1
+                )
+                return nil
+            }
+            return nil
+        case 123: // Left Arrow -> close submenu
+            if submenuActive {
+                dismissSubmenu()
+            }
+            return nil
+        case 36, 76, 49: // Return, Enter, Space
+            if submenuActive,
+               let id = submenuHighlight.highlightedID,
+               let entry = currentSubmenuEntries.first(where: { $0.id == id }),
+               case let .action(_, _, _, _, _, isEnabled, action) = entry.kind,
+               isEnabled {
+                dismiss()
+                action()
+                return nil
+            }
+            if let id = rootHighlight.highlightedID,
+               let idx = currentEntries.firstIndex(where: { $0.id == id }) {
+                switch currentEntries[idx].kind {
+                case let .action(_, _, _, _, _, isEnabled, action) where isEnabled:
+                    dismiss()
+                    action()
+                case let .submenu(_, _, isEnabled, children) where isEnabled && !children.isEmpty:
+                    rootHighlight.activeSubmenuID = id
+                    presentSubmenu(id: id, rowOffset: CGFloat(idx) * 32 + 5, children: children)
+                    submenuHighlight.highlightedID = JadeMenuPlacement.nextFocusableID(
+                        in: children,
+                        current: nil,
+                        step: 1
+                    )
+                default:
+                    break
+                }
+            }
+            return nil
+        default:
+            return event
+        }
+    }
+
+    private func removeMonitors() {
+        if let localMouseMonitor {
+            NSEvent.removeMonitor(localMouseMonitor)
+            self.localMouseMonitor = nil
+        }
+        if let globalMouseMonitor {
+            NSEvent.removeMonitor(globalMouseMonitor)
+            self.globalMouseMonitor = nil
+        }
+        if let localKeyMonitor {
+            NSEvent.removeMonitor(localKeyMonitor)
+            self.localKeyMonitor = nil
+        }
+        if let localScrollMonitor {
+            NSEvent.removeMonitor(localScrollMonitor)
+            self.localScrollMonitor = nil
+        }
+        if let resignWindowObserver {
+            NotificationCenter.default.removeObserver(resignWindowObserver)
+            self.resignWindowObserver = nil
+        }
+        if let resignAppObserver {
+            NotificationCenter.default.removeObserver(resignAppObserver)
+            self.resignAppObserver = nil
+        }
+    }
+}
+
+// MARK: - Zero-Idle-NSView Hover-Only Right-Click Context Menu Registry
+
+@MainActor
+final class JadeContextMenuRegistry {
+    static let shared = JadeContextMenuRegistry()
+
+    private struct Registration {
+        let token: UUID
+        let accent: JadeMaterial
+        let provider: @MainActor () -> [JadeMenuEntry]
+    }
+
+    private var hoveredStack: [Registration] = []
+    private var monitor: Any?
+
+    private init() {}
+
+    func enter(
+        token: UUID,
+        accent: JadeMaterial,
+        provider: @escaping @MainActor () -> [JadeMenuEntry]
+    ) {
+        hoveredStack.removeAll { $0.token == token }
+        hoveredStack.append(Registration(token: token, accent: accent, provider: provider))
+        ensureMonitor()
+    }
+
+    func leave(token: UUID) {
+        hoveredStack.removeAll { $0.token == token }
+        if hoveredStack.isEmpty, let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+
+    private func ensureMonitor() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] event in
+            guard let self, !self.hoveredStack.isEmpty else { return event }
+            let isRightClick = event.type == .rightMouseDown
+            let isControlClick = event.type == .leftMouseDown && event.modifierFlags.contains(.control)
+            guard isRightClick || isControlClick else { return event }
+            guard let top = self.hoveredStack.last else { return event }
+            let entries = top.provider()
+            guard !entries.isEmpty else { return event }
+            JadeMenuPresenter.shared.presentContextMenu(
+                at: NSEvent.mouseLocation,
+                in: event.window,
+                entries: entries,
+                accentMaterial: top.accent
+            )
+            return nil
+        }
+    }
+}
+
+private struct JadeContextMenuModifier: ViewModifier {
+    let entriesProvider: @MainActor () -> [JadeMenuEntry]
+
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @State private var token = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { hovering in
+                if hovering {
+                    JadeContextMenuRegistry.shared.enter(
+                        token: token,
+                        accent: accentMaterial,
+                        provider: entriesProvider
+                    )
+                } else {
+                    JadeContextMenuRegistry.shared.leave(token: token)
+                }
+            }
+            .onDisappear {
+                JadeContextMenuRegistry.shared.leave(token: token)
+            }
+    }
+}
+
+extension View {
+    /// Attaches a sculpted Liquid Celadon Jade right-click / Control-click context menu.
+    /// Zero idle `NSView`s and zero `ImageRenderer` placeholder artifacts.
+    func jadeContextMenu(
+        @JadeMenuBuilder _ entries: @escaping @MainActor () -> [JadeMenuEntry]
+    ) -> some View {
+        modifier(JadeContextMenuModifier(entriesProvider: entries))
+    }
+}
+
+// MARK: - Lazy Anchor Probe for Dropdown Menus
+
+/// Mounted ONLY while a dropdown trigger is hovered, focused, or actively opening — zero idle NSViews & zero ImageRenderer artifacts.
+struct JadeMenuAnchorProbe: NSViewRepresentable {
+    let onView: (NSView) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        view.translatesAutoresizingMaskIntoConstraints = false
+        DispatchQueue.main.async { onView(view) }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async { onView(nsView) }
+    }
+}

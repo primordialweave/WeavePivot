@@ -350,6 +350,237 @@ final class IslandStageTests: XCTestCase {
         _ = WeaveProgressGlowView(activeTasks: 2, reduceMotion: false)
     }
 
+    func testCompartmentNavigationAndDropZoneStateMachineInvariants() {
+        var ctx = IslandContext()
+        XCTAssertEqual(ctx.activeCompartment, .hub)
+        XCTAssertNil(ctx.hoveredDropZone)
+
+        // Switching compartments opens expanded (unless in error) and updates activeCompartment cleanly.
+        _ = IslandStateMachine.reduce(&ctx, event: .compartmentSelected(.shelf))
+        XCTAssertEqual(ctx.activeCompartment, .shelf)
+        XCTAssertEqual(ctx.state, .expanded)
+        XCTAssertTrue(ctx.holdsKey)
+
+        _ = IslandStateMachine.reduce(&ctx, event: .compartmentSelected(.activity))
+        XCTAssertEqual(ctx.activeCompartment, .activity)
+        XCTAssertEqual(ctx.state, .expanded)
+
+        // Collapse back to dormant before testing drag magnet.
+        _ = IslandStateMachine.reduce(&ctx, event: .escapePressed)
+        XCTAssertEqual(ctx.state, .dormant)
+        XCTAssertFalse(ctx.holdsKey)
+
+        // Drag magnet tracks hovered drop zone and clears it on retreat / drop / collapse.
+        _ = IslandStateMachine.reduce(&ctx, event: .dragApproached)
+        XCTAssertEqual(ctx.state, .awake)
+        XCTAssertTrue(ctx.isDragMagnetActive)
+
+        _ = IslandStateMachine.reduce(&ctx, event: .dropZoneChanged(.weft))
+        XCTAssertEqual(ctx.hoveredDropZone, .weft)
+        _ = IslandStateMachine.reduce(&ctx, event: .dropZoneChanged(.desk))
+        XCTAssertEqual(ctx.hoveredDropZone, .desk)
+
+        _ = IslandStateMachine.reduce(&ctx, event: .dragRetreated)
+        XCTAssertNil(ctx.hoveredDropZone)
+        XCTAssertEqual(ctx.state, .dormant)
+
+        _ = IslandStateMachine.reduce(&ctx, event: .dragApproached)
+        _ = IslandStateMachine.reduce(&ctx, event: .dropZoneChanged(.weft))
+        _ = IslandStateMachine.reduce(&ctx, event: .dragDropped(fileCount: 1, summary: "note.txt"))
+        XCTAssertNil(ctx.hoveredDropZone)
+        XCTAssertEqual(ctx.state, .result)
+    }
+
+    func testDualDropDockSplitHysteresisAndLiveDormantWingsGeometry() {
+        let notch = notchedScreen()
+
+        // Dormant without live wings fits snugly over hardware notch.
+        let dormantPlain = IslandLayoutEngine.layout(state: .dormant, on: notch, hasLiveDormantWings: false)!
+        // Dormant with live wings expands horizontally while keeping belowNeckHeight == 0.
+        let dormantWings = IslandLayoutEngine.layout(state: .dormant, on: notch, hasLiveDormantWings: true)!
+        XCTAssertGreaterThan(dormantWings.islandRect.width, dormantPlain.islandRect.width)
+        XCTAssertEqual(dormantWings.islandRect.height, dormantPlain.islandRect.height, accuracy: 0.01)
+
+        // Dual-Zone Drop Dock (SIG-05) enlarges awake panel and splits 60/40 with ±6 pt deadband.
+        let dropLayout = IslandLayoutEngine.layout(state: .awake, on: notch, isDragMagnetActive: true)!
+        XCTAssertGreaterThanOrEqual(dropLayout.islandRect.width, 460)
+        XCTAssertGreaterThanOrEqual(dropLayout.islandRect.height, notch.safeAreaTop + 96)
+
+        let splitX = dropLayout.dropDockSplitX
+        let expectedSplit = dropLayout.islandRect.minX + dropLayout.islandRect.width * 0.60
+        XCTAssertEqual(splitX, expectedSplit, accuracy: 0.01)
+
+        let panelH = dropLayout.panelFrame.height
+        // Window coordinates are AppKit bottom-left; body center Y is near the top of the panel.
+        let bodyWindowY = panelH - (dropLayout.islandRect.midY)
+
+        // Far left -> Desk; far right -> Weft.
+        XCTAssertEqual(
+            dropLayout.dropZone(atWindowPoint: CGPoint(x: splitX - 24, y: bodyWindowY), panelHeight: panelH, previousZone: nil),
+            .desk
+        )
+        XCTAssertEqual(
+            dropLayout.dropZone(atWindowPoint: CGPoint(x: splitX + 24, y: bodyWindowY), panelHeight: panelH, previousZone: nil),
+            .weft
+        )
+
+        // Inside ±6 pt deadband preserves previous zone to eliminate border jitter.
+        XCTAssertEqual(
+            dropLayout.dropZone(atWindowPoint: CGPoint(x: splitX + 4, y: bodyWindowY), panelHeight: panelH, previousZone: .desk),
+            .desk
+        )
+        XCTAssertEqual(
+            dropLayout.dropZone(atWindowPoint: CGPoint(x: splitX - 4, y: bodyWindowY), panelHeight: panelH, previousZone: .weft),
+            .weft
+        )
+
+        // Outside drop dock silhouette returns nil.
+        XCTAssertNil(
+            dropLayout.dropZone(atWindowPoint: CGPoint(x: 2, y: 2), panelHeight: panelH, previousZone: .desk)
+        )
+
+        // Detached capsule mode also lays out live dormant wings & drop dock cleanly.
+        let external = externalScreen()
+        let detachedWings = IslandLayoutEngine.layout(state: .dormant, on: external, hasLiveDormantWings: true)!
+        XCTAssertEqual(detachedWings.mode, .detachedCapsule)
+        XCTAssertGreaterThanOrEqual(detachedWings.islandRect.width, 176)
+        let detachedDrop = IslandLayoutEngine.layout(state: .awake, on: external, isDragMagnetActive: true)!
+        XCTAssertGreaterThanOrEqual(detachedDrop.islandRect.height, 104)
+    }
+
+    func testSwipeCompartmentRecognizerDebounceMomentumAndHorizontalScrollYield() {
+        var recognizer = IslandSwipeCompartmentRecognizer()
+
+        // Non-precise (mouse wheel) events pass through untouched.
+        let mouseWheel = IslandSwipeCompartmentRecognizer.EventSample(
+            isBeganOrMayBegin: false,
+            isEndedOrCancelled: false,
+            isMomentum: false,
+            hasPreciseDeltas: false,
+            deltaX: 80,
+            deltaY: 0,
+            isDirectionInverted: true,
+            isInsideHorizontalScrollable: false
+        )
+        XCTAssertEqual(recognizer.process(mouseWheel), .passThrough)
+
+        // Inside horizontal scroll strip (Shelf) yields to scroll view.
+        let insideShelf = IslandSwipeCompartmentRecognizer.EventSample(
+            isBeganOrMayBegin: true,
+            isEndedOrCancelled: false,
+            isMomentum: false,
+            hasPreciseDeltas: true,
+            deltaX: -60,
+            deltaY: 0,
+            isDirectionInverted: true,
+            isInsideHorizontalScrollable: true
+        )
+        XCTAssertEqual(recognizer.process(insideShelf), .passThrough)
+
+        // Vertical dominant gesture locks out horizontal switch until ended.
+        let verticalStart = IslandSwipeCompartmentRecognizer.EventSample(
+            isBeganOrMayBegin: true,
+            isEndedOrCancelled: false,
+            isMomentum: false,
+            hasPreciseDeltas: true,
+            deltaX: -4,
+            deltaY: -18,
+            isDirectionInverted: true,
+            isInsideHorizontalScrollable: false
+        )
+        XCTAssertEqual(recognizer.process(verticalStart), .passThrough)
+        let verticalFollow = IslandSwipeCompartmentRecognizer.EventSample(
+            isBeganOrMayBegin: false,
+            isEndedOrCancelled: false,
+            isMomentum: false,
+            hasPreciseDeltas: true,
+            deltaX: -90,
+            deltaY: -2,
+            isDirectionInverted: true,
+            isInsideHorizontalScrollable: false
+        )
+        XCTAssertEqual(recognizer.process(verticalFollow), .passThrough)
+        _ = recognizer.process(IslandSwipeCompartmentRecognizer.EventSample(
+            isBeganOrMayBegin: false,
+            isEndedOrCancelled: true,
+            isMomentum: false,
+            hasPreciseDeltas: true,
+            deltaX: 0,
+            deltaY: 0,
+            isDirectionInverted: true,
+            isInsideHorizontalScrollable: false
+        ))
+
+        // Horizontal gesture triggers exactly ONCE per swipe, swallowing remainder & momentum.
+        _ = recognizer.process(IslandSwipeCompartmentRecognizer.EventSample(
+            isBeganOrMayBegin: true,
+            isEndedOrCancelled: false,
+            isMomentum: false,
+            hasPreciseDeltas: true,
+            deltaX: -20,
+            deltaY: 0,
+            isDirectionInverted: true,
+            isInsideHorizontalScrollable: false
+        ))
+        let triggered = recognizer.process(IslandSwipeCompartmentRecognizer.EventSample(
+            isBeganOrMayBegin: false,
+            isEndedOrCancelled: false,
+            isMomentum: false,
+            hasPreciseDeltas: true,
+            deltaX: -36,
+            deltaY: 1,
+            isDirectionInverted: true,
+            isInsideHorizontalScrollable: false
+        ))
+        XCTAssertEqual(triggered, .switchCompartment(1))
+
+        // Subsequent drag frames in the same gesture are swallowed (no double-advance).
+        let afterTrigger = recognizer.process(IslandSwipeCompartmentRecognizer.EventSample(
+            isBeganOrMayBegin: false,
+            isEndedOrCancelled: false,
+            isMomentum: false,
+            hasPreciseDeltas: true,
+            deltaX: -60,
+            deltaY: 0,
+            isDirectionInverted: true,
+            isInsideHorizontalScrollable: false
+        ))
+        XCTAssertEqual(afterTrigger, .swallow)
+
+        // Momentum frames after gesture end are also swallowed so trackpad inertia never jumps again.
+        let momentum = IslandSwipeCompartmentRecognizer.EventSample(
+            isBeganOrMayBegin: false,
+            isEndedOrCancelled: false,
+            isMomentum: true,
+            hasPreciseDeltas: true,
+            deltaX: -80,
+            deltaY: 0,
+            isDirectionInverted: true,
+            isInsideHorizontalScrollable: false
+        )
+        XCTAssertEqual(recognizer.process(momentum), .swallow)
+    }
+
+    func testIslandInteractiveHitRectIncludesBodyAndEarsAndExcludesOuterCanvas() {
+        let notch = notchedScreen()
+        let compact = IslandLayoutEngine.layout(state: .compact, on: notch)!
+
+        // Center of island body in screen coordinates is interactive.
+        let centerScreen = CGPoint(x: compact.islandScreenRect.midX, y: compact.islandScreenRect.midY)
+        XCTAssertTrue(compact.containsInteractivePoint(centerScreen))
+
+        // Outside the island body (far edge of the fixed canvas) must pass clicks through.
+        let farOutside = CGPoint(x: compact.panelFrame.minX + 1, y: compact.panelFrame.minY + 1)
+        XCTAssertFalse(compact.containsInteractivePoint(farOutside))
+
+        // Notched awake wings must preserve >= 24 pt usable width per side outside cameraExclusionRect.
+        let awake = IslandLayoutEngine.layout(state: .awake, on: notch, isDragMagnetActive: false)!
+        XCTAssertNotNil(awake.leftWingRect)
+        XCTAssertNotNil(awake.rightWingRect)
+        XCTAssertGreaterThanOrEqual(awake.leftWingRect?.width ?? 0, 24)
+        XCTAssertGreaterThanOrEqual(awake.rightWingRect?.width ?? 0, 24)
+    }
+
     // MARK: - Phase 2: Golden Weft (`金纬`, ADR-021, CLP-12..CLP-17)
 
     func testWeaveWeftLayoutCatenaryKnotScrollAndAspectFitting() {

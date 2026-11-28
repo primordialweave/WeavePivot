@@ -159,6 +159,7 @@ struct JadeAssetTagEditor: View {
             let field = NSTextField()
             field.isBordered = false
             field.drawsBackground = false
+            field.focusRingType = .none
             field.font = .systemFont(ofSize: 14)
             field.delegate = context.coordinator
             field.setAccessibilityIdentifier("gallery.asset.tag.input")

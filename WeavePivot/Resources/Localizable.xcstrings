@@ -3391,6 +3391,23 @@
         }
       }
     },
+    "designSystem.icon.actualSize": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actual Size"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原寸比例"
+          }
+        }
+      }
+    },
     "designSystem.icon.archive": {
       "extractionState": "manual",
       "localizations": {
@@ -3425,6 +3442,23 @@
         }
       }
     },
+    "designSystem.icon.arrowDown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Down"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下移"
+          }
+        }
+      }
+    },
     "designSystem.icon.arrowLeft": {
       "extractionState": "manual",
       "localizations": {
@@ -3455,6 +3489,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "前进"
+          }
+        }
+      }
+    },
+    "designSystem.icon.arrowUp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Up"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上移"
           }
         }
       }
@@ -3765,6 +3816,23 @@
         }
       }
     },
+    "designSystem.icon.componentBlock": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Components"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "组件"
+          }
+        }
+      }
+    },
     "designSystem.icon.compressImage": {
       "extractionState": "manual",
       "localizations": {
@@ -3850,6 +3918,40 @@
         }
       }
     },
+    "designSystem.icon.designSystem": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Design System"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设计系统"
+          }
+        }
+      }
+    },
+    "designSystem.icon.designTokens": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Design Tokens"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设计令牌"
+          }
+        }
+      }
+    },
     "designSystem.icon.desk": {
       "extractionState": "manual",
       "localizations": {
@@ -3914,6 +4016,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "下载"
+          }
+        }
+      }
+    },
+    "designSystem.icon.errorCircle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Error"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "错误"
           }
         }
       }
@@ -3986,6 +4105,23 @@
         }
       }
     },
+    "designSystem.icon.feedbackWave": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Feedback"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "反馈"
+          }
+        }
+      }
+    },
     "designSystem.icon.files": {
       "extractionState": "manual",
       "localizations": {
@@ -4033,6 +4169,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "织流"
+          }
+        }
+      }
+    },
+    "designSystem.icon.folderOpen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开目录"
+          }
+        }
+      }
+    },
+    "designSystem.icon.formLab": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Form Preview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表单预览"
           }
         }
       }
@@ -4101,6 +4271,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "高亮"
+          }
+        }
+      }
+    },
+    "designSystem.icon.iconAtlas": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Icon Atlas"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "图标图鉴"
           }
         }
       }
@@ -4190,6 +4377,23 @@
         }
       }
     },
+    "designSystem.icon.lightbulbHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hints"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示"
+          }
+        }
+      }
+    },
     "designSystem.icon.link": {
       "extractionState": "manual",
       "localizations": {
@@ -4220,6 +4424,108 @@
           "stringUnit": {
             "state": "translated",
             "value": "列表"
+          }
+        }
+      }
+    },
+    "designSystem.icon.locateFile": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Relocate"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新定位"
+          }
+        }
+      }
+    },
+    "designSystem.icon.mail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mail"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "邮件"
+          }
+        }
+      }
+    },
+    "designSystem.icon.merge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合并"
+          }
+        }
+      }
+    },
+    "designSystem.icon.minus": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decrease"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "减少"
+          }
+        }
+      }
+    },
+    "designSystem.icon.missingFile": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing Source"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "源文件缺失"
+          }
+        }
+      }
+    },
+    "designSystem.icon.mistVeil": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mist Shield"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雾隐护盾"
           }
         }
       }
@@ -4360,6 +4666,23 @@
         }
       }
     },
+    "designSystem.icon.overlayLayers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overlays"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "弹窗浮层"
+          }
+        }
+      }
+    },
     "designSystem.icon.palette": {
       "extractionState": "manual",
       "localizations": {
@@ -4377,6 +4700,23 @@
         }
       }
     },
+    "designSystem.icon.pause": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂停"
+          }
+        }
+      }
+    },
     "designSystem.icon.pencil": {
       "extractionState": "manual",
       "localizations": {
@@ -4390,6 +4730,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "画笔"
+          }
+        }
+      }
+    },
+    "designSystem.icon.permissionKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permission"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统授权"
           }
         }
       }
@@ -4445,6 +4802,23 @@
         }
       }
     },
+    "designSystem.icon.plugins": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plugins"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插件"
+          }
+        }
+      }
+    },
     "designSystem.icon.plus": {
       "extractionState": "manual",
       "localizations": {
@@ -4479,6 +4853,23 @@
         }
       }
     },
+    "designSystem.icon.presets": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Presets"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预设中心"
+          }
+        }
+      }
+    },
     "designSystem.icon.profile": {
       "extractionState": "manual",
       "localizations": {
@@ -4492,6 +4883,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "关于"
+          }
+        }
+      }
+    },
+    "designSystem.icon.queue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste Queue"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴队列"
           }
         }
       }
@@ -4560,6 +4968,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "正则"
+          }
+        }
+      }
+    },
+    "designSystem.icon.save": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存"
+          }
+        }
+      }
+    },
+    "designSystem.icon.scenarioStage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scenarios"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "场景组合"
           }
         }
       }
@@ -4683,6 +5125,23 @@
         }
       }
     },
+    "designSystem.icon.sourceApp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source App"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "来源应用"
+          }
+        }
+      }
+    },
     "designSystem.icon.split": {
       "extractionState": "manual",
       "localizations": {
@@ -4764,6 +5223,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "贴图"
+          }
+        }
+      }
+    },
+    "designSystem.icon.stop": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止"
           }
         }
       }
@@ -4921,6 +5397,23 @@
         }
       }
     },
+    "designSystem.icon.warning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warning"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "警告"
+          }
+        }
+      }
+    },
     "designSystem.icon.workBag": {
       "extractionState": "manual",
       "localizations": {
@@ -4934,6 +5427,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "工作"
+          }
+        }
+      }
+    },
+    "designSystem.icon.workspaceProfiles": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profiles"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "场景织席"
+          }
+        }
+      }
+    },
+    "designSystem.icon.xmark": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
           }
         }
       }
@@ -8437,6 +8964,57 @@
         }
       }
     },
+    "gallery.base.divider.filigree": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Celadon weave knot"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "青玉盘长纹样"
+          }
+        }
+      }
+    },
+    "gallery.base.divider.hairline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quiet tapered hairline"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "素雅细线"
+          }
+        }
+      }
+    },
+    "gallery.base.divider.labeled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weave section"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "玉纹分区"
+          }
+        }
+      }
+    },
     "gallery.base.group.disclosure": {
       "extractionState": "manual",
       "localizations": {
@@ -8450,6 +9028,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "分区与可折叠组"
+          }
+        }
+      }
+    },
+    "gallery.base.group.dividers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filigree dividers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纹样分割线"
           }
         }
       }
@@ -12428,6 +13023,22 @@
         }
       }
     },
+    "island.activity.idle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No active tasks"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无进行中任务"
+          }
+        }
+      }
+    },
     "island.command.openHub": {
       "localizations": {
         "en": {
@@ -12476,6 +13087,54 @@
         }
       }
     },
+    "island.compartment.activity": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Activity"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "动态"
+          }
+        }
+      }
+    },
+    "island.compartment.hub": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hub"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "枢台"
+          }
+        }
+      }
+    },
+    "island.compartment.shelf": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shelf"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "货架"
+          }
+        }
+      }
+    },
     "island.drop.defaultTitle": {
       "localizations": {
         "en": {
@@ -12492,6 +13151,22 @@
         }
       }
     },
+    "island.drop.deskZone": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drop to Desk"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收入织台"
+          }
+        }
+      }
+    },
     "island.drop.prompt": {
       "localizations": {
         "en": {
@@ -12504,6 +13179,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "拖放文件到织台暂存"
+          }
+        }
+      }
+    },
+    "island.drop.weftZone": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hang on Weft"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "挂上金纬"
           }
         }
       }
@@ -12572,6 +13263,22 @@
         }
       }
     },
+    "island.result.hungToWeft": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hung on Weft"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已挂上金纬"
+          }
+        }
+      }
+    },
     "island.result.open": {
       "localizations": {
         "en": {
@@ -12620,6 +13327,22 @@
         }
       }
     },
+    "island.shelf.pin": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "置顶"
+          }
+        }
+      }
+    },
     "island.shelf.recent": {
       "localizations": {
         "en": {
@@ -12636,6 +13359,38 @@
         }
       }
     },
+    "island.shelf.remove": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移出织枢"
+          }
+        }
+      }
+    },
+    "island.shelf.unpin": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unpin"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消置顶"
+          }
+        }
+      }
+    },
     "island.status.tasksRunning": {
       "localizations": {
         "en": {
@@ -12648,6 +13403,86 @@
           "stringUnit": {
             "state": "translated",
             "value": "任务运行中"
+          }
+        }
+      }
+    },
+    "island.task.cancel": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel Task"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消任务"
+          }
+        }
+      }
+    },
+    "island.task.convertImages": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convert Images"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "格式转换"
+          }
+        }
+      }
+    },
+    "island.task.extractArchive": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safe Extract"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安全解压"
+          }
+        }
+      }
+    },
+    "island.task.ocr": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text Recognition"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文字识别"
+          }
+        }
+      }
+    },
+    "island.task.workflow": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flow Task"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "织流任务"
           }
         }
       }

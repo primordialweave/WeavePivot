@@ -85,6 +85,9 @@ public struct WeaveJadeRippleModifier<ClipShape: Shape>: ViewModifier {
                             }
                             .frame(width: proxy.size.width, height: proxy.size.height)
                             .blur(radius: 6)
+                            .mask(alignment: .top) {
+                                Rectangle().padding(.top, safeTop)
+                            }
                         }
                         .clipShape(clipShape)
                         .blendMode(.plusLighter)
@@ -123,6 +126,7 @@ extension View {
 /// SIG-07 Subtle celadon edge progress glow indicating orthogonal running background tasks.
 public struct WeaveProgressGlowView: View {
     @Environment(\.accessibilityReduceMotion) private var envReduceMotion
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
 
     private let activeTasks: Int
     private let reduceMotionOverride: Bool?
@@ -135,11 +139,12 @@ public struct WeaveProgressGlowView: View {
     public var body: some View {
         if activeTasks > 0 {
             let reduced = reduceMotionOverride ?? envReduceMotion
+            let accent = accentMaterial.spec.crown
             Capsule(style: .continuous)
-                .fill(WeaveColorToken.jadePrimary.color.opacity(reduced ? 0.85 : 0.78))
+                .fill(accent.opacity(reduced ? 0.85 : 0.82))
                 .frame(height: 2)
                 .shadow(
-                    color: reduced ? .clear : WeaveColorToken.jadePrimary.color.opacity(0.65),
+                    color: reduced ? .clear : accent.opacity(0.65),
                     radius: reduced ? 0 : 4,
                     y: 0
                 )

@@ -35,11 +35,16 @@ private struct AssetPreviewFace: View {
     let text: (String) -> String
 
     var body: some View {
+        let radius: CGFloat = compact ? 8 : 13
         Group {
             if masked {
                 VStack(spacing: 6) {
-                    JadeGlyph(.shield, size: compact ? 29 : 39)
-                    if !compact { Text(verbatim: MistShieldMask.fixedPlaceholder).font(JadeTypography.code) }
+                    JadeGlyph(.mistVeil, size: compact ? 29 : 40, material: .celadonJade)
+                    if !compact {
+                        Text(verbatim: MistShieldMask.fixedPlaceholder)
+                            .font(JadeTypography.code)
+                            .foregroundStyle(JadePalette.secondaryInk)
+                    }
                 }
             } else if item.state == .ready, item.kind == .image, let image = item.image {
                 GeometryReader { geometry in
@@ -50,20 +55,41 @@ private struct AssetPreviewFace: View {
                 }
             } else {
                 VStack(spacing: 6) {
-                    JadeGlyph(statusIcon, size: compact ? 30 : 39)
+                    JadeGlyph(
+                        statusIcon,
+                        size: compact ? 30 : 40,
+                        material: item.state == .missingSource ? .amberHoney : nil
+                    )
                     if !compact {
-                        Text(item.title).font(JadeTypography.control)
+                        Text(item.title)
+                            .font(JadeTypography.control)
+                            .foregroundStyle(JadePalette.ink)
                         Text(item.state == .ready ? item.detail : text("gallery.asset.preview.\(item.state.rawValue)"))
-                            .font(JadeTypography.caption).foregroundStyle(JadePalette.secondaryInk)
-                            .multilineTextAlignment(.center).lineLimit(2)
+                            .font(JadeTypography.caption)
+                            .foregroundStyle(JadePalette.secondaryInk)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
                     }
                 }
-                .padding(compact ? 3 : 9)
+                .padding(compact ? 3 : 10)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(JadePalette.celadonMist)
-        .clipShape(.rect(cornerRadius: compact ? 8 : 12))
+        .background {
+            LinearGradient(
+                colors: [JadePalette.pearl.opacity(0.95), JadePalette.celadonMist.opacity(0.88)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay {
+            if !compact {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(JadePalette.deep.opacity(0.14), lineWidth: 0.9)
+                    .allowsHitTesting(false)
+            }
+        }
         .contentShape([.interaction, .accessibility], Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.accessibilityName(masked: masked, text: text))
@@ -71,7 +97,7 @@ private struct AssetPreviewFace: View {
     private var statusIcon: JadeIconName {
         switch item.state {
         case .loading: .clock
-        case .missingSource: .info
+        case .missingSource: .missingFile
         case .ready, .noThumbnail: item.icon
         }
     }
@@ -93,7 +119,7 @@ struct JadeAssetPreview: View {
                 .onHover { hovering in hoveredID = hovering && masked ? item.id : nil }
                 .accessibilityIdentifier("gallery.asset.preview.content")
             if item.state == .missingSource, !masked, let relocate {
-                JadePill(text("component.asset.relocate"), icon: JadeIconName.files, emphasis: .soft,
+                JadePill(text("component.asset.relocate"), icon: JadeIconName.locateFile, emphasis: .soft,
                          height: 30, action: relocate)
                     .accessibilityIdentifier("gallery.asset.preview.relocate")
             }
@@ -133,6 +159,7 @@ struct JadeAssetThumbnailStrip: View {
     }
 
     var body: some View {
+        let isStripFocused = focused
         ScrollViewReader { reader in
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 8) {
@@ -153,6 +180,7 @@ struct JadeAssetThumbnailStrip: View {
                                 }
                         }
                         .buttonStyle(.plain)
+                        .focusEffectDisabled()
                         .accessibilityLabel(item.accessibilityName(masked: masked, text: text))
                         .accessibilityAddTraits(item.id == selection ? .isSelected : [])
                         .onAppear { if !masked { onNeedPreview(item.id) } }
@@ -163,6 +191,7 @@ struct JadeAssetThumbnailStrip: View {
                 .padding(4)
             }
             .focusable().focused($focused)
+            .jadeFocusRing(isStripFocused, in: RoundedRectangle(cornerRadius: 10, style: .continuous), outset: 1)
             .onKeyPress(.leftArrow) { move(-1) }
             .onKeyPress(.rightArrow) { move(1) }
             .onChange(of: selection) { _, id in reader.scrollTo(id, anchor: .center) }

@@ -180,6 +180,14 @@
 		B000000000000000000000AD /* JadeControls.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000068 /* JadeControls.swift */; };
 		B000000000000000000000AE /* JadeDisplayComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000069 /* JadeDisplayComponents.swift */; };
 		B000000000000000000000AF /* JadeDisplayComponents.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000069 /* JadeDisplayComponents.swift */; };
+		B000000000000000000001A1 /* JadeTooltip.swift in Sources */ = {isa = PBXBuildFile; fileRef = F000000000000000000001A0 /* JadeTooltip.swift */; };
+		B000000000000000000001A2 /* JadeTooltip.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F000000000000000000001A0 /* JadeTooltip.swift */; };
+		B000000000000000000001A4 /* JadeMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = F000000000000000000001A3 /* JadeMenu.swift */; };
+		B000000000000000000001A5 /* JadeMenu.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F000000000000000000001A3 /* JadeMenu.swift */; };
+		B000000000000000000001A7 /* JadePopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = F000000000000000000001A6 /* JadePopover.swift */; };
+		B000000000000000000001A8 /* JadePopover.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F000000000000000000001A6 /* JadePopover.swift */; };
+		B000000000000000000001AA /* JadeToastPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F000000000000000000001A9 /* JadeToastPresenter.swift */; };
+		B000000000000000000001AB /* JadeToastPresenter.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F000000000000000000001A9 /* JadeToastPresenter.swift */; };
 		B000000000000000000000B0 /* JadeIconEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000006A /* JadeIconEngine.swift */; };
 		B000000000000000000000B1 /* JadeIconEngine.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000006A /* JadeIconEngine.swift */; };
 		B000000000000000000000B2 /* JadeIconSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000006B /* JadeIconSystem.swift */; };
@@ -355,6 +363,10 @@
 		F00000000000000000000067 /* JadeSurfaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeSurfaces.swift; sourceTree = "<group>"; };
 		F00000000000000000000068 /* JadeControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeControls.swift; sourceTree = "<group>"; };
 		F00000000000000000000069 /* JadeDisplayComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeDisplayComponents.swift; sourceTree = "<group>"; };
+		F000000000000000000001A0 /* JadeTooltip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeTooltip.swift; sourceTree = "<group>"; };
+		F000000000000000000001A3 /* JadeMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeMenu.swift; sourceTree = "<group>"; };
+		F000000000000000000001A6 /* JadePopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadePopover.swift; sourceTree = "<group>"; };
+		F000000000000000000001A9 /* JadeToastPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeToastPresenter.swift; sourceTree = "<group>"; };
 		F0000000000000000000006A /* JadeIconEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeIconEngine.swift; sourceTree = "<group>"; };
 		F0000000000000000000006B /* JadeIconSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeIconSystem.swift; sourceTree = "<group>"; };
 		F0000000000000000000006C /* JadeIconPathsCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JadeIconPathsCore.swift; sourceTree = "<group>"; };
@@ -444,7 +456,7 @@
 		A00000000000000000000006 /* Resources */ = {isa = PBXGroup; children = (F0000000000000000000000A /* Localizable.xcstrings */, F00000000000000000000020 /* Assets.xcassets */); path = Resources; sourceTree = "<group>"; };
 		A00000000000000000000007 /* Unit */ = {isa = PBXGroup; children = (8FD6446754C8316F6E585027 /* GalleryDesktopFieldTests.swift */, DAD5486261D0976524E4CBD4 /* GalleryPresentationTests.swift */, A999E32EACD1842F508627C2 /* GalleryAssetTests.swift */, 3A82D8472D2A27F322AFE743 /* GalleryFoundationTests.swift */, F0000000000000000000000B /* ShellStateTests.swift */, F00000000000000000000011 /* DesignTokenTests.swift */, F0000000000000000000001D /* DesignSystemBridgeAndIconsTests.swift */, F0000000000000000000001E /* PluginKernelTests.swift */, F0000000000000000000001F /* GlobalShortcutTests.swift */, F00000000000000000000027 /* DesignSystemComponentsTests.swift */, F00000000000000000000036 /* IslandStageTests.swift */, F0000000000000000000003D /* StorageAndClipboardTests.swift */, F00000000000000000000046 /* TaskCaptureDeskTests.swift */, F0000000000000000000004A /* M5HardeningAndSecurityTests.swift */, F0000000000000000000004F /* M5SignatureFeaturesTests.swift */, F00000000000000000000052 /* M5CompleteV01Tests.swift */, F0000000000000000000005B /* M6FlowAndArchiveTests.swift */, F0000000000000000000005F /* M7ConfigurableFlowTests.swift */, F00000000000000000000062 /* M8V10ReleaseReadinessTests.swift */, F00000000000000000000063 /* UIPolishAndAnimationTests.swift */, F0000000000000000000006F /* JadeDesignSystemAndIconsTests.swift */); path = Unit; sourceTree = "<group>"; };
 		A00000000000000000000008 /* DesignSystem */ = {isa = PBXGroup; children = (A00000000000000000000009 /* Tokens */, A0000000000000000000000A /* Icons */, A00000000000000000000010 /* Components */, A0000000000000000000004C /* Jade */, A00000000000000000000042 /* Shaders */); path = DesignSystem; sourceTree = "<group>"; };
-		A0000000000000000000004C /* Jade */ = {isa = PBXGroup; children = (F00000000000000000000065 /* JadeTokens.swift */, F00000000000000000000066 /* JadeMaterials.swift */, F00000000000000000000067 /* JadeSurfaces.swift */, F00000000000000000000068 /* JadeControls.swift */, F00000000000000000000069 /* JadeDisplayComponents.swift */, F0000000000000000000006A /* JadeIconEngine.swift */, F0000000000000000000006B /* JadeIconSystem.swift */, F0000000000000000000006C /* JadeIconPathsCore.swift */, F0000000000000000000006D /* JadeIconPathsContent.swift */, F0000000000000000000006E /* JadeIconPathsTools.swift */); path = Jade; sourceTree = "<group>"; };
+		A0000000000000000000004C /* Jade */ = {isa = PBXGroup; children = (F00000000000000000000065 /* JadeTokens.swift */, F00000000000000000000066 /* JadeMaterials.swift */, F00000000000000000000067 /* JadeSurfaces.swift */, F00000000000000000000068 /* JadeControls.swift */, F00000000000000000000069 /* JadeDisplayComponents.swift */, F000000000000000000001A0 /* JadeTooltip.swift */, F000000000000000000001A3 /* JadeMenu.swift */, F000000000000000000001A6 /* JadePopover.swift */, F000000000000000000001A9 /* JadeToastPresenter.swift */, F0000000000000000000006A /* JadeIconEngine.swift */, F0000000000000000000006B /* JadeIconSystem.swift */, F0000000000000000000006C /* JadeIconPathsCore.swift */, F0000000000000000000006D /* JadeIconPathsContent.swift */, F0000000000000000000006E /* JadeIconPathsTools.swift */); path = Jade; sourceTree = "<group>"; };
 		A00000000000000000000009 /* Tokens */ = {isa = PBXGroup; children = (F0000000000000000000000E /* WeaveColorTokens.swift */, F0000000000000000000000F /* WeaveMetricTokens.swift */, F00000000000000000000010 /* WeaveTokenBridge.swift */, F00000000000000000000012 /* WeaveTypographyBridge.swift */, F00000000000000000000013 /* WeaveMotionBridge.swift */); path = Tokens; sourceTree = "<group>"; };
 		A0000000000000000000000A /* Icons */ = {isa = PBXGroup; children = (F00000000000000000000014 /* WeaveIcons.swift */); path = Icons; sourceTree = "<group>"; };
 		A00000000000000000000010 /* Components */ = {isa = PBXGroup; children = (AA5A4383847415F4DD78EBE3 /* JadeDesktopFields.swift */, 00776A73E9435EDAC03347A6 /* JadePresentationComponents.swift */, 3F99AA4CF9560801547706F3 /* JadeFoundationControls.swift */, 7DD337AB50F5D870E4DB3FF3 /* JadeFoundationLayouts.swift */, D92F65C51C13E8B874E6E5AC /* JadeAssetTagEditor.swift */, D3DC431B7C58CE5899502F26 /* JadeAssetDropTarget.swift */, FE924031A9478B47CE0E2AE3 /* JadeAssetPreview.swift */, C9785A33EE92D1BEE5D616C4 /* JadeAssetEditingControls.swift */, F00000000000000000000021 /* WeaveGlassSurface.swift */, F00000000000000000000022 /* WeaveControls.swift */, F00000000000000000000023 /* WeaveSearchAndBatch.swift */, F00000000000000000000024 /* WeaveContentCards.swift */, F00000000000000000000025 /* WeaveIslandAndTaskComponents.swift */, F00000000000000000000026 /* WeaveGuidanceComponents.swift */, F00000000000000000000031 /* NotchIslandShape.swift */, F00000000000000000000064 /* WeaveTraditionalComponents.swift */); path = Components; sourceTree = "<group>"; };
@@ -582,6 +594,10 @@
 				B000000000000000000000AA /* JadeSurfaces.swift in Sources */,
 				B000000000000000000000AC /* JadeControls.swift in Sources */,
 				B000000000000000000000AE /* JadeDisplayComponents.swift in Sources */,
+				B000000000000000000001A1 /* JadeTooltip.swift in Sources */,
+				B000000000000000000001A4 /* JadeMenu.swift in Sources */,
+				B000000000000000000001A7 /* JadePopover.swift in Sources */,
+				B000000000000000000001AA /* JadeToastPresenter.swift in Sources */,
 				B000000000000000000000B0 /* JadeIconEngine.swift in Sources */,
 				B000000000000000000000B2 /* JadeIconSystem.swift in Sources */,
 				B000000000000000000000B4 /* JadeIconPathsCore.swift in Sources */,
@@ -701,6 +717,10 @@
 				B000000000000000000000AB /* JadeSurfaces.swift in Test Sources */,
 				B000000000000000000000AD /* JadeControls.swift in Test Sources */,
 				B000000000000000000000AF /* JadeDisplayComponents.swift in Test Sources */,
+				B000000000000000000001A2 /* JadeTooltip.swift in Test Sources */,
+				B000000000000000000001A5 /* JadeMenu.swift in Test Sources */,
+				B000000000000000000001A8 /* JadePopover.swift in Test Sources */,
+				B000000000000000000001AB /* JadeToastPresenter.swift in Test Sources */,
 				B000000000000000000000B1 /* JadeIconEngine.swift in Test Sources */,
 				B000000000000000000000B3 /* JadeIconSystem.swift in Test Sources */,
 				B000000000000000000000B5 /* JadeIconPathsCore.swift in Test Sources */,

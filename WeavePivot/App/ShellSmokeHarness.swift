@@ -199,6 +199,26 @@ enum ShellSmokeHarness {
                 && controller.islandHost.clipboardTotalCount == 1
                 && controller.islandHost.deskTotalCount == 1
         )
+        // Verify Island refactor compartments, accent material sync, and mutual exclusion with Golden Weft.
+        controller.islandHost.toggleFromUserAction()
+        controller.islandHost.selectCompartment(.shelf)
+        let shelfSelected = controller.islandHost.context.activeCompartment == .shelf
+        controller.islandHost.selectCompartment(.activity)
+        let activitySelected = controller.islandHost.context.activeCompartment == .activity
+        controller.islandHost.selectCompartment(.hub)
+        let hubSelected = controller.islandHost.context.activeCompartment == .hub
+        check(
+            "island-refactor-compartments",
+            shelfSelected && activitySelected && hubSelected
+                && controller.islandHost.accentMaterial == controller.accentMaterial
+        )
+        controller.weftHost.reveal(on: NSScreen.main, openSearch: false, ignoreFullScreenCheck: true)
+        let islandCollapsedForWeft = controller.islandHost.context.state == .dormant
+        controller.weftHost.dismiss()
+        check("island-weft-mutual-exclusion", islandCollapsedForWeft)
+        if let proofDir = ProcessInfo.processInfo.environment["WEAVE_ISLAND_PROOF_DIR"], !proofDir.isEmpty {
+            await captureIslandVisualProofs(controller: controller, outputDir: proofDir)
+        }
         controller.syncIslandShelf()
         check("settings-store-ephemeral-in-smoke", controller.settingsStore.mode == .ephemeral)
         check(
@@ -298,6 +318,150 @@ enum ShellSmokeHarness {
         check("capture-pin-zero-at-teardown", controller.captureCoordinator.activePinnedWindowCount == 0)
         emit(["total": passed + failed, "passed": passed, "failed": failed, "skipped": 0])
         return failed == 0
+    }
+
+    /// Captures offscreen PNG snapshots of every refactored Weave Island state/compartment when
+    /// `WEAVE_ISLAND_PROOF_DIR` is set during Debug `--smoke` visual verification.
+    private static func captureIslandVisualProofs(controller: ApplicationController, outputDir: String) async {
+        let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+
+        guard let islandWindow = NSApp.windows.first(where: { $0 is IslandPanel }) else { return }
+
+        let sampleThumb: NSImage = {
+            let img = NSImage(size: NSSize(width: 120, height: 80))
+            img.lockFocus()
+            NSGradient(starting: NSColor(calibratedRed: 0.08, green: 0.34, blue: 0.28, alpha: 1),
+                       ending: NSColor(calibratedRed: 0.25, green: 0.68, blue: 0.54, alpha: 1))?
+                .draw(in: NSRect(x: 0, y: 0, width: 120, height: 80), angle: 35)
+            NSColor.white.withAlphaComponent(0.9).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 16, y: 24, width: 88, height: 32), xRadius: 8, yRadius: 8).fill()
+            img.unlockFocus()
+            return img
+        }()
+
+        let sampleItems: [IslandShelfItem] = [
+            IslandShelfItem(
+                id: "proof-img",
+                kind: .image,
+                title: "LiquidGlass-Spec.png",
+                subtitle: "248 KB",
+                assetUUID: UUID(),
+                previewText: nil,
+                filePath: nil,
+                isPinned: true,
+                sourceBundleID: "com.apple.Preview",
+                sourceAppName: "Preview"
+            ),
+            IslandShelfItem(
+                id: "proof-text",
+                kind: .text,
+                title: "WeavePivot 架构备忘",
+                subtitle: "1.2 KB",
+                assetUUID: UUID(),
+                previewText: "三舱结构：枢台 · 货架 · 动态；顶部刘海纯光学黑领口。",
+                filePath: nil,
+                isPinned: false,
+                sourceBundleID: "com.apple.Notes",
+                sourceAppName: "Notes"
+            ),
+            IslandShelfItem(
+                id: "proof-link",
+                kind: .link,
+                title: "developer.apple.com/design",
+                subtitle: "28 B",
+                assetUUID: UUID(),
+                previewText: "https://developer.apple.com/design/human-interface-guidelines",
+                filePath: nil,
+                isPinned: false,
+                sourceBundleID: "com.apple.Safari",
+                sourceAppName: "Safari"
+            ),
+            IslandShelfItem(
+                id: "proof-file",
+                kind: .file,
+                title: "Release-Checklist.pdf",
+                subtitle: "3.1 MB",
+                assetUUID: UUID(),
+                previewText: nil,
+                filePath: "/Users/example/Documents/Release-Checklist.pdf",
+                isPinned: false,
+                sourceBundleID: "com.apple.finder",
+                sourceAppName: "Finder"
+            ),
+        ]
+
+        let host = controller.islandHost
+        host.updateShelf(
+            items: sampleItems,
+            thumbnails: ["proof-img": sampleThumb],
+            sourceIcons: [:],
+            clipboardCount: 28,
+            deskCount: 9
+        )
+        host.updatePasteQueue(active: true, count: 3, mode: .fifo)
+        let runningRecord = TaskRecord(
+            id: UUID(),
+            kind: "archive.convertImages",
+            state: .running,
+            progress: 0.64,
+            isCancellable: true
+        )
+        host.updateTasks([TaskProgressDisplayModel(record: runningRecord, title: "格式转换")])
+
+        func dump(_ name: String) async {
+            try? await Task.sleep(nanoseconds: 280_000_000)
+            islandWindow.contentView?.layoutSubtreeIfNeeded()
+            islandWindow.displayIfNeeded()
+            guard let view = islandWindow.contentView,
+                  let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            if let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: dirURL.appendingPathComponent("\(name).png"))
+            }
+        }
+
+        // 1. Compact state (persistent search bar + quick action icons)
+        host.collapseForExternalStage()
+        host.toggleFromUserAction()
+        await dump("island-01-compact")
+
+        // 2. Expanded: Hub compartment
+        host.selectCompartment(.hub)
+        await dump("island-02-expanded-hub")
+
+        // 3. Expanded: Shelf compartment (rich cards + outbound drag badges)
+        host.selectCompartment(.shelf)
+        await dump("island-03-expanded-shelf")
+
+        // 4. Expanded: Activity compartment (paste queue + active task row)
+        host.selectCompartment(.activity)
+        await dump("island-04-expanded-activity")
+
+        // 5. Dual-Zone Drop Dock (SIG-05)
+        host.collapseForExternalStage()
+        host.debugDispatchForProof(.dragApproached)
+        host.debugDispatchForProof(.dropZoneChanged(.weft))
+        await dump("island-05-drop-dock")
+        host.debugDispatchForProof(.dragRetreated)
+
+        // 6. Result state with thumbnail + Copy/Pin/Open strip
+        host.triggerDeliberateCollect(
+            summary: "LiquidGlass-Spec.png",
+            sourcePoint: nil,
+            sourceScreenID: nil,
+            assetUUID: UUID(),
+            kind: .image,
+            thumbnail: sampleThumb,
+            isPinned: false
+        )
+        await dump("island-06-result")
+
+        // Restore clean dormant state before idle CPU sampling.
+        host.updatePasteQueue(active: false, count: 0, mode: .fifo)
+        host.updateTasks([])
+        host.collapseForExternalStage()
+        try? await Task.sleep(nanoseconds: 200_000_000)
     }
 }
 #endif

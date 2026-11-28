@@ -14,6 +14,7 @@ struct JadePill: View {
     }
 
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     private let title: String
@@ -101,6 +102,8 @@ struct JadePill: View {
         }
         .buttonStyle(JadePressableStyle())
         .onHover { isHovered = $0 }
+        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: emphasis)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -160,12 +163,19 @@ struct JadeSegmentedControl: View {
 
     let titles: [String]
     var icons: [String] = []
+    var jadeIcons: [JadeIconName] = []
     @Binding var selection: Int
     var style: Style = .gem
     var height: CGFloat = 38
     var fontSize: CGFloat = 15
     var accessibilityIdentifiers: [String] = []
     var disabledIndices: Set<Int> = []
+
+    private func iconForIndex(_ index: Int) -> JadeIconName? {
+        if jadeIcons.indices.contains(index) { return jadeIcons[index] }
+        if icons.indices.contains(index) { return JadeIconName.fromLegacySymbol(icons[index]) }
+        return nil
+    }
 
     var body: some View {
         HStack(spacing: 2) {
@@ -178,11 +188,12 @@ struct JadeSegmentedControl: View {
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        if icons.indices.contains(index) {
+                        if let iconName = iconForIndex(index) {
                             JadeIcon(
-                                name: JadeIconName.fromLegacySymbol(icons[index]),
+                                name: iconName,
                                 size: fontSize >= 14.5 ? 20 : 17.5,
                                 style: isSelected ? (style == .gem ? .engraved : .relief) : .duoJade,
+                                useSemanticMaterial: !isSelected || style != .gem,
                                 monochromeColor: isSelected && style == .gem ? accentMaterial.spec.foreground : nil,
                                 active: isHovered
                             )
@@ -212,6 +223,7 @@ struct JadeSegmentedControl: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
                 .disabled(disabledIndices.contains(index))
                 .opacity(disabledIndices.contains(index) ? 0.48 : 1)
                 .onHover { hovering in
@@ -239,6 +251,7 @@ struct JadeSegmentedControl: View {
 /// Floating circular macOS 26 Liquid Glass + rounded jade bevel button.
 struct JadeCircleButton: View {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     let icon: JadeIconName
@@ -279,7 +292,9 @@ struct JadeCircleButton: View {
         }
         .buttonStyle(JadePressableStyle(scale: 0.94))
         .onHover { isHovered = $0 }
-        .help(label)
+        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: selected)
+        .jadeTooltip(label, icon: icon)
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -293,7 +308,7 @@ private struct ConditionalCircleGlass: ViewModifier {
         if active {
             content.nativeJadeGlass(
                 in: Circle(),
-                tint: hovered ? JadePalette.highlight.opacity(0.42) : .white.opacity(0.46),
+                tint: hovered ? JadePalette.highlight.opacity(0.32) : JadePalette.milky.opacity(0.26),
                 interactive: true
             )
         } else {
@@ -305,6 +320,7 @@ private struct ConditionalCircleGlass: ViewModifier {
 /// Compact sculpted jade icon button for toolbars and grouped icon rails.
 struct JadeIconButton: View {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     let icon: JadeIconName
@@ -312,19 +328,50 @@ struct JadeIconButton: View {
     var selected = false
     var size: CGFloat = 29
     var standAlone = true
+    var shortcut: String? = nil
+    var tooltipPlacement: JadeTooltipPlacement = .automatic
     let action: () -> Void
 
-    init(icon: JadeIconName, title: String, selected: Bool = false, size: CGFloat = 29, standAlone: Bool = true, action: @escaping () -> Void) {
+    init(
+        icon: JadeIconName,
+        title: String,
+        selected: Bool = false,
+        size: CGFloat = 29,
+        standAlone: Bool = true,
+        shortcut: String? = nil,
+        tooltipPlacement: JadeTooltipPlacement = .automatic,
+        action: @escaping () -> Void
+    ) {
         self.icon = icon
         self.title = title
         self.selected = selected
         self.size = size
         self.standAlone = standAlone
+        self.shortcut = shortcut
+        self.tooltipPlacement = tooltipPlacement
         self.action = action
     }
 
-    init(symbol: String, title: String, selected: Bool = false, size: CGFloat = 29, standAlone: Bool = true, action: @escaping () -> Void) {
-        self.init(icon: JadeIconName.fromLegacySymbol(symbol), title: title, selected: selected, size: size, standAlone: standAlone, action: action)
+    init(
+        symbol: String,
+        title: String,
+        selected: Bool = false,
+        size: CGFloat = 29,
+        standAlone: Bool = true,
+        shortcut: String? = nil,
+        tooltipPlacement: JadeTooltipPlacement = .automatic,
+        action: @escaping () -> Void
+    ) {
+        self.init(
+            icon: JadeIconName.fromLegacySymbol(symbol),
+            title: title,
+            selected: selected,
+            size: size,
+            standAlone: standAlone,
+            shortcut: shortcut,
+            tooltipPlacement: tooltipPlacement,
+            action: action
+        )
     }
 
     var body: some View {
@@ -360,7 +407,9 @@ struct JadeIconButton: View {
         }
         .buttonStyle(JadePressableStyle(scale: 0.94))
         .onHover { isHovered = $0 }
-        .help(title)
+        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: selected)
+        .jadeTooltip(title, icon: icon, shortcut: shortcut, placement: tooltipPlacement)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -388,6 +437,7 @@ struct JadeIconGroup<Content: View>: View {
 /// Vertical icon + caption tactile mutton-fat jade button for inspector footers and filmstrips.
 struct JadeCaptionAction: View {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     let icon: JadeIconName
@@ -395,37 +445,70 @@ struct JadeCaptionAction: View {
     var height: CGFloat = 40
     var elevated = true
     var selected = false
+    var showsTitle = true
+    var tooltipPlacement: JadeTooltipPlacement = .top
     let action: () -> Void
 
-    init(icon: JadeIconName, title: String, height: CGFloat = 40, elevated: Bool = true, selected: Bool = false, action: @escaping () -> Void) {
+    init(
+        icon: JadeIconName,
+        title: String,
+        height: CGFloat = 40,
+        elevated: Bool = true,
+        selected: Bool = false,
+        showsTitle: Bool = true,
+        tooltipPlacement: JadeTooltipPlacement = .top,
+        action: @escaping () -> Void
+    ) {
         self.icon = icon
         self.title = title
         self.height = height
         self.elevated = elevated
         self.selected = selected
+        self.showsTitle = showsTitle
+        self.tooltipPlacement = tooltipPlacement
         self.action = action
     }
 
-    init(symbol: String, title: String, height: CGFloat = 40, elevated: Bool = true, selected: Bool = false, action: @escaping () -> Void) {
-        self.init(icon: JadeIconName.fromLegacySymbol(symbol), title: title, height: height, elevated: elevated, selected: selected, action: action)
+    init(
+        symbol: String,
+        title: String,
+        height: CGFloat = 40,
+        elevated: Bool = true,
+        selected: Bool = false,
+        showsTitle: Bool = true,
+        tooltipPlacement: JadeTooltipPlacement = .top,
+        action: @escaping () -> Void
+    ) {
+        self.init(
+            icon: JadeIconName.fromLegacySymbol(symbol),
+            title: title,
+            height: height,
+            elevated: elevated,
+            selected: selected,
+            showsTitle: showsTitle,
+            tooltipPlacement: tooltipPlacement,
+            action: action
+        )
     }
 
     var body: some View {
         let highlighted = selected || isHovered
         Button(action: action) {
-            VStack(spacing: 3.5) {
+            VStack(spacing: showsTitle ? 3.5 : 0) {
                 JadeIcon(
                     name: icon,
-                    size: elevated ? 23 : 26,
+                    size: showsTitle ? (elevated ? 23 : 26) : 23,
                     style: highlighted ? .relief : .duoJade,
                     useSemanticMaterial: icon == .starFilled,
                     active: isHovered
                 )
-                Text(title)
-                    .font(.system(size: elevated ? 13 : 14, weight: selected ? .semibold : .medium))
-                    .foregroundStyle(highlighted ? accentMaterial.softSelectionSpec.foreground : JadePalette.secondaryInk)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.84)
+                if showsTitle {
+                    Text(title)
+                        .font(.system(size: elevated ? 13 : 14, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(highlighted ? accentMaterial.softSelectionSpec.foreground : JadePalette.secondaryInk)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.84)
+                }
             }
             .frame(maxWidth: elevated ? .infinity : nil)
             .frame(width: elevated ? nil : 74, height: height)
@@ -445,6 +528,10 @@ struct JadeCaptionAction: View {
         }
         .buttonStyle(JadePressableStyle(scale: 0.96))
         .onHover { isHovered = $0 }
+        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: selected)
+        .jadeTooltip(showsTitle ? "" : title, icon: icon, placement: tooltipPlacement)
+        .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -461,6 +548,7 @@ struct JadeSlider: View {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @State private var isDragging = false
     @State private var isHovered = false
+    @FocusState private var isTrackFocused: Bool
 
     let label: String
     @Binding var value: Double
@@ -468,6 +556,7 @@ struct JadeSlider: View {
     var step: Double = 1
     let display: String
     var readoutWidth: CGFloat = 58
+    var showsReadout: Bool = true
 
     private var normalized: CGFloat {
         let span = range.upperBound - range.lowerBound
@@ -478,6 +567,7 @@ struct JadeSlider: View {
     var body: some View {
         let flat = forceOpaqueFallback || reduceTransparency || contrast == .increased
         let spec = accentMaterial.spec
+        let trackFocused = isTrackFocused
 
         HStack(spacing: 11) {
             GeometryReader { proxy in
@@ -548,6 +638,8 @@ struct JadeSlider: View {
             .frame(height: 22)
             .onHover { isHovered = $0 }
             .focusable()
+            .focused($isTrackFocused)
+            .jadeFocusRing(trackFocused, in: Capsule(), outset: 2)
             .onKeyPress(.leftArrow) {
                 adjust(by: -step)
                 return .handled
@@ -570,11 +662,13 @@ struct JadeSlider: View {
                 }
             }
 
-            Text(display)
-                .font(JadeTypography.captionMedium.monospacedDigit())
-                .foregroundStyle(JadePalette.secondaryInk)
-                .lineLimit(1)
-                .frame(width: readoutWidth, alignment: .trailing)
+            if showsReadout {
+                Text(display)
+                    .font(JadeTypography.captionMedium.monospacedDigit())
+                    .foregroundStyle(JadePalette.secondaryInk)
+                    .lineLimit(1)
+                    .frame(width: readoutWidth, alignment: .trailing)
+            }
         }
     }
 
@@ -633,6 +727,7 @@ struct JadeSwitchToggleStyle: ToggleStyle {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
         .accessibilityLabel { _ in configuration.label }
         .accessibilityValue(configuration.isOn ? "开启" : "关闭")
     }
@@ -652,7 +747,6 @@ struct JadeCheckboxToggleStyle: ToggleStyle {
                 ZStack {
                     if configuration.isOn {
                         JadeGemSurface(shape: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-                        JadeIcon(name: .check, size: 15, style: .engraved, monochromeColor: accentMaterial.spec.foreground, strokeScale: 1.15)
                     } else {
                         RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                             .fill(
@@ -664,6 +758,9 @@ struct JadeCheckboxToggleStyle: ToggleStyle {
                                     .strokeBorder(JadePalette.deep.opacity(0.32), lineWidth: 1)
                             }
                     }
+                    JadeIcon(name: .check, size: 15, style: .engraved, monochromeColor: accentMaterial.spec.foreground, strokeScale: 1.15)
+                        .scaleEffect(configuration.isOn ? 1 : (reduceMotion ? 1 : 0.58))
+                        .opacity(configuration.isOn ? 1 : 0)
                 }
                 .frame(width: 22, height: 22)
 
@@ -673,6 +770,7 @@ struct JadeCheckboxToggleStyle: ToggleStyle {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
         .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
     }
 }
@@ -690,6 +788,7 @@ extension ToggleStyle where Self == JadeCheckboxToggleStyle {
 /// Plump mutton-fat white jade dropdown pill with native popover selection list.
 struct JadeDropdown: View {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
     @State private var isPresented = false
 
@@ -715,6 +814,8 @@ struct JadeDropdown: View {
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 4)
                 JadeIcon(name: .chevronDown, size: 14.5, style: .engraved, monochromeColor: JadePalette.muted, active: isHovered || isPresented)
+                    .rotationEffect(.degrees(isPresented ? 180 : 0))
+                    .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: isPresented)
             }
             .padding(.horizontal, horizontalPadding)
             .frame(maxWidth: fixedWidth == nil ? .infinity : nil)
@@ -732,9 +833,10 @@ struct JadeDropdown: View {
         }
         .buttonStyle(JadePressableStyle(scale: 0.98))
         .onHover { isHovered = $0 }
+        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
         .accessibilityLabel(label)
         .accessibilityValue(value)
-        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+        .jadePopover(isPresented: $isPresented, edge: .bottom) {
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(options, id: \.self) { option in
                     let isSelected = option == value
@@ -763,11 +865,100 @@ struct JadeDropdown: View {
                         .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .focusEffectDisabled()
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
             .padding(6)
             .frame(minWidth: max(124, fixedWidth ?? 136))
         }
+    }
+}
+
+// MARK: - Unified Liquid Celadon Jade Text Input Primitives (P1)
+
+/// Sculpted single-line text input with recessed celadon well, Jade focus ring, and optional clear button.
+struct JadeTextField: View {
+    let placeholder: String
+    @Binding var text: String
+    var prompt: String? = nil
+    var icon: JadeIconName? = nil
+    var monospaced: Bool = false
+    var height: CGFloat = 34
+    var radius: CGFloat = 10
+    var clearLabel: String? = nil
+    var onSubmit: (() -> Void)? = nil
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        let focused = isFocused
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+
+        HStack(spacing: 6.5) {
+            if let icon {
+                JadeIcon(name: icon, size: 15, style: .duoJade, active: focused)
+            }
+            if let prompt {
+                TextField(placeholder, text: $text, prompt: Text(verbatim: prompt))
+                    .textFieldStyle(.plain)
+                    .focusEffectDisabled()
+                    .focused($isFocused)
+                    .font(monospaced ? JadeTypography.code : JadeTypography.controlCompact)
+                    .foregroundStyle(JadePalette.ink)
+                    .onSubmit { onSubmit?() }
+            } else {
+                TextField(placeholder, text: $text)
+                    .textFieldStyle(.plain)
+                    .focusEffectDisabled()
+                    .focused($isFocused)
+                    .font(monospaced ? JadeTypography.code : JadeTypography.controlCompact)
+                    .foregroundStyle(JadePalette.ink)
+                    .onSubmit { onSubmit?() }
+            }
+
+            if let clearLabel, !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    JadeIcon(name: .xmark, size: 11.5, style: .engraved, monochromeColor: JadePalette.muted)
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .jadeTooltip(clearLabel, icon: .xmark)
+                .accessibilityLabel(clearLabel)
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(minHeight: height)
+        .jadeSurface(.inset, radius: radius, selected: focused)
+        .jadeFocusRing(focused, in: shape, outset: 1.5)
+    }
+}
+
+/// Sculpted multi-line text area with recessed celadon well and Jade focus ring.
+struct JadeTextArea: View {
+    @Binding var text: String
+    var monospaced: Bool = false
+    var minHeight: CGFloat = 140
+    var radius: CGFloat = 12
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        let focused = isFocused
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+
+        TextEditor(text: $text)
+            .font(monospaced ? JadeTypography.code : JadeTypography.body)
+            .foregroundStyle(JadePalette.ink)
+            .scrollContentBackground(.hidden)
+            .focusEffectDisabled()
+            .focused($isFocused)
+            .padding(10)
+            .frame(minHeight: minHeight)
+            .jadeSurface(.inset, radius: radius, selected: focused)
+            .jadeFocusRing(focused, in: shape, outset: 1.5)
     }
 }

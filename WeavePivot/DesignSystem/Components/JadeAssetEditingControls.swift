@@ -18,39 +18,74 @@ struct JadeAssetAnnotationControls<Tool: Hashable>: View {
         [(0x67D0B1, "jade"), (0xD94F3D, "red"), (0xE6A23C, "amber"), (0xFFFFFF, "white")]
     }
 
+    @State private var hoveredHex: UInt32?
+    @FocusState private var isCaptionFocused: Bool
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) { toolButtons }.fixedSize(horizontal: true, vertical: false)
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) { toolButtons }
             }
-            HStack(spacing: 9) {
+            HStack(spacing: 8) {
                 ForEach(Self.palette, id: \.0) { hex, name in
+                    let isSelected = hex == color
+                    let isHovered = hoveredHex == hex
                     Button { color = hex } label: {
                         ZStack {
-                            Circle().fill(WeaveRGBA(hex: hex).swiftUIColor)
-                                .overlay { Circle().strokeBorder(JadePalette.muted.opacity(0.55)) }
-                                .frame(width: 24, height: 24)
-                            if hex == color {
-                                Circle().strokeBorder(JadePalette.deep, lineWidth: 2).frame(width: 30, height: 30)
+                            JadeStoneSurface(
+                                shape: Circle(),
+                                material: swatchMaterial(for: hex),
+                                hovered: isHovered,
+                                elevation: isSelected ? 1.05 : 0.72
+                            )
+                            .frame(width: 24, height: 24)
+                            if isSelected {
+                                Circle()
+                                    .strokeBorder(JadePalette.deep, lineWidth: 2)
+                                    .frame(width: 31, height: 31)
                             }
-                        }.frame(width: 32, height: 32)
+                        }
+                        .frame(width: 32, height: 32)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(JadePressableStyle(scale: 0.94))
+                    .onHover { hovering in
+                        hoveredHex = hovering ? hex : (hoveredHex == hex ? nil : hoveredHex)
+                    }
+                    .jadeTooltip(text("gallery.asset.color.\(name)"))
                     .accessibilityLabel(text("gallery.asset.color.\(name)"))
-                    .accessibilityAddTraits(hex == color ? .isSelected : [])
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
-                Spacer(minLength: 3)
-                JadeIconButton(icon: .undo, title: text("gallery.asset.annotation.undo"), action: undo)
-                    .disabled(!canUndo)
-                JadeIconButton(icon: .redo, title: text("gallery.asset.annotation.redo"), action: redo)
-                    .disabled(!canRedo)
+                Spacer(minLength: 4)
+                JadeIconGroup {
+                    JadeIconButton(icon: .undo, title: text("gallery.asset.annotation.undo"), size: 28, standAlone: false, action: undo)
+                        .disabled(!canUndo)
+                    JadeIconButton(icon: .redo, title: text("gallery.asset.annotation.redo"), size: 28, standAlone: false, action: redo)
+                        .disabled(!canRedo)
+                }
             }
             if selection == textTool {
+                let captionFocused = isCaptionFocused
                 TextField(text("gallery.asset.annotation.caption"), text: $content)
-                    .textFieldStyle(.plain).padding(9).jadeSurface(.inset, radius: 9)
+                    .textFieldStyle(.plain)
+                    .focusEffectDisabled()
+                    .focused($isCaptionFocused)
+                    .font(JadeTypography.controlCompact)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .jadeSurface(.inset, radius: 11, selected: captionFocused)
+                    .jadeFocusRing(captionFocused, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     .accessibilityIdentifier("gallery.asset.annotation.caption")
             }
+        }
+    }
+
+    private func swatchMaterial(for hex: UInt32) -> JadeMaterial {
+        switch hex {
+        case 0x67D0B1: .imperialEmerald
+        case 0xD94F3D: .cinnabarRed
+        case 0xE6A23C: .amberHoney
+        default: .muttonFatWhite
         }
     }
 

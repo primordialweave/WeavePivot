@@ -86,8 +86,10 @@ public struct NotchIslandShape: InsettableShape {
     }
 }
 
-/// Obsidian-celadon island surface preserving a strict `#000000` solid collar across `0...safeAreaTop`
-/// and optional synchronous main-thread `SIG-01` ink bloom while `blur > 0.05`.
+/// Obsidian-celadon island surface preserving a strict `#000000` solid collar across `0...safeAreaTop`,
+/// optional native macOS 26 untinted Liquid Glass below the collar (never `Glass.regular.tint(...)`
+/// so `NSView.cacheDisplay` stays safe), `JadeMaterial` accent sheen/rim tinting, and optional
+/// synchronous main-thread `SIG-01` ink bloom while `blur > 0.05`.
 public struct IslandObsidianSurface: View, Animatable {
     public var shape: NotchIslandShape
     public var bloomAmount: CGFloat
@@ -99,6 +101,11 @@ public struct IslandObsidianSurface: View, Animatable {
     public let goldShimmerIntensity: Double
     public let reduceMotion: Bool
     public let reduceTransparency: Bool
+    public let accentColor: Color
+    public let accentHighlightColor: Color
+
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
 
     public init(
         shape: NotchIslandShape,
@@ -110,7 +117,9 @@ public struct IslandObsidianSurface: View, Animatable {
         goldShimmerPhase: Double = 0,
         goldShimmerIntensity: Double = 0,
         reduceMotion: Bool,
-        reduceTransparency: Bool
+        reduceTransparency: Bool,
+        accentColor: Color = WeaveColorToken.jadePrimary.color,
+        accentHighlightColor: Color = WeaveColorToken.jadeHover.color
     ) {
         self.shape = shape
         self.bloomAmount = bloomAmount
@@ -122,6 +131,8 @@ public struct IslandObsidianSurface: View, Animatable {
         self.goldShimmerIntensity = goldShimmerIntensity
         self.reduceMotion = reduceMotion
         self.reduceTransparency = reduceTransparency
+        self.accentColor = accentColor
+        self.accentHighlightColor = accentHighlightColor
     }
 
     public nonisolated var animatableData: NotchIslandShape.AnimatableData {
@@ -130,9 +141,15 @@ public struct IslandObsidianSurface: View, Animatable {
     }
 
     public var body: some View {
-        let baseOpacity = reduceTransparency ? 1.0 : 0.91
+        let flat = forceOpaqueFallback || reduceTransparency || contrast == .increased
+        let blur = max(0, InkBloomSpec.maxBlurRadius * min(max(bloomAmount, 0), 1))
+        let isInkBlooming = InkBloomSpec.shouldRenderCanvas(blurRadius: blur, reduceMotion: reduceMotion)
+        let enableNativeGlass = showSheen && !flat && !isInkBlooming
+
+        let baseOpacity = flat ? 1.0 : (enableNativeGlass ? 0.84 : 0.91)
+        let deepOpacity = flat ? 1.0 : (enableNativeGlass ? 0.90 : 0.95)
         let obsidian = Color(red: 11.0 / 255.0, green: 23.0 / 255.0, blue: 20.0 / 255.0, opacity: baseOpacity)
-        let obsidianDeep = Color(red: 7.0 / 255.0, green: 15.0 / 255.0, blue: 13.0 / 255.0, opacity: reduceTransparency ? 1.0 : 0.95)
+        let obsidianDeep = Color(red: 7.0 / 255.0, green: 15.0 / 255.0, blue: 13.0 / 255.0, opacity: deepOpacity)
         let safeCanvasHeight = max(canvasHeight, 1)
         let gradientStops: [Gradient.Stop] = safeAreaTop > 0 ? [
             .init(color: .black, location: 0),
@@ -144,19 +161,61 @@ public struct IslandObsidianSurface: View, Animatable {
             .init(color: obsidianDeep, location: 1)
         ]
 
-        ZStack {
+        let bodyBox = shape.bodyRect
+        let glassCorner = shape.isNotchFused ? shape.bottomRadius : min(shape.bottomRadius, min(bodyBox.width, bodyBox.height) / 2)
+
+        ZStack(alignment: .topLeading) {
+            // Native macOS 26 untinted Liquid Glass strictly framed to the island body rect & clipped to `shape`
+            // so the glass refraction never bleeds across transparent margins of the fixed panel canvas.
+            // Untinted `.glassEffect(.regular, in: ...)` avoids macOS 27.2.1 `cacheDisplay` zeroing.
+            if enableNativeGlass && bodyBox.width > 0 && bodyBox.height > 0 {
+                let collarTop = shape.isNotchFused ? safeAreaTop : 0
+                let glassHeight = max(0, bodyBox.maxY - collarTop)
+                if glassHeight > 0 {
+                    Color.clear
+                        .frame(width: bodyBox.width, height: glassHeight)
+                        .glassEffect(
+                            .regular,
+                            in: UnevenRoundedRectangle(
+                                topLeadingRadius: shape.isNotchFused ? 0 : glassCorner,
+                                bottomLeadingRadius: glassCorner,
+                                bottomTrailingRadius: glassCorner,
+                                topTrailingRadius: shape.isNotchFused ? 0 : glassCorner,
+                                style: .continuous
+                            )
+                        )
+                        .opacity(0.68)
+                        .offset(x: bodyBox.minX, y: shape.isNotchFused ? collarTop : bodyBox.minY)
+                        .clipShape(shape)
+                }
+            }
+
             Rectangle()
                 .fill(LinearGradient(stops: gradientStops, startPoint: .top, endPoint: .bottom))
                 .overlay(alignment: .bottom) {
-                    if showSheen && !reduceTransparency {
+                    if showSheen && !flat {
                         LinearGradient(
                             colors: [
-                                WeaveColorToken.jadePrimary.color.opacity(0.09),
+                                accentColor.opacity(0.11),
                                 Color.clear
                             ],
                             startPoint: .bottom,
                             endPoint: .center
                         )
+                    }
+                }
+                .overlay(alignment: .top) {
+                    if showSheen && !flat {
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.05),
+                                Color.clear
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 16)
+                        .padding(.top, shape.isNotchFused ? safeAreaTop : 0)
                     }
                 }
                 // Gradient dithering is never pure #000000; solid fill locks the notch collar (ADR-015).
@@ -172,8 +231,9 @@ public struct IslandObsidianSurface: View, Animatable {
                     .stroke(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(0.10),
-                                WeaveColorToken.jadePrimary.color.opacity(0.54)
+                                Color.white.opacity(0.12),
+                                accentHighlightColor.opacity(0.38),
+                                accentColor.opacity(0.56)
                             ],
                             startPoint: .top,
                             endPoint: .bottom

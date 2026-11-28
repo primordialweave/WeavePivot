@@ -153,27 +153,20 @@ public struct AssetTile: View {
             }
         }
         .onTapGesture(perform: onSelect)
-        .contextMenu {
+        .jadeContextMenu {
             if let onCopy {
-                Button(action: triggerCopyFeedback(onCopy)) {
-                    Label("Copy", systemImage: WeaveSystemIcon.clipboardCopy.preferredSymbolName)
-                }
+                JadeMenuEntry.item("Copy", icon: .copy, action: triggerCopyFeedback(onCopy))
             }
             if let onQuickLook {
-                Button(action: onQuickLook) {
-                    Label("Quick Look", systemImage: WeaveSystemIcon.capturePreview.preferredSymbolName)
-                }
+                JadeMenuEntry.item("Quick Look", icon: .eye, action: onQuickLook)
             }
-            Button(action: onTogglePin) {
-                Label("Pin", systemImage: WeaveSystemIcon.clipboardPin.preferredSymbolName)
-            }
+            JadeMenuEntry.item("Pin", icon: model.isPinned ? .pinFilled : .pin, action: onTogglePin)
             if model.isMissingSource && !relocateTitle.isEmpty {
-                Button(relocateTitle, action: onRelocateMissing)
+                JadeMenuEntry.item(relocateTitle, icon: .locateFile, action: onRelocateMissing)
             }
             if !removeTitle.isEmpty {
-                Button(role: .destructive, action: onRemove) {
-                    Label(removeTitle, systemImage: WeaveSystemIcon.clipboardClear.preferredSymbolName)
-                }
+                JadeMenuEntry.divider(id: "tile.ctx.\(model.id)")
+                JadeMenuEntry.item(removeTitle, icon: .trash, role: .destructive, action: onRemove)
             }
         }
         .accessibilityElement(children: .combine)
@@ -415,17 +408,8 @@ public struct AssetTile: View {
 
     @ViewBuilder
     private var selectionCircle: some View {
-        if model.isSelected {
-            Image(systemName: "checkmark")
-                .font(.system(size: 10.5, weight: .bold))
-                .foregroundStyle(Color(red: 11.0 / 255.0, green: 34.0 / 255.0, blue: 28.0 / 255.0))
-                .frame(width: 22, height: 22)
-                .background(WeaveColorToken.jadePrimary.color, in: Circle())
-        } else if isHovering {
-            Circle()
-                .fill(WeaveColorToken.surfaceCard.color.opacity(0.85))
-                .frame(width: 22, height: 22)
-                .overlay(Circle().strokeBorder(WeaveColorToken.borderSoft.color, lineWidth: 1.5))
+        if model.isSelected || isHovering {
+            JadeCheckBadge(selected: model.isSelected, size: 22)
         }
     }
 
@@ -591,6 +575,7 @@ public struct ClipRow: View {
                 .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
         .focused($isFocused)
         .overlay {
             if isFocused {
@@ -603,25 +588,19 @@ public struct ClipRow: View {
         .simultaneousGesture(TapGesture(count: 2).onEnded {
             if onSelect != nil { onCopy() }
         })
-        .contextMenu {
-            Button(action: onCopy) {
-                Label(localize("capture.action.copy"), systemImage: WeaveSystemIcon.clipboardCopy.preferredSymbolName)
-            }
-            Button(action: onTogglePin) {
-                Label(
-                    localize(model.isPinned ? "component.asset.unpin" : "component.asset.pin"),
-                    systemImage: WeaveSystemIcon.clipboardPin.preferredSymbolName
-                )
-            }
-            Button(action: onSendToDesk) {
-                Label(localize("capture.action.collect"), systemImage: WeaveFeatureIcon.quickCollect.fallbackSystemName)
-            }
+        .jadeContextMenu {
+            JadeMenuEntry.item(localize("capture.action.copy"), icon: .copy, action: onCopy)
+            JadeMenuEntry.item(
+                localize(model.isPinned ? "component.asset.unpin" : "component.asset.pin"),
+                icon: model.isPinned ? .pinFilled : .pin,
+                action: onTogglePin
+            )
+            JadeMenuEntry.item(localize("capture.action.collect"), icon: .download, action: onSendToDesk)
             if let contextActionTitle, let onContextAction, !model.mistEnabled || isHovering {
-                Button(contextActionTitle, action: onContextAction)
+                JadeMenuEntry.item(contextActionTitle, icon: .openExternal, action: onContextAction)
             }
-            Button(role: .destructive, action: onDelete) {
-                Label(localize("clipboard.action.delete"), systemImage: WeaveSystemIcon.clipboardClear.preferredSymbolName)
-            }
+            JadeMenuEntry.divider(id: "cliprow.ctx.\(model.id)")
+            JadeMenuEntry.item(localize("clipboard.action.delete"), icon: .trash, role: .destructive, action: onDelete)
         }
     }
 

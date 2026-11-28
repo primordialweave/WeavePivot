@@ -30,20 +30,17 @@ private struct WorkspaceSearchEditor: NSViewRepresentable {
         Coordinator(text: $text, focused: $focused, focusRequest: focusRequest)
     }
 
-    func makeNSView(context: Context) -> NSSearchField {
-        let field = NSSearchField()
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField()
         field.isBordered = false
         field.isBezeled = false
         field.drawsBackground = false
         field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.lineBreakMode = .byTruncatingTail
         field.font = .systemFont(ofSize: 14)
         field.textColor = NSColor(JadePalette.ink)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        if let cell = field.cell as? NSSearchFieldCell {
-            cell.searchButtonCell = nil
-            cell.cancelButtonCell = nil
-        }
-        field.sendsSearchStringImmediately = true
         field.delegate = context.coordinator
         field.target = context.coordinator
         field.action = #selector(Coordinator.updateQuery(_:))
@@ -51,9 +48,9 @@ private struct WorkspaceSearchEditor: NSViewRepresentable {
         return field
     }
 
-    func updateNSView(_ field: NSSearchField, context: Context) {
+    func updateNSView(_ field: NSTextField, context: Context) {
         let coordinator = context.coordinator
-        // SwiftUI reuses this toolbar editor when the active workspace changes.
+        // SwiftUI reuses this top-bar editor when the active workspace changes.
         coordinator.text = $text
         if field.placeholderString != prompt {
             field.placeholderString = prompt
@@ -67,7 +64,7 @@ private struct WorkspaceSearchEditor: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSSearchFieldDelegate {
+    final class Coordinator: NSObject, NSTextFieldDelegate {
         var text: Binding<String>
         let focused: Binding<Bool>
         var focusRequest: Int
@@ -82,10 +79,10 @@ private struct WorkspaceSearchEditor: NSViewRepresentable {
         func controlTextDidEndEditing(_ notification: Notification) { focused.wrappedValue = false }
 
         func controlTextDidChange(_ notification: Notification) {
-            if let field = notification.object as? NSSearchField { updateQuery(field) }
+            if let field = notification.object as? NSTextField { updateQuery(field) }
         }
 
-        @objc func updateQuery(_ field: NSSearchField) {
+        @objc func updateQuery(_ field: NSTextField) {
             if text.wrappedValue != field.stringValue { text.wrappedValue = field.stringValue }
         }
     }

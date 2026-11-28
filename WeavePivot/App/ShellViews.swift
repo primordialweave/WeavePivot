@@ -25,6 +25,8 @@ enum ShellHubSidebarTab: String, CaseIterable, Hashable, Identifiable {
 
 struct ShellHubView: View {
     let controller: ApplicationController
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var sidebarSelectionNamespace
     @State private var showingProfileMenu = false
     @State private var showingAboutPopover = false
     @State private var searchFocusRequest = 0
@@ -94,113 +96,23 @@ struct ShellHubView: View {
             HStack(spacing: 11) {
                 sidebar
                     .frame(width: JadeLayout.sidebarWidth)
-                detailPane(for: activeTab)
+                    .padding(.top, 42)
+                VStack(spacing: 8) {
+                    workspaceTopBar(accent: accent)
+                    ZStack {
+                        detailPane(for: activeTab)
+                            .transition(reduceMotion || controller.automated ? .identity : .opacity)
+                    }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .animation(
+                        JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion || controller.automated),
+                        value: activeTab
+                    )
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .padding(JadeLayout.windowInset)
-        }
-        .toolbar {
-            ToolbarSpacer(.flexible, placement: .primaryAction)
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    controller.setMistEnabled(!controller.clipboardStore.mistEnabled)
-                } label: {
-                    JadeIcon(
-                        name: controller.clipboardStore.mistEnabled ? .shield : .eye,
-                        size: 24,
-                        style: controller.clipboardStore.mistEnabled ? .relief : .duoJade,
-                        useSemanticMaterial: true
-                    )
-                    .frame(width: 28, height: 28)
-                }
-                .help(controller.text("island.action.mist"))
-                .accessibilityLabel(controller.text("island.action.mist"))
-                .accessibilityAddTraits(controller.clipboardStore.mistEnabled ? .isSelected : [])
-
-                Button {
-                    showingProfileMenu.toggle()
-                } label: {
-                    JadeIcon(name: .layoutSplit, size: 24, style: showingProfileMenu ? .relief : .duoJade, useSemanticMaterial: true, active: showingProfileMenu)
-                        .frame(width: 28, height: 28)
-                }
-                .help(controller.text("settings.plugins.profilesSection"))
-                .accessibilityLabel(controller.text("settings.plugins.profilesSection"))
-                .popover(isPresented: $showingProfileMenu, arrowEdge: .bottom) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(controller.text("settings.plugins.profilesSection"))
-                            .font(JadeTypography.captionMedium)
-                            .foregroundStyle(JadePalette.muted)
-                            .padding(.horizontal, 8)
-                            .padding(.top, 4)
-
-                        ForEach(WorkspaceProfile.allCases) { profile in
-                            let selected = controller.activeWorkspaceProfile == profile
-                            Button {
-                                showingProfileMenu = false
-                                Task { @MainActor in await controller.applyWorkspaceProfile(profile) }
-                            } label: {
-                                HStack(spacing: 8) {
-                                    JadeIcon(name: .check, size: 13, style: .engraved, monochromeColor: accent.softSelectionSpec.foreground)
-                                        .opacity(selected ? 1 : 0)
-                                        .frame(width: 15)
-                                    Text(controller.text(profile.localizationKey))
-                                        .font(.system(size: 14, weight: selected ? .semibold : .regular))
-                                        .foregroundStyle(selected ? accent.softSelectionSpec.foreground : JadePalette.ink)
-                                    Spacer(minLength: 6)
-                                }
-                                .padding(.horizontal, 8)
-                                .frame(height: 30)
-                                .background {
-                                    if selected {
-                                        JadeSelectionLozenge(radius: 9)
-                                    }
-                                }
-                                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(8)
-                    .frame(minWidth: 184)
-                }
-
-                Button {
-                    showingAboutPopover.toggle()
-                } label: {
-                    JadeIcon(name: .profile, size: 24, style: showingAboutPopover ? .relief : .duoJade, useSemanticMaterial: true, active: showingAboutPopover)
-                        .frame(width: 28, height: 28)
-                }
-                .help(controller.text("settings.tab.about"))
-                .accessibilityLabel(controller.text("settings.tab.about"))
-                .popover(isPresented: $showingAboutPopover, arrowEdge: .bottom) {
-                    VStack(spacing: 8) {
-                        JadeBrandMark().frame(width: 64, height: 34)
-                        Text(controller.text("app.name")).font(JadeTypography.sectionHeader)
-                        Text(controller.text("settings.about.version"))
-                            .font(JadeTypography.caption)
-                            .foregroundStyle(JadePalette.muted)
-                        Text(controller.text("settings.about.localOnly"))
-                            .font(JadeTypography.caption)
-                            .foregroundStyle(JadePalette.secondaryInk)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(16)
-                    .frame(width: 220)
-                }
-            }
-            if activeTab == .desk || activeTab == .clipboard {
-                ToolbarSpacer(.fixed, placement: .primaryAction)
-                ToolbarItem(placement: .primaryAction) {
-                    ShellWorkspaceSearchField(
-                        prompt: activeSearchPrompt,
-                        clearLabel: controller.text("component.search.clear"),
-                        text: activeSearchBinding,
-                        focusRequest: searchFocusRequest
-                    )
-                    .frame(width: 268, height: 36)
-                }
-                .sharedBackgroundVisibility(.hidden)
-            }
+            .ignoresSafeArea(.container, edges: .top)
         }
         .background {
             HStack {
@@ -235,18 +147,128 @@ struct ShellHubView: View {
         .disabled(controller.automated)
     }
 
+    /// Custom Liquid Celadon Jade top bar replacing macOS native `.toolbar` chrome.
+    /// The empty leading `Spacer` stays non-hit-testing so the transparent titlebar drags the window natively.
+    private func workspaceTopBar(accent: JadeMaterial) -> some View {
+        HStack(spacing: 10) {
+            Spacer(minLength: 0)
+
+            JadeIconGroup {
+                JadeIconButton(
+                    icon: .mistVeil,
+                    title: controller.text("island.action.mist"),
+                    selected: controller.clipboardStore.mistEnabled,
+                    size: 32,
+                    standAlone: false,
+                    tooltipPlacement: .bottom
+                ) {
+                    controller.setMistEnabled(!controller.clipboardStore.mistEnabled)
+                }
+
+                JadeIconButton(
+                    icon: .workspaceProfiles,
+                    title: controller.text("settings.plugins.profilesSection"),
+                    selected: showingProfileMenu,
+                    size: 32,
+                    standAlone: false,
+                    tooltipPlacement: .bottom
+                ) {
+                    showingProfileMenu.toggle()
+                }
+                .jadePopover(isPresented: $showingProfileMenu, edge: .bottom) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(controller.text("settings.plugins.profilesSection"))
+                            .font(JadeTypography.captionMedium)
+                            .foregroundStyle(JadePalette.muted)
+                            .padding(.horizontal, 8)
+                            .padding(.top, 4)
+
+                        ForEach(WorkspaceProfile.allCases) { profile in
+                            let selected = controller.activeWorkspaceProfile == profile
+                            Button {
+                                showingProfileMenu = false
+                                Task { @MainActor in await controller.applyWorkspaceProfile(profile) }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    JadeIcon(name: .check, size: 13, style: .engraved, monochromeColor: accent.softSelectionSpec.foreground)
+                                        .opacity(selected ? 1 : 0)
+                                        .frame(width: 15)
+                                    Text(controller.text(profile.localizationKey))
+                                        .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                                        .foregroundStyle(selected ? accent.softSelectionSpec.foreground : JadePalette.ink)
+                                    Spacer(minLength: 6)
+                                }
+                                .padding(.horizontal, 8)
+                                .frame(height: 30)
+                                .background {
+                                    if selected {
+                                        JadeSelectionLozenge(radius: 9)
+                                    }
+                                }
+                                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .focusEffectDisabled()
+                        }
+                    }
+                    .padding(8)
+                    .frame(minWidth: 184)
+                }
+
+                JadeIconButton(
+                    icon: .profile,
+                    title: controller.text("settings.tab.about"),
+                    selected: showingAboutPopover,
+                    size: 32,
+                    standAlone: false,
+                    tooltipPlacement: .bottom
+                ) {
+                    showingAboutPopover.toggle()
+                }
+                .jadePopover(isPresented: $showingAboutPopover, edge: .bottom) {
+                    VStack(spacing: 8) {
+                        JadeBrandMark().frame(width: 64, height: 34)
+                        Text(controller.text("app.name")).font(JadeTypography.sectionHeader)
+                        Text(controller.text("settings.about.version"))
+                            .font(JadeTypography.caption)
+                            .foregroundStyle(JadePalette.muted)
+                        Text(controller.text("settings.about.localOnly"))
+                            .font(JadeTypography.caption)
+                            .foregroundStyle(JadePalette.secondaryInk)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(16)
+                    .frame(width: 220)
+                }
+            }
+
+            if activeTab == .desk || activeTab == .clipboard {
+                ShellWorkspaceSearchField(
+                    prompt: activeSearchPrompt,
+                    clearLabel: controller.text("component.search.clear"),
+                    text: activeSearchBinding,
+                    focusRequest: searchFocusRequest
+                )
+                .frame(width: 268, height: 36)
+                .transition(
+                    reduceMotion || controller.automated
+                        ? .identity
+                        : .opacity.combined(with: .scale(scale: 0.96, anchor: .trailing))
+                )
+            }
+        }
+        .frame(height: 38)
+        .animation(
+            JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion || controller.automated),
+            value: activeTab == .desk || activeTab == .clipboard
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("workspace-custom-topbar")
+    }
+
     private var sidebarSurface: some View {
-        let shape = RoundedRectangle(cornerRadius: 23, style: .continuous)
-        return Color.clear
-            .background(
-                LinearGradient(
-                    colors: [JadePalette.milky.opacity(0.66), JadePalette.pearl.opacity(0.56)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                in: shape
-            )
-            .nativeJadeGlass(in: shape, tint: JadePalette.milky.opacity(0.68))
+        Color.clear
+            .jadeSurface(.floatingGlass, radius: 23, skipTopLeftCornerFiligree: true)
     }
 
     private var sidebar: some View {
@@ -271,9 +293,9 @@ struct ShellHubView: View {
             Spacer(minLength: 0)
 
             sidebarNavButton(.settings)
-                .padding(.bottom, 4)
+                .padding(.bottom, 10)
         }
-        .padding(.horizontal, 7)
+        .padding(.horizontal, 10)
         .frame(maxHeight: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(controller.text("nav.sidebar.label"))
@@ -283,19 +305,17 @@ struct ShellHubView: View {
     private func sidebarNavButton(_ tab: ShellHubSidebarTab) -> some View {
         let selected = activeTab == tab
         let title = tabTitle(for: tab)
-        let badgeCount: Int? = switch tab {
-        case .desk: controller.deskStore.totalDeskCount > 0 ? controller.deskStore.totalDeskCount : nil
-        case .clipboard: controller.clipboardStore.totalClipboardCount > 0 ? controller.clipboardStore.totalClipboardCount : nil
-        default: nil
-        }
 
         return ShellSidebarNavItem(
             title: title,
             icon: tab.jadeIcon,
-            count: badgeCount,
-            selected: selected
+            count: nil,
+            selected: selected,
+            selectionNamespace: sidebarSelectionNamespace
         ) {
-            controller.selectedHubTab = tab
+            withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion || controller.automated)) {
+                controller.selectedHubTab = tab
+            }
         }
         .accessibilityIdentifier("page-\(tab.rawValue)")
     }
@@ -382,12 +402,14 @@ struct ShellHubView: View {
 
 private struct ShellSidebarNavItem: View {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     let title: String
     let icon: JadeIconName
     let count: Int?
     let selected: Bool
+    let selectionNamespace: Namespace.ID
     let action: () -> Void
 
     var body: some View {
@@ -420,12 +442,13 @@ private struct ShellSidebarNavItem: View {
             .background {
                 if selected {
                     JadeSelectionLozenge(radius: 15, hovered: isHovered)
+                        .matchedGeometryEffect(id: "sidebar-selection", in: selectionNamespace)
                 } else if isHovered {
                     RoundedRectangle(cornerRadius: 15, style: .continuous)
-                        .fill(.white.opacity(0.46))
+                        .fill(.white.opacity(0.38))
                         .overlay {
                             RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                .strokeBorder(.white.opacity(0.65), lineWidth: 0.8)
+                                .strokeBorder(.white.opacity(0.58), lineWidth: 0.8)
                         }
                 }
             }
@@ -433,6 +456,8 @@ private struct ShellSidebarNavItem: View {
         }
         .buttonStyle(JadePressableStyle(scale: 0.98))
         .onHover { isHovered = $0 }
+        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: selected)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -450,8 +475,8 @@ struct ShellSettingsView: View {
             case .general: .palette
             case .clipboard: .clipboard
             case .shortcuts: .command
-            case .plugins: .toolbox
-            case .designSystem: .sketchGem
+            case .plugins: .plugins
+            case .designSystem: .designSystem
             case .about: .info
             }
         }
@@ -472,7 +497,9 @@ struct ShellSettingsView: View {
     var standaloneWindow: Bool = false
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Namespace private var settingsTabNamespace
     @State private var selectedTab: TabSelection = .general
     @State private var newExcludedBundleID: String = ""
     @State private var showingAppPicker = false
@@ -521,7 +548,8 @@ struct ShellSettingsView: View {
     }
 
     private var settingsColumns: some View {
-        GeometryReader { geometry in
+        let disableMotion = reduceMotion || controller.automated
+        return GeometryReader { geometry in
             HStack(alignment: .top, spacing: JadeLayout.columnSpacing) {
                 navigationColumn
                     .frame(width: max(170, geometry.size.width * JadeLayout.leadingColumnRatio))
@@ -530,14 +558,17 @@ struct ShellSettingsView: View {
                 if selectedTab != .designSystem {
                     previewColumn
                         .frame(width: geometry.size.width * JadeLayout.trailingColumnRatio)
+                        .transition(disableMotion ? .identity : .opacity.combined(with: .move(edge: .trailing)))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .animation(JadeMotion.resolve(JadeMotion.page, reduceMotion: disableMotion), value: selectedTab == .designSystem)
         }
     }
 
     private var navigationColumn: some View {
-        VStack(spacing: 6) {
+        let disableMotion = reduceMotion || controller.automated
+        return VStack(spacing: 6) {
             ForEach(TabSelection.allCases) { tab in
                 JadeSelectableRow(
                     controller.text(tab.titleKey),
@@ -547,9 +578,13 @@ struct ShellSettingsView: View {
                     fontSize: 15.5,
                     horizontalPadding: 9,
                     spacing: 8,
-                    titleLineLimit: 2
+                    titleLineLimit: 2,
+                    selectionNamespace: settingsTabNamespace,
+                    selectionMatchID: "settings-tab-selection"
                 ) {
-                    selectedTab = tab
+                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: disableMotion)) {
+                        selectedTab = tab
+                    }
                 } leading: {
                     JadeIcon(
                         name: tab.icon,
@@ -641,7 +676,7 @@ struct ShellSettingsView: View {
                 .frame(height: 39)
 
                 HStack(spacing: 6) {
-                    JadeIcon(name: .shield, size: 22, style: .relief, useSemanticMaterial: true)
+                    JadeIcon(name: .mistVeil, size: 22, style: .relief, useSemanticMaterial: true)
                         .frame(width: 23)
                     Text(controller.text("island.action.mist"))
                         .font(JadeTypography.label)
@@ -657,7 +692,7 @@ struct ShellSettingsView: View {
                 .frame(height: 39)
 
                 HStack(spacing: 6) {
-                    JadeIcon(name: .desk, size: 22, style: .relief, useSemanticMaterial: true)
+                    JadeIcon(name: .moveFolder, size: 22, style: .relief, useSemanticMaterial: true)
                         .frame(width: 23)
                     Text(controller.text("settings.desk.copyOnImport"))
                         .font(JadeTypography.caption)
@@ -678,7 +713,7 @@ struct ShellSettingsView: View {
                 .frame(height: 39)
 
                 HStack(spacing: 6) {
-                    JadeIcon(name: .regexSparkles, size: 22, style: .relief, useSemanticMaterial: true)
+                    JadeIcon(name: .sketchGem, size: 22, style: .relief, useSemanticMaterial: true)
                         .frame(width: 23)
                     Text(controller.text("jade.material.\(accent.rawValue)"))
                         .font(JadeTypography.captionMedium)
@@ -715,7 +750,7 @@ struct ShellSettingsView: View {
                     Spacer(minLength: 0)
                     HStack(spacing: 4) {
                         JadeIcon(name: .eye, size: 6.5, style: .engraved, monochromeColor: JadePalette.deep)
-                        JadeIcon(name: .layoutSplit, size: 6.5, style: .engraved, monochromeColor: JadePalette.deep)
+                        JadeIcon(name: .workspaceProfiles, size: 6.5, style: .engraved, monochromeColor: JadePalette.deep)
                         JadeIcon(name: .profile, size: 6.5, style: .engraved, monochromeColor: JadePalette.deep)
                     }
                     .padding(.horizontal, 5)
@@ -741,7 +776,14 @@ struct ShellSettingsView: View {
                     }
                     .padding(3)
                     .frame(width: 48)
-                    .jadeSurface(.shell, radius: 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(JadePalette.milky.opacity(0.46))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(.white.opacity(0.76), lineWidth: 0.8)
+                            }
+                    )
 
                     VStack(spacing: 5) {
                         HStack(spacing: 5) {
@@ -788,7 +830,8 @@ struct ShellSettingsView: View {
                         ForEach(JadeMaterial.accentChoices) { stone in
                             JadeColorSwatch(
                                 material: stone,
-                                selected: controller.accentMaterial == stone
+                                selected: controller.accentMaterial == stone,
+                                tooltipLabel: controller.text("jade.material.\(stone.rawValue)")
                             ) {
                                 controller.setAccentMaterial(stone)
                             }
@@ -901,7 +944,7 @@ struct ShellSettingsView: View {
                                     ? "settings.clipboard.accessibilityGranted"
                                     : "settings.clipboard.accessibilityRequired"
                             ),
-                            icon: trusted ? .checkCircle : .shield,
+                            icon: trusted ? .checkCircle : .warning,
                             material: trusted ? .imperialEmerald : .amberHoney,
                             emphasis: .soft
                         )
@@ -909,7 +952,7 @@ struct ShellSettingsView: View {
                         if !trusted {
                             JadePill(
                                 controller.text("settings.clipboard.grantAccessibility"),
-                                icon: .shield,
+                                icon: .permissionKey,
                                 emphasis: .soft,
                                 height: 30,
                                 horizontalPadding: 11
@@ -1157,12 +1200,13 @@ struct ShellSettingsView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    TextField(
-                        controller.text("settings.clipboard.bundleID"),
+                    JadeTextField(
+                        placeholder: controller.text("settings.clipboard.bundleID"),
                         text: $newExcludedBundleID,
-                        prompt: Text(verbatim: "com.example.app")
+                        prompt: "com.example.app",
+                        monospaced: true,
+                        clearLabel: controller.text("component.search.clear")
                     )
-                    .textFieldStyle(.roundedBorder)
                     JadePill(
                         controller.text("settings.clipboard.addExcluded"),
                         icon: .plus,
@@ -1187,9 +1231,9 @@ struct ShellSettingsView: View {
                     ) {
                         discoveredApps = InstalledAppScanner.discoverApps()
                         appPickerFilter = ""
-                        showingAppPicker = true
+                        showingAppPicker.toggle()
                     }
-                    .popover(isPresented: $showingAppPicker, arrowEdge: .bottom) {
+                    .jadePopover(isPresented: $showingAppPicker, edge: .bottom) {
                         excludedAppPickerPopover(currentSettings: currentSettings)
                     }
                 }
@@ -1237,8 +1281,13 @@ struct ShellSettingsView: View {
                 || app.bundleID.lowercased().contains(query)
         }
         return VStack(alignment: .leading, spacing: 8) {
-            TextField(controller.text("nav.search.placeholder"), text: $appPickerFilter)
-                .textFieldStyle(.roundedBorder)
+            JadeTextField(
+                placeholder: controller.text("nav.search.placeholder"),
+                text: $appPickerFilter,
+                icon: .search,
+                height: 32,
+                clearLabel: controller.text("component.search.clear")
+            )
             ScrollView {
                 LazyVStack(spacing: 4) {
                     ForEach(filtered) { app in
@@ -1270,9 +1319,15 @@ struct ShellSettingsView: View {
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
-                            .contentShape(Rectangle())
+                            .background {
+                                if excluded {
+                                    JadeSelectionLozenge(radius: 8)
+                                }
+                            }
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(.plain)
+                        .focusEffectDisabled()
                     }
                 }
             }
@@ -1305,12 +1360,14 @@ struct ShellSettingsView: View {
             )
 
             HStack(spacing: 8) {
-                TextField(
-                    controller.text("settings.clipboard.customRegexPlaceholder"),
-                    text: $newSensitivePattern
+                JadeTextField(
+                    placeholder: controller.text("settings.clipboard.customRegexPlaceholder"),
+                    text: $newSensitivePattern,
+                    icon: .regexSparkles,
+                    monospaced: true,
+                    height: 32,
+                    clearLabel: controller.text("component.search.clear")
                 )
-                .textFieldStyle(.roundedBorder)
-                .font(JadeTypography.code)
                 JadePill(
                     controller.text("settings.clipboard.addExcluded"),
                     icon: .plus,
@@ -1347,12 +1404,14 @@ struct ShellSettingsView: View {
             }
 
             HStack(spacing: 8) {
-                TextField(
-                    controller.text("settings.clipboard.sandboxPlaceholder"),
-                    text: $sensitiveSandboxInput
+                JadeTextField(
+                    placeholder: controller.text("settings.clipboard.sandboxPlaceholder"),
+                    text: $sensitiveSandboxInput,
+                    icon: .shield,
+                    monospaced: true,
+                    height: 32,
+                    clearLabel: controller.text("component.search.clear")
                 )
-                .textFieldStyle(.roundedBorder)
-                .font(JadeTypography.code)
 
                 if !sensitiveSandboxInput.isEmpty {
                     JadeTagPill(
@@ -1383,9 +1442,12 @@ struct ShellSettingsView: View {
                                 .font(JadeTypography.label)
                             Spacer(minLength: 12)
                             if isRecording {
-                                Text(controller.text("settings.shortcuts.recording"))
-                                    .font(JadeTypography.captionMedium)
-                                    .foregroundStyle(JadePalette.deep)
+                                JadeTagPill(
+                                    title: controller.text("settings.shortcuts.recording"),
+                                    icon: .command,
+                                    material: .celadonJade,
+                                    emphasis: .soft
+                                )
                                 JadePill(controller.text("settings.shortcuts.cancelRecording"), height: 32, horizontalPadding: 12) {
                                     stopRecordingShortcut()
                                 }
@@ -1393,7 +1455,7 @@ struct ShellSettingsView: View {
                                 if let combination = displayCombination(for: status) {
                                     WeaveKeycapBadge(combination.displayString)
                                 }
-                                JadePill(controller.text("settings.shortcuts.rebind"), emphasis: .soft, height: 32, horizontalPadding: 12) {
+                                JadePill(controller.text("settings.shortcuts.rebind"), icon: .command, emphasis: .soft, height: 32, horizontalPadding: 12) {
                                     startRecordingShortcut(for: action)
                                 }
                                 .accessibilityLabel("\(controller.text("settings.shortcuts.rebind")) \(actionTitle)")
@@ -1402,16 +1464,16 @@ struct ShellSettingsView: View {
                         .accessibilityElement(children: .contain)
                         if !isRecording, let conflict = status.conflict {
                             HStack(spacing: 6) {
-                                JadeIcon(name: .info, size: 16, style: .relief, material: .amberHoney)
+                                JadeIcon(name: .warning, size: 16, style: .relief, material: .amberHoney)
                                 Text(controller.text(conflict.localizationKey))
                                     .font(JadeTypography.caption)
-                                    .foregroundStyle(JadePalette.secondaryInk)
+                                    .foregroundStyle(JadeMaterial.amberHoney.softSelectionSpec.foreground)
                             }
                         }
                     }
                     .padding(.vertical, 4)
                     if action != GlobalShortcutAction.allCases.last {
-                        Divider().overlay(JadePalette.divider.opacity(0.12))
+                        JadeDivider()
                     }
                 }
             }
@@ -1473,7 +1535,7 @@ struct ShellSettingsView: View {
                 }
 
                 ForEach(entries, id: \.id) { entry in
-                    Divider().overlay(JadePalette.divider.opacity(0.12))
+                    JadeDivider()
                     HStack(spacing: 10) {
                         JadeIcon(name: entry.icon, size: 22, style: .relief, useSemanticMaterial: true)
                         Text(controller.text(entry.titleKey))

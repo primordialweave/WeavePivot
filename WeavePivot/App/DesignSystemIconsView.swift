@@ -58,7 +58,7 @@ struct DesignSystemIconsView: View {
                         }
                     }
                     .jadeHoverTrigger()
-                    .help(icon.rawValue)
+                    .jadeTooltip(text(key), detail: "\(icon.rawValue) · \(icon.artifactMotif)", icon: icon)
                 }
             }
 
@@ -71,7 +71,7 @@ struct DesignSystemIconsView: View {
                         .foregroundStyle(JadePalette.deep)
                         .frame(width: 30, height: 30)
                 }
-                .help(icon.assetName)
+                .jadeTooltip(text(key), detail: icon.assetName)
             }
 
             gallerySection("designSystem.brandAssets", items: brands) { asset in
@@ -83,14 +83,14 @@ struct DesignSystemIconsView: View {
                         .foregroundStyle(JadePalette.ink)
                         .frame(maxWidth: 92, maxHeight: 40)
                 }
-                .help(asset.rawValue)
+                .jadeTooltip(text(key), detail: asset.rawValue)
             }
 
             gallerySection("designSystem.badges", items: badges) { badge in
                 specimen(title: text(badge.titleKey), identifier: badge.titleKey) {
                     badge.graphic
                 }
-                .help(badge.searchIdentifier)
+                .jadeTooltip(text(badge.titleKey), detail: badge.searchIdentifier)
             }
         }
     }
@@ -104,34 +104,56 @@ struct DesignSystemIconsView: View {
         _ titleKey: String, items: [Item], @ViewBuilder item: @escaping (Item) -> some View
     ) -> some View {
         if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 11) {
-                JadeSectionHeader(text(titleKey), showsRule: true)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    JadeSectionHeader(text(titleKey), showsRule: true)
+                    JadeBadge(count: items.count, compact: true)
+                }
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(items, id: \.self, content: item)
                 }
             }
-            .padding(14)
-            .jadeSurface(.card, radius: 16)
+            .padding(16)
+            .jadeSurface(.card, radius: 18)
         }
     }
 
     private func specimen(
         title: String, identifier: String, @ViewBuilder graphic: () -> some View
     ) -> some View {
-        VStack(spacing: 5) {
-            graphic()
+        IconSpecimenTile(title: title, identifier: identifier, graphic: graphic())
+    }
+}
+
+private struct IconSpecimenTile<Graphic: View>: View {
+    let title: String
+    let identifier: String
+    let graphic: Graphic
+    @State private var isHovered = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            graphic
                 .frame(maxWidth: .infinity)
-                .frame(height: 51)
+                .frame(height: 52)
                 .accessibilityHidden(true)
             Text(title)
                 .font(JadeTypography.caption)
-                .foregroundStyle(JadePalette.secondaryInk)
+                .foregroundStyle(isHovered ? JadePalette.ink : JadePalette.secondaryInk)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 3)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
-        .contentShape(Rectangle())
+        .background {
+            if isHovered {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(JadePalette.celadonMist.opacity(0.68))
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onHover { isHovered = $0 }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityAddTraits(.isImage)
@@ -243,6 +265,32 @@ struct DesignSystemMaterialsView: View {
     private var inspector: some View {
         VStack(alignment: .leading, spacing: 14) {
             JadeSectionHeader(text("jade.material.\(material.rawValue)"), showsRule: true)
+
+            HStack(spacing: 14) {
+                JadeStoneSurface(shape: Circle(), material: material, elevation: 1.05)
+                    .frame(width: 44, height: 44)
+                    .accessibilityHidden(true)
+                JadeGlyph(.sketchGem, size: 44, material: material)
+                    .accessibilityHidden(true)
+                JadePill(
+                    text("designSystem.optics.base"),
+                    emphasis: .prominent,
+                    material: material,
+                    height: 32,
+                    horizontalPadding: 13
+                )
+                .allowsHitTesting(false)
+                JadeTagPill(
+                    title: text("designSystem.optics.soft"),
+                    icon: .sketchGem,
+                    material: material,
+                    emphasis: .soft
+                )
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .jadeSurface(.inset, radius: 14)
+
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                 GridRow {
                     Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
@@ -258,7 +306,7 @@ struct DesignSystemMaterialsView: View {
                 opticalColor("castShadow", \.castShadow)
                 opticalColor("foreground", \.foreground)
 
-                RuyiKnotDivider().gridCellUnsizedAxes(.horizontal)
+                JadeDivider().gridCellUnsizedAxes(.horizontal)
 
                 opticalRow("luster") { spec in
                     Text(spec.luster, format: .percent.precision(.fractionLength(0)))

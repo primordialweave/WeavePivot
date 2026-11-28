@@ -18,16 +18,22 @@ struct DesignSystemSettingsPage: View {
                     HStack(spacing: 18) {
                         heading
                         Spacer(minLength: 0)
-                        sectionTabs.frame(maxWidth: 520)
+                        sectionTabs.frame(maxWidth: 530)
                     }
-                    .padding([.horizontal, .top], 18)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 18)
+                    .padding(.bottom, 14)
                 } else {
                     VStack(alignment: .leading, spacing: 10) {
                         heading
                         sectionTabs
                     }
-                    .padding([.horizontal, .top], 16)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 16)
+                    .padding(.bottom, 12)
                 }
+                JadeDivider(opacity: 0.14)
+                    .padding(.horizontal, 18)
                 switch section {
                 case .fields:
                     GalleryComponentLibrary(text: text, width: width)
@@ -48,7 +54,7 @@ struct DesignSystemSettingsPage: View {
     private func catalogPage(@ViewBuilder content: () -> some View) -> some View {
         ScrollView {
             content()
-                .padding(18)
+                .padding(20)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .id(section)
@@ -57,8 +63,8 @@ struct DesignSystemSettingsPage: View {
     }
 
     private var heading: some View {
-        HStack(spacing: 10) {
-            JadeGlyph(.sketchGem, size: 42)
+        HStack(spacing: 11) {
+            JadeGlyph(.designSystem, size: 42)
             Text(text("settings.tab.designSystem"))
                 .font(JadeTypography.panelTitle)
                 .fixedSize()
@@ -69,7 +75,7 @@ struct DesignSystemSettingsPage: View {
     private var sectionTabs: some View {
         JadeSegmentedControl(
             titles: Section.allCases.map { text($0 == .fields ? "gallery.library.components" : $0.key) },
-            icons: ["slider.horizontal.3", "paintpalette", "diamond.fill", "square.grid.2x2"],
+            jadeIcons: [.componentBlock, .designTokens, .sketchGem, .iconAtlas],
             selection: Binding(get: { section.rawValue }, set: { section = Section(rawValue: $0) ?? .fields }),
             height: 37, fontSize: 14,
             accessibilityIdentifiers: Section.allCases.map(\.key)
@@ -152,8 +158,17 @@ struct DesignSystemFieldsView: View {
     }
 
     private func group(_ key: String, @ViewBuilder content: () -> some View) -> some View {
-        let fields = content()
-        return JadeFormGroup(title: text(key)) { fields }
+        VStack(alignment: .leading, spacing: 11) {
+            JadeSectionHeader(text(key), showsRule: true)
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 9) {
+                content()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .jadeSurface(.card, radius: 18)
     }
 
     private func row(_ field: String, @ViewBuilder control: () -> some View) -> some View {
@@ -161,7 +176,7 @@ struct DesignSystemFieldsView: View {
         return JadeAdaptiveFormRow(title: text("designSystem.field.\(field)"), labelWidth: 110) {
             fieldControl
                 .accessibilityIdentifier("designSystem.field.\(field)")
-                .frame(maxWidth: .infinity, minHeight: 35, alignment: .trailing)
+                .frame(maxWidth: .infinity, minHeight: 35, alignment: .leading)
         }
     }
 
@@ -171,9 +186,9 @@ struct DesignSystemFieldsView: View {
                 HStack(spacing: 6) {
                     ForEach(JadeMaterial.accentChoices) { stone in
                         let label = text("jade.material.\(stone.rawValue)")
-                        JadeColorSwatch(material: stone, selected: stone == material) { sampleMaterial = stone }
-                            .accessibilityLabel(label)
-                            .help(label)
+                        JadeColorSwatch(material: stone, selected: stone == material, tooltipLabel: label) {
+                            sampleMaterial = stone
+                        }
                     }
                     Spacer(minLength: 0)
                 }
@@ -184,7 +199,7 @@ struct DesignSystemFieldsView: View {
             }
             row("segments") {
                 JadeSegmentedControl(titles: [text("desk.view.grid"), text("desk.view.list")],
-                                     icons: ["square.grid.2x2", "list.bullet"], selection: $layout,
+                                     jadeIcons: [.grid, .list], selection: $layout,
                                      style: .celadon, height: 32, fontSize: 13.5)
             }
             row("dropdown") {
@@ -222,6 +237,7 @@ struct DesignSystemFieldsView: View {
             row("text") {
                 TextField(text("designSystem.field.namePlaceholder"), text: $name)
                     .textFieldStyle(.plain)
+                    .focusEffectDisabled()
                     .font(JadeTypography.caption)
                     .focused($focusedInput, equals: .name)
                     .padding(.horizontal, 13)
@@ -241,6 +257,7 @@ struct DesignSystemFieldsView: View {
             row("multiline") {
                 TextEditor(text: $note)
                     .font(JadeTypography.caption)
+                    .focusEffectDisabled()
                     .focused($focusedInput, equals: .note)
                     .scrollContentBackground(.hidden)
                     .padding(6)
@@ -256,8 +273,9 @@ struct DesignSystemFieldsView: View {
     }
 
     private var preview: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 11) {
             JadeSectionHeader(text("designSystem.fields.preview"), showsRule: true)
+                .accessibilityAddTraits(.isHeader)
             VStack(spacing: 8) {
                 if visibleItems.isEmpty {
                     JadeGlyph(.search, size: 38)
@@ -288,10 +306,16 @@ struct DesignSystemFieldsView: View {
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 150)
             .background { JadeWallpaper() }
-            .clipShape(.rect(cornerRadius: 12))
-            .padding(5)
-            .jadeSurface(.card, radius: 16)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(JadePalette.deep.opacity(0.14), lineWidth: 0.9)
+                    .allowsHitTesting(false)
+            }
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .jadeSurface(.card, radius: 18)
     }
 
     private func sampleIcon(_ item: Item) -> some View {

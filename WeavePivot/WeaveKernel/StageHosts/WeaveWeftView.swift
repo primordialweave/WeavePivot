@@ -182,6 +182,7 @@ struct WeaveWeftView: View {
 
             TextField(host.text("weft.search.placeholder"), text: $host.searchQuery)
                 .textFieldStyle(.plain)
+                .focusEffectDisabled()
                 .font(JadeTypography.body)
                 .foregroundStyle(JadePalette.ink)
                 .focused($searchFieldFocused)
@@ -196,11 +197,11 @@ struct WeaveWeftView: View {
                 Button {
                     host.searchQuery = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(JadePalette.muted)
+                    JadeIcon(name: .xmark, size: 13, style: .engraved, monochromeColor: JadePalette.muted)
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .jadeTooltip(host.text("component.search.clear"), icon: .xmark)
             }
 
             WeaveKeycapBadge("⏎")
@@ -219,6 +220,7 @@ struct WeaveWeftView: View {
     private func inlineEditOverlay(width: CGFloat, yOffset: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             TextEditor(text: $host.editingDraftText)
+                .focusEffectDisabled()
                 .font(JadeTypography.code)
                 .scrollContentBackground(.hidden)
                 .padding(8)
@@ -407,7 +409,6 @@ private struct WeftHangingCardView: View {
         let innerCorner = max(6, corner - inset)
         let warmGold = Color(red: 223.0 / 255.0, green: 190.0 / 255.0, blue: 122.0 / 255.0)
         let emeraldSpec = JadeMaterial.imperialEmerald.spec
-        let cornerSymbol = asset.isPinned ? "pin.slash" : (asset.payloadLocation.isExternalUserFile ? "eye.slash" : "xmark")
 
         VStack(spacing: -12) {
             JadeClaspView(pinned: asset.isPinned)
@@ -456,14 +457,22 @@ private struct WeftHangingCardView: View {
                     Button {
                         host.takeDown(asset)
                     } label: {
-                        Image(systemName: cornerSymbol)
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(JadePalette.ink)
-                            .frame(width: 20, height: 20)
-                            .background(JadePalette.milky.opacity(0.95), in: Circle())
-                            .overlay(Circle().strokeBorder(emeraldSpec.body.opacity(0.45), lineWidth: 0.7))
+                        JadeIcon(
+                            name: asset.isPinned ? .pinFilled : .xmark,
+                            size: 11,
+                            style: .engraved,
+                            monochromeColor: JadePalette.ink
+                        )
+                        .frame(width: 20, height: 20)
+                        .background(JadePalette.milky.opacity(0.95), in: Circle())
+                        .overlay(Circle().strokeBorder(emeraldSpec.body.opacity(0.45), lineWidth: 0.7))
                     }
                     .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                    .jadeTooltip(
+                        host.text(asset.isPinned ? "component.asset.unpin" : "weft.action.takedown"),
+                        icon: asset.isPinned ? .pin : .xmark
+                    )
                     .padding(6)
                     .opacity(hovering && !isHeld ? 1 : 0)
                     .scaleEffect(hovering ? 1 : 0.65)
@@ -472,9 +481,7 @@ private struct WeftHangingCardView: View {
                     if isSelected {
                         ZStack {
                             JadeStoneSurface(shape: Circle(), material: .imperialEmerald, elevation: 0.7)
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.white)
+                            JadeIcon(name: .check, size: 11, style: .engraved, monochromeColor: .white, strokeScale: 1.2)
                         }
                         .frame(width: 19, height: 19)
                         .padding(6)
@@ -551,7 +558,7 @@ private struct WeftHangingCardView: View {
                     }
                     return host.makeDragProvider?(asset) ?? NSItemProvider(object: asset.defaultDisplayTitle as NSString)
                 }
-                .contextMenu { cardContextMenu }
+                .jadeContextMenu { cardContextMenuEntries }
                 .background(
                     GeometryReader { g in
                         Color.clear.preference(
@@ -579,7 +586,7 @@ private struct WeftHangingCardView: View {
                     endPoint: .bottomTrailing
                 )
                 VStack(spacing: 5) {
-                    JadeIcon(name: .shield, size: 24, style: .relief)
+                    JadeIcon(name: .mistVeil, size: 24, style: .relief)
                     Text(MistShieldMask.fixedPlaceholder)
                         .font(JadeTypography.micro)
                         .foregroundStyle(JadePalette.muted)
@@ -686,9 +693,9 @@ private struct WeftHangingCardView: View {
         .background(JadePalette.milky.opacity(0.45))
     }
 
-    @ViewBuilder
-    private var cardContextMenu: some View {
-        Button(host.text("capture.action.copy")) {
+    @JadeMenuBuilder
+    private var cardContextMenuEntries: [JadeMenuEntry] {
+        JadeMenuEntry.item(host.text("capture.action.copy"), icon: .copy) {
             if host.selectedIDs.count > 1 && host.selectedIDs.contains(asset.id) {
                 host.copySelectedItemsMerged()
             } else {
@@ -696,64 +703,70 @@ private struct WeftHangingCardView: View {
             }
         }
         if host.selectedIDs.count > 1 && host.selectedIDs.contains(asset.id) {
-            Menu(host.text("clipboard.merge.menu")) {
-                Button(host.text("clipboard.merge.newline")) {
+            JadeMenuEntry.submenu(host.text("clipboard.merge.menu"), icon: .merge) {
+                JadeMenuEntry.item(host.text("clipboard.merge.newline"), icon: .merge) {
                     host.copySelectedItemsMerged(separator: "\n")
                 }
-                Button(host.text("clipboard.merge.comma")) {
+                JadeMenuEntry.item(host.text("clipboard.merge.comma"), icon: .text) {
                     host.copySelectedItemsMerged(separator: ", ")
                 }
-                Button(host.text("clipboard.merge.space")) {
+                JadeMenuEntry.item(host.text("clipboard.merge.space"), icon: .text) {
                     host.copySelectedItemsMerged(separator: " ")
                 }
             }
         }
         if let text = asset.readableText, !host.mistEnabled {
-            Button(host.text("clipboard.action.copyPlainText")) {
+            JadeMenuEntry.item(host.text("clipboard.action.copyPlainText"), icon: .text) {
                 host.handleCardPlainTextCopy(asset)
             }
-            Button(host.text("clipboard.action.edit")) {
+            JadeMenuEntry.item(host.text("clipboard.action.edit"), icon: .pencil) {
                 host.handleCardLongPress(asset)
             }
-            Menu(host.text("clipboard.action.transform")) {
-                ForEach(AssetContextDetector.applicableTransforms(for: text)) { kind in
-                    Button(host.text(kind.localizationKey)) {
-                        host.applyTransform(kind, to: asset)
+            let transforms = AssetContextDetector.applicableTransforms(for: text)
+            if !transforms.isEmpty {
+                JadeMenuEntry.submenu(
+                    host.text("clipboard.action.transform"),
+                    icon: .textClean,
+                    items: transforms.map { kind in
+                        JadeMenuEntry.item(host.text(kind.localizationKey), id: "weft.transform.\(kind.id)", icon: .textClean) {
+                            host.applyTransform(kind, to: asset)
+                        }
                     }
-                }
+                )
             }
         }
         if asset.kind == .image, !host.mistEnabled {
-            Button(host.text("clipboard.action.extractOCR")) {
+            JadeMenuEntry.item(host.text("clipboard.action.extractOCR"), icon: .ocr) {
                 host.runOCR(for: asset)
             }
         }
-        Divider()
-        Button(host.text(asset.isPinned ? "component.asset.unpin" : "weft.action.pin")) {
+        JadeMenuEntry.divider(id: "weft.ctx.1.\(asset.id)")
+        JadeMenuEntry.item(
+            host.text(asset.isPinned ? "component.asset.unpin" : "weft.action.pin"),
+            icon: asset.isPinned ? .pinFilled : .pin
+        ) {
             host.togglePin(asset)
         }
-        Button(host.text("weft.action.hold")) {
+        JadeMenuEntry.item(host.text("weft.action.hold"), icon: .desktop) {
             host.holdOnScreen(asset)
         }
-        Button(host.text("desk.action.preview")) {
+        JadeMenuEntry.item(host.text("desk.action.preview"), icon: .eye) {
             Task { await host.onQuickLook?(asset) }
         }
-        Button(host.text("capture.action.collect")) {
+        JadeMenuEntry.item(host.text("capture.action.collect"), icon: .download) {
             Task { await host.onPromoteToDesk?(asset) }
         }
         if case .externalReference = asset.payloadLocation {
-            Button(host.text("weft.action.copyPath")) {
+            JadeMenuEntry.item(host.text("weft.action.copyPath"), icon: .locateFile) {
                 host.copyPath(for: asset)
             }
         }
-        Button(host.text("weft.action.share")) {
+        JadeMenuEntry.item(host.text("weft.action.share"), icon: .export) {
             host.shareAsset(asset)
         }
-        Divider()
-        Button(role: .destructive) {
+        JadeMenuEntry.divider(id: "weft.ctx.2.\(asset.id)")
+        JadeMenuEntry.item(host.text("weft.action.takedown"), icon: .xmark, role: .destructive) {
             host.takeDown(asset)
-        } label: {
-            Text(host.text("weft.action.takedown"))
         }
     }
 

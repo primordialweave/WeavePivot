@@ -101,10 +101,23 @@ private final class WeaveWeftDropHostView: NSView {
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        sender.draggingPasteboard.types?.contains(.fileURL) == true ? .copy : []
+        guard sender.draggingSource == nil,
+              sender.draggingPasteboard.types?.contains(.fileURL) == true else {
+            return []
+        }
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard sender.draggingSource == nil,
+              sender.draggingPasteboard.types?.contains(.fileURL) == true else {
+            return []
+        }
+        return .copy
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard sender.draggingSource == nil else { return false }
         guard let urls = sender.draggingPasteboard.readObjects(
             forClasses: [NSURL.self],
             options: [.urlReadingFileURLsOnly: true]
@@ -213,6 +226,7 @@ public final class WeaveWeftHost {
     @ObservationIgnored public var thumbnailProvider: (@MainActor (UUID) -> NSImage?)?
     @ObservationIgnored public var requestThumbnail: (@MainActor (WeaveAsset) -> Void)?
     @ObservationIgnored public var onVisibilityChanged: (@MainActor (Bool) -> Void)?
+    @ObservationIgnored public var onBeforeReveal: (@MainActor () -> Void)?
 
     public init(
         localize: @escaping (String) -> String = { $0 },
@@ -338,6 +352,8 @@ public final class WeaveWeftHost {
         if !ignoreFullScreenCheck && !openSearch && WeaveWeftFullScreenDetector.isFrontmostAppFullScreen(on: targetScreen) {
             return
         }
+
+        onBeforeReveal?()
 
         hoverLeaveTimer?.invalidate()
         hoverLeaveTimer = nil

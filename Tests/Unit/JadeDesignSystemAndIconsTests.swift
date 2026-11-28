@@ -4,11 +4,11 @@ import XCTest
 
 @MainActor
 final class JadeDesignSystemAndIconsTests: XCTestCase {
-    // MARK: - 1. Complete 91-Icon Geometry, Centering, Keyframes & Atlas Verification
+    // MARK: - 1. Complete 122-Icon Geometry, Centering, Keyframes & Atlas Verification
 
     func testJadeIconSystemCoversAllNinetyOneIconsWithCenteredGeometryKeyframesAndAtlas() throws {
-        XCTAssertEqual(JadeIconName.allCases.count, 91)
-        XCTAssertEqual(Set(JadeIconName.allCases.map(\.rawValue)).count, 91)
+        XCTAssertEqual(JadeIconName.allCases.count, 122)
+        XCTAssertEqual(Set(JadeIconName.allCases.map(\.rawValue)).count, 122)
 
         let keyframes: [CGFloat] = [0.0, 0.35, 0.50, 0.70, 1.0]
         let halfSpan: CGFloat = 14.5 // Matches JadeIconRenderer.logicalSpan / 2 (29.0 / 2)
@@ -60,11 +60,11 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         }
 
         let atlas = JadeIconAtlasShowcaseView()
-        let atlasRenderer = ImageRenderer(content: atlas.frame(width: 1160, height: 860))
+        let atlasRenderer = ImageRenderer(content: atlas.frame(width: 1220, height: 1020))
         atlasRenderer.scale = 2
         let atlasImage = try XCTUnwrap(atlasRenderer.cgImage)
-        XCTAssertEqual(atlasImage.width, 2320)
-        XCTAssertEqual(atlasImage.height, 1720)
+        XCTAssertEqual(atlasImage.width, 2440)
+        XCTAssertEqual(atlasImage.height, 2040)
 
         let storyboard = JadeIconMotionStoryboardView()
         let storyRenderer = ImageRenderer(content: storyboard.frame(width: 1200, height: 780))
@@ -141,8 +141,14 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
     func testJadeMotionCollapsesWhenReduceMotionEnabled() {
         XCTAssertNotNil(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: false))
         XCTAssertNotNil(JadeMotion.resolve(JadeMotion.selection, reduceMotion: false))
+        XCTAssertNotNil(JadeMotion.resolve(JadeMotion.hover, reduceMotion: false))
+        XCTAssertNotNil(JadeMotion.resolve(JadeMotion.page, reduceMotion: false))
+        XCTAssertNotNil(JadeMotion.resolve(JadeMotion.enter, reduceMotion: false))
         XCTAssertNil(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: true))
         XCTAssertNil(JadeMotion.resolve(JadeMotion.selection, reduceMotion: true))
+        XCTAssertNil(JadeMotion.resolve(JadeMotion.hover, reduceMotion: true))
+        XCTAssertNil(JadeMotion.resolve(JadeMotion.page, reduceMotion: true))
+        XCTAssertNil(JadeMotion.resolve(JadeMotion.enter, reduceMotion: true))
     }
 
     // MARK: - 3. Live Jade Custom Controls & Accessibility Verification
@@ -273,13 +279,11 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
     }
 
     func testFullHeightSidebarRailWrapsTrafficLightsAtMinAndDefaultSizes() throws {
-        let shape = RoundedRectangle(cornerRadius: 23, style: .continuous)
         let content = ZStack(alignment: .leading) {
             JadeWallpaper().ignoresSafeArea()
             ZStack(alignment: .leading) {
                 Color.clear
-                    .background(JadePalette.milky.opacity(0.66), in: shape)
-                    .nativeJadeGlass(in: shape, tint: JadePalette.milky.opacity(0.68))
+                    .jadeSurface(.floatingGlass, radius: 23)
                     .frame(width: JadeLayout.sidebarWidth)
                     .padding([.leading, .vertical], JadeLayout.windowInset)
                     .accessibilityElement()
@@ -293,10 +297,7 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
                 Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .padding(JadeLayout.windowInset)
-        }
-        .toolbar {
-            ToolbarSpacer(.flexible, placement: .primaryAction)
-            ToolbarItem(placement: .primaryAction) { Button("OK") {} }
+            .ignoresSafeArea(.container, edges: .top)
         }
 
         _ = NSApplication.shared
@@ -306,6 +307,7 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.toolbar = NSToolbar(identifier: "WeavePivotTestSidebarTitlebar")
         window.toolbarStyle = .unified
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -339,11 +341,84 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
             XCTAssertEqual(railInWindow.width, JadeLayout.sidebarWidth, accuracy: 1.5)
             XCTAssertEqual(railInWindow.height, size.height - 2 * JadeLayout.windowInset, accuracy: 1.5)
 
+            let filigreeInsetRect = railInWindow.insetBy(dx: 4.5, dy: 4.5)
+            let innerCornerRadius: CGFloat = 18.5
+            let topLeftCenter = CGPoint(
+                x: filigreeInsetRect.minX + innerCornerRadius,
+                y: filigreeInsetRect.maxY - innerCornerRadius
+            )
             for kind: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
                 let button = try XCTUnwrap(window.standardWindowButton(kind))
                 let frame = button.convert(button.bounds, to: nil)
                 XCTAssertFalse(frame.isEmpty)
                 XCTAssertTrue(railInWindow.contains(frame), "\(kind) \(frame) outside sidebar rail \(railInWindow)")
+                XCTAssertTrue(filigreeInsetRect.contains(frame), "\(kind) \(frame) outside filigree inset border \(filigreeInsetRect)")
+                if kind == .closeButton {
+                    let buttonCenter = CGPoint(x: frame.midX, y: frame.midY)
+                    let dx = max(0, topLeftCenter.x - buttonCenter.x)
+                    let dy = max(0, buttonCenter.y - topLeftCenter.y)
+                    let radialEdge = hypot(dx, dy) + frame.width / 2
+                    XCTAssertLessThan(
+                        radialEdge,
+                        innerCornerRadius,
+                        "close button \(frame) clipped by filigree corner radius \(innerCornerRadius)"
+                    )
+                }
+            }
+
+            if size.width == JadeLayout.windowDefaultWidth,
+               let outputDir = ProcessInfo.processInfo.environment["JADE_RENDER_PROOF_DIR"], !outputDir.isEmpty,
+               let themeFrame = window.contentView?.superview {
+                let cropRect = NSRect(x: 0, y: themeFrame.bounds.height - 260, width: 320, height: 260)
+                if let rep = themeFrame.bitmapImageRepForCachingDisplay(in: cropRect) {
+                    themeFrame.cacheDisplay(in: cropRect, to: rep)
+                    if let cgImage = rep.cgImage {
+                        let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
+                        try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                        try savePNG(cgImage, to: dirURL.appendingPathComponent("live-sidebar-rail.png"))
+                    }
+                }
+            }
+        }
+
+        // Verify live custom Jade top bar + NSTextField search capsule render cleanly (no double magnifying glass).
+        if let outputDir = ProcessInfo.processInfo.environment["JADE_RENDER_PROOF_DIR"], !outputDir.isEmpty {
+            let barView = ZStack {
+                JadeWallpaper()
+                HStack(spacing: 10) {
+                    Spacer(minLength: 0)
+                    JadeIconGroup {
+                        JadeIconButton(icon: .mistVeil, title: "雾隐遮罩", size: 32, standAlone: false) {}
+                        JadeIconButton(icon: .workspaceProfiles, title: "工作区场景", size: 32, standAlone: false) {}
+                        JadeIconButton(icon: .profile, title: "关于", size: 32, standAlone: false) {}
+                    }
+                    ShellWorkspaceSearchField(
+                        prompt: "搜索剪贴板历史...",
+                        clearLabel: "清除",
+                        text: .constant(""),
+                        focusRequest: 0
+                    )
+                    .frame(width: 268, height: 36)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+            .frame(width: 520, height: 64)
+            .environment(\.jadeAccentMaterial, .imperialEmerald)
+            .environment(\.colorScheme, .light)
+
+            let barWindow = makeHostWindow(content: barView, size: NSSize(width: 520, height: 64))
+            defer { barWindow.orderOut(nil) }
+            barWindow.contentView?.layoutSubtreeIfNeeded()
+            barWindow.displayIfNeeded()
+            if let contentView = barWindow.contentView,
+               let rep = contentView.bitmapImageRepForCachingDisplay(in: contentView.bounds) {
+                contentView.cacheDisplay(in: contentView.bounds, to: rep)
+                if let cgImage = rep.cgImage {
+                    let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
+                    try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                    try savePNG(cgImage, to: dirURL.appendingPathComponent("live-custom-topbar.png"))
+                }
             }
         }
     }
@@ -582,6 +657,593 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         ))
     }
 
+    func testRefactoredDesignSystemViewsRenderCleanlyWithLocalizedCopy() throws {
+        let stringsURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("WeavePivot/Resources/Localizable.xcstrings")
+        var zhTable: [String: String] = [:]
+        if let data = try? Data(contentsOf: stringsURL),
+           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let entries = root["strings"] as? [String: [String: Any]] {
+            for (key, entry) in entries {
+                if let locs = entry["localizations"] as? [String: Any],
+                   let zhLoc = locs["zh-Hans"] as? [String: Any],
+                   let unit = zhLoc["stringUnit"] as? [String: Any],
+                   let value = unit["value"] as? String {
+                    zhTable[key] = value
+                }
+            }
+        }
+        let zh: (String) -> String = { key in
+            zhTable[key] ?? key.components(separatedBy: ".").last?.capitalized ?? key
+        }
+        let specimens: [(slug: String, width: CGFloat, height: CGFloat, view: AnyView)] = [
+            ("ds-foundation", 940, 1280, AnyView(
+                ZStack {
+                    JadeWallpaper()
+                    GalleryFoundationView(text: zh).padding(18).jadeSurface(.shell, radius: 21).padding(12)
+                }
+            )),
+            ("ds-foundation-table", 520, 260, AnyView(
+                ZStack {
+                    JadeWallpaper()
+                    GallerySpecimenCard(title: zh("gallery.base.group.table")) {
+                        GalleryFoundationNavigation(group: .table, text: zh)
+                    }
+                    .padding(14)
+                }
+            )),
+            ("ds-tooltip-specimen", 460, 190, AnyView(
+                ZStack {
+                    JadeWallpaper()
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 10) {
+                            JadeTooltipBubble(zh("capture.action.copy"), icon: .copy, shortcut: "⌘C")
+                            JadeTooltipBubble(zh("island.action.mist"), icon: .mistVeil, shortcut: "⇧⌘M")
+                        }
+                        JadeTooltipBubble(
+                            zh("designSystem.icon.designSystem"),
+                            detail: "designSystem · 规矩玉尺 · 悬停度量",
+                            icon: .designSystem
+                        )
+                    }
+                    .padding(16)
+                }
+            )),
+            ("ds-menu-specimen", 560, 320, AnyView(
+                ZStack {
+                    JadeWallpaper()
+                    HStack(alignment: .top, spacing: 18) {
+                        let highlight1: JadeMenuHighlightModel = {
+                            let m = JadeMenuHighlightModel()
+                            m.highlightedID = "m.15m"
+                            return m
+                        }()
+                        JadeMenuSurface(
+                            entries: [
+                                .item(zh("gallery.base.shortPause"), id: "m.15m", icon: .clock, shortcut: "⌥1") {},
+                                .item(zh("gallery.base.longPause"), id: "m.1h", icon: .clock, shortcut: "⌥2") {},
+                                .divider(id: "m.d1"),
+                                .submenu(zh("clipboard.action.transform"), id: "m.sub", icon: .textClean, items: [
+                                    .item(zh("gallery.present.plain"), icon: .text) {}
+                                ])
+                            ],
+                            highlight: highlight1,
+                            onExecute: { _ in }
+                        )
+
+                        let highlight2: JadeMenuHighlightModel = {
+                            let m = JadeMenuHighlightModel()
+                            m.highlightedID = "c.del"
+                            return m
+                        }()
+                        JadeMenuSurface(
+                            entries: [
+                                .section("Weave.txt"),
+                                .item(zh("gallery.present.plain"), id: "c.plain", icon: .text, selected: true) {},
+                                .item("Markdown", id: "c.md", icon: .document) {},
+                                .divider(id: "c.d1"),
+                                .item(zh("clipboard.action.delete"), id: "c.del", icon: .trash, role: .destructive) {}
+                            ],
+                            highlight: highlight2,
+                            onExecute: { _ in }
+                        )
+                    }
+                    .padding(20)
+                }
+            )),
+            ("ds-disclosure-specimen", 560, 290, AnyView(
+                ZStack {
+                    JadeWallpaper()
+                    GallerySpecimenCard(title: zh("gallery.base.group.disclosure")) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            JadeFoundationDisclosure(
+                                title: zh("gallery.base.advanced"),
+                                expanded: .constant(false),
+                                expandedLabel: zh("gallery.base.expanded"),
+                                collapsedLabel: zh("gallery.base.collapsed")
+                            ) {
+                                EmptyView()
+                            }
+                            JadeFoundationDisclosure(
+                                title: zh("gallery.base.advanced"),
+                                expanded: .constant(true),
+                                expandedLabel: zh("gallery.base.expanded"),
+                                collapsedLabel: zh("gallery.base.collapsed")
+                            ) {
+                                Toggle(zh("gallery.base.includeInspector"), isOn: .constant(true))
+                                    .toggleStyle(.jadeCheckbox)
+                            }
+                        }
+                    }
+                    .padding(14)
+                }
+            )),
+            ("ds-popover-alert-specimen", 780, 310, AnyView(
+                ZStack {
+                    JadeWallpaper()
+                    HStack(alignment: .top, spacing: 18) {
+                        JadePopoverSurface {
+                            JadePopoverContent(title: zh("gallery.present.chooseTypes")) {
+                                Toggle(zh("gallery.present.image"), isOn: .constant(true))
+                                    .toggleStyle(.jadeCheckbox)
+                                Toggle(zh("gallery.present.text"), isOn: .constant(false))
+                                    .toggleStyle(.jadeCheckbox)
+                                HStack {
+                                    JadePill(zh("gallery.present.close"), height: 28) {}
+                                    JadePill(zh("gallery.present.apply"), emphasis: .soft, height: 28) {}
+                                }
+                            }
+                        }
+                        JadeAlertDialog(
+                            tone: .warning,
+                            title: zh("gallery.present.nameExists"),
+                            message: zh("gallery.present.collisionMessage"),
+                            confirmTitle: zh("gallery.present.keepBoth"),
+                            cancelTitle: zh("gallery.present.cancel"),
+                            onCancel: {},
+                            onConfirm: {}
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .shadow(color: JadePalette.deep.opacity(0.16), radius: 14, y: 6)
+                    }
+                    .padding(20)
+                }
+            )),
+            ("ds-p1-p2-primitives-specimen", 620, 260, AnyView(
+                ZStack {
+                    JadeWallpaper()
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 14) {
+                            JadeSpinner(size: 16)
+                            JadeSpinner(size: 22, lineWidth: 2.3, tint: JadeMaterial.imperialEmerald.spec.body)
+                            JadeSpinner(size: 22, lineWidth: 2.3, tint: JadeMaterial.amberHoney.spec.body)
+                            JadeDivider(orientation: .vertical).frame(height: 24)
+                            JadeLoadingPlaceholder(label: zh("gallery.present.loading"))
+                                .frame(maxWidth: 250)
+                        }
+                        JadeDivider()
+                        HStack(spacing: 10) {
+                            JadeToastBubble(item: JadeToastItem(tone: .success, title: zh("gallery.present.copied")))
+                            JadeToastBubble(item: JadeToastItem(tone: .warning, title: zh("gallery.present.paused")))
+                            JadeToastBubble(item: JadeToastItem(tone: .error, title: zh("gallery.present.task.failed")))
+                        }
+                    }
+                    .padding(20)
+                    .jadeSurface(.card, radius: 18)
+                    .padding(16)
+                }
+            )),
+            ("ds-detail-rows-specimen", 360, 220, AnyView(
+                ZStack {
+                    JadeWallpaper()
+                    VStack(alignment: .leading, spacing: 4) {
+                        JadeSectionHeader(zh("detail.section.info"), showsRule: true)
+                        JadeDetailRow(title: zh("detail.field.type"), value: zh("clipboard.filter.image"), jadeIcon: .tag)
+                        JadeDetailRow(title: zh("detail.field.size"), value: "2760 × 1680 · PNG · 5.8 MB", jadeIcon: .actualSize)
+                        JadeDetailRow(title: zh("detail.field.time"), value: "11 分钟前", jadeIcon: .clock)
+                        JadeDetailRow(title: zh("detail.field.source"), value: "Antigravity", jadeIcon: .sourceApp, valueImage: NSImage(systemSymbolName: "app.fill", accessibilityDescription: nil))
+                    }
+                    .padding(16)
+                    .jadeSurface(.shell, radius: 18)
+                    .padding(12)
+                }
+            )),
+            ("ds-page-shell", 980, 900, AnyView(
+                ZStack {
+                    JadeWallpaper()
+                    DesignSystemSettingsPage(text: zh).padding(12)
+                }
+            )),
+            ("ds-hints", 940, 560, AnyView(
+                ZStack {
+                    JadeWallpaper()
+                    GalleryHintsView(text: zh).padding(18).jadeSurface(.shell, radius: 21).padding(12)
+                }
+            )),
+            ("ds-feedback", 940, 1080, AnyView(
+                ZStack {
+                    JadeWallpaper()
+                    GalleryFeedbackView(text: zh).padding(18).jadeSurface(.shell, radius: 21).padding(12)
+                }
+            )),
+            ("ds-overlays", 940, 740, AnyView(
+                ZStack {
+                    JadeWallpaper()
+                    GalleryOverlaysView(text: zh).padding(18).jadeSurface(.shell, radius: 21).padding(12)
+                }
+            )),
+            ("ds-materials", 940, 620, AnyView(
+                ZStack {
+                    JadeWallpaper()
+                    DesignSystemMaterialsView(text: zh).padding(18).jadeSurface(.shell, radius: 21).padding(12)
+                }
+            )),
+            ("ds-form-lab", 940, 780, AnyView(
+                ZStack {
+                    JadeWallpaper()
+                    DesignSystemFieldsView(text: zh, width: 880).padding(18).jadeSurface(.shell, radius: 21).padding(12)
+                }
+            )),
+            ("ds-confirm-sheet", 460, 290, AnyView(
+                ConfirmSheet(
+                    model: .init(
+                        title: zh("gallery.present.confirmTitle"),
+                        scopeSummary: String(format: zh("gallery.present.confirmScope"), 3),
+                        externalFilesNotice: zh("component.confirm.externalSafe"),
+                        confirmTitle: zh("gallery.present.clearExamples"),
+                        cancelTitle: zh("gallery.present.cancel")
+                    ),
+                    onCancel: {},
+                    onConfirm: {}
+                )
+            ))
+        ]
+
+        let outputDir = ProcessInfo.processInfo.environment["JADE_RENDER_PROOF_DIR"]
+        for item in specimens {
+            let renderer = ImageRenderer(
+                content: item.view
+                    .frame(width: item.width, height: item.height, alignment: .topLeading)
+                    .foregroundStyle(JadePalette.ink)
+                    .environment(\.jadeAccentMaterial, .imperialEmerald)
+                    .environment(\.colorScheme, .light)
+            )
+            renderer.scale = 1
+            let cgImage = try XCTUnwrap(renderer.cgImage, "Failed to render \(item.slug)")
+            XCTAssertEqual(cgImage.width, Int(item.width))
+            XCTAssertEqual(cgImage.height, Int(item.height))
+            if let outputDir, !outputDir.isEmpty {
+                let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
+                try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                try savePNG(cgImage, to: dirURL.appendingPathComponent("\(item.slug).png"))
+            }
+        }
+    }
+
+    func testJadeTooltipPlacementFlipsNearTopEdgeAndClampsInsideScreen() throws {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = CGSize(width: 140, height: 32)
+
+        // Normal middle anchor places tooltip above the anchor with 6 pt gap.
+        let midAnchor = CGRect(x: 700, y: 400, width: 32, height: 32)
+        let aboveOrigin = JadeTooltipPlacement.computeOrigin(
+            tooltipSize: size,
+            anchorFrame: midAnchor,
+            visibleScreenFrame: screen,
+            placement: .automatic
+        )
+        XCTAssertEqual(aboveOrigin.y, midAnchor.maxY + 6, accuracy: 1)
+        XCTAssertEqual(aboveOrigin.x, midAnchor.midX - size.width / 2, accuracy: 1)
+
+        // Anchor near top screen edge automatically flips below the anchor.
+        let topAnchor = CGRect(x: 700, y: 868, width: 32, height: 28)
+        let flippedOrigin = JadeTooltipPlacement.computeOrigin(
+            tooltipSize: size,
+            anchorFrame: topAnchor,
+            visibleScreenFrame: screen,
+            placement: .automatic
+        )
+        XCTAssertEqual(flippedOrigin.y, topAnchor.minY - 6 - size.height, accuracy: 1)
+
+        // Left and right edge clamping stay within 8 pt screen margin.
+        let leftAnchor = CGRect(x: 4, y: 400, width: 24, height: 24)
+        let leftOrigin = JadeTooltipPlacement.computeOrigin(
+            tooltipSize: size,
+            anchorFrame: leftAnchor,
+            visibleScreenFrame: screen
+        )
+        XCTAssertEqual(leftOrigin.x, 8, accuracy: 1)
+
+        let rightAnchor = CGRect(x: 1412, y: 400, width: 24, height: 24)
+        let rightOrigin = JadeTooltipPlacement.computeOrigin(
+            tooltipSize: size,
+            anchorFrame: rightAnchor,
+            visibleScreenFrame: screen
+        )
+        XCTAssertEqual(rightOrigin.x, screen.maxX - 8 - size.width, accuracy: 1)
+
+        // Bubble renders cleanly in both standard and opaque fallback modes.
+        let bubble = JadeTooltipBubble("置顶", detail: "玉簪定针", icon: .pin, shortcut: "⌘P").padding(16)
+        let normal = ImageRenderer(content: bubble)
+        normal.scale = 2
+        XCTAssertNotNil(normal.cgImage)
+
+        let fallback = ImageRenderer(content: bubble.environment(\.jadeForceOpaqueFallback, true))
+        fallback.scale = 2
+        XCTAssertNotNil(fallback.cgImage)
+
+        // Compact tooltips shrink-wrap tightly to content while long details cap at 272 pt.
+        let compactSize = NSHostingView(rootView: JadeTooltipBubble("复制", icon: .copy, shortcut: "⌘C")).fittingSize
+        XCTAssertLessThan(compactSize.width, 150, "Compact JadeTooltipBubble should hug its content width")
+
+        let longDetailSize = NSHostingView(
+            rootView: JadeTooltipBubble(
+                "设计系统",
+                detail: "这是一段故意超长的悬停辅助说明文字用于验证气泡在最大宽度上限处优雅折行而不会无限制拉宽",
+                icon: .designSystem
+            )
+        ).fittingSize
+        XCTAssertLessThanOrEqual(longDetailSize.width, 274, "Detailed JadeTooltipBubble should cap at 272 pt max width")
+
+        // Presenter dismiss is safe and idempotent when no tooltip is visible.
+        let token = UUID()
+        JadeTooltipPresenter.shared.dismiss(token: token)
+        XCTAssertFalse(JadeTooltipPresenter.shared.isVisible)
+    }
+
+    func testJadeMenuPlacementNavigationAndSurfaceRendering() throws {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let menuSize = CGSize(width: 200, height: 140)
+
+        // Dropdown opens below anchor when space permits.
+        let midAnchor = CGRect(x: 300, y: 500, width: 120, height: 34)
+        let belowOrigin = JadeMenuPlacement.computeDropdownOrigin(
+            menuSize: menuSize,
+            anchorFrame: midAnchor,
+            visibleScreenFrame: screen
+        )
+        XCTAssertEqual(belowOrigin.x, midAnchor.minX, accuracy: 1)
+        XCTAssertEqual(belowOrigin.y, midAnchor.minY - 6 - menuSize.height, accuracy: 1)
+
+        // Dropdown near screen bottom flips cleanly above the anchor.
+        let bottomAnchor = CGRect(x: 300, y: 40, width: 120, height: 34)
+        let flippedOrigin = JadeMenuPlacement.computeDropdownOrigin(
+            menuSize: menuSize,
+            anchorFrame: bottomAnchor,
+            visibleScreenFrame: screen
+        )
+        XCTAssertEqual(flippedOrigin.y, bottomAnchor.maxY + 6, accuracy: 1)
+
+        // Context menu flips left and above when cursor is near bottom-right corner.
+        let cornerCursor = CGPoint(x: 1410, y: 50)
+        let contextOrigin = JadeMenuPlacement.computeContextOrigin(
+            menuSize: menuSize,
+            cursorPoint: cornerCursor,
+            visibleScreenFrame: screen
+        )
+        XCTAssertLessThanOrEqual(contextOrigin.x + menuSize.width, screen.maxX - 8)
+        XCTAssertGreaterThanOrEqual(contextOrigin.y, cornerCursor.y)
+
+        // Submenu flips left when parent menu is close to right screen edge.
+        let rightParent = CGRect(x: 1230, y: 400, width: 200, height: 140)
+        let subOrigin = JadeMenuPlacement.computeSubmenuOrigin(
+            submenuSize: CGSize(width: 180, height: 90),
+            parentMenuFrame: rightParent,
+            rowTopOffsetFromMenuTop: 32,
+            visibleScreenFrame: screen
+        )
+        XCTAssertLessThan(subOrigin.x, rightParent.minX)
+
+        // Keyboard focus navigation skips sections, dividers, and disabled items.
+        let entries: [JadeMenuEntry] = [
+            .section("Header", id: "s"),
+            .item("One", id: "a", icon: .copy) {},
+            .divider(id: "d"),
+            .item("Disabled", id: "off", enabled: false) {},
+            .item("Two", id: "b", icon: .trash, role: .destructive) {}
+        ]
+        XCTAssertEqual(JadeMenuPlacement.nextFocusableID(in: entries, current: nil, step: 1), "a")
+        XCTAssertEqual(JadeMenuPlacement.nextFocusableID(in: entries, current: "a", step: 1), "b")
+        XCTAssertEqual(JadeMenuPlacement.nextFocusableID(in: entries, current: "b", step: 1), "a")
+        XCTAssertEqual(JadeMenuPlacement.nextFocusableID(in: entries, current: "a", step: -1), "b")
+
+        // JadeMenuSurface renders cleanly in standard and opaque fallback modes.
+        let highlight = JadeMenuHighlightModel()
+        highlight.highlightedID = "a"
+        let surface = JadeMenuSurface(entries: entries, highlight: highlight, onExecute: { _ in }).padding(16)
+        let normal = ImageRenderer(content: surface)
+        normal.scale = 2
+        XCTAssertNotNil(normal.cgImage)
+
+        let fallback = ImageRenderer(content: surface.environment(\.jadeForceOpaqueFallback, true))
+        fallback.scale = 2
+        XCTAssertNotNil(fallback.cgImage)
+
+        // Dismiss is safe and idempotent when no menu is presented.
+        JadeMenuPresenter.shared.dismiss()
+        XCTAssertFalse(JadeMenuPresenter.shared.isVisible)
+    }
+
+    func testJadePopoverAlertSpinnerSkeletonAndToastPrimitives() throws {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let popSize = CGSize(width: 260, height: 180)
+
+        // Bottom-anchored popover flips above when anchor is near bottom edge.
+        let lowAnchor = CGRect(x: 500, y: 40, width: 100, height: 32)
+        let flippedUp = JadePopoverPlacement.computeOrigin(
+            popoverSize: popSize,
+            anchorFrame: lowAnchor,
+            visibleScreenFrame: screen,
+            preferredEdge: .bottom
+        )
+        XCTAssertEqual(flippedUp.y, lowAnchor.maxY + 7, accuracy: 1)
+
+        // Top-anchored popover flips below when anchor is near top edge.
+        let highAnchor = CGRect(x: 500, y: 850, width: 100, height: 32)
+        let flippedDown = JadePopoverPlacement.computeOrigin(
+            popoverSize: popSize,
+            anchorFrame: highAnchor,
+            visibleScreenFrame: screen,
+            preferredEdge: .top
+        )
+        XCTAssertEqual(flippedDown.y, highAnchor.minY - 7 - popSize.height, accuracy: 1)
+
+        // Leading-anchored popover near left edge flips to trailing side and clamps inside margin.
+        let leftAnchor = CGRect(x: 20, y: 400, width: 40, height: 32)
+        let flippedRight = JadePopoverPlacement.computeOrigin(
+            popoverSize: popSize,
+            anchorFrame: leftAnchor,
+            visibleScreenFrame: screen,
+            preferredEdge: .leading
+        )
+        XCTAssertGreaterThanOrEqual(flippedRight.x, leftAnchor.maxX)
+
+        // Toast placement centers horizontally near bottom of host window and clamps inside screen.
+        let hostFrame = CGRect(x: 200, y: 120, width: 1000, height: 680)
+        let toastSize = CGSize(width: 180, height: 36)
+        let toastOrigin = JadeToastPlacement.computeOrigin(
+            toastSize: toastSize,
+            hostFrame: hostFrame,
+            visibleScreenFrame: screen
+        )
+        XCTAssertEqual(toastOrigin.x, hostFrame.midX - toastSize.width / 2, accuracy: 1)
+        XCTAssertEqual(toastOrigin.y, hostFrame.minY + JadeToastPlacement.defaultBottomInset, accuracy: 1)
+
+        // Render all P0/P1/P2 primitives in both standard and opaque fallback modes.
+        let primitives = VStack(spacing: 12) {
+            JadePopoverSurface {
+                Text("Popover").padding(12)
+            }
+            JadeAlertDialog(
+                tone: .warning,
+                title: "Conflict",
+                message: "A sample with this name already exists.",
+                confirmTitle: "Keep Both",
+                cancelTitle: "Cancel",
+                onCancel: {},
+                onConfirm: {}
+            )
+            HStack(spacing: 8) {
+                JadeSpinner(size: 18)
+                JadeDivider(orientation: .vertical).frame(height: 18)
+                JadeSkeleton(width: 120, height: 12)
+                JadeToastBubble(item: JadeToastItem(tone: .success, title: "Copied"))
+            }
+        }
+        .padding(16)
+
+        for fallback in [false, true] {
+            let renderer = ImageRenderer(
+                content: primitives
+                    .environment(\.jadeForceOpaqueFallback, fallback)
+                    .environment(\.colorScheme, .light)
+            )
+            renderer.scale = 2
+            XCTAssertNotNil(renderer.cgImage, "Failed to render P0-P2 primitives (fallback=\(fallback))")
+        }
+
+        JadePopoverPresenter.shared.dismiss()
+        XCTAssertFalse(JadePopoverPresenter.shared.isVisible)
+        JadeToastPresenter.shared.dismiss()
+        XCTAssertFalse(JadeToastPresenter.shared.isVisible)
+    }
+
+    func testFiligreeDividersAndAllSurfaceTiersRenderCleanly() throws {
+        let specimen = ZStack {
+            JadeWallpaper()
+            VStack(alignment: .leading, spacing: 14) {
+                JadeSectionHeader("宋式青玉纹样边框与分割线 · Filigree Surfaces & Dividers", showsRule: true)
+
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Shell 面板").font(JadeTypography.sectionHeader)
+                        JadeDivider()
+                        Text("青玉盘长水平分割线").font(JadeTypography.caption).foregroundStyle(JadePalette.muted)
+                        JadeDivider(label: "玉纹分区")
+                        Text("素雅细线分割").font(JadeTypography.caption).foregroundStyle(JadePalette.muted)
+                        JadeDivider(style: .hairline)
+                        HStack(spacing: 12) {
+                            Text("织台").font(JadeTypography.controlCompact)
+                            JadeDivider(orientation: .vertical).frame(height: 30)
+                            Text("织流").font(JadeTypography.controlCompact)
+                            JadeDivider(orientation: .vertical, style: .hairline).frame(height: 22)
+                            Text("剪贴板").font(JadeTypography.controlCompact)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .jadeSurface(.inset, radius: 11)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, minHeight: 210, alignment: .topLeading)
+                    .jadeSurface(.shell, radius: 20)
+
+                    VStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Card 标准卡片").font(JadeTypography.sectionHeader)
+                            Text("四角嵌丝折角与首尾盘长织结").font(JadeTypography.caption).foregroundStyle(JadePalette.muted)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, minHeight: 108, alignment: .topLeading)
+                        .jadeSurface(.card, radius: 16)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Card 选中态卡片").font(JadeTypography.sectionHeader)
+                            Text("选中时青玉边饰随之提亮").font(JadeTypography.caption).foregroundStyle(JadePalette.secondaryInk)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, minHeight: 108, alignment: .topLeading)
+                        .jadeSurface(.card, radius: 16, selected: true)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Inset 凹面画布（大尺寸显示微纹）").font(JadeTypography.control)
+                        Text("小型输入框与分段轨自动保持清爽无装饰").font(JadeTypography.caption).foregroundStyle(JadePalette.muted)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+                    .jadeSurface(.inset, radius: 16)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("FloatingGlass 悬浮玻璃").font(JadeTypography.control)
+                        Text("首尾盘长织结 + 三隅嵌丝").font(JadeTypography.caption).foregroundStyle(JadePalette.secondaryInk)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+                    .jadeSurface(.floatingGlass, radius: 20)
+                }
+            }
+            .padding(18)
+        }
+        .frame(width: 780, height: 420)
+        .foregroundStyle(JadePalette.ink)
+        .environment(\.jadeAccentMaterial, .imperialEmerald)
+        .environment(\.colorScheme, .light)
+
+        for fallback in [false, true] {
+            let renderer = ImageRenderer(
+                content: specimen.environment(\.jadeForceOpaqueFallback, fallback)
+            )
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.cgImage, "Filigree specimen failed to render (fallback=\(fallback))")
+            XCTAssertGreaterThan(image.width, 1000)
+            XCTAssertGreaterThan(image.height, 600)
+
+            if !fallback,
+               let outputDir = ProcessInfo.processInfo.environment["JADE_RENDER_PROOF_DIR"], !outputDir.isEmpty {
+                let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
+                try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                try savePNG(image, to: dirURL.appendingPathComponent("ds-filigree-surfaces-and-dividers.png"))
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     private func savePNG(_ cgImage: CGImage, to url: URL) throws {
@@ -618,15 +1280,15 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
 // MARK: - Verification Showcase Views (Icon Atlas, Motion Storyboard & Surface Matrix)
 
 private struct JadeIconAtlasShowcaseView: View {
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 12)
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 14)
 
     var body: some View {
         ZStack {
             JadeWallpaper()
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 JadeSectionHeader(
                     "液态玉器动态图标图鉴 · Liquid-Glass Jade Icons",
-                    subtitle: "91 枚分层动态玉器 · 后片玉胎 × 白玉内容 × 液态玉玻璃",
+                    subtitle: "\(JadeIconName.allCases.count) 枚分层动态玉器 · 后片玉胎 × 白玉内容 × 液态玉玻璃",
                     showsRule: true
                 )
 
@@ -661,10 +1323,10 @@ private struct JadeIconAtlasShowcaseView: View {
 
 private struct JadeIconMotionStoryboardView: View {
     private let showcaseIcons: [JadeIconName] = [
-        .files, .desk, .settings, .bell,
-        .clipboard, .capture, .toolbox, .search,
-        .trash, .image, .clock, .cloudSync,
-        .book, .command, .flask, .bookmark
+        .plugins, .designSystem, .workspaceProfiles, .mistVeil,
+        .pause, .stop, .save, .folderOpen,
+        .merge, .locateFile, .mail, .missingFile,
+        .warning, .errorCircle, .permissionKey, .designTokens
     ]
     private let frames: [(String, CGFloat)] = [
         ("0% 静置", 0.0),

@@ -201,7 +201,7 @@ struct DesignSystemTokensView: View {
     }
 
     private func section(_ group: TokenGroup) -> some View {
-        VStack(alignment: .leading, spacing: WeaveSpacing.sm.rawValue) {
+        VStack(alignment: .leading, spacing: 14) {
             let title = JadeSectionHeader(text("design.tokens.\(group.id)"), showsRule: true)
                 .accessibilityAddTraits(.isHeader)
             if group.id == "colors" {
@@ -231,9 +231,10 @@ struct DesignSystemTokensView: View {
                         .accessibilityIdentifier("designSystem.token.\(entry.id)")
                 }
             }
-            .padding(14)
-            .jadeSurface(.card, radius: WeaveRadius.md.value)
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .jadeSurface(.card, radius: 18)
     }
 
     private var colorOptions: some View {
@@ -298,11 +299,18 @@ struct DesignSystemTokensView: View {
         case .capsule:
             radius(entry, shape: Capsule())
         case .surface(let tier):
-            Text(verbatim: entry.name)
-                .font(JadeTypography.controlCompact)
-                .foregroundStyle(JadePalette.ink)
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .jadeSurface(tier, radius: WeaveRadius.sm.value)
+            ZStack {
+                if tier == .floatingGlass {
+                    JadeWallpaper()
+                        .clipShape(RoundedRectangle(cornerRadius: WeaveRadius.sm.value, style: .continuous))
+                }
+                Text(verbatim: entry.name)
+                    .font(JadeTypography.controlCompact)
+                    .foregroundStyle(JadePalette.ink)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .jadeSurface(tier, radius: WeaveRadius.sm.value)
+                    .padding(tier == .floatingGlass ? 6 : 0)
+            }
         case .metric:
             keyValue(entry)
         }

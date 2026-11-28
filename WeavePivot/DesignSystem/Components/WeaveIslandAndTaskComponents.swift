@@ -2,14 +2,17 @@ import Foundation
 import SwiftUI
 
 /// Obsidian-celadon quick-action tile inside Weave Island (`PROTO-ISL-01` ⑤).
-/// Uses crisp translucent obsidian surfaces (never light `.glassEffect` haze on top of `#0B1714`).
+/// Uses crisp translucent obsidian surfaces with `JadeIcon` & active `jadeAccentMaterial`
+/// (never light `.glassEffect` haze on top of `#0B1714`).
 public struct IslandActionTile: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
     @State private var isHovering = false
 
     private let title: String
     private let systemIcon: WeaveSystemIcon?
     private let featureIcon: WeaveFeatureIcon?
+    private let jadeIconOverride: JadeIconName?
     private let shortcutHint: String?
     private let badgeText: String?
     private let action: @MainActor () -> Void
@@ -25,66 +28,96 @@ public struct IslandActionTile: View {
         self.title = title
         self.systemIcon = systemIcon
         self.featureIcon = featureIcon
+        self.jadeIconOverride = nil
         self.shortcutHint = shortcutHint
         self.badgeText = badgeText
         self.action = action
     }
 
+    init(
+        title: String,
+        jadeIcon: JadeIconName,
+        shortcutHint: String? = nil,
+        badgeText: String? = nil,
+        action: @escaping @MainActor () -> Void
+    ) {
+        self.title = title
+        self.systemIcon = nil
+        self.featureIcon = nil
+        self.jadeIconOverride = jadeIcon
+        self.shortcutHint = shortcutHint
+        self.badgeText = badgeText
+        self.action = action
+    }
+
+    private var resolvedJadeIcon: JadeIconName {
+        if let jadeIconOverride { return jadeIconOverride }
+        if let featureIcon { return featureIcon.jadeIcon }
+        if let systemIcon { return systemIcon.jadeIcon }
+        return .brand
+    }
+
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let accentSpec = accentMaterial.spec
         let sublabel = badgeText ?? shortcutHint
         Button(action: action) {
-            HStack(spacing: 8) {
-                Group {
-                    if let featureIcon {
-                        WeaveIcons.feature(featureIcon)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 16, height: 16)
-                    } else if let systemIcon {
-                        WeaveIcons.system(systemIcon)
-                            .font(.system(size: 15, weight: .medium))
-                    }
-                }
-                .foregroundStyle(WeaveColorToken.jadePrimary.color)
-                .frame(width: 24, height: 24)
-                .background(WeaveColorToken.jadePrimary.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    JadeIcon(
+                        name: resolvedJadeIcon,
+                        size: 16,
+                        style: .duoJade,
+                        material: accentMaterial,
+                        active: isHovering
+                    )
+                    .frame(width: 28, height: 28)
+                    .background(
+                        accentSpec.body.opacity(isHovering ? 0.24 : 0.14),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(accentSpec.crown.opacity(isHovering ? 0.45 : 0.18), lineWidth: 0.75)
+                    )
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(WeaveTypography.compactLabel.font.weight(.semibold))
-                        .foregroundStyle(Color.white.opacity(0.95))
-                        .lineLimit(1)
+                    Spacer(minLength: 0)
 
                     if let sublabel, !sublabel.isEmpty {
                         Text(sublabel)
-                            .font(.system(size: 10, weight: .regular).monospacedDigit())
+                            .font(.system(size: 10, weight: .medium).monospacedDigit())
                             .foregroundStyle(Color.white.opacity(0.56))
                             .lineLimit(1)
                     }
                 }
-                Spacer(minLength: 0)
+
+                Text(title)
+                    .font(WeaveTypography.compactLabel.font.weight(.semibold))
+                    .foregroundStyle(Color.white.opacity(0.94))
+                    .lineLimit(1)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
             .background(
                 shape.fill(
                     isHovering
-                        ? WeaveColorToken.jadePrimary.color.opacity(0.16)
-                        : Color.white.opacity(0.065)
+                        ? accentSpec.body.opacity(0.18)
+                        : Color.white.opacity(0.06)
                 )
             )
             .overlay(
                 shape.strokeBorder(
                     isHovering
-                        ? WeaveColorToken.jadePrimary.color.opacity(0.55)
+                        ? accentSpec.crown.opacity(0.55)
                         : Color.white.opacity(0.10),
                     lineWidth: 1
                 )
             )
         }
         .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.96))
+        .focusEffectDisabled()
+        .jadeTooltip(title, icon: resolvedJadeIcon, shortcut: shortcutHint)
         .onHover { hovering in
             if reduceMotion {
                 isHovering = hovering
@@ -194,20 +227,28 @@ public struct TaskProgressRow: View {
         self.onRetry = retryAction
     }
 
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
+
     public var body: some View {
-        VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-            HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
+        let flat = forceOpaqueFallback || reduceTransparency || contrast == .increased
+        let spec = accentMaterial.spec
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
                 Text(model.title)
-                    .font(WeaveTypography.body.font.weight(.medium))
-                    .foregroundStyle(WeaveColorToken.textPrimary.color)
+                    .font(JadeTypography.control)
+                    .foregroundStyle(JadePalette.ink)
                     .lineLimit(1)
 
-                Spacer()
+                Spacer(minLength: 6)
 
                 if let percentageText = model.percentageText {
                     Text(percentageText)
-                        .font(WeaveTypography.compactLabel.monospacedDigitFont)
-                        .foregroundStyle(WeaveColorToken.textSecondary.color)
+                        .font(JadeTypography.captionMedium.monospacedDigit())
+                        .foregroundStyle(JadePalette.secondaryInk)
                 }
 
                 StatusBadge(kind: model.badgeKind, text: statusText)
@@ -215,23 +256,46 @@ public struct TaskProgressRow: View {
 
             if !model.state.isTerminal {
                 if let progress = model.progress {
-                    ProgressView(value: progress, total: 1.0)
-                        .tint(WeaveColorToken.jadePrimary.color)
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(flat ? JadePalette.celadonMist : JadePalette.recessedWell.opacity(0.92))
+                                .overlay {
+                                    Capsule().strokeBorder(JadePalette.deep.opacity(flat ? 0.35 : 0.14), lineWidth: 0.7)
+                                }
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [spec.crown, spec.body, spec.deepEdge],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                                .frame(width: max(8, proxy.size.width * CGFloat(progress)))
+                                .shadow(color: spec.castShadow.opacity(flat ? 0 : 0.24), radius: 3, y: 1)
+                        }
+                    }
+                    .frame(height: 8)
+                    .accessibilityHidden(true)
                 } else {
-                    ProgressView()
-                        .progressViewStyle(.linear)
-                        .tint(WeaveColorToken.jadePrimary.color)
+                    JadeSkeleton(height: 8, cornerRadius: 4)
+                        .accessibilityHidden(true)
                 }
             }
 
             if let errorSummary = model.errorSummary, model.state == .failed {
-                Text(errorSummary)
-                    .font(WeaveTypography.caption.font)
-                    .foregroundStyle(WeaveColorToken.stateError.color)
+                HStack(alignment: .top, spacing: 6) {
+                    JadeIcon(name: .errorCircle, size: 15, style: .relief, material: .cinnabarRed)
+                        .padding(.top, 1)
+                    Text(errorSummary)
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadeMaterial.cinnabarRed.spec.deepEdge)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             if (model.showsCancelButton && onCancel != nil) || (model.showsRetryButton && onRetry != nil) {
-                HStack {
+                HStack(spacing: 8) {
                     Spacer()
                     if model.showsCancelButton, let onCancel {
                         JadeButton(cancelTitle, variant: .quiet, action: onCancel)
@@ -242,7 +306,7 @@ public struct TaskProgressRow: View {
                 }
             }
         }
-        .padding(CGFloat(WeaveSpacing.sm.rawValue))
-        .weaveSolidCard(radius: .sm, selected: false)
+        .padding(13)
+        .jadeSurface(.inset, radius: 14)
     }
 }

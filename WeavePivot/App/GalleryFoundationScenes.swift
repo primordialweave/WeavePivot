@@ -28,7 +28,7 @@ struct GalleryFoundationSceneView: View {
                 JadeFoundationEditor(title: t("note"), value: $note, placeholder: t("note"), multiline: true)
                 HStack {
                     Spacer()
-                    JadePill(t(saved ? "saved" : "save"), icon: JadeIconName.check, selected: true, height: 31, action: save)
+                    JadePill(t(saved ? "saved" : "save"), icon: saved ? .checkCircle : .save, selected: true, height: 32, action: save)
                 }
             }
             .onChange(of: alias) { saved = false }.onChange(of: pattern) { saved = false }.onChange(of: note) { saved = false }

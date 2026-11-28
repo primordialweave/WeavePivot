@@ -4,11 +4,11 @@ import XCTest
 
 @MainActor
 final class GalleryFoundationTests: XCTestCase {
-    func testAllTwentyFamiliesAreReachableFromTheTwoGalleryTabs() {
+    func testAllTwentyOneFamiliesAreReachableFromTheTwoGalleryTabs() {
         let groups = GalleryFoundationGroup.allCases
-        XCTAssertEqual(groups.count, 20)
+        XCTAssertEqual(groups.count, 21)
         XCTAssertEqual(Set(groups.map(\.rawValue)).count, groups.count)
-        XCTAssertEqual(groups.filter(\.isNavigation).count, 8)
+        XCTAssertEqual(groups.filter(\.isNavigation).count, 9)
         XCTAssertEqual(groups.filter { !$0.isNavigation }.count, 12)
     }
 

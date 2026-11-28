@@ -15,29 +15,32 @@ struct JadeFileLocationField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(label).font(JadeTypography.captionMedium)
+            Text(label).font(JadeTypography.captionMedium).foregroundStyle(JadePalette.secondaryInk)
             HStack(spacing: 9) {
-                JadeIcon(name: .files, size: 23, style: .relief)
+                JadeIcon(name: .folderOpen, size: 22, style: .relief)
                 Text(verbatim: url?.path(percentEncoded: false) ?? placeholder)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(url?.path(percentEncoded: false) ?? placeholder)
+                    .jadeTooltip(url?.path(percentEncoded: false) ?? placeholder, icon: .folderOpen)
                     .accessibilityLabel(label)
                     .accessibilityValue(url?.path(percentEncoded: false) ?? placeholder)
                     .accessibilityIdentifier("gallery.library.location.value")
                     .font(JadeTypography.caption)
+                    .foregroundStyle(url == nil ? JadePalette.muted : JadePalette.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if url != nil {
-                    JadeIconButton(icon: .broom, title: clearLabel, size: 28, standAlone: false, action: clear)
+                    JadeIconButton(icon: .xmark, title: clearLabel, size: 28, standAlone: false, action: clear)
                 }
-                JadePill(chooseLabel, height: 30, horizontalPadding: 12, action: choose)
+                JadePill(chooseLabel, emphasis: .regular, height: 30, horizontalPadding: 12, action: choose)
             }
             .padding(8)
             .jadeSurface(.inset, radius: 14)
             if isUnavailable, url != nil {
                 HStack(spacing: 6) {
-                    JadeIcon(name: .info, size: 16, style: .relief, material: .amberHoney)
-                    Text(unavailableLabel).font(JadeTypography.caption)
+                    JadeIcon(name: .warning, size: 16, style: .relief, material: .amberHoney)
+                    Text(unavailableLabel)
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadeMaterial.amberHoney.softSelectionSpec.foreground)
                         .accessibilityIdentifier("gallery.library.location.error")
                 }
             }
@@ -80,9 +83,10 @@ struct JadeShortcutRecorder: View {
             }
             if let rejected = draft.rejected, let conflict = draft.conflict, !isRecording {
                 HStack(spacing: 6) {
-                    JadeIcon(name: .info, size: 16, style: .relief, material: .amberHoney)
+                    JadeIcon(name: .warning, size: 16, style: .relief, material: .amberHoney)
                     Text(verbatim: "\(rejected.displayString) · \(text(conflict.localizationKey))")
                         .font(JadeTypography.caption)
+                        .foregroundStyle(JadeMaterial.amberHoney.softSelectionSpec.foreground)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(text(conflict.localizationKey))
@@ -114,14 +118,14 @@ struct JadeShortcutRecorder: View {
 
     @ViewBuilder private var value: some View {
         if isRecording {
-            Text(text("settings.shortcuts.recording")).font(JadeTypography.captionMedium)
+            JadeTagPill(title: text("settings.shortcuts.recording"), icon: .command, material: .celadonJade)
         } else if let combination = draft.combination {
             WeaveKeycapBadge(combination.displayString)
                 .accessibilityLabel(label)
                 .accessibilityValue(combination.displayString)
                 .accessibilityIdentifier("gallery.library.shortcut.value")
         } else {
-            Text(text("gallery.library.unassigned")).font(JadeTypography.caption)
+            Text(text("gallery.library.unassigned")).font(JadeTypography.caption).foregroundStyle(JadePalette.muted)
         }
     }
 
@@ -132,7 +136,7 @@ struct JadeShortcutRecorder: View {
         }
         .accessibilityIdentifier("gallery.library.shortcut.record")
         if draft.combination != nil && !isRecording {
-            JadeIconButton(icon: .broom, title: text("gallery.library.clearBinding"), size: 28, standAlone: false) {
+            JadeIconButton(icon: .xmark, title: text("gallery.library.clearBinding"), size: 28, standAlone: false) {
                 draft = JadeShortcutDraft()
             }
         }

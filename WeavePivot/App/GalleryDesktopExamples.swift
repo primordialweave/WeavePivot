@@ -25,17 +25,17 @@ struct GalleryFileLocationExample: View {
         }
         .sheet(isPresented: $isChoosing) {
             VStack(alignment: .leading, spacing: 12) {
-                JadeSectionHeader(text("gallery.library.sampleFolders"))
+                JadeSectionHeader(text("gallery.library.sampleFolders"), showsRule: true)
                 ForEach(directories, id: \.self) { directory in
                     JadeSelectableRow(directory, selected: directory == pending, height: 35) {
                         pending = directory
-                    } leading: { JadeIcon(name: .files, size: 22, style: .duoJade) }
+                    } leading: { JadeIcon(name: .folderOpen, size: 20, style: .duoJade) }
                 }
                 HStack {
                     Spacer()
-                    JadePill(text("component.action.cancel")) { isChoosing = false }
+                    JadePill(text("component.action.cancel"), height: 32) { isChoosing = false }
                         .keyboardShortcut(.cancelAction)
-                    JadePill(text("gallery.library.choose"), emphasis: .prominent) {
+                    JadePill(text("gallery.library.choose"), emphasis: .prominent, height: 32) {
                         selection = pending
                         unavailable = false
                         isChoosing = false
@@ -43,7 +43,9 @@ struct GalleryFileLocationExample: View {
                 }
             }
             .padding(20)
-            .frame(minWidth: 315)
+            .frame(minWidth: 320)
+            .foregroundStyle(JadePalette.ink)
+            .background(JadePalette.milky)
         }
     }
 }
@@ -88,7 +90,7 @@ struct GalleryBatchBarExample: View {
                         if allPinned { pinned.subtract(selection) } else { pinned.formUnion(selection) }
                     }
                 ],
-                additionalMenu: BatchActionMenu(title: text("gallery.library.merge"), systemIcon: .clipboardPaste, choices: [
+                additionalMenu: BatchActionMenu(title: text("gallery.library.merge"), jadeIcon: .merge, choices: [
                     BatchActionItem(id: "lines", title: text("gallery.library.lines"), systemIcon: .clipboardCopy,
                                     isEnabled: selection.count > 1) { merge(separator: "\n") },
                     BatchActionItem(id: "commas", title: text("gallery.library.commas"), systemIcon: .clipboardCopy,

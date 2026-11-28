@@ -395,14 +395,13 @@ private struct CapturePreviewCardView: View {
 
                 Spacer()
 
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(WeaveColorToken.textSecondary.color)
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
-                .accessibilityLabel(localize("component.action.cancel"))
+                JadeIconButton(
+                    icon: .xmark,
+                    title: localize("component.action.cancel"),
+                    size: 26,
+                    standAlone: false,
+                    action: onDismiss
+                )
             }
 
             Image(nsImage: previewImage)

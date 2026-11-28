@@ -5,6 +5,10 @@ public struct IslandContext: Sendable, Equatable {
     public var state: IslandDisplayState
     public var isDragMagnetActive: Bool
     public var isDropHovered: Bool
+    /// Active expanded compartment (`hub` / `shelf` / `activity`). Preserved orthogonally across sessions.
+    public var activeCompartment: IslandCompartment
+    /// Highlighted drop zone during SIG-05 Dual-Zone Drop Dock (`desk` vs `weft`).
+    public var hoveredDropZone: IslandDropZone?
     /// Background tasks remain strictly orthogonal to visual presentation state; Escape never cancels them.
     public var activeTasks: Int
     /// Monotonic token invalidating stale async hover/hold callbacks.
@@ -19,6 +23,8 @@ public struct IslandContext: Sendable, Equatable {
         state: IslandDisplayState = .dormant,
         isDragMagnetActive: Bool = false,
         isDropHovered: Bool = false,
+        activeCompartment: IslandCompartment = .hub,
+        hoveredDropZone: IslandDropZone? = nil,
         activeTasks: Int = 0,
         generation: UInt64 = 0,
         holdsKey: Bool = false,
@@ -29,6 +35,8 @@ public struct IslandContext: Sendable, Equatable {
         self.state = state
         self.isDragMagnetActive = isDragMagnetActive
         self.isDropHovered = isDropHovered
+        self.activeCompartment = activeCompartment
+        self.hoveredDropZone = hoveredDropZone
         self.activeTasks = max(0, activeTasks)
         self.generation = generation
         self.holdsKey = holdsKey
@@ -45,6 +53,7 @@ public enum IslandEvent: Sendable, Equatable {
     case toggleInvoked
     case clickedIsland
     case expandRequested
+    case compartmentSelected(IslandCompartment)
     case firstCharacterTyped
     case escapePressed
     case outsideClicked
@@ -52,6 +61,7 @@ public enum IslandEvent: Sendable, Equatable {
     case dragApproached
     case dragRetreated
     case dragHoverChanged(Bool)
+    case dropZoneChanged(IslandDropZone?)
     case dragDropped(fileCount: Int, summary: String)
     case dragEnded
     case deliberateCollect(summary: String)
@@ -89,6 +99,7 @@ public enum IslandStateMachine {
             context.state = .dormant
             context.isDragMagnetActive = false
             context.isDropHovered = false
+            context.hoveredDropZone = nil
             context.holdsKey = false
             context.errorMessage = nil
             context.resultSummary = nil
@@ -176,6 +187,15 @@ public enum IslandStateMachine {
                 effects.append(.triggerInkBloom)
             }
 
+        case .compartmentSelected(let compartment):
+            context.activeCompartment = compartment
+            if context.state != .expanded && context.state != .error {
+                bumpGeneration()
+                context.state = .expanded
+                context.holdsKey = true
+                effects.append(.triggerInkBloom)
+            }
+
         case .firstCharacterTyped:
             // SIG-03: typing the first visible character from keyboard-active compact view expands to show results.
             if context.state == .compact && context.holdsKey {
@@ -220,11 +240,20 @@ public enum IslandStateMachine {
             context.isDropHovered = hovered
             if hovered {
                 bumpGeneration()
+            } else {
+                context.hoveredDropZone = nil
+            }
+
+        case .dropZoneChanged(let zone):
+            context.hoveredDropZone = zone
+            if zone != nil {
+                context.isDropHovered = true
             }
 
         case .dragRetreated:
             context.isDragMagnetActive = false
             context.isDropHovered = false
+            context.hoveredDropZone = nil
             if context.state == .awake && !context.pointerInside {
                 collapseToDormant(releaseKey: false)
             }
@@ -234,6 +263,7 @@ public enum IslandStateMachine {
             bumpGeneration()
             context.isDragMagnetActive = false
             context.isDropHovered = false
+            context.hoveredDropZone = nil
             context.holdsKey = false
             context.state = .result
             context.resultSummary = summary
@@ -245,6 +275,7 @@ public enum IslandStateMachine {
             let wasMagnet = context.isDragMagnetActive
             context.isDragMagnetActive = false
             context.isDropHovered = false
+            context.hoveredDropZone = nil
             if wasMagnet && context.state == .awake && !context.pointerInside {
                 collapseToDormant(releaseKey: false)
             }

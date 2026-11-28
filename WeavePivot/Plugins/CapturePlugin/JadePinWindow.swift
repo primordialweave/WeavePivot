@@ -198,8 +198,7 @@ private struct JadePinnedContentView: View {
                             .foregroundStyle(JadePalette.ink)
                             .lineLimit(1)
                             .padding(.trailing, 54)
-                        Divider()
-                            .overlay(JadePalette.divider.opacity(0.18))
+                        JadeDivider(opacity: 0.16)
                         ScrollView {
                             Text(bodyText)
                                 .font(JadeTypography.code)
@@ -227,35 +226,50 @@ private struct JadePinnedContentView: View {
                             onCopy(bodyText)
                             copied = true
                         } label: {
-                            Image(systemName: copied ? "checkmark" : "document.on.document")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(Color.white)
-                                .frame(width: 24, height: 24)
-                                .background(Color.black.opacity(0.62), in: Circle())
+                            JadeIcon(
+                                name: copied ? .check : .copy,
+                                size: 13,
+                                style: .engraved,
+                                monochromeColor: .white
+                            )
+                            .frame(width: 24, height: 24)
+                            .background(JadePalette.deep.opacity(0.76), in: Circle())
+                            .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 0.7))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(JadePressableStyle(scale: 0.92))
+                        .jadeTooltip(copied ? "✓" : "Copy", icon: copied ? .check : .copy)
                     }
 
                     Button {
                         passThrough.toggle()
                         onToggleClickThrough()
                     } label: {
-                        Image(systemName: (passThrough || isClickThrough()) ? "hand.raised.slash.fill" : "pin.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color.white)
-                            .frame(width: 24, height: 24)
-                            .background(Color.black.opacity(0.62), in: Circle())
+                        JadeIcon(
+                            name: (passThrough || isClickThrough()) ? .shield : .pinFilled,
+                            size: 13,
+                            style: .engraved,
+                            monochromeColor: .white
+                        )
+                        .frame(width: 24, height: 24)
+                        .background(JadePalette.deep.opacity(0.76), in: Circle())
+                        .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 0.7))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(JadePressableStyle(scale: 0.92))
+                    .jadeTooltip((passThrough || isClickThrough()) ? "Pass-through" : "Pin", icon: (passThrough || isClickThrough()) ? .shield : .pinFilled)
 
                     Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(Color.white)
-                            .frame(width: 24, height: 24)
-                            .background(Color.black.opacity(0.62), in: Circle())
+                        JadeIcon(
+                            name: .xmark,
+                            size: 12,
+                            style: .engraved,
+                            monochromeColor: .white
+                        )
+                        .frame(width: 24, height: 24)
+                        .background(JadePalette.deep.opacity(0.76), in: Circle())
+                        .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 0.7))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(JadePressableStyle(scale: 0.92))
+                    .jadeTooltip("Close", icon: .xmark)
                 }
                 .padding(8)
             }

@@ -18,6 +18,150 @@ public enum IslandDisplayState: String, CaseIterable, Sendable, Equatable {
     }
 }
 
+/// Compartments inside expanded Weave Island (`WEAVE_ISLAND_SPEC` section 3.5).
+public enum IslandCompartment: String, CaseIterable, Sendable, Equatable, Identifiable {
+    /// Quick command launchpad (Clipboard, Capture, Paste to Desk, Hub, Mist).
+    case hub
+    /// Horizontal recent staging shelf with rich previews & outbound drag-and-drop.
+    case shelf
+    /// Live background tasks & Paste Queue controls (auto-badged when active).
+    case activity
+
+    public var id: String { rawValue }
+}
+
+/// Drop target zones during SIG-05 Dual-Zone Drop Dock (`WEAVE_ISLAND_SPEC` section 6.5).
+public enum IslandDropZone: String, CaseIterable, Sendable, Equatable {
+    /// Left 60%: Stage non-destructively onto Weave Desk (`收入织台`).
+    case desk
+    /// Right 40%: Hang directly onto Golden Weft (`挂上金纬`).
+    case weft
+}
+
+/// Pure gesture recognizer for two-finger horizontal swipe compartment switching on `IslandPanel`.
+/// Ignores momentum inertia, locks axis after 6 pt movement, yields to vertical/horizontal scroll views,
+/// and triggers at most one compartment step per trackpad gesture.
+public struct IslandSwipeCompartmentRecognizer: Sendable, Equatable {
+    public enum AxisLock: Sendable, Equatable {
+        case undecided
+        case horizontalSwitch
+        case passThrough
+    }
+
+    public private(set) var axisLock: AxisLock = .undecided
+    public private(set) var accumX: CGFloat = 0
+    public private(set) var accumY: CGFloat = 0
+    public private(set) var consumed = false
+
+    public static let axisLockThreshold: CGFloat = 6
+    public static let switchTriggerThreshold: CGFloat = 36
+
+    public init() {}
+
+    public struct EventSample: Sendable, Equatable {
+        public let isBeganOrMayBegin: Bool
+        public let isEndedOrCancelled: Bool
+        public let isMomentum: Bool
+        public let hasPreciseDeltas: Bool
+        public let deltaX: CGFloat
+        public let deltaY: CGFloat
+        public let isDirectionInverted: Bool
+        public let isInsideHorizontalScrollable: Bool
+
+        public init(
+            isBeganOrMayBegin: Bool = false,
+            isEndedOrCancelled: Bool = false,
+            isMomentum: Bool = false,
+            hasPreciseDeltas: Bool = true,
+            deltaX: CGFloat = 0,
+            deltaY: CGFloat = 0,
+            isDirectionInverted: Bool = true,
+            isInsideHorizontalScrollable: Bool = false
+        ) {
+            self.isBeganOrMayBegin = isBeganOrMayBegin
+            self.isEndedOrCancelled = isEndedOrCancelled
+            self.isMomentum = isMomentum
+            self.hasPreciseDeltas = hasPreciseDeltas
+            self.deltaX = deltaX
+            self.deltaY = deltaY
+            self.isDirectionInverted = isDirectionInverted
+            self.isInsideHorizontalScrollable = isInsideHorizontalScrollable
+        }
+    }
+
+    public enum Action: Sendable, Equatable {
+        /// Forward the event normally to `super.sendEvent`.
+        case passThrough
+        /// Swallow the event while tracking a locked horizontal swipe.
+        case swallow
+        /// Trigger a compartment shift (`+1` next, `-1` previous) and swallow the event.
+        case switchCompartment(Int)
+    }
+
+    public mutating func reset() {
+        axisLock = .undecided
+        accumX = 0
+        accumY = 0
+        consumed = false
+    }
+
+    public mutating func process(_ sample: EventSample) -> Action {
+        if sample.isMomentum {
+            // Never double-switch on trackpad inertia.
+            return axisLock == .horizontalSwitch ? .swallow : .passThrough
+        }
+
+        if sample.isBeganOrMayBegin {
+            reset()
+            if !sample.hasPreciseDeltas || sample.isInsideHorizontalScrollable {
+                axisLock = .passThrough
+                return .passThrough
+            }
+        }
+
+        if sample.isEndedOrCancelled {
+            let wasHorizontal = axisLock == .horizontalSwitch
+            reset()
+            return wasHorizontal ? .swallow : .passThrough
+        }
+
+        guard sample.hasPreciseDeltas else {
+            return .passThrough
+        }
+
+        if axisLock == .passThrough {
+            return .passThrough
+        }
+
+        if consumed {
+            return axisLock == .horizontalSwitch ? .swallow : .passThrough
+        }
+
+        accumX += sample.deltaX
+        accumY += sample.deltaY
+
+        if axisLock == .undecided {
+            if hypot(accumX, accumY) < Self.axisLockThreshold {
+                return .passThrough
+            }
+            if abs(accumY) * 1.4 >= abs(accumX) {
+                axisLock = .passThrough
+                return .passThrough
+            }
+            axisLock = .horizontalSwitch
+        }
+
+        if abs(accumX) >= Self.switchTriggerThreshold {
+            consumed = true
+            let rawStep = accumX < 0 ? 1 : -1
+            let direction = sample.isDirectionInverted ? rawStep : -rawStep
+            return .switchCompartment(direction)
+        }
+
+        return .swallow
+    }
+}
+
 /// How the island anchors to a display's top edge (ADR-004).
 public enum IslandFusionMode: String, Sendable, Equatable {
     case notchFused
@@ -112,11 +256,21 @@ public struct IslandSizeSpec: Sendable, Equatable {
     public static func spec(
         for state: IslandDisplayState,
         gapWidth: CGFloat,
-        mode: IslandFusionMode
+        mode: IslandFusionMode,
+        isDragMagnetActive: Bool = false,
+        hasLiveDormantWings: Bool = false
     ) -> IslandSizeSpec {
         let notchEar = mode == .notchFused ? IslandLayoutEngine.earRadius : 0
         switch state {
         case .dormant:
+            if hasLiveDormantWings {
+                return IslandSizeSpec(
+                    width: mode == .notchFused ? max(gapWidth + 104, 290) : 176,
+                    belowNeckHeight: 0,
+                    earRadius: mode == .notchFused ? 8 : 0,
+                    bottomRadius: 12
+                )
+            }
             return IslandSizeSpec(
                 width: mode == .notchFused ? gapWidth : 120,
                 belowNeckHeight: 0,
@@ -124,25 +278,33 @@ public struct IslandSizeSpec: Sendable, Equatable {
                 bottomRadius: 10
             )
         case .awake:
+            if isDragMagnetActive {
+                return IslandSizeSpec(
+                    width: 468,
+                    belowNeckHeight: mode == .notchFused ? 96 : 104,
+                    earRadius: notchEar,
+                    bottomRadius: 20
+                )
+            }
             return IslandSizeSpec(
-                width: mode == .notchFused ? gapWidth + 56 : 196,
+                width: mode == .notchFused ? max(gapWidth + 104, 290) : 196,
                 belowNeckHeight: mode == .notchFused ? 6 : 28,
                 earRadius: mode == .notchFused ? 8 : 0,
                 bottomRadius: 14
             )
         case .compact:
             return IslandSizeSpec(
-                width: 460,
-                belowNeckHeight: 38,
+                width: 488,
+                belowNeckHeight: 46,
                 earRadius: notchEar,
                 bottomRadius: 18
             )
         case .result:
             return IslandSizeSpec(
-                width: 450,
-                belowNeckHeight: 16,
+                width: 468,
+                belowNeckHeight: 46,
                 earRadius: notchEar,
-                bottomRadius: 16
+                bottomRadius: 18
             )
         case .expanded:
             return IslandSizeSpec(
@@ -231,6 +393,43 @@ public struct IslandLayout: Sendable, Equatable {
         )
     }
 
+    /// Split boundary between left Desk zone (60%) and right Weft zone (40%) in canvas-local X.
+    public var dropDockSplitX: CGFloat {
+        islandRect.minX + islandRect.width * 0.60
+    }
+
+    /// Resolves which Dual-Zone Drop Dock partition an AppKit bottom-left window point falls in,
+    /// using a `+/- 6 pt` horizontal hysteresis deadband around `dropDockSplitX` to prevent flicker.
+    public func dropZone(
+        atWindowPoint windowPoint: CGPoint,
+        panelHeight: CGFloat? = nil,
+        previousZone: IslandDropZone? = nil
+    ) -> IslandDropZone? {
+        guard windowPoint.x.isFinite, windowPoint.y.isFinite else { return nil }
+        let height = panelHeight ?? panelFrame.height
+        guard height > 0 else { return nil }
+        let canvasPoint = CGPoint(x: windowPoint.x, y: height - windowPoint.y)
+        let hitZone = islandRect.insetBy(dx: -10, dy: -8)
+        guard hitZone.contains(canvasPoint) else { return nil }
+        let splitX = dropDockSplitX
+        let hysteresis: CGFloat = 6
+        if let previousZone {
+            switch previousZone {
+            case .desk:
+                return canvasPoint.x > splitX + hysteresis ? .weft : .desk
+            case .weft:
+                return canvasPoint.x < splitX - hysteresis ? .desk : .weft
+            }
+        }
+        return canvasPoint.x >= splitX ? .weft : .desk
+    }
+
+    /// Whether an AppKit screen-space point is inside the visible island silhouette (including ears).
+    public func containsInteractivePoint(_ screenPoint: CGPoint) -> Bool {
+        guard screenPoint.x.isFinite, screenPoint.y.isFinite else { return false }
+        return islandScreenRect.insetBy(dx: -earRadius, dy: -2).contains(screenPoint)
+    }
+
     public func containsInHoverZone(_ point: CGPoint, currentlyInside: Bool) -> Bool {
         guard point.x.isFinite, point.y.isFinite else { return false }
         if state == .dormant {
@@ -284,7 +483,9 @@ public enum IslandLayoutEngine {
     public static func layout(
         state: IslandDisplayState,
         on screen: IslandScreenTop,
-        forceDetached: Bool = false
+        forceDetached: Bool = false,
+        isDragMagnetActive: Bool = false,
+        hasLiveDormantWings: Bool = false
     ) -> IslandLayout? {
         guard screen.isUsable else { return nil }
         let usableGap = forceDetached ? nil : screen.usableNotchGap
@@ -318,7 +519,9 @@ public enum IslandLayoutEngine {
         let spec = IslandSizeSpec.spec(
             for: state,
             gapWidth: usableGap?.width ?? 120,
-            mode: mode
+            mode: mode,
+            isDragMagnetActive: isDragMagnetActive,
+            hasLiveDormantWings: hasLiveDormantWings
         )
         let islandWidth = min(spec.width, maxBodyWidth, canvasWidth - 2 * earRadius)
         let islandHeight: CGFloat

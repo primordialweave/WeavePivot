@@ -76,7 +76,7 @@ public struct WeaveKeycapBadge: View {
     }
 }
 
-/// Capsule actions use solid surfaces by default. Floating toolbars can opt into Liquid Glass.
+/// Capsule actions sculpted in the Liquid Celadon Jade stone system (`primary` / `secondary` / `quiet` / `destructive`).
 public struct JadeButton: View {
     public enum Variant: Sendable, CaseIterable {
         case primary
@@ -100,6 +100,7 @@ public struct JadeButton: View {
 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
     @State private var isHovering = false
 
     public init(
@@ -120,33 +121,43 @@ public struct JadeButton: View {
         self.action = action
     }
 
+    private var isSolidCabochon: Bool {
+        (variant == .primary && surfaceStyle == .solid) || variant == .destructive
+    }
+
     public var body: some View {
         Button(action: action) {
             styledLabel {
                 HStack(spacing: 6) {
                     if isLoading {
-                        ProgressView()
-                            .controlSize(.small)
+                        JadeSpinner(size: 13.5, lineWidth: 1.8, tint: foregroundColor)
                     } else if let systemIcon {
-                        WeaveIcons.system(systemIcon)
-                            .font(.system(size: 12.5, weight: variant == .primary ? .semibold : .medium))
+                        JadeIcon(
+                            name: systemIcon.jadeIcon,
+                            size: 16.5,
+                            style: isSolidCabochon ? .engraved : .duoJade,
+                            material: variant == .destructive ? .cinnabarRed : accentMaterial,
+                            monochromeColor: isSolidCabochon ? foregroundColor : nil,
+                            active: isHovering && isEnabled
+                        )
                     }
                     if !title.isEmpty {
                         Text(title)
-                            .font(WeaveTypography.caption.font.weight(variant == .primary ? .semibold : .medium))
+                            .font(.system(size: 14.5, weight: isSolidCabochon ? .semibold : .medium))
                             .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     if let shortcutHint, !shortcutHint.isEmpty {
                         WeaveKeycapBadge(shortcutHint, tone: shortcutTone)
                     }
                 }
                 .foregroundStyle(foregroundColor)
-                .padding(.horizontal, title.isEmpty ? 9 : 13)
-                .frame(minWidth: 30, minHeight: 32)
+                .padding(.horizontal, title.isEmpty ? 10 : 14)
+                .frame(minWidth: 32, minHeight: 34)
                 .opacity(isEnabled && !isLoading ? 1 : 0.48)
             }
         }
-        .buttonStyle(WeavePressableButtonStyle())
+        .buttonStyle(JadePressableStyle(scale: 0.97))
         .onHover { hovering in
             guard isEnabled else {
                 isHovering = false
@@ -166,13 +177,13 @@ public struct JadeButton: View {
     private var foregroundColor: Color {
         switch variant {
         case .primary:
-            surfaceStyle == .solid ? WeaveColorToken.surfaceCanvas.color : Color.primary
+            surfaceStyle == .solid ? accentMaterial.spec.foreground : JadePalette.ink
         case .secondary:
-            Color.primary
+            JadePalette.ink
         case .quiet:
-            isHovering && isEnabled ? Color.primary : Color.secondary
+            isHovering && isEnabled ? JadePalette.ink : JadePalette.secondaryInk
         case .destructive:
-            isEnabled ? WeaveColorToken.accentSeal.color : Color.secondary
+            JadeMaterial.cinnabarRed.spec.foreground
         }
     }
 
@@ -188,27 +199,66 @@ public struct JadeButton: View {
 
         if variant == .quiet {
             label()
-                .background(highlighted ? Color.primary.opacity(0.07) : .clear, in: shape)
+                .background(
+                    highlighted ? accentMaterial.softSelectionSpec.crown.opacity(0.65) : .clear,
+                    in: shape
+                )
+                .overlay {
+                    shape.strokeBorder(
+                        highlighted ? accentMaterial.softSelectionSpec.deepEdge.opacity(0.28) : .clear,
+                        lineWidth: 0.85
+                    )
+                    .allowsHitTesting(false)
+                }
+                .contentShape(shape)
+        } else if variant == .destructive {
+            label()
+                .background {
+                    JadeStoneSurface(
+                        shape: shape,
+                        material: .cinnabarRed,
+                        hovered: highlighted,
+                        elevation: 0.92
+                    )
+                }
                 .contentShape(shape)
         } else if surfaceStyle == .glass {
             label()
-                .weaveGlassSurface(in: shape, tinted: variant == .primary, interactive: true)
+                .nativeJadeGlass(
+                    in: shape,
+                    tint: variant == .primary
+                        ? accentMaterial.softSelectionSpec.crown.opacity(0.55)
+                        : JadePalette.milky.opacity(0.55),
+                    interactive: true
+                )
         } else if variant == .primary {
             label()
-                .background(WeaveColorToken.jadeDeep.color.opacity(highlighted ? 0.88 : 1), in: shape)
+                .background {
+                    JadeStoneSurface(
+                        shape: shape,
+                        material: accentMaterial,
+                        hovered: highlighted,
+                        elevation: 1.0
+                    )
+                }
+                .contentShape(shape)
         } else {
             label()
-                .background(
-                    highlighted ? WeaveColorToken.surfacePanelSubtle.color : WeaveColorToken.surfaceCard.color,
-                    in: shape
-                )
-                .overlay(shape.strokeBorder(WeaveColorToken.borderSoft.color, lineWidth: 1).allowsHitTesting(false))
+                .background {
+                    JadeStoneSurface(
+                        shape: shape,
+                        material: .muttonFatWhite,
+                        hovered: highlighted,
+                        elevation: 0.78
+                    )
+                }
+                .contentShape(shape)
         }
     }
 }
 
 /// Dual-encoded semantic status badge (DESIGN_SYSTEM.md section 8, item 9).
-/// Never communicates status by colour alone: every kind pairs a verified SF Symbol with text.
+/// Never communicates status by colour alone: every kind pairs a distinct Jade icon with text.
 public struct StatusBadge: View {
     public enum Kind: String, CaseIterable, Sendable {
         case running
@@ -253,7 +303,32 @@ public struct StatusBadge: View {
             case .info: .stateInfo
             }
         }
+
+        var jadeIcon: JadeIconName {
+            switch self {
+            case .running: .play
+            case .paused: .pause
+            case .succeeded: .checkCircle
+            case .warning: .warning
+            case .error: .errorCircle
+            case .missingSource: .missingFile
+            case .info: .info
+            }
+        }
+
+        var jadeMaterial: JadeMaterial {
+            switch self {
+            case .running, .succeeded: .imperialEmerald
+            case .paused, .warning, .missingSource: .amberHoney
+            case .error: .cinnabarRed
+            case .info: .blueWater
+            }
+        }
     }
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
 
     private let kind: Kind
     private let text: String
@@ -264,18 +339,26 @@ public struct StatusBadge: View {
     }
 
     public var body: some View {
+        let flat = forceOpaqueFallback || reduceTransparency || contrast == .increased
+        let soft = kind.jadeMaterial.softSelectionSpec
         HStack(spacing: 5) {
-            WeaveIcons.system(kind.symbolName, fallback: kind.fallbackSymbolName)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(kind == .info ? Color.secondary : kind.colorToken.color)
+            JadeIcon(name: kind.jadeIcon, size: 15, style: .relief, material: kind.jadeMaterial)
             Text(text)
-                .font(WeaveTypography.compactLabel.monospacedDigitFont)
-                .foregroundStyle(Color.secondary)
+                .font(JadeTypography.micro.monospacedDigit())
+                .foregroundStyle(soft.foreground)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 3.5)
-        .weaveGlassSurface(in: Capsule(), tinted: false, interactive: false)
+        .padding(.leading, 7)
+        .padding(.trailing, 9.5)
+        .padding(.vertical, 4)
+        .background(
+            Capsule().fill(flat ? soft.crown : soft.crown.opacity(0.88))
+        )
+        .overlay {
+            Capsule()
+                .strokeBorder(kind.jadeMaterial.spec.body.opacity(flat ? 0.55 : 0.28), lineWidth: 0.9)
+                .allowsHitTesting(false)
+        }
         .accessibilityElement(children: .combine)
     }
 }
@@ -353,6 +436,7 @@ public struct FilterChipBar<ID: Hashable & Sendable>: View {
                     }
                 }
                 .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.96))
+                .focusEffectDisabled()
                 .onHover { hoveredID = $0 ? item.id : (hoveredID == item.id ? nil : hoveredID) }
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }

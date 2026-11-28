@@ -12,9 +12,9 @@ enum JadeIconStyle: String, CaseIterable, Sendable {
     case engraved
 }
 
-/// Complete semantic catalog of 91 custom animated Liquid-Glass Jade icons with traditional Chinese motifs.
+/// Complete semantic catalog of 122 custom animated Liquid-Glass Jade icons with traditional Chinese motifs.
 enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
-    // MARK: - Core Navigation & Workspace Modules (7 Pillars + Brand)
+    // MARK: - Core Navigation & Workspace Modules (12)
     case brand
     case desk
     case flow
@@ -23,8 +23,12 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case files
     case toolbox
     case settings
+    case plugins
+    case designSystem
+    case workspaceProfiles
+    case mistVeil
 
-    // MARK: - Window Toolbar & Common Actions
+    // MARK: - Window Toolbar & Common Actions (42)
     case bell
     case help
     case profile
@@ -46,19 +50,29 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case trash
     case more
     case plus
+    case minus
+    case xmark
     case check
     case checkCircle
     case play
+    case pause
+    case stop
     case undo
     case redo
     case refresh
     case arrowLeft
     case arrowRight
+    case arrowUp
+    case arrowDown
     case chevronRight
     case chevronDown
     case expand
+    case save
+    case folderOpen
+    case merge
+    case locateFile
 
-    // MARK: - Content Types, Files & Smart Groups
+    // MARK: - Content Types, Files & Smart Groups (22)
     case text
     case image
     case video
@@ -78,8 +92,11 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case flask
     case numberHash
     case sketchGem
+    case mail
+    case missingFile
+    case sourceApp
 
-    // MARK: - Flow, Toolbox & Settings Modules
+    // MARK: - Flow, Toolbox & Settings Modules (37)
     case ocr
     case textClean
     case convert
@@ -94,15 +111,29 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case power
     case command
     case bolt
+    case queue
+    case presets
+    case actualSize
     case sliders
     case layoutSplit
     case cloudSync
     case shield
     case info
+    case warning
+    case errorCircle
+    case permissionKey
     case globe
     case sunHorizon
     case bookmark
     case laptop
+    case componentBlock
+    case designTokens
+    case iconAtlas
+    case lightbulbHint
+    case feedbackWave
+    case overlayLayers
+    case scenarioStage
+    case formLab
 
     // MARK: - Screenshot Editor Annotation Tools
     case cursor
@@ -130,20 +161,26 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
 
     var category: Category {
         switch self {
-        case .brand, .desk, .flow, .clipboard, .capture, .files, .toolbox, .settings:
+        case .brand, .desk, .flow, .clipboard, .capture, .files, .toolbox, .settings,
+             .plugins, .designSystem, .workspaceProfiles, .mistVeil:
             return .modules
         case .bell, .help, .profile, .search, .eye, .sortFilter, .sortOrder, .grid, .list, .columns,
              .copy, .moveFolder, .export, .openExternal, .pin, .pinFilled, .star, .starFilled,
-             .trash, .more, .plus, .check, .checkCircle, .play, .undo, .redo, .refresh,
-             .arrowLeft, .arrowRight, .chevronRight, .chevronDown, .expand:
+             .trash, .more, .plus, .minus, .xmark, .check, .checkCircle, .play, .pause, .stop,
+             .undo, .redo, .refresh, .arrowLeft, .arrowRight, .arrowUp, .arrowDown,
+             .chevronRight, .chevronDown, .expand, .save, .folderOpen, .merge, .locateFile:
             return .actions
         case .text, .image, .video, .code, .link, .document, .archive, .unarchive, .tag, .clock,
-             .desktop, .download, .music, .book, .workBag, .palette, .flask, .numberHash, .sketchGem:
+             .desktop, .download, .music, .book, .workBag, .palette, .flask, .numberHash, .sketchGem,
+             .mail, .missingFile, .sourceApp:
             return .content
         case .ocr, .textClean, .convert, .split, .compressImage, .crop, .eyedropper, .jsonBraces,
-             .regexSparkles, .base64, .broom, .power, .command, .bolt, .laptop:
+             .regexSparkles, .base64, .broom, .power, .command, .bolt, .laptop,
+             .queue, .presets, .actualSize:
             return .tools
-        case .sliders, .layoutSplit, .cloudSync, .shield, .info, .globe, .sunHorizon, .bookmark:
+        case .sliders, .layoutSplit, .cloudSync, .shield, .info, .warning, .errorCircle, .permissionKey,
+             .globe, .sunHorizon, .bookmark, .componentBlock, .designTokens, .iconAtlas,
+             .lightbulbHint, .feedbackWave, .overlayLayers, .scenarioStage, .formLab:
             return .settings
         case .cursor, .rectShape, .ovalShape, .arrowDiagonal, .pencil, .stepBadge, .mosaic, .highlighter, .sticker:
             return .editor
@@ -160,6 +197,10 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .files: "文件"
         case .toolbox: "工具箱"
         case .settings: "设置"
+        case .plugins: "插件"
+        case .designSystem: "设计系统"
+        case .workspaceProfiles: "场景织席"
+        case .mistVeil: "雾隐护盾"
         case .bell: "通知"
         case .help: "帮助"
         case .profile: "关于"
@@ -181,17 +222,27 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .trash: "删除"
         case .more: "更多"
         case .plus: "新建"
+        case .minus: "减少"
+        case .xmark: "关闭"
         case .check: "完成"
         case .checkCircle: "确认"
         case .play: "运行"
+        case .pause: "暂停"
+        case .stop: "停止"
         case .undo: "撤销"
         case .redo: "重做"
         case .refresh: "刷新"
         case .arrowLeft: "返回"
         case .arrowRight: "前进"
+        case .arrowUp: "上移"
+        case .arrowDown: "下移"
         case .chevronRight: "进入"
         case .chevronDown: "展开"
         case .expand: "放大"
+        case .save: "保存"
+        case .folderOpen: "打开目录"
+        case .merge: "合并"
+        case .locateFile: "重新定位"
         case .text: "文本"
         case .image: "图片"
         case .video: "视频"
@@ -210,7 +261,10 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .palette: "外观"
         case .flask: "科研"
         case .numberHash: "计数"
-        case .sketchGem: "设计稿"
+        case .sketchGem: "材质"
+        case .mail: "邮件"
+        case .missingFile: "源文件缺失"
+        case .sourceApp: "来源应用"
         case .ocr: "OCR"
         case .textClean: "清洗"
         case .convert: "转换"
@@ -225,15 +279,29 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .power: "启动项"
         case .command: "快捷键"
         case .bolt: "快捷"
+        case .queue: "粘贴队列"
+        case .presets: "预设中心"
+        case .actualSize: "原寸比例"
         case .sliders: "参数"
         case .layoutSplit: "对比"
         case .cloudSync: "同步"
         case .shield: "隐私"
         case .info: "信息"
+        case .warning: "警告"
+        case .errorCircle: "错误"
+        case .permissionKey: "系统授权"
         case .globe: "语言"
         case .sunHorizon: "深浅色"
         case .bookmark: "书签"
         case .laptop: "办公"
+        case .componentBlock: "组件"
+        case .designTokens: "设计令牌"
+        case .iconAtlas: "图标图鉴"
+        case .lightbulbHint: "提示"
+        case .feedbackWave: "反馈"
+        case .overlayLayers: "弹窗浮层"
+        case .scenarioStage: "场景组合"
+        case .formLab: "表单预览"
         case .cursor: "选择"
         case .rectShape: "矩形"
         case .ovalShape: "椭圆"
@@ -257,6 +325,10 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .files: "青玉书匣卷夹 · 悬停启扉"
         case .toolbox: "百宝青玉匣 · 悬停掀盖"
         case .settings: "宋式梅花玉璧 · 悬停旋璧"
+        case .plugins: "榫卯玉件 · 悬停契合"
+        case .designSystem: "规矩玉尺 · 悬停度量"
+        case .workspaceProfiles: "织席玉盘 · 悬停换席"
+        case .mistVeil: "云雾玉屏 · 悬停掩雾"
         case .bell: "青玉编钟 · 悬停轻摆"
         case .help: "玉璧问津 · 悬停轻跃"
         case .profile: "玉佩人影 · 悬停昂首"
@@ -276,13 +348,21 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .trash: "青玉鼎簏 · 悬停掀盖"
         case .more: "三珠玉串 · 悬停涌动"
         case .plus: "玉印加号 · 悬停旋展"
+        case .minus: "玉印减号 · 悬停轻收"
+        case .xmark: "交玉轻阖 · 悬停轻旋"
         case .check, .checkCircle: "玉印成钩 · 悬停落笔"
         case .play: "玉圭启行 · 悬停前推"
+        case .pause: "双柱玉停 · 悬停并峙"
+        case .stop: "止步玉印 · 悬停落稳"
         case .undo: "回纹返步 · 悬停回旋"
         case .redo: "回纹进步 · 悬停前旋"
         case .refresh: "双弧玉环 · 悬停半周"
-        case .arrowLeft, .arrowRight, .chevronRight, .chevronDown: "玉镞指路 · 悬停轻移"
+        case .arrowLeft, .arrowRight, .arrowUp, .arrowDown, .chevronRight, .chevronDown: "玉镞指路 · 悬停轻移"
         case .expand: "展卷四方 · 悬停撑展"
+        case .save: "藏玉存卷 · 悬停入匣"
+        case .folderOpen: "启匣选卷 · 悬停展盖"
+        case .merge: "合璧玉扣 · 悬停汇流"
+        case .locateFile: "寻卷玉针 · 悬停定标"
         case .text: "雕版字帖 · 悬停浮字"
         case .image: "青绿山水画 · 悬停展卷"
         case .video: "走马影匣 · 悬停开镜"
@@ -302,6 +382,9 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .flask: "青瓷梅瓶 · 悬停玉液涌泡"
         case .numberHash: "井田玉印 · 悬停紧合"
         case .sketchGem: "琢玉宝钻 · 悬停折光"
+        case .mail: "青玉信笺 · 悬停启封"
+        case .missingFile: "断签残卷 · 悬停微离"
+        case .sourceApp: "玉窗溯源 · 悬停映印"
         case .ocr: "窗棂拓字 · 悬停扫光"
         case .textClean: "玉简理行 · 悬停星拭"
         case .convert: "太极流转 · 悬停旋换"
@@ -316,15 +399,29 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .power: "玉环启枢 · 悬停凝光"
         case .command: "盘长中国结 · 悬停旋结"
         case .bolt: "蜜玉雷纹 · 悬停疾闪"
+        case .queue: "玉简序列 · 悬停递进"
+        case .presets: "织方玉册 · 悬停展方"
+        case .actualSize: "原寸玉尺 · 悬停回正"
         case .sliders: "玉算调珠 · 悬停拨珠"
         case .layoutSplit: "双扉玉窗 · 悬停移扉"
         case .cloudSync: "祥云流转 · 悬停云升"
         case .shield: "玉盾护符 · 悬停落印"
         case .info: "玉璧铭文 · 悬停浮珠"
+        case .warning: "悬钟玉警 · 悬停微震"
+        case .errorCircle: "朱砂止印 · 悬停微颤"
+        case .permissionKey: "玉钥启权 · 悬停转钥"
         case .globe: "浑仪玉球 · 悬停经纬旋"
         case .sunHorizon: "山岚旭日 · 悬停初升"
         case .bookmark: "朱玉流苏签 · 悬停垂穗"
         case .laptop: "折屏玉案 · 悬停展屏"
+        case .componentBlock: "玉积构件 · 悬停拼合"
+        case .designTokens: "玉律色阶 · 悬停展阶"
+        case .iconAtlas: "百印玉谱 · 悬停亮印"
+        case .lightbulbHint: "灵犀玉灯 · 悬停生辉"
+        case .feedbackWave: "玉磬回响 · 悬停传声"
+        case .overlayLayers: "重阁玉窗 · 悬停浮窗"
+        case .scenarioStage: "百戏玉台 · 悬停启幕"
+        case .formLab: "玉笺联览 · 悬停试调"
         case .cursor: "玉羽指针 · 悬停点落"
         case .rectShape: "雕窗方框 · 悬停显点"
         case .ovalShape: "玉环椭镜 · 悬停倾光"
@@ -341,15 +438,17 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     /// the workspace's active `jadeAccentMaterial`.
     var semanticMaterial: JadeMaterial? {
         switch self {
-        case .link, .image, .video, .cloudSync, .desktop, .globe, .eyedropper, .download:
+        case .link, .image, .video, .cloudSync, .desktop, .globe, .eyedropper, .download,
+             .mail, .locateFile, .iconAtlas:
             return .blueWater
-        case .archive, .unarchive, .starFilled, .bolt, .sketchGem, .highlighter, .sunHorizon, .bell:
+        case .archive, .unarchive, .starFilled, .bolt, .sketchGem, .highlighter, .sunHorizon, .bell,
+             .pause, .warning, .missingFile, .permissionKey, .queue, .lightbulbHint:
             return .amberHoney
-        case .palette, .music, .sticker:
+        case .palette, .music, .sticker, .designTokens:
             return .roseHibiscus
-        case .code, .jsonBraces, .regexSparkles, .base64, .flask:
+        case .code, .jsonBraces, .regexSparkles, .base64, .flask, .presets:
             return .lavenderViolet
-        case .bookmark, .pinFilled:
+        case .bookmark, .pinFilled, .stop, .errorCircle:
             return .cinnabarRed
         default:
             return nil
@@ -389,17 +488,31 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case "trash": .trash
         case "ellipsis": .more
         case "plus": .plus
+        case "minus": .minus
+        case "xmark", "xmark.circle", "xmark.circle.fill": .xmark
         case "checkmark": .check
         case "checkmark.circle": .checkCircle
         case "play.fill": .play
+        case "pause.fill", "pause", "pause.circle": .pause
+        case "list.number": .queue
+        case "stop.fill", "stop": .stop
         case "arrow.uturn.backward": .undo
         case "arrow.uturn.forward": .redo
         case "arrow.clockwise": .refresh
         case "arrow.left": .arrowLeft
         case "arrow.right": .arrowRight
+        case "arrow.up": .arrowUp
+        case "arrow.down": .arrowDown
         case "chevron.right": .chevronRight
         case "chevron.down": .chevronDown
         case "arrow.up.left.and.arrow.down.right": .expand
+        case "envelope", "envelope.fill": .mail
+        case "exclamationmark.triangle", "exclamationmark.triangle.fill": .warning
+        case "xmark.octagon", "xmark.octagon.fill", "exclamationmark.circle": .errorCircle
+        case "key", "key.fill": .permissionKey
+        case "puzzlepiece", "puzzlepiece.extension": .plugins
+        case "lightbulb": .lightbulbHint
+        case "rectangle.stack": .overlayLayers
         case "t.square", "textformat": .text
         case "photo": .image
         case "play.rectangle", "video": .video
