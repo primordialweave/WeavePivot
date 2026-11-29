@@ -1,7 +1,7 @@
 # 织枢 WeavePivot V2.0 — 模块化高保真界面原型库
 
-> **版本**：V2.0 正式定稿配套原型 · **更新时间**：2026-11-18 · **目标系统**：macOS 26.0+（Liquid Celadon Glass 液态青玉设计体系）
-> **性质声明**：本目录下的 PNG 与 HTML 为**设计规格与交互对照原型（Design Prototypes）**，由本地确定性渲染管线结合品牌 V2、Batch 01 图标/纹样、Batch 02 留白背景及 macOS 原生 SF Symbols 生成，供 M2–M7 正式原生 SwiftUI/AppKit 开发对照，**不代表生产客户端已完成运行截图**。
+> **版本**：V2.0 正式定稿配套原型 · **最后校核**：2026-11-29 · **目标系统**：macOS 26.0+（Liquid Celadon Glass 液态青玉设计体系）
+> **性质声明**：本目录下的 PNG 与 HTML 为**设计规格与交互对照原型（Design Prototypes）**，由本地确定性渲染管线结合独立资产、东方纹样、留白背景及 macOS 原生 SF Symbols 生成，供 M2–M8 原生 SwiftUI/AppKit 开发与评审对照，**不代表生产客户端运行截图**。其中品牌图标已在 2026-11-29 升级至 Brand V3（浅瓷青玉四方云结）；`components/` 下另附 2026-11-28 青玉组件扩展提案静态设计板（关联 `docs/design/COMPONENT_EXPANSION_PROPOSAL.md`）。
 
 ---
 

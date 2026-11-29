@@ -27,10 +27,6 @@ struct WeaveWeftView: View {
         host.isSearchActive ? 0 : host.pinnedCount
     }
 
-    private var activeScroll: CGFloat {
-        host.isSearchActive ? 0 : host.scrollOffset
-    }
-
     var body: some View {
         let _ = host.localizationGeneration
         let sizePreset = host.weftSize
@@ -39,7 +35,6 @@ struct WeaveWeftView: View {
 
         GeometryReader { geo in
             let width = max(1, geo.size.width)
-            let visibleCap = WeaveWeftLayout.visibleCapacity(width: width, size: sizePreset)
             let knotX = host.isSearchActive
                 ? nil
                 : WeaveWeftLayout.knotX(
@@ -47,16 +42,16 @@ struct WeaveWeftView: View {
                     totalCount: host.displayedItems.count,
                     width: width,
                     size: sizePreset,
-                    scrollOffset: activeScroll
+                    scrollOffset: host.scrollOffset
                 )
             let scrollBounds = host.isSearchActive
-                ? nil
+                ? 0...width
                 : WeaveWeftLayout.looseScrollBounds(
                     pinnedCount: host.pinnedCount,
                     totalCount: host.displayedItems.count,
                     width: width,
                     size: sizePreset,
-                    scrollOffset: activeScroll
+                    scrollOffset: host.scrollOffset
                 )
 
             ZStack(alignment: .topLeading) {
@@ -85,14 +80,16 @@ struct WeaveWeftView: View {
                         count: host.displayedItems.count,
                         width: width,
                         size: sizePreset,
-                        scrollOffset: activeScroll,
+                        scrollOffset: host.scrollOffset,
                         pinnedCount: activePinnedCount
                     )
                     let ropeY = WeaveWeftLayout.ropeY(x: x, width: width)
                     let cardLeft = x - cardW / 2
                     let cardRight = x + cardW / 2
                     let bounds = index >= activePinnedCount ? scrollBounds : nil
-                    let outOfBounds = bounds.map { cardLeft < $0.lowerBound || cardRight > $0.upperBound } == true
+                    let outOfBounds = bounds.map {
+                        !WeaveWeftLayout.isCardFullyVisible(centerX: x, in: $0, size: sizePreset)
+                    } == true
                     let edgeFade = min(1.0, max(0.0, min(x, width - x) / 86.0))
                     let boundFade: CGFloat = {
                         guard let bounds else { return 1.0 }
@@ -105,16 +102,22 @@ struct WeaveWeftView: View {
                         return 1.0
                     }()
                     let shortcutRank = host.displayedItems.count - index
+                    let effectiveOpacity = Double(edgeFade * boundFade)
+                    let isInteractive = !outOfBounds && effectiveOpacity > 0.08
 
                     WeftHangingCardView(
                         asset: asset,
                         host: host,
                         sizePreset: sizePreset,
-                        shortcutNumber: (1...9).contains(shortcutRank) ? shortcutRank : nil
+                        shortcutNumber: (1...9).contains(shortcutRank) && (!host.isSearchActive || isInteractive)
+                            ? shortcutRank : nil,
+                        isInteractive: isInteractive,
+                        interactiveClipXRange: bounds
                     )
                     .frame(width: cardW, height: cardAreaH - ropeY, alignment: .top)
-                    .opacity(Double(edgeFade * boundFade))
-                    .allowsHitTesting(!outOfBounds)
+                    .opacity(effectiveOpacity)
+                    .allowsHitTesting(isInteractive)
+                    .accessibilityHidden(host.isSearchActive && !isInteractive)
                     .zIndex(index < activePinnedCount ? 2 : 1)
                     .transition(host.reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -36)))
                     .position(
@@ -131,10 +134,10 @@ struct WeaveWeftView: View {
                         .transition(host.reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                 }
 
-                if host.editingAsset != nil {
+                if host.isInlineEditorVisible {
                     inlineEditOverlay(width: width, yOffset: cardAreaH * 0.45)
                         .zIndex(10)
-                        .transition(.opacity)
+                        .transition(.asymmetric(insertion: .opacity, removal: .identity))
                 }
             }
             .animation(host.reduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.80), value: host.displayedItems.map(\.id))
@@ -144,21 +147,10 @@ struct WeaveWeftView: View {
                 host.reduceMotion
                     ? nil
                     : (host.isRevealed
-                        ? .spring(response: 0.38, dampingFraction: 0.82)
-                        : .easeIn(duration: 0.20)),
+                        ? .spring(response: 0.34, dampingFraction: 0.90)
+                        : .easeIn(duration: 0.18)),
                 value: host.isRevealed
             )
-            .onChange(of: visibleCap) { _, _ in
-                let maxOff = WeaveWeftLayout.maxScrollOffset(
-                    count: host.displayedItems.count,
-                    width: width,
-                    size: sizePreset,
-                    pinnedCount: activePinnedCount
-                )
-                if host.scrollOffset > maxOff {
-                    // Clamped cleanly inside host on next reload.
-                }
-            }
         }
         .coordinateSpace(name: "weft-window")
         .onPreferenceChange(WeftCardHitRectsKey.self) { rects in
@@ -172,6 +164,7 @@ struct WeaveWeftView: View {
                 searchFieldFocused = true
             }
         }
+        .environment(\.jadeTooltipActiveAlways, true)
         .environment(\.jadeAccentMaterial, host.accentMaterial)
         .environment(\.colorScheme, .light)
     }
@@ -381,19 +374,21 @@ private struct WeftHangingCardView: View {
     @Bindable var host: WeaveWeftHost
     let sizePreset: WeaveWeftSize
     let shortcutNumber: Int?
+    let isInteractive: Bool
+    let interactiveClipXRange: ClosedRange<CGFloat>?
 
     @State private var swing: Double = 0
     @State private var arrived = false
-    @State private var hovering = false
     @State private var pressing = false
 
+    private var hovering: Bool { host.isRevealed && host.hoveredAssetID == asset.id }
     private var isSelected: Bool { host.selectedIDs.contains(asset.id) }
     private var isCopied: Bool { host.copiedIDs.contains(asset.id) }
     private var isHeld: Bool { host.heldAssetIDs.contains(asset.id) }
     private var isMasked: Bool { host.mistEnabled && !hovering }
 
     private var naturalContentSize: CGSize {
-        if let thumb = host.thumbnailProvider?(asset.id) {
+        if !host.mistEnabled, let thumb = host.thumbnailProvider?(asset.id) {
             return thumb.size
         }
         return CGSize(width: 148, height: 102)
@@ -450,32 +445,63 @@ private struct WeftHangingCardView: View {
                 }
                 .saturation(isHeld ? 0.1 : 1.0)
                 .opacity(isHeld ? 0.34 : 1.0)
+                // Measure card hit rects BEFORE `.scaleEffect(...)` so hover scaling never shifts
+                // the unscaled hit-test baseline on hover enter/exit (exit overhang is handled
+                // deterministically by `expandedHoverExitRect` in `WeaveWeftHost`).
+                .background(
+                    GeometryReader { g in
+                        let rawFrame = g.frame(in: .named("weft-window"))
+                        let publishedRects: [UUID: CGRect] = {
+                            guard isInteractive, rawFrame.width > 1, rawFrame.height > 1 else {
+                                return [:]
+                            }
+                            if let clipX = interactiveClipXRange {
+                                let clampedMinX = max(rawFrame.minX, clipX.lowerBound)
+                                let clampedMaxX = min(rawFrame.maxX, clipX.upperBound)
+                                guard clampedMaxX - clampedMinX > 2 else { return [:] }
+                                let clipped = CGRect(
+                                    x: clampedMinX,
+                                    y: rawFrame.minY,
+                                    width: clampedMaxX - clampedMinX,
+                                    height: rawFrame.height
+                                )
+                                return [asset.id: clipped]
+                            }
+                            return [asset.id: rawFrame]
+                        }()
+                        Color.clear.preference(
+                            key: WeftCardHitRectsKey.self,
+                            value: publishedRects
+                        )
+                    }
+                )
                 .scaleEffect(pressing ? 0.95 : (hovering ? 1.035 : 1.0), anchor: .top)
                 .animation(host.reduceMotion ? nil : (pressing ? .easeInOut(duration: 0.42) : .spring(response: 0.28, dampingFraction: 0.65)), value: pressing)
                 .animation(host.reduceMotion ? nil : .easeOut(duration: 0.16), value: hovering)
                 .overlay(alignment: .topLeading) {
-                    Button {
-                        host.takeDown(asset)
-                    } label: {
-                        JadeIcon(
-                            name: asset.isPinned ? .pinFilled : .xmark,
-                            size: 11,
-                            style: .engraved,
-                            monochromeColor: JadePalette.ink
+                    if hovering && !isHeld && isInteractive {
+                        Button {
+                            host.takeDown(asset)
+                        } label: {
+                            JadeIcon(
+                                name: asset.isPinned ? .pinFilled : .xmark,
+                                size: 11,
+                                style: .engraved,
+                                monochromeColor: JadePalette.ink
+                            )
+                            .frame(width: 20, height: 20)
+                            .background(JadePalette.milky.opacity(0.95), in: Circle())
+                            .overlay(Circle().strokeBorder(emeraldSpec.body.opacity(0.45), lineWidth: 0.7))
+                        }
+                        .buttonStyle(.plain)
+                        .focusEffectDisabled()
+                        .jadeTooltip(
+                            host.text(asset.isPinned ? "component.asset.unpin" : "weft.action.takedown"),
+                            icon: asset.isPinned ? .pin : .xmark
                         )
-                        .frame(width: 20, height: 20)
-                        .background(JadePalette.milky.opacity(0.95), in: Circle())
-                        .overlay(Circle().strokeBorder(emeraldSpec.body.opacity(0.45), lineWidth: 0.7))
+                        .padding(6)
+                        .transition(host.reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.65)))
                     }
-                    .buttonStyle(.plain)
-                    .focusEffectDisabled()
-                    .jadeTooltip(
-                        host.text(asset.isPinned ? "component.asset.unpin" : "weft.action.takedown"),
-                        icon: asset.isPinned ? .pin : .xmark
-                    )
-                    .padding(6)
-                    .opacity(hovering && !isHeld ? 1 : 0)
-                    .scaleEffect(hovering ? 1 : 0.65)
                 }
                 .overlay(alignment: .topTrailing) {
                     if isSelected {
@@ -548,7 +574,6 @@ private struct WeftHangingCardView: View {
                     host.handleCardLongPress(asset)
                 })
                 .onHover { inside in
-                    hovering = inside
                     host.setCardHovering(asset, hovering: inside)
                 }
                 .onDrag {
@@ -558,15 +583,7 @@ private struct WeftHangingCardView: View {
                     }
                     return host.makeDragProvider?(asset) ?? NSItemProvider(object: asset.defaultDisplayTitle as NSString)
                 }
-                .jadeContextMenu { cardContextMenuEntries }
-                .background(
-                    GeometryReader { g in
-                        Color.clear.preference(
-                            key: WeftCardHitRectsKey.self,
-                            value: [asset.id: g.frame(in: .named("weft-window"))]
-                        )
-                    }
-                )
+                .jadeContextMenu { host.contextMenuEntries(for: asset) }
         }
         .rotationEffect(.degrees(host.reduceMotion ? 0 : swing), anchor: .top)
         .offset(y: arrived || host.reduceMotion ? 0 : -40)
@@ -693,113 +710,41 @@ private struct WeftHangingCardView: View {
         .background(JadePalette.milky.opacity(0.45))
     }
 
-    @JadeMenuBuilder
-    private var cardContextMenuEntries: [JadeMenuEntry] {
-        JadeMenuEntry.item(host.text("capture.action.copy"), icon: .copy) {
-            if host.selectedIDs.count > 1 && host.selectedIDs.contains(asset.id) {
-                host.copySelectedItemsMerged()
-            } else {
-                host.triggerCopy(for: asset, plainTextOnly: false)
-            }
-        }
-        if host.selectedIDs.count > 1 && host.selectedIDs.contains(asset.id) {
-            JadeMenuEntry.submenu(host.text("clipboard.merge.menu"), icon: .merge) {
-                JadeMenuEntry.item(host.text("clipboard.merge.newline"), icon: .merge) {
-                    host.copySelectedItemsMerged(separator: "\n")
-                }
-                JadeMenuEntry.item(host.text("clipboard.merge.comma"), icon: .text) {
-                    host.copySelectedItemsMerged(separator: ", ")
-                }
-                JadeMenuEntry.item(host.text("clipboard.merge.space"), icon: .text) {
-                    host.copySelectedItemsMerged(separator: " ")
-                }
-            }
-        }
-        if let text = asset.readableText, !host.mistEnabled {
-            JadeMenuEntry.item(host.text("clipboard.action.copyPlainText"), icon: .text) {
-                host.handleCardPlainTextCopy(asset)
-            }
-            JadeMenuEntry.item(host.text("clipboard.action.edit"), icon: .pencil) {
-                host.handleCardLongPress(asset)
-            }
-            let transforms = AssetContextDetector.applicableTransforms(for: text)
-            if !transforms.isEmpty {
-                JadeMenuEntry.submenu(
-                    host.text("clipboard.action.transform"),
-                    icon: .textClean,
-                    items: transforms.map { kind in
-                        JadeMenuEntry.item(host.text(kind.localizationKey), id: "weft.transform.\(kind.id)", icon: .textClean) {
-                            host.applyTransform(kind, to: asset)
-                        }
-                    }
-                )
-            }
-        }
-        if asset.kind == .image, !host.mistEnabled {
-            JadeMenuEntry.item(host.text("clipboard.action.extractOCR"), icon: .ocr) {
-                host.runOCR(for: asset)
-            }
-        }
-        JadeMenuEntry.divider(id: "weft.ctx.1.\(asset.id)")
-        JadeMenuEntry.item(
-            host.text(asset.isPinned ? "component.asset.unpin" : "weft.action.pin"),
-            icon: asset.isPinned ? .pinFilled : .pin
-        ) {
-            host.togglePin(asset)
-        }
-        JadeMenuEntry.item(host.text("weft.action.hold"), icon: .desktop) {
-            host.holdOnScreen(asset)
-        }
-        JadeMenuEntry.item(host.text("desk.action.preview"), icon: .eye) {
-            Task { await host.onQuickLook?(asset) }
-        }
-        JadeMenuEntry.item(host.text("capture.action.collect"), icon: .download) {
-            Task { await host.onPromoteToDesk?(asset) }
-        }
-        if case .externalReference = asset.payloadLocation {
-            JadeMenuEntry.item(host.text("weft.action.copyPath"), icon: .locateFile) {
-                host.copyPath(for: asset)
-            }
-        }
-        JadeMenuEntry.item(host.text("weft.action.share"), icon: .export) {
-            host.shareAsset(asset)
-        }
-        JadeMenuEntry.divider(id: "weft.ctx.2.\(asset.id)")
-        JadeMenuEntry.item(host.text("weft.action.takedown"), icon: .xmark, role: .destructive) {
-            host.takeDown(asset)
-        }
-    }
-
     private func arrive() {
-        guard !host.reduceMotion else {
+        // When cards mount while the Weft container itself is hidden (`!host.isRevealed`) or
+        // sliding down as a whole, let the container reveal carry them smoothly in ONE motion
+        // instead of stacking a second `-40 pt` drop + 12° pendulum bounce on top of the reveal.
+        guard !host.reduceMotion, host.isRevealed else {
             arrived = true
+            swing = 0
             return
         }
-        swing = 12
-        withAnimation(.spring(response: 0.40, dampingFraction: 0.74)) {
+        swing = 6
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
             arrived = true
         }
-        withAnimation(.interpolatingSpring(stiffness: 46, damping: 2.6)) {
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
             swing = 0
         }
     }
 
     private func breeze() {
         guard !host.reduceMotion, host.isRevealed else { return }
-        let delay = Double.random(in: 0...0.24)
+        // Gentle single-beat micro sway (damped so cards never look like they "jump twice" on reveal).
+        let delay = Double.random(in: 0.04...0.14)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             guard host.isRevealed else { return }
-            nudge(Double.random(in: 1.5...2.8))
+            nudge(Double.random(in: 0.9...1.6))
         }
     }
 
     private func nudge(_ degrees: Double) {
         guard !host.reduceMotion, host.isRevealed else { return }
-        withAnimation(.easeOut(duration: 0.24)) {
+        withAnimation(.easeOut(duration: 0.20)) {
             swing = degrees
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
-            withAnimation(.interpolatingSpring(stiffness: 38, damping: 2.4)) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) {
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
                 swing = 0
             }
         }

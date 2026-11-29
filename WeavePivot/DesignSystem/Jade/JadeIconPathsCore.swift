@@ -22,16 +22,45 @@ extension JadeIconScene {
         // MARK: Category A — Core Workspace Modules (8)
 
         case .brand:
-            // 双环织枢玉结 · Two interlocking jade infinity loops + cinnabar center seal knot
-            let gap = g.lerp(4.7, 3.8, t)
-            let rot = g.lerp(-12, 0, t)
-            let leftRing = g.transformed(g.capsuleRing(cx: 15.5 - gap, cy: 12.5, w: 16.0, h: 10.6, wall: 3.1), rotateDeg: rot)
-            let rightRing = g.transformed(g.capsuleRing(cx: 15.5 + gap, cy: 12.5, w: 16.0, h: 10.6, wall: 3.1), rotateDeg: rot)
-            let sealR = g.lerp(2.2, 2.7, t)
+            // 四方青玉云结 · Four-fold Song-ruyi woven jade knot + warm satin-gold diamond pivot
+            let rot = g.lerp(0, 15, t)
+            let spread = g.lerp(5.8, 6.2, t)
+            let pivotOuter = g.lerp(3.9, 4.3, t)
+            let pivotInner = g.lerp(2.05, 2.25, t)
+            let cx: CGFloat = 15.5
+            let cy: CGFloat = 12.5
+
+            // Vertical pair (Top + Bottom interlocking ruyi rings) as sculpted back jade
+            var verticalPair = Path()
+            verticalPair.addPath(g.capsuleRing(cx: cx, cy: cy - spread, w: 9.8, h: 8.8, wall: 2.65))
+            verticalPair.addPath(g.capsuleRing(cx: cx, cy: cy + spread, w: 9.8, h: 8.8, wall: 2.65))
+            verticalPair = g.transformed(verticalPair, rotateDeg: rot)
+
+            // Horizontal pair (Left + Right interlocking ruyi rings) as translucent front liquid glass
+            var horizontalPair = Path()
+            horizontalPair.addPath(g.capsuleRing(cx: cx - spread, cy: cy, w: 8.8, h: 9.8, wall: 2.65))
+            horizontalPair.addPath(g.capsuleRing(cx: cx + spread, cy: cy, w: 8.8, h: 9.8, wall: 2.65))
+            horizontalPair = g.transformed(horizontalPair, rotateDeg: rot)
+
+            // Central hollow warm-gold diamond pivot (`金枢`)
+            var goldPivot = g.poly([
+                (cx, cy - pivotOuter),
+                (cx + pivotOuter, cy),
+                (cx, cy + pivotOuter),
+                (cx - pivotOuter, cy)
+            ], r: 0.45)
+            goldPivot.addPath(g.poly([
+                (cx, cy - pivotInner),
+                (cx + pivotInner, cy),
+                (cx, cy + pivotInner),
+                (cx - pivotInner, cy)
+            ], r: 0.25))
+            goldPivot = g.transformed(goldPivot, rotateDeg: g.lerp(0, -15, t))
+
             return JadeIconScene(layers: [
-                .backJade(leftRing, evenOdd: true),
-                .frontGlass(rightRing, shadow: true, evenOdd: true),
-                .fill(g.circle(15.5, 12.5, sealR), role: .cinnabarSeal)
+                .backJade(verticalPair, evenOdd: true),
+                .frontGlass(horizontalPair, shadow: true, evenOdd: true),
+                .fill(goldPivot, role: .secondaryStone(.amberHoney), evenOdd: true)
             ])
 
         case .desk:

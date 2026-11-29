@@ -15,14 +15,17 @@ public struct FlowHubView: View {
     @Bindable var orchestrator: WorkflowOrchestrator
     let localize: (String) -> String
     let onCopyText: @MainActor (String) -> Void
+    let onWorkspaceModeChanged: (@MainActor (FlowWorkspaceMode) -> Void)?
 
-    @State private var workspaceMode: FlowWorkspaceMode = .studio
+    @State private var workspaceMode: FlowWorkspaceMode
     @State private var inspectorTab: Int = 0
     @State private var copiedOCRText = false
 
     public init(
         runner: FlowPresetRunner,
         orchestrator: WorkflowOrchestrator,
+        initialWorkspaceMode: FlowWorkspaceMode = .studio,
+        onWorkspaceModeChanged: (@MainActor (FlowWorkspaceMode) -> Void)? = nil,
         localize: @escaping (String) -> String,
         onCopyText: @escaping @MainActor (String) -> Void = { _ in }
     ) {
@@ -30,6 +33,8 @@ public struct FlowHubView: View {
         self.orchestrator = orchestrator
         self.localize = localize
         self.onCopyText = onCopyText
+        self.onWorkspaceModeChanged = onWorkspaceModeChanged
+        self._workspaceMode = State(initialValue: initialWorkspaceMode)
     }
 
     public var body: some View {
@@ -49,6 +54,9 @@ public struct FlowHubView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .foregroundStyle(JadePalette.ink)
+        .onChange(of: workspaceMode) { _, mode in
+            onWorkspaceModeChanged?(mode)
+        }
         .task {
             runner.observeTasks()
         }

@@ -67,6 +67,30 @@ public struct DeskSelectionModel: Equatable, Sendable {
 
 /// Pure drag-out `NSItemProvider` builder with explicit UTType conformance (`DESK-02`).
 public enum DeskDragProviderFactory {
+    public static var defaultStagingDirectory: URL {
+        ClipboardDragProviderFactory.deskStagingDirectory
+    }
+
+    public static func clearStagedFiles(
+        preservingBlobIDs: Set<UUID> = [],
+        stagingDirectory: URL? = nil
+    ) async throws {
+        try await ClipboardDragProviderFactory.clearStagedFiles(
+            preservingBlobIDs: preservingBlobIDs,
+            stagingDirectory: stagingDirectory ?? defaultStagingDirectory
+        )
+    }
+
+    public static func clearStagedFiles(
+        removingBlobIDs: Set<UUID>,
+        stagingDirectory: URL? = nil
+    ) async throws {
+        try await ClipboardDragProviderFactory.clearStagedFiles(
+            removingBlobIDs: removingBlobIDs,
+            stagingDirectory: stagingDirectory ?? defaultStagingDirectory
+        )
+    }
+
     public static func makeItemProvider(
         for asset: WeaveAsset,
         repository: SQLiteAssetRepository,
@@ -80,8 +104,8 @@ public enum DeskDragProviderFactory {
             return provider
 
         case .managedBlob(let blobID, let fileExtension):
-            let cleanExt = fileExtension.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            let ext = cleanExt.isEmpty ? "dat" : cleanExt
+            let ext = ManagedBlobStore.sanitizeExtension(fileExtension)
+            let generation = ClipboardDragProviderFactory.stagingGeneration(for: stagingDirectory)
             let provider = NSItemProvider()
             provider.suggestedName = "\(blobID.uuidString).\(ext)"
 
@@ -90,6 +114,9 @@ public enum DeskDragProviderFactory {
                 Task {
                     do {
                         let data = try await repository.readManagedBlob(id: blobID, fileExtension: ext)
+                        guard generation == ClipboardDragProviderFactory.stagingGeneration(for: stagingDirectory) else {
+                            throw CancellationError()
+                        }
                         completion(data, nil)
                     } catch {
                         completion(nil, error)
@@ -97,6 +124,7 @@ public enum DeskDragProviderFactory {
                 }
                 return nil
             }
+            guard repository.mode != .memoryOnly else { return provider }
             provider.registerFileRepresentation(
                 forTypeIdentifier: UTType.fileURL.identifier,
                 fileOptions: [],
@@ -105,13 +133,13 @@ public enum DeskDragProviderFactory {
                 Task {
                     do {
                         let data = try await repository.readManagedBlob(id: blobID, fileExtension: ext)
-                        try FileManager.default.createDirectory(
-                            at: stagingDirectory,
-                            withIntermediateDirectories: true,
-                            attributes: [.posixPermissions: 0o700]
+                        let fileURL = try await ClipboardDragProviderFactory.stageManagedFile(
+                            data,
+                            id: blobID,
+                            fileExtension: ext,
+                            directory: stagingDirectory,
+                            generation: generation
                         )
-                        let fileURL = stagingDirectory.appendingPathComponent("\(blobID.uuidString).\(ext)")
-                        try data.write(to: fileURL, options: .atomic)
                         completion(fileURL, false, nil)
                     } catch {
                         completion(nil, false, error)
@@ -158,7 +186,18 @@ public final class DeskStore {
     public private(set) var allCountsByKind: [AssetKind: Int] = [:]
     public private(set) var totalDeskCount: Int = 0
     public private(set) var tasks: [TaskRecord] = []
-    public var viewMode: DeskViewMode = .list
+    public var viewMode: DeskViewMode = .list {
+        didSet {
+            guard viewMode != oldValue, !suppressViewPreferenceCallback else { return }
+            onViewPreferencesChanged?(viewMode, isSortReversed)
+        }
+    }
+    public var isSortReversed: Bool = false {
+        didSet {
+            guard isSortReversed != oldValue, !suppressViewPreferenceCallback else { return }
+            onViewPreferencesChanged?(viewMode, isSortReversed)
+        }
+    }
     public var selectedKind: AssetKind?
     public var searchText: String = ""
     public var selection = DeskSelectionModel()
@@ -172,10 +211,23 @@ public final class DeskStore {
     @ObservationIgnored public let thumbnailService: ThumbnailService?
     @ObservationIgnored public var copyExternalFilesOnImport: Bool = false
     @ObservationIgnored public var autoRuleSuggestionsEnabled: Bool = true
+    @ObservationIgnored public var pasteboardWriter: (@MainActor (WeaveAsset, Data?) -> Bool)?
     @ObservationIgnored public var onItemsChanged: (@MainActor () -> Void)?
+    @ObservationIgnored var onInventoryChanged: (@MainActor () -> Void)?
+    @ObservationIgnored public var onViewPreferencesChanged: (@MainActor (DeskViewMode, Bool) -> Void)?
+    @ObservationIgnored private var suppressViewPreferenceCallback = false
+
+    public func applyPersistedViewPreferences(viewMode: DeskViewMode, isSortReversed: Bool) {
+        suppressViewPreferenceCallback = true
+        self.viewMode = viewMode
+        self.isSortReversed = isSortReversed
+        suppressViewPreferenceCallback = false
+    }
     @ObservationIgnored private let localize: (String) -> String
     @ObservationIgnored private var taskStreamTask: Task<Void, Never>?
     @ObservationIgnored private var thumbnailLoadsInFlight: Set<UUID> = []
+    @ObservationIgnored private var reloadGeneration: UInt64 = 0
+    @ObservationIgnored private var pendingInventorySync = false
 
     public init(
         repository: SQLiteAssetRepository,
@@ -187,6 +239,24 @@ public final class DeskStore {
         self.taskEngine = taskEngine
         self.thumbnailService = thumbnailService
         self.localize = localize
+    }
+
+    private static let maxCachedThumbnails = 200
+
+    private func pruneThumbnailCache() {
+        guard !thumbnails.isEmpty else { return }
+        let liveIDs = Set(items.map(\.id)).union(captureItems.map(\.id))
+        thumbnails = thumbnails.filter { liveIDs.contains($0.key) }
+        if thumbnails.count > Self.maxCachedThumbnails {
+            var keep: Set<UUID> = []
+            for asset in items + captureItems {
+                if thumbnails[asset.id] != nil {
+                    keep.insert(asset.id)
+                    if keep.count >= Self.maxCachedThumbnails { break }
+                }
+            }
+            thumbnails = thumbnails.filter { keep.contains($0.key) }
+        }
     }
 
     public func ensureThumbnail(for asset: WeaveAsset) {
@@ -202,8 +272,12 @@ public final class DeskStore {
             let data = await thumbnailService.thumbnailData(for: asset, repository: repo)
             guard let self else { return }
             self.thumbnailLoadsInFlight.remove(asset.id)
+            guard self.repository === repo else { return }
             if let data, let image = NSImage(data: data) {
                 self.thumbnails[asset.id] = image
+                if self.thumbnails.count > Self.maxCachedThumbnails {
+                    self.pruneThumbnailCache()
+                }
             }
         }
     }
@@ -233,13 +307,20 @@ public final class DeskStore {
     }
 
     private func reload(refreshingCaptures: Bool) async {
+        reloadGeneration &+= 1
+        let generation = reloadGeneration
+        let activeRepository = repository
+        if refreshingCaptures {
+            pendingInventorySync = true
+        }
+        let shouldRefreshCaptures = refreshingCaptures || pendingInventorySync
         do {
-            let summary = try await repository.summaryCounts(scope: .deskResident)
+            let summary = try await activeRepository.summaryCounts(scope: .deskResident)
+            guard reloadGeneration == generation, activeRepository === repository else { return }
             totalDeskCount = summary.totalCount
             allCountsByKind = summary.countsByKind
-            if refreshingCaptures {
-                let captureRepository = repository
-                let captures = try await captureRepository.query(
+            if shouldRefreshCaptures {
+                let captures = try await activeRepository.query(
                     AssetQuery(
                         scope: .deskResident,
                         kind: .image,
@@ -247,11 +328,11 @@ public final class DeskStore {
                         contentFingerprintPrefix: "capture-png:"
                     )
                 )
-                guard captureRepository === repository else { return }
+                guard reloadGeneration == generation, activeRepository === repository else { return }
                 captureItems = captures
             }
 
-            let fetched = try await repository.query(
+            let fetched = try await activeRepository.query(
                 AssetQuery(
                     scope: .deskResident,
                     kind: selectedKind,
@@ -260,32 +341,61 @@ public final class DeskStore {
                     limit: 500
                 )
             )
+            guard reloadGeneration == generation, activeRepository === repository else { return }
+
+            let externalChecks: [(id: UUID, bookmarkData: Data, lastPath: String, current: SourceAvailability)] = fetched.compactMap { asset in
+                guard case .externalReference(let bookmarkData, let lastPath) = asset.payloadLocation else { return nil }
+                return (asset.id, bookmarkData, lastPath, asset.sourceAvailability)
+            }
+            let availabilityChanges: [UUID: SourceAvailability]
+            if externalChecks.isEmpty {
+                availabilityChanges = [:]
+            } else {
+                availabilityChanges = await Task.detached(priority: .utility) {
+                    var changes: [UUID: SourceAvailability] = [:]
+                    for entry in externalChecks {
+                        let target = DeskDragProviderFactory.resolveExternalURL(
+                            bookmarkData: entry.bookmarkData,
+                            lastKnownPath: entry.lastPath
+                        )
+                        let exists = target.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+                        let expected: SourceAvailability = exists ? .available : .missingExternalFile
+                        if entry.current != expected {
+                            changes[entry.id] = expected
+                        }
+                    }
+                    return changes
+                }.value
+            }
+            guard reloadGeneration == generation, activeRepository === repository else { return }
+
             var validated: [WeaveAsset] = []
             validated.reserveCapacity(fetched.count)
             for asset in fetched {
-                if case .externalReference(let bookmarkData, let lastPath) = asset.payloadLocation {
-                    let target = DeskDragProviderFactory.resolveExternalURL(
-                        bookmarkData: bookmarkData,
-                        lastKnownPath: lastPath
-                    )
-                    let exists = target.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
-                    let expectedAvailability: SourceAvailability = exists ? .available : .missingExternalFile
-                    if asset.sourceAvailability != expectedAvailability,
-                       let updated = try await repository.updateSourceAvailability(
-                           id: asset.id,
-                           availability: expectedAvailability
-                       ) {
-                        validated.append(updated)
-                        continue
-                    }
+                guard reloadGeneration == generation, activeRepository === repository else { return }
+                if let expectedAvailability = availabilityChanges[asset.id],
+                   let updated = try await activeRepository.updateSourceAvailability(
+                       id: asset.id,
+                       availability: expectedAvailability
+                   ) {
+                    guard reloadGeneration == generation, activeRepository === repository else { return }
+                    validated.append(updated)
+                    continue
                 }
                 validated.append(asset)
             }
+            guard reloadGeneration == generation, activeRepository === repository else { return }
             items = validated
             selection.prune(keeping: Set(validated.map(\.id)))
+            pruneThumbnailCache()
             lastErrorMessage = nil
             onItemsChanged?()
+            if refreshingCaptures || pendingInventorySync {
+                pendingInventorySync = false
+                onInventoryChanged?()
+            }
         } catch {
+            guard reloadGeneration == generation else { return }
             lastErrorMessage = LogRedactor.redact(error.localizedDescription)
         }
     }
@@ -295,6 +405,9 @@ public final class DeskStore {
         var blobData: Data?
         if case .managedBlob(let blobID, let ext) = asset.payloadLocation {
             blobData = try? await repository.readManagedBlob(id: blobID, fileExtension: ext)
+        }
+        if let pasteboardWriter, board === NSPasteboard.general {
+            return pasteboardWriter(asset, blobData)
         }
         let tempBroker = PasteboardBroker(board: board)
         return tempBroker.writeBack(asset: asset, blobData: blobData, currentHostOnly: true)
@@ -306,6 +419,7 @@ public final class DeskStore {
         guard let pasteboardItems = board.pasteboardItems, !pasteboardItems.isEmpty else {
             return []
         }
+        let repository = self.repository
         var added: [WeaveAsset] = []
         let now = Date()
         for item in pasteboardItems.prefix(8) {
@@ -318,14 +432,13 @@ public final class DeskStore {
                 continue
             }
             let location: PayloadStorageLocation
+            let blobData: Data?
             if parsed.kind == .image || parsed.contentType == "public.rtf" || parsed.contentType == "public.html" {
-                let blobID = UUID()
-                guard (try? await repository.storeManagedBlob(id: blobID, data: parsed.data, fileExtension: parsed.fileExtension)) != nil else {
-                    continue
-                }
-                location = .managedBlob(blobID: blobID, fileExtension: parsed.fileExtension)
+                location = .managedBlob(blobID: UUID(), fileExtension: parsed.fileExtension)
+                blobData = parsed.data
             } else {
                 location = .inlineText(parsed.searchableText)
+                blobData = nil
             }
             let asset = WeaveAsset(
                 kind: parsed.kind,
@@ -337,7 +450,13 @@ public final class DeskStore {
                 createdAt: now,
                 updatedAt: now
             )
-            if let saved = try? await repository.upsert(asset, title: asset.defaultDisplayTitle, searchText: parsed.searchableText) {
+            let draft = SQLiteAssetRepository.ManagedAssetDraft(
+                asset: asset,
+                title: asset.defaultDisplayTitle,
+                searchText: parsed.searchableText,
+                blobData: blobData
+            )
+            if let saved = try? await repository.publishManagedAssets([draft]).first {
                 added.append(saved)
             }
         }
@@ -401,6 +520,8 @@ public final class DeskStore {
         var added: [WeaveAsset] = []
         let fm = FileManager.default
         let now = Date()
+        let repository = self.repository
+        let maxManagedBytes = repository.blobStore.maxPayloadBytes
 
         for url in urls {
             guard case .success(let validatedURL) = PathSafetyGuard.validateIncomingFileURL(url) else {
@@ -415,27 +536,37 @@ public final class DeskStore {
             let attrs = try? fm.attributesOfItem(atPath: standardized.path)
             let exists = fm.fileExists(atPath: standardized.path)
             let kind = Self.inferKind(for: standardized)
-
-            var payloadLocation: PayloadStorageLocation = .externalReference(
-                bookmarkData: bookmark,
-                lastKnownPath: standardized.path
-            )
-            var byteCount = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-            var fingerprint = Self.pathFingerprint(standardized.path)
+            let byteCount = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
 
             if copyExternalFilesOnImport,
                exists,
-               let fileData = try? Data(contentsOf: standardized) {
-                let blobID = UUID()
-                let cleanExt = ManagedBlobStore.sanitizeExtension(standardized.pathExtension)
-                if let storedDigest = try? await repository.storeManagedBlob(
-                    id: blobID,
-                    data: fileData,
-                    fileExtension: cleanExt
-                ) {
-                    payloadLocation = .managedBlob(blobID: blobID, fileExtension: cleanExt)
-                    byteCount = Int64(fileData.count)
-                    fingerprint = "desk-copy:\(storedDigest)"
+               attrs?[.type] as? FileAttributeType == .typeRegular,
+               byteCount <= maxManagedBytes {
+                let copy = await Task.detached(priority: .userInitiated) { () -> (Data, String)? in
+                    guard let data = try? Data(contentsOf: standardized), data.count <= maxManagedBytes else { return nil }
+                    return (data, ManagedBlobStore.sha256Hex(of: data))
+                }.value
+                if let (data, digest) = copy {
+                    let ext = ManagedBlobStore.sanitizeExtension(standardized.pathExtension)
+                    let managed = WeaveAsset(
+                        kind: kind,
+                        scopes: [.deskResident],
+                        payloadLocation: .managedBlob(blobID: UUID(), fileExtension: ext),
+                        contentFingerprint: "desk-copy:\(digest)",
+                        byteCount: Int64(data.count),
+                        createdAt: now,
+                        updatedAt: now
+                    )
+                    let draft = SQLiteAssetRepository.ManagedAssetDraft(
+                        asset: managed,
+                        title: standardized.lastPathComponent,
+                        searchText: standardized.path,
+                        blobData: data
+                    )
+                    if let saved = try? await repository.publishManagedAssets([draft]).first {
+                        added.append(saved)
+                        continue
+                    }
                 }
             }
 
@@ -443,8 +574,8 @@ public final class DeskStore {
                 id: UUID(),
                 kind: kind,
                 scopes: [.deskResident],
-                payloadLocation: payloadLocation,
-                contentFingerprint: fingerprint,
+                payloadLocation: .externalReference(bookmarkData: bookmark, lastKnownPath: standardized.path),
+                contentFingerprint: Self.pathFingerprint(standardized.path),
                 sourceBundleID: nil,
                 isPinned: false,
                 sourceAvailability: exists ? .available : .missingExternalFile,
@@ -497,6 +628,8 @@ public final class DeskStore {
             relativeTo: nil
         )) ?? Data()
         let exists = FileManager.default.fileExists(atPath: standardized.path)
+        // Invalidate any in-flight `reload()` availability pass BEFORE mutating the external reference.
+        reloadGeneration &+= 1
         do {
             let updated = try await repository.updateExternalReference(
                 id: asset.id,
@@ -525,23 +658,44 @@ public final class DeskStore {
         }
     }
 
-    /// Non-destructive removal: deletes only the Desk reference / managed blob, never external user files.
+    /// Removes Desk ownership, preserving any clipboard history and external user files.
     public func removeAssets(ids: Set<UUID>) async {
         guard !ids.isEmpty else { return }
-        let removedNonClipboard = (items + captureItems).filter {
-            ids.contains($0.id) && !$0.scopes.contains(.clipboardHistory)
+        var removedBlobIDs: Set<UUID> = []
+        var deletedAssets: [WeaveAsset] = []
+        var stagedIDs = ids
+        for item in items where ids.contains(item.id) {
+            if let blobID = item.payloadLocation.ownedBlobID {
+                removedBlobIDs.insert(blobID)
+                stagedIDs.insert(blobID)
+            }
+        }
+        for item in captureItems where ids.contains(item.id) {
+            if let blobID = item.payloadLocation.ownedBlobID {
+                removedBlobIDs.insert(blobID)
+                stagedIDs.insert(blobID)
+            }
+        }
+        do {
+            deletedAssets = try await repository.remove(ids: ids, from: .deskResident)
+            removedBlobIDs.formUnion(deletedAssets.compactMap { $0.payloadLocation.ownedBlobID })
+            stagedIDs.formUnion(removedBlobIDs)
+        } catch {
+            lastErrorMessage = LogRedactor.redact(error.localizedDescription)
         }
         for id in ids {
             thumbnails.removeValue(forKey: id)
         }
-        do {
-            try await repository.remove(ids: ids)
-            await thumbnailService?.removeThumbnails(for: removedNonClipboard)
-            selection.clear()
-            await reload()
-        } catch {
-            lastErrorMessage = error.localizedDescription
+        ClipboardQuickLookController.shared.purgeStagedFiles(matchingIDs: stagedIDs)
+        if !removedBlobIDs.isEmpty {
+            try? await DeskDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs)
+            try? await ClipboardDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs)
         }
+        if !deletedAssets.isEmpty {
+            await thumbnailService?.removeThumbnails(for: deletedAssets)
+        }
+        selection.clear()
+        await reload()
     }
 
     public func dragItemProvider(for asset: WeaveAsset) -> NSItemProvider {
@@ -598,24 +752,26 @@ public final class DeskStore {
         let fm = FileManager.default
         switch asset.payloadLocation {
         case .inlineText(let text):
-            let dest = uniqueDestinationURL(
-                baseName: "note-\(asset.id.uuidString.prefix(8))",
-                fileExtension: "txt",
+            try NonOverwritingExport.publish(
                 in: directory,
-                fileManager: fm
-            )
-            try Data(text.utf8).write(to: dest, options: .atomic)
+                stem: "note-\(asset.id.uuidString.prefix(8))",
+                fileExtension: "txt",
+                suffixSeparator: " "
+            ) { stagedURL in
+                try Data(text.utf8).write(to: stagedURL)
+            }
 
         case .managedBlob(let blobID, let ext):
             let cleanExt = ext.trimmingCharacters(in: CharacterSet(charactersIn: "."))
             let data = try await repository.readManagedBlob(id: blobID, fileExtension: cleanExt)
-            let dest = uniqueDestinationURL(
-                baseName: "weave-\(asset.id.uuidString.prefix(8))",
-                fileExtension: cleanExt.isEmpty ? "dat" : cleanExt,
+            try NonOverwritingExport.publish(
                 in: directory,
-                fileManager: fm
-            )
-            try data.write(to: dest, options: .atomic)
+                stem: "weave-\(asset.id.uuidString.prefix(8))",
+                fileExtension: cleanExt.isEmpty ? "dat" : cleanExt,
+                suffixSeparator: " "
+            ) { stagedURL in
+                try data.write(to: stagedURL)
+            }
 
         case .externalReference(let bookmarkData, let lastKnownPath):
             guard let sourceURL = DeskDragProviderFactory.resolveExternalURL(
@@ -630,37 +786,18 @@ public final class DeskStore {
             }
             let base = sourceURL.deletingPathExtension().lastPathComponent
             let ext = sourceURL.pathExtension
-            let dest = uniqueDestinationURL(
-                baseName: base.isEmpty ? "item" : base,
-                fileExtension: ext,
+            try NonOverwritingExport.publish(
                 in: directory,
-                fileManager: fm
-            )
-            try fm.copyItem(at: sourceURL, to: dest)
+                stem: base.isEmpty ? "item" : base,
+                fileExtension: ext,
+                suffixSeparator: " "
+            ) { stagedURL in
+                try fm.copyItem(at: sourceURL, to: stagedURL)
+            }
         }
     }
 
-    private static func uniqueDestinationURL(
-        baseName: String,
-        fileExtension: String,
-        in directory: URL,
-        fileManager: FileManager
-    ) -> URL {
-        let cleanBase = baseName.isEmpty ? "export" : baseName
-        func candidate(_ suffix: String) -> URL {
-            let name = fileExtension.isEmpty ? "\(cleanBase)\(suffix)" : "\(cleanBase)\(suffix).\(fileExtension)"
-            return directory.appendingPathComponent(name)
-        }
-        var attempt = candidate("")
-        var counter = 2
-        while fileManager.fileExists(atPath: attempt.path) {
-            attempt = candidate(" \(counter)")
-            counter += 1
-        }
-        return attempt
-    }
-
-    private static func inferKind(for url: URL) -> AssetKind {
+    static func inferKind(for url: URL) -> AssetKind {
         let ext = url.pathExtension
         if let utType = UTType(filenameExtension: ext), utType.conforms(to: .image) {
             return .image
@@ -668,7 +805,7 @@ public final class DeskStore {
         return .file
     }
 
-    private static func pathFingerprint(_ path: String) -> String {
+    static func pathFingerprint(_ path: String) -> String {
         let digest = SHA256.hash(data: Data(path.utf8))
         return "desk-file:" + digest.map { String(format: "%02x", $0) }.joined()
     }

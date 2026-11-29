@@ -1,0 +1,7 @@
+(True, [(1772, 26, 462, 0, 588, 310)])
+w AXWindow|AXSystemDialog||||||@462,0,588,310
+w.0 AXGroup|AXHostingView||||||@462,0,588,310
+w.0.0 AXStaticText||||收入织台|||@554,9,44,14
+w.0.1 AXStaticText||||挂上金纬|||@915,9,44,14
+w.0.2 AXStaticText||||收入织台|||@643,83,44,14
+w.0.3 AXStaticText||||挂上金纬|||@867,83,44,14

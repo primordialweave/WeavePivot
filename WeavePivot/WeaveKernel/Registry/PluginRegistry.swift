@@ -53,13 +53,23 @@ public actor PluginRegistry {
         let contributionPoints: Set<PluginContributionPoint>
         var state: PluginLifecycleState
         var grantedCapabilities: Set<PluginCapability>
-        var generation: UInt64
+    }
+
+    private enum LifecycleRequest: Sendable {
+        case activate(onlyIfEnabled: Bool)
+        case deactivate(markDisabled: Bool, onlyIfActive: Bool)
+    }
+
+    private struct LifecycleOperation {
+        let token: UUID
+        let task: Task<Void, Error>
     }
 
     public let kernelVersion: SemanticVersion
     private let capabilityGate: CapabilityGate
     private var order: [String] = []
     private var entries: [String: Entry] = [:]
+    private var lifecycleOperations: [String: LifecycleOperation] = [:]
 
     public init(
         kernelVersion: SemanticVersion = SemanticVersion(major: 0, minor: 1, patch: 0),
@@ -90,17 +100,52 @@ public actor PluginRegistry {
             plugin: plugin,
             contributionPoints: Self.detectContributionPoints(for: plugin),
             state: .registered,
-            grantedCapabilities: [],
-            generation: 0
+            grantedCapabilities: []
         )
         order.append(manifest.id)
     }
 
     public func activate(id: String) async throws {
-        guard var entry = entries[id] else {
+        try await performLifecycle(.activate(onlyIfEnabled: false), for: id)
+    }
+
+    public func deactivate(id: String, markDisabled: Bool = false) async throws {
+        try await performLifecycle(.deactivate(markDisabled: markDisabled, onlyIfActive: false), for: id)
+    }
+
+    /// Lifecycle requests for one plugin run in order even when its methods suspend.
+    /// Different plugins can still start or stop independently.
+    private func performLifecycle(_ request: LifecycleRequest, for id: String) async throws {
+        guard let entry = entries[id] else {
             throw PluginRegistryError.pluginNotFound(id)
         }
-        if entry.state == .active {
+        if case .deactivate(markDisabled: true, onlyIfActive: _) = request, !entry.plugin.manifest.canDisable {
+            throw PluginRegistryError.pluginCannotBeDisabled(id)
+        }
+        let preceding = lifecycleOperations[id]?.task
+        let token = UUID()
+        let task = Task { [weak self] in
+            _ = try? await preceding?.value
+            guard let self else { return }
+            switch request {
+            case .activate(let onlyIfEnabled):
+                try await self.activateNow(id: id, onlyIfEnabled: onlyIfEnabled)
+            case .deactivate(let markDisabled, let onlyIfActive):
+                await self.deactivateNow(id: id, markDisabled: markDisabled, onlyIfActive: onlyIfActive)
+            }
+        }
+        lifecycleOperations[id] = LifecycleOperation(token: token, task: task)
+        defer {
+            if lifecycleOperations[id]?.token == token {
+                lifecycleOperations.removeValue(forKey: id)
+            }
+        }
+        try await task.value
+    }
+
+    private func activateNow(id: String, onlyIfEnabled: Bool) async throws {
+        guard var entry = entries[id] else { return }
+        if entry.state.isActive || (onlyIfEnabled && entry.state == .disabled) {
             return
         }
 
@@ -115,8 +160,6 @@ public actor PluginRegistry {
             throw PluginRegistryError.capabilitiesDenied(pluginID: id, denied: denied)
         }
 
-        entry.generation &+= 1
-        let expectedGeneration = entry.generation
         entry.state = .activating
         entry.grantedCapabilities = granted
         entries[id] = entry
@@ -130,40 +173,22 @@ public actor PluginRegistry {
         do {
             try await entry.plugin.activate(context: context)
         } catch {
-            if var current = entries[id], current.generation == expectedGeneration {
-                current.state = .failed(String(describing: error))
-                current.grantedCapabilities = []
-                entries[id] = current
-            }
-            throw PluginRegistryError.activationFailed(pluginID: id, reason: String(describing: error))
+            let reason = String(describing: error)
+            entry.state = .failed(reason)
+            entry.grantedCapabilities = []
+            entries[id] = entry
+            throw PluginRegistryError.activationFailed(pluginID: id, reason: reason)
         }
-
-        // Guard against actor reentrancy: if deactivated while `activate` was suspended,
-        // tear down immediately so no orphaned background tasks survive.
-        guard var latest = entries[id], latest.generation == expectedGeneration else {
-            await entry.plugin.deactivate()
-            return
-        }
-        latest.state = .active
-        entries[id] = latest
+        entry.state = .active
+        entries[id] = entry
     }
 
-    public func deactivate(id: String, markDisabled: Bool = false) async throws {
-        guard var entry = entries[id] else {
-            throw PluginRegistryError.pluginNotFound(id)
-        }
-        if markDisabled, !entry.plugin.manifest.canDisable {
-            throw PluginRegistryError.pluginCannotBeDisabled(id)
-        }
-
-        let wasActive = (entry.state == .active)
-        entry.generation &+= 1
+    private func deactivateNow(id: String, markDisabled: Bool, onlyIfActive: Bool) async {
+        guard var entry = entries[id], !onlyIfActive || entry.state.isActive else { return }
+        let wasActive = entry.state.isActive
         entry.state = markDisabled ? .disabled : .registered
         entry.grantedCapabilities = []
         entries[id] = entry
-
-        // If the plugin was `.activating`, the generation bump causes `activate(id:)` to call
-        // `deactivate()` once as soon as the in-flight activation finishes, ensuring 1-to-1 pairing.
         if wasActive {
             await entry.plugin.deactivate()
         }
@@ -183,9 +208,8 @@ public actor PluginRegistry {
     public func activateAllEnabled() async -> [String: String] {
         var failures: [String: String] = [:]
         for id in order {
-            guard let state = entries[id]?.state, state != .disabled, state != .active else { continue }
             do {
-                try await activate(id: id)
+                try await performLifecycle(.activate(onlyIfEnabled: true), for: id)
             } catch {
                 failures[id] = String(describing: error)
             }
@@ -196,8 +220,7 @@ public actor PluginRegistry {
     /// Clean shutdown: deactivates all active/activating plugins in reverse registration order.
     public func deactivateAll() async {
         for id in order.reversed() {
-            guard let state = entries[id]?.state, state == .active || state == .activating else { continue }
-            try? await deactivate(id: id, markDisabled: false)
+            try? await performLifecycle(.deactivate(markDisabled: false, onlyIfActive: true), for: id)
         }
     }
 

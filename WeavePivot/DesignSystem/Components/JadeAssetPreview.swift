@@ -22,7 +22,7 @@ struct JadeAssetPreviewItem: Identifiable {
         switch kind {
         case .image: .image
         case .text: .text
-        case .file: .document
+        case .file: JadeIconName.forFileName(title)
         case .link: .link
         }
     }

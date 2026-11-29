@@ -191,7 +191,7 @@ public struct JadeWallpaper: View {
     }
 }
 
-/// Enlarged brand infinity jade emblem for the full-height sidebar.
+/// Brand four-fold Song-celadon ruyi knot & satin-gold pivot emblem for the full-height sidebar.
 public struct JadeBrandMark: View {
     public init() {}
 

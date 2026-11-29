@@ -30,6 +30,28 @@ private final class CountingWorkflowOCRService: TextRecognizing, @unchecked Send
     }
 }
 
+private final class ExportPublicationGate: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var isReleased = false
+
+    func wait() -> Bool {
+        let deadline = Date().addingTimeInterval(5)
+        condition.lock()
+        defer { condition.unlock() }
+        while !isReleased {
+            if !condition.wait(until: deadline) { return isReleased }
+        }
+        return true
+    }
+
+    func release() {
+        condition.lock()
+        isReleased = true
+        condition.broadcast()
+        condition.unlock()
+    }
+}
+
 final class M7ConfigurableFlowTests: XCTestCase {
     private func makeTempDirectory() throws -> URL {
         let base = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
@@ -99,6 +121,52 @@ final class M7ConfigurableFlowTests: XCTestCase {
         })
     }
 
+    func testExclusiveExportsKeepLateCollisionAndBothStagedPayloads() async throws {
+        enum FixtureError: Error { case stagingBarrierTimedOut }
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let alreadyThere = directory.appendingPathComponent("report.txt")
+        let original = Data("existing output from another process".utf8)
+        let first = Data(repeating: 0x41, count: 256 * 1024)
+        let second = Data(repeating: 0x42, count: 256 * 1024)
+        let staged = expectation(description: "Both payloads were staged before either publication")
+        staged.expectedFulfillmentCount = 2
+        let publish = ExportPublicationGate()
+        let worker = DispatchQueue(label: "WeavePivotTests.ExclusiveExport", qos: .userInitiated, attributes: .concurrent)
+
+        @Sendable func export(_ data: Data) async throws -> URL {
+            try await withCheckedThrowingContinuation { continuation in
+                worker.async {
+                    continuation.resume(with: Result {
+                        try NonOverwritingExport.publish(
+                            in: directory, stem: "report", fileExtension: "txt", suffixSeparator: "-"
+                        ) { stagedURL in
+                            try data.write(to: stagedURL)
+                            staged.fulfill()
+                            guard publish.wait() else {
+                                throw FixtureError.stagingBarrierTimedOut
+                            }
+                        }
+                    })
+                }
+            }
+        }
+
+        async let firstURL = export(first)
+        async let secondURL = export(second)
+        await fulfillment(of: [staged], timeout: 3)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [])
+        try original.write(to: alreadyThere)
+        publish.release()
+        let (firstResult, secondResult) = try await (firstURL, secondURL)
+
+        XCTAssertEqual(Set([firstResult.lastPathComponent, secondResult.lastPathComponent]), ["report-2.txt", "report-3.txt"])
+        XCTAssertEqual(try Data(contentsOf: firstResult), first)
+        XCTAssertEqual(try Data(contentsOf: secondResult), second)
+        XCTAssertEqual(try Data(contentsOf: alreadyThere), original)
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: directory.path)), ["report.txt", "report-2.txt", "report-3.txt"])
+    }
+
     @MainActor
     func testCustomSerialWorkflowEndToEndWithRenameAndNonDestructiveExport() async throws {
         let dir = try makeTempDirectory()
@@ -166,6 +234,200 @@ final class M7ConfigurableFlowTests: XCTestCase {
         let reloaded = WorkflowPersistenceStore(mode: .persistent(fileURL: workflowsURL))
         XCTAssertTrue(reloaded.current.workflows.contains { $0.id == customWorkflow.id })
         XCTAssertEqual(reloaded.current.runHistory.first?.state, .succeeded)
+    }
+
+    @MainActor
+    func testDiscardFailedWorkflowKeepsEarlierManagedOutputAndDefersNewOutputs() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let blobs = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobs)
+        let orchestrator = WorkflowOrchestrator(
+            repository: repo, store: WorkflowPersistenceStore(mode: .ephemeral), taskEngine: TaskEngine()
+        )
+        let data = try makeTestImageData()
+        let inputBlob = UUID()
+        let digest = try await repo.storeManagedBlob(id: inputBlob, data: data, fileExtension: "png")
+        let input = try await repo.upsert(WeaveAsset(
+            kind: .image, scopes: [.deskResident],
+            payloadLocation: .managedBlob(blobID: inputBlob, fileExtension: "png"),
+            contentFingerprint: "workflow-regression-input:\(digest)",
+            byteCount: Int64(data.count)
+        ))
+        let save = WorkflowStep(kind: .deliverOutput(copyTextToPasteboard: false, saveToDesk: true, exportDirectoryPath: nil))
+        let success = SerialWorkflowDefinition(
+            name: "Successful delivery", steps: [save], failurePolicy: .abortAndDiscardIntermediate
+        )
+        orchestrator.saveWorkflow(success)
+        let outputs = await orchestrator.runWorkflow(id: success.id, explicitAssetIDs: [input.id])
+        XCTAssertEqual(orchestrator.runHistory.first?.state, .succeeded)
+        let earlier = try XCTUnwrap(outputs.first)
+        _ = try await repo.setPinned(id: earlier.id, pinned: true)
+
+        let failure = SerialWorkflowDefinition(
+            name: "Failure after repeated and new deliveries",
+            steps: [
+                save,
+                WorkflowStep(kind: .bundleZip(archiveBaseName: "synthetic")),
+                WorkflowStep(kind: save.kind),
+                WorkflowStep(kind: .deliverOutput(
+                    copyTextToPasteboard: false, saveToDesk: false,
+                    exportDirectoryPath: directory.appendingPathComponent("missing").path
+                ))
+            ],
+            failurePolicy: .abortAndDiscardIntermediate
+        )
+        orchestrator.saveWorkflow(failure)
+        let failedOutputs = await orchestrator.runWorkflow(id: failure.id, explicitAssetIDs: [input.id])
+        XCTAssertTrue(failedOutputs.isEmpty)
+        XCTAssertEqual(orchestrator.runHistory.first?.state, .failed)
+        XCTAssertEqual(orchestrator.runHistory.first?.failedStepIndex, 3)
+        let surviving = try await repo.query(AssetQuery(scope: .deskResident))
+        XCTAssertEqual(Set(surviving.map(\.id)), [input.id, earlier.id])
+        XCTAssertEqual(surviving.first(where: { $0.id == earlier.id })?.isPinned, true)
+        let survivingData = try await AssetPayloadReader.readData(for: earlier, repository: repo).data
+        XCTAssertEqual(survivingData, data)
+        let managedBytes = try await blobs.totalManagedBytes()
+        XCTAssertEqual(managedBytes, Int64(data.count * 2))
+    }
+
+    func testWorkflowAssetBatchRemovesStagingAfterSecondPayloadFails() async throws {
+        let blobs = try ManagedBlobStore(mode: .memoryOnly, maxPayloadBytes: 16)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobs)
+        let drafts = [Data(repeating: 0x2a, count: 8), Data(repeating: 0x2b, count: 17)].enumerated().map { index, bytes in
+            let asset = WeaveAsset(
+                kind: .file, scopes: [.deskResident],
+                payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "bin"),
+                contentFingerprint: "workflow-staging-test-\(index)",
+                byteCount: Int64(bytes.count)
+            )
+            return SQLiteAssetRepository.ManagedAssetDraft(asset: asset, title: "Fixture", searchText: "fixture", blobData: bytes)
+        }
+        do {
+            _ = try await repo.publishManagedAssets(drafts)
+            XCTFail("Expected the repository to reject the oversized draft")
+        } catch ManagedBlobStoreError.sizeLimitExceeded {
+            let stored = try await repo.query(AssetQuery(scope: .deskResident))
+            let managedBytes = try await blobs.totalManagedBytes()
+            XCTAssertTrue(stored.isEmpty)
+            XCTAssertEqual(managedBytes, 0)
+        }
+    }
+
+    @MainActor
+    func testSelectedWorkflowInputsDoNotExpandAndResolveBeyondRecentLimit() async throws {
+        let blobs = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobs)
+        let old = try await repo.upsert(WeaveAsset(
+            kind: .text, scopes: [.deskResident], payloadLocation: .inlineText("old selected"),
+            contentFingerprint: "test-old-selection", updatedAt: Date(timeIntervalSince1970: 1)
+        ))
+        for index in 0...500 {
+            _ = try await repo.upsert(WeaveAsset(
+                kind: .text, scopes: [.deskResident], payloadLocation: .inlineText("new \(index)"),
+                contentFingerprint: "test-unrelated-\(index)"
+            ))
+        }
+        let chosen = try await AssetPayloadReader.workflowInputs(
+            selection: [old.id], kind: .text, limit: 500, desk: repo, clipboard: nil
+        )
+        XCTAssertEqual(chosen.map(\.asset.id), [old.id])
+
+        let missingID = UUID()
+        let orchestrator = WorkflowOrchestrator(
+            repository: repo, store: WorkflowPersistenceStore(mode: .ephemeral), taskEngine: TaskEngine()
+        )
+        let flow = SerialWorkflowDefinition(
+            name: "Only selected input",
+            steps: [WorkflowStep(kind: .deliverOutput(copyTextToPasteboard: false, saveToDesk: true, exportDirectoryPath: nil))]
+        )
+        orchestrator.saveWorkflow(flow)
+        orchestrator.stageAssets([missingID])
+        let failed = await orchestrator.runWorkflow(id: flow.id)
+        XCTAssertTrue(failed.isEmpty)
+        XCTAssertEqual(orchestrator.runHistory.first?.state, .failed)
+        XCTAssertEqual(orchestrator.runHistory.first?.inputAssetIDs, [missingID])
+        let currentAssets = try await repo.summaryCounts(scope: .deskResident)
+        XCTAssertEqual(currentAssets.totalCount, 502)
+    }
+
+    @MainActor
+    func testExplicitSessionClipboardWorkflowWritesOnlyDeskOutputToDurableNamespace() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let deskBlobs = try ManagedBlobStore(mode: .persistent(rootURL: directory.appendingPathComponent("blobs")))
+        let desk = try SQLiteAssetRepository(mode: .persistent(databaseURL: directory.appendingPathComponent("desk.sqlite")), blobStore: deskBlobs)
+        let clipboardBlobs = try ManagedBlobStore(mode: .memoryOnly)
+        let clipboard = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: clipboardBlobs)
+        let png = try makeTestImageData()
+        let blobID = UUID()
+        let digest = try await clipboard.storeManagedBlob(id: blobID, data: png, fileExtension: "png")
+        let input = try await clipboard.upsert(WeaveAsset(
+            kind: .image, scopes: [.clipboardHistory], payloadLocation: .managedBlob(blobID: blobID, fileExtension: "png"),
+            contentFingerprint: "session-input-\(digest)", byteCount: Int64(png.count)
+        ))
+        let flow = WorkflowOrchestrator(
+            repository: desk, store: WorkflowPersistenceStore(mode: .ephemeral), taskEngine: TaskEngine()
+        )
+        flow.clipboardInputRepository = { clipboard }
+        let definition = SerialWorkflowDefinition(
+            name: "Explicitly deliver session clipboard input",
+            steps: [WorkflowStep(kind: .deliverOutput(copyTextToPasteboard: false, saveToDesk: true, exportDirectoryPath: nil))]
+        )
+        flow.saveWorkflow(definition)
+        let result = await flow.runWorkflow(id: definition.id, explicitAssetIDs: [input.id])
+        let output = try XCTUnwrap(result.first)
+        let outputBytes = try await AssetPayloadReader.readData(for: output, repository: desk).data
+        XCTAssertEqual(outputBytes, png)
+        XCTAssertEqual(output.scopes, [.deskResident])
+        let persistedHistory = try await desk.query(AssetQuery(scope: .clipboardHistory))
+        XCTAssertTrue(persistedHistory.isEmpty)
+    }
+
+    @MainActor
+    func testWorkflowPreservesChosenNamespaceAcrossRetryAndRejectsAmbiguousLegacyID() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let desk = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let clip = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let id = UUID()
+        _ = try await desk.upsert(WeaveAsset(id: id, kind: .text, scopes: [.deskResident],
+            payloadLocation: .inlineText("older Desk value"), contentFingerprint: "wp-source-desk"))
+        _ = try await clip.upsert(WeaveAsset(id: id, kind: .text, scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("edited clipboard value"), contentFingerprint: "wp-source-clipboard"))
+        let ambiguous = try await AssetPayloadReader.workflowInputs(
+            selection: [id], kind: .text, limit: 500, desk: desk, clipboard: clip
+        )
+        XCTAssertTrue(ambiguous.isEmpty)
+
+        let workflowURL = dir.appendingPathComponent("workflows.json")
+        let output = dir.appendingPathComponent("export")
+        let definition = SerialWorkflowDefinition(name: "Scoped retry", steps: [WorkflowStep(kind: .deliverOutput(
+            copyTextToPasteboard: true, saveToDesk: false, exportDirectoryPath: output.path
+        ))], failurePolicy: .abortAndDiscardIntermediate)
+        let first = WorkflowOrchestrator(repository: desk, store: WorkflowPersistenceStore(mode: .persistent(fileURL: workflowURL)), taskEngine: TaskEngine())
+        first.clipboardInputRepository = { clip }
+        first.saveWorkflow(definition)
+        first.stageAssets([id], from: .clipboardHistory)
+        _ = await first.runWorkflow(id: definition.id)
+        let failed = try XCTUnwrap(first.runHistory.first)
+        XCTAssertEqual(failed.state, .failed)
+
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        var copied: [String] = []
+        let reopened = WorkflowOrchestrator(repository: desk, store: WorkflowPersistenceStore(mode: .persistent(fileURL: workflowURL)),
+            taskEngine: TaskEngine(), onWritePasteboardText: { copied.append($0) })
+        reopened.clipboardInputRepository = { clip }
+        _ = await reopened.retryRun(runID: failed.id)
+        XCTAssertEqual(reopened.runHistory.first?.state, .succeeded)
+        XCTAssertEqual(copied, ["edited clipboard value"])
+        let exports = try FileManager.default.contentsOfDirectory(at: output, includingPropertiesForKeys: nil)
+        XCTAssertEqual(try String(contentsOf: XCTUnwrap(exports.first), encoding: .utf8), "edited clipboard value")
+
+        _ = try await clip.remove(ids: [id], from: .clipboardHistory)
+        _ = await reopened.retryRun(runID: failed.id)
+        XCTAssertEqual(reopened.runHistory.first?.state, .failed)
+        XCTAssertEqual(copied.count, 1)
     }
 
     @MainActor
@@ -270,5 +532,83 @@ final class M7ConfigurableFlowTests: XCTestCase {
         let decoded = try JSONDecoder().decode(PersistedPreferences.self, from: legacyData)
         XCTAssertTrue(decoded.userSettings.deskAutoRuleSuggestionsEnabled)
         XCTAssertEqual(decoded.activeProfile, .coding)
+    }
+
+    @MainActor
+    func testAbortAndDiscardIntermediateDefersFilesystemExportAndPreventsConcurrentRuns() async throws {
+        let exportDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weavepivot-flow-export-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: exportDir) }
+
+        let blobs = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobs)
+        let slowOCR = CountingWorkflowOCRService(resultText: "Deferred export", delaySeconds: 0.35)
+        let orchestrator = WorkflowOrchestrator(
+            repository: repo,
+            store: WorkflowPersistenceStore(mode: .ephemeral),
+            taskEngine: TaskEngine(),
+            ocrService: slowOCR
+        )
+
+        let data = try makeTestImageData()
+        let blobID = UUID()
+        _ = try await repo.storeManagedBlob(id: blobID, data: data, fileExtension: "png")
+        let input = try await repo.upsert(
+            WeaveAsset(
+                kind: .image,
+                scopes: [.deskResident],
+                payloadLocation: .managedBlob(blobID: blobID, fileExtension: "png"),
+                contentFingerprint: "flow-deferred-export-input",
+                byteCount: Int64(data.count)
+            )
+        )
+
+        // 1. Failing later step under .abortAndDiscardIntermediate must not leave exported files on disk.
+        let missingDir = exportDir.appendingPathComponent("does-not-exist", isDirectory: true)
+        let failingFlow = SerialWorkflowDefinition(
+            name: "Deferred Export Failure",
+            steps: [
+                WorkflowStep(kind: .deliverOutput(
+                    copyTextToPasteboard: false,
+                    saveToDesk: false,
+                    exportDirectoryPath: exportDir.path
+                )),
+                WorkflowStep(kind: .deliverOutput(
+                    copyTextToPasteboard: false,
+                    saveToDesk: false,
+                    exportDirectoryPath: missingDir.path
+                ))
+            ],
+            failurePolicy: .abortAndDiscardIntermediate
+        )
+        orchestrator.saveWorkflow(failingFlow)
+        let failedOutputs = await orchestrator.runWorkflow(id: failingFlow.id, explicitAssetIDs: [input.id])
+        XCTAssertTrue(failedOutputs.isEmpty)
+        XCTAssertEqual(orchestrator.runHistory.first?.state, .failed)
+        let exportedAfterFailure = try FileManager.default.contentsOfDirectory(atPath: exportDir.path)
+        XCTAssertTrue(exportedAfterFailure.isEmpty)
+
+        // 2. Concurrent run invocation while a run is active must be rejected without clobbering activeRun.
+        let slowFlow = SerialWorkflowDefinition(
+            name: "Slow Serial Flow",
+            steps: [
+                WorkflowStep(timeoutSeconds: 5.0, kind: .ocrExtract(languages: [.enUS], cleanLineWraps: true)),
+                WorkflowStep(kind: .deliverOutput(copyTextToPasteboard: false, saveToDesk: true, exportDirectoryPath: exportDir.path))
+            ],
+            failurePolicy: .abortAndDiscardIntermediate
+        )
+        orchestrator.saveWorkflow(slowFlow)
+
+        let firstTask = Task { @MainActor in
+            await orchestrator.runWorkflow(id: slowFlow.id, explicitAssetIDs: [input.id])
+        }
+        try await Task.sleep(for: .milliseconds(60))
+        let secondOutputs = await orchestrator.runWorkflow(id: slowFlow.id, explicitAssetIDs: [input.id])
+        XCTAssertTrue(secondOutputs.isEmpty)
+        let firstOutputs = await firstTask.value
+        XCTAssertEqual(firstOutputs.count, 1)
+        let exportedAfterSuccess = try FileManager.default.contentsOfDirectory(atPath: exportDir.path)
+        XCTAssertEqual(exportedAfterSuccess.count, 1)
     }
 }

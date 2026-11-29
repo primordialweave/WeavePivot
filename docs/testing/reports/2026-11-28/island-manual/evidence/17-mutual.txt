@@ -1,0 +1,1 @@
+[('hover', {'islandPanel': [(1772, 26, 462, 0, 588, 310)], 'weftPanel': [(1773, 26, 0, 32, 1512, 208)]}, False), ('option-space', {'islandPanel': [(1772, 26, 462, 0, 588, 310)], 'weftPanel': []}, True, False), ('shift-cmd-v', {'islandPanel': [(1772, 26, 462, 0, 588, 310)], 'weftPanel': [(1773, 26, 0, 32, 1512, 256)]}, False)]

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -8,6 +9,7 @@ import Observation
 public final class ArchiveConvertStore {
     public private(set) var inspectedReport: ZipInspectionReport?
     public private(set) var inspectedArchiveURL: URL?
+    public private(set) var isInspectingArchive = false
     public var selectedEntryIDs: Set<String> = []
     public var selectedImageURLs: [URL] = []
     public var conversionOptions = ImageConversionOptions()
@@ -21,6 +23,7 @@ public final class ArchiveConvertStore {
     @ObservationIgnored public let imageConverter: ImageConversionService
     @ObservationIgnored public var onAssetsProduced: @MainActor ([WeaveAsset]) -> Void
     @ObservationIgnored private var taskStreamTask: Task<Void, Never>?
+    @ObservationIgnored private var inspectionTask: Task<Void, Never>?
 
     public init(
         repository: SQLiteAssetRepository,
@@ -54,6 +57,9 @@ public final class ArchiveConvertStore {
     public func stopObservingTasks() {
         taskStreamTask?.cancel()
         taskStreamTask = nil
+        inspectionTask?.cancel()
+        inspectionTask = nil
+        isInspectingArchive = false
     }
 
     public func cancelTask(id: UUID) async {
@@ -61,26 +67,43 @@ public final class ArchiveConvertStore {
     }
 
     public func inspectArchive(url: URL) {
+        inspectionTask?.cancel()
         lastErrorMessage = nil
         lastStatusMessage = nil
-        guard case .success(let safeURL) = PathSafetyGuard.validateIncomingFileURL(url) else {
-            lastErrorMessage = "Unsafe archive path"
-            inspectedReport = nil
-            inspectedArchiveURL = nil
-            selectedEntryIDs.removeAll()
-            return
-        }
-        do {
+        inspectedReport = nil
+        inspectedArchiveURL = nil
+        selectedEntryIDs.removeAll()
+        isInspectingArchive = true
+        let zipService = self.zipService
+        let worker = Task.detached(priority: .userInitiated) {
+            guard case .success(let safeURL) = PathSafetyGuard.validateIncomingFileURL(url) else {
+                throw SafeZipError.invalidArchive("unsafe_archive_path")
+            }
             let report = try zipService.inspect(fileURL: safeURL)
-            inspectedArchiveURL = safeURL
-            inspectedReport = report
-            selectedEntryIDs = Set(report.entries.filter { !$0.isDirectory }.map(\.id))
-        } catch {
-            lastErrorMessage = LogRedactor.redact(error.localizedDescription)
-            inspectedReport = nil
-            inspectedArchiveURL = nil
-            selectedEntryIDs.removeAll()
+            return (safeURL, report)
         }
+        inspectionTask = Task { [weak self] in
+            let result = await withTaskCancellationHandler {
+                await worker.result
+            } onCancel: {
+                worker.cancel()
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.inspectionTask = nil
+            self.isInspectingArchive = false
+            switch result {
+            case .success(let (safeURL, report)):
+                self.inspectedArchiveURL = safeURL
+                self.inspectedReport = report
+                self.selectedEntryIDs = Set(report.entries.filter { !$0.isDirectory }.map(\.id))
+            case .failure(let error):
+                self.lastErrorMessage = LogRedactor.redact(error.localizedDescription)
+            }
+        }
+    }
+
+    func awaitInspection() async {
+        await inspectionTask?.value
     }
 
     @discardableResult
@@ -91,7 +114,7 @@ public final class ArchiveConvertStore {
             lastErrorMessage = "Archive failed security preflight"
             return []
         }
-        let targets = report.entries.filter { !$0.isDirectory && (selectedEntryIDs.isEmpty || selectedEntryIDs.contains($0.id)) }
+        let targets = report.entries.filter { !$0.isDirectory && selectedEntryIDs.contains($0.id) }
         guard !targets.isEmpty else { return [] }
 
         let repo = repository
@@ -101,16 +124,16 @@ public final class ArchiveConvertStore {
         let taskID = await taskEngine.run(
             TaskSubmission(kind: "archive.extractToDesk", inputAssetIDs: [], isCancellable: true)
         ) { _, reportProgress in
-            let archiveData = try Data(contentsOf: url)
+            let (file, _) = try zip.openCheckedArchive(fileURL: url, expected: report)
             var created: [WeaveAsset] = []
             let total = Double(targets.count)
             for (index, entry) in targets.enumerated() {
                 try Task.checkCancellation()
-                let entryData = try zip.extractEntryData(from: archiveData, entry: entry)
+                let entryData = try zip.extractEntryData(from: file, entry: entry)
                 let entryURL = URL(fileURLWithPath: entry.path)
                 let cleanExt = ManagedBlobStore.sanitizeExtension(entryURL.pathExtension)
                 let blobID = UUID()
-                let digest = try await repo.storeManagedBlob(id: blobID, data: entryData, fileExtension: cleanExt)
+                let digest = SHA256.hash(data: entryData).map { String(format: "%02x", $0) }.joined()
                 let kind = Self.inferAssetKind(forExtension: cleanExt)
                 let now = Date()
                 let asset = WeaveAsset(
@@ -127,12 +150,15 @@ public final class ArchiveConvertStore {
                     updatedAt: now
                 )
                 let title = entryURL.lastPathComponent
-                let stored = try await repo.upsert(asset, title: title, searchText: "\(entry.path) \(url.lastPathComponent)")
-                created.append(stored)
+                let stored = try await repo.publishManagedAssets([
+                    .init(asset: asset, title: title, searchText: "\(entry.path) \(url.lastPathComponent)", blobData: entryData)
+                ])
+                created.append(contentsOf: stored)
+                let committed = created
+                await MainActor.run {
+                    produced = committed
+                }
                 await reportProgress(Double(index + 1) / total)
-            }
-            await MainActor.run {
-                produced = created
             }
             return created.map(\.id)
         }
@@ -155,7 +181,8 @@ public final class ArchiveConvertStore {
             lastErrorMessage = "Archive failed security preflight"
             return []
         }
-        let chosenIDs = selectedEntryIDs.isEmpty ? nil : selectedEntryIDs
+        let chosenIDs = selectedEntryIDs
+        guard !chosenIDs.isEmpty else { return [] }
         let zip = zipService
         var written: [URL] = []
 
@@ -163,7 +190,9 @@ public final class ArchiveConvertStore {
             TaskSubmission(kind: "archive.extractToFolder", inputAssetIDs: [], isCancellable: true)
         ) { _, reportProgress in
             await reportProgress(0.2)
-            let urls = try zip.extractSafeArchive(fileURL: url, destinationRoot: destinationRoot, selectedEntryIDs: chosenIDs)
+            let urls = try zip.extractSafeArchive(
+                fileURL: url, destinationRoot: destinationRoot, selectedEntryIDs: chosenIDs, expected: report
+            )
             await MainActor.run {
                 written = urls
             }
@@ -208,7 +237,7 @@ public final class ArchiveConvertStore {
                 let output = try converter.convert(imageData: data, sourceName: url.lastPathComponent, options: options)
                 let blobID = UUID()
                 let ext = output.format.fileExtension
-                let digest = try await repo.storeManagedBlob(id: blobID, data: output.data, fileExtension: ext)
+                let digest = ManagedBlobStore.sha256Hex(of: output.data)
                 let now = Date()
                 let asset = WeaveAsset(
                     id: UUID(),
@@ -223,12 +252,15 @@ public final class ArchiveConvertStore {
                     createdAt: now,
                     updatedAt: now
                 )
-                let stored = try await repo.upsert(
-                    asset,
-                    title: output.suggestedFilename,
-                    searchText: "\(output.suggestedFilename) \(output.pixelWidth)x\(output.pixelHeight)"
-                )
-                created.append(stored)
+                let stored = try await repo.publishManagedAssets([
+                    .init(
+                        asset: asset,
+                        title: output.suggestedFilename,
+                        searchText: "\(output.suggestedFilename) \(output.pixelWidth)x\(output.pixelHeight)",
+                        blobData: output.data
+                    )
+                ])
+                created.append(contentsOf: stored)
                 await reportProgress(Double(index + 1) / total)
             }
             await MainActor.run {

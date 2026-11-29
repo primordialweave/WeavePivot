@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import UniformTypeIdentifiers
 import XCTest
 
 final class M5CompleteV01Tests: XCTestCase {
@@ -103,6 +104,153 @@ final class M5CompleteV01Tests: XCTestCase {
     }
 
     @MainActor
+    func testClearingClipboardDragStagingRevokesOldProvidersAndPreservesDeskFiles() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let staging = directory.appendingPathComponent("clipboard-staging", isDirectory: true)
+        let root = directory.appendingPathComponent("blobs", isDirectory: true)
+        let repository = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: directory.appendingPathComponent("database/weavepivot.sqlite")),
+            blobStore: ManagedBlobStore(mode: .persistent(rootURL: root))
+        )
+        let data = try XCTUnwrap(NSBitmapImageRep(cgImage: makeTestImage()).representation(using: .png, properties: [:]))
+        let blob = UUID()
+        let asset = WeaveAsset(
+            kind: .image, scopes: [.clipboardHistory],
+            payloadLocation: .managedBlob(blobID: blob, fileExtension: "png"),
+            contentFingerprint: "clear-drag-fixture", byteCount: Int64(data.count)
+        )
+        _ = try await repository.publishManagedAssets([
+            .init(asset: asset, title: "Synthetic clipboard image", searchText: "Fixture", blobData: data)
+        ])
+        let delivered = ClipboardDragProviderFactory.makeItemProvider(for: asset, repository: repository, stagingDirectory: staging)
+        let stale = ClipboardDragProviderFactory.makeItemProvider(for: asset, repository: repository, stagingDirectory: staging)
+
+        func loadFile(_ provider: NSItemProvider) async -> Data? {
+            await withCheckedContinuation { continuation in
+                _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { url, _ in
+                    continuation.resume(returning: url.flatMap { try? Data(contentsOf: $0) })
+                }
+            }
+        }
+
+        let received = await loadFile(delivered)
+        XCTAssertEqual(received, data)
+        let appCopy = staging.appendingPathComponent("\(blob.uuidString).png")
+        XCTAssertEqual(try Data(contentsOf: appCopy), data)
+        let deskBlob = UUID()
+        let deskLegacy = staging.appendingPathComponent("\(deskBlob.uuidString).png")
+        let external = directory.appendingPathComponent("synthetic-original.png")
+        try data.write(to: deskLegacy)
+        try data.write(to: external)
+        let unrelated = staging.appendingPathComponent("unrelated.png")
+        try data.write(to: unrelated)
+        let symlink = staging.appendingPathComponent("\(UUID().uuidString).png")
+        try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: external)
+
+        try await ClipboardDragProviderFactory.clearStagedFiles(preservingBlobIDs: [deskBlob], stagingDirectory: staging)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: appCopy.path))
+        XCTAssertEqual(try Data(contentsOf: deskLegacy), data)
+        XCTAssertEqual(try Data(contentsOf: unrelated), data)
+        XCTAssertEqual(try Data(contentsOf: symlink), data)
+        XCTAssertEqual(try Data(contentsOf: external), data)
+        let rejected = await loadFile(stale)
+        XCTAssertNil(rejected)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: appCopy.path))
+
+        let fresh = ClipboardDragProviderFactory.makeItemProvider(for: asset, repository: repository, stagingDirectory: staging)
+        let afterClear = await loadFile(fresh)
+        XCTAssertEqual(afterClear, data)
+        await repository.close()
+    }
+
+    @MainActor
+    func testMemoryOnlyClipboardPreviewAndDragKeepSessionPayloadsInMemory() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let staging = directory.appendingPathComponent("staging", isDirectory: true)
+        let blobs = try ManagedBlobStore(mode: .memoryOnly)
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobs)
+        let preview = ClipboardQuickLookController(stagingDirectory: staging)
+        let text = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Session clipboard fixture"),
+            contentFingerprint: "session-inline"
+        )
+        let photoID = UUID()
+        let png = try XCTUnwrap(NSBitmapImageRep(cgImage: makeTestImage()).representation(using: .png, properties: [:]))
+        let photoFingerprint = try await repository.storeManagedBlob(id: photoID, data: png, fileExtension: "png")
+        let photo = WeaveAsset(
+            kind: .image,
+            scopes: [.clipboardHistory],
+            payloadLocation: .managedBlob(blobID: photoID, fileExtension: "png"),
+            contentFingerprint: photoFingerprint
+        )
+
+        let preparedText = await preview.preparePreviewURL(for: text, repository: repository)
+        let preparedPhoto = await preview.preparePreviewURL(for: photo, repository: repository)
+        XCTAssertNil(preparedText)
+        XCTAssertNil(preparedPhoto)
+        let textPreview = await preview.makeMemoryPreviewView(for: text, repository: repository)
+        let textView = try XCTUnwrap((textPreview as? NSScrollView)?.documentView as? NSTextView)
+        XCTAssertEqual(textView.string, text.readableText)
+        XCTAssertFalse(textView.isEditable)
+        let photoPreview = await preview.makeMemoryPreviewView(for: photo, repository: repository)
+        XCTAssertNotNil((photoPreview as? NSImageView)?.image)
+
+        let provider = ClipboardDragProviderFactory.makeItemProvider(for: photo, repository: repository, stagingDirectory: staging)
+        XCTAssertFalse(provider.registeredTypeIdentifiers.contains(UTType.fileURL.identifier))
+        let bytes: Data = try await withCheckedThrowingContinuation { continuation in
+            _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.png.identifier) { data, error in
+                if let data {
+                    continuation.resume(returning: data)
+                } else {
+                    continuation.resume(throwing: error ?? CocoaError(.fileReadUnknown))
+                }
+            }
+        }
+        XCTAssertEqual(bytes, png)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staging.path))
+    }
+
+    @MainActor
+    func testMistClosesStagingAndBlocksAllClipboardPreviewEntryPoints() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let durableBlobs = try ManagedBlobStore(mode: .persistent(rootURL: directory.appendingPathComponent("blobs")))
+        let persistent = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: directory.appendingPathComponent("library.sqlite")),
+            blobStore: durableBlobs
+        )
+        let session = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let preview = ClipboardQuickLookController(stagingDirectory: directory.appendingPathComponent("staging"))
+        let asset = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Private preview fixture"),
+            contentFingerprint: "mist-preview-race"
+        )
+        let prepared = await preview.preparePreviewURL(for: asset, repository: persistent)
+        let staged = try XCTUnwrap(prepared)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.path))
+
+        preview.setMistEnabled(true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path))
+        let persistentOpened = await preview.present(asset: asset, repository: persistent)
+        let sessionOpened = await preview.toggle(asset: asset, repository: session)
+        let maskedStaging = await preview.preparePreviewURL(for: asset, repository: persistent)
+        XCTAssertFalse(persistentOpened)
+        XCTAssertFalse(sessionOpened)
+        XCTAssertNil(maskedStaging)
+
+        preview.setMistEnabled(false)
+        let reopenedStaging = await preview.preparePreviewURL(for: asset, repository: persistent)
+        XCTAssertEqual(reopenedStaging, staged)
+        preview.cleanUpStagedFiles()
+    }
+
+    @MainActor
     func testDeskStoreCopyExternalFilesOnImportCreatesManagedBlobAndPreservesOriginal() async throws {
         let tempDir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -183,5 +331,123 @@ final class M5CompleteV01Tests: XCTestCase {
         let reloaded = SettingsStore(mode: .persistent(fileURL: settingsURL))
         XCTAssertEqual(reloaded.current.disabledPluginIDs, [CapturePlugin.pluginID])
         XCTAssertTrue(reloaded.current.userSettings.deskCopyExternalFilesOnImport)
+    }
+
+    @MainActor
+    func testQuickLookPurgeRemovesOrphanedPriorSessionFilesAndPreservesExternalSymlinkTargets() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let staging = dir.appendingPathComponent("ql-staging", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: staging,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+
+        let orphanText = staging.appendingPathComponent("\(UUID().uuidString).txt")
+        let orphanImage = staging.appendingPathComponent("\(UUID().uuidString).png")
+        let external = dir.appendingPathComponent("external-user-file.txt")
+        let symlink = staging.appendingPathComponent("\(UUID().uuidString).txt")
+        let unrelated = staging.appendingPathComponent("keep-note.txt")
+        try Data("orphan secret".utf8).write(to: orphanText)
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: orphanImage)
+        try Data("user original".utf8).write(to: external)
+        try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: external)
+        try Data("unrelated".utf8).write(to: unrelated)
+
+        // Fresh controller simulates app restart / crash recovery where `stagedFileURLs` is empty.
+        let controller = ClipboardQuickLookController(stagingDirectory: staging)
+        try controller.purgeStagedFiles()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphanText.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphanImage.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: external.path))
+        XCTAssertEqual(try Data(contentsOf: external), Data("user original".utf8))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path))
+
+        // Verify staged file is created with strict 0o600 permissions.
+        let durableBlobs = try ManagedBlobStore(mode: .persistent(rootURL: dir.appendingPathComponent("blobs")))
+        let repo = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: dir.appendingPathComponent("lib.sqlite")),
+            blobStore: durableBlobs
+        )
+        let asset = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Sensitive preview text"),
+            contentFingerprint: "ql-perm-test"
+        )
+        let preparedURL = await controller.preparePreviewURL(for: asset, repository: repo)
+        let stagedURL = try XCTUnwrap(preparedURL)
+        let attrs = try FileManager.default.attributesOfItem(atPath: stagedURL.path)
+        let posix = (attrs[.posixPermissions] as? NSNumber)?.uint16Value
+        XCTAssertEqual(posix, 0o600)
+
+        controller.purgeStagedFiles(matchingIDs: [asset.id])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stagedURL.path))
+        await repo.close()
+    }
+
+    @MainActor
+    func testDeskDragStagingUsesSafePermissionsAndCleansUpOnClearAndRemoval() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let staging = dir.appendingPathComponent("desk-drag-staging", isDirectory: true)
+        let blobs = try ManagedBlobStore(mode: .persistent(rootURL: dir.appendingPathComponent("blobs")))
+        let repo = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: dir.appendingPathComponent("lib.sqlite")),
+            blobStore: blobs
+        )
+        let blobID = UUID()
+        let payload = try XCTUnwrap(NSBitmapImageRep(cgImage: makeTestImage()).representation(using: .png, properties: [:]))
+        let asset = WeaveAsset(
+            kind: .image,
+            scopes: [.deskResident],
+            payloadLocation: .managedBlob(blobID: blobID, fileExtension: "png"),
+            contentFingerprint: "desk-drag-safe",
+            byteCount: Int64(payload.count)
+        )
+        _ = try await repo.publishManagedAssets([
+            .init(asset: asset, title: "Desk image", searchText: "desk", blobData: payload)
+        ])
+
+        let provider = DeskDragProviderFactory.makeItemProvider(
+            for: asset,
+            repository: repo,
+            stagingDirectory: staging
+        )
+        let loadedData: Data? = await withCheckedContinuation { continuation in
+            _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { url, _ in
+                continuation.resume(returning: url.flatMap { try? Data(contentsOf: $0) })
+            }
+        }
+        XCTAssertEqual(loadedData, payload)
+        let stagedFile = staging.appendingPathComponent("\(blobID.uuidString).png")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stagedFile.path))
+        let attrs = try FileManager.default.attributesOfItem(atPath: stagedFile.path)
+        XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.uint16Value, 0o600)
+
+        try await DeskDragProviderFactory.clearStagedFiles(removingBlobIDs: [blobID], stagingDirectory: staging)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stagedFile.path))
+        await repo.close()
+    }
+
+    @MainActor
+    func testMemoryFallbackClipboardStoreWorksWithoutForceUnwrapAndUsesProvidedPasteboard() async throws {
+        let board = NSPasteboard(name: .init("com.willxue.pw.weavepivot.test.fallback.\(UUID().uuidString)"))
+        board.clearContents()
+        let store = ClipboardStore.makeMemoryFallback(
+            board: board,
+            degradedReason: "Simulated persistent storage failure"
+        )
+        XCTAssertTrue(store.isMemoryOnly)
+        XCTAssertEqual(store.lastErrorSummary, "Simulated persistent storage failure")
+        XCTAssertTrue(store.broker.board === board)
+
+        let snippet = await store.createSnippet(text: "Fallback memory item")
+        XCTAssertNotNil(snippet)
+        XCTAssertEqual(store.items.count, 1)
+        XCTAssertTrue(store.copyText("Fallback writeback"))
+        XCTAssertEqual(board.string(forType: .string), "Fallback writeback")
     }
 }

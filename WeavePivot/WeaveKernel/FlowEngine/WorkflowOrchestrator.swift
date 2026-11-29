@@ -35,6 +35,7 @@ public struct WorkflowRunRecord: Codable, Sendable, Equatable, Identifiable {
     public var state: TaskState
     public var stepRecords: [WorkflowStepRunRecord]
     public let inputAssetIDs: [UUID]
+    var inputAssetScopes: [UUID: RetentionScope]?
     public var outputAssetIDs: [UUID]
     public var failedStepIndex: Int?
     public var errorSummary: String?
@@ -192,11 +193,19 @@ private struct WorkflowCheckpoint: Sendable {
     let priorStepRecords: [WorkflowStepRunRecord]
     let committedAssets: [WeaveAsset]
     let inputAssetIDs: [UUID]
+    let inputAssetScopes: [UUID: RetentionScope]
+}
+
+private struct PendingExportDelivery: Sendable {
+    var directory: URL
+    var items: [WorkflowPipelineItem]
 }
 
 private struct WorkflowStepExecutionResult: Sendable {
     var items: [WorkflowPipelineItem]
     var committedAssets: [WeaveAsset] = []
+    var pendingDeskItems: [WorkflowPipelineItem] = []
+    var pendingExports: [PendingExportDelivery] = []
     var copiedText: String?
 }
 
@@ -216,8 +225,12 @@ public final class WorkflowOrchestrator {
     public private(set) var runHistory: [WorkflowRunRecord]
     public private(set) var activeRun: WorkflowRunRecord?
     public private(set) var validationIssues: [WorkflowValidationIssue] = []
-    public var stagedAssetIDs: Set<UUID> = []
+    public var stagedAssetIDs: Set<UUID> = [] {
+        didSet { stagedScope = nil }
+    }
+    @ObservationIgnored private var stagedScope: RetentionScope?
 
+    @ObservationIgnored var clipboardInputRepository: (@MainActor () -> SQLiteAssetRepository?)?
     @ObservationIgnored public private(set) var repository: SQLiteAssetRepository
     @ObservationIgnored public let store: WorkflowPersistenceStore
     @ObservationIgnored public let taskEngine: TaskEngine
@@ -232,6 +245,8 @@ public final class WorkflowOrchestrator {
     @ObservationIgnored private var checkpointsByRunID: [UUID: WorkflowCheckpoint] = [:]
     @ObservationIgnored private var checkpointOrder: [UUID] = []
     @ObservationIgnored private var activeEngineTaskID: UUID?
+    @ObservationIgnored private var isExecutingRun = false
+    @ObservationIgnored private var cancelRequestedDuringLoad = false
 
     public init(
         repository: SQLiteAssetRepository,
@@ -279,11 +294,16 @@ public final class WorkflowOrchestrator {
     }
 
     public func stageAssets(_ ids: Set<UUID>) {
+        stageAssets(ids, from: nil)
+    }
+
+    func stageAssets(_ ids: Set<UUID>, from scope: RetentionScope?) {
         stagedAssetIDs = ids
+        stagedScope = scope
     }
 
     public func clearStagedAssets() {
-        stagedAssetIDs.removeAll()
+        stageAssets([])
     }
 
     @discardableResult
@@ -342,6 +362,7 @@ public final class WorkflowOrchestrator {
     }
 
     public func cancelActiveRun() async {
+        cancelRequestedDuringLoad = true
         guard let activeEngineTaskID else { return }
         await taskEngine.cancel(id: activeEngineTaskID)
     }
@@ -354,34 +375,85 @@ public final class WorkflowOrchestrator {
 
     @discardableResult
     public func runWorkflow(id: UUID, explicitAssetIDs: [UUID]? = nil) async -> [WeaveAsset] {
+        let requested = explicitAssetIDs.map(Set.init) ?? (stagedAssetIDs.isEmpty ? nil : stagedAssetIDs)
+        let scopes = explicitAssetIDs == nil ? FlowPresetRunner.scopes(for: stagedAssetIDs, from: stagedScope) : [:]
+        return await runWorkflow(id: id, requested: requested, scopes: scopes)
+    }
+
+    private func runWorkflow(id: UUID, requested: Set<UUID>?, scopes: [UUID: RetentionScope]) async -> [WeaveAsset] {
+        guard !isExecutingRun else { return [] }
         guard let workflow = workflows.first(where: { $0.id == id }) else { return [] }
         let issues = WorkflowValidator.validate(workflow)
         validationIssues = issues
         guard issues.isEmpty else { return [] }
+        isExecutingRun = true
+        cancelRequestedDuringLoad = false
+        defer {
+            isExecutingRun = false
+            cancelRequestedDuringLoad = false
+        }
 
         let enabledSteps = workflow.steps.filter(\.isEnabled)
         let firstKind = enabledSteps.first?.kind.requiredInputKind
-        let inputAssets = await resolveInputAssets(preferredKind: firstKind, explicitIDs: explicitAssetIDs)
-        guard !inputAssets.isEmpty else {
+        let inputs = (try? await AssetPayloadReader.workflowInputs(
+            selection: requested,
+            kind: firstKind,
+            limit: 500,
+            desk: repository,
+            clipboard: clipboardInputRepository?(),
+            scopes: scopes
+        )) ?? []
+        guard !inputs.isEmpty else {
             recordImmediateFailure(
                 workflow: workflow,
-                inputAssetIDs: [],
+                inputAssetIDs: requested.map(Array.init) ?? [],
+                inputAssetScopes: scopes,
                 error: WorkflowExecutionError.noMatchingInputAssets
             )
             return []
         }
 
         var loadedItems: [WorkflowPipelineItem] = []
-        loadedItems.reserveCapacity(inputAssets.count)
-        for asset in inputAssets {
-            if let item = try? await loadPipelineItem(from: asset, repository: repository) {
-                loadedItems.append(item)
-            }
+        let inputIDs = inputs.map(\.asset.id)
+        let inputScopes = Dictionary(uniqueKeysWithValues: inputs.map { ($0.asset.id, $0.scope) })
+        loadedItems.reserveCapacity(inputs.count)
+        let containsZipStep = enabledSteps.contains {
+            if case .bundleZip = $0.kind { return true }
+            return false
         }
-        guard !loadedItems.isEmpty else {
+        var zipBudget = containsZipStep ? ZipInputBudget() : nil
+        do {
+            try zipBudget?.checkEntryCount(inputs.count)
+            for input in inputs {
+                if cancelRequestedDuringLoad {
+                    return []
+                }
+                do {
+                    let item = try await loadPipelineItem(from: input.asset, repository: input.repository, zipBudget: zipBudget)
+                    if cancelRequestedDuringLoad {
+                        return []
+                    }
+                    try zipBudget?.add(UInt64(item.data.count))
+                    loadedItems.append(item)
+                } catch let error as SafeZipError {
+                    throw error
+                } catch is CancellationError {
+                    return []
+                } catch {
+                    if requested != nil { break }
+                }
+            }
+        } catch {
+            recordImmediateFailure(
+                workflow: workflow, inputAssetIDs: inputIDs, inputAssetScopes: inputScopes, error: error
+            )
+            return []
+        }
+        guard !loadedItems.isEmpty, requested == nil || loadedItems.count == inputs.count else {
             recordImmediateFailure(
                 workflow: workflow,
-                inputAssetIDs: inputAssets.map(\.id),
+                inputAssetIDs: inputIDs,
+                inputAssetScopes: inputScopes,
                 error: WorkflowExecutionError.noMatchingInputAssets
             )
             return []
@@ -397,7 +469,8 @@ public final class WorkflowOrchestrator {
             initialItems: loadedItems,
             priorStepRecords: initialStepRecords,
             priorCommittedAssets: [],
-            inputAssetIDs: inputAssets.map(\.id),
+            inputAssetIDs: inputIDs,
+            inputAssetScopes: inputScopes,
             retrySourceRunID: nil
         )
     }
@@ -407,9 +480,12 @@ public final class WorkflowOrchestrator {
     /// without re-running upstream `.succeeded` steps.
     @discardableResult
     public func retryRun(runID: UUID) async -> [WeaveAsset] {
+        guard !isExecutingRun else { return [] }
         if let checkpoint = checkpointsByRunID[runID] {
             let enabledSteps = checkpoint.workflowSnapshot.steps.filter(\.isEnabled)
             guard checkpoint.nextStepIndex < enabledSteps.count else { return [] }
+            isExecutingRun = true
+            defer { isExecutingRun = false }
             return await executePipeline(
                 workflow: checkpoint.workflowSnapshot,
                 enabledSteps: enabledSteps,
@@ -418,6 +494,7 @@ public final class WorkflowOrchestrator {
                 priorStepRecords: checkpoint.priorStepRecords,
                 priorCommittedAssets: checkpoint.committedAssets,
                 inputAssetIDs: checkpoint.inputAssetIDs,
+                inputAssetScopes: checkpoint.inputAssetScopes,
                 retrySourceRunID: runID
             )
         }
@@ -425,7 +502,8 @@ public final class WorkflowOrchestrator {
         guard let priorRecord = runHistory.first(where: { $0.id == runID }) else { return [] }
         return await runWorkflow(
             id: priorRecord.workflowID,
-            explicitAssetIDs: priorRecord.inputAssetIDs.isEmpty ? nil : priorRecord.inputAssetIDs
+            requested: Set(priorRecord.inputAssetIDs),
+            scopes: priorRecord.inputAssetScopes ?? [:]
         )
     }
 
@@ -439,13 +517,14 @@ public final class WorkflowOrchestrator {
         priorStepRecords: [WorkflowStepRunRecord],
         priorCommittedAssets: [WeaveAsset],
         inputAssetIDs: [UUID],
+        inputAssetScopes: [UUID: RetentionScope],
         retrySourceRunID: UUID?
     ) async -> [WeaveAsset] {
         let runID = UUID()
         let startedAt = Date()
         let runStartUptime = ProcessInfo.processInfo.systemUptime
 
-        let runRecord = WorkflowRunRecord(
+        var runRecord = WorkflowRunRecord(
             id: runID,
             workflowID: workflow.id,
             workflowName: workflow.name,
@@ -455,6 +534,7 @@ public final class WorkflowOrchestrator {
             stepRecords: priorStepRecords,
             inputAssetIDs: inputAssetIDs
         )
+        runRecord.inputAssetScopes = inputAssetScopes.isEmpty ? nil : inputAssetScopes
         let accumulator = RunAccumulator(
             record: runRecord,
             currentItems: initialItems,
@@ -472,6 +552,7 @@ public final class WorkflowOrchestrator {
             isCancellable: true
         )
 
+        let deferDeskDelivery = workflow.failurePolicy == .abortAndDiscardIntermediate
         let engineRunID = await taskEngine.run(taskSubmission) { _, reportProgress in
             for idx in startIndex..<enabledSteps.count {
                 try Task.checkCancellation()
@@ -483,16 +564,11 @@ public final class WorkflowOrchestrator {
                     return accumulator.currentItems
                 }
 
-                let hasExplicitDeliverAfter = enabledSteps[(idx + 1)...].contains {
-                    if case .deliverOutput = $0.kind { return true }
-                    return false
-                }
-
                 do {
                     let result = try await Self.executeStepWithTimeout(
                         step: step,
                         items: inputItems,
-                        hasExplicitDeliverLater: hasExplicitDeliverAfter,
+                        deferDeskDelivery: deferDeskDelivery,
                         repository: repo,
                         ocrService: ocr,
                         imageConverter: converter,
@@ -526,14 +602,31 @@ public final class WorkflowOrchestrator {
                 if case .deliverOutput = $0.kind { return true }
                 return false
             }
-            if !hasAnyDeliverStep {
-                let finalItems = await MainActor.run { accumulator.currentItems }
+            let (finalItems, pendingExports) = await MainActor.run {
+                (
+                    hasAnyDeliverStep ? accumulator.pendingDeskItems : accumulator.currentItems,
+                    accumulator.pendingExports
+                )
+            }
+            var publishedExportURLs: [URL] = []
+            do {
+                for delivery in pendingExports {
+                    let urls = try Self.publishExportItems(delivery.items, to: delivery.directory)
+                    publishedExportURLs.append(contentsOf: urls)
+                }
                 if !finalItems.isEmpty {
-                    let implicitAssets = try await Self.commitItemsToDesk(finalItems, repository: repo)
+                    let finalAssets = try await Self.commitItemsToDesk(finalItems, repository: repo)
                     await MainActor.run {
-                        accumulator.committedAssets.append(contentsOf: implicitAssets)
+                        accumulator.committedAssets.append(contentsOf: finalAssets)
                     }
                 }
+            } catch {
+                if workflow.failurePolicy == .abortAndDiscardIntermediate {
+                    for url in publishedExportURLs {
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                }
+                throw error
             }
             return await MainActor.run {
                 accumulator.terminalState = .succeeded
@@ -554,11 +647,7 @@ public final class WorkflowOrchestrator {
         }
 
         if accumulator.terminalState == .failed {
-            if workflow.failurePolicy == .abortAndDiscardIntermediate, !accumulator.committedAssets.isEmpty {
-                let idsToDiscard = Set(accumulator.committedAssets.map(\.id))
-                try? await repo.remove(ids: idsToDiscard)
-                accumulator.committedAssets.removeAll()
-            } else if workflow.failurePolicy == .stopAndKeepCompleted, let failureIndex = accumulator.failureIndex {
+            if workflow.failurePolicy == .stopAndKeepCompleted, let failureIndex = accumulator.failureIndex {
                 storeCheckpoint(
                     runID: runID,
                     checkpoint: WorkflowCheckpoint(
@@ -567,7 +656,8 @@ public final class WorkflowOrchestrator {
                         itemsBeforeFailedStep: accumulator.currentItems,
                         priorStepRecords: accumulator.record.stepRecords,
                         committedAssets: accumulator.committedAssets,
-                        inputAssetIDs: inputAssetIDs
+                        inputAssetIDs: inputAssetIDs,
+                        inputAssetScopes: inputAssetScopes
                     )
                 )
             }
@@ -590,8 +680,10 @@ public final class WorkflowOrchestrator {
         }
         persistState()
 
-        for text in accumulator.copiedTexts where !text.isEmpty {
-            onWritePasteboardText(text)
+        if !deferDeskDelivery || accumulator.terminalState == .succeeded {
+            for text in accumulator.copiedTexts where !text.isEmpty {
+                onWritePasteboardText(text)
+            }
         }
         if !accumulator.committedAssets.isEmpty {
             onAssetsProduced(accumulator.committedAssets)
@@ -604,6 +696,8 @@ public final class WorkflowOrchestrator {
         var record: WorkflowRunRecord
         var currentItems: [WorkflowPipelineItem]
         var committedAssets: [WeaveAsset]
+        var pendingDeskItems: [WorkflowPipelineItem] = []
+        var pendingExports: [PendingExportDelivery] = []
         var copiedTexts: [String] = []
         var failureIndex: Int?
         var failureSummary: String?
@@ -624,6 +718,8 @@ public final class WorkflowOrchestrator {
 
         func markStepSucceeded(at idx: Int, duration: Double, result: WorkflowStepExecutionResult) {
             currentItems = result.items
+            pendingDeskItems.append(contentsOf: result.pendingDeskItems)
+            pendingExports.append(contentsOf: result.pendingExports)
             if !result.committedAssets.isEmpty {
                 committedAssets.append(contentsOf: result.committedAssets)
             }
@@ -661,9 +757,10 @@ public final class WorkflowOrchestrator {
     private func recordImmediateFailure(
         workflow: SerialWorkflowDefinition,
         inputAssetIDs: [UUID],
-        error: WorkflowExecutionError
+        inputAssetScopes: [UUID: RetentionScope],
+        error: any Error
     ) {
-        let record = WorkflowRunRecord(
+        var record = WorkflowRunRecord(
             workflowID: workflow.id,
             workflowName: workflow.name,
             startedAt: Date(),
@@ -676,6 +773,7 @@ public final class WorkflowOrchestrator {
             failedStepIndex: nil,
             errorSummary: LogRedactor.redact(error.localizedDescription)
         )
+        record.inputAssetScopes = inputAssetScopes.isEmpty ? nil : inputAssetScopes
         runHistory.insert(record, at: 0)
         if runHistory.count > WorkflowPersistenceStore.maxHistoryCount {
             runHistory = Array(runHistory.prefix(WorkflowPersistenceStore.maxHistoryCount))
@@ -698,7 +796,7 @@ public final class WorkflowOrchestrator {
     private static func executeStepWithTimeout(
         step: WorkflowStep,
         items: [WorkflowPipelineItem],
-        hasExplicitDeliverLater: Bool,
+        deferDeskDelivery: Bool,
         repository: SQLiteAssetRepository,
         ocrService: any TextRecognizing,
         imageConverter: ImageConversionService,
@@ -710,7 +808,7 @@ public final class WorkflowOrchestrator {
                 try await runSingleStep(
                     step: step,
                     items: items,
-                    hasExplicitDeliverLater: hasExplicitDeliverLater,
+                    deferDeskDelivery: deferDeskDelivery,
                     repository: repository,
                     ocrService: ocrService,
                     imageConverter: imageConverter,
@@ -732,7 +830,7 @@ public final class WorkflowOrchestrator {
     private static func runSingleStep(
         step: WorkflowStep,
         items: [WorkflowPipelineItem],
-        hasExplicitDeliverLater: Bool,
+        deferDeskDelivery: Bool,
         repository: SQLiteAssetRepository,
         ocrService: any TextRecognizing,
         imageConverter: ImageConversionService,
@@ -861,6 +959,7 @@ public final class WorkflowOrchestrator {
 
         case .deliverOutput(let copyTextToPasteboard, let saveToDesk, let exportDirectoryPath):
             var committed: [WeaveAsset] = []
+            var pendingExports: [PendingExportDelivery] = []
             var copiedText: String?
 
             if let trimmedDir = exportDirectoryPath?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -873,14 +972,14 @@ public final class WorkflowOrchestrator {
                 guard case .success(let safeDir) = PathSafetyGuard.validateIncomingFileURL(rawURL, rejectSymlinks: true) else {
                     throw WorkflowExecutionError.unsafeExportDirectory
                 }
-                for item in items {
-                    try Task.checkCancellation()
-                    let targetURL = uniqueNonOverwritingFileURL(in: safeDir, stem: item.stem, fileExtension: item.fileExtension)
-                    try item.data.write(to: targetURL, options: .atomic)
+                if deferDeskDelivery {
+                    pendingExports.append(PendingExportDelivery(directory: safeDir, items: items))
+                } else {
+                    try publishExportItems(items, to: safeDir)
                 }
             }
 
-            if saveToDesk {
+            if saveToDesk && !deferDeskDelivery {
                 committed = try await commitItemsToDesk(items, repository: repository)
             }
 
@@ -894,8 +993,49 @@ public final class WorkflowOrchestrator {
                 }
             }
 
-            let nextItems = hasExplicitDeliverLater ? items : items
-            return WorkflowStepExecutionResult(items: nextItems, committedAssets: committed, copiedText: copiedText)
+            return WorkflowStepExecutionResult(
+                items: items,
+                committedAssets: committed,
+                pendingDeskItems: saveToDesk && deferDeskDelivery ? items : [],
+                pendingExports: pendingExports,
+                copiedText: copiedText
+            )
+        }
+    }
+
+    @discardableResult
+    private nonisolated static func publishExportItems(
+        _ items: [WorkflowPipelineItem],
+        to safeDir: URL
+    ) throws -> [URL] {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: safeDir.path, isDirectory: &isDir), isDir.boolValue else {
+            throw WorkflowExecutionError.exportDirectoryMissing
+        }
+        guard case .success(let validatedDir) = PathSafetyGuard.validateIncomingFileURL(safeDir, rejectSymlinks: true) else {
+            throw WorkflowExecutionError.unsafeExportDirectory
+        }
+        var publishedURLs: [URL] = []
+        publishedURLs.reserveCapacity(items.count)
+        do {
+            for item in items {
+                try Task.checkCancellation()
+                let published = try NonOverwritingExport.publish(
+                    in: validatedDir,
+                    stem: item.stem.isEmpty ? "weave_output" : item.stem,
+                    fileExtension: ManagedBlobStore.sanitizeExtension(item.fileExtension),
+                    suffixSeparator: "-"
+                ) { stagedURL in
+                    try item.data.write(to: stagedURL)
+                }
+                publishedURLs.append(published)
+            }
+            return publishedURLs
+        } catch {
+            for url in publishedURLs {
+                try? FileManager.default.removeItem(at: url)
+            }
+            throw error
         }
     }
 
@@ -903,7 +1043,8 @@ public final class WorkflowOrchestrator {
         _ items: [WorkflowPipelineItem],
         repository: SQLiteAssetRepository
     ) async throws -> [WeaveAsset] {
-        var committed: [WeaveAsset] = []
+        var drafts: [SQLiteAssetRepository.ManagedAssetDraft] = []
+        drafts.reserveCapacity(items.count)
         let now = Date()
         for item in items {
             try Task.checkCancellation()
@@ -924,14 +1065,13 @@ public final class WorkflowOrchestrator {
                     createdAt: now,
                     updatedAt: now
                 )
-                let stored = try await repository.upsert(asset, title: asset.defaultDisplayTitle, searchText: text)
-                committed.append(stored)
+                drafts.append(.init(asset: asset, title: asset.defaultDisplayTitle, searchText: text, blobData: nil))
 
             case .image, .file, .link:
                 let ext = ManagedBlobStore.sanitizeExtension(item.fileExtension)
                 let finalExt = ext.isEmpty ? "dat" : ext
                 let blobID = UUID()
-                let digest = try await repository.storeManagedBlob(id: blobID, data: item.data, fileExtension: finalExt)
+                let digest = ManagedBlobStore.sha256Hex(of: item.data)
                 let asset = WeaveAsset(
                     id: UUID(),
                     kind: item.kind,
@@ -946,44 +1086,23 @@ public final class WorkflowOrchestrator {
                     updatedAt: now
                 )
                 let displayTitle = "\(item.stem).\(finalExt)"
-                let stored = try await repository.upsert(
-                    asset,
+                drafts.append(.init(
+                    asset: asset,
                     title: displayTitle,
-                    searchText: "\(displayTitle) workflow output"
-                )
-                committed.append(stored)
+                    searchText: "\(displayTitle) workflow output",
+                    blobData: item.data
+                ))
             }
         }
-        return committed
-    }
-
-    private static func uniqueNonOverwritingFileURL(
-        in directory: URL,
-        stem: String,
-        fileExtension: String
-    ) -> URL {
-        let fm = FileManager.default
-        let cleanExt = ManagedBlobStore.sanitizeExtension(fileExtension)
-        let baseName = stem.isEmpty ? "weave_output" : stem
-        var candidate = cleanExt.isEmpty
-            ? directory.appendingPathComponent(baseName)
-            : directory.appendingPathComponent("\(baseName).\(cleanExt)")
-        var suffix = 2
-        while fm.fileExists(atPath: candidate.path) {
-            let numbered = "\(baseName)-\(suffix)"
-            candidate = cleanExt.isEmpty
-                ? directory.appendingPathComponent(numbered)
-                : directory.appendingPathComponent("\(numbered).\(cleanExt)")
-            suffix += 1
-        }
-        return candidate
+        return try await repository.publishManagedAssets(drafts)
     }
 
     private func loadPipelineItem(
         from asset: WeaveAsset,
-        repository: SQLiteAssetRepository
+        repository: SQLiteAssetRepository,
+        zipBudget: ZipInputBudget?
     ) async throws -> WorkflowPipelineItem {
-        let (data, filename) = try await AssetPayloadReader.readData(for: asset, repository: repository)
+        let (data, filename) = try await AssetPayloadReader.readData(for: asset, repository: repository, zipBudget: zipBudget)
         let url = URL(fileURLWithPath: filename)
         let stem = url.deletingPathExtension().lastPathComponent
         let ext = url.pathExtension
@@ -1001,23 +1120,6 @@ public final class WorkflowOrchestrator {
             stem: stem.isEmpty ? "asset" : stem,
             fileExtension: ext.isEmpty ? "dat" : ext
         )
-    }
-
-    private func resolveInputAssets(preferredKind: AssetKind?, explicitIDs: [UUID]?) async -> [WeaveAsset] {
-        guard let fetched = try? await repository.query(AssetQuery(scope: .deskResident, kind: preferredKind, limit: 500)) else {
-            return []
-        }
-        if let explicitIDs {
-            let wanted = Set(explicitIDs)
-            return fetched.filter { wanted.contains($0.id) }
-        }
-        if !stagedAssetIDs.isEmpty {
-            let stagedMatches = fetched.filter { stagedAssetIDs.contains($0.id) }
-            if !stagedMatches.isEmpty {
-                return stagedMatches
-            }
-        }
-        return fetched
     }
 
     private func syncSelectedStepAndValidation() {

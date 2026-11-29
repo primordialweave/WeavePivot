@@ -2,6 +2,7 @@
 *.xcuserstate
 xcuserdata/
 .DS_Store
+*.profraw
 # Intermediate file of the prototype generator; holds absolute local paths.
 design/sources/prototypes/render-jobs.json
 __pycache__/

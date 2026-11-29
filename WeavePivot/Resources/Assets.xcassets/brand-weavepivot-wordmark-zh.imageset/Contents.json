@@ -1,13 +1,15 @@
 {
   "images" : [
     {
-      "filename" : "brand-weavepivot-wordmark-zh.png",
-      "idiom" : "universal",
-      "scale" : "2x"
+      "filename" : "brand-weavepivot-wordmark-zh.svg",
+      "idiom" : "universal"
     }
   ],
   "info" : {
     "author" : "xcode",
     "version" : 1
+  },
+  "properties" : {
+    "preserves-vector-representation" : true
   }
 }

@@ -53,6 +53,69 @@ public enum PathSafetyGuard {
     }
 }
 
+/// Publishes one complete file or directory without replacing an existing destination entry.
+enum NonOverwritingExport {
+    @discardableResult
+    static func publish(
+        in directory: URL,
+        stem: String,
+        fileExtension: String,
+        suffixSeparator: String,
+        stage: (URL) throws -> Void
+    ) throws -> URL {
+        guard directory.isFileURL else { throw PathSafetyError.notFileURL }
+        let extensionSuffix = fileExtension.isEmpty ? "" : ".\(fileExtension)"
+        let originalName = stem + extensionSuffix
+        guard !originalName.isEmpty, originalName != ".", originalName != "..",
+              !originalName.utf8.contains(0), !originalName.contains("/") else {
+            throw POSIXError(.EINVAL)
+        }
+
+        try Task.checkCancellation()
+        let directoryFD = try openDirectory(directory)
+        defer { close(directoryFD) }
+
+        let fileManager = FileManager.default
+        let stagingDirectory = try fileManager.url(
+            for: .itemReplacementDirectory,
+            in: .userDomainMask,
+            appropriateFor: directory,
+            create: true
+        )
+        defer { try? fileManager.removeItem(at: stagingDirectory) }
+        let stagingFD = try openDirectory(stagingDirectory)
+        defer { close(stagingFD) }
+        let stagedName = "payload"
+        try stage(stagingDirectory.appendingPathComponent(stagedName))
+
+        var name = originalName
+        var index = 2
+        while true {
+            try Task.checkCancellation()
+            if renameatx_np(stagingFD, stagedName, directoryFD, name, UInt32(RENAME_EXCL)) == 0 {
+                return directory.appendingPathComponent(name)
+            }
+            let status = errno
+            guard status == EEXIST else { throw posixError(status) }
+            name = "\(stem)\(suffixSeparator)\(index)\(extensionSuffix)"
+            index += 1
+        }
+    }
+
+    private static func openDirectory(_ url: URL) throws -> Int32 {
+        try url.withUnsafeFileSystemRepresentation { path in
+            guard let path else { throw POSIXError(.EINVAL) }
+            let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard fd >= 0 else { throw posixError(errno) }
+            return fd
+        }
+    }
+
+    private static func posixError(_ status: Int32) -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: status) ?? .EIO)
+    }
+}
+
 /// Redacts local user home paths and oversized raw payloads from diagnostic strings (`TC-SEC-01/02`).
 public enum LogRedactor {
     public static let redactedHomeToken = "<REDACTED_HOME>"

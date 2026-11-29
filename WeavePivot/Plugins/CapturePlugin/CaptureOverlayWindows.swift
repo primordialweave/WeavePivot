@@ -402,6 +402,7 @@ private struct CapturePreviewCardView: View {
                     standAlone: false,
                     action: onDismiss
                 )
+                .keyboardShortcut(.cancelAction)
             }
 
             Image(nsImage: previewImage)
@@ -491,7 +492,10 @@ private struct CapturePreviewCardView: View {
 }
 
 /// Recovery prompt panel using `PermissionExplainer` when Screen Recording permission is required.
-final class CapturePermissionWindow: NSPanel {
+final class CapturePermissionWindow: NSPanel, NSWindowDelegate {
+    private let onDismissHandler: @MainActor () -> Void
+    private var dismissedExplicitly = false
+
     init(
         permissionState: PermissionState,
         localize: @escaping (String) -> String,
@@ -500,6 +504,7 @@ final class CapturePermissionWindow: NSPanel {
         onRecheck: @escaping @MainActor () -> Void,
         onDismiss: @escaping @MainActor () -> Void
     ) {
+        self.onDismissHandler = onDismiss
         let size = CGSize(width: 460, height: 250)
         super.init(
             contentRect: CGRect(origin: .zero, size: size),
@@ -507,6 +512,7 @@ final class CapturePermissionWindow: NSPanel {
             backing: .buffered,
             defer: false
         )
+        delegate = self
         title = localize("capture.permission.title")
         isFloatingPanel = true
         level = .floating
@@ -550,5 +556,15 @@ final class CapturePermissionWindow: NSPanel {
             .padding(CGFloat(WeaveSpacing.md.rawValue))
             .frame(width: size.width)
         )
+    }
+
+    func suppressDismissOnClose() {
+        dismissedExplicitly = true
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard !dismissedExplicitly else { return }
+        dismissedExplicitly = true
+        onDismissHandler()
     }
 }

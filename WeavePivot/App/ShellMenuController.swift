@@ -33,7 +33,7 @@ final class ShellMenuController {
     static func menuBarTemplateImage(accessibilityDescription: String) -> NSImage? {
         if let brand = NSImage(named: NSImage.Name("icon-weavepivot-menu-bar-template")) {
             brand.isTemplate = true
-            brand.size = NSSize(width: 26, height: 16)
+            brand.size = NSSize(width: 20, height: 18)
             brand.accessibilityDescription = accessibilityDescription
             return brand
         }

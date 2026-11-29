@@ -4,6 +4,8 @@ import Foundation
 public actor TaskEngine: TaskExecuting {
     public typealias TaskWork = @Sendable (UUID, @escaping @Sendable (Double) async -> Void) async throws -> [UUID]
 
+    private static let maxRetainedTerminalRecords = 200
+
     private var recordsByID: [UUID: TaskRecord] = [:]
     private var recordOrder: [UUID] = []
     private var runningHandles: [UUID: Task<Void, Never>] = [:]
@@ -83,16 +85,20 @@ public actor TaskEngine: TaskExecuting {
     }
 
     /// Cancels an active or queued task if cancellable.
+    /// Keeps the running handle until the underlying task finishes cleanup so `awaitCompletion(id:)`
+    /// waits for cooperative teardown instead of returning early.
     public func cancel(id: UUID) async {
         guard let existing = recordsByID[id], !existing.state.isTerminal, existing.isCancellable else {
             return
         }
         runningHandles[id]?.cancel()
-        runningHandles.removeValue(forKey: id)
         var updated = existing
         updated.state = .cancelled
         updated.updatedAt = Date()
         recordsByID[id] = updated
+        if runningHandles[id] == nil {
+            pruneCompletedRecords()
+        }
         broadcast()
     }
 
@@ -151,32 +157,62 @@ public actor TaskEngine: TaskExecuting {
 
     private func finishSucceeded(id: UUID, outputAssetIDs: [UUID]) {
         runningHandles.removeValue(forKey: id)
-        guard var existing = recordsByID[id], !existing.state.isTerminal else { return }
+        guard var existing = recordsByID[id], !existing.state.isTerminal else {
+            pruneCompletedRecords()
+            return
+        }
         existing.state = .succeeded
         existing.progress = 1.0
         existing.outputAssetIDs = outputAssetIDs
         existing.updatedAt = Date()
         recordsByID[id] = existing
+        pruneCompletedRecords()
         broadcast()
     }
 
     private func finishFailed(id: UUID, errorSummary: String) {
         runningHandles.removeValue(forKey: id)
-        guard var existing = recordsByID[id], !existing.state.isTerminal else { return }
+        guard var existing = recordsByID[id], !existing.state.isTerminal else {
+            pruneCompletedRecords()
+            return
+        }
         existing.state = .failed
         existing.errorSummary = errorSummary
         existing.updatedAt = Date()
         recordsByID[id] = existing
+        pruneCompletedRecords()
         broadcast()
     }
 
     private func finishCancelled(id: UUID) {
         runningHandles.removeValue(forKey: id)
-        guard var existing = recordsByID[id], !existing.state.isTerminal else { return }
+        guard var existing = recordsByID[id], !existing.state.isTerminal else {
+            pruneCompletedRecords()
+            return
+        }
         existing.state = .cancelled
         existing.updatedAt = Date()
         recordsByID[id] = existing
+        pruneCompletedRecords()
         broadcast()
+    }
+
+    private func pruneCompletedRecords() {
+        var terminalCount = 0
+        var retained: [UUID] = []
+        retained.reserveCapacity(recordOrder.count)
+        for id in recordOrder {
+            guard let record = recordsByID[id] else { continue }
+            if record.state.isTerminal && runningHandles[id] == nil {
+                terminalCount += 1
+                if terminalCount > Self.maxRetainedTerminalRecords {
+                    recordsByID.removeValue(forKey: id)
+                    continue
+                }
+            }
+            retained.append(id)
+        }
+        recordOrder = retained
     }
 
     private func orderedRecords() -> [TaskRecord] {

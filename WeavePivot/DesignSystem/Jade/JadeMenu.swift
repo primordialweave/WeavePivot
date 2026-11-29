@@ -545,6 +545,10 @@ struct JadeMenuSurface: View {
     }
 }
 
+private final class JadeMenuHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 // MARK: - Single Floating Jade Menu Presenter (Dropdown + Split + Submenu + Context Menu)
 
 @MainActor
@@ -711,7 +715,7 @@ final class JadeMenuPresenter {
         .environment(\.jadeAccentMaterial, accentMaterial)
         .environment(\.colorScheme, .light)
 
-        let hosting = NSHostingView(rootView: surface)
+        let hosting = JadeMenuHostingView(rootView: surface)
         let paddedSize = hosting.fittingSize
         let menuSize = CGSize(
             width: max(1, paddedSize.width - Self.shadowInset * 2),
@@ -756,7 +760,7 @@ final class JadeMenuPresenter {
         .environment(\.jadeAccentMaterial, currentAccent)
         .environment(\.colorScheme, .light)
 
-        let hosting = NSHostingView(rootView: surface)
+        let hosting = JadeMenuHostingView(rootView: surface)
         let paddedSize = hosting.fittingSize
         let subSize = CGSize(
             width: max(1, paddedSize.width - Self.shadowInset * 2),
@@ -807,7 +811,9 @@ final class JadeMenuPresenter {
         created.ignoresMouseEvents = false
         created.becomesKeyOnlyIfNeeded = true
         created.acceptsMouseMovedEvents = true
-        created.hidesOnDeactivate = true
+        // Must stay false so context menus triggered on non-activating panels (Golden Weft / Weave Island)
+        // remain visible while another app is active (`MT-20`). Dismissal is handled by mouse/app monitors.
+        created.hidesOnDeactivate = false
         created.level = .popUpMenu
         created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         slot = created

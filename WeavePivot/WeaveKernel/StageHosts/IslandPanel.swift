@@ -10,6 +10,9 @@ final class IslandPanelCallbacks {
     var onDragDropped: (([URL], CGPoint) -> Bool)?
     var onDragSessionEnded: (() -> Void)?
     var isOutboundDragActive: (() -> Bool)?
+    var isDormantForClick: (() -> Bool)?
+    var isDormantClickHit: ((CGPoint) -> Bool)?
+    var onDormantClick: (() -> Void)?
     var isExpandedForSwipe: (() -> Bool)?
     var onSwipeCompartment: ((Int) -> Void)?
     var onEscapePressed: (() -> Void)?
@@ -26,10 +29,12 @@ final class IslandPanel: NSPanel {
     /// Active island silhouette rect in top-down canvas coordinates for exact `hitTest` passthrough.
     var activeHitCanvasRect: CGRect = .zero
     var activeHitEarRadius: CGFloat = 0
+    var activeHitBottomPadding: CGFloat = 2
     /// Horizontal exclusion zone in top-down canvas coordinates (e.g., Shelf horizontal strip).
     var horizontalScrollExclusionCanvasRect: CGRect = .zero
 
     private var swipeRecognizer = IslandSwipeCompartmentRecognizer()
+    private var trackingDormantClick = false
 
     override var canBecomeKey: Bool { holdsKey }
     override var canBecomeMain: Bool { false }
@@ -51,6 +56,7 @@ final class IslandPanel: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        acceptsMouseMovedEvents = true
         ignoresMouseEvents = true
     }
 
@@ -62,8 +68,7 @@ final class IslandPanel: NSPanel {
     func releaseKeyboard() {
         holdsKey = false
         if isKeyWindow {
-            orderOut(nil)
-            orderFrontRegardless()
+            NonActivatingKeyReleaseSink.shared.releaseKey(from: self)
         }
     }
 
@@ -79,6 +84,37 @@ final class IslandPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if let container = contentView as? IslandHostContainerView {
+            if event.type == .leftMouseDown,
+               container.callbacks.isDormantForClick?() == true {
+                // Never hijack Command-drag / Option-click intended for nearby menu bar items.
+                let relevantMods = event.modifierFlags.intersection([.command, .control, .option])
+                if relevantMods.isEmpty {
+                    let screenPoint = convertPoint(toScreen: event.locationInWindow)
+                    let isHit = container.callbacks.isDormantClickHit?(screenPoint) ?? {
+                        let localPoint = container.convert(event.locationInWindow, from: nil)
+                        let canvasPoint = CGPoint(x: localPoint.x, y: container.bounds.height - localPoint.y)
+                        let activeRect = activeHitCanvasRect.insetBy(dx: -activeHitEarRadius, dy: -activeHitBottomPadding)
+                        return !activeHitCanvasRect.isEmpty && activeRect.contains(canvasPoint)
+                    }()
+                    if isHit {
+                        // Claim the entire press-release sequence so the paired `.leftMouseUp`
+                        // never fires inside the newly opened `.compact` view.
+                        trackingDormantClick = true
+                        container.callbacks.onDormantClick?()
+                        return
+                    }
+                }
+            } else if trackingDormantClick {
+                if event.type == .leftMouseDragged {
+                    return
+                }
+                if event.type == .leftMouseUp {
+                    trackingDormantClick = false
+                    return
+                }
+            }
+        }
         if event.type == .scrollWheel,
            let container = contentView as? IslandHostContainerView,
            container.callbacks.isExpandedForSwipe?() == true {
@@ -185,13 +221,23 @@ final class IslandHostContainerView: NSView {
         hostingView.rootView = view
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         if let panel = window as? IslandPanel, !panel.activeHitCanvasRect.isEmpty {
             let local = convert(point, from: superview)
             let canvasPoint = CGPoint(x: local.x, y: bounds.height - local.y)
-            let activeRect = panel.activeHitCanvasRect.insetBy(dx: -panel.activeHitEarRadius, dy: -2)
+            let activeRect = CGRect(
+                x: panel.activeHitCanvasRect.minX - panel.activeHitEarRadius,
+                y: panel.activeHitCanvasRect.minY,
+                width: panel.activeHitCanvasRect.width + panel.activeHitEarRadius * 2,
+                height: panel.activeHitCanvasRect.height + panel.activeHitBottomPadding
+            )
             if !activeRect.contains(canvasPoint) {
-                return nil
+                let screenPoint = panel.convertPoint(toScreen: convert(local, to: nil))
+                if callbacks.isDormantForClick?() != true || callbacks.isDormantClickHit?(screenPoint) != true {
+                    return nil
+                }
             }
         }
         return super.hitTest(point)

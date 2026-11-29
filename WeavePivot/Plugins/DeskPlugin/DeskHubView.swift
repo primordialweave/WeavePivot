@@ -19,7 +19,6 @@ public struct DeskHubView: View {
     @State private var quickPreviewAsset: WeaveAsset?
     @State private var copiedAssetID: UUID?
     @State private var isStagePeeking = false
-    @State private var isReversed = false
     @State private var showingBatchMenu = false
     @State private var searchDebouncer = WeaveSearchDebouncer()
     @FocusState private var isListFocused: Bool
@@ -43,7 +42,7 @@ public struct DeskHubView: View {
     }
 
     private var displayedItems: [WeaveAsset] {
-        isReversed ? Array(store.items.reversed()) : store.items
+        store.isSortReversed ? Array(store.items.reversed()) : store.items
     }
 
     private var inspectedAsset: WeaveAsset? {
@@ -173,7 +172,7 @@ public struct DeskHubView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion), value: store.viewMode)
-            .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: isReversed)
+            .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: store.isSortReversed)
         }
         .padding(11)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -242,11 +241,11 @@ public struct DeskHubView: View {
             JadeIconButton(
                 icon: .sortOrder,
                 title: localize("desk.action.sortReverse"),
-                selected: isReversed,
+                selected: store.isSortReversed,
                 size: 38
             ) {
                 withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
-                    isReversed.toggle()
+                    store.isSortReversed.toggle()
                 }
             }
 
@@ -311,7 +310,7 @@ public struct DeskHubView: View {
                 HStack(spacing: 12) {
                     rowThumbnail(asset, model: model)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(model.title)
+                        Text(model.visibleTitle(isPeeking: false))
                             .font(JadeTypography.cardTitle)
                             .foregroundStyle(JadePalette.ink)
                             .lineLimit(1)
@@ -394,11 +393,11 @@ public struct DeskHubView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(model.title)
+                    Text(model.visibleTitle(isPeeking: false))
                         .font(JadeTypography.control)
                         .foregroundStyle(JadePalette.ink)
                         .lineLimit(1)
-                    Text(model.metadataText)
+                    Text(model.visibleMetadata(isPeeking: false))
                         .font(JadeTypography.caption)
                         .foregroundStyle(JadePalette.muted)
                         .monospacedDigit()
@@ -489,22 +488,31 @@ public struct DeskHubView: View {
                 JadeSectionHeader(localize("detail.section.info"), showsRule: true)
                     .padding(.top, 2)
 
+                let isInspectorMasked = store.mistEnabled && !isStagePeeking
                 let sourceInfo = SourceAppMetadataResolver.shared.resolve(
                     bundleID: asset.sourceBundleID,
                     fallbackName: localize("desk.preview.managedCopy")
                 )
                 VStack(spacing: 0) {
-                    JadeDetailRow(title: localize("detail.field.name"), value: model.title, jadeIcon: .document)
+                    JadeDetailRow(
+                        title: localize("detail.field.name"),
+                        value: model.visibleTitle(isPeeking: isStagePeeking),
+                        jadeIcon: .document
+                    )
                     JadeDetailRow(title: localize("detail.field.type"), value: kindTitle(for: asset.kind), jadeIcon: .tag)
-                    JadeDetailRow(title: localize("detail.field.size"), value: ClipboardStore.formattedByteCount(asset.byteCount), jadeIcon: .actualSize)
+                    JadeDetailRow(
+                        title: localize("detail.field.size"),
+                        value: isInspectorMasked ? MistShieldMask.fixedPlaceholder : ClipboardStore.formattedByteCount(asset.byteCount),
+                        jadeIcon: .actualSize
+                    )
                     JadeDetailRow(title: localize("detail.field.time"), value: ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize), jadeIcon: .clock)
                     JadeDetailRow(
                         title: localize("detail.field.source"),
-                        value: model.isExternalReference
-                            ? localize("desk.preview.externalRef")
-                            : sourceInfo.displayName,
+                        value: isInspectorMasked
+                            ? MistShieldMask.fixedPlaceholder
+                            : (model.isExternalReference ? localize("desk.preview.externalRef") : sourceInfo.displayName),
                         jadeIcon: .sourceApp,
-                        valueImage: model.isExternalReference ? nil : sourceInfo.icon
+                        valueImage: (isInspectorMasked || model.isExternalReference) ? nil : sourceInfo.icon
                     )
                 }
 
@@ -645,7 +653,7 @@ public struct DeskHubView: View {
                 } else {
                     JadeFileBadge(symbol: "doc.fill", code: String((resolvedExtensionBadge(for: asset) ?? "DOC").prefix(3)), color: JadePalette.linkBlue, size: 48)
                 }
-                Text(model.title)
+                Text(model.visibleTitle(isPeeking: interactive && isStagePeeking))
                     .font(JadeTypography.control)
                     .foregroundStyle(JadePalette.ink)
                     .lineLimit(1)
@@ -907,7 +915,7 @@ public struct DeskHubView: View {
         let model = makeTileModel(for: asset)
         let revealURL = store.resolveExternalFileURL(for: asset)
         return JadeSheetContainer(
-            title: model.title,
+            title: model.visibleTitle(isPeeking: false),
             icon: jadeIcon(for: asset),
             minWidth: 500,
             headerTrailing: {
@@ -916,7 +924,7 @@ public struct DeskHubView: View {
         ) {
             previewSurface(for: asset, model: model, height: 240, interactive: true)
         } footer: {
-            Text(model.metadataText)
+            Text(model.visibleMetadata(isPeeking: false))
                 .font(JadeTypography.caption.monospacedDigit())
                 .foregroundStyle(JadePalette.muted)
             Spacer()
@@ -991,12 +999,11 @@ public struct DeskHubView: View {
     }
 
     private func jadeIcon(for asset: WeaveAsset) -> JadeIconName {
-        switch asset.kind {
-        case .image: .image
-        case .text: .text
-        case .link: .link
-        case .file: resolvedExtensionBadge(for: asset) == "ZIP" ? .archive : .document
+        if asset.kind == .file, let badge = resolvedExtensionBadge(for: asset) {
+            let fromBadge = JadeIconName.forFileExtension(badge)
+            if fromBadge != .document { return fromBadge }
         }
+        return JadeIconName.forAsset(asset)
     }
 
     private func kindTitle(for kind: AssetKind) -> String {
@@ -1009,11 +1016,15 @@ public struct DeskHubView: View {
     }
 
     private func rowDetail(_ asset: WeaveAsset, model: AssetTileModel) -> String {
+        let relativeTime = ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize)
+        if store.mistEnabled {
+            return "\(kindTitle(for: asset.kind)) · \(relativeTime)"
+        }
         let summary = model.visibleSummary(isPeeking: false)
         let detail = summary.hasPrefix(model.title) ? String(summary.dropFirst(model.title.count)) : summary
         let snippet = detail.trimmingCharacters(in: .whitespacesAndNewlines)
         if asset.kind == .text && !snippet.isEmpty { return "\(model.metadataText) · \(snippet)" }
-        return "\(kindTitle(for: asset.kind)) · \(model.metadataText) · \(ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize))"
+        return "\(kindTitle(for: asset.kind)) · \(model.metadataText) · \(relativeTime)"
     }
 
     private func resolvedFileIcon(for asset: WeaveAsset) -> NSImage? {

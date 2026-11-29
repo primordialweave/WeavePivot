@@ -1,0 +1,2 @@
+AXWindow|AXSystemDialog||||||@462,0,588,310
+AXWindow|AXDialog|屏幕录制权限|||||@526,180,460,319

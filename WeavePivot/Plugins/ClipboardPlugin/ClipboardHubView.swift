@@ -32,14 +32,14 @@ public struct ClipboardHubView: View {
     private let onSendToFlow: (@MainActor (Set<UUID>) -> Void)?
 
     @State private var showingClearConfirm = false
+    @State private var showingClearFailure = false
     @State private var selectedAssetID: UUID?
     @State private var selectedAssetIDs: Set<UUID> = []
+    @State private var hoveredRowID: UUID?
     @State private var isInspectorPeeking = false
     @State private var copiedAssetID: UUID?
     @State private var copiedAsPlainText = false
     @State private var transientFeedbackKey: String?
-    @State private var isGrid = false
-    @State private var isReversed = false
     @State private var previewSheetAsset: WeaveAsset?
     @State private var editorMode: ClipboardTextEditorMode?
     @State private var editorDraftText: String = ""
@@ -63,7 +63,7 @@ public struct ClipboardHubView: View {
     }
 
     private var displayedItems: [WeaveAsset] {
-        isReversed ? Array(store.items.reversed()) : store.items
+        store.isSortReversed ? Array(store.items.reversed()) : store.items
     }
 
     private var selectedAsset: WeaveAsset? {
@@ -155,10 +155,16 @@ public struct ClipboardHubView: View {
                 onCancel: { showingClearConfirm = false },
                 onConfirm: {
                     showingClearConfirm = false
-                    Task { await store.clearClipboardHistory() }
+                    Task {
+                        await store.clearClipboardHistory()
+                        showingClearFailure = store.historyClearFailed
+                    }
                 }
             )
             .padding(16)
+        }
+        .alert(localize("clipboard.clear.incomplete"), isPresented: $showingClearFailure) {
+            Button(localize("component.action.confirm"), role: .cancel) {}
         }
         .sheet(item: $previewSheetAsset) { asset in
             VStack(alignment: .leading, spacing: 14) {
@@ -437,7 +443,8 @@ public struct ClipboardHubView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion), value: isGrid)
+            .animation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion), value: store.viewMode)
+            .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: store.isSortReversed)
 
             if selectedAssetIDs.count > 1 {
                 multiSelectBatchBar
@@ -531,21 +538,21 @@ public struct ClipboardHubView: View {
             }
 
             JadeIconGroup {
-                JadeIconButton(icon: .list, title: localize("desk.view.list"), selected: !isGrid, size: 35, standAlone: false) {
+                JadeIconButton(icon: .list, title: localize("desk.view.list"), selected: store.viewMode == .list, size: 35, standAlone: false) {
                     withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
-                        isGrid = false
+                        store.viewMode = .list
                     }
                 }
-                JadeIconButton(icon: .grid, title: localize("desk.view.grid"), selected: isGrid, size: 35, standAlone: false) {
+                JadeIconButton(icon: .grid, title: localize("desk.view.grid"), selected: store.viewMode == .grid, size: 35, standAlone: false) {
                     withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
-                        isGrid = true
+                        store.viewMode = .grid
                     }
                 }
             }
 
-            JadeIconButton(icon: .sortOrder, title: localize("desk.action.sortReverse"), selected: isReversed, size: 38) {
+            JadeIconButton(icon: .sortOrder, title: localize("desk.action.sortReverse"), selected: store.isSortReversed, size: 38) {
                 withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
-                    isReversed.toggle()
+                    store.isSortReversed.toggle()
                 }
             }
 
@@ -652,7 +659,7 @@ public struct ClipboardHubView: View {
             }
 
             if let onSendToFlow {
-                JadePill(localize("desk.action.sendToFlow"), icon: .flow, emphasis: .soft, height: 30, horizontalPadding: 10) {
+                JadePill(localize("desk.batch.sendToFlow"), icon: .flow, emphasis: .soft, height: 30, horizontalPadding: 10) {
                     let ids = selectedAssetIDs
                     selectedAssetIDs.removeAll()
                     onSendToFlow(ids)
@@ -683,8 +690,14 @@ public struct ClipboardHubView: View {
 
         return ScrollViewReader { proxy in
             ScrollView {
-                if isGrid {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 8)], spacing: 8) {
+                if store.viewMode == .grid {
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), spacing: 10),
+                            GridItem(.flexible(), spacing: 10)
+                        ],
+                        spacing: 10
+                    ) {
                         ForEach(Array(displayedItems.enumerated()), id: \.element.id) { index, asset in
                             let highlighted = selectedAssetIDs.contains(asset.id) || asset.id == currentSelectedID
                             entryRow(for: asset, index: index, isSelected: highlighted)
@@ -736,7 +749,7 @@ public struct ClipboardHubView: View {
         .onKeyPress(keys: [.return]) { press in
             guard let selectedAsset else { return .ignored }
             if selectedAssetIDs.count > 1 {
-                Task { _ = await store.mergeAndCopy(multiSelectedAssets, separator: "\n") }
+                Task { _ = await store.mergeAndCopy(multiSelectedAssets, separator: "\n", yieldFocus: true) }
             } else {
                 copy(selectedAsset, plainTextOnly: press.modifiers.contains(.shift))
             }
@@ -772,15 +785,20 @@ public struct ClipboardHubView: View {
 
     private func entryRow(for asset: WeaveAsset, index: Int, isSelected: Bool) -> some View {
         let hint = detectedHint(for: asset)
-        let titleRaw = store.mistEnabled ? MistShieldMask.fixedPlaceholder : asset.preferredDisplayTitle
+        let isRowMasked = store.mistEnabled && hoveredRowID != asset.id
+        let titleRaw = isRowMasked ? MistShieldMask.fixedPlaceholder : asset.preferredDisplayTitle
         let titleAttributed = ClipboardSearchHighlighter.attributedText(
             titleRaw,
             query: store.searchQuery,
             mode: store.searchMode,
             mistEnabled: store.mistEnabled
         )
-        let detailText = "\(filterTitle(for: asset.kind)) · \(ClipboardStore.formattedByteCount(asset.byteCount)) · \(ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize))"
-        let sourceIcon = asset.sourceBundleID.flatMap { ClipboardStore.sourceAppIcon(forBundleID: $0) }
+        let relativeTime = ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize)
+        // TC-SIG-06: Never expose per-item byte counts or source app icons while Mist Shield masks the row.
+        let detailText = isRowMasked
+            ? "\(filterTitle(for: asset.kind)) · \(relativeTime)"
+            : "\(filterTitle(for: asset.kind)) · \(ClipboardStore.formattedByteCount(asset.byteCount)) · \(relativeTime)"
+        let sourceIcon = isRowMasked ? nil : asset.sourceBundleID.flatMap { ClipboardStore.sourceAppIcon(forBundleID: $0) }
         let queueOrdinal = store.pasteQueue.ordinalByAssetID[asset.id]
 
         return HStack(spacing: 6) {
@@ -788,20 +806,34 @@ public struct ClipboardHubView: View {
                 handleRowSelection(asset)
             } label: {
                 HStack(spacing: 10) {
-                    entryThumbnail(for: asset)
+                    entryThumbnail(for: asset, isMasked: isRowMasked)
                     VStack(alignment: .leading, spacing: 3.5) {
                         HStack(spacing: 6) {
                             if let queueOrdinal {
                                 Text(ClipboardPasteQueue.circledBadge(for: queueOrdinal))
                                     .font(.system(size: 12, weight: .bold))
                                     .foregroundStyle(Color(red: 0.45, green: 0.30, blue: 0.05))
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                             Text(titleAttributed)
                                 .font(JadeTypography.cardTitle)
                                 .foregroundStyle(JadePalette.ink)
                                 .lineLimit(1)
+                                .truncationMode(.tail)
+                                .layoutPriority(1)
+                            if !isRowMasked, let formatLabel = asset.richTextFormatLabel {
+                                Text(formatLabel)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(JadePalette.deep)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .padding(.horizontal, 5.5)
+                                    .padding(.vertical, 1.5)
+                                    .background(WeaveColorToken.jadePrimary.color.opacity(0.16), in: Capsule())
+                            }
                             if index < 9 {
                                 WeaveKeycapBadge("⌘\(index + 1)")
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                         }
                         HStack(spacing: 5) {
@@ -817,11 +849,15 @@ public struct ClipboardHubView: View {
                                 .foregroundStyle(JadePalette.muted)
                                 .monospacedDigit()
                                 .lineLimit(1)
-                            if !store.mistEnabled && !asset.tags.isEmpty {
+                                .truncationMode(.tail)
+                                .layoutPriority(1)
+                            if !isRowMasked && !asset.tags.isEmpty {
                                 ForEach(asset.tags.prefix(2), id: \.self) { tag in
                                     Text("#\(tag)")
                                         .font(.system(size: 10, weight: .medium))
                                         .foregroundStyle(JadePalette.deep)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 1)
                                         .background(WeaveColorToken.jadePrimary.color.opacity(0.14), in: Capsule())
@@ -860,6 +896,13 @@ public struct ClipboardHubView: View {
         .frame(height: 76)
         .jadeSurface(.card, radius: 16, selected: isSelected)
         .jadeHoverTrigger()
+        .onHover { hovering in
+            if hovering {
+                hoveredRowID = asset.id
+            } else if hoveredRowID == asset.id {
+                hoveredRowID = nil
+            }
+        }
         .onDrag { store.makeDragItemProvider(for: asset) }
         .jadeContextMenu {
             JadeMenuEntry.item(localize("capture.action.copy"), icon: .copy) {
@@ -919,9 +962,9 @@ public struct ClipboardHubView: View {
     }
 
     @ViewBuilder
-    private func entryThumbnail(for asset: WeaveAsset) -> some View {
+    private func entryThumbnail(for asset: WeaveAsset, isMasked: Bool) -> some View {
         if let thumb = store.thumbnails[asset.id] {
-            if store.mistEnabled {
+            if isMasked {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous).fill(JadePalette.recessedWell)
                     JadeIcon(name: .mistVeil, size: 22, style: .relief)
@@ -937,7 +980,7 @@ public struct ClipboardHubView: View {
                     .accessibilityHidden(true)
             }
         } else {
-            JadeGlyph(icon(for: asset.kind), size: 52)
+            JadeGlyph(JadeIconName.forAsset(asset), size: 52)
         }
     }
 
@@ -955,13 +998,14 @@ public struct ClipboardHubView: View {
                 )
 
                 HStack(spacing: 6) {
-                    JadeGlyph(icon(for: asset.kind), size: 38)
+                    JadeGlyph(JadeIconName.forAsset(asset), size: 38)
                     Text(filterTitle(for: asset.kind))
                         .font(.system(size: 19, weight: .semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.84)
-                    if let formatLabel = asset.richTextFormatLabel {
+                    if !isMasked, let formatLabel = asset.richTextFormatLabel {
                         JadeTagPill(title: formatLabel, emphasis: .soft)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     Spacer(minLength: 4)
                     JadePill(
@@ -987,9 +1031,18 @@ public struct ClipboardHubView: View {
 
                 VStack(spacing: 0) {
                     JadeDetailRow(title: localize("detail.field.type"), value: filterTitle(for: asset.kind), jadeIcon: .tag)
-                    JadeDetailRow(title: localize("detail.field.size"), value: enrichedSizeSummary(for: asset), jadeIcon: .actualSize)
+                    JadeDetailRow(
+                        title: localize("detail.field.size"),
+                        value: isMasked ? MistShieldMask.fixedPlaceholder : enrichedSizeSummary(for: asset),
+                        jadeIcon: .actualSize
+                    )
                     JadeDetailRow(title: localize("detail.field.time"), value: ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize), jadeIcon: .clock)
-                    JadeDetailRow(title: localize("detail.field.source"), value: sourceInfo.displayName, jadeIcon: .sourceApp, valueImage: sourceInfo.icon)
+                    JadeDetailRow(
+                        title: localize("detail.field.source"),
+                        value: isMasked ? MistShieldMask.fixedPlaceholder : sourceInfo.displayName,
+                        jadeIcon: .sourceApp,
+                        valueImage: isMasked ? nil : sourceInfo.icon
+                    )
                 }
 
                 Spacer(minLength: 4)
@@ -1432,7 +1485,8 @@ public struct ClipboardHubView: View {
     private func copy(_ asset: WeaveAsset, plainTextOnly: Bool = false) {
         selectedAssetID = asset.id
         Task {
-            let outcome = await store.pasteOrCopy(asset, plainTextOnly: plainTextOnly, yieldFocus: false)
+            // `yieldFocus: true` only hides/yields when Auto-Paste is enabled AND Accessibility is trusted (`CLP-11`, `MT-10`).
+            let outcome = await store.pasteOrCopy(asset, plainTextOnly: plainTextOnly, yieldFocus: true)
             copiedAsPlainText = plainTextOnly
             transientFeedbackKey = outcome == .pastedDirectly ? "clipboard.pasted" : nil
             copiedAssetID = asset.id

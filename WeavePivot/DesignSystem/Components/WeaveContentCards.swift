@@ -52,8 +52,16 @@ public struct AssetTileModel: Identifiable, Equatable, Sendable {
         self.mistEnabled = mistEnabled
     }
 
+    public func visibleTitle(isPeeking: Bool) -> String {
+        (mistEnabled && !isPeeking) ? MistShieldMask.fixedPlaceholder : title
+    }
+
     public func visibleSummary(isPeeking: Bool) -> String {
         (mistEnabled && !isPeeking) ? MistShieldMask.maskedSummary(for: summary) : summary
+    }
+
+    public func visibleMetadata(isPeeking: Bool) -> String {
+        (mistEnabled && !isPeeking) ? MistShieldMask.fixedPlaceholder : metadataText
     }
 
     public var systemIcon: WeaveSystemIcon {
@@ -223,7 +231,7 @@ public struct AssetTile: View {
             }
 
             HStack(spacing: 6) {
-                Text(model.title)
+                Text(model.visibleTitle(isPeeking: isHovering))
                     .font(WeaveTypography.body.font.weight(.medium))
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
@@ -235,7 +243,7 @@ public struct AssetTile: View {
                 }
             }
 
-            Text(model.metadataText)
+            Text(model.visibleMetadata(isPeeking: isHovering))
                 .font(WeaveTypography.caption.monospacedDigitFont)
                 .foregroundStyle(Color.secondary)
                 .lineLimit(1)
@@ -273,7 +281,7 @@ public struct AssetTile: View {
             }
 
             HStack {
-                Text(model.metadataText)
+                Text(model.visibleMetadata(isPeeking: isHovering))
                     .font(WeaveTypography.caption.monospacedDigitFont)
                     .foregroundStyle(Color.secondary)
                     .lineLimit(1)
@@ -298,7 +306,7 @@ public struct AssetTile: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.title)
+                Text(model.visibleTitle(isPeeking: isHovering))
                     .font(WeaveTypography.body.font.weight(.semibold))
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
@@ -316,7 +324,7 @@ public struct AssetTile: View {
 
     private var linkWell: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(model.title)
+            Text(model.visibleTitle(isPeeking: isHovering))
                 .font(WeaveTypography.body.font.weight(.semibold))
                 .foregroundStyle(Color.primary)
                 .lineLimit(2)
@@ -500,6 +508,10 @@ public struct ClipRowModel: Identifiable, Equatable, Sendable {
     public func visibleSummary(isPeeking: Bool) -> String {
         (mistEnabled && !isPeeking) ? MistShieldMask.maskedSummary(for: summary) : summary
     }
+
+    public func visibleSizeText(isPeeking: Bool) -> String {
+        (mistEnabled && !isPeeking) ? MistShieldMask.fixedPlaceholder : sizeText
+    }
 }
 
 /// Layer 2 high-readability clipboard row (`PROTO-CLIP-01`).
@@ -656,7 +668,7 @@ public struct ClipRow: View {
 
                 HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
                     Text(model.relativeTimeText)
-                    if model.kind != .text {
+                    if model.kind != .text && (!model.mistEnabled || isHovering) {
                         Text("·")
                         Text(model.sizeText)
                     }

@@ -1,0 +1,43 @@
+{
+  "runs": [
+    {
+      "kind": "run",
+      "run": 1,
+      "wall_s": 30.004161333501543,
+      "settled_s": 30.033688686999085,
+      "user_s": 0.017673291666666646,
+      "system_s": 0.010784541666666661,
+      "cpu_s": 0.028457833333333307,
+      "cpu_percent": 0.09484628820989019,
+      "strictly_below_threshold": true
+    },
+    {
+      "kind": "run",
+      "run": 2,
+      "wall_s": 30.003057792000618,
+      "settled_s": 30.0290173329995,
+      "user_s": 0.01753929166666665,
+      "system_s": 0.011084916666666667,
+      "cpu_s": 0.028624208333333317,
+      "cpu_percent": 0.09540430356056932,
+      "strictly_below_threshold": true
+    },
+    {
+      "kind": "run",
+      "run": 3,
+      "wall_s": 30.005734833001043,
+      "settled_s": 30.032164416999876,
+      "user_s": 0.01783604166666669,
+      "system_s": 0.011510458333333327,
+      "cpu_s": 0.02934650000000002,
+      "cpu_percent": 0.09780297054323102,
+      "strictly_below_threshold": true
+    }
+  ],
+  "min_percent": 0.09484628820989019,
+  "median_percent": 0.09540430356056932,
+  "max_percent": 0.09780297054323102,
+  "passed": 3,
+  "total": 3,
+  "all_below_0_5pct": true
+}

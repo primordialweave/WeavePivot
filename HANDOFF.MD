@@ -1175,3 +1175,169 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
   - **未执行（Not Run）**：实体物理刘海屏真机活体悬停/点击/双指横滑切舱/中文拼音 IME 连续组字/货架拖出至 Finder 或第三方应用/从 Finder 拖入双区坞左右 60/40 切换、系统级「降低透明度 / 减少动态效果 / 增加对比度」实机切换、人工 VoiceOver 朗读、Intel Mac 与 macOS 26.0 实机验证。
 - **一键回滚**：所有改动均在本地工作区未提交状态，如需仅回滚本轮织岛改动可通过 `git diff` 局部还原上述织岛/面板/文档文件（工作区包含此前数轮未提交改动，切勿盲目执行全局 `git checkout -- .`）。
   - **未执行（Not Run）**：桌面活体打开 `.build/WeavePivot.app` 实屏目视核对（含织台 3 列网格、右下角 5 枚纯图标按钮鼠标悬停 `JadeTooltip` 弹出效果）、人工 VoiceOver、Intel Mac 与 macOS 26.0 实机验证。
+
+### 2026-11-28 · 剪贴板与金纬模拟真人验收
+
+- 在带刘海的 Mac16,8 上用既有 Release 走查 MT-01～26。5 项通过、9 项未通过、11 项部分验证、1 项计划样例错误。雾隐仍显示准确字数和行数，已授权直贴未切回接收端，全屏悬停仍展开，金纬左侧透明区会截获点击，从外部应用悬停后按 Space 会把空格输入原应用。操作步骤、逐项状态和实屏证据见[本轮报告](docs/testing/reports/2026-11-28/clipboard-manual/REPORT.md)。
+- 实测注意三处容易误判的路径。剪贴板变更后等该条已实际入库，再验证 FIFO。测试拼音快捷筛选时区分输入法组字与已提交文字，按卡上当前可见编号核对回填。测金纬穿透须同时取窗口 alpha 和底层窗口事件，并在收起金纬后点同一点作对照。
+- 本轮正式二进制用独立 `CFFIXED_USER_HOME`，先确认 Foundation 的 Application Support 和 Caches 均解析到测试目录。系统现有剪贴板由内存工具保留并按全部表示校验恢复；只用合成图文、专用测试文档与文件。系统级无障碍切换、实体外接屏及部分第三方跨应用路径仍待验收。
+
+### 2026-11-28 · 织岛真人测试计划落地 + 静默点击触发与金色流光边框修复
+
+- **交付概览**：
+  1. **测试计划落地**：新增 [ISLAND_MANUAL_TEST_PLAN.md](docs/testing/ISLAND_MANUAL_TEST_PLAN.md)（23 项真人验收用例 `ISL-MT-01`～`ISL-MT-23`、测前准备、快捷键速查与缺陷记录表，全量对齐当前 UI 文案、`TC-*` 编号与默认截图预览卡交互）。
+  2. **修复静默态点击无法触发织岛（`ISL-02` / `TC-ISL-02`）**：
+     - [IslandGeometry.swift](WeavePivot/WeaveKernel/StageHosts/IslandGeometry.swift)：新增 `containsDormantClickPoint(_:isWeftVisible:)`，在刘海屏贴合 `<= 1.5 pt` 可见金线外缘（不再按 `earRadius` 横向膨胀拦截相邻菜单栏图标）；当 `isWeftVisible == true` 时，`notchFused` 严格限定在物理刘海区（`y >= screenFrame.maxY - safeAreaTop`），`detachedCapsule` 100% 让位于金纬。
+     - [IslandPanel.swift](WeavePivot/WeaveKernel/StageHosts/IslandPanel.swift)：`IslandHostContainerView` 重写 `acceptsFirstMouse(for:) -> true`；`IslandPanel.sendEvent` 拦截静默态无修饰键 `.leftMouseDown`（忽略 `⌘/⌃/⌥` 避免劫持菜单栏重排）并完整吞掉配对的 `.leftMouseDragged` / `.leftMouseUp` 防止孤立抬起事件落入刚展开的 `.compact` 视图。
+     - [IslandStageHost.swift](WeavePivot/WeaveKernel/StageHosts/IslandStageHost.swift)：`updatePanelMousePassthrough` 在 `context.state == .dormant` 按 `containsDormantClickPoint(_:isWeftVisible:)` 动态开关 `ignoresMouseEvents`；新增零 TCC 全局 `.leftMouseDown` 兜底观察器应对 `PointerSampler` 采样间隔前的快点；补齐多屏静默态随光标迁移及展开态 `orderFrontRegardless()` 压过正在淡出的同级 `WeaveWeftPanel`。
+     - [IslandStageView.swift](WeavePivot/WeaveKernel/StageHosts/IslandStageView.swift)：静默双翼与非磁吸 `.awake` 覆盖层关闭 hit-testing 确保点击品牌区稳定展开；补齐雾隐模式下 Hub/Shelf 字节副标题隐藏与搜索命中「类型 · 固定占位」脱敏（`SIG-06` / `TC-SIG-06`）。
+  3. **修复静默金色流光边框不可见与扫光浪费（`CLP-12` / `ADR-021`）**：
+     - [NotchIslandShape.swift](WeavePivot/DesignSystem/Components/NotchIslandShape.swift)：`dormantGoldRimOverlay(flat:)` 对刘海贴合态向外扩展 `1.5 pt` 使 `1.25 pt` 暖金描边完全越出不透明物理摄像头黑框；将 `localShape` 与 `LinearGradient` 严格约束在静默轮廓局部尺寸内（消除 `588 pt` 满画布导致 68.5% 空跑）；外包 `10 pt` `glowBleed` 并在 `.offset` **之前**施加顶部 `1.5 pt` `.mask`；同步适配降低透明度 / 增强对比度（`flat` 实色无晕染描边）。
+     - [IslandStageHost.swift](WeavePivot/WeaveKernel/StageHosts/IslandStageHost.swift)：新增 `pendingGoldRimPulse` 解决截图 `triggerDeliberateCollect` 先进入 `.result` 吞掉 `triggerGoldRimPulse()` 的时序问题，并补齐休眠/低电量守卫与离开 `.result` 进非静默态时的清理。
+- **关键踩坑（必须牢记）**：
+  1. **SwiftUI `.mask` 绝不能写在 `.offset(x:, y:)` 之后**：对局部尺寸视图先 `.frame(width: w, height: h).offset(x: 200, y: 0)` 再加 `.mask { Rectangle() }` 时，`.mask` 的参考框留在原位 `(0, 0, w, h)`，会把偏移出去的轮廓整块裁空（几乎整条金线完全消失）。正确顺序是先加 `.padding` 留出描边与阴影 `glowBleed`，再在局部坐标系内应用 `.mask`，最后再 `.offset(x: rimOffsetX - glowBleed, y: rimOffsetY)`。
+  2. **物理刘海缺口 1pt 居中描边会被硬件黑框吞掉**：`185 × 32 pt` 是真实屏幕黑框边界，居中 `1.0 pt` 描边有 `0.5 pt` 在硬件背面；且 `588 pt` 固定画布上的 `LinearGradient` 会让流光亮带近 70% 时间在缺口外透明区空跑。必须做 `1.5 pt` 外扩 + 局部轮廓坐标系渐变 + 顶部 `y < 1.5` 遮罩保黑缝。
+  3. **织岛 ↔ 金纬互斥交接不能把静默态锁死在 `ignoresMouseEvents = true`**：默认 `weftHoverEnabled == true` 会把悬停微醒直接反弹回 `.dormant`，若未在静默态针对刘海轮廓动态放行鼠标事件与提供零 TCC 点击兜底，用户单击刘海将完全无响应；但同时必须在 `isWeftVisible == true` 时对 `detachedCapsule` 100% 退让、对 `notchFused` 严格守在 `safeAreaTop` 之上，避免吞掉金纬顶部点击。
+- **验证结果（`Mac16,8` · Apple M4 Pro · `macOS 27.2.1 (26B131)` · `Xcode 27.2 (27B52)`）**：
+  - 全量 Xcode 单测：`xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug test` → **`151 / 151` 通过（0 失败，6.678s，0 Swift 编译警告）**，含新增 `ImageRenderer` 2× 像素级测试 `testDormantGoldRimRendersVisibleOutsetPixelsOutsidePhysicalNotchCutout`（验证 32pt 物理刘海下沿与左侧外缘暖金像素、顶部 `y = 0` 纯黑不漏金、降低透明度实色描边）及 `containsDormantClickPoint` 刘海/外接屏/金纬可见全矩阵断言。
+  - Debug `--smoke`：**`55 / 55` 通过（0 失败，空转第 3 样本 CPU `0.0123%`）**。
+  - Universal Release 构建（`ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO`）：**`BUILD SUCCEEDED`（0 Swift 编译警告）**，已更新 `.build/WeavePivot.app`；`lipo -archs` → `x86_64 arm64`，`codesign --verify --deep --strict --verbose=2` 通过。
+  - **未执行（Not Run）**：真人桌面 `open .build/WeavePivot.app` 实机目视与交互验收（待维护者按 [ISLAND_MANUAL_TEST_PLAN.md](docs/testing/ISLAND_MANUAL_TEST_PLAN.md) 逐项实测）、实体外接无刘海屏、人工 VoiceOver、Intel Mac 与 macOS 26.0 实机验证。
+
+### 2026-11-28 · 剪贴板与金纬真人验收报告全部缺陷根因修复（`MT-02/06/10/11/13/14/15/17/20/21`）
+
+- **依据报告**：[docs/testing/reports/2026-11-28/clipboard-manual/REPORT.md](docs/testing/reports/2026-11-28/clipboard-manual/REPORT.md)（修复全部 9 项未通过问题与 `MT-20` 实屏右键菜单故障，同步清零 4 处截图标注工具缺失本地化键）。
+- **核心修复清单**：
+  1. **`MT-21` 雾隐防窥长度/来源脱敏（`SIG-06` / `TC-SIG-06`）**：[ClipboardHubView.swift](WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift)、[DeskHubView.swift](WeavePivot/Plugins/DeskPlugin/DeskHubView.swift)、[WeaveContentCards.swift](WeavePivot/DesignSystem/Components/WeaveContentCards.swift)、[WeaveWeftView.swift](WeavePivot/WeaveKernel/StageHosts/WeaveWeftView.swift) —— 雾隐开启且未悬停单条窥视时，主列表隐藏逐项字节数/来源图标/标签/富文本格式徽标，检视栏「大小」与「来源」改为等长占位 `MistShieldMask.fixedPlaceholder` 并清空 `valueImage`；同步支持主列表单行悬停临时窥视，金纬雾隐态固定卡片宽高比避免暴露图片尺寸比例。
+  2. **`MT-10` 主窗自动直贴切回外部应用（`CLP-11`）**：[ClipboardHubView.swift](WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift) 将 `copy(_:plainTextOnly:)` 与回车合并改为传入 `yieldFocus: true`（关闭直贴或无辅助功能权限时 `performPasteIfEnabled` 提前返回，绝不隐藏主窗）；[ApplicationController.swift](WeavePivot/App/ApplicationController.swift) 追踪最近外部活跃应用，仅在织枢处于前台时执行 `NSApp.hide(nil)` 并显式 `activate()` 归还前台；[ClipboardAssistServices.swift](WeavePivot/WeaveServices/ClipboardAssistServices.swift) 轮询等待前台应用切出织枢后再以 `.cgSessionEventTap` 发送 `⌘V`。
+  3. **`MT-14` 刘海屏系统全屏防误弹（`CLP-12` / `CLP-13`）**：[WeaveWeftModels.swift](WeavePivot/WeaveKernel/StageHosts/WeaveWeftModels.swift) 重写 `WeaveWeftFullScreenDetector`，提取可单测纯函数 `evaluateFullScreen(...)`：已授辅助功能时被动读取 `AXFullScreen`（绝不弹窗），无权限时按 Quartz 坐标系识别刘海屏系统全屏下沿窗口（如 `1512 × 949` 贴底且无 Dock 间隙），同时保留普通桌面窗口与未覆盖 Dock 的最大化窗口误判防护；[ApplicationController.swift](WeavePivot/App/ApplicationController.swift) 在切换至全屏应用时自动收起被动展开的金纬。
+  4. **`MT-15` 金纬左侧透明区拦截点击修复（`CLP-13`）**：[WeaveWeftView.swift](WeavePivot/WeaveKernel/StageHosts/WeaveWeftView.swift) 禁止 `outOfBounds` 或 `opacity <= 0.08` 的隐藏/滚出卡片向 `WeftCardHitRectsKey` 上报命中矩形，并将松散区卡片命中框裁剪至 `scrollBounds`；[WeaveWeftHost.swift](WeavePivot/WeaveKernel/StageHosts/WeaveWeftHost.swift) 移除 `-8 pt` 透明膨胀晕并在被动展开初期保持 `ignoresMouseEvents = true`，使 `(24, 75)`、`(100, 75)`、卡片缝隙与边缘透明区 100% 穿透。
+  5. **`MT-17` 被动悬停按 `Space` 预览与 `MT-20` 右键「青玉贴屏」菜单修复（`CLP-15` / `CLP-17`）**：[WeaveWeftHost.swift](WeavePivot/WeaveKernel/StageHosts/WeaveWeftHost.swift) 新增 `syncPanelKeyboardOwnership()`，在被动展开未悬停卡片时保持 `canBecomeKey == false`，悬停卡片或持有多选时以非激活面板获取 Key（不抢占 `frontmostApplication`），移开或复制直贴前即时 `releaseKeyboard()`；[ClipboardAssistServices.swift](WeavePivot/WeaveServices/ClipboardAssistServices.swift) 为 `QLPreviewPanel` 设 `hidesOnDeactivate = false` 确保非激活态触发 Quick Look 可见；[JadeMenu.swift](WeavePivot/DesignSystem/Jade/JadeMenu.swift) 将菜单面板 `hidesOnDeactivate` 改为 `false` 并启用首击响应 `JadeMenuHostingView`，同时 `WeaveWeftPanel` 增加右键兜底并在 `handlePointerSample`/`clickOutsideMonitor`/`onKeyFocusLost` 全面避让 `JadeMenuPresenter.shared.isVisible`。
+  6. **`MT-02` / `MT-11` / `MT-13` 可发现性与拼音高亮**：[ClipboardHubView.swift](WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift) 为主列表富文本行增加 `RTF` / `HTML` 胶囊徽标，修正批量送入织流文案键 `"desk.action.sendToFlow"` → `"desk.batch.sendToFlow"`（同步修正 [CaptureAnnotationEditor.swift](WeavePivot/Plugins/CapturePlugin/CaptureAnnotationEditor.swift) 4 枚缺失标注键，全仓缺失键归零）；[ClipboardPhase3Engines.swift](WeavePivot/WeaveServices/ClipboardPhase3Engines.swift) 为 `ClipboardPinyinHelper` 建立带 `NSCache` 的逐字拼音索引映射 `matchedRanges(for:in:)`，使 `zs`、`zhishu`、`jtb` 均准确高亮对应汉字且雾隐态零高亮。
+  7. **`MT-06` Vision OCR 冷启动延迟定位与优化（`CLP-06`）**：实测确认 macOS 27.2.1 (`26B131`) 上 `VNRecognizeTextRequest` 在全新进程/空 `CFFIXED_USER_HOME` 首次调用时须编译 `~/Library/Caches/<process>/com.apple.e5rt.e5bundlecache/26B131`（约 `14.8–15.5 s`），缓存热态仅需 `50–217 ms`。已在 [VisionOCRService.swift](WeavePivot/WeaveServices/VisionOCRService.swift) 显式固定 `VNRecognizeTextRequestRevision3`、超大图限边 `2400 px` 并增加单次后台预热 `warmUpIfNeeded()`，在 [ApplicationController.swift](WeavePivot/App/ApplicationController.swift) 启动后 `0.8 s` 低优先级触发（早于 `MT-26` 30 秒静置窗口），并在 [ClipboardStore.swift](WeavePivot/Plugins/ClipboardPlugin/ClipboardStore.swift) 合并同一图片并发自动/手动 OCR 任务防止重复识别。
+- **关键踩坑（必须牢记）**：
+  1. **SwiftUI 离屏/透明卡片仍会上报 `PreferenceKey` 几何框**：`WeftHangingCardView` 被滚到同心织结左侧时虽然 `.opacity(0)` 且 `.allowsHitTesting(false)`，但挂在背景上的 `GeometryReader` 依然把 `[-52...100]` 写入 `WeftCardHitRectsKey`，导致 `WeaveWeftHost` 把左缘透明空白区判为有卡片而关闭点击穿透。凡 `opacity ≈ 0` 或 `outOfBounds` 视图必须主动输出空字典 `[:]`。
+  2. **刘海屏 macOS 原生全屏窗口高度是 `screenH - safeAreaTop`（`949 pt`），而非 `screenH`（`982 pt`）**：仅判断 `abs(rect.height - screenH) <= 2` 会在所有刘海 Mac 上漏检系统原生全屏窗口，必须结合被动 `AXFullScreen` 与「贴合刘海下沿且直达屏底零 Dock 间隙」的 Quartz 几何判定。
+  3. **`NSPanel.hidesOnDeactivate = true` 会让非激活浮层上的菜单与 Quick Look 直接隐身**：在 `WeaveWeftPanel` / `IslandPanel` 这类不激活应用的面板上触发右键 `JadeMenu` 或 `QLPreviewPanel` 时，若浮窗保留 `hidesOnDeactivate = true`，在 `NSApp.isActive == false` 状态下系统会自动将其隐藏。
+  4. **Vision E5RT 首次编译缓存按可执行程序 + `CFFIXED_USER_HOME` 隔离**：全新空 `CFFIXED_USER_HOME` 或全新独立测试二进制首次调 Vision 必然触发约 `15 s` 的 `com.apple.e5rt.e5bundlecache` 编译，热态即降至 `0.05–0.22 s`；应用内通过启动后台预热消除用户首次复制图片的冷启动卡顿，但独立无头命令行驱动若未先预热仍会观察到首次编译耗时。
+- **验证结果（`Mac16,8` · Apple M4 Pro · `macOS 27.2.1 (26B131)` · `Xcode 27.2 (27B52)`）**：
+  - 全量 Xcode 单测：`xcodebuild test -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO` → **`153 / 153` 通过（0 失败，6.332s，0 Swift 编译警告）**，新增 `testWeaveWeftFullScreenDetectorHandlesNotchedMacNativeFullScreenAndDesktopWindows`、`testWeaveWeftPassiveHoverAcquiresNonActivatingKeyForSpaceAndReleasesOnExit` 及 `MT-06`/`MT-10`/`MT-13`/`MT-21` 回归断言。
+  - Debug `--smoke`：**`55 / 55` 通过（0 失败，空转第 3 样本 CPU `0.0099%`）**。
+  - 复跑验收报告原探针：离屏金纬探针 `offscreen/Probe.swift` **`35 / 35` 全通**（原 `33/35`，`(24, 75)` 与 `(100, 75)` 透明区均 `ignoresMouseEvents = true`），10 点卡片/缝隙精准命中复验 **`10 / 10` 全通**；独立拼音高亮探针 `xctest/Supplement.swift` **`8 / 8` 全通**（原 `6/8`，`zs`/`zhishu` 均为 `coloredRuns: 1`）；全仓本地化缺失键扫描 **`0` 处**。
+  - Universal Release 构建（`ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO`）：**`BUILD SUCCEEDED`（0 Swift 编译警告）**，已更新 `.build/WeavePivot.app`（`lipo -archs` → `x86_64 arm64`，`codesign --verify --deep --strict --verbose=2` 通过，可执行文件 SHA-256 `5b1b1a69f8890bd25378b2eb3e91bcb3a16b56617a7f1a12fef1d07b098eb386`）。
+  - **未执行（Not Run）**：桌面真人实屏复测（`open .build/WeavePivot.app` 复验 `MT-02/06/10/11/13/14/15/17/20/21` 及外部编辑器/Finder/微信/备忘录跨应用链路）、系统级无障碍开关切换、实体外接无刘海屏与人工 VoiceOver 朗读。
+
+### 2026-11-28 · 织岛模拟真人验收
+
+- 指定 Release 通过 LaunchServices 启动，在 Mac16,8 内置刘海屏按 `ISL-MT-01`～`ISL-MT-23` 走查。2 项通过、2 项未通过、18 项部分验证、1 项未执行。独立 arm64 XCTest 23/23 通过。逐项操作和证据见[织岛验收报告](docs/testing/reports/2026-11-28/island-manual/REPORT.md)。
+- `ISL-MT-14` 同一笔有效 Finder 拖拽中，双区坞展开后移至离顶边 222 pt 处仍保留两区。 `ISL-MT-18` 货架右键菜单已浮在岛上，雾隐、设置、粘贴入台按钮的独立悬停提示未出现。设备缺少外接屏，应用截图显示待授权。
+- 本轮踩坑。合成 Finder 拖拽须同时观察 WindowServer 指针、主键按下和 `.drag` 粘贴板是否含 `.fileURL`，并实际跨进顶边 60 pt。单独记录注入事件的目标坐标会把未入坞误记为缺陷。切换金线设置后，用 AX 值回读档位再采帧或计 CPU，避免把「纯黑隐匿」误当「微金触光」。
+
+### 2026-11-29 · 织岛悬浮闪烁卡顿根治 + 2026-11-28 织岛验收报告全部缺陷修复（`ISL-MT-03/13/14/18/23`）
+
+- **依据报告与用户反馈**：[docs/testing/reports/2026-11-28/island-manual/REPORT.md](docs/testing/reports/2026-11-28/island-manual/REPORT.md) + 实屏反馈「鼠标悬浮时一卡一卡的，一会出现一会隐藏的」。
+- **核心修复清单**：
+  1. **悬浮闪烁与卡顿根治（7 项耦合缺陷 + 审查追查修复）**：
+     - [WeaveWeftHost.swift](WeavePivot/WeaveKernel/StageHosts/WeaveWeftHost.swift)：修复 `WeaveWeftPanel.releaseKeyboard()`（活跃态有 `mainWindow` 时直接 `mainWindow.makeKey()`，严禁直接调用 `resignKey()` 覆盖点以防破坏 `NSApp.keyWindow`）；被动二次 `reveal(openSearch: false)` 在面板已可见同屏时短路返回，不再重置 `ignoresMouseEvents`/`holdsKey`；`dismiss()` 改为可取消且带 `dismissGeneration` 校验的延迟 `orderOut` 且不清空仍可能被减动效复用的 `cardHitRectsInWindow`；`topBandKeepAlive` 改为基于 `panel.frame.minY - 20` 消除刘海/菜单栏高度漏算死区；`resolvedCardHit` 对当前已悬停卡片做非对称迟滞（匹配 `.scaleEffect(1.035, anchor: .top)` 外溢，入口仍严守 0 pt 穿透）；`hoveredAssetID` 恢复可观察作为卡片唯一悬浮态源，并补充本地+全局外部点击监听与 `activeCopyCount` 保护 Auto-Paste 90ms 窗口不被 `syncPanelKeyboardOwnership` 抢焦。
+     - [WeaveWeftView.swift](WeavePivot/WeaveKernel/StageHosts/WeaveWeftView.swift)：将 `.coordinateSpace(name: "weft-window")` 保持在外层 `GeometryReader` 上避免减动效下命中框永久丢失或动画期 Y 坐标倒置；移除卡片局部 `@State hovering` 改由 `host.hoveredAssetID` 驱动；雾隐模式卡片尺寸改按 `host.mistEnabled` 固定 `148×102` 避免悬停解雾时竖图缩放抖动；悬停撤下按钮仅在 `hovering && !isHeld && isInteractive` 时挂载。
+     - [IslandStageHost.swift](WeavePivot/WeaveKernel/StageHosts/IslandStageHost.swift) & [IslandGeometry.swift](WeavePivot/WeaveKernel/StageHosts/IslandGeometry.swift)：金纬已展开时禁止再重武装 `hoverWakeTimer`；金纬收起导致静默翼复原时同步 `context.pointerInside` 防止静止光标触发自动重弹死循环；静默态悬停区增加 `5–6 pt` 退出迟滞并对齐凹肩轮廓；被动 `.awake` 微醒跳过 60Hz `InkBloom` 高斯模糊。
+  2. **`ISL-MT-14` 双区拖拽坞退让修复（`SIG-05`）**：[IslandGeometry.swift](WeavePivot/WeaveKernel/StageHosts/IslandGeometry.swift) 统一 `dropHitScreenRect`（`dx: -10, dy: -8`）；[IslandStateMachine.swift](WeavePivot/WeaveKernel/StageHosts/IslandStateMachine.swift) 在 `.dragApproached` 清空残留 `pointerInside`、禁止覆盖 `.error` 且从 `.compact`/`.expanded` 切入 `.awake` 释放键盘，`.dropZoneChanged(nil)` 同步清 `isDropHovered`；[IslandStageHost.swift](WeavePivot/WeaveKernel/StageHosts/IslandStageHost.swift) 在 `handlePointerSnapshot` 中当光标同时离开磁吸带与 `dropHitScreenRect` 时直接派发 `.dragRetreated`，消除「先翻 `ignoresMouseEvents = true` 导致 AppKit 吃掉 `draggingExited`」的死锁循环。
+  3. **`ISL-MT-18` 非激活面板悬浮提示（`JadeTooltip`）修复**：[JadeTooltip.swift](WeavePivot/DesignSystem/Jade/JadeTooltip.swift) 将 `JadeTooltipPresenter` 面板 `hidesOnDeactivate` 设为 `false`，新增 `@Environment(\.jadeTooltipActiveAlways)` 与 `.activeAlways` `NSTrackingArea` 探针，并在展示前复核 `!hostWindow.ignoresMouseEvents`、遮挡态与 `NSEvent.mouseLocation` 命中，同时对非激活宿主挂载 `ignoresMouseEvents` KVO、窗口移动/缩放与全局 `mouseMoved` 自动退场防粘滞；[IslandPanel.swift](WeavePivot/WeaveKernel/StageHosts/IslandPanel.swift)、[WeaveWeftHost.swift](WeavePivot/WeaveKernel/StageHosts/WeaveWeftHost.swift)、[JadePinWindow.swift](WeavePivot/Plugins/CapturePlugin/JadePinWindow.swift) 均启用 `acceptsMouseMovedEvents = true`（`JadePinnedWindow` 同步设 `hidesOnDeactivate = false`）并在根视图注入 `jadeTooltipActiveAlways = true`。
+  4. **`ISL-MT-13` 后台主窗存在时的 Finder 拖拽修复**：[IslandDragMagnet.swift](WeavePivot/WeaveKernel/StageHosts/IslandDragMagnet.swift) 新增 `noteMouseDown(pasteboardChangeCount:)` 在每次物理 `.leftMouseDown` 无条件锁存最新拖拽粘贴板基线与 `.pressed` 状态；[IslandStageHost.swift](WeavePivot/WeaveKernel/StageHosts/IslandStageHost.swift) 当存在可见常规窗口（Hub/Settings/标注/权限窗）时跳过 `.prohibited` 切换并在 `didBecomeActiveNotification` 同步 `orderBack(nil)` + `yieldActivation` 立即归还前台，避免后台窗窜前。
+  5. **`ISL-MT-03` 静默双翼左右点击对称修复**：[IslandStageHost.swift](WeavePivot/WeaveKernel/StageHosts/IslandStageHost.swift) 放宽全局 `dormantClickMonitor`（去除与 WindowServer 竞态的 `ignoresMouseEvents == true` 守卫）、补充仅拦截菜单栏（`event.window == nil`）的本地 `dormantLocalClickMonitor` 且避让 `JadeMenu`/`JadePopover`、`hasLiveDormantWings` 在 `isWeftVisible` 时让位、`recomputeLayout` 实时刷新 `NSEvent.mouseLocation`；[IslandGeometry.swift](WeavePivot/WeaveKernel/StageHosts/IslandGeometry.swift) 与 [IslandPanel.swift](WeavePivot/WeaveKernel/StageHosts/IslandPanel.swift) 对齐凹肩命中（含 `<= screenFrame.maxY + 2` 上界）与金纬顶缝严格 `>` 互斥。
+  6. **`ISL-MT-23` 全天候低频缓流 GPU 零定时器重写（`CLP-12`）**：[NotchIslandShape.swift](WeavePivot/DesignSystem/Components/NotchIslandShape.swift) 新增开放描边 `openRimPath(topClipY:)`（非刘海胶囊内缩 `0.75 pt` 避免顶边裁切）与 `DormantGoldRimNSView`（CoreAnimation 独立环境扫光层 + 独立脉冲层、同步 `contentsScale`、首挂不误播历史脉冲）；[IslandStageHost.swift](WeavePivot/WeaveKernel/StageHosts/IslandStageHost.swift) 移除 18Hz SwiftUI 定时器和 1Hz `CGWindowListCopyWindowInfo` 轮询，改为 `NSWorkspace.activeSpaceDidChangeNotification` / 应用切换 / 唤醒 / 屏参变更驱动并监听 `sessionDidResignActive` 与窗口遮挡态暂停动画；[WeaveWeftModels.swift](WeavePivot/WeaveKernel/StageHosts/WeaveWeftModels.swift) 保持 `evaluateFullScreen` 完整检测路径避免边界全屏漏判。
+- **本轮新增关键踩坑（必须牢记）**：
+  1. **绝不能直接调用 `NSWindow.resignKey()`，也绝不能在可见非激活面板上用 `orderOut(nil); orderFrontRegardless()` 释放 Key**：AppKit 规定 `-resignKeyWindow` 仅为子类覆写回调点，活跃态持有主窗时直接调用会破坏 `NSApp.keyWindow`；而对可见非激活 `WeaveWeftPanel` / `IslandPanel` 执行 `orderOut(nil); orderFrontRegardless()` 会在外部应用前台（`NSApp.isActive == false`）时整窗肉眼闪烁一帧并撕毁追踪区（实测表现为「鼠标离开挂着卡片时整条金纬跳闪一下」）。正确方案是 `NonActivatingKeyReleaseSink`：活跃态有可见 `mainWindow` 时直接 `mainWindow.makeKey()`；否则将 Key 短暂转移给屏幕外 `(-10000, -10000)` 的 `1×1` 全透明 `.nonactivatingPanel` 并立即 `orderOut(nil)`，既干净重置 `NSApp.keyWindow = nil` 又保持金纬/织岛窗口持续可见零闪烁。
+  2. **金纬展开严禁叠加三层动画 + `layoutSubtreeIfNeeded` 需前置**：此前「展开金纬跳两次」由三层叠跳叠加造成——① `panel.orderFrontRegardless()` 在未完成折叠态首帧布局前执行；② `WeftHangingCardView.arrive()` 在容器整体下滑之上再叠一次 `-40 pt` 下坠 + `12°` 摆动；③ `reveal()` 无条件触发 `gustToken &+= 1`，在 `40–240 ms` 后再踢一次 `breeze()` 摆动。现改为：① 首次展开先 `layoutSubtreeIfNeeded()` 锚定折叠起点再 `orderFrontRegardless()` 翻 `isRevealed = true`；② `arrive()` 在 `!host.isRevealed` 时直接就位不二次下坠，容器采用单一临界阻尼弹簧（`response: 0.34, dampingFraction: 0.90`）；③ 初始被动展开不再触发 `gustToken &+= 1`（微风摇曳仅留给金纬已打开时新素材挂入）。
+  3. **金纬卡片命中测量 `GeometryReader` 必须位于 `.scaleEffect(...)` 之前，且退出防抖带必须贴合卡片视觉底边**：若 `WeftCardHitRectsKey` 的 `GeometryReader` 写在 `.scaleEffect(hovering ? 1.035 : 1.0)` 之后，悬停放大/缩回会反向挪动上报坐标；移至 `.scaleEffect` 之前由 `expandedHoverExitRect` 统一提供确定性迟滞。同时 `WeaveWeftPanel` 面板高 `208 pt` 远大于实际卡片底边（`~135–145 pt`），`keepAliveMinScreenY` 必须贴紧实际卡片底边 `+12 pt`（并忽略首帧 `maxY <= 40` 的折叠框），退场延时收紧至 `0.16 s`，避免光标移到卡片下方很远金纬才收起。
+  4. **SwiftUI `.coordinateSpace(name:)` 放进 `.offset(...)` 内部会同时破坏减动效命中与动画坐标**：放进被偏移的子树内部后，开减动效时 `isRevealed` 切换不会再触发 `PreferenceKey` 更新（若 `dismiss()` 清空了字典则命中区永久为空）；开动效时读取到的坐标与视觉移动方向相反。必须保持 `.coordinateSpace(name:)` 在外层不动容器上。
+  5. **拖拽退让不能依赖「已翻成 `ignoresMouseEvents = true` 的窗口去收 `draggingExited`」**：`PointerSampler` 在高速下拖时会早于 AppKit 拖拽回调把 `ignoresMouseEvents` 翻成 `true`，随后 `draggingExited` 永远不会送达，若 `.retreated` 又被 `isDropHovered == true` 拦截就会永久卡开。必须在 `handlePointerSnapshot` 中先校验 `!dragDetector.isNear && !dropHitScreenRect.contains(pointer)` 直接派发 `.dragRetreated`。
+  6. **同一 `CALayer` 上叠加无限循环动画与一次性脉冲会被覆盖**：`DormantGoldRimNSView` 若把 1.2 s 脉冲 `CAAnimation` 加在与 5.4 s `repeatCount = .infinity` 相同的 `CAGradientLayer` 上，非叠加动画会互相吞噬；必须拆出独立的 `pulseGradientLayer` / `pulseGlowGradientLayer`。
+  7. **非激活面板的 `.activeAlways` 追踪探针绝不能挂在 `opacity(0)` 常驻按钮上**：SwiftUI 的 `.opacity(0)` / `.allowsHitTesting(false)` 不会停止 AppKit `NSTrackingArea` 接收 `mouseEntered`；隐藏控件必须用 `if` 条件挂载，并在 `JadeTooltipPresenter` 中复核 `!hostWindow.ignoresMouseEvents` 与光标仍在锚点内。
+  8. **本地 `.leftMouseDown` 兜底监听必须限定 `event.window == nil` 并避让 `JadeMenu`/`JadePopover`**：在无刘海 `detachedCapsule` 模式下，菜单/浮窗层级高于 `IslandPanel`，若本地监听器只检查 `event.window !== self.panel` 会把点击高层级浮窗的事件吞掉。
+- **验证结果（`Mac16,8` · Apple M4 Pro · `macOS 27.2.1 (26B131)` · `Xcode 27.2 (27B52)`）**：
+  - 全量 Debug 单元测试：`xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug -destination 'platform=macOS' test CODE_SIGNING_ALLOWED=NO` → **`161 / 161` 通过（0 失败，5.653s）**，在原有回归用例基础上新增 `testNonActivatingKeyReleaseKeepsVisiblePanelOrderedAndReleasesKeyCleanly`、`testWeftKeepAliveMinScreenYHugsLowestCardBottomAndIgnoresCollapsedRects`（含空金纬贴合空态胶囊断言）与 `testWeftPrunesStaleCardHitRectsAndAvoidsDoubleSearchFocusBump`，并已同步加固跨 Space `mainWindow.isOnActiveSpace && !mainWindow.isMiniaturized` 守卫、`recomputeDisplayedItems` / `weftSize` 变更清理过期命中框及 `searchFocusToken` 防双增。
+  - Debug `--smoke`：**`55 / 55` 通过（0 失败，空转第 3 样本 CPU `0.0460%`）**。
+  - Universal Release 构建（`ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO`）：**`BUILD SUCCEEDED`（0 Swift 警告）**，已更新 `.build/WeavePivot.app`；`lipo -archs` → `x86_64 arm64`，`codesign --verify --deep --strict --verbose=2` 通过。
+  - **未执行（Not Run）**：真人桌面实屏 `open .build/WeavePivot.app` 二轮复测（验证卡片移出零闪跳、刘海展开单次顺滑无双跳、卡片下方及时收起以及 2026-11-28 报告 `ISL-MT-03/13/14/18/23` 全量重测）、实体外接无刘海屏与人工 VoiceOver。
+
+### 2026-11-29 · 青玉贴屏（`JadePinnedWindow`）拖动与点击穿透解锁修复
+
+- **用户实测反馈**：青玉贴片点击顶部无法拖动移动；点击右上角 PIN（点击穿透锁定）后无法再取消锁定，也无法点击右上角 `×` 关闭。
+- **根因**：
+  1. `JadePinnedWindow` 使用 `styleMask: [.borderless, .nonactivatingPanel, .resizable]` + 标准 `NSHostingView`（默认 `acceptsFirstMouse(for:) == false`），非激活态点击顶部被首击吞掉且未调用 `performDrag(with:)`，因此图片/文本贴片无法通过顶部拖动。
+  2. 点击右上角 PIN 后直接把整个面板置为 `ignoresMouseEvents = true`，且没有保留右上角控制栏的逃逸命中区，导致面板从此永远收不到鼠标移入与点击事件，既无法再点 PIN 解锁，也无法点 `×` 关闭（`isHovering` 还会同步置 `false` 隐藏按钮）。
+  3. 文本贴片旧版 `scrollWheel` 对所有滚动事件都直接调透明度的分支未对普通滚轮放行 `super.scrollWheel`。
+- **修复清单**：
+  - [JadePinWindow.swift](WeavePivot/Plugins/CapturePlugin/JadePinWindow.swift)：
+    - 新增纯几何模块 `JadePinInteractionGeometry`（`controlStripRect`、`isPointInControlStrip`、`shouldStartWindowDrag`）：外圈 `6 pt` 保留无边框缩边，右上角控制条保留按钮点击；图片贴片其余任意区域、文本贴片顶部 `46 pt` 标题条按左键即通过 `performDrag(with:)` 平滑拖动窗口（文本正文区保持文字框选与滚轮滚动）。
+    - 引入 `JadePinnedHostingView` 覆写 `acceptsFirstMouse(for:) -> true` 与 `mouseDownCanMoveWindow -> true`，确保未激活态单次点击按钮或拖动即时生效。
+    - 穿透锁定态通过 `globalPassThroughMonitor` + `localPassThroughMonitor` 监听指针位置：光标在贴片主体时 `ignoresMouseEvents = true`（点击直透下方应用）；光标移入右上角控制条时自动切回 `ignoresMouseEvents = false` 并高亮按钮，随时可再次点击盾牌图标解锁穿透或点 `×` 关闭；同时虚线描边 + 淡显控制条作为穿透锁定态视觉提示；面板 `orderOut`/`close`/`isolated deinit` 自动卸载监听器。
+    - 修复文本贴片 `scrollWheel`：未按 `⌥` 时交给 `super.scrollWheel` 正常滚动长文本，按住 `⌥`（或图片贴片直接滚轮）调节透明度。
+- **新增踩坑（必须牢记）**：
+  - **对置顶浮窗启用 `ignoresMouseEvents = true`（点击穿透）时，严禁把解锁/关闭控制栏一并锁死**：一旦整个 `NSWindow` 永久忽略鼠标事件，窗口内任何按钮都无法再接收悬停或点击；必须在穿透态按指针坐标为右上角控制条保留动态逃逸通道（光标入条即恢复 `ignoresMouseEvents = false`，离条即恢复 `true`），并在 `orderOut`/`close`/`isolated deinit` 彻底清理全局+本地事件监听器。
+  - **无边框 `.nonactivatingPanel` 仅设 `isMovableByWindowBackground = true` 不足以支持非激活态首击拖动**：必须配合 `acceptsFirstMouse == true` 的 `NSHostingView` 子类，并在 `sendEvent(.leftMouseDown)` 中避开缩边与按钮区显式调用 `performDrag(with:)`。
+- **验证结果**：
+  - Debug 全量单测：`162 / 162` 通过（0 失败，6.249s），新增 `testJadePinWindowDragGeometryAndClickThroughControlEscape`。
+  - Debug `--smoke`：`55 / 55` 通过（0 失败，空转第 3 样本 CPU `0.0155%`）。
+  - Universal Release 构建与签名校验通过，已更新 `.build/WeavePivot.app`（`x86_64 arm64`，`codesign --verify --deep --strict` 通过）。
+  - **未执行（Not Run）**：真人桌面实屏 `open .build/WeavePivot.app` 拖动青玉贴片与穿透态解锁/关闭复测。
+
+### 2026-11-29 · 生产代码审查 P0 与 P1 修复批次
+
+- **归属与暂存（WP-01/02/03/14）**：SQLite 素材 UUID 可同时归属剪贴板与织台，移除单一归属只更新域，最后一个归属才回收受管载荷。金纬「摘下」用独立可见性撤销。已批准 WP-02 沿用现有路径和表结构，持久织台与剪贴板会话仓库可以同时存在。主动入台和织流交付须从正确命名空间读原始字节。碰到去重返回的 UUID 时，不可将它当成本次创建的资产删除。受管提交的 Blob 暂存、去重和 SQLite 事务共用仓储入口，避免双阶段写入期间被启动对账误删。关联 ADR-009/020、TC-CLIP-01/04、TC-DESK-01/03、TC-DATA-01。
+- **隐私、任务与原生交互**：直贴请求保存目标 PID 和剪贴板版本。真实模式的内存素材使用内存缓存与预览。定时暂停和接力读统一准入，截图会话与插件生命周期阻止失效任务回写。清空的可访问 SQLite/WAL 文本残留已用合成标记验证，仍需补测旧拖出暂存和预览缓存删除失败。金纬 WP-13 事件和 IME 路由已验证，仍待裁决被动悬停焦点。WP-09 待确认跨屏框选输出策略。关联 TC-CLIP-03/04、TC-CAP-01/02/03、TC-A11Y-01/02、TC-SIG-03/06。
+- **归档、导出与发行**：归档按区间预检并用同一文件句柄验证和解压，目录导出使用排他提交。取消全部选择现在提取零条，补记为 WP-27。生产 ZIP 需要先装订再重打包并校验，ad hoc 模式默认生成本地验证包。关联 ARCH-01、FLOW-02、TC-DESK-02/03、TC-DIST-01。
+- **验证**（Mac16,8、M4 Pro、macOS 27.2.1、Xcode 27.2）：隔离路径 `/tmp/weavepivot-priority-fixes.vmAgDyqE` 中的源码快照 `xcodebuild test` **189/189**，0 失败、0 跳过。Debug `--smoke` **56/56**，静态分析、Universal Release、解包代码签名和 SHA-256 均通过。真实权限、多显示器、VoiceOver、降低透明度人工检查、真实 Developer ID、公证和生产性能长测未执行。批次报告、SHA-256 清单及通过 `git apply -R --check` 核对的反向补丁同存于该目录。
+
+### 2026-11-29 · 独立复审后的数据与隐私阻断修复
+
+- **跨进程受管载荷**：仓储 actor 的状态只能协调同一实例。受管发布与 SQLite 引用对账共用同一目录排他锁。隔离双进程探针在暂存后暂停提交，验证对账等到提交、字节一致、误回收为零。当前锁协议需要各进程共同遵循。关联 R-01、WP-14、TC-DATA-01。
+- **来源与隐私**：剪贴板和织台可以有同 UUID、不同正文。显示、复制、织流执行和重试都需要输入归属。仅内存缩略图策略以素材仓储为准。历史清空撤销应用自有拖出和预览暂存，保护织台及外部原件。雾隐关闭独立预览，真正删除后使隐藏草稿失效。关联 R-02/03/04、TC-CLIP-04、TC-SIG-03/06。
+- **验证**：Mac16,8、M4 Pro、macOS 27.2.1、Xcode 27.2。隔离全量 XCTest 204/204，冒烟 56/56，静态分析、双架构本地 Release 和 ZIP 校验通过。证据位于 /tmp/weavepivot-reaudit-fixes.ia70SGUk。真人辅助功能、权限、最低系统和实际发行未执行。跨屏、被动焦点及隐藏持久历史清除范围待裁决。
+
+### 2026-11-29 · 品牌主标、菜单栏模板与 AppIcon V3 升级（四方青玉云结 × 暖赤金枢）
+
+- **范围与决策**：维护者拍板采纳「A 的轮廓稳重度 + D1 的通透水头」（去外缘金月牙与外框、仅留中心暖赤金 `#DFBE7A` 菱形枢）并锁定**浅瓷青玉**为默认主 `AppIcon`（曜黑青玉 `#0B1714` 同步归档为深色备选 `design/assets/branding/app-icon/brand-weavepivot-app-icon-dark.png`）。全套替换 `WeavePivot/Resources/Assets.xcassets/` 中的 10 槽位 `AppIcon.appiconset`、`brand-jade-mark`、`brand-weavepivot-mark-primary` 与 `icon-weavepivot-menu-bar-template.svg`，同步更新 `design/assets/branding/` 与 `design/assets/icons/menu-bar/`；适配 `1:1` 正方比例调整 [ShellViews.swift](WeavePivot/App/ShellViews.swift)（侧栏 `54×54`、关于浮窗 `56×56`、主题微缩预览 `16×16`）、[ShellMenuController.swift](WeavePivot/App/ShellMenuController.swift) 与 [ShellSmokeHarness.swift](WeavePivot/App/ShellSmokeHarness.swift) 菜单栏模板尺寸（`26×16 → 20×18 pt`），并将 [JadeIconPathsCore.swift](WeavePivot/DesignSystem/Jade/JadeIconPathsCore.swift) / [JadeIconSystem.swift](WeavePivot/DesignSystem/Jade/JadeIconSystem.swift) 的 `.brand` 动态图标升级为「四方青玉云结 · 悬停旋枢」。
+- **新增关键踩坑（必须牢记）**：
+  1. **严禁对带浅色内置投影的 AI 渲染图直接按色度抠透明主标**：浅底灰绿落影与半透冰玉色相重合，铺到非纯白底（如暖米色或液态玻璃侧栏）会显出明显灰边残影与底边平切；正确做法是从无浅色投影污染的暗底渲染源提取通道、保留全部 9 处真实负形透孔（1 金菱形 + 4 云眼 + 4 交织小三角）、禁止对 `< 60 px` 暗底尖角空洞盲填（否则会在相切 V 缝留出 15 处小黑点），并在最外 `4 px` 边界用纯玉内部色去暗边净化，最后用 `lum < 85` 全图扫描（归零）+ 400% 暖米底放大双检验收。
+  2. **macOS 菜单栏模板 SVG（`isTemplate = true`）严禁使用 `<mask>` 裁切穿插断口**：部分 CoreSVG / Xcode `actool` 路径下模板着黑会忽略 `<mask>`；必须以解析几何直接截断下穿直带，输出零 `<mask>`、单 `<path fill="#000000" fill-rule="evenodd"/>` 纯闭合路径，同时必须同步把 `ShellMenuController` 的 `brand.size` 从旧横标 `26×16` 改为 `20×18`，否则 AppKit 会把 `1:1` 图标横向拉扁。
+- **验证结果（`Mac16,8` · Apple M4 Pro · `macOS 27.2.1 (26B131)` · `Xcode 27.2 (27B52)`）**：
+  - 全量 Debug 单元测试：`xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/logo-v3-upgrade/DerivedData -parallel-testing-enabled NO test` → **`207 / 207` 通过（0 失败，9.556s，0 Swift 编译警告）**，含 122 枚动态图标五帧非空与居中校验及图鉴导出（`.build/logo-v3-upgrade/visual-proof/prod-icon-system-atlas.png`）。
+  - 原生 Debug `--smoke`：**`56 / 56` 通过（0 失败，`SMOKE_EXIT=0`）**，含 `status-brand-template-metrics`（`20×18`）、`brand-about-assets-bundled` 与语言切换重绘通过，空转第 3 样本 CPU `0.0237%`；并已用 `iconutil` 从编译产物 `AppIcon.icns` 反解确认新图标正常打包。
+  - Universal Release 构建（`ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO`）：**`BUILD SUCCEEDED`（0 Swift 警告）**，已更新 `.build/WeavePivot.app`；`lipo -archs` → `x86_64 arm64`，`codesign --verify --deep --strict --verbose=2` 通过。
+  - **未执行（Not Run）**：真人桌面 Dock / 菜单栏浅深外观切换目视验收、系统级「降低透明度 / 增加对比度 / 减少动态效果」真屏切换与 VoiceOver 朗读、`macOS 26.0` 最低基线实机验证及 Developer ID 公证分发。
+  - **一键回滚**：执行 `.build/logo-v3-upgrade/rollback.command` 可恢复全部 V2 品牌资产与上一版 `.build/WeavePivot.app` 并精准回退本次 Swift 改动（不影响其他未提交改动）。
+
+### 2026-11-29 · 全仓文档（`README.md` / `docs/`）刷新与 `design/` 目录重构减重
+
+- **清理与重组范围**：
+  1. **清理废弃/冗余文件共 142 项（回收 `71.53 MB`）**：移除根目录未跟踪 `default.profraw`、全仓非构建 `.DS_Store`、含本机绝对路径的 `design/sources/prototypes/render-jobs.json`；移除 `design/prototypes/png/`（`26.30 MB`，2026-11-19 已否决的 `fusion-v2`）、`design/sources/legacy-concepts/`（`18.76 MB`，10 张中文命名早期概念图，保留于 Git 历史）、空目录 `design/assets/animations/`、旧 V1 `ui-reference` 图标及 5 项旧装饰废稿、旧 Brand V2 无限环横幅/组合 Lockup/黑底图标/彩色菜单栏参考图及旧 V2 矢量/位图源、重复 `.webp` 副本、`app-icon-main.png` 重复副本、预裁切 `background-masters/` 与批量交付审查拼图 `asset-preview.png` 及旧示例代码 `sources/batch01/WeaveIcons.swift`。
+  2. **按语义重构与统一清单**：合并原分散的 `design/README-BATCH01.md` / `README-BATCH02.md` 与 `manifest-batch01/02.csv` 为单一权威 [design/README.md](design/README.md) 与全量重新哈希校验的 [design/assets/manifest.csv](design/assets/manifest.csv)（108 项）；将 `design/sources/{batch01,batch02}/` 按资产类型重组为 `design/sources/{icons,patterns,textures}/`，`design/` 目录体量由 `132 MB / 301 文件` 精简至 `59.82 MB / 173 文件`，实现 **0 处非 ASCII 或含空格文件名**。
+  3. **文档与链接同步**：刷新 [README.md](README.md)、[AGENTS.md](AGENTS.md)、[DECISIONS.md](docs/decisions/DECISIONS.md)（ADR-010 补充 Brand V3）、[ASSET_GUIDELINES.md](docs/design/ASSET_GUIDELINES.md)、[ASSET_INVENTORY.md](docs/design/ASSET_INVENTORY.md)、[DESIGN_SYSTEM.md](docs/design/DESIGN_SYSTEM.md)、[WEAVE_WEFT_INTERACTION_SPEC.md](docs/design/WEAVE_WEFT_INTERACTION_SPEC.md)、[FEATURE_MATRIX.md](docs/product/FEATURE_MATRIX.md)、[REPOSITORY_STRUCTURE.md](docs/engineering/REPOSITORY_STRUCTURE.md)、[ARCHITECTURE.md](docs/engineering/ARCHITECTURE.md)、[DEVELOPMENT_PLAN.md](docs/engineering/DEVELOPMENT_PLAN.md)、[EXECUTION_CHECKLIST.md](docs/engineering/EXECUTION_CHECKLIST.md)、[M0_NATIVE_BASELINE.md](docs/engineering/M0_NATIVE_BASELINE.md)、[AI_DEVELOPMENT_GUIDE.md](docs/engineering/AI_DEVELOPMENT_GUIDE.md) 及 `.gitignore`（新增 `*.profraw`）；顺带修复 `M2-ISLAND-STAGE.md`、`M5-V01-COMPLETE.md`、`M6-FLOW-AND-TOOLBOX.md` 中原有的 29 处相对路径层数拼写错误（完整保留全部测试结论与「未执行」边界）；同步更新 [WeaveIcons.swift](WeavePivot/DesignSystem/Icons/WeaveIcons.swift) 第 4 行注释路径。
+- **新增教训**：
+  1. 清理 `design/` 前必须同时扫描 `design/prototypes/**/*.html` 与 `design/sources/prototypes/*.py` 里的相对图片引用，避免误删交互式原型工作台依赖的 `assets/backgrounds/interface/*.png` 与 `AppIcon.appiconset/app-icon-128@2x.png`。
+  2. 4 层深度的报告目录（`docs/testing/reports/YYYY-MM-DD/*.md`）引用仓库根目录文件需要 4 级 `../../../../` 而非 3 级 `../../../`，每次整理文档务必跑自动化全仓链接校验脚本清零断链。
+- **验证结果**：全仓 Markdown 相对链接 **572/572** 通过（0 断链）、原型 HTML 引用 **12/12** 通过、`design/assets/manifest.csv` **108/108** 项 SHA-256 与存在性校验通过、`design/` 非 ASCII/含空格文件名 **0**；在 `Mac16,8`（macOS `27.2.1 (26B131)` / Xcode `27.2 (27B52)`）执行 `xcodebuild test` **213/213** 通过（0 失败，8.620s）。
+- **一键回滚**：所有被删文件均为已提交的 Git 跟踪文件（除 `default.profraw`、`render-jobs.json` 与 `.DS_Store`）；如需恢复任意文档或设计文件，执行 `git checkout -- README.md AGENTS.md .gitignore design/ docs/ WeavePivot/DesignSystem/Icons/WeaveIcons.swift` 即可无损还原（不会影响其他未提交业务改动）。
+
+### 2026-11-29 · 菜单栏 SVG 图标按 AppIcon 真实穿插拓扑重构
+
+- **问题根因与修复**：旧版 `icon-weavepivot-menu-bar-template.svg` 采用手工近似的 4 枚分离问号钩 + 孤立小菱形，与 Brand V3 AppIcon 的真实外轮廓重合度仅 `61.3%`，缺失 4 处外弧折返穿插与 4 枚内穿插杏眼。本次直接从 `brand-weavepivot-mark-primary.png` 提取精确 C4 对称符号距离场（SDF），按真实 `(u, v)` 旋转坐标（中心菱枢 `±81 px`、四条玉带 `[81, 156]`）切出齐平零缺口的内外穿插通道（外弧截口止于 `v = ±81` 确保斜带不断裂且消除杏眼细颈），对单象限拟合三次 Bézier 曲线后严格按 `0°/90°/180°/270°` 旋转生成无 `<mask>` 单 `<path fill-rule="evenodd"/>` 纯闭合矢量（`20×18 pt` 菜单栏模板 `9.8 KB`，轮廓贴合度提升至 `82.4%`，并针对 `18 pt` 浅/深色菜单栏微调笔画光学字重以对齐系统 Wi-Fi/控制中心符号）；同步以稍丰满的 `1024×1024` 权重复建 `design/assets/branding/brand-weavepivot-mark-mono-{black,jade,white}.{svg,png}` 与 `design/assets/icons/menu-bar/*@1x/2x/3x.png`，刷新 `design/assets/manifest.csv` 全部 SHA-256。
+- **关键教训**：切分 C4 四方穿插结的外弧下穿缝时，截口沿斜带方向的边界必须与中心菱枢边长 `±d_edge`（`±81 px`）完全齐平——短于 `d_edge` 会在杏眼旁留下残余小凸块，超过 `d_edge` 则会误啃相邻斜带内缘。
+- **一键回滚**：执行 `.build/menubar-svg-v3-refactor/rollback.command` 可精准还原上一版菜单栏 SVG、单色标与 `manifest.csv`。
+
+### 2026-11-29 · 侧栏字标矢量升级、剪贴板 2 列网格、HTML 误标过滤与 14 枚文件格式玉器图标
+
+- **4 项落地改动**：
+  1. **左上角品牌字标升级（ADR-010 合规）**：将 `WeavePivot/Resources/Assets.xcassets/brand-weavepivot-wordmark-{zh,en}.imageset` 升级为纯矢量转曲 SVG（思源宋体 `Noto Serif CJK SC Bold` + `EB Garamond Bold`，`preserves-vector-representation = true`，零字体二进制），并在 [ShellViews.swift](WeavePivot/App/ShellViews.swift) 左上角侧栏与关于浮窗以模板模式渲染。
+  2. **剪贴板网格 2 列与角标防竖排**：将 [ClipboardHubView.swift](WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift) 网格模式由 `adaptive(minimum: 190)` 改为固定每行 2 列（`GridItem(.flexible(), spacing: 10)` × 2），并为标题补 `layoutPriority(1)`、为格式角标/`⌘1..9` 键帽/`#tag` 补 `.lineLimit(1).fixedSize(horizontal: true, vertical: false)`，根治窄卡下 `HTML` 竖排折成 4 行的问题。
+  3. **过滤浏览器纯文本 HTML 包装壳**：在 [PasteboardBroker.swift](WeavePivot/WeaveServices/PasteboardBroker.swift) 新增 `isTrivialPlainTextHTMLWrapper(_:)`；当 Chrome/ChatGPT/Electron 等应用同时提供纯文本和无语义格式标签的 `public.html` 包装壳时自动回退存储为纯净 `public.utf8-plain-text`（`txt`），而真正含加粗/斜体/标题/链接/列表/表格/代码块等语义样式的富 HTML 仍保留 `CLP-02` 双轨保真。
+  4. **新增 14 枚常用文件扩展名动态玉器图标（`122 → 136`）**：按 `.agents/skills/jade-icons/SKILL.md` 规范新增 `.filePDF`、`.fileMarkdown`、`.fileWord`、`.fileSpreadsheet`、`.filePresentation`、`.fileJSON`、`.fileHTML`、`.fileCode`、`.fileImage`、`.fileAudio`、`.fileVideo`、`.fileArchive`、`.fileFont`、`.fileDatabase` 与扩展名解析器 `JadeIconName.forFileExtension/forFileName/forAsset`，补齐 [Localizable.xcstrings](WeavePivot/Resources/Localizable.xcstrings) 中英词条与 [catalog-index.md](.agents/skills/jade-icons/references/catalog-index.md)，并接入剪贴板列表/检视、织台及素材预览。
+- **验证与坑点记录**：`verify_jade_icons.sh` 全量通过且 0 Swift 编译警告（`/tmp/jade-icon-proof` 已清理）；新增 `JadeIconName` 必须同步补齐 `Localizable.xcstrings` 的 `designSystem.icon.<rawValue>` 词条并适当放大 `JadeIconAtlasShowcaseView` 高度（`1020 → 1090`），否则 `JadeDesignSystemAndIconsTests` 的图鉴本地化与渲染测试会报缺键或裁切。
+
+### 2026-11-29 · 根治浏览器/ChatGPT 文本误标 `HTML` 与全页面视图选择记忆
+
+- **踩坑与根因修复**：
+  1. **正则判断 `public.html` 包装壳对真实 ChatGPT/Chrome/Electron 剪贴板不可靠**：ChatGPT 桌面/网页版、Chrome、ego lite、Antigravity 复制普通文本或 Markdown 提示词时，常在伴生 `public.html` 中携带 `<a href="plugin://...">`、`<strong>`、`<ul><li>`、`<code>` 或 `<style>`，单纯靠正则剔除无样式 `<span>` 仍会漏判并误贴 `HTML` 标签。已按第一性原理将 [PasteboardBroker.swift](WeavePivot/WeaveServices/PasteboardBroker.swift) 的 `priorityCandidates` 调整为 `public.rtf → public.utf8-plain-text → public.utf16-plain-text → public.html`：原生 macOS 富文本（备忘录、文本编辑、Safari、Pages 等 `public.rtf`）完整保留双轨保真，浏览器/ChatGPT/Electron 带纯文本兄弟的复制一律按纯净 `txt` 入库（零 `HTML` 误标与 CSS 污染），仅含 `public.html` 无纯文本兄弟时仍离线降级提取（`CLP-02` / `ADR-013` 完好）；同步在 [ClipboardHubView.swift](WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift) 检视栏 `JadeTagPill` 补 `.fixedSize(horizontal: true, vertical: false)` 防止 `HTML`/`RTF` 截断成 `HT...`。
+  2. **切页重置视图模式的根因**：`ShellHubView.detailPane` 切换侧栏时会重建子视图，`ClipboardHubView` 的 `@State private var isGrid` / `isReversed`、`DeskHubView` 的 `isReversed`、`FlowHubView` 的 `workspaceMode` 均会在切页或重启时归零。已将其上移至 `ClipboardStore` / `DeskStore` / `ApplicationController`，并在 [SettingsStore.swift](WeavePivot/WeaveKernel/Storage/SettingsStore.swift) `PersistedPreferences` 新增 5 个向后兼容字段（`clipboardViewModeRawValue`、`clipboardSortReversed`、`deskViewModeRawValue`、`deskSortReversed`、`flowWorkspaceModeRawValue`）持久落盘，切页与应用重启均保持用户上次选择的视图与排序。

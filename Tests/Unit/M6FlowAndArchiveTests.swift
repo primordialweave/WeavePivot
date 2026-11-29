@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import UniformTypeIdentifiers
 import XCTest
 
 private final class StubFlowTextRecognizer: TextRecognizing, @unchecked Sendable {
@@ -181,6 +182,157 @@ final class M6FlowAndArchiveTests: XCTestCase {
         XCTAssertThrowsError(try service.extractEntryData(from: spoofedData, entry: spoofReport.entries[0]))
     }
 
+    func testArchiveFileReaderStreamsDeflateAcrossInputChunksAndChecksSnapshot() throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("sample.zip")
+        let out = directory.appendingPathComponent("out", isDirectory: true)
+        let service = SafeZipArchiveService()
+        var state: UInt32 = 1
+        var payload = Data()
+        for _ in 0..<256 {
+            let block = (0..<512).map { _ in
+                state = 1_664_525 &* state &+ 1_013_904_223
+                return UInt8(truncatingIfNeeded: state >> 24)
+            }
+            payload.append(contentsOf: block)
+            payload.append(contentsOf: block)
+        }
+        let entry = ArchiveInputEntry(relativePath: "data.bin", data: payload)
+        try service.createArchive(entries: [entry]).write(to: url)
+        let report = try service.inspect(fileURL: url)
+        let descriptor = try XCTUnwrap(report.entries.first)
+        XCTAssertTrue(report.isSafe)
+        XCTAssertEqual(descriptor.compressionMethod, 8)
+        XCTAssertGreaterThan(descriptor.compressedBytes, 64 * 1024)
+        let files = try service.extractSafeArchive(fileURL: url, destinationRoot: out,
+                                                  selectedEntryIDs: [descriptor.id], expected: report)
+        let file = try XCTUnwrap(files.first)
+        XCTAssertEqual(try Data(contentsOf: file), payload)
+
+        let updated = ArchiveInputEntry(relativePath: entry.relativePath, data: Data("updated".utf8))
+        try service.createArchive(entries: [updated]).write(to: url, options: .atomic)
+        XCTAssertThrowsError(try service.extractSafeArchive(fileURL: url, destinationRoot: out,
+                                                           selectedEntryIDs: [descriptor.id], expected: report)) {
+            XCTAssertEqual($0 as? SafeZipError, .invalidArchive("archive_changed_since_inspection"))
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: out.path), ["sample"])
+        XCTAssertEqual(try Data(contentsOf: file), payload)
+    }
+
+    func testArchiveWriterRejectsUnrepresentableZip32CountAndFilename() throws {
+        let service = SafeZipArchiveService()
+        let empty = ArchiveInputEntry(relativePath: "file.txt", data: Data())
+        XCTAssertThrowsError(try service.createArchive(entries: Array(repeating: empty, count: Int(UInt16.max) + 1))) {
+            XCTAssertEqual($0 as? SafeZipError, .invalidArchive("zip32_entry_count_exceeded"))
+        }
+        let longName = ArchiveInputEntry(relativePath: String(repeating: "é", count: 32_768), data: Data())
+        XCTAssertThrowsError(try service.createArchive(entries: [longName])) {
+            XCTAssertEqual($0 as? SafeZipError, .invalidArchive("zip32_entry_size_exceeded"))
+        }
+    }
+
+    func testZipCreationUsesSamePerEntryAndCumulativeLimitsAsSourceReads() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("synthetic.txt")
+        let sourceData = Data(repeating: 0x41, count: 12)
+        try sourceData.write(to: source)
+        let store = try ManagedBlobStore(mode: .memoryOnly)
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: store)
+        let asset = WeaveAsset(
+            kind: .file, scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: source.path),
+            contentFingerprint: "zip-budget-fixture", byteCount: 0
+        )
+        let policy = ZipSecurityPolicy(maxEntries: 2, maxTotalUncompressedBytes: 20, maxSingleEntryBytes: 16)
+        var budget = ZipInputBudget(policy: policy)
+
+        let first = try await AssetPayloadReader.readData(for: asset, repository: repository, zipBudget: budget)
+        XCTAssertEqual(first.data, sourceData)
+        try budget.add(UInt64(first.data.count))
+        do {
+            _ = try await AssetPayloadReader.readData(for: asset, repository: repository, zipBudget: budget)
+            XCTFail("Expected running input budget to reject the second source")
+        } catch {
+            XCTAssertEqual(error as? SafeZipError, .securityViolation([.uncompressedBudgetExceeded(bytes: 24, limit: 20)]))
+        }
+
+        let zipper = SafeZipArchiveService()
+        let entry = ArchiveInputEntry(relativePath: "input.txt", data: sourceData)
+        XCTAssertThrowsError(try zipper.createArchive(entries: [entry, entry], policy: policy)) {
+            XCTAssertEqual($0 as? SafeZipError, .securityViolation([.uncompressedBudgetExceeded(bytes: 24, limit: 20)]))
+        }
+        let oversized = ArchiveInputEntry(relativePath: "source.txt", data: Data(repeating: 0x42, count: 17))
+        XCTAssertThrowsError(try zipper.createArchive(entries: [oversized], policy: policy)) {
+            XCTAssertEqual($0 as? SafeZipError, .securityViolation([.uncompressedBudgetExceeded(bytes: 17, limit: 16)]))
+        }
+        XCTAssertThrowsError(try zipper.createArchive(entries: [entry, entry, entry], policy: policy)) {
+            XCTAssertEqual($0 as? SafeZipError, .securityViolation([.entryCountExceeded(count: 3, limit: 2)]))
+        }
+        XCTAssertEqual(try Data(contentsOf: source), sourceData)
+    }
+
+    @MainActor
+    func testZipPresetRejectsLargeSparseExternalReferenceBeforeBuildingArchive() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("sparse.bin")
+        try Data().write(to: source)
+        let logicalSize = ZipSecurityPolicy().maxSingleEntryBytes + 1
+        let file = try FileHandle(forWritingTo: source)
+        try file.truncate(atOffset: logicalSize)
+        try file.close()
+        let store = try ManagedBlobStore(mode: .memoryOnly)
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: store)
+        let engine = TaskEngine()
+        let runner = FlowPresetRunner(repository: repository, taskEngine: engine)
+        let asset = try await repository.upsert(WeaveAsset(
+            kind: .file, scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: source.path),
+            contentFingerprint: "zip-sparse-fixture", byteCount: 0
+        ))
+
+        let result = await runner.runBundleZipPreset(explicitAssetIDs: [asset.id])
+        let snapshots = await engine.currentSnapshots()
+        let managedBytes = try await store.totalManagedBytes()
+        let inputSize = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        XCTAssertNil(result)
+        XCTAssertEqual(snapshots.first?.state, .failed)
+        XCTAssertEqual(managedBytes, 0)
+        XCTAssertEqual(inputSize, Int(logicalSize))
+    }
+
+    @MainActor
+    func testToolboxEmptySelectionDoesNotExtractEverything() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let zipURL = directory.appendingPathComponent("fixture.zip")
+        let outputDirectory = directory.appendingPathComponent("empty-selection")
+        let zipper = SafeZipArchiveService()
+        try zipper.createArchive(entries: [
+            .init(relativePath: "first.txt", data: Data("first".utf8)),
+            .init(relativePath: "second.txt", data: Data("second".utf8))
+        ]).write(to: zipURL)
+        let blobs = try ManagedBlobStore(mode: .memoryOnly)
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobs)
+        let store = ArchiveConvertStore(repository: repository, taskEngine: TaskEngine())
+
+        store.inspectArchive(url: zipURL)
+        XCTAssertTrue(store.isInspectingArchive)
+        await store.awaitInspection()
+        XCTAssertFalse(store.isInspectingArchive)
+        XCTAssertEqual(store.selectedEntryIDs, ["first.txt", "second.txt"])
+        store.selectedEntryIDs.removeAll()
+        let published = await store.extractSelectedEntriesToDesk()
+        let exported = await store.extractArchiveToFolder(destinationRoot: outputDirectory)
+        XCTAssertTrue(published.isEmpty)
+        XCTAssertTrue(exported.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: outputDirectory.path))
+        let desk = try await repository.query(AssetQuery(scope: .deskResident))
+        XCTAssertTrue(desk.isEmpty)
+    }
+
     func testImageConversionServiceFormatsDownscalingAndSourceSafety() throws {
         let converter = ImageConversionService()
         let srcPNG = try makeTestImageData(width: 160, height: 120)
@@ -196,6 +348,66 @@ final class M6FlowAndArchiveTests: XCTestCase {
             XCTAssertEqual(converted.suggestedFilename, "sample.\(format.fileExtension)")
             XCTAssertFalse(converted.data.isEmpty)
         }
+    }
+
+    func testImageConversionHandlesGrayscaleDownscaleAndBakesEXIFOrientationWhenStrippingMetadata() throws {
+        let converter = ImageConversionService()
+
+        // 1. Grayscale 1-channel image downscaling must succeed without CGContext colorSpace mismatch.
+        let graySpace = CGColorSpaceCreateDeviceGray()
+        guard let grayCtx = CGContext(
+            data: nil,
+            width: 160,
+            height: 80,
+            bitsPerComponent: 8,
+            bytesPerRow: 160,
+            space: graySpace,
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ), let grayCG = grayCtx.makeImage() else {
+            XCTFail("Failed to build grayscale test CGImage")
+            return
+        }
+        let grayPNGData = NSMutableData()
+        guard let grayDest = CGImageDestinationCreateWithData(grayPNGData, UTType.png.identifier as CFString, 1, nil) else {
+            XCTFail("Failed to create PNG destination")
+            return
+        }
+        CGImageDestinationAddImage(grayDest, grayCG, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(grayDest))
+
+        let convertedGray = try converter.convert(
+            imageData: grayPNGData as Data,
+            sourceName: "scan-gray.png",
+            options: ImageConversionOptions(format: .png, maxPixelDimension: 80, stripMetadata: true)
+        )
+        XCTAssertEqual(convertedGray.pixelWidth, 80)
+        XCTAssertEqual(convertedGray.pixelHeight, 40)
+
+        // 2. EXIF orientation=6 (90° CW rotated, 120×60 raw) must bake pixels to 60×120 when stripMetadata=true.
+        let rawRGB = try makeTestImageData(width: 120, height: 60)
+        guard let src = CGImageSourceCreateWithData(rawRGB as CFData, nil),
+              let srcCG = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+            XCTFail("Failed to decode RGB test image")
+            return
+        }
+        let rotatedJPEG = NSMutableData()
+        guard let rotDest = CGImageDestinationCreateWithData(rotatedJPEG, UTType.jpeg.identifier as CFString, 1, nil) else {
+            XCTFail("Failed to create JPEG destination")
+            return
+        }
+        let exifProps: [CFString: Any] = [
+            kCGImagePropertyOrientation: CGImagePropertyOrientation.right.rawValue
+        ]
+        CGImageDestinationAddImage(rotDest, srcCG, exifProps as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(rotDest))
+
+        let baked = try converter.convert(
+            imageData: rotatedJPEG as Data,
+            sourceName: "portrait-photo.jpg",
+            options: ImageConversionOptions(format: .png, maxPixelDimension: nil, stripMetadata: true)
+        )
+        XCTAssertEqual(baked.pixelWidth, 60)
+        XCTAssertEqual(baked.pixelHeight, 120)
     }
 
     @MainActor
@@ -254,6 +466,30 @@ final class M6FlowAndArchiveTests: XCTestCase {
         let zipReport = SafeZipArchiveService().inspect(data: zipBytes, archiveName: "bundle.zip")
         XCTAssertTrue(zipReport.isSafe)
         XCTAssertEqual(zipReport.entries.count, 2)
+
+        let bytesBeforeRepeat = try await blobStore.totalManagedBytes()
+        let repeatedImage = await runner.runBatchImageConvertPreset(explicitAssetIDs: [imgAsset.id])
+        let repeatedZip = await runner.runBundleZipPreset(explicitAssetIDs: [imgAsset.id, ocrAsset!.id])
+        let bytesAfterRepeat = try await blobStore.totalManagedBytes()
+        XCTAssertEqual(repeatedImage.map(\.id), convertedAssets.map(\.id))
+        XCTAssertEqual(repeatedZip?.id, zipAsset?.id)
+        XCTAssertEqual(bytesAfterRepeat, bytesBeforeRepeat)
+
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("conversion.png")
+        try pngData.write(to: source)
+        let toolbox = ArchiveConvertStore(repository: repo, taskEngine: engine)
+        toolbox.setSelectedImages([source])
+        toolbox.conversionOptions = ImageConversionOptions(format: .jpeg, maxPixelDimension: 60, stripMetadata: true)
+        let firstToolbox = await toolbox.convertSelectedFilesToDesk()
+        let bytesWithToolbox = try await blobStore.totalManagedBytes()
+        let repeatedToolbox = await toolbox.convertSelectedFilesToDesk()
+        let bytesWithRepeatedToolbox = try await blobStore.totalManagedBytes()
+        XCTAssertEqual(firstToolbox.count, 1)
+        XCTAssertEqual(repeatedToolbox.map(\.id), firstToolbox.map(\.id))
+        XCTAssertEqual(bytesWithRepeatedToolbox, bytesWithToolbox)
+        XCTAssertEqual(try Data(contentsOf: source), pngData)
     }
 
     @MainActor

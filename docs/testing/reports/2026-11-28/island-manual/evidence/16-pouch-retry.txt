@@ -1,0 +1,18 @@
+step 2 pointer=620.0,465.0 combined=1
+step 3 pointer=620.0,465.0 combined=1
+step 4 pointer=755.0,465.0 combined=1
+step 5 pointer=616.0,465.0 combined=1
+step 6 pointer=765.0,465.0 combined=1
+step 7 pointer=616.0,465.0 combined=1
+step 8 pointer=761.0,465.0 combined=1
+step 9 pointer=616.0,465.0 combined=1
+step 10 pointer=616.0,465.0 combined=1
+step 11 pointer=804.0,465.0 combined=1
+step 12 pointer=804.0,465.0 combined=1
+
+[(1.46, '736 465', (2096, 25, 760, 421, 88, 88)), (1.83, '616 465', (2096, 25, 760, 421, 88, 88)), (2.07, '644 465', (2096, 25, 760, 421, 88, 88)), (2.31, '717 465', (2096, 25, 760, 421, 88, 88)), (2.56, '784 465', (2096, 25, 760, 421, 88, 88)), (2.8, '804 465', (2096, 25, 760, 421, 88, 88)), (3.03, '804 465', (2096, 25, 760, 421, 88, 88)), (3.25, '804 465', (2096, 25, 760, 421, 88, 88)), (3.49, '804 465', (2096, 25, 760, 421, 88, 88))]
+w AXWindow|AXSystemDialog||||||@462,0,588,310
+w.0 AXGroup|AXHostingView||||||@462,0,588,310
+w.0.0 AXStaticText||||已收入织台|||@554,9,55,14
+w.0.1 AXButton|||查看||||@932,4,44,24
+w.0.2 AXStaticText||||sample.pdf|||@572,48,60,14

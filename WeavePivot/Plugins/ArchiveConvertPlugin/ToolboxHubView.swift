@@ -115,7 +115,12 @@ public struct ToolboxHubView: View {
                 }
             }
 
-            if let report = store.inspectedReport {
+            if store.isInspectingArchive {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel(localize("toolbox.zip.title"))
+            } else if let report = store.inspectedReport {
                 if report.isSafe {
                     let sizeSummary = "\(ClipboardStore.formattedByteCount(Int64(report.totalCompressedBytes))) → \(ClipboardStore.formattedByteCount(Int64(report.totalUncompressedBytes)))"
                     HStack(spacing: 10) {
@@ -175,14 +180,14 @@ public struct ToolboxHubView: View {
                     JadePill(localize("toolbox.zip.extractDesk"), icon: .download, emphasis: .soft, height: 36, horizontalPadding: 13) {
                         Task { _ = await store.extractSelectedEntriesToDesk() }
                     }
-                    .disabled(!report.isSafe)
+                    .disabled(!report.isSafe || store.selectedEntryIDs.isEmpty)
 
                     Spacer()
 
                     JadePill(localize("toolbox.zip.extractFolder"), icon: .unarchive, selected: true, height: 36, horizontalPadding: 14) {
                         presentFolderDestinationChooser()
                     }
-                    .disabled(!report.isSafe)
+                    .disabled(!report.isSafe || store.selectedEntryIDs.isEmpty)
                 }
             } else {
                 dropTarget(

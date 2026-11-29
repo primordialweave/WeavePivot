@@ -227,14 +227,22 @@ public enum IslandStateMachine {
             }
 
         case .dragApproached:
-            // SIG-05: suspend any collapse timer, open into non-key magnet state when dormant/awake.
+            // SIG-05: do not override an active error surface with the Drop Dock.
+            guard context.state != .error else { break }
+            // Suspend any collapse timer and transition into the non-key `.awake` Dual-Zone Drop Dock
+            // (releasing key focus if `.compact`/`.expanded` was open so the Drop Dock renders consistently).
+            // Clear stale `pointerInside` (hover polling is suspended during drags) so `.dragRetreated`
+            // / `.dragEnded` always collapses cleanly once the cursor retreats (`ISL-MT-14`).
             bumpGeneration()
+            context.pointerInside = false
             context.isDragMagnetActive = true
-            if context.state == .dormant || context.state == .awake || context.state == .result {
-                context.state = .awake
-                context.holdsKey = false
-                effects.append(.triggerInkBloom)
+            let hadKey = context.holdsKey
+            context.state = .awake
+            context.holdsKey = false
+            if hadKey {
+                effects.append(.releaseKeyboard)
             }
+            effects.append(.triggerInkBloom)
 
         case .dragHoverChanged(let hovered):
             context.isDropHovered = hovered
@@ -246,15 +254,14 @@ public enum IslandStateMachine {
 
         case .dropZoneChanged(let zone):
             context.hoveredDropZone = zone
-            if zone != nil {
-                context.isDropHovered = true
-            }
+            context.isDropHovered = (zone != nil)
 
         case .dragRetreated:
+            let wasMagnet = context.isDragMagnetActive
             context.isDragMagnetActive = false
             context.isDropHovered = false
             context.hoveredDropZone = nil
-            if context.state == .awake && !context.pointerInside {
+            if context.state == .awake && (wasMagnet || !context.pointerInside) {
                 collapseToDormant(releaseKey: false)
             }
 

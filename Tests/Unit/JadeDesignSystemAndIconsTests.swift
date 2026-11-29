@@ -4,11 +4,11 @@ import XCTest
 
 @MainActor
 final class JadeDesignSystemAndIconsTests: XCTestCase {
-    // MARK: - 1. Complete 122-Icon Geometry, Centering, Keyframes & Atlas Verification
+    // MARK: - 1. Complete 136-Icon Geometry, Centering, Keyframes & Atlas Verification
 
     func testJadeIconSystemCoversAllNinetyOneIconsWithCenteredGeometryKeyframesAndAtlas() throws {
-        XCTAssertEqual(JadeIconName.allCases.count, 122)
-        XCTAssertEqual(Set(JadeIconName.allCases.map(\.rawValue)).count, 122)
+        XCTAssertEqual(JadeIconName.allCases.count, 136)
+        XCTAssertEqual(Set(JadeIconName.allCases.map(\.rawValue)).count, 136)
 
         let keyframes: [CGFloat] = [0.0, 0.35, 0.50, 0.70, 1.0]
         let halfSpan: CGFloat = 14.5 // Matches JadeIconRenderer.logicalSpan / 2 (29.0 / 2)
@@ -60,11 +60,11 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         }
 
         let atlas = JadeIconAtlasShowcaseView()
-        let atlasRenderer = ImageRenderer(content: atlas.frame(width: 1220, height: 1020))
+        let atlasRenderer = ImageRenderer(content: atlas.frame(width: 1220, height: 1090))
         atlasRenderer.scale = 2
         let atlasImage = try XCTUnwrap(atlasRenderer.cgImage)
         XCTAssertEqual(atlasImage.width, 2440)
-        XCTAssertEqual(atlasImage.height, 2040)
+        XCTAssertEqual(atlasImage.height, 2180)
 
         let storyboard = JadeIconMotionStoryboardView()
         let storyRenderer = ImageRenderer(content: storyboard.frame(width: 1200, height: 780))
@@ -100,6 +100,43 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         XCTAssertEqual(JadeIconName.fromLegacySymbol("square.3.layers.3d"), .desk)
         XCTAssertEqual(JadeIconName.fromLegacySymbol("viewfinder"), .capture)
         XCTAssertEqual(JadeIconName.fromLegacySymbol("doc.zipper"), .archive)
+    }
+
+    func testFileExtensionJadeIconResolutionCoversCommonFormats() {
+        XCTAssertEqual(JadeIconName.forFileExtension("pdf"), .filePDF)
+        XCTAssertEqual(JadeIconName.forFileExtension(".MD"), .fileMarkdown)
+        XCTAssertEqual(JadeIconName.forFileExtension("docx"), .fileWord)
+        XCTAssertEqual(JadeIconName.forFileExtension("xlsx"), .fileSpreadsheet)
+        XCTAssertEqual(JadeIconName.forFileExtension("pptx"), .filePresentation)
+        XCTAssertEqual(JadeIconName.forFileExtension("json"), .fileJSON)
+        XCTAssertEqual(JadeIconName.forFileExtension("yaml"), .fileJSON)
+        XCTAssertEqual(JadeIconName.forFileExtension("html"), .fileHTML)
+        XCTAssertEqual(JadeIconName.forFileExtension("swift"), .fileCode)
+        XCTAssertEqual(JadeIconName.forFileExtension("py"), .fileCode)
+        XCTAssertEqual(JadeIconName.forFileExtension("png"), .fileImage)
+        XCTAssertEqual(JadeIconName.forFileExtension("mp3"), .fileAudio)
+        XCTAssertEqual(JadeIconName.forFileExtension("mp4"), .fileVideo)
+        XCTAssertEqual(JadeIconName.forFileExtension("zip"), .fileArchive)
+        XCTAssertEqual(JadeIconName.forFileExtension("dmg"), .fileArchive)
+        XCTAssertEqual(JadeIconName.forFileExtension("otf"), .fileFont)
+        XCTAssertEqual(JadeIconName.forFileExtension("sqlite"), .fileDatabase)
+        XCTAssertEqual(JadeIconName.forFileExtension("unknownext"), .document)
+
+        let pdfAsset = WeaveAsset(
+            kind: .file,
+            scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/design-spec.pdf"),
+            contentFingerprint: "fp-file-pdf"
+        )
+        XCTAssertEqual(JadeIconName.forAsset(pdfAsset), .filePDF)
+
+        let swiftAsset = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/ShellViews.swift"),
+            contentFingerprint: "fp-file-swift"
+        )
+        XCTAssertEqual(JadeIconName.forAsset(swiftAsset), .fileCode)
     }
 
     // MARK: - 2. Jade Materials, Layout Contract, Motion & Settings Persistence
@@ -1323,10 +1360,10 @@ private struct JadeIconAtlasShowcaseView: View {
 
 private struct JadeIconMotionStoryboardView: View {
     private let showcaseIcons: [JadeIconName] = [
-        .plugins, .designSystem, .workspaceProfiles, .mistVeil,
-        .pause, .stop, .save, .folderOpen,
-        .merge, .locateFile, .mail, .missingFile,
-        .warning, .errorCircle, .permissionKey, .designTokens
+        .filePDF, .fileMarkdown, .fileWord, .fileSpreadsheet,
+        .filePresentation, .fileJSON, .fileHTML, .fileCode,
+        .fileImage, .fileAudio, .fileVideo, .fileArchive,
+        .fileFont, .fileDatabase, .brand, .mistVeil
     ]
     private let frames: [(String, CGFloat)] = [
         ("0% 静置", 0.0),

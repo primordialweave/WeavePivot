@@ -1,0 +1,27 @@
+expected ISL seed 05 · warm outline equal true change 136
+w AXWindow|AXSystemDialog||||||@462,0,588,310
+w.0 AXGroup|AXHostingView||||||@462,0,588,310
+w.0.0 AXButton|||枢台||||@510,6,50,20
+w.0.1 AXButton|||货架||||@564,6,21,20
+w.0.2 AXButton|||动态||||@589,6,21,20
+w.0.3 AXButton|||雾隐遮罩||||@956,6,20,20
+w.0.4 AXButton|||设置…||||@982,6,20,20
+w.0.5 AXTextField|||搜索命令与素材…|||搜索命令与素材…|@540,45,452,16
+w.0.6 AXButton|||5、剪贴板||||@510,76,117,66
+w.0.7 AXButton|||⇧⌘6、截图||||@635,76,117,66
+w.0.8 AXButton|||粘贴入台||||@760,76,117,66
+w.0.9 AXButton|||1、织台||||@885,76,117,66
+w.0.10 AXButton|||ISL seed 05 · warm outline||||@510,152,104,68
+w.0.11 AXStaticText||||ISL seed 05 · warm outline|||@518,191,81,14
+w.0.12 AXStaticText||||let islandSynthetic = 53|||@630,191,83,14
+w.0.13 AXStaticText||||27 B|||@518,210,21,12
+w.0.14 AXButton|||let islandSynthetic = 53||||@622,152,104,68
+w.0.15 AXImage|||||||@709,160,92,26
+w.0.16 AXStaticText||||IMAGE (png)|||@742,191,68,14
+w.0.17 AXStaticText||||24 B|||@630,210,21,12
+w.0.18 AXButton|||IMAGE (png)||||@734,152,104,68
+w.0.19 AXStaticText||||https://example.com/weave|||@854,191,87,14
+w.0.20 AXStaticText||||12.4 KB|||@742,210,37,12
+w.0.21 AXButton|||https://example.com/weave||||@846,152,104,68
+w.0.22 AXStaticText||||25 B|||@854,210,21,12
+w.0.23 AXButton|||货架||||@958,152,44,68

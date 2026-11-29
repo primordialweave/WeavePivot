@@ -1,0 +1,4 @@
+(True, [(1772, 26, 462, 0, 588, 310), (1862, 0, 66, 47, 1380, 840)])
+w AXWindow|AXSystemDialog||||||@462,0,588,310
+w.0 AXGroup|AXHostingView||||||@462,0,588,310
+w.0.0 AXStaticText||||0|||@642,9,7,13

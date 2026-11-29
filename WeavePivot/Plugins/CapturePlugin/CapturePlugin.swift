@@ -42,6 +42,13 @@ public final class CaptureCoordinator {
     @ObservationIgnored private var pinnedWindows: [UUID: JadePinnedWindow] = [:]
     @ObservationIgnored private var headlessPinCount: Int = 0
     @ObservationIgnored private var escapeMonitor: Any?
+    @ObservationIgnored private var captureGeneration: UInt64 = 0
+    @ObservationIgnored private var captureTask: Task<Void, Never>?
+    @ObservationIgnored private var collectionTask: Task<WeaveAsset?, Never>?
+    @ObservationIgnored private var isAvailable = true
+    @ObservationIgnored private var lifecycleGeneration: UInt64 = 0
+    @ObservationIgnored private var pinGeneration: UInt64 = 0
+    @ObservationIgnored private var ocrTaskIDs: Set<UUID> = []
 
     public init(
         repository: SQLiteAssetRepository,
@@ -84,8 +91,8 @@ public final class CaptureCoordinator {
     /// Starts interactive region selection, or presents the permission recovery sheet when ungranted.
     @discardableResult
     public func beginInteractiveCapture() -> CapturePhase {
-        lastErrorMessage = nil
-        dismissAllOverlays(resetSession: false)
+        guard isAvailable else { return session.phase }
+        cancelOrDismiss()
 
         let state = permissionProvider.currentPermissionState()
         permissionState = state
@@ -101,6 +108,7 @@ public final class CaptureCoordinator {
     }
 
     public func recheckPermissionAndStartIfGranted() {
+        guard isAvailable else { return }
         let state = permissionProvider.currentPermissionState()
         permissionState = state
         if state == .granted {
@@ -112,6 +120,7 @@ public final class CaptureCoordinator {
     }
 
     public func requestPermissionPrompt() {
+        guard isAvailable else { return }
         let granted = permissionProvider.requestPermission()
         permissionState = granted ? .granted : .denied
         if granted {
@@ -123,35 +132,79 @@ public final class CaptureCoordinator {
     }
 
     public func openPermissionSettings() {
+        guard isAvailable else { return }
         permissionProvider.openScreenRecordingSettings()
     }
 
     /// Completes region selection against explicit display geometries (also used by deterministic unit tests).
     public func completeSelection(globalRect: CGRect, displays: [CaptureDisplayGeometry]) async {
+        guard !Task.isCancelled, let task = startCapture(globalRect: globalRect, displays: displays) else { return }
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    @discardableResult
+    private func startCapture(globalRect: CGRect, displays: [CaptureDisplayGeometry]) -> Task<Void, Never>? {
+        guard isAvailable, captureTask == nil, collectionTask == nil else { return nil }
         dismissSelectionOverlays()
-        switch CaptureSelectionGeometry.resolveRegion(globalRect: globalRect, displays: displays) {
-        case .failure:
+        guard case .success(let region) = CaptureSelectionGeometry.resolveRegion(globalRect: globalRect, displays: displays) else {
             session.cancelOrDismiss()
-            return
-        case .success(let region):
-            session.commitSelection(region)
-            // Yield one display frame so WindowServer clears selection scrim overlays before SCScreenshotManager captures.
-            try? await Task.sleep(for: .milliseconds(30))
-            do {
-                let output = try await capturer.capture(region: region)
-                lastOutput = output
-                if autoHangToWeft {
-                    pasteboardWriter(output.pngData, output.cgImage)
-                    _ = await collectCaptureToDesk(output)
-                    session.cancelOrDismiss()
-                } else {
-                    session.finishCapture(region)
-                    presentPreviewPanel(output)
-                }
-            } catch {
-                lastErrorMessage = LogRedactor.redact(error.localizedDescription)
-                session.failCapture(LogRedactor.redact(error.localizedDescription))
+            return nil
+        }
+        session.commitSelection(region)
+        let generation = captureGeneration
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.executeCapture(region, generation: generation)
+        }
+        captureTask = task
+        return task
+    }
+
+    private func executeCapture(_ region: CaptureRegion, generation: UInt64) async {
+        defer {
+            if captureGeneration == generation {
+                captureTask = nil
             }
+        }
+        do {
+            // Yield one display frame so WindowServer clears selection scrim overlays before SCScreenshotManager captures.
+            try await Task.sleep(for: .milliseconds(30))
+            let output = try await capturer.capture(region: region)
+            try Task.checkCancellation()
+            guard captureGeneration == generation else { return }
+            lastOutput = output
+            if autoHangToWeft {
+                let collected = await collectCaptureToDesk(output, generation: generation)
+                try Task.checkCancellation()
+                guard captureGeneration == generation else { return }
+                if collected != nil {
+                    pasteboardWriter(output.pngData, output.cgImage)
+                    session.cancelOrDismiss()
+                    return
+                }
+            }
+            session.finishCapture(region)
+            presentPreviewPanel(output)
+        } catch {
+            guard captureGeneration == generation else { return }
+            if error is CancellationError || Task.isCancelled {
+                cancelOrDismiss()
+                return
+            }
+            let state = permissionProvider.currentPermissionState()
+            permissionState = state
+            if state != .granted {
+                session.beginSelection(hasPermission: false)
+                presentPermissionExplainer(for: state)
+                return
+            }
+            let message = LogRedactor.redact(error.localizedDescription)
+            lastErrorMessage = message
+            session.failCapture(message)
         }
     }
 
@@ -174,12 +227,13 @@ public final class CaptureCoordinator {
     /// Presents a native `NSSavePanel` to save the captured PNG non-destructively.
     public func presentSavePanelForLastCapture() {
         guard let output = lastOutput else { return }
+        let generation = captureGeneration
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
         let stamp = Int(Date().timeIntervalSince1970)
         panel.nameFieldStringValue = "WeavePivot-Capture-\(stamp).png"
-        if panel.runModal() == .OK, let url = panel.url {
+        if panel.runModal() == .OK, captureGeneration == generation, let url = panel.url {
             do {
                 try output.pngData.write(to: url, options: .atomic)
                 dismissPreviewPanel()
@@ -193,18 +247,36 @@ public final class CaptureCoordinator {
     /// Persists the captured PNG into `ManagedBlobStore` and registers it in Weave Desk.
     @discardableResult
     public func collectLastCaptureToDesk() async -> WeaveAsset? {
-        guard let output = lastOutput else { return nil }
-        let asset = await collectCaptureToDesk(output)
-        dismissPreviewPanel()
-        session.cancelOrDismiss()
+        guard !Task.isCancelled, captureTask == nil, collectionTask == nil, let output = lastOutput else { return nil }
+        lastErrorMessage = nil
+        let generation = captureGeneration
+        let task = Task { [weak self] in
+            await self?.collectCaptureToDesk(output, generation: generation)
+        }
+        collectionTask = task
+        let asset = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        guard captureGeneration == generation else { return asset }
+        collectionTask = nil
+        if asset != nil {
+            dismissPreviewPanel()
+            session.cancelOrDismiss()
+        }
         return asset
     }
 
     @discardableResult
     public func collectCaptureToDesk(_ output: CaptureOutput) async -> WeaveAsset? {
+        await collectCaptureToDesk(output, generation: captureGeneration)
+    }
+
+    private func collectCaptureToDesk(_ output: CaptureOutput, generation: UInt64) async -> WeaveAsset? {
+        guard isAvailable, captureGeneration == generation, !Task.isCancelled else { return nil }
         let blobID = UUID()
         do {
-            _ = try await repository.storeManagedBlob(id: blobID, data: output.pngData, fileExtension: "png")
             let digest = SHA256.hash(data: output.pngData)
             let fingerprint = digest.map { String(format: "%02x", $0) }.joined()
             let now = Date()
@@ -222,17 +294,20 @@ public final class CaptureCoordinator {
                 createdAt: now,
                 updatedAt: now
             )
-            let stored = try await repository.upsert(
-                asset,
-                title: title,
-                searchText: "\(title) screenshot capture png"
-            )
+            let stored = try await repository.publishManagedAssets([
+                .init(asset: asset, title: title, searchText: "\(title) screenshot capture png", blobData: output.pngData)
+            ]).first
+            guard captureGeneration == generation, !Task.isCancelled, let stored else { return stored }
             lastCollectedAssetID = stored.id
             onAssetCollected?(stored, output.region)
             return stored
         } catch {
-            lastErrorMessage = LogRedactor.redact(error.localizedDescription)
-            session.failCapture(LogRedactor.redact(error.localizedDescription))
+            guard captureGeneration == generation, !Task.isCancelled else { return nil }
+            let message = LogRedactor.redact(error.localizedDescription)
+            lastErrorMessage = message
+            if !isPreviewOverlayActive {
+                session.failCapture(message)
+            }
             return nil
         }
     }
@@ -240,23 +315,25 @@ public final class CaptureCoordinator {
     /// Runs offline Apple Vision OCR on `lastOutput` via `TaskEngine` (`CAP-02`, `TC-CAP-04`).
     @discardableResult
     public func extractTextFromLastCapture() async -> UUID? {
-        guard let output = lastOutput else { return nil }
+        guard isAvailable, let output = lastOutput else { return nil }
         dismissPreviewPanel()
         session.cancelOrDismiss()
-        return await runOCRTask(cgImage: output.cgImage, inputAssetIDs: [])
+        return await runOCRTask(cgImage: output.cgImage, inputAssetIDs: [], generation: lifecycleGeneration)
     }
 
     /// Runs offline Apple Vision OCR on a stored captured image asset via `TaskEngine`.
     @discardableResult
     public func extractText(from asset: WeaveAsset) async -> UUID? {
-        guard asset.kind == .image,
+        let generation = lifecycleGeneration
+        guard isAvailable, asset.kind == .image,
               case .managedBlob(let blobID, let ext) = asset.payloadLocation,
               let data = try? await repository.readManagedBlob(id: blobID, fileExtension: ext),
+              lifecycleGeneration == generation, !Task.isCancelled,
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return nil
         }
-        return await runOCRTask(cgImage: cgImage, inputAssetIDs: [asset.id])
+        return await runOCRTask(cgImage: cgImage, inputAssetIDs: [asset.id], generation: generation)
     }
 
     /// Pins the most recent screenshot as an always-on-top Jade Pinning reference (`ADR-018 #4`).
@@ -273,9 +350,18 @@ public final class CaptureCoordinator {
 
     /// Pins a stored Desk/Captures image asset as a Jade Pinning reference window.
     public func pinAssetToScreen(_ asset: WeaveAsset) async {
-        guard asset.kind == .image,
+        let repository = self.repository
+        await pinAssetToScreen(asset) { id, ext in
+            try await repository.readManagedBlob(id: id, fileExtension: ext)
+        }
+    }
+
+    func pinAssetToScreen(_ asset: WeaveAsset, readBlob: (UUID, String) async throws -> Data) async {
+        let generation = pinGeneration
+        guard isAvailable, asset.kind == .image,
               case .managedBlob(let blobID, let ext) = asset.payloadLocation,
-              let data = try? await repository.readManagedBlob(id: blobID, fileExtension: ext),
+              let data = try? await readBlob(blobID, ext),
+              pinGeneration == generation, !Task.isCancelled,
               let image = NSImage(data: data) else {
             return
         }
@@ -283,6 +369,7 @@ public final class CaptureCoordinator {
     }
 
     public func closeAllPinnedWindows() {
+        pinGeneration &+= 1
         headlessPinCount = 0
         for window in pinnedWindows.values {
             window.orderOut(nil)
@@ -292,7 +379,18 @@ public final class CaptureCoordinator {
     }
 
     public func cancelOrDismiss() {
-        dismissAllOverlays(resetSession: true)
+        captureGeneration &+= 1
+        captureTask?.cancel()
+        collectionTask?.cancel()
+        captureTask = nil
+        collectionTask = nil
+        lastOutput = nil
+        lastErrorMessage = nil
+        dismissSelectionOverlays()
+        dismissPreviewPanel()
+        dismissAnnotationWindow()
+        dismissPermissionWindow()
+        session.cancelOrDismiss()
     }
 
     public func replaceRepository(_ repository: SQLiteAssetRepository) {
@@ -300,23 +398,45 @@ public final class CaptureCoordinator {
     }
 
     public func shutDown() {
-        dismissAllOverlays(resetSession: true)
+        isAvailable = false
+        lifecycleGeneration &+= 1
+        cancelOrDismiss()
         closeAllPinnedWindows()
-        lastOutput = nil
-        lastErrorMessage = nil
+        let tasks = ocrTaskIDs
+        ocrTaskIDs.removeAll()
+        if !tasks.isEmpty {
+            Task { [taskEngine] in
+                for id in tasks {
+                    await taskEngine.cancel(id: id)
+                }
+            }
+        }
     }
 
-    private func runOCRTask(cgImage: CGImage, inputAssetIDs: [UUID]) async -> UUID {
+    func resumeCaptureActions() {
+        isAvailable = true
+    }
+
+    private func runOCRTask(cgImage: CGImage, inputAssetIDs: [UUID], generation: UInt64) async -> UUID {
         let recognizer = textRecognizer
-        let writer = textPasteboardWriter
-        let callback = onTextExtracted
-        return await taskEngine.run(TaskSubmission(kind: "capture.ocr", inputAssetIDs: inputAssetIDs, isCancellable: true)) { _, report in
+        return await taskEngine.run(TaskSubmission(kind: "capture.ocr", inputAssetIDs: inputAssetIDs, isCancellable: true)) { [weak self] id, report in
+            try await MainActor.run { [weak self] in
+                try Task.checkCancellation()
+                guard let self, self.lifecycleGeneration == generation else { throw CancellationError() }
+                self.ocrTaskIDs.insert(id)
+            }
+            defer {
+                Task { @MainActor [weak self] in
+                    self?.ocrTaskIDs.remove(id)
+                }
+            }
             await report(0.2)
             let text = try await recognizer.recognizeText(in: cgImage, languages: ["zh-Hans", "zh-Hant", "en-US"])
-            try Task.checkCancellation()
-            await MainActor.run {
-                writer(text)
-                callback?(text)
+            try await MainActor.run { [weak self] in
+                try Task.checkCancellation()
+                guard let self, self.lifecycleGeneration == generation else { throw CancellationError() }
+                self.textPasteboardWriter(text)
+                self.onTextExtracted?(text)
             }
             await report(1.0)
             return []
@@ -345,6 +465,7 @@ public final class CaptureCoordinator {
         guard presentsOverlays, NSApp != nil else { return }
 
         let screens = NSScreen.screens
+        let generation = captureGeneration
         let geometries: [CaptureDisplayGeometry] = screens.compactMap { screen in
             guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else {
                 return nil
@@ -371,10 +492,8 @@ public final class CaptureCoordinator {
                 screen: screen,
                 badgeFormatter: { ptW, ptH, pxW, pxH in "\(ptW) × \(ptH) pt · \(pxW) × \(pxH) px" },
                 onComplete: { [weak self] globalRect in
-                    guard let self else { return }
-                    Task {
-                        await self.completeSelection(globalRect: globalRect, displays: geometries)
-                    }
+                    guard let self, self.captureGeneration == generation, self.isSelectionOverlayActive else { return }
+                    self.startCapture(globalRect: globalRect, displays: geometries)
                 },
                 onCancel: { [weak self] in
                     self?.cancelOrDismiss()
@@ -392,6 +511,7 @@ public final class CaptureCoordinator {
         isPreviewOverlayActive = true
         guard presentsOverlays, NSApp != nil else { return }
 
+        let generation = captureGeneration
         let panel = CapturePreviewPanel(
             output: output,
             localize: localize,
@@ -405,8 +525,8 @@ public final class CaptureCoordinator {
                 self?.presentAnnotationEditorForLastCapture()
             },
             onExtractText: { [weak self] in
-                guard let self else { return }
-                Task { @MainActor in
+                Task { @MainActor [weak self] in
+                    guard let self, self.captureGeneration == generation else { return }
                     _ = await self.extractTextFromLastCapture()
                 }
             },
@@ -414,8 +534,8 @@ public final class CaptureCoordinator {
                 self?.pinLastCaptureToScreen()
             },
             onCollectToDesk: { [weak self] in
-                guard let self else { return }
-                Task { @MainActor in
+                Task { @MainActor [weak self] in
+                    guard let self, self.captureGeneration == generation else { return }
                     _ = await self.collectLastCaptureToDesk()
                 }
             },
@@ -482,16 +602,6 @@ public final class CaptureCoordinator {
         NSApp?.activate()
     }
 
-    private func dismissAllOverlays(resetSession: Bool) {
-        dismissSelectionOverlays()
-        dismissPreviewPanel()
-        dismissAnnotationWindow()
-        dismissPermissionWindow()
-        if resetSession {
-            session.cancelOrDismiss()
-        }
-    }
-
     private func dismissSelectionOverlays() {
         isSelectionOverlayActive = false
         if let escapeMonitor {
@@ -514,6 +624,7 @@ public final class CaptureCoordinator {
 
     private func dismissAnnotationWindow() {
         isAnnotationOverlayActive = false
+        annotationWindow?.suppressCancelOnClose()
         annotationWindow?.orderOut(nil)
         annotationWindow?.close()
         annotationWindow = nil
@@ -521,6 +632,7 @@ public final class CaptureCoordinator {
 
     private func dismissPermissionWindow() {
         isPermissionOverlayActive = false
+        permissionWindow?.suppressDismissOnClose()
         permissionWindow?.orderOut(nil)
         permissionWindow?.close()
         permissionWindow = nil
@@ -586,6 +698,7 @@ public final class CapturePlugin: @unchecked Sendable,
             return
         }
         activeContext = context
+        await coordinator.resumeCaptureActions()
     }
 
     public func deactivate() async {

@@ -1,7 +1,11 @@
 import AppKit
 import CryptoKit
+import Darwin
 import Foundation
+import ImageIO
+import os
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Sequential Paste Queue (`CLP-18`)
 
@@ -366,12 +370,20 @@ public enum ClipboardSearchMode: String, CaseIterable, Sendable, Equatable, Iden
 
 /// Pure Foundation Chinese Pinyin conversion & initial extraction backed by `NSCache` (`CLP-21`).
 public enum ClipboardPinyinHelper {
+    private struct Token {
+        let range: Range<String.Index>
+        let syllable: String
+        let initial: Character
+    }
+
     private final class PinyinEntry: NSObject {
         let full: String
         let initials: String
-        init(full: String, initials: String) {
+        let tokens: [Token]
+        init(full: String, initials: String, tokens: [Token]) {
             self.full = full
             self.initials = initials
+            self.tokens = tokens
         }
     }
 
@@ -382,40 +394,188 @@ public enum ClipboardPinyinHelper {
     }()
 
     public static func keys(for text: String) -> (full: String, initials: String) {
-        let sample = String(text.prefix(192))
-        let nsKey = sample as NSString
-        if let hit = cache.object(forKey: nsKey) {
-            return (hit.full, hit.initials)
-        }
-        guard containsCJK(sample) else {
-            let lower = sample.lowercased()
-            let entry = PinyinEntry(full: lower, initials: lower)
-            cache.setObject(entry, forKey: nsKey)
-            return (lower, lower)
-        }
-        let mutable = NSMutableString(string: sample)
-        CFStringTransform(mutable, nil, kCFStringTransformToLatin, false)
-        CFStringTransform(mutable, nil, kCFStringTransformStripDiacritics, false)
-        let latin = (mutable as String).lowercased()
-        let syllables = latin
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-        let full = syllables.joined()
-        let initials = String(syllables.compactMap(\.first))
-        let entry = PinyinEntry(full: full, initials: initials)
-        cache.setObject(entry, forKey: nsKey)
-        return (full, initials)
+        let entry = cachedEntry(for: text)
+        return (entry.full, entry.initials)
     }
 
     public static func matchesPinyin(query: String, in text: String) -> Bool {
-        let cleaned = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !cleaned.isEmpty,
-              cleaned.unicodeScalars.allSatisfy({ $0.isASCII && CharacterSet.alphanumerics.contains($0) }),
-              containsCJK(text) else {
+        let cleaned = normalizedASCIIQuery(query)
+        guard !cleaned.isEmpty, containsCJK(text) else {
             return false
         }
         let pair = keys(for: text)
         return pair.initials.contains(cleaned) || pair.full.contains(cleaned)
+    }
+
+    /// Maps a Pinyin initials (`zs`) or full-Pinyin (`zhishu`) query back to matching character ranges in `text` (`CLP-21`).
+    public static func matchedRanges(for query: String, in text: String) -> [Range<String.Index>] {
+        let cleaned = normalizedASCIIQuery(query)
+        guard !cleaned.isEmpty, containsCJK(text) else { return [] }
+
+        let sampleEnd = text.index(text.startIndex, offsetBy: min(text.count, 192))
+        let sample = String(text[..<sampleEnd])
+        let entry = cachedEntry(for: sample)
+        let tokens = entry.tokens
+        guard !tokens.isEmpty else { return [] }
+
+        func mapSampleRange(_ range: Range<String.Index>) -> Range<String.Index>? {
+            let lowerOffset = sample.distance(from: sample.startIndex, to: range.lowerBound)
+            let upperOffset = sample.distance(from: sample.startIndex, to: range.upperBound)
+            guard lowerOffset >= 0, upperOffset <= text.count, lowerOffset < upperOffset else { return nil }
+            let start = text.index(text.startIndex, offsetBy: lowerOffset)
+            let end = text.index(text.startIndex, offsetBy: upperOffset)
+            return start..<end
+        }
+
+        // 1. Prefer full-Pinyin / prefix-of-syllable matches anchored on a syllable start (`zhishu` -> `织枢`).
+        var fullChars: [Character] = []
+        var fullTokenIndices: [Int] = []
+        var syllableStartOffsets = Set<Int>()
+        for (tokenIdx, token) in tokens.enumerated() {
+            syllableStartOffsets.insert(fullChars.count)
+            for ch in token.syllable {
+                fullChars.append(ch)
+                fullTokenIndices.append(tokenIdx)
+            }
+        }
+        let queryChars = Array(cleaned)
+        if !fullChars.isEmpty && queryChars.count <= fullChars.count {
+            var fullRanges: [Range<String.Index>] = []
+            var pos = 0
+            while pos <= fullChars.count - queryChars.count {
+                if syllableStartOffsets.contains(pos),
+                   Array(fullChars[pos..<(pos + queryChars.count)]) == queryChars {
+                    let firstToken = fullTokenIndices[pos]
+                    let lastToken = fullTokenIndices[pos + queryChars.count - 1]
+                    let rawRange = tokens[firstToken].range.lowerBound..<tokens[lastToken].range.upperBound
+                    if let mapped = mapSampleRange(rawRange) {
+                        fullRanges.append(mapped)
+                    }
+                    pos += queryChars.count
+                } else {
+                    pos += 1
+                }
+            }
+            if !fullRanges.isEmpty {
+                return fullRanges
+            }
+        }
+
+        // 2. Match Pinyin initials (`zs` -> `织枢`, `jtb` -> `剪贴板`).
+        let initialChars = tokens.map(\.initial)
+        if queryChars.count <= initialChars.count {
+            var initialRanges: [Range<String.Index>] = []
+            var pos = 0
+            while pos <= initialChars.count - queryChars.count {
+                if Array(initialChars[pos..<(pos + queryChars.count)]) == queryChars {
+                    let rawRange = tokens[pos].range.lowerBound..<tokens[pos + queryChars.count - 1].range.upperBound
+                    if let mapped = mapSampleRange(rawRange) {
+                        initialRanges.append(mapped)
+                    }
+                    pos += queryChars.count
+                } else {
+                    pos += 1
+                }
+            }
+            if !initialRanges.isEmpty {
+                return initialRanges
+            }
+        }
+
+        // 3. Fallback: unanchored substring in concatenated full Pinyin so any `matchesPinyin == true` hit highlights.
+        if !fullChars.isEmpty && queryChars.count <= fullChars.count {
+            var pos = 0
+            while pos <= fullChars.count - queryChars.count {
+                if Array(fullChars[pos..<(pos + queryChars.count)]) == queryChars {
+                    let firstToken = fullTokenIndices[pos]
+                    let lastToken = fullTokenIndices[pos + queryChars.count - 1]
+                    let rawRange = tokens[firstToken].range.lowerBound..<tokens[lastToken].range.upperBound
+                    if let mapped = mapSampleRange(rawRange) {
+                        return [mapped]
+                    }
+                    break
+                }
+                pos += 1
+            }
+        }
+
+        return []
+    }
+
+    private static func cachedEntry(for text: String) -> PinyinEntry {
+        let sample = String(text.prefix(192))
+        let nsKey = sample as NSString
+        if let hit = cache.object(forKey: nsKey) {
+            return hit
+        }
+        guard containsCJK(sample) else {
+            let lower = sample.lowercased()
+            let entry = PinyinEntry(full: lower, initials: lower, tokens: [])
+            cache.setObject(entry, forKey: nsKey)
+            return entry
+        }
+
+        var tokens: [Token] = []
+        var idx = sample.startIndex
+        while idx < sample.endIndex {
+            let ch = sample[idx]
+            let nextIdx = sample.index(after: idx)
+            if isCJKCharacter(ch) {
+                let syllable = latinSyllable(for: String(ch))
+                if let first = syllable.first {
+                    tokens.append(Token(range: idx..<nextIdx, syllable: syllable, initial: first))
+                }
+                idx = nextIdx
+            } else if isASCIIAlphanumeric(ch) {
+                var endIdx = nextIdx
+                while endIdx < sample.endIndex && isASCIIAlphanumeric(sample[endIdx]) {
+                    endIdx = sample.index(after: endIdx)
+                }
+                let word = String(sample[idx..<endIdx]).lowercased()
+                if let first = word.first {
+                    tokens.append(Token(range: idx..<endIdx, syllable: word, initial: first))
+                }
+                idx = endIdx
+            } else {
+                idx = nextIdx
+            }
+        }
+
+        let full = tokens.map(\.syllable).joined()
+        let initials = String(tokens.map(\.initial))
+        let entry = PinyinEntry(full: full, initials: initials, tokens: tokens)
+        cache.setObject(entry, forKey: nsKey)
+        return entry
+    }
+
+    private static func latinSyllable(for singleHanzi: String) -> String {
+        let mutable = NSMutableString(string: singleHanzi)
+        CFStringTransform(mutable, nil, kCFStringTransformToLatin, false)
+        CFStringTransform(mutable, nil, kCFStringTransformStripDiacritics, false)
+        return (mutable as String)
+            .lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .joined()
+    }
+
+    private static func normalizedASCIIQuery(_ query: String) -> String {
+        let cleaned = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !cleaned.isEmpty,
+              cleaned.unicodeScalars.allSatisfy({ $0.isASCII && CharacterSet.alphanumerics.contains($0) }) else {
+            return ""
+        }
+        return cleaned
+    }
+
+    private static func isASCIIAlphanumeric(_ ch: Character) -> Bool {
+        ch.unicodeScalars.allSatisfy { $0.isASCII && CharacterSet.alphanumerics.contains($0) }
+    }
+
+    private static func isCJKCharacter(_ ch: Character) -> Bool {
+        ch.unicodeScalars.contains { scalar in
+            (0x4E00...0x9FFF).contains(scalar.value)
+                || (0x3400...0x4DBF).contains(scalar.value)
+        }
     }
 
     private static func containsCJK(_ text: String) -> Bool {
@@ -427,10 +587,180 @@ public enum ClipboardPinyinHelper {
 }
 
 public enum ClipboardAdvancedMatcher {
+    private static let regexCache = OSAllocatedUnfairLock(initialState: [String: NSRegularExpression]())
+    private static let maxCachedRegexCount = 32
+    private static let maxRegexPatternLength = 512
+    private static let maxRegexCandidateLength = 16_384
+    private static let maxRegexHighlightLength = 4_096
+
     public static func isValidRegex(_ pattern: String) -> Bool {
         let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return true }
-        return (try? NSRegularExpression(pattern: trimmed, options: [.caseInsensitive])) != nil
+        return compiledRegex(for: trimmed) != nil
+    }
+
+    static func compiledRegex(for rawPattern: String) -> NSRegularExpression? {
+        let trimmed = rawPattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf16.count <= maxRegexPatternLength else { return nil }
+        guard !hasCatastrophicBacktrackingRisk(trimmed) else { return nil }
+
+        if let cached = regexCache.withLock({ $0[trimmed] }) {
+            return cached
+        }
+        guard let compiled = try? NSRegularExpression(pattern: trimmed, options: [.caseInsensitive]) else {
+            return nil
+        }
+        regexCache.withLock { cache in
+            if cache.count >= maxCachedRegexCount {
+                cache.removeAll(keepingCapacity: true)
+            }
+            cache[trimmed] = compiled
+        }
+        return compiled
+    }
+
+    /// Rejects nested-quantifier, overlapping-alternation, adjacent unbounded-wildcard, and
+    /// backreference catastrophic backtracking patterns such as `(a+)+`, `(a|a)+`, `(.*a){20}`,
+    /// `(.*)(.*)x`, and `([a-z]+)\1+` before ICU regex execution can stall a thread.
+    static func hasCatastrophicBacktrackingRisk(_ pattern: String) -> Bool {
+        guard pattern.utf16.count <= maxRegexPatternLength else { return true }
+        let chars = Array(pattern)
+        struct GroupState {
+            var hasQuantifier = false
+            var hasAlternation = false
+            var hasWildcard = false
+        }
+        var groups: [GroupState] = []
+        var inCharClass = false
+        var escaped = false
+        var unboundedRunsInScope = 0
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            if escaped {
+                // Backreferences (\1..\9) with quantifiers or inside quantified groups can backtrack exponentially.
+                if c >= "1" && c <= "9" {
+                    let nextIdx = i + 1
+                    if !groups.isEmpty {
+                        groups[groups.count - 1].hasQuantifier = true
+                    }
+                    if nextIdx < chars.count {
+                        let next = chars[nextIdx]
+                        if next == "+" || next == "*" || (next == "{" && isUnboundedOrLargeBraceQuantifier(chars, start: nextIdx)) {
+                            return true
+                        }
+                    }
+                }
+                escaped = false
+                i += 1
+                continue
+            }
+            if c == "\\" {
+                escaped = true
+                i += 1
+                continue
+            }
+            if inCharClass {
+                if c == "]" { inCharClass = false }
+                i += 1
+                continue
+            }
+            if c == "[" {
+                inCharClass = true
+                i += 1
+                continue
+            }
+            if c == "(" {
+                groups.append(GroupState())
+                i += 1
+                continue
+            }
+            if c == "|" {
+                if !groups.isEmpty {
+                    groups[groups.count - 1].hasAlternation = true
+                } else {
+                    unboundedRunsInScope = 0
+                }
+                i += 1
+                continue
+            }
+            if c == ")" {
+                let closed = groups.popLast() ?? GroupState()
+                let nextIdx = i + 1
+                var hasOuterQuantifier = false
+                if nextIdx < chars.count {
+                    let next = chars[nextIdx]
+                    if next == "+" || next == "*" {
+                        hasOuterQuantifier = true
+                    } else if next == "{" {
+                        hasOuterQuantifier = isUnboundedOrLargeBraceQuantifier(chars, start: nextIdx)
+                    }
+                }
+                if hasOuterQuantifier && (closed.hasQuantifier || closed.hasAlternation || closed.hasWildcard) {
+                    return true
+                }
+                if (closed.hasQuantifier || hasOuterQuantifier), !groups.isEmpty {
+                    groups[groups.count - 1].hasQuantifier = true
+                }
+                if closed.hasWildcard, !groups.isEmpty {
+                    groups[groups.count - 1].hasWildcard = true
+                }
+                i += 1
+                continue
+            }
+            if c == "." && !groups.isEmpty {
+                groups[groups.count - 1].hasWildcard = true
+            }
+            let isRepeat = (c == "+" || c == "*") || (c == "{" && isUnboundedOrLargeBraceQuantifier(chars, start: i))
+            if isRepeat {
+                if !groups.isEmpty {
+                    groups[groups.count - 1].hasQuantifier = true
+                }
+                let prev = i > 0 ? chars[i - 1] : "\0"
+                let isUnbounded = c == "+" || c == "*" || (c == "{" && isUnboundedBraceQuantifier(chars, start: i))
+                if isUnbounded && (prev == "." || prev == "]" || prev == ")") {
+                    unboundedRunsInScope += 1
+                    if unboundedRunsInScope >= 3 {
+                        return true
+                    }
+                }
+            }
+            i += 1
+        }
+        return false
+    }
+
+    private static func isUnboundedBraceQuantifier(_ chars: [Character], start: Int) -> Bool {
+        var idx = start + 1
+        while idx < chars.count, chars[idx].isNumber { idx += 1 }
+        guard idx + 1 < chars.count, chars[idx] == "," else { return false }
+        return chars[idx + 1] == "}"
+    }
+
+    private static func isUnboundedOrLargeBraceQuantifier(_ chars: [Character], start: Int) -> Bool {
+        var idx = start + 1
+        var firstDigits = ""
+        while idx < chars.count, chars[idx].isNumber {
+            firstDigits.append(chars[idx])
+            idx += 1
+        }
+        guard !firstDigits.isEmpty, idx < chars.count else { return false }
+        let minRepeat = Int(firstDigits) ?? 0
+        if chars[idx] == "}" {
+            return minRepeat >= 2
+        }
+        if chars[idx] == "," {
+            idx += 1
+            var secondDigits = ""
+            while idx < chars.count, chars[idx].isNumber {
+                secondDigits.append(chars[idx])
+                idx += 1
+            }
+            guard idx < chars.count, chars[idx] == "}" else { return false }
+            if secondDigits.isEmpty { return true }
+            return (Int(secondDigits) ?? 0) >= 2
+        }
+        return false
     }
 
     public static func matches(
@@ -438,6 +768,22 @@ public enum ClipboardAdvancedMatcher {
         query: String,
         mode: ClipboardSearchMode,
         mistEnabled: Bool
+    ) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        if mode == .regex {
+            guard let regex = compiledRegex(for: trimmed) else { return false }
+            return matches(asset: asset, query: trimmed, mode: .regex, mistEnabled: mistEnabled, precompiledRegex: regex)
+        }
+        return matches(asset: asset, query: trimmed, mode: mode, mistEnabled: mistEnabled, precompiledRegex: nil)
+    }
+
+    static func matches(
+        asset: WeaveAsset,
+        query: String,
+        mode: ClipboardSearchMode,
+        mistEnabled: Bool,
+        precompiledRegex: NSRegularExpression?
     ) -> Bool {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return true }
@@ -469,12 +815,12 @@ public enum ClipboardAdvancedMatcher {
             return false
 
         case .regex:
-            guard let regex = try? NSRegularExpression(pattern: trimmed, options: [.caseInsensitive]) else {
+            guard let regex = precompiledRegex ?? compiledRegex(for: trimmed) else {
                 return false
             }
             for field in candidates {
                 let ns = field as NSString
-                let range = NSRange(location: 0, length: min(ns.length, 16_384))
+                let range = NSRange(location: 0, length: min(ns.length, maxRegexCandidateLength))
                 if regex.firstMatch(in: field, range: range) != nil {
                     return true
                 }
@@ -502,6 +848,7 @@ public enum ClipboardSearchHighlighter {
 
         switch mode {
         case .standard:
+            var highlightedAny = false
             var searchStart = source.startIndex
             while searchStart < source.endIndex,
                   let found = source.range(of: trimmed, options: [.caseInsensitive, .diacriticInsensitive], range: searchStart..<source.endIndex) {
@@ -509,11 +856,21 @@ public enum ClipboardSearchHighlighter {
                    let attrEnd = AttributedString.Index(found.upperBound, within: result) {
                     result[attrStart..<attrEnd].backgroundColor = highlightBG
                     result[attrStart..<attrEnd].foregroundColor = highlightFG
+                    highlightedAny = true
                 }
                 searchStart = found.upperBound
             }
+            if !highlightedAny {
+                for range in ClipboardPinyinHelper.matchedRanges(for: trimmed, in: source) {
+                    if let attrStart = AttributedString.Index(range.lowerBound, within: result),
+                       let attrEnd = AttributedString.Index(range.upperBound, within: result) {
+                        result[attrStart..<attrEnd].backgroundColor = highlightBG
+                        result[attrStart..<attrEnd].foregroundColor = highlightFG
+                    }
+                }
+            }
         case .regex:
-            guard let regex = try? NSRegularExpression(pattern: trimmed, options: [.caseInsensitive]) else {
+            guard let regex = ClipboardAdvancedMatcher.compiledRegex(for: trimmed) else {
                 return result
             }
             let ns = source as NSString
@@ -603,6 +960,9 @@ public struct SensitiveContentFilter: Sendable {
             )
         }
         self.compiledRules = allRules.compactMap { rule in
+            if !rule.isBuiltIn && ClipboardAdvancedMatcher.hasCatastrophicBacktrackingRisk(rule.pattern) {
+                return nil
+            }
             guard let regex = try? NSRegularExpression(pattern: rule.pattern, options: []) else {
                 return nil
             }
@@ -612,16 +972,26 @@ public struct SensitiveContentFilter: Sendable {
 
     public func match(in text: String) -> SensitiveContentMatch? {
         guard isEnabled, !text.isEmpty else { return nil }
-        let sample = String(text.prefix(32_768))
-        let range = NSRange(location: 0, length: (sample as NSString).length)
-        for entry in compiledRules {
-            if entry.regex.firstMatch(in: sample, range: range) != nil {
-                return SensitiveContentMatch(
-                    ruleID: entry.rule.id,
-                    ruleName: entry.rule.name,
-                    pattern: entry.rule.pattern
-                )
+        let ns = text as NSString
+        let totalLength = ns.length
+        let windowSize = 32_768
+        let overlap = 512
+
+        var offset = 0
+        while offset < totalLength {
+            let len = min(windowSize, totalLength - offset)
+            let range = NSRange(location: offset, length: len)
+            for entry in compiledRules {
+                if entry.regex.firstMatch(in: text, range: range) != nil {
+                    return SensitiveContentMatch(
+                        ruleID: entry.rule.id,
+                        ruleName: entry.rule.name,
+                        pattern: entry.rule.pattern
+                    )
+                }
             }
+            if offset + len >= totalLength { break }
+            offset += (windowSize - overlap)
         }
         return nil
     }
@@ -653,52 +1023,91 @@ public enum InstalledAppScanner {
     public static func discoverApps(
         includeApplicationsFolder: Bool = true
     ) -> [DiscoverableApp] {
-        var byBundleID: [String: DiscoverableApp] = [:]
-        let selfBundleID = Bundle.main.bundleIdentifier
+        let running = runningApplicationsSnapshot()
+        let installed = includeApplicationsFolder ? scanApplicationBundles(excludingBundleID: Bundle.main.bundleIdentifier) : []
+        return merge(running: running, installed: installed)
+    }
 
+    public static func discoverAppsAsync(
+        includeApplicationsFolder: Bool = true
+    ) async -> [DiscoverableApp] {
+        let running = runningApplicationsSnapshot()
+        let selfBundleID = Bundle.main.bundleIdentifier
+        let installed: [DiscoverableApp]
+        if includeApplicationsFolder {
+            installed = await Task.detached(priority: .userInitiated) {
+                scanApplicationBundles(excludingBundleID: selfBundleID)
+            }.value
+        } else {
+            installed = []
+        }
+        return merge(running: running, installed: installed)
+    }
+
+    private static func runningApplicationsSnapshot() -> [DiscoverableApp] {
+        let selfBundleID = Bundle.main.bundleIdentifier
+        var seen: Set<String> = []
+        var result: [DiscoverableApp] = []
         for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
-            guard let bid = app.bundleIdentifier, !bid.isEmpty, bid != selfBundleID else { continue }
-            let name = app.localizedName ?? bid
-            byBundleID[bid] = DiscoverableApp(
-                bundleID: bid,
-                displayName: name,
-                isRunning: true,
-                bundlePath: app.bundleURL?.path
+            guard let bid = app.bundleIdentifier, !bid.isEmpty, bid != selfBundleID,
+                  seen.insert(bid).inserted else { continue }
+            result.append(
+                DiscoverableApp(
+                    bundleID: bid,
+                    displayName: app.localizedName ?? bid,
+                    isRunning: true,
+                    bundlePath: app.bundleURL?.path
+                )
             )
         }
+        return result
+    }
 
-        if includeApplicationsFolder {
-            let roots = [
-                URL(fileURLWithPath: "/Applications", isDirectory: true),
-                FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)
-            ]
-            for root in roots {
-                guard let entries = try? FileManager.default.contentsOfDirectory(
-                    at: root,
-                    includingPropertiesForKeys: nil,
-                    options: [.skipsHiddenFiles]
-                ) else { continue }
-                for url in entries where url.pathExtension.lowercased() == "app" {
-                    guard let bundle = Bundle(url: url),
-                          let bid = bundle.bundleIdentifier,
-                          !bid.isEmpty,
-                          bid != selfBundleID,
-                          byBundleID[bid] == nil else {
-                        continue
-                    }
-                    let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-                        ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
-                        ?? url.deletingPathExtension().lastPathComponent
-                    byBundleID[bid] = DiscoverableApp(
+    private nonisolated static func scanApplicationBundles(excludingBundleID selfBundleID: String?) -> [DiscoverableApp] {
+        var result: [DiscoverableApp] = []
+        var seen: Set<String> = []
+        let roots = [
+            URL(fileURLWithPath: "/Applications", isDirectory: true),
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)
+        ]
+        for root in roots {
+            guard let entries = try? FileManager.default.contentsOfDirectory(
+                at: root,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for url in entries where url.pathExtension.lowercased() == "app" {
+                guard let bundle = Bundle(url: url),
+                      let bid = bundle.bundleIdentifier,
+                      !bid.isEmpty,
+                      bid != selfBundleID,
+                      seen.insert(bid).inserted else {
+                    continue
+                }
+                let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                    ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                    ?? url.deletingPathExtension().lastPathComponent
+                result.append(
+                    DiscoverableApp(
                         bundleID: bid,
                         displayName: name,
                         isRunning: false,
                         bundlePath: url.path
                     )
-                }
+                )
             }
         }
+        return result
+    }
 
+    private static func merge(running: [DiscoverableApp], installed: [DiscoverableApp]) -> [DiscoverableApp] {
+        var byBundleID: [String: DiscoverableApp] = [:]
+        for app in running {
+            byBundleID[app.bundleID] = app
+        }
+        for app in installed where byBundleID[app.bundleID] == nil {
+            byBundleID[app.bundleID] = app
+        }
         return byBundleID.values.sorted { lhs, rhs in
             if lhs.isRunning != rhs.isRunning { return lhs.isRunning }
             return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
@@ -749,6 +1158,88 @@ public final class SystemScreenshotWatcher {
             || lower.hasPrefix("weavepivot-capture")
     }
 
+    nonisolated static func readScreenshot(at url: URL, maximumBytes: Int64) async -> Data? {
+        let worker = Task.detached(priority: .utility) { () -> Data? in
+            let retryDelays: [Duration] = [.zero, .milliseconds(100), .milliseconds(200)]
+            for delay in retryDelays {
+                if delay > .zero {
+                    try? await Task.sleep(for: delay)
+                }
+                guard !Task.isCancelled else { return nil }
+                switch readScreenshotOnce(at: url, maximumBytes: maximumBytes) {
+                case .complete(let data): return data
+                case .rejected: return nil
+                case .stillWriting: continue
+                }
+            }
+            return nil
+        }
+        return await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
+    private enum ScreenshotRead {
+        case complete(Data)
+        case stillWriting
+        case rejected
+    }
+
+    private nonisolated static func readScreenshotOnce(at url: URL, maximumBytes: Int64) -> ScreenshotRead {
+        guard url.isFileURL,
+              let expectedType = UTType(filenameExtension: url.pathExtension.lowercased()),
+              expectedType.conforms(to: .image) else { return .rejected }
+
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return .rejected }
+        defer { close(descriptor) }
+
+        var initial = stat()
+        guard fstat(descriptor, &initial) == 0, (initial.st_mode & S_IFMT) == S_IFREG,
+              initial.st_size >= 0, initial.st_size <= maximumBytes else { return .rejected }
+        guard initial.st_size > 0 else { return .stillWriting }
+
+        var data = Data(count: Int(initial.st_size))
+        let readAll = data.withUnsafeMutableBytes { buffer -> Bool in
+            guard let base = buffer.baseAddress else { return false }
+            var offset = 0
+            while offset < buffer.count && !Task.isCancelled {
+                let count = read(descriptor, base.advanced(by: offset), min(buffer.count - offset, 256 * 1024))
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else { return false }
+                offset += count
+            }
+            return offset == buffer.count
+        }
+        guard !Task.isCancelled else { return .rejected }
+        var final = stat()
+        guard fstat(descriptor, &final) == 0 else { return .rejected }
+        guard readAll, initial.st_size == final.st_size,
+              initial.st_mtimespec.tv_sec == final.st_mtimespec.tv_sec,
+              initial.st_mtimespec.tv_nsec == final.st_mtimespec.tv_nsec else { return .stillWriting }
+
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let identifier = CGImageSourceGetType(source),
+              UTType(identifier as String) == expectedType else {
+            return data.count < 32 ? .stillWriting : .rejected
+        }
+        switch CGImageSourceGetStatusAtIndex(source, 0) {
+        case .statusComplete:
+            guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? NSNumber,
+                  let height = properties[kCGImagePropertyPixelHeight] as? NSNumber,
+                  (1...16_384).contains(width.intValue),
+                  (1...16_384).contains(height.intValue) else { return .rejected }
+            return .complete(data)
+        case .statusReadingHeader, .statusIncomplete, .statusUnexpectedEOF:
+            return .stillWriting
+        default:
+            return .rejected
+        }
+    }
+
     @discardableResult
     public func start(
         directory: URL? = nil,
@@ -756,13 +1247,17 @@ public final class SystemScreenshotWatcher {
     ) -> Bool {
         stop()
         let targetDir = directory ?? Self.resolveSystemScreenshotDirectory()
-        let fd = open(targetDir.path, O_EVTONLY)
+        let fd = open(targetDir.path, O_EVTONLY | O_DIRECTORY | O_CLOEXEC)
         guard fd >= 0 else { return false }
+        guard let initialFilenames = Self.snapshotFilenames(in: targetDir) else {
+            close(fd)
+            return false
+        }
 
         self.fileDescriptor = fd
         self.watchedDirectoryURL = targetDir
         self.onScreenshotDetected = onDetected
-        self.knownFilenames = Self.snapshotFilenames(in: targetDir)
+        self.knownFilenames = initialFilenames
 
         let dispatchSource = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: fd,
@@ -801,23 +1296,20 @@ public final class SystemScreenshotWatcher {
     /// Manually scans the watched directory (exposed for deterministic unit tests).
     @discardableResult
     public func scanForNewScreenshots() -> [URL] {
-        guard let dir = watchedDirectoryURL else { return [] }
-        let current = Self.snapshotFilenames(in: dir)
+        guard let dir = watchedDirectoryURL, let current = Self.snapshotFilenames(in: dir) else { return [] }
         let added = current.subtracting(knownFilenames).sorted()
         knownFilenames = current
 
         var detected: [URL] = []
         for name in added where Self.isLikelyScreenshotFilename(name) {
             let fileURL = dir.appendingPathComponent(name)
-            guard FileManager.default.isReadableFile(atPath: fileURL.path) else { continue }
             detected.append(fileURL)
             onScreenshotDetected?(fileURL)
         }
         return detected
     }
 
-    private static func snapshotFilenames(in directory: URL) -> Set<String> {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        return Set(names)
+    private static func snapshotFilenames(in directory: URL) -> Set<String>? {
+        (try? FileManager.default.contentsOfDirectory(atPath: directory.path)).map(Set.init)
     }
 }

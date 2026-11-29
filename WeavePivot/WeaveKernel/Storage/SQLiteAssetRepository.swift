@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SQLite3
 
 public struct SourceAppCount: Sendable, Equatable, Identifiable {
@@ -101,7 +102,7 @@ public actor SQLiteAssetRepository: AssetRepository {
     private final class ConnectionBox: @unchecked Sendable {
         var pointer: OpaquePointer?
 
-        init(pointer: OpaquePointer) {
+        init(pointer: OpaquePointer?) {
             self.pointer = pointer
         }
 
@@ -122,6 +123,16 @@ public actor SQLiteAssetRepository: AssetRepository {
     public let mode: Mode
     public let blobStore: ManagedBlobStore
     private let connection: ConnectionBox
+    private var managedPublishesInFlight = 0
+    private var blobReconciliation: Task<Int, Error>?
+    private var clipboardBlobsPendingRemoval: [UUID: String] = [:]
+
+    struct ManagedAssetDraft: Sendable {
+        let asset: WeaveAsset
+        let title: String
+        let searchText: String
+        let blobData: Data?
+    }
 
     public init(mode: Mode, blobStore: ManagedBlobStore) throws {
         self.mode = mode
@@ -164,6 +175,23 @@ public actor SQLiteAssetRepository: AssetRepository {
         self.connection = ConnectionBox(pointer: handle)
     }
 
+    private init(closedMemoryFallback blobStore: ManagedBlobStore) {
+        self.mode = .memoryOnly
+        self.blobStore = blobStore
+        self.connection = ConnectionBox(pointer: nil)
+    }
+
+    /// Creates an in-memory repository without force-unwrapping; if SQLite `:memory:` open fails under extreme
+    /// resource exhaustion, returns a safely closed in-memory repository that surfaces `SQLiteRepositoryError.closed`.
+    public static func makeMemoryFallback(
+        blobStore: ManagedBlobStore = ManagedBlobStore(memoryOnlyWithMaxPayloadBytes: Int(UserSettings.defaultManagedBlobSoftLimitBytes))
+    ) -> SQLiteAssetRepository {
+        if let repo = try? SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore) {
+            return repo
+        }
+        return SQLiteAssetRepository(closedMemoryFallback: blobStore)
+    }
+
     public func close() {
         connection.close()
     }
@@ -190,115 +218,213 @@ public actor SQLiteAssetRepository: AssetRepository {
         let db = try openHandle()
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
-            if let existing = try fetchByFingerprint(asset.contentFingerprint, on: db) {
-                var merged = existing
-                merged.scopes.formUnion(asset.scopes)
-                merged.updatedAt = asset.updatedAt
-                if asset.sourceBundleID != nil { merged.sourceBundleID = asset.sourceBundleID }
-                if let incomingPlain = asset.plainText, !incomingPlain.isEmpty {
-                    merged.plainText = incomingPlain
-                }
-                if let incomingAlias = asset.customAlias, !incomingAlias.isEmpty {
-                    merged.customAlias = incomingAlias
-                }
-                if !asset.tags.isEmpty {
-                    merged.tags = WeaveAsset.normalizedTags(merged.tags + asset.tags)
-                }
-                let mergedMask = Self.encodeScopes(merged.scopes)
-                let persistedInlineText: String? = {
-                    switch merged.payloadLocation {
-                    case .inlineText(let text): return text
-                    case .managedBlob: return merged.plainText
-                    case .externalReference: return nil
-                    }
-                }()
-                let effectiveTitle = merged.customAlias ?? title
-                let metaTokens = ([merged.customAlias].compactMap { $0 } + merged.tags).joined(separator: " ")
-                let effectiveSearchText = metaTokens.isEmpty ? searchText : "\(metaTokens)\n\(searchText)"
-
-                let updateSQL = """
-                    UPDATE assets
-                    SET scopes_mask = ?, source_bundle_id = ?, updated_at = ?, title = ?, search_text = ?, inline_text = ?, custom_alias = ?, tags_json = ?
-                    WHERE id = ?;
-                    """
-                let stmt = try prepare(updateSQL, on: db)
-                defer { sqlite3_finalize(stmt) }
-                bindInt64(Int64(mergedMask), at: 1, in: stmt)
-                bindOptionalText(merged.sourceBundleID, at: 2, in: stmt)
-                bindDouble(merged.updatedAt.timeIntervalSince1970, at: 3, in: stmt)
-                bindText(effectiveTitle, at: 4, in: stmt)
-                bindText(effectiveSearchText, at: 5, in: stmt)
-                bindOptionalText(persistedInlineText, at: 6, in: stmt)
-                bindOptionalText(merged.customAlias, at: 7, in: stmt)
-                bindOptionalText(Self.encodeTagsJSON(merged.tags), at: 8, in: stmt)
-                bindText(merged.id.uuidString, at: 9, in: stmt)
-                try stepDone(stmt, on: db)
-
-                try upsertFTSEntry(id: merged.id, title: effectiveTitle, searchText: effectiveSearchText, on: db)
-                try execute("COMMIT;", on: db)
-                return merged
-            }
-
-            let insertSQL = """
-                INSERT INTO assets (
-                    id, kind, scopes_mask, storage_kind, inline_text, blob_id, blob_ext,
-                    bookmark_data, last_known_path, title, search_text, content_fingerprint,
-                    source_bundle_id, is_pinned, source_availability, byte_count, created_at, updated_at,
-                    custom_alias, tags_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-                """
-            let stmt = try prepare(insertSQL, on: db)
-            defer { sqlite3_finalize(stmt) }
-
-            bindText(asset.id.uuidString, at: 1, in: stmt)
-            bindText(asset.kind.rawValue, at: 2, in: stmt)
-            bindInt64(Int64(Self.encodeScopes(asset.scopes)), at: 3, in: stmt)
-            switch asset.payloadLocation {
-            case .inlineText(let text):
-                bindText("inline", at: 4, in: stmt)
-                bindText(text, at: 5, in: stmt)
-                sqlite3_bind_null(stmt, 6)
-                sqlite3_bind_null(stmt, 7)
-                sqlite3_bind_null(stmt, 8)
-                sqlite3_bind_null(stmt, 9)
-            case .managedBlob(let blobID, let ext):
-                bindText("blob", at: 4, in: stmt)
-                bindOptionalText(asset.plainText, at: 5, in: stmt)
-                bindText(blobID.uuidString, at: 6, in: stmt)
-                bindText(ext, at: 7, in: stmt)
-                sqlite3_bind_null(stmt, 8)
-                sqlite3_bind_null(stmt, 9)
-            case .externalReference(let bookmark, let lastPath):
-                bindText("external", at: 4, in: stmt)
-                sqlite3_bind_null(stmt, 5)
-                sqlite3_bind_null(stmt, 6)
-                sqlite3_bind_null(stmt, 7)
-                bindBlob(bookmark, at: 8, in: stmt)
-                bindText(lastPath, at: 9, in: stmt)
-            }
-            bindText(title, at: 10, in: stmt)
-            bindText(searchText, at: 11, in: stmt)
-            bindText(asset.contentFingerprint, at: 12, in: stmt)
-            bindOptionalText(asset.sourceBundleID, at: 13, in: stmt)
-            bindInt64(asset.isPinned ? 1 : 0, at: 14, in: stmt)
-            bindText(asset.sourceAvailability.rawValue, at: 15, in: stmt)
-            bindInt64(asset.byteCount, at: 16, in: stmt)
-            bindDouble(asset.createdAt.timeIntervalSince1970, at: 17, in: stmt)
-            bindDouble(asset.updatedAt.timeIntervalSince1970, at: 18, in: stmt)
-            bindOptionalText(asset.customAlias, at: 19, in: stmt)
-            bindOptionalText(Self.encodeTagsJSON(asset.tags), at: 20, in: stmt)
-            try stepDone(stmt, on: db)
-
-            try upsertFTSEntry(id: asset.id, title: title, searchText: searchText, on: db)
+            let stored = try upsertInTransaction(asset, title: title, searchText: searchText, on: db)
             try execute("COMMIT;", on: db)
-            return asset
+            return stored
         } catch {
             try? execute("ROLLBACK;", on: db)
             throw error
         }
     }
 
+    /// Publishes staged assets and their managed payloads in one SQLite transaction.
+    /// No existing row or payload is removed if preparing or publishing the batch fails.
+    func publishManagedAssets(_ drafts: [ManagedAssetDraft]) async throws -> [WeaveAsset] {
+        guard !drafts.isEmpty else { return [] }
+        managedPublishesInFlight += 1
+        defer { managedPublishesInFlight -= 1 }
+        if let blobReconciliation {
+            _ = try await blobReconciliation.value
+        }
+        let ownership = drafts.contains { $0.asset.payloadLocation.ownedBlobID != nil }
+            ? try await blobStore.acquireOwnershipLease()
+            : nil
+        defer { ownership?.release() }
+
+        var stagedBlobs: [UUID: String] = [:]
+        let stored: [WeaveAsset]
+        do {
+            for draft in drafts {
+                try Task.checkCancellation()
+                if case .managedBlob(let id, let ext) = draft.asset.payloadLocation {
+                    guard let bytes = draft.blobData else {
+                        throw SQLiteRepositoryError.corruptRecord("Missing managed payload")
+                    }
+                    _ = try await storeManagedBlob(id: id, data: bytes, fileExtension: ext)
+                    stagedBlobs[id] = ext
+                }
+            }
+            try Task.checkCancellation()
+            let db = try openHandle()
+            try execute("BEGIN IMMEDIATE;", on: db)
+            do {
+                stored = try drafts.map {
+                    try upsertInTransaction($0.asset, title: $0.title, searchText: $0.searchText, on: db)
+                }
+                try execute("COMMIT;", on: db)
+            } catch {
+                try? execute("ROLLBACK;", on: db)
+                throw error
+            }
+        } catch {
+            await discardStagedBlobs(stagedBlobs)
+            throw error
+        }
+        for asset in stored {
+            if case .managedBlob(let id, _) = asset.payloadLocation {
+                stagedBlobs.removeValue(forKey: id)
+            }
+        }
+        await discardStagedBlobs(stagedBlobs)
+        return stored
+    }
+
+    private func discardStagedBlobs(_ blobs: [UUID: String]) async {
+        for (id, ext) in blobs {
+            do {
+                try await blobStore.deleteBlob(id: id, fileExtension: ext)
+            } catch {
+                // The next orphan reconciliation can retry; never log the payload or its path.
+                Logger(subsystem: "com.willxue.pw.weavepivot", category: "Storage")
+                    .error("Could not clean a staged managed payload")
+            }
+        }
+    }
+
+    private func upsertInTransaction(
+        _ asset: WeaveAsset,
+        title: String,
+        searchText: String,
+        on db: OpaquePointer
+    ) throws -> WeaveAsset {
+        if let existing = try fetchByFingerprint(asset.contentFingerprint, on: db) {
+            let storedTitle = try fetchStoredTitle(id: existing.id, on: db)
+            var merged = existing
+            merged.scopes.formUnion(asset.scopes)
+            merged.isPinned = merged.isPinned || asset.isPinned
+            merged.updatedAt = asset.updatedAt
+            if asset.sourceBundleID != nil { merged.sourceBundleID = asset.sourceBundleID }
+            if let incomingPlain = asset.plainText, !incomingPlain.isEmpty {
+                merged.plainText = incomingPlain
+            }
+            if let incomingAlias = asset.customAlias, !incomingAlias.isEmpty {
+                merged.customAlias = incomingAlias
+            }
+            if !asset.tags.isEmpty {
+                merged.tags = WeaveAsset.normalizedTags(merged.tags + asset.tags)
+            }
+            let mergedMask = Self.encodeScopes(merged.scopes)
+            let persistedInlineText: String? = {
+                switch merged.payloadLocation {
+                case .inlineText(let text): return text
+                case .managedBlob: return merged.plainText
+                case .externalReference: return nil
+                }
+            }()
+            let preservedTitle = Self.preservedDescriptiveTitle(storedTitle: storedTitle, asset: existing)
+                ?? Self.preservedDescriptiveTitle(storedTitle: title, asset: merged)
+            let (effectiveTitle, effectiveSearchText) = Self.indexedFields(
+                for: merged,
+                fallbackTitle: preservedTitle ?? title,
+                supplementalSearchText: [preservedTitle, searchText].compactMap { $0 }.joined(separator: "\n")
+            )
+
+            let updateSQL = """
+                UPDATE assets
+                SET scopes_mask = ?, source_bundle_id = ?, is_pinned = ?, updated_at = ?, title = ?, search_text = ?, inline_text = ?, custom_alias = ?, tags_json = ?
+                WHERE id = ?;
+                """
+            let stmt = try prepare(updateSQL, on: db)
+            defer { sqlite3_finalize(stmt) }
+            bindInt64(Int64(mergedMask), at: 1, in: stmt)
+            bindOptionalText(merged.sourceBundleID, at: 2, in: stmt)
+            bindInt64(merged.isPinned ? 1 : 0, at: 3, in: stmt)
+            bindDouble(merged.updatedAt.timeIntervalSince1970, at: 4, in: stmt)
+            bindText(effectiveTitle, at: 5, in: stmt)
+            bindText(effectiveSearchText, at: 6, in: stmt)
+            bindOptionalText(persistedInlineText, at: 7, in: stmt)
+            bindOptionalText(merged.customAlias, at: 8, in: stmt)
+            bindOptionalText(Self.encodeTagsJSON(merged.tags), at: 9, in: stmt)
+            bindText(merged.id.uuidString, at: 10, in: stmt)
+            try stepDone(stmt, on: db)
+
+            try upsertFTSEntry(id: merged.id, title: effectiveTitle, searchText: effectiveSearchText, on: db)
+            return merged
+        }
+
+        let insertSQL = """
+            INSERT INTO assets (
+                id, kind, scopes_mask, storage_kind, inline_text, blob_id, blob_ext,
+                bookmark_data, last_known_path, title, search_text, content_fingerprint,
+                source_bundle_id, is_pinned, source_availability, byte_count, created_at, updated_at,
+                custom_alias, tags_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """
+        let stmt = try prepare(insertSQL, on: db)
+        defer { sqlite3_finalize(stmt) }
+
+        bindText(asset.id.uuidString, at: 1, in: stmt)
+        bindText(asset.kind.rawValue, at: 2, in: stmt)
+        bindInt64(Int64(Self.encodeScopes(asset.scopes)), at: 3, in: stmt)
+        switch asset.payloadLocation {
+        case .inlineText(let text):
+            bindText("inline", at: 4, in: stmt)
+            bindText(text, at: 5, in: stmt)
+            sqlite3_bind_null(stmt, 6)
+            sqlite3_bind_null(stmt, 7)
+            sqlite3_bind_null(stmt, 8)
+            sqlite3_bind_null(stmt, 9)
+        case .managedBlob(let blobID, let ext):
+            bindText("blob", at: 4, in: stmt)
+            bindOptionalText(asset.plainText, at: 5, in: stmt)
+            bindText(blobID.uuidString, at: 6, in: stmt)
+            bindText(ext, at: 7, in: stmt)
+            sqlite3_bind_null(stmt, 8)
+            sqlite3_bind_null(stmt, 9)
+        case .externalReference(let bookmark, let lastPath):
+            bindText("external", at: 4, in: stmt)
+            sqlite3_bind_null(stmt, 5)
+            sqlite3_bind_null(stmt, 6)
+            sqlite3_bind_null(stmt, 7)
+            bindBlob(bookmark, at: 8, in: stmt)
+            bindText(lastPath, at: 9, in: stmt)
+        }
+        bindText(title, at: 10, in: stmt)
+        bindText(searchText, at: 11, in: stmt)
+        bindText(asset.contentFingerprint, at: 12, in: stmt)
+        bindOptionalText(asset.sourceBundleID, at: 13, in: stmt)
+        bindInt64(asset.isPinned ? 1 : 0, at: 14, in: stmt)
+        bindText(asset.sourceAvailability.rawValue, at: 15, in: stmt)
+        bindInt64(asset.byteCount, at: 16, in: stmt)
+        bindDouble(asset.createdAt.timeIntervalSince1970, at: 17, in: stmt)
+        bindDouble(asset.updatedAt.timeIntervalSince1970, at: 18, in: stmt)
+        bindOptionalText(asset.customAlias, at: 19, in: stmt)
+        bindOptionalText(Self.encodeTagsJSON(asset.tags), at: 20, in: stmt)
+        try stepDone(stmt, on: db)
+
+        try upsertFTSEntry(id: asset.id, title: title, searchText: searchText, on: db)
+        return asset
+    }
+
+    func asset(id: UUID, in scope: RetentionScope? = nil) throws -> WeaveAsset? {
+        guard let asset = try fetchByID(id, on: openHandle()),
+              scope.map(asset.scopes.contains) ?? true else {
+            return nil
+        }
+        return asset
+    }
+
     public func query(_ filter: AssetQuery) async throws -> [WeaveAsset] {
+        try query(filter, excludingPinned: false)
+    }
+
+    func overlayInventory(in scope: RetentionScope, limit: Int) throws -> [WeaveAsset] {
+        let loose = try query(AssetQuery(scope: scope, limit: limit), excludingPinned: true)
+        let pinned = try query(AssetQuery(scope: scope, pinnedOnly: true, limit: limit), excludingPinned: false)
+        return loose + pinned
+    }
+
+    private func query(_ filter: AssetQuery, excludingPinned: Bool) throws -> [WeaveAsset] {
         let db = try openHandle()
         var clauses: [String] = []
         enum BindValue {
@@ -322,6 +448,8 @@ public actor SQLiteAssetRepository: AssetRepository {
         }
         if filter.pinnedOnly {
             clauses.append("a.is_pinned = 1")
+        } else if excludingPinned {
+            clauses.append("a.is_pinned = 0")
         }
         if let prefix = filter.contentFingerprintPrefix {
             clauses.append("instr(a.content_fingerprint, ?) = 1")
@@ -357,7 +485,7 @@ public actor SQLiteAssetRepository: AssetRepository {
                    a.custom_alias, a.tags_json
             FROM assets a
             \(whereClause)
-            ORDER BY a.is_pinned DESC, a.updated_at DESC
+            ORDER BY a.is_pinned DESC, a.updated_at DESC, a.id
             \(limitClause);
             """
 
@@ -466,8 +594,14 @@ public actor SQLiteAssetRepository: AssetRepository {
         let db = try openHandle()
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
-            let fileName = URL(fileURLWithPath: lastKnownPath).lastPathComponent
-            let title = fileName.isEmpty ? lastKnownPath : fileName
+            guard var existing = try fetchByID(id, on: db) else {
+                try execute("COMMIT;", on: db)
+                return nil
+            }
+            existing.payloadLocation = .externalReference(bookmarkData: bookmarkData, lastKnownPath: lastKnownPath)
+            existing.plainText = nil
+            existing.sourceAvailability = availability
+            let (title, searchText) = Self.indexedFields(for: existing)
             let stmt = try prepare(
                 """
                 UPDATE assets
@@ -489,12 +623,12 @@ public actor SQLiteAssetRepository: AssetRepository {
             bindBlob(bookmarkData, at: 1, in: stmt)
             bindText(lastKnownPath, at: 2, in: stmt)
             bindText(title, at: 3, in: stmt)
-            bindText(lastKnownPath, at: 4, in: stmt)
+            bindText(searchText, at: 4, in: stmt)
             bindText(availability.rawValue, at: 5, in: stmt)
             bindDouble(Date().timeIntervalSince1970, at: 6, in: stmt)
             bindText(id.uuidString, at: 7, in: stmt)
             try stepDone(stmt, on: db)
-            try upsertFTSEntry(id: id, title: title, searchText: lastKnownPath, on: db)
+            try upsertFTSEntry(id: id, title: title, searchText: searchText, on: db)
             let updated = try fetchByID(id, on: db)
             try execute("COMMIT;", on: db)
             return updated
@@ -505,26 +639,50 @@ public actor SQLiteAssetRepository: AssetRepository {
     }
 
     public func remove(ids: Set<UUID>) async throws {
-        guard !ids.isEmpty else { return }
+        _ = try await removeAssets(ids: ids, from: nil)
+    }
+
+    /// Removes one ownership scope and returns the assets that had no other scope left.
+    public func remove(ids: Set<UUID>, from scope: RetentionScope) async throws -> [WeaveAsset] {
+        try await removeAssets(ids: ids, from: scope)
+    }
+
+    private func removeAssets(
+        ids: Set<UUID>,
+        from scope: RetentionScope?,
+        matching shouldRemove: (WeaveAsset) -> Bool = { _ in true }
+    ) async throws -> [WeaveAsset] {
+        guard !ids.isEmpty else { return [] }
         let db = try openHandle()
-        var blobsToDelete: [(UUID, String)] = []
+        var deleted: [WeaveAsset] = []
 
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
             for id in ids {
-                if let existing = try fetchByID(id, on: db),
-                   case .managedBlob(let blobID, let ext) = existing.payloadLocation {
-                    blobsToDelete.append((blobID, ext))
+                guard let asset = try fetchByID(id, on: db), shouldRemove(asset) else { continue }
+                if let scope {
+                    guard asset.scopes.contains(scope) else { continue }
+                    let remainingScopes = asset.scopes.subtracting([scope])
+                    if !remainingScopes.isEmpty {
+                        let update = try prepare("UPDATE assets SET scopes_mask = ? WHERE id = ?;", on: db)
+                        defer { sqlite3_finalize(update) }
+                        bindInt64(Int64(Self.encodeScopes(remainingScopes)), at: 1, in: update)
+                        bindText(id.uuidString, at: 2, in: update)
+                        try stepDone(update, on: db)
+                        continue
+                    }
                 }
+
                 let delFTS = try prepare("DELETE FROM assets_fts WHERE asset_id = ?;", on: db)
+                defer { sqlite3_finalize(delFTS) }
                 bindText(id.uuidString, at: 1, in: delFTS)
                 try stepDone(delFTS, on: db)
-                sqlite3_finalize(delFTS)
 
                 let delAsset = try prepare("DELETE FROM assets WHERE id = ?;", on: db)
+                defer { sqlite3_finalize(delAsset) }
                 bindText(id.uuidString, at: 1, in: delAsset)
                 try stepDone(delAsset, on: db)
-                sqlite3_finalize(delAsset)
+                deleted.append(asset)
             }
             try execute("COMMIT;", on: db)
         } catch {
@@ -533,9 +691,24 @@ public actor SQLiteAssetRepository: AssetRepository {
         }
 
         // Delete ONLY owned managed blobs; external user files are never touched (ADR-009).
-        for (blobID, ext) in blobsToDelete {
-            try await blobStore.deleteBlob(id: blobID, fileExtension: ext)
+        for asset in deleted {
+            if case .managedBlob(let blobID, let ext) = asset.payloadLocation {
+                clipboardBlobsPendingRemoval[blobID] = ext
+            }
         }
+        var firstBlobError: (any Error)?
+        for (blobID, ext) in clipboardBlobsPendingRemoval {
+            do {
+                try await blobStore.deleteBlob(id: blobID, fileExtension: ext)
+                clipboardBlobsPendingRemoval.removeValue(forKey: blobID)
+            } catch {
+                if firstBlobError == nil { firstBlobError = error }
+            }
+        }
+        if let firstBlobError {
+            throw firstBlobError
+        }
+        return deleted
     }
 
     public func clearClipboardHistory() async throws {
@@ -600,6 +773,7 @@ public actor SQLiteAssetRepository: AssetRepository {
             bindInt64(Int64(deskBit), at: 2, in: deleteStmt)
             try stepDone(deleteStmt, on: db)
 
+            try execute("INSERT INTO assets_fts(assets_fts) VALUES('optimize');", on: db)
             try execute("COMMIT;", on: db)
         } catch {
             try? execute("ROLLBACK;", on: db)
@@ -607,51 +781,127 @@ public actor SQLiteAssetRepository: AssetRepository {
         }
 
         for (blobID, ext) in blobsToDelete {
-            try await blobStore.deleteBlob(id: blobID, fileExtension: ext)
+            clipboardBlobsPendingRemoval[blobID] = ext
         }
+        var failure: (any Error)?
+        if case .persistent = mode {
+            do {
+                // Rebuild live pages after FTS compaction, then remove older WAL frames.
+                try execute("VACUUM;", on: db)
+                var logFrames: Int32 = -1
+                var checkpointedFrames: Int32 = -1
+                let status = sqlite3_wal_checkpoint_v2(
+                    db,
+                    nil,
+                    SQLITE_CHECKPOINT_TRUNCATE,
+                    &logFrames,
+                    &checkpointedFrames
+                )
+                guard status == SQLITE_OK else {
+                    throw SQLiteRepositoryError.executionFailed(status, Self.lastErrorMessage(db))
+                }
+                guard logFrames == checkpointedFrames && (logFrames == 0 || logFrames == -1) else {
+                    throw SQLiteRepositoryError.executionFailed(
+                        SQLITE_BUSY,
+                        "Incomplete WAL truncation (\(checkpointedFrames)/\(logFrames))"
+                    )
+                }
+            } catch {
+                failure = error
+            }
+        }
+        for (id, ext) in clipboardBlobsPendingRemoval {
+            do {
+                try await blobStore.deleteBlob(id: id, fileExtension: ext)
+                clipboardBlobsPendingRemoval.removeValue(forKey: id)
+            } catch {
+                if failure == nil { failure = error }
+            }
+        }
+        if let failure { throw failure }
     }
 
     /// Enforces ADR-009 rolling retention caps (age days, optional short-lived ephemeral burn, max item count,
     /// soft blob limit) exclusively on unpinned clipboard-only items (`CLP-23`).
     @discardableResult
     public func enforceRetention(settings: UserSettings, now: Date = Date()) async throws -> Int {
+        try await enforceRetentionReturningRemoved(settings: settings, now: now).count
+    }
+
+    /// Enforces ADR-009 rolling retention caps and returns removed assets so callers can purge temporary staging files.
+    public func enforceRetentionReturningRemoved(settings: UserSettings, now: Date = Date()) async throws -> [WeaveAsset] {
         var cutoff = now.addingTimeInterval(-Double(max(1, settings.clipboardRetentionDays)) * 86_400).timeIntervalSince1970
         if let burnMinutes = settings.ephemeralBurnMinutes, burnMinutes > 0 {
             let burnCutoff = now.addingTimeInterval(-Double(burnMinutes) * 60.0).timeIntervalSince1970
             cutoff = max(cutoff, burnCutoff)
         }
-        let clipboardItems = try await query(AssetQuery(scope: .clipboardHistory))
-        let unpinnedClipboardOnly = clipboardItems.filter { item in
-            !item.isPinned && !item.scopes.contains(.deskResident)
+        let entries = try clipboardRetentionEntries()
+        let unpinned = entries.filter { !$0.isPinned }
+        var candidatesToEvict: [UUID: Date] = [:]
+        for item in unpinned where item.updatedAt.timeIntervalSince1970 < cutoff {
+            candidatesToEvict[item.id] = item.updatedAt
         }
 
-        var idsToEvict = Set<UUID>()
-        for item in unpinnedClipboardOnly where item.updatedAt.timeIntervalSince1970 < cutoff {
-            idsToEvict.insert(item.id)
+        let remainingByRecency = unpinned.filter { candidatesToEvict[$0.id] == nil }
+        for overflow in remainingByRecency.dropFirst(max(0, settings.clipboardMaxItems)) {
+            candidatesToEvict[overflow.id] = overflow.updatedAt
         }
 
-        let remainingByRecency = unpinnedClipboardOnly.filter { !idsToEvict.contains($0.id) }
-        if remainingByRecency.count > settings.clipboardMaxItems {
-            for overflow in remainingByRecency.dropFirst(max(0, settings.clipboardMaxItems)) {
-                idsToEvict.insert(overflow.id)
+        // A shared Desk payload remains on disk after history removal, so it belongs to Desk capacity.
+        var runningBlobBytes: Int64 = 0
+        for entry in entries where candidatesToEvict[entry.id] == nil {
+            runningBlobBytes += min(Int64.max - runningBlobBytes, entry.blobBytes)
+        }
+        for candidate in remainingByRecency.reversed()
+            where candidatesToEvict[candidate.id] == nil && candidate.blobBytes > 0 {
+            guard runningBlobBytes > settings.clipboardManagedBlobSoftLimitBytes else { break }
+            candidatesToEvict[candidate.id] = candidate.updatedAt
+            runningBlobBytes = max(0, runningBlobBytes - candidate.blobBytes)
+        }
+
+        return try await removeAssets(ids: Set(candidatesToEvict.keys), from: .clipboardHistory) { asset in
+            !asset.isPinned && asset.scopes == [.clipboardHistory] && candidatesToEvict[asset.id] == asset.updatedAt
+        }
+    }
+
+    private struct ClipboardRetentionEntry {
+        let id: UUID
+        let updatedAt: Date
+        let isPinned: Bool
+        let blobBytes: Int64
+    }
+
+    private func clipboardRetentionEntries() throws -> [ClipboardRetentionEntry] {
+        let db = try openHandle()
+        let statement = try prepare(
+            """
+            SELECT id, updated_at, is_pinned, CASE WHEN storage_kind = 'blob' THEN byte_count ELSE 0 END
+            FROM assets
+            WHERE scopes_mask = ?
+            ORDER BY updated_at DESC, id;
+            """,
+            on: db
+        )
+        defer { sqlite3_finalize(statement) }
+        bindInt64(Int64(Self.scopeBit(for: .clipboardHistory)), at: 1, in: statement)
+
+        var entries: [ClipboardRetentionEntry] = []
+        while true {
+            let result = sqlite3_step(statement)
+            if result == SQLITE_DONE { return entries }
+            guard result == SQLITE_ROW else {
+                throw SQLiteRepositoryError.executionFailed(result, Self.lastErrorMessage(db))
             }
-        }
-
-        var runningBlobBytes = try await blobStore.totalManagedBytes()
-        if runningBlobBytes > settings.clipboardManagedBlobSoftLimitBytes {
-            for candidate in remainingByRecency.reversed() where !idsToEvict.contains(candidate.id) {
-                guard runningBlobBytes > settings.clipboardManagedBlobSoftLimitBytes else { break }
-                if candidate.payloadLocation.ownedBlobID != nil {
-                    idsToEvict.insert(candidate.id)
-                    runningBlobBytes = max(0, runningBlobBytes - candidate.byteCount)
-                }
+            guard let id = Self.columnText(at: 0, in: statement).flatMap(UUID.init(uuidString:)) else {
+                throw SQLiteRepositoryError.corruptRecord("Invalid asset ID in clipboard retention")
             }
+            entries.append(ClipboardRetentionEntry(
+                id: id,
+                updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 1)),
+                isPinned: sqlite3_column_int(statement, 2) != 0,
+                blobBytes: max(0, sqlite3_column_int64(statement, 3))
+            ))
         }
-
-        if !idsToEvict.isEmpty {
-            try await remove(ids: idsToEvict)
-        }
-        return idsToEvict.count
     }
 
     /// Reads `PRAGMA user_version` for schema migration & diagnostic inspection (`DATA-01`).
@@ -709,18 +959,24 @@ public actor SQLiteAssetRepository: AssetRepository {
                 try execute("COMMIT;", on: db)
                 return nil
             }
+            let storedTitle = try fetchStoredTitle(id: id, on: db)
+            let preservedTitle = Self.preservedDescriptiveTitle(storedTitle: storedTitle, asset: existing)
             existing.plainText = cleaned
-            let title = existing.defaultDisplayTitle
-            let searchText = existing.defaultSearchableText
+            let (title, searchText) = Self.indexedFields(
+                for: existing,
+                fallbackTitle: preservedTitle,
+                supplementalSearchText: preservedTitle
+            )
 
             let stmt = try prepare(
-                "UPDATE assets SET inline_text = ?, search_text = ? WHERE id = ?;",
+                "UPDATE assets SET inline_text = ?, title = ?, search_text = ? WHERE id = ?;",
                 on: db
             )
             defer { sqlite3_finalize(stmt) }
             bindText(cleaned, at: 1, in: stmt)
-            bindText(searchText, at: 2, in: stmt)
-            bindText(id.uuidString, at: 3, in: stmt)
+            bindText(title, at: 2, in: stmt)
+            bindText(searchText, at: 3, in: stmt)
+            bindText(id.uuidString, at: 4, in: stmt)
             try stepDone(stmt, on: db)
 
             try upsertFTSEntry(id: id, title: title, searchText: searchText, on: db)
@@ -751,37 +1007,65 @@ public actor SQLiteAssetRepository: AssetRepository {
                 return nil
             }
             // If another record already holds the exact target fingerprint, bump & merge into it cleanly.
-            if let collision = try fetchByFingerprint(newFingerprint, on: db), collision.id != id {
-                let mergedScopes = collision.scopes.union(existing.scopes)
-                let mergedPinned = collision.isPinned || existing.isPinned
-                let stmt = try prepare(
-                    "UPDATE assets SET scopes_mask = ?, is_pinned = ?, updated_at = ? WHERE id = ?;",
-                    on: db
-                )
-                defer { sqlite3_finalize(stmt) }
-                bindInt64(Int64(Self.encodeScopes(mergedScopes)), at: 1, in: stmt)
-                bindInt64(mergedPinned ? 1 : 0, at: 2, in: stmt)
-                bindDouble(now.timeIntervalSince1970, at: 3, in: stmt)
-                bindText(collision.id.uuidString, at: 4, in: stmt)
-                try stepDone(stmt, on: db)
+            if var collision = try fetchByFingerprint(newFingerprint, on: db), collision.id != id {
+                collision.scopes = collision.scopes.union(existing.scopes)
+                collision.isPinned = collision.isPinned || existing.isPinned
+                if (collision.customAlias?.isEmpty ?? true), let alias = existing.customAlias, !alias.isEmpty {
+                    collision.customAlias = alias
+                }
+                collision.tags = WeaveAsset.normalizedTags(collision.tags + existing.tags)
+                collision.updatedAt = now
+                let (mergedTitle, mergedSearchText) = Self.indexedFields(for: collision)
+
+                do {
+                    let stmt = try prepare(
+                        """
+                        UPDATE assets
+                        SET scopes_mask = ?, is_pinned = ?, updated_at = ?,
+                            custom_alias = ?, tags_json = ?, title = ?, search_text = ?
+                        WHERE id = ?;
+                        """,
+                        on: db
+                    )
+                    defer { sqlite3_finalize(stmt) }
+                    bindInt64(Int64(Self.encodeScopes(collision.scopes)), at: 1, in: stmt)
+                    bindInt64(collision.isPinned ? 1 : 0, at: 2, in: stmt)
+                    bindDouble(now.timeIntervalSince1970, at: 3, in: stmt)
+                    bindOptionalText(collision.customAlias, at: 4, in: stmt)
+                    bindOptionalText(Self.encodeTagsJSON(collision.tags), at: 5, in: stmt)
+                    bindText(mergedTitle, at: 6, in: stmt)
+                    bindText(mergedSearchText, at: 7, in: stmt)
+                    bindText(collision.id.uuidString, at: 8, in: stmt)
+                    try stepDone(stmt, on: db)
+                }
+                try upsertFTSEntry(id: collision.id, title: mergedTitle, searchText: mergedSearchText, on: db)
 
                 if case .managedBlob(let blobID, let ext) = existing.payloadLocation {
                     oldBlobToDelete = (blobID, ext)
                 }
-                let delFTS = try prepare("DELETE FROM assets_fts WHERE asset_id = ?;", on: db)
-                bindText(id.uuidString, at: 1, in: delFTS)
-                try stepDone(delFTS, on: db)
-                sqlite3_finalize(delFTS)
-
-                let delRow = try prepare("DELETE FROM assets WHERE id = ?;", on: db)
-                bindText(id.uuidString, at: 1, in: delRow)
-                try stepDone(delRow, on: db)
-                sqlite3_finalize(delRow)
+                do {
+                    let delFTS = try prepare("DELETE FROM assets_fts WHERE asset_id = ?;", on: db)
+                    defer { sqlite3_finalize(delFTS) }
+                    bindText(id.uuidString, at: 1, in: delFTS)
+                    try stepDone(delFTS, on: db)
+                }
+                do {
+                    let delRow = try prepare("DELETE FROM assets WHERE id = ?;", on: db)
+                    defer { sqlite3_finalize(delRow) }
+                    bindText(id.uuidString, at: 1, in: delRow)
+                    try stepDone(delRow, on: db)
+                }
 
                 let resolved = try fetchByID(collision.id, on: db)
                 try execute("COMMIT;", on: db)
                 if let (blobID, ext) = oldBlobToDelete {
-                    try? await blobStore.deleteBlob(id: blobID, fileExtension: ext)
+                    clipboardBlobsPendingRemoval[blobID] = ext
+                    do {
+                        try await blobStore.deleteBlob(id: blobID, fileExtension: ext)
+                        clipboardBlobsPendingRemoval.removeValue(forKey: blobID)
+                    } catch {
+                        // Retained in `clipboardBlobsPendingRemoval` for retry on next delete/reconcile pass.
+                    }
                 }
                 return resolved
             }
@@ -801,10 +1085,11 @@ public actor SQLiteAssetRepository: AssetRepository {
                 sourceAvailability: .available,
                 byteCount: Int64(newText.utf8.count),
                 createdAt: existing.createdAt,
-                updatedAt: now
+                updatedAt: now,
+                customAlias: existing.customAlias,
+                tags: existing.tags
             )
-            let title = updatedAsset.defaultDisplayTitle
-            let searchText = updatedAsset.defaultSearchableText
+            let (title, searchText) = Self.indexedFields(for: updatedAsset)
 
             let stmt = try prepare(
                 """
@@ -836,7 +1121,13 @@ public actor SQLiteAssetRepository: AssetRepository {
             let reloaded = try fetchByID(id, on: db)
             try execute("COMMIT;", on: db)
             if let (blobID, ext) = oldBlobToDelete {
-                try? await blobStore.deleteBlob(id: blobID, fileExtension: ext)
+                clipboardBlobsPendingRemoval[blobID] = ext
+                do {
+                    try await blobStore.deleteBlob(id: blobID, fileExtension: ext)
+                    clipboardBlobsPendingRemoval.removeValue(forKey: blobID)
+                } catch {
+                    // Retained in `clipboardBlobsPendingRemoval` for retry on next delete/reconcile pass.
+                }
             }
             return reloaded
         } catch {
@@ -859,12 +1150,17 @@ public actor SQLiteAssetRepository: AssetRepository {
                 try execute("ROLLBACK;", on: db)
                 return nil
             }
+            let storedTitle = try fetchStoredTitle(id: id, on: db)
+            let preservedTitle = Self.preservedDescriptiveTitle(storedTitle: storedTitle, asset: existing)
             let trimmedAlias = customAlias?.trimmingCharacters(in: .whitespacesAndNewlines)
             existing.customAlias = (trimmedAlias?.isEmpty == false) ? trimmedAlias : nil
             existing.tags = WeaveAsset.normalizedTags(tags)
 
-            let title = existing.preferredDisplayTitle
-            let searchText = existing.defaultSearchableText
+            let (title, searchText) = Self.indexedFields(
+                for: existing,
+                fallbackTitle: preservedTitle,
+                supplementalSearchText: preservedTitle
+            )
             let stmt = try prepare(
                 """
                 UPDATE assets
@@ -1009,6 +1305,21 @@ public actor SQLiteAssetRepository: AssetRepository {
     }
 
     public func reconcileOrphanedBlobs() async throws -> Int {
+        if let blobReconciliation { return try await blobReconciliation.value }
+        if blobStore.mode == .memoryOnly && managedPublishesInFlight > 0 { return 0 }
+        let reconciliation = Task {
+            let ownership = try await blobStore.acquireOwnershipLease()
+            defer { ownership?.release() }
+            let validBlobIDs = try referencedBlobIDs()
+            return try await blobStore.reconcileOrphanedBlobs(keeping: validBlobIDs)
+        }
+        blobReconciliation = reconciliation
+        defer { blobReconciliation = nil }
+        return try await reconciliation.value
+    }
+
+    /// Take the snapshot while holding the same directory lease as the staged publisher.
+    private func referencedBlobIDs() throws -> Set<UUID> {
         let db = try openHandle()
         var validBlobIDs = Set<UUID>()
         let stmt = try prepare("SELECT blob_id FROM assets WHERE blob_id IS NOT NULL;", on: db)
@@ -1025,7 +1336,7 @@ public actor SQLiteAssetRepository: AssetRepository {
                 throw SQLiteRepositoryError.executionFailed(rc, Self.lastErrorMessage(db))
             }
         }
-        return try await blobStore.reconcileOrphanedBlobs(keeping: validBlobIDs)
+        return validBlobIDs
     }
 
     // MARK: - Private SQLite Helpers
@@ -1147,6 +1458,69 @@ public actor SQLiteAssetRepository: AssetRepository {
             }
         }
         return names
+    }
+
+    private func fetchStoredTitle(id: UUID, on db: OpaquePointer) throws -> String? {
+        let stmt = try prepare("SELECT title FROM assets WHERE id = ? LIMIT 1;", on: db)
+        defer { sqlite3_finalize(stmt) }
+        bindText(id.uuidString, at: 1, in: stmt)
+        let rc = sqlite3_step(stmt)
+        if rc == SQLITE_ROW {
+            return Self.columnText(at: 0, in: stmt)
+        } else if rc == SQLITE_DONE {
+            return nil
+        } else {
+            throw SQLiteRepositoryError.executionFailed(rc, Self.lastErrorMessage(db))
+        }
+    }
+
+    private static func preservedDescriptiveTitle(storedTitle: String?, asset: WeaveAsset) -> String? {
+        guard let candidate = storedTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !candidate.isEmpty else {
+            return nil
+        }
+        if let alias = asset.customAlias?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !alias.isEmpty,
+           candidate == alias {
+            return nil
+        }
+        if candidate == asset.defaultDisplayTitle {
+            return nil
+        }
+        return candidate
+    }
+
+    private static func indexedFields(
+        for asset: WeaveAsset,
+        fallbackTitle: String? = nil,
+        supplementalSearchText: String? = nil
+    ) -> (title: String, searchText: String) {
+        let effectiveTitle: String
+        if let alias = asset.customAlias, !alias.isEmpty {
+            effectiveTitle = alias
+        } else if let fallbackTitle, !fallbackTitle.isEmpty {
+            effectiveTitle = fallbackTitle
+        } else {
+            effectiveTitle = asset.defaultDisplayTitle
+        }
+
+        let baseSearch = asset.defaultSearchableText
+        var extraParts: [String] = []
+        if let supplemental = supplementalSearchText {
+            for line in supplemental.split(whereSeparator: \.isNewline) {
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty,
+                      !baseSearch.localizedCaseInsensitiveContains(trimmed),
+                      !extraParts.contains(where: { $0.localizedCaseInsensitiveContains(trimmed) }) else {
+                    continue
+                }
+                extraParts.append(trimmed)
+            }
+        }
+        if !extraParts.isEmpty {
+            return (effectiveTitle, ([baseSearch] + extraParts).joined(separator: "\n"))
+        }
+        return (effectiveTitle, baseSearch)
     }
 
     private func upsertFTSEntry(id: UUID, title: String, searchText: String, on db: OpaquePointer) throws {
@@ -1306,8 +1680,9 @@ public actor SQLiteAssetRepository: AssetRepository {
     }
 
     private func bindText(_ value: String, at index: Int32, in stmt: OpaquePointer) {
+        let byteCount = UInt64(value.utf8.count)
         _ = value.withCString { ptr in
-            sqlite3_bind_text(stmt, index, ptr, -1, sqliteTransientDestructor)
+            sqlite3_bind_text64(stmt, index, ptr, byteCount, sqliteTransientDestructor, UInt8(SQLITE_UTF8))
         }
     }
 
@@ -1342,7 +1717,8 @@ public actor SQLiteAssetRepository: AssetRepository {
               let ptr = sqlite3_column_text(stmt, index) else {
             return nil
         }
-        return String(cString: ptr)
+        let count = Int(sqlite3_column_bytes(stmt, index))
+        return String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self)
     }
 
     private static func columnBlob(at index: Int32, in stmt: OpaquePointer) -> Data? {

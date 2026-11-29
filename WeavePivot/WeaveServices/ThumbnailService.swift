@@ -18,6 +18,7 @@ public actor ThumbnailService {
     public let mode: Mode
     public let maxEntries: Int
 
+    private var cacheGeneration: UInt64 = 0
     private var memoryCache: [String: Data] = [:]
     private var lruOrder: [String] = []
 
@@ -77,7 +78,7 @@ public actor ThumbnailService {
             return cached
         }
 
-        if case .persistent(let cacheDir) = mode {
+        if repository.mode != .memoryOnly, case .persistent(let cacheDir) = mode {
             let diskURL = cacheDir.appendingPathComponent("\(key).png")
             if let diskData = try? Data(contentsOf: diskURL), !diskData.isEmpty {
                 insertMemory(diskData, forKey: key)
@@ -85,7 +86,9 @@ public actor ThumbnailService {
             }
         }
 
-        guard let rawImageData = await loadSourceImageData(for: asset, repository: repository) else {
+        let generation = cacheGeneration
+        guard let rawImageData = await loadSourceImageData(for: asset, repository: repository),
+              generation == cacheGeneration else {
             return nil
         }
         guard let cgImage = Self.downsample(data: rawImageData, maxPixelSize: maxPixelSize),
@@ -94,7 +97,7 @@ public actor ThumbnailService {
         }
 
         insertMemory(pngData, forKey: key)
-        if case .persistent(let cacheDir) = mode {
+        if repository.mode != .memoryOnly, case .persistent(let cacheDir) = mode {
             writeDiskCache(pngData, key: key, directory: cacheDir)
         }
         return pngData
@@ -105,6 +108,7 @@ public actor ThumbnailService {
     }
 
     public func clearMemoryCache() {
+        cacheGeneration &+= 1
         memoryCache.removeAll()
         lruOrder.removeAll()
     }
@@ -115,6 +119,7 @@ public actor ThumbnailService {
         pixelSizes: [Int] = ThumbnailService.standardPixelSizes
     ) {
         guard !assets.isEmpty else { return }
+        cacheGeneration &+= 1
         let keys = assets.flatMap { asset in
             pixelSizes.map { Self.cacheKey(for: asset, maxPixelSize: $0) }
         }
@@ -137,6 +142,7 @@ public actor ThumbnailService {
         keeping validAssets: [WeaveAsset],
         pixelSizes: [Int] = ThumbnailService.standardPixelSizes
     ) -> Int {
+        cacheGeneration &+= 1
         let validKeys = Set(
             validAssets
                 .filter { $0.kind == .image }

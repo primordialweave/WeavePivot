@@ -99,6 +99,22 @@ struct ShellHubView: View {
                     .padding(.top, 42)
                 VStack(spacing: 8) {
                     workspaceTopBar(accent: accent)
+                    if controller.isStorageDegraded {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(JadePalette.zipBottom)
+                            Text(controller.text("storage.fallback.memoryOnlyNotice"))
+                                .font(JadeTypography.captionMedium)
+                                .foregroundStyle(JadePalette.ink)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(JadePalette.zipTop.opacity(0.24))
+                        )
+                    }
                     ZStack {
                         detailPane(for: activeTab)
                             .transition(reduceMotion || controller.automated ? .identity : .opacity)
@@ -227,8 +243,23 @@ struct ShellHubView: View {
                 }
                 .jadePopover(isPresented: $showingAboutPopover, edge: .bottom) {
                     VStack(spacing: 8) {
-                        JadeBrandMark().frame(width: 64, height: 34)
-                        Text(controller.text("app.name")).font(JadeTypography.sectionHeader)
+                        JadeBrandMark().frame(width: 56, height: 56)
+                        VStack(spacing: -2) {
+                            Image("brand-weavepivot-wordmark-zh")
+                                .renderingMode(.template)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(height: 26)
+                                .foregroundStyle(JadePalette.ink)
+                            Image("brand-weavepivot-wordmark-en")
+                                .renderingMode(.template)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(height: 15.5)
+                                .foregroundStyle(JadePalette.muted)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(controller.text("app.name")) WeavePivot")
                         Text(controller.text("settings.about.version"))
                             .font(JadeTypography.caption)
                             .foregroundStyle(JadePalette.muted)
@@ -273,16 +304,25 @@ struct ShellHubView: View {
 
     private var sidebar: some View {
         VStack(spacing: 6) {
-            VStack(spacing: 2) {
-                JadeBrandMark().frame(width: 82, height: 44)
-                Text(controller.text("app.name"))
-                    .font(JadeTypography.brandTitle)
-                    .foregroundStyle(JadePalette.ink)
-                Text("WeavePivot")
-                    .font(JadeTypography.brandSubtitle)
-                    .foregroundStyle(JadePalette.muted)
+            VStack(spacing: 4) {
+                JadeBrandMark().frame(width: 54, height: 54)
+                VStack(spacing: -2) {
+                    Image("brand-weavepivot-wordmark-zh")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(height: 29)
+                        .foregroundStyle(JadePalette.ink)
+                    Image("brand-weavepivot-wordmark-en")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(height: 17.5)
+                        .foregroundStyle(JadePalette.muted)
+                }
             }
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(controller.text("app.name")) WeavePivot")
             .padding(.top, 2)
             .padding(.bottom, 12)
 
@@ -340,7 +380,7 @@ struct ShellHubView: View {
                 localize: { key in controller.text(key) },
                 onToggleMist: { enabled in controller.setMistEnabled(enabled) },
                 onSendToFlow: controller.isPluginEnabled(FlowPlugin.pluginID)
-                    ? { @MainActor ids in controller.sendSelectionToFlow(ids) }
+                    ? { @MainActor ids in controller.sendSelectionToFlow(ids, from: .deskResident) }
                     : nil,
                 onRunRuleSuggestion: { @MainActor suggestion in
                     controller.acceptFlowRuleSuggestion(suggestion)
@@ -356,9 +396,13 @@ struct ShellHubView: View {
             FlowHubView(
                 runner: controller.flowRunner,
                 orchestrator: controller.workflowOrchestrator,
+                initialWorkspaceMode: controller.flowWorkspaceMode,
+                onWorkspaceModeChanged: { mode in
+                    controller.setFlowWorkspaceMode(mode)
+                },
                 localize: { key in controller.text(key) },
                 onCopyText: { text in
-                    CaptureCoordinator.defaultTextPasteboardWrite(text)
+                    controller.writeSuppressedTextToPasteboard(text)
                 }
             )
         case .clipboard:
@@ -366,7 +410,7 @@ struct ShellHubView: View {
                 store: controller.clipboardStore,
                 onToggleMist: { enabled in controller.setMistEnabled(enabled) },
                 onSendToFlow: controller.isPluginEnabled(FlowPlugin.pluginID)
-                    ? { @MainActor ids in controller.sendSelectionToFlow(ids) }
+                    ? { @MainActor ids in controller.sendSelectionToFlow(ids, from: .clipboardHistory) }
                     : nil
             ) { key in
                 controller.text(key)
@@ -504,11 +548,15 @@ struct ShellSettingsView: View {
     @State private var newExcludedBundleID: String = ""
     @State private var showingAppPicker = false
     @State private var discoveredApps: [DiscoverableApp] = []
+    @State private var appPickerScanTask: Task<Void, Never>?
     @State private var appPickerFilter: String = ""
     @State private var newSensitivePattern: String = ""
     @State private var sensitiveSandboxInput: String = ""
+    @State private var sensitiveSandboxMatch: SensitiveContentMatch?
+    @State private var sensitiveSandboxTask: Task<Void, Never>?
     @State private var recordingAction: GlobalShortcutAction?
     @State private var recorderMonitor: Any?
+    @State private var recordingWindow: NSWindow?
     @State private var diagnosticsCopied: Bool = false
 
     var body: some View {
@@ -520,8 +568,27 @@ struct ShellSettingsView: View {
                 ZStack {
                     JadeWallpaper()
                         .ignoresSafeArea()
-                    settingsColumns
-                        .padding(12)
+                    VStack(spacing: 8) {
+                        if controller.isStorageDegraded {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(JadePalette.zipBottom)
+                                Text(controller.text("storage.fallback.memoryOnlyNotice"))
+                                    .font(JadeTypography.captionMedium)
+                                    .foregroundStyle(JadePalette.ink)
+                                    .lineLimit(2)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(JadePalette.zipTop.opacity(0.24))
+                            )
+                        }
+                        settingsColumns
+                    }
+                    .padding(12)
                 }
             } else {
                 settingsColumns
@@ -538,12 +605,28 @@ struct ShellSettingsView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
-            if (notification.object as? ShellWindow)?.kind == .settings {
+            guard let window = notification.object as? NSWindow else { return }
+            if let recordingWindow {
+                if window === recordingWindow {
+                    stopRecordingShortcut()
+                }
+            } else if let shellKind = (window as? ShellWindow)?.kind,
+                      shellKind == .settings || (!standaloneWindow && shellKind == .hub) {
+                stopRecordingShortcut()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
+            if let window = notification.object as? NSWindow,
+               window === recordingWindow {
                 stopRecordingShortcut()
             }
         }
         .onDisappear {
             stopRecordingShortcut()
+            appPickerScanTask?.cancel()
+            appPickerScanTask = nil
+            sensitiveSandboxTask?.cancel()
+            sensitiveSandboxTask = nil
         }
     }
 
@@ -761,8 +844,8 @@ struct ShellSettingsView: View {
 
                 HStack(alignment: .top, spacing: 8) {
                     VStack(spacing: 2) {
-                        JadeBrandMark().frame(width: 18, height: 10)
-                            .padding(.vertical, 3)
+                        JadeBrandMark().frame(width: 16, height: 16)
+                            .padding(.vertical, 2)
                         ForEach([JadeIconName.desk, .flow, .clipboard, .capture, .toolbox], id: \.self) { icon in
                             HStack(spacing: 4) {
                                 JadeIcon(name: icon, size: 7, style: .engraved, monochromeColor: JadePalette.deep)
@@ -916,12 +999,15 @@ struct ShellSettingsView: View {
                     isOn: Binding(
                         get: { controller.clipboardStore.isMemoryOnly },
                         set: { memoryOnly in
+                            guard !controller.isStorageDegraded else { return }
                             var updated = currentSettings
                             updated.clipboardPersistenceEnabled = !memoryOnly
                             controller.updateClipboardSettings(updated)
                         }
                     )
                 )
+                .disabled(controller.isStorageDegraded)
+                .opacity(controller.isStorageDegraded ? 0.55 : 1.0)
 
                 toggleCardRow(
                     title: controller.text("settings.clipboard.autoPaste"),
@@ -1229,9 +1315,21 @@ struct ShellSettingsView: View {
                         height: 34,
                         horizontalPadding: 11
                     ) {
-                        discoveredApps = InstalledAppScanner.discoverApps()
                         appPickerFilter = ""
+                        if discoveredApps.isEmpty {
+                            discoveredApps = InstalledAppScanner.discoverApps(includeApplicationsFolder: false)
+                        }
                         showingAppPicker.toggle()
+                        appPickerScanTask?.cancel()
+                        if showingAppPicker {
+                            appPickerScanTask = Task { @MainActor in
+                                let scanned = await InstalledAppScanner.discoverAppsAsync(includeApplicationsFolder: true)
+                                guard !Task.isCancelled else { return }
+                                discoveredApps = scanned
+                            }
+                        } else {
+                            appPickerScanTask = nil
+                        }
                     }
                     .jadePopover(isPresented: $showingAppPicker, edge: .bottom) {
                         excludedAppPickerPopover(currentSettings: currentSettings)
@@ -1340,11 +1438,7 @@ struct ShellSettingsView: View {
     private func sensitiveRegexSettingsCard(currentSettings: UserSettings) -> some View {
         let trimmedPattern = newSensitivePattern.trimmingCharacters(in: .whitespacesAndNewlines)
         let patternValid = trimmedPattern.isEmpty || ClipboardAdvancedMatcher.isValidRegex(trimmedPattern)
-        let activeFilter = SensitiveContentFilter(
-            isEnabled: currentSettings.sensitiveRegexFilterEnabled,
-            customPatterns: currentSettings.customSensitiveRegexPatterns
-        )
-        let sandboxMatch = sensitiveSandboxInput.isEmpty ? nil : activeFilter.match(in: sensitiveSandboxInput)
+        let sandboxMatch = sensitiveSandboxInput.isEmpty ? nil : sensitiveSandboxMatch
 
         return VStack(alignment: .leading, spacing: 10) {
             toggleCardRow(
@@ -1427,6 +1521,33 @@ struct ShellSettingsView: View {
         }
         .padding(14)
         .jadeSurface(.card, radius: 16)
+        .onChange(of: sensitiveSandboxInput) { _, _ in
+            scheduleSensitiveSandboxEvaluation()
+        }
+        .onChange(of: currentSettings.sensitiveRegexFilterEnabled) { _, _ in
+            scheduleSensitiveSandboxEvaluation()
+        }
+        .onChange(of: currentSettings.customSensitiveRegexPatterns) { _, _ in
+            scheduleSensitiveSandboxEvaluation()
+        }
+    }
+
+    private func scheduleSensitiveSandboxEvaluation() {
+        sensitiveSandboxTask?.cancel()
+        let input = sensitiveSandboxInput
+        guard !input.isEmpty else {
+            sensitiveSandboxMatch = nil
+            sensitiveSandboxTask = nil
+            return
+        }
+        let filter = controller.clipboardStore.broker.sensitiveFilter
+        sensitiveSandboxTask = Task { @MainActor in
+            let match = await Task.detached(priority: .userInitiated) {
+                filter.match(in: input)
+            }.value
+            guard !Task.isCancelled else { return }
+            sensitiveSandboxMatch = match
+        }
     }
 
     private var shortcutsTab: some View {
@@ -1621,7 +1742,7 @@ struct ShellSettingsView: View {
             ) {
                 Task {
                     let json = await controller.buildDiagnosticJSON()
-                    CaptureCoordinator.defaultTextPasteboardWrite(json)
+                    controller.writeSuppressedTextToPasteboard(json)
                     diagnosticsCopied = true
                     try? await Task.sleep(for: .seconds(1.5))
                     diagnosticsCopied = false
@@ -1700,7 +1821,8 @@ struct ShellSettingsView: View {
 
     private func startRecordingShortcut(for action: GlobalShortcutAction) {
         stopRecordingShortcut()
-        let activeWindow = NSApp?.keyWindow
+        guard let activeWindow = NSApp?.keyWindow else { return }
+        recordingWindow = activeWindow
         recordingAction = action
         recorderMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak activeWindow] event in
             guard let activeWindow, event.window === activeWindow, selectedTab == .shortcuts else { return event }
@@ -1725,6 +1847,7 @@ struct ShellSettingsView: View {
             NSEvent.removeMonitor(recorderMonitor)
             self.recorderMonitor = nil
         }
+        recordingWindow = nil
         recordingAction = nil
     }
 }

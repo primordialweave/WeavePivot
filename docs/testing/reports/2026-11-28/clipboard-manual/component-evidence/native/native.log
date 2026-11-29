@@ -1,0 +1,44 @@
+PASS MT-02 rich indexed
+PASS MT-02 offscreen native NSTextView RTF text/bold/color/link; inserted=true bold=true red=true
+PASS MT-10 default copy-only
+PASS MT-02 native receiver plain-only; no RTF/HTML representation
+PASS MT-02 original HTML + extracted plain sibling
+PASS MT-03 public.png bytes=29093 exact=true NSImage decoded 1080x360=true
+PASS MT-05 image metadata 1080 × 360 · PNG bytes=29093
+PASS MT-03 public.jpeg bytes=35025 exact=true NSImage decoded 1080x360=true
+PASS MT-05 image metadata 1080 × 360 · JPG bytes=35025
+PASS MT-03 public.heic bytes=13221 exact=true NSImage decoded 1080x360=true
+PASS MT-05 image metadata 1080 × 360 · HEIC bytes=13221
+PASS MT-03 public.tiff bytes=1166666 exact=true NSImage decoded 1080x360=true
+PASS MT-05 image metadata 1080 × 360 · TIFF bytes=1166666
+PASS MT-06 real Vision/SQLite search + copy 16.368s recognized=测试标题 4280 / WeavePivot 4280
+PASS MT-21 main store mist search hides 织枢 count=0
+PASS MT-21 main store mist search hides zs count=0
+PASS MT-21 main store mist search hides 4280 count=0
+sandbox_extension_consume failed: 1 (Operation not permitted)
+PASS MT-09 actual NSItemProvider URL + prepared QuickLook URL refer to original
+PASS MT-09 removal and preview cleanup preserved external bytes/inode/mtime
+PASS MT-04 concealed marker
+PASS MT-04 simulated Passwords source exclusion
+PASS MT-04 pause
+PASS MT-04 resume did not backfill
+PASS MT-04 capture after resume
+PASS MT-08 transformed output on named board
+PASS MT-13 pinyin zs
+PASS MT-13 pinyin zhishu
+PASS MT-13 anchored HEX count=1
+PASS MT-13 invalid regex nonfatal
+PASS MT-23 rejection for plan fixture API
+PASS MT-23 rejection for plan fixture PEM
+PASS MT-23 rejection for plan fixture custom
+PASS MT-23 ordinary control admitted
+PASS MT-23 simulated excluded source skipped
+PASS MT-24 image disabled
+PASS MT-12 alias persisted at edit
+PASS MT-12 reopened persistent SQLite, two tags, alias search
+PASS MT-01 known source com.apple.Safari resolves OS icon & friendly name, filters only that bundle ID
+PASS MT-01 known source com.apple.Notes resolves OS icon & friendly name, filters only that bundle ID
+PASS MT-01 known source com.apple.Terminal resolves OS icon & friendly name, filters only that bundle ID
+PASS MT-24 memory live
+PASS MT-24 fresh repository has no transient item, marker absent from isolated SQLite/WAL
+SUMMARY checks=42 passed=42 failed=0

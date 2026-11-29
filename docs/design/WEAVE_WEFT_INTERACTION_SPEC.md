@@ -1,6 +1,6 @@
 # 织枢 WeavePivot — 「金纬（Weave Weft）」流光金线悬带交互与视觉设计方案
 
-> **文档状态**：核心方向已拍板（2026-11-27 维护者定稿命名「金纬」与静默流光策略；落地前补登 `ADR-021`） · **版本**：V1.1 Approved Direction · **日期**：2026-11-27
+> **文档状态**：已定稿并落地实现（2026-11-27 拍板命名「金纬」与静默流光策略，`ADR-021` 已冻结，`CLP-12` ~ `CLP-17` 已全部合入主工程） · **版本**：V1.2 Implemented · **最后更新**：2026-11-29
 > **灵感来源与合规声明**：交互物理感与顶边悬挂模型借鉴开源项目 [alejandrobujan/tendedero](https://github.com/alejandrobujan/tendedero)（代码为 MIT 协议；其名称 Tendedero 与图标不在 MIT 授权范围内，织枢 100% 采用原创中文意象、自研液态青玉视觉与全新微内核实现）。
 > **进度追踪**：关联需求 `CLP-12` ~ `CLP-17`，见 [CLIPBOARD_ROADMAP_TRACKER.md](../product/CLIPBOARD_ROADMAP_TRACKER.md)。
 

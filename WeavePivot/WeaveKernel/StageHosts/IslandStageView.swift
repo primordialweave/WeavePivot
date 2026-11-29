@@ -61,8 +61,9 @@ struct IslandStageView: View {
                 canvasHeight: layout.panelFrame.height,
                 showSheen: state != .dormant,
                 showDormantGoldRim: state == .dormant && host.goldRimStyle != .hidden && !host.isWeftVisible,
-                goldShimmerPhase: host.goldShimmerPhase,
-                goldShimmerIntensity: host.goldShimmerIntensity,
+                useGPUAmbientGoldRim: host.usesGPUGoldRim,
+                goldRimAmbientActive: host.goldRimAmbientActive,
+                goldRimPulseToken: host.goldRimPulseToken,
                 reduceMotion: effectiveReduceMotion,
                 reduceTransparency: effectiveReduceTransparency,
                 accentColor: accentSpec.body,
@@ -95,6 +96,7 @@ struct IslandStageView: View {
                         )
                     )
                     .offset(x: layout.islandRect.minX, y: layout.islandRect.minY)
+                    .allowsHitTesting(!showLiveDormantWings && (state != .awake || host.context.isDragMagnetActive))
                     .transition(
                         effectiveReduceMotion
                             ? .opacity
@@ -113,6 +115,7 @@ struct IslandStageView: View {
         }
         .frame(width: layout.panelFrame.width, height: layout.panelFrame.height, alignment: .topLeading)
         .ignoresSafeArea()
+        .environment(\.jadeTooltipActiveAlways, true)
         .environment(\.jadeAccentMaterial, host.accentMaterial)
         .preferredColorScheme(.dark)
     }
@@ -805,10 +808,12 @@ struct IslandStageView: View {
                     .foregroundStyle(Color.white.opacity(0.94))
                     .lineLimit(1)
 
-                Text(item.subtitle)
-                    .font(.system(size: 9.5, weight: .regular).monospacedDigit())
-                    .foregroundStyle(Color.white.opacity(0.54))
-                    .lineLimit(1)
+                if !host.mistEnabled {
+                    Text(item.subtitle)
+                        .font(.system(size: 9.5, weight: .regular).monospacedDigit())
+                        .foregroundStyle(Color.white.opacity(0.54))
+                        .lineLimit(1)
+                }
             }
             .padding(8)
             .frame(maxWidth: .infinity, minHeight: 68, maxHeight: 68, alignment: .topLeading)
@@ -938,10 +943,12 @@ struct IslandStageView: View {
                         .frame(width: 11, height: 11)
                         .clipShape(RoundedRectangle(cornerRadius: 2.5, style: .continuous))
                 }
-                Text(item.subtitle)
-                    .font(.system(size: 9.5, weight: .regular).monospacedDigit())
-                    .foregroundStyle(Color.white.opacity(0.56))
-                    .lineLimit(1)
+                if !host.mistEnabled {
+                    Text(item.subtitle)
+                        .font(.system(size: 9.5, weight: .regular).monospacedDigit())
+                        .foregroundStyle(Color.white.opacity(0.56))
+                        .lineLimit(1)
+                }
             }
         }
         .padding(7)
@@ -1258,7 +1265,7 @@ struct IslandStageView: View {
                     style: .engraved,
                     monochromeColor: selected ? accentSpec.crown : Color.white.opacity(0.70)
                 )
-                Text(hit.isRedacted ? MistShieldMask.maskedSummary(for: hit.displayTitle) : hit.displayTitle)
+                Text(hit.isRedacted ? "\(hit.displayTitle) · \(MistShieldMask.fixedPlaceholder)" : hit.displayTitle)
                     .font(WeaveTypography.caption.font.weight(selected ? .medium : .regular))
                     .foregroundStyle(Color.white.opacity(0.94))
                     .lineLimit(1)

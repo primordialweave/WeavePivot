@@ -1,0 +1,12 @@
+before
+42d24cd4669b587b214bb7e0c90092de55e0f40d6dd973243e5c058421b329a0  fixtures/sample.pdf
+ea6bedb2931d5fb4a454116382c3e9f6a77e25050051924133a61defae4bee74  fixtures/sample.png
+4362fb7b7f7ea0127e6612cd4bc20b944128f2ce1b7ee0957174f40378ce6b57  fixtures/sample.txt
+after
+42d24cd4669b587b214bb7e0c90092de55e0f40d6dd973243e5c058421b329a0  fixtures/sample.pdf
+ea6bedb2931d5fb4a454116382c3e9f6a77e25050051924133a61defae4bee74  fixtures/sample.png
+4362fb7b7f7ea0127e6612cd4bc20b944128f2ce1b7ee0957174f40378ce6b57  fixtures/sample.txt
+Bytes at end
+sample.pdf 329
+sample.png 12671
+sample.txt 25

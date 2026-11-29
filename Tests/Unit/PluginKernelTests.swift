@@ -60,6 +60,55 @@ private final class StubPlugin: WeavePlugin, HubSidebarContributing, QuickComman
     enum StubError: Error { case simulatedBootFailure }
 }
 
+private actor BlockingTeardownPlugin: WeavePlugin {
+    let manifest = PluginManifest(
+        id: "builtin.blocking-teardown",
+        displayNameKey: "plugin.test.blockingTeardown",
+        version: "1.0.0",
+        minKernelVersion: "0.1.0",
+        tier: .builtInCore,
+        requiredCapabilities: [],
+        canDisable: true
+    )
+    private let teardownStarted: XCTestExpectation
+    private let overlappingActivation: XCTestExpectation
+    private var teardown: CheckedContinuation<Void, Never>?
+    private var released = false
+    private(set) var isRunning = false
+    private(set) var activationCount = 0
+
+    init(teardownStarted: XCTestExpectation, overlappingActivation: XCTestExpectation) {
+        self.teardownStarted = teardownStarted
+        self.overlappingActivation = overlappingActivation
+    }
+
+    func activate(context: PluginContext) async throws {
+        if teardown != nil {
+            overlappingActivation.fulfill()
+        }
+        activationCount += 1
+        isRunning = true
+    }
+
+    func deactivate() async {
+        await withCheckedContinuation { continuation in
+            if released {
+                continuation.resume()
+            } else {
+                teardown = continuation
+            }
+            teardownStarted.fulfill()
+        }
+        isRunning = false
+    }
+
+    func releaseTeardown() {
+        released = true
+        teardown?.resume()
+        teardown = nil
+    }
+}
+
 final class PluginKernelTests: XCTestCase {
     func testADR009UserSettingsDefaultsAndNonDestructiveAssetSemantics() {
         let settings = UserSettings.defaults
@@ -344,5 +393,31 @@ final class PluginKernelTests: XCTestCase {
         XCTAssertEqual(finalState, .disabled)
         // Must have called deactivate at least once to clean up the superseded activation.
         XCTAssertGreaterThanOrEqual(slow.deactivateCount, 1)
+    }
+
+    func testReenableWaitsForTheSamePluginsSuspendedTeardown() async throws {
+        let registry = PluginRegistry()
+        let teardownStarted = expectation(description: "The old instance entered teardown")
+        let overlappingActivation = expectation(description: "The same plugin activated before its teardown finished")
+        overlappingActivation.isInverted = true
+        let plugin = BlockingTeardownPlugin(teardownStarted: teardownStarted, overlappingActivation: overlappingActivation)
+        let id = plugin.manifest.id
+        try await registry.register(plugin)
+        try await registry.activate(id: id)
+
+        let disable = Task { try await registry.setEnabled(false, id: id) }
+        await fulfillment(of: [teardownStarted], timeout: 3)
+        let enable = Task { try await registry.setEnabled(true, id: id) }
+        await fulfillment(of: [overlappingActivation], timeout: 0.15)
+        await plugin.releaseTeardown()
+        try await disable.value
+        try await enable.value
+
+        let state = await registry.snapshot(id: id)?.state
+        let running = await plugin.isRunning
+        let activationCount = await plugin.activationCount
+        XCTAssertEqual(state, .active)
+        XCTAssertTrue(running)
+        XCTAssertEqual(activationCount, 2)
     }
 }

@@ -19,6 +19,51 @@ public enum AssetPayloadReadError: Error, Equatable, Sendable {
 
 /// Non-destructive kernel payload reader (`WeaveKernel` never depends on `Plugins/*`).
 public enum AssetPayloadReader {
+    struct Input: Sendable {
+        let asset: WeaveAsset
+        let repository: SQLiteAssetRepository
+        let scope: RetentionScope
+    }
+
+    static func workflowInputs(
+        selection: Set<UUID>?,
+        kind: AssetKind?,
+        limit: Int,
+        desk: SQLiteAssetRepository,
+        clipboard: SQLiteAssetRepository?,
+        scopes: [UUID: RetentionScope] = [:]
+    ) async throws -> [Input] {
+        guard let selection else {
+            return try await desk.query(AssetQuery(scope: .deskResident, kind: kind, limit: limit))
+                .map { Input(asset: $0, repository: desk, scope: .deskResident) }
+        }
+
+        var inputs: [Input] = []
+        for id in selection {
+            let requestedScope = scopes[id]
+            let deskAsset = requestedScope == .clipboardHistory ? nil : try await desk.asset(id: id, in: .deskResident)
+            let clipboardAsset = requestedScope == .deskResident ? nil : try await clipboard?.asset(id: id, in: .clipboardHistory)
+            // Legacy callers can omit scope when the ID identifies one record. Do not guess across repositories.
+            if deskAsset != nil, clipboardAsset != nil, let clipboard, clipboard !== desk { return [] }
+            let input: Input
+            if let asset = deskAsset {
+                input = Input(asset: asset, repository: desk, scope: .deskResident)
+            } else if let clipboard, let asset = clipboardAsset {
+                input = Input(asset: asset, repository: clipboard, scope: .clipboardHistory)
+            } else {
+                return []
+            }
+            if kind == nil || kind == input.asset.kind {
+                inputs.append(input)
+            }
+        }
+        return inputs.sorted {
+            if $0.asset.isPinned != $1.asset.isPinned { return $0.asset.isPinned }
+            if $0.asset.updatedAt != $1.asset.updatedAt { return $0.asset.updatedAt > $1.asset.updatedAt }
+            return $0.asset.id.uuidString < $1.asset.id.uuidString
+        }
+    }
+
     public static func resolveExternalURL(bookmarkData: Data, lastKnownPath: String) -> URL? {
         if !bookmarkData.isEmpty {
             var isStale = false
@@ -36,14 +81,25 @@ public enum AssetPayloadReader {
     }
 
     public static func readData(for asset: WeaveAsset, repository: SQLiteAssetRepository) async throws -> (data: Data, filename: String) {
+        try await readData(for: asset, repository: repository, zipBudget: nil)
+    }
+
+    static func readData(
+        for asset: WeaveAsset, repository: SQLiteAssetRepository, zipBudget: ZipInputBudget?
+    ) async throws -> (data: Data, filename: String) {
         switch asset.payloadLocation {
         case .inlineText(let text):
+            try zipBudget?.checkAdding(UInt64(text.utf8.count))
             let stem = sanitizeFilename(asset.defaultDisplayTitle, fallback: "note")
             return (Data(text.utf8), "\(stem).txt")
 
         case .managedBlob(let blobID, let fileExtension):
+            if asset.byteCount > 0 {
+                try zipBudget?.checkAdding(UInt64(asset.byteCount))
+            }
             let cleanExt = ManagedBlobStore.sanitizeExtension(fileExtension)
             let data = try await repository.readManagedBlob(id: blobID, fileExtension: cleanExt)
+            try zipBudget?.checkAdding(UInt64(data.count))
             return (data, "\(blobID.uuidString).\(cleanExt)")
 
         case .externalReference(let bookmarkData, let lastKnownPath):
@@ -53,7 +109,11 @@ public enum AssetPayloadReader {
             guard case .success(let safeURL) = PathSafetyGuard.validateIncomingFileURL(resolved) else {
                 throw AssetPayloadReadError.unsafePath
             }
-            let data = try Data(contentsOf: safeURL)
+            let data = if let zipBudget {
+                try SafeZipArchiveService.readArchiveInput(at: safeURL, budget: zipBudget)
+            } else {
+                try Data(contentsOf: safeURL)
+            }
             let name = sanitizeFilename(safeURL.lastPathComponent, fallback: "file")
             return (data, name)
         }
@@ -90,6 +150,8 @@ public final class FlowPresetRunner {
     public private(set) var tasks: [TaskRecord] = []
     public private(set) var lastErrorMessage: String?
 
+    @ObservationIgnored private var stagedScope: RetentionScope?
+    @ObservationIgnored var clipboardInputRepository: (@MainActor () -> SQLiteAssetRepository?)?
     @ObservationIgnored public private(set) var repository: SQLiteAssetRepository
     @ObservationIgnored public let taskEngine: TaskEngine
     @ObservationIgnored public let ocrService: any TextRecognizing
@@ -151,11 +213,16 @@ public final class FlowPresetRunner {
     }
 
     public func stageAssets(_ ids: Set<UUID>) {
+        stageAssets(ids, from: nil)
+    }
+
+    func stageAssets(_ ids: Set<UUID>, from scope: RetentionScope?) {
         stagedAssetIDs = ids
+        stagedScope = scope
     }
 
     public func clearStagedAssets() {
-        stagedAssetIDs.removeAll()
+        stageAssets([])
     }
 
     @discardableResult
@@ -180,15 +247,15 @@ public final class FlowPresetRunner {
         let repo = repository
         let ocr = ocrService
 
+        let hasSelection = !stagedAssetIDs.isEmpty
         var sourceImage = explicitImage
         var sourceIDs: [UUID] = []
-        if sourceImage == nil {
-            if let asset = try? await resolveCandidateImageAsset(in: repo) {
-                sourceIDs = [asset.id]
-                sourceImage = try? await AssetPayloadReader.loadCGImage(for: asset, repository: repo)
-            }
+        if sourceImage == nil,
+           let input = await resolveTargetAssets(kind: .image, explicitIDs: nil, in: repo, limit: 200).first {
+            sourceIDs = [input.asset.id]
+            sourceImage = try? await AssetPayloadReader.loadCGImage(for: input.asset, repository: input.repository)
         }
-        if sourceImage == nil {
+        if sourceImage == nil && !hasSelection {
             sourceImage = await onRequestImageForOCR?()
         }
         guard let image = sourceImage else {
@@ -271,17 +338,18 @@ public final class FlowPresetRunner {
 
         var produced: [WeaveAsset] = []
         let taskID = await taskEngine.run(
-            TaskSubmission(kind: FlowPresetID.batchConvertImages.rawValue, inputAssetIDs: targets.map(\.id), isCancellable: true)
+            TaskSubmission(kind: FlowPresetID.batchConvertImages.rawValue, inputAssetIDs: targets.map(\.asset.id), isCancellable: true)
         ) { _, reportProgress in
             var localAssets: [WeaveAsset] = []
             let total = Double(targets.count)
-            for (index, sourceAsset) in targets.enumerated() {
+            for (index, input) in targets.enumerated() {
+                let sourceAsset = input.asset
                 try Task.checkCancellation()
-                let (rawData, filename) = try await AssetPayloadReader.readData(for: sourceAsset, repository: repo)
+                let (rawData, filename) = try await AssetPayloadReader.readData(for: sourceAsset, repository: input.repository)
                 let converted = try converter.convert(imageData: rawData, sourceName: filename, options: options)
                 let blobID = UUID()
                 let ext = converted.format.fileExtension
-                let digest = try await repo.storeManagedBlob(id: blobID, data: converted.data, fileExtension: ext)
+                let digest = ManagedBlobStore.sha256Hex(of: converted.data)
                 let now = Date()
                 let outAsset = WeaveAsset(
                     id: UUID(),
@@ -297,12 +365,10 @@ public final class FlowPresetRunner {
                     updatedAt: now
                 )
                 let title = "\(converted.pixelWidth) × \(converted.pixelHeight) \(converted.format.displayName)"
-                let stored = try await repo.upsert(
-                    outAsset,
-                    title: title,
-                    searchText: "\(converted.suggestedFilename) \(title)"
-                )
-                localAssets.append(stored)
+                let stored = try await repo.publishManagedAssets([
+                    .init(asset: outAsset, title: title, searchText: "\(converted.suggestedFilename) \(title)", blobData: converted.data)
+                ])
+                localAssets.append(contentsOf: stored)
                 await reportProgress(Double(index + 1) / total)
             }
             await MainActor.run {
@@ -341,20 +407,26 @@ public final class FlowPresetRunner {
 
         var producedAsset: WeaveAsset?
         let taskID = await taskEngine.run(
-            TaskSubmission(kind: FlowPresetID.bundleArchiveZip.rawValue, inputAssetIDs: targets.map(\.id), isCancellable: true)
+            TaskSubmission(kind: FlowPresetID.bundleArchiveZip.rawValue, inputAssetIDs: targets.map(\.asset.id), isCancellable: true)
         ) { _, reportProgress in
             var entries: [ArchiveInputEntry] = []
+            var budget = ZipInputBudget()
+            try budget.checkEntryCount(targets.count)
             let total = Double(targets.count)
-            for (index, asset) in targets.enumerated() {
+            for (index, input) in targets.enumerated() {
+                let asset = input.asset
                 try Task.checkCancellation()
-                let (data, filename) = try await AssetPayloadReader.readData(for: asset, repository: repo)
+                let (data, filename) = try await AssetPayloadReader.readData(
+                    for: asset, repository: input.repository, zipBudget: budget
+                )
+                try budget.add(UInt64(data.count))
                 entries.append(ArchiveInputEntry(relativePath: filename, data: data))
                 await reportProgress(0.75 * Double(index + 1) / total)
             }
 
             let zipData = try zipper.createArchive(entries: entries)
             let blobID = UUID()
-            let digest = try await repo.storeManagedBlob(id: blobID, data: zipData, fileExtension: "zip")
+            let digest = ManagedBlobStore.sha256Hex(of: zipData)
             let now = Date()
             let cleanStem = archiveBaseName.trimmingCharacters(in: .whitespacesAndNewlines)
             let title = (cleanStem.isEmpty ? "WeavePivot-Bundle" : cleanStem) + ".zip"
@@ -371,16 +443,14 @@ public final class FlowPresetRunner {
                 createdAt: now,
                 updatedAt: now
             )
-            let stored = try await repo.upsert(
-                zipAsset,
-                title: title,
-                searchText: "\(title) zip archive bundle"
-            )
+            let stored = try await repo.publishManagedAssets([
+                .init(asset: zipAsset, title: title, searchText: "\(title) zip archive bundle", blobData: zipData)
+            ])
             await MainActor.run {
-                producedAsset = stored
+                producedAsset = stored.first
             }
             await reportProgress(1.0)
-            return [stored.id]
+            return stored.map(\.id)
         }
 
         await taskEngine.awaitCompletion(id: taskID)
@@ -396,32 +466,27 @@ public final class FlowPresetRunner {
 
     // MARK: - Candidate Resolution
 
-    private func resolveCandidateImageAsset(in repo: SQLiteAssetRepository) async throws -> WeaveAsset? {
-        let fetched = try await repo.query(AssetQuery(scope: .deskResident, kind: .image, limit: 200))
-        if !stagedAssetIDs.isEmpty,
-           let staged = fetched.first(where: { stagedAssetIDs.contains($0.id) }) {
-            return staged
-        }
-        return fetched.first
-    }
-
     private func resolveTargetAssets(
         kind: AssetKind?,
         explicitIDs: [UUID]?,
-        in repo: SQLiteAssetRepository
-    ) async -> [WeaveAsset] {
-        guard let fetched = try? await repo.query(AssetQuery(scope: .deskResident, kind: kind, limit: 500)) else {
-            return []
-        }
-        if let explicitIDs {
-            let wanted = Set(explicitIDs)
-            return fetched.filter { wanted.contains($0.id) }
-        }
-        if !stagedAssetIDs.isEmpty {
-            let stagedMatches = fetched.filter { stagedAssetIDs.contains($0.id) }
-            if !stagedMatches.isEmpty { return stagedMatches }
-        }
-        return fetched
+        in repo: SQLiteAssetRepository,
+        limit: Int = 500
+    ) async -> [AssetPayloadReader.Input] {
+        let selection = explicitIDs.map(Set.init) ?? (stagedAssetIDs.isEmpty ? nil : stagedAssetIDs)
+        let scopes = explicitIDs == nil ? Self.scopes(for: stagedAssetIDs, from: stagedScope) : [:]
+        return (try? await AssetPayloadReader.workflowInputs(
+            selection: selection,
+            kind: kind,
+            limit: limit,
+            desk: repo,
+            clipboard: clipboardInputRepository?(),
+            scopes: scopes
+        )) ?? []
+    }
+
+    static func scopes(for ids: Set<UUID>, from scope: RetentionScope?) -> [UUID: RetentionScope] {
+        guard let scope else { return [:] }
+        return Dictionary(uniqueKeysWithValues: ids.map { ($0, scope) })
     }
 }
 

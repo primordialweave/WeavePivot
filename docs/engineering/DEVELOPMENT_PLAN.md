@@ -1,7 +1,7 @@
 # 织枢 WeavePivot — 研发里程碑与迭代实施计划 V2.0 正式定稿
 
-> **文档版本**：V2.0 正式定稿 · **最后更新**：2026-11-18 · **目标平台**：macOS 26.0+（Swift 6 + SwiftUI + AppKit + Liquid Glass）
-> **状态校准**：消除旧版计划中「缺少 DECISIONS 与测试计划」的前后矛盾描述；当前 M0 壳层基线已打通，M1 三大隔离 PoC 已完成核心自动化验证，项目正处于 **「首轮文档定稿完成 → 第二轮独立界面原型完善 → M2–M5 正式工程推进」** 的关键节点。
+> **文档版本**：V2.1 正式定稿 · **最后更新**：2026-11-29 · **目标平台**：macOS 26.0+（Swift 6 + SwiftUI + AppKit + Liquid Glass）
+> **状态校准**：M0–M8 全部核心工程模块、剪贴板与织岛「金纬」24/24、青玉组件图鉴与 Brand V3 品牌资产升级均已落地并通过 213/213 单元测试与 56/56 冒烟校验；项目当前处于 **「实机手工回归缺陷收口 → VoiceOver/Instruments/多机型验收 → Developer ID 签名与 Apple 公证发布」** 阶段。
 
 ---
 
@@ -58,15 +58,13 @@ flowchart LR
 
 ---
 
-## 4. 近期十项标准推进序列（Next Actionable Sequence）
+## 4. 当前收口与下一阶段推进序列（V1.0 实机收尾 → V1.x）
 
-1. 完成第二轮模块化高保真原型细化（`PROTO-ISL-01/02`、`PROTO-DESK-01`、`PROTO-CLIP-01`、`PROTO-CAP-01`、`PROTO-SET-01`）。
-2. 将根工程 `WeavePivot.xcodeproj` 部署目标升级至 `macOS 26.0`，接入品牌 V2 `AppIcon` 与 `20×18 pt` 菜单栏模板图标。
-3. 构建 `WeavePivot/DesignSystem/`：落地液态青玉双色令牌、字阶、动效令牌、`WeaveIcons` 及首批基础组件。
-4. 实现全局快捷键管理与冲突检测服务（`CORE-02`）。
-5. 建立 `WeavePluginKit/` 最小契约与 `PluginRegistry`，晋升并重构织岛正式模块（`WeaveKernel/StageHosts/` 与 `DesignSystem/Components/`）：整合 `NotchRestingShape` 像素级贴合、无刘海液态玻璃胶囊降级与六态正交状态机。
-6. 构建 `WeavePluginKit/` 素材模型与 `WeaveKernel/Storage/` 存储底座（数据库索引 + UUID 安全 Blob 池 + ADR-009 保留配额与仅内存模式）。
-7. 晋升并重构剪贴板模块（`Plugins/ClipboardPlugin/`）：补齐多表示容错回退、敏感标记拦截、暂停/排除应用与快取面板。
-8. 晋升并重构区域截图模块（`Plugins/CapturePlugin/`）：完成多屏精确框选、液态玻璃预览条与屏幕录制权限恢复闭环。
-9. 实现织台主工作区（`Plugins/DeskPlugin/`）与主窗口统一液态玻璃侧栏，打通 `NSItemProvider` 跨应用拖入拖出。
-10. 执行 M5 全量真机回归、能耗剖析、Developer ID 签名与 Apple 公证，发布 **织枢 V0.1 Beta**。
+> 注：原 M1.5–M8 工程实现十项序列已全部落地（详见 [EXECUTION_CHECKLIST.md](EXECUTION_CHECKLIST.md)）。当前优先级聚焦以下实机验证与发布收口项：
+
+1. **剪贴板与金纬实机回归清零**：对照 [CLIPBOARD_MANUAL_TEST_PLAN.md](../testing/CLIPBOARD_MANUAL_TEST_PLAN.md) 与 [2026-11-28 实机报告](../testing/reports/2026-11-28/clipboard-manual/REPORT.md)，修复已定位的实机未通过与部分验证条目并复测。
+2. **织岛真机体验闭环**：对照 [ISLAND_MANUAL_TEST_PLAN.md](../testing/ISLAND_MANUAL_TEST_PLAN.md) 与 [2026-11-28 织岛验收报告](../testing/reports/2026-11-28/island-manual/REPORT.md)，完成实体刘海贴合观感、触控板惯性、跨应用物理拖放与多显示器/全屏回归。
+3. **青玉组件业务页推广**：经维护者确认后，将 [COMPONENT_EXPANSION_PROPOSAL.md](../design/COMPONENT_EXPANSION_PROPOSAL.md) 已在图鉴验收的共享组件渐进替换到剪贴板、织台、截图、织流与设置业务页。
+4. **全量无障碍与性能实测**：在实机上执行人工 VoiceOver 朗读、系统级「降低透明度 / 减少动态效果 / 增加对比度」切换、Instruments 功耗内存剖析，以及 macOS 26.0 与 Intel 机型矩阵验证。
+5. **Developer ID 签名与 Apple 公证分发（`DIST-01`）**：按 [RELEASE_DISTRIBUTION.md](RELEASE_DISTRIBUTION.md) 在维护者构建机执行正式签名、公证、装订与 `spctl --assess` 验收。
+6. **V1.x 远期评估项**：仅在独立 `poc/dock-preview/` 实证可行后评估 `DOCK-01`；按 ADR-016 推进 `EXT-01`（ExtensionKit / JavaScriptCore 外部扩展宿主桥）。

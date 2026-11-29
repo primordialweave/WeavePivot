@@ -1,0 +1,17 @@
+FAIL MT-06 automatic image OCR query at 2.108s
+PASS MT-06 automatic OCR result available by 15.422s
+PASS MT-13 native row title query=织枢 returned=true highlighted-runs=1
+FAIL MT-13 native row title query=zs returned=true highlighted-runs=0
+FAIL MT-13 native row title query=zhishu returned=true highlighted-runs=0
+FAIL MT-23 AS-WRITTEN two literal backslashes blocked custom fixture
+PASS MT-22 captured three into FIFO
+PASS MT-22 FIFO actual pasteboard sequence 第一项,第二项,第三项
+PASS MT-22 LIFO skip actual pasteboard sequence 第二项,第一项,第三项
+PASS MT-11 merge separator "\n"
+PASS MT-11 merge separator ","
+PASS MT-11 merge separator " "
+PASS MT-11 merge separator " | "
+PASS MT-11 batch promotes all three
+PASS MT-25 actual DispatchSource events=2 duplicate content history rows=1 original bytes preserved=true
+PASS MT-25 stopped watcher saw no third screenshot
+SUMMARY checks=16 passed=12 failed=4

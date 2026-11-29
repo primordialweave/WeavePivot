@@ -21,6 +21,14 @@ public actor ManagedBlobStore {
         case memoryOnly
     }
 
+    struct OwnershipLease: Sendable {
+        fileprivate let descriptor: Int32
+
+        func release() {
+            Darwin.close(descriptor)
+        }
+    }
+
     private struct MemoryBlob {
         let filename: String
         let data: Data
@@ -46,6 +54,12 @@ public actor ManagedBlobStore {
         }
     }
 
+    /// Non-throwing initializer for pure in-memory fallback storage.
+    public init(memoryOnlyWithMaxPayloadBytes maxPayloadBytes: Int = Int(UserSettings.defaultManagedBlobSoftLimitBytes)) {
+        self.mode = .memoryOnly
+        self.maxPayloadBytes = max(1, maxPayloadBytes)
+    }
+
     deinit {
         if directoryFD >= 0 {
             Darwin.close(directoryFD)
@@ -66,6 +80,39 @@ public actor ManagedBlobStore {
 
     public static func sha256Hex(of data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Locks this Blob directory across repository instances and processes. Use a separate open
+    /// file description for each acquisition so two tasks sharing the same actor still contend.
+    func acquireOwnershipLease() async throws -> OwnershipLease? {
+        guard case .persistent = mode else { return nil }
+        guard directoryFD >= 0 else { throw ManagedBlobStoreError.invalidRoot }
+        let descriptor = openat(directoryFD, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { throw ManagedBlobStoreError.posix(errno) }
+        var acquired = false
+        defer {
+            if !acquired { Darwin.close(descriptor) }
+        }
+
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(10)
+        while true {
+            try Task.checkCancellation()
+            if flock(descriptor, LOCK_EX | LOCK_NB) == 0 {
+                acquired = true
+                return OwnershipLease(descriptor: descriptor)
+            }
+            switch errno {
+            case EINTR:
+                continue
+            case EWOULDBLOCK:
+                let now = clock.now
+                guard now < deadline else { throw ManagedBlobStoreError.posix(ETIMEDOUT) }
+                try await clock.sleep(until: min(deadline, now + .milliseconds(25)))
+            default:
+                throw ManagedBlobStoreError.posix(errno)
+            }
+        }
     }
 
     public func writeBlob(id: UUID, data: Data, fileExtension: String) throws -> String {
@@ -125,15 +172,23 @@ public actor ManagedBlobStore {
             memoryBlobs.removeAll()
         case .persistent:
             guard directoryFD >= 0 else { throw ManagedBlobStoreError.invalidRoot }
+            var firstError: (any Error)?
             for name in try Self.listEntries(directoryFD) {
-                guard let parsed = Self.parseGeneratedName(name) else {
-                    throw ManagedBlobStoreError.notOwned
+                guard Self.parseGeneratedName(name) != nil else {
+                    if firstError == nil { firstError = ManagedBlobStoreError.notOwned }
+                    continue
                 }
-                _ = parsed
-                try Self.requireRegularFile(name, directoryFD: directoryFD)
-                guard unlinkat(directoryFD, name, 0) == 0 else {
-                    throw ManagedBlobStoreError.posix(errno)
+                do {
+                    try Self.requireRegularFile(name, directoryFD: directoryFD)
+                    guard unlinkat(directoryFD, name, 0) == 0 else {
+                        throw ManagedBlobStoreError.posix(errno)
+                    }
+                } catch {
+                    if firstError == nil { firstError = error }
                 }
+            }
+            if let firstError {
+                throw firstError
             }
         }
     }
@@ -198,20 +253,27 @@ public actor ManagedBlobStore {
                 attributes: [.posixPermissions: 0o700]
             )
         }
-        let fd = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        let fd = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw ManagedBlobStoreError.invalidRoot }
         guard fstat(fd, &info) == 0,
               (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
-              info.st_uid == getuid(),
-              (info.st_mode & 0o077) == 0 else {
+              info.st_uid == getuid() else {
             Darwin.close(fd)
             throw ManagedBlobStoreError.invalidRoot
+        }
+        if (info.st_mode & 0o077) != 0 {
+            guard fchmod(fd, mode_t(0o700)) == 0,
+                  fstat(fd, &info) == 0,
+                  (info.st_mode & 0o077) == 0 else {
+                Darwin.close(fd)
+                throw ManagedBlobStoreError.invalidRoot
+            }
         }
         return fd
     }
 
     private static func listEntries(_ directoryFD: Int32) throws -> [String] {
-        let fd = openat(directoryFD, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        let fd = openat(directoryFD, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw ManagedBlobStoreError.posix(errno) }
         guard let stream = fdopendir(fd) else {
             Darwin.close(fd)
@@ -267,7 +329,7 @@ public actor ManagedBlobStore {
             throw ManagedBlobStoreError.posix(errno)
         }
         try requireRegularFile(name, directoryFD: directoryFD)
-        let fd = openat(directoryFD, name, O_RDONLY | O_NOFOLLOW)
+        let fd = openat(directoryFD, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw ManagedBlobStoreError.posix(errno) }
         defer { Darwin.close(fd) }
 
@@ -305,7 +367,7 @@ public actor ManagedBlobStore {
         }
 
         let pending = UUID().uuidString + ".pending"
-        let fd = openat(directoryFD, pending, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o600))
+        let fd = openat(directoryFD, pending, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
         guard fd >= 0 else { throw ManagedBlobStoreError.posix(errno) }
         defer {
             Darwin.close(fd)
@@ -329,6 +391,9 @@ public actor ManagedBlobStore {
 
         guard fsync(fd) == 0 else { throw ManagedBlobStoreError.posix(errno) }
         guard renameat(directoryFD, pending, directoryFD, name) == 0 else {
+            throw ManagedBlobStoreError.posix(errno)
+        }
+        if fsync(directoryFD) != 0 && errno != EINVAL && errno != ENOTSUP {
             throw ManagedBlobStoreError.posix(errno)
         }
     }

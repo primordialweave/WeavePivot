@@ -44,8 +44,21 @@ public struct DragApproachDetector: Sendable, Equatable {
     public private(set) var baselineChangeCount: Int?
     private var lastCountWhileUp: Int?
     private var classifiedAtChangeCount: Int?
+    private var latchedMouseDownBaseline: Int?
 
     public init() {}
+
+    /// Latches the drag pasteboard's `changeCount` synchronously on `.leftMouseDown`
+    /// so an 8 Hz idle poll cannot miss a quick prior click or pre-drag baseline (`ISL-MT-13`).
+    public mutating func noteMouseDown(pasteboardChangeCount: Int) {
+        latchedMouseDownBaseline = pasteboardChangeCount
+        // Every physical `.leftMouseDown` begins a fresh press even if an 8 Hz idle tick
+        // missed the preceding `.leftMouseUp`.
+        baselineChangeCount = pasteboardChangeCount
+        phase = .pressed
+        isNear = false
+        classifiedAtChangeCount = nil
+    }
 
     public mutating func process(
         _ sample: DragSample,
@@ -65,6 +78,7 @@ public struct DragApproachDetector: Sendable, Equatable {
             isNear = false
             baselineChangeCount = nil
             classifiedAtChangeCount = nil
+            latchedMouseDownBaseline = nil
             lastCountWhileUp = sample.pasteboardChangeCount
             return signals
         }
@@ -74,7 +88,7 @@ public struct DragApproachDetector: Sendable, Equatable {
         }
 
         if phase == .idle {
-            baselineChangeCount = lastCountWhileUp ?? sample.pasteboardChangeCount
+            baselineChangeCount = latchedMouseDownBaseline ?? lastCountWhileUp ?? sample.pasteboardChangeCount
             phase = .pressed
         }
 

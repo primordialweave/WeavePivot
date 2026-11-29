@@ -113,8 +113,12 @@ final class DesignSystemComponentsTests: XCTestCase {
             isSelected: true,
             mistEnabled: true
         )
+        XCTAssertEqual(tile.visibleTitle(isPeeking: false), MistShieldMask.fixedPlaceholder)
+        XCTAssertEqual(tile.visibleTitle(isPeeking: true), "Snippet")
         XCTAssertEqual(tile.visibleSummary(isPeeking: false), MistShieldMask.fixedPlaceholder)
         XCTAssertEqual(tile.visibleSummary(isPeeking: true), "top-secret-password-value")
+        XCTAssertEqual(tile.visibleMetadata(isPeeking: false), MistShieldMask.fixedPlaceholder)
+        XCTAssertEqual(tile.visibleMetadata(isPeeking: true), "25 chars")
         XCTAssertEqual(tile.systemIcon, .clipboardPaste)
 
         let clip = ClipRowModel(
@@ -127,6 +131,8 @@ final class DesignSystemComponentsTests: XCTestCase {
         )
         XCTAssertEqual(clip.visibleSummary(isPeeking: false), MistShieldMask.fixedPlaceholder)
         XCTAssertEqual(clip.visibleSummary(isPeeking: true), "https://example.com/private")
+        XCTAssertEqual(clip.visibleSizeText(isPeeking: false), MistShieldMask.fixedPlaceholder)
+        XCTAssertEqual(clip.visibleSizeText(isPeeking: true), "27 B")
 
         let undetermined = PermissionExplainerModel(
             permissionTitle: "Screen Recording",

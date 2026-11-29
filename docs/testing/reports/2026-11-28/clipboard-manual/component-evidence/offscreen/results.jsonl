@@ -1,0 +1,49 @@
+{"motion":false,"scope":"unordered windows; NSEvent delivered only to their methods; no system event posting","screens":[{"safeTop":32,"size":"(1512.0, 982.0)"}],"transparency":false}
+{"check":"MT-15 nonactivating unordered panel","detail":"","ok":true}
+{"height":416,"ordered":false,"raster":"weft-before-scroll","width":2880}
+{"check":"MT-15 transparent probe x24 y75","detail":"alpha 0.0; ignoresMouseEvents false","ok":false}
+{"check":"MT-15 transparent probe x100 y75","detail":"alpha 0.0; ignoresMouseEvents false","ok":false}
+{"check":"MT-15 transparent probe x1420 y75","detail":"alpha 0.0; ignoresMouseEvents true","ok":true}
+{"check":"MT-16 ordered ten including two pinned","detail":"","ok":true}
+{"check":"MT-16 horizontal NSEvent reaches original NSPanel","detail":"delta 295.0","ok":true}
+{"height":416,"ordered":false,"raster":"weft-after-scroll","width":2880}
+{"height":416,"ordered":false,"raster":"weft-two-selected","width":2880}
+{"check":"MT-17 two selected and cmd-C through native key handler","detail":"","ok":true}
+{"check":"MT-17 hovered Space dispatch","detail":"","ok":true}
+{"check":"MT-17 hovered Backspace hides external card preserving bytes","detail":"","ok":true}
+{"check":"MT-17 cmd-Z restores external card and bytes","detail":"","ok":true}
+{"check":"MT-18 named pasteboard URL, actual NSView dragEntered/performDragOperation, synthetic external sender","detail":"","ok":true}
+{"check":"MT-15 transparent bottom-center ignores mouse events","detail":"","ok":true}
+{"observation":"sampled rendered card after scroll","panelAccepts":true}
+{"check":"MT-15 exit debounce","detail":"elapsed 253 ms","ok":true}
+{"check":"MT-17 long-press text routes to populated editor","detail":"","ok":true}
+{"check":"MT-17 inline editor commit","detail":"","ok":true}
+{"check":"MT-17 long-press image dispatch and feedback","detail":"","ok":true}
+{"check":"MT-17 normal/option callback and feedback","detail":"","ok":true}
+{"check":"MT-17 double-click text invokes hub and collapses","detail":"","ok":true}
+{"check":"MT-19 inline match for 织枢","detail":"","ok":true}
+{"check":"MT-19 search key through NSPanel 织枢","detail":"","ok":true}
+{"check":"MT-19 inline match for zs","detail":"","ok":true}
+{"check":"MT-19 search key through NSPanel zs","detail":"","ok":true}
+{"check":"MT-19 inline match for 4280","detail":"","ok":true}
+{"height":512,"ordered":false,"raster":"weft-ocr-search","width":2880}
+{"height":512,"ordered":false,"raster":"weft-ocr-filter-on-mount","width":2880}
+{"check":"MT-19 search key through NSPanel 4280","detail":"","ok":true}
+{"check":"MT-19 cmd 1 through 9 produce correct ranked callbacks","detail":"count 9","ok":true}
+{"check":"MT-19 first Escape clears query","detail":"","ok":true}
+{"check":"MT-19 second Escape closes","detail":"","ok":true}
+{"check":"MT-21 masked search 织枢","detail":"","ok":true}
+{"check":"MT-21 masked search zs","detail":"","ok":true}
+{"check":"MT-21 masked search 4280","detail":"","ok":true}
+{"height":512,"ordered":false,"raster":"weft-mist","width":2880}
+{"check":"MT-20 two unordered real pinned panels and two ghost IDs","detail":"","ok":true}
+{"height":416,"ordered":false,"raster":"weft-pinned-ghost","width":2880}
+{"height":276,"ordered":false,"raster":"pinned-text","width":640}
+{"height":240,"ordered":false,"raster":"pinned-image","width":360}
+{"check":"MT-20 image scroll wheel changes opacity","detail":"1.0 -> 0.64","ok":true}
+{"check":"MT-20 Escape closes both panels and clears ghost IDs","detail":"","ok":true}
+{"height":32,"layout":"notch","midX":294,"mode":"notchFused","top":982,"visibleTop":950,"width":184}
+{"height":28,"layout":"external","midX":294,"mode":"detachedCapsule","top":1048,"visibleTop":1056,"width":120}
+{"check":"MT-26 synthetic no-notch screen falls back below menu bar","detail":"","ok":true}
+{"check":"No visible probe-owned windows at completion","detail":"","ok":true}
+{"failed":2,"passed":33,"total":35}

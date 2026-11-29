@@ -207,7 +207,10 @@ final class JadeTooltipPresenter {
     private var pendingTask: Task<Void, Never>?
     private var lastDismissedAt: Date?
     private var localEventMonitor: Any?
-    private var resignObserver: NSObjectProtocol?
+    private var globalEventMonitor: Any?
+    private var globalMouseMovedMonitor: Any?
+    private var windowObservers: [NSObjectProtocol] = []
+    private var ignoresMouseEventsObservation: NSKeyValueObservation?
     private(set) var isVisible = false
 
     private init() {}
@@ -235,7 +238,15 @@ final class JadeTooltipPresenter {
                   self.activeToken == token,
                   let anchorView,
                   let hostWindow = anchorView.window,
-                  hostWindow.isVisible else {
+                  hostWindow.isVisible,
+                  !hostWindow.ignoresMouseEvents,
+                  hostWindow.occlusionState.contains(.visible),
+                  !anchorView.visibleRect.isEmpty else {
+                return
+            }
+            let anchorInWindow = anchorView.convert(anchorView.visibleRect, to: nil)
+            let anchorInScreen = hostWindow.convertToScreen(anchorInWindow)
+            guard anchorInScreen.contains(NSEvent.mouseLocation) else {
                 return
             }
             self.present(from: anchorView, in: hostWindow, content: content, accentMaterial: accentMaterial)
@@ -332,7 +343,7 @@ final class JadeTooltipPresenter {
         }
 
         isVisible = true
-        installMonitors(for: hostWindow)
+        installMonitors(for: hostWindow, anchorScreenRect: anchorInScreen)
     }
 
     private func ensurePanel() -> NSPanel {
@@ -347,14 +358,16 @@ final class JadeTooltipPresenter {
         created.backgroundColor = .clear
         created.hasShadow = false
         created.ignoresMouseEvents = true
-        created.hidesOnDeactivate = true
+        // Keep tooltips visible above `.nonactivatingPanel` hosts (Weave Island, Golden Weft, JadePin)
+        // when `NSApp.isActive == false`; regular windows still dismiss via `didResignActiveNotification`.
+        created.hidesOnDeactivate = false
         created.level = .statusBar
         created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         panel = created
         return created
     }
 
-    private func installMonitors(for hostWindow: NSWindow) {
+    private func installMonitors(for hostWindow: NSWindow, anchorScreenRect: CGRect) {
         removeMonitors()
         localEventMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown]
@@ -362,14 +375,113 @@ final class JadeTooltipPresenter {
             self?.hideImmediate()
             return event
         }
-        resignObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didResignKeyNotification,
-            object: hostWindow,
-            queue: .main
+        globalEventMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.hideImmediate()
             }
+        }
+        if hostWindow.styleMask.contains(.nonactivatingPanel) {
+            let expandedAnchor = anchorScreenRect.insetBy(dx: -4, dy: -4)
+            globalMouseMovedMonitor = NSEvent.addGlobalMonitorForEvents(
+                matching: [.mouseMoved]
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.isVisible else { return }
+                    if !expandedAnchor.contains(NSEvent.mouseLocation) {
+                        self.hideImmediate()
+                    }
+                }
+            }
+            ignoresMouseEventsObservation = hostWindow.observe(\.ignoresMouseEvents, options: [.new]) { [weak self] window, _ in
+                Task { @MainActor [weak self, weak window] in
+                    guard let window else {
+                        self?.hideImmediate()
+                        return
+                    }
+                    if window.ignoresMouseEvents {
+                        self?.hideImmediate()
+                    }
+                }
+            }
+        }
+        let nc = NotificationCenter.default
+        windowObservers.append(
+            nc.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: hostWindow,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.hideImmediate()
+                }
+            }
+        )
+        windowObservers.append(
+            nc.addObserver(
+                forName: NSWindow.willCloseNotification,
+                object: hostWindow,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.hideImmediate()
+                }
+            }
+        )
+        windowObservers.append(
+            nc.addObserver(
+                forName: NSWindow.didMoveNotification,
+                object: hostWindow,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.hideImmediate()
+                }
+            }
+        )
+        windowObservers.append(
+            nc.addObserver(
+                forName: NSWindow.didResizeNotification,
+                object: hostWindow,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.hideImmediate()
+                }
+            }
+        )
+        windowObservers.append(
+            nc.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification,
+                object: hostWindow,
+                queue: .main
+            ) { [weak self, weak hostWindow] _ in
+                MainActor.assumeIsolated {
+                    guard let hostWindow else {
+                        self?.hideImmediate()
+                        return
+                    }
+                    if !hostWindow.isVisible || !hostWindow.occlusionState.contains(.visible) {
+                        self?.hideImmediate()
+                    }
+                }
+            }
+        )
+        // Regular activating windows dismiss tooltips when the user switches apps;
+        // `.nonactivatingPanel` hosts stay visible while inactive and dismiss via mouse/close/occlusion.
+        if !hostWindow.styleMask.contains(.nonactivatingPanel) {
+            windowObservers.append(
+                nc.addObserver(
+                    forName: NSApplication.didResignActiveNotification,
+                    object: nil,
+                    queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.hideImmediate()
+                    }
+                }
+            )
         }
     }
 
@@ -378,20 +490,48 @@ final class JadeTooltipPresenter {
             NSEvent.removeMonitor(localEventMonitor)
             self.localEventMonitor = nil
         }
-        if let resignObserver {
-            NotificationCenter.default.removeObserver(resignObserver)
-            self.resignObserver = nil
+        if let globalEventMonitor {
+            NSEvent.removeMonitor(globalEventMonitor)
+            self.globalEventMonitor = nil
         }
+        if let globalMouseMovedMonitor {
+            NSEvent.removeMonitor(globalMouseMovedMonitor)
+            self.globalMouseMovedMonitor = nil
+        }
+        ignoresMouseEventsObservation?.invalidate()
+        ignoresMouseEventsObservation = nil
+        let nc = NotificationCenter.default
+        for observer in windowObservers {
+            nc.removeObserver(observer)
+        }
+        windowObservers.removeAll()
+    }
+}
+
+// MARK: - Environment Flag for Non-Activating Panels
+
+private struct JadeTooltipActiveAlwaysKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Set to `true` on root views hosted inside `.nonactivatingPanel` windows (Weave Island,
+    /// Golden Weft, JadePin) so `JadeTooltip` uses `.activeAlways` `NSTrackingArea` hover detection
+    /// even when `NSApp.isActive == false`, while regular windows keep zero-idle-NSView lazy probes.
+    var jadeTooltipActiveAlways: Bool {
+        get { self[JadeTooltipActiveAlwaysKey.self] }
+        set { self[JadeTooltipActiveAlwaysKey.self] = newValue }
     }
 }
 
 // MARK: - Zero-Idle-Overhead SwiftUI Hover Anchor Modifier
 
-/// Only mounts the tiny transparent `NSView` probe while actively hovered:
-/// - 0 AppKit views at rest (zero overhead across 121-icon grids and toolbars)
-/// - 0 `ImageRenderer` placeholder artifacts
+/// Only mounts the tiny transparent `NSView` probe while actively hovered on regular windows
+/// (0 AppKit views at rest across 121-icon grids and toolbars, 0 `ImageRenderer` placeholder artifacts),
+/// and uses an `.activeAlways` tracking-area probe inside `.nonactivatingPanel` hosts (`ISL-MT-18`).
 private struct JadeTooltipModifier: ViewModifier {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.jadeTooltipActiveAlways) private var activeAlways
     @State private var isHovered = false
     @State private var token = UUID()
 
@@ -400,17 +540,28 @@ private struct JadeTooltipModifier: ViewModifier {
     func body(content view: Content) -> some View {
         view
             .background {
-                if isHovered && !self.content.isEmpty {
-                    JadeTooltipAnchorProbe(
-                        token: token,
-                        content: self.content,
-                        accentMaterial: accentMaterial
-                    )
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                if !self.content.isEmpty {
+                    if activeAlways {
+                        JadeTooltipActiveAlwaysProbe(
+                            token: token,
+                            content: self.content,
+                            accentMaterial: accentMaterial
+                        )
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    } else if isHovered {
+                        JadeTooltipAnchorProbe(
+                            token: token,
+                            content: self.content,
+                            accentMaterial: accentMaterial
+                        )
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
                 }
             }
             .onHover { hovering in
+                guard !activeAlways else { return }
                 isHovered = hovering
                 if !hovering {
                     JadeTooltipPresenter.shared.dismiss(token: token)
@@ -420,6 +571,102 @@ private struct JadeTooltipModifier: ViewModifier {
                 isHovered = false
                 JadeTooltipPresenter.shared.dismiss(token: token)
             }
+    }
+}
+
+private struct JadeTooltipActiveAlwaysProbe: NSViewRepresentable {
+    let token: UUID
+    let content: JadeTooltipContent
+    let accentMaterial: JadeMaterial
+
+    func makeNSView(context: Context) -> ActiveAlwaysTrackingView {
+        let view = ActiveAlwaysTrackingView()
+        view.token = token
+        view.tooltipContent = content
+        view.accentMaterial = accentMaterial
+        return view
+    }
+
+    func updateNSView(_ view: ActiveAlwaysTrackingView, context: Context) {
+        view.token = token
+        view.tooltipContent = content
+        view.accentMaterial = accentMaterial
+        if content.isEmpty {
+            JadeTooltipPresenter.shared.dismiss(token: token)
+        } else {
+            JadeTooltipPresenter.shared.updateIfVisible(
+                token: token,
+                from: view,
+                content: content,
+                accentMaterial: accentMaterial
+            )
+        }
+    }
+
+    static func dismantleNSView(_ view: ActiveAlwaysTrackingView, coordinator: ()) {
+        view.teardown()
+    }
+
+    @MainActor
+    final class ActiveAlwaysTrackingView: NSView {
+        var token: UUID?
+        var tooltipContent: JadeTooltipContent?
+        var accentMaterial: JadeMaterial = .imperialEmerald
+        private var trackingArea: NSTrackingArea?
+        private var isPointerInside = false
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let existing = trackingArea {
+                removeTrackingArea(existing)
+            }
+            let area = NSTrackingArea(
+                rect: .zero,
+                options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            trackingArea = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            isPointerInside = true
+            guard let token, let content = tooltipContent, !content.isEmpty else { return }
+            JadeTooltipPresenter.shared.scheduleShow(
+                token: token,
+                from: self,
+                content: content,
+                accentMaterial: accentMaterial
+            )
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            isPointerInside = false
+            if let token {
+                JadeTooltipPresenter.shared.dismiss(token: token)
+            }
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if newWindow == nil {
+                teardown()
+            }
+        }
+
+        func teardown() {
+            if isPointerInside, let token {
+                JadeTooltipPresenter.shared.dismiss(token: token)
+            }
+            isPointerInside = false
+            if let existing = trackingArea {
+                removeTrackingArea(existing)
+                trackingArea = nil
+            }
+        }
     }
 }
 

@@ -41,6 +41,32 @@ final class ShellAppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
+    private var terminationScheduled = false
+    private var terminationReplied = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !controller.automated else {
+            controller.cleanUp()
+            return .terminateNow
+        }
+        guard !terminationScheduled else { return .terminateLater }
+        terminationScheduled = true
+        let finishTermination: @MainActor () -> Void = { [weak self] in
+            guard let self, !self.terminationReplied else { return }
+            self.terminationReplied = true
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        Task { @MainActor [controller] in
+            await controller.cleanUpAsync()
+            finishTermination()
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            finishTermination()
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) { controller.cleanUp() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }

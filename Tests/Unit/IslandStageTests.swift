@@ -446,6 +446,120 @@ final class IslandStageTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(detachedWings.islandRect.width, 176)
         let detachedDrop = IslandLayoutEngine.layout(state: .awake, on: external, isDragMagnetActive: true)!
         XCTAssertGreaterThanOrEqual(detachedDrop.islandRect.height, 104)
+
+        // Dormant click zone matches notch/capsule silhouette while keeping flanking menu bar strictly click-through.
+        XCTAssertTrue(dormantPlain.containsDormantClickPoint(CGPoint(x: dormantPlain.islandScreenRect.midX, y: dormantPlain.islandScreenRect.midY)))
+        XCTAssertTrue(dormantPlain.containsDormantClickPoint(CGPoint(x: dormantPlain.islandScreenRect.midX, y: dormantPlain.islandScreenRect.minY - 1)))
+        // Flanking menu bar (even 4 pt outside the notch) stays 100% click-through (no ear-inflated box).
+        XCTAssertFalse(dormantPlain.containsDormantClickPoint(CGPoint(x: dormantPlain.islandScreenRect.minX - 4, y: dormantPlain.islandScreenRect.midY)))
+        XCTAssertFalse(dormantPlain.containsDormantClickPoint(CGPoint(x: dormantPlain.islandScreenRect.maxX + 4, y: dormantPlain.islandScreenRect.midY)))
+        // Below the 1.5 pt visible gold rim stays click-through so app titlebars / Weft are never hijacked.
+        XCTAssertFalse(dormantPlain.containsDormantClickPoint(CGPoint(x: dormantPlain.islandScreenRect.midX, y: dormantPlain.islandScreenRect.minY - 4)))
+
+        // When Golden Weft is visible on notchFused: physical notch band stays clickable, below safeAreaTop yields to Weft.
+        XCTAssertTrue(dormantPlain.containsDormantClickPoint(CGPoint(x: dormantPlain.islandScreenRect.midX, y: dormantPlain.islandScreenRect.midY), isWeftVisible: true))
+        XCTAssertFalse(dormantPlain.containsDormantClickPoint(CGPoint(x: dormantPlain.islandScreenRect.midX, y: dormantPlain.screenFrame.maxY - dormantPlain.safeAreaTop - 1), isWeftVisible: true))
+
+        // When Golden Weft is visible on detachedCapsule (notchless): yields 100% to Weft since both occupy the same band.
+        let detachedDormant = IslandLayoutEngine.layout(state: .dormant, on: external)!
+        XCTAssertTrue(detachedDormant.containsDormantClickPoint(CGPoint(x: detachedDormant.islandScreenRect.midX, y: detachedDormant.islandScreenRect.midY), isWeftVisible: false))
+        XCTAssertFalse(detachedDormant.containsDormantClickPoint(CGPoint(x: detachedDormant.islandScreenRect.midX, y: detachedDormant.islandScreenRect.midY), isWeftVisible: true))
+    }
+
+    @MainActor
+    func testDormantGoldRimRendersVisibleOutsetPixelsOutsidePhysicalNotchCutout() {
+        let notchRect = CGRect(x: 201.5, y: 0, width: 185, height: 32)
+        let shape = NotchIslandShape(
+            midX: notchRect.midX,
+            width: notchRect.width,
+            height: notchRect.height,
+            earRadius: 0,
+            bottomRadius: 10,
+            isNotchFused: true
+        )
+        let view = IslandObsidianSurface(
+            shape: shape,
+            bloomAmount: 0,
+            safeAreaTop: 32,
+            canvasHeight: 310,
+            showSheen: false,
+            showDormantGoldRim: true,
+            goldShimmerPhase: 0.5,
+            goldShimmerIntensity: 0.9,
+            reduceMotion: false,
+            reduceTransparency: false
+        )
+        .frame(width: 588, height: 310, alignment: .topLeading)
+
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2.0
+        guard let cgImage = renderer.cgImage else {
+            XCTFail("Expected ImageRenderer to render IslandObsidianSurface")
+            return
+        }
+        let bitmap = NSBitmapImageRep(cgImage: cgImage)
+        // Sample directly below the physical 32 pt notch bottom edge (y = 33.5 pt -> pixel y = 67 at 2x),
+        // where the outward-offset gold rim must be clearly visible (warm gold R > B, non-zero alpha).
+        let centerX = Int(notchRect.midX * 2.0)
+        var maxGoldAlpha: CGFloat = 0
+        var sawWarmGold = false
+        for py in 64...71 {
+            guard let color = bitmap.colorAt(x: centerX, y: py)?.usingColorSpace(.sRGB) else { continue }
+            maxGoldAlpha = max(maxGoldAlpha, color.alphaComponent)
+            if color.alphaComponent > 0.35 && color.redComponent > color.blueComponent + 0.15 {
+                sawWarmGold = true
+            }
+        }
+        XCTAssertGreaterThan(maxGoldAlpha, 0.35, "Expected visible gold rim pixels outside the 32 pt physical notch bottom edge")
+        XCTAssertTrue(sawWarmGold, "Expected warm gold tint along the outward dormant rim")
+
+        // Also sample along the left vertical outer edge outside the 185 pt physical cutout (x = 200 pt -> px = 400).
+        let leftEdgeY = Int(16.0 * 2.0)
+        var sawLeftRim = false
+        for px in 397...403 {
+            guard let color = bitmap.colorAt(x: px, y: leftEdgeY)?.usingColorSpace(.sRGB) else { continue }
+            if color.alphaComponent > 0.30 && color.redComponent > color.blueComponent + 0.12 {
+                sawLeftRim = true
+            }
+        }
+        XCTAssertTrue(sawLeftRim, "Expected visible gold rim pixels along the left side outside the physical notch cutout")
+
+        // Verify the top notch hardware seam (y = 0 pt -> pixel y = 0) stays strictly black without gold leak.
+        if let seamColor = bitmap.colorAt(x: centerX, y: 0)?.usingColorSpace(.sRGB) {
+            XCTAssertLessThan(seamColor.redComponent, 0.05)
+            XCTAssertLessThan(seamColor.greenComponent, 0.05)
+            XCTAssertLessThan(seamColor.blueComponent, 0.05)
+        }
+
+        // Verify flat / reduceTransparency mode renders a crisp opaque rim without clipping.
+        let flatView = IslandObsidianSurface(
+            shape: shape,
+            bloomAmount: 0,
+            safeAreaTop: 32,
+            canvasHeight: 310,
+            showSheen: false,
+            showDormantGoldRim: true,
+            goldShimmerPhase: 0.5,
+            goldShimmerIntensity: 0.0,
+            reduceMotion: true,
+            reduceTransparency: true
+        )
+        .frame(width: 588, height: 310, alignment: .topLeading)
+        let flatRenderer = ImageRenderer(content: flatView)
+        flatRenderer.scale = 2.0
+        guard let flatCG = flatRenderer.cgImage else {
+            XCTFail("Expected ImageRenderer to render flat IslandObsidianSurface")
+            return
+        }
+        let flatBitmap = NSBitmapImageRep(cgImage: flatCG)
+        var sawFlatGold = false
+        for py in 65...70 {
+            guard let color = flatBitmap.colorAt(x: centerX, y: py)?.usingColorSpace(.sRGB) else { continue }
+            if color.alphaComponent > 0.60 && color.redComponent > color.blueComponent + 0.15 {
+                sawFlatGold = true
+            }
+        }
+        XCTAssertTrue(sawFlatGold, "Expected crisp opaque gold rim in reduceTransparency mode")
     }
 
     func testSwipeCompartmentRecognizerDebounceMomentumAndHorizontalScrollYield() {
@@ -695,11 +809,271 @@ final class IslandStageTests: XCTestCase {
     }
 
     @MainActor
+    func testWeaveWeftSearchRanksLatestMatchesBeforeCutoffAndCopiesFirstRank() async {
+        let assets = (1...17).map { index in
+            WeaveAsset(
+                id: UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", index))!,
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("Match \(index)"),
+                contentFingerprint: "match-\(index)",
+                isPinned: index == 16,
+                updatedAt: Date(timeIntervalSince1970: Double(index == 16 ? 17 : index))
+            )
+        }
+        let host = WeaveWeftHost()
+        host.updateAssets(assets)
+        host.reveal(openSearch: true, ignoreFullScreenCheck: true)
+        defer { host.dismiss() }
+
+        // A blank query also ranks pinned and loose cards together by recency.
+        XCTAssertEqual(host.itemForShortcut(rank: 1)?.id, assets[15].id)
+        host.searchQuery = "match"
+        XCTAssertEqual(host.displayedItems.count, 16)
+        XCTAssertFalse(host.displayedItems.contains { $0.id == assets[0].id })
+        XCTAssertEqual(host.itemForShortcut(rank: 1)?.id, assets[15].id)
+        XCTAssertEqual(host.itemForShortcut(rank: 2)?.id, assets[16].id)
+        XCTAssertNil(host.itemForShortcut(rank: 9))
+        XCTAssertNil(host.itemForShortcut(rank: 10))
+
+        let orderedIDs = host.displayedItems.map(\.id)
+        host.updateAssets(Array(assets.reversed()))
+        XCTAssertEqual(host.displayedItems.map(\.id), orderedIDs)
+
+        let copied = expectation(description: "Return copies the first ranked asset")
+        host.onCopyAsset = { asset, plainTextOnly, _ in
+            XCTAssertEqual(asset.id, assets[15].id)
+            XCTAssertTrue(plainTextOnly)
+            copied.fulfill()
+            return .copiedOnly
+        }
+        host.submitSearchMatch(plainTextOnly: true)
+        let completion = await XCTWaiter.fulfillment(of: [copied], timeout: 1)
+        XCTAssertEqual(completion, .completed)
+    }
+
+    @MainActor
+    func testWeaveWeftOffscreenSearchShortcutRevealsBeforeItCopies() async {
+        let assets = (1...16).map { index in
+            WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("Match \(index)"),
+                contentFingerprint: "offscreen-\(index)",
+                updatedAt: Date(timeIntervalSince1970: Double(index))
+            )
+        }
+        let host = WeaveWeftHost()
+        host.updateAssets(assets)
+        host.reveal(openSearch: true, ignoreFullScreenCheck: true)
+        defer { host.dismiss() }
+
+        let copiedWhileOffscreen = expectation(description: "An offscreen search shortcut only scrolls")
+        copiedWhileOffscreen.isInverted = true
+        host.onCopyAsset = { _, _, _ in
+            copiedWhileOffscreen.fulfill()
+            return .copiedOnly
+        }
+        XCTAssertNil(host.itemForShortcut(rank: 8))
+        XCTAssertNil(host.itemForShortcut(rank: 9))
+        XCTAssertTrue(host.performShortcut(rank: 9, plainTextOnly: false))
+        XCTAssertGreaterThan(host.scrollOffset, 0)
+        XCTAssertEqual(host.itemForShortcut(rank: 9)?.id, assets[7].id)
+        XCTAssertNil(host.itemForShortcut(rank: 1))
+
+        host.submitSearchMatch(plainTextOnly: false)
+        XCTAssertEqual(host.scrollOffset, 0)
+        XCTAssertEqual(host.itemForShortcut(rank: 1)?.id, assets[15].id)
+        let revealOnly = await XCTWaiter.fulfillment(of: [copiedWhileOffscreen], timeout: 0.1)
+        XCTAssertEqual(revealOnly, .completed)
+
+        let copied = expectation(description: "A second shortcut copies the now-visible card")
+        host.onCopyAsset = { asset, _, _ in
+            XCTAssertEqual(asset.id, assets[7].id)
+            copied.fulfill()
+            return .copiedOnly
+        }
+        XCTAssertTrue(host.performShortcut(rank: 9, plainTextOnly: false))
+        XCTAssertTrue(host.performShortcut(rank: 9, plainTextOnly: false))
+        let completion = await XCTWaiter.fulfillment(of: [copied], timeout: 1)
+        XCTAssertEqual(completion, .completed)
+    }
+
+    @MainActor
+    func testWeaveWeftMistHidesEditorAndPreservesDraftAcrossDismissal() {
+        let asset = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Initial text"),
+            contentFingerprint: "mist-draft"
+        )
+        let host = WeaveWeftHost()
+        host.updateAssets([asset])
+        host.reveal(ignoreFullScreenCheck: true)
+        defer { host.shutDown() }
+        host.handleCardLongPress(asset)
+        host.editingDraftText = "Unsaved draft"
+        XCTAssertTrue(host.isInlineEditorVisible)
+
+        host.setMistEnabled(true)
+        XCTAssertFalse(host.isInlineEditorVisible)
+        host.commitInlineEdit()
+        host.dismiss()
+        XCTAssertEqual(host.editingAsset?.id, asset.id)
+        XCTAssertEqual(host.editingDraftText, "Unsaved draft")
+
+        host.setMistEnabled(false)
+        XCTAssertFalse(host.isInlineEditorVisible)
+        host.reveal(ignoreFullScreenCheck: true)
+        XCTAssertTrue(host.isInlineEditorVisible)
+        XCTAssertEqual(host.editingDraftText, "Unsaved draft")
+    }
+
+    @MainActor
+    func testWeaveWeftChecksOriginalScopeBeforeRestoringHiddenDraft() async throws {
+        let blobs = try ManagedBlobStore(mode: .memoryOnly)
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobs)
+        let clipboard = try await repository.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory, .deskResident],
+            payloadLocation: .inlineText("Synthetic dual-scope row"),
+            contentFingerprint: "mist-deleted-draft"
+        ))
+        var clipboardVersion = clipboard
+        clipboardVersion.scopes = [.clipboardHistory]
+        var deskVersion = clipboard
+        deskVersion.scopes = [.deskResident]
+
+        let host = WeaveWeftHost()
+        defer { host.shutDown() }
+        let checkedBeyondSnapshot = expectation(description: "Check the original scope after it moves past the overlay snapshot")
+        host.isInlineEditSourceAvailable = { asset in
+            XCTAssertEqual(asset.scopes, [.clipboardHistory])
+            let exists = try await repository.asset(id: asset.id, in: .clipboardHistory) != nil
+            checkedBeyondSnapshot.fulfill()
+            return exists
+        }
+        host.updateAssets([clipboardVersion])
+        host.reveal(ignoreFullScreenCheck: true)
+        host.handleCardLongPress(clipboardVersion)
+        host.editingDraftText = "Unsaved privacy fixture"
+        host.setMistEnabled(true)
+        host.updateAssets([deskVersion])
+        let initialCheck = await XCTWaiter.fulfillment(of: [checkedBeyondSnapshot], timeout: 1)
+        XCTAssertEqual(initialCheck, .completed)
+        XCTAssertEqual(host.editingDraftText, "Unsaved privacy fixture")
+
+        host.dismiss()
+        try await repository.clearClipboardHistory()
+        let checkedAfterClear = expectation(description: "Check after clipboard history is cleared")
+        host.isInlineEditSourceAvailable = { asset in
+            let exists = try await repository.asset(id: asset.id, in: .clipboardHistory) != nil
+            checkedAfterClear.fulfill()
+            return exists
+        }
+        host.updateAssets([deskVersion])
+        host.setMistEnabled(false)
+        host.reveal(ignoreFullScreenCheck: true)
+        XCTAssertFalse(host.isInlineEditorVisible)
+        let clearCheck = await XCTWaiter.fulfillment(of: [checkedAfterClear], timeout: 1)
+        XCTAssertEqual(clearCheck, .completed)
+        let remainingDesk = try await repository.asset(id: clipboard.id, in: .deskResident)
+        XCTAssertNotNil(remainingDesk)
+        XCTAssertNil(host.editingAsset)
+        XCTAssertTrue(host.editingDraftText.isEmpty)
+    }
+
+    @MainActor
+    func testWeaveWeftMistBlocksPreviewActionsFromAnExistingMenu() async {
+        let asset = WeaveAsset(
+            kind: .image,
+            scopes: [.clipboardHistory],
+            payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+            contentFingerprint: "mist-preview-action"
+        )
+        let host = WeaveWeftHost()
+        let leakedPreview = expectation(description: "Masked assets cannot open a detached preview")
+        leakedPreview.isInverted = true
+        host.onQuickLook = { _ in leakedPreview.fulfill() }
+        let existingEntry = host.contextMenuEntries(for: asset).first { $0.id.hasPrefix("item:desk.action.preview:") }
+        guard case let .action(_, _, _, _, _, _, action)? = existingEntry?.kind else {
+            XCTFail("Expected the preview option before enabling Mist Shield")
+            return
+        }
+        host.setMistEnabled(true)
+        XCTAssertFalse(host.contextMenuEntries(for: asset).contains { $0.id.hasPrefix("item:desk.action.preview:") })
+        action()
+        host.handleCardDoubleClick(asset)
+        let completion = await XCTWaiter.fulfillment(of: [leakedPreview], timeout: 0.1)
+        XCTAssertEqual(completion, .completed)
+    }
+
+    @MainActor
+    func testWeaveWeftMistClosesVisibleZoomAndCancelsPendingPreview() async throws {
+        let asset = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Synthetic preview"),
+            contentFingerprint: "mist-hover-zoom"
+        )
+        var settings = UserSettings.defaults
+        settings.weftHoverZoomEnabled = true
+        let host = WeaveWeftHost()
+        host.applySettings(settings)
+        host.updateAssets([asset])
+        // Install after reveal to avoid ordering the main Weft panel on screen.
+        host.reveal(ignoreFullScreenCheck: true)
+        host.install(liveMonitoring: true)
+        defer { host.shutDown() }
+
+        host.setCardHovering(asset, hovering: true)
+        host.setMistEnabled(true)
+        host.setMistEnabled(false)
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertFalse(NSApp.windows.contains {
+            String(describing: type(of: $0)) == "WeaveWeftZoomPanel" && $0.isVisible
+        })
+
+        host.setCardHovering(asset, hovering: true)
+        try await Task.sleep(for: .milliseconds(450))
+        let zoom = try XCTUnwrap(NSApp.windows.first {
+            String(describing: type(of: $0)) == "WeaveWeftZoomPanel" && $0.isVisible
+        })
+        host.setMistEnabled(true)
+        XCTAssertFalse(zoom.isVisible)
+        XCTAssertNil(zoom.contentView)
+    }
+
+    @MainActor
+    func testWeaveWeftKeyRoutingRespectsWindowAndMarkedText() {
+        final class FieldEditor: NSTextView {
+            var composing = false
+            override func hasMarkedText() -> Bool { composing }
+        }
+
+        let editor = FieldEditor(frame: .zero)
+        let panel = WeaveWeftPanel(contentView: editor)
+        let otherWindow = WeaveWeftPanel(contentView: NSView())
+        XCTAssertTrue(panel.makeFirstResponder(editor))
+
+        XCTAssertFalse(panel.shouldRouteKeyEvent(in: otherWindow, characters: "\r", modifiers: []))
+        XCTAssertFalse(panel.shouldRouteKeyEvent(in: nil, characters: "\r", modifiers: []))
+        editor.composing = true
+        XCTAssertFalse(panel.shouldRouteKeyEvent(in: panel, characters: "\r", modifiers: []))
+        XCTAssertFalse(panel.shouldRouteKeyEvent(in: panel, characters: nil, modifiers: []))
+        XCTAssertFalse(panel.shouldRouteKeyEvent(in: panel, characters: "1", modifiers: .command))
+
+        editor.composing = false
+        XCTAssertTrue(panel.shouldRouteKeyEvent(in: panel, characters: "\r", modifiers: []))
+        XCTAssertTrue(panel.shouldRouteKeyEvent(in: panel, characters: "1", modifiers: .command))
+        XCTAssertFalse(panel.shouldRouteKeyEvent(in: panel, characters: "c", modifiers: .command))
+        XCTAssertFalse(panel.shouldRouteKeyEvent(in: panel, characters: "z", modifiers: .command))
+    }
+
+    @MainActor
     func testWeaveWeftHostMultiSelectUndoInlineEditAndExternalFileSafety() async {
         @MainActor final class CaptureBox {
             var copiedTexts: [String] = []
-            var removedIDs: [UUID] = []
-            var restoredIDs: [UUID] = []
             var toggledPinIDs: [UUID] = []
             var editedUpdates: [(UUID, String)] = []
         }
@@ -709,12 +1083,6 @@ final class IslandStageTests: XCTestCase {
         host.onCopyText = { text in
             box.copiedTexts.append(text)
             return true
-        }
-        host.onRemoveAsset = { asset in
-            box.removedIDs.append(asset.id)
-        }
-        host.onRestoreAssets = { assets in
-            box.restoredIDs.append(contentsOf: assets.map(\.id))
         }
         host.onTogglePin = { asset in
             box.toggledPinIDs.append(asset.id)
@@ -774,26 +1142,25 @@ final class IslandStageTests: XCTestCase {
         XCTAssertTrue(host.selectedIDs.isEmpty)
         XCTAssertTrue(host.isRevealed)
 
-        // Taking down an external file hides it from the Weft WITHOUT calling onRemoveAsset; Cmd+Z restores it.
+        // Taking down an external reference affects only the Weft. Cmd+Z makes it visible again.
         host.takeDown(externalFile)
         XCTAssertTrue(host.hiddenFromWeftIDs.contains(externalFile.id))
-        XCTAssertTrue(box.removedIDs.isEmpty)
+        XCTAssertFalse(host.displayedItems.contains { $0.id == externalFile.id })
         XCTAssertTrue(host.undoLastAction())
         XCTAssertFalse(host.hiddenFromWeftIDs.contains(externalFile.id))
+        XCTAssertTrue(host.displayedItems.contains { $0.id == externalFile.id })
 
         // Taking down a pinned item unpins rather than deleting.
         host.takeDown(pinnedItem)
         try? await Task.sleep(nanoseconds: 40_000_000)
         XCTAssertEqual(box.toggledPinIDs, [pinnedItem.id])
-        XCTAssertTrue(box.removedIDs.isEmpty)
+        XCTAssertTrue(host.displayedItems.contains { $0.id == pinnedItem.id })
 
-        // Taking down an unpinned managed item removes & allows Cmd+Z snapshot restore.
+        // Inline text follows the same visibility-only behavior.
         host.takeDown(textA)
-        try? await Task.sleep(nanoseconds: 40_000_000)
-        XCTAssertEqual(box.removedIDs, [textA.id])
+        XCTAssertFalse(host.displayedItems.contains { $0.id == textA.id })
         XCTAssertTrue(host.undoLastAction())
-        try? await Task.sleep(nanoseconds: 40_000_000)
-        XCTAssertEqual(box.restoredIDs, [textA.id])
+        XCTAssertTrue(host.displayedItems.contains { $0.id == textA.id })
 
         // Long-press inline edit commits cleanly (`CLP-15`).
         host.handleCardLongPress(textB)
@@ -809,6 +1176,51 @@ final class IslandStageTests: XCTestCase {
         _ = WeaveWeftView(host: host)
         host.dismiss()
         XCTAssertFalse(host.isRevealed)
+    }
+
+    @MainActor
+    func testWeaveWeftTakeDownAndUndoPreserveManagedPayloadAndDeskScope() async throws {
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
+        let blobID = UUID()
+        let richText = Data(#"{\rtf1\ansi Weft regression}"#.utf8)
+        let fingerprint = try await repository.storeManagedBlob(id: blobID, data: richText, fileExtension: "rtf")
+        let managed = try await repository.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory, .deskResident],
+            payloadLocation: .managedBlob(blobID: blobID, fileExtension: "rtf"),
+            plainText: "Weft regression",
+            contentFingerprint: fingerprint,
+            byteCount: Int64(richText.count)
+        ))
+        let external = try await repository.upsert(WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/synthetic/reference.txt"),
+            contentFingerprint: "weft-external-reference"
+        ))
+
+        let host = WeaveWeftHost()
+        host.updateAssets([managed, external])
+        host.handleCardClick(managed, shiftHeld: true)
+        host.handleCardClick(external, shiftHeld: true)
+        host.takeDown(managed)
+
+        let persistedWhileHidden = try await repository.query(AssetQuery(scope: .deskResident))
+        let payloadWhileHidden = try await repository.readManagedBlob(id: blobID, fileExtension: "rtf")
+        XCTAssertEqual(Set(persistedWhileHidden.map(\.id)), [managed.id, external.id])
+        XCTAssertEqual(persistedWhileHidden.first(where: { $0.id == managed.id })?.scopes, managed.scopes)
+        XCTAssertEqual(payloadWhileHidden, richText)
+        XCTAssertEqual(host.hiddenFromWeftIDs, [managed.id, external.id])
+        XCTAssertTrue(host.selectedIDs.isEmpty)
+        host.updateAssets(persistedWhileHidden)
+        XCTAssertTrue(host.displayedItems.isEmpty)
+
+        XCTAssertTrue(host.undoLastAction())
+        XCTAssertFalse(host.undoLastAction())
+        XCTAssertEqual(Set(host.displayedItems.map(\.id)), [managed.id, external.id])
+        let payloadAfterUndo = try await repository.readManagedBlob(id: blobID, fileExtension: "rtf")
+        XCTAssertEqual(payloadAfterUndo, richText)
     }
 
     @MainActor
@@ -868,5 +1280,492 @@ final class IslandStageTests: XCTestCase {
         custom.weftSize = .large
         let roundTrip = try JSONDecoder().decode(UserSettings.self, from: JSONEncoder().encode(custom))
         XCTAssertEqual(roundTrip, custom)
+    }
+
+    @MainActor
+    func testWeaveWeftFullScreenDetectorHandlesNotchedMacNativeFullScreenAndDesktopWindows() {
+        let notchFrame = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let notchVisible = CGRect(x: 0, y: 77, width: 1512, height: 872)
+
+        // Native macOS full-screen TextEdit on notched 14" screen has bounds (0, 33, 1512, 949) (`MT-14`).
+        XCTAssertTrue(
+            WeaveWeftFullScreenDetector.evaluateFullScreen(
+                screenFrame: notchFrame,
+                visibleFrame: notchVisible,
+                safeAreaTop: 32,
+                primaryScreenHeight: 982,
+                axFullScreen: nil,
+                frontmostWindowRects: [CGRect(x: 0, y: 33, width: 1512, height: 949)]
+            )
+        )
+        // Authoritative AXFullScreen == true is always recognized immediately.
+        XCTAssertTrue(
+            WeaveWeftFullScreenDetector.evaluateFullScreen(
+                screenFrame: notchFrame,
+                visibleFrame: notchVisible,
+                safeAreaTop: 32,
+                primaryScreenHeight: 982,
+                axFullScreen: true,
+                frontmostWindowRects: [CGRect(x: 0, y: 33, width: 1512, height: 949)]
+            )
+        )
+        // Standard desktop window must NOT trigger full-screen guard.
+        XCTAssertFalse(
+            WeaveWeftFullScreenDetector.evaluateFullScreen(
+                screenFrame: notchFrame,
+                visibleFrame: notchVisible,
+                safeAreaTop: 32,
+                primaryScreenHeight: 982,
+                axFullScreen: false,
+                frontmostWindowRects: [CGRect(x: 66, y: 48, width: 1380, height: 840)]
+            )
+        )
+        // Maximized non-fullscreen window above Dock (height 872, stops above Dock) must NOT trigger full-screen guard.
+        XCTAssertFalse(
+            WeaveWeftFullScreenDetector.evaluateFullScreen(
+                screenFrame: notchFrame,
+                visibleFrame: notchVisible,
+                safeAreaTop: 32,
+                primaryScreenHeight: 982,
+                axFullScreen: nil,
+                frontmostWindowRects: [CGRect(x: 0, y: 33, width: 1512, height: 872)]
+            )
+        )
+        // Manually zoomed non-fullscreen window when Dock is auto-hidden AND AXFullScreen explicitly reports false.
+        XCTAssertFalse(
+            WeaveWeftFullScreenDetector.evaluateFullScreen(
+                screenFrame: notchFrame,
+                visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 949),
+                safeAreaTop: 32,
+                primaryScreenHeight: 982,
+                axFullScreen: false,
+                frontmostWindowRects: [CGRect(x: 0, y: 33, width: 1512, height: 949)]
+            )
+        )
+        // Fullscreen video player covering entire notched display (0, 0, 1512, 982) triggers even without AX.
+        XCTAssertTrue(
+            WeaveWeftFullScreenDetector.evaluateFullScreen(
+                screenFrame: notchFrame,
+                visibleFrame: notchVisible,
+                safeAreaTop: 32,
+                primaryScreenHeight: 982,
+                axFullScreen: false,
+                frontmostWindowRects: [CGRect(x: 0, y: 0, width: 1512, height: 982)]
+            )
+        )
+    }
+
+    @MainActor
+    func testWeaveWeftPassiveHoverAcquiresNonActivatingKeyForSpaceAndReleasesOnExit() {
+        let host = WeaveWeftHost()
+        let item = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Hover Space Preview"),
+            contentFingerprint: "hover-space"
+        )
+        host.updateAssets([item])
+        // Reveal before installing panel so the panel stays unordered/invisible during unit tests.
+        host.reveal(openSearch: false, ignoreFullScreenCheck: true)
+        host.install(liveMonitoring: true)
+        defer { host.shutDown() }
+
+        guard let panel = NSApp.windows.first(where: { String(describing: type(of: $0)).contains("WeaveWeftPanel") }) else {
+            XCTFail("Expected WeaveWeftPanel to be created")
+            return
+        }
+        // Before hovering any card, passive panel does NOT claim key (`MT-15`).
+        XCTAssertFalse(panel.canBecomeKey)
+
+        // Hovering a hanging card enables non-activating key status so Space/Backspace reach the panel (`MT-17`).
+        host.setCardHovering(item, hovering: true)
+        XCTAssertTrue(panel.canBecomeKey)
+        XCTAssertFalse(panel.canBecomeMain)
+
+        // Leaving the card releases keyboard focus cleanly back to the underlying app.
+        host.setCardHovering(item, hovering: false)
+        XCTAssertFalse(panel.canBecomeKey)
+    }
+
+    // MARK: - Regression Tests for 2026-11-28 Hover Flicker & Island Manual Report Fixes
+
+    func testDragApproachDetectorLatchesMouseDownBaselineAndClearsPointerInsideOnApproach() {
+        // ISL-MT-13: synchronous `.leftMouseDown` latches pre-drag pasteboard count so an 8 Hz idle
+        // poll cannot miss the baseline even if Finder bumps changeCount before the next poll tick.
+        var detector = DragApproachDetector()
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let range: ClosedRange<CGFloat> = 462...1050
+
+        detector.noteMouseDown(pasteboardChangeCount: 42)
+        XCTAssertEqual(detector.phase, .pressed)
+        XCTAssertEqual(detector.baselineChangeCount, 42)
+
+        // Rapid second `.leftMouseDown` before an 8 Hz mouse-up poll must still latch the fresh baseline.
+        detector.noteMouseDown(pasteboardChangeCount: 44)
+        XCTAssertEqual(detector.phase, .pressed)
+        XCTAssertEqual(detector.baselineChangeCount, 44)
+        XCTAssertFalse(detector.isNear)
+
+        // First poll arrives AFTER Finder already bumped drag pasteboard to 45 while moving near top edge.
+        let signals = detector.process(
+            DragSample(time: 1.0, primaryButtonDown: true, pointer: CGPoint(x: 756, y: 952), pasteboardChangeCount: 45),
+            screenFrame: screen,
+            horizontalRange: range,
+            hasFileURL: { true }
+        )
+        XCTAssertEqual(detector.phase, .draggingFiles)
+        XCTAssertTrue(detector.isNear)
+        XCTAssertEqual(signals, [.approached])
+
+        // ISL-MT-14: State machine clears stale `pointerInside` on `.dragApproached`, clears `isDropHovered`
+        // when `.dropZoneChanged(nil)` arrives, and collapses back to `.dormant` on `.dragRetreated`.
+        var ctx = IslandContext()
+        ctx.pointerInside = true
+        _ = IslandStateMachine.reduce(&ctx, event: .dragApproached)
+        XCTAssertEqual(ctx.state, .awake)
+        XCTAssertTrue(ctx.isDragMagnetActive)
+        XCTAssertFalse(ctx.pointerInside)
+
+        _ = IslandStateMachine.reduce(&ctx, event: .dropZoneChanged(.desk))
+        XCTAssertTrue(ctx.isDropHovered)
+        XCTAssertEqual(ctx.hoveredDropZone, .desk)
+
+        _ = IslandStateMachine.reduce(&ctx, event: .dropZoneChanged(nil))
+        XCTAssertFalse(ctx.isDropHovered)
+        XCTAssertNil(ctx.hoveredDropZone)
+
+        _ = IslandStateMachine.reduce(&ctx, event: .dragRetreated)
+        XCTAssertEqual(ctx.state, .dormant)
+        XCTAssertFalse(ctx.isDragMagnetActive)
+        XCTAssertFalse(ctx.isDropHovered)
+
+        // `.dragApproached` must never override `.error`, and from `.compact` must release key into `.awake`.
+        var errCtx = IslandContext(state: .error)
+        _ = IslandStateMachine.reduce(&errCtx, event: .dragApproached)
+        XCTAssertEqual(errCtx.state, .error)
+        XCTAssertFalse(errCtx.isDragMagnetActive)
+
+        var compactCtx = IslandContext(state: .compact, holdsKey: true)
+        let compactEffects = IslandStateMachine.reduce(&compactCtx, event: .dragApproached)
+        XCTAssertEqual(compactCtx.state, .awake)
+        XCTAssertFalse(compactCtx.holdsKey)
+        XCTAssertTrue(compactCtx.isDragMagnetActive)
+        XCTAssertTrue(compactEffects.contains(.releaseKeyboard))
+    }
+
+    func testDormantLiveWingsShoulderClickAndWeftBoundaryExclusivity() {
+        let notch = notchedScreen()
+        // ISL-MT-03: Dormant live mist wings (`earRadius == 8`) accept clicks on both left/right wing
+        // bodies and the top concave shoulder flare without inflating the lower body into menu bar items.
+        let liveDormant = IslandLayoutEngine.layout(
+            state: .dormant,
+            on: notch,
+            isDragMagnetActive: false,
+            hasLiveDormantWings: true
+        )!
+        XCTAssertEqual(liveDormant.earRadius, 8)
+        let leftWingCenter = CGPoint(x: liveDormant.islandScreenRect.minX + 18, y: liveDormant.islandScreenRect.midY)
+        let rightWingCenter = CGPoint(x: liveDormant.islandScreenRect.maxX - 18, y: liveDormant.islandScreenRect.midY)
+        XCTAssertTrue(liveDormant.containsDormantClickPoint(leftWingCenter, isWeftVisible: false))
+        XCTAssertTrue(liveDormant.containsDormantClickPoint(rightWingCenter, isWeftVisible: false))
+
+        // Top concave shoulder flare accepts clicks and hover, while lower body outside 1.5 pt remains menu-bar pass-through,
+        // and points far above `screenFrame.maxY` (upper stacked display) do NOT falsely match.
+        let leftShoulder = CGPoint(x: liveDormant.islandScreenRect.minX - 5, y: liveDormant.screenFrame.maxY - 2)
+        let adjacentMenuIcon = CGPoint(x: liveDormant.islandScreenRect.minX - 5, y: liveDormant.islandScreenRect.minY + 4)
+        let upperStackedMonitorPoint = CGPoint(x: liveDormant.islandScreenRect.minX - 5, y: liveDormant.screenFrame.maxY + 200)
+        XCTAssertTrue(liveDormant.containsDormantClickPoint(leftShoulder, isWeftVisible: false))
+        XCTAssertTrue(liveDormant.containsInHoverZone(leftShoulder, currentlyInside: false))
+        XCTAssertFalse(liveDormant.containsDormantClickPoint(adjacentMenuIcon, isWeftVisible: false))
+        XCTAssertFalse(liveDormant.containsDormantClickPoint(upperStackedMonitorPoint, isWeftVisible: false))
+        XCTAssertFalse(liveDormant.containsInHoverZone(upperStackedMonitorPoint, currentlyInside: false))
+
+        // While Weft is visible, exact seam pixel `y == screenFrame.maxY - safeAreaTop` yields strictly to Weft.
+        let seamPixel = CGPoint(x: liveDormant.islandScreenRect.midX, y: notch.screenFrame.maxY - notch.safeAreaTop)
+        let aboveSeam = CGPoint(x: liveDormant.islandScreenRect.midX, y: notch.screenFrame.maxY - notch.safeAreaTop + 1)
+        XCTAssertFalse(liveDormant.containsDormantClickPoint(seamPixel, isWeftVisible: true))
+        XCTAssertTrue(liveDormant.containsDormantClickPoint(aboveSeam, isWeftVisible: true))
+    }
+
+    func testDormantHoverZoneAppliesExitHysteresisToPreventJitter() {
+        let notch = notchedScreen()
+        let dormant = IslandLayoutEngine.layout(state: .dormant, on: notch)!
+        // 4 pt outside dormant edge does NOT enter fresh, but stays inside once hovered (hysteresis).
+        let edgeJitter = CGPoint(x: dormant.islandScreenRect.minX - 4, y: dormant.islandScreenRect.midY)
+        XCTAssertFalse(dormant.containsInHoverZone(edgeJitter, currentlyInside: false))
+        XCTAssertTrue(dormant.containsInHoverZone(edgeJitter, currentlyInside: true))
+    }
+
+    @MainActor
+    func testNotchIslandOpenRimPathStartsBelowTopSeamAndGPUGoldRimLayerUpdatesCleanly() {
+        let shape = NotchIslandShape(
+            midX: 150,
+            width: 186,
+            height: 32,
+            earRadius: 8,
+            bottomRadius: 10,
+            isNotchFused: true
+        )
+        let openPath = shape.openRimPath(topClipY: 1.5)
+        XCTAssertFalse(openPath.isEmpty)
+        XCTAssertGreaterThanOrEqual(openPath.boundingRect.minY, 1.49)
+        XCTAssertEqual(openPath.boundingRect.maxY, 32, accuracy: 0.5)
+
+        // ISL-MT-23: Verify GPU CoreAnimation rim view updates and stops cleanly with zero timers.
+        let rimView = DormantGoldRimNSView(frame: NSRect(x: 0, y: 0, width: 220, height: 42))
+        rimView.update(
+            shape: shape,
+            ambientActive: true,
+            pulseToken: 1,
+            reduceMotion: false,
+            flat: false,
+            increasedContrast: false
+        )
+        XCTAssertNil(rimView.hitTest(NSPoint(x: 110, y: 20)))
+        rimView.stopAnimations()
+    }
+
+    @MainActor
+    func testNonActivatingPanelsEnableMouseMovedAndTooltipActiveAlways() {
+        // ISL-MT-18: Verify WeaveWeftPanel and JadePinnedWindow accept mouseMoved events and do not hide on deactivate,
+        // and JadeTooltipPresenter keeps tooltips visible over non-activating panels (`hidesOnDeactivate == false`).
+        let weftPanel = WeaveWeftPanel(contentView: NSView())
+        XCTAssertTrue(weftPanel.acceptsMouseMovedEvents)
+        XCTAssertFalse(weftPanel.hidesOnDeactivate)
+
+        let pinned = JadePinnedWindow(
+            payload: .text(title: "Pin", body: "Hello", onCopy: { _ in }),
+            onClose: {}
+        )
+        XCTAssertTrue(pinned.acceptsMouseMovedEvents)
+        XCTAssertFalse(pinned.hidesOnDeactivate)
+
+        // Verify passive reveal does not trigger an extra `gustToken` breeze kick (single smooth slide-down),
+        // and passive re-reveal while already visible keeps state intact without flicker.
+        let weftHost = WeaveWeftHost()
+        let item = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Stable Hover Card"),
+            contentFingerprint: "stable-hover-card"
+        )
+        weftHost.updateAssets([item])
+        let gustBeforeReveal = weftHost.gustToken
+        weftHost.reveal(openSearch: false, ignoreFullScreenCheck: true)
+        XCTAssertEqual(weftHost.gustToken, gustBeforeReveal)
+        weftHost.reveal(openSearch: false, ignoreFullScreenCheck: true)
+        XCTAssertEqual(weftHost.gustToken, gustBeforeReveal)
+        XCTAssertTrue(weftHost.isRevealed)
+        // Explicit breeze on live new-item arrival still bumps gustToken when revealed.
+        weftHost.triggerBreeze()
+        XCTAssertEqual(weftHost.gustToken, gustBeforeReveal + 1)
+        weftHost.dismiss()
+        XCTAssertFalse(weftHost.isRevealed)
+    }
+
+    @MainActor
+    func testNonActivatingKeyReleaseKeepsVisiblePanelOrderedAndReleasesKeyCleanly() {
+        let weftPanel = WeaveWeftPanel(contentView: NSView())
+        weftPanel.setFrame(NSRect(x: 100, y: 600, width: 400, height: 180), display: false)
+        weftPanel.holdsKey = true
+        weftPanel.orderFrontRegardless()
+        weftPanel.makeKey()
+        XCTAssertTrue(weftPanel.isVisible)
+
+        weftPanel.releaseKeyboard()
+        XCTAssertFalse(weftPanel.holdsKey)
+        XCTAssertFalse(weftPanel.isKeyWindow)
+        // Crucial regression guard: releasing non-activating key must NEVER orderOut/blink the visible panel.
+        XCTAssertTrue(weftPanel.isVisible)
+
+        weftPanel.orderOut(nil)
+    }
+
+    @MainActor
+    func testWeftKeepAliveMinScreenYHugsLowestCardBottomAndIgnoresCollapsedRects() {
+        let panelFrame = CGRect(x: 0, y: 760, width: 1440, height: 208) // maxY = 968
+        let cardA = UUID()
+        let cardB = UUID()
+        // Cards hang from y=25..138 in top-down window coords (well above panel bottom 208).
+        let minY = WeaveWeftHost.keepAliveMinScreenY(
+            panelFrame: panelFrame,
+            cardHitRectsInWindow: [
+                cardA: CGRect(x: 400, y: 25, width: 140, height: 100),
+                cardB: CGRect(x: 560, y: 30, width: 140, height: 108)
+            ],
+            weftSize: .medium
+        )
+        // 968 - (138 + 12) = 818, which is 58 pt tighter than panelFrame.minY (760).
+        XCTAssertEqual(minY, 818, accuracy: 0.5)
+        XCTAssertGreaterThan(minY, panelFrame.minY + 40)
+
+        // Collapsed / off-top transient rects (maxY <= 40) fall back to card-height geometry instead of
+        // prematurely collapsing the keep-alive band to the top seam.
+        let fallbackMinY = WeaveWeftHost.keepAliveMinScreenY(
+            panelFrame: panelFrame,
+            cardHitRectsInWindow: [
+                cardA: CGRect(x: 400, y: -120, width: 140, height: 100)
+            ],
+            weftSize: .medium
+        )
+        let expectedFallbackBottom = WeaveWeftLayout.ropeTop
+            + WeaveWeftLayout.sag(width: panelFrame.width)
+            + WeaveWeftLayout.photoMaxHeight(size: .medium)
+            + WeaveWeftLayout.cardFrameInset * 2
+            + 18
+        XCTAssertEqual(fallbackMinY, panelFrame.maxY - (expectedFallbackBottom + 12), accuracy: 0.5)
+
+        // Empty weft hugs the compact empty hint pill rather than falling back to full card height.
+        let emptyMinY = WeaveWeftHost.keepAliveMinScreenY(
+            panelFrame: panelFrame,
+            cardHitRectsInWindow: [:],
+            weftSize: .large,
+            isEmpty: true
+        )
+        let expectedEmptyBottom = WeaveWeftLayout.ropeTop
+            + WeaveWeftLayout.sag(width: panelFrame.width)
+            + 58
+        XCTAssertEqual(emptyMinY, panelFrame.maxY - (expectedEmptyBottom + 12), accuracy: 0.5)
+        XCTAssertGreaterThan(emptyMinY, fallbackMinY + 60)
+    }
+
+    @MainActor
+    func testWeftPrunesStaleCardHitRectsAndAvoidsDoubleSearchFocusBump() {
+        let weftHost = WeaveWeftHost()
+        let itemA = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Item A"),
+            contentFingerprint: "item-a"
+        )
+        weftHost.updateAssets([itemA])
+        weftHost.updateCardHitRects([itemA.id: CGRect(x: 100, y: 24, width: 120, height: 96)])
+
+        weftHost.reveal(openSearch: false, ignoreFullScreenCheck: true)
+        let tokenBefore = weftHost.searchFocusToken
+        weftHost.reveal(openSearch: true, ignoreFullScreenCheck: true)
+        XCTAssertEqual(weftHost.searchFocusToken, tokenBefore + 1)
+
+        // Removing all assets while dismissed/revealed must clear stale hit rects so phantom cards never hit-test.
+        weftHost.updateAssets([])
+        XCTAssertTrue(weftHost.displayedItems.isEmpty)
+        XCTAssertNil(weftHost.hoveredAssetID)
+    }
+
+    @MainActor
+    func testJadePinWindowDragGeometryAndClickThroughControlEscape() {
+        let imageWindow = JadePinnedWindow(
+            payload: .image(NSImage(size: NSSize(width: 360, height: 240))),
+            onClose: {}
+        )
+        let frame = CGRect(x: 200, y: 200, width: 360, height: 240)
+        imageWindow.setFrame(frame, display: false)
+
+        // 1. Top bar drag works for image pin (outside top-right control strip and outer 6pt resize border).
+        XCTAssertTrue(
+            JadePinInteractionGeometry.shouldStartWindowDrag(
+                atWindowPoint: CGPoint(x: 140, y: 220),
+                windowSize: frame.size,
+                isTextPayload: false,
+                buttonCount: 2
+            )
+        )
+        // Clicking the top-right control strip must NOT hijack button clicks as a window drag.
+        XCTAssertFalse(
+            JadePinInteractionGeometry.shouldStartWindowDrag(
+                atWindowPoint: CGPoint(x: 335, y: 220),
+                windowSize: frame.size,
+                isTextPayload: false,
+                buttonCount: 2
+            )
+        )
+        // Outer resize border must remain resizable.
+        XCTAssertFalse(
+            JadePinInteractionGeometry.shouldStartWindowDrag(
+                atWindowPoint: CGPoint(x: 180, y: 238),
+                windowSize: frame.size,
+                isTextPayload: false,
+                buttonCount: 2
+            )
+        )
+        // Text pins drag from top header strip, while body keeps text selection free.
+        XCTAssertTrue(
+            JadePinInteractionGeometry.shouldStartWindowDrag(
+                atWindowPoint: CGPoint(x: 80, y: 215),
+                windowSize: frame.size,
+                isTextPayload: true,
+                buttonCount: 3
+            )
+        )
+        XCTAssertFalse(
+            JadePinInteractionGeometry.shouldStartWindowDrag(
+                atWindowPoint: CGPoint(x: 80, y: 120),
+                windowSize: frame.size,
+                isTextPayload: true,
+                buttonCount: 3
+            )
+        )
+
+        // 2. Enabling click-through (PIN) makes the body pass clicks through, EXCEPT when hovering the
+        //    top-right control strip so the user can always unlock PIN or click X to close.
+        imageWindow.setClickThrough(true)
+        XCTAssertTrue(imageWindow.clickThroughEnabled)
+
+        // Pointer over image body -> clicks pass through.
+        imageWindow.updatePassThroughHitTesting(forScreenPoint: CGPoint(x: frame.minX + 120, y: frame.minY + 120))
+        XCTAssertTrue(imageWindow.ignoresMouseEvents)
+
+        // Pointer moves onto top-right control strip (PIN / X) -> hit-testing re-enabled!
+        imageWindow.updatePassThroughHitTesting(forScreenPoint: CGPoint(x: frame.maxX - 24, y: frame.maxY - 20))
+        XCTAssertFalse(imageWindow.ignoresMouseEvents)
+
+        // User clicks PIN again to unlock -> full window becomes interactive again.
+        imageWindow.toggleClickThrough()
+        XCTAssertFalse(imageWindow.clickThroughEnabled)
+        XCTAssertFalse(imageWindow.ignoresMouseEvents)
+
+        imageWindow.close()
+    }
+
+    @MainActor
+    func testWeftToggleSearchModeRestoresMouseHitTestingAndCancelsStaleCopiedFlash() async throws {
+        let host = WeaveWeftHost()
+        let item = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Weft CR-19 Fixture"),
+            contentFingerprint: "weft-cr19"
+        )
+        host.updateAssets([item])
+        host.reveal(openSearch: false, ignoreFullScreenCheck: true)
+        host.install(liveMonitoring: true)
+        defer { host.shutDown() }
+
+        guard let panel = NSApp.windows.first(where: { String(describing: type(of: $0)).contains("WeaveWeftPanel") }) else {
+            return XCTFail("Expected WeaveWeftPanel to be created")
+        }
+        // Simulate passive click-through state when pointer is outside cards, then activate search via shortcut.
+        panel.ignoresMouseEvents = true
+        host.toggleSearchMode()
+        XCTAssertTrue(host.isSearchActive)
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        XCTAssertTrue(panel.canBecomeKey)
+
+        // Rapid double copy cancels the first flash task so the second feedback is not cleared prematurely.
+        host.onCopyAsset = { _, _, _ in .copiedOnly }
+        host.triggerCopy(for: item, plainTextOnly: false, autoDismiss: false)
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertTrue(host.copiedIDs.contains(item.id))
+
+        host.triggerCopy(for: item, plainTextOnly: true, autoDismiss: false)
+        // 650 ms later (> 1.15 s from the first copy, < 1.15 s from the second copy), badge must still be visible.
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertTrue(host.copiedIDs.contains(item.id))
+        XCTAssertEqual(host.copiedFeedbackByID[item.id], "clipboard.copiedPlainText")
+
+        // After the second flash completes (~600 ms more), badge clears cleanly.
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertFalse(host.copiedIDs.contains(item.id))
+        XCTAssertNil(host.copiedFeedbackByID[item.id])
     }
 }

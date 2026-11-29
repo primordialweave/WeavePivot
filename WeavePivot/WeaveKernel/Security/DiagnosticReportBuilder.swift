@@ -4,6 +4,8 @@ public struct DiagnosticSnapshot: Codable, Sendable, Equatable {
     public let appVersion: String
     public let osVersion: String
     public let storageMode: String
+    public let isStorageDegraded: Bool
+    public let storageDegradedReason: String?
     public let schemaVersion: Int32
     public let activePluginIDs: [String]
     public let clipboardItemCount: Int
@@ -15,6 +17,8 @@ public struct DiagnosticSnapshot: Codable, Sendable, Equatable {
         appVersion: String,
         osVersion: String,
         storageMode: String,
+        isStorageDegraded: Bool = false,
+        storageDegradedReason: String? = nil,
         schemaVersion: Int32,
         activePluginIDs: [String],
         clipboardItemCount: Int,
@@ -25,6 +29,8 @@ public struct DiagnosticSnapshot: Codable, Sendable, Equatable {
         self.appVersion = LogRedactor.redact(appVersion)
         self.osVersion = LogRedactor.redact(osVersion)
         self.storageMode = LogRedactor.redact(storageMode)
+        self.isStorageDegraded = isStorageDegraded
+        self.storageDegradedReason = storageDegradedReason.map(LogRedactor.redact)
         self.schemaVersion = schemaVersion
         self.activePluginIDs = activePluginIDs.sorted()
         self.clipboardItemCount = max(0, clipboardItemCount)
@@ -42,6 +48,8 @@ public enum DiagnosticReportBuilder {
             appVersion: snapshot.appVersion,
             osVersion: snapshot.osVersion,
             storageMode: snapshot.storageMode,
+            isStorageDegraded: snapshot.isStorageDegraded,
+            storageDegradedReason: snapshot.storageDegradedReason,
             schemaVersion: snapshot.schemaVersion,
             activePluginIDs: snapshot.activePluginIDs,
             clipboardItemCount: snapshot.clipboardItemCount,

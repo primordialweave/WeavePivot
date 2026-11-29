@@ -1,52 +1,70 @@
 # 织枢 WeavePivot
 
-> **以织为枢 · 事随心成** —— 专为 **macOS 26+** 打造的原生「液态青玉（Liquid Celadon Glass）」桌面效率与素材流转中枢。
+> **以织为枢 · 事随心成（Weave Your Flow, Effortlessly）** —— 专为 **macOS 26+** 打造的原生「温润青玉 × 液态玻璃（Liquid Celadon Glass）」桌面效率与素材流转中枢。
 
-织枢（WeavePivot）由 **Primordial Weave（原初织界）** 倾力打造，基于 **Swift 6 + SwiftUI + AppKit** 原生构建，围绕 **「织岛（感知入口） → 织台（统一承载） → 织流（串行处理）」** 三维一体模型，将分散的剪贴板历史、区域截图、文件暂存与工作流处理编织为自然、低打扰、100% 本地隐私可控的连续体验。
+织枢（WeavePivot）由 **Primordial Weave（原初织界）** 原生构建，采用 **Swift 6 + SwiftUI + AppKit** 微内核与插件架构，围绕 **「织岛 Island（顶边感知入口） → 金纬 Weft（悬带快取流） → 织台 Desk（统一暂存席） → 织流 Flow（串行编排脉）」** 一体化模型，将剪贴板历史、区域截图、文件暂存、归档转换与多步工作流编织为 100% 本地离线、低打扰、可审计的原生桌面体验。
 
 ---
 
-## 当前项目状态
+## 当前工程状态（2026-11-29）
 
-- **规格与视觉定稿（V2.0 正式定稿）**：全仓库产品、设计、交互、架构、测试与决策（ADR-001～019）已完成全中文深度定稿并消除历史冲突；锁定 **macOS 26.0+** 原生 **Liquid Glass** 分层渲染与 **Developer ID 独立公证分发** 路线。
-- **设计源资产与模块化原型库（`design/`）**：已交付品牌素材 V2、第一批专属功能图标与东方纹样、第二批无缝材质与留白界面背景，并完成全套 **6 大模块、14 张 `@2x` Retina 高保真界面原型**（见 [原型导览](design/prototypes/README.md) 与交互式工作台 `design/prototypes/index.html`）。
-- **原生工程与技术探路**：根工程 `WeavePivot.xcodeproj` 已通过 M0 原生生命周期壳层验证；`poc/notch-window`、`poc/clipboard`、`poc/screen-capture` 三大隔离可行性实验已完成编译、自动化测试与刘海像素级贴合攻关。
+- **架构与功能落地（M0–M8 全量编码完成）**：
+  - **微内核 + 5 大物理隔离插件**：`WeavePluginKit`、`WeaveKernel`（`StageHosts` / `Registry` / `Security` / `Shortcuts` / `Storage` SQLite FTS5 v2 + POSIX `O_NOFOLLOW` Blob 池 / `FlowEngine`）、`WeaveServices` 与 `DeskPlugin` / `ClipboardPlugin` / `CapturePlugin` / `FlowPlugin` / `ArchiveConvertPlugin`。
+  - **剪贴板与织岛「金纬（Weave Weft）」24/24 全量实现**：含 ADR-021 流光金线低功耗护栏、悬带物理摆动与同心织结分界、RTF/HTML 双轨保真与纯文本切换、端侧 Vision OCR 搜图内字、12 种离线文本变换、顺序粘贴队列（`⌃⇧V`）、多窗「青玉贴屏」、智能动态分组/标签/别名、敏感正则拦截与零轮询系统截图监听（详见 [CLIPBOARD_ROADMAP_TRACKER.md](docs/product/CLIPBOARD_ROADMAP_TRACKER.md)）。
+  - **Brand V3 视觉与青玉设计系统**：品牌主标升级为 **Brand V3 四方宋瓷青玉云结 × 暖香槟金（`#DFBE7A`）菱枢**，默认 AppIcon 采用 **浅瓷青玉（Light Porcelain）**，菜单栏采用无 `<mask>` 纯闭合 `20×18 pt` C4 矢量 SVG；内置 **122 枚代码驱动动态玉器图标** 与「设置 → 设计系统 → 组件」全量交互图鉴。
+  - **权威规格与设计库**：全中文规格与决策已演进至 **ADR-001～021**；`design/` 已统一收敛为 Brand V3 规范化目录与单一 SHA-256 台账（[design/README.md](design/README.md) · [design/assets/manifest.csv](design/assets/manifest.csv) · [模块化原型库](design/prototypes/README.md)）。
+- **最新自动化验证基线（2026-11-29，Mac16,8 Apple M4 Pro · macOS `27.2.1` · Xcode `27.2`）**：
+  - **非托管单元测试**：`xcodebuild test` **213 / 213 通过**（0 失败，0 Swift 编译警告）。
+  - **原生自检冒烟**：Debug `WeavePivot --smoke` **56 / 56 通过**（空闲第 3 次采样 CPU `0.0237%`）。
+  - **Universal Release 构建**：`arm64 + x86_64`（`minos 26.0`）`BUILD SUCCEEDED`（0 警告），`codesign --verify --deep --strict` 通过（Hardened Runtime，无调试权限残留）。
+- **诚实边界与未闭环项（Not Run / 收口中）**：
+  - 2026-11-28 实机手工回归已记录待修项与部分验证项（[剪贴板实机报告](docs/testing/reports/2026-11-28/clipboard-manual/REPORT.md) 5/26 完整通过、9 项待修、11 项部分验证；[织岛验收报告](docs/testing/reports/2026-11-28/island-manual/REPORT.md)），正持续迭代修复。
+  - `DOCK-01`（窗口预览辅助）仍按 Conditional 门禁保持未接入；`EXT-01`（外部扩展宿主桥）归属 V1.x。
+  - 真实 **Developer ID 签名与 Apple 公证**、**人工 VoiceOver 朗读**、**Instruments 完整剖析** 以及 **Intel / macOS 26.0 实机矩阵验证** 当前为 **未执行（Not Run）**。
 
 ---
 
 ## 核心产品演进路线图
 
-| 版本 | 阶段定位 | 核心能力范围 |
-|---|---|---|
-| **V0.1（MVP）** | **精品核心闭环** | 菜单栏与无冲突全局快捷键、**织岛**全状态交互（刘海光学黑融合 + 展开态液态青玉玻璃 + 无刘海胶囊降级）、**剪贴板中枢**（文本/富文本/图片/文件/链接，30天/500条持久化与仅内存模式，多表示容错回退，暂停与敏感保护）、**区域截图**（多屏精确裁剪、液态玻璃预览条、权限恢复；离线 OCR 与标注为可选增强）、**织台**（统一侧栏工作区、网格/列表、多选浮岛、`NSItemProvider` 无损拖放）。 |
-| **V0.2** | **效率扩展与织流首秀** | 面向用户的 **织流（Weave Flow）预设工作流**（截图提取文字清洗、图片批量转换、素材归档）、安全 **ZIP 预览与解压**、图片格式转换，以及经独立公开 API 验证后的轻量窗口预览辅助。 |
-| **V0.3** | **可配置自动化** | **可配置串行工作流编排器**（步骤编排、参数校验、中断取消、失败重试与运行历史）及可选轻量规则触发。 |
-| **V1.0+** | **旗舰成熟版** | 全场景性能功耗标杆调优、全量无障碍深度认证、商业级公证分发与端侧隐私扩展生态。 |
+| 版本 | 阶段定位 | 核心能力范围 | 当前工程进度 |
+|---|---|---|---|
+| **V0.1（MVP）** | **精品核心闭环** | 菜单栏与无冲突全局热键、**织岛**六态与**金纬**悬带（刘海纯光学黑融合 + 展开态曜黑青玉液态玻璃 + 无刘海胶囊降级）、**剪贴板中枢**（多表示回退、富文本双轨、30天/500条与仅内存模式、隐私过滤/暂停/雾隐、OCR 搜图字、粘贴队列）、**区域截图**（`⇧⌘6` 多屏精确裁剪、液态玻璃快览、轻量标注、青玉贴屏）、**织台**（统一液态玻璃侧栏、网格/列表、多选浮岛、`NSItemProvider` 无损拖放） | **M2–M5 及剪贴板/金纬 24/24 已编码落地**；实机手工回归收口中 |
+| **V0.2** | **效率扩展与织流首秀** | 面向用户的 **织流（Weave Flow）预设工作流**（截图提字清洗、图片批量转换、素材归档）、**工具箱**（纯 `zlib` 安全 ZIP 结构预览/防穿越解压 + `ImageIO` 非破坏图片转换）、场景织席预设 | **M6 核心功能已落地**；`DOCK-01` 待独立 PoC 评审 |
+| **V0.3** | **可配置自动化** | **可配置串行工作流编排器**（6 类步骤组合、静态类型链校验、单步超时、断点续跑重试与 `0o600` 脱敏历史）及织台轻量规则建议 | **M7 已落地** |
+| **V1.0 / V1.x** | **旗舰成熟版与生态** | `1,200+` 条大库 FTS5 索引调优与自愈、Hardened Runtime 双架构打包、无障碍认证、Developer ID 公证发布及 V1.x 外部扩展（`EXT-01`） | **M8 工程与本地打包就绪**；公证与实机矩阵待执行 |
 
 ---
 
-## 全套正式定稿文档导航
+## 全仓权威文档与设计导航
 
 | 领域分类 | 核心权威文档 |
 |---|---|
-| **治理与决策** | [架构与产品决策记录 ADR（DECISIONS.md）](docs/decisions/DECISIONS.md) · [AI 协作研发契约（AGENTS.md）](AGENTS.md) · [工程交接与踩坑台账（HANDOFF.MD）](HANDOFF.MD) |
-| **产品定义** | [产品愿景与战略（PRODUCT_VISION.md）](docs/product/PRODUCT_VISION.md) · [功能矩阵与路线图（FEATURE_MATRIX.md）](docs/product/FEATURE_MATRIX.md) · [产品需求规格说明书（PRD.md）](docs/product/PRD.md) |
-| **设计与交互** | [设计系统与液态青玉规范（DESIGN_SYSTEM.md）](docs/design/DESIGN_SYSTEM.md) · [全局交互规范（INTERACTION_SPEC.md）](docs/design/INTERACTION_SPEC.md) · [织岛专项规格（WEAVE_ISLAND_SPEC.md）](docs/design/WEAVE_ISLAND_SPEC.md) · [视觉资产规范（ASSET_GUIDELINES.md）](docs/design/ASSET_GUIDELINES.md) · [视觉资产与原型总清单（ASSET_INVENTORY.md）](docs/design/ASSET_INVENTORY.md) |
-| **工程与架构** | [系统技术架构（ARCHITECTURE.md）](docs/engineering/ARCHITECTURE.md) · [仓库目录契约（REPOSITORY_STRUCTURE.md）](docs/engineering/REPOSITORY_STRUCTURE.md) · [技术可行性评估（TECHNICAL_FEASIBILITY.md）](docs/engineering/TECHNICAL_FEASIBILITY.md) · [研发迭代计划（DEVELOPMENT_PLAN.md）](docs/engineering/DEVELOPMENT_PLAN.md) · [里程碑核查单（EXECUTION_CHECKLIST.md）](docs/engineering/EXECUTION_CHECKLIST.md) · [测试计划（TEST_PLAN.md）](docs/engineering/TEST_PLAN.md) · [AI 协同研发指南（AI_DEVELOPMENT_GUIDE.md）](docs/engineering/AI_DEVELOPMENT_GUIDE.md) |
-| **基线与实测证据** | [M0 原生壳层说明](docs/engineering/M0_NATIVE_BASELINE.md) · [M0 实测报告](docs/testing/reports/2026-11-17/M0-NATIVE-SHELL.md) · [POC-NOTCH 报告](docs/testing/reports/POC-NOTCH-2026-11-17.md) · [POC-CLIP 报告](docs/testing/reports/2026-11-17/POC-CLIP.md) · [POC-CAP 报告](docs/testing/reports/2026-11-17/POC-CAP.md) · [POC-FUSION 报告](docs/testing/reports/2026-11-21/POC-FUSION.md) · [POC-FUSION 掉帧实测](docs/testing/reports/2026-11-22/POC-FUSION-HITCHES.md) · [POC-MAGNET 报告](docs/testing/reports/2026-11-24/POC-MAGNET.md) |
+| **治理与决策** | [决策记录 ADR-001～021（DECISIONS.md）](docs/decisions/DECISIONS.md) · [AI 协作研发契约（AGENTS.md）](AGENTS.md) · [工程交接与踩坑台账（HANDOFF.MD）](HANDOFF.MD) |
+| **产品定义与追踪** | [产品愿景与战略（PRODUCT_VISION.md）](docs/product/PRODUCT_VISION.md) · [功能矩阵与路线图（FEATURE_MATRIX.md）](docs/product/FEATURE_MATRIX.md) · [产品需求规格说明书（PRD.md）](docs/product/PRD.md) · [竞品对标基准（COMPETITIVE_BENCHMARK.md）](docs/product/COMPETITIVE_BENCHMARK.md) · [剪贴板与金纬 24 项追踪台账（CLIPBOARD_ROADMAP_TRACKER.md）](docs/product/CLIPBOARD_ROADMAP_TRACKER.md) |
+| **设计与交互规范** | [设计系统与液态青玉规范（DESIGN_SYSTEM.md）](docs/design/DESIGN_SYSTEM.md) · [全局交互规范（INTERACTION_SPEC.md）](docs/design/INTERACTION_SPEC.md) · [织岛专项规格（WEAVE_ISLAND_SPEC.md）](docs/design/WEAVE_ISLAND_SPEC.md) · [金纬悬带交互方案（WEAVE_WEFT_INTERACTION_SPEC.md）](docs/design/WEAVE_WEFT_INTERACTION_SPEC.md) · [青玉组件扩展提案（COMPONENT_EXPANSION_PROPOSAL.md）](docs/design/COMPONENT_EXPANSION_PROPOSAL.md) · [视觉资产规范（ASSET_GUIDELINES.md）](docs/design/ASSET_GUIDELINES.md) · [视觉资产与原型总清单（ASSET_INVENTORY.md）](docs/design/ASSET_INVENTORY.md) |
+| **设计资产与原型** | [Brand V3 资产库总览（design/README.md）](design/README.md) · [资产 SHA-256 清单（manifest.csv）](design/assets/manifest.csv) · [模块化高保真原型导览（design/prototypes/README.md）](design/prototypes/README.md) · [交互式原型工作台（index.html）](design/prototypes/index.html) |
+| **架构与研发工程** | [系统技术架构（ARCHITECTURE.md）](docs/engineering/ARCHITECTURE.md) · [微内核插件架构（PLUGIN_ARCHITECTURE.md）](docs/engineering/PLUGIN_ARCHITECTURE.md) · [仓库目录契约（REPOSITORY_STRUCTURE.md）](docs/engineering/REPOSITORY_STRUCTURE.md) · [技术可行性评估（TECHNICAL_FEASIBILITY.md）](docs/engineering/TECHNICAL_FEASIBILITY.md) · [研发迭代计划（DEVELOPMENT_PLAN.md）](docs/engineering/DEVELOPMENT_PLAN.md) · [里程碑核查单（EXECUTION_CHECKLIST.md）](docs/engineering/EXECUTION_CHECKLIST.md) · [测试计划（TEST_PLAN.md）](docs/engineering/TEST_PLAN.md) · [M0 基线与门禁说明（M0_NATIVE_BASELINE.md）](docs/engineering/M0_NATIVE_BASELINE.md) · [Release 打包与公证指南（RELEASE_DISTRIBUTION.md）](docs/engineering/RELEASE_DISTRIBUTION.md) · [AI 协同研发指南（AI_DEVELOPMENT_GUIDE.md）](docs/engineering/AI_DEVELOPMENT_GUIDE.md) |
+| **测试计划与实测报告** | [剪贴板真人测试计划](docs/testing/CLIPBOARD_MANUAL_TEST_PLAN.md) · [织岛真人实测计划](docs/testing/ISLAND_MANUAL_TEST_PLAN.md) · [青玉组件图鉴验收（2026-11-28）](docs/testing/reports/2026-11-28/JADE_COMPONENT_GALLERY.md) · [剪贴板实机验收（2026-11-28）](docs/testing/reports/2026-11-28/clipboard-manual/REPORT.md) · [织岛验收（2026-11-28）](docs/testing/reports/2026-11-28/island-manual/REPORT.md) · [M8 发布就绪报告（2026-11-26）](docs/testing/reports/2026-11-26/M8-V10-RELEASE-READINESS.md) · 早期基线与 PoC：[M0](docs/testing/reports/2026-11-17/M0-NATIVE-SHELL.md) / [NOTCH](docs/testing/reports/POC-NOTCH-2026-11-17.md) / [CLIP](docs/testing/reports/2026-11-17/POC-CLIP.md) / [CAP](docs/testing/reports/2026-11-17/POC-CAP.md) / [FUSION](docs/testing/reports/2026-11-21/POC-FUSION.md) / [HITCHES](docs/testing/reports/2026-11-22/POC-FUSION-HITCHES.md) / [MAGNET](docs/testing/reports/2026-11-24/POC-MAGNET.md) |
 
 ---
 
-## 快速体验当前本地工程基线
+## 本地构建、测试与打包命令
+
+> 环境要求：macOS 26.0+（或具备 macOS 26+ SDK 的 Xcode，建议开启 Swift 6 并发检查）。
 
 ```bash
-# 运行根工程 M0 原生壳层完整验证（编译 + 非托管单元测试 + 签名检查 + 冒烟测试）
+# 1. 运行全量非托管单元测试（213 项）
+xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug \
+  -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/DerivedData test
+
+# 2. 运行 Debug 原生冒烟自检（56 项）
+.build/DerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot --smoke
+
+# 3. 执行自动化门禁套件（ADR-007 基线核对 + 构建 + 单测 + 签名检查 + 3 轮冒烟 + 负向对照）
 python3 verify-m0.py
 
-# 分别体验三大隔离技术实验包
-swift test --package-path poc/notch-window
-swift test --package-path poc/clipboard
-swift test --package-path poc/screen-capture
+# 4. 构建 Universal (arm64 + x86_64) Hardened Release 包（可选 CREATE_ZIP=1 生成 .zip 与 .sha256）
+CREATE_ZIP=1 ./scripts/package-release.sh
 ```
 
-继续任何设计与编码工作前，请务必先阅读 [AGENTS.md](AGENTS.md) 与 [HANDOFF.MD](HANDOFF.MD)。
+继续任何设计与编码任务前，请务必先按顺序阅读 [AGENTS.md](AGENTS.md)、[DECISIONS.md](docs/decisions/DECISIONS.md) 与 [HANDOFF.MD](HANDOFF.MD)。

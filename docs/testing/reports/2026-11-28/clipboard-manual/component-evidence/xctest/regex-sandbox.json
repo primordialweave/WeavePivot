@@ -1,0 +1,24 @@
+[
+  {
+    "blocked" : true,
+    "label" : "private-key-header"
+  },
+  {
+    "blocked" : true,
+    "label" : "plan-synthetic-token"
+  },
+  {
+    "blocked" : false,
+    "label" : "ordinary"
+  },
+  {
+    "backslashCount" : 2,
+    "blocked" : false,
+    "testInput" : "SECRET-2026"
+  },
+  {
+    "backslashCount" : 1,
+    "blocked" : true,
+    "testInput" : "SECRET-2026"
+  }
+]

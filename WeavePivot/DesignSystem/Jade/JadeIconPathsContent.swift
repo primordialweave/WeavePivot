@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension JadeIconScene {
-    // MARK: - Categories C (Content & Files: 21) & E (System & Settings: 19)
+    // MARK: - Categories C (Content & Files: 36) & E (System & Settings: 19)
 
     static func contentAndSettingsScene(_ icon: JadeIconName, t: CGFloat) -> JadeIconScene? {
         let g = JadeIconGeo.self
@@ -410,6 +410,321 @@ extension JadeIconScene {
                 .ivory(viewport),
                 .frontGlass(sealTile, shadow: true),
                 .fill(sealDot, role: .cinnabarSeal)
+            ])
+
+        // MARK: Common File-Format Extension Icons (14)
+
+        case .filePDF:
+            // 朱砂折页玉卷 · Crimson jade folded page + ivory parchment + iconic PDF trefoil scroll loop & seal
+            let cut = g.lerp(5.8, 7.6, t)
+            let page = g.poly([(6.4, 1.8), (24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6, 23.2), (6.4, 23.2)], radii: [kr, 0.7, 0.7, kr, kr])
+            let fold = g.poly([(24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6 - cut, 1.8 + cut)], radii: [0.5, 0.5, 1.2])
+            let panel = g.rect(8.6, 10.0, 13.8, 10.4, r: cr)
+            let lift = g.lerp(0, -0.7, t)
+            // Classic flowing 3-lobe PDF trefoil ribbon (distinct from `.fileFont` serif 'A')
+            let ribbon = Path { p in
+                p.move(to: CGPoint(x: 11.4, y: 18.0 + lift))
+                p.addCurve(
+                    to: CGPoint(x: 15.6, y: 11.6 + lift),
+                    control1: CGPoint(x: 9.8, y: 17.6 + lift),
+                    control2: CGPoint(x: 14.8, y: 14.6 + lift)
+                )
+                p.addCurve(
+                    to: CGPoint(x: 14.6, y: 13.6 + lift),
+                    control1: CGPoint(x: 16.5, y: 10.4 + lift),
+                    control2: CGPoint(x: 13.8, y: 11.0 + lift)
+                )
+                p.addCurve(
+                    to: CGPoint(x: 20.1, y: 16.6 + lift),
+                    control1: CGPoint(x: 15.6, y: 16.4 + lift),
+                    control2: CGPoint(x: 20.6, y: 14.8 + lift)
+                )
+                p.addCurve(
+                    to: CGPoint(x: 11.4, y: 18.0 + lift),
+                    control1: CGPoint(x: 19.4, y: 18.2 + lift),
+                    control2: CGPoint(x: 13.6, y: 15.2 + lift)
+                )
+            }
+            return JadeIconScene(layers: [
+                .backJade(page, bandHeight: 21.4),
+                .ivory(panel),
+                .stroke(ribbon, width: 1.75, role: .cinnabarSeal),
+                .frontGlass(fold, shadow: true)
+            ])
+
+        case .fileMarkdown:
+            // 青玉墨简折页 · Jade folded page + ivory slip + crisp `M` & descending arrow
+            let cut = g.lerp(5.8, 7.6, t)
+            let page = g.poly([(6.4, 1.8), (24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6, 23.2), (6.4, 23.2)], radii: [kr, 0.7, 0.7, kr, kr])
+            let fold = g.poly([(24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6 - cut, 1.8 + cut)], radii: [0.5, 0.5, 1.2])
+            let panel = g.rect(8.6, 10.0, 13.8, 10.4, r: cr)
+            let drop = g.lerp(0, 1.0, t)
+            let mGlyph = g.polyline([(10.3, 18.0), (10.3, 12.2), (12.8, 15.2), (15.3, 12.2), (15.3, 18.0)])
+            let shaft = g.polyline([(19.3, 11.8 + drop * 0.4), (19.3, 16.0 + drop)])
+            let head = g.arrowHead(tip: (19.3, 18.4 + drop), dir: (0, 1), length: 2.7, halfWidth: 2.1)
+            return JadeIconScene(layers: [
+                .backJade(page, bandHeight: 21.4),
+                .ivory(panel),
+                .stroke(mGlyph, width: 1.85, role: .deepMark),
+                .stroke(shaft, width: 1.85, role: .deepMark),
+                .fill(head, role: .deepMark),
+                .frontGlass(fold, shadow: true)
+            ])
+
+        case .fileWord:
+            // 晴水文书折页 · Blue-water jade folded page + bold `W` crest + frosted lower text band
+            let cut = g.lerp(5.8, 7.6, t)
+            let page = g.poly([(6.4, 1.8), (24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6, 23.2), (6.4, 23.2)], radii: [kr, 0.7, 0.7, kr, kr])
+            let fold = g.poly([(24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6 - cut, 1.8 + cut)], radii: [0.5, 0.5, 1.2])
+            let lift = g.lerp(0, -0.7, t)
+            let wGlyph = g.polyline([
+                (10.0, 9.8 + lift), (12.0, 15.8 + lift), (15.5, 11.4 + lift),
+                (19.0, 15.8 + lift), (21.0, 9.8 + lift)
+            ])
+            let lowerBand = g.rect(6.4, 17.6, 18.2, 5.6, radii: (1.4, 1.4, kr, kr))
+            return JadeIconScene(layers: [
+                .backJade(page, bandHeight: 21.4),
+                .stroke(wGlyph, width: 2.0, role: .whiteMark),
+                .frontGlass(lowerBand, shadow: false),
+                .stroke(g.lines(x: 9.8, y: 20.4, widths: [g.lerp(8.6, 11.4, t)]), width: 1.5, role: .deepMark),
+                .frontGlass(fold, shadow: true)
+            ])
+
+        case .fileSpreadsheet:
+            // 翠玉算表折页 · Jade folded page + ivory spreadsheet grid + illuminated sliding header cell
+            let cut = g.lerp(5.8, 7.6, t)
+            let page = g.poly([(6.4, 1.8), (24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6, 23.2), (6.4, 23.2)], radii: [kr, 0.7, 0.7, kr, kr])
+            let fold = g.poly([(24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6 - cut, 1.8 + cut)], radii: [0.5, 0.5, 1.2])
+            let gridBox = g.rect(8.8, 9.8, 13.4, 10.6, r: cr)
+            let activeCell = g.rect(g.lerp(9.2, 15.6, t), 10.2, 6.2, 3.2, r: 0.7)
+            let gridLines = Path { p in
+                p.move(to: CGPoint(x: 15.5, y: 9.8)); p.addLine(to: CGPoint(x: 15.5, y: 20.4))
+                p.move(to: CGPoint(x: 8.8, y: 13.6)); p.addLine(to: CGPoint(x: 22.2, y: 13.6))
+                p.move(to: CGPoint(x: 8.8, y: 17.0)); p.addLine(to: CGPoint(x: 22.2, y: 17.0))
+            }
+            return JadeIconScene(layers: [
+                .backJade(page, bandHeight: 21.4),
+                .ivory(gridBox),
+                .fill(activeCell, role: .accent, opacity: 0.42),
+                .stroke(gridLines, width: 1.4, role: .deepMark),
+                .frontGlass(fold, shadow: true)
+            ])
+
+        case .filePresentation:
+            // 蜜玉幻灯折页 · Honey-amber folded page + ivory slide screen with rising chart bars & stand
+            let cut = g.lerp(5.8, 7.6, t)
+            let page = g.poly([(6.4, 1.8), (24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6, 23.2), (6.4, 23.2)], radii: [kr, 0.7, 0.7, kr, kr])
+            let fold = g.poly([(24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6 - cut, 1.8 + cut)], radii: [0.5, 0.5, 1.2])
+            let screen = g.rect(8.6, 9.6, 13.8, 8.6, r: cr)
+            let h1 = g.lerp(3.2, 4.4, t)
+            let h2 = g.lerp(5.0, 6.2, t)
+            let h3 = g.lerp(3.8, 5.4, t)
+            let b1 = g.rect(10.6, 17.0 - h1, 2.4, h1, r: 0.6)
+            let b2 = g.rect(14.3, 17.0 - h2, 2.4, h2, r: 0.6)
+            let b3 = g.rect(18.0, 17.0 - h3, 2.4, h3, r: 0.6)
+            let stand = Path { p in
+                p.move(to: CGPoint(x: 15.5, y: 18.2)); p.addLine(to: CGPoint(x: 12.6, y: 20.9))
+                p.move(to: CGPoint(x: 15.5, y: 18.2)); p.addLine(to: CGPoint(x: 18.4, y: 20.9))
+            }
+            return JadeIconScene(layers: [
+                .backJade(page, bandHeight: 21.4),
+                .ivory(screen),
+                .clipped(screen, [
+                    .fill(b1, role: .accent, opacity: 0.80),
+                    .fill(b2, role: .deepMark, opacity: 0.90),
+                    .fill(b3, role: .cinnabarSeal, opacity: 0.85)
+                ]),
+                .stroke(stand, width: 1.6, role: .whiteMark),
+                .frontGlass(fold, shadow: true)
+            ])
+
+        case .fileJSON:
+            // 紫玉花括折页 · Lavender jade folded page + parting `{ }` curly braces & colon beads
+            let cut = g.lerp(5.8, 7.6, t)
+            let page = g.poly([(6.4, 1.8), (24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6, 23.2), (6.4, 23.2)], radii: [kr, 0.7, 0.7, kr, kr])
+            let fold = g.poly([(24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6 - cut, 1.8 + cut)], radii: [0.5, 0.5, 1.2])
+            let spread = g.lerp(0, 1.0, t)
+            let leftBrace = Path { p in
+                p.move(to: CGPoint(x: 13.0 - spread, y: 10.6))
+                p.addQuadCurve(to: CGPoint(x: 11.4 - spread, y: 13.2), control: CGPoint(x: 11.4 - spread, y: 10.8))
+                p.addQuadCurve(to: CGPoint(x: 10.0 - spread, y: 15.2), control: CGPoint(x: 11.4 - spread, y: 15.0))
+                p.addQuadCurve(to: CGPoint(x: 11.4 - spread, y: 17.2), control: CGPoint(x: 11.4 - spread, y: 15.4))
+                p.addQuadCurve(to: CGPoint(x: 13.0 - spread, y: 19.8), control: CGPoint(x: 11.4 - spread, y: 19.6))
+            }
+            let rightBrace = Path { p in
+                p.move(to: CGPoint(x: 18.0 + spread, y: 10.6))
+                p.addQuadCurve(to: CGPoint(x: 19.6 + spread, y: 13.2), control: CGPoint(x: 19.6 + spread, y: 10.8))
+                p.addQuadCurve(to: CGPoint(x: 21.0 + spread, y: 15.2), control: CGPoint(x: 19.6 + spread, y: 15.0))
+                p.addQuadCurve(to: CGPoint(x: 19.6 + spread, y: 17.2), control: CGPoint(x: 19.6 + spread, y: 15.4))
+                p.addQuadCurve(to: CGPoint(x: 18.0 + spread, y: 19.8), control: CGPoint(x: 19.6 + spread, y: 19.6))
+            }
+            return JadeIconScene(layers: [
+                .backJade(page, bandHeight: 21.4),
+                .stroke(leftBrace, width: 1.9, role: .whiteMark),
+                .stroke(rightBrace, width: 1.9, role: .whiteMark),
+                .ivory(g.circle(15.5, 13.5, 1.15)),
+                .ivory(g.circle(15.5, 16.9, 1.15)),
+                .frontGlass(fold, shadow: true)
+            ])
+
+        case .fileHTML:
+            // 晴水织网折页 · Blue-water jade folded page + parting `< / >` angle tags
+            let cut = g.lerp(5.8, 7.6, t)
+            let page = g.poly([(6.4, 1.8), (24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6, 23.2), (6.4, 23.2)], radii: [kr, 0.7, 0.7, kr, kr])
+            let fold = g.poly([(24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6 - cut, 1.8 + cut)], radii: [0.5, 0.5, 1.2])
+            let spread = g.lerp(0, 0.9, t)
+            let leftTag = g.polyline([(12.4 - spread, 12.2), (9.6 - spread, 15.2), (12.4 - spread, 18.2)])
+            let rightTag = g.polyline([(18.6 + spread, 12.2), (21.4 + spread, 15.2), (18.6 + spread, 18.2)])
+            let slash = g.transformed(
+                g.polyline([(16.6, 11.4), (14.4, 19.0)]),
+                rotateDeg: g.lerp(0, -10, t),
+                pivot: CGPoint(x: 15.5, y: 15.2)
+            )
+            return JadeIconScene(layers: [
+                .backJade(page, bandHeight: 21.4),
+                .stroke(leftTag, width: 2.0, role: .whiteMark),
+                .stroke(rightTag, width: 2.0, role: .whiteMark),
+                .stroke(slash, width: 1.85, role: .deepMark),
+                .frontGlass(fold, shadow: true)
+            ])
+
+        case .fileCode:
+            // 紫玉符码折页 · Lavender jade folded page + ivory terminal window with `>_` prompt sliding
+            let cut = g.lerp(5.8, 7.6, t)
+            let page = g.poly([(6.4, 1.8), (24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6, 23.2), (6.4, 23.2)], radii: [kr, 0.7, 0.7, kr, kr])
+            let fold = g.poly([(24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6 - cut, 1.8 + cut)], radii: [0.5, 0.5, 1.2])
+            let screen = g.rect(8.6, 10.0, 13.8, 10.4, r: cr)
+            let nudge = g.lerp(0, 0.9, t)
+            let chevron = g.polyline([(10.8, 12.8), (13.8, 15.2), (10.8, 17.6)])
+            let cursor = g.polyline([(15.4 + nudge, 17.6), (19.4 + nudge, 17.6)])
+            return JadeIconScene(layers: [
+                .backJade(page, bandHeight: 21.4),
+                .ivory(screen),
+                .stroke(chevron, width: 2.0, role: .deepMark),
+                .stroke(cursor, width: 2.0, role: .accent),
+                .frontGlass(fold, shadow: true)
+            ])
+
+        case .fileImage:
+            // 晴水山水折页 · Blue-water jade folded page + clipped Song celadon peaks & rising ivory moon
+            let cut = g.lerp(5.8, 7.6, t)
+            let page = g.poly([(6.4, 1.8), (24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6, 23.2), (6.4, 23.2)], radii: [kr, 0.7, 0.7, kr, kr])
+            let fold = g.poly([(24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6 - cut, 1.8 + cut)], radii: [0.5, 0.5, 1.2])
+            let frame = g.rect(8.6, 9.8, 13.8, 10.6, r: cr)
+            let moon = g.circle(18.8, g.lerp(13.0, 11.7, t), 1.8)
+            let peak1 = g.poly([(8.0, 21.0), (13.2, 13.8), (18.4, 21.0)], radii: [0, 1.2, 0])
+            let peak2 = g.poly([(13.8, 21.0), (18.4, 15.6), (23.0, 21.0)], radii: [0, 1.0, 0])
+            return JadeIconScene(layers: [
+                .backJade(page, bandHeight: 21.4),
+                .ivory(frame),
+                .clipped(frame, [
+                    .fill(peak1, role: .accent, opacity: 0.78),
+                    .fill(peak2, role: .deepMark, opacity: 0.82),
+                    .fill(moon, role: .cinnabarSeal, opacity: 0.90)
+                ]),
+                .frontGlass(fold, shadow: true)
+            ])
+
+        case .fileAudio:
+            // 芙蓉玉磬折页 · Rose-hibiscus jade folded page + ivory acoustic slip + bouncing musical chime note
+            let cut = g.lerp(5.8, 7.6, t)
+            let page = g.poly([(6.4, 1.8), (24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6, 23.2), (6.4, 23.2)], radii: [kr, 0.7, 0.7, kr, kr])
+            let fold = g.poly([(24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6 - cut, 1.8 + cut)], radii: [0.5, 0.5, 1.2])
+            let panel = g.rect(8.6, 9.8, 13.8, 10.6, r: cr)
+            let lift = g.lerp(0, -1.0, t)
+            let stem = Path { p in
+                p.move(to: CGPoint(x: 13.2, y: 17.6 + lift))
+                p.addLine(to: CGPoint(x: 13.2, y: 12.2 + lift))
+                p.addLine(to: CGPoint(x: 19.2, y: 11.2 + lift))
+                p.addLine(to: CGPoint(x: 19.2, y: 16.4 + lift))
+            }
+            let n1 = g.oval(11.9, 17.7 + lift, 2.0, 1.5)
+            let n2 = g.oval(17.9, 16.6 + lift, 2.0, 1.5)
+            return JadeIconScene(layers: [
+                .backJade(page, bandHeight: 21.4),
+                .ivory(panel),
+                .stroke(stem, width: 1.8, role: .deepMark),
+                .fill(n1, role: .deepMark),
+                .fill(n2, role: .deepMark),
+                .frontGlass(fold, shadow: true)
+            ])
+
+        case .fileVideo:
+            // 晴水影镜折页 · Blue-water jade folded page + ivory cinema medallion & advancing play triangle
+            let cut = g.lerp(5.8, 7.6, t)
+            let page = g.poly([(6.4, 1.8), (24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6, 23.2), (6.4, 23.2)], radii: [kr, 0.7, 0.7, kr, kr])
+            let fold = g.poly([(24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6 - cut, 1.8 + cut)], radii: [0.5, 0.5, 1.2])
+            let medallion = g.circle(15.5, 15.0, 5.2)
+            let push = g.lerp(0, 0.85, t)
+            let play = g.poly([(13.8 + push, 12.2), (18.8 + push, 15.0), (13.8 + push, 17.8)], r: 0.9)
+            return JadeIconScene(layers: [
+                .backJade(page, bandHeight: 21.4),
+                .ivory(medallion),
+                .fill(play, role: .deepMark),
+                .frontGlass(fold, shadow: true)
+            ])
+
+        case .fileArchive:
+            // 蜜玉封缄折页 · Honey-amber jade folded page + vertical ivory zipper teeth & sliding clasp
+            let cut = g.lerp(5.8, 7.6, t)
+            let page = g.poly([(6.4, 1.8), (24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6, 23.2), (6.4, 23.2)], radii: [kr, 0.7, 0.7, kr, kr])
+            let fold = g.poly([(24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6 - cut, 1.8 + cut)], radii: [0.5, 0.5, 1.2])
+            let zipperTrack = Path { p in
+                for (i, y) in [5.4, 8.2, 11.0, 13.8].enumerated() {
+                    let xOffset: CGFloat = i.isMultiple(of: 2) ? -1.4 : 0.2
+                    p.addRoundedRect(in: CGRect(x: 15.5 + xOffset, y: y, width: 2.2, height: 1.5), cornerSize: CGSize(width: 0.5, height: 0.5))
+                }
+            }
+            let claspY = g.lerp(15.8, 12.8, t)
+            let clasp = g.rect(12.6, claspY, 5.8, 4.6, r: 1.2)
+            return JadeIconScene(layers: [
+                .backJade(page, bandHeight: 21.4),
+                .ivory(zipperTrack),
+                .frontGlass(clasp, shadow: true),
+                .fill(g.circle(15.5, claspY + 2.3, 1.05), role: .cinnabarSeal),
+                .frontGlass(fold, shadow: true)
+            ])
+
+        case .fileFont:
+            // 芙蓉碑帖折页 · Rose-hibiscus jade folded page + ivory stele + lifting serif `A` glyph
+            let cut = g.lerp(5.8, 7.6, t)
+            let page = g.poly([(6.4, 1.8), (24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6, 23.2), (6.4, 23.2)], radii: [kr, 0.7, 0.7, kr, kr])
+            let fold = g.poly([(24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6 - cut, 1.8 + cut)], radii: [0.5, 0.5, 1.2])
+            let stele = g.rect(8.6, 9.8, 13.8, 10.6, r: cr)
+            let lift = g.lerp(0, -0.85, t)
+            let aGlyph = Path { p in
+                p.move(to: CGPoint(x: 11.4, y: 18.6 + lift))
+                p.addLine(to: CGPoint(x: 15.5, y: 11.4 + lift))
+                p.addLine(to: CGPoint(x: 19.6, y: 18.6 + lift))
+                p.move(to: CGPoint(x: 12.8, y: 16.2 + lift))
+                p.addLine(to: CGPoint(x: 18.2, y: 16.2 + lift))
+                p.move(to: CGPoint(x: 10.4, y: 18.6 + lift))
+                p.addLine(to: CGPoint(x: 12.6, y: 18.6 + lift))
+                p.move(to: CGPoint(x: 18.4, y: 18.6 + lift))
+                p.addLine(to: CGPoint(x: 20.6, y: 18.6 + lift))
+            }
+            return JadeIconScene(layers: [
+                .backJade(page, bandHeight: 21.4),
+                .ivory(stele),
+                .stroke(aGlyph, width: 1.85, role: .deepMark),
+                .frontGlass(fold, shadow: true)
+            ])
+
+        case .fileDatabase:
+            // 紫玉三叠玉缸 · Lavender jade folded page + 3 stacked jade cylinder tiers lifting apart
+            let cut = g.lerp(5.8, 7.6, t)
+            let page = g.poly([(6.4, 1.8), (24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6, 23.2), (6.4, 23.2)], radii: [kr, 0.7, 0.7, kr, kr])
+            let fold = g.poly([(24.6 - cut, 1.8), (24.6, 1.8 + cut), (24.6 - cut, 1.8 + cut)], radii: [0.5, 0.5, 1.2])
+            let spread = g.lerp(0, 0.9, t)
+            let tier3 = g.rect(10.0, 16.6 + spread * 0.4, 11.0, 3.2, r: 1.5)
+            let tier2 = g.rect(10.0, 13.4, 11.0, 3.2, r: 1.5)
+            let tier1 = g.oval(15.5, 11.2 - spread * 0.8, 5.5, 2.0)
+            return JadeIconScene(layers: [
+                .backJade(page, bandHeight: 21.4),
+                .ivory(tier3),
+                .frontGlass(tier2, shadow: true),
+                .ivory(tier1, outline: true),
+                .frontGlass(fold, shadow: true)
             ])
 
         // MARK: Category E — System & Settings (19)

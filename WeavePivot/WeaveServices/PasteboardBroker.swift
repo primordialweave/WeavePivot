@@ -10,6 +10,7 @@ public enum PasteboardReadRejection: String, Sendable, Equatable {
     case filteredByPolicy
     case emptyOrUnavailable
     case accessDenied
+    case accessRequiresUserConsent
     case pendingContinuityImage
     case unsupportedOrInvalid
     case tooLarge
@@ -107,8 +108,9 @@ public enum PasteboardMultiRepresentationParser {
         ("public.jpeg", .image, "jpg"),
         ("public.url", .link, "url"),
         ("public.rtf", .text, "rtf"),
-        ("public.html", .text, "html"),
-        ("public.utf8-plain-text", .text, "txt")
+        ("public.utf8-plain-text", .text, "txt"),
+        ("public.utf16-plain-text", .text, "txt"),
+        ("public.html", .text, "html")
     ]
 
     public static func parse(
@@ -116,6 +118,18 @@ public enum PasteboardMultiRepresentationParser {
         maxPayloadBytes: Int = Int(UserSettings.defaultMaxSinglePayloadBytes)
     ) -> PasteboardParseOutcome {
         parse(item: AppKitPasteboardItemAdapter(item: item), maxPayloadBytes: maxPayloadBytes)
+    }
+
+    /// Decodes `public.utf16-plain-text` safely: honors BOM when present, otherwise defaults to host little-endian UTF-16
+    /// (Foundation's `.utf16` assumes big-endian when no BOM is present, turning BOM-less UTF-16LE into mojibake).
+    static func decodeUTF16PlainText(_ data: Data) -> String? {
+        guard data.count >= 2, data.count % 2 == 0 else { return nil }
+        let b0 = data[data.startIndex]
+        let b1 = data[data.index(after: data.startIndex)]
+        if (b0 == 0xFF && b1 == 0xFE) || (b0 == 0xFE && b1 == 0xFF) {
+            return String(data: data, encoding: .utf16)
+        }
+        return String(data: data, encoding: .utf16LittleEndian)
     }
 
     public static func parse(
@@ -131,7 +145,7 @@ public enum PasteboardMultiRepresentationParser {
         var sawZeroByteDeclaredImage = false
         var sawAnyCandidate = false
 
-        let plainSiblingText: String? = {
+        lazy var plainSiblingText: String? = {
             if types.contains("public.utf8-plain-text"),
                let raw = item.data(forType: "public.utf8-plain-text"),
                !raw.isEmpty,
@@ -144,7 +158,7 @@ public enum PasteboardMultiRepresentationParser {
                let raw = item.data(forType: "public.utf16-plain-text"),
                !raw.isEmpty,
                raw.count <= maxPayloadBytes,
-               let utf16 = String(data: raw, encoding: .utf16),
+               let utf16 = decodeUTF16PlainText(raw),
                !utf16.isEmpty {
                 return utf16
             }
@@ -226,8 +240,26 @@ public enum PasteboardMultiRepresentationParser {
                             fileExtension: "txt"
                         )
                     )
+                } else if candidate.type == "public.utf16-plain-text" {
+                    guard let text = decodeUTF16PlainText(data), !text.isEmpty else {
+                        continue
+                    }
+                    let utf8Data = Data(text.utf8)
+                    return .payload(
+                        ParsedPasteboardPayload(
+                            kind: .text,
+                            contentType: "public.utf8-plain-text",
+                            data: utf8Data,
+                            searchableText: text,
+                            plainText: text,
+                            fileExtension: "txt"
+                        )
+                    )
                 } else {
-                    // Rich RTF/HTML kept offline without script/WebKit execution; extract companion plain text for search, preview, and plain-text copy (`CLP-02`).
+                    // Native RTF (`public.rtf`) keeps priority above plain text for macOS rich-text apps
+                    // (TextEdit, Notes, Safari, Pages), while `public.html` acts as an offline dual-track
+                    // fallback when no valid plain-text sibling exists so Chrome/ChatGPT/Electron plain
+                    // copies are never mislabeled as HTML (`CLP-02`, ADR-013).
                     let extractedPlain: String?
                     if let plainSiblingText, !plainSiblingText.isEmpty {
                         extractedPlain = plainSiblingText
@@ -395,6 +427,12 @@ public final class PasteboardBroker {
     public let maxPayloadBytes: Int
     public private(set) var isRunning = false
     public private(set) var isPaused = false
+    private(set) var captureGeneration: UInt64 = 0 {
+        didSet { onCaptureInvalidated?() }
+    }
+    var allowsPassiveCapture: Bool { !isPaused && !pausedBySleep }
+    var onPauseChanged: (@MainActor (Bool) -> Void)?
+    var onCaptureInvalidated: (@MainActor () -> Void)?
     public var excludedBundleIDs: Set<String> = []
     /// Per-type passive capture toggles (`CLP-23`).
     public var capturePolicy: ClipboardCapturePolicy = .allowAll
@@ -436,8 +474,11 @@ public final class PasteboardBroker {
         workspaceObservers.append(
             wnc.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.pausedBySleep = true
-                    self?.stopPollingTask()
+                    guard let self else { return }
+                    self.pausedBySleep = true
+                    self.captureGeneration &+= 1
+                    self.stopPollingTask()
+                    self.cancelContinuityRetry()
                 }
             }
         )
@@ -446,6 +487,7 @@ public final class PasteboardBroker {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.pausedBySleep = false
+                    self.captureGeneration &+= 1
                     if !self.isPaused && self.onCapture != nil {
                         self.lastChangeCount = self.board.changeCount
                         self.startPollingTask()
@@ -462,11 +504,10 @@ public final class PasteboardBroker {
 
     public func stop() {
         isRunning = false
+        captureGeneration &+= 1
+        pausedBySleep = false
         stopPollingTask()
-        continuityRetryTask?.cancel()
-        continuityRetryTask = nil
-        pauseExpiryTask?.cancel()
-        pauseExpiryTask = nil
+        cancelContinuityRetry()
         onCapture = nil
         let wnc = NSWorkspace.shared.notificationCenter
         for observer in workspaceObservers {
@@ -476,20 +517,22 @@ public final class PasteboardBroker {
     }
 
     public func pause(duration: TimeInterval? = nil) {
+        let pauseChanged = !isPaused
         isPaused = true
+        captureGeneration &+= 1
         stopPollingTask()
-        continuityRetryTask?.cancel()
-        continuityRetryTask = nil
+        cancelContinuityRetry()
         pauseExpiryTask?.cancel()
         pauseExpiryTask = nil
 
-        if let duration, duration > 0 {
+        if let duration, duration > 0, duration < Double(Int64.max) {
             pauseExpiryTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
+                try? await Task.sleep(for: .seconds(duration))
                 guard !Task.isCancelled else { return }
                 self?.resume()
             }
         }
+        if pauseChanged { onPauseChanged?(true) }
     }
 
     /// Resumes collection cleanly: resets `lastChangeCount` so anything copied while paused
@@ -497,12 +540,15 @@ public final class PasteboardBroker {
     public func resume() {
         pauseExpiryTask?.cancel()
         pauseExpiryTask = nil
+        let pauseChanged = isPaused
         isPaused = false
         lastChangeCount = board.changeCount
+        if pauseChanged { captureGeneration &+= 1 }
         _ = backoff.update(changed: true)
         if isRunning && !pausedBySleep && pollTask == nil {
             startPollingTask()
         }
+        if pauseChanged { onPauseChanged?(false) }
     }
 
     public func suppressCurrent() {
@@ -513,38 +559,51 @@ public final class PasteboardBroker {
     /// Single deterministic poll step exposed cleanly for unit/integration tests.
     @discardableResult
     public func pollOnce() -> [PasteboardParseOutcome] {
-        guard !isPaused else { return [] }
+        guard allowsPassiveCapture else { return [] }
         let currentCount = board.changeCount
         let changed = currentCount != lastChangeCount
         _ = backoff.update(changed: changed)
         guard changed else { return [] }
 
         lastChangeCount = currentCount
-        continuityRetryTask?.cancel()
-        continuityRetryTask = nil
+        cancelContinuityRetry()
 
         let frontBundleID = frontmostBundleIDProvider()
-        if let frontBundleID, excludedBundleIDs.contains(frontBundleID) {
+        let outcomes = readCaptureOutcomes(sourceBundleID: frontBundleID)
+        let payloads = acceptedPayloads(from: outcomes)
+        if !payloads.isEmpty {
+            onCapture?(payloads, frontBundleID)
+        } else if isRunning && outcomes.contains(.rejected(.pendingContinuityImage)) {
+            scheduleContinuityRetry(forChangeCount: currentCount, sourceBundleID: frontBundleID)
+        }
+        return outcomes
+    }
+
+    private func readCaptureOutcomes(sourceBundleID: String?) -> [PasteboardParseOutcome] {
+        if let sourceBundleID, excludedBundleIDs.contains(sourceBundleID) {
             return []
         }
 
-        if #available(macOS 15.4, *), board.accessBehavior == .alwaysDeny {
-            return [.rejected(.accessDenied)]
+        if #available(macOS 15.4, *) {
+            switch board.accessBehavior {
+            case .alwaysDeny:
+                return [.rejected(.accessDenied)]
+            case .ask:
+                // Never trigger repeated system pasteboard consent popups from background polling.
+                return [.rejected(.accessRequiresUserConsent)]
+            default:
+                break
+            }
         }
 
         guard let items = board.pasteboardItems, !items.isEmpty else {
             return [.rejected(.emptyOrUnavailable)]
         }
 
-        var outcomes: [PasteboardParseOutcome] = []
-        var payloads: [ParsedPasteboardPayload] = []
-        var needsContinuityRetry = false
-
-        for item in items.prefix(16) {
+        return items.prefix(16).map { item in
             if !capturePolicy.captureUniversalClipboard,
                item.types.contains(where: { $0.rawValue == "com.apple.is-remote-clipboard" }) {
-                outcomes.append(.rejected(.filteredByPolicy))
-                continue
+                return .rejected(.filteredByPolicy)
             }
             let outcome = PasteboardMultiRepresentationParser.parse(
                 item: AppKitPasteboardItemAdapter(item: item),
@@ -553,34 +612,27 @@ public final class PasteboardBroker {
             switch outcome {
             case .payload(let parsed):
                 guard capturePolicy.allows(kind: parsed.kind) else {
-                    outcomes.append(.rejected(.filteredByPolicy))
-                    continue
+                    return .rejected(.filteredByPolicy)
                 }
                 let textToCheck = parsed.plainText ?? (parsed.kind == .text || parsed.kind == .link ? parsed.searchableText : nil)
                 if let textToCheck, sensitiveFilter.shouldIgnore(textToCheck) {
-                    outcomes.append(.rejected(.sensitiveContentPattern))
-                    continue
+                    return .rejected(.sensitiveContentPattern)
                 }
-                outcomes.append(outcome)
-                payloads.append(parsed)
-            case .rejected(.pendingContinuityImage):
-                if capturePolicy.captureUniversalClipboard && capturePolicy.captureImages {
-                    outcomes.append(outcome)
-                    needsContinuityRetry = true
-                } else {
-                    outcomes.append(.rejected(.filteredByPolicy))
-                }
+                return outcome
+            case .rejected(.pendingContinuityImage)
+                where !capturePolicy.captureUniversalClipboard || !capturePolicy.captureImages:
+                return .rejected(.filteredByPolicy)
             case .rejected:
-                outcomes.append(outcome)
+                return outcome
             }
         }
+    }
 
-        if !payloads.isEmpty {
-            onCapture?(payloads, frontBundleID)
-        } else if needsContinuityRetry && isRunning {
-            scheduleContinuityRetry(forChangeCount: currentCount, sourceBundleID: frontBundleID)
+    private func acceptedPayloads(from outcomes: [PasteboardParseOutcome]) -> [ParsedPasteboardPayload] {
+        outcomes.compactMap { outcome in
+            guard case .payload(let payload) = outcome else { return nil }
+            return payload
         }
-        return outcomes
     }
 
     /// Writes an asset back to the pasteboard while suppressing immediate self-recollection.
@@ -598,7 +650,9 @@ public final class PasteboardBroker {
 
         var wrote = false
         if plainTextOnly {
-            if let plain = resolvedPlainText(for: asset, blobData: blobData) {
+            if case .externalReference = asset.payloadLocation {
+                // Handled in `.externalReference` branch below so `isFileURL` + `fileExists` validation applies.
+            } else if let plain = resolvedPlainText(for: asset, blobData: blobData) {
                 wrote = board.setString(plain, forType: .string)
                 suppressCurrent()
                 return wrote
@@ -652,9 +706,30 @@ public final class PasteboardBroker {
             } else if let plain = asset.readableText {
                 wrote = board.setString(plain, forType: .string)
             }
-        case .externalReference(_, let lastKnownPath):
-            let url = URL(fileURLWithPath: lastKnownPath) as NSURL
-            wrote = board.writeObjects([url])
+        case .externalReference(let bookmarkData, let lastKnownPath):
+            let resolvedURL: URL? = {
+                guard !bookmarkData.isEmpty else { return nil }
+                var isStale = false
+                guard let url = try? URL(
+                    resolvingBookmarkData: bookmarkData,
+                    options: [.withoutUI, .withoutMounting],
+                    relativeTo: nil,
+                    bookmarkDataIsStale: &isStale
+                ), url.isFileURL else {
+                    return nil
+                }
+                return url
+            }()
+            let fallbackURL: URL? = lastKnownPath.isEmpty ? nil : URL(fileURLWithPath: lastKnownPath)
+            if let targetURL = resolvedURL ?? fallbackURL,
+               targetURL.isFileURL,
+               FileManager.default.fileExists(atPath: targetURL.path) {
+                if plainTextOnly {
+                    wrote = board.setString(targetURL.path, forType: .string)
+                } else {
+                    wrote = board.writeObjects([targetURL as NSURL])
+                }
+            }
         }
 
         suppressCurrent()
@@ -690,9 +765,10 @@ public final class PasteboardBroker {
 
     private static func transcodeToPNGData(_ data: Data) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+              let rawImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return nil
         }
+        let cgImage = ImageConversionService.applyOrientationIfNeeded(rawImage, source: source, bakeOrientation: true)
         let destinationData = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
             destinationData,
@@ -729,9 +805,14 @@ public final class PasteboardBroker {
         pollTask = nil
     }
 
+    private func cancelContinuityRetry() {
+        continuityRetryTask?.cancel()
+        continuityRetryTask = nil
+    }
+
     /// ADR-017 §3: Continuity async image wait up to 6.0 s; aborts cleanly if `changeCount` changes.
     private func scheduleContinuityRetry(forChangeCount expectedChangeCount: Int, sourceBundleID: String?) {
-        continuityRetryTask?.cancel()
+        cancelContinuityRetry()
         let retryDelaysSeconds: [Double] = [0.25, 0.5, 1.0, 1.75, 2.5]
         continuityRetryTask = Task { [weak self] in
             for delay in retryDelaysSeconds {
@@ -739,24 +820,19 @@ public final class PasteboardBroker {
                 guard !Task.isCancelled,
                       let self,
                       self.isRunning,
-                      !self.isPaused,
+                      self.allowsPassiveCapture,
+                      self.capturePolicy.captureUniversalClipboard,
+                      self.capturePolicy.captureImages,
                       self.board.changeCount == expectedChangeCount else {
                     return
                 }
-                guard let items = self.board.pasteboardItems else { continue }
-                let resolved = items.prefix(16).compactMap { item -> ParsedPasteboardPayload? in
-                    if case .payload(let parsed) = PasteboardMultiRepresentationParser.parse(
-                        item: AppKitPasteboardItemAdapter(item: item),
-                        maxPayloadBytes: self.maxPayloadBytes
-                    ) {
-                        return parsed
-                    }
-                    return nil
-                }
+                let outcomes = self.readCaptureOutcomes(sourceBundleID: sourceBundleID)
+                let resolved = self.acceptedPayloads(from: outcomes)
                 if !resolved.isEmpty {
                     self.onCapture?(resolved, sourceBundleID)
                     return
                 }
+                guard outcomes.contains(.rejected(.pendingContinuityImage)) else { return }
             }
         }
     }

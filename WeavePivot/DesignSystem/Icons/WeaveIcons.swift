@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// 30 semantic SF Symbols mappings from `design/sources/batch01/icon-mapping.json` (AST-SYM-01).
+/// 30 semantic SF Symbols mappings from `design/sources/icons/icon-mapping.json` (AST-SYM-01).
 public enum WeaveSystemIcon: String, CaseIterable, Sendable {
     // Clipboard (6)
     case clipboardHistory = "clipboard-history"

@@ -11,7 +11,7 @@
 ---
 
 ## 2. 开工前必读文档顺序（Required Reading Order）
-1. `docs/decisions/DECISIONS.md`（最高决策基准 ADR-001～019）
+1. `docs/decisions/DECISIONS.md`（最高决策基准 ADR-001～021）
 2. `docs/product/PRODUCT_VISION.md`
 3. `docs/product/FEATURE_MATRIX.md`
 4. `docs/product/PRD.md`
@@ -36,7 +36,7 @@
 ---
 
 ## 4. 视觉与交互保真纪律（UX & Liquid Glass Fidelity）
-- `design/sources/legacy-concepts/` 下的早期综合概念图（`原型*.png`）仅作美学氛围参考，严禁直接照搬已被 V2.0 修正的旧参数（如严禁用 `#27E684` 荧光绿，默认区域截图热键为 `⇧⌘6` 而非系统占用的 `⇧⌘5`）。
+- 早期立项综合概念图（已于 2026-11-29 自工作树归档至 Git 历史）中的旧参数早已作废，严禁沿用任何已被 V2.0/V3 修正的旧参数（如严禁用 `#27E684` 荧光绿，默认区域截图热键为 `⇧⌘6` 而非系统占用的 `⇧⌘5`）。
 - **Liquid Glass 分层铁律（ADR-015）**：`glassEffect` / `GlassEffectContainer` / `NSGlassEffectView` 仅用于悬浮导航栏、筛选胶囊、批量操作浮岛与瞬态展开面板；织岛贴合物理刘海的静默态必须保持 `#000000` 纯光学黑，密集素材卡片画布保持清晰实底（禁止玻璃叠玻璃）；无刘海屏幕必须提供顶部胶囊降级。
 - 一切动效必须可打断，并完整适配系统「减少动态效果（Reduce Motion）」与「降低透明度（Reduce Transparency）」。
 

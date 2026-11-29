@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 
@@ -16,6 +17,11 @@ public enum WeaveWeftLayout {
 
     public static func cardWidth(size: WeaveWeftSize) -> CGFloat {
         (152 * size.scale).rounded()
+    }
+
+    static func isCardFullyVisible(centerX: CGFloat, in bounds: ClosedRange<CGFloat>, size: WeaveWeftSize) -> Bool {
+        let halfWidth = cardWidth(size: size) / 2
+        return bounds.contains(centerX - halfWidth) && bounds.contains(centerX + halfWidth)
     }
 
     public static func spacing(size: WeaveWeftSize) -> CGFloat {
@@ -139,7 +145,6 @@ public enum WeaveWeftLayout {
 public enum WeaveWeftUndoAction: Equatable, Sendable {
     case toggledPin(assetID: UUID, previousPinned: Bool)
     case hiddenFromWeft(assetIDs: [UUID])
-    case removedSnapshots(assets: [WeaveAsset])
 }
 
 /// Pure ordering & filtering logic for items hanging on the Golden Weft (`CLP-14`, `CLP-16`).
@@ -150,13 +155,15 @@ public enum WeaveWeftCatalog {
         hiddenIDs: Set<UUID>,
         searchQuery: String,
         mistEnabled: Bool,
+        isSearchActive: Bool = false,
         maxLooseCount: Int = 24
     ) -> (items: [WeaveAsset], pinnedCount: Int) {
         let visible = assets.filter { !hiddenIDs.contains($0.id) }
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        if !trimmed.isEmpty {
+        if isSearchActive || !trimmed.isEmpty {
             let matches = visible.filter { asset in
+                guard !trimmed.isEmpty else { return true }
                 if mistEnabled {
                     return asset.kind.rawValue.lowercased().contains(trimmed)
                 }
@@ -174,8 +181,12 @@ public enum WeaveWeftCatalog {
                 }
                 return ClipboardPinyinHelper.matchesPinyin(query: trimmed, in: haystack)
             }
-            // In search mode, newest match hangs prominently without knot separation.
-            return (Array(matches.prefix(16).reversed()), 0)
+            let newestFirst = matches.sorted { left, right in
+                if left.updatedAt != right.updatedAt { return left.updatedAt > right.updatedAt }
+                return left.id.uuidString < right.id.uuidString
+            }
+            // Keep the most recent matches, with the latest card on the right.
+            return (Array(newestFirst.prefix(16).reversed()), 0)
         }
 
         let pinned = visible
@@ -190,40 +201,115 @@ public enum WeaveWeftCatalog {
     }
 }
 
-/// Public-API full-screen Space detector so hovering top edge in full-screen apps never intrudes (`ADR-021`, `CLP-12`/`CLP-13`).
+/// Public-API full-screen Space detector so hovering top edge in full-screen apps never intrudes (`ADR-021`, `CLP-12`/`CLP-13`, `MT-14`).
 @MainActor
 public enum WeaveWeftFullScreenDetector {
-    public static func isFrontmostAppFullScreen(on screen: NSScreen? = nil) -> Bool {
-        guard let targetScreen = screen ?? NSScreen.main ?? NSScreen.screens.first else {
-            return false
+    /// Pure geometric evaluation extracted for deterministic unit testing across notched & non-notched displays.
+    public static func evaluateFullScreen(
+        screenFrame: CGRect,
+        visibleFrame: CGRect,
+        safeAreaTop: CGFloat,
+        primaryScreenHeight: CGFloat,
+        axFullScreen: Bool?,
+        frontmostWindowRects: [CGRect]
+    ) -> Bool {
+        // 1. Authoritative passive AXFullScreen signal (only populated when Accessibility is already trusted).
+        if axFullScreen == true {
+            return true
         }
-        // On macOS, a standard desktop Space reserves top menu bar height (`frame.maxY - visibleFrame.maxY >= 20`).
-        // In native full-screen video/IDE Spaces, the menu bar auto-hides so `visibleFrame.maxY == frame.maxY`
-        // (and on notched screens, `visibleFrame.height` expands to cover `frame.height - safeAreaTop`).
-        let topBarGap = targetScreen.frame.maxY - targetScreen.visibleFrame.maxY
-        let expectedMenuGap: CGFloat = targetScreen.safeAreaInsets.top > 0 ? targetScreen.safeAreaInsets.top : 20
+
+        // 2. Auto-hidden menu bar Space on non-notch or notch-covering fullscreen displays.
+        let topBarGap = screenFrame.maxY - visibleFrame.maxY
+        let expectedMenuGap: CGFloat = safeAreaTop > 0 ? safeAreaTop : 20
         if topBarGap < max(4, expectedMenuGap - 14) {
             return true
         }
-        guard let frontApp = NSWorkspace.shared.frontmostApplication,
-              frontApp.bundleIdentifier != Bundle.main.bundleIdentifier,
-              let windowList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
-            return false
-        }
-        let frontPID = frontApp.processIdentifier
-        let screenW = targetScreen.frame.width
-        let screenH = targetScreen.frame.height
-        for info in windowList {
-            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid == frontPID,
-                  let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
-                  let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: boundsDict) else {
+
+        // Convert AppKit bottom-up screenFrame into Quartz top-down global coordinates to match CGWindowBounds.
+        let quartzScreenTop = primaryScreenHeight - screenFrame.maxY
+        let quartzScreenBottom = quartzScreenTop + screenFrame.height
+        let screenW = screenFrame.width
+        let screenH = screenFrame.height
+        let notchReserve = max(safeAreaTop, topBarGap)
+
+        for rect in frontmostWindowRects {
+            guard abs(rect.minX - screenFrame.minX) <= 4,
+                  abs(rect.width - screenW) <= 4 else {
                 continue
             }
-            if abs(rect.width - screenW) <= 2 && abs(rect.height - screenH) <= 2 {
+            // Full display coverage (video player / game / non-notch native fullscreen).
+            if rect.height >= screenH - 4 && rect.minY <= quartzScreenTop + 4 {
+                return true
+            }
+            // Native macOS full-screen Space on notched displays: macOS reserves the top camera bar (~32-33 pt)
+            // so the fullscreen window occupies (x: 0, y: 32..33, width: screenW, height: screenH - 32..33)
+            // all the way to the bottom edge with zero Dock gap (`MT-14`).
+            if safeAreaTop > 0,
+               axFullScreen != false,
+               rect.minY <= quartzScreenTop + notchReserve + 4,
+               rect.maxY >= quartzScreenBottom - 4,
+               rect.height >= screenH - notchReserve - 4 {
                 return true
             }
         }
         return false
+    }
+
+    public static func isFrontmostAppFullScreen(on screen: NSScreen? = nil) -> Bool {
+        guard let targetScreen = screen ?? NSScreen.main ?? NSScreen.screens.first else {
+            return false
+        }
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? targetScreen.frame.height
+
+        guard let frontApp = NSWorkspace.shared.frontmostApplication,
+              frontApp.bundleIdentifier != Bundle.main.bundleIdentifier else {
+            return false
+        }
+        let frontPID = frontApp.processIdentifier
+
+        // Strictly passive AXFullScreen read ONLY when Accessibility is already trusted (never prompts).
+        let axFullScreen = passiveAXFullScreenState(forPID: frontPID)
+        if axFullScreen == true {
+            return true
+        }
+
+        var frontWindowRects: [CGRect] = []
+        if let windowList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+            for info in windowList {
+                guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid == frontPID,
+                      let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
+                      let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                      let rect = CGRect(dictionaryRepresentation: boundsDict) else {
+                    continue
+                }
+                frontWindowRects.append(rect)
+            }
+        }
+
+        return evaluateFullScreen(
+            screenFrame: targetScreen.frame,
+            visibleFrame: targetScreen.visibleFrame,
+            safeAreaTop: targetScreen.safeAreaInsets.top,
+            primaryScreenHeight: primaryHeight,
+            axFullScreen: axFullScreen,
+            frontmostWindowRects: frontWindowRects
+        )
+    }
+
+    private static func passiveAXFullScreenState(forPID pid: pid_t) -> Bool? {
+        guard AXIsProcessTrusted() else { return nil }
+        let appElement = AXUIElementCreateApplication(pid)
+        var focusedWindowRef: CFTypeRef?
+        let winErr = AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &focusedWindowRef)
+        guard winErr == .success, let focusedWindowRef, CFGetTypeID(focusedWindowRef) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        let windowElement = focusedWindowRef as! AXUIElement
+        var fullScreenRef: CFTypeRef?
+        let fsErr = AXUIElementCopyAttributeValue(windowElement, "AXFullScreen" as CFString, &fullScreenRef)
+        guard fsErr == .success, let flag = fullScreenRef as? Bool else {
+            return nil
+        }
+        return flag
     }
 }

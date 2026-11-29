@@ -259,9 +259,12 @@ public struct CaptureAnnotationDocument: Sendable, Equatable {
 }
 
 /// Lightweight floating annotation studio window (`CAP-02`, `PROTO-CAP-02`).
-final class CaptureAnnotationWindow: NSPanel {
+final class CaptureAnnotationWindow: NSPanel, NSWindowDelegate {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    private var onCancelHandler: (@MainActor () -> Void)?
+    private var completedExplicitly = false
 
     init(
         output: CaptureOutput,
@@ -276,21 +279,40 @@ final class CaptureAnnotationWindow: NSPanel {
             backing: .buffered,
             defer: false
         )
+        self.onCancelHandler = onCancel
         title = localize("capture.annotate.title")
         isFloatingPanel = true
         level = .floating
         isReleasedWhenClosed = false
         minSize = NSSize(width: 560, height: 420)
+        delegate = self
         center()
 
         contentView = NSHostingView(
             rootView: CaptureAnnotationStudioView(
                 output: output,
                 localize: localize,
-                onCommit: onCommit,
-                onCancel: onCancel
+                onCommit: { [weak self] updated in
+                    self?.completedExplicitly = true
+                    onCommit(updated)
+                },
+                onCancel: { [weak self] in
+                    self?.completedExplicitly = true
+                    onCancel()
+                }
             )
         )
+    }
+
+    func suppressCancelOnClose() {
+        completedExplicitly = true
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard !completedExplicitly, let onCancelHandler else { return }
+        completedExplicitly = true
+        self.onCancelHandler = nil
+        onCancelHandler()
     }
 }
 
@@ -301,6 +323,7 @@ private struct CaptureAnnotationStudioView: View {
     let onCancel: @MainActor () -> Void
 
     @State private var document = CaptureAnnotationDocument()
+    @State private var renderedCGImage: CGImage
     @State private var activeTool: CaptureAnnotationTool = .rectangle
     @State private var activeColorHex: UInt32 = 0x67D0B1
     @State private var textAnnotationInput: String = ""
@@ -309,8 +332,21 @@ private struct CaptureAnnotationStudioView: View {
 
     private let palette: [UInt32] = [0x67D0B1, 0xD94F3D, 0xE6A23C, 0xFFFFFF]
 
-    private var renderedCGImage: CGImage {
-        document.render(onto: output.cgImage) ?? output.cgImage
+    init(
+        output: CaptureOutput,
+        localize: @escaping (String) -> String,
+        onCommit: @escaping @MainActor (CaptureOutput) -> Void,
+        onCancel: @escaping @MainActor () -> Void
+    ) {
+        self.output = output
+        self.localize = localize
+        self.onCommit = onCommit
+        self.onCancel = onCancel
+        _renderedCGImage = State(initialValue: output.cgImage)
+    }
+
+    private func refreshRenderedImage() {
+        renderedCGImage = document.render(onto: output.cgImage) ?? output.cgImage
     }
 
     var body: some View {
@@ -347,6 +383,7 @@ private struct CaptureAnnotationStudioView: View {
                                             strokeHex: activeColorHex
                                         )
                                     )
+                                    refreshRenderedImage()
                                 }
                         )
 
@@ -391,10 +428,10 @@ private struct CaptureAnnotationStudioView: View {
 
     private var toolbar: some View {
         let toolItems: [(CaptureAnnotationTool, JadeIconName, String)] = [
-            (.rectangle, .rectShape, localize("gallery.asset.tool.rect")),
-            (.arrow, .arrowDiagonal, localize("gallery.asset.tool.arrow")),
-            (.mosaic, .mosaic, localize("gallery.asset.tool.mosaic")),
-            (.text, .text, localize("gallery.asset.tool.text"))
+            (.rectangle, .rectShape, localize("capture.tool.rectangle")),
+            (.arrow, .arrowDiagonal, localize("capture.tool.arrow")),
+            (.mosaic, .mosaic, localize("capture.tool.mosaic")),
+            (.text, .text, localize("capture.tool.text"))
         ]
 
         return HStack(spacing: 10) {
@@ -460,7 +497,9 @@ private struct CaptureAnnotationStudioView: View {
                     standAlone: false,
                     shortcut: "⌘Z"
                 ) {
-                    _ = document.undo()
+                    if document.undo() {
+                        refreshRenderedImage()
+                    }
                 }
                 .disabled(!document.canUndo)
                 .keyboardShortcut("z", modifiers: .command)
@@ -472,7 +511,9 @@ private struct CaptureAnnotationStudioView: View {
                     standAlone: false,
                     shortcut: "⇧⌘Z"
                 ) {
-                    _ = document.redo()
+                    if document.redo() {
+                        refreshRenderedImage()
+                    }
                 }
                 .disabled(!document.canRedo)
                 .keyboardShortcut("z", modifiers: [.shift, .command])

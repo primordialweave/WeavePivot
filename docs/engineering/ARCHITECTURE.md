@@ -1,8 +1,8 @@
 # 织枢 WeavePivot — 系统技术架构设计说明书 V2.0 正式定稿
 
-> **文档版本**：V2.0 正式定稿 · **最后更新**：2026-11-18 · **适用范围**：正式生产工程（`WeavePivot/` 与 `Tests/`）
+> **文档版本**：V2.1 正式定稿 · **最后更新**：2026-11-29 · **适用范围**：正式生产工程（`WeavePivot/` 与 `Tests/`）
 > **系统与编译基线**：**macOS 26.0+**（Tahoe 及以上） · **Swift 6 并发安全模式** · **SwiftUI + AppKit + Liquid Glass**
-> **工程现状说明**：根工程 `WeavePivot.xcodeproj` 已完成 M0 原生生命周期壳层落地（详见 [M0_NATIVE_BASELINE.md](M0_NATIVE_BASELINE.md)）；M2–M5 各业务与领域模块严格按本架构渐进构建。
+> **工程现状说明**：根工程 `WeavePivot.xcodeproj` 已完成 M0–M8 全量工程、剪贴板/金纬（Weave Weft）24/24、青玉组件图鉴与 Brand V3 视觉升级落地（详见 [M0_NATIVE_BASELINE.md](M0_NATIVE_BASELINE.md) 与 [EXECUTION_CHECKLIST.md](EXECUTION_CHECKLIST.md)）。
 
 ---
 
@@ -120,13 +120,9 @@ public protocol TaskExecuting: Sendable {
 
 ---
 
-## 6. M0 已落地开发基线与 M2 迁移衔接
+## 6. M0 ～ M8 落地演进状态总览
 
-- 当前仓库根工程 `WeavePivot.xcodeproj` 已实现 `WeavePivotApp`、`ApplicationController`、`ShellState`、`ShellMenuController`、`ShellWindowController` 与中英文 `Localizable.xcstrings`，不含任何 `poc/` 代码耦合（验证记录见 [M0 报告](../testing/reports/2026-11-17/M0-NATIVE-SHELL.md)）。
-- **进入 M2 正式开发的首要架构动作**：
-  1. 将 `WeavePivot.xcodeproj` 的 `MACOSX_DEPLOYMENT_TARGET` 从临时 `14.4` 正式上调至 **`26.0`**，启用 Swift 6 严格并发检查与正式 Bundle ID `com.willxue.pw.weavepivot`（维护者 2026-11-25 指定）；
-     - **2026-11-25 进度**：部署目标 `26.0` 与 Swift 6 语言模式已完成（[实测报告](../testing/reports/2026-11-25/M2-SHELL-SWIFT6.md)）；同日第二刀切换到正式 Bundle ID，并把壳层迁到 `@Observable`（[实测报告](../testing/reports/2026-11-25/M2-BUNDLE-OBSERVABLE.md)）。
-  2. 建立 `DesignSystem` 模块（落地液态青玉语义令牌、`GlassEffectContainer` 封装与 `WeaveIcons`），将菜单栏图标切换为品牌 V2 的矢量原生模板；
-     - **2026-11-25 进度**：已落地语义令牌（[M2-DESIGN-TOKENS.md](../testing/reports/2026-11-25/M2-DESIGN-TOKENS.md)）、字体/动效桥接与 `WeaveIcons`（[M2-UNBLOCKED-FOUNDATIONS.md](../testing/reports/2026-11-25/M2-UNBLOCKED-FOUNDATIONS.md)）、`Assets.xcassets` 品牌图标及 12 大原生 Liquid Glass 组件（[M2-ASSETS-AND-COMPONENTS.md](../testing/reports/2026-11-25/M2-ASSETS-AND-COMPONENTS.md)），并进一步将菜单栏图标放大升级为收紧 `viewBox` 的 `26×16 pt` 纯矢量 SVG 模板；图标与组件真机目视待完成。
-  3. 按 [REPOSITORY_STRUCTURE.md](REPOSITORY_STRUCTURE.md) 的晋升六步法将 M1 验证成熟的几何与状态机逻辑重构迁入 `WeavePluginKit/`、`WeaveServices/`、`WeaveKernel/StageHosts/` 与 `DesignSystem/`。
-     - **2026-11-25 进度**：已落地 `WeavePluginKit/` 最小契约、`WeaveKernel/Registry/PluginRegistry`、`WeaveKernel/Security/CapabilityGate`、`WeaveKernel/Shortcuts/`（`CORE-02` + `SIG-06` `⇧⌘M`）、`WeaveKernel/FlowEngine/TaskEngine`、`WeaveServices/`（`PointerSampler` + `HapticsService` + `PasteboardBroker` + `CaptureBroker`）、**织岛正式舞台 `WeaveKernel/StageHosts/`**（[M2-ISLAND-STAGE.md](../testing/reports/2026-11-25/M2-ISLAND-STAGE.md)）、**M3 存储底座与 `Plugins/ClipboardPlugin/`**（[M3-STORAGE-CLIPBOARD.md](../testing/reports/2026-11-25/M3-STORAGE-CLIPBOARD.md)），以及 **M4 `Plugins/CapturePlugin/` 与 `Plugins/DeskPlugin/` 完整闭环**（[M4-CAPTURE-DESK.md](../testing/reports/2026-11-25/M4-CAPTURE-DESK.md)，尚未提交）。V0.1 全功能切片代码已齐备，下一步将进入 M5 稳定化与实机公证准备。
+- **M0 → M2（基线与液态青玉底座）**：部署目标已升至 `26.0`、Swift 6 严格并发零警告、正式 Bundle ID `com.willxue.pw.weavepivot`、`@Observable` 响应式架构、`DesignSystem/{Tokens,Jade,Icons,Shaders,Components}/`（含 WCAG AA 双外观色板、12 大原生 Liquid Glass 组件、122 枚代码驱动动态玉器图标与 Brand V3 浅瓷青玉 AppIcon / `20×18 pt` C4 菜单栏模板），并落地 `WeavePluginKit/`、`PluginRegistry`、`CapabilityGate`、`GlobalShortcutManager` 与织岛舞台 `WeaveKernel/StageHosts/`。
+- **M3 → M5（V0.1 核心闭环）**：落地原生 `libsqlite3` + FTS5（`v2` schema，支持 `:memory:` 仅内存模式）与 POSIX `O_NOFOLLOW` `ManagedBlobStore`、`PasteboardBroker` 多表示容错回退、`Plugins/{ClipboardPlugin,CapturePlugin,DeskPlugin}/`、`TaskEngine`、异步缩略图、离线 Vision OCR、青玉贴屏（`JadePinnedWindow` / `JadePinOverlayManager`）、游离织囊（`FloatingPouchHost`）与轻量截图标注。
+- **M6 → M8（V0.2～V1.0 能力与 Hardened Release）**：落地 `Plugins/FlowPlugin/`（预设与可配置串行编排器 `WorkflowOrchestrator` + `FlowRuleSuggestor`）、`Plugins/ArchiveConvertPlugin/`（纯 `zlib` 安全 ZIP 解压与 `ImageIO` 非破坏转换）、`1,200+` 条索引自愈调优、脱敏诊断导出与 Universal Hardened Release 打包脚手架（`scripts/package-release.sh`）。
+- **2026-11-27～29 深度演进**：完成剪贴板与织岛「金纬（Weave Weft）」24/24 全量功能（含 ADR-021 流光金线低功耗护栏、顺序粘贴队列、智能分组/标签/别名、敏感正则拦截与零轮询系统截图监听）、青玉组件图鉴验收及 Brand V3 品牌资产升级；最新自动化验证通过 **213/213** 单元测试与 **56/56** `--smoke`，实机手工回归与 Apple 公证仍在收口中（详见 [EXECUTION_CHECKLIST.md](EXECUTION_CHECKLIST.md)）。

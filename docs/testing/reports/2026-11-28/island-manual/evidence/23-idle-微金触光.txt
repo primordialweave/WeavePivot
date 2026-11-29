@@ -1,0 +1,202 @@
+{
+  "mode": "微金触光",
+  "elapsed": 30.00503162500172,
+  "cpu_percent": 0.10174265785885474,
+  "rss_KiB": 180128,
+  "sampler_calibration": {
+    "self_process_clock_seconds": 0.35,
+    "proc_raw_units": 8400143,
+    "raw_times_1e_minus_9_seconds": 0.008400143,
+    "raw_times_timebase_seconds": 0.350005958,
+    "tb_numerator": 125,
+    "tb_denominator": 3
+  },
+  "samples": [
+    {
+      "elapsed": 2.3749998945277184e-05,
+      "user_raw": 867602883,
+      "system_raw": 170545507,
+      "threads": 7
+    },
+    {
+      "elapsed": 1.0049702079995768,
+      "user_raw": 867618777,
+      "system_raw": 170556447,
+      "threads": 7
+    },
+    {
+      "elapsed": 2.0047261670006264,
+      "user_raw": 867633374,
+      "system_raw": 170565643,
+      "threads": 7
+    },
+    {
+      "elapsed": 3.005627792001178,
+      "user_raw": 867647173,
+      "system_raw": 170574951,
+      "threads": 7
+    },
+    {
+      "elapsed": 4.005035500002123,
+      "user_raw": 867662124,
+      "system_raw": 170585340,
+      "threads": 7
+    },
+    {
+      "elapsed": 5.00504091699986,
+      "user_raw": 867677867,
+      "system_raw": 170596042,
+      "threads": 7
+    },
+    {
+      "elapsed": 6.001308708000579,
+      "user_raw": 867691694,
+      "system_raw": 170604699,
+      "threads": 7
+    },
+    {
+      "elapsed": 7.001739625000482,
+      "user_raw": 867706618,
+      "system_raw": 170614200,
+      "threads": 7
+    },
+    {
+      "elapsed": 8.004799917001947,
+      "user_raw": 867721360,
+      "system_raw": 170623628,
+      "threads": 7
+    },
+    {
+      "elapsed": 9.005055500001617,
+      "user_raw": 867734905,
+      "system_raw": 170632049,
+      "threads": 7
+    },
+    {
+      "elapsed": 10.001154249999672,
+      "user_raw": 867750559,
+      "system_raw": 170641140,
+      "threads": 7
+    },
+    {
+      "elapsed": 11.004884375000984,
+      "user_raw": 867764623,
+      "system_raw": 170649984,
+      "threads": 7
+    },
+    {
+      "elapsed": 12.005021291999583,
+      "user_raw": 867780094,
+      "system_raw": 170659357,
+      "threads": 7
+    },
+    {
+      "elapsed": 13.001237542001036,
+      "user_raw": 867796048,
+      "system_raw": 170668856,
+      "threads": 7
+    },
+    {
+      "elapsed": 14.000249042001087,
+      "user_raw": 867809976,
+      "system_raw": 170678647,
+      "threads": 7
+    },
+    {
+      "elapsed": 15.004845292001846,
+      "user_raw": 867825340,
+      "system_raw": 170689309,
+      "threads": 7
+    },
+    {
+      "elapsed": 16.004881374999968,
+      "user_raw": 867840274,
+      "system_raw": 170698996,
+      "threads": 7
+    },
+    {
+      "elapsed": 17.000797749999037,
+      "user_raw": 867854147,
+      "system_raw": 170707691,
+      "threads": 7
+    },
+    {
+      "elapsed": 18.004806583001482,
+      "user_raw": 867870101,
+      "system_raw": 170718133,
+      "threads": 7
+    },
+    {
+      "elapsed": 19.003612417000113,
+      "user_raw": 867885319,
+      "system_raw": 170728078,
+      "threads": 7
+    },
+    {
+      "elapsed": 20.0050206670021,
+      "user_raw": 867899125,
+      "system_raw": 170737043,
+      "threads": 7
+    },
+    {
+      "elapsed": 21.00502695799878,
+      "user_raw": 867914929,
+      "system_raw": 170747259,
+      "threads": 7
+    },
+    {
+      "elapsed": 22.00484229200083,
+      "user_raw": 867929876,
+      "system_raw": 170756479,
+      "threads": 7
+    },
+    {
+      "elapsed": 23.000748292000935,
+      "user_raw": 867943547,
+      "system_raw": 170765640,
+      "threads": 7
+    },
+    {
+      "elapsed": 24.00157266699898,
+      "user_raw": 867958517,
+      "system_raw": 170775129,
+      "threads": 7
+    },
+    {
+      "elapsed": 25.00041683300151,
+      "user_raw": 867974446,
+      "system_raw": 170784767,
+      "threads": 7
+    },
+    {
+      "elapsed": 26.0050419170002,
+      "user_raw": 867988237,
+      "system_raw": 170793727,
+      "threads": 7
+    },
+    {
+      "elapsed": 27.00471487500181,
+      "user_raw": 868003430,
+      "system_raw": 170804721,
+      "threads": 7
+    },
+    {
+      "elapsed": 28.00471375000052,
+      "user_raw": 868018412,
+      "system_raw": 170813864,
+      "threads": 7
+    },
+    {
+      "elapsed": 29.004515374999755,
+      "user_raw": 868033032,
+      "system_raw": 170822743,
+      "threads": 7
+    },
+    {
+      "elapsed": 30.005055375000666,
+      "user_raw": 868048367,
+      "system_raw": 170832693,
+      "threads": 7
+    }
+  ]
+}

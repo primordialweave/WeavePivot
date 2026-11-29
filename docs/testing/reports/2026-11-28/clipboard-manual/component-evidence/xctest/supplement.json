@@ -1,0 +1,90 @@
+[
+  {
+    "case" : "MT-13",
+    "observed" : {
+      "coloredRuns" : 1,
+      "matched" : true
+    },
+    "pass" : true,
+    "step" : "highlight_织枢"
+  },
+  {
+    "case" : "MT-13",
+    "observed" : {
+      "coloredRuns" : 0,
+      "matched" : true
+    },
+    "pass" : false,
+    "step" : "highlight_zs"
+  },
+  {
+    "case" : "MT-13",
+    "observed" : {
+      "coloredRuns" : 0,
+      "matched" : true
+    },
+    "pass" : false,
+    "step" : "highlight_zhishu"
+  },
+  {
+    "case" : "MT-25",
+    "observed" : {
+      "bothOriginalSHA256Match" : true,
+      "callbacks" : 2,
+      "deskRows" : 1,
+      "historyRows" : 1,
+      "uniqueAssetIDs" : 1
+    },
+    "pass" : true,
+    "step" : "watch_events_and_deduplicate"
+  },
+  {
+    "case" : "MT-25",
+    "observed" : {
+      " callbacksAfterStop" : 0,
+      "thirdOriginalSHA256Matches" : true,
+      "watching" : false
+    },
+    "pass" : true,
+    "step" : "after_stop"
+  },
+  {
+    "case" : "MT-22",
+    "observed" : {
+      "ordinals" : [
+        1,
+        2,
+        3
+      ],
+      "remaining" : 0,
+      "tokens" : [
+        "第一项",
+        "第二项",
+        "第三项"
+      ],
+      "wing" : "Queue 3"
+    },
+    "pass" : true,
+    "step" : "fifo_and_wing_model"
+  },
+  {
+    "case" : "MT-22",
+    "observed" : {
+      "tokens" : [
+        "第二项",
+        "第一项",
+        "第三项"
+      ]
+    },
+    "pass" : true,
+    "step" : "lifo_skip"
+  },
+  {
+    "case" : "MT-22",
+    "observed" : {
+      "remaining" : 0
+    },
+    "pass" : true,
+    "step" : "clear"
+  }
+]

@@ -1,0 +1,44 @@
+[
+  [
+    "22-reduce-transparency",
+    "system",
+    0,
+    1,
+    "false false false",
+    "false true false"
+  ],
+  [
+    "22-reduce-transparency",
+    "restored",
+    0,
+    "false false false"
+  ],
+  [
+    "22-increase-contrast",
+    "system",
+    0,
+    1,
+    "false false false",
+    "false false true"
+  ],
+  [
+    "22-increase-contrast",
+    "restored",
+    0,
+    "false false false"
+  ],
+  [
+    "22-reduce-motion",
+    "system",
+    0,
+    1,
+    "false false false",
+    "true false false"
+  ],
+  [
+    "22-reduce-motion",
+    "restored",
+    0,
+    "false false false"
+  ]
+]

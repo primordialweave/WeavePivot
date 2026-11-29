@@ -1,4 +1,4 @@
-# WeavePivot Jade Icon Catalog Index (122 Icons)
+# WeavePivot Jade Icon Catalog Index (136 Icons)
 
 Check this catalog before adding any new icon so duplicate concepts are never created and new icons land in the right `JadeIconPaths*.swift` file. Update this table whenever `JadeIconName` changes.
 
@@ -7,9 +7,9 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 | File | Categories | Current Count |
 | :--- | :--- | :---: |
 | `WeavePivot/DesignSystem/Jade/JadeIconPathsCore.swift` | `modules` (12) + `actions` (42) | 54 |
-| `WeavePivot/DesignSystem/Jade/JadeIconPathsContent.swift` | `content` (22) + `settings` (19) | 41 |
+| `WeavePivot/DesignSystem/Jade/JadeIconPathsContent.swift` | `content` (36) + `settings` (19) | 55 |
 | `WeavePivot/DesignSystem/Jade/JadeIconPathsTools.swift` | `tools` (18) + `editor` (9) | 27 |
-| **Total** | **6 Categories** | **122** |
+| **Total** | **6 Categories** | **136** |
 
 ---
 
@@ -77,7 +77,7 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 | `.merge` | 合并 | 合璧玉扣 · 悬停汇流 | Active accent |
 | `.locateFile` | 重新定位 | 寻卷玉针 · 悬停定标 | `.blueWater` |
 
-## Category C — Content Types & Files (`JadeIconPathsContent.swift`, 21)
+## Category C — Content Types & Files (`JadeIconPathsContent.swift`, 36)
 
 | `JadeIconName` | Display | Artifact Motif & Hover Action | Semantic Stone |
 | :--- | :--- | :--- | :--- |
@@ -103,6 +103,20 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 | `.mail` | 邮件 | 青玉信笺 · 悬停启封 | `.blueWater` |
 | `.missingFile` | 源文件缺失 | 断签残卷 · 悬停微离 | `.amberHoney` |
 | `.sourceApp` | 来源应用 | 玉窗溯源 · 悬停映印 | Active accent |
+| `.filePDF` | PDF 文档 | 朱砂折页玉卷 · 悬停展印 | `.cinnabarRed` |
+| `.fileMarkdown` | Markdown | 青玉墨简折页 · 悬停落矢 | Active accent |
+| `.fileWord` | Word 文档 | 晴水文书折页 · 悬停展行 | `.blueWater` |
+| `.fileSpreadsheet` | 表格文件 | 翠玉算表折页 · 悬停亮格 | Active accent |
+| `.filePresentation` | 演示文稿 | 蜜玉幻灯折页 · 悬停展幕 | `.amberHoney` |
+| `.fileJSON` | JSON 配置 | 紫玉花括折页 · 悬停舒括 | `.lavenderViolet` |
+| `.fileHTML` | 网页文件 | 晴水织网折页 · 悬停展签 | `.blueWater` |
+| `.fileCode` | 源码文件 | 紫玉符码折页 · 悬停浮符 | `.lavenderViolet` |
+| `.fileImage` | 图片文件 | 晴水山水折页 · 悬停浮月 | `.blueWater` |
+| `.fileAudio` | 音频文件 | 芙蓉玉磬折页 · 悬停轻跃 | `.roseHibiscus` |
+| `.fileVideo` | 视频文件 | 晴水影镜折页 · 悬停启映 | `.blueWater` |
+| `.fileArchive` | 压缩归档 | 蜜玉封缄折页 · 悬停启链 | `.amberHoney` |
+| `.fileFont` | 字体文件 | 芙蓉碑帖折页 · 悬停浮字 | `.roseHibiscus` |
+| `.fileDatabase` | 数据库 | 紫玉三叠玉缸 · 悬停升层 | `.lavenderViolet` |
 
 ## Category D — Flow & Toolbox (`JadeIconPathsTools.swift`, 18)
 

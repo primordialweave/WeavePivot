@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import os
 
 /// Composition/lifecycle root connecting Shell, `PluginRegistry`, `WeaveKernel/StageHosts`, and V0.1 plugins.
 @MainActor
@@ -10,10 +11,14 @@ final class ApplicationController: NSObject {
     private(set) var disabledPluginIDs: Set<String> = []
     private(set) var activeWorkspaceProfile: WorkspaceProfile?
     private(set) var accentMaterial: JadeMaterial = .imperialEmerald
+    private(set) var isStorageDegraded = false
+    private(set) var storageDegradedReason: String?
     var selectedHubTab: ShellHubSidebarTab = .desk
+    var flowWorkspaceMode: FlowWorkspaceMode = .studio
     let automated: Bool
     @ObservationIgnored var exitCode: Int32 = 0
     @ObservationIgnored lazy var pluginRegistry = PluginRegistry()
+    @ObservationIgnored private var pluginIntentGeneration: UInt64 = 0
     @ObservationIgnored let taskEngine = TaskEngine()
     @ObservationIgnored lazy var thumbnailService = ThumbnailService(
         mode: automated ? .memoryOnly : .persistent(cacheDirectory: ThumbnailService.defaultCacheDirectory())
@@ -41,55 +46,115 @@ final class ApplicationController: NSObject {
                     localize: localizer
                 )
             }
+            let directPaste = DirectPasteService(lastExternalPIDProvider: { [weak self] in
+                guard let target = self?.lastExternalApplication, !target.isTerminated else { return nil }
+                return target.processIdentifier
+            })
             return try ClipboardStore.makeDefault(
                 memoryOnly: !savedSettings.clipboardPersistenceEnabled,
                 board: .general,
                 settings: savedSettings,
+                deskRepository: try ClipboardStore.makePersistentDeskRepository(),
                 thumbnailService: thumbnailService,
                 autoOCRImages: true,
+                directPasteService: directPaste,
                 localize: localizer
             )
         } catch {
-            let blobStore = try! ManagedBlobStore(mode: .memoryOnly)
-            let repo = try! SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
-            let isolated = NSPasteboard(
-                name: NSPasteboard.Name("com.willxue.pw.weavepivot.fallback.\(ProcessInfo.processInfo.processIdentifier)")
-            )
-            return ClipboardStore(
-                repository: repo,
-                broker: PasteboardBroker(board: isolated),
+            let redacted = LogRedactor.redact(String(describing: error))
+            Logger(subsystem: "com.willxue.pw.weavepivot", category: "Storage")
+                .error("Persistent storage initialization failed; falling back to memory-only mode: \(redacted, privacy: .public)")
+            self.isStorageDegraded = true
+            self.storageDegradedReason = redacted
+            let fallbackBoard: NSPasteboard = automated
+                ? NSPasteboard(
+                    name: NSPasteboard.Name("com.willxue.pw.weavepivot.fallback.\(ProcessInfo.processInfo.processIdentifier)")
+                )
+                : .general
+            let directPaste = DirectPasteService(lastExternalPIDProvider: { [weak self] in
+                guard let target = self?.lastExternalApplication, !target.isTerminated else { return nil }
+                return target.processIdentifier
+            })
+            return ClipboardStore.makeMemoryFallback(
+                board: fallbackBoard,
+                settings: settingsStore.current.userSettings,
                 thumbnailService: thumbnailService,
+                autoOCRImages: !automated,
+                directPasteService: directPaste,
+                degradedReason: redacted,
                 localize: { [weak self] key in self?.text(key) ?? key }
             )
         }
     }()
 
     @ObservationIgnored lazy var deskStore = DeskStore(
-        repository: clipboardStore.repository,
+        repository: clipboardStore.deskRepository,
         taskEngine: taskEngine,
         thumbnailService: thumbnailService,
         localize: { [weak self] key in self?.text(key) ?? key }
     )
 
     @ObservationIgnored lazy var captureCoordinator: CaptureCoordinator = {
+        let imageWriter: @MainActor (Data, CGImage) -> Void = { [weak self] pngData, cgImage in
+            guard let self else {
+                CaptureCoordinator.defaultPasteboardWrite(pngData: pngData, cgImage: cgImage)
+                return
+            }
+            self.writeSuppressedImageToPasteboard(pngData: pngData, cgImage: cgImage)
+        }
+        let textWriter: @MainActor (String) -> Void = { [weak self] text in
+            guard let self else {
+                CaptureCoordinator.defaultTextPasteboardWrite(text)
+                return
+            }
+            self.writeSuppressedTextToPasteboard(text)
+        }
         if automated {
             let noOp = NoOpAutomatedCaptureBroker()
             return CaptureCoordinator(
-                repository: clipboardStore.repository,
+                repository: clipboardStore.deskRepository,
                 taskEngine: taskEngine,
                 permissionProvider: noOp,
                 capturer: noOp,
+                pasteboardWriter: imageWriter,
+                textPasteboardWriter: textWriter,
                 localize: { [weak self] key in self?.text(key) ?? key }
             )
         }
         return CaptureCoordinator(
-            repository: clipboardStore.repository,
+            repository: clipboardStore.deskRepository,
             taskEngine: taskEngine,
             permissionProvider: SystemScreenCapturePermissionProvider(),
             capturer: SystemScreenCaptureBroker(),
+            pasteboardWriter: imageWriter,
+            textPasteboardWriter: textWriter,
             localize: { [weak self] key in self?.text(key) ?? key }
         )
     }()
+
+    /// Writes plain text to the active pasteboard while suppressing immediate self-recollection (`CR-09`).
+    func writeSuppressedTextToPasteboard(_ text: String, currentHostOnly: Bool = true) {
+        let broker = clipboardStore.broker
+        let options: NSPasteboard.ContentsOptions = currentHostOnly ? [.currentHostOnly] : []
+        broker.board.prepareForNewContents(with: options)
+        _ = broker.board.setString(text, forType: .string)
+        broker.suppressCurrent()
+    }
+
+    /// Writes a PNG/TIFF image to the active pasteboard while suppressing immediate self-recollection (`CR-09`).
+    func writeSuppressedImageToPasteboard(pngData: Data, cgImage: CGImage, currentHostOnly: Bool = true) {
+        let broker = clipboardStore.broker
+        let options: NSPasteboard.ContentsOptions = currentHostOnly ? [.currentHostOnly] : []
+        broker.board.prepareForNewContents(with: options)
+        let item = NSPasteboardItem()
+        item.setData(pngData, forType: .png)
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        if let tiff = rep.tiffRepresentation {
+            item.setData(tiff, forType: .tiff)
+        }
+        _ = broker.board.writeObjects([item])
+        broker.suppressCurrent()
+    }
 
     @ObservationIgnored lazy var clipboardPlugin = ClipboardPlugin(
         store: clipboardStore,
@@ -98,20 +163,20 @@ final class ApplicationController: NSObject {
     @ObservationIgnored lazy var deskPlugin = DeskPlugin(store: deskStore)
     @ObservationIgnored lazy var capturePlugin = CapturePlugin(coordinator: captureCoordinator)
     @ObservationIgnored lazy var flowRunner = FlowPresetRunner(
-        repository: clipboardStore.repository,
+        repository: clipboardStore.deskRepository,
         taskEngine: taskEngine
     )
     @ObservationIgnored lazy var workflowStore = WorkflowPersistenceStore(
         mode: automated ? .ephemeral : .persistent(fileURL: WorkflowPersistenceStore.defaultFileURL())
     )
     @ObservationIgnored lazy var workflowOrchestrator = WorkflowOrchestrator(
-        repository: clipboardStore.repository,
+        repository: clipboardStore.deskRepository,
         store: workflowStore,
         taskEngine: taskEngine
     )
     @ObservationIgnored lazy var flowPlugin = FlowPlugin(runner: flowRunner, orchestrator: workflowOrchestrator)
     @ObservationIgnored lazy var archiveConvertStore = ArchiveConvertStore(
-        repository: clipboardStore.repository,
+        repository: clipboardStore.deskRepository,
         taskEngine: taskEngine
     )
     @ObservationIgnored lazy var archiveConvertPlugin = ArchiveConvertPlugin(store: archiveConvertStore)
@@ -122,6 +187,8 @@ final class ApplicationController: NSObject {
     )
     @ObservationIgnored private var taskStreamObserver: Task<Void, Never>?
     @ObservationIgnored private var lastWeftTopUpdatedAt: Date?
+    @ObservationIgnored private var lastExternalApplication: NSRunningApplication?
+    @ObservationIgnored private var activeAppObserver: NSObjectProtocol?
     @ObservationIgnored lazy var weftHost = WeaveWeftHost(
         localize: { [weak self] key in self?.text(key) ?? key }
     )
@@ -150,8 +217,9 @@ final class ApplicationController: NSObject {
         onFilesCollected: { [weak self] urls in
             guard let self else { return }
             Task { @MainActor in
+                // `deskStore.ingestDroppedURLs` triggers `deskStore.reload()` -> `onInventoryChanged`,
+                // which already refreshes `clipboardStore` without duplicating reloads (`CR-13`).
                 _ = await self.deskStore.ingestDroppedURLs(urls)
-                await self.clipboardStore.reload()
             }
         },
         onSearchHitExecuted: { [weak self] hit in
@@ -166,8 +234,9 @@ final class ApplicationController: NSObject {
                 return
             }
             if hit.group == .clipboard || hit.group == .desk {
+                let scope: RetentionScope = hit.group == .clipboard ? .clipboardHistory : .deskResident
                 Task { @MainActor in
-                    _ = await self.clipboardStore.pasteOrCopyByID(hit.id, yieldFocus: true)
+                    _ = await self.clipboardStore.pasteOrCopyByID(hit.id, preferredScope: scope, yieldFocus: true)
                 }
             }
         },
@@ -186,7 +255,7 @@ final class ApplicationController: NSObject {
         onShelfItemClicked: { [weak self] item in
             guard let self else { return }
             Task { @MainActor in
-                _ = await self.clipboardStore.pasteOrCopyByID(item.id, yieldFocus: true)
+                _ = await self.clipboardStore.pasteOrCopyByID(item.id, preferredScope: item.assetScope, yieldFocus: true)
             }
         }
     )
@@ -201,7 +270,21 @@ final class ApplicationController: NSObject {
         accentMaterial = JadeMaterial(rawValue: settingsStore.current.accentMaterialRawValue) ?? .imperialEmerald
         islandHost.setAccentMaterial(accentMaterial)
         weftHost.setAccentMaterial(accentMaterial)
-        let savedSettings = settingsStore.current.userSettings
+        if let backupURL = settingsStore.recoveredCorruptBackupURL {
+            Logger(subsystem: "com.willxue.pw.weavepivot", category: "Storage")
+                .warning("Settings file was corrupt and preserved at \(LogRedactor.redact(backupURL.path), privacy: .public)")
+        }
+        let savedPrefs = settingsStore.current
+        let savedSettings = savedPrefs.userSettings
+        clipboardStore.applyPersistedViewPreferences(
+            viewMode: DeskViewMode(rawValue: savedPrefs.clipboardViewModeRawValue) ?? .list,
+            isSortReversed: savedPrefs.clipboardSortReversed
+        )
+        deskStore.applyPersistedViewPreferences(
+            viewMode: DeskViewMode(rawValue: savedPrefs.deskViewModeRawValue) ?? .list,
+            isSortReversed: savedPrefs.deskSortReversed
+        )
+        flowWorkspaceMode = FlowWorkspaceMode(rawValue: savedPrefs.flowWorkspaceModeRawValue) ?? .studio
         deskStore.copyExternalFilesOnImport = savedSettings.deskCopyExternalFilesOnImport
         deskStore.setAutoRuleSuggestionsEnabled(savedSettings.deskAutoRuleSuggestionsEnabled)
         captureCoordinator.autoHangToWeft = savedSettings.captureAutoHangToWeft
@@ -214,6 +297,7 @@ final class ApplicationController: NSObject {
         }
         menus.install()
         wirePluginCallbacks()
+        startObservingExternalFrontmostApp()
         startObservingTaskEngine()
         islandHost.install(liveMonitoring: !automated)
         weftHost.install(liveMonitoring: !automated)
@@ -221,7 +305,17 @@ final class ApplicationController: NSObject {
             islandHost.applyCustomShortcuts(settingsStore.current.customShortcuts)
         }
         Task { @MainActor [weak self] in
-            await self?.activateCorePlugins()
+            guard let self else { return }
+            if !self.automated {
+                self.clipboardStore.quickLookController.cleanUpStagedFiles()
+                try? await DeskDragProviderFactory.clearStagedFiles()
+                try? await ClipboardDragProviderFactory.clearStagedFiles()
+            }
+            await self.activateCorePlugins()
+            guard !self.automated else { return }
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard !Task.isCancelled else { return }
+            AppleVisionOCRService().warmUpIfNeeded()
         }
     }
 
@@ -243,13 +337,7 @@ final class ApplicationController: NSObject {
             prefs.disabledPluginIDs = updatedDisabled
             prefs.activeProfile = nil
         }
-        do {
-            try await pluginRegistry.setEnabled(enabled, id: pluginID)
-        } catch {
-            // Plugin may not have been registered in an isolated unit harness.
-        }
-        syncIslandWorkflowCommands()
-        menus.relabel()
+        await reconcilePluginIntent(additionalID: pluginID)
     }
 
     func applyWorkspaceProfile(_ profile: WorkspaceProfile) async {
@@ -259,25 +347,40 @@ final class ApplicationController: NSObject {
             prefs.activeProfile = profile
             prefs.disabledPluginIDs = profile.disabledPluginIDs
         }
-        let optionalIDs = [
+        setMistEnabled(profile.enablesMistShield)
+        await reconcilePluginIntent()
+    }
+
+    private func reconcilePluginIntent(additionalID: String? = nil) async {
+        pluginIntentGeneration &+= 1
+        let generation = pluginIntentGeneration
+        syncScreenshotWatcher(enabled: settingsStore.current.userSettings.watchSystemScreenshotsEnabled)
+        var optionalIDs = [
             ClipboardPlugin.pluginID,
             CapturePlugin.pluginID,
             FlowPlugin.pluginID,
             ArchiveConvertPlugin.pluginID
         ]
+        if let additionalID {
+            optionalIDs.removeAll { $0 == additionalID }
+            optionalIDs.insert(additionalID, at: 0)
+        }
         for id in optionalIDs {
-            let shouldEnable = !profile.disabledPluginIDs.contains(id)
+            // Any newer intent reconciles the full desired set, including unapplied changes from this run.
+            guard pluginIntentGeneration == generation else { return }
+            let shouldEnable = !disabledPluginIDs.contains(id)
             try? await pluginRegistry.setEnabled(shouldEnable, id: id)
         }
-        setMistEnabled(profile.enablesMistShield)
+        guard pluginIntentGeneration == generation else { return }
+        syncScreenshotWatcher(enabled: settingsStore.current.userSettings.watchSystemScreenshotsEnabled)
         syncIslandWorkflowCommands()
         menus.relabel()
     }
 
-    func sendSelectionToFlow(_ assetIDs: Set<UUID>) {
+    func sendSelectionToFlow(_ assetIDs: Set<UUID>, from scope: RetentionScope) {
         guard !assetIDs.isEmpty, isPluginEnabled(FlowPlugin.pluginID) else { return }
-        flowRunner.stageAssets(assetIDs)
-        workflowOrchestrator.stageAssets(assetIDs)
+        flowRunner.stageAssets(assetIDs, from: scope)
+        workflowOrchestrator.stageAssets(assetIDs, from: scope)
         selectedHubTab = .flow
         apply(.openHub)
     }
@@ -285,8 +388,8 @@ final class ApplicationController: NSObject {
     func acceptFlowRuleSuggestion(_ suggestion: FlowRuleSuggestion) {
         deskStore.dismissRuleSuggestion()
         let ids = Set(suggestion.assetIDs)
-        flowRunner.stageAssets(ids)
-        workflowOrchestrator.stageAssets(ids)
+        flowRunner.stageAssets(ids, from: .deskResident)
+        workflowOrchestrator.stageAssets(ids, from: .deskResident)
         flowRunner.selectedPreset = suggestion.targetPreset
         guard isPluginEnabled(FlowPlugin.pluginID) else { return }
         selectedHubTab = .flow
@@ -316,15 +419,17 @@ final class ApplicationController: NSObject {
     }
 
     private func syncScreenshotWatcher(enabled: Bool) {
-        guard !automated, enabled else {
+        guard !automated, enabled, isPluginEnabled(ClipboardPlugin.pluginID),
+              clipboardStore.broker.isRunning, clipboardStore.broker.allowsPassiveCapture else {
+            clipboardStore.invalidateScreenshotCapture()
             screenshotWatcher.stop()
             return
         }
         guard !screenshotWatcher.isWatching else { return }
         _ = screenshotWatcher.start { [weak self] fileURL in
-            guard let self else { return }
+            guard let self, let ticket = self.clipboardStore.screenshotCaptureTicket() else { return }
             Task { @MainActor in
-                if await self.clipboardStore.ingestScreenshotFile(fileURL) != nil {
+                if await self.clipboardStore.ingestScreenshotFile(fileURL, ticket: ticket) != nil {
                     await self.deskStore.reload()
                     self.syncWeftAssets()
                     self.islandHost.triggerGoldRimPulse()
@@ -356,18 +461,30 @@ final class ApplicationController: NSObject {
         }
     }
 
-    func syncIslandShelf() {
+    private var overlayAssets: [WeaveAsset] {
+        // An asset may have separate clipboard and Desk records in memory-only mode.
+        // Keep the complete Desk record so its metadata and payload resolve in the same repository.
         var seen: Set<UUID> = []
-        var combined: [WeaveAsset] = []
-        for asset in deskStore.items where seen.insert(asset.id).inserted {
-            combined.append(asset)
+        return (clipboardStore.deskItems + clipboardStore.recentClipboard).filter { asset in
+            seen.insert(asset.id).inserted
         }
-        for asset in clipboardStore.items where seen.insert(asset.id).inserted {
-            combined.append(asset)
+    }
+
+    private func requestThumbnailOnce(for asset: WeaveAsset) {
+        guard asset.kind == .image else { return }
+        guard deskStore.thumbnails[asset.id] == nil, clipboardStore.thumbnails[asset.id] == nil else { return }
+        if asset.scopes.contains(.deskResident) {
+            deskStore.ensureThumbnail(for: asset)
+        } else {
+            clipboardStore.ensureThumbnail(for: asset)
         }
-        combined.sort { lhs, rhs in
+    }
+
+    func syncIslandShelf() {
+        let combined = overlayAssets.sorted { lhs, rhs in
             if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
-            return lhs.updatedAt > rhs.updatedAt
+            if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+            return lhs.id.uuidString < rhs.id.uuidString
         }
 
         var thumbs: [String: NSImage] = [:]
@@ -377,8 +494,7 @@ final class ApplicationController: NSObject {
             if let image = deskStore.thumbnails[asset.id] ?? clipboardStore.thumbnails[asset.id] {
                 thumbs[idString] = image
             } else if asset.kind == .image {
-                deskStore.ensureThumbnail(for: asset)
-                clipboardStore.ensureThumbnail(for: asset)
+                requestThumbnailOnce(for: asset)
             }
             let filePath: String? = {
                 if case .externalReference(_, let lastKnownPath) = asset.payloadLocation {
@@ -400,6 +516,7 @@ final class ApplicationController: NSObject {
                 title: asset.defaultDisplayTitle,
                 subtitle: ClipboardStore.formattedByteCount(asset.byteCount),
                 assetUUID: asset.id,
+                assetScope: asset.scopes.contains(.deskResident) ? .deskResident : .clipboardHistory,
                 previewText: asset.readableText ?? asset.ocrText,
                 filePath: filePath,
                 isPinned: asset.isPinned,
@@ -418,22 +535,7 @@ final class ApplicationController: NSObject {
 
     /// Merges deduplicated clipboard & desk assets (including screenshots) onto the top-edge Golden Weft (`金纬`, `CLP-14`).
     func syncWeftAssets() {
-        var mergedByID: [UUID: WeaveAsset] = [:]
-        for asset in clipboardStore.items {
-            mergedByID[asset.id] = asset
-        }
-        for asset in deskStore.items {
-            if let existing = mergedByID[asset.id] {
-                var combined = existing
-                combined.scopes = existing.scopes.union(asset.scopes)
-                combined.isPinned = existing.isPinned || asset.isPinned
-                combined.updatedAt = max(existing.updatedAt, asset.updatedAt)
-                mergedByID[asset.id] = combined
-            } else {
-                mergedByID[asset.id] = asset
-            }
-        }
-        let combinedList = Array(mergedByID.values)
+        let combinedList = overlayAssets
         weftHost.updateAssets(combinedList)
 
         if let newestDate = combinedList.map(\.updatedAt).max() {
@@ -454,7 +556,7 @@ final class ApplicationController: NSObject {
         if asset.kind == .image {
             var resolvedImage: NSImage?
             if case .managedBlob(let blobID, let ext) = asset.payloadLocation,
-               let data = try? await clipboardStore.repository.readManagedBlob(id: blobID, fileExtension: ext) {
+               let data = try? await clipboardStore.repository(for: asset).readManagedBlob(id: blobID, fileExtension: ext) {
                 resolvedImage = NSImage(data: data)
             }
             if resolvedImage == nil {
@@ -493,6 +595,7 @@ final class ApplicationController: NSObject {
             }
         }
         _ = await pluginRegistry.activateAllEnabled()
+        syncScreenshotWatcher(enabled: settingsStore.current.userSettings.watchSystemScreenshotsEnabled)
         syncIslandWorkflowCommands()
         if !automated {
             Task { @MainActor [weak self] in
@@ -502,12 +605,17 @@ final class ApplicationController: NSObject {
     }
 
     func performStartupSelfHeal() async {
-        let repo = clipboardStore.repository
-        _ = try? await repo.verifyAndHealIndex()
-        _ = try? await repo.enforceRetention(settings: settingsStore.current.userSettings)
-        _ = try? await repo.reconcileOrphanedBlobs()
-        let activeAssets = (try? await repo.query(AssetQuery())) ?? []
-        _ = await thumbnailService.reconcileOrphanedThumbnails(keeping: activeAssets)
+        let clipRepo = clipboardStore.repository
+        let deskRepo = clipboardStore.deskRepository
+        _ = try? await deskRepo.verifyAndHealIndex()
+        _ = try? await clipRepo.enforceRetention(settings: settingsStore.current.userSettings)
+        _ = try? await deskRepo.reconcileOrphanedBlobs()
+        if clipRepo !== deskRepo {
+            _ = try? await clipRepo.reconcileOrphanedBlobs()
+        }
+        if let persistedAssets = try? await deskRepo.query(AssetQuery()) {
+            _ = await thumbnailService.reconcileOrphanedThumbnails(keeping: persistedAssets)
+        }
     }
 
     func buildDiagnosticJSON() async -> String {
@@ -515,7 +623,7 @@ final class ApplicationController: NSObject {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
         let schema = (try? await repo.schemaVersion()) ?? SQLiteAssetRepository.currentSchemaVersion
         let clipSummary = try? await repo.summaryCounts(scope: .clipboardHistory)
-        let deskSummary = try? await repo.summaryCounts(scope: .deskResident)
+        let deskSummary = try? await clipboardStore.deskRepository.summaryCounts(scope: .deskResident)
         let activeIDs = await pluginRegistry.snapshots()
             .filter(\.state.isActive)
             .map(\.id)
@@ -523,6 +631,8 @@ final class ApplicationController: NSObject {
             appVersion: version,
             osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
             storageMode: repo.mode == .memoryOnly ? "memoryOnly" : "persistent",
+            isStorageDegraded: isStorageDegraded,
+            storageDegradedReason: storageDegradedReason,
             schemaVersion: schema,
             activePluginIDs: activeIDs,
             clipboardItemCount: clipSummary?.totalCount ?? 0,
@@ -552,6 +662,16 @@ final class ApplicationController: NSObject {
 
     func deactivatePluginsForTeardown() async {
         await pluginRegistry.deactivateAll()
+    }
+
+    func setFlowWorkspaceMode(_ mode: FlowWorkspaceMode) {
+        guard flowWorkspaceMode != mode else { return }
+        flowWorkspaceMode = mode
+        if !automated {
+            _ = try? settingsStore.update { prefs in
+                prefs.flowWorkspaceModeRawValue = mode.rawValue
+            }
+        }
     }
 
     func setAccentMaterial(_ material: JadeMaterial) {
@@ -602,9 +722,11 @@ final class ApplicationController: NSObject {
                     self.syncIslandTasks(records)
                 }
             case .terminate:
-                cleanUp()
-                // The smoke owner must record its result before stopping the run loop.
-                if !automated { NSApp.terminate(nil) }
+                if automated {
+                    cleanUp()
+                } else {
+                    NSApp.terminate(nil)
+                }
             }
         }
     }
@@ -618,11 +740,40 @@ final class ApplicationController: NSObject {
     @objc func openSettings(_ sender: Any?) { apply(.openSettings) }
     @objc func quit(_ sender: Any?) { apply(.quit) }
 
+    private var hasCleanedUpSync = false
+    private var asyncCleanupTask: Task<Void, Never>?
+
     func cleanUp() {
+        performSynchronousCleanup()
+        if asyncCleanupTask == nil {
+            asyncCleanupTask = makeAsyncCleanupTask()
+        }
+    }
+
+    /// Awaits asynchronous teardown (temp staging cleanup + plugin deactivation) before terminating the process.
+    func cleanUpAsync() async {
+        performSynchronousCleanup()
+        if let existing = asyncCleanupTask {
+            await existing.value
+            return
+        }
+        let task = makeAsyncCleanupTask()
+        asyncCleanupTask = task
+        await task.value
+    }
+
+    private func performSynchronousCleanup() {
+        guard !hasCleanedUpSync else { return }
+        hasCleanedUpSync = true
         taskStreamObserver?.cancel()
         taskStreamObserver = nil
+        if let activeAppObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(activeAppObserver)
+            self.activeAppObserver = nil
+        }
         captureCoordinator.shutDown()
         clipboardStore.stopMonitoring()
+        clipboardStore.quickLookController.cleanUpStagedFiles()
         deskStore.stopObservingTasks()
         flowRunner.stopObservingTasks()
         archiveConvertStore.stopObservingTasks()
@@ -632,12 +783,48 @@ final class ApplicationController: NSObject {
         islandHost.shutDown()
         windows.shutDown()
         menus.uninstall()
-        Task { [pluginRegistry] in
-            await pluginRegistry.deactivateAll()
+    }
+
+    private func makeAsyncCleanupTask() -> Task<Void, Never> {
+        let isAutomated = automated
+        let registry = pluginRegistry
+        return Task {
+            if !isAutomated {
+                try? await DeskDragProviderFactory.clearStagedFiles()
+                try? await ClipboardDragProviderFactory.clearStagedFiles()
+            }
+            await registry.deactivateAll()
         }
     }
 
     func finishAutomation() { if automated { stopRunLoop() } }
+
+    private func startObservingExternalFrontmostApp() {
+        guard !automated, activeAppObserver == nil else { return }
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        if let current = NSWorkspace.shared.frontmostApplication, current.processIdentifier != selfPID {
+            lastExternalApplication = current
+        }
+        activeAppObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self,
+                      let app = NSWorkspace.shared.frontmostApplication else {
+                    return
+                }
+                if app.processIdentifier != selfPID {
+                    self.lastExternalApplication = app
+                    if self.weftHost.isRevealed, !self.weftHost.isSearchActive,
+                       WeaveWeftFullScreenDetector.isFrontmostAppFullScreen() {
+                        self.weftHost.dismiss()
+                    }
+                }
+            }
+        }
+    }
 
     private func startObservingTaskEngine() {
         guard taskStreamObserver == nil else { return }
@@ -689,11 +876,30 @@ final class ApplicationController: NSObject {
     }
 
     private func lookupAsset(id: UUID) -> WeaveAsset? {
-        deskStore.items.first(where: { $0.id == id })
-            ?? clipboardStore.items.first(where: { $0.id == id })
+        overlayAssets.first { $0.id == id }
     }
 
     private func wirePluginCallbacks() {
+        clipboardStore.onViewPreferencesChanged = { [weak self] mode, reversed in
+            guard let self, !self.automated else { return }
+            _ = try? self.settingsStore.update { prefs in
+                prefs.clipboardViewModeRawValue = mode.rawValue
+                prefs.clipboardSortReversed = reversed
+            }
+        }
+        deskStore.onViewPreferencesChanged = { [weak self] mode, reversed in
+            guard let self, !self.automated else { return }
+            _ = try? self.settingsStore.update { prefs in
+                prefs.deskViewModeRawValue = mode.rawValue
+                prefs.deskSortReversed = reversed
+            }
+        }
+        clipboardStore.onPassiveCaptureChanged = { [weak self] in
+            guard let self else { return }
+            // Restarting snapshots existing files before accepting a new delivery.
+            self.screenshotWatcher.stop()
+            self.syncScreenshotWatcher(enabled: self.settingsStore.current.userSettings.watchSystemScreenshotsEnabled)
+        }
         islandHost.onWeftRevealRequested = { [weak self] screen, openSearch in
             guard let self else { return }
             self.syncWeftAssets()
@@ -709,7 +915,6 @@ final class ApplicationController: NSObject {
             guard let self else { return }
             Task { @MainActor in
                 _ = await self.deskStore.ingestDroppedURLs(urls)
-                await self.clipboardStore.reload()
                 self.syncIslandShelf()
                 self.syncWeftAssets()
                 self.weftHost.triggerBreeze()
@@ -725,33 +930,38 @@ final class ApplicationController: NSObject {
         islandHost.onClearPasteQueueRequested = { [weak self] in
             self?.clipboardStore.clearPasteQueue()
         }
-        islandHost.onShelfCopy = { [weak self] id in
-            guard let self, let asset = self.lookupAsset(id: id) else { return }
+        islandHost.onShelfCopy = { [weak self] id, scope in
+            guard let self, let asset = await self.clipboardStore.lookupAsset(id: id, preferredScope: scope) else { return }
             _ = await self.clipboardStore.pasteOrCopy(asset, plainTextOnly: false, yieldFocus: false)
         }
-        islandHost.onShelfTogglePin = { [weak self] id in
-            guard let self, let asset = self.lookupAsset(id: id) else { return }
+        islandHost.onShelfTogglePin = { [weak self] id, scope in
+            guard let self, let asset = await self.clipboardStore.lookupAsset(id: id, preferredScope: scope) else { return }
             await self.clipboardStore.togglePin(asset)
             await self.deskStore.reload()
             self.syncIslandShelf()
             self.syncWeftAssets()
         }
-        islandHost.onShelfRemove = { [weak self] id in
-            guard let self, let asset = self.lookupAsset(id: id) else { return }
-            await self.clipboardStore.remove(asset)
-            await self.deskStore.reload()
+        islandHost.onShelfRemove = { [weak self] id, scope in
+            guard let self, let asset = await self.clipboardStore.lookupAsset(id: id, preferredScope: scope) else { return }
+            if asset.scopes.contains(.deskResident) {
+                // `deskStore.removeAssets` triggers `deskStore.reload()` -> `onInventoryChanged` -> `clipboardStore.reload()`.
+                await self.deskStore.removeAssets(ids: [id])
+            } else {
+                await self.clipboardStore.remove(asset)
+                await self.deskStore.reload()
+            }
             self.syncIslandShelf()
             self.syncWeftAssets()
         }
-        islandHost.onShelfPromoteToDesk = { [weak self] id in
-            guard let self, let asset = self.lookupAsset(id: id) else { return }
+        islandHost.onShelfPromoteToDesk = { [weak self] id, scope in
+            guard let self, let asset = await self.clipboardStore.lookupAsset(id: id, preferredScope: scope) else { return }
             await self.clipboardStore.promoteToDesk(asset)
             await self.deskStore.reload()
             self.syncIslandShelf()
             self.syncWeftAssets()
         }
-        islandHost.onShelfQuickLook = { [weak self] id in
-            guard let self, let asset = self.lookupAsset(id: id) else { return }
+        islandHost.onShelfQuickLook = { [weak self] id, scope in
+            guard let self, let asset = await self.clipboardStore.lookupAsset(id: id, preferredScope: scope) else { return }
             _ = await self.clipboardStore.previewWithQuickLook(asset)
         }
         islandHost.makeShelfDragProvider = { [weak self] id in
@@ -783,25 +993,6 @@ final class ApplicationController: NSObject {
             await self.deskStore.reload()
             self.syncWeftAssets()
         }
-        weftHost.onRemoveAsset = { [weak self] asset in
-            guard let self else { return }
-            await self.clipboardStore.remove(asset)
-            await self.deskStore.reload()
-            self.syncWeftAssets()
-        }
-        weftHost.onRestoreAssets = { [weak self] assets in
-            guard let self else { return }
-            for asset in assets {
-                _ = try? await self.clipboardStore.repository.upsert(
-                    asset,
-                    title: asset.defaultDisplayTitle,
-                    searchText: asset.defaultSearchableText
-                )
-            }
-            await self.clipboardStore.reload()
-            await self.deskStore.reload()
-            self.syncWeftAssets()
-        }
         weftHost.onPromoteToDesk = { [weak self] asset in
             guard let self else { return }
             await self.clipboardStore.promoteToDesk(asset)
@@ -819,6 +1010,12 @@ final class ApplicationController: NSObject {
             _ = await self.clipboardStore.updateTextAsset(asset, newText: nextText, saveAsNew: false)
             self.syncWeftAssets()
         }
+        weftHost.isInlineEditSourceAvailable = { [weak self] asset in
+            guard let self else { return false }
+            let repository = self.clipboardStore.repository(for: asset)
+            let scope: RetentionScope = asset.scopes.contains(.deskResident) ? .deskResident : .clipboardHistory
+            return try await repository.asset(id: asset.id, in: scope) != nil
+        }
         weftHost.onApplyTransform = { [weak self] kind, asset in
             guard let self else { return nil }
             return await self.clipboardStore.applyTransform(kind, to: asset, replaceInPlace: false)
@@ -835,7 +1032,6 @@ final class ApplicationController: NSObject {
         weftHost.onDropExternalFiles = { [weak self] urls in
             guard let self else { return }
             _ = await self.deskStore.ingestDroppedURLs(urls)
-            await self.clipboardStore.reload()
             self.syncWeftAssets()
             self.weftHost.triggerBreeze()
         }
@@ -853,8 +1049,7 @@ final class ApplicationController: NSObject {
         }
         weftHost.requestThumbnail = { [weak self] asset in
             guard let self else { return }
-            self.clipboardStore.ensureThumbnail(for: asset)
-            self.deskStore.ensureThumbnail(for: asset)
+            self.requestThumbnailOnce(for: asset)
         }
 
         clipboardStore.onSearchCatalogUpdated = { [weak self] items in
@@ -865,6 +1060,15 @@ final class ApplicationController: NSObject {
         deskStore.onItemsChanged = { [weak self] in
             self?.syncIslandShelf()
             self?.syncWeftAssets()
+        }
+        deskStore.onInventoryChanged = { [weak self] in
+            Task { @MainActor in
+                await self?.clipboardStore.reload()
+            }
+        }
+        deskStore.pasteboardWriter = { [weak self] asset, blobData in
+            guard let self else { return false }
+            return self.clipboardStore.broker.writeBack(asset: asset, blobData: blobData, currentHostOnly: true)
         }
         clipboardStore.onWingClaimChanged = { [weak self] claim in
             guard let self else { return }
@@ -893,18 +1097,14 @@ final class ApplicationController: NSObject {
             }
             self.islandHost.triggerDeliberateCollect(summary: summary, sourcePoint: nil, sourceScreenID: nil)
         }
-        clipboardStore.onRepositoryChanged = { [weak self] repo in
-            guard let self else { return }
-            self.captureCoordinator.replaceRepository(repo)
-            self.flowRunner.replaceRepository(repo)
-            self.workflowOrchestrator.replaceRepository(repo)
-            self.archiveConvertStore.replaceRepository(repo)
-            Task { @MainActor in
-                await self.deskStore.replaceRepository(repo)
+        flowRunner.clipboardInputRepository = { [weak self] in self?.clipboardStore.repository }
+        workflowOrchestrator.clipboardInputRepository = { [weak self] in self?.clipboardStore.repository }
+        flowRunner.onWritePasteboardText = { [weak self] text in
+            if let self {
+                self.writeSuppressedTextToPasteboard(text)
+            } else {
+                CaptureCoordinator.defaultTextPasteboardWrite(text)
             }
-        }
-        flowRunner.onWritePasteboardText = { text in
-            CaptureCoordinator.defaultTextPasteboardWrite(text)
         }
         flowRunner.onAssetsProduced = { [weak self] produced in
             guard let self else { return }
@@ -926,8 +1126,12 @@ final class ApplicationController: NSObject {
                 )
             }
         }
-        workflowOrchestrator.onWritePasteboardText = { text in
-            CaptureCoordinator.defaultTextPasteboardWrite(text)
+        workflowOrchestrator.onWritePasteboardText = { [weak self] text in
+            if let self {
+                self.writeSuppressedTextToPasteboard(text)
+            } else {
+                CaptureCoordinator.defaultTextPasteboardWrite(text)
+            }
         }
         workflowOrchestrator.onAssetsProduced = { [weak self] produced in
             guard let self else { return }
@@ -979,7 +1183,7 @@ final class ApplicationController: NSObject {
                 var previewThumb = self.deskStore.thumbnails[asset.id] ?? self.clipboardStore.thumbnails[asset.id]
                 if previewThumb == nil,
                    case .managedBlob(let blobID, let ext) = asset.payloadLocation,
-                   let data = try? await self.clipboardStore.repository.blobStore.readBlob(id: blobID, fileExtension: ext) {
+                   let data = try? await self.deskStore.repository.readManagedBlob(id: blobID, fileExtension: ext) {
                     previewThumb = NSImage(data: data)
                 }
                 self.islandHost.triggerDeliberateCollect(

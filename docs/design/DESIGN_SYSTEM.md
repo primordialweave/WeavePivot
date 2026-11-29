@@ -1,8 +1,8 @@
 # 织枢 WeavePivot — 设计系统与液态青玉视觉规范 V2.0 正式定稿
 
-> **文档版本**：V2.0 正式定稿 · **最后更新**：2026-11-18 · **目标系统**：macOS 26.0+（Tahoe 及以上）
+> **文档版本**：V2.1 正式定稿（同步 Brand V3 与 122 枚动态玉器图标） · **最后更新**：2026-11-29 · **目标系统**：macOS 26.0+（Tahoe 及以上）
 > **核心语言**：温润青玉 × 原生液态玻璃（Liquid Celadon Glass）
-> **权威声明**：本文件定义全应用统一的色彩令牌、macOS 26+ Liquid Glass 材质分层铁律、字体排版、同心圆角栅格、组件契约与动效参数；覆盖早期概念海报（`design/sources/legacy-concepts/原型*.png`）中的非标准色值与冲突参数。
+> **权威声明**：本文件定义全应用统一的色彩令牌、macOS 26+ Liquid Glass 材质分层铁律、字体排版、同心圆角栅格、组件契约与动效参数；彻底覆盖早期概念海报（已归档至 Git 历史）中的非标准色值与冲突参数。
 
 ---
 
@@ -36,7 +36,7 @@
 | `color.surface.notchPure` | `#000000` | `#000000` | `#000000` | **织岛贴合刘海静默态专用纯光学黑（严禁半透明或染色）** |
 | `color.border.soft` | `#C8D1D6` | `#2D3D39` | `#8A9995` / `#526863` | 卡片描边、区域弱分隔线（1pt 物理发丝线） |
 | `color.border.jadeFocus` | `#4FB08E` | `#67D0B1` | 系统键盘焦点环色 | 键盘聚焦外环（2pt 描边 + 外扩偏移）、拖拽有效命中高亮 |
-| `color.text.primary` | `#1F2D2A` | `#EDF6F0` | `#000000` / `#FFFFFF` | 一级标题与核心正文（与 Batch 02 留白安全区色值完全对齐） |
+| `color.text.primary` | `#1F2D2A` | `#EDF6F0` | `#000000` / `#FFFFFF` | 一级标题与核心正文（与留白背景安全区色值完全对齐） |
 | `color.text.inkAccent` | `#173F35` | `#D4EFE6` | `#0E2922` / `#FFFFFF` | 欢迎页/空状态雅致墨玉标题字色 |
 | `color.text.secondary` | `#4F6966` | `#94ACA8` | `#3D524F` / `#C2D6D2` | 次要说明、时间戳、字节/字数统计信息（2026-11-25 裁决由 `#607B78` 微调至 `#4F6966`，全浅色表面 ≥ 5.16:1） |
 | `color.state.success` | `#34C759` | `#30D158` | 配合 `checkmark.circle` | 任务完成、复制成功提示 |
@@ -131,7 +131,8 @@ flowchart TB
 2. **核心领域入口采用 8 枚织枢专属模板图标（`WeavePivotFeatureIcons.xcassets`）**：
    - `wp-icon-island-hub`（织岛）、`wp-icon-weave-desk`（织台）、`wp-icon-weave-flow`（织流 V0.2）、`wp-icon-quick-collect`（收入织台）、`wp-icon-capture-to-desk`（截图入台）、`wp-icon-clipboard-to-flow`（送入织流 V0.2）、`wp-icon-flow-presets`（织流预设 V0.2）、`wp-icon-flow-results`（织流结果 V0.2）。
    - 统一 `24×24 pt` 画布、`1.65` 描边、单色 Template 渲染模式，自动跟随系统语义前景色。
-3. **菜单栏专属模板**：固定采用品牌 V2 交付的 `icon-weavepivot-menu-bar-template`（`20 × 18 pt`），保持三个负形开孔在小尺寸 Retina 屏下清晰锐利。
+3. **菜单栏专属模板（Brand V3）**：固定采用 Brand V3 交付的 `icon-weavepivot-menu-bar-template.svg`（`20 × 18 pt`，纯闭合 `fill-rule="evenodd"` C4 四方云结无遮罩矢量），确保在 macOS 浅/深/透明菜单栏与小尺寸 Retina 屏下清晰锐利。
+4. **代码驱动动态青玉图标体系（`JadeIconSystem`）**：`WeavePivot/DesignSystem/Jade/` 内置 122 枚可着色、可交互的矢量玉器图标（含 Brand V3 `.brand` 四方青玉云结与香槟金菱枢），可在「设置 → 设计系统 → 图标」实时检视。
 
 ### 6.2 东方纹样与无缝材质克制叠加规范
 仓库 `design/assets/` 已交付的东方纹样（平织、斜织、如意云、卷云边、平水纹、回水环、玉线角、织结分隔）与无缝材质（玉石细纹、宣纸纤维、微噪声）及三套主题背景（山水留白、竹影、青瓷釉面）必须遵守以下纪律：

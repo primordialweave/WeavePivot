@@ -400,6 +400,15 @@ public struct IslandLayout: Sendable, Equatable {
 
     /// Resolves which Dual-Zone Drop Dock partition an AppKit bottom-left window point falls in,
     /// using a `+/- 6 pt` horizontal hysteresis deadband around `dropDockSplitX` to prevent flicker.
+    /// Shared padding around `islandRect` / `islandScreenRect` used by both `dropZone(atWindowPoint:...)`
+    /// and `updatePanelMousePassthrough` so the panel never intercepts a dead rim around the Drop Dock.
+    public static let dropHitHorizontalPadding: CGFloat = 10
+    public static let dropHitVerticalPadding: CGFloat = 8
+
+    public var dropHitScreenRect: CGRect {
+        islandScreenRect.insetBy(dx: -Self.dropHitHorizontalPadding, dy: -Self.dropHitVerticalPadding)
+    }
+
     public func dropZone(
         atWindowPoint windowPoint: CGPoint,
         panelHeight: CGFloat? = nil,
@@ -409,7 +418,7 @@ public struct IslandLayout: Sendable, Equatable {
         let height = panelHeight ?? panelFrame.height
         guard height > 0 else { return nil }
         let canvasPoint = CGPoint(x: windowPoint.x, y: height - windowPoint.y)
-        let hitZone = islandRect.insetBy(dx: -10, dy: -8)
+        let hitZone = islandRect.insetBy(dx: -Self.dropHitHorizontalPadding, dy: -Self.dropHitVerticalPadding)
         guard hitZone.contains(canvasPoint) else { return nil }
         let splitX = dropDockSplitX
         let hysteresis: CGFloat = 6
@@ -430,10 +439,85 @@ public struct IslandLayout: Sendable, Equatable {
         return islandScreenRect.insetBy(dx: -earRadius, dy: -2).contains(screenPoint)
     }
 
+    /// Whether an AppKit screen-space point is directly over the dormant notch / pill trigger area
+    /// (allowing single-click open without intercepting adjacent menu bar items or overlapping Weft).
+    public func containsDormantClickPoint(_ screenPoint: CGPoint, isWeftVisible: Bool = false) -> Bool {
+        guard screenPoint.x.isFinite, screenPoint.y.isFinite else { return false }
+        if isWeftVisible {
+            // On notchless displays the detached capsule sits inside the same below-menu-bar band as Weft;
+            // yield mouse events completely to Weft while Weft is visible.
+            guard mode == .notchFused else { return false }
+            // On notched displays, restrict dormant clicks strictly above `safeAreaTop` (`WeaveWeftPanel.frame.maxY`)
+            // using strict `>` so the seam pixel belongs exclusively to Weft and never fights Z-order.
+            let notchBandMinY = screenFrame.maxY - safeAreaTop
+            guard screenPoint.y > notchBandMinY else { return false }
+            let notchRect: CGRect
+            if let exclusion = cameraExclusionRect {
+                notchRect = CGRect(
+                    x: panelFrame.minX + exclusion.minX,
+                    y: panelFrame.maxY - exclusion.maxY,
+                    width: exclusion.width,
+                    height: exclusion.height
+                )
+            } else {
+                notchRect = islandScreenRect
+            }
+            return notchRect.insetBy(dx: -1.5, dy: 0).contains(screenPoint)
+        }
+        // Keep horizontal padding strictly within the visible gold rim (`<= 1.5 pt`) rather than
+        // inflating the lower body by `earRadius`, so adjacent menu bar icons remain 100% clickable/right-clickable.
+        let padX: CGFloat = mode == .notchFused ? 1.5 : 2
+        let padBottom: CGFloat = mode == .notchFused ? 1.5 : 2
+        let hitRect = CGRect(
+            x: islandScreenRect.minX - padX,
+            y: islandScreenRect.minY - padBottom,
+            width: islandScreenRect.width + padX * 2,
+            height: islandScreenRect.height + padBottom + 2
+        )
+        if hitRect.contains(screenPoint) {
+            return true
+        }
+        // When live dormant wings flare concave top shoulders (`earRadius > 0`), accept clicks directly on
+        // the visible top shoulder flare (`ISL-MT-03`) without inflating the lower body into menu bar items.
+        if mode == .notchFused && earRadius > 0 {
+            let shoulderMinY = screenFrame.maxY - earRadius
+            if screenPoint.y >= shoulderMinY,
+               screenPoint.y <= screenFrame.maxY + 2,
+               screenPoint.x >= islandScreenRect.minX - earRadius,
+               screenPoint.x <= islandScreenRect.maxX + earRadius {
+                return true
+            }
+        }
+        return false
+    }
+
     public func containsInHoverZone(_ point: CGPoint, currentlyInside: Bool) -> Bool {
         guard point.x.isFinite, point.y.isFinite else { return false }
         if state == .dormant {
-            return islandScreenRect.insetBy(dx: -4, dy: -2).contains(point)
+            // Apply modest exit hysteresis (5 pt) once already hovering the dormant notch so 1-2 px cursor
+            // jitter along the rim does not cancel and restart the 150 ms hover wake timer.
+            let padX: CGFloat = currentlyInside ? (mode == .notchFused ? 6 : 8) : (mode == .notchFused ? 2 : 4)
+            let padBottom: CGFloat = currentlyInside ? (mode == .notchFused ? 6 : 8) : (mode == .notchFused ? 2 : 4)
+            let hoverRect = CGRect(
+                x: islandScreenRect.minX - padX,
+                y: islandScreenRect.minY - padBottom,
+                width: islandScreenRect.width + padX * 2,
+                height: islandScreenRect.height + padBottom + 2
+            )
+            if hoverRect.contains(point) {
+                return true
+            }
+            if mode == .notchFused && earRadius > 0 {
+                let shoulderPad = currentlyInside ? padX : 0
+                let shoulderMinY = screenFrame.maxY - earRadius - (currentlyInside ? padBottom : 0)
+                if point.y >= shoulderMinY,
+                   point.y <= screenFrame.maxY + 2,
+                   point.x >= islandScreenRect.minX - earRadius - shoulderPad,
+                   point.x <= islandScreenRect.maxX + earRadius + shoulderPad {
+                    return true
+                }
+            }
+            return false
         }
         return currentlyInside ? hoverCloseScreenRect.contains(point) : islandScreenRect.contains(point)
     }

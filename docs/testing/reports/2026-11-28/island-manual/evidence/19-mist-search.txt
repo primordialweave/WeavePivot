@@ -1,0 +1,13 @@
+w AXWindow|AXSystemDialog||||||@462,0,588,310
+w.0 AXGroup|AXHostingView||||||@462,0,588,310
+w.0.0 AXButton|||枢台||||@510,6,21,20
+w.0.1 AXButton|||货架||||@535,6,50,20
+w.0.2 AXButton|||动态||||@589,6,21,20
+w.0.3 AXButton|||雾隐遮罩||||@956,6,20,20
+w.0.4 AXButton|||设置…||||@982,6,20,20
+w.0.5 AXTextField|||搜索命令与素材…|warm||搜索命令与素材…|@540,45,427,16
+w.0.6 AXButton|||清空搜索||||@974,44,18,18
+w.0.7 AXScrollArea|||||||@510,76,492,194
+w.0.7.0 AXOpaqueProviderGroup|AXOpaqueProviderList||||||@510,76,492,61
+w.0.7.0.0 AXButton|||text · ••••  ••••  ••••、刚刚||||@510,76,492,30
+w.0.7.0.1 AXButton|||text · ••••  ••••  ••••、刚刚||||@510,110,492,27

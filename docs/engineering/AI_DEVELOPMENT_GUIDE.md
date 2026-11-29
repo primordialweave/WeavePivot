@@ -1,6 +1,6 @@
 # 织枢 WeavePivot — AI 协同研发指南 V2.0 正式定稿
 
-> **文档版本**：V2.0 正式定稿 · **最后更新**：2026-11-18 · **配套主契约**：根目录 [AGENTS.md](../../AGENTS.md)
+> **文档版本**：V2.1 正式定稿 · **最后更新**：2026-11-29 · **配套主契约**：根目录 [AGENTS.md](../../AGENTS.md)
 > **目标**：为参与织枢研发的工程师与 AI 编程代理（Antigravity / Codex / Claude Code 等）提供标准化、可审计、零平台幻觉的实战操作手册。
 
 ---
@@ -9,7 +9,7 @@
 
 每次接手新任务切片前，必须按顺序审阅当前上下文相关的权威文档，严禁凭空猜测或虚构不存在的 API：
 1. 根目录 [AGENTS.md](../../AGENTS.md) 与 [HANDOFF.MD](../../HANDOFF.MD)（了解行为红线与历史踩坑记录）
-2. [DECISIONS.md](../decisions/DECISIONS.md)（掌握已冻结的 ADR-001～019 核心决策）
+2. [DECISIONS.md](../decisions/DECISIONS.md)（掌握已冻结的 ADR-001～021 核心决策）
 3. [PRODUCT_VISION.md](../product/PRODUCT_VISION.md) → [FEATURE_MATRIX.md](../product/FEATURE_MATRIX.md) → [PRD.md](../product/PRD.md)
 4. [DESIGN_SYSTEM.md](../design/DESIGN_SYSTEM.md) → [INTERACTION_SPEC.md](../design/INTERACTION_SPEC.md) → [WEAVE_ISLAND_SPEC.md](../design/WEAVE_ISLAND_SPEC.md) → [ASSET_INVENTORY.md](../design/ASSET_INVENTORY.md)
 5. [ARCHITECTURE.md](ARCHITECTURE.md) → [REPOSITORY_STRUCTURE.md](REPOSITORY_STRUCTURE.md) → [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) → [TEST_PLAN.md](TEST_PLAN.md)

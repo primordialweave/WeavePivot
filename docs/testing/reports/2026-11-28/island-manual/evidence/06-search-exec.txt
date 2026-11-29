@@ -1,0 +1,6 @@
+expected 织枢织岛 · ISL synthetic 53 equal true change 137
+w AXWindow|AXSystemDialog||||||@462,0,588,310
+w.0 AXGroup|AXHostingView||||||@462,0,588,310
+w.0.0 AXStaticText||||已收入织台|||@554,9,55,14
+w.0.1 AXButton|||查看||||@932,4,44,24
+w.0.2 AXStaticText||||织枢织岛 · ISL synthetic 53|||@572,48,142,14

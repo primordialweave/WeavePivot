@@ -2,13 +2,75 @@ import AppKit
 import Observation
 import SwiftUI
 
+/// Offscreen 1×1 invisible non-activating panel used as a key-window sink so visible non-activating
+/// panels (`WeaveWeftPanel` / `IslandPanel`) can cleanly relinquish `NSApp.keyWindow` without ever
+/// calling `orderOut(nil); orderFrontRegardless()` (which flashes the visible window and tears down
+/// AppKit tracking areas) and without calling `resignKey()` directly.
+@MainActor
+final class NonActivatingKeyReleaseSink {
+    static let shared = NonActivatingKeyReleaseSink()
+
+    private final class SinkPanel: NSPanel {
+        override var canBecomeKey: Bool { true }
+        override var canBecomeMain: Bool { false }
+        override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+            frameRect
+        }
+    }
+
+    private var isReleasing = false
+
+    private lazy var sink: SinkPanel = {
+        let panel = SinkPanel(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: 1, height: 1),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.alphaValue = 0
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        return panel
+    }()
+
+    private init() {}
+
+    func releaseKey(from panel: NSPanel) {
+        guard !isReleasing, panel.isKeyWindow else { return }
+        isReleasing = true
+        defer { isReleasing = false }
+        if NSApp.isActive,
+           let mainWindow = NSApp.mainWindow,
+           mainWindow !== panel,
+           mainWindow.isVisible,
+           mainWindow.isOnActiveSpace,
+           !mainWindow.isMiniaturized,
+           mainWindow.canBecomeKey {
+            mainWindow.makeKey()
+            return
+        }
+        // Transfer key momentarily to an offscreen 1×1 invisible non-activating panel and immediately
+        // order it out: AppKit resets `NSApp.keyWindow = nil` cleanly while `panel` stays continuously
+        // ordered on screen with zero visual flicker and zero tracking-area teardown.
+        sink.orderFrontRegardless()
+        sink.makeKey()
+        sink.orderOut(nil)
+    }
+}
+
 /// Transparent full-width top-edge panel hosting the Golden Weft (`金纬`, `ADR-021`, `CLP-13`..`CLP-16`).
-/// Non-activating by default so passive hover never steals focus; takes key ONLY while inline search (`⇧⌘V`) is active.
+/// Non-activating panel that receives key events only while the host requests keyboard ownership.
 @MainActor
 final class WeaveWeftPanel: NSPanel {
     var holdsKey = false
     var onScroll: ((NSEvent) -> Void)?
     var onKeyEvent: ((NSEvent) -> Bool)?
+    var onRightClick: ((NSEvent) -> Bool)?
     var onEscape: (() -> Void)?
     var onKeyFocusLost: (() -> Void)?
 
@@ -31,6 +93,7 @@ final class WeaveWeftPanel: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        acceptsMouseMovedEvents = true
         ignoresMouseEvents = true
         self.contentView = contentView
     }
@@ -44,16 +107,43 @@ final class WeaveWeftPanel: NSPanel {
             onScroll(event)
             return
         }
+        if event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
+            if onRightClick?(event) == true {
+                return
+            }
+        }
         super.sendEvent(event)
     }
 
     override func keyDown(with event: NSEvent) {
-        if onKeyEvent?(event) == true { return }
+        if routeKeyEvent(event) { return }
         super.keyDown(with: event)
     }
 
     override func cancelOperation(_ sender: Any?) {
+        guard shouldRouteKeyEvent(in: self, characters: nil, modifiers: []) else { return }
         onEscape?()
+    }
+
+    func routeKeyEvent(_ event: NSEvent) -> Bool {
+        guard shouldRouteKeyEvent(
+            in: event.window,
+            characters: event.charactersIgnoringModifiers,
+            modifiers: event.modifierFlags
+        ) else { return false }
+        return onKeyEvent?(event) == true
+    }
+
+    func shouldRouteKeyEvent(in window: NSWindow?, characters: String?, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard window === self else { return false }
+        if let textView = firstResponder as? NSTextView {
+            if textView.hasMarkedText() { return false }
+            if modifiers.contains(.command), let character = characters?.lowercased(),
+               character == "z" || character == "c" {
+                return false
+            }
+        }
+        return true
     }
 
     override func resignKey() {
@@ -66,20 +156,25 @@ final class WeaveWeftPanel: NSPanel {
     func releaseKeyboard() {
         holdsKey = false
         if isKeyWindow {
-            orderOut(nil)
-            orderFrontRegardless()
+            NonActivatingKeyReleaseSink.shared.releaseKey(from: self)
         }
     }
+}
+
+/// First-mouse hosting view so single/right clicks on Golden Weft cards work immediately without activating the app.
+@MainActor
+private final class WeaveWeftFirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 /// Drop-accepting root NSView hosting `WeaveWeftView` so Finder files can be dropped onto the Golden Weft (`CLP-15`).
 @MainActor
 private final class WeaveWeftDropHostView: NSView {
-    private let hostingView: NSHostingView<AnyView>
+    private let hostingView: WeaveWeftFirstMouseHostingView<AnyView>
     var onFilesDropped: (([URL]) -> Void)?
 
     init(rootView: AnyView) {
-        self.hostingView = NSHostingView(rootView: rootView)
+        self.hostingView = WeaveWeftFirstMouseHostingView(rootView: rootView)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
@@ -94,6 +189,8 @@ private final class WeaveWeftDropHostView: NSView {
         ])
         registerForDraggedTypes([.fileURL])
     }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
@@ -191,6 +288,8 @@ public final class WeaveWeftHost {
     public private(set) var undoStack: [WeaveWeftUndoAction] = []
     public var editingAsset: WeaveAsset?
     public var editingDraftText: String = ""
+    var isInlineEditorVisible: Bool { isRevealed && !mistEnabled && !isCheckingDraftSource && editingAsset != nil }
+    private var isCheckingDraftSource = false
 
     @ObservationIgnored private var liveMonitoring = false
     @ObservationIgnored private var panel: WeaveWeftPanel?
@@ -202,21 +301,27 @@ public final class WeaveWeftHost {
     @ObservationIgnored private var searchHitRectInWindow: CGRect = .zero
     @ObservationIgnored private var hoverLeaveTimer: Timer?
     @ObservationIgnored private var hoverZoomTimer: Timer?
+    @ObservationIgnored private var dismissOrderOutWorkItem: DispatchWorkItem?
+    @ObservationIgnored private var dismissGeneration: UInt64 = 0
     @ObservationIgnored private var clickOutsideMonitor: Any?
+    @ObservationIgnored private var localClickOutsideMonitor: Any?
     @ObservationIgnored private var keyMonitor: Any?
+    @ObservationIgnored private var appHideObserver: NSObjectProtocol?
     @ObservationIgnored private var isContextMenuOpen = false
     @ObservationIgnored private var isDraggingCard = false
+    @ObservationIgnored private var activeCopyCount = 0
+    @ObservationIgnored private var draftSourceCheck: Task<Void, Never>?
+    @ObservationIgnored private var copiedFlashTasks: [UUID: Task<Void, Never>] = [:]
 
     @ObservationIgnored private let localize: (String) -> String
     @ObservationIgnored private let haptics: any WeaveHapticsPerforming
     @ObservationIgnored public var onCopyAsset: (@MainActor (WeaveAsset, Bool, Bool) async -> DirectPasteOutcome)?
     @ObservationIgnored public var onCopyText: (@MainActor (String) -> Bool)?
     @ObservationIgnored public var onTogglePin: (@MainActor (WeaveAsset) async -> Void)?
-    @ObservationIgnored public var onRemoveAsset: (@MainActor (WeaveAsset) async -> Void)?
-    @ObservationIgnored public var onRestoreAssets: (@MainActor ([WeaveAsset]) async -> Void)?
     @ObservationIgnored public var onPromoteToDesk: (@MainActor (WeaveAsset) async -> Void)?
     @ObservationIgnored public var onExtractOCR: (@MainActor (WeaveAsset) async -> String?)?
     @ObservationIgnored public var onUpdateText: (@MainActor (WeaveAsset, String) async -> Void)?
+    @ObservationIgnored var isInlineEditSourceAvailable: (@MainActor (WeaveAsset) async throws -> Bool)?
     @ObservationIgnored public var onApplyTransform: (@MainActor (TextTransformKind, WeaveAsset) async -> String?)?
     @ObservationIgnored public var onQuickLook: (@MainActor (WeaveAsset) async -> Void)?
     @ObservationIgnored public var onOpenInHub: (@MainActor (WeaveAsset) -> Void)?
@@ -261,25 +366,52 @@ public final class WeaveWeftHost {
         created.onKeyEvent = { [weak self] event in
             self?.handleKeyEvent(event) ?? false
         }
+        created.onRightClick = { [weak self] event in
+            self?.handlePanelRightClick(event) ?? false
+        }
         created.onEscape = { [weak self] in
             self?.handleEscape()
         }
         created.onKeyFocusLost = { [weak self] in
-            guard let self, self.isSearchActive, self.editingAsset == nil else { return }
+            guard let self,
+                  self.isSearchActive,
+                  !self.isInlineEditorVisible,
+                  !self.isContextMenuOpen,
+                  !JadeMenuPresenter.shared.isVisible else { return }
             self.dismiss()
         }
 
         self.dropHostView = hostView
         self.panel = created
+
+        if appHideObserver == nil {
+            appHideObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didHideNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.dismiss()
+                }
+            }
+        }
     }
 
     public func shutDown() {
         cancelTimers()
         removeMonitors()
+        if let appHideObserver {
+            NotificationCenter.default.removeObserver(appHideObserver)
+            self.appHideObserver = nil
+        }
         dismissZoomPreview()
+        JadeTooltipPresenter.shared.hideImmediate()
         isRevealed = false
         isSearchActive = false
+        resetDraftSourceCheck()
         editingAsset = nil
+        editingDraftText = ""
+        hoveredAssetID = nil
         selectedIDs.removeAll()
         panel?.releaseKeyboard()
         panel?.orderOut(nil)
@@ -294,6 +426,7 @@ public final class WeaveWeftHost {
         if weftSize != settings.weftSize {
             weftSize = settings.weftSize
             scrollOffset = 0
+            cardHitRectsInWindow.removeAll()
             if isRevealed {
                 repositionPanel(on: screenUnderPointer())
             }
@@ -302,8 +435,23 @@ public final class WeaveWeftHost {
 
     public func setMistEnabled(_ enabled: Bool) {
         guard mistEnabled != enabled else { return }
-        mistEnabled = enabled
-        recomputeDisplayedItems()
+        let willHideEditor = enabled && isInlineEditorVisible
+        if enabled {
+            dismissZoomPreview()
+        } else {
+            verifyDraftSource()
+        }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            mistEnabled = enabled
+            recomputeDisplayedItems()
+        }
+        if willHideEditor {
+            _ = panel?.makeFirstResponder(nil)
+            if isSearchActive { searchFocusToken &+= 1 }
+        }
+        syncPanelKeyboardOwnership()
     }
 
     public func setHeldAssetIDs(_ ids: Set<UUID>) {
@@ -329,6 +477,11 @@ public final class WeaveWeftHost {
 
     public func updateAssets(_ assets: [WeaveAsset]) {
         allAssets = assets
+        if let draft = editingAsset, isCheckingDraftSource || !assets.contains(where: {
+            $0.id == draft.id && $0.scopes.contains(.deskResident) == draft.scopes.contains(.deskResident)
+        }) {
+            verifyDraftSource()
+        }
         recomputeDisplayedItems()
         for item in displayedItems.prefix(12) where item.kind == .image {
             requestThumbnail?(item)
@@ -353,12 +506,27 @@ public final class WeaveWeftHost {
             return
         }
 
-        onBeforeReveal?()
-
         hoverLeaveTimer?.invalidate()
         hoverLeaveTimer = nil
+        dismissOrderOutWorkItem?.cancel()
+        dismissOrderOutWorkItem = nil
+        dismissGeneration &+= 1
 
         let wasRevealed = isRevealed
+        // If already revealed in passive hover mode on the same visible screen and asked to reveal passively again,
+        // keep current cards, mouse acceptance, and keyboard state intact instead of resetting the panel.
+        if wasRevealed && !openSearch {
+            let panelReady = !liveMonitoring || (
+                panel?.isVisible == true && (targetScreen == nil || targetScreen?.frame == activeScreenFrame)
+            )
+            if panelReady {
+                return
+            }
+        }
+
+        onBeforeReveal?()
+
+        if isSearchActive != openSearch { scrollOffset = 0 }
         isSearchActive = openSearch
         if !openSearch {
             searchQuery = ""
@@ -369,12 +537,18 @@ public final class WeaveWeftHost {
             if panel == nil { install(liveMonitoring: true) }
             repositionPanel(on: targetScreen)
             if let panel {
-                panel.ignoresMouseEvents = false
+                // Force a layout pass at the collapsed `isRevealed == false` state BEFORE ordering the
+                // panel on screen and flipping `isRevealed = true`, so SwiftUI animates smoothly from
+                // off-top (`y = -(geo.size.height + 16)`) to `0` once instead of jumping on first frame.
+                if !wasRevealed {
+                    panel.contentView?.layoutSubtreeIfNeeded()
+                }
                 if openSearch {
+                    panel.ignoresMouseEvents = false
                     panel.holdsKey = true
                     panel.makeKeyAndOrderFront(nil)
-                    searchFocusToken &+= 1
                 } else {
+                    panel.ignoresMouseEvents = true
                     panel.holdsKey = false
                     panel.orderFrontRegardless()
                 }
@@ -382,38 +556,59 @@ public final class WeaveWeftHost {
             installMonitorsIfNeeded()
         }
 
-        isRevealed = true
-        if !wasRevealed {
-            gustToken &+= 1
-            onVisibilityChanged?(true)
-        } else if openSearch {
+        if openSearch {
             searchFocusToken &+= 1
+        }
+        if !wasRevealed {
+            isRevealed = true
+            // Do not fire `gustToken &+= 1` on initial passive reveal: the container slide-down
+            // already carries the cards smoothly into place in ONE motion, and adding a delayed
+            // `breeze()` swing right after reveal reads visually as a double jump.
+            onVisibilityChanged?(true)
+        } else {
+            isRevealed = true
+        }
+        if isInlineEditorVisible {
+            panel?.ignoresMouseEvents = false
+            syncPanelKeyboardOwnership()
         }
     }
 
     public func dismiss() {
         guard isRevealed else { return }
         cancelTimers()
+        copiedIDs.removeAll()
+        copiedFeedbackByID.removeAll()
         dismissZoomPreview()
+        JadeTooltipPresenter.shared.hideImmediate()
         removeMonitors()
         isRevealed = false
         isSearchActive = false
         searchQuery = ""
-        editingAsset = nil
+        if !mistEnabled {
+            resetDraftSourceCheck()
+            editingAsset = nil
+            editingDraftText = ""
+        }
         selectedIDs.removeAll()
         hoveredAssetID = nil
         scrollOffset = 0
-        cardHitRectsInWindow.removeAll()
         searchHitRectInWindow = .zero
+        dismissGeneration &+= 1
+        let expectedGeneration = dismissGeneration
 
         if let panel {
             panel.releaseKeyboard()
             panel.ignoresMouseEvents = true
             let panelRef = panel
-            DispatchQueue.main.asyncAfter(deadline: .now() + (reduceMotion ? 0.02 : 0.24)) { [weak self] in
-                guard let self, !self.isRevealed else { return }
+            let work = DispatchWorkItem { [weak self] in
+                guard let self,
+                      !self.isRevealed,
+                      self.dismissGeneration == expectedGeneration else { return }
                 panelRef.orderOut(nil)
             }
+            dismissOrderOutWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + (reduceMotion ? 0.02 : 0.24), execute: work)
         }
         onVisibilityChanged?(false)
     }
@@ -424,8 +619,11 @@ public final class WeaveWeftHost {
             return
         }
         isSearchActive.toggle()
+        scrollOffset = 0
+        recomputeDisplayedItems()
         repositionPanel(on: screenUnderPointer())
         if isSearchActive {
+            panel?.ignoresMouseEvents = false
             panel?.holdsKey = true
             panel?.makeKeyAndOrderFront(nil)
             searchFocusToken &+= 1
@@ -436,12 +634,13 @@ public final class WeaveWeftHost {
     }
 
     public func handleEscape() {
-        if editingAsset != nil {
-            editingAsset = nil
+        if isInlineEditorVisible {
+            cancelInlineEdit()
             return
         }
         if !selectedIDs.isEmpty {
             selectedIDs.removeAll()
+            syncPanelKeyboardOwnership()
             return
         }
         if isSearchActive && !searchQuery.isEmpty {
@@ -455,7 +654,7 @@ public final class WeaveWeftHost {
 
     public func handlePointerSample(location: CGPoint, insideIslandZone: Bool) {
         guard isRevealed, liveMonitoring, let panel else { return }
-        if editingAsset != nil || isContextMenuOpen || isDraggingCard {
+        if isInlineEditorVisible || isContextMenuOpen || JadeMenuPresenter.shared.isVisible || isDraggingCard {
             panel.ignoresMouseEvents = false
             hoverLeaveTimer?.invalidate()
             hoverLeaveTimer = nil
@@ -463,22 +662,50 @@ public final class WeaveWeftHost {
         }
 
         let inWindow = CGPoint(x: location.x - panel.frame.minX, y: panel.frame.maxY - location.y)
-        let overCard = cardHitRectsInWindow.values.contains { $0.insetBy(dx: -8, dy: -8).contains(inWindow) }
-        let overSearch = isSearchActive && !searchHitRectInWindow.isEmpty && searchHitRectInWindow.insetBy(dx: -8, dy: -8).contains(inWindow)
+        let hitCardEntry = resolvedCardHit(atWindowPoint: inWindow)
+        let overCard = hitCardEntry != nil
+        let overSearch = isSearchActive && !searchHitRectInWindow.isEmpty && searchHitRectInWindow.contains(inWindow)
         let shouldAcceptMouse = overCard || overSearch
 
         if panel.ignoresMouseEvents == shouldAcceptMouse {
             panel.ignoresMouseEvents = !shouldAcceptMouse
         }
 
-        let topBandKeepAlive = activeScreenFrame.maxY - location.y <= (WeaveWeftLayout.panelHeight(size: weftSize, searchVisible: isSearchActive) + 18)
+        // Keep hoveredAssetID & non-activating key ownership synchronized even when pointer enters via polling
+        // before SwiftUI's NSTrackingArea delivers `.onHover`, so passive hover `Space` / `⌫` works (`MT-17`).
+        if let matchedID = hitCardEntry?.key {
+            if hoveredAssetID != matchedID {
+                hoveredAssetID = matchedID
+                dismissZoomPreview()
+                if hoverZoomEnabled && !mistEnabled,
+                   let asset = displayedItems.first(where: { $0.id == matchedID }) {
+                    scheduleZoomPreview(for: asset)
+                }
+                syncPanelKeyboardOwnership()
+            }
+        } else if !overCard, hoveredAssetID != nil {
+            hoveredAssetID = nil
+            dismissZoomPreview()
+            syncPanelKeyboardOwnership()
+        }
+
+        let keepAliveMinY = WeaveWeftHost.keepAliveMinScreenY(
+            panelFrame: panel.frame,
+            cardHitRectsInWindow: cardHitRectsInWindow,
+            weftSize: weftSize,
+            isEmpty: displayedItems.isEmpty
+        )
+        let topBandKeepAlive = location.y >= keepAliveMinY
+            && location.y <= activeScreenFrame.maxY + 2
+            && location.x >= panel.frame.minX - 8
+            && location.x <= panel.frame.maxX + 8
         let keepOpen = insideIslandZone || overCard || overSearch || isSearchActive || !selectedIDs.isEmpty || topBandKeepAlive
 
         if keepOpen {
             hoverLeaveTimer?.invalidate()
             hoverLeaveTimer = nil
         } else if hoverLeaveTimer == nil {
-            hoverLeaveTimer = Timer(timeInterval: 0.24, repeats: false) { [weak self] _ in
+            hoverLeaveTimer = Timer(timeInterval: 0.16, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.dismiss()
                 }
@@ -487,6 +714,54 @@ public final class WeaveWeftHost {
                 RunLoop.main.add(hoverLeaveTimer, forMode: .common)
             }
         }
+    }
+
+    /// Computes the minimum screen-Y keep-alive threshold tightly hugging the lowest visible card
+    /// (+12 pt exit buffer) rather than the full 208+ pt panel bottom, ignoring transient off-top/collapsed
+    /// hit rects (`<= 40 pt`) during the first frame of reveal.
+    static func keepAliveMinScreenY(
+        panelFrame: CGRect,
+        cardHitRectsInWindow: [UUID: CGRect],
+        weftSize: WeaveWeftSize,
+        isEmpty: Bool = false
+    ) -> CGFloat {
+        let lowestCardBottomInWindow: CGFloat = {
+            if isEmpty {
+                return WeaveWeftLayout.ropeTop
+                    + WeaveWeftLayout.sag(width: panelFrame.width)
+                    + 58
+            }
+            if let maxCardY = cardHitRectsInWindow.values.map(\.maxY).filter({ $0 > 40 }).max() {
+                return maxCardY
+            }
+            return WeaveWeftLayout.ropeTop
+                + WeaveWeftLayout.sag(width: panelFrame.width)
+                + WeaveWeftLayout.photoMaxHeight(size: weftSize)
+                + WeaveWeftLayout.cardFrameInset * 2
+                + 18
+        }()
+        return panelFrame.maxY - (lowestCardBottomInWindow + 12)
+    }
+
+    private func resolvedCardHit(atWindowPoint inWindow: CGPoint) -> (key: UUID, value: CGRect)? {
+        // Apply asymmetric exit hysteresis matching `.scaleEffect(1.035, anchor: .top)` overhang
+        // (top 0 pt, left/right 3 pt, bottom 4 pt) ONLY for the already-hovered card,
+        // while keeping entry strict at 0 pt so transparent regions stay 100% click-through (`MT-15`).
+        if let currentID = hoveredAssetID,
+           let currentRect = cardHitRectsInWindow[currentID],
+           expandedHoverExitRect(for: currentRect).contains(inWindow) {
+            return (key: currentID, value: currentRect)
+        }
+        return cardHitRectsInWindow.first { $0.value.contains(inWindow) }
+    }
+
+    private func expandedHoverExitRect(for rect: CGRect) -> CGRect {
+        CGRect(
+            x: rect.minX - 3,
+            y: rect.minY,
+            width: rect.width + 6,
+            height: rect.height + 4
+        )
     }
 
     public func updateCardHitRects(_ rects: [UUID: CGRect]) {
@@ -506,10 +781,12 @@ public final class WeaveWeftHost {
             } else {
                 selectedIDs.insert(asset.id)
             }
+            syncPanelKeyboardOwnership()
             return
         }
         if !selectedIDs.isEmpty {
             selectedIDs.removeAll()
+            syncPanelKeyboardOwnership()
         }
         triggerCopy(for: asset, plainTextOnly: false, autoDismiss: isSearchActive)
     }
@@ -537,7 +814,7 @@ public final class WeaveWeftHost {
                 return
             }
         case .image:
-            Task { await onQuickLook?(asset) }
+            requestQuickLook(for: asset)
             return
         case .text:
             break
@@ -549,8 +826,13 @@ public final class WeaveWeftHost {
     public func handleCardLongPress(_ asset: WeaveAsset) {
         haptics.perform(.alignment, reduceMotion: reduceMotion)
         if let text = asset.readableText, !mistEnabled {
-            editingDraftText = text
-            editingAsset = asset
+            if editingAsset?.id != asset.id ||
+                editingAsset?.scopes.contains(.deskResident) != asset.scopes.contains(.deskResident) {
+                resetDraftSourceCheck()
+                editingDraftText = text
+                editingAsset = asset
+            }
+            panel?.ignoresMouseEvents = false
             panel?.holdsKey = true
             panel?.makeKeyAndOrderFront(nil)
         } else if asset.kind == .image, !mistEnabled {
@@ -559,9 +841,11 @@ public final class WeaveWeftHost {
     }
 
     public func commitInlineEdit() {
-        guard let asset = editingAsset else { return }
+        guard isInlineEditorVisible, let asset = editingAsset else { return }
         let next = editingDraftText
+        resetDraftSourceCheck()
         editingAsset = nil
+        editingDraftText = ""
         if !isSearchActive {
             panel?.releaseKeyboard()
         }
@@ -572,14 +856,55 @@ public final class WeaveWeftHost {
     }
 
     public func cancelInlineEdit() {
+        resetDraftSourceCheck()
         editingAsset = nil
+        editingDraftText = ""
         if !isSearchActive {
             panel?.releaseKeyboard()
         }
     }
 
+    private func verifyDraftSource() {
+        guard let draft = editingAsset, let isInlineEditSourceAvailable, draftSourceCheck == nil else { return }
+        // Overlay snapshots are bounded. Confirm with the source repository before discarding the draft.
+        isCheckingDraftSource = true
+        draftSourceCheck = Task { [weak self] in
+            let available = try? await isInlineEditSourceAvailable(draft)
+            guard let self, !Task.isCancelled, self.editingAsset == draft else { return }
+            self.draftSourceCheck = nil
+            switch available {
+            case .some(true):
+                self.isCheckingDraftSource = false
+                self.syncPanelKeyboardOwnership()
+            case .some(false):
+                self.cancelInlineEdit()
+            case nil:
+                // A temporary lookup failure keeps the draft hidden until a later refresh can verify it.
+                break
+            }
+        }
+    }
+
+    private func resetDraftSourceCheck() {
+        draftSourceCheck?.cancel()
+        draftSourceCheck = nil
+        isCheckingDraftSource = false
+    }
+
     public func triggerCopy(for asset: WeaveAsset, plainTextOnly: Bool, autoDismiss: Bool = false) {
+        // Release non-activating panel keyboard focus before Auto-Paste posts ⌘V so the receiving app gets it cleanly,
+        // and prevent `syncPanelKeyboardOwnership()` from re-acquiring key during the 90 ms Auto-Paste settle window.
+        activeCopyCount += 1
+        if !isSearchActive || autoDismiss {
+            panel?.releaseKeyboard()
+        }
         Task {
+            defer {
+                activeCopyCount = max(0, activeCopyCount - 1)
+                if !autoDismiss && isRevealed && activeCopyCount == 0 {
+                    syncPanelKeyboardOwnership()
+                }
+            }
             let outcome = await onCopyAsset?(asset, plainTextOnly, autoDismiss) ?? .copiedOnly
             haptics.perform(.confirmation, reduceMotion: reduceMotion)
             let feedbackKey: String = {
@@ -629,20 +954,14 @@ public final class WeaveWeftHost {
             ? displayedItems.filter { selectedIDs.contains($0.id) }
             : [asset]
         selectedIDs.removeAll()
-        if asset.payloadLocation.isExternalUserFile {
-            // Never delete external user files; simply take them off the Golden Weft.
-            let ids = targets.map(\.id)
+        // Taking an item down changes only its visibility on the Golden Weft.
+        let ids = targets.map(\.id).filter { !hiddenFromWeftIDs.contains($0) }
+        if !ids.isEmpty {
             hiddenFromWeftIDs.formUnion(ids)
             undoStack.append(.hiddenFromWeft(assetIDs: ids))
             recomputeDisplayedItems()
-            return
         }
-        undoStack.append(.removedSnapshots(assets: targets))
-        Task {
-            for item in targets {
-                await onRemoveAsset?(item)
-            }
-        }
+        syncPanelKeyboardOwnership()
     }
 
     @discardableResult
@@ -656,8 +975,6 @@ public final class WeaveWeftHost {
         case .hiddenFromWeft(let ids):
             hiddenFromWeftIDs.subtract(ids)
             recomputeDisplayedItems()
-        case .removedSnapshots(let assets):
-            Task { await onRestoreAssets?(assets) }
         }
         haptics.perform(.alignment, reduceMotion: reduceMotion)
         return true
@@ -714,19 +1031,63 @@ public final class WeaveWeftHost {
     }
 
     public func submitSearchMatch(plainTextOnly: Bool) {
-        guard let newest = displayedItems.last else { return }
-        triggerCopy(for: newest, plainTextOnly: plainTextOnly, autoDismiss: true)
+        guard isSearchActive else { return }
+        _ = performShortcut(rank: 1, plainTextOnly: plainTextOnly)
+    }
+
+    func itemForShortcut(rank: Int) -> WeaveAsset? {
+        guard (1...9).contains(rank), rank <= displayedItems.count else { return nil }
+        let index = displayedItems.count - rank
+        if isSearchActive, !WeaveWeftLayout.isCardFullyVisible(
+            centerX: searchItemX(at: index), in: 0...panelWidth, size: weftSize
+        ) {
+            return nil
+        }
+        return displayedItems[index]
+    }
+
+    @discardableResult
+    func performShortcut(rank: Int, plainTextOnly: Bool) -> Bool {
+        guard (1...9).contains(rank), rank <= displayedItems.count else { return false }
+        if let item = itemForShortcut(rank: rank) {
+            triggerCopy(for: item, plainTextOnly: plainTextOnly, autoDismiss: isSearchActive)
+        } else if isSearchActive {
+            // A hidden shortcut target is revealed before allowing a later keystroke to copy it.
+            let x = searchItemX(at: displayedItems.count - rank)
+            scrollOffset = min(maximumScrollOffset, max(0, scrollOffset + panelWidth / 2 - x))
+        }
+        return true
+    }
+
+    private func searchItemX(at index: Int) -> CGFloat {
+        WeaveWeftLayout.itemX(
+            index: index, count: displayedItems.count, width: panelWidth, size: weftSize,
+            scrollOffset: scrollOffset, pinnedCount: 0
+        )
     }
 
     public func setCardHovering(_ asset: WeaveAsset, hovering: Bool) {
         if hovering {
-            hoveredAssetID = asset.id
+            if hoveredAssetID != asset.id {
+                hoveredAssetID = asset.id
+                syncPanelKeyboardOwnership()
+            }
             if hoverZoomEnabled && !mistEnabled {
                 scheduleZoomPreview(for: asset)
             }
         } else if hoveredAssetID == asset.id {
+            // Avoid fighting the 60 Hz pointer hit-test when SwiftUI `.onHover` fires a transient
+            // false during spring/scale/ignoresMouseEvents transitions while the cursor is still inside the card.
+            if let panel, panel.isVisible, !panel.ignoresMouseEvents {
+                let mouse = NSEvent.mouseLocation
+                let inWindow = CGPoint(x: mouse.x - panel.frame.minX, y: panel.frame.maxY - mouse.y)
+                if let rect = cardHitRectsInWindow[asset.id], expandedHoverExitRect(for: rect).contains(inWindow) {
+                    return
+                }
+            }
             hoveredAssetID = nil
             dismissZoomPreview()
+            syncPanelKeyboardOwnership()
         }
     }
 
@@ -737,25 +1098,149 @@ public final class WeaveWeftHost {
 
     public func setContextMenuOpen(_ open: Bool) {
         isContextMenuOpen = open
+        if !open {
+            syncPanelKeyboardOwnership()
+        }
+    }
+
+    /// Acquires non-activating key status while pointer hovers a hanging card or holds selection,
+    /// enabling passive hover `Space` (Quick Look), `⌫` (Take down), `⌘C`, and `⌘Z` without activating the app (`MT-17`).
+    /// Never re-acquires key while a copy/Auto-Paste settle window is in flight (`activeCopyCount > 0`).
+    private func syncPanelKeyboardOwnership() {
+        guard let panel else { return }
+        if activeCopyCount > 0 {
+            return
+        }
+        let wantsKey = isRevealed && (isSearchActive || isInlineEditorVisible || hoveredAssetID != nil || !selectedIDs.isEmpty)
+        if wantsKey {
+            panel.holdsKey = true
+            if panel.isVisible && !panel.isKeyWindow {
+                panel.makeKey()
+            }
+        } else if !isContextMenuOpen && !JadeMenuPresenter.shared.isVisible {
+            panel.releaseKeyboard()
+        }
+    }
+
+    /// Fallback right-click handler on `WeaveWeftPanel` so right-clicking a card from an inactive external app
+    /// always opens the sculpted `JadeMenu` even before SwiftUI `.onHover` registers (`MT-20`).
+    private func handlePanelRightClick(_ event: NSEvent) -> Bool {
+        guard isRevealed, let panel else { return false }
+        let windowPt = event.locationInWindow
+        let inWindow = CGPoint(x: windowPt.x, y: panel.frame.height - windowPt.y)
+        let targetID = cardHitRectsInWindow.first(where: { $0.value.contains(inWindow) })?.key ?? hoveredAssetID
+        guard let targetID, let asset = displayedItems.first(where: { $0.id == targetID }) else {
+            return false
+        }
+        let entries = contextMenuEntries(for: asset)
+        guard !entries.isEmpty else { return false }
+        isContextMenuOpen = true
+        JadeMenuPresenter.shared.presentContextMenu(
+            at: NSEvent.mouseLocation,
+            in: panel,
+            entries: entries,
+            accentMaterial: accentMaterial,
+            onDismiss: { [weak self] in
+                self?.setContextMenuOpen(false)
+            }
+        )
+        return true
+    }
+
+    @JadeMenuBuilder
+    func contextMenuEntries(for asset: WeaveAsset) -> [JadeMenuEntry] {
+        JadeMenuEntry.item(text("capture.action.copy"), icon: .copy) { [weak self] in
+            guard let self else { return }
+            if self.selectedIDs.count > 1 && self.selectedIDs.contains(asset.id) {
+                self.copySelectedItemsMerged()
+            } else {
+                self.triggerCopy(for: asset, plainTextOnly: false)
+            }
+        }
+        if selectedIDs.count > 1 && selectedIDs.contains(asset.id) {
+            JadeMenuEntry.submenu(text("clipboard.merge.menu"), icon: .merge) {
+                JadeMenuEntry.item(text("clipboard.merge.newline"), icon: .merge) { [weak self] in
+                    self?.copySelectedItemsMerged(separator: "\n")
+                }
+                JadeMenuEntry.item(text("clipboard.merge.comma"), icon: .text) { [weak self] in
+                    self?.copySelectedItemsMerged(separator: ", ")
+                }
+                JadeMenuEntry.item(text("clipboard.merge.space"), icon: .text) { [weak self] in
+                    self?.copySelectedItemsMerged(separator: " ")
+                }
+            }
+        }
+        if let readable = asset.readableText, !mistEnabled {
+            JadeMenuEntry.item(text("clipboard.action.copyPlainText"), icon: .text) { [weak self] in
+                self?.handleCardPlainTextCopy(asset)
+            }
+            JadeMenuEntry.item(text("clipboard.action.edit"), icon: .pencil) { [weak self] in
+                self?.handleCardLongPress(asset)
+            }
+            let transforms = AssetContextDetector.applicableTransforms(for: readable)
+            if !transforms.isEmpty {
+                JadeMenuEntry.submenu(
+                    text("clipboard.action.transform"),
+                    icon: .textClean,
+                    items: transforms.map { kind in
+                        JadeMenuEntry.item(text(kind.localizationKey), id: "weft.transform.\(kind.id)", icon: .textClean) { [weak self] in
+                            self?.applyTransform(kind, to: asset)
+                        }
+                    }
+                )
+            }
+        }
+        if asset.kind == .image, !mistEnabled {
+            JadeMenuEntry.item(text("clipboard.action.extractOCR"), icon: .ocr) { [weak self] in
+                self?.runOCR(for: asset)
+            }
+        }
+        JadeMenuEntry.divider(id: "weft.ctx.1.\(asset.id)")
+        JadeMenuEntry.item(
+            text(asset.isPinned ? "component.asset.unpin" : "weft.action.pin"),
+            icon: asset.isPinned ? .pinFilled : .pin
+        ) { [weak self] in
+            self?.togglePin(asset)
+        }
+        JadeMenuEntry.item(text("weft.action.hold"), icon: .desktop) { [weak self] in
+            self?.holdOnScreen(asset)
+        }
+        if !mistEnabled {
+            JadeMenuEntry.item(text("desk.action.preview"), icon: .eye) { [weak self] in
+                self?.requestQuickLook(for: asset)
+            }
+        }
+        JadeMenuEntry.item(text("capture.action.collect"), icon: .download) { [weak self] in
+            Task { await self?.onPromoteToDesk?(asset) }
+        }
+        if case .externalReference = asset.payloadLocation {
+            JadeMenuEntry.item(text("weft.action.copyPath"), icon: .locateFile) { [weak self] in
+                self?.copyPath(for: asset)
+            }
+        }
+        JadeMenuEntry.item(text("weft.action.share"), icon: .export) { [weak self] in
+            self?.shareAsset(asset)
+        }
+        JadeMenuEntry.divider(id: "weft.ctx.2.\(asset.id)")
+        JadeMenuEntry.item(text("weft.action.takedown"), icon: .xmark, role: .destructive) { [weak self] in
+            self?.takeDown(asset)
+        }
     }
 
     // MARK: - Scroll & Keyboard Events
+
+    private var maximumScrollOffset: CGFloat {
+        WeaveWeftLayout.maxScrollOffset(
+            count: displayedItems.count, width: panelWidth, size: weftSize,
+            pinnedCount: isSearchActive ? 0 : pinnedCount
+        )
+    }
 
     private func handleScrollWheel(_ event: NSEvent) {
         let delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
             ? event.scrollingDeltaX
             : event.scrollingDeltaY
-        let maxOffset = WeaveWeftLayout.maxScrollOffset(
-            count: displayedItems.count,
-            width: panelWidth,
-            size: weftSize,
-            pinnedCount: isSearchActive ? 0 : pinnedCount
-        )
-        guard maxOffset > 0 else {
-            scrollOffset = 0
-            return
-        }
-        scrollOffset = min(maxOffset, max(0, scrollOffset + delta))
+        scrollOffset = min(maximumScrollOffset, max(0, scrollOffset + delta))
     }
 
     private func handleKeyEvent(_ event: NSEvent) -> Bool {
@@ -773,17 +1258,15 @@ public final class WeaveWeftHost {
         }
         if modifiers.contains(.command),
            let ch = event.charactersIgnoringModifiers,
-           let num = Int(ch), (1...9).contains(num) {
-            let idx = displayedItems.count - num
-            if idx >= 0 && idx < displayedItems.count {
-                triggerCopy(for: displayedItems[idx], plainTextOnly: modifiers.contains(.shift), autoDismiss: isSearchActive)
-                return true
-            }
+           let rank = Int(ch),
+           (1...9).contains(rank), rank <= displayedItems.count {
+            if event.isARepeat { return true }
+            return performShortcut(rank: rank, plainTextOnly: modifiers.contains(.shift))
         }
-        if !isSearchActive && editingAsset == nil {
-            if event.keyCode == 49, let hoveredID = hoveredAssetID,
+        if !isSearchActive && !isInlineEditorVisible {
+            if event.keyCode == 49, !mistEnabled, let hoveredID = hoveredAssetID,
                let asset = displayedItems.first(where: { $0.id == hoveredID }) { // Space -> QuickLook
-                Task { await onQuickLook?(asset) }
+                requestQuickLook(for: asset)
                 return true
             }
             if event.keyCode == 51, let hoveredID = hoveredAssetID,
@@ -795,8 +1278,8 @@ public final class WeaveWeftHost {
                 toggleSearchMode()
                 return true
             }
-        } else if isSearchActive && editingAsset == nil && (event.keyCode == 36 || event.keyCode == 76) {
-            submitSearchMatch(plainTextOnly: modifiers.contains(.shift))
+        } else if isSearchActive && !isInlineEditorVisible && (event.keyCode == 36 || event.keyCode == 76) {
+            if !event.isARepeat { submitSearchMatch(plainTextOnly: modifiers.contains(.shift)) }
             return true
         }
         return false
@@ -804,31 +1287,56 @@ public final class WeaveWeftHost {
 
     // MARK: - Private Helpers
 
+    private func requestQuickLook(for asset: WeaveAsset) {
+        guard !mistEnabled else { return }
+        Task { [weak self] in
+            guard let self, !self.mistEnabled else { return }
+            await self.onQuickLook?(asset)
+        }
+    }
+
     private func recomputeDisplayedItems() {
         let result = WeaveWeftCatalog.orderedItems(
             from: allAssets,
             hiddenIDs: hiddenFromWeftIDs,
             searchQuery: isSearchActive ? searchQuery : "",
-            mistEnabled: mistEnabled
+            mistEnabled: mistEnabled,
+            isSearchActive: isSearchActive
         )
-        displayedItems = result.items
-        pinnedCount = result.pinnedCount
-        let maxOffset = WeaveWeftLayout.maxScrollOffset(
-            count: displayedItems.count,
-            width: panelWidth,
-            size: weftSize,
-            pinnedCount: isSearchActive ? 0 : pinnedCount
-        )
-        scrollOffset = min(scrollOffset, maxOffset)
+        if displayedItems != result.items {
+            displayedItems = result.items
+        }
+        let activeIDs = Set(displayedItems.map(\.id))
+        if activeIDs.isEmpty {
+            if !cardHitRectsInWindow.isEmpty {
+                cardHitRectsInWindow.removeAll()
+            }
+        } else {
+            cardHitRectsInWindow = cardHitRectsInWindow.filter { activeIDs.contains($0.key) }
+        }
+        if let hovered = hoveredAssetID, !activeIDs.contains(hovered) {
+            hoveredAssetID = nil
+            dismissZoomPreview()
+        }
+        if pinnedCount != result.pinnedCount {
+            pinnedCount = result.pinnedCount
+        }
+        let clampedOffset = min(scrollOffset, maximumScrollOffset)
+        if scrollOffset != clampedOffset {
+            scrollOffset = clampedOffset
+        }
     }
 
     private func flashCopied(assetID: UUID, key: String) {
+        copiedFlashTasks[assetID]?.cancel()
         copiedIDs.insert(assetID)
         copiedFeedbackByID[assetID] = key
-        Task { @MainActor [weak self] in
+        copiedFlashTasks[assetID] = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_150_000_000)
+            guard !Task.isCancelled else { return }
             self?.copiedIDs.remove(assetID)
             self?.copiedFeedbackByID.removeValue(forKey: assetID)
+            self?.copiedFlashTasks.removeValue(forKey: assetID)
         }
     }
 
@@ -837,6 +1345,7 @@ public final class WeaveWeftHost {
         activeScreenFrame = screen.frame
         let visible = screen.visibleFrame
         panelWidth = visible.width
+        scrollOffset = min(scrollOffset, maximumScrollOffset)
         let height = WeaveWeftLayout.panelHeight(size: weftSize, searchVisible: isSearchActive)
         // Hang flush beneath the menu bar / notch bottom collar.
         let topY = screen.safeAreaInsets.top > 0
@@ -893,33 +1402,47 @@ public final class WeaveWeftHost {
         hoverZoomTimer?.invalidate()
         hoverZoomTimer = nil
         zoomPanel?.orderOut(nil)
+        zoomPanel?.contentView = nil
+    }
+
+    private func dismissIfClickedOutside(at screenPoint: CGPoint) {
+        guard isRevealed,
+              !isContextMenuOpen,
+              !JadeMenuPresenter.shared.isVisible,
+              !isInlineEditorVisible,
+              let panel else { return }
+        // Clicking the system menu bar or anywhere outside active cards dismisses cleanly.
+        if screenPoint.y > panel.frame.maxY {
+            dismiss()
+            return
+        }
+        let inWindow = CGPoint(x: screenPoint.x - panel.frame.minX, y: panel.frame.maxY - screenPoint.y)
+        let hitCard = cardHitRectsInWindow.values.contains { $0.contains(inWindow) }
+        let hitSearch = isSearchActive && searchHitRectInWindow.contains(inWindow)
+        if !hitCard && !hitSearch {
+            dismiss()
+        }
     }
 
     private func installMonitorsIfNeeded() {
         if clickOutsideMonitor == nil {
             clickOutsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self, self.isRevealed, !self.isContextMenuOpen, self.editingAsset == nil else { return }
-                    let point = NSEvent.mouseLocation
-                    // Clicking the system menu bar or anywhere outside active cards dismisses cleanly.
-                    guard let panel = self.panel else { return }
-                    if point.y > panel.frame.maxY {
-                        self.dismiss()
-                        return
-                    }
-                    let inWindow = CGPoint(x: point.x - panel.frame.minX, y: panel.frame.maxY - point.y)
-                    let hitCard = self.cardHitRectsInWindow.values.contains { $0.contains(inWindow) }
-                    let hitSearch = self.isSearchActive && self.searchHitRectInWindow.contains(inWindow)
-                    if !hitCard && !hitSearch {
-                        self.dismiss()
-                    }
+                    self?.dismissIfClickedOutside(at: NSEvent.mouseLocation)
                 }
+            }
+        }
+        if localClickOutsideMonitor == nil {
+            localClickOutsideMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+                guard let self else { return event }
+                self.dismissIfClickedOutside(at: NSEvent.mouseLocation)
+                return event
             }
         }
         if keyMonitor == nil {
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, self.isRevealed else { return event }
-                return self.handleKeyEvent(event) ? nil : event
+                return self.panel?.routeKeyEvent(event) == true ? nil : event
             }
         }
     }
@@ -928,6 +1451,10 @@ public final class WeaveWeftHost {
         if let clickOutsideMonitor {
             NSEvent.removeMonitor(clickOutsideMonitor)
             self.clickOutsideMonitor = nil
+        }
+        if let localClickOutsideMonitor {
+            NSEvent.removeMonitor(localClickOutsideMonitor)
+            self.localClickOutsideMonitor = nil
         }
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
@@ -940,6 +1467,14 @@ public final class WeaveWeftHost {
         hoverLeaveTimer = nil
         hoverZoomTimer?.invalidate()
         hoverZoomTimer = nil
+        dismissOrderOutWorkItem?.cancel()
+        dismissOrderOutWorkItem = nil
+        for task in copiedFlashTasks.values {
+            task.cancel()
+        }
+        copiedFlashTasks.removeAll()
+        copiedIDs.removeAll()
+        copiedFeedbackByID.removeAll()
     }
 }
 

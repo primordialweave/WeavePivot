@@ -96,7 +96,7 @@ enum ShellSmokeHarness {
         check(
             "status-brand-template-metrics",
             controller.menus.statusItem?.button?.image?.isTemplate == true
-                && controller.menus.statusItem?.button?.image?.size == NSSize(width: 26, height: 16)
+                && controller.menus.statusItem?.button?.image?.size == NSSize(width: 20, height: 18)
         )
         check(
             "v01-feature-icons-bundled",
@@ -232,6 +232,28 @@ enum ShellSmokeHarness {
         } ?? false
         controller.islandHost.queryText = ""
         check("v03-island-workflow-commands-registered", matchedWorkflowCommand)
+        do {
+            var executed: [IslandSearchHit] = []
+            let host = IslandStageHost(
+                localize: { $0 }, onOpenHub: {}, onOpenSettings: {},
+                onSearchHitExecuted: { executed.append($0) }
+            )
+            defer { host.shutDown() }
+            let id = UUID().uuidString
+            host.registerSearchItems([
+                IslandSearchItem(id: id, group: .clipboard, title: "Synthetic query", kindLabel: "text")
+            ])
+            host.toggleFromUserAction()
+            host.queryText = "synthetic"
+            let foundWhileExpanded = host.context.state == .expanded && host.searchHits.first?.id == id
+            host.submitCurrentSearchSelection()
+            check(
+                "island-search-dispatches-without-claiming-collection",
+                foundWhileExpanded && executed.map(\.id) == [id]
+                    && host.context.state == .dormant && !host.context.holdsKey
+                    && host.latestResultPreview == nil && host.context.resultSummary == nil
+            )
+        }
         let shortVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
         check("v10-bundle-short-version", shortVersion == "1.0.0")
         check(

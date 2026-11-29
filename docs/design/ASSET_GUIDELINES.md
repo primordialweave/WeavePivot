@@ -1,7 +1,7 @@
-# 织枢 WeavePivot — 品牌与界面视觉资产规范 V2.0 正式定稿
+# 织枢 WeavePivot — 品牌与界面视觉资产规范 V3.0 正式定稿
 
-> **文档版本**：V2.0 正式定稿 · **最后更新**：2026-11-18 · **适用范围**：`design/` 源资产库与 `WeavePivot/Resources/` 运行时资源
-> **关联文档**：视觉令牌见 [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)，全量资产台账见 [ASSET_INVENTORY.md](ASSET_INVENTORY.md)。
+> **文档版本**：V3.0 正式定稿（Brand V3 与统一资产结构） · **最后更新**：2026-11-29 · **适用范围**：`design/` 源资产库与 `WeavePivot/Resources/` 运行时资源  
+> **关联文档**：视觉令牌见 [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)，全量资产台账见 [ASSET_INVENTORY.md](ASSET_INVENTORY.md)，资产库总览见 [design/README.md](../../design/README.md)。
 
 ---
 
@@ -9,8 +9,8 @@
 
 1. **原生控件为骨，独立源资产为韵**：所有按钮、列表、搜索框、液态玻璃容器与动效过渡均由原生 SwiftUI / AppKit 实时渲染；**严禁将包含文字或按钮的整张概念截图直接裁切当作界面背景或控件贴图**。
 2. **源资产与运行时资源严格物理分离**：
-   - `design/` 目录存放高分辨率母图、可编辑矢量 SVG、生成脚本、SHA-256 清单与界面原型参考图；
-   - `WeavePivot/Resources/Assets.xcassets` 仅收录经过真机深浅色对比度审查、体积优化后的当前版本必需运行时资产，杜绝把未使用的营销横幅打入安装包膨胀体积。
+   - `design/` 目录存放规范化的高分辨率母图、可编辑矢量 SVG、语义映射、离线复现脚本、统一 SHA-256 清单与模块级高保真原型；
+   - `WeavePivot/Resources/Assets.xcassets` 仅收录经过浅/深色对比度审查、零边缘杂点校验及体积优化后的运行时必需资产，杜绝把未使用素材打入安装包膨胀体积。
 3. **零字体二进制分发**：品牌字标一律采用 SIL OFL 1.1 开源字体转曲输出为纯闭合矢量路径 SVG/PNG，安装包内严禁附带任何 `.ttf`/`.otf`/`.ttc` 文件。
 
 ---
@@ -20,54 +20,53 @@
 ### 2.1 权威目录结构
 ```text
 design/
-├── README.md                          # 品牌素材 V2 交接说明
-├── README-BATCH01.md                  # 第一批增量资产（专属图标 + 东方纹样）说明
-├── README-BATCH02.md                  # 第二批增量资产（无缝材质 + 界面背景）说明
-├── prototypes/                        # 模块级高保真 @2x 界面原型、交互工作台 index.html 与 SPEC.md
-│   ├── island/
-│   ├── desk/
-│   ├── clipboard/
-│   ├── capture/
-│   ├── flow/
-│   ├── settings/
-│   └── manifest-prototypes.csv
-├── assets/                            # 已导出的规范化独立视觉资产与校验清单
-│   ├── branding/                      # 品牌标志、转曲字标、朱砂印、横幅及 app-icon/
-│   ├── icons/{menu-bar,feature,ui-reference}/
-│   ├── patterns/{eastern,...}/
-│   ├── textures/seamless/
-│   ├── backgrounds/interface/
-│   ├── animations/
-│   └── manifest*.csv                  # 资产索引与 SHA-256 完整性台账
-└── sources/                           # 可编辑矢量源、母图、原型生成管线与早期概念归档
-    ├── prototypes/                    # V2.0 原型可复现源码（CSS 令牌 + Python/Swift WebKit @2x 导出器）
-    └── legacy-concepts/               # 归档的早期综合概念图（原型早期.png / 原型 1.png / 原型 2.png）
+├── README.md                          # 统一资产目录总说明（Brand V3）
+├── assets/                            # 已导出的规范化独立视觉资产与唯一校验清单
+│   ├── manifest.csv                   # 唯一资产索引与 SHA-256 完整性台账
+│   ├── branding/                      # Brand V3 主标、单色标、转曲字标、朱砂印及 app-icon/
+│   ├── icons/{menu-bar,feature}/      # 20×18 pt 菜单栏模板 + 8 枚专属功能图标
+│   ├── patterns/eastern/              # 8 款东方几何与自然纹样（浅/深 SVG + @2x PNG）
+│   ├── textures/seamless/             # 3 款无缝透明材质（512×512 PNG）
+│   └── backgrounds/interface/         # 3 主题 × 浅/深 × wide/window/card 留白背景 PNG
+├── prototypes/                        # 模块级高保真 @2x 界面原型、交互工作台 index.html 与组件提案板
+│   ├── README.md
+│   ├── index.html
+│   ├── manifest-prototypes.csv
+│   ├── {island,desk,clipboard,capture,settings,flow}/
+│   └── components/                    # 青玉组件扩展提案静态设计板
+└── sources/                           # 按类型归档的可编辑矢量源、语义映射与离线生成管线
+    ├── branding/                      # 中英转曲字标 SVG、朱砂印源图与 Brand V3 溯源文档
+    ├── icons/                         # 30 项系统 SF Symbols 语义映射（icon-mapping.json / icon-reference.md）
+    ├── patterns/                      # 东方纹样铺排与叠加参数映射（pattern-mapping.json）
+    ├── textures/                      # 无缝材质离线复现脚本（generate-textures.py）与背景裁切元数据
+    └── prototypes/                    # 原型生成源码（CSS 令牌 + Python/Swift WebKit @2x 导出器）
 WeavePivot/Resources/
-├── Assets.xcassets/                   # 仅存放已批准接入运行时的图标与精选纹理（M2+ 接入）
+├── Assets.xcassets/                   # 运行时必需资产（AppIcon、菜单栏模板、主标、字标、朱砂印、专属图标、空态背景与纹样）
 └── Localizable.xcstrings              # 中英双语本地化字符串目录
 ```
 
 ### 2.2 命名铁律
-- 新建设计资产与导出文件统一采用 **全小写英文连字符（kebab-case ASCII）**，结构为：`<类别>-<主题或模块>-<变体>-<外观>@<倍率>.<扩展名>`。
+- 所有设计资产、原型与源文件统一采用 **全小写英文连字符（kebab-case ASCII）**，结构为：`<类别>-<主题或模块>-<变体>-<外观>@<倍率>.<扩展名>`。
 - 示例：
-  - 品牌标志：`brand-weavepivot-mark-primary.svg`、`icon-weavepivot-menu-bar-template@2x.png`
+  - 品牌标志：`brand-weavepivot-mark-primary.png`、`icon-weavepivot-menu-bar-template.svg`
   - 专属图标：`wp-icon-weave-desk`（Xcode ImageSet 标识）
   - 东方纹样与材质：`pattern-plain-weave-light.svg`、`texture-jade-vein-dark@2x.png`
-  - 独立原型图：`prototype-island-expanded-light-v1.png`
-- 严禁出现 `final2.png`、`未命名副本.png` 等不可追溯文件名。
+  - 独立原型图：`prototype-island-states-light-v2@2x.png`
+- 严禁出现中文文件名、空格、`final2.png`、`未命名副本.png` 等不可追溯命名。
 
 ---
 
 ## 3. 各类型视觉资产技术标准
 
-### 3.1 品牌标志、应用图标与菜单栏图标
-- **品牌主标与组合（Lockups）**：保持青玉双环交织主标轮廓及三个负形开孔一致；横式按中英字形可见下沿光学对齐，朱砂印作为独立视觉附件不挤占字标中轴。
-- **应用图标（`AppIcon.appiconset`）**：基于 `1024 × 1024 px` 矢量/高分母图生成标准 macOS 10 槽位（`16pt` 至 `512pt` 的 `1x`/`2x`）；深色与黑色图标母图独立保留备选。
-- **原生菜单栏图标（`icon-weavepivot-menu-bar-template`）**：严格采用 `20 × 18 pt` 纯黑单色连续轮廓矢量/PNG（`1x`/`2x`/`3x`），在 AppKit 中配置 `isTemplate = true`，由 macOS 自动适配浅色、深色及透明菜单栏；彩色状态图仅作设计参考或面板内指示，不得直接顶替系统模板图标。
+### 3.1 品牌标志、应用图标与菜单栏图标（Brand V3）
+- **品牌主标（四方青玉云结 × 暖赤金枢）**：宋瓷温润冰青玉四方如意云纹交织结，居中嵌拉丝暖香槟金（`#DFBE7A`）旋转菱枢，保留 9 处纯净负形孔洞；透明独立主标（`brand-weavepivot-mark-primary.png`）须在浅米色背景 400% 微距下确认零边缘灰晕与黑杂点，在侧栏（`54×54`）与关于页（`56×56`）等正方形槽位展示。
+- **应用图标（`AppIcon.appiconset`）**：默认主图标为 **浅瓷青玉（Light Porcelain，`brand-weavepivot-app-icon-light.png`）**，基于 `1024 × 1024 px` 母图生成 macOS 完整 10 槽位（`16pt` 至 `512pt` 的 `1x`/`2x`）；同目录独立保留 **曜黑青玉（`brand-weavepivot-app-icon-dark.png`）** 作为深色备选。
+- **原生菜单栏图标（`icon-weavepivot-menu-bar-template.svg`）**：严格采用 **`20 × 18 pt`** 纯黑单色 C4 闭合路径矢量（`fill-rule="evenodd"`，零 `<mask>` 遮罩、零位图），配套 `1x`/`2x`/`3x` PNG 供参考；在 AppKit 中配置 `isTemplate = true` 与 `NSSize(width: 20, height: 18)`，由 macOS 自动适配浅色、深色及透明菜单栏。
 
-### 3.2 功能图标体系（SF Symbols + 8 枚织枢专属模板）
-- 常规控件（复制、搜索、删除、设置等 30 项）100% 调用系统 SF Symbols 并配置兼容回退符号（见 `design/sources/batch01/icon-reference.md`）。
-- 织枢独有概念（织岛、织台、织流、收入织台、截图入台等 8 枚图标）采用 `24 × 24 pt` 画布、`1.65` 统一线宽的模板 SVG（`WeavePivotFeatureIcons.xcassets`），前景色随语义文本色动态着色。
+### 3.2 功能图标体系（SF Symbols + 8 枚专属模板 + 122 枚动态玉器图标）
+- 常规控件（复制、搜索、删除、设置等 30 项）调用系统 SF Symbols 并配置兼容回退符号（映射见 [design/sources/icons/icon-reference.md](../../design/sources/icons/icon-reference.md)，生产代码在 `WeavePivot/DesignSystem/Icons/WeaveIcons.swift`）。
+- 织枢独有模块（织岛、织台、织流等 8 枚）采用 `24 × 24 pt` 画布、`1.65` 统一线宽的模板 SVG（`WeavePivotFeatureIcons.xcassets`），已全量安装至 `Assets.xcassets`。
+- 玉器动效与高辨识界面图标采用 `WeavePivot/DesignSystem/Jade/JadeIconSystem.swift` 内置的 **122 枚代码驱动动态玉器图标**（含 Brand V3 `.brand`）。
 
 ### 3.3 东方纹样、无缝材质与留白背景叠加准则
 1. **无缝材质（`assets/textures/seamless/`）**：`512 × 512 px` 透明 RGBA PNG 按 `@2x` 加载，以 **`256 × 256 pt` 逻辑尺寸双向平铺**，严禁拉伸至整窗；推荐图层叠加不透明度起点：
@@ -79,20 +78,20 @@ WeavePivot/Resources/
 
 ---
 
-## 4. 模块化界面原型图规范（指导下一轮原型完善）
+## 4. 模块化界面原型图规范
 
-早期综合展板（`原型早期.png`、`原型 1.png`、`原型 2.png`）已完成首轮美学探索使命。下一轮在 `design/prototypes/` 制作正式模块级原型时，每套原型须满足：
+早期立项综合概念图已于 2026-11-29 从工作树归档至 Git 历史。`design/prototypes/` 下的正式模块级原型与后续增量设计板须持续满足：
 1. **一图一模块一明确状态**：按模块分目录存放，明确标注逻辑视口尺寸（Points）、缩放倍率（`@2x`）、浅色/深色外观及关联需求 ID（如 `ISL-01`、`DESK-01`）。
-2. **符合 V2.0 定稿规范**：体现 macOS 26+ Liquid Glass 悬浮导航栏与清晰内容实底分层、淘汰 `#27E684` 荧光绿、校正默认快捷键（截图 `⇧⌘6`、搜索 `⌘F`）、严格遵循 V0.1 侧栏显隐边界（不混入未开放的 V0.2 按钮）。
-3. **交互与无障碍批注层分离**：视觉底图不含干扰标尺，配套测量批注标明间距令牌、Tab 键盘焦点顺序、`Esc` 退出行为与空/错状态分支。
+2. **严格遵守定稿规格**：体现 macOS 26+ Liquid Glass 悬浮导航栏与清晰内容实底分层、禁用 `#27E684` 荧光绿、采用无冲突快捷键（截图 `⇧⌘6`、搜索 `⌘F`）及版本边界。
+3. **交互与无障碍批注层分离**：视觉底图不含干扰标尺，配套 `SPEC.md` 标明间距令牌、Tab 键盘焦点顺序、`Esc` 退出行为与空/错状态分支。
 
 ---
 
 ## 5. 资产准入与发布质量门禁
 
 任何视觉资产从 `design/assets/` 合入 `WeavePivot/Resources/Assets.xcassets` 前，必须通过以下五项检查：
-- [ ] **来源与许可清晰**：在 `manifest*.csv` 中登记源文件、生成或绘制方式、许可证及 SHA-256 摘要，无第三方版权隐患与隐式个人元数据；
-- [ ] **矢量与通道纯净**：SVG 路径闭合无多余位图嵌套，PNG 透明边缘无白边/黑边杂色，色彩配置文件规范（sRGB / Display P3）；
+- [ ] **来源与许可清晰**：在 `design/assets/manifest.csv` 中登记路径、规格、接入状态与 SHA-256 摘要，无第三方版权隐患与隐式个人元数据；
+- [ ] **矢量与通道纯净**：SVG 路径闭合无 `<mask>` 与多余位图嵌套，PNG 透明边缘在 400% 微距浅/深色对照下零白边、灰晕或黑杂点，色彩配置文件规范（sRGB / Display P3）；
 - [ ] **深浅双外观与辅助功能合规**：浅色、深色、降低透明度与增加对比度下均不破坏文字 WCAG AA 对比度；
 - [ ] **零固化文本**：运行时图像资产内不包含任何需要本地化的中英文字串；
-- [ ] **体积克制**：桌面客户端运行时优先选用矢量 SVG/PDF 与优化 PNG，避免无谓打包超大未压缩母图。
+- [ ] **体积克制**：桌面客户端运行时优先选用矢量 SVG 与优化 PNG，避免无谓打包超大未压缩母图。

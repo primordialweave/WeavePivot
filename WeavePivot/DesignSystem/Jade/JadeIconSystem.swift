@@ -12,7 +12,7 @@ enum JadeIconStyle: String, CaseIterable, Sendable {
     case engraved
 }
 
-/// Complete semantic catalog of 122 custom animated Liquid-Glass Jade icons with traditional Chinese motifs.
+/// Complete semantic catalog of 136 custom animated Liquid-Glass Jade icons with traditional Chinese motifs.
 enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     // MARK: - Core Navigation & Workspace Modules (12)
     case brand
@@ -72,7 +72,7 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case merge
     case locateFile
 
-    // MARK: - Content Types, Files & Smart Groups (22)
+    // MARK: - Content Types, Files & Smart Groups (36)
     case text
     case image
     case video
@@ -95,6 +95,20 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case mail
     case missingFile
     case sourceApp
+    case filePDF
+    case fileMarkdown
+    case fileWord
+    case fileSpreadsheet
+    case filePresentation
+    case fileJSON
+    case fileHTML
+    case fileCode
+    case fileImage
+    case fileAudio
+    case fileVideo
+    case fileArchive
+    case fileFont
+    case fileDatabase
 
     // MARK: - Flow, Toolbox & Settings Modules (37)
     case ocr
@@ -172,7 +186,9 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
             return .actions
         case .text, .image, .video, .code, .link, .document, .archive, .unarchive, .tag, .clock,
              .desktop, .download, .music, .book, .workBag, .palette, .flask, .numberHash, .sketchGem,
-             .mail, .missingFile, .sourceApp:
+             .mail, .missingFile, .sourceApp,
+             .filePDF, .fileMarkdown, .fileWord, .fileSpreadsheet, .filePresentation, .fileJSON,
+             .fileHTML, .fileCode, .fileImage, .fileAudio, .fileVideo, .fileArchive, .fileFont, .fileDatabase:
             return .content
         case .ocr, .textClean, .convert, .split, .compressImage, .crop, .eyedropper, .jsonBraces,
              .regexSparkles, .base64, .broom, .power, .command, .bolt, .laptop,
@@ -265,6 +281,20 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .mail: "邮件"
         case .missingFile: "源文件缺失"
         case .sourceApp: "来源应用"
+        case .filePDF: "PDF 文档"
+        case .fileMarkdown: "Markdown"
+        case .fileWord: "Word 文档"
+        case .fileSpreadsheet: "表格文件"
+        case .filePresentation: "演示文稿"
+        case .fileJSON: "JSON 配置"
+        case .fileHTML: "网页文件"
+        case .fileCode: "源码文件"
+        case .fileImage: "图片文件"
+        case .fileAudio: "音频文件"
+        case .fileVideo: "视频文件"
+        case .fileArchive: "压缩归档"
+        case .fileFont: "字体文件"
+        case .fileDatabase: "数据库"
         case .ocr: "OCR"
         case .textClean: "清洗"
         case .convert: "转换"
@@ -317,7 +347,7 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     /// Traditional Chinese jade artifact metaphor & hover motion summary.
     var artifactMotif: String {
         switch self {
-        case .brand: "双环织枢玉结 · 悬停合扣"
+        case .brand: "四方青玉云结 · 悬停旋枢"
         case .desk: "三叠如意玉案 · 悬停展层"
         case .flow: "玉珠连环织流 · 悬停珠动"
         case .clipboard: "如意玉夹手札 · 悬停批钩"
@@ -385,6 +415,20 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .mail: "青玉信笺 · 悬停启封"
         case .missingFile: "断签残卷 · 悬停微离"
         case .sourceApp: "玉窗溯源 · 悬停映印"
+        case .filePDF: "朱砂折页玉卷 · 悬停展印"
+        case .fileMarkdown: "青玉墨简折页 · 悬停落矢"
+        case .fileWord: "晴水文书折页 · 悬停展行"
+        case .fileSpreadsheet: "翠玉算表折页 · 悬停亮格"
+        case .filePresentation: "蜜玉幻灯折页 · 悬停展幕"
+        case .fileJSON: "紫玉花括折页 · 悬停舒括"
+        case .fileHTML: "晴水织网折页 · 悬停展签"
+        case .fileCode: "紫玉符码折页 · 悬停浮符"
+        case .fileImage: "晴水山水折页 · 悬停浮月"
+        case .fileAudio: "芙蓉玉磬折页 · 悬停轻跃"
+        case .fileVideo: "晴水影镜折页 · 悬停启映"
+        case .fileArchive: "蜜玉封缄折页 · 悬停启链"
+        case .fileFont: "芙蓉碑帖折页 · 悬停浮字"
+        case .fileDatabase: "紫玉三叠玉缸 · 悬停升层"
         case .ocr: "窗棂拓字 · 悬停扫光"
         case .textClean: "玉简理行 · 悬停星拭"
         case .convert: "太极流转 · 悬停旋换"
@@ -439,16 +483,18 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     var semanticMaterial: JadeMaterial? {
         switch self {
         case .link, .image, .video, .cloudSync, .desktop, .globe, .eyedropper, .download,
-             .mail, .locateFile, .iconAtlas:
+             .mail, .locateFile, .iconAtlas, .fileWord, .fileHTML, .fileImage, .fileVideo:
             return .blueWater
         case .archive, .unarchive, .starFilled, .bolt, .sketchGem, .highlighter, .sunHorizon, .bell,
-             .pause, .warning, .missingFile, .permissionKey, .queue, .lightbulbHint:
+             .pause, .warning, .missingFile, .permissionKey, .queue, .lightbulbHint,
+             .filePresentation, .fileArchive:
             return .amberHoney
-        case .palette, .music, .sticker, .designTokens:
+        case .palette, .music, .sticker, .designTokens, .fileAudio, .fileFont:
             return .roseHibiscus
-        case .code, .jsonBraces, .regexSparkles, .base64, .flask, .presets:
+        case .code, .jsonBraces, .regexSparkles, .base64, .flask, .presets,
+             .fileJSON, .fileCode, .fileDatabase:
             return .lavenderViolet
-        case .bookmark, .pinFilled, .stop, .errorCircle:
+        case .bookmark, .pinFilled, .stop, .errorCircle, .filePDF:
             return .cinnabarRed
         default:
             return nil
@@ -561,6 +607,80 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case "highlighter": .highlighter
         case "photo.badge.plus", "plus.app": .sticker
         default: .desk
+        }
+    }
+
+    /// Resolves a common file extension (with or without leading dot) to a dedicated
+    /// Liquid-Glass Jade file-format icon, falling back to `.document` for unknown extensions.
+    static func forFileExtension(_ rawExtension: String) -> JadeIconName {
+        let ext = rawExtension
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            .lowercased()
+        switch ext {
+        case "pdf":
+            return .filePDF
+        case "md", "markdown", "mdx", "txt", "rtf", "org":
+            return .fileMarkdown
+        case "doc", "docx", "pages", "odt":
+            return .fileWord
+        case "xls", "xlsx", "csv", "tsv", "numbers", "ods":
+            return .fileSpreadsheet
+        case "ppt", "pptx", "key", "odp":
+            return .filePresentation
+        case "json", "jsonc", "yaml", "yml", "toml", "plist", "ini", "env":
+            return .fileJSON
+        case "html", "htm", "xml", "xhtml", "css", "scss", "less":
+            return .fileHTML
+        case "swift", "py", "js", "ts", "tsx", "jsx", "rs", "go", "c", "cc", "cpp", "h", "hpp",
+             "m", "mm", "java", "kt", "kts", "sh", "zsh", "bash", "rb", "php", "vue", "svelte", "lua":
+            return .fileCode
+        case "png", "jpg", "jpeg", "heic", "heif", "webp", "gif", "tiff", "tif", "bmp", "ico",
+             "raw", "psd", "ai", "fig", "sketch", "svg", "icns":
+            return .fileImage
+        case "mp3", "wav", "flac", "m4a", "aac", "ogg", "aiff", "opus", "wma":
+            return .fileAudio
+        case "mp4", "mov", "mkv", "avi", "webm", "m4v", "wmv", "flv":
+            return .fileVideo
+        case "zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "dmg", "pkg", "iso", "jar", "ipa":
+            return .fileArchive
+        case "ttf", "otf", "ttc", "woff", "woff2":
+            return .fileFont
+        case "db", "sqlite", "sqlite3", "sql", "realm", "parquet":
+            return .fileDatabase
+        default:
+            return .document
+        }
+    }
+
+    /// Resolves a filename or path to its dedicated file-format Jade icon.
+    static func forFileName(_ nameOrPath: String) -> JadeIconName {
+        let ext = URL(fileURLWithPath: nameOrPath).pathExtension
+        guard !ext.isEmpty else { return .document }
+        return forFileExtension(ext)
+    }
+
+    /// Resolves a `WeaveAsset` to the most specific Liquid-Glass Jade icon (format-aware for files).
+    static func forAsset(_ asset: WeaveAsset) -> JadeIconName {
+        switch asset.kind {
+        case .text:
+            return .text
+        case .image:
+            return .image
+        case .link:
+            return .link
+        case .file:
+            switch asset.payloadLocation {
+            case .externalReference(_, let path):
+                let fromPath = forFileName(path)
+                if fromPath != .document { return fromPath }
+            case .managedBlob(_, let ext):
+                let fromBlob = forFileExtension(ext)
+                if fromBlob != .document { return fromBlob }
+            case .inlineText:
+                break
+            }
+            return forFileName(asset.defaultDisplayTitle)
         }
     }
 }

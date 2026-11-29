@@ -1,7 +1,11 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
+import Darwin
 import Foundation
+import os
 import QuickLookUI
+import Synchronization
 import UniformTypeIdentifiers
 
 // MARK: - Source Application Icon & Display Name Cache (`CLP-05`)
@@ -75,26 +79,54 @@ public enum DirectPasteOutcome: String, Equatable, Sendable {
 /// Defaults to zero-permission copy-only behavior; never blocks or hangs when permission is missing/revoked.
 @MainActor
 public final class DirectPasteService {
+    struct Request {
+        fileprivate let id: UUID
+        fileprivate let enabled: Bool
+        fileprivate let yieldFocus: Bool
+        fileprivate let targetPID: pid_t?
+    }
+
     private let isTrustedProvider: @MainActor () -> Bool
     private let promptRequester: @MainActor () -> Bool
-    private let eventPoster: @MainActor () -> Bool
-    private let yieldFocusAction: @MainActor () -> Void
+    private let eventPoster: @MainActor (pid_t) -> Bool
+    private let yieldFocusAction: @MainActor (pid_t) -> Void
+    private let isFrontmostAppSelfProvider: (@MainActor () -> Bool)?
+    private let frontmostPIDProvider: @MainActor () -> pid_t?
+    private let lastExternalPIDProvider: @MainActor () -> pid_t?
     private let settleDelayNanoseconds: UInt64
+    private var latestRequestID: UUID?
 
     public init(
         isTrustedProvider: (@MainActor () -> Bool)? = nil,
         promptRequester: (@MainActor () -> Bool)? = nil,
         eventPoster: (@MainActor () -> Bool)? = nil,
         yieldFocusAction: (@MainActor () -> Void)? = nil,
-        settleDelayNanoseconds: UInt64 = 65_000_000
+        isFrontmostAppSelfProvider: (@MainActor () -> Bool)? = nil,
+        settleDelayNanoseconds: UInt64 = 90_000_000,
+        frontmostPIDProvider: (@MainActor () -> pid_t?)? = nil,
+        lastExternalPIDProvider: (@MainActor () -> pid_t?)? = nil,
+        targetedEventPoster: (@MainActor (pid_t) -> Bool)? = nil
     ) {
         self.isTrustedProvider = isTrustedProvider ?? { AXIsProcessTrusted() }
         self.promptRequester = promptRequester ?? {
             let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
             return AXIsProcessTrustedWithOptions(options)
         }
-        self.eventPoster = eventPoster ?? { DirectPasteService.postCommandVEvent() }
-        self.yieldFocusAction = yieldFocusAction ?? { NSApp.hide(nil) }
+        if let targetedEventPoster {
+            self.eventPoster = targetedEventPoster
+        } else if let eventPoster {
+            self.eventPoster = { _ in eventPoster() }
+        } else {
+            self.eventPoster = DirectPasteService.postCommandVEvent
+        }
+        if let yieldFocusAction {
+            self.yieldFocusAction = { _ in yieldFocusAction() }
+        } else {
+            self.yieldFocusAction = DirectPasteService.yieldFocus(to:)
+        }
+        self.isFrontmostAppSelfProvider = isFrontmostAppSelfProvider
+        self.frontmostPIDProvider = frontmostPIDProvider ?? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+        self.lastExternalPIDProvider = lastExternalPIDProvider ?? { nil }
         self.settleDelayNanoseconds = settleDelayNanoseconds
     }
 
@@ -114,30 +146,130 @@ public final class DirectPasteService {
         }
     }
 
+    func preparePaste(enabled: Bool, yieldFocus: Bool) -> Request {
+        let id = UUID()
+        latestRequestID = id
+        let currentPID = frontmostPIDProvider()
+        let target: pid_t? = if isSelfFrontmost(currentPID) {
+            yieldFocus ? lastExternalPIDProvider() : nil
+        } else {
+            currentPID
+        }
+        return Request(id: id, enabled: enabled, yieldFocus: yieldFocus, targetPID: target)
+    }
+
+    func isCurrent(_ request: Request) -> Bool {
+        latestRequestID == request.id && !Task.isCancelled
+    }
+
     @discardableResult
     public func performPasteIfEnabled(enabled: Bool, yieldFocus: Bool) async -> DirectPasteOutcome {
         guard enabled else { return .copiedOnly }
-        guard isAccessibilityTrusted else { return .fellBackPermissionMissing }
-        if yieldFocus {
-            yieldFocusAction()
-        }
-        if settleDelayNanoseconds > 0 {
-            try? await Task.sleep(nanoseconds: settleDelayNanoseconds)
-        }
-        guard isAccessibilityTrusted else { return .fellBackPermissionMissing }
-        return eventPoster() ? .pastedDirectly : .copiedOnly
+        let request = preparePaste(enabled: enabled, yieldFocus: yieldFocus)
+        let board = NSPasteboard.general
+        let changeCount = board.changeCount
+        return await performPaste(request, ownsPasteboard: { board.changeCount == changeCount })
     }
 
-    private static func postCommandVEvent() -> Bool {
+    func performPaste(_ request: Request, ownsPasteboard: @MainActor () -> Bool) async -> DirectPasteOutcome {
+        guard request.enabled, isCurrent(request), ownsPasteboard() else { return .copiedOnly }
+        guard isAccessibilityTrusted else { return .fellBackPermissionMissing }
+        guard let target = request.targetPID, target > 0,
+              target != ProcessInfo.processInfo.processIdentifier else { return .copiedOnly }
+
+        if request.yieldFocus, isSelfFrontmost(frontmostPIDProvider()) {
+            yieldFocusAction(target)
+        }
+        do {
+            for _ in 0..<18 {
+                guard isCurrent(request), ownsPasteboard() else { return .copiedOnly }
+                let frontmost = frontmostPIDProvider()
+                if frontmost == target { break }
+                guard request.yieldFocus, isSelfFrontmost(frontmost) else { return .copiedOnly }
+                try await Task.sleep(nanoseconds: 15_000_000)
+            }
+            guard frontmostPIDProvider() == target else { return .copiedOnly }
+            if settleDelayNanoseconds > 0 {
+                try await Task.sleep(nanoseconds: settleDelayNanoseconds)
+            }
+        } catch {
+            return .copiedOnly
+        }
+        guard isAccessibilityTrusted else { return .fellBackPermissionMissing }
+        guard isCurrent(request), ownsPasteboard(), frontmostPIDProvider() == target else { return .copiedOnly }
+        return eventPoster(target) ? .pastedDirectly : .copiedOnly
+    }
+
+    private func isSelfFrontmost(_ pid: pid_t?) -> Bool {
+        isFrontmostAppSelfProvider?() ?? (pid == ProcessInfo.processInfo.processIdentifier)
+    }
+
+    private static func yieldFocus(to targetPID: pid_t) {
+        guard let target = NSRunningApplication(processIdentifier: targetPID), !target.isTerminated else { return }
+        NSApp.hide(nil)
+        target.activate()
+    }
+
+    /// Resolves the virtual key code that maps to lowercase `"v"` when Command is held on the active
+    /// keyboard layout (falling back to the ASCII-capable layout under CJK IMEs so Dvorak-QWERTY ⌘,
+    /// Colemak, AZERTY, and Russian layouts all send the right Command+V physical key).
+    static func virtualKeyCodeForPasteCharacter() -> CGKeyCode {
+        let fallback = CGKeyCode(kVK_ANSI_V)
+        let candidateSources: [TISInputSource] = [
+            TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+            TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+        ].compactMap { $0 }
+
+        let commandModifierState = UInt32((cmdKey >> 8) & 0xFF)
+        let keyboardType = UInt32(LMGetKbdType())
+
+        for inputSource in candidateSources {
+            guard let rawLayoutData = TISGetInputSourceProperty(inputSource, kTISPropertyUnicodeKeyLayoutData) else {
+                continue
+            }
+            let layoutData = Unmanaged<CFData>.fromOpaque(rawLayoutData).takeUnretainedValue()
+            guard let bytes = CFDataGetBytePtr(layoutData) else { continue }
+            let keyboardLayout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
+
+            for modifierState in [commandModifierState, UInt32(0)] {
+                for keyCode in UInt16(0)..<UInt16(128) {
+                    var deadKeyState: UInt32 = 0
+                    var chars = [UniChar](repeating: 0, count: 4)
+                    var actualLength: Int = 0
+                    let status = UCKeyTranslate(
+                        keyboardLayout,
+                        keyCode,
+                        UInt16(kUCKeyActionDown),
+                        modifierState,
+                        keyboardType,
+                        OptionBits(kUCKeyTranslateNoDeadKeysBit),
+                        &deadKeyState,
+                        chars.count,
+                        &actualLength,
+                        &chars
+                    )
+                    if status == noErr, actualLength == 1,
+                       let scalar = UnicodeScalar(chars[0]),
+                       Character(scalar).lowercased() == "v" {
+                        return CGKeyCode(keyCode)
+                    }
+                }
+            }
+        }
+        return fallback
+    }
+
+    private static func postCommandVEvent(to targetPID: pid_t) -> Bool {
+        let pasteKeyCode = virtualKeyCodeForPasteCharacter()
         guard let source = CGEventSource(stateID: .combinedSessionState),
-              let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true),
-              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: false) else {
+              let keyDown = CGEvent(keyboardEventSource: source, virtualKey: pasteKeyCode, keyDown: true),
+              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: pasteKeyCode, keyDown: false) else {
             return false
         }
         keyDown.flags = .maskCommand
         keyUp.flags = .maskCommand
-        keyDown.post(tap: .cgAnnotatedSessionEventTap)
-        keyUp.post(tap: .cgAnnotatedSessionEventTap)
+        keyDown.postToPid(targetPID)
+        keyUp.postToPid(targetPID)
         return true
     }
 }
@@ -146,6 +278,51 @@ public final class DirectPasteService {
 
 /// Builds non-destructive `NSItemProvider` instances for dragging clipboard items directly into external apps.
 public enum ClipboardDragProviderFactory {
+    static var clipboardStagingDirectory: URL {
+        URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("WeavePivot-ClipboardDrag", isDirectory: true)
+    }
+
+    static var deskStagingDirectory: URL {
+        URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("WeavePivot-DeskDrag", isDirectory: true)
+    }
+
+    static func clearStagedFiles(preservingBlobIDs: Set<UUID> = [], stagingDirectory: URL? = nil) async throws {
+        try await ClipboardDragStaging.shared.clear(
+            directory: stagingDirectory ?? clipboardStagingDirectory,
+            preservingBlobIDs: preservingBlobIDs
+        )
+    }
+
+    static func clearStagedFiles(removingBlobIDs: Set<UUID>, stagingDirectory: URL? = nil) async throws {
+        guard !removingBlobIDs.isEmpty else { return }
+        try await ClipboardDragStaging.shared.remove(
+            blobIDs: removingBlobIDs,
+            directory: stagingDirectory ?? clipboardStagingDirectory
+        )
+    }
+
+    static func stageManagedFile(
+        _ data: Data,
+        id: UUID,
+        fileExtension: String,
+        directory: URL,
+        generation: UInt64
+    ) async throws -> URL {
+        try await ClipboardDragStaging.shared.stage(
+            data,
+            id: id,
+            fileExtension: fileExtension,
+            directory: directory,
+            generation: generation
+        )
+    }
+
+    static func stagingGeneration(for directory: URL) -> UInt64 {
+        ClipboardDragStaging.generation(for: directory)
+    }
+
     public static func makeItemProvider(
         for asset: WeaveAsset,
         repository: SQLiteAssetRepository,
@@ -165,8 +342,16 @@ public enum ClipboardDragProviderFactory {
             return provider
 
         case .managedBlob(let blobID, let fileExtension):
-            let cleanExt = fileExtension.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            let ext = cleanExt.isEmpty ? "dat" : cleanExt
+            let ext = ManagedBlobStore.sanitizeExtension(fileExtension)
+            let directory: URL
+            if !asset.scopes.contains(.clipboardHistory), asset.scopes.contains(.deskResident),
+               stagingDirectory.path == clipboardStagingDirectory.path {
+                directory = stagingDirectory.deletingLastPathComponent()
+                    .appendingPathComponent("WeavePivot-DeskDrag", isDirectory: true)
+            } else {
+                directory = stagingDirectory
+            }
+            let generation = ClipboardDragStaging.generation(for: directory)
             let provider = NSItemProvider()
             provider.suggestedName = "\(blobID.uuidString).\(ext)"
 
@@ -175,6 +360,9 @@ public enum ClipboardDragProviderFactory {
                 Task {
                     do {
                         let data = try await repository.readManagedBlob(id: blobID, fileExtension: ext)
+                        guard generation == ClipboardDragStaging.generation(for: directory) else {
+                            throw CancellationError()
+                        }
                         completion(data, nil)
                     } catch {
                         completion(nil, error)
@@ -185,6 +373,7 @@ public enum ClipboardDragProviderFactory {
             if let plain = asset.readableText {
                 provider.registerObject(plain as NSString, visibility: .all)
             }
+            guard repository.mode != .memoryOnly else { return provider }
             provider.registerFileRepresentation(
                 forTypeIdentifier: UTType.fileURL.identifier,
                 fileOptions: [],
@@ -193,13 +382,13 @@ public enum ClipboardDragProviderFactory {
                 Task {
                     do {
                         let data = try await repository.readManagedBlob(id: blobID, fileExtension: ext)
-                        try FileManager.default.createDirectory(
-                            at: stagingDirectory,
-                            withIntermediateDirectories: true,
-                            attributes: [.posixPermissions: 0o700]
+                        let fileURL = try await ClipboardDragStaging.shared.stage(
+                            data,
+                            id: blobID,
+                            fileExtension: ext,
+                            directory: directory,
+                            generation: generation
                         )
-                        let fileURL = stagingDirectory.appendingPathComponent("\(blobID.uuidString).\(ext)")
-                        try data.write(to: fileURL, options: .atomic)
                         completion(fileURL, false, nil)
                     } catch {
                         completion(nil, false, error)
@@ -235,20 +424,202 @@ public enum ClipboardDragProviderFactory {
     }
 }
 
+private actor ClipboardDragStaging {
+    static let shared = ClipboardDragStaging()
+    private static let generations = Mutex<[String: UInt64]>([:])
+
+    static func generation(for directory: URL) -> UInt64 {
+        generations.withLock { $0[directory.standardizedFileURL.path] ?? 0 }
+    }
+
+    func stage(
+        _ data: Data,
+        id: UUID,
+        fileExtension: String,
+        directory: URL,
+        generation: UInt64
+    ) throws -> URL {
+        guard generation == Self.generation(for: directory) else { throw CancellationError() }
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        guard let directoryFD = try Self.openOwnedDirectory(directory) else {
+            throw ManagedBlobStoreError.invalidRoot
+        }
+        defer { close(directoryFD) }
+        let name = ManagedBlobStore.blobFilename(id: id, fileExtension: fileExtension)
+        var info = stat()
+        if fstatat(directoryFD, name, &info, AT_SYMLINK_NOFOLLOW) == 0 {
+            guard Self.isOwnedRegularFile(info) else { throw ManagedBlobStoreError.unsafeFile }
+        } else if errno != ENOENT {
+            throw ManagedBlobStoreError.posix(errno)
+        }
+
+        let pending = "\(UUID().uuidString).pending"
+        let fd = openat(directoryFD, pending, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+        guard fd >= 0 else { throw ManagedBlobStoreError.posix(errno) }
+        defer {
+            close(fd)
+            unlinkat(directoryFD, pending, 0)
+        }
+        try data.withUnsafeBytes { buffer in
+            guard let base = buffer.baseAddress else { return }
+            var offset = 0
+            while offset < buffer.count {
+                let count = Darwin.write(fd, base.advanced(by: offset), buffer.count - offset)
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else { throw ManagedBlobStoreError.posix(count == 0 ? EIO : errno) }
+                offset += count
+            }
+        }
+        guard renameat(directoryFD, pending, directoryFD, name) == 0 else {
+            throw ManagedBlobStoreError.posix(errno)
+        }
+        return directory.appendingPathComponent(name)
+    }
+
+    func remove(blobIDs: Set<UUID>, directory: URL) throws {
+        guard !blobIDs.isEmpty else { return }
+        guard let fd = try Self.openOwnedDirectory(directory) else { return }
+        guard let entries = fdopendir(fd) else {
+            let error = errno
+            close(fd)
+            throw ManagedBlobStoreError.posix(error)
+        }
+        defer { closedir(entries) }
+
+        var failure: Int32?
+        while true {
+            errno = 0
+            guard let entry = readdir(entries) else {
+                if errno != 0 { failure = failure ?? errno }
+                break
+            }
+            let name = withUnsafePointer(to: entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) { String(cString: $0) }
+            }
+            let parts = name.split(separator: ".", maxSplits: 1)
+            guard parts.count == 2,
+                  let id = UUID(uuidString: String(parts[0])),
+                  id.uuidString == parts[0],
+                  ManagedBlobStore.sanitizeExtension(String(parts[1])) == parts[1],
+                  blobIDs.contains(id) else { continue }
+            var info = stat()
+            guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+                if errno != ENOENT { failure = failure ?? errno }
+                continue
+            }
+            guard Self.isOwnedRegularFile(info) else { continue }
+            if unlinkat(fd, name, 0) != 0, errno != ENOENT {
+                failure = failure ?? errno
+            }
+        }
+        if let failure { throw ManagedBlobStoreError.posix(failure) }
+    }
+
+    func clear(directory: URL, preservingBlobIDs: Set<UUID>) throws {
+        Self.generations.withLock { $0[directory.standardizedFileURL.path, default: 0] &+= 1 }
+        guard let fd = try Self.openOwnedDirectory(directory) else { return }
+        guard let entries = fdopendir(fd) else {
+            let error = errno
+            close(fd)
+            throw ManagedBlobStoreError.posix(error)
+        }
+        defer { closedir(entries) }
+
+        var failure: Int32?
+        while true {
+            errno = 0
+            guard let entry = readdir(entries) else {
+                if errno != 0 { failure = failure ?? errno }
+                break
+            }
+            let name = withUnsafePointer(to: entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) { String(cString: $0) }
+            }
+            let parts = name.split(separator: ".", maxSplits: 1)
+            guard parts.count == 2,
+                  let id = UUID(uuidString: String(parts[0])),
+                  id.uuidString == parts[0],
+                  ManagedBlobStore.sanitizeExtension(String(parts[1])) == parts[1],
+                  !preservingBlobIDs.contains(id) else { continue }
+            var info = stat()
+            guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+                if errno != ENOENT { failure = failure ?? errno }
+                continue
+            }
+            guard Self.isOwnedRegularFile(info) else { continue }
+            if unlinkat(fd, name, 0) != 0, errno != ENOENT {
+                failure = failure ?? errno
+            }
+        }
+        if let failure { throw ManagedBlobStoreError.posix(failure) }
+    }
+
+    private static func openOwnedDirectory(_ directory: URL) throws -> Int32? {
+        guard directory.isFileURL else { throw ManagedBlobStoreError.invalidRoot }
+        let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if fd < 0, errno == ENOENT { return nil }
+        guard fd >= 0 else { throw ManagedBlobStoreError.posix(errno) }
+        var info = stat()
+        guard fstat(fd, &info) == 0,
+              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              info.st_uid == getuid() else {
+            close(fd)
+            throw ManagedBlobStoreError.invalidRoot
+        }
+        if (info.st_mode & 0o077) != 0 {
+            guard fchmod(fd, mode_t(0o700)) == 0,
+                  fstat(fd, &info) == 0,
+                  (info.st_mode & 0o077) == 0 else {
+                close(fd)
+                throw ManagedBlobStoreError.invalidRoot
+            }
+        }
+        return fd
+    }
+
+    private static func isOwnedRegularFile(_ info: stat) -> Bool {
+        (info.st_mode & S_IFMT) == S_IFREG && info.st_uid == getuid() && info.st_nlink == 1
+    }
+}
+
 // MARK: - Native QuickLook Preview Coordinator (`CLP-10`)
 
 private final class ClipboardQuickLookItem: NSObject, QLPreviewItem, @unchecked Sendable {
     let previewItemURL: URL?
     let previewItemTitle: String?
 
-    init(url: URL, title: String) {
+    let assetID: UUID
+
+    init(url: URL, title: String, assetID: UUID) {
         self.previewItemURL = url
         self.previewItemTitle = title
+        self.assetID = assetID
         super.init()
     }
 }
 
-/// Manages native macOS `QLPreviewPanel` staging & presentation for clipboard items (`Space` key preview).
+@MainActor
+private final class ClipboardMemoryPreviewPanel: NSPanel {
+    var dismissPreview: (() -> Void)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 49 || event.keyCode == 53 {
+            dismissPreview?()
+            return
+        }
+        super.sendEvent(event)
+    }
+
+    override func close() {
+        dismissPreview?()
+    }
+}
+
+/// Presents file-backed Quick Look or a native in-memory preview, depending on the asset's repository.
 @MainActor
 public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSource {
     public static let shared = ClipboardQuickLookController()
@@ -256,6 +627,10 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
     private let stagingDirectory: URL
     private var currentItem: ClipboardQuickLookItem?
     private var stagedFileURLs: Set<URL> = []
+    private var memoryPanel: ClipboardMemoryPreviewPanel?
+    private var memoryAssetID: UUID?
+    private var previewGeneration: UInt64 = 0
+    private var mistEnabled = false
 
     public init(
         stagingDirectory: URL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
@@ -265,8 +640,16 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
         super.init()
     }
 
+    func setMistEnabled(_ enabled: Bool) {
+        guard mistEnabled != enabled else { return }
+        mistEnabled = enabled
+        if enabled { cleanUpStagedFiles() }
+    }
+
     /// Resolves or stages a read-only preview file URL for the given asset without ever modifying external user files.
     public func preparePreviewURL(for asset: WeaveAsset, repository: SQLiteAssetRepository) async -> URL? {
+        guard !mistEnabled, !usesMemoryPreview(asset: asset, repository: repository) else { return nil }
+        let generation = previewGeneration
         switch asset.payloadLocation {
         case .externalReference(let bookmarkData, let lastKnownPath):
             guard let url = ClipboardDragProviderFactory.resolveExternalURL(
@@ -278,11 +661,12 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
             return url
 
         case .managedBlob(let blobID, let ext):
-            guard let data = try? await repository.readManagedBlob(id: blobID, fileExtension: ext) else {
+            guard let data = try? await repository.readManagedBlob(id: blobID, fileExtension: ext),
+                  !mistEnabled, generation == previewGeneration else {
                 return nil
             }
-            let cleanExt = ext.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            return stageReadOnlyFile(data: data, fileName: "\(blobID.uuidString).\(cleanExt.isEmpty ? "dat" : cleanExt)")
+            let safeExt = ManagedBlobStore.sanitizeExtension(ext)
+            return stageReadOnlyFile(data: data, fileName: "\(blobID.uuidString).\(safeExt)")
 
         case .inlineText(let text):
             return stageReadOnlyFile(data: Data(text.utf8), fileName: "\(asset.id.uuidString).txt")
@@ -290,12 +674,32 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
     }
 
     public func present(asset: WeaveAsset, repository: SQLiteAssetRepository) async -> Bool {
-        guard let url = await preparePreviewURL(for: asset, repository: repository) else {
+        guard !mistEnabled else { return false }
+        previewGeneration &+= 1
+        let generation = previewGeneration
+        if usesMemoryPreview(asset: asset, repository: repository) {
+            guard let content = await makeMemoryPreviewView(for: asset, repository: repository),
+                  generation == previewGeneration else { return false }
+            if QLPreviewPanel.sharedPreviewPanelExists(), currentItem != nil {
+                QLPreviewPanel.shared()?.orderOut(nil)
+            }
+            currentItem = nil
+            let panel = memoryPanel ?? makeMemoryPreviewPanel()
+            memoryAssetID = asset.id
+            panel.title = asset.defaultDisplayTitle
+            panel.contentView = content
+            panel.makeKeyAndOrderFront(nil)
+            return true
+        }
+        guard let url = await preparePreviewURL(for: asset, repository: repository),
+              generation == previewGeneration else {
             return false
         }
-        currentItem = ClipboardQuickLookItem(url: url, title: asset.defaultDisplayTitle)
         guard let panel = QLPreviewPanel.shared() else { return false }
+        hideMemoryPreview()
+        currentItem = ClipboardQuickLookItem(url: url, title: asset.defaultDisplayTitle, assetID: asset.id)
         panel.dataSource = self
+        panel.hidesOnDeactivate = false
         panel.reloadData()
         if !panel.isVisible {
             panel.makeKeyAndOrderFront(nil)
@@ -304,19 +708,133 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
     }
 
     public func toggle(asset: WeaveAsset, repository: SQLiteAssetRepository) async -> Bool {
-        if let panel = QLPreviewPanel.shared(), panel.isVisible,
-           currentItem?.previewItemTitle == asset.defaultDisplayTitle {
+        guard !mistEnabled else { return false }
+        if usesMemoryPreview(asset: asset, repository: repository),
+           memoryAssetID == asset.id, memoryPanel?.isVisible == true {
+            previewGeneration &+= 1
+            hideMemoryPreview()
+            return true
+        }
+        if !usesMemoryPreview(asset: asset, repository: repository),
+           QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.isVisible,
+           currentItem?.assetID == asset.id {
+            previewGeneration &+= 1
             panel.orderOut(nil)
+            currentItem = nil
             return true
         }
         return await present(asset: asset, repository: repository)
     }
 
     public func cleanUpStagedFiles() {
-        for url in stagedFileURLs {
-            try? FileManager.default.removeItem(at: url)
+        do {
+            try purgeStagedFiles()
+        } catch {
+            Logger(subsystem: "com.willxue.pw.weavepivot", category: "Clipboard")
+                .error("Could not remove a staged clipboard preview")
         }
-        stagedFileURLs.removeAll()
+    }
+
+    func purgeStagedFiles() throws {
+        previewGeneration &+= 1
+        hideMemoryPreview()
+        if QLPreviewPanel.sharedPreviewPanelExists(), currentItem != nil {
+            QLPreviewPanel.shared()?.orderOut(nil)
+        }
+        currentItem = nil
+        var firstError: (any Error)?
+        var remaining: Set<URL> = []
+        for url in stagedFileURLs {
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile {
+                continue
+            } catch {
+                remaining.insert(url)
+                if firstError == nil { firstError = error }
+            }
+        }
+        stagedFileURLs = remaining
+        do {
+            try Self.purgeStagingDirectory(stagingDirectory)
+        } catch {
+            if firstError == nil { firstError = error }
+        }
+        if let firstError { throw firstError }
+    }
+
+    func purgeStagedFiles(matchingIDs ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        if let currentID = currentItem?.assetID, ids.contains(currentID) {
+            previewGeneration &+= 1
+            if QLPreviewPanel.sharedPreviewPanelExists() {
+                QLPreviewPanel.shared()?.orderOut(nil)
+            }
+            currentItem = nil
+        }
+        if let memID = memoryAssetID, ids.contains(memID) {
+            previewGeneration &+= 1
+            hideMemoryPreview()
+        }
+        let targetPrefixes = Set(ids.map(\.uuidString))
+        for url in stagedFileURLs {
+            let stem = url.deletingPathExtension().lastPathComponent
+            if targetPrefixes.contains(stem) {
+                try? FileManager.default.removeItem(at: url)
+                stagedFileURLs.remove(url)
+            }
+        }
+        try? Self.purgeStagingDirectory(stagingDirectory, matchingUUIDs: ids)
+    }
+
+    private func usesMemoryPreview(asset: WeaveAsset, repository: SQLiteAssetRepository) -> Bool {
+        repository.mode == .memoryOnly && !asset.payloadLocation.isExternalUserFile
+    }
+
+    func makeMemoryPreviewView(for asset: WeaveAsset, repository: SQLiteAssetRepository) async -> NSView? {
+        if let text = asset.readableText {
+            let scrollView = NSTextView.scrollableTextView()
+            guard let textView = scrollView.documentView as? NSTextView else { return nil }
+            textView.string = text
+            textView.isEditable = false
+            textView.textContainerInset = NSSize(width: 20, height: 16)
+            textView.font = .systemFont(ofSize: NSFont.systemFontSize)
+            return scrollView
+        }
+        guard asset.kind == .image,
+              case .managedBlob(let blobID, let ext) = asset.payloadLocation,
+              let data = try? await repository.readManagedBlob(id: blobID, fileExtension: ext),
+              let image = NSImage(data: data) else { return nil }
+        let view = NSImageView(image: image)
+        view.imageScaling = .scaleProportionallyUpOrDown
+        view.setAccessibilityLabel(asset.defaultDisplayTitle)
+        return view
+    }
+
+    private func makeMemoryPreviewPanel() -> ClipboardMemoryPreviewPanel {
+        let panel = ClipboardMemoryPreviewPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 420),
+            styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.center()
+        panel.dismissPreview = { [weak self] in
+            guard let self else { return }
+            self.previewGeneration &+= 1
+            self.hideMemoryPreview()
+        }
+        memoryPanel = panel
+        return panel
+    }
+
+    private func hideMemoryPreview() {
+        memoryPanel?.orderOut(nil)
+        memoryPanel?.contentView = nil
+        memoryPanel?.title = ""
+        memoryAssetID = nil
     }
 
     private func stageReadOnlyFile(data: Data, fileName: String) -> URL? {
@@ -326,13 +844,129 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
                 withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700]
             )
+            let directoryFD = open(stagingDirectory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard directoryFD >= 0 else { return nil }
+            defer { close(directoryFD) }
+
+            var dirInfo = stat()
+            guard fstat(directoryFD, &dirInfo) == 0,
+                  (dirInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+                  dirInfo.st_uid == getuid() else {
+                return nil
+            }
+            if (dirInfo.st_mode & 0o077) != 0 {
+                guard fchmod(directoryFD, mode_t(0o700)) == 0,
+                      fstat(directoryFD, &dirInfo) == 0,
+                      (dirInfo.st_mode & 0o077) == 0 else {
+                    return nil
+                }
+            }
+
+            var existingInfo = stat()
+            if fstatat(directoryFD, fileName, &existingInfo, AT_SYMLINK_NOFOLLOW) == 0 {
+                guard (existingInfo.st_mode & S_IFMT) == S_IFREG,
+                      existingInfo.st_uid == getuid(),
+                      existingInfo.st_nlink == 1 else {
+                    return nil
+                }
+            } else if errno != ENOENT {
+                return nil
+            }
+
+            let pending = "\(UUID().uuidString).pending"
+            let fd = openat(directoryFD, pending, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+            guard fd >= 0 else { return nil }
+            defer {
+                close(fd)
+                unlinkat(directoryFD, pending, 0)
+            }
+            try data.withUnsafeBytes { buffer in
+                guard let base = buffer.baseAddress else { return }
+                var offset = 0
+                while offset < buffer.count {
+                    let written = Darwin.write(fd, base.advanced(by: offset), buffer.count - offset)
+                    if written < 0 && errno == EINTR { continue }
+                    guard written > 0 else { throw ManagedBlobStoreError.posix(written == 0 ? EIO : errno) }
+                    offset += written
+                }
+            }
+            guard renameat(directoryFD, pending, directoryFD, fileName) == 0 else {
+                return nil
+            }
             let url = stagingDirectory.appendingPathComponent(fileName)
-            try data.write(to: url, options: .atomic)
             stagedFileURLs.insert(url)
             return url
         } catch {
             return nil
         }
+    }
+
+    private static func purgeStagingDirectory(_ directory: URL, matchingUUIDs: Set<UUID>? = nil) throws {
+        guard directory.isFileURL else { throw ManagedBlobStoreError.invalidRoot }
+        let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if fd < 0, errno == ENOENT { return }
+        guard fd >= 0 else { throw ManagedBlobStoreError.posix(errno) }
+        var dirInfo = stat()
+        guard fstat(fd, &dirInfo) == 0,
+              (dirInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              dirInfo.st_uid == getuid() else {
+            close(fd)
+            throw ManagedBlobStoreError.invalidRoot
+        }
+        if (dirInfo.st_mode & 0o077) != 0 {
+            guard fchmod(fd, mode_t(0o700)) == 0,
+                  fstat(fd, &dirInfo) == 0,
+                  (dirInfo.st_mode & 0o077) == 0 else {
+                close(fd)
+                throw ManagedBlobStoreError.invalidRoot
+            }
+        }
+        guard let entries = fdopendir(fd) else {
+            let error = errno
+            close(fd)
+            throw ManagedBlobStoreError.posix(error)
+        }
+        defer { closedir(entries) }
+
+        var failure: Int32?
+        while true {
+            errno = 0
+            guard let entry = readdir(entries) else {
+                if errno != 0 { failure = failure ?? errno }
+                break
+            }
+            let name = withUnsafePointer(to: entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) { String(cString: $0) }
+            }
+            guard name != ".", name != ".." else { continue }
+            let parts = name.split(separator: ".", maxSplits: 1)
+            guard parts.count == 2,
+                  let id = UUID(uuidString: String(parts[0])),
+                  id.uuidString == parts[0] else {
+                continue
+            }
+            if let matchingUUIDs, !matchingUUIDs.contains(id) {
+                continue
+            }
+            let ext = String(parts[1])
+            guard ext == "pending" || ManagedBlobStore.sanitizeExtension(ext) == ext else {
+                continue
+            }
+            var info = stat()
+            guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+                if errno != ENOENT { failure = failure ?? errno }
+                continue
+            }
+            guard (info.st_mode & S_IFMT) == S_IFREG,
+                  info.st_uid == getuid(),
+                  info.st_nlink == 1 else {
+                continue
+            }
+            if unlinkat(fd, name, 0) != 0, errno != ENOENT {
+                failure = failure ?? errno
+            }
+        }
+        if let failure { throw ManagedBlobStoreError.posix(failure) }
     }
 
     // MARK: - QLPreviewPanelDataSource

@@ -94,6 +94,24 @@ final class M5SignatureFeaturesTests: XCTestCase {
         await repo.close()
     }
 
+    func testMemoryRepositoryCannotUsePersistentThumbnailCache() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let png = try makeLargePNG(width: 12, height: 12)
+        let blobID = UUID()
+        let digest = try await repo.storeManagedBlob(id: blobID, data: png, fileExtension: "png")
+        let asset = try await repo.upsert(WeaveAsset(
+            kind: .image, scopes: [.clipboardHistory],
+            payloadLocation: .managedBlob(blobID: blobID, fileExtension: "png"),
+            contentFingerprint: digest, byteCount: Int64(png.count)
+        ))
+        let service = ThumbnailService(mode: .persistent(cacheDirectory: directory))
+        let rendered = await service.thumbnailData(for: asset, repository: repo)
+        XCTAssertNotNil(rendered)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+    }
+
     func testAssetContextDetectorHandlesHexColorsJSONAndURLs() {
         let hex3 = AssetContextDetector.detect(in: "#0f8")
         guard case .hexColor(let normalized3, let rgba3) = hex3 else {

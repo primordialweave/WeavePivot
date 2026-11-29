@@ -1,0 +1,105 @@
+# Confirmed native Release observations, filtered to synthetic fixtures. Times in labels are relative UI text.
+MT-01/02 TextEdit ⌘A/⌘C → ⇧⌘D → 剪贴板；来源、文本编辑; RTF / 25 字·1行=True
+MT-02/Return-shift=False textMatch true RTF true bold true blue true link true
+MT-02/TextEdit-paste-recopy-shift=False textMatch true RTF true bold true blue true link true
+MT-02/Return-shift=True textMatch true RTF false bold false blue false link false
+MT-02/TextEdit-paste-recopy-shift=True textMatch true RTF true bold true blue true link false
+MT-04-paused [('', '已暂停'), ('恢复', ''), ('恢复', '')]
+MT-04-resume-no-backfill [(0,)]
+MT-05-#2E7D6B [('HEX', ''), ('RGB', ''), ('HSL', ''), ('SwiftUI', ''), ('CSS', ''), ('', '大小、7 B · 7 字 · 1 行')]
+MT-05-rgba(46, 125, 107, 0.8) [('HEX', ''), ('RGB', ''), ('HSL', ''), ('SwiftUI', ''), ('CSS', ''), ('', '大小、23 B · 23 字 · 1 行')]
+MT-05-Line one [('', '大小、17 B · 17 字 · 2 行')]
+MT-13-zs ['织枢剪贴板 QA 4280 — Bold Link、⌘1、文本 · 460 B · 12 分钟前', '织枢剪贴板 QA 4280 — Bold Link、⌘2、文本 · 570 B · 12 分钟前']
+MT-13-zhishu ['织枢剪贴板 QA 4280 — Bold Link、⌘1、文本 · 460 B · 12 分钟前', '织枢剪贴板 QA 4280 — Bold Link、⌘2、文本 · 570 B · 12 分钟前']
+MT-13-valid-regex ['#2E7D6B、⌘1、文本 · 7 B · 10 分钟前']
+MT-13-invalid-regex []
+MT-05-image [('', '大小、640 × 180 · PNG · 12.4 KB')]
+MT-21-mask [('雾隐遮罩', ''), ('雾隐遮罩', ''), ('', '大小、19 B · 11 字 · 1 行')]
+MT-21-search-织枢剪贴板 0
+MT-21-search-zhishu 0
+MT-21-search-4280 0
+MT-22-FIFO-real expected 第一项 equal true change 45
+MT-22-FIFO-real expected 第二项 equal true change 46
+MT-22-FIFO-real expected 第三项 equal true change 47
+MT-19-ABC-zs ['AXStaticText||||织枢剪贴板 QA 4280 — Bold Link|||@596,70,146,104', 'AXStaticText||||织枢剪贴板 QA 4280 — Bold Link|||@770,70,146,104', 'AXTextField||||zs||筛选金纬（文本、图中文字、来源）…|@574,224,307,19', 'AXUnknown|||2||||@889,224,20,19']
+MT-19-ABC-after-zs ['AXStaticText||||team@example.com|||@525,79,115,20', 'AXTextField||||||筛选金纬（文本、图中文字、来源）…|@574,224,322,19', 'AXUnknown|||17||||@904,224,26,19']
+MT-19-ABC-team ['AXStaticText||||team@example.com|||@682,70,146,104', 'AXTextField||||team||筛选金纬（文本、图中文字、来源）…|@574,224,307,19', 'AXUnknown|||1||||@889,224,20,19']
+MT-19-ABC-after-team closed
+MT-19-ABC-cmd1 expected team@example.com equal true change 48
+MT-19-ABC-4280 ['AXStaticText||||织枢剪贴板 QA 4280 — Bold Link|||@508,69,146,104', 'AXStaticText||||织枢剪贴板 QA 4280 — Bold Link|||@682,70,146,104', 'AXTextField||||4280||筛选金纬（文本、图中文字、来源）…|@574,224,307,19', 'AXUnknown|||5||||@889,224,20,19']
+MT-19-ABC-after-4280 closed
+MT-11-按换行合并 True
+MT-11-按逗号合并 True
+MT-11-按空格合并 True
+MT-11-自定义分隔符… True
+MT-11-scope [('team@example.com', 3), ('# QA **Bold**', 3), ('QA blue TEXT', 3)]
+MT-10-trusted {'pasteboard': 'expected QA blue TEXT equal true change 60', 'hubStillFront': True, 'receiverChanged': False, 'targetTextInReceiver': False}
+MT-15-x100-real {'receiverGotMouse': 0, 'weft': 'AXWindow|AXSystemDialog||||||@536,309,440,320\nAXWindow|AXSystemDialog||||||@0,32,1512,208\nAXWindow|AXSystemDialog||||||@462,0,588,310\nAXWindow|AXStandardWindow|织枢|织枢||||@66,48,1380,840'}
+MT-15-control-closed 1
+MT-17-single expected QA blue TEXT equal true change 61
+MT-17-option expected QA blue TEXT equal true change 62
+MT-17-space-passive {'receiverSpace': 1, 'windows': 'AXWindow|AXSystemDialog||||||@0,32,1512,208 / AXWindow|AXSystemDialog||||||@462,0,588,310 / AXWindow|AXStandardWindow|织枢|织枢||||@66,48,1380,840'}
+MT-18-text-drop {'changed': True, 'payload': True}
+MT-09-quicklook-open AXWindow|AXSystemDialog||||||@462,0,588,310 / AXWindow|Quick Look|快速查看|||||@348,67,816,803 / AXWindow|AXStandardWindow|织枢|织枢||||@66,48,1380,840
+MT-09-quicklook-closed AXWindow|AXSystemDialog||||||@462,0,588,310 / AXWindow|AXStandardWindow|织枢|织枢||||@66,48,1380,840
+MT-09-delete ([(0,)], True)
+MT-25-region-end {'imageCountDelta': 2, 'scopes': [(1,), (2,)], 'board': '["public.png", "Apple PNG pasteboard type", "public.tiff", "NeXT TIFF v4.0 pasteboard type"]', 'windows': 'AXWindow|AXSystemDialog||||||@462,0,588,310 / AXWindow|AXStandardWindow|织枢|织枢||||@66,48,1380,840'}
+MT-14-mode 全天候低频缓流
+MT-14-mode 纯黑隐匿
+MT-14-mode 微金触光
+MT-05-copy-HEX True
+MT-05-copy-RGB True
+MT-05-copy-HSL True
+MT-05-copy-SwiftUI True
+MT-05-copy-CSS True
+MT-14-TextEdit-full {'frontBefore': True, 'frontAfter': True, 'AXFullScreen': 'true', 'weftVisible': True, 'window': '0,33,1512,949'}
+MT-12-release-restart ['测试库只读提示、⌘1、文本 · 19 B · 29 分钟前、#ops、#prod']
+MT-24-memory-before-exit ['QA-Memory-Only-8842、⌘1、文本 · 19 B · 刚刚']
+MT-24-memory-after-restart []
+MT-24-disk-scan {'files': 10, 'match': False}
+MT-12-sidebar-filter ['测试库只读提示、⌘1、文本 · 19 B · 30 分钟前、#ops、#prod']
+MT-11-actual-label ['织流', '合并复制', 'desk.action.sendToFlow']
+MT-11-flow-page [('快捷预设', ''), ('', '3 项已选中'), ('快捷预设', ''), ('预设 1：截图识字与断行清洗', ''), ('预设 2：图片批量转换', ''), ('预设 3：选中素材打包归档', '')]
+MT-03-image-on-board ["public.png", "Apple PNG pasteboard type", "public.tiff", "NeXT TIFF v4.0 pasteboard type"]
+MT-23-correct-rule-existing-row-unchanged True
+MT-25-system-after {'matches': 1, 'pixels': (426, 182), 'sourceUnchanged': True}
+MT-07-create [('QA 常用片段 001', 1)]
+MT-07-edit [('QA 编辑后 002', 1)]
+MT-07-undo [('QA 常用片段 001',)]
+MT-07-saveAs [('QA 常用片段 001', 1), ('QA 副本 003', 1)]
+MT-15 actual Release screenshot 3024x416 @2x. Panel point (100,75) RGBA (0, 0, 0, 0)
+MT-25 ⇧⌘4 watch (426, 182) SHA256 8ddd6d9ce27b73a53bfd32c61155091bb9dfd1f0d2672950184e97a8cfb4ff0c
+MT-25 ⇧⌘4 after (426, 182) SHA256 ab8e65c4635e509101411b089d3f4614f7fb19e07c08ebaf8fe851352533bed1
+MT-18-text-drop {'changed': True, 'payload': True}
+MT-09-file-captured [('file', 'com.apple.finder')]
+MT-08-live {'action': '清除 Markdown 标记', 'expectedResult': True, 'feedback': True}
+MT-08-menu-plain-JSON-hidden True
+MT-08-live {'action': '全部大写', 'expectedResult': True, 'feedback': True}
+MT-08-live {'action': '全部小写', 'expectedResult': True, 'feedback': True}
+MT-08-live {'action': '转为驼峰 camelCase', 'expectedResult': True, 'feedback': True}
+MT-08-live {'action': 'Base64 编码', 'expectedResult': True, 'feedback': True}
+MT-08-live {'action': 'Base64 解码', 'expectedResult': True, 'feedback': True}
+MT-08-live {'action': 'URL 编码', 'expectedResult': True, 'feedback': True}
+MT-08-live {'action': 'URL 解码', 'expectedResult': True, 'feedback': True}
+MT-08-live {'action': '美化 JSON', 'expectedResult': True, 'feedback': True}
+MT-08-live {'action': '压缩 JSON', 'expectedResult': True, 'feedback': True}
+MT-19-return-check {'key': 36, 'modifiers': '', 'payload': True, 'collapsed': True, 'focusBack': True}
+MT-19-return-check {'key': 36, 'modifiers': 's', 'payload': True, 'collapsed': True, 'focusBack': True}
+MT-19-return-check {'key': 18, 'modifiers': 'c', 'payload': True, 'collapsed': True, 'focusBack': True}
+MT-19-badge {'n': 1, 'query': 'rank', 'badge': 'QA RANK 4', 'actual': 'QA RANK 4', 'closed': True, 'externalFocus': True}
+MT-19-badge {'n': 2, 'query': 'rank', 'badge': 'QA RANK 3', 'actual': 'QA RANK 3', 'closed': True, 'externalFocus': True}
+MT-19-badge {'n': 3, 'query': 'rank', 'badge': 'QA RANK 1', 'actual': 'QA RANK 1', 'closed': True, 'externalFocus': True}
+MT-19-badge {'n': 4, 'query': 'rank', 'badge': 'QA RANK 6', 'actual': 'QA RANK 6', 'closed': True, 'externalFocus': True}
+MT-19-badge {'n': 5, 'query': 'rank', 'badge': 'QA RANK 2', 'actual': 'QA RANK 2', 'closed': True, 'externalFocus': True}
+MT-19-badge {'n': 6, 'query': 'rank', 'badge': 'QA RANK 8', 'actual': 'QA RANK 8', 'closed': True, 'externalFocus': True}
+MT-19-badge {'n': 7, 'query': 'rank', 'badge': 'QA RANK 9', 'actual': 'QA RANK 9', 'closed': True, 'externalFocus': True}
+MT-19-badge {'n': 8, 'query': 'rank', 'badge': 'QA RANK 5', 'actual': 'QA RANK 5', 'closed': True, 'externalFocus': True}
+MT-19-badge {'n': 9, 'query': 'rank', 'badge': None, 'actual': 'QA RANK 7', 'closed': True, 'externalFocus': True}
+MT-19-OCR-image True
+MT-20-filtered-rightclick []
+MT-25 watch 426x182, 5751 bytes, equals new scoped screenshot blob byte-for-byte; 1 dual-scope record.
+MT-23 sandbox visible UI: fake sk sample=已拦截, RSA header=已拦截, QA ordinary=安全放行.
+MT-12 persisted alias=测试库只读提示; tags=[ops,prod]; is_pinned=1.
+MT-06 release OCR indexed text for the synthetic 640x180 image: 测试标题4280.
+MT-03 TextEdit reported an RTFD conversion on closing its synthetic RTF after image paste.
+Cleanup: original pasteboard representations and bytes equal=true; original input source and foreground=true; regular WeavePivot count=1; open files under test profile=false.

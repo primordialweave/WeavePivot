@@ -8,7 +8,19 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DERIVED_DATA="${DERIVED_DATA:-$ROOT_DIR/.build/m0/ReleaseDerivedData}"
 APP_PATH="$DERIVED_DATA/Build/Products/Release/WeavePivot.app"
-ZIP_PATH="${ZIP_PATH:-$ROOT_DIR/.build/m0/WeavePivot-Release.zip}"
+DISTRIBUTION="${DISTRIBUTION:-0}"
+if [[ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]]; then
+  DISTRIBUTION=1
+fi
+if [[ "$DISTRIBUTION" == "1" ]]; then
+  if [[ "${CREATE_ZIP:-0}" != "1" || -z "${DEVELOPER_ID_SIGNING_IDENTITY:-}" || -z "${NOTARY_KEYCHAIN_PROFILE:-}" ]]; then
+    echo "Production packaging requires CREATE_ZIP=1, DEVELOPER_ID_SIGNING_IDENTITY and NOTARY_KEYCHAIN_PROFILE" >&2
+    exit 1
+  fi
+  ZIP_PATH="${ZIP_PATH:-$ROOT_DIR/.build/m0/WeavePivot-Release.zip}"
+else
+  ZIP_PATH="${ZIP_PATH:-$ROOT_DIR/.build/m0/WeavePivot-Local.zip}"
+fi
 
 echo "[1/4] Building Release Universal Binary (arm64 + x86_64, macOS 26.0+)..."
 xcodebuild \
@@ -22,18 +34,38 @@ xcodebuild \
   build
 
 echo "[2/4] Verifying Universal architectures, Version, Hardened Runtime & minimum OS..."
-lipo -info "$APP_PATH/Contents/MacOS/WeavePivot"
-otool -l "$APP_PATH/Contents/MacOS/WeavePivot" | grep -E "cmd LC_BUILD_VERSION|minos" | head -n 6
+APP_BINARY="$APP_PATH/Contents/MacOS/WeavePivot"
+architectures="$(lipo -archs "$APP_BINARY")"
+if [[ " $architectures " != *" arm64 "* || " $architectures " != *" x86_64 "* ]]; then
+  echo "Error: expected arm64 and x86_64 slices, found $architectures" >&2
+  exit 1
+fi
+for arch in arm64 x86_64; do
+  minos="$(xcrun vtool -arch "$arch" -show-build "$APP_BINARY" | awk '$1 == "minos" { print $2 }')"
+  if [[ "$minos" != "26.0" ]]; then
+    echo "Error: unexpected minimum macOS version $minos for $arch" >&2
+    exit 1
+  fi
+done
 APP_VERSION="$(plutil -extract CFBundleShortVersionString raw "$APP_PATH/Contents/Info.plist")"
 APP_LSUI="$(plutil -extract LSUIElement raw "$APP_PATH/Contents/Info.plist")"
-if [[ "$APP_VERSION" != "1.0.0" || "$APP_LSUI" != "true" ]]; then
-  echo "Error: Unexpected Info.plist version=$APP_VERSION LSUIElement=$APP_LSUI" >&2
+EXPECTED_VERSION="${EXPECTED_VERSION:-$APP_VERSION}"
+if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$APP_VERSION" != "$EXPECTED_VERSION" || "$APP_LSUI" != "true" ]]; then
+  echo "Error: Unexpected Info.plist version=$APP_VERSION expected=$EXPECTED_VERSION LSUIElement=$APP_LSUI" >&2
   exit 1
 fi
 
 if [[ -n "${DEVELOPER_ID_SIGNING_IDENTITY:-}" ]]; then
-  echo "[3/4] Re-signing with Developer ID + Hardened Runtime..."
-  codesign --force --deep --options runtime --timestamp \
+  echo "[3/4] Re-signing inside-out with Developer ID + Hardened Runtime..."
+  for nested_dir in "$APP_PATH/Contents/Frameworks" "$APP_PATH/Contents/PlugIns" "$APP_PATH/Contents/XPCServices"; do
+    if [[ -d "$nested_dir" ]]; then
+      while IFS= read -r -d '' nested_item; do
+        codesign --force --options runtime --timestamp \
+          --sign "$DEVELOPER_ID_SIGNING_IDENTITY" "$nested_item"
+      done < <(find "$nested_dir" -depth \( -name "*.dylib" -o -name "*.framework" -o -name "*.xpc" -o -name "*.appex" \) -print0)
+    fi
+  done
+  codesign --force --options runtime --timestamp \
     --sign "$DEVELOPER_ID_SIGNING_IDENTITY" "$APP_PATH"
 fi
 
@@ -43,25 +75,50 @@ if ! grep -qE "flags=0x1000[02]\([^)]*runtime" <<< "$CODESIGN_INFO"; then
   echo "Error: Release bundle does not enable Hardened Runtime" >&2
   exit 1
 fi
-RELEASE_ENTS="$(codesign -d --entitlements - --xml "$APP_PATH" 2>/dev/null || true)"
+if [[ "$DISTRIBUTION" == "1" ]] &&
+   { ! grep -qE '^Authority=Developer ID Application: ' <<< "$CODESIGN_INFO" ||
+     ! grep -qE '^TeamIdentifier=[A-Z0-9]{10}$' <<< "$CODESIGN_INFO"; }; then
+  echo "Error: production packaging requires a Developer ID Application signature and team" >&2
+  exit 1
+fi
+RELEASE_ENTS="$(codesign -d --entitlements - --xml "$APP_PATH" 2>/dev/null)"
 if grep -q "com.apple.security.get-task-allow" <<< "$RELEASE_ENTS"; then
   echo "Error: Release bundle unexpectedly contains get-task-allow entitlement" >&2
   exit 1
 fi
 
 if [[ "${CREATE_ZIP:-0}" == "1" ]]; then
-  echo "[4/4] Packaging distribution archive..."
-  rm -f "$ZIP_PATH" "$ZIP_PATH.sha256"
-  ditto -c -k --keepParent "$APP_PATH" "$ZIP_PATH"
-  shasum -a 256 "$ZIP_PATH" > "$ZIP_PATH.sha256"
-  echo "Created: $ZIP_PATH (SHA-256 recorded at $ZIP_PATH.sha256)"
+  echo "[4/4] Packaging archive..."
+  zip_directory="$(dirname "$ZIP_PATH")"
+  mkdir -p "$zip_directory"
+  staging="$(mktemp -d "$zip_directory/.weavepivot-package.XXXXXXXX")"
+  trap 'rm -rf -- "$staging"' EXIT
 
-  if [[ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]]; then
-    echo "Submitting to Apple Notary Service with profile '$NOTARY_KEYCHAIN_PROFILE'..."
-    xcrun notarytool submit "$ZIP_PATH" --keychain-profile "$NOTARY_KEYCHAIN_PROFILE" --wait
+  if [[ "$DISTRIBUTION" == "1" ]]; then
+    submission="$staging/submission.zip"
+    ditto -c -k --keepParent "$APP_PATH" "$submission"
+    notary_result="$(xcrun notarytool submit "$submission" --keychain-profile "$NOTARY_KEYCHAIN_PROFILE" --wait --output-format json)"
+    notary_status="$(printf '%s' "$notary_result" | plutil -extract status raw -o - -)"
+    if [[ "$notary_status" != "Accepted" ]]; then
+      echo "Error: notarization status $notary_status" >&2
+      exit 1
+    fi
     xcrun stapler staple "$APP_PATH"
-    spctl --assess --type execute --verbose=2 "$APP_PATH"
   fi
+
+  ditto -c -k --keepParent "$APP_PATH" "$staging/final.zip"
+  ditto -x -k "$staging/final.zip" "$staging/extracted"
+  packaged_app="$staging/extracted/WeavePivot.app"
+  codesign --verify --deep --strict --verbose=2 "$packaged_app"
+  if [[ "$DISTRIBUTION" == "1" ]]; then
+    xcrun stapler validate "$packaged_app"
+    spctl --assess --type execute --verbose=2 "$packaged_app"
+  fi
+  checksum="$(shasum -a 256 < "$staging/final.zip" | awk '{ print $1 }')"
+  printf '%s  %s\n' "$checksum" "$(basename "$ZIP_PATH")" > "$staging/final.zip.sha256"
+  mv -f -- "$staging/final.zip" "$ZIP_PATH"
+  mv -f -- "$staging/final.zip.sha256" "$ZIP_PATH.sha256"
+  echo "Created: $ZIP_PATH (SHA-256 recorded at $ZIP_PATH.sha256)"
 fi
 
 echo "Release verification complete: $APP_PATH"

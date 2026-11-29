@@ -1,0 +1,48 @@
+{
+  "checks": [
+    {
+      "case": "MT-14 black optical seam inside notch at top three physical rows",
+      "passed": true,
+      "black": 408,
+      "sampled": 408
+    },
+    {
+      "case": "notch peak flash differs from static edge",
+      "passed": true,
+      "changed": 10364
+    },
+    {
+      "case": "notch reduce motion suppresses flash",
+      "passed": true,
+      "changed": 0
+    },
+    {
+      "case": "notch hidden mode removes visible edge",
+      "passed": true,
+      "changed": 1004
+    },
+    {
+      "case": "external peak flash differs from static edge",
+      "passed": true,
+      "changed": 8615
+    },
+    {
+      "case": "external reduce motion suppresses flash",
+      "passed": true,
+      "changed": 0
+    },
+    {
+      "case": "external hidden mode removes visible edge",
+      "passed": true,
+      "changed": 1026
+    },
+    {
+      "case": "MT-26 detached body interior alpha in normal and reduced transparency",
+      "passed": true,
+      "normal": 234,
+      "opaque": 255
+    }
+  ],
+  "passed": 8,
+  "total": 8
+}

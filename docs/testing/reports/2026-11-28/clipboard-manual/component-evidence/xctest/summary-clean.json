@@ -1,0 +1,18 @@
+{
+  "totalTestCount": 40,
+  "passedTests": 40,
+  "failedTests": 0,
+  "skippedTests": 0,
+  "expectedFailures": 0,
+  "result": "Passed",
+  "runtimeWarnings": [],
+  "testSuites": {
+    "StorageAndClipboardTests": 21,
+    "IslandStageTests": 17,
+    "DesignSystemComponentsTests": 1,
+    "M5SignatureFeaturesTests": 1
+  },
+  "osBuild": "27.2.1 (26B131)",
+  "gitHEAD": "7f74df5c227369202a0995d12401511e8c81adbc",
+  "hardware": "Mac16,8, Apple M4 Pro, 24 GiB"
+}
