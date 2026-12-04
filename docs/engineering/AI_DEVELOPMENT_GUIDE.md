@@ -11,8 +11,8 @@
 1. 根目录 [AGENTS.md](../../AGENTS.md) 与 [HANDOFF.MD](../../HANDOFF.MD)（了解行为红线与历史踩坑记录）
 2. [DECISIONS.md](../decisions/DECISIONS.md)（掌握已冻结的 ADR-001～021 核心决策）
 3. [PRODUCT_VISION.md](../product/PRODUCT_VISION.md) → [FEATURE_MATRIX.md](../product/FEATURE_MATRIX.md) → [PRD.md](../product/PRD.md)
-4. [DESIGN_SYSTEM.md](../design/DESIGN_SYSTEM.md) → [INTERACTION_SPEC.md](../design/INTERACTION_SPEC.md) → [WEAVE_ISLAND_SPEC.md](../design/WEAVE_ISLAND_SPEC.md) → [ASSET_INVENTORY.md](../design/ASSET_INVENTORY.md)
-5. [ARCHITECTURE.md](ARCHITECTURE.md) → [REPOSITORY_STRUCTURE.md](REPOSITORY_STRUCTURE.md) → [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) → [TEST_PLAN.md](TEST_PLAN.md)
+4. [DESIGN_SYSTEM.md](../design/DESIGN_SYSTEM.md) → [JADE_UI_STANDARD.md](../design/JADE_UI_STANDARD.md) → [MOTION_STANDARD.md](../design/MOTION_STANDARD.md) → [INTERACTION_SPEC.md](../design/INTERACTION_SPEC.md) → [WEAVE_ISLAND_SPEC.md](../design/WEAVE_ISLAND_SPEC.md) → [ASSET_INVENTORY.md](../design/ASSET_INVENTORY.md)
+5. [ARCHITECTURE.md](ARCHITECTURE.md) → [SWIFT_BACKEND_STANDARD.md](SWIFT_BACKEND_STANDARD.md) → [REPOSITORY_STRUCTURE.md](REPOSITORY_STRUCTURE.md) → [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) → [TEST_PLAN.md](TEST_PLAN.md) → [TESTING_AND_L10N_STANDARD.md](TESTING_AND_L10N_STANDARD.md)
 
 ---
 
@@ -42,6 +42,7 @@
 8. **零隐私入日志**：任何 `Logger`、`print`、测试报告或错误信息严禁输出用户剪贴板文本、图像内容、OCR 文本或带个人身份的完整路径。
 9. **零捆绑字体文件**：界面统一使用系统 PingFang SC / SF Pro / SF Mono；品牌字标仅加载已转曲矢量 SVG/PNG。
 10. **测试构建隔离**：普通开发包与测试宿主构建须隔离 `DerivedData`，严禁携带测试注入权限发布。
+11. **全栈工程标准机检红线（31 条规则）**：编写任何 Swift 代码前必查 [JADE_UI_STANDARD.md](../design/JADE_UI_STANDARD.md)、[MOTION_STANDARD.md](../design/MOTION_STANDARD.md)、[SWIFT_BACKEND_STANDARD.md](SWIFT_BACKEND_STANDARD.md) 与 [TESTING_AND_L10N_STANDARD.md](TESTING_AND_L10N_STANDARD.md)；交付前必须运行 `python3 scripts/check-engineering-standards.py` 并通过 `xcodebuild test` 内置合规单测（0 违规）。
 
 ---
 

@@ -17,7 +17,8 @@ WeavePivot/ (仓库根目录)
 │   └── package-release.sh                # Universal (arm64+x86_64) Hardened Release 构建/签名/公证脚本
 ├── WeavePivot.xcodeproj/                 # 根原生 Xcode 工程（macOS 26.0+ / Swift 6）
 ├── WeavePivot/                           # 正式生产应用源码根（118 份 Swift 源文件）
-│   ├── App/                              # 应用组合根、菜单栏、主窗/设置/青玉组件图鉴与冒烟底座（22 files）
+│   ├── App/                              # 应用组合根、菜单栏、主窗、青玉组件图鉴与冒烟底座
+│   │   └── Settings/                     # 8 分区模块化设置界面与声明式插件设置渲染宿主（7 files，ADR-022）
 │   ├── WeavePluginKit/                   # 纯插件契约层（零内核/具体插件依赖：清单、协议、Asset/Flow 模型）
 │   ├── WeaveKernel/                      # 织枢微内核宿主（不含具体工具业务）
 │   │   ├── StageHosts/                   # 织岛舞台、金纬（Weave Weft）悬带、游离织囊、贴屏浮窗与飞线（13 files）
@@ -56,7 +57,7 @@ WeavePivot/ (仓库根目录)
 │   ├── assets/{branding,icons,patterns,textures,backgrounds}/
 │   ├── prototypes/{island,desk,clipboard,capture,settings,flow,components}/
 │   └── sources/{branding,icons,patterns,textures,prototypes}/
-├── docs/                                 # 全中文产品、设计、微内核架构、决策（ADR-001~021）与测试证据库
+├── docs/                                 # 全中文产品、设计、微内核架构、决策（ADR-001~022）、插件开发规范（PLUGIN_DEV_GUIDE.md）与测试证据库
 │   ├── decisions/
 │   ├── product/
 │   ├── design/

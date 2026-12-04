@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSCalendarsUsageDescription</key>
+	<string>WeavePivot reads your local calendar events on-device only when you enable the Calendar widget on Weave Island. Calendar data is never uploaded or modified.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>WeavePivot reads your local calendar events on-device only when you enable the Calendar widget on Weave Island. Calendar data is never uploaded or modified.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>WeavePivot sends local playback commands to Apple Music or Spotify only when you click playback controls inside the Now Playing widget on Weave Island. Playback data stays 100% on-device.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.willxue.pw.weavepivot.deeplink</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>weavepivot</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

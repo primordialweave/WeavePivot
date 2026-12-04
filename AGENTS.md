@@ -11,14 +11,14 @@
 ---
 
 ## 2. 开工前必读文档顺序（Required Reading Order）
-1. `docs/decisions/DECISIONS.md`（最高决策基准 ADR-001～021）
+1. `docs/decisions/DECISIONS.md`（最高决策基准 ADR-001～022）
 2. `docs/product/PRODUCT_VISION.md`
 3. `docs/product/FEATURE_MATRIX.md`
 4. `docs/product/PRD.md`
-5. `docs/design/DESIGN_SYSTEM.md`
+5. `docs/design/DESIGN_SYSTEM.md`、`docs/design/JADE_UI_STANDARD.md` 与 `docs/design/MOTION_STANDARD.md`（青玉组件、五层表面层级、控件限宽与动效/渲染性能强制标准）
 6. `docs/design/INTERACTION_SPEC.md`
 7. `docs/design/WEAVE_ISLAND_SPEC.md`
-8. `docs/engineering/ARCHITECTURE.md` 与 `HANDOFF.MD`
+8. `docs/engineering/ARCHITECTURE.md`、`docs/engineering/SWIFT_BACKEND_STANDARD.md`、`docs/engineering/TESTING_AND_L10N_STANDARD.md` 与 `HANDOFF.MD`
 
 脚手架与目录调整前必读 `docs/engineering/REPOSITORY_STRUCTURE.md`；UI 与资产接入前必读 `docs/design/ASSET_GUIDELINES.md` 与 `docs/design/ASSET_INVENTORY.md`；里程碑推进必读 `docs/engineering/EXECUTION_CHECKLIST.md` 与 `docs/engineering/TEST_PLAN.md`。严禁虚构不存在的文档内容。
 
@@ -31,13 +31,18 @@
 - **原文件非破坏性保护**：严格区分织枢自有受管缓存与外部用户文件引用；任何删除、移除或一键清空操作**绝不删除或损坏用户的外部原始文件**。
 - **绝对工程诚实**：严禁内置密钥、严禁伪造测试结果、严禁用 AI 生成概念图冒充真实运行截图、严禁在无 macOS/Xcode 实机验证时宣称原生编译或硬件验证已通过。
 - **最小依赖与零静默后台**：未经书面论证与隐私评估并写入 `DECISIONS.md`，严禁引入第三方依赖、外部联网服务、常驻后台守护进程、开机自启项或遥测 SDK。
-- **模块化与多语言无障碍**：优先编写零 UI 依赖的纯状态机与协议化服务，杜绝臃肿单体视图；所有界面文案通过 `Localizable.xcstrings` 支持简中与英文；标准操作使用 SF Symbols（配合 8 枚织枢专属模板图标）。
+- **模块化与多语言无障碍**：优先编写零 UI 依赖的纯状态机与协议化服务，杜绝臃肿单体视图；所有界面文案通过 `Localizable.xcstrings` 支持简中与英文；生产界面图标统一采用原生液态青玉动态图标体系（`JadeIconName` / `JadeIcon` / `JadeGlyph`，见 `JUI-07` 与 `JUI-15`；旧 `WeaveIcons.swift` 仅保留冻结的 AppKit 菜单/画廊兼容边界）。
 
 ---
 
 ## 4. 视觉与交互保真纪律（UX & Liquid Glass Fidelity）
 - 早期立项综合概念图（已于 2026-11-29 自工作树归档至 Git 历史）中的旧参数早已作废，严禁沿用任何已被 V2.0/V3 修正的旧参数（如严禁用 `#27E684` 荧光绿，默认区域截图热键为 `⇧⌘6` 而非系统占用的 `⇧⌘5`）。
 - **Liquid Glass 分层铁律（ADR-015）**：`glassEffect` / `GlassEffectContainer` / `NSGlassEffectView` 仅用于悬浮导航栏、筛选胶囊、批量操作浮岛与瞬态展开面板；织岛贴合物理刘海的静默态必须保持 `#000000` 纯光学黑，密集素材卡片画布保持清晰实底（禁止玻璃叠玻璃）；无刘海屏幕必须提供顶部胶囊降级。
+- **全栈工程标准自动化门禁（32 条机检规则）**：
+  - **UI 与表面层级（`docs/design/JADE_UI_STANDARD.md`）**：业务视图严禁回退系统原生 `Divider()` / `ProgressView()` / `DisclosureGroup` / `Picker` / `Slider` / `.alert` / `.help` / `Image(systemName:)` / 无 `.jadeSwitch`/`.jadeCheckbox` 的 `Toggle`；严格遵守 `L0 物理刘海 → L1 .floatingGlass → L2 .shell(20–22, 推荐 21) → L3 .card(15–18) → L4 .inset(9–15)` 嵌套规则；宽容器内 `JadeDropdown` 与 `JadeSegmentedControl` 必须显式限宽；业务分隔线一律使用默认玉雕 `.filigree` `JadeDivider()`。
+  - **缺图必生铁律（`JUI-15`）**：任何新工具、操作按钮或功能入口若 `JadeIconName` 中缺少语义准确匹配的图标，**必须通过项目技能 `.agents/skills/jade-icons` 设计生成新的专属液态青玉动态图标并跑过 `verify_jade_icons.sh` 图鉴与居中验收**；严禁随手借用语义无关的已有图标凑数，也严禁在同一工具栏/功能枚举中重复复用同一图标。
+  - **内核/动效/测试/双语（`SWIFT_BACKEND_STANDARD.md` / `MOTION_STANDARD.md` / `TESTING_AND_L10N_STANDARD.md`）**：`WeavePluginKit` 与非 `StageHosts` 内核零 UI 导入、严禁新增跨插件耦合、零未审批联网/私有 API/`print()`、严禁 `Canvas(rendersAsynchronously: true)` / `TimelineView` / 空闲 `Timer` / 业务层 `.repeatForever`、测试禁触碰 `NSPasteboard.general` 与裸 `NSWindow.close()`、`Localizable.xcstrings` 中英双语 100% 齐备且零悬空 key。
+  - **强制验收命令**：任何代码改动交付前必须通过 `python3 scripts/check-engineering-standards.py`（32 条全检，0 违规）与 `xcodebuild test` 内置合规单测。
 - 一切动效必须可打断，并完整适配系统「减少动态效果（Reduce Motion）」与「降低透明度（Reduce Transparency）」。
 
 ---
