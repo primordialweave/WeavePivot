@@ -1,0 +1,84 @@
+Window: "活动监视器", App: 活动监视器.
+0 标准窗口 活动监视器 – 所有进程, Secondary Actions: Raise
+	1 滚动区
+		2 外框 Processes
+			3 row (selectable)
+				4 文本栏 (settable) WeavePivot
+				5 文本栏 (settable) 0.1
+				6 文本栏 (settable) 8.60
+				7 文本栏 (settable) 13
+				8 文本栏 (settable) 9
+				9 文本栏 (settable) Apple
+				10 文本栏 (settable) 0.0
+				11 文本栏 (settable) 0.45
+				12 文本栏 (settable) 23960
+				13 文本栏 (settable) willxue
+			14 row (selectable)
+				15 文本栏 (settable) 自动填充 (WeavePivot)
+				16 文本栏 (settable) 0.0
+				17 文本栏 (settable) 0.26
+				18 文本栏 (settable) 3
+				19 文本栏 (settable) 0
+				20 文本栏 (settable) Apple
+				21 文本栏 (settable) 0.0
+				22 文本栏 (settable) 0.00
+				23 文本栏 (settable) 25163
+				24 文本栏 (settable) willxue
+			25 row (selectable)
+				26 文本栏 (settable) ThemeWidgetControlViewService (WeavePivot)
+				27 文本栏 (settable) 0.0
+				28 文本栏 (settable) 0.29
+				29 文本栏 (settable) 3
+				30 文本栏 (settable) 0
+				31 文本栏 (settable) Apple
+				32 文本栏 (settable) 0.0
+				33 文本栏 (settable) 0.00
+				34 文本栏 (settable) 23986
+				35 文本栏 (settable) willxue
+			36 栏 (selectable) Command
+			37 栏 (selectable) CPUUsage
+			38 栏 (selectable) CPUTime
+			39 栏 (selectable) Threads
+			40 栏 (selectable) IdleWakeUps
+			41 栏 (selectable) Architecture
+			42 栏 (selectable) GPUUsage
+			43 栏 (selectable) GPUTime
+			44 栏 (selectable) PID
+			45 栏 (selectable) UID
+			46 container
+				47 排序按钮 进程名称
+				48 排序按钮 % CPU
+				49 排序按钮 CPU时间
+				50 排序按钮 线程
+				51 排序按钮 闲置唤醒
+				52 排序按钮 种类
+				53 排序按钮 % GPU
+				54 排序按钮 GPU时间
+				55 排序按钮 PID
+				56 排序按钮 用户
+	57 container
+		58 text Value: 71.43% 进程： 闲置： 18.25% 10.32% 用户： 系统： 6,673 825 CPU负载 线程：, Placeholder: -
+	59 工具栏
+		60 按钮 (disabled) Description: 停止, Secondary Actions: 移到下一项, 从工具栏移除
+		61 按钮 (disabled) Description: 检查器, Help: 检查所选进程, Secondary Actions: 移到上一项, 移到下一项, 从工具栏移除
+		62 菜单按钮 Description: 操作, Secondary Actions: 移到上一项, 移到下一项, 从工具栏移除
+		63 Description: 类别, Help: 显示指定类别中的进程
+			64 单选按钮 Description: CPU, Value: 1
+			65 单选按钮 Description: 内存, Value: 0
+			66 单选按钮 Description: 能耗, Value: 0
+			67 单选按钮 Description: 磁盘, Value: 0
+			68 单选按钮 Description: 网络, Value: 0
+		69 搜索文本栏 (settable) WeavePivot
+			70 按钮 搜索
+			71 按钮 取消
+	72 text 活动监视器 所有进程
+	73 菜单按钮 窗口共享
+74 menu bar
+	75 活动监视器
+	76 文件
+	77 编辑
+	78 显示
+	79 窗口
+	80 帮助
+
+The focused UI element is 69 搜索文本栏 (settable) WeavePivot

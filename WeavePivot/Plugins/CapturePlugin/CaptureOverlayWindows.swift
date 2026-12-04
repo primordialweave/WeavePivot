@@ -1,17 +1,111 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
-/// Borderless overlay window covering one display during interactive region selection (`CAP-01`).
+/// Interactive selection handle identifier for live 8-handle frozen-screen region adjustment (`CAP-P1-02`).
+enum CaptureLiveSelectionHandle: CaseIterable {
+    case topLeft, topCenter, topRight
+    case middleLeft, middleRight
+    case bottomLeft, bottomCenter, bottomRight
+}
+
+/// Shared cross-display marquee, smart-snap, loupe, and live 8-handle adjustment state (`CAP-P0-02`, `CAP-P1-01..03`).
+@MainActor
+final class CaptureSelectionSharedState {
+    enum InteractionPhase {
+        case selecting
+        case adjusting
+    }
+
+    var phase: InteractionPhase = .selecting
+    var dragOriginGlobal: CGPoint?
+    var currentGlobal: CGPoint?
+    var hoverGlobalPoint: CGPoint?
+    var hoveredWindowHint: CaptureWindowHint?
+    var hoveredAXRect: CGRect?
+    var selectedWindowID: CGWindowID?
+    var activeSnapGuides: [CaptureSnapGuide] = []
+    var aspectLock: CaptureAspectRatioLock = .free
+    var isSpacePanning = false
+    var lastPanGlobalPoint: CGPoint?
+    var copiedHexFeedback: String?
+
+    var observers: [ObjectIdentifier: () -> Void] = [:]
+
+    var activeGlobalRect: CGRect? {
+        guard let origin = dragOriginGlobal, let current = currentGlobal else { return nil }
+        return CaptureSelectionGeometry.normalizedRect(from: origin, to: current)
+    }
+
+    var highlightedCandidateRect: CGRect? {
+        guard phase == .selecting, activeGlobalRect == nil else { return nil }
+        return hoveredAXRect ?? hoveredWindowHint?.frameGlobalPoints
+    }
+
+    func notifyChanged() {
+        for callback in observers.values {
+            callback()
+        }
+    }
+
+    func reset() {
+        phase = .selecting
+        dragOriginGlobal = nil
+        currentGlobal = nil
+        hoverGlobalPoint = nil
+        hoveredWindowHint = nil
+        hoveredAXRect = nil
+        selectedWindowID = nil
+        activeSnapGuides = []
+        aspectLock = .free
+        isSpacePanning = false
+        lastPanGlobalPoint = nil
+        copiedHexFeedback = nil
+        notifyChanged()
+    }
+}
+
+/// Borderless overlay window covering one display during interactive region selection (`CAP-01`, `CAP-P0-01`, `CAP-P1-01..03`).
 final class CaptureSelectionWindow: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
+    private let selectionView: CaptureSelectionView
+
     init(
         screen: NSScreen,
+        frozenFrame: CGImage? = nil,
+        sharedState: CaptureSelectionSharedState? = nil,
+        snapEngine: CaptureVisualSnapEngine? = nil,
+        primaryDisplayHeight: CGFloat = 0,
+        visualSnapEnabled: Bool = true,
+        magnifierEnabled: Bool = true,
+        staysInPlaceForInlineAnnotation: Bool = false,
         badgeFormatter: @escaping (Int, Int, Int, Int) -> String,
-        onComplete: @escaping @MainActor (CGRect) -> Void,
+        onComplete: @escaping @MainActor (CGRect, CGWindowID?) -> Void,
+        onSelectionSettled: (@MainActor (CGRect, CGWindowID?) -> Void)? = nil,
+        onSelectionAdjusted: (@MainActor (CGRect) -> Void)? = nil,
+        onCopyColorHex: (@MainActor (String) -> Void)? = nil,
         onCancel: @escaping @MainActor () -> Void
     ) {
+        let view = CaptureSelectionView(
+            frame: CGRect(origin: .zero, size: screen.frame.size),
+            backingScaleFactor: max(1, screen.backingScaleFactor),
+            frozenFrame: frozenFrame,
+            sharedState: sharedState ?? CaptureSelectionSharedState(),
+            snapEngine: snapEngine,
+            primaryDisplayHeight: primaryDisplayHeight > 0 ? primaryDisplayHeight : screen.frame.height,
+            visualSnapEnabled: visualSnapEnabled,
+            magnifierEnabled: magnifierEnabled,
+            staysInPlaceForInlineAnnotation: staysInPlaceForInlineAnnotation,
+            badgeFormatter: badgeFormatter,
+            onComplete: onComplete,
+            onSelectionSettled: onSelectionSettled,
+            onSelectionAdjusted: onSelectionAdjusted,
+            onCopyColorHex: onCopyColorHex,
+            onCancel: onCancel
+        )
+        self.selectionView = view
         super.init(
             contentRect: screen.frame,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -29,41 +123,104 @@ final class CaptureSelectionWindow: NSPanel {
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
 
-        let selectionView = CaptureSelectionView(
-            frame: CGRect(origin: .zero, size: screen.frame.size),
-            backingScaleFactor: max(1, screen.backingScaleFactor),
-            badgeFormatter: badgeFormatter,
-            onComplete: onComplete,
-            onCancel: onCancel
-        )
-        contentView = selectionView
+        contentView = view
         setFrame(screen.frame, display: true)
+    }
+
+    /// Releases the GPU-backed frozen frame immediately on dismissal so display buffers are freed at once.
+    func releaseFrozenFrame() {
+        selectionView.releaseFrozenFrame()
     }
 }
 
-/// Interactive AppKit marquee view converting drags cleanly into global screen coordinates.
+/// Interactive AppKit freeze-frame canvas with 10× pixel magnifier, smart window/AX/visual edge snapping,
+/// aspect ratio lock (`R`), Space-panning, and live 8-handle in-place adjustment (`CAP-P0-01`, `CAP-P1-01..03`).
 final class CaptureSelectionView: NSView {
     private let backingScaleFactor: CGFloat
+    private var frozenFrame: CGImage?
+    private let sharedState: CaptureSelectionSharedState
+    private let snapEngine: CaptureVisualSnapEngine?
+    private let primaryDisplayHeight: CGFloat
+    private let visualSnapEnabled: Bool
+    private let magnifierEnabled: Bool
+    private let staysInPlaceForInlineAnnotation: Bool
     private let badgeFormatter: (Int, Int, Int, Int) -> String
-    private let onComplete: @MainActor (CGRect) -> Void
+    private let onComplete: @MainActor (CGRect, CGWindowID?) -> Void
+    private let onSelectionSettled: (@MainActor (CGRect, CGWindowID?) -> Void)?
+    private let onSelectionAdjusted: (@MainActor (CGRect) -> Void)?
+    private let onCopyColorHex: (@MainActor (String) -> Void)?
     private let onCancel: @MainActor () -> Void
 
-    private var dragOriginGlobal: CGPoint?
-    private var currentGlobal: CGPoint?
     private var cursorRectTracking: NSTrackingArea?
+    private let backdropView = NSView()
+    private let overlayView = CaptureSelectionOverlayCanvasView()
+
+    // Adjusting-phase drag state
+    private var activeResizeHandle: CaptureLiveSelectionHandle?
+    private var isMovingSelection = false
+    private var moveStartRect: CGRect?
+    private var moveStartGlobal: CGPoint?
+    private var mouseDownGlobal: CGPoint?
 
     init(
         frame: CGRect,
         backingScaleFactor: CGFloat,
+        frozenFrame: CGImage?,
+        sharedState: CaptureSelectionSharedState,
+        snapEngine: CaptureVisualSnapEngine?,
+        primaryDisplayHeight: CGFloat,
+        visualSnapEnabled: Bool,
+        magnifierEnabled: Bool,
+        staysInPlaceForInlineAnnotation: Bool,
         badgeFormatter: @escaping (Int, Int, Int, Int) -> String,
-        onComplete: @escaping @MainActor (CGRect) -> Void,
+        onComplete: @escaping @MainActor (CGRect, CGWindowID?) -> Void,
+        onSelectionSettled: (@MainActor (CGRect, CGWindowID?) -> Void)?,
+        onSelectionAdjusted: (@MainActor (CGRect) -> Void)?,
+        onCopyColorHex: (@MainActor (String) -> Void)?,
         onCancel: @escaping @MainActor () -> Void
     ) {
         self.backingScaleFactor = backingScaleFactor
+        self.frozenFrame = frozenFrame
+        self.sharedState = sharedState
+        self.snapEngine = snapEngine
+        self.primaryDisplayHeight = primaryDisplayHeight
+        self.visualSnapEnabled = visualSnapEnabled
+        self.magnifierEnabled = magnifierEnabled
+        self.staysInPlaceForInlineAnnotation = staysInPlaceForInlineAnnotation
         self.badgeFormatter = badgeFormatter
         self.onComplete = onComplete
+        self.onSelectionSettled = onSelectionSettled
+        self.onSelectionAdjusted = onSelectionAdjusted
+        self.onCopyColorHex = onCopyColorHex
         self.onCancel = onCancel
         super.init(frame: frame)
+
+        wantsLayer = true
+
+        backdropView.frame = bounds
+        backdropView.autoresizingMask = [.width, .height]
+        backdropView.wantsLayer = true
+        if let bgLayer = backdropView.layer {
+            bgLayer.contentsScale = backingScaleFactor
+            bgLayer.contentsGravity = .resize
+            bgLayer.magnificationFilter = .nearest
+            bgLayer.contents = frozenFrame
+        }
+        backdropView.isHidden = (frozenFrame == nil)
+        addSubview(backdropView)
+
+        overlayView.frame = bounds
+        overlayView.autoresizingMask = [.width, .height]
+        overlayView.drawHandler = { [weak self] in
+            self?.drawOverlay()
+        }
+        addSubview(overlayView)
+        overlayView.needsDisplay = true
+
+        let token = ObjectIdentifier(self)
+        sharedState.observers[token] = { [weak self] in
+            self?.overlayView.needsDisplay = true
+        }
     }
 
     @available(*, unavailable)
@@ -71,13 +228,33 @@ final class CaptureSelectionView: NSView {
         nil
     }
 
-    override var acceptsFirstResponder: Bool { true }
+    isolated deinit {
+        sharedState.observers.removeValue(forKey: ObjectIdentifier(self))
+    }
 
+    func releaseFrozenFrame() {
+        frozenFrame = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backdropView.layer?.contents = nil
+        backdropView.isHidden = true
+        CATransaction.commit()
+        sharedState.observers.removeValue(forKey: ObjectIdentifier(self))
+    }
+
+    override func layout() {
+        super.layout()
+        backdropView.frame = bounds
+        overlayView.frame = bounds
+        overlayView.needsDisplay = true
+    }
+
+    override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func resetCursorRects() {
         discardCursorRects()
-        addCursorRect(bounds, cursor: .crosshair)
+        addCursorRect(bounds, cursor: sharedState.phase == .adjusting ? .arrow : .crosshair)
     }
 
     override func updateTrackingAreas() {
@@ -95,85 +272,107 @@ final class CaptureSelectionView: NSView {
         cursorRectTracking = area
     }
 
+    // MARK: - Keyboard Interaction (`Esc`, `Space`, `R`, `C`, Arrows, `Return`)
+
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 {
+        if event.keyCode == 53 { // Escape
             onCancel()
             return
         }
-        let bounds = window?.screen?.frame ?? .zero
-        guard bounds != .zero else {
+        if event.keyCode == 49 { // Space starts live panning while dragging
+            sharedState.isSpacePanning = true
+            sharedState.lastPanGlobalPoint = sharedState.hoverGlobalPoint ?? sharedState.currentGlobal
+            return
+        }
+        // `R` cycles aspect-ratio lock (`Free → 1:1 → 4:3 → 16:9 → 3:4`)
+        if event.keyCode == 15, event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            sharedState.aspectLock = sharedState.aspectLock.next
+            if let origin = sharedState.dragOriginGlobal, let current = sharedState.currentGlobal {
+                sharedState.currentGlobal = sharedState.aspectLock.constrainedEndPoint(from: origin, to: current)
+                sharedState.selectedWindowID = nil
+                if sharedState.phase == .adjusting, let rect = sharedState.activeGlobalRect {
+                    onSelectionAdjusted?(rect)
+                }
+            }
+            sharedState.notifyChanged()
+            return
+        }
+        // `C` copies hovered pixel `#RRGGBB` hex color (`CAP-P1-02`)
+        if event.keyCode == 8, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+           sharedState.phase == .selecting,
+           let pt = sharedState.hoverGlobalPoint,
+           let hex = sampledHexColor(atGlobalPoint: pt) {
+            sharedState.copiedHexFeedback = hex
+            onCopyColorHex?(hex)
+            sharedState.notifyChanged()
+            return
+        }
+
+        let screenBounds = window?.screen?.frame ?? .zero
+        guard screenBounds != .zero else {
             super.keyDown(with: event)
             return
         }
 
         let arrowKeyCodes: Set<UInt16> = [123, 124, 125, 126]
-        if dragOriginGlobal == nil || currentGlobal == nil {
+        if sharedState.dragOriginGlobal == nil || sharedState.currentGlobal == nil {
             if arrowKeyCodes.contains(event.keyCode) {
-                let defaultWidth = min(320, bounds.width * 0.6)
-                let defaultHeight = min(200, bounds.height * 0.6)
+                let defaultWidth = min(320, screenBounds.width * 0.6)
+                let defaultHeight = min(200, screenBounds.height * 0.6)
                 let initialRect = CGRect(
-                    x: (bounds.midX - defaultWidth / 2).rounded(),
-                    y: (bounds.midY - defaultHeight / 2).rounded(),
+                    x: (screenBounds.midX - defaultWidth / 2).rounded(),
+                    y: (screenBounds.midY - defaultHeight / 2).rounded(),
                     width: defaultWidth,
                     height: defaultHeight
                 )
-                dragOriginGlobal = initialRect.origin
-                currentGlobal = CGPoint(x: initialRect.maxX, y: initialRect.maxY)
-                needsDisplay = true
+                sharedState.dragOriginGlobal = initialRect.origin
+                sharedState.currentGlobal = CGPoint(x: initialRect.maxX, y: initialRect.maxY)
+                sharedState.notifyChanged()
                 return
             }
             super.keyDown(with: event)
             return
         }
 
-        guard let origin = dragOriginGlobal, let current = currentGlobal else {
+        guard let currentRect = sharedState.activeGlobalRect else {
             super.keyDown(with: event)
             return
         }
         let step: CGFloat = event.modifierFlags.contains(.option) ? 1 : 10
         let resizeMode = event.modifierFlags.contains(.shift)
-        let currentRect = CaptureSelectionGeometry.normalizedRect(from: origin, to: current)
+        let desktopBounds = NSScreen.screens.map(\.frame).reduce(screenBounds) { $0.union($1) }
 
         switch event.keyCode {
-        case 123: // Left arrow
+        case 123: // Left
             let updated = resizeMode
-                ? CaptureSelectionGeometry.resized(rect: currentRect, dw: -step, dh: 0, within: bounds)
-                : CaptureSelectionGeometry.nudged(rect: currentRect, dx: -step, dy: 0, within: bounds)
-            dragOriginGlobal = updated.origin
-            currentGlobal = CGPoint(x: updated.maxX, y: updated.maxY)
-            needsDisplay = true
+                ? CaptureSelectionGeometry.resized(rect: currentRect, dw: -step, dh: 0, within: desktopBounds)
+                : CaptureSelectionGeometry.nudged(rect: currentRect, dx: -step, dy: 0, within: desktopBounds)
+            applyAdjustedRect(updated)
             return
-        case 124: // Right arrow
+        case 124: // Right
             let updated = resizeMode
-                ? CaptureSelectionGeometry.resized(rect: currentRect, dw: step, dh: 0, within: bounds)
-                : CaptureSelectionGeometry.nudged(rect: currentRect, dx: step, dy: 0, within: bounds)
-            dragOriginGlobal = updated.origin
-            currentGlobal = CGPoint(x: updated.maxX, y: updated.maxY)
-            needsDisplay = true
+                ? CaptureSelectionGeometry.resized(rect: currentRect, dw: step, dh: 0, within: desktopBounds)
+                : CaptureSelectionGeometry.nudged(rect: currentRect, dx: step, dy: 0, within: desktopBounds)
+            applyAdjustedRect(updated)
             return
-        case 125: // Down arrow (AppKit screen Y decreases downward)
+        case 125: // Down
             let updated = resizeMode
-                ? CaptureSelectionGeometry.resized(rect: currentRect, dw: 0, dh: -step, within: bounds)
-                : CaptureSelectionGeometry.nudged(rect: currentRect, dx: 0, dy: -step, within: bounds)
-            dragOriginGlobal = updated.origin
-            currentGlobal = CGPoint(x: updated.maxX, y: updated.maxY)
-            needsDisplay = true
+                ? CaptureSelectionGeometry.resized(rect: currentRect, dw: 0, dh: -step, within: desktopBounds)
+                : CaptureSelectionGeometry.nudged(rect: currentRect, dx: 0, dy: -step, within: desktopBounds)
+            applyAdjustedRect(updated)
             return
-        case 126: // Up arrow (AppKit screen Y increases upward)
+        case 126: // Up
             let updated = resizeMode
-                ? CaptureSelectionGeometry.resized(rect: currentRect, dw: 0, dh: step, within: bounds)
-                : CaptureSelectionGeometry.nudged(rect: currentRect, dx: 0, dy: step, within: bounds)
-            dragOriginGlobal = updated.origin
-            currentGlobal = CGPoint(x: updated.maxX, y: updated.maxY)
-            needsDisplay = true
+                ? CaptureSelectionGeometry.resized(rect: currentRect, dw: 0, dh: step, within: desktopBounds)
+                : CaptureSelectionGeometry.nudged(rect: currentRect, dx: 0, dy: step, within: desktopBounds)
+            applyAdjustedRect(updated)
             return
         case 36, 76: // Return / Enter confirms active marquee
             if currentRect.width >= CaptureSelectionGeometry.minimumSelectionPoints,
                currentRect.height >= CaptureSelectionGeometry.minimumSelectionPoints {
-                dragOriginGlobal = nil
-                currentGlobal = nil
-                needsDisplay = true
-                onComplete(currentRect)
+                let winID = sharedState.selectedWindowID
+                sharedState.reset()
+                onComplete(currentRect, winID)
                 return
             }
         default:
@@ -182,94 +381,493 @@ final class CaptureSelectionView: NSView {
         super.keyDown(with: event)
     }
 
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == 49 {
+            sharedState.isSpacePanning = false
+            sharedState.lastPanGlobalPoint = nil
+            return
+        }
+        super.keyUp(with: event)
+    }
+
     override func rightMouseDown(with event: NSEvent) {
         onCancel()
     }
 
-    override func mouseDown(with event: NSEvent) {
+    // MARK: - Mouse Hover, Smart Window/Edge Snapping & Live 8-Handle Adjustment
+
+    override func mouseMoved(with event: NSEvent) {
         guard let screenPoint = globalPoint(for: event) else { return }
-        dragOriginGlobal = screenPoint
-        currentGlobal = screenPoint
-        needsDisplay = true
+        sharedState.hoverGlobalPoint = screenPoint
+        sharedState.copiedHexFeedback = nil
+
+        if sharedState.phase == .selecting && sharedState.dragOriginGlobal == nil {
+            sharedState.hoveredWindowHint = snapEngine?.hoveredWindow(at: screenPoint)
+            // Strictly passive AX element enhancement ONLY if Accessibility is already granted (zero prompts!).
+            if visualSnapEnabled && !event.modifierFlags.contains(.option) {
+                sharedState.hoveredAXRect = CaptureAXElementInspector.elementFrameGlobalPoints(
+                    at: screenPoint,
+                    primaryDisplayHeight: primaryDisplayHeight
+                )
+            } else {
+                sharedState.hoveredAXRect = nil
+            }
+        }
+        sharedState.notifyChanged()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let rawPoint = globalPoint(for: event) else { return }
+        mouseDownGlobal = rawPoint
+        sharedState.hoverGlobalPoint = rawPoint
+
+        if sharedState.phase == .adjusting, let rect = sharedState.activeGlobalRect {
+            if let handle = hitTestLiveHandle(atGlobalPoint: rawPoint, rect: rect) {
+                activeResizeHandle = handle
+                isMovingSelection = false
+                moveStartRect = rect
+                moveStartGlobal = rawPoint
+                return
+            }
+            if rect.contains(rawPoint) {
+                activeResizeHandle = nil
+                isMovingSelection = true
+                moveStartRect = rect
+                moveStartGlobal = rawPoint
+                return
+            }
+            // Clicking outside resets to a fresh selection drag!
+            sharedState.phase = .selecting
+            sharedState.selectedWindowID = nil
+        }
+
+        let snapped = applyMagneticSnap(rawPoint, event: event)
+        sharedState.dragOriginGlobal = snapped.point
+        sharedState.currentGlobal = snapped.point
+        sharedState.activeSnapGuides = snapped.guides
+        sharedState.selectedWindowID = nil
+        sharedState.notifyChanged()
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard dragOriginGlobal != nil, let screenPoint = globalPoint(for: event) else { return }
-        currentGlobal = screenPoint
-        needsDisplay = true
-    }
+        guard let rawPoint = globalPoint(for: event) else { return }
+        sharedState.hoverGlobalPoint = rawPoint
 
-    override func mouseUp(with event: NSEvent) {
-        guard let origin = dragOriginGlobal else {
-            onCancel()
-            return
-        }
-        let endPoint = globalPoint(for: event) ?? currentGlobal ?? origin
-        dragOriginGlobal = nil
-        currentGlobal = nil
-        needsDisplay = true
-
-        let rect = CaptureSelectionGeometry.normalizedRect(from: origin, to: endPoint)
-        if rect.width >= CaptureSelectionGeometry.minimumSelectionPoints,
-           rect.height >= CaptureSelectionGeometry.minimumSelectionPoints {
-            onComplete(rect)
-        } else {
-            onCancel()
-        }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-
-        let scrim = NSBezierPath(rect: bounds)
-        var localSelectionRect: CGRect?
-        if let origin = dragOriginGlobal, let current = currentGlobal, let window {
-            let globalRect = CaptureSelectionGeometry.normalizedRect(from: origin, to: current)
-            let windowRect = window.convertFromScreen(globalRect)
-            let converted = convert(windowRect, from: nil).intersection(bounds)
-            if !converted.isNull, converted.width >= 1, converted.height >= 1 {
-                localSelectionRect = converted
-                scrim.appendRect(converted)
+        // Live 8-handle resizing or interior panning in `.adjusting` phase
+        if sharedState.phase == .adjusting, let startRect = moveStartRect, let startPt = moveStartGlobal {
+            let desktopBounds = NSScreen.screens.map(\.frame).reduce(window?.screen?.frame ?? startRect) { $0.union($1) }
+            if let handle = activeResizeHandle {
+                let snapped = applyMagneticSnap(rawPoint, event: event)
+                sharedState.activeSnapGuides = snapped.guides
+                let updated = resizedGlobalRect(startRect, handle: handle, to: snapped.point, within: desktopBounds)
+                applyAdjustedRect(updated)
+                return
+            }
+            if isMovingSelection {
+                let dx = rawPoint.x - startPt.x
+                let dy = rawPoint.y - startPt.y
+                let moved = CaptureSelectionGeometry.nudged(rect: startRect, dx: dx, dy: dy, within: desktopBounds)
+                sharedState.activeSnapGuides = []
+                applyAdjustedRect(moved)
+                return
             }
         }
 
-        scrim.windingRule = .evenOdd
-        NSColor.black.withAlphaComponent(0.46).setFill()
-        scrim.fill()
-
-        guard let rect = localSelectionRect else { return }
-
-        let jadeStrokeColor = NSColor(srgbRed: 0.404, green: 0.816, blue: 0.694, alpha: 1.0)
-        let border = NSBezierPath(rect: rect.insetBy(dx: 1.0, dy: 1.0))
-        border.lineWidth = 2.0
-        jadeStrokeColor.setStroke()
-        border.stroke()
-
-        let handlePositions = [
-            CGPoint(x: rect.minX, y: rect.minY),
-            CGPoint(x: rect.midX, y: rect.minY),
-            CGPoint(x: rect.maxX, y: rect.minY),
-            CGPoint(x: rect.minX, y: rect.midY),
-            CGPoint(x: rect.maxX, y: rect.midY),
-            CGPoint(x: rect.minX, y: rect.maxY),
-            CGPoint(x: rect.midX, y: rect.maxY),
-            CGPoint(x: rect.maxX, y: rect.maxY)
-        ]
-        for center in handlePositions {
-            let handleRect = CGRect(x: center.x - 3.5, y: center.y - 3.5, width: 7, height: 7)
-            let handlePath = NSBezierPath(ovalIn: handleRect)
-            NSColor.white.setFill()
-            handlePath.fill()
-            handlePath.lineWidth = 1.5
-            jadeStrokeColor.setStroke()
-            handlePath.stroke()
+        guard let origin = sharedState.dragOriginGlobal else { return }
+        // Hold `Space` while dragging to translate the in-progress marquee cleanly (`CAP-P1-02`)
+        if sharedState.isSpacePanning {
+            let prev = sharedState.lastPanGlobalPoint ?? rawPoint
+            let dx = rawPoint.x - prev.x
+            let dy = rawPoint.y - prev.y
+            sharedState.dragOriginGlobal = CGPoint(x: origin.x + dx, y: origin.y + dy)
+            if let cur = sharedState.currentGlobal {
+                sharedState.currentGlobal = CGPoint(x: cur.x + dx, y: cur.y + dy)
+            }
+            sharedState.lastPanGlobalPoint = rawPoint
+            sharedState.activeSnapGuides = []
+            sharedState.notifyChanged()
+            return
         }
 
-        let pointW = max(1, Int(rect.width.rounded()))
-        let pointH = max(1, Int(rect.height.rounded()))
-        let pixelW = max(1, Int((rect.width * backingScaleFactor).rounded()))
-        let pixelH = max(1, Int((rect.height * backingScaleFactor).rounded()))
-        let label = badgeFormatter(pointW, pointH, pixelW, pixelH)
+        let snapped = applyMagneticSnap(rawPoint, event: event)
+        var targetEnd = snapped.point
+        if sharedState.aspectLock != .free {
+            targetEnd = sharedState.aspectLock.constrainedEndPoint(from: origin, to: targetEnd)
+        }
+        sharedState.currentGlobal = targetEnd
+        sharedState.activeSnapGuides = snapped.guides
+        sharedState.notifyChanged()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        sharedState.activeSnapGuides = []
+        if sharedState.phase == .adjusting {
+            activeResizeHandle = nil
+            isMovingSelection = false
+            moveStartRect = nil
+            moveStartGlobal = nil
+            sharedState.notifyChanged()
+            return
+        }
+
+        guard let origin = sharedState.dragOriginGlobal else {
+            onCancel()
+            return
+        }
+        let rawEnd = globalPoint(for: event) ?? sharedState.currentGlobal ?? origin
+        let dragDistance = hypot(rawEnd.x - (mouseDownGlobal?.x ?? origin.x), rawEnd.y - (mouseDownGlobal?.y ?? origin.y))
+
+        // Single-click without drag selects the highlighted window (for clean transparent-corner capture!) or AX element (`CAP-P1-01`).
+        var finalRect: CGRect
+        var pickedWindowID: CGWindowID? = nil
+        if dragDistance < CaptureSelectionGeometry.minimumSelectionPoints {
+            if let axRect = sharedState.hoveredAXRect,
+               axRect.width >= CaptureSelectionGeometry.minimumSelectionPoints,
+               axRect.height >= CaptureSelectionGeometry.minimumSelectionPoints {
+                finalRect = axRect
+            } else if let win = sharedState.hoveredWindowHint,
+                      win.frameGlobalPoints.width >= CaptureSelectionGeometry.minimumSelectionPoints,
+                      win.frameGlobalPoints.height >= CaptureSelectionGeometry.minimumSelectionPoints {
+                finalRect = win.frameGlobalPoints
+                pickedWindowID = win.windowID
+            } else {
+                sharedState.reset()
+                onCancel()
+                return
+            }
+        } else {
+            let endPt = sharedState.currentGlobal ?? rawEnd
+            finalRect = CaptureSelectionGeometry.normalizedRect(from: origin, to: endPt)
+            guard finalRect.width >= CaptureSelectionGeometry.minimumSelectionPoints,
+                  finalRect.height >= CaptureSelectionGeometry.minimumSelectionPoints else {
+                sharedState.reset()
+                onCancel()
+                return
+            }
+        }
+
+        if staysInPlaceForInlineAnnotation {
+            // Stay in place on the frozen screen with live 8-handle selection + floating Liquid Celadon toolbar (`CAP-P1-03`).
+            sharedState.phase = .adjusting
+            sharedState.dragOriginGlobal = finalRect.origin
+            sharedState.currentGlobal = CGPoint(x: finalRect.maxX, y: finalRect.maxY)
+            sharedState.selectedWindowID = pickedWindowID
+            sharedState.hoveredWindowHint = nil
+            sharedState.hoveredAXRect = nil
+            sharedState.notifyChanged()
+            window?.invalidateCursorRects(for: self)
+            onSelectionSettled?(finalRect, pickedWindowID)
+        } else {
+            sharedState.reset()
+            onComplete(finalRect, pickedWindowID)
+        }
+    }
+
+    private func applyAdjustedRect(_ updated: CGRect) {
+        sharedState.dragOriginGlobal = updated.origin
+        sharedState.currentGlobal = CGPoint(x: updated.maxX, y: updated.maxY)
+        sharedState.selectedWindowID = nil
+        sharedState.notifyChanged()
+        if sharedState.phase == .adjusting {
+            onSelectionAdjusted?(updated)
+        }
+    }
+
+    private func applyMagneticSnap(_ point: CGPoint, event: NSEvent) -> CapturePointSnapResult {
+        guard visualSnapEnabled,
+              !event.modifierFlags.contains(.option),
+              let snapEngine else {
+            return CapturePointSnapResult(point: point, guides: [])
+        }
+        return snapEngine.snap(globalPoint: point)
+    }
+
+    private func hitTestLiveHandle(atGlobalPoint pt: CGPoint, rect: CGRect) -> CaptureLiveSelectionHandle? {
+        let handles: [(CaptureLiveSelectionHandle, CGPoint)] = [
+            (.topLeft, CGPoint(x: rect.minX, y: rect.maxY)),
+            (.topCenter, CGPoint(x: rect.midX, y: rect.maxY)),
+            (.topRight, CGPoint(x: rect.maxX, y: rect.maxY)),
+            (.middleLeft, CGPoint(x: rect.minX, y: rect.midY)),
+            (.middleRight, CGPoint(x: rect.maxX, y: rect.midY)),
+            (.bottomLeft, CGPoint(x: rect.minX, y: rect.minY)),
+            (.bottomCenter, CGPoint(x: rect.midX, y: rect.minY)),
+            (.bottomRight, CGPoint(x: rect.maxX, y: rect.minY))
+        ]
+        for (handle, pos) in handles {
+            if hypot(pt.x - pos.x, pt.y - pos.y) <= 10 {
+                return handle
+            }
+        }
+        return nil
+    }
+
+    private func resizedGlobalRect(
+        _ rect: CGRect,
+        handle: CaptureLiveSelectionHandle,
+        to pt: CGPoint,
+        within bounds: CGRect
+    ) -> CGRect {
+        let minEdge = CaptureSelectionGeometry.minimumSelectionPoints
+        var minX = rect.minX
+        var maxX = rect.maxX
+        var minY = rect.minY
+        var maxY = rect.maxY
+        let clampedX = min(max(bounds.minX, pt.x), bounds.maxX)
+        let clampedY = min(max(bounds.minY, pt.y), bounds.maxY)
+
+        switch handle {
+        case .topLeft:
+            minX = min(clampedX, maxX - minEdge)
+            maxY = max(clampedY, minY + minEdge)
+        case .topCenter:
+            maxY = max(clampedY, minY + minEdge)
+        case .topRight:
+            maxX = max(clampedX, minX + minEdge)
+            maxY = max(clampedY, minY + minEdge)
+        case .middleLeft:
+            minX = min(clampedX, maxX - minEdge)
+        case .middleRight:
+            maxX = max(clampedX, minX + minEdge)
+        case .bottomLeft:
+            minX = min(clampedX, maxX - minEdge)
+            minY = min(clampedY, maxY - minEdge)
+        case .bottomCenter:
+            minY = min(clampedY, maxY - minEdge)
+        case .bottomRight:
+            maxX = max(clampedX, minX + minEdge)
+            minY = min(clampedY, maxY - minEdge)
+        }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
+    // MARK: - Overlay Rendering (Scrim, Window Highlight, Magnetic Guides, Handles & 10× Pixel Loupe)
+
+    fileprivate func drawOverlay() {
+        let jadeStrokeColor = NSColor(srgbRed: 0.404, green: 0.816, blue: 0.694, alpha: 1.0)
+        let scrim = NSBezierPath(rect: bounds)
+        var localSelectionRect: CGRect?
+        let activeGlobal = sharedState.activeGlobalRect
+
+        if let globalRect = activeGlobal, let local = convertGlobalToLocal(globalRect), local.width >= 1, local.height >= 1 {
+            localSelectionRect = local
+            scrim.appendRect(local)
+        } else if let candidate = sharedState.highlightedCandidateRect,
+                  let localCandidate = convertGlobalToLocal(candidate),
+                  localCandidate.width >= 4, localCandidate.height >= 4 {
+            scrim.appendRect(localCandidate)
+        }
+
+        scrim.windingRule = .evenOdd
+        NSColor.black.withAlphaComponent(0.42).setFill()
+        scrim.fill()
+
+        // Smart hovered window / AX element celadon border
+        if localSelectionRect == nil,
+           let candidate = sharedState.highlightedCandidateRect,
+           let localCandidate = convertGlobalToLocal(candidate),
+           localCandidate.width >= 4, localCandidate.height >= 4 {
+            let border = NSBezierPath(roundedRect: localCandidate.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8)
+            border.lineWidth = 2.2
+            jadeStrokeColor.setStroke()
+            border.stroke()
+            drawDimensionPill(
+                globalRect: candidate,
+                localRect: localCandidate,
+                suffix: sharedState.hoveredWindowHint?.ownerName
+            )
+        }
+
+        // Visual edge magnetic snap guide lines (`CAP-P1-01`)
+        if !sharedState.activeSnapGuides.isEmpty, let window {
+            NSColor(srgbRed: 0.404, green: 0.816, blue: 0.694, alpha: 0.78).setStroke()
+            for guide in sharedState.activeSnapGuides {
+                let line = NSBezierPath()
+                line.lineWidth = 1.0
+                let pattern: [CGFloat] = [4, 3]
+                line.setLineDash(pattern, count: 2, phase: 0)
+                switch guide.axis {
+                case .vertical:
+                    let winPt = window.convertPoint(fromScreen: CGPoint(x: guide.globalCoordinate, y: window.frame.midY))
+                    let localX = convert(winPt, from: nil).x
+                    if localX >= 0 && localX <= bounds.width {
+                        line.move(to: CGPoint(x: localX, y: 0))
+                        line.line(to: CGPoint(x: localX, y: bounds.height))
+                        line.stroke()
+                    }
+                case .horizontal:
+                    let winPt = window.convertPoint(fromScreen: CGPoint(x: window.frame.midX, y: guide.globalCoordinate))
+                    let localY = convert(winPt, from: nil).y
+                    if localY >= 0 && localY <= bounds.height {
+                        line.move(to: CGPoint(x: 0, y: localY))
+                        line.line(to: CGPoint(x: bounds.width, y: localY))
+                        line.stroke()
+                    }
+                }
+            }
+        }
+
+        // Active selection border, 8 handles, and dimension/aspect badge
+        if let rect = localSelectionRect {
+            let border = NSBezierPath(rect: rect.insetBy(dx: 1.0, dy: 1.0))
+            border.lineWidth = 2.0
+            jadeStrokeColor.setStroke()
+            border.stroke()
+
+            let handlePositions = [
+                CGPoint(x: rect.minX, y: rect.minY),
+                CGPoint(x: rect.midX, y: rect.minY),
+                CGPoint(x: rect.maxX, y: rect.minY),
+                CGPoint(x: rect.minX, y: rect.midY),
+                CGPoint(x: rect.maxX, y: rect.midY),
+                CGPoint(x: rect.minX, y: rect.maxY),
+                CGPoint(x: rect.midX, y: rect.maxY),
+                CGPoint(x: rect.maxX, y: rect.maxY)
+            ]
+            let handleSize: CGFloat = sharedState.phase == .adjusting ? 8.5 : 7.0
+            for center in handlePositions {
+                let handleRect = CGRect(x: center.x - handleSize * 0.5, y: center.y - handleSize * 0.5, width: handleSize, height: handleSize)
+                let handlePath = NSBezierPath(ovalIn: handleRect)
+                NSColor.white.setFill()
+                handlePath.fill()
+                handlePath.lineWidth = 1.6
+                jadeStrokeColor.setStroke()
+                handlePath.stroke()
+            }
+
+            let ratioSuffix = sharedState.aspectLock == .free ? nil : sharedState.aspectLock.badgeLabel
+            drawDimensionPill(globalRect: activeGlobal ?? rect, localRect: rect, suffix: ratioSuffix)
+        }
+
+        // Crosshair + 10× pixel magnifier loupe during `.selecting` phase (`CAP-P1-02`)
+        if sharedState.phase == .selecting,
+           let hoverGlobal = sharedState.hoverGlobalPoint,
+           let window,
+           window.frame.contains(hoverGlobal) {
+            let localPt = convert(window.convertPoint(fromScreen: hoverGlobal), from: nil)
+            drawCrosshair(at: localPt)
+            if magnifierEnabled, let frozenFrame {
+                drawPixelLoupe(atLocalPoint: localPt, globalPoint: hoverGlobal, frozenFrame: frozenFrame)
+            }
+        }
+    }
+
+    private func drawCrosshair(at localPt: CGPoint) {
+        NSColor(srgbRed: 0.404, green: 0.816, blue: 0.694, alpha: 0.46).setStroke()
+        let hLine = NSBezierPath()
+        hLine.lineWidth = 0.75
+        hLine.move(to: CGPoint(x: 0, y: localPt.y.rounded() + 0.5))
+        hLine.line(to: CGPoint(x: bounds.width, y: localPt.y.rounded() + 0.5))
+        hLine.stroke()
+
+        let vLine = NSBezierPath()
+        vLine.lineWidth = 0.75
+        vLine.move(to: CGPoint(x: localPt.x.rounded() + 0.5, y: 0))
+        vLine.line(to: CGPoint(x: localPt.x.rounded() + 0.5, y: bounds.height))
+        vLine.stroke()
+    }
+
+    private func drawPixelLoupe(atLocalPoint localPt: CGPoint, globalPoint: CGPoint, frozenFrame: CGImage) {
+        let loupeW: CGFloat = 136
+        let loupeH: CGFloat = 112
+        let footerH: CGFloat = 34
+        let totalH = loupeH + footerH
+        let offset: CGFloat = 20
+
+        var originX = localPt.x + offset
+        var originY = localPt.y - totalH - offset
+        if originX + loupeW > bounds.width - 10 {
+            originX = localPt.x - loupeW - offset
+        }
+        if originY < 10 {
+            originY = localPt.y + offset
+        }
+        let cardRect = CGRect(x: originX.rounded(), y: originY.rounded(), width: loupeW, height: totalH)
+        let previewRect = CGRect(x: cardRect.minX, y: cardRect.minY + footerH, width: loupeW, height: loupeH)
+
+        // Sample 13×11 pixel patch around cursor from frozen CGImage (10× magnification!)
+        let imgW = CGFloat(frozenFrame.width)
+        let imgH = CGFloat(frozenFrame.height)
+        let pxX = (localPt.x * backingScaleFactor).rounded()
+        let pxYTopLeft = ((bounds.height - localPt.y) * backingScaleFactor).rounded()
+        let sampleW: CGFloat = 13
+        let sampleH: CGFloat = 11
+        let cropRect = CGRect(
+            x: max(0, min(imgW - sampleW, pxX - floor(sampleW * 0.5))),
+            y: max(0, min(imgH - sampleH, pxYTopLeft - floor(sampleH * 0.5))),
+            width: min(imgW, sampleW),
+            height: min(imgH, sampleH)
+        )
+
+        NSGraphicsContext.saveGraphicsState()
+        let cardPath = NSBezierPath(roundedRect: cardRect, xRadius: 12, yRadius: 12)
+        NSColor(srgbRed: 0.04, green: 0.09, blue: 0.08, alpha: 0.92).setFill()
+        cardPath.fill()
+
+        if let patch = frozenFrame.cropping(to: cropRect), let cgCtx = NSGraphicsContext.current?.cgContext {
+            cgCtx.saveGState()
+            let clipPath = CGPath(roundedRect: previewRect, cornerWidth: 10, cornerHeight: 10, transform: nil)
+            cgCtx.addPath(clipPath)
+            cgCtx.clip()
+            cgCtx.interpolationQuality = .none
+            cgCtx.draw(patch, in: previewRect)
+
+            // Crisp pixel grid lines
+            cgCtx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.14))
+            cgCtx.setLineWidth(0.5)
+            let cellW = previewRect.width / sampleW
+            let cellH = previewRect.height / sampleH
+            for i in 1..<Int(sampleW) {
+                let x = previewRect.minX + CGFloat(i) * cellW
+                cgCtx.move(to: CGPoint(x: x, y: previewRect.minY))
+                cgCtx.addLine(to: CGPoint(x: x, y: previewRect.maxY))
+            }
+            for j in 1..<Int(sampleH) {
+                let y = previewRect.minY + CGFloat(j) * cellH
+                cgCtx.move(to: CGPoint(x: previewRect.minX, y: y))
+                cgCtx.addLine(to: CGPoint(x: previewRect.maxX, y: y))
+            }
+            cgCtx.strokePath()
+
+            // Highlight center 1px cell
+            let centerCell = CGRect(
+                x: previewRect.minX + floor(sampleW * 0.5) * cellW,
+                y: previewRect.minY + floor(sampleH * 0.5) * cellH,
+                width: cellW,
+                height: cellH
+            )
+            cgCtx.setStrokeColor(CGColor(srgbRed: 0.404, green: 0.816, blue: 0.694, alpha: 1.0))
+            cgCtx.setLineWidth(1.6)
+            cgCtx.stroke(centerCell)
+            cgCtx.restoreGState()
+        }
+
+        // Card celadon rim
+        NSColor(srgbRed: 0.404, green: 0.816, blue: 0.694, alpha: 0.72).setStroke()
+        cardPath.lineWidth = 1.2
+        cardPath.stroke()
+
+        // Footer: coordinate + live hex color swatch
+        let hex = sampledHexColor(atGlobalPoint: globalPoint) ?? "#000000"
+        let infoText = sharedState.copiedHexFeedback != nil
+            ? "✓ \(hex)"
+            : "\(Int(pxX)),\(Int(pxYTopLeft))  \(hex)"
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold),
+            .foregroundColor: NSColor.white
+        ]
+        (infoText as NSString).draw(at: CGPoint(x: cardRect.minX + 10, y: cardRect.minY + 10), withAttributes: attrs)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    private func drawDimensionPill(globalRect: CGRect, localRect: CGRect, suffix: String?) {
+        let pointW = max(1, Int(globalRect.width.rounded()))
+        let pointH = max(1, Int(globalRect.height.rounded()))
+        let pixelW = max(1, Int((globalRect.width * backingScaleFactor).rounded()))
+        let pixelH = max(1, Int((globalRect.height * backingScaleFactor).rounded()))
+        var label = badgeFormatter(pointW, pointH, pixelW, pixelH)
+        if let suffix, !suffix.isEmpty {
+            label += " · \(suffix)"
+        }
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
             .foregroundColor: NSColor.white
@@ -277,16 +875,42 @@ final class CaptureSelectionView: NSView {
         let textSize = (label as NSString).size(withAttributes: attrs)
         let pillWidth = textSize.width + 16
         let pillHeight = textSize.height + 8
-        let pillX = min(max(8, rect.maxX - pillWidth), max(8, bounds.width - pillWidth - 8))
-        let pillY = rect.minY - pillHeight - 8 >= 8 ? rect.minY - pillHeight - 8 : min(bounds.height - pillHeight - 8, rect.maxY + 8)
+        let pillX = min(max(8, localRect.minX), max(8, bounds.width - pillWidth - 8))
+        let pillY = localRect.maxY + 8 + pillHeight <= bounds.height - 8
+            ? localRect.maxY + 8
+            : max(8, localRect.minY - pillHeight - 8)
         let pillRect = CGRect(x: pillX, y: pillY, width: pillWidth, height: pillHeight)
         let pillPath = NSBezierPath(roundedRect: pillRect, xRadius: pillHeight / 2, yRadius: pillHeight / 2)
         NSColor(srgbRed: 0.04, green: 0.09, blue: 0.08, alpha: 0.88).setFill()
         pillPath.fill()
-        (label as NSString).draw(
-            at: CGPoint(x: pillRect.minX + 8, y: pillRect.minY + 4),
-            withAttributes: attrs
-        )
+        (label as NSString).draw(at: CGPoint(x: pillRect.minX + 8, y: pillRect.minY + 4), withAttributes: attrs)
+    }
+
+    private func sampledHexColor(atGlobalPoint globalPoint: CGPoint) -> String? {
+        guard let frozenFrame, let window, window.frame.contains(globalPoint) else { return nil }
+        let localPt = convert(window.convertPoint(fromScreen: globalPoint), from: nil)
+        let pxX = max(0, min(frozenFrame.width - 1, Int((localPt.x * backingScaleFactor).rounded())))
+        let pxY = max(0, min(frozenFrame.height - 1, Int(((bounds.height - localPt.y) * backingScaleFactor).rounded())))
+        guard let pixel = frozenFrame.cropping(to: CGRect(x: pxX, y: pxY, width: 1, height: 1)) else { return nil }
+        var rgba: [UInt8] = [0, 0, 0, 255]
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        rgba.withUnsafeMutableBytes { ptr in
+            if let base = ptr.baseAddress,
+               let ctx = CGContext(
+                   data: base, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                   space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+               ) {
+                ctx.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+        }
+        return String(format: "#%02X%02X%02X", rgba[0], rgba[1], rgba[2])
+    }
+
+    private func convertGlobalToLocal(_ globalRect: CGRect) -> CGRect? {
+        guard let window else { return nil }
+        let windowRect = window.convertFromScreen(globalRect)
+        let converted = convert(windowRect, from: nil).intersection(bounds)
+        return converted.isNull ? nil : converted
     }
 
     private func globalPoint(for event: NSEvent) -> CGPoint? {
@@ -295,199 +919,14 @@ final class CaptureSelectionView: NSView {
     }
 }
 
-/// Floating Liquid Glass capture preview bar with explicit Copy, Save, and Collect-to-Desk actions.
-final class CapturePreviewPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+private final class CaptureSelectionOverlayCanvasView: NSView {
+    var drawHandler: (@MainActor () -> Void)?
 
-    init(
-        output: CaptureOutput,
-        localize: @escaping (String) -> String,
-        onCopy: @escaping @MainActor () -> Void,
-        onSave: @escaping @MainActor () -> Void,
-        onAnnotate: @escaping @MainActor () -> Void,
-        onExtractText: @escaping @MainActor () -> Void,
-        onPin: @escaping @MainActor () -> Void,
-        onCollectToDesk: @escaping @MainActor () -> Void,
-        onDismiss: @escaping @MainActor () -> Void
-    ) {
-        let contentSize = CGSize(width: 540, height: 324)
-        super.init(
-            contentRect: CGRect(origin: .zero, size: contentSize),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        isFloatingPanel = true
-        level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        backgroundColor = .clear
-        isOpaque = false
-        hasShadow = true
-        isReleasedWhenClosed = false
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-        let hostingView = NSHostingView(
-            rootView: CapturePreviewCardView(
-                output: output,
-                localize: localize,
-                onCopy: onCopy,
-                onSave: onSave,
-                onAnnotate: onAnnotate,
-                onExtractText: onExtractText,
-                onPin: onPin,
-                onCollectToDesk: onCollectToDesk,
-                onDismiss: onDismiss
-            )
-        )
-        hostingView.frame = CGRect(origin: .zero, size: contentSize)
-        contentView = hostingView
-        setContentSize(contentSize)
-
-        let targetFrame = Self.preferredFrame(for: output.region, size: contentSize)
-        setFrame(targetFrame, display: true)
-    }
-
-    private static func preferredFrame(for region: CaptureRegion, size: CGSize) -> CGRect {
-        let targetScreen = NSScreen.screens.first {
-            let num = ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
-            return num == region.displayID
-        } ?? NSScreen.main ?? NSScreen.screens.first
-
-        let visible = targetScreen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let originX = visible.midX - size.width / 2
-        let originY = visible.minY + 48
-        return CGRect(x: originX, y: originY, width: size.width, height: size.height)
-    }
-}
-
-private struct CapturePreviewCardView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var appeared = false
-
-    let output: CaptureOutput
-    let localize: (String) -> String
-    let onCopy: @MainActor () -> Void
-    let onSave: @MainActor () -> Void
-    let onAnnotate: @MainActor () -> Void
-    let onExtractText: @MainActor () -> Void
-    let onPin: @MainActor () -> Void
-    let onCollectToDesk: @MainActor () -> Void
-    let onDismiss: @MainActor () -> Void
-
-    private var previewImage: NSImage {
-        NSImage(
-            cgImage: output.cgImage,
-            size: NSSize(width: output.region.pixelWidth, height: output.region.pixelHeight)
-        )
-    }
-
-    var body: some View {
-        let imageOutline = colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.10)
-        VStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-            HStack {
-                HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                    WeaveIcons.system(.captureRegion)
-                        .foregroundStyle(WeaveColorToken.jadeDeep.color)
-                    Text("\(output.region.pixelWidth) × \(output.region.pixelHeight) px")
-                        .font(WeaveTypography.compactLabel.monospacedDigitFont)
-                        .foregroundStyle(WeaveColorToken.textPrimary.color)
-                }
-
-                Spacer()
-
-                JadeIconButton(
-                    icon: .xmark,
-                    title: localize("component.action.cancel"),
-                    size: 26,
-                    standAlone: false,
-                    action: onDismiss
-                )
-                .keyboardShortcut(.cancelAction)
-            }
-
-            Image(nsImage: previewImage)
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: 508, maxHeight: 212)
-                .clipShape(RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous)
-                        .inset(by: 0.5)
-                        .strokeBorder(imageOutline, lineWidth: 1)
-                )
-
-            WeaveGlassGroup(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                    JadeButton(
-                        localize("capture.action.copy"),
-                        systemIcon: .clipboardCopy,
-                        shortcutHint: "⌘C",
-                        variant: .secondary,
-                        surfaceStyle: .glass,
-                        action: onCopy
-                    )
-                    .keyboardShortcut("c", modifiers: .command)
-                    JadeButton(
-                        localize("capture.action.save"),
-                        systemIcon: .fileExport,
-                        shortcutHint: "⌘S",
-                        variant: .secondary,
-                        surfaceStyle: .glass,
-                        action: onSave
-                    )
-                    .keyboardShortcut("s", modifiers: .command)
-                    JadeButton(
-                        localize("capture.action.annotate"),
-                        systemIcon: .captureAnnotate,
-                        variant: .secondary,
-                        surfaceStyle: .glass,
-                        action: onAnnotate
-                    )
-                    JadeButton(
-                        localize("capture.action.ocr"),
-                        systemIcon: .captureExtractText,
-                        variant: .secondary,
-                        surfaceStyle: .glass,
-                        action: onExtractText
-                    )
-                    JadeButton(
-                        localize("capture.action.pin"),
-                        systemIcon: .clipboardPin,
-                        variant: .secondary,
-                        surfaceStyle: .glass,
-                        action: onPin
-                    )
-                    Spacer()
-                    JadeButton(
-                        localize("capture.action.collect"),
-                        systemIcon: .fileImport,
-                        shortcutHint: "⏎",
-                        variant: .primary,
-                        surfaceStyle: .glass,
-                        action: onCollectToDesk
-                    )
-                    .keyboardShortcut(.defaultAction)
-                }
-            }
-        }
-        .padding(CGFloat(WeaveSpacing.md.rawValue))
-        .frame(width: 540, height: 324)
-        .weaveGlassSurface(
-            in: RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.lg.value), style: .continuous),
-            tinted: false,
-            interactive: true
-        )
-        .scaleEffect(appeared ? 1.0 : 0.96)
-        .opacity(appeared ? 1.0 : 0.0)
-        .onAppear {
-            if reduceMotion {
-                appeared = true
-            } else {
-                withAnimation(.easeOut(duration: 0.18)) {
-                    appeared = true
-                }
-            }
-        }
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        drawHandler?()
     }
 }
 

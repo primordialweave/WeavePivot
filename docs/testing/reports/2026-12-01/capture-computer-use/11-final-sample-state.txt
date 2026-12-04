@@ -1,0 +1,97 @@
+Window: "织枢", App: WeavePivot.
+0 标准窗口 织枢, Secondary Actions: Raise
+	1 container
+		2 container workspace-custom-topbar
+			3 按钮 雾隐遮罩
+			4 按钮 场景织席
+			5 按钮 主题与氛围
+		6 container Description: 主导航, ID: workspace-sidebar
+			7 unknown 织枢 WeavePivot
+			8 按钮 Description: 织台, ID: page-desk
+			9 按钮 Description: 织流, ID: page-flow
+			10 按钮 Description: 剪贴板, ID: page-clipboard
+			11 按钮 (selected) Description: 截图, ID: page-captures
+			12 按钮 Description: 工具箱, ID: page-toolbox
+			13 按钮 Description: 设置, ID: page-settings
+		14 滚动区
+			15 按钮 (selected) 发起区域截图
+			16 按钮 滚动长图
+			17 按钮 轻量区域快录
+			18 按钮 恢复最近关闭的贴屏
+			19 集合 Secondary Actions: AXScrollToTop, AXScrollToBottom
+				20 按钮 选择
+				21 按钮 矩形
+				22 按钮 椭圆
+				23 按钮 箭头
+				24 按钮 直线
+				25 按钮 画笔
+				26 按钮 荧光笔
+				27 按钮 序号标注
+				28 按钮 马赛克
+				29 按钮 高斯模糊
+				30 按钮 (selected) 墨玉遮条
+				31 按钮 玉痕无痕擦除
+				32 按钮 聚光灯
+				33 按钮 放大镜
+				34 按钮 文字
+			35 集合 Secondary Actions: AXScrollToTop, AXScrollToBottom
+				36 按钮 顺时针旋转 90°
+				37 按钮 水平翻转
+				38 按钮 垂直翻转
+				39 按钮 横向折叠裁剪
+				40 按钮 纵向折叠裁剪
+				41 按钮 吸管取色 / 对比度（⇧ 取最深文字色）
+				42 按钮 四向自动像素标尺
+			43 按钮 (selected) 朱砂红
+			44 按钮 青玉绿
+			45 按钮 琥珀黄
+			46 按钮 白色
+		47 按钮 Description: 截图, Value: 100%
+		48 按钮 100%
+		49 按钮 撤销标注
+		50 按钮 (disabled) 重做标注
+		51 按钮 还原原图
+		52 按钮 保存…
+		53 滚动区
+			54 文本 截图
+			55 标题 详细信息
+			56 text 名称、IMAGE (png) 类型、624 × 442 · PNG 大小、57.0 KB 来源、文本编辑 时间、4 分钟前 2 个图层
+			57 按钮 Description: 青玉雾隐 · 自动脱敏、已展开, Value: 已展开
+			58 按钮 (selected) 扫描敏感信息与人脸
+			59 集合 Secondary Actions: AXScrollToTop, AXScrollToBottom
+				60 按钮 (selected) 墨玉遮条
+				61 按钮 安全马赛克
+				62 按钮 高斯模糊
+				63 按钮 玉痕无痕擦
+			64 按钮 Description: 宋瓷宣纸装裱阁、已收起, Value: 已收起
+			65 按钮 Description: 离线识别 · 翻译 · 抠图、已展开, Value: 已展开
+			66 按钮 解析文字与码
+			67 按钮 主体抠图
+			68 按钮 Description: 多图合成 · 对比与快录、已收起, Value: 已收起
+			69 按钮 (selected) 复制
+			70 按钮 贴屏
+			71 按钮 提字
+			72 按钮 移除引用
+		73 文本 最近截图
+		74 unknown 8
+		75 文本栏 (settable) 搜图内文字/应用/二维码
+		76 滚动区
+			77 按钮 (selected) IMAGE (png)
+			78 按钮 IMAGE (png)
+			79 按钮 IMAGE (png)
+			80 按钮 IMAGE (png)
+			81 按钮 IMAGE (png)
+			82 按钮 IMAGE (png)
+			83 按钮 IMAGE (png)
+			84 按钮 IMAGE (png)
+		85 按钮 复制
+		86 按钮 贴屏
+		87 按钮 提字
+		88 按钮 移除引用
+	89 关闭按钮
+	90 缩放按钮
+	91 最小化按钮
+92 menu bar
+	93 WeavePivot
+
+The focused UI element is 75 文本栏 (settable) 搜图内文字/应用/二维码

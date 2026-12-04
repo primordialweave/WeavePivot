@@ -1,0 +1,87 @@
+Window: "织枢", App: WeavePivot.
+0 标准窗口 织枢, Secondary Actions: Raise
+	1 container
+		2 container workspace-custom-topbar
+			3 按钮 雾隐遮罩
+			4 按钮 场景织席
+			5 按钮 主题与氛围
+		6 container Description: 主导航, ID: workspace-sidebar
+			7 unknown 织枢 WeavePivot
+			8 按钮 Description: 织台, ID: page-desk
+			9 按钮 Description: 织流, ID: page-flow
+			10 按钮 Description: 剪贴板, ID: page-clipboard
+			11 按钮 (selected) Description: 截图, ID: page-captures
+			12 按钮 Description: 工具箱, ID: page-toolbox
+			13 按钮 Description: 设置, ID: page-settings
+		14 滚动区
+			15 按钮 (selected) 发起区域截图
+			16 按钮 滚动长图
+			17 按钮 轻量区域快录
+			18 按钮 恢复最近关闭的贴屏
+			19 集合 Secondary Actions: AXScrollToTop, AXScrollToBottom
+				20 按钮 (selected) 选择
+				21 按钮 矩形
+				22 按钮 椭圆
+				23 按钮 箭头
+				24 按钮 直线
+				25 按钮 画笔
+				26 按钮 荧光笔
+				27 按钮 序号标注
+				28 按钮 马赛克
+				29 按钮 高斯模糊
+				30 按钮 墨玉遮条
+				31 按钮 玉痕无痕擦除
+				32 按钮 聚光灯
+				33 按钮 放大镜
+				34 按钮 文字
+			35 集合 Secondary Actions: AXScrollToTop, AXScrollToBottom
+				36 按钮 顺时针旋转 90°
+				37 按钮 水平翻转
+				38 按钮 垂直翻转
+				39 按钮 横向折叠裁剪
+				40 按钮 纵向折叠裁剪
+				41 按钮 吸管取色 / 对比度（⇧ 取最深文字色）
+				42 按钮 四向自动像素标尺
+			43 按钮 (selected) 朱砂红
+			44 按钮 青玉绿
+			45 按钮 琥珀黄
+			46 按钮 白色
+		47 按钮 Description: 截图, Value: 100%
+		48 按钮 100%
+		49 按钮 (selected) 编辑标注
+		50 按钮 (disabled) 撤销标注
+		51 按钮 (disabled) 重做标注
+		52 按钮 还原原图
+		53 按钮 保存…
+		54 滚动区
+			55 文本 截图
+			56 标题 详细信息
+			57 text 名称、IMAGE (png) 类型、402 × 266 · PNG 大小、133.0 KB 来源、ChatGPT 时间、26 分钟前 15 个图层
+			58 按钮 Description: 青玉雾隐 · 自动脱敏、已收起, Value: 已收起
+			59 按钮 Description: 宋瓷宣纸装裱阁、已收起, Value: 已收起
+			60 按钮 Description: 离线识别 · 翻译 · 抠图、已收起, Value: 已收起
+			61 按钮 Description: 多图合成 · 对比与快录、已收起, Value: 已收起
+			62 按钮 (selected) 复制
+			63 按钮 贴屏
+			64 按钮 提字
+			65 按钮 移除引用
+		66 文本 最近截图
+		67 unknown 7
+		68 文本栏 (settable) 搜图内文字/应用/二维码
+		69 滚动区
+			70 按钮 (selected) IMAGE (png)
+			71 按钮 IMAGE (png)
+			72 按钮 IMAGE (png)
+			73 按钮 IMAGE (png)
+			74 按钮 IMAGE (png)
+			75 按钮 IMAGE (png)
+			76 按钮 IMAGE (png)
+		77 按钮 复制
+		78 按钮 贴屏
+		79 按钮 提字
+		80 按钮 移除引用
+	81 菜单按钮 窗口共享
+82 menu bar
+	83 WeavePivot
+
+The focused UI element is 0 标准窗口 织枢, Secondary Actions: Raise

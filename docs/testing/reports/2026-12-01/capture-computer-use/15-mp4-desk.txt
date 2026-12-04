@@ -1,0 +1,60 @@
+Window: "织枢", App: WeavePivot.
+0 标准窗口 织枢, Secondary Actions: Raise
+	1 container
+		2 container workspace-custom-topbar
+			3 按钮 雾隐遮罩
+			4 按钮 场景织席
+			5 按钮 主题与氛围
+			6 文本栏 (settable) Description: 搜索织台素材…, ID: workspace-search
+			7 文本 ⌘K
+		8 container Description: 主导航, ID: workspace-sidebar
+			9 unknown 织枢 WeavePivot
+			10 按钮 (selected) Description: 织台, ID: page-desk
+			11 按钮 Description: 织流, ID: page-flow
+			12 按钮 Description: 剪贴板, ID: page-clipboard
+			13 按钮 Description: 截图, ID: page-captures
+			14 按钮 Description: 工具箱, ID: page-toolbox
+			15 按钮 Description: 设置, ID: page-settings
+		16 按钮 全部
+		17 按钮 添加文件…
+		18 按钮 粘贴入台
+		19 按钮 发起区域截图
+		20 按钮 列表视图
+		21 按钮 (selected) 网格视图
+		22 按钮 反转顺序
+		23 按钮 雾隐遮罩
+		24 文本 文件
+		25 按钮 新窗口打开
+		26 滚动区
+			27 集合 Secondary Actions: AXScrollToTop, AXScrollToBottom
+				28 按钮 (selected) Description: FILE (mp4)、FILE (mp4)、8.5 MB, Secondary Actions: FILE (mp4)
+				29 按钮 Description: IMAGE (png)、IMAGE (png)、57.0 KB, Secondary Actions: IMAGE (png)
+				30 按钮 Description: IMAGE (png)、IMAGE (png)、72.6 KB, Secondary Actions: IMAGE (png)
+				31 按钮 Description: IMAGE (gif)、IMAGE (gif)、106.0 KB, Secondary Actions: IMAGE (gif)
+				32 按钮 Description: IMAGE (png)、IMAGE (png)、209.7 KB, Secondary Actions: IMAGE (png)
+				33 按钮 Description: IMAGE (png)、IMAGE (png)、250.9 KB, Secondary Actions: IMAGE (png)
+				34 按钮 Description: IMAGE (png)、IMAGE (png)、101.2 KB, Secondary Actions: IMAGE (png)
+				35 按钮 Description: IMAGE (png)、IMAGE (png)、188.4 KB, Secondary Actions: IMAGE (png)
+				36 按钮 Description: IMAGE (png)、IMAGE (png)、222.1 KB, Secondary Actions: IMAGE (png)
+				37 按钮 Description: IMAGE (png)、IMAGE (png)、147.4 KB, Secondary Actions: IMAGE (png)
+		38 文本 FILE (mp4)
+		39 标题 详细信息
+		40 text 名称、FILE (mp4) 类型、文件 大小、8.5 MB 时间、4 分钟前 来源、织枢受管本地副本
+		41 按钮 复制
+		42 按钮 固定
+		43 按钮 织流
+		44 按钮 移除引用
+		45 按钮 快速预览
+		46 text 0 项已选中
+		47 按钮 复制
+		48 按钮 (disabled) 导出…
+		49 按钮 (disabled) 送入织流
+		50 按钮 (disabled) 移除引用
+		51 按钮 更多操作
+	52 关闭按钮
+	53 缩放按钮
+	54 最小化按钮
+55 menu bar
+	56 WeavePivot
+
+The focused UI element is 0 标准窗口 织枢, Secondary Actions: Raise
