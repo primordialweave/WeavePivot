@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Optical rendering styles for the WeavePivot Liquid-Glass Jade Dynamic Icon System (`液态玉器动态图标系统`).
 enum JadeIconStyle: String, CaseIterable, Sendable {
@@ -1099,6 +1102,7 @@ extension View {
 /// smooth hover-out retreat (zero backwards rewind on cyclic icons), and tactile active/pulse feedback.
 struct JadeIcon: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -1263,6 +1267,8 @@ struct JadeIcon: View {
             JadeAnimatableScalar(value: targetActiveGlow) { interpolatedActiveGlow in
                 JadeAnimatedIconCanvas(
                     name: name,
+                    size: size,
+                    displayScale: displayScale,
                     progress: canvasProgress,
                     activeGlow: interpolatedActiveGlow,
                     pulsePhase: interpolatedPulse,
@@ -1329,10 +1335,155 @@ private struct JadeAnimatableScalar<Content: View>: View, Animatable {
     }
 }
 
+/// Bounded resting-state `CGImage` cache for static `JadeIcon` renders (`progress == 0`,
+/// `activeIntensity == 0`, `pulse.scale == 1`, no diagnostics). Eliminates repeated multi-layer
+/// SwiftUI `Canvas` tessellation across dense icon grids, toolbars, and list rows while animated
+/// hover/active/pulse states continue to render live via Metal-backed `Canvas`.
+@MainActor
+final class JadeRestingIconCache {
+    static let shared = JadeRestingIconCache()
+
+    private final class Box: NSObject {
+        let image: CGImage
+        init(_ image: CGImage) { self.image = image }
+    }
+
+    private let cache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.countLimit = 512
+        c.totalCostLimit = 16 * 1024 * 1024
+        return c
+    }()
+
+    private var isRendering = false
+    private(set) var hitCount: Int = 0
+    private(set) var missCount: Int = 0
+
+    func clear() {
+        cache.removeAllObjects()
+        hitCount = 0
+        missCount = 0
+    }
+
+    static func cacheKey(
+        name: JadeIconName,
+        size: CGFloat,
+        displayScale: CGFloat,
+        style: JadeIconStyle,
+        material: JadeMaterial,
+        flat: Bool,
+        strokeScale: CGFloat,
+        colorScheme: ColorScheme
+    ) -> String {
+        let sizeKey = Int((size * 2).rounded())
+        let scaleKey = Int((max(1.0, min(3.0, displayScale)) * 10).rounded())
+        let strokeKey = Int((strokeScale * 100).rounded())
+        let schemeKey = colorScheme == .dark ? 1 : 0
+        let flatKey = flat ? 1 : 0
+        return "\(name.rawValue)|\(sizeKey)|\(scaleKey)|\(style)|\(material.rawValue)|\(flatKey)|\(strokeKey)|\(schemeKey)"
+    }
+
+    func restingImage(
+        name: JadeIconName,
+        size: CGFloat,
+        displayScale: CGFloat,
+        style: JadeIconStyle,
+        material: JadeMaterial,
+        flat: Bool,
+        strokeScale: CGFloat,
+        colorScheme: ColorScheme
+    ) -> CGImage? {
+        guard size > 0, size <= 128, !isRendering else { return nil }
+        let clampedScale = max(1.0, min(3.0, displayScale))
+        let key = Self.cacheKey(
+            name: name,
+            size: size,
+            displayScale: clampedScale,
+            style: style,
+            material: material,
+            flat: flat,
+            strokeScale: strokeScale,
+            colorScheme: colorScheme
+        ) as NSString
+
+        if let hit = cache.object(forKey: key) {
+            hitCount += 1
+            return hit.image
+        }
+
+        isRendering = true
+        defer { isRendering = false }
+
+        let scene = JadeIconScene.forIcon(name, progress: 0)
+        let staticCanvas = Canvas { context, canvasSize in
+            var ctx = context
+            JadeIconRenderer.render(
+                scene: scene,
+                in: &ctx,
+                size: canvasSize,
+                style: style,
+                material: material,
+                monochromeColor: nil,
+                flat: flat,
+                strokeScale: strokeScale,
+                colorScheme: colorScheme,
+                activeIntensity: 0
+            )
+        }
+        .frame(width: size, height: size)
+
+        let renderer = ImageRenderer(content: staticCanvas)
+        renderer.scale = clampedScale
+        guard let cgImage = renderer.cgImage else { return nil }
+        missCount += 1
+        let byteCost = max(1, cgImage.width * cgImage.height * 4)
+        cache.setObject(Box(cgImage), forKey: key, cost: byteCost)
+        return cgImage
+    }
+}
+
+/// Bounded `NSCache` for `NSWorkspace.shared.icon(forFile:)` lookups so SwiftUI list/plaque renders
+/// avoid repeated synchronous LaunchServices / IconServices IPC on the main thread.
+@MainActor
+public final class JadeFileIconCache {
+    public static let shared = JadeFileIconCache()
+
+    private let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 256
+        return c
+    }()
+
+    public private(set) var hitCount: Int = 0
+    public private(set) var missCount: Int = 0
+
+    public init() {}
+
+    public func icon(forFilePath path: String) -> NSImage {
+        let key = path as NSString
+        if let cached = cache.object(forKey: key) {
+            hitCount += 1
+            return cached
+        }
+        missCount += 1
+        let icon = NSWorkspace.shared.icon(forFile: path)
+        cache.setObject(icon, forKey: key)
+        return icon
+    }
+
+    public func clear() {
+        cache.removeAllObjects()
+        hitCount = 0
+        missCount = 0
+    }
+}
+
 /// SwiftUI `Animatable` wrapper driving smooth per-frame vector interpolation on Metal
 /// ONLY during active hover/retreat transitions (0% idle CPU when at rest).
 private struct JadeAnimatedIconCanvas: View, Animatable {
     let name: JadeIconName
+    let size: CGFloat
+    let displayScale: CGFloat
     nonisolated var progress: CGFloat
     let activeGlow: CGFloat
     let pulsePhase: CGFloat
@@ -1356,31 +1507,54 @@ private struct JadeAnimatedIconCanvas: View, Animatable {
             : min(1, max(0, progress))
         let pulse = JadeIcon.pulseMetrics(for: pulsePhase)
         let activeIntensity = min(1.0, max(0.0, activeGlow + pulse.glowBoost))
-        let scene = JadeIconScene.forIcon(name, progress: resolvedProgress)
-        Canvas { context, canvasSize in
-            var ctx = context
-            JadeIconRenderer.render(
-                scene: scene,
-                in: &ctx,
-                size: canvasSize,
-                style: style,
-                material: material,
-                monochromeColor: monochromeColor,
-                flat: flat,
-                strokeScale: strokeScale,
-                colorScheme: colorScheme,
-                activeIntensity: activeIntensity
-            )
-            if !diagnostics.isEmpty {
-                JadeIconRenderer.renderDiagnostics(
+        let isAtRest = resolvedProgress == 0
+            && activeIntensity == 0
+            && abs(pulse.scale - 1.0) < 1e-4
+            && diagnostics.isEmpty
+            && monochromeColor == nil
+        let clampedScale = max(1.0, min(3.0, displayScale))
+
+        if isAtRest,
+           let cached = JadeRestingIconCache.shared.restingImage(
+               name: name,
+               size: size,
+               displayScale: clampedScale,
+               style: style,
+               material: material,
+               flat: flat,
+               strokeScale: strokeScale,
+               colorScheme: colorScheme
+           ) {
+            Image(decorative: cached, scale: clampedScale)
+                .interpolation(.high)
+                .frame(width: size, height: size)
+        } else {
+            let scene = JadeIconScene.forIcon(name, progress: resolvedProgress)
+            Canvas { context, canvasSize in
+                var ctx = context
+                JadeIconRenderer.render(
                     scene: scene,
                     in: &ctx,
                     size: canvasSize,
-                    options: diagnostics,
-                    colorScheme: colorScheme
+                    style: style,
+                    material: material,
+                    monochromeColor: monochromeColor,
+                    flat: flat,
+                    strokeScale: strokeScale,
+                    colorScheme: colorScheme,
+                    activeIntensity: activeIntensity
                 )
+                if !diagnostics.isEmpty {
+                    JadeIconRenderer.renderDiagnostics(
+                        scene: scene,
+                        in: &ctx,
+                        size: canvasSize,
+                        options: diagnostics,
+                        colorScheme: colorScheme
+                    )
+                }
             }
+            .scaleEffect(pulse.scale)
         }
-        .scaleEffect(pulse.scale)
     }
 }

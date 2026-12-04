@@ -7,6 +7,12 @@ import os
 import QuickLookUI
 import Synchronization
 import UniformTypeIdentifiers
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 
 // MARK: - Source Application Icon & Display Name Cache (`CLP-05`)
 
@@ -99,11 +105,11 @@ public enum DirectPasteOutcome: String, Equatable, Sendable {
 /// Defaults to zero-permission copy-only behavior; never blocks or hangs when permission is missing/revoked.
 @MainActor
 public final class DirectPasteService {
-    struct Request {
+    public struct Request: Sendable {
         fileprivate let id: UUID
         fileprivate let enabled: Bool
         fileprivate let yieldFocus: Bool
-        fileprivate let targetPID: pid_t?
+        public let targetPID: pid_t?
     }
 
     private let isTrustedProvider: @MainActor () -> Bool
@@ -646,7 +652,7 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
     public static weak var activeController: ClipboardQuickLookController?
 
     private let stagingDirectory: URL
-    private var currentItem: ClipboardQuickLookItem?
+    private var currentItems: [ClipboardQuickLookItem] = []
     private var stagedFileURLs: Set<URL> = []
     private var memoryPanel: ClipboardMemoryPreviewPanel?
     private var memoryAssetID: UUID?
@@ -667,30 +673,44 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
         if enabled { cleanUpStagedFiles() }
     }
 
-    /// Resolves or stages a read-only preview file URL for the given asset without ever modifying external user files.
+    /// Resolves or stages read-only preview file URL(s) for the given asset without ever modifying external user files.
     public func preparePreviewURL(for asset: WeaveAsset, repository: SQLiteAssetRepository) async -> URL? {
-        guard !mistEnabled, !usesMemoryPreview(asset: asset, repository: repository) else { return nil }
+        await preparePreviewURLs(for: asset, repository: repository).first
+    }
+
+    /// Resolves all previewable URLs for single assets or Finder multi-file bundles (`CLP-P0-01`).
+    public func preparePreviewURLs(for asset: WeaveAsset, repository: SQLiteAssetRepository) async -> [URL] {
+        guard !mistEnabled, !usesMemoryPreview(asset: asset, repository: repository) else { return [] }
         let generation = previewGeneration
+        if asset.isMultiFileBundle {
+            let fm = FileManager.default
+            var urls: [URL] = []
+            for path in asset.bundledFilePaths {
+                guard path.hasPrefix("/"), fm.fileExists(atPath: path) else { continue }
+                urls.append(URL(fileURLWithPath: path))
+            }
+            return urls
+        }
         switch asset.payloadLocation {
         case .externalReference(let bookmarkData, let lastKnownPath):
             guard let url = ClipboardDragProviderFactory.resolveExternalURL(
                 bookmarkData: bookmarkData,
                 lastKnownPath: lastKnownPath
             ), FileManager.default.fileExists(atPath: url.path) else {
-                return nil
+                return []
             }
-            return url
+            return [url]
 
         case .managedBlob(let blobID, let ext):
             guard let data = try? await repository.readManagedBlob(id: blobID, fileExtension: ext),
                   !mistEnabled, generation == previewGeneration else {
-                return nil
+                return []
             }
             let safeExt = ManagedBlobStore.sanitizeExtension(ext)
-            return stageReadOnlyFile(data: data, fileName: "\(blobID.uuidString).\(safeExt)")
+            return stageReadOnlyFile(data: data, fileName: "\(blobID.uuidString).\(safeExt)").map { [$0] } ?? []
 
         case .inlineText(let text):
-            return stageReadOnlyFile(data: Data(text.utf8), fileName: "\(asset.id.uuidString).txt")
+            return stageReadOnlyFile(data: Data(text.utf8), fileName: "\(asset.id.uuidString).txt").map { [$0] } ?? []
         }
     }
 
@@ -701,10 +721,10 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
         if usesMemoryPreview(asset: asset, repository: repository) {
             guard let content = await makeMemoryPreviewView(for: asset, repository: repository),
                   generation == previewGeneration else { return false }
-            if QLPreviewPanel.sharedPreviewPanelExists(), currentItem != nil {
+            if QLPreviewPanel.sharedPreviewPanelExists(), !currentItems.isEmpty {
                 QLPreviewPanel.shared()?.orderOut(nil)
             }
-            currentItem = nil
+            currentItems = []
             let panel = memoryPanel ?? makeMemoryPreviewPanel()
             memoryAssetID = asset.id
             panel.title = asset.defaultDisplayTitle
@@ -712,14 +732,17 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
             panel.makeKeyAndOrderFront(nil)
             return true
         }
-        guard let url = await preparePreviewURL(for: asset, repository: repository),
-              generation == previewGeneration else {
+        let urls = await preparePreviewURLs(for: asset, repository: repository)
+        guard !urls.isEmpty, generation == previewGeneration else {
             return false
         }
         guard let panel = QLPreviewPanel.shared() else { return false }
         hideMemoryPreview()
         Self.activeController = self
-        currentItem = ClipboardQuickLookItem(url: url, title: asset.defaultDisplayTitle, assetID: asset.id)
+        currentItems = urls.map { url in
+            let title = urls.count > 1 ? url.lastPathComponent : asset.defaultDisplayTitle
+            return ClipboardQuickLookItem(url: url, title: title, assetID: asset.id)
+        }
         panel.dataSource = self
         panel.delegate = self
         panel.hidesOnDeactivate = false
@@ -762,10 +785,10 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
         }
         if !usesMemoryPreview(asset: asset, repository: repository),
            QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.isVisible,
-           currentItem?.assetID == asset.id {
+           currentItems.first?.assetID == asset.id {
             previewGeneration &+= 1
             panel.orderOut(nil)
-            currentItem = nil
+            currentItems = []
             return true
         }
         return await present(asset: asset, repository: repository)
@@ -783,10 +806,10 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
     func purgeStagedFiles() throws {
         previewGeneration &+= 1
         hideMemoryPreview()
-        if QLPreviewPanel.sharedPreviewPanelExists(), currentItem != nil {
+        if QLPreviewPanel.sharedPreviewPanelExists(), !currentItems.isEmpty {
             QLPreviewPanel.shared()?.orderOut(nil)
         }
-        currentItem = nil
+        currentItems = []
         var firstError: (any Error)?
         var remaining: Set<URL> = []
         for url in stagedFileURLs {
@@ -810,12 +833,12 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
 
     func purgeStagedFiles(matchingIDs ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
-        if let currentID = currentItem?.assetID, ids.contains(currentID) {
+        if let currentID = currentItems.first?.assetID, ids.contains(currentID) {
             previewGeneration &+= 1
             if QLPreviewPanel.sharedPreviewPanelExists() {
                 QLPreviewPanel.shared()?.orderOut(nil)
             }
-            currentItem = nil
+            currentItems = []
         }
         if let memID = memoryAssetID, ids.contains(memID) {
             previewGeneration &+= 1
@@ -1017,11 +1040,14 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
     // MARK: - QLPreviewPanelDataSource & QLPreviewPanelDelegate
 
     public nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
-        MainActor.assumeIsolated { currentItem == nil ? 0 : 1 }
+        MainActor.assumeIsolated { currentItems.count }
     }
 
     public nonisolated func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
-        MainActor.assumeIsolated { currentItem }
+        let item: ClipboardQuickLookItem? = MainActor.assumeIsolated {
+            currentItems.indices.contains(index) ? currentItems[index] : nil
+        }
+        return item
     }
 
     public nonisolated func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
@@ -1031,7 +1057,7 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
         return MainActor.assumeIsolated {
             previewGeneration &+= 1
             QLPreviewPanel.shared()?.orderOut(nil)
-            currentItem = nil
+            currentItems = []
             return true
         }
     }

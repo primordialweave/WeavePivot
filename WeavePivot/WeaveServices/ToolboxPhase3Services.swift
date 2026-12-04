@@ -3,6 +3,12 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 
 // MARK: - TBX-P3-01: Lightweight AV Transcode, Audio Extract & Video-to-GIF (`AVFoundation` + `ImageIO`)
 

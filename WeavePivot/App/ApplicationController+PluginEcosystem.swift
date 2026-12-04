@@ -53,12 +53,22 @@ extension ApplicationController {
         }
 
         let persistedFailures = settingsStore.current.pluginFailureRecords
+        let persistedNetworkAuths = settingsStore.current.pluginNetworkAuthorizations
         let settingsStoreRef = pluginSettingsStore
         let dataStoreRef = pluginDataStore
+        let secretStoreRef = pluginSecretStore
+        let networkGatewayRef = pluginNetworkGateway
+        let catalogStoreRef = pluginCatalogStore
         let taskEngineRef = taskEngine
         let eventBusRef = kernelEventBus
+        let initialMistEnabled = clipboardStore.mistEnabled
         pluginEcosystemConfiguration = Task { @MainActor [weak self] in
             guard let self else { return }
+            await networkGatewayRef.configure(authorizations: persistedNetworkAuths)
+            await networkGatewayRef.setSafeModeActive(safeMode)
+            await networkGatewayRef.setMistShieldActive(initialMistEnabled)
+            await catalogStoreRef.loadPersisted()
+            await self.refreshVerifiedPluginCatalogs()
             await self.pluginRegistry.setSafeMode(safeMode)
             await self.pluginRegistry.setEventBus(eventBusRef)
             await self.pluginRegistry.setLocalizer(self.pluginLocalizer)
@@ -71,6 +81,8 @@ extension ApplicationController {
                     optional: optional,
                     settingsStore: settingsStoreRef,
                     dataStore: dataStoreRef,
+                    secretStore: secretStoreRef,
+                    networkGateway: networkGatewayRef,
                     taskEngine: taskEngineRef,
                     eventBus: eventBusRef
                 )
@@ -531,7 +543,10 @@ extension ApplicationController {
         _ = try? settingsStore.update { prefs in
             prefs.disabledPluginIDs = disabledPluginIDs
             prefs.pluginFailureRecords.removeValue(forKey: pluginID)
+            prefs.pluginNetworkAuthorizations.removeValue(forKey: pluginID)
         }
+        pluginNetworkRevision &+= 1
+        pluginSecretRevision &+= 1
         await refreshPluginRegistryState()
     }
 
@@ -642,9 +657,11 @@ extension ApplicationController {
             islandHost.toggleFromUserAction()
             return PluginDeepLinkResponse(succeeded: true, message: "island")
         case .toggleMist(let explicit):
-            let next = explicit ?? !clipboardStore.mistEnabled
-            setMistEnabled(next)
-            return PluginDeepLinkResponse(succeeded: true, message: next ? "mist_on" : "mist_off")
+            if explicit == false || (explicit == nil && clipboardStore.mistEnabled) {
+                return PluginDeepLinkResponse(succeeded: false, message: "mist_disable_blocked")
+            }
+            setMistEnabled(true)
+            return PluginDeepLinkResponse(succeeded: true, message: "mist_on")
         case .pluginAction:
             return PluginDeepLinkResponse(succeeded: false)
         }
@@ -714,5 +731,107 @@ extension ApplicationController {
                 }
             }
         }
+    }
+
+    // MARK: - Per-Plugin Opt-In Network & Keychain Secret Controls (`ADR-026`)
+
+    func pluginNetworkAuthorization(for pluginID: String) -> PluginNetworkAuthorization {
+        _ = pluginNetworkRevision
+        return settingsStore.current.pluginNetworkAuthorizations[pluginID] ?? .defaultOffline
+    }
+
+    func updatePluginNetworkAuthorization(_ authorization: PluginNetworkAuthorization, for pluginID: String) {
+        _ = try? settingsStore.update { prefs in
+            if authorization == .defaultOffline {
+                prefs.pluginNetworkAuthorizations.removeValue(forKey: pluginID)
+            } else {
+                prefs.pluginNetworkAuthorizations[pluginID] = authorization
+            }
+        }
+        pluginNetworkRevision &+= 1
+        let gateway = pluginNetworkGateway
+        Task {
+            await gateway.setAuthorization(authorization, for: pluginID)
+        }
+    }
+
+    func revokePluginNetworkAuthorization(for pluginID: String) {
+        updatePluginNetworkAuthorization(.defaultOffline, for: pluginID)
+    }
+
+    func networkCapablePluginSnapshots() -> [PluginSnapshot] {
+        _ = pluginNetworkRevision
+        return pluginSnapshots.filter(\.manifest.declaresNetworkCapability)
+    }
+
+    func authorizedNetworkPluginSnapshots() -> [PluginSnapshot] {
+        networkCapablePluginSnapshots().filter { snapshot in
+            pluginNetworkAuthorization(for: snapshot.id).isEnabled
+        }
+    }
+
+    func revokeAllPluginNetworkAuthorizations() {
+        _ = try? settingsStore.update { prefs in
+            prefs.pluginNetworkAuthorizations.removeAll()
+        }
+        pluginNetworkRevision &+= 1
+        let gateway = pluginNetworkGateway
+        Task {
+            await gateway.cancelAllRequests()
+            await gateway.configure(authorizations: [:])
+        }
+    }
+
+    func pluginNetworkAuditEntries(for pluginID: String) async -> [PluginNetworkAuditEntry] {
+        await pluginNetworkGateway.auditEntries(for: pluginID)
+    }
+
+    func clearPluginNetworkAuditEntries(for pluginID: String) async {
+        await pluginNetworkGateway.clearAuditEntries(for: pluginID)
+        pluginNetworkRevision &+= 1
+    }
+
+    func hasPluginSecret(forKey key: String, pluginID: String) async -> Bool {
+        await pluginSecretStore.hasSecret(forKey: key, pluginID: pluginID)
+    }
+
+    func setPluginSecret(_ value: String, forKey key: String, pluginID: String) async throws {
+        try await pluginSecretStore.setSecret(value, forKey: key, pluginID: pluginID)
+        pluginSecretRevision &+= 1
+    }
+
+    func deletePluginSecret(forKey key: String, pluginID: String) async throws {
+        try await pluginSecretStore.deleteSecret(forKey: key, pluginID: pluginID)
+        pluginSecretRevision &+= 1
+    }
+
+    // MARK: - Signed Offline Plugin Catalog Management (`ADR-026` Phase 3)
+
+    func refreshVerifiedPluginCatalogs() async {
+        verifiedPluginCatalogs = await pluginCatalogStore.verifiedCatalogs()
+        trustedCatalogKeys = await pluginCatalogStore.trustedKeys()
+    }
+
+    func addTrustedCatalogKey(_ key: PluginCatalogTrustedKey) async throws {
+        try await pluginCatalogStore.addTrustedKey(key)
+        await refreshVerifiedPluginCatalogs()
+    }
+
+    func removeTrustedCatalogKey(id: String) async throws {
+        try await pluginCatalogStore.removeTrustedKey(id: id)
+        await refreshVerifiedPluginCatalogs()
+    }
+
+    @discardableResult
+    func importSignedPluginCatalog(from url: URL) async throws -> VerifiedPluginCatalog {
+        let data = try Data(contentsOf: url)
+        let verified = try await pluginCatalogStore.importSignedCatalog(data: data)
+        await refreshVerifiedPluginCatalogs()
+        return verified
+    }
+
+    func removeVerifiedPluginCatalog(id: String) async throws {
+        try await pluginCatalogStore.removeCatalog(id: id)
+        await refreshVerifiedPluginCatalogs()
     }
 }

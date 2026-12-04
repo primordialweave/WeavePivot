@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Evaluates plugin capability declarations against per-tier policy (ADR-016, ADR-022).
 ///
@@ -21,9 +24,11 @@ public struct CapabilityPolicy: Sendable, Equatable {
             .localVision,
             .localTranslation,
             .localProcessStatus,
+            .networkOutbound,
         ],
         .jscScript: [
             .localProcessStatus,
+            .networkOutbound,
         ],
     ])
 }

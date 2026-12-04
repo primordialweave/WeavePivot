@@ -1,0 +1,32 @@
+{
+  "activationEvents": [
+    "onLaunch"
+  ],
+  "author": "Primordial Weave",
+  "canDisable": true,
+  "category": "utilities",
+  "displayNameKey": "weather.title",
+  "iconName": "sunHorizon",
+  "id": "com.primordialweave.sample.weather",
+  "license": "MIT",
+  "minKernelVersion": "0.1.0",
+  "minMacOSVersion": "26.0.0",
+  "networkPolicy": {
+    "allowLocalhost": true,
+    "allowUserCustomEndpoints": true,
+    "domains": [
+      {
+        "host": "api.open-meteo.com",
+        "reasonKey": "weather.net.openMeteoReason"
+      }
+    ]
+  },
+  "optionalCapabilities": [],
+  "requiredCapabilities": [
+    "networkOutbound"
+  ],
+  "summaryKey": "weather.summary",
+  "tier": "jscScript",
+  "trustLevel": "localDeveloper",
+  "version": "1.0.0"
+}

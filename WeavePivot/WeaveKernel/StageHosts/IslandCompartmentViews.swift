@@ -681,7 +681,7 @@ struct IslandDropDockView: View {
                 style: .engraved,
                 monochromeColor: isActive ? optics.crown : Color.white.opacity(0.76)
             )
-            Text(slot.name)
+            Text(host.mistEnabled ? MistShieldMask.fixedPlaceholder : slot.name)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(isActive ? 0.96 : 0.78))
                 .lineLimit(1)
@@ -1468,9 +1468,13 @@ struct IslandShelfCompartmentView: View {
     }
 
     private func shelfRichCard(_ item: IslandShelfItem) -> some View {
+        let _ = host.shelfThumbnailRevision
         let isCopied = copiedShelfItemID == item.id
         let displayTitle = host.mistEnabled ? MistShieldMask.fixedPlaceholder : item.title
         let parsedHexColor = host.mistEnabled ? nil : IslandShelfVisualCoding.parseHexColor(item.previewText ?? item.title)
+        let fileIcon = JadeIconName.forFileName(item.filePath ?? item.title)
+        let isVideo = item.kind == .file && fileIcon == .video
+        let isDocumentCrop = item.kind == .file && !isVideo && fileIcon != .image
 
         return VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topTrailing) {
@@ -1479,8 +1483,13 @@ struct IslandShelfCompartmentView: View {
                         .resizable()
                         .interpolation(.high)
                         .scaledToFill()
-                        .frame(width: 112, height: 74)
+                        .frame(width: 112, height: 74, alignment: isDocumentCrop ? .top : .center)
                         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay {
+                            if isVideo {
+                                JadeVideoPlayBadge(diameter: 24)
+                            }
+                        }
                 } else if let hexColor = parsedHexColor {
                     // Mini Song Porcelain Pigment Dish (`丹青颜料碟`) cue for color values.
                     ZStack {

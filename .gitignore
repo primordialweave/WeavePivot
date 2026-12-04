@@ -1,4 +1,5 @@
 .build/
+.swiftpm/
 *.xcuserstate
 xcuserdata/
 .DS_Store
@@ -6,3 +7,5 @@ xcuserdata/
 # Intermediate file of the prototype generator; holds absolute local paths.
 design/sources/prototypes/render-jobs.json
 __pycache__/
+
+HANDOFF.MD

@@ -2,56 +2,21 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 
-public enum ImageOutputFormat: String, CaseIterable, Codable, Sendable, Identifiable {
-    case png
-    case jpeg
-    case heic
-    case tiff
-
-    public var id: String { rawValue }
-
-    public var utType: UTType {
+public extension ImageOutputFormat {
+    var utType: UTType {
         switch self {
         case .png: .png
         case .jpeg: .jpeg
         case .heic: .heic
         case .tiff: .tiff
         }
-    }
-
-    public var fileExtension: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .png: "PNG"
-        case .jpeg: "JPEG"
-        case .heic: "HEIC"
-        case .tiff: "TIFF"
-        }
-    }
-
-    public var supportsLossyQuality: Bool {
-        self == .jpeg || self == .heic
-    }
-}
-
-public struct ImageConversionOptions: Sendable, Equatable {
-    public var format: ImageOutputFormat
-    public var compressionQuality: Double
-    public var maxPixelDimension: Int?
-    public var stripMetadata: Bool
-
-    public init(
-        format: ImageOutputFormat = .png,
-        compressionQuality: Double = 0.85,
-        maxPixelDimension: Int? = nil,
-        stripMetadata: Bool = false
-    ) {
-        self.format = format
-        self.compressionQuality = min(1.0, max(0.1, compressionQuality))
-        self.maxPixelDimension = maxPixelDimension
-        self.stripMetadata = stripMetadata
     }
 }
 

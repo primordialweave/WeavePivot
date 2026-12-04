@@ -1,6 +1,9 @@
 import CryptoKit
 import Darwin
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 public enum ManagedBlobStoreError: Error, Equatable, Sendable {
     case invalidRoot
@@ -164,6 +167,16 @@ public actor ManagedBlobStore {
                 throw ManagedBlobStoreError.posix(errno)
             }
         }
+    }
+
+    /// Returns the POSIX-verified file URL for an existing persistent managed blob, or `nil` in `.memoryOnly` mode.
+    public func existingBlobURL(id: UUID, fileExtension: String) -> URL? {
+        guard case .persistent(let rootURL) = mode, directoryFD >= 0 else { return nil }
+        let filename = Self.blobFilename(id: id, fileExtension: fileExtension)
+        guard (try? Self.requireRegularFile(filename, directoryFD: directoryFD)) != nil else {
+            return nil
+        }
+        return rootURL.appendingPathComponent(filename)
     }
 
     public func clearAll() throws {
@@ -359,42 +372,18 @@ public actor ManagedBlobStore {
     }
 
     private static func writeAtomic(_ bytes: Data, name: String, directoryFD: Int32) throws {
-        var info = stat()
-        if fstatat(directoryFD, name, &info, AT_SYMLINK_NOFOLLOW) == 0 {
-            try requireRegularFile(name, directoryFD: directoryFD)
-        } else if errno != ENOENT {
-            throw ManagedBlobStoreError.posix(errno)
-        }
-
-        let pending = UUID().uuidString + ".pending"
-        let fd = openat(directoryFD, pending, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
-        guard fd >= 0 else { throw ManagedBlobStoreError.posix(errno) }
-        defer {
-            Darwin.close(fd)
-            unlinkat(directoryFD, pending, 0)
-        }
-
-        if !bytes.isEmpty {
-            try bytes.withUnsafeBytes { rawBuffer in
-                guard let base = rawBuffer.baseAddress else { return }
-                var offset = 0
-                while offset < rawBuffer.count {
-                    let count = Darwin.write(fd, base.advanced(by: offset), rawBuffer.count - offset)
-                    if count < 0 && errno == EINTR { continue }
-                    guard count > 0 else {
-                        throw ManagedBlobStoreError.posix(errno == 0 ? EIO : errno)
-                    }
-                    offset += count
-                }
-            }
-        }
-
-        guard fsync(fd) == 0 else { throw ManagedBlobStoreError.posix(errno) }
-        guard renameat(directoryFD, pending, directoryFD, name) == 0 else {
-            throw ManagedBlobStoreError.posix(errno)
-        }
-        if fsync(directoryFD) != 0 && errno != EINVAL && errno != ENOTSUP {
-            throw ManagedBlobStoreError.posix(errno)
+        do {
+            try POSIXAtomicFileStore.writeAtomic(
+                bytes,
+                fileName: name,
+                directoryFD: directoryFD,
+                filePermissions: mode_t(0o600),
+                tempPrefix: ".pending."
+            )
+        } catch POSIXAtomicFileStoreError.symlinkOrNonRegularFile {
+            throw ManagedBlobStoreError.unsafeFile
+        } catch POSIXAtomicFileStoreError.posix(let err) {
+            throw ManagedBlobStoreError.posix(err)
         }
     }
 }

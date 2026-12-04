@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 extension JadeIconScene {
     // MARK: - Categories C (Content & Files: 36) & E (System & Settings: 19)

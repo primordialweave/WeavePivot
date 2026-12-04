@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Platform side of the colour tokens.
 extension WeaveColorToken {

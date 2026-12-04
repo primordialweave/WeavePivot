@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 // MARK: - Custom Sculpted Jade Hover Tooltip (`青玉悬停提示`)
 

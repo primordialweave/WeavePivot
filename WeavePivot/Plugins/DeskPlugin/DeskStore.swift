@@ -4,11 +4,6 @@ import Foundation
 import Observation
 import UniformTypeIdentifiers
 
-public enum DeskViewMode: String, CaseIterable, Sendable {
-    case grid
-    case list
-}
-
 /// Pure multi-selection state supporting toggle, range extension, and list-reconcile pruning.
 public struct DeskSelectionModel: Equatable, Sendable {
     public private(set) var selectedIDs: Set<UUID> = []
@@ -159,19 +154,7 @@ public enum DeskDragProviderFactory {
     }
 
     public static func resolveExternalURL(bookmarkData: Data, lastKnownPath: String) -> URL? {
-        if !bookmarkData.isEmpty {
-            var isStale = false
-            if let resolved = try? URL(
-                resolvingBookmarkData: bookmarkData,
-                options: [.withoutUI, .withoutMounting],
-                relativeTo: nil,
-                bookmarkDataIsStale: &isStale
-            ) {
-                return resolved
-            }
-        }
-        guard !lastKnownPath.isEmpty else { return nil }
-        return URL(fileURLWithPath: lastKnownPath)
+        ExternalAssetHelpers.resolveExternalURL(bookmarkData: bookmarkData, lastKnownPath: lastKnownPath)
     }
 }
 
@@ -180,7 +163,7 @@ public enum DeskDragProviderFactory {
 /// drag-out providers, and `TaskEngine`-backed async export.
 @MainActor
 @Observable
-public final class DeskStore {
+public final class DeskStore: CaptureDeskBacking {
     public private(set) var items: [WeaveAsset] = []
     public private(set) var captureItems: [WeaveAsset] = []
     public private(set) var allCountsByKind: [AssetKind: Int] = [:]
@@ -214,6 +197,7 @@ public final class DeskStore {
     @ObservationIgnored public var autoRuleSuggestionsEnabled: Bool = true
     @ObservationIgnored public var pasteboardWriter: (@MainActor (WeaveAsset, Data?) -> Bool)?
     @ObservationIgnored public var onItemsChanged: (@MainActor () -> Void)?
+    @ObservationIgnored public var onThumbnailLoaded: (@MainActor (UUID) -> Void)?
     @ObservationIgnored var onInventoryChanged: (@MainActor () -> Void)?
     @ObservationIgnored public var onViewPreferencesChanged: (@MainActor (DeskViewMode, Bool) -> Void)?
     @ObservationIgnored private var suppressViewPreferenceCallback = false
@@ -230,6 +214,17 @@ public final class DeskStore {
     @ObservationIgnored private var reloadGeneration: UInt64 = 0
     @ObservationIgnored private var mistReloadTask: Task<Void, Never>?
     @ObservationIgnored private var pendingInventorySync = false
+
+    private struct ExternalURLCacheEntry {
+        let fingerprint: String
+        let lastKnownPath: String
+        let resolvedURL: URL?
+        let cachedAt: Date
+    }
+
+    @ObservationIgnored private var externalURLCache: [UUID: ExternalURLCacheEntry] = [:]
+    private static let externalURLCacheTTL: TimeInterval = 5.0
+    private static let maxExternalURLCacheEntries = 256
 
     public init(
         repository: SQLiteAssetRepository,
@@ -297,6 +292,7 @@ public final class DeskStore {
                 if self.thumbnails.count > Self.maxCachedThumbnails {
                     self.pruneThumbnailCache()
                 }
+                self.onThumbnailLoaded?(asset.id)
             }
         }
     }
@@ -389,31 +385,50 @@ public final class DeskStore {
             }
             guard reloadGeneration == generation, activeRepository === repository else { return }
 
-            let externalChecks: [(id: UUID, bookmarkData: Data, lastPath: String, current: SourceAvailability)] = fetched.compactMap { asset in
+            let externalChecks: [(id: UUID, fingerprint: String, bookmarkData: Data, lastPath: String, current: SourceAvailability)] = fetched.compactMap { asset in
                 guard case .externalReference(let bookmarkData, let lastPath) = asset.payloadLocation else { return nil }
-                return (asset.id, bookmarkData, lastPath, asset.sourceAvailability)
+                return (asset.id, asset.contentFingerprint, bookmarkData, lastPath, asset.sourceAvailability)
             }
             let availabilityChanges: [UUID: SourceAvailability]
+            let resolvedExternalURLs: [UUID: (fingerprint: String, lastPath: String, url: URL?)]
             if externalChecks.isEmpty {
                 availabilityChanges = [:]
+                resolvedExternalURLs = [:]
             } else {
-                availabilityChanges = await Task.detached(priority: .utility) {
+                let probeResult = await Task.detached(priority: .utility) {
                     var changes: [UUID: SourceAvailability] = [:]
+                    var resolvedMap: [UUID: (fingerprint: String, lastPath: String, url: URL?)] = [:]
+                    resolvedMap.reserveCapacity(externalChecks.count)
                     for entry in externalChecks {
                         let target = DeskDragProviderFactory.resolveExternalURL(
                             bookmarkData: entry.bookmarkData,
                             lastKnownPath: entry.lastPath
                         )
                         let exists = target.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+                        resolvedMap[entry.id] = (entry.fingerprint, entry.lastPath, exists ? target : nil)
                         let expected: SourceAvailability = exists ? .available : .missingExternalFile
                         if entry.current != expected {
                             changes[entry.id] = expected
                         }
                     }
-                    return changes
+                    return (changes, resolvedMap)
                 }.value
+                availabilityChanges = probeResult.0
+                resolvedExternalURLs = probeResult.1
             }
             guard reloadGeneration == generation, activeRepository === repository else { return }
+            let cacheTimestamp = Date()
+            if resolvedExternalURLs.count <= Self.maxExternalURLCacheEntries {
+                externalURLCache.removeAll(keepingCapacity: true)
+            }
+            for (id, entry) in resolvedExternalURLs.prefix(Self.maxExternalURLCacheEntries) {
+                externalURLCache[id] = ExternalURLCacheEntry(
+                    fingerprint: entry.fingerprint,
+                    lastKnownPath: entry.lastPath,
+                    resolvedURL: entry.url,
+                    cachedAt: cacheTimestamp
+                )
+            }
 
             var validated: [WeaveAsset] = []
             validated.reserveCapacity(fetched.count)
@@ -570,13 +585,36 @@ public final class DeskStore {
         guard case .externalReference(let bookmarkData, let lastKnownPath) = asset.payloadLocation else {
             return nil
         }
-        guard let resolved = DeskDragProviderFactory.resolveExternalURL(
+        let now = Date()
+        if let cached = externalURLCache[asset.id],
+           cached.fingerprint == asset.contentFingerprint,
+           cached.lastKnownPath == lastKnownPath,
+           now.timeIntervalSince(cached.cachedAt) < Self.externalURLCacheTTL {
+            return cached.resolvedURL
+        }
+        let resolved: URL?
+        if let candidate = DeskDragProviderFactory.resolveExternalURL(
             bookmarkData: bookmarkData,
             lastKnownPath: lastKnownPath
-        ), FileManager.default.fileExists(atPath: resolved.path) else {
-            return nil
+        ), FileManager.default.fileExists(atPath: candidate.path) {
+            resolved = candidate
+        } else {
+            resolved = nil
         }
+        if externalURLCache.count >= Self.maxExternalURLCacheEntries {
+            externalURLCache.removeAll(keepingCapacity: true)
+        }
+        externalURLCache[asset.id] = ExternalURLCacheEntry(
+            fingerprint: asset.contentFingerprint,
+            lastKnownPath: lastKnownPath,
+            resolvedURL: resolved,
+            cachedAt: now
+        )
         return resolved
+    }
+
+    public func invalidateExternalURLCache() {
+        externalURLCache.removeAll(keepingCapacity: false)
     }
 
     /// Collects local file URLs into Weave Desk as non-destructive external references (`DESK-01`).
@@ -925,15 +963,10 @@ public final class DeskStore {
     }
 
     static func inferKind(for url: URL) -> AssetKind {
-        let ext = url.pathExtension
-        if let utType = UTType(filenameExtension: ext), utType.conforms(to: .image) {
-            return .image
-        }
-        return .file
+        ExternalAssetHelpers.inferKind(for: url)
     }
 
     static func pathFingerprint(_ path: String) -> String {
-        let digest = SHA256.hash(data: Data(path.utf8))
-        return "desk-file:" + digest.map { String(format: "%02x", $0) }.joined()
+        ExternalAssetHelpers.pathFingerprint(path)
     }
 }

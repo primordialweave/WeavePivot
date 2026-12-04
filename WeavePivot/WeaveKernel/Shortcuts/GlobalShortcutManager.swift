@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 public struct GlobalShortcutRegistrationToken: Hashable, Sendable {
     public let id: UInt32

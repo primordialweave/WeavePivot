@@ -1,5 +1,11 @@
 import AppKit
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 
 /// Adaptive sampling policy (ADR-016) driving both hover wake (ISL-02) and top-edge drag magnet (SIG-05).
 public enum PointerSamplingPolicy {
@@ -53,6 +59,10 @@ public final class PointerSampler {
 
     public init(dragPasteboard: NSPasteboard = NSPasteboard(name: .drag)) {
         self.dragPasteboard = dragPasteboard
+    }
+
+    isolated deinit {
+        stop()
     }
 
     public func start(handler: @escaping @MainActor (PointerSnapshot) -> Void) {

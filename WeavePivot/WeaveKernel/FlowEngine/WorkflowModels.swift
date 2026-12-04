@@ -1,5 +1,14 @@
 import Foundation
 import UniformTypeIdentifiers
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
+#if canImport(WeaveServices)
+import WeaveServices
+#endif
 
 public enum OCRLanguageOption: String, CaseIterable, Codable, Sendable, Identifiable {
     case zhHans = "zh-Hans"

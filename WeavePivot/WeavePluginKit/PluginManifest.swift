@@ -129,8 +129,8 @@ struct PluginSystemPermissionRequirement: Identifiable, Equatable, Sendable {
     var id: OSPermissionKind { permission }
 }
 
-/// Fine-grained capabilities a plugin may declare (PLUGIN_ARCHITECTURE.md section 3, ADR-022).
-/// Intentionally omits any network capability by default (ADR-006 local-first privacy contract).
+/// Fine-grained capabilities a plugin may declare (PLUGIN_ARCHITECTURE.md section 3, ADR-022, ADR-026).
+/// Outbound networking (`networkOutbound`) is strictly opt-in per plugin and remains OFF until the user grants it in Settings.
 public enum PluginCapability: String, Codable, Sendable, Hashable, CaseIterable, Identifiable {
     case assetStoreReadWrite
     case pasteboardObserve
@@ -145,6 +145,7 @@ public enum PluginCapability: String, Codable, Sendable, Hashable, CaseIterable,
     case localProcessStatus
     case calendarRead
     case mediaAutomation
+    case networkOutbound
 
     public var id: String { rawValue }
 
@@ -158,7 +159,7 @@ public enum PluginCapability: String, Codable, Sendable, Hashable, CaseIterable,
         case .calendarRead: .calendars
         case .mediaAutomation: .automation
         case .assetStoreReadWrite, .pasteboardWrite, .localVision, .localTranslation,
-             .overlayPinWindow, .hapticsAndShader, .localProcessStatus:
+             .overlayPinWindow, .hapticsAndShader, .localProcessStatus, .networkOutbound:
             nil
         }
     }
@@ -178,6 +179,7 @@ public enum PluginCapability: String, Codable, Sendable, Hashable, CaseIterable,
         case .localProcessStatus: "plugin.capability.localProcessStatus"
         case .calendarRead: "plugin.capability.calendarRead"
         case .mediaAutomation: "plugin.capability.mediaAutomation"
+        case .networkOutbound: "plugin.capability.networkOutbound"
         }
     }
 }
@@ -224,6 +226,8 @@ public enum ManifestValidationError: Error, Equatable, Sendable {
     case invalidVersion(String)
     case invalidMinKernelVersion(String)
     case invalidMinMacOSVersion(String)
+    case wildcardNetworkDomainRejected(String)
+    case invalidNetworkDomain(String)
 }
 
 /// Static metadata manifest declared by every WeavePivot plugin (V2, backward-compatible with V1 JSON).
@@ -242,11 +246,17 @@ public struct PluginManifest: Codable, Sendable, Equatable, Identifiable {
     public let trustLevel: PluginTrustLevel
     public let requiredCapabilities: Set<PluginCapability>
     public let optionalCapabilities: Set<PluginCapability>
+    public let networkPolicy: PluginNetworkPolicy?
     public let activationEvents: [PluginActivationEvent]
     public let canDisable: Bool
 
     public var allDeclaredCapabilities: Set<PluginCapability> {
         requiredCapabilities.union(optionalCapabilities)
+    }
+
+    /// True whenever the plugin declares `networkOutbound` or attaches a declarative `networkPolicy` (`ADR-026`).
+    public var declaresNetworkCapability: Bool {
+        allDeclaredCapabilities.contains(.networkOutbound) || networkPolicy != nil
     }
 
     /// Declared access needs, with required permissions listed first and repeated kinds shown once.
@@ -275,6 +285,7 @@ public struct PluginManifest: Codable, Sendable, Equatable, Identifiable {
         trustLevel: PluginTrustLevel? = nil,
         requiredCapabilities: Set<PluginCapability>,
         optionalCapabilities: Set<PluginCapability> = [],
+        networkPolicy: PluginNetworkPolicy? = nil,
         activationEvents: [PluginActivationEvent] = [.onLaunch],
         canDisable: Bool
     ) {
@@ -289,9 +300,16 @@ public struct PluginManifest: Codable, Sendable, Equatable, Identifiable {
         self.minKernelVersion = minKernelVersion
         self.minMacOSVersion = minMacOSVersion
         self.tier = tier
-        self.trustLevel = trustLevel ?? (tier == .builtInCore ? .builtInCore : .localDeveloper)
+        if tier == .builtInCore {
+            self.trustLevel = trustLevel ?? .builtInCore
+        } else if let trustLevel, trustLevel != .builtInCore {
+            self.trustLevel = trustLevel
+        } else {
+            self.trustLevel = .localDeveloper
+        }
         self.requiredCapabilities = requiredCapabilities
         self.optionalCapabilities = optionalCapabilities.subtracting(requiredCapabilities)
+        self.networkPolicy = networkPolicy
         self.activationEvents = activationEvents
         self.canDisable = canDisable
     }
@@ -311,6 +329,7 @@ public struct PluginManifest: Codable, Sendable, Equatable, Identifiable {
         case trustLevel
         case requiredCapabilities
         case optionalCapabilities
+        case networkPolicy
         case activationEvents
         case canDisable
     }
@@ -328,9 +347,12 @@ public struct PluginManifest: Codable, Sendable, Equatable, Identifiable {
         let minKernelVersion = try container.decode(String.self, forKey: .minKernelVersion)
         let minMacOSVersion = try container.decodeIfPresent(String.self, forKey: .minMacOSVersion) ?? "26.0.0"
         let tier = try container.decode(PluginTier.self, forKey: .tier)
-        let trustLevel = try container.decodeIfPresent(PluginTrustLevel.self, forKey: .trustLevel)
+        let decodedTrustLevel = try container.decodeIfPresent(PluginTrustLevel.self, forKey: .trustLevel)
+        // Never allow an external manifest JSON to self-attest `.builtInCore` or `.notarizedExtension` (`P1-9`).
+        let trustLevel: PluginTrustLevel? = (tier == .builtInCore) ? decodedTrustLevel : .localDeveloper
         let requiredCapabilities = try container.decodeIfPresent(Set<PluginCapability>.self, forKey: .requiredCapabilities) ?? []
         let optionalCapabilities = try container.decodeIfPresent(Set<PluginCapability>.self, forKey: .optionalCapabilities) ?? []
+        let networkPolicy = try container.decodeIfPresent(PluginNetworkPolicy.self, forKey: .networkPolicy)
         let activationEvents = try container.decodeIfPresent([PluginActivationEvent].self, forKey: .activationEvents) ?? [.onLaunch]
         let canDisable = try container.decodeIfPresent(Bool.self, forKey: .canDisable) ?? true
 
@@ -349,6 +371,7 @@ public struct PluginManifest: Codable, Sendable, Equatable, Identifiable {
             trustLevel: trustLevel,
             requiredCapabilities: requiredCapabilities,
             optionalCapabilities: optionalCapabilities,
+            networkPolicy: networkPolicy,
             activationEvents: activationEvents,
             canDisable: canDisable
         )
@@ -379,6 +402,15 @@ public struct PluginManifest: Codable, Sendable, Equatable, Identifiable {
         }
         if SemanticVersion(parsing: minMacOSVersion) == nil {
             errors.append(.invalidMinMacOSVersion(minMacOSVersion))
+        }
+        if let networkPolicy {
+            for declaration in networkPolicy.domains {
+                if PluginNetworkPolicy.containsWildcard(declaration.host) {
+                    errors.append(.wildcardNetworkDomainRejected(declaration.host))
+                } else if PluginNetworkPolicy.normalizeDeclaredDomain(declaration.host) == nil {
+                    errors.append(.invalidNetworkDomain(declaration.host))
+                }
+            }
         }
         return errors
     }

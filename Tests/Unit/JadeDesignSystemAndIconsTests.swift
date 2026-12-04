@@ -362,25 +362,41 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
             [JadeIconCodeSnippet.swiftCode(for: .eyedropper, style: .duoJade, size: 52, materialOverride: nil)]
         )
 
-        let lightRenderer = ImageRenderer(content: lightCard.padding(14).frame(width: 760, height: 320).environment(\.colorScheme, .light))
-        lightRenderer.scale = 2
-        let lightImage = try XCTUnwrap(lightRenderer.cgImage)
+        let lightImage = try XCTUnwrap(
+            renderInteractiveViewCGImage(
+                lightCard.padding(14).environment(\.colorScheme, .light),
+                size: CGSize(width: 760, height: 320),
+                scale: 2
+            )
+        )
         XCTAssertEqual(lightImage.width, 1520)
 
-        let darkRenderer = ImageRenderer(content: lightCard.padding(14).frame(width: 760, height: 320).environment(\.colorScheme, .dark))
-        darkRenderer.scale = 2
-        let darkImage = try XCTUnwrap(darkRenderer.cgImage)
+        let darkImage = try XCTUnwrap(
+            renderInteractiveViewCGImage(
+                lightCard.padding(14).environment(\.colorScheme, .dark),
+                size: CGSize(width: 760, height: 320),
+                scale: 2
+            )
+        )
         XCTAssertEqual(darkImage.width, 1520)
 
-        let compactRenderer = ImageRenderer(content: lightCard.padding(12).frame(width: 420, height: 520).environment(\.colorScheme, .light))
-        compactRenderer.scale = 2
-        let compactImage = try XCTUnwrap(compactRenderer.cgImage)
+        let compactImage = try XCTUnwrap(
+            renderInteractiveViewCGImage(
+                lightCard.padding(12).environment(\.colorScheme, .light),
+                size: CGSize(width: 420, height: 520),
+                scale: 2
+            )
+        )
         XCTAssertEqual(compactImage.width, 840)
 
         let proofView = JadeIconInspectorProofShowcaseView(text: catalogText)
-        let proofRenderer = ImageRenderer(content: proofView.frame(width: 1180, height: 820).environment(\.colorScheme, .light))
-        proofRenderer.scale = 2
-        let proofImage = try XCTUnwrap(proofRenderer.cgImage)
+        let proofImage = try XCTUnwrap(
+            renderInteractiveViewCGImage(
+                proofView.environment(\.colorScheme, .light),
+                size: CGSize(width: 1180, height: 820),
+                scale: 2
+            )
+        )
         XCTAssertEqual(proofImage.width, 2360)
         XCTAssertEqual(proofImage.height, 1640)
 
@@ -1416,19 +1432,19 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
 
     func testJadeSurfaceTiersRenderInStandardAndOpaqueFallbackModes() throws {
         let showcase = JadeComponentShowcaseView()
-        let normalRenderer = ImageRenderer(content: showcase.frame(width: 960, height: 560))
-        normalRenderer.scale = 2
-        let normalImage = try XCTUnwrap(normalRenderer.cgImage)
+        let normalImage = try XCTUnwrap(
+            renderInteractiveViewCGImage(showcase, size: CGSize(width: 960, height: 560), scale: 2)
+        )
         XCTAssertEqual(normalImage.width, 1920)
         XCTAssertEqual(normalImage.height, 1120)
 
-        let fallbackRenderer = ImageRenderer(
-            content: showcase
-                .environment(\.jadeForceOpaqueFallback, true)
-                .frame(width: 960, height: 560)
+        let fallbackImage = try XCTUnwrap(
+            renderInteractiveViewCGImage(
+                showcase.environment(\.jadeForceOpaqueFallback, true),
+                size: CGSize(width: 960, height: 560),
+                scale: 2
+            )
         )
-        fallbackRenderer.scale = 2
-        let fallbackImage = try XCTUnwrap(fallbackRenderer.cgImage)
         XCTAssertEqual(fallbackImage.width, 1920)
         XCTAssertEqual(fallbackImage.height, 1120)
 
@@ -1649,16 +1665,18 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         ]
 
         for (slug, pageView) in pages {
-            let renderer = ImageRenderer(
-                content: ZStack {
-                    JadeWallpaper()
-                    pageView.padding(10)
-                }
-                .frame(width: 1220, height: 820)
-                .environment(\.jadeAccentMaterial, .imperialEmerald)
+            let cgImage = try XCTUnwrap(
+                renderInteractiveViewCGImage(
+                    ZStack {
+                        JadeWallpaper()
+                        pageView.padding(10)
+                    }
+                    .environment(\.jadeAccentMaterial, .imperialEmerald),
+                    size: CGSize(width: 1220, height: 820),
+                    scale: 1
+                ),
+                "Failed to render production \(slug) view"
             )
-            renderer.scale = 1
-            let cgImage = try XCTUnwrap(renderer.cgImage, "Failed to render production \(slug) view")
             XCTAssertEqual(cgImage.width, 1220)
             XCTAssertEqual(cgImage.height, 820)
 
@@ -2024,15 +2042,18 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
 
         let outputDir = ProcessInfo.processInfo.environment["JADE_RENDER_PROOF_DIR"]
         for item in specimens {
-            let renderer = ImageRenderer(
-                content: item.view
-                    .frame(width: item.width, height: item.height, alignment: .topLeading)
-                    .foregroundStyle(JadePalette.ink)
-                    .environment(\.jadeAccentMaterial, .imperialEmerald)
-                    .environment(\.colorScheme, .light)
+            let cgImage = try XCTUnwrap(
+                renderInteractiveViewCGImage(
+                    item.view
+                        .frame(width: item.width, height: item.height, alignment: .topLeading)
+                        .foregroundStyle(JadePalette.ink)
+                        .environment(\.jadeAccentMaterial, .imperialEmerald)
+                        .environment(\.colorScheme, .light),
+                    size: CGSize(width: item.width, height: item.height),
+                    scale: 1
+                ),
+                "Failed to render \(item.slug)"
             )
-            renderer.scale = 1
-            let cgImage = try XCTUnwrap(renderer.cgImage, "Failed to render \(item.slug)")
             XCTAssertEqual(cgImage.width, Int(item.width))
             XCTAssertEqual(cgImage.height, Int(item.height))
             if let outputDir, !outputDir.isEmpty {
@@ -2256,13 +2277,14 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         .padding(16)
 
         for fallback in [false, true] {
-            let renderer = ImageRenderer(
-                content: primitives
+            let cgImage = renderInteractiveViewCGImage(
+                primitives
                     .environment(\.jadeForceOpaqueFallback, fallback)
-                    .environment(\.colorScheme, .light)
+                    .environment(\.colorScheme, .light),
+                size: CGSize(width: 520, height: 420),
+                scale: 2
             )
-            renderer.scale = 2
-            XCTAssertNotNil(renderer.cgImage, "Failed to render P0-P2 primitives (fallback=\(fallback))")
+            XCTAssertNotNil(cgImage, "Failed to render P0-P2 primitives (fallback=\(fallback))")
         }
 
         JadePopoverPresenter.shared.dismiss()
@@ -3260,10 +3282,10 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
                 .environment(\.jadeAppearance, prefs)
                 .environment(\.colorScheme, scheme)
                 .fontDesign(prefs.fontStyle.swiftUIDesign)
-                .frame(width: 920, height: 640)
-            let renderer = ImageRenderer(content: view)
-            renderer.scale = 1.0
-            let cgImage = try XCTUnwrap(renderer.cgImage, "Expected non-nil Jade snapshot for \(scheme)")
+            let cgImage = try XCTUnwrap(
+                renderInteractiveViewCGImage(view, size: CGSize(width: 920, height: 640), scale: 1.0),
+                "Expected non-nil Jade snapshot for \(scheme)"
+            )
             XCTAssertGreaterThan(cgImage.width, 800)
             XCTAssertGreaterThan(cgImage.height, 500)
         }
@@ -3305,7 +3327,7 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
     }
 
     func testTextTransformKindIconsResolveToUniqueValidJadeIcons() throws {
-        XCTAssertEqual(TextTransformKind.allCases.count, 12)
+        XCTAssertEqual(TextTransformKind.allCases.count, 13)
 
         var resolvedIcons: [JadeIconName] = []
         for kind in TextTransformKind.allCases {
@@ -3327,7 +3349,7 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         XCTAssertEqual(
             Set(resolvedIcons).count,
             resolvedIcons.count,
-            "All 12 TextTransformKind cases must resolve to 100% unique JadeIconName values"
+            "All 13 TextTransformKind cases must resolve to 100% unique JadeIconName values"
         )
     }
 
@@ -3557,6 +3579,57 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         return window
+    }
+
+    /// Renders an interactive SwiftUI view containing `@FocusState` inside a real offscreen
+    /// `NSWindow` + `NSHostingView` so SwiftUI's FocusGraph is active (avoiding `ImageRenderer`'s
+    /// "Accessing FocusState's value outside of the body of a View" runtime warning).
+    private func renderInteractiveViewCGImage<V: View>(
+        _ content: V,
+        size: CGSize,
+        scale: CGFloat = 1
+    ) -> CGImage? {
+        _ = NSApplication.shared
+        let host = NSHostingView(
+            rootView: content
+                .frame(width: size.width, height: size.height)
+                .transaction {
+                    $0.animation = nil
+                    $0.disablesAnimations = true
+                }
+        )
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.orderOut(nil) }
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+
+        let pixelWidth = max(1, Int((size.width * scale).rounded()))
+        let pixelHeight = max(1, Int((size.height * scale).rounded()))
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelWidth,
+            pixelsHigh: pixelHeight,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            return nil
+        }
+        rep.size = size
+        host.cacheDisplay(in: host.bounds, to: rep)
+        return rep.cgImage
     }
 
     private func elements(in parent: AnyObject) -> [AnyObject] {

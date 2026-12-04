@@ -1,5 +1,11 @@
 import AppKit
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 
 public enum WeaveHapticKind: Sendable, Equatable {
     case alignment

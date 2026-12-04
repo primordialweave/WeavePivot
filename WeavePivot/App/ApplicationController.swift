@@ -17,6 +17,8 @@ final class ApplicationController: NSObject {
     private(set) var permissionAuditEntries: [OSPermissionAuditEntry] = []
     private(set) var currentUserSettings: UserSettings = .defaults
     private(set) var pluginSettingsRevision: UInt64 = 0
+    var pluginNetworkRevision: UInt64 = 0
+    var pluginSecretRevision: UInt64 = 0
     private(set) var developerModeEnabled: Bool = false
     private(set) var systemIsDark: Bool = false
     var activeWorkspaceProfile: WorkspaceProfile?
@@ -24,6 +26,8 @@ final class ApplicationController: NSObject {
     var customWorkspaceProfiles: [CustomWorkspaceProfile] = []
     var activeCustomProfileID: UUID?
     var installedExternalPlugins: [InstalledExternalPluginRecord] = []
+    var verifiedPluginCatalogs: [VerifiedPluginCatalog] = []
+    var trustedCatalogKeys: [PluginCatalogTrustedKey] = []
     var activeDeclarativeHubTabs: [(pluginID: String, descriptor: HubSidebarDescriptor)] = []
     var activeToolboxTools: [PluginToolboxToolDescriptor] = []
     var activeMenuBarItems: [PluginMenuBarItemDescriptor] = []
@@ -82,12 +86,24 @@ final class ApplicationController: NSObject {
     @ObservationIgnored lazy var pluginDataStore = PluginDataStore(
         mode: automated ? .ephemeral : .persistent(rootDirectoryURL: PluginDataStore.defaultRootDirectoryURL())
     )
+    @ObservationIgnored lazy var pluginSecretStore = PluginSecretStore(
+        mode: automated ? .ephemeral : .keychain(servicePrefix: PluginSecretStore.defaultServicePrefix)
+    )
+    @ObservationIgnored lazy var pluginNetworkGateway = PluginNetworkGateway(
+        secretStore: pluginSecretStore
+    )
+    @ObservationIgnored lazy var pluginCatalogStore = PluginCatalogStore(
+        mode: automated ? .ephemeral : .persistent(directoryURL: PluginCatalogStore.defaultDirectoryURL())
+    )
     @ObservationIgnored lazy var deepLinkRouter = PluginDeepLinkRouter(registry: pluginRegistry)
     @ObservationIgnored lazy var externalPluginManager = ExternalPluginManager(
         mode: automated ? .ephemeral : .persistent(directoryURL: ExternalPluginManager.defaultDirectoryURL()),
         registry: pluginRegistry,
         settingsStore: pluginSettingsStore,
-        dataStore: pluginDataStore
+        dataStore: pluginDataStore,
+        secretStore: pluginSecretStore,
+        networkGateway: pluginNetworkGateway,
+        catalogStore: pluginCatalogStore
     )
     @ObservationIgnored var completedFeedbackTaskIDs: Set<UUID> = []
     @ObservationIgnored private var pluginIntentGeneration: UInt64 = 0
@@ -584,6 +600,7 @@ final class ApplicationController: NSObject {
             disabledPluginIDs.remove(pluginID)
         } else {
             disabledPluginIDs.insert(pluginID)
+            await pluginNetworkGateway.cancelAllRequests(for: pluginID)
         }
         activeWorkspaceProfile = nil
         activeCustomProfileID = nil
@@ -749,13 +766,17 @@ final class ApplicationController: NSObject {
                 return .string("")
             case .templateText(_, let defaultValue, _):
                 return .string(defaultValue)
-            case .permissionLink:
+            case .permissionLink, .secret:
                 return .bool(false)
             }
         }
     }
 
     func setDeclarativeSettingValue(_ value: PluginSettingValue, for field: PluginSettingField, pluginID: String) {
+        if case .secret = field.control {
+            // Secrets live strictly in Keychain (`PluginSecretStore`), never in JSON `PluginSettingsStore` (`ADR-026`).
+            return
+        }
         switch (pluginID, field.id) {
         case (CapturePlugin.pluginID, "captureAutoHangToWeft"):
             if let flag = value.boolValue {
@@ -1252,7 +1273,7 @@ final class ApplicationController: NSObject {
     }
 
     private func requestThumbnailOnce(for asset: WeaveAsset) {
-        guard asset.kind == .image else { return }
+        guard ThumbnailService.supportsThumbnail(for: asset) else { return }
         guard deskStore.thumbnails[asset.id] == nil, clipboardStore.thumbnails[asset.id] == nil else { return }
         if asset.scopes.contains(.deskResident) {
             deskStore.ensureThumbnail(for: asset)
@@ -1279,7 +1300,7 @@ final class ApplicationController: NSObject {
             let idString = asset.id.uuidString
             if let image = deskStore.thumbnails[asset.id] ?? clipboardStore.thumbnails[asset.id] {
                 thumbs[idString] = image
-            } else if asset.kind == .image {
+            } else if ThumbnailService.supportsThumbnail(for: asset) {
                 requestThumbnailOnce(for: asset)
             }
             let filePath: String? = {
@@ -1507,6 +1528,7 @@ final class ApplicationController: NSObject {
             _ = voiceOverAnnouncer.announce(text("island.action.mist"))
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                await self.pluginNetworkGateway.setMistShieldActive(enabled)
                 await self.kernelEventBus.publish(.mistShieldChanged(enabled: enabled))
                 await self.refreshPinnedPluginMenus()
                 await self.refreshContextSuggestions()
@@ -1977,6 +1999,22 @@ final class ApplicationController: NSObject {
         weftHost.onCopyText = { [weak self] text in
             self?.clipboardStore.copyText(text) ?? false
         }
+        weftHost.onCopyRawTemplate = { [weak self] asset in
+            guard let self else { return .copyFailed }
+            return await self.clipboardStore.pasteOrCopy(
+                asset,
+                plainTextOnly: true,
+                yieldFocus: false,
+                allowDirectPaste: false,
+                expandTemplate: false
+            )
+        }
+        weftHost.onToggleBoardMembership = { [weak self] asset, boardID in
+            guard let self else { return }
+            _ = await self.clipboardStore.toggleBoardMembership(asset, boardID: boardID)
+            await self.deskStore.reload()
+            self.syncWeftAssets()
+        }
         weftHost.onTogglePin = { [weak self] asset in
             guard let self else { return }
             await self.clipboardStore.togglePin(asset)
@@ -2031,7 +2069,11 @@ final class ApplicationController: NSObject {
         }
         weftHost.onQuickLook = { [weak self] asset in
             guard let self else { return }
-            _ = await self.clipboardStore.previewWithQuickLook(asset)
+            if asset.scopes.contains(.deskResident) {
+                _ = await self.deskStore.previewWithQuickLook(asset)
+            } else {
+                _ = await self.clipboardStore.previewWithQuickLook(asset)
+            }
         }
         weftHost.onOpenInHub = { [weak self] asset in
             guard let self else { return }
@@ -2082,6 +2124,18 @@ final class ApplicationController: NSObject {
             return (deskMatches + clipboardMatches).filter { seen.insert($0.id).inserted }
         }
 
+        clipboardStore.onPinboardsChanged = { [weak self] boards in
+            guard let self else { return }
+            var updated = self.settingsStore.current.userSettings
+            updated.clipboardPinboards = boards
+            self.updateClipboardSettings(updated)
+        }
+        clipboardStore.onTriggerAutomationWorkflow = { [weak self] workflowID, assetID in
+            guard let self,
+                  self.isPluginEnabled(FlowPlugin.pluginID),
+                  !self.clipboardStore.mistEnabled else { return }
+            self.runFlowDirectly(workflowID: workflowID, assetIDs: [assetID], scope: .clipboardHistory)
+        }
         clipboardStore.onSearchCatalogUpdated = { [weak self] items in
             self?.islandHost.registerSearchItems(items)
             self?.syncIslandShelf()
@@ -2091,6 +2145,14 @@ final class ApplicationController: NSObject {
         deskStore.onItemsChanged = { [weak self] in
             self?.syncIslandShelf()
             self?.syncWeftAssets()
+        }
+        deskStore.onThumbnailLoaded = { [weak self] assetID in
+            self?.weftHost.notifyThumbnailLoaded(assetID)
+            self?.syncIslandShelf()
+        }
+        clipboardStore.onThumbnailLoaded = { [weak self] assetID in
+            self?.weftHost.notifyThumbnailLoaded(assetID)
+            self?.syncIslandShelf()
         }
         deskStore.onInventoryChanged = { [weak self] in
             Task { @MainActor in

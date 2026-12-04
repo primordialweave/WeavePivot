@@ -1,0 +1,126 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "weather.action.refresh": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Refresh Weather" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "刷新天气" } }
+      }
+    },
+    "weather.city.beijing": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Beijing" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "北京" } }
+      }
+    },
+    "weather.city.london": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "London" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "伦敦" } }
+      }
+    },
+    "weather.city.sanfrancisco": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "San Francisco" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "旧金山" } }
+      }
+    },
+    "weather.city.shanghai": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Shanghai" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "上海" } }
+      }
+    },
+    "weather.city.tokyo": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Tokyo" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "东京" } }
+      }
+    },
+    "weather.flow.fetchSummary": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Fetch Weather Summary" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "获取天气摘要" } }
+      }
+    },
+    "weather.net.openMeteoReason": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Open-Meteo Weather API" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "Open-Meteo 实时天气接口" } }
+      }
+    },
+    "weather.section.endpoint": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Custom Endpoint & Keychain Secret" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "自定义端点与钥匙串密钥" } }
+      }
+    },
+    "weather.section.location": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Location & Units" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "城市与温标" } }
+      }
+    },
+    "weather.setting.apiKey": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "API Token (Optional)" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "API 密钥（可选）" } }
+      }
+    },
+    "weather.setting.apiKeyPlaceholder": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Stored in Keychain" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "仅存于钥匙串" } }
+      }
+    },
+    "weather.setting.city": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "City" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "城市" } }
+      }
+    },
+    "weather.setting.customEndpoint": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Custom JSON Endpoint" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "自定义 JSON 端点" } }
+      }
+    },
+    "weather.setting.customEndpointPlaceholder": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "https://... or http://127.0.0.1:11434/api/tags" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "https://... 或 http://127.0.0.1:11434/api/tags" } }
+      }
+    },
+    "weather.setting.units": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Temperature Unit" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "温度单位" } }
+      }
+    },
+    "weather.summary": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Opt-in weather card & endpoint probe demonstrating ADR-026 network allowlists and Keychain secret injection." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "遵循 ADR-026 的可选联网示范插件，展示域名白名单授权、雾隐阻断与钥匙串密钥注入。" } }
+      }
+    },
+    "weather.title": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Weave Weather" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "青玉晴雨" } }
+      }
+    },
+    "weather.unit.celsius": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "°C" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "°C" } }
+      }
+    },
+    "weather.unit.fahrenheit": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "°F" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "°F" } }
+      }
+    }
+  },
+  "version": "1.0"
+}

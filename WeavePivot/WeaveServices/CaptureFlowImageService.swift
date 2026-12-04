@@ -2,6 +2,12 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 
 /// Multi-image stitching direction for Capture × Weave Flow pipelines (`CAP-P3-03`).
 public enum CaptureStitchAxis: String, CaseIterable, Codable, Sendable, Identifiable {

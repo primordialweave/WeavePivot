@@ -429,6 +429,13 @@ struct ShellSettingsView: View {
                         } else {
                             selectedDestination = .plugins
                         }
+                    },
+                    onOpenPluginSettings: { pluginID in
+                        if controller.pluginSettingsDescriptor(for: pluginID) != nil {
+                            selectedDestination = .plugin(id: pluginID)
+                        } else {
+                            selectedDestination = .plugins
+                        }
                     }
                 )
             }

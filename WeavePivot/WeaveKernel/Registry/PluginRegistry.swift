@@ -1,5 +1,8 @@
 import Foundation
 import UniformTypeIdentifiers
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 public enum PluginLifecycleState: Equatable, Sendable {
     case registered
@@ -1129,6 +1132,20 @@ public actor PluginRegistry {
         return try await handler.handleIslandDrop(urls: urls, typeIdentifiers: typeIdentifiers)
     }
 
+    /// Validates deep-link action support and Mist Shield allowlist BEFORE activating a dormant plugin (`P1-8`).
+    public func prevalidateDeepLink(pluginID: String, action: String, mistEnabled: Bool) throws {
+        guard let entry = entries[pluginID] else {
+            throw PluginDeepLinkError.pluginNotFound(pluginID)
+        }
+        guard let handler = entry.plugin as? any DeepLinkContributing,
+              handler.supportedDeepLinkActions.contains(action) else {
+            throw PluginDeepLinkError.unsupportedAction(pluginID: pluginID, action: action)
+        }
+        if mistEnabled && !handler.mistSafeDeepLinkActions.contains(action) {
+            throw PluginDeepLinkError.blockedByMistShield(pluginID: pluginID, action: action)
+        }
+    }
+
     public func executeDeepLink(_ request: PluginDeepLinkRequest) async throws -> PluginDeepLinkResponse {
         guard let entry = entries[request.pluginID], entry.state.isActive,
               let handler = entry.plugin as? any DeepLinkContributing else {
@@ -1143,6 +1160,8 @@ public actor PluginRegistry {
         recordUsage(pluginID: request.pluginID)
         do {
             return try await handler.handleDeepLink(request)
+        } catch let deepLinkError as PluginDeepLinkError {
+            throw deepLinkError
         } catch {
             throw PluginDeepLinkError.executionFailed(String(describing: error))
         }

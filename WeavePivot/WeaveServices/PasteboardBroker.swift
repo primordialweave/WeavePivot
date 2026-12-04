@@ -3,6 +3,12 @@ import CryptoKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 
 public enum PasteboardReadRejection: String, Sendable, Equatable {
     case sensitiveMarker
@@ -73,6 +79,8 @@ public struct ParsedPasteboardPayload: Sendable, Equatable {
     public let plainText: String?
     public let fileExtension: String
     public let fingerprint: String
+    /// Ordered paths when a Finder multi-file copy was coalesced into one atomic bundle (`CLP-P0-01`).
+    public let bundledFilePaths: [String]
 
     public init(
         kind: AssetKind,
@@ -80,7 +88,8 @@ public struct ParsedPasteboardPayload: Sendable, Equatable {
         data: Data,
         searchableText: String,
         plainText: String? = nil,
-        fileExtension: String
+        fileExtension: String,
+        bundledFilePaths: [String] = []
     ) {
         self.kind = kind
         self.contentType = contentType
@@ -88,7 +97,18 @@ public struct ParsedPasteboardPayload: Sendable, Equatable {
         self.searchableText = searchableText
         self.plainText = plainText
         self.fileExtension = fileExtension
-        self.fingerprint = Self.computeFingerprint(kind: kind, contentType: contentType, data: data)
+        let normalizedBundle = WeaveAsset.normalizedOrderedPaths(bundledFilePaths)
+        self.bundledFilePaths = normalizedBundle
+        if normalizedBundle.count > 1 {
+            let bundleBlob = Data(normalizedBundle.joined(separator: "\n").utf8)
+            self.fingerprint = Self.computeFingerprint(
+                kind: kind,
+                contentType: "weave.file-bundle",
+                data: bundleBlob
+            )
+        } else {
+            self.fingerprint = Self.computeFingerprint(kind: kind, contentType: contentType, data: data)
+        }
     }
 
     public static func computeFingerprint(kind: AssetKind, contentType: String, data: Data) -> String {
@@ -676,16 +696,16 @@ public final class PasteboardBroker {
     @discardableResult
     public func requestInitialSystemAccess() -> ClipboardCaptureState {
         guard isRunning, !isPaused, systemAccessRestriction() == .notDetermined else { return captureState }
-        if let items = board.pasteboardItems {
-            for item in items {
-                let rawTypes = item.types.map(\.rawValue)
-                if rawTypes.contains(where: { PasteboardMultiRepresentationParser.sensitiveTypeIdentifiers.contains($0) }) {
-                    continue
-                }
-                if let probeType = item.types.first {
-                    _ = item.data(forType: probeType)
-                    break
-                }
+        let boardLevelTypes = board.types?.map(\.rawValue) ?? []
+        let boardHasSensitiveMarker = boardLevelTypes.contains {
+            PasteboardMultiRepresentationParser.sensitiveTypeIdentifiers.contains($0)
+        }
+        if !boardHasSensitiveMarker, let items = board.pasteboardItems {
+            let anyItemSensitive = items.contains { item in
+                item.types.contains { PasteboardMultiRepresentationParser.sensitiveTypeIdentifiers.contains($0.rawValue) }
+            }
+            if !anyItemSensitive, let firstItem = items.first, let probeType = firstItem.types.first {
+                _ = firstItem.data(forType: probeType)
             }
         }
         suppressCurrent()
@@ -779,11 +799,28 @@ public final class PasteboardBroker {
             return []
         }
 
+        // Reject the entire pasteboard batch if ANY pasteboard-level type or companion item carries a
+        // concealed/transient/password-manager marker (`P1-11`).
+        if let boardTypes = board.types,
+           boardTypes.contains(where: { PasteboardMultiRepresentationParser.sensitiveTypeIdentifiers.contains($0.rawValue) }) {
+            return [.rejected(.sensitiveMarker)]
+        }
+
         guard let items = board.pasteboardItems, !items.isEmpty else {
             return [.rejected(.emptyOrUnavailable)]
         }
 
-        return items.prefix(16).map { item in
+        if items.contains(where: { item in
+            item.types.contains { PasteboardMultiRepresentationParser.sensitiveTypeIdentifiers.contains($0.rawValue) }
+        }) {
+            return [.rejected(.sensitiveMarker)]
+        }
+
+        let allItemsAreFiles = items.count > 1 && items.allSatisfy { item in
+            item.types.contains(.fileURL)
+        }
+        let inspectLimit = allItemsAreFiles ? Self.maxMultiFileBundleCount : 16
+        let rawOutcomes: [PasteboardParseOutcome] = items.prefix(inspectLimit).map { item in
             if !capturePolicy.captureUniversalClipboard,
                item.types.contains(where: { $0.rawValue == "com.apple.is-remote-clipboard" }) {
                 return .rejected(.filteredByPolicy)
@@ -815,6 +852,38 @@ public final class PasteboardBroker {
                 return outcome
             }
         }
+        return Self.coalesceMultiFileOutcomesIfApplicable(rawOutcomes)
+    }
+
+    public static let maxMultiFileBundleCount = 256
+
+    /// Coalesces a multi-file Finder copy (`>= 2` valid `.file` items in a single pasteboard change)
+    /// into one atomic `.file` bundle asset (`CLP-P0-01`) while leaving single-file and mixed batches intact.
+    static func coalesceMultiFileOutcomesIfApplicable(
+        _ outcomes: [PasteboardParseOutcome]
+    ) -> [PasteboardParseOutcome] {
+        let payloads = outcomes.compactMap { outcome -> ParsedPasteboardPayload? in
+            if case .payload(let p) = outcome { return p }
+            return nil
+        }
+        guard payloads.count >= 2, payloads.allSatisfy({ $0.kind == .file }) else {
+            return outcomes
+        }
+        let orderedPaths = WeaveAsset.normalizedOrderedPaths(payloads.map(\.searchableText))
+        guard orderedPaths.count >= 2 else {
+            return outcomes
+        }
+        let joined = orderedPaths.joined(separator: "\n")
+        let bundled = ParsedPasteboardPayload(
+            kind: .file,
+            contentType: "public.file-url",
+            data: Data(joined.utf8),
+            searchableText: joined,
+            plainText: nil,
+            fileExtension: "url",
+            bundledFilePaths: orderedPaths
+        )
+        return [.payload(bundled)]
     }
 
     private func acceptedPayloads(from outcomes: [PasteboardParseOutcome]) -> [ParsedPasteboardPayload] {
@@ -855,15 +924,52 @@ public final class PasteboardBroker {
         canWrite: @MainActor () -> Bool
     ) throws(WriteFailure) -> Int {
         guard canWrite() else { throw .cancelled }
-        let item = try prepareWriteItem(for: asset, blobData: blobData, plainTextOnly: plainTextOnly)
+        let items = try prepareWriteItems(for: asset, blobData: blobData, plainTextOnly: plainTextOnly)
         guard canWrite() else { throw .cancelled }
 
         let options: NSPasteboard.ContentsOptions = currentHostOnly ? [.currentHostOnly] : []
         board.prepareForNewContents(with: options)
-        let wrote = board.writeObjects([item])
+        let wrote = board.writeObjects(items)
         suppressCurrent()
         guard wrote else { throw .unusablePayload }
         return board.changeCount
+    }
+
+    /// Validates all pasteboard items before acquiring the board, supporting both single items and multi-file bundles (`CLP-P0-01`).
+    private func prepareWriteItems(
+        for asset: WeaveAsset,
+        blobData: Data?,
+        plainTextOnly: Bool
+    ) throws(WriteFailure) -> [NSPasteboardItem] {
+        if asset.isMultiFileBundle {
+            let fm = FileManager.default
+            var existingURLs: [URL] = []
+            var seen = Set<String>()
+            for rawPath in asset.bundledFilePaths {
+                guard rawPath.hasPrefix("/"),
+                      fm.fileExists(atPath: rawPath),
+                      seen.insert(rawPath).inserted else {
+                    continue
+                }
+                existingURLs.append(URL(fileURLWithPath: rawPath))
+            }
+            guard !existingURLs.isEmpty else { throw .unavailableFile }
+            if plainTextOnly {
+                let item = NSPasteboardItem()
+                let joined = existingURLs.map(\.path).joined(separator: "\n")
+                guard item.setString(joined, forType: .string) else { throw .unusablePayload }
+                return [item]
+            }
+            var bundleItems: [NSPasteboardItem] = []
+            bundleItems.reserveCapacity(existingURLs.count)
+            for url in existingURLs {
+                let item = NSPasteboardItem()
+                guard item.setString(url.absoluteString, forType: .fileURL) else { throw .unusablePayload }
+                bundleItems.append(item)
+            }
+            return bundleItems
+        }
+        return [try prepareWriteItem(for: asset, blobData: blobData, plainTextOnly: plainTextOnly)]
     }
 
     /// Validates the complete item before acquiring the board, including representation setters.

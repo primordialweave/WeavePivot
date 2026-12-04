@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Layer 1 Liquid Glass surface modifier enforcing ADR-015 & DESIGN_SYSTEM.md section 3:
 /// - Standard mode: native macOS 26 `.glassEffect(_:in:)` with subtle Celadon tint (`color.jade.glassTint`).

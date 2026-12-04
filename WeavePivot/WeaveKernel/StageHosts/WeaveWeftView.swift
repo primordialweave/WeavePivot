@@ -126,7 +126,9 @@ struct WeaveWeftView: View {
                         y: ropeY - WeaveWeftLayout.pinAbove + (cardAreaH - ropeY) / 2
                     )
                     .onAppear {
-                        if asset.kind == .image { host.requestThumbnail?(asset) }
+                        if ThumbnailService.supportsThumbnail(for: asset) {
+                            host.requestThumbnail?(asset)
+                        }
                     }
                 }
 
@@ -173,38 +175,56 @@ struct WeaveWeftView: View {
     }
 
     private func searchBar(width: CGFloat, yOffset: CGFloat) -> some View {
-        HStack(spacing: 8) {
-            JadeIcon(name: .search, size: 16, style: .duoJade)
+        let activeBoard = (!host.mistEnabled)
+            ? host.pinboards.first(where: { $0.id == host.selectedBoardID })
+            : nil
+        let showBoardSwitcher = !host.mistEnabled && !host.pinboards.isEmpty
+        return HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                JadeIcon(name: .search, size: 16, style: .duoJade)
 
-            TextField(host.text("weft.search.placeholder"), text: $host.searchQuery)
-                .textFieldStyle(.plain)
-                .focusEffectDisabled()
-                .font(JadeTypography.body)
-                .foregroundStyle(JadePalette.ink)
-                .focused($searchFieldFocused)
-                .onSubmit {
-                    let shift = NSEvent.modifierFlags.contains(.shift)
-                    host.submitSearchMatch(plainTextOnly: shift)
+                TextField(host.text("weft.search.placeholder"), text: $host.searchQuery)
+                    .textFieldStyle(.plain)
+                    .focusEffectDisabled()
+                    .font(JadeTypography.body)
+                    .foregroundStyle(JadePalette.ink)
+                    .focused($searchFieldFocused)
+                    .onSubmit {
+                        let shift = NSEvent.modifierFlags.contains(.shift)
+                        host.submitSearchMatch(plainTextOnly: shift)
+                    }
+
+                JadeBadge(count: host.displayedItems.count, style: .subtle, compact: true)
+
+                if !host.searchQuery.isEmpty {
+                    Button {
+                        host.searchQuery = ""
+                    } label: {
+                        JadeIcon(name: .xmark, size: 13, style: .engraved, monochromeColor: JadePalette.muted)
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                    .jadeTooltip(host.text("component.search.clear"), icon: .xmark)
                 }
 
-            JadeBadge(count: host.displayedItems.count, style: .subtle, compact: true)
-
-            if !host.searchQuery.isEmpty {
-                Button {
-                    host.searchQuery = ""
-                } label: {
-                    JadeIcon(name: .xmark, size: 13, style: .engraved, monochromeColor: JadePalette.muted)
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .jadeTooltip(host.text("component.search.clear"), icon: .xmark)
+                WeaveKeycapBadge("⏎")
             }
+            .padding(.horizontal, 14)
+            .frame(width: min(showBoardSwitcher ? 360 : 440, width - (showBoardSwitcher ? 190 : 80)), height: 38)
+            .jadeSurface(.card, radius: 19, selected: true)
 
-            WeaveKeycapBadge("⏎")
+            if showBoardSwitcher {
+                JadePill(
+                    activeBoard?.name ?? host.text("clipboard.filter.all"),
+                    icon: JadeIconName.resolve(activeBoard?.iconName ?? "bookmark", fallback: .bookmark),
+                    selected: activeBoard != nil,
+                    height: 38,
+                    horizontalPadding: 11
+                ) {
+                    host.cycleSelectedBoard(forward: true)
+                }
+            }
         }
-        .padding(.horizontal, 14)
-        .frame(width: min(440, width - 80), height: 38)
-        .jadeSurface(.card, radius: 19, selected: true)
         .background(
             GeometryReader { g in
                 Color.clear.preference(key: WeftSearchHitRectKey.self, value: g.frame(in: .named("weft-window")))
@@ -396,7 +416,10 @@ private struct WeftHangingCardView: View {
     private var isMasked: Bool { host.mistEnabled && !hovering }
 
     private var naturalContentSize: CGSize {
-        if !host.mistEnabled, let thumb = host.thumbnailProvider?(asset.id) {
+        let icon = JadeIconName.forAsset(asset)
+        if !host.mistEnabled,
+           (asset.kind == .image || icon == .image || icon == .video),
+           let thumb = host.thumbnailProvider?(asset.id) {
             return thumb.size
         }
         return CGSize(width: 148, height: 102)
@@ -407,11 +430,13 @@ private struct WeftHangingCardView: View {
     }
 
     var body: some View {
+        let _ = host.thumbnailRevision
         let inset = WeaveWeftLayout.cardFrameInset
         let corner = WeaveWeftLayout.cardCornerRadius
         let innerCorner = max(6, corner - inset)
         let warmGold = Color(red: 223.0 / 255.0, green: 190.0 / 255.0, blue: 122.0 / 255.0)
         let emeraldSpec = JadeMaterial.imperialEmerald.spec
+        let resolvedThumb = isMasked ? nil : host.thumbnailProvider?(asset.id)
 
         VStack(spacing: -12) {
             JadeClaspView(pinned: asset.isPinned)
@@ -421,9 +446,12 @@ private struct WeftHangingCardView: View {
                 if host.cardStyle == .artifact {
                     WeftArtifactBodyView(
                         asset: asset,
-                        form: WeftArtifactClassifier.classify(asset),
+                        form: JadeInspectorArtifactPreviewCard.resolvedForm(
+                            for: asset,
+                            hasThumbnail: resolvedThumb != nil
+                        ),
                         contentSize: contentSize,
-                        thumbnail: isMasked ? nil : host.thumbnailProvider?(asset.id),
+                        thumbnail: resolvedThumb,
                         isMasked: isMasked,
                         isSelected: isSelected,
                         isHovering: hovering,
@@ -642,11 +670,44 @@ private struct WeftHangingCardView: View {
                 }
                 .padding(8)
             }
-        } else if asset.kind == .image, let thumb = host.thumbnailProvider?(asset.id) {
-            Image(nsImage: thumb)
-                .resizable()
-                .interpolation(.high)
-                .scaledToFill()
+        } else if (asset.kind == .image || asset.kind == .file),
+                  let thumb = host.thumbnailProvider?(asset.id) {
+            let icon = JadeIconName.forAsset(asset)
+            let isVideo = icon == .video
+            let isDocumentCrop = asset.kind == .file && !isVideo && icon != .image
+            ZStack(alignment: .bottom) {
+                Image(nsImage: thumb)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFill()
+                    .frame(
+                        width: contentSize.width,
+                        height: contentSize.height,
+                        alignment: isDocumentCrop ? .top : .center
+                    )
+                    .clipped()
+                if isVideo {
+                    JadeVideoPlayBadge(diameter: 28)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                if asset.kind == .file {
+                    Text(asset.preferredDisplayTitle)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(
+                            LinearGradient(
+                                colors: [Color.black.opacity(0), Color.black.opacity(0.68)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                }
+            }
         } else if asset.kind == .link {
             linkSlipContent
         } else if asset.kind == .file {
@@ -724,7 +785,7 @@ private struct WeftHangingCardView: View {
             if case .externalReference(_, let last) = asset.payloadLocation { return last }
             return asset.defaultDisplayTitle
         }()
-        let fileIcon = NSWorkspace.shared.icon(forFile: path)
+        let fileIcon = JadeFileIconCache.shared.icon(forFilePath: path)
         return VStack(spacing: 6) {
             Image(nsImage: fileIcon)
                 .resizable()

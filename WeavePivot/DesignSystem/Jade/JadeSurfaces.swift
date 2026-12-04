@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 // MARK: - 3D Cabochon Sculpted Jade Stone Surface
 

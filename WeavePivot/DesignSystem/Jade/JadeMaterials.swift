@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Authentic jade stone varieties mapping real mineral colors, translucency,
 /// and luster types (油脂光泽 waxy vs. 冰种玻璃光泽 vitreous) to UI semantic roles.

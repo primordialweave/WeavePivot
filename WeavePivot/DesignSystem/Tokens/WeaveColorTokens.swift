@@ -1,34 +1,10 @@
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Semantic colour tokens of DESIGN_SYSTEM.md section 2.1, as pure values: no AppKit, no SwiftUI.
-/// The platform bridge lives in WeaveTokenBridge.swift. Views never write hex values themselves.
-
-public struct WeaveRGBA: Equatable, Sendable {
-    public let red: UInt8, green: UInt8, blue: UInt8
-    public let alpha: Double
-
-    public init(hex: UInt32, alpha: Double = 1) {
-        red = UInt8(hex >> 16 & 0xFF); green = UInt8(hex >> 8 & 0xFF); blue = UInt8(hex & 0xFF)
-        self.alpha = alpha
-    }
-
-    public var hex: UInt32 { UInt32(red) << 16 | UInt32(green) << 8 | UInt32(blue) }
-
-    /// WCAG 2 relative luminance of the opaque colour; alpha is not taken into account.
-    public var relativeLuminance: Double {
-        func linear(_ channel: UInt8) -> Double {
-            let value = Double(channel) / 255
-            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
-    }
-
-    /// WCAG 2 contrast ratio, from 1 (identical) to 21 (black on white).
-    public func contrastRatio(against other: WeaveRGBA) -> Double {
-        let lighter = max(relativeLuminance, other.relativeLuminance), darker = min(relativeLuminance, other.relativeLuminance)
-        return (lighter + 0.05) / (darker + 0.05)
-    }
-}
+/// `WeaveRGBA` lives in `WeavePluginKit/WeaveSharedPrimitives.swift`; the platform bridge lives in `WeaveTokenBridge.swift`.
 
 public enum WeaveAppearance: CaseIterable, Sendable { case light, dark }
 

@@ -334,7 +334,7 @@ public struct DeskHubView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(JadePressableStyle(scale: 0.90))
-            .accessibilityLabel(model.title)
+            .accessibilityLabel(model.visibleTitle(isPeeking: false))
             .accessibilityAddTraits(isChecked ? .isSelected : [])
 
             Button {
@@ -438,7 +438,7 @@ public struct DeskHubView: View {
                             .padding(7)
                     }
                     .buttonStyle(JadePressableStyle(scale: 0.90))
-                    .accessibilityLabel(model.title)
+                    .accessibilityLabel(model.visibleTitle(isPeeking: false))
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -558,10 +558,10 @@ public struct DeskHubView: View {
                     JadeDetailRow(title: localize("detail.field.type"), value: kindTitle(for: asset.kind), jadeIcon: .tag)
                     JadeDetailRow(
                         title: localize("detail.field.size"),
-                        value: isInspectorMasked ? MistShieldMask.fixedPlaceholder : ClipboardStore.formattedByteCount(asset.byteCount),
+                        value: isInspectorMasked ? MistShieldMask.fixedPlaceholder : WeaveAssetFormatting.formattedByteCount(asset.byteCount),
                         jadeIcon: .fileSize
                     )
-                    JadeDetailRow(title: localize("detail.field.time"), value: ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize), jadeIcon: .clock)
+                    JadeDetailRow(title: localize("detail.field.time"), value: WeaveAssetFormatting.relativeTimeLabel(for: asset.updatedAt, localize: localize), jadeIcon: .clock)
                     JadeDetailRow(
                         title: localize("detail.field.source"),
                         value: isInspectorMasked
@@ -720,7 +720,7 @@ public struct DeskHubView: View {
                         }
                     }
                     .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.68), lineWidth: 0.9) }
-                    .accessibilityLabel(model.title)
+                    .accessibilityLabel(model.visibleTitle(isPeeking: interactive && isStagePeeking))
             }
         } else if asset.kind == .file {
             VStack(spacing: 7) {
@@ -1234,7 +1234,7 @@ public struct DeskHubView: View {
     }
 
     private func rowDetail(_ asset: WeaveAsset, model: AssetTileModel) -> String {
-        let relativeTime = ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize)
+        let relativeTime = WeaveAssetFormatting.relativeTimeLabel(for: asset.updatedAt, localize: localize)
         if store.mistEnabled {
             return "\(kindTitle(for: asset.kind)) · \(relativeTime)"
         }
@@ -1249,7 +1249,7 @@ public struct DeskHubView: View {
         guard asset.kind == .file, let url = store.resolveExternalFileURL(for: asset) else {
             return nil
         }
-        return NSWorkspace.shared.icon(forFile: url.path)
+        return JadeFileIconCache.shared.icon(forFilePath: url.path)
     }
 
     private func resolvedExtensionBadge(for asset: WeaveAsset) -> String? {
@@ -1276,7 +1276,7 @@ public struct DeskHubView: View {
     }
 
     private func makeTileModel(for asset: WeaveAsset) -> AssetTileModel {
-        let formattedSize = ClipboardStore.formattedByteCount(asset.byteCount)
+        let formattedSize = WeaveAssetFormatting.formattedByteCount(asset.byteCount)
         let isExternal = asset.payloadLocation.isExternalUserFile
         return AssetTileModel(
             id: asset.id,

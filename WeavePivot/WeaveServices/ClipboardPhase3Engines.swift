@@ -6,6 +6,12 @@ import ImageIO
 import os
 import SwiftUI
 import UniformTypeIdentifiers
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 
 // MARK: - Sequential Paste Queue (`CLP-18`)
 
@@ -217,22 +223,19 @@ public enum ClipboardSmartGroup: String, CaseIterable, Codable, Sendable, Equata
         }
     }
 
-    var jadeIcon: JadeIconName {
+    /// Persisted `AssetSmartGroupMask` bit for content-derived smart groups (`nil` for time-relative `.today`).
+    public var sqlBit: Int? {
         switch self {
-        case .today: .clock
-        case .code: .code
-        case .color: .palette
-        case .link: .link
-        case .email: .mail
+        case .today: nil
+        case .code: AssetSmartGroupMask.code
+        case .color: AssetSmartGroupMask.color
+        case .link: AssetSmartGroupMask.link
+        case .email: AssetSmartGroupMask.email
         }
     }
 }
 
 public enum ClipboardSmartGroupClassifier {
-    private static let emailRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#
-    )
-
     public static func matches(
         _ asset: WeaveAsset,
         group: ClipboardSmartGroup,
@@ -243,21 +246,13 @@ public enum ClipboardSmartGroupClassifier {
         case .today:
             return calendar.isDate(asset.updatedAt, inSameDayAs: now)
         case .color:
-            guard let text = asset.readableText else { return false }
-            if case .hexColor = AssetContextDetector.detect(in: text) { return true }
-            return false
+            return (AssetSmartGroupMask.compute(for: asset) & AssetSmartGroupMask.color) != 0
         case .link:
-            if asset.kind == .link { return true }
-            guard let text = asset.readableText else { return false }
-            if case .webURL = AssetContextDetector.detect(in: text) { return true }
-            return false
+            return (AssetSmartGroupMask.compute(for: asset) & AssetSmartGroupMask.link) != 0
         case .email:
-            guard let text = asset.readableText, let regex = emailRegex else { return false }
-            let ns = text as NSString
-            return regex.firstMatch(in: text, range: NSRange(location: 0, length: min(ns.length, 4096))) != nil
+            return (AssetSmartGroupMask.compute(for: asset) & AssetSmartGroupMask.email) != 0
         case .code:
-            guard asset.kind == .text, let text = asset.readableText else { return false }
-            return looksLikeCode(text)
+            return (AssetSmartGroupMask.compute(for: asset) & AssetSmartGroupMask.code) != 0
         }
     }
 
@@ -274,54 +269,17 @@ public enum ClipboardSmartGroupClassifier {
             if calendar.isDate(asset.updatedAt, inSameDayAs: now) {
                 totals[.today, default: 0] += 1
             }
-            if asset.kind == .link {
-                totals[.link, default: 0] += 1
-            }
-            guard let text = asset.readableText else { continue }
-            switch AssetContextDetector.detect(in: text) {
-            case .hexColor:
-                totals[.color, default: 0] += 1
-            case .webURL:
-                if asset.kind != .link {
-                    totals[.link, default: 0] += 1
-                }
-            case .prettyJSON, .none:
-                break
-            }
-            if let regex = emailRegex {
-                let ns = text as NSString
-                if regex.firstMatch(in: text, range: NSRange(location: 0, length: min(ns.length, 4096))) != nil {
-                    totals[.email, default: 0] += 1
-                }
-            }
-            if asset.kind == .text, looksLikeCode(text) {
-                totals[.code, default: 0] += 1
-            }
+            let mask = AssetSmartGroupMask.compute(for: asset)
+            if (mask & AssetSmartGroupMask.code) != 0 { totals[.code, default: 0] += 1 }
+            if (mask & AssetSmartGroupMask.color) != 0 { totals[.color, default: 0] += 1 }
+            if (mask & AssetSmartGroupMask.link) != 0 { totals[.link, default: 0] += 1 }
+            if (mask & AssetSmartGroupMask.email) != 0 { totals[.email, default: 0] += 1 }
         }
         return totals
     }
 
     public static func looksLikeCode(_ raw: String) -> Bool {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 4 else { return false }
-        if case .prettyJSON = AssetContextDetector.detect(in: trimmed) { return true }
-        let codeSignals = [
-            "func ", "struct ", "class ", "enum ", "protocol ", "import ",
-            "const ", "let ", "var ", "return ", "def ", "async ", "await ",
-            "SELECT ", "INSERT ", "UPDATE ", "CREATE TABLE", "=>", "->",
-            "#!/", "```", "public ", "private ", "interface ", "package "
-        ]
-        var hits = 0
-        for signal in codeSignals where trimmed.contains(signal) {
-            hits += 1
-            if hits >= 2 { return true }
-        }
-        let hasBraces = trimmed.contains("{") && trimmed.contains("}")
-        let hasParensAndSemi = trimmed.contains("(") && trimmed.contains(")") && (trimmed.contains(";") || trimmed.contains(":"))
-        if hits >= 1 && (hasBraces || hasParensAndSemi || trimmed.contains("\n")) {
-            return true
-        }
-        return false
+        AssetSmartGroupMask.looksLikeCode(raw)
     }
 }
 
@@ -657,10 +615,10 @@ public enum ClipboardAdvancedMatcher {
         return compiled
     }
 
-    /// Rejects nested-quantifier, overlapping-alternation, adjacent unbounded-wildcard, and
+    /// Rejects nested-quantifier, overlapping-alternation, adjacent unbounded-wildcard/token, and
     /// backreference catastrophic backtracking patterns such as `(a+)+`, `(a|a)+`, `(.*a){20}`,
-    /// `(.*)(.*)x`, and `([a-z]+)\1+` before ICU regex execution can stall a thread.
-    static func hasCatastrophicBacktrackingRisk(_ pattern: String) -> Bool {
+    /// `(.*)(.*)(.*)x`, `\w+\w+\w+\w+!`, and `([a-z]+)\1+` before ICU regex execution can stall a thread.
+    public static func hasCatastrophicBacktrackingRisk(_ pattern: String) -> Bool {
         guard pattern.utf16.count <= maxRegexPatternLength else { return true }
         let chars = Array(pattern)
         struct GroupState {
@@ -671,7 +629,8 @@ public enum ClipboardAdvancedMatcher {
         var groups: [GroupState] = []
         var inCharClass = false
         var escaped = false
-        var unboundedRunsInScope = 0
+        var lastAtomWasEscapedClass = false
+        var consecutiveUnboundedRuns = 0
         var i = 0
         while i < chars.count {
             let c = chars[i]
@@ -686,6 +645,19 @@ public enum ClipboardAdvancedMatcher {
                         let next = chars[nextIdx]
                         if next == "+" || next == "*" || (next == "{" && isUnboundedOrLargeBraceQuantifier(chars, start: nextIdx)) {
                             return true
+                        }
+                    }
+                    lastAtomWasEscapedClass = false
+                } else if c == "w" || c == "W" || c == "d" || c == "D" || c == "s" || c == "S" {
+                    lastAtomWasEscapedClass = true
+                } else {
+                    lastAtomWasEscapedClass = false
+                    // Escaped literal delimiter (e.g. `\.`, `\/`, `\-`) separates adjacent quantified runs.
+                    if !inCharClass {
+                        let nextIdx = i + 1
+                        let followedByQuantifier = nextIdx < chars.count && (chars[nextIdx] == "+" || chars[nextIdx] == "*" || chars[nextIdx] == "{" || chars[nextIdx] == "?")
+                        if !followedByQuantifier {
+                            consecutiveUnboundedRuns = 0
                         }
                     }
                 }
@@ -705,20 +677,22 @@ public enum ClipboardAdvancedMatcher {
             }
             if c == "[" {
                 inCharClass = true
+                lastAtomWasEscapedClass = false
                 i += 1
                 continue
             }
             if c == "(" {
                 groups.append(GroupState())
+                lastAtomWasEscapedClass = false
                 i += 1
                 continue
             }
             if c == "|" {
                 if !groups.isEmpty {
                     groups[groups.count - 1].hasAlternation = true
-                } else {
-                    unboundedRunsInScope = 0
                 }
+                consecutiveUnboundedRuns = 0
+                lastAtomWasEscapedClass = false
                 i += 1
                 continue
             }
@@ -743,11 +717,17 @@ public enum ClipboardAdvancedMatcher {
                 if closed.hasWildcard, !groups.isEmpty {
                     groups[groups.count - 1].hasWildcard = true
                 }
+                lastAtomWasEscapedClass = false
                 i += 1
                 continue
             }
-            if c == "." && !groups.isEmpty {
-                groups[groups.count - 1].hasWildcard = true
+            if c == "." {
+                if !groups.isEmpty {
+                    groups[groups.count - 1].hasWildcard = true
+                }
+                lastAtomWasEscapedClass = false
+                i += 1
+                continue
             }
             let isRepeat = (c == "+" || c == "*") || (c == "{" && isUnboundedOrLargeBraceQuantifier(chars, start: i))
             if isRepeat {
@@ -756,13 +736,35 @@ public enum ClipboardAdvancedMatcher {
                 }
                 let prev = i > 0 ? chars[i - 1] : "\0"
                 let isUnbounded = c == "+" || c == "*" || (c == "{" && isUnboundedBraceQuantifier(chars, start: i))
-                if isUnbounded && (prev == "." || prev == "]" || prev == ")") {
-                    unboundedRunsInScope += 1
-                    if unboundedRunsInScope >= 3 {
+                if isUnbounded && (prev == "." || prev == "]" || prev == ")" || lastAtomWasEscapedClass) {
+                    consecutiveUnboundedRuns += 1
+                    if consecutiveUnboundedRuns >= 3 {
                         return true
                     }
                 }
+                lastAtomWasEscapedClass = false
+                if c == "{" {
+                    while i < chars.count && chars[i] != "}" { i += 1 }
+                }
+                // Skip optional lazy `?` or possessive `+` modifier after quantifier.
+                if i + 1 < chars.count && (chars[i + 1] == "?" || chars[i + 1] == "+") {
+                    i += 1
+                }
+                i += 1
+                continue
             }
+            if c == "?" {
+                lastAtomWasEscapedClass = false
+                i += 1
+                continue
+            }
+            // Non-quantified literal token separates runs and prevents direct adjacency overlap.
+            let nextIdx = i + 1
+            let followedByQuantifier = nextIdx < chars.count && (chars[nextIdx] == "+" || chars[nextIdx] == "*" || chars[nextIdx] == "{" || chars[nextIdx] == "?")
+            if !followedByQuantifier {
+                consecutiveUnboundedRuns = 0
+            }
+            lastAtomWasEscapedClass = false
             i += 1
         }
         return false
@@ -835,6 +837,7 @@ public enum ClipboardAdvancedMatcher {
             asset.defaultDisplayTitle,
             asset.readableText ?? "",
             asset.ocrText ?? "",
+            asset.detectedQRPayloads.joined(separator: "\n"),
             asset.sourceBundleID ?? "",
             asset.defaultSearchableText
         ].filter { !$0.isEmpty }
@@ -874,15 +877,17 @@ public enum ClipboardSearchHighlighter {
         _ source: String,
         query: String,
         mode: ClipboardSearchMode,
-        mistEnabled: Bool
+        mistEnabled: Bool,
+        highlightBackground: Color = Color(red: 0.24, green: 0.61, blue: 0.51).opacity(0.26),
+        highlightForeground: Color = Color(red: 0.12, green: 0.36, blue: 0.30)
     ) -> AttributedString {
         var result = AttributedString(source)
         guard !mistEnabled else { return result }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return result }
 
-        let highlightBG = WeaveColorToken.jadePrimary.color.opacity(0.26)
-        let highlightFG = JadePalette.deep
+        let highlightBG = highlightBackground
+        let highlightFG = highlightForeground
 
         switch mode {
         case .standard:
@@ -1349,5 +1354,62 @@ public final class SystemScreenshotWatcher {
 
     private static func snapshotFilenames(in directory: URL) -> Set<String>? {
         (try? FileManager.default.contentsOfDirectory(atPath: directory.path)).map(Set.init)
+    }
+}
+
+// MARK: - Local Clipboard Automation Rule Engine (`CLP-P1-03`)
+
+/// Pure, deterministic evaluator matching newly captured clipboard assets against user-defined
+/// local automation rules (auto-tag, auto-file to Pinboard, pin, text transform, or trigger Flow).
+/// Strictly disabled under Mist Shield and bounded against ReDoS (`CLP-P1-03`).
+public enum ClipboardAutomationRuleEngine {
+    private static let maxRegexInspectionCharacters = 32_768
+
+    public static func matchingRules(
+        for asset: WeaveAsset,
+        rules: [ClipboardAutomationRule],
+        mistEnabled: Bool
+    ) -> [ClipboardAutomationRule] {
+        guard !mistEnabled, !rules.isEmpty else { return [] }
+        let smartMask = AssetSmartGroupMask.compute(for: asset)
+        let haystack: String = {
+            let text = asset.readableText ?? asset.ocrText ?? asset.defaultDisplayTitle
+            return text.count > maxRegexInspectionCharacters
+                ? String(text.prefix(maxRegexInspectionCharacters))
+                : text
+        }()
+
+        var matched: [ClipboardAutomationRule] = []
+        for rule in rules where rule.isEnabled && rule.hasCondition {
+            if let expectedKind = rule.matchKind, asset.kind != expectedKind {
+                continue
+            }
+            if let expectedBundle = rule.matchSourceBundleID {
+                guard let actual = asset.sourceBundleID,
+                      actual.caseInsensitiveCompare(expectedBundle) == .orderedSame else {
+                    continue
+                }
+            }
+            if let expectedGroup = rule.matchSmartGroup {
+                let bit: Int = switch expectedGroup {
+                case .code: AssetSmartGroupMask.code
+                case .color: AssetSmartGroupMask.color
+                case .link: AssetSmartGroupMask.link
+                case .email: AssetSmartGroupMask.email
+                }
+                guard (smartMask & bit) != 0 else { continue }
+            }
+            if let pattern = rule.matchRegexPattern {
+                guard let regex = ClipboardAdvancedMatcher.compiledRegex(for: pattern) else {
+                    continue
+                }
+                let ns = haystack as NSString
+                guard regex.firstMatch(in: haystack, range: NSRange(location: 0, length: ns.length)) != nil else {
+                    continue
+                }
+            }
+            matched.append(rule)
+        }
+        return matched
     }
 }

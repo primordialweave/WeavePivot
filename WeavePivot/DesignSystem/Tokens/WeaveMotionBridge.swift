@@ -1,5 +1,8 @@
 import CoreGraphics
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Platform animation bridge for `WeaveMotion` (ADR-012, DESIGN_SYSTEM.md section 7).
 /// Returns `nil` for static hold tokens or instant Reduce Motion replacements.

@@ -17,7 +17,7 @@ private enum CapturePrecisionToolMode: Equatable {
 public struct CaptureHubView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @Bindable var deskStore: DeskStore
+    let deskStore: any CaptureDeskBacking
     let permissionState: PermissionState
     let searchQuery: String
     let localize: (String) -> String
@@ -153,7 +153,7 @@ public struct CaptureHubView: View {
     }
 
     public init(
-        deskStore: DeskStore,
+        deskStore: any CaptureDeskBacking,
         permissionState: PermissionState,
         searchQuery: String = "",
         localize: @escaping (String) -> String,
@@ -389,7 +389,7 @@ public struct CaptureHubView: View {
                                 title: asset.preferredDisplayTitle,
                                 sourceName: deskStore.mistEnabled ? MistShieldMask.fixedPlaceholder : sourceInfo.displayName,
                                 sourceIcon: deskStore.mistEnabled ? nil : sourceInfo.icon,
-                                timeLabel: ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize),
+                                timeLabel: WeaveAssetFormatting.relativeTimeLabel(for: asset.updatedAt, localize: localize),
                                 thumbnail: deskStore.thumbnails[asset.id],
                                 mistEnabled: deskStore.mistEnabled,
                                 isSelected: isSelected
@@ -1129,7 +1129,7 @@ public struct CaptureHubView: View {
                             )
                             JadeDetailRow(
                                 title: localize("detail.field.size"),
-                                value: mist ? MistShieldMask.fixedPlaceholder : ClipboardStore.formattedByteCount(asset.byteCount),
+                                value: mist ? MistShieldMask.fixedPlaceholder : WeaveAssetFormatting.formattedByteCount(asset.byteCount),
                                 jadeIcon: .fileSize
                             )
                             JadeDetailRow(
@@ -1140,7 +1140,7 @@ public struct CaptureHubView: View {
                             )
                             JadeDetailRow(
                                 title: localize("detail.field.time"),
-                                value: ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize),
+                                value: WeaveAssetFormatting.relativeTimeLabel(for: asset.updatedAt, localize: localize),
                                 jadeIcon: .clock
                             )
                         }

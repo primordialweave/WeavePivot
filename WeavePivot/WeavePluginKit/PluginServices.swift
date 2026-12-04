@@ -205,8 +205,9 @@ public protocol PluginEventSubscribing: Sendable {
 // MARK: - Capability-Gated Services Container
 
 /// Runtime service handles injected into `PluginContext` upon activation.
-/// Privileged brokers (`assets`, `pasteboard`, `pinning`) are populated ONLY when the plugin
+/// Privileged brokers (`assets`, `pasteboard`, `pinning`, `network`) are populated ONLY when the plugin
 /// declared and was granted the corresponding `PluginCapability` by `CapabilityGate`.
+/// Even when `network` is injected, every request remains blocked until the user opts in via Plugin Settings (`ADR-026`).
 public struct PluginContextServices: Sendable {
     public let assets: (any PluginAssetBroker)?
     public let settings: (any PluginSettingsBroker)?
@@ -219,6 +220,8 @@ public struct PluginContextServices: Sendable {
     public let dataDirectory: (any PluginDataDirectoryBroker)?
     public let eventBus: (any PluginEventSubscribing)?
     public let logger: (any PluginLogger)?
+    public let network: (any PluginNetworkBroker)?
+    public let secrets: (any PluginSecretBroker)?
 
     public init(
         assets: (any PluginAssetBroker)? = nil,
@@ -231,7 +234,9 @@ public struct PluginContextServices: Sendable {
         pinning: (any PluginPinBroker)? = nil,
         dataDirectory: (any PluginDataDirectoryBroker)? = nil,
         eventBus: (any PluginEventSubscribing)? = nil,
-        logger: (any PluginLogger)? = nil
+        logger: (any PluginLogger)? = nil,
+        network: (any PluginNetworkBroker)? = nil,
+        secrets: (any PluginSecretBroker)? = nil
     ) {
         self.assets = assets
         self.settings = settings
@@ -244,5 +249,7 @@ public struct PluginContextServices: Sendable {
         self.dataDirectory = dataDirectory
         self.eventBus = eventBus
         self.logger = logger
+        self.network = network
+        self.secrets = secrets
     }
 }

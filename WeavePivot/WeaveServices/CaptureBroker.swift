@@ -4,6 +4,12 @@ import Foundation
 import ImageIO
 import ScreenCaptureKit
 import UniformTypeIdentifiers
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 
 /// Configurable encoding & post-processing options for captured images (`CAP-P0-05`, `CAP-P1-02`, `CAP-P1-07`).
 public struct CaptureOutputOptions: Codable, Sendable, Equatable {

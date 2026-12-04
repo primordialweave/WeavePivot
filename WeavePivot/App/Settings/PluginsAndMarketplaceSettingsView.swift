@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Microkernel Plugins control center with Installed management, local `.weaveplugin` offline validator,
 /// and reserved offline-first Discover Marketplace section (`ADR-016`, `ADR-022`).
@@ -11,6 +12,10 @@ struct PluginsAndMarketplaceSettingsView: View {
     @State private var localValidatorExpanded = false
     @State private var installReview: ExternalPluginInstallReview?
     @State private var installFeedbackMessage: String?
+    @State private var catalogFeedbackMessage: String?
+    @State private var trustedKeyIDDraft: String = ""
+    @State private var trustedKeyLabelDraft: String = ""
+    @State private var trustedKeyBase64Draft: String = ""
     @State private var newCustomProfileName: String = ""
     @State private var newCustomProfileIslandScenario: IslandScenarioPreset? = nil
 
@@ -385,12 +390,59 @@ struct PluginsAndMarketplaceSettingsView: View {
                         .font(JadeTypography.caption)
                         .foregroundStyle(JadePalette.secondaryInk)
                     JadeTagPill(title: manifest.tier.rawValue, material: .blueWater, emphasis: .soft)
-                    JadeTagPill(
-                        title: controller.text("settings.privacy.offlineOnlyBadge"),
-                        icon: .shield,
-                        material: .imperialEmerald,
-                        emphasis: .soft
-                    )
+                    if manifest.declaresNetworkCapability {
+                        JadeTagPill(
+                            title: controller.text("settings.plugin.network.status.offline"),
+                            icon: .globe,
+                            material: .amberHoney,
+                            emphasis: .soft
+                        )
+                    } else {
+                        JadeTagPill(
+                            title: controller.text("settings.privacy.offlineOnlyBadge"),
+                            icon: .shield,
+                            material: .imperialEmerald,
+                            emphasis: .soft
+                        )
+                    }
+                }
+            }
+
+            if let match = review.catalogMatch {
+                HStack(spacing: 8) {
+                    switch match {
+                    case .verifiedMatch(_, let catalogID, let digest):
+                        JadeTagPill(
+                            title: "\(controller.text("settings.plugins.catalog.matchVerified")) · \(catalogID)",
+                            icon: .checkCircle,
+                            material: .imperialEmerald,
+                            emphasis: .soft
+                        )
+                        Text(verbatim: String(digest.prefix(16)))
+                            .font(JadeTypography.code)
+                            .foregroundStyle(JadePalette.muted)
+                    case .digestMismatch(_, _, _, let actual):
+                        JadeTagPill(
+                            title: controller.text("settings.plugins.catalog.matchMismatch"),
+                            icon: .errorCircle,
+                            material: .cinnabarRed,
+                            emphasis: .soft
+                        )
+                        Text(verbatim: String(actual.prefix(16)))
+                            .font(JadeTypography.code)
+                            .foregroundStyle(JadePalette.muted)
+                    case .unlisted(let digest):
+                        JadeTagPill(
+                            title: controller.text("settings.plugins.catalog.matchUnlisted"),
+                            icon: .info,
+                            material: .celadonJade,
+                            emphasis: .soft
+                        )
+                        Text(verbatim: String(digest.prefix(16)))
+                            .font(JadeTypography.code)
+                            .foregroundStyle(JadePalette.muted)
+                    }
+                    Spacer(minLength: 0)
                 }
             }
 
@@ -401,16 +453,60 @@ struct PluginsAndMarketplaceSettingsView: View {
                         .foregroundStyle(JadePalette.ink)
                     let added = diff.addedRequired.union(diff.addedOptional).sorted { $0.rawValue < $1.rawValue }
                     if !added.isEmpty {
-                        HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 4) {
                             Text(controller.text("settings.plugins.capabilityDiff.added"))
                                 .font(JadeTypography.micro)
                                 .foregroundStyle(JadePalette.muted)
-                            ForEach(added.prefix(4)) { cap in
-                                JadeTagPill(
-                                    title: controller.text(cap.localizationKey),
-                                    material: .amberHoney,
-                                    emphasis: .soft
-                                )
+                            LazyVGrid(
+                                columns: [GridItem(.adaptive(minimum: 120), alignment: .leading)],
+                                alignment: .leading,
+                                spacing: 6
+                            ) {
+                                ForEach(added) { cap in
+                                    JadeTagPill(
+                                        title: controller.text(cap.localizationKey),
+                                        material: .amberHoney,
+                                        emphasis: .soft
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    let addedDomains = diff.addedNetworkDomains.sorted()
+                    if !addedDomains.isEmpty || diff.addedLocalhostAccess || diff.addedCustomEndpointsAccess {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(controller.text("settings.plugins.capabilityDiff.addedDomains"))
+                                .font(JadeTypography.micro)
+                                .foregroundStyle(JadePalette.muted)
+                            LazyVGrid(
+                                columns: [GridItem(.adaptive(minimum: 140), alignment: .leading)],
+                                alignment: .leading,
+                                spacing: 6
+                            ) {
+                                ForEach(addedDomains, id: \.self) { host in
+                                    JadeTagPill(
+                                        title: host,
+                                        icon: .globe,
+                                        material: .amberHoney,
+                                        emphasis: .soft
+                                    )
+                                }
+                                if diff.addedLocalhostAccess {
+                                    JadeTagPill(
+                                        title: controller.text("settings.plugin.network.allowLocalhost"),
+                                        icon: .globe,
+                                        material: .amberHoney,
+                                        emphasis: .soft
+                                    )
+                                }
+                                if diff.addedCustomEndpointsAccess {
+                                    JadeTagPill(
+                                        title: controller.text("settings.plugin.network.customEndpoints"),
+                                        icon: .globe,
+                                        material: .amberHoney,
+                                        emphasis: .soft
+                                    )
+                                }
                             }
                         }
                     }
@@ -487,6 +583,16 @@ struct PluginsAndMarketplaceSettingsView: View {
 
                 HStack(spacing: 10) {
                     JadePill(
+                        controller.text("settings.plugins.catalog.importSigned"),
+                        icon: .importFile,
+                        selected: true,
+                        emphasis: .soft,
+                        height: 34,
+                        horizontalPadding: 13
+                    ) {
+                        chooseSignedCatalogFile()
+                    }
+                    JadePill(
                         controller.text("settings.plugins.localValidator.choose"),
                         icon: .folderOpen,
                         emphasis: .soft,
@@ -499,9 +605,176 @@ struct PluginsAndMarketplaceSettingsView: View {
                     }
                     Spacer(minLength: 0)
                 }
+
+                if let catalogFeedbackMessage {
+                    Text(catalogFeedbackMessage)
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadePalette.secondaryInk)
+                }
             }
             .padding(14)
             .jadeSurface(.card, radius: 16)
+
+            // Trusted Ed25519 Catalog Signing Keys (Offline)
+            VStack(alignment: .leading, spacing: 10) {
+                JadeSectionHeader(controller.text("settings.plugins.catalog.trustedKeysSection"), showsRule: true)
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(controller.trustedCatalogKeys) { key in
+                        HStack(spacing: 8) {
+                            JadeIcon(name: .permissionKey, size: 14, style: .duoJade, active: true)
+                            Text(verbatim: key.id)
+                                .font(JadeTypography.code)
+                                .lineLimit(1)
+                            if !key.label.isEmpty {
+                                JadeTagPill(title: key.label, material: .celadonJade, emphasis: .soft)
+                            }
+                            Spacer(minLength: 8)
+                            JadeIconButton(
+                                icon: .trash,
+                                title: controller.text("settings.plugins.catalog.removeKey"),
+                                size: .small
+                            ) {
+                                Task { try? await controller.removeTrustedCatalogKey(id: key.id) }
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .jadeSurface(.inset, radius: 9)
+                    }
+                    HStack(spacing: 8) {
+                        JadeTextField(
+                            placeholder: controller.text("settings.plugins.catalog.keyIDPlaceholder"),
+                            text: $trustedKeyIDDraft,
+                            monospaced: true,
+                            height: 32
+                        )
+                        .frame(maxWidth: 140)
+                        JadeTextField(
+                            placeholder: controller.text("settings.plugins.catalog.keyBase64Placeholder"),
+                            text: $trustedKeyBase64Draft,
+                            monospaced: true,
+                            height: 32
+                        )
+                        .frame(maxWidth: 230)
+                        JadePill(
+                            controller.text("settings.plugins.catalog.addKey"),
+                            icon: .plus,
+                            emphasis: .soft,
+                            height: 30,
+                            horizontalPadding: 10
+                        ) {
+                            let id = trustedKeyIDDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let b64 = trustedKeyBase64Draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let label = trustedKeyLabelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !id.isEmpty, !b64.isEmpty else { return }
+                            Task { @MainActor in
+                                do {
+                                    try await controller.addTrustedCatalogKey(
+                                        PluginCatalogTrustedKey(id: id, label: label.isEmpty ? id : label, publicKeyBase64: b64)
+                                    )
+                                    trustedKeyIDDraft = ""
+                                    trustedKeyLabelDraft = ""
+                                    trustedKeyBase64Draft = ""
+                                    catalogFeedbackMessage = controller.text("settings.plugins.catalog.keyAdded")
+                                } catch {
+                                    catalogFeedbackMessage = error.localizedDescription
+                                }
+                            }
+                        }
+                        .disabled(
+                            trustedKeyIDDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                || trustedKeyBase64Draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        )
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(14)
+                .jadeSurface(.card, radius: 16)
+            }
+
+            // Verified Offline Signed Catalogs
+            if !controller.verifiedPluginCatalogs.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    JadeSectionHeader(controller.text("settings.plugins.catalog.verifiedSection"), showsRule: true)
+                    ForEach(controller.verifiedPluginCatalogs) { catalog in
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 8) {
+                                JadeIcon(name: .shield, size: 16, style: .duoJade, active: true)
+                                Text(catalog.title)
+                                    .font(JadeTypography.label)
+                                JadeTagPill(
+                                    title: "\(controller.text("settings.plugins.catalog.ed25519Verified")) · \(catalog.signingKeyID)",
+                                    icon: .checkCircle,
+                                    material: .imperialEmerald,
+                                    emphasis: .soft
+                                )
+                                Spacer(minLength: 8)
+                                JadeIconButton(
+                                    icon: .trash,
+                                    title: controller.text("settings.plugins.catalog.removeCatalog"),
+                                    size: .small
+                                ) {
+                                    Task { try? await controller.removeVerifiedPluginCatalog(id: catalog.id) }
+                                }
+                            }
+                            ForEach(catalog.entries) { entry in
+                                HStack(spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text(entry.displayName)
+                                                .font(JadeTypography.label)
+                                            Text("v\(entry.version)")
+                                                .font(JadeTypography.micro)
+                                                .foregroundStyle(JadePalette.muted)
+                                            JadeTagPill(
+                                                title: controller.text(entry.trustTier.localizationKey),
+                                                material: entry.trustTier == .officialCurated ? .imperialEmerald : .blueWater,
+                                                emphasis: .soft
+                                            )
+                                            if !entry.networkDomains.isEmpty {
+                                                JadeTagPill(
+                                                    title: entry.networkDomains.joined(separator: ", "),
+                                                    icon: .globe,
+                                                    material: .amberHoney,
+                                                    emphasis: .soft
+                                                )
+                                            }
+                                        }
+                                        Text(verbatim: "\(entry.pluginID) · sha256:\(String(entry.bundleSHA256.prefix(16)))")
+                                            .font(JadeTypography.code)
+                                            .foregroundStyle(JadePalette.muted)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .jadeSurface(.inset, radius: 10)
+                            }
+                        }
+                        .padding(14)
+                        .jadeSurface(.card, radius: 16)
+                    }
+                }
+            }
+        }
+    }
+
+    private func chooseSignedCatalogFile() {
+        guard !controller.automated else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { @MainActor in
+            do {
+                let verified = try await controller.importSignedPluginCatalog(from: url)
+                catalogFeedbackMessage = "\(controller.text("settings.plugins.catalog.importSuccess")): \(verified.title)"
+            } catch {
+                catalogFeedbackMessage = "\(controller.text("settings.plugins.catalog.importFailed")): \(error.localizedDescription)"
+            }
         }
     }
 

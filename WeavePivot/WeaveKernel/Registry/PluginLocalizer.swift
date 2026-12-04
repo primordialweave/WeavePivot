@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Parsed string table loaded from a `.weaveplugin/Localizable.xcstrings` file (zero Foundation Bundle execution).
 public struct PluginStringCatalog: Sendable, Equatable {

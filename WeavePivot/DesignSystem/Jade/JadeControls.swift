@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 // MARK: - Sculpted 3D Jade Pill Button
 
@@ -975,6 +978,7 @@ struct JadeTextField: View {
     var prompt: String? = nil
     var icon: JadeIconName? = nil
     var monospaced: Bool = false
+    var isSecure: Bool = false
     var height: CGFloat = 34
     var radius: CGFloat = 10
     var clearLabel: String? = nil
@@ -991,7 +995,25 @@ struct JadeTextField: View {
             if let icon {
                 JadeIcon(name: icon, size: 15, style: .duoJade, active: focused)
             }
-            if let prompt {
+            if isSecure {
+                if let prompt {
+                    SecureField(placeholder, text: $text, prompt: Text(verbatim: prompt))
+                        .textFieldStyle(.plain)
+                        .focusEffectDisabled()
+                        .focused($isFocused)
+                        .font(monospaced ? JadeTypography.code : JadeTypography.controlCompact)
+                        .foregroundStyle(JadePalette.ink)
+                        .onSubmit { onSubmit?() }
+                } else {
+                    SecureField(placeholder, text: $text)
+                        .textFieldStyle(.plain)
+                        .focusEffectDisabled()
+                        .focused($isFocused)
+                        .font(monospaced ? JadeTypography.code : JadeTypography.controlCompact)
+                        .foregroundStyle(JadePalette.ink)
+                        .onSubmit { onSubmit?() }
+                }
+            } else if let prompt {
                 TextField(placeholder, text: $text, prompt: Text(verbatim: prompt))
                     .textFieldStyle(.plain)
                     .focusEffectDisabled()

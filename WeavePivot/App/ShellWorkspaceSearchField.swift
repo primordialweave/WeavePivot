@@ -129,6 +129,8 @@ private struct WorkspaceSearchEditor: NSViewRepresentable {
                 editor.string = text
             }
         }
+        coordinator.isUpdatingNSView = true
+        defer { coordinator.isUpdatingNSView = false }
         if coordinator.resignFocusRequest != resignFocusRequest {
             coordinator.resignFocusRequest = resignFocusRequest
             field.resignFocusIfEditing()
@@ -149,6 +151,7 @@ private struct WorkspaceSearchEditor: NSViewRepresentable {
         let focused: Binding<Bool>
         var focusRequest: Int
         var resignFocusRequest: Int
+        var isUpdatingNSView: Bool = false
         weak var field: WorkspaceSearchTextField?
         private var outsideClickMonitor: Any?
 
@@ -168,13 +171,23 @@ private struct WorkspaceSearchEditor: NSViewRepresentable {
             removeOutsideClickMonitor()
         }
 
+        private func updateFocusedBinding(_ value: Bool) {
+            if isUpdatingNSView {
+                Task { @MainActor [weak self] in
+                    self?.focused.wrappedValue = value
+                }
+            } else {
+                focused.wrappedValue = value
+            }
+        }
+
         func controlTextDidBeginEditing(_ notification: Notification) {
-            focused.wrappedValue = true
+            updateFocusedBinding(true)
             installOutsideClickMonitor()
         }
 
         func controlTextDidEndEditing(_ notification: Notification) {
-            focused.wrappedValue = false
+            updateFocusedBinding(false)
             removeOutsideClickMonitor()
         }
 

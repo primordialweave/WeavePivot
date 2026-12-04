@@ -1,0 +1,148 @@
+{
+  "deepLinkActions": [
+    "refresh"
+  ],
+  "flowSteps": [
+    {
+      "iconName": "sunHorizon",
+      "id": "weather.fetchSummary",
+      "inputTypeIdentifiers": [
+        "public.utf8-plain-text"
+      ],
+      "outputTypeIdentifiers": [
+        "public.utf8-plain-text"
+      ],
+      "parameters": [],
+      "titleKey": "weather.flow.fetchSummary"
+    }
+  ],
+  "islandWidgets": [
+    {
+      "defaultSize": "wide2x1",
+      "displayNameKey": "weather.title",
+      "iconName": "sunHorizon",
+      "id": "com.primordialweave.sample.weather.card",
+      "order": 75,
+      "placement": "both",
+      "pluginID": "com.primordialweave.sample.weather",
+      "preferredCompartmentHeight": 196,
+      "preferredCompartmentWidth": 456,
+      "supportedSizes": [
+        "wide2x1",
+        "small1x1"
+      ],
+      "supportsDormantLiveWing": false
+    }
+  ],
+  "quickCommands": [
+    {
+      "iconSystemName": "refresh",
+      "id": "weather.refresh",
+      "titleKey": "weather.action.refresh"
+    }
+  ],
+  "settings": {
+    "iconName": "sunHorizon",
+    "order": 85,
+    "pluginID": "com.primordialweave.sample.weather",
+    "presentation": {
+      "declarative": {
+        "_0": {
+          "schemaVersion": 1,
+          "sections": [
+            {
+              "fields": [
+                {
+                  "control": {
+                    "dropdown": {
+                      "defaultOptionID": "shanghai",
+                      "options": [
+                        {
+                          "id": "shanghai",
+                          "titleKey": "weather.city.shanghai"
+                        },
+                        {
+                          "id": "beijing",
+                          "titleKey": "weather.city.beijing"
+                        },
+                        {
+                          "id": "sanfrancisco",
+                          "titleKey": "weather.city.sanfrancisco"
+                        },
+                        {
+                          "id": "tokyo",
+                          "titleKey": "weather.city.tokyo"
+                        },
+                        {
+                          "id": "london",
+                          "titleKey": "weather.city.london"
+                        }
+                      ]
+                    }
+                  },
+                  "id": "city",
+                  "titleKey": "weather.setting.city"
+                },
+                {
+                  "control": {
+                    "segmented": {
+                      "defaultOptionID": "celsius",
+                      "options": [
+                        {
+                          "id": "celsius",
+                          "titleKey": "weather.unit.celsius"
+                        },
+                        {
+                          "id": "fahrenheit",
+                          "titleKey": "weather.unit.fahrenheit"
+                        }
+                      ]
+                    }
+                  },
+                  "id": "units",
+                  "titleKey": "weather.setting.units"
+                }
+              ],
+              "id": "location",
+              "titleKey": "weather.section.location"
+            },
+            {
+              "fields": [
+                {
+                  "control": {
+                    "text": {
+                      "defaultValue": "",
+                      "monospaced": true,
+                      "placeholderKey": "weather.setting.customEndpointPlaceholder"
+                    }
+                  },
+                  "id": "customEndpoint",
+                  "titleKey": "weather.setting.customEndpoint"
+                },
+                {
+                  "control": {
+                    "secret": {
+                      "placeholderKey": "weather.setting.apiKeyPlaceholder"
+                    }
+                  },
+                  "id": "api_key",
+                  "titleKey": "weather.setting.apiKey"
+                }
+              ],
+              "id": "endpoint",
+              "titleKey": "weather.section.endpoint"
+            }
+          ]
+        }
+      }
+    },
+    "titleKey": "weather.title"
+  },
+  "sidebarItem": {
+    "iconName": "sunHorizon",
+    "id": "com.primordialweave.sample.weather.hub",
+    "order": 85,
+    "titleKey": "weather.title"
+  },
+  "supportsDiagnostics": true
+}

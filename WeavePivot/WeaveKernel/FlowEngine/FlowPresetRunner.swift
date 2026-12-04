@@ -3,6 +3,15 @@ import CryptoKit
 import Foundation
 import ImageIO
 import Observation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
+#if canImport(WeaveServices)
+import WeaveServices
+#endif
 
 public enum FlowPresetID: String, CaseIterable, Codable, Sendable, Identifiable {
     case captureExtractClean = "flow.preset.captureOCR"

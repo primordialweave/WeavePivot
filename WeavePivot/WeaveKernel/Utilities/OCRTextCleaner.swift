@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Deterministic OCR text cleanup engine (`FLOW-01`):
 /// merges single OCR line wraps (CJK & Latin hyphenation) while keeping paragraphs, lists, and code blocks intact.

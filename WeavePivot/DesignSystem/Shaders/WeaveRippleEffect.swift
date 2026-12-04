@@ -1,6 +1,29 @@
 import AppKit
 import Foundation
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+
+/// SIG-04 Jade Ripple specification (ADR-018: 360 ms celadon ripple + collar protection).
+public enum JadeRippleSpec {
+    public static let duration: TimeInterval = 0.36
+    public static let maxAllowedDuration: TimeInterval = 0.36
+
+    public static func isEnabled(reduceMotion: Bool) -> Bool {
+        !reduceMotion
+    }
+
+    public static func normalizedProgress(elapsed: TimeInterval, reduceMotion: Bool) -> CGFloat {
+        guard isEnabled(reduceMotion: reduceMotion), duration > 0 else { return 1 }
+        return CGFloat(min(max(elapsed / duration, 0), 1))
+    }
+
+    /// Ensures the shader never colors the `#000000` physical notch collar (`y < safeAreaTop`).
+    public static func collarProtectedY(safeAreaTop: CGFloat) -> CGFloat {
+        max(0, safeAreaTop)
+    }
+}
 
 /// Resolved RGB accent colors for dark obsidian island optics across all 9 `JadeMaterial` varieties.
 public struct IslandAccentOptics: Sendable, Equatable {

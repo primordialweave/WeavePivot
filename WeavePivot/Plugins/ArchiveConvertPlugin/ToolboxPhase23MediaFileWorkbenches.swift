@@ -9,14 +9,26 @@ struct ToolboxBatchRenameWorkbenchView: View {
     let bridge: ToolboxHostBridge
     let localize: (String) -> String
 
-    @State private var isDropTargeted = false
+    private struct PreviewInput: Equatable, Sendable {
+        let urls: [URL]
+        let rule: ToolboxBatchRenameRule
+    }
 
-    private var preview: ToolboxBatchRenamePreview {
-        ToolboxBatchRenameService.preview(urls: store.renameSourceURLs, rule: store.renameRule)
+    @State private var isDropTargeted = false
+    @State private var renamePreview = ToolboxBatchRenamePreview(
+        items: [],
+        changedCount: 0,
+        conflictCount: 0,
+        regexError: nil
+    )
+    @State private var hasComputedOnce = false
+
+    private var previewInput: PreviewInput {
+        PreviewInput(urls: store.renameSourceURLs, rule: store.renameRule)
     }
 
     var body: some View {
-        let currentPreview = preview
+        let currentPreview = renamePreview
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -34,6 +46,19 @@ struct ToolboxBatchRenameWorkbenchView: View {
         .scrollIndicators(.hidden)
         .scrollClipDisabled(false)
         .clipped()
+        .task(id: previewInput) {
+            let input = previewInput
+            if hasComputedOnce {
+                try? await Task.sleep(for: .milliseconds(90))
+            }
+            guard !Task.isCancelled else { return }
+            let computed = await Task.detached(priority: .userInitiated) {
+                ToolboxBatchRenameService.preview(urls: input.urls, rule: input.rule)
+            }.value
+            guard !Task.isCancelled else { return }
+            renamePreview = computed
+            hasComputedOnce = true
+        }
     }
 
     private var rulesColumn: some View {

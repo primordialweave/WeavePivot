@@ -475,14 +475,7 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             pattern: #"\b(?:controller\.text|host\.text|localize|text)\s*\(\s*"([a-zA-Z0-9_.-]+)"\s*\)"#
         )
 
-        let frozenCouplings: Set<String> = [
-            "ArchiveConvertPlugin/ToolboxHubView.swift->ClipboardPlugin.ClipboardStore",
-            "CapturePlugin/CaptureHubView.swift->ClipboardPlugin.ClipboardStore",
-            "CapturePlugin/CaptureHubView.swift->DeskPlugin.DeskStore",
-            "ClipboardPlugin/ClipboardStore.swift->DeskPlugin.DeskStore",
-            "ClipboardPlugin/ClipboardStore.swift->DeskPlugin.DeskViewMode",
-            "DeskPlugin/DeskHubView.swift->ClipboardPlugin.ClipboardStore"
-        ]
+        let frozenCouplings: Set<String> = []
         let printAllowlist: Set<String> = ["WeavePivot/App/ShellSmokeHarness.swift"]
         let languageNames: Set<String> = ["简体中文"]
 
@@ -533,7 +526,8 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                     if isNonUIKernel && uiImportRegex.firstMatch(in: line, range: fullRange) != nil {
                         violations.append("[BKD-02] \(relPath):\(idx + 1) UI/AppKit import in non-UI WeaveKernel")
                     }
-                    if networkRegex.firstMatch(in: line, range: fullRange) != nil {
+                    let networkAllowlist: Set<String> = ["WeavePivot/WeaveKernel/Network/PluginNetworkBroker.swift"]
+                    if !networkAllowlist.contains(relPath) && networkRegex.firstMatch(in: line, range: fullRange) != nil {
                         violations.append("[BKD-04] \(relPath):\(idx + 1) Unapproved networking API")
                     }
                     if privateRegex.firstMatch(in: line, range: fullRange) != nil {

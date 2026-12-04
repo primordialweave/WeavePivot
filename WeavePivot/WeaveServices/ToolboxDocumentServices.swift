@@ -5,6 +5,12 @@ import ImageIO
 import PDFKit
 import UniformTypeIdentifiers
 import Vision
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 
 // MARK: - Byte Count Formatter (Decoupled from ClipboardPlugin · BKD-03)
 
@@ -276,20 +282,22 @@ public enum ToolboxPDFService {
 
         let stem = safeURL.deletingPathExtension().lastPathComponent
         let scale = max(1.0, min(4.0, dpi / 72.0))
+        let maxTotalRenderedBytes = 160 * 1024 * 1024
+        var totalRenderedBytes = 0
         var results: [ToolboxPDFRenderedPage] = []
 
         for idx in targetIndices {
             try Task.checkCancellation()
-            guard let page = doc.page(at: idx),
-                  let cgImage = renderPageToCGImage(page, scale: scale, maxEdgePixels: 4096) else {
-                continue
-            }
-            guard let encoded = ToolboxImageStudioService.encodeImage(cgImage, format: format, quality: quality) else {
-                throw ToolboxPDFError.exportFailed
-            }
-            let num = idx + 1
-            results.append(
-                ToolboxPDFRenderedPage(
+            let renderedPage: ToolboxPDFRenderedPage? = try autoreleasepool {
+                guard let page = doc.page(at: idx),
+                      let cgImage = renderPageToCGImage(page, scale: scale, maxEdgePixels: 4096) else {
+                    return nil
+                }
+                guard let encoded = ToolboxImageStudioService.encodeImage(cgImage, format: format, quality: quality) else {
+                    throw ToolboxPDFError.exportFailed
+                }
+                let num = idx + 1
+                return ToolboxPDFRenderedPage(
                     pageNumber: num,
                     suggestedFilename: String(format: "%@_p%02d.%@", stem, num, format.fileExtension),
                     data: encoded,
@@ -297,7 +305,14 @@ public enum ToolboxPDFService {
                     pixelWidth: cgImage.width,
                     pixelHeight: cgImage.height
                 )
-            )
+            }
+            if let renderedPage {
+                totalRenderedBytes += renderedPage.data.count
+                guard totalRenderedBytes <= maxTotalRenderedBytes else {
+                    throw ToolboxPDFError.exportFailed
+                }
+                results.append(renderedPage)
+            }
         }
         return results
     }
@@ -381,28 +396,30 @@ public enum ToolboxPDFService {
         var writtenPages = 0
         for item in pages {
             try Task.checkCancellation()
-            guard let sourceDoc = loadedDocs[item.sourceURL],
-                  let original = sourceDoc.page(at: item.pageIndex),
-                  let copy = original.copy() as? PDFPage else { continue }
-            copy.rotation = item.rotationDegrees
-            guard let rendered = renderPageToCGImage(copy, scale: scale, maxEdgePixels: 2800),
-                  let jpegData = ToolboxImageStudioService.encodeImage(rendered, format: .jpeg, quality: jpegQuality),
-                  let jpegSrc = CGImageSourceCreateWithData(jpegData as CFData, nil),
-                  let jpegCG = CGImageSourceCreateImageAtIndex(jpegSrc, 0, nil) else {
-                continue
+            autoreleasepool {
+                guard let sourceDoc = loadedDocs[item.sourceURL],
+                      let original = sourceDoc.page(at: item.pageIndex),
+                      let copy = original.copy() as? PDFPage else { return }
+                copy.rotation = item.rotationDegrees
+                guard let rendered = renderPageToCGImage(copy, scale: scale, maxEdgePixels: 2800),
+                      let jpegData = ToolboxImageStudioService.encodeImage(rendered, format: .jpeg, quality: jpegQuality),
+                      let jpegSrc = CGImageSourceCreateWithData(jpegData as CFData, nil),
+                      let jpegCG = CGImageSourceCreateImageAtIndex(jpegSrc, 0, nil) else {
+                    return
+                }
+                let rot = ((item.rotationDegrees % 360) + 360) % 360
+                let swapped = (rot == 90 || rot == 270)
+                let boxW = max(16.0, swapped ? item.heightPoints : item.widthPoints)
+                let boxH = max(16.0, swapped ? item.widthPoints : item.heightPoints)
+                var pageBox = CGRect(x: 0, y: 0, width: boxW, height: boxH)
+                let pageInfo: [CFString: Any] = [
+                    kCGPDFContextMediaBox: NSData(bytes: &pageBox, length: MemoryLayout<CGRect>.size)
+                ]
+                pdfContext.beginPDFPage(pageInfo as CFDictionary)
+                pdfContext.draw(jpegCG, in: pageBox)
+                pdfContext.endPDFPage()
+                writtenPages += 1
             }
-            let rot = ((item.rotationDegrees % 360) + 360) % 360
-            let swapped = (rot == 90 || rot == 270)
-            let boxW = max(16.0, swapped ? item.heightPoints : item.widthPoints)
-            let boxH = max(16.0, swapped ? item.widthPoints : item.heightPoints)
-            var pageBox = CGRect(x: 0, y: 0, width: boxW, height: boxH)
-            let pageInfo: [CFString: Any] = [
-                kCGPDFContextMediaBox: NSData(bytes: &pageBox, length: MemoryLayout<CGRect>.size)
-            ]
-            pdfContext.beginPDFPage(pageInfo as CFDictionary)
-            pdfContext.draw(jpegCG, in: pageBox)
-            pdfContext.endPDFPage()
-            writtenPages += 1
         }
         pdfContext.closePDF()
         guard writtenPages > 0 else { throw ToolboxPDFError.exportFailed }

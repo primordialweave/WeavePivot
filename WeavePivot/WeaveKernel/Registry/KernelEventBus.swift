@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Typed microkernel event bus broadcasting finite `KernelEvent` cases via `AsyncStream` (`PLUGIN_ARCHITECTURE.md §9`).
 /// Zero AppKit / SwiftUI dependency; cleans up terminated observers automatically.

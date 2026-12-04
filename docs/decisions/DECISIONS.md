@@ -1,6 +1,6 @@
 # 织枢 WeavePivot — 架构与产品决策记录（ADR）V2.0 正式定稿
 
-> **文档版本**：V2.2 正式定稿（ADR-001～023） · **最后更新**：2026-12-02 · **维护方**：Primordial Weave（原初织界）
+> **文档版本**：V2.3 正式定稿（ADR-001～026） · **最后更新**：2026-12-04 · **维护方**：Primordial Weave（原初织界）
 > **定位**：本文件是织枢（WeavePivot）产品方向、设计边界与核心工程决策的最高书面依据（仅次于 macOS 平台安全、用户隐私与公开 API 物理边界）。任何影响版本范围、系统兼容、隐私保留、交互语义或视觉令牌的变更，必须先在此新增或修订 ADR，再同步至下游规格文档。
 
 ---
@@ -412,3 +412,36 @@
 - **影响与约束**：
   - 严守 `BKD-01`（`IslandWidgetContracts.swift` / `QuickNotePlugin.swift` 仅 `import Foundation`，`CalendarPlugin.swift` 仅 `Foundation + EventKit`）、`BKD-03`（所有插件微件动作经 `PluginRegistry` + 宿主回调路由、零跨插件耦合）、`JUI-10`（声明式输入行使用 `JadeTextField` 并支持 `onSubmit` 回车提交）、`JUI-15`（`.quickNote` / `.calendar` / `.skipPrevious` 专属动态图标通过 212 枚全量像素审计 0 警告）、`ADR-006`（零联网、零私有 `MediaRemote` 与零静默 TCC 弹窗）、`ADR-009`（货架仅操作织台受管索引，绝不删除用户外部原文件）与 `MOT-01..05`（零新增常驻轮询定时器，微件快照与静默双翼纯事件驱动刷新）。
 - **验证依据**：`verify_jade_icons.sh`（212 枚全量像素与动效审计 0 失败 0 Swift 警告）、`scripts/check-engineering-standards.py`（32 条全绿，199 文件 0 违规）、受影响 5 大单测套件 `109 / 109` 通过（含 `IslandStageTests` `57 / 57`、`JadeDesignSystemAndIconsTests` `35 / 35`、`PluginContractsAndSettingsTests` `9 / 9`、`BuiltInPluginUpgradesTests` `5 / 5`、`UIPolishAndAnimationTests` `3 / 3`）、Debug `--smoke` `69 / 69`（含 `4×2` 满格四枚 `2×1` 插件、音乐独立舱及静默双翼 + 液态玻璃卫星玉珠实图目视零截断验收）及 Universal Release 打包验签。
+
+
+---
+
+### ADR-026 — 逐插件手动授权联网、域名白名单代理与独立 Keychain 密钥库
+- **日期**：2026-12-04（维护者拍板批准）
+- **状态**：已批准（Accepted · 演进 ADR-006 / ADR-016 / ADR-022）
+- **背景**：随着织枢完成微内核插件底座、独立子进程 `WeaveJSCWorker` 与织岛 3.0 插件生态，天气预报、外部 API 集成、自建本地模型端点与文档/代码协作类插件需要受控的出站 HTTP(S) 能力与安全的凭据保存机制。同时，织枢本地持有用户的剪贴板历史、屏幕截图、织台素材与日程，绝不允许插件获得静默联网、任意域名直连或将 API Key 明文落盘。
+- **决策**：
+  1. **宿主与默认安装保持 100% 离线（演进 ADR-006）**：
+     - 织枢内核、应用壳层与现有默认启用的内置核心插件继续保持 100% 本地离线零静默联网；
+     - 新增可选能力 `PluginCapability.networkOutbound`（可声明于 `builtInCore` / `extensionKit` / `jscScript`），但**安装或激活时一律默认未授权（`isEnabled == false`）**；插件仅在用户在「设置 → 插件 → 该插件设置 → 网络访问」中**手动开启总开关并逐域名放行**后方可联网。
+  2. **清单声明式域名白名单与升级差异重审**：
+     - `PluginManifest` 新增向后兼容字段 `networkPolicy: PluginNetworkPolicy?`（声明精确主机名列表 `domains: [PluginNetworkDomainDeclaration]` 含用途说明 `reasonKey`，以及可选 `allowLocalhost: Bool`、`allowUserCustomEndpoints: Bool`，默认均为 `false`）；
+     - `PluginPackageValidator` 硬性拒绝无限制 `*` 域名通配符、协议头、路径段与非法主机名；
+     - `PluginCapabilityDiff` 纳入 `addedNetworkDomains` / `removedNetworkDomains`；插件升级新增任意域名时强制触发用户二次确认，且新增域名默认保持未放行状态。
+  3. **单一宿主代理 `PluginNetworkBroker`（OS 层禁直连）**：
+     - 所有插件出站请求必须经宿主 `WeaveKernel/Network/PluginNetworkBroker.swift`（`PluginNetworkGateway`）统一代发；`WeaveJSCWorker` 子进程本身不直接调用 `URLSession` 或底层套接字，仅通过 IPC 向宿主发起 `weave.fetch`；
+     - 静态门禁 `BKD-04` 仅白名单放行 `WeavePivot/WeaveKernel/Network/PluginNetworkBroker.swift` 一处受审文件，其余全部内核与插件源码保持零 `URLSession` 拦截。
+  4. **强制安全与隐私护栏**：
+     - **强制 HTTPS（TLS 1.2+）**：拒绝明文 `http://`，除非用户在插件设置中显式开启「允许本地环回」且目标为 `localhost` / `127.0.0.1` / `::1`；
+     - **防 SSRF 与内网探测**：连接前校验目标字面量 IP 与 DNS 解析 IP，默认拦截回环（`127/8`, `::1`）、私网（`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`）、链路本地与云元数据段（`169.254/16`, `fe80::/10`, `0/8`, `100.64/10`）及 IPv4-mapped IPv6（`::ffff:0:0/96`）；
+     - **防 302 重定向逃逸**：在 `URLSessionTaskDelegate.willPerformHTTPRedirection` 中对每一跳目标重新校验协议、域名白名单与反 SSRF 规则，越界跳转立即中止；
+     - **无状态隔离会话与硬配额**：统一使用 `URLSessionConfiguration.ephemeral`（禁用共享 Cookie 与磁盘缓存）；默认硬上限：单请求超时 `15s`、请求体 `≤ 1 MB`、响应体 `≤ 5 MB`、单插件滑窗限流 `30 req/min`；插件禁用、熔断、撤权或进入安全模式时立即 `cancelAllRequests(for:)`；
+     - **雾隐护盾联动与脱敏审计**：默认开启「雾隐护盾激活时暂停联网」与「仅允许主动操作触发」；内存中按插件保留近 `20` 条脱敏审计记录（时间 / 方法 / 主机名 / 状态码 / 字节数 / 耗时，强制剥离 Query String、Fragment 与敏感 Header）。
+  5. **独立 Keychain 密钥库与宿主侧模板注入（`PluginSecretBroker`）**：
+     - 新增声明式设置控件 `.secret(placeholderKey:)` 与 `PluginSecretStore`（生产态写入 macOS Keychain `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`，测试与 `--smoke` 使用 `.ephemeral` 内存态零污染本机钥匙串，卸载插件时彻底清理）；
+     - 支持在已授权白名单域名的请求头中使用 `{{secret:<key>}}` 模板由宿主代理注入，**外部脚本无需接触明文密钥**，防止密钥被拼接到未授权通道外泄；
+     - **高危组合防线**：`jscScript` 与未公证外部扩展持续禁止同时获取静默剪贴板监听（`pasteboardObserve`）、屏幕录制（`screenCapture`）与辅助功能（`accessibilityEventPost`），从根源阻断后台静默窃取通道。
+- **实施分期**：
+  - **阶段 1（已落地 · 2026-12-04）**：`WeavePluginKit` 网络与密钥契约、`PluginSecretStore`（Keychain）、`PluginNetworkGateway`（反 SSRF + 重定向校验 + 模板注入 + 审计）、`WeaveJSCWorker` 宿主代发 `weave.fetch`、`PluginSettingsHostView` 逐插件网络授权卡片与 `.secret` 控件、全量离线单测与文档更新；
+  - **阶段 2（已落地 · 2026-12-04）**：`ExtensionKitHostPlugin` 对称反向宿主机网络/密钥代理（`ExtensionKitHostCallbackRequest`）、隐私中心「插件联网授权总览 + 一键全部撤权」、`examples/weave-weather.weaveplugin` 官方示范联网插件（Open-Meteo + 可选本机/自定义端点 + `.secret` Keychain 注入 + 织岛微件/主窗/织流步骤）、`scripts/weave-plugin.py` 零依赖脚手架/校验/打包 CLI，以及 `WeaveJSCWorker` 独立 OS 级 App Sandbox 权限清单（无 `network.client`）；
+  - **阶段 3（已落地 · 2026-12-04）**：完成 `ExtensionKit` 双向真实 `NSXPCConnection` 协议（`WeaveExtensionRemoteXPCProtocol` + `WeaveExtensionHostCallbackXPCProtocol`，纯 `Data` JSON 信封杜绝任意 ObjC 对象反序列化，接入 `AppExtensionProcess.makeXPCConnection()` 并经 `NSXPCListener.anonymous()` 实测双向网络/密钥代理与崩溃隔离）、基于 Apple `CryptoKit` 的 **Ed25519 离线签名插件目录（`PluginCatalogVerifier` / `PluginCatalogStore`）** 与 **递归防软链 `SHA-256` 完整性核验（`PluginBundleDigest`）**、`ExternalPluginManager` 篡改包硬拦截、设置 → 插件 → 发现页离线目录导入/公钥管理，以及 `scripts/weave-plugin.py` 扩展（`hash`、`keygen`、`catalog-sign`、`catalog-verify`、`--tier extensionKit` `.appex` 脚手架）。

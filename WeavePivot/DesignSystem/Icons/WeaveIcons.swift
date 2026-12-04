@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// FROZEN LEGACY SYMBOL BRIDGE (P2 Boundary — do not add new cases or call from SwiftUI views).
 /// 30 semantic SF Symbols mappings from `design/sources/icons/icon-mapping.json` (AST-SYM-01).

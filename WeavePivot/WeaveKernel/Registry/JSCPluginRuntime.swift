@@ -1,5 +1,8 @@
 import Foundation
 import UniformTypeIdentifiers
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 public enum JSCPluginRuntimeError: Error, Equatable, Sendable {
     case invalidBundle([PluginPackageIssue])
@@ -20,6 +23,7 @@ private actor JSCScriptSandboxActor {
     private var worker: JSCWorkerProcessClient?
     private var activeContext: PluginContext?
     private var settingsCache: [String: PluginSettingValue] = [:]
+    private var activeUserInitiatedCalls = 0
 
     init(pluginID: String, scriptSource: String, defaultIconName: String = "plugins") {
         self.pluginID = pluginID
@@ -29,6 +33,10 @@ private actor JSCScriptSandboxActor {
     }
 
     func activate(context: PluginContext) async throws {
+        if let existing = worker {
+            await existing.terminate()
+            worker = nil
+        }
         if let settingsBroker = context.services?.settings {
             self.settingsCache = await settingsBroker.allValues()
         } else {
@@ -38,6 +46,9 @@ private actor JSCScriptSandboxActor {
             worker = try await startWorker(context: context)
             activeContext = context
         } catch {
+            if let existing = worker {
+                await existing.terminate()
+            }
             worker = nil
             throw Self.runtimeError(from: error, method: "activate", timeoutSeconds: 5)
         }
@@ -51,6 +62,7 @@ private actor JSCScriptSandboxActor {
         self.worker = nil
         self.activeContext = nil
         self.settingsCache = [:]
+        self.activeUserInitiatedCalls = 0
     }
 
     func updateCachedSetting(key: String, value: PluginSettingValue?) async {
@@ -66,45 +78,60 @@ private actor JSCScriptSandboxActor {
         do {
             _ = try await worker.request(command: "settingChanged", payload: payload, timeoutSeconds: 2)
         } catch {
+            await worker.terminate()
             self.worker = nil
         }
     }
 
-    func callJSON(method: String, arguments: [Any] = []) async throws -> Data? {
+    func callJSON(method: String, arguments: [Any] = [], userInitiated: Bool) async throws -> Data? {
         guard let context = activeContext else {
             throw JSCPluginRuntimeError.pluginInactive
         }
         let worker = try await readyWorker(context: context)
+        let timeoutSeconds: TimeInterval = context.hasCapability(.networkOutbound) ? 18 : 10
         let payload = try Self.jsonData([
             "method": method,
-            "argumentsJSON": Self.jsonString(arguments)
+            "argumentsJSON": Self.jsonString(arguments),
+            "userInitiated": userInitiated
         ])
+        if userInitiated { activeUserInitiatedCalls += 1 }
+        defer { if userInitiated { activeUserInitiatedCalls = max(0, activeUserInitiatedCalls - 1) } }
         do {
-            guard let result = try await worker.request(command: "callJSON", payload: payload, timeoutSeconds: 10) else {
+            guard let result = try await worker.request(command: "callJSON", payload: payload, timeoutSeconds: timeoutSeconds) else {
                 return nil
             }
             return Data(result.utf8)
         } catch {
+            await worker.terminate()
             self.worker = nil
-            throw Self.runtimeError(from: error, method: method, timeoutSeconds: 10)
+            throw Self.runtimeError(from: error, method: method, timeoutSeconds: timeoutSeconds)
         }
     }
 
-    func callVoid(method: String, arguments: [Any] = []) async throws {
+    func callVoid(method: String, arguments: [Any] = [], userInitiated: Bool) async throws {
         guard let context = activeContext else {
             throw JSCPluginRuntimeError.pluginInactive
         }
         let worker = try await readyWorker(context: context)
+        let timeoutSeconds: TimeInterval = context.hasCapability(.networkOutbound) ? 18 : 10
         let payload = try Self.jsonData([
             "method": method,
-            "argumentsJSON": Self.jsonString(arguments)
+            "argumentsJSON": Self.jsonString(arguments),
+            "userInitiated": userInitiated
         ])
+        if userInitiated { activeUserInitiatedCalls += 1 }
+        defer { if userInitiated { activeUserInitiatedCalls = max(0, activeUserInitiatedCalls - 1) } }
         do {
-            _ = try await worker.request(command: "callVoid", payload: payload, timeoutSeconds: 10)
+            _ = try await worker.request(command: "callVoid", payload: payload, timeoutSeconds: timeoutSeconds)
         } catch {
+            await worker.terminate()
             self.worker = nil
-            throw Self.runtimeError(from: error, method: method, timeoutSeconds: 10)
+            throw Self.runtimeError(from: error, method: method, timeoutSeconds: timeoutSeconds)
         }
+    }
+
+    private func isHostUserInitiatedActive() -> Bool {
+        activeUserInitiatedCalls > 0
     }
 
     private static func jsFriendlyValue(_ value: PluginSettingValue?) -> Any? {
@@ -125,6 +152,9 @@ private actor JSCScriptSandboxActor {
             worker = restarted
             return restarted
         } catch {
+            if let existing = worker {
+                await existing.terminate()
+            }
             worker = nil
             throw Self.runtimeError(from: error, method: "activate", timeoutSeconds: 4)
         }
@@ -132,9 +162,21 @@ private actor JSCScriptSandboxActor {
 
     private func startWorker(context: PluginContext) async throws -> JSCWorkerProcessClient {
         let services = context.services
-        let client = JSCWorkerProcessClient(pluginID: pluginID) { event in
-            Self.handle(event: event, pluginID: context.pluginID, services: services)
-        }
+        let client = JSCWorkerProcessClient(
+            pluginID: pluginID,
+            eventHandler: { event in
+                Self.handle(event: event, pluginID: context.pluginID, services: services)
+            },
+            hostCallHandler: { [weak self] method, payloadJSON in
+                let hostUserInitiated = await self?.isHostUserInitiatedActive() ?? false
+                return await Self.handleHostCall(
+                    method: method,
+                    payloadJSON: payloadJSON,
+                    services: services,
+                    hostUserInitiated: hostUserInitiated
+                )
+            }
+        )
         let settings = Dictionary(uniqueKeysWithValues: settingsCache.map { ($0.key, Self.jsFriendlyValue($0.value)) })
         let payload = try Self.jsonData([
             "pluginID": pluginID,
@@ -145,8 +187,13 @@ private actor JSCScriptSandboxActor {
                 .sorted(),
             "settingsJSON": Self.jsonString(settings)
         ])
-        _ = try await client.request(command: "activate", payload: payload, timeoutSeconds: 4)
-        return client
+        do {
+            _ = try await client.request(command: "activate", payload: payload, timeoutSeconds: 4)
+            return client
+        } catch {
+            await client.terminate()
+            throw error
+        }
     }
 
     private static func jsonData(_ value: [String: Any]) throws -> Data {
@@ -166,6 +213,110 @@ private actor JSCScriptSandboxActor {
             return JSCPluginRuntimeError.executionTimedOut(method: method, seconds: workerError.seconds)
         }
         return JSCPluginRuntimeError.jsException(error.localizedDescription)
+    }
+
+    private static func handleHostCall(
+        method: String,
+        payloadJSON: String?,
+        services: PluginContextServices?,
+        hostUserInitiated: Bool
+    ) async -> Result<String?, any Error> {
+        let args: [String: Any]
+        if let payloadJSON,
+           let data = payloadJSON.data(using: .utf8),
+           let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            args = parsed
+        } else {
+            args = [:]
+        }
+
+        switch method {
+        case "isNetworkEnabled":
+            let enabled = await services?.network?.isNetworkEnabled() ?? false
+            return .success(enabled ? "true" : "false")
+
+        case "hasSecret":
+            guard let key = args["key"] as? String else {
+                return .success("false")
+            }
+            let exists = await services?.secrets?.hasSecret(forKey: key) ?? false
+            return .success(exists ? "true" : "false")
+
+        case "fetch":
+            guard let network = services?.network else {
+                return .success(encodeFetchError(code: "networkDisabledByUser", message: PluginNetworkError.networkDisabledByUser.localizedDescription))
+            }
+            guard let urlString = args["url"] as? String,
+                  let url = URL(string: urlString) else {
+                return .success(encodeFetchError(code: "invalidURL", message: PluginNetworkError.invalidURL.localizedDescription))
+            }
+            let methodRaw = (args["method"] as? String ?? "GET").uppercased()
+            let httpMethod = PluginHTTPMethod(rawValue: methodRaw) ?? .get
+            let headers = args["headers"] as? [String: String] ?? [:]
+            let bodyData = (args["body"] as? String).map { Data($0.utf8) }
+            let timeout = args["timeoutSeconds"] as? Double ?? 10
+            // Security boundary (`P1-4`): NEVER trust `isUserInitiated` claimed by the worker process.
+            let request = PluginHTTPRequest(
+                url: url,
+                method: httpMethod,
+                headers: headers,
+                body: bodyData,
+                timeoutSeconds: timeout,
+                isUserInitiated: hostUserInitiated
+            )
+            do {
+                let response = try await network.send(request)
+                let obj: [String: Any] = [
+                    "ok": true,
+                    "status": response.statusCode,
+                    "headers": response.headers,
+                    "body": response.bodyUTF8 ?? response.body.base64EncodedString(),
+                    "finalHost": response.finalHost,
+                    "durationMs": response.durationMs
+                ]
+                if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+                   let text = String(data: data, encoding: .utf8) {
+                    return .success(text)
+                }
+                return .success(encodeFetchError(code: "transportFailed", message: "Failed to encode response."))
+            } catch let error as PluginNetworkError {
+                return .success(encodeFetchError(code: networkErrorCode(error), message: error.localizedDescription))
+            } catch {
+                return .success(encodeFetchError(code: "transportFailed", message: error.localizedDescription))
+            }
+
+        default:
+            return .failure(JSCPluginRuntimeError.jsException("Unknown host call '\(method)'."))
+        }
+    }
+
+    private static func encodeFetchError(code: String, message: String) -> String {
+        let obj: [String: Any] = ["ok": false, "code": code, "error": message]
+        if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+           let text = String(data: data, encoding: .utf8) {
+            return text
+        }
+        return #"{"ok":false,"code":"transportFailed","error":"Network error"}"#
+    }
+
+    private static func networkErrorCode(_ error: PluginNetworkError) -> String {
+        switch error {
+        case .networkDisabledByUser: "networkDisabledByUser"
+        case .safeModeBlocked: "safeModeBlocked"
+        case .blockedByMistShield: "blockedByMistShield"
+        case .backgroundRequestDisallowed: "backgroundRequestDisallowed"
+        case .invalidURL: "invalidURL"
+        case .httpsRequired: "httpsRequired"
+        case .domainNotAuthorized: "domainNotAuthorized"
+        case .ssrfBlocked: "ssrfBlocked"
+        case .redirectToUnauthorizedHost: "redirectToUnauthorizedHost"
+        case .requestBodyTooLarge: "requestBodyTooLarge"
+        case .responseBodyTooLarge: "responseBodyTooLarge"
+        case .rateLimitExceeded: "rateLimitExceeded"
+        case .secretNotFound: "secretNotFound"
+        case .cancelled: "cancelled"
+        case .transportFailed: "transportFailed"
+        }
     }
 
     private static func handle(
@@ -367,7 +518,7 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
 
     public func handleIslandDrop(urls: [URL], typeIdentifiers: [String]) async throws -> String? {
         let names = urls.map(\.lastPathComponent)
-        guard let data = try await sandbox.callJSON(method: "handleIslandDrop", arguments: [names, typeIdentifiers]) else {
+        guard let data = try await sandbox.callJSON(method: "handleIslandDrop", arguments: [names, typeIdentifiers], userInitiated: true) else {
             return nil
         }
         return try? JSONDecoder().decode(String.self, from: data)
@@ -378,7 +529,7 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot {
         let encodedFields = Self.jsonObject(for: fieldValues)
-        if let data = try? await sandbox.callJSON(method: "renderHubView", arguments: [searchQuery, encodedFields]),
+        if let data = try? await sandbox.callJSON(method: "renderHubView", arguments: [searchQuery, encodedFields], userInitiated: false),
            let decoded = try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data) {
             return decoded
         }
@@ -391,7 +542,7 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
 
     public func handleHubAction(_ event: JadeDeclarativeActionEvent) async -> JadeDeclarativeViewSnapshot? {
         let encoded = Self.jsonObject(for: event.fieldValues)
-        guard let data = try? await sandbox.callJSON(method: "handleHubAction", arguments: [event.actionID, encoded]) else {
+        guard let data = try? await sandbox.callJSON(method: "handleHubAction", arguments: [event.actionID, encoded], userInitiated: true) else {
             return nil
         }
         return try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data)
@@ -406,7 +557,8 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
         let encodedFields = Self.jsonObject(for: fieldValues)
         if let data = try? await sandbox.callJSON(
             method: "renderIslandWidget",
-            arguments: [widgetID, size.rawValue, isCompartment, encodedFields]
+            arguments: [widgetID, size.rawValue, isCompartment, encodedFields],
+            userInitiated: false
         ),
            let decoded = try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data) {
             return decoded
@@ -430,7 +582,8 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
         let encodedFields = Self.jsonObject(for: event.fieldValues)
         guard let data = try? await sandbox.callJSON(
             method: "handleIslandWidgetAction",
-            arguments: [event.actionID, widgetID, size.rawValue, isCompartment, encodedFields]
+            arguments: [event.actionID, widgetID, size.rawValue, isCompartment, encodedFields],
+            userInitiated: true
         ) else {
             return nil
         }
@@ -439,7 +592,7 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
 
     public func islandLiveWingSnapshot(widgetID: String) async -> IslandWidgetLiveWingSnapshot? {
         guard let desc = islandWidgets.first(where: { $0.id == widgetID && $0.supportsDormantLiveWing }),
-              let data = try? await sandbox.callJSON(method: "islandLiveWingSnapshot", arguments: [widgetID]),
+              let data = try? await sandbox.callJSON(method: "islandLiveWingSnapshot", arguments: [widgetID], userInitiated: false),
               let decoded = try? JSONDecoder().decode(IslandWidgetLiveWingSnapshot.self, from: data) else {
             return nil
         }
@@ -457,7 +610,7 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
         let payload = assets.map { asset -> [String: Any] in
             ["id": asset.id.uuidString, "kind": asset.kind.rawValue, "text": asset.readableText ?? ""]
         }
-        try await sandbox.callVoid(method: "executeDeskContextAction", arguments: [actionID, payload])
+        try await sandbox.callVoid(method: "executeDeskContextAction", arguments: [actionID, payload], userInitiated: true)
     }
 
     public func executeFlowStep(
@@ -466,15 +619,16 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
         parameters: [String: PluginSettingValue]
     ) async throws -> [PluginFlowItem] {
         let inputPayload = inputs.map { item -> [String: Any] in
-            [
+            let itemData = (try? item.readPayloadData()) ?? item.data
+            return [
                 "kind": item.kind.rawValue,
-                "text": item.text ?? String(decoding: item.data, as: UTF8.self),
+                "text": item.text ?? String(decoding: itemData, as: UTF8.self),
                 "stem": item.stem,
                 "fileExtension": item.fileExtension
             ]
         }
         let paramPayload = Self.jsonObject(for: parameters)
-        guard let data = try await sandbox.callJSON(method: "executeFlowStep", arguments: [stepID, inputPayload, paramPayload]) else {
+        guard let data = try await sandbox.callJSON(method: "executeFlowStep", arguments: [stepID, inputPayload, paramPayload], userInitiated: true) else {
             return inputs
         }
         struct RawFlowItem: Decodable {
@@ -497,23 +651,23 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
     }
 
     public func executeQuickCommand(commandID: String) async throws {
-        try await sandbox.callVoid(method: "executeQuickCommand", arguments: [commandID])
+        try await sandbox.callVoid(method: "executeQuickCommand", arguments: [commandID], userInitiated: true)
     }
 
     public func executeShortcut(actionID: String) async throws {
-        try await sandbox.callVoid(method: "executeShortcut", arguments: [actionID])
+        try await sandbox.callVoid(method: "executeShortcut", arguments: [actionID], userInitiated: true)
     }
 
     public func searchWorkspace(query: String, mistEnabled: Bool) async -> [PluginSearchResult] {
         guard declaredContributionPoints.contains(.workspaceSearch), !mistEnabled else { return [] }
-        guard let data = try? await sandbox.callJSON(method: "searchWorkspace", arguments: [query]) else {
+        guard let data = try? await sandbox.callJSON(method: "searchWorkspace", arguments: [query], userInitiated: false) else {
             return []
         }
         return (try? JSONDecoder().decode([PluginSearchResult].self, from: data)) ?? []
     }
 
     public func openSearchResult(_ result: PluginSearchResult) async {
-        try? await sandbox.callVoid(method: "openSearchResult", arguments: [result.id])
+        try? await sandbox.callVoid(method: "openSearchResult", arguments: [result.id], userInitiated: true)
     }
 
     public func renderToolboxTool(
@@ -521,7 +675,7 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot {
         let encoded = Self.jsonObject(for: fieldValues)
-        if let data = try? await sandbox.callJSON(method: "renderToolboxTool", arguments: [toolID, encoded]),
+        if let data = try? await sandbox.callJSON(method: "renderToolboxTool", arguments: [toolID, encoded], userInitiated: false),
            let decoded = try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data) {
             return decoded
         }
@@ -543,7 +697,8 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
         let encoded = Self.jsonObject(for: event.fieldValues)
         guard let data = try? await sandbox.callJSON(
             method: "handleToolboxAction",
-            arguments: [event.surfaceID, event.actionID, encoded]
+            arguments: [event.surfaceID, event.actionID, encoded],
+            userInitiated: true
         ) else {
             return nil
         }
@@ -552,7 +707,7 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
 
     public func applyAssetTransform(transformID: String, asset: WeaveAsset) async throws -> PluginAssetTransformOutput {
         let text = asset.readableText ?? ""
-        guard let data = try await sandbox.callJSON(method: "applyAssetTransform", arguments: [transformID, text]),
+        guard let data = try await sandbox.callJSON(method: "applyAssetTransform", arguments: [transformID, text], userInitiated: true),
               let transformed = try? JSONDecoder().decode(String.self, from: data) else {
             throw JSCPluginRuntimeError.invalidReturnPayload("applyAssetTransform")
         }
@@ -566,16 +721,16 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
     }
 
     public func executeContextSuggestion(_ suggestion: PluginContextSuggestion) async throws {
-        try await sandbox.callVoid(method: "executeContextSuggestion", arguments: [suggestion.id])
+        try await sandbox.callVoid(method: "executeContextSuggestion", arguments: [suggestion.id], userInitiated: true)
     }
 
     public func executeMenuBarItem(itemID: String) async throws {
-        try await sandbox.callVoid(method: "executeMenuBarItem", arguments: [itemID])
+        try await sandbox.callVoid(method: "executeMenuBarItem", arguments: [itemID], userInitiated: true)
     }
 
     public func diagnosticMetrics() async -> [String: String] {
         guard declaredContributionPoints.contains(.diagnostic),
-              let data = try? await sandbox.callJSON(method: "diagnosticMetrics") else {
+              let data = try? await sandbox.callJSON(method: "diagnosticMetrics", userInitiated: false) else {
             return [:]
         }
         return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
@@ -584,7 +739,8 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
     public func handleDeepLink(_ request: PluginDeepLinkRequest) async throws -> PluginDeepLinkResponse {
         guard let data = try await sandbox.callJSON(
             method: "handleDeepLink",
-            arguments: [request.action, request.parameters]
+            arguments: [request.action, request.parameters],
+            userInitiated: true
         ) else {
             return PluginDeepLinkResponse(succeeded: true, message: nil)
         }

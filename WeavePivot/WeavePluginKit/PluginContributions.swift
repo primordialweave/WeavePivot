@@ -612,7 +612,7 @@ public struct ExternalPluginContributionsManifest: Codable, Sendable, Equatable 
 
 // MARK: - Capability Upgrade Diff & Failure Quarantine Models (`ADR-016 §10`, `ADR-022`)
 
-/// Computes capability escalations when installing or upgrading a `.weaveplugin` bundle.
+/// Computes capability & outbound network domain escalations when installing or upgrading a `.weaveplugin` bundle (`ADR-022`, `ADR-026`).
 public struct PluginCapabilityDiff: Codable, Sendable, Equatable {
     public let pluginID: String
     public let previousVersion: String?
@@ -621,14 +621,28 @@ public struct PluginCapabilityDiff: Codable, Sendable, Equatable {
     public let addedOptional: Set<PluginCapability>
     public let removedCapabilities: Set<PluginCapability>
     public let addedOSPermissions: [OSPermissionKind]
+    public let addedNetworkDomains: Set<String>
+    public let removedNetworkDomains: Set<String>
+    public let addedLocalhostAccess: Bool
+    public let addedCustomEndpointsAccess: Bool
     public let trustLevelChanged: Bool
 
-    /// True whenever a fresh install requests privileged capabilities or an upgrade escalates privileges.
+    /// True whenever a fresh install requests privileged capabilities/domains or an upgrade escalates privileges or adds outbound domains/access.
     public var requiresUserApproval: Bool {
         if previousVersion == nil {
-            return !addedRequired.isEmpty || !addedOptional.isEmpty || !addedOSPermissions.isEmpty
+            return !addedRequired.isEmpty
+                || !addedOptional.isEmpty
+                || !addedOSPermissions.isEmpty
+                || !addedNetworkDomains.isEmpty
+                || addedLocalhostAccess
+                || addedCustomEndpointsAccess
         }
-        return !addedRequired.isEmpty || !addedOptional.isEmpty || trustLevelChanged
+        return !addedRequired.isEmpty
+            || !addedOptional.isEmpty
+            || !addedNetworkDomains.isEmpty
+            || addedLocalhostAccess
+            || addedCustomEndpointsAccess
+            || trustLevelChanged
     }
 
     public init(
@@ -639,6 +653,10 @@ public struct PluginCapabilityDiff: Codable, Sendable, Equatable {
         addedOptional: Set<PluginCapability>,
         removedCapabilities: Set<PluginCapability>,
         addedOSPermissions: [OSPermissionKind],
+        addedNetworkDomains: Set<String> = [],
+        removedNetworkDomains: Set<String> = [],
+        addedLocalhostAccess: Bool = false,
+        addedCustomEndpointsAccess: Bool = false,
         trustLevelChanged: Bool
     ) {
         self.pluginID = pluginID
@@ -648,7 +666,42 @@ public struct PluginCapabilityDiff: Codable, Sendable, Equatable {
         self.addedOptional = addedOptional
         self.removedCapabilities = removedCapabilities
         self.addedOSPermissions = addedOSPermissions
+        self.addedNetworkDomains = addedNetworkDomains
+        self.removedNetworkDomains = removedNetworkDomains
+        self.addedLocalhostAccess = addedLocalhostAccess
+        self.addedCustomEndpointsAccess = addedCustomEndpointsAccess
         self.trustLevelChanged = trustLevelChanged
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case pluginID
+        case previousVersion
+        case incomingVersion
+        case addedRequired
+        case addedOptional
+        case removedCapabilities
+        case addedOSPermissions
+        case addedNetworkDomains
+        case removedNetworkDomains
+        case addedLocalhostAccess
+        case addedCustomEndpointsAccess
+        case trustLevelChanged
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.pluginID = try container.decode(String.self, forKey: .pluginID)
+        self.previousVersion = try container.decodeIfPresent(String.self, forKey: .previousVersion)
+        self.incomingVersion = try container.decode(String.self, forKey: .incomingVersion)
+        self.addedRequired = try container.decodeIfPresent(Set<PluginCapability>.self, forKey: .addedRequired) ?? []
+        self.addedOptional = try container.decodeIfPresent(Set<PluginCapability>.self, forKey: .addedOptional) ?? []
+        self.removedCapabilities = try container.decodeIfPresent(Set<PluginCapability>.self, forKey: .removedCapabilities) ?? []
+        self.addedOSPermissions = try container.decodeIfPresent([OSPermissionKind].self, forKey: .addedOSPermissions) ?? []
+        self.addedNetworkDomains = try container.decodeIfPresent(Set<String>.self, forKey: .addedNetworkDomains) ?? []
+        self.removedNetworkDomains = try container.decodeIfPresent(Set<String>.self, forKey: .removedNetworkDomains) ?? []
+        self.addedLocalhostAccess = try container.decodeIfPresent(Bool.self, forKey: .addedLocalhostAccess) ?? false
+        self.addedCustomEndpointsAccess = try container.decodeIfPresent(Bool.self, forKey: .addedCustomEndpointsAccess) ?? false
+        self.trustLevelChanged = try container.decodeIfPresent(Bool.self, forKey: .trustLevelChanged) ?? false
     }
 
     public static func compute(previous: PluginManifest?, incoming: PluginManifest) -> PluginCapabilityDiff {
@@ -661,6 +714,14 @@ public struct PluginCapabilityDiff: Codable, Sendable, Equatable {
         let addedOS = OSPermissionKind.allCases.filter { perm in
             !prevOS.contains(perm) && incomingAll.contains { $0.requiredOSPermission == perm }
         }
+        let prevDomains = previous?.networkPolicy?.normalizedDeclaredHosts ?? []
+        let incomingDomains = incoming.networkPolicy?.normalizedDeclaredHosts ?? []
+        let addedDomains = incomingDomains.subtracting(prevDomains)
+        let removedDomains = prevDomains.subtracting(incomingDomains)
+        let addedLocalhost = (previous?.networkPolicy?.allowLocalhost != true)
+            && (incoming.networkPolicy?.allowLocalhost == true)
+        let addedCustomEndpoints = (previous?.networkPolicy?.allowUserCustomEndpoints != true)
+            && (incoming.networkPolicy?.allowUserCustomEndpoints == true)
         let trustChanged = previous != nil && previous?.trustLevel != incoming.trustLevel
         return PluginCapabilityDiff(
             pluginID: incoming.id,
@@ -670,6 +731,10 @@ public struct PluginCapabilityDiff: Codable, Sendable, Equatable {
             addedOptional: addedOptional,
             removedCapabilities: removed,
             addedOSPermissions: addedOS,
+            addedNetworkDomains: addedDomains,
+            removedNetworkDomains: removedDomains,
+            addedLocalhostAccess: addedLocalhost,
+            addedCustomEndpointsAccess: addedCustomEndpoints,
             trustLevelChanged: trustChanged
         )
     }

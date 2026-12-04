@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 // MARK: - Unified Sculpted Liquid Celadon Jade Callout Geometry & Chrome
 

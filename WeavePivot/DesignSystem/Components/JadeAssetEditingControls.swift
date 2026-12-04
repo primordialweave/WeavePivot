@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 struct JadeAssetAnnotationControls<Tool: Hashable>: View {
     var tools: [Tool]

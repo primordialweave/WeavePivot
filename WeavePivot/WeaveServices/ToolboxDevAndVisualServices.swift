@@ -5,6 +5,12 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 import Vision
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 
 // MARK: - Toolbox Catalog & Workshop Taxonomy (`TBX-P1-00`)
 

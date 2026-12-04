@@ -36,7 +36,9 @@ extension ApplicationController {
         guard snapshot.state != .disabled, !snapshot.state.isQuarantined,
               !isSafeModeActive || !snapshot.manifest.canDisable else { return nil }
         if let descriptor = snapshot.settingsDescriptor, descriptor.pluginID == pluginID { return descriptor }
-        guard snapshot.supportsMenuBarPin || isPluginPinnedToMenuBar(pluginID) else { return nil }
+        guard snapshot.supportsMenuBarPin
+                || isPluginPinnedToMenuBar(pluginID)
+                || snapshot.manifest.declaresNetworkCapability else { return nil }
         return PluginSettingsDescriptor(
             pluginID: pluginID,
             titleKey: snapshot.manifest.displayNameKey,
@@ -93,12 +95,21 @@ struct PluginSettingsHostView: View {
                                 )
                             }
                         }
-                        if manifest != nil {
+                        if let manifest {
                             PluginMenuBarPinRow(
                                 controller: controller,
                                 pluginID: pluginID
                             )
                             .id(pluginID)
+
+                            if manifest.declaresNetworkCapability {
+                                PluginNetworkAccessSection(
+                                    controller: controller,
+                                    pluginID: pluginID,
+                                    policy: manifest.networkPolicy
+                                )
+                                .id("network.\(pluginID)")
+                            }
 
                             SettingsSystemPermissionsSection(
                                 controller: controller,
@@ -421,7 +432,407 @@ struct JadeSchemaSettingsRenderer: View {
                 titleKey: field.titleKey,
                 onOpenPrivacy: onOpenPrivacy
             )
+        case .secret(let placeholderKey):
+            SettingsSecretFieldRow(
+                controller: controller,
+                pluginID: pluginID,
+                field: field,
+                placeholderKey: placeholderKey
+            )
         }
+    }
+}
+
+/// Keychain-backed secret credential input (`ADR-026`). Never writes secrets into plaintext plugin JSON.
+struct SettingsSecretFieldRow: View {
+    let controller: ApplicationController
+    let pluginID: String
+    let field: PluginSettingField
+    let placeholderKey: String
+
+    @State private var draftValue = ""
+    @State private var hasStoredSecret = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            JadeIcon(name: .permissionKey, size: 15, style: .duoJade, active: hasStoredSecret)
+            Text(controller.localizedPluginText(field.titleKey, pluginID: pluginID))
+                .font(JadeTypography.label)
+                .foregroundStyle(JadePalette.ink)
+                .lineLimit(1)
+            StatusBadge(
+                kind: hasStoredSecret ? .succeeded : .info,
+                text: controller.text(hasStoredSecret ? "settings.plugin.secret.saved" : "settings.plugin.secret.notSet")
+            )
+            Spacer(minLength: 8)
+            JadeTextField(
+                placeholder: controller.localizedPluginText(placeholderKey, pluginID: pluginID),
+                text: $draftValue,
+                monospaced: true,
+                isSecure: true,
+                height: 32,
+                onSubmit: saveDraft
+            )
+            .frame(maxWidth: 190)
+
+            JadePill(
+                controller.text("settings.plugin.secret.save"),
+                icon: .check,
+                selected: !draftValue.isEmpty,
+                emphasis: .soft,
+                height: 30,
+                horizontalPadding: 10
+            ) {
+                saveDraft()
+            }
+            .disabled(draftValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            if hasStoredSecret {
+                JadeIconButton(
+                    icon: .trash,
+                    title: controller.text("settings.plugin.secret.clear"),
+                    size: 30
+                ) {
+                    Task { @MainActor in
+                        try? await controller.deletePluginSecret(forKey: field.id, pluginID: pluginID)
+                        hasStoredSecret = await controller.hasPluginSecret(forKey: field.id, pluginID: pluginID)
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("settings.plugin.secret.\(field.id)")
+        .task(id: "\(pluginID).\(field.id).\(controller.pluginSecretRevision)") {
+            hasStoredSecret = await controller.hasPluginSecret(forKey: field.id, pluginID: pluginID)
+        }
+    }
+
+    private func saveDraft() {
+        let trimmed = draftValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        draftValue = ""
+        Task { @MainActor in
+            try? await controller.setPluginSecret(trimmed, forKey: field.id, pluginID: pluginID)
+            hasStoredSecret = await controller.hasPluginSecret(forKey: field.id, pluginID: pluginID)
+        }
+    }
+}
+
+/// Per-plugin manual opt-in outbound network access & redacted audit controls (`ADR-026`).
+struct PluginNetworkAccessSection: View {
+    let controller: ApplicationController
+    let pluginID: String
+    let policy: PluginNetworkPolicy?
+
+    @State private var customEndpointDraft = ""
+    @State private var auditEntries: [PluginNetworkAuditEntry] = []
+
+    private var auth: PluginNetworkAuthorization {
+        controller.pluginNetworkAuthorization(for: pluginID)
+    }
+
+    private var declaredDomains: [PluginNetworkDomainDeclaration] {
+        policy?.domains ?? []
+    }
+
+    var body: some View {
+        let currentAuth = auth
+        VStack(alignment: .leading, spacing: 10) {
+            JadeSectionHeader(controller.text("settings.plugin.network.section"), showsRule: true)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    JadeIcon(name: .globe, size: 16, style: .duoJade, active: currentAuth.isEnabled)
+                    Text(controller.text("settings.plugin.network.allowToggle"))
+                        .font(JadeTypography.label)
+                        .foregroundStyle(JadePalette.ink)
+                        .lineLimit(1)
+                    StatusBadge(
+                        kind: currentAuth.isEnabled ? .succeeded : .paused,
+                        text: controller.text(
+                            currentAuth.isEnabled
+                                ? "settings.plugin.network.status.enabled"
+                                : "settings.plugin.network.status.offline"
+                        )
+                    )
+                    Spacer(minLength: 10)
+                    Toggle(
+                        controller.text("settings.plugin.network.allowToggle"),
+                        isOn: masterToggleBinding(currentAuth: currentAuth)
+                    )
+                    .labelsHidden()
+                    .toggleStyle(.jadeSwitch)
+                }
+                .accessibilityIdentifier("settings.plugin.network.masterToggle")
+
+                if !declaredDomains.isEmpty {
+                    JadeDivider(opacity: 0.16)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(controller.text("settings.plugin.network.domainsTitle"))
+                            .font(JadeTypography.captionMedium)
+                            .foregroundStyle(JadePalette.secondaryInk)
+                        ForEach(declaredDomains) { domain in
+                            if let normalized = domain.normalizedHost {
+                                let approved = currentAuth.approvedDomains.contains(normalized)
+                                let localizedReason = controller.localizedPluginText(domain.reasonKey, pluginID: pluginID)
+                                HStack(spacing: 10) {
+                                    Text(verbatim: normalized)
+                                        .font(JadeTypography.code)
+                                        .foregroundStyle(currentAuth.isEnabled ? JadePalette.ink : JadePalette.muted)
+                                        .lineLimit(1)
+                                    if !localizedReason.isEmpty && localizedReason != domain.reasonKey {
+                                        JadeTagPill(
+                                            title: localizedReason,
+                                            material: .celadonJade,
+                                            emphasis: .soft
+                                        )
+                                    }
+                                    Spacer(minLength: 8)
+                                    Toggle(
+                                        normalized,
+                                        isOn: domainToggleBinding(host: normalized, approved: approved, currentAuth: currentAuth)
+                                    )
+                                    .labelsHidden()
+                                    .toggleStyle(.jadeSwitch)
+                                    .disabled(!currentAuth.isEnabled)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .jadeSurface(.inset, radius: 10)
+                            }
+                        }
+                    }
+                }
+
+                if policy?.allowLocalhost == true {
+                    SettingsToggleCardRow(
+                        title: controller.text("settings.plugin.network.allowLocalhost"),
+                        isOn: Binding(
+                            get: { currentAuth.allowLocalhost },
+                            set: { allow in
+                                var next = currentAuth
+                                next.allowLocalhost = allow
+                                controller.updatePluginNetworkAuthorization(next, for: pluginID)
+                            }
+                        )
+                    )
+                    .disabled(!currentAuth.isEnabled)
+                    .opacity(currentAuth.isEnabled ? 1 : 0.55)
+                }
+
+                if policy?.allowUserCustomEndpoints == true {
+                    JadeDivider(opacity: 0.16)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(controller.text("settings.plugin.network.customEndpoints"))
+                            .font(JadeTypography.captionMedium)
+                            .foregroundStyle(JadePalette.secondaryInk)
+                        ForEach(currentAuth.customEndpoints, id: \.self) { endpoint in
+                            HStack(spacing: 8) {
+                                Text(verbatim: endpoint)
+                                    .font(JadeTypography.code)
+                                    .foregroundStyle(JadePalette.ink)
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                JadeIconButton(
+                                    icon: .xmark,
+                                    title: controller.text("settings.plugin.network.removeEndpoint"),
+                                    size: 24
+                                ) {
+                                    var next = currentAuth
+                                    next.customEndpoints.removeAll { $0 == endpoint }
+                                    controller.updatePluginNetworkAuthorization(next, for: pluginID)
+                                }
+                                .disabled(!currentAuth.isEnabled)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .jadeSurface(.inset, radius: 9)
+                        }
+                        HStack(spacing: 8) {
+                            JadeTextField(
+                                placeholder: controller.text("settings.plugin.network.customEndpointPlaceholder"),
+                                text: $customEndpointDraft,
+                                monospaced: true,
+                                height: 32,
+                                onSubmit: appendCustomEndpoint
+                            )
+                            .frame(maxWidth: 260)
+                            .disabled(!currentAuth.isEnabled)
+                            JadePill(
+                                controller.text("settings.plugin.network.addEndpoint"),
+                                icon: .plus,
+                                emphasis: .soft,
+                                height: 30,
+                                horizontalPadding: 10
+                            ) {
+                                appendCustomEndpoint()
+                            }
+                            .disabled(
+                                !currentAuth.isEnabled
+                                    || PluginNetworkPolicy.normalizeCustomEndpointHost(customEndpointDraft) == nil
+                            )
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+
+                JadeDivider(opacity: 0.16)
+                SettingsToggleCardRow(
+                    title: controller.text("settings.plugin.network.blockUnderMistShield"),
+                    isOn: Binding(
+                        get: { currentAuth.blockUnderMistShield },
+                        set: { block in
+                            var next = currentAuth
+                            next.blockUnderMistShield = block
+                            controller.updatePluginNetworkAuthorization(next, for: pluginID)
+                        }
+                    )
+                )
+                SettingsToggleCardRow(
+                    title: controller.text("settings.plugin.network.foregroundOnly"),
+                    isOn: Binding(
+                        get: { currentAuth.foregroundOnly },
+                        set: { fgOnly in
+                            var next = currentAuth
+                            next.foregroundOnly = fgOnly
+                            controller.updatePluginNetworkAuthorization(next, for: pluginID)
+                        }
+                    )
+                )
+
+                JadeDivider(opacity: 0.16)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        JadeIcon(name: .activityPulse, size: 14, style: .duoJade)
+                        Text(controller.text("settings.plugin.network.auditTitle"))
+                            .font(JadeTypography.captionMedium)
+                            .foregroundStyle(JadePalette.secondaryInk)
+                        if !auditEntries.isEmpty {
+                            JadeTagPill(
+                                title: "\(auditEntries.count)",
+                                material: .imperialEmerald,
+                                emphasis: .soft
+                            )
+                        }
+                        Spacer(minLength: 8)
+                        JadeIconButton(
+                            icon: .refresh,
+                            title: controller.text("settings.plugin.network.auditRefresh"),
+                            size: 26
+                        ) {
+                            Task { @MainActor in
+                                auditEntries = await controller.pluginNetworkAuditEntries(for: pluginID)
+                            }
+                        }
+                        if !auditEntries.isEmpty {
+                            JadePill(
+                                controller.text("settings.plugin.network.auditClear"),
+                                icon: .trash,
+                                emphasis: .soft,
+                                height: 26,
+                                horizontalPadding: 9
+                            ) {
+                                Task { @MainActor in
+                                    await controller.clearPluginNetworkAuditEntries(for: pluginID)
+                                    auditEntries = []
+                                }
+                            }
+                        }
+                    }
+                    if auditEntries.isEmpty {
+                        Text(controller.text("settings.plugin.network.auditEmpty"))
+                            .font(JadeTypography.caption)
+                            .foregroundStyle(JadePalette.muted)
+                    } else {
+                        ForEach(auditEntries.prefix(6)) { entry in
+                            HStack(spacing: 8) {
+                                StatusBadge(
+                                    kind: badgeKind(for: entry.outcome),
+                                    text: entry.method.rawValue
+                                )
+                                Text(verbatim: entry.host)
+                                    .font(JadeTypography.code)
+                                    .foregroundStyle(JadePalette.ink)
+                                    .lineLimit(1)
+                                Spacer(minLength: 6)
+                                Text(verbatim: auditStatusText(for: entry))
+                                    .font(JadeTypography.micro.monospacedDigit())
+                                    .foregroundStyle(JadePalette.muted)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .jadeSurface(.inset, radius: 9)
+                        }
+                    }
+                }
+            }
+            .padding(14)
+            .jadeSurface(.card, radius: 16)
+        }
+        .accessibilityIdentifier("settings.plugin.network.section")
+        .task(id: "\(pluginID).\(controller.pluginNetworkRevision)") {
+            auditEntries = await controller.pluginNetworkAuditEntries(for: pluginID)
+        }
+    }
+
+    private func masterToggleBinding(currentAuth: PluginNetworkAuthorization) -> Binding<Bool> {
+        Binding(
+            get: { currentAuth.isEnabled },
+            set: { enabled in
+                var next = currentAuth
+                next.isEnabled = enabled
+                if enabled && next.approvedDomains.isEmpty && !declaredDomains.isEmpty {
+                    next.approvedDomains = Set(declaredDomains.compactMap(\.normalizedHost))
+                }
+                controller.updatePluginNetworkAuthorization(next, for: pluginID)
+            }
+        )
+    }
+
+    private func domainToggleBinding(
+        host: String,
+        approved: Bool,
+        currentAuth: PluginNetworkAuthorization
+    ) -> Binding<Bool> {
+        Binding(
+            get: { approved },
+            set: { allow in
+                var next = currentAuth
+                if allow {
+                    next.approvedDomains.insert(host)
+                } else {
+                    next.approvedDomains.remove(host)
+                }
+                controller.updatePluginNetworkAuthorization(next, for: pluginID)
+            }
+        )
+    }
+
+    private func appendCustomEndpoint() {
+        let trimmed = customEndpointDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard PluginNetworkPolicy.normalizeCustomEndpointHost(trimmed) != nil else { return }
+        var next = auth
+        if !next.customEndpoints.contains(trimmed) {
+            next.customEndpoints.append(trimmed)
+            controller.updatePluginNetworkAuthorization(next, for: pluginID)
+        }
+        customEndpointDraft = ""
+    }
+
+    private func badgeKind(for outcome: PluginNetworkAuditOutcome) -> StatusBadge.Kind {
+        switch outcome {
+        case .allowed: .succeeded
+        case .blocked: .warning
+        case .failed: .error
+        }
+    }
+
+    private func auditStatusText(for entry: PluginNetworkAuditEntry) -> String {
+        if let code = entry.statusCode {
+            return "\(code) · \(entry.durationMs)ms"
+        }
+        if let reason = entry.reason, !reason.isEmpty {
+            return reason
+        }
+        return "\(entry.durationMs)ms"
     }
 }
 
@@ -592,6 +1003,20 @@ struct ClipboardPluginSettingsView: View {
     @State private var clipboardAccessibilityTrusted = false
     @State private var excludedAppsExpanded = false
     @State private var advancedPrivacyExpanded = false
+    @State private var plainTextAppsExpanded = false
+    @State private var showingPlainTextAppPicker = false
+    @State private var plainTextAppPickerFilter: String = ""
+    @State private var showingRuleEditorSheet = false
+    @State private var ruleNameDraft: String = ""
+    @State private var ruleKindDraft: AssetKind? = nil
+    @State private var ruleSmartGroupDraft: ClipboardRuleSmartGroup? = nil
+    @State private var ruleSourceBundleDraft: String = ""
+    @State private var ruleRegexDraft: String = ""
+    @State private var ruleActionTypeDraft: Int = 0
+    @State private var ruleTagDraft: String = ""
+    @State private var ruleBoardIDDraft: UUID? = nil
+    @State private var ruleTransformDraft: TextTransformKind = .cleanTrackingURL
+    @State private var ruleWorkflowIDDraft: UUID? = nil
 
     private enum ClipboardSettingsDialog: Identifiable {
         case destructive(id: UUID = UUID(), model: ConfirmSheetModel, apply: @MainActor () -> Void)
@@ -625,6 +1050,10 @@ struct ClipboardPluginSettingsView: View {
             clipboardRecordingSettings
             clipboardRetentionSettings
             clipboardPasteSettings
+            clipboardAutomationRulesSettings
+        }
+        .sheet(isPresented: $showingRuleEditorSheet) {
+            automationRuleEditorSheet
         }
         .sheet(item: $clipboardDialog) { dialog in
             switch dialog {
@@ -743,7 +1172,10 @@ struct ClipboardPluginSettingsView: View {
                             requestClipboardRetentionChange(
                                 \.clipboardRetentionDays,
                                 value: days,
-                                canRemoveHistory: days < settings.clipboardRetentionDays
+                                canRemoveHistory: UserSettings.isStricterRetention(
+                                    next: days,
+                                    previous: settings.clipboardRetentionDays
+                                )
                             )
                         }
                     ),
@@ -761,7 +1193,10 @@ struct ClipboardPluginSettingsView: View {
                             requestClipboardRetentionChange(
                                 \.clipboardMaxItems,
                                 value: count,
-                                canRemoveHistory: count < settings.clipboardMaxItems
+                                canRemoveHistory: UserSettings.isStricterRetention(
+                                    next: count,
+                                    previous: settings.clipboardMaxItems
+                                )
                             )
                         }
                     ),
@@ -886,9 +1321,448 @@ struct ClipboardPluginSettingsView: View {
                         set: { enabled in setClipboardPreference(\.clipboardPreservesBrowserHTML, enabled) }
                     )
                 )
+
+                SettingsToggleCardRow(
+                    title: controller.text("settings.clipboard.moveToTopOnPaste"),
+                    isOn: Binding(
+                        get: { store.settings.clipboardMoveToTopOnPaste },
+                        set: { enabled in setClipboardPreference(\.clipboardMoveToTopOnPaste, enabled) }
+                    )
+                )
+
+                SettingsToggleCardRow(
+                    title: controller.text("settings.clipboard.allowUniversalHandoff"),
+                    isOn: Binding(
+                        get: { store.settings.clipboardAllowUniversalHandoffOnCopy },
+                        set: { enabled in setClipboardPreference(\.clipboardAllowUniversalHandoffOnCopy, enabled) }
+                    )
+                )
+
+                JadeDivider(opacity: 0.20)
+                clipboardPlainTextAppsControl(store.settings)
             }
             .padding(14)
             .jadeSurface(.card, radius: 16)
+        }
+    }
+
+    private func clipboardPlainTextAppsControl(_ currentSettings: UserSettings) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(controller.text("settings.clipboard.plainTextApps"))
+                    .font(JadeTypography.label)
+                    .foregroundStyle(JadePalette.ink)
+                Spacer(minLength: 0)
+                JadePill(controller.text("settings.clipboard.pickApp"), icon: .sourceApp, emphasis: .soft, height: 28, horizontalPadding: 10) {
+                    plainTextAppPickerFilter = ""
+                    if discoveredApps.isEmpty {
+                        discoveredApps = InstalledAppScanner.discoverApps(includeApplicationsFolder: false)
+                    }
+                    showingPlainTextAppPicker.toggle()
+                    appPickerScanTask?.cancel()
+                    if showingPlainTextAppPicker {
+                        appPickerScanTask = Task { @MainActor in
+                            let scanned = await InstalledAppScanner.discoverAppsAsync(includeApplicationsFolder: true)
+                            guard !Task.isCancelled else { return }
+                            discoveredApps = scanned
+                        }
+                    }
+                }
+                .jadePopover(isPresented: $showingPlainTextAppPicker, edge: .bottom) {
+                    plainTextAppPickerPopover(currentSettings: currentSettings)
+                }
+            }
+
+            if !currentSettings.clipboardPlainTextBundleIDs.isEmpty {
+                JadeFoundationDisclosure(
+                    title: String(
+                        format: controller.text("settings.clipboard.plainTextAppsCount"),
+                        currentSettings.clipboardPlainTextBundleIDs.count
+                    ),
+                    icon: .text,
+                    expanded: $plainTextAppsExpanded,
+                    expandedLabel: controller.text("gallery.base.expanded"),
+                    collapsedLabel: controller.text("gallery.base.collapsed")
+                ) {
+                    VStack(spacing: 6) {
+                        ForEach(currentSettings.clipboardPlainTextBundleIDs.sorted(), id: \.self) { bundleID in
+                            let info = SourceAppMetadataResolver.shared.resolve(bundleID: bundleID, fallbackName: bundleID)
+                            HStack(spacing: 8) {
+                                if let icon = info.icon {
+                                    Image(nsImage: icon)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(width: 18, height: 18)
+                                        .accessibilityHidden(true)
+                                }
+                                Text(info.displayName)
+                                    .font(JadeTypography.label)
+                                    .lineLimit(1)
+                                    .jadeTooltip(bundleID)
+                                Spacer(minLength: 0)
+                                JadeIconButton(icon: .trash, title: controller.text("a11y.excludedApp.remove"), size: 28) {
+                                    var updated = controller.settingsStore.current.userSettings
+                                    updated.clipboardPlainTextBundleIDs.remove(bundleID)
+                                    controller.updateClipboardSettings(updated)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .jadeSurface(.inset, radius: 10)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func plainTextAppPickerPopover(currentSettings: UserSettings) -> some View {
+        let query = plainTextAppPickerFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = discoveredApps.filter { app in
+            query.isEmpty
+                || app.displayName.lowercased().contains(query)
+                || app.bundleID.lowercased().contains(query)
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            JadeTextField(
+                placeholder: controller.text("nav.search.placeholder"),
+                text: $plainTextAppPickerFilter,
+                icon: .search,
+                height: 32,
+                clearLabel: controller.text("component.search.clear")
+            )
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    ForEach(filtered) { app in
+                        let selected = currentSettings.clipboardPlainTextBundleIDs.contains(app.bundleID)
+                        let info = SourceAppMetadataResolver.shared.resolve(bundleID: app.bundleID, fallbackName: app.displayName)
+                        JadeSelectableRow(
+                            app.displayName,
+                            selected: selected,
+                            height: 30,
+                            radius: 8,
+                            fontSize: 13.5,
+                            horizontalPadding: 8,
+                            spacing: 8
+                        ) {
+                            var updated = controller.settingsStore.current.userSettings
+                            if updated.clipboardPlainTextBundleIDs.contains(app.bundleID) {
+                                updated.clipboardPlainTextBundleIDs.remove(app.bundleID)
+                            } else {
+                                updated.clipboardPlainTextBundleIDs.insert(app.bundleID)
+                            }
+                            controller.updateClipboardSettings(updated)
+                        } leading: {
+                            if let icon = info.icon {
+                                Image(nsImage: icon)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: 18, height: 18)
+                                    .accessibilityHidden(true)
+                            }
+                        } trailing: {
+                            if selected {
+                                JadeIcon(name: .checkCircle, size: 16, style: .relief)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(height: 240)
+        }
+        .padding(12)
+        .frame(width: 300)
+    }
+
+    private var clipboardAutomationRulesSettings: some View {
+        let store = controller.clipboardStore
+        let currentSettings = store.settings
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                JadeSectionHeader(controller.text("settings.clipboard.rulesSection"), showsRule: true)
+                JadePill(controller.text("settings.clipboard.rulesAdd"), icon: .plus, emphasis: .soft, height: 28, horizontalPadding: 10) {
+                    ruleNameDraft = ""
+                    ruleKindDraft = .link
+                    ruleSmartGroupDraft = nil
+                    ruleSourceBundleDraft = ""
+                    ruleRegexDraft = ""
+                    ruleActionTypeDraft = 3
+                    ruleTagDraft = ""
+                    ruleBoardIDDraft = currentSettings.clipboardPinboards.first?.id
+                    ruleTransformDraft = .cleanTrackingURL
+                    ruleWorkflowIDDraft = controller.workflowOrchestrator.workflows.first?.id
+                    showingRuleEditorSheet = true
+                }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                SettingsToggleCardRow(
+                    title: controller.text("settings.clipboard.rulesEnabled"),
+                    isOn: Binding(
+                        get: { currentSettings.clipboardAutomationRulesEnabled },
+                        set: { enabled in setClipboardPreference(\.clipboardAutomationRulesEnabled, enabled) }
+                    )
+                )
+
+                ForEach(currentSettings.clipboardAutomationRules) { rule in
+                    HStack(spacing: 8) {
+                        JadeIcon(name: .bolt, size: 15, style: .duoJade, active: rule.isEnabled)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(rule.name.isEmpty ? ruleActionSummary(rule.action, settings: currentSettings) : rule.name)
+                                .font(JadeTypography.label)
+                                .foregroundStyle(JadePalette.ink)
+                                .lineLimit(1)
+                            Text(ruleConditionSummary(rule) + " → " + ruleActionSummary(rule.action, settings: currentSettings))
+                                .font(JadeTypography.caption)
+                                .foregroundStyle(JadePalette.secondaryInk)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
+                        Toggle(rule.name, isOn: Binding(
+                            get: { rule.isEnabled },
+                            set: { enabled in
+                                var updated = controller.settingsStore.current.userSettings
+                                if let idx = updated.clipboardAutomationRules.firstIndex(where: { $0.id == rule.id }) {
+                                    updated.clipboardAutomationRules[idx].isEnabled = enabled
+                                    controller.updateClipboardSettings(updated)
+                                }
+                            }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.jadeSwitch)
+                        JadeIconButton(icon: .trash, title: controller.text("settings.clipboard.ruleDelete"), size: 28) {
+                            var updated = controller.settingsStore.current.userSettings
+                            updated.clipboardAutomationRules.removeAll { $0.id == rule.id }
+                            controller.updateClipboardSettings(updated)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .jadeSurface(.inset, radius: 11)
+                    .opacity(currentSettings.clipboardAutomationRulesEnabled ? 1 : 0.55)
+                }
+            }
+            .padding(14)
+            .jadeSurface(.card, radius: 16)
+        }
+    }
+
+    private var automationRuleEditorSheet: some View {
+        let currentSettings = controller.clipboardStore.settings
+        let boards = currentSettings.clipboardPinboards
+        let workflows = controller.workflowOrchestrator.workflows
+        let anyLabel = controller.text("settings.clipboard.ruleMatchAny")
+        let kindChoices: [(AssetKind?, String)] = [
+            (nil, anyLabel),
+            (.text, controller.text("clipboard.filter.text")),
+            (.image, controller.text("clipboard.filter.image")),
+            (.link, controller.text("clipboard.filter.link")),
+            (.file, controller.text("clipboard.filter.file"))
+        ]
+        let smartChoices: [(ClipboardRuleSmartGroup?, String)] = [(nil, anyLabel)]
+            + ClipboardRuleSmartGroup.allCases.map { ($0, controller.text($0.localizationKey)) }
+        let actionChoices: [(Int, String)] = [
+            (0, controller.text("settings.clipboard.ruleActionTag")),
+            (1, controller.text("settings.clipboard.ruleActionBoard")),
+            (2, controller.text("settings.clipboard.ruleActionPin")),
+            (3, controller.text("settings.clipboard.ruleActionTransform")),
+            (4, controller.text("settings.clipboard.ruleActionFlow"))
+        ]
+        let trimmedRegex = ruleRegexDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let regexValid = trimmedRegex.isEmpty || ClipboardAdvancedMatcher.isValidRegex(trimmedRegex)
+        let hasCondition = ruleKindDraft != nil
+            || ruleSmartGroupDraft != nil
+            || !ruleSourceBundleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !trimmedRegex.isEmpty
+        let resolvedAction: ClipboardRuleAction? = {
+            switch ruleActionTypeDraft {
+            case 0:
+                let tag = ruleTagDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                return tag.isEmpty ? nil : .addTag(tag)
+            case 1:
+                return ruleBoardIDDraft.map { .assignToPinboard($0) }
+            case 2:
+                return .pinItem
+            case 3:
+                return .applyTextTransform(ruleTransformDraft.rawValue)
+            case 4:
+                return ruleWorkflowIDDraft.map { .runWorkflow($0) }
+            default:
+                return nil
+            }
+        }()
+
+        return JadeSheetContainer(
+            title: controller.text("settings.clipboard.rulesAdd"),
+            icon: .bolt,
+            minWidth: 460,
+            idealWidth: 480
+        ) {
+            VStack(alignment: .leading, spacing: 11) {
+                JadeTextField(
+                    placeholder: controller.text("settings.clipboard.ruleNamePlaceholder"),
+                    text: $ruleNameDraft,
+                    height: 32,
+                    clearLabel: controller.text("component.search.clear")
+                )
+
+                SettingsDropdownRow(
+                    title: controller.text("settings.clipboard.ruleMatchKind"),
+                    selection: Binding(
+                        get: { kindChoices.first(where: { $0.0 == ruleKindDraft })?.1 ?? anyLabel },
+                        set: { label in ruleKindDraft = kindChoices.first(where: { $0.1 == label })?.0 }
+                    ),
+                    options: kindChoices.map(\.1)
+                )
+
+                SettingsDropdownRow(
+                    title: controller.text("settings.clipboard.ruleMatchSmartGroup"),
+                    selection: Binding(
+                        get: { smartChoices.first(where: { $0.0 == ruleSmartGroupDraft })?.1 ?? anyLabel },
+                        set: { label in ruleSmartGroupDraft = smartChoices.first(where: { $0.1 == label })?.0 }
+                    ),
+                    options: smartChoices.map(\.1)
+                )
+
+                JadeTextField(
+                    placeholder: controller.text("settings.clipboard.ruleMatchSourcePlaceholder"),
+                    text: $ruleSourceBundleDraft,
+                    monospaced: true,
+                    height: 32,
+                    clearLabel: controller.text("component.search.clear")
+                )
+
+                JadeTextField(
+                    placeholder: controller.text("settings.clipboard.ruleMatchRegexPlaceholder"),
+                    text: $ruleRegexDraft,
+                    icon: .regexSparkles,
+                    monospaced: true,
+                    height: 32,
+                    clearLabel: controller.text("component.search.clear")
+                )
+                if !regexValid {
+                    Text(controller.text("settings.clipboard.customRegexError"))
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadeMaterial.amberHoney.softSelectionSpec.foreground)
+                }
+
+                JadeDivider(opacity: 0.20)
+
+                SettingsDropdownRow(
+                    title: controller.text("settings.clipboard.ruleAction"),
+                    selection: Binding(
+                        get: { actionChoices.first(where: { $0.0 == ruleActionTypeDraft })?.1 ?? actionChoices[0].1 },
+                        set: { label in ruleActionTypeDraft = actionChoices.first(where: { $0.1 == label })?.0 ?? 0 }
+                    ),
+                    options: actionChoices.map(\.1)
+                )
+
+                if ruleActionTypeDraft == 0 {
+                    JadeTextField(
+                        placeholder: controller.text("settings.clipboard.ruleTagPlaceholder"),
+                        text: $ruleTagDraft,
+                        height: 32,
+                        clearLabel: controller.text("component.search.clear")
+                    )
+                } else if ruleActionTypeDraft == 1, !boards.isEmpty {
+                    SettingsDropdownRow(
+                        title: controller.text("clipboard.boards.section"),
+                        selection: Binding(
+                            get: { boards.first(where: { $0.id == ruleBoardIDDraft })?.name ?? boards[0].name },
+                            set: { name in ruleBoardIDDraft = boards.first(where: { $0.name == name })?.id }
+                        ),
+                        options: boards.map(\.name)
+                    )
+                } else if ruleActionTypeDraft == 3 {
+                    SettingsDropdownRow(
+                        title: controller.text("clipboard.action.transform"),
+                        selection: Binding(
+                            get: { controller.text(ruleTransformDraft.localizationKey) },
+                            set: { label in
+                                if let match = TextTransformKind.allCases.first(where: { controller.text($0.localizationKey) == label }) {
+                                    ruleTransformDraft = match
+                                }
+                            }
+                        ),
+                        options: TextTransformKind.allCases.map { controller.text($0.localizationKey) }
+                    )
+                } else if ruleActionTypeDraft == 4, !workflows.isEmpty {
+                    SettingsDropdownRow(
+                        title: controller.text("settings.clipboard.ruleActionFlow"),
+                        selection: Binding(
+                            get: { workflows.first(where: { $0.id == ruleWorkflowIDDraft })?.name ?? workflows[0].name },
+                            set: { name in ruleWorkflowIDDraft = workflows.first(where: { $0.name == name })?.id }
+                        ),
+                        options: workflows.map(\.name)
+                    )
+                }
+            }
+        } footer: {
+            Spacer()
+            JadePill(controller.text("component.action.cancel"), height: 32) {
+                showingRuleEditorSheet = false
+            }
+            .keyboardShortcut(.cancelAction)
+            JadePill(controller.text("component.action.confirm"), selected: true, height: 32) {
+                guard let action = resolvedAction, hasCondition, regexValid else { return }
+                let rule = ClipboardAutomationRule(
+                    name: ruleNameDraft,
+                    isEnabled: true,
+                    matchKind: ruleKindDraft,
+                    matchSourceBundleID: ruleSourceBundleDraft,
+                    matchSmartGroup: ruleSmartGroupDraft,
+                    matchRegexPattern: trimmedRegex.isEmpty ? nil : trimmedRegex,
+                    action: action
+                )
+                var updated = controller.settingsStore.current.userSettings
+                updated.clipboardAutomationRules.append(rule)
+                controller.updateClipboardSettings(updated)
+                showingRuleEditorSheet = false
+            }
+            .keyboardShortcut(.defaultAction)
+            .disabled(!hasCondition || !regexValid || resolvedAction == nil)
+        }
+    }
+
+    private func ruleConditionSummary(_ rule: ClipboardAutomationRule) -> String {
+        var parts: [String] = []
+        if let kind = rule.matchKind {
+            let key: String = switch kind {
+            case .text: "clipboard.filter.text"
+            case .image: "clipboard.filter.image"
+            case .file: "clipboard.filter.file"
+            case .link: "clipboard.filter.link"
+            }
+            parts.append(controller.text(key))
+        }
+        if let group = rule.matchSmartGroup {
+            parts.append(controller.text(group.localizationKey))
+        }
+        if let bundle = rule.matchSourceBundleID {
+            parts.append(SourceAppMetadataResolver.shared.resolve(bundleID: bundle, fallbackName: bundle).displayName)
+        }
+        if let regex = rule.matchRegexPattern {
+            parts.append("/\(regex)/")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func ruleActionSummary(_ action: ClipboardRuleAction, settings: UserSettings) -> String {
+        switch action {
+        case .addTag(let tag):
+            return "#\(tag)"
+        case .assignToPinboard(let boardID):
+            return settings.clipboardPinboards.first(where: { $0.id == boardID })?.name
+                ?? controller.text("settings.clipboard.ruleActionBoard")
+        case .pinItem:
+            return controller.text("settings.clipboard.ruleActionPin")
+        case .applyTextTransform(let raw):
+            if let kind = TextTransformKind(rawValue: raw) {
+                return controller.text(kind.localizationKey)
+            }
+            return controller.text("settings.clipboard.ruleActionTransform")
+        case .runWorkflow(let wfID):
+            return controller.workflowOrchestrator.workflows.first(where: { $0.id == wfID })?.name
+                ?? controller.text("settings.clipboard.ruleActionFlow")
         }
     }
 
@@ -1317,12 +2191,18 @@ struct ClipboardPluginSettingsView: View {
     }
 
     private func clipboardRetentionLabel(_ days: Int) -> String {
+        if days == UserSettings.unlimitedRetentionSentinel {
+            return controller.text("settings.clipboard.retentionForever")
+        }
         if days == 1 { return controller.text("settings.clipboard.retention24Hours") }
         return String(format: controller.text("settings.clipboard.retentionDaysValue"), days)
     }
 
     private func clipboardItemCountLabel(_ count: Int) -> String {
-        String(format: controller.text("settings.clipboard.maxItemsValue"), count)
+        if count == UserSettings.unlimitedRetentionSentinel {
+            return controller.text("settings.clipboard.maxItemsUnlimited")
+        }
+        return String(format: controller.text("settings.clipboard.maxItemsValue"), count)
     }
 
     private func ephemeralBurnDisplayName(_ minutes: Int?) -> String {

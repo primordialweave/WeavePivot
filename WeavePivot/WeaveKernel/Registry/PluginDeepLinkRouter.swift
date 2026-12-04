@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Parsed target of a `weavepivot://` deep link URL.
 public enum WeaveDeepLinkRoute: Equatable, Sendable {
@@ -114,11 +117,22 @@ public actor PluginDeepLinkRouter {
 
     public func dispatch(_ route: WeaveDeepLinkRoute) async throws -> PluginDeepLinkResponse {
         switch route {
-        case .openHub, .openSettings, .toggleIsland, .toggleMist:
+        case .openHub, .openSettings, .toggleIsland:
             if let kernelRouteHandler {
                 return await kernelRouteHandler(route)
             }
             return PluginDeepLinkResponse(succeeded: true, message: "handled")
+
+        case .toggleMist(let enabled):
+            // Security invariant (`P1-7`): external deep links may only ENABLE Mist Shield, never disable it.
+            let currentlyEnabled = await mistShieldProvider()
+            if enabled == false || (enabled == nil && currentlyEnabled) {
+                throw PluginDeepLinkError.blockedByMistShield(pluginID: "kernel", action: "mist")
+            }
+            if let kernelRouteHandler {
+                return await kernelRouteHandler(.toggleMist(enabled: true))
+            }
+            return PluginDeepLinkResponse(succeeded: true, message: "mist_on")
 
         case .pluginAction(let pluginID, let action, let parameters):
             if await registry.isSafeModeActive {
@@ -129,10 +143,18 @@ public actor PluginDeepLinkRouter {
                 throw PluginDeepLinkError.pluginNotFound(pluginID)
             }
             switch snapshot.state {
-            case .disabled, .quarantined:
+            case .disabled, .quarantined, .failed:
                 throw PluginDeepLinkError.pluginDisabledOrQuarantined(pluginID)
+            case .registered, .activating, .active:
+                break
+            }
+
+            // Pre-validate action support & Mist Shield allowlist BEFORE lazy-activating a dormant plugin (`P1-8`).
+            try await registry.prevalidateDeepLink(pluginID: pluginID, action: action, mistEnabled: mistEnabled)
+
+            switch snapshot.state {
             case .registered:
-                // Lazy activate plugin on command/deep-link demand.
+                // Lazy activate plugin on validated command/deep-link demand.
                 _ = await registry.activateForEvent(.onCommand("\(pluginID).\(action)"))
                 if let refreshed = await registry.snapshot(id: pluginID), !refreshed.state.isActive {
                     try await registry.activate(id: pluginID)
@@ -142,7 +164,7 @@ public actor PluginDeepLinkRouter {
                 try await registry.activate(id: pluginID)
             case .active:
                 break
-            case .failed:
+            case .disabled, .quarantined, .failed:
                 throw PluginDeepLinkError.pluginDisabledOrQuarantined(pluginID)
             }
 

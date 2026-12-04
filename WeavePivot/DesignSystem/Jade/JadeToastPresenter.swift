@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 // MARK: - App-Wide Liquid Celadon Jade Floating Toast Presenter (P2)
 

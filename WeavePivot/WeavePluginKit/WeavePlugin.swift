@@ -334,6 +334,7 @@ public enum PluginSettingControl: Codable, Sendable, Equatable {
     case folderPicker(placeholderKey: String)
     case templateText(placeholderKey: String, defaultValue: String, tokens: [String])
     case permissionLink(permission: OSPermissionKind)
+    case secret(placeholderKey: String)
 }
 
 public struct PluginSettingField: Codable, Sendable, Equatable, Identifiable {

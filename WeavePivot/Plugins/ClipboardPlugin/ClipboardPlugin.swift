@@ -71,7 +71,8 @@ public final class ClipboardPlugin: @unchecked Sendable,
                             PluginSettingOption(id: TextTransformKind.lowercase.rawValue, titleKey: TextTransformKind.lowercase.localizationKey),
                             PluginSettingOption(id: TextTransformKind.camelCase.rawValue, titleKey: TextTransformKind.camelCase.localizationKey),
                             PluginSettingOption(id: TextTransformKind.urlEncode.rawValue, titleKey: TextTransformKind.urlEncode.localizationKey),
-                            PluginSettingOption(id: TextTransformKind.urlDecode.rawValue, titleKey: TextTransformKind.urlDecode.localizationKey)
+                            PluginSettingOption(id: TextTransformKind.urlDecode.rawValue, titleKey: TextTransformKind.urlDecode.localizationKey),
+                            PluginSettingOption(id: TextTransformKind.cleanTrackingURL.rawValue, titleKey: TextTransformKind.cleanTrackingURL.localizationKey)
                         ],
                         defaultOptionID: TextTransformKind.stripMarkdown.rawValue
                     )
@@ -166,13 +167,24 @@ public final class ClipboardPlugin: @unchecked Sendable,
         presentation: .builtInCustom
     )
     public let supportedDeepLinkActions = ["open", "mist", "pasteNext", "clearQueue"]
-    public let mistSafeDeepLinkActions: Set<String> = ["open", "mist", "clearQueue"]
+    // `"mist"` is intentionally excluded from `mistSafeDeepLinkActions` so external deep links can only enable Mist Shield, never turn it off (`P1-7`).
+    public let mistSafeDeepLinkActions: Set<String> = ["open", "clearQueue"]
 
     public let store: ClipboardStore
     public let liveMonitoring: Bool
-    public var hostActions: ClipboardPluginHostActions
-    private var activeContext: PluginContext?
-    private var eventStreamTask: Task<Void, Never>?
+    private let stateLock = NSLock()
+    private var _hostActions: ClipboardPluginHostActions
+    private var _activeContext: PluginContext?
+    private var _eventStreamTask: Task<Void, Never>?
+
+    public var hostActions: ClipboardPluginHostActions {
+        get { stateLock.withLock { _hostActions } }
+        set { stateLock.withLock { _hostActions = newValue } }
+    }
+
+    private var activeContext: PluginContext? {
+        stateLock.withLock { _activeContext }
+    }
 
     public init(
         store: ClipboardStore,
@@ -181,7 +193,7 @@ public final class ClipboardPlugin: @unchecked Sendable,
     ) {
         self.store = store
         self.liveMonitoring = liveMonitoring
-        self.hostActions = hostActions
+        self._hostActions = hostActions
         self.manifest = PluginManifest(
             id: Self.pluginID,
             displayNameKey: "island.action.clipboard",
@@ -198,13 +210,22 @@ public final class ClipboardPlugin: @unchecked Sendable,
         )
     }
 
+    deinit {
+        let task = stateLock.withLock { () -> Task<Void, Never>? in
+            let current = _eventStreamTask
+            _eventStreamTask = nil
+            return current
+        }
+        task?.cancel()
+    }
+
     public func activate(context: PluginContext) async throws {
         guard context.hasCapability(.assetStoreReadWrite),
               context.hasCapability(.pasteboardObserve),
               context.hasCapability(.pasteboardWrite) else {
             return
         }
-        activeContext = context
+        stateLock.withLock { _activeContext = context }
         _ = try? await store.repository.reconcileOrphanedBlobs()
         await store.reload()
         if liveMonitoring {
@@ -216,9 +237,13 @@ public final class ClipboardPlugin: @unchecked Sendable,
     }
 
     public func deactivate() async {
-        eventStreamTask?.cancel()
-        eventStreamTask = nil
-        activeContext = nil
+        let previousTask = stateLock.withLock { () -> Task<Void, Never>? in
+            let task = _eventStreamTask
+            _eventStreamTask = nil
+            _activeContext = nil
+            return task
+        }
+        previousTask?.cancel()
         await MainActor.run {
             store.stopMonitoring()
             store.onWingClaimChanged?(nil)
@@ -415,8 +440,14 @@ public final class ClipboardPlugin: @unchecked Sendable,
             } else {
                 target = await MainActor.run { !store.mistEnabled }
             }
-            await hostActions.setMistEnabled(target)
-            return PluginDeepLinkResponse(succeeded: true, message: nil)
+            let currentlyEnabled = await MainActor.run { store.mistEnabled } || request.mistEnabled
+            if !target && currentlyEnabled {
+                throw PluginDeepLinkError.blockedByMistShield(pluginID: Self.pluginID, action: "mist")
+            }
+            if target {
+                await hostActions.setMistEnabled(true)
+            }
+            return PluginDeepLinkResponse(succeeded: true, message: target ? "mist_on" : nil)
         case "pasteNext":
             await hostActions.popAndPasteNextFromQueue()
             return PluginDeepLinkResponse(succeeded: true, message: nil)
@@ -454,19 +485,25 @@ public final class ClipboardPlugin: @unchecked Sendable,
     // MARK: - Kernel Event Observation
 
     private func startEventObservation(from bus: (any PluginEventSubscribing)?) {
-        eventStreamTask?.cancel()
-        guard let bus else { return }
-        eventStreamTask = Task { [weak self] in
-            let stream = bus.events()
-            for await event in stream {
-                guard !Task.isCancelled, let self else { break }
-                switch event {
-                case .assetsRemoved:
-                    await self.store.reload()
-                default:
-                    break
+        let nextTask: Task<Void, Never>? = bus.map { bus in
+            Task { [weak self] in
+                let stream = bus.events()
+                for await event in stream {
+                    guard !Task.isCancelled, let self else { break }
+                    switch event {
+                    case .assetsRemoved:
+                        await self.store.reload()
+                    default:
+                        break
+                    }
                 }
             }
         }
+        let previousTask = stateLock.withLock { () -> Task<Void, Never>? in
+            let previous = _eventStreamTask
+            _eventStreamTask = nextTask
+            return previous
+        }
+        previousTask?.cancel()
     }
 }

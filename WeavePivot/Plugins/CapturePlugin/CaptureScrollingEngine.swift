@@ -29,7 +29,9 @@ public struct CaptureScrollStitcher: Sendable {
     public let maxOutputDimension: Int
     public let maxOutputPixels: Int
 
-    public private(set) var stitchedImage: CGImage?
+    private var strips: [CGImage] = []
+    private var totalPixelWidth: Int = 0
+    private var totalPixelHeight: Int = 0
     public private(set) var lastFrame: CGImage?
     public private(set) var frameCount: Int = 0
     public private(set) var stickyHeaderPixels: Int = 0
@@ -46,17 +48,29 @@ public struct CaptureScrollStitcher: Sendable {
         self.maxOutputPixels = max(1_000_000, maxOutputPixels)
     }
 
-    public var currentPixelSize: CGSize {
-        guard let img = stitchedImage else { return .zero }
-        return CGSize(width: img.width, height: img.height)
+    /// Number of raw strip slices retained for single-pass final compositing (`P2-16`).
+    public var stripCount: Int {
+        strips.count
     }
 
-    /// Registers a newly captured frame and appends only the newly revealed content strip.
+    /// Lazily composes all retained strips in a single $O(N)$ pass instead of $O(N^2)$ per-frame redraws (`P2-16`).
+    public var stitchedImage: CGImage? {
+        composeAllStrips()
+    }
+
+    public var currentPixelSize: CGSize {
+        guard totalPixelWidth > 0, totalPixelHeight > 0 else { return .zero }
+        return CGSize(width: totalPixelWidth, height: totalPixelHeight)
+    }
+
+    /// Registers a newly captured frame and appends only the newly revealed content strip in $O(\text{strip})$ time (`P2-16`).
     @discardableResult
     public mutating func appendFrame(_ frame: CGImage) -> CaptureScrollStitchStatus {
         guard frame.width >= 16, frame.height >= 16 else { return .unchanged }
-        guard let prev = lastFrame, let current = stitchedImage else {
-            stitchedImage = frame
+        guard let prev = lastFrame, !strips.isEmpty else {
+            strips = [frame]
+            totalPixelWidth = frame.width
+            totalPixelHeight = frame.height
             lastFrame = frame
             frameCount = 1
             return .seeded
@@ -84,16 +98,18 @@ public struct CaptureScrollStitcher: Sendable {
         }
 
         // 3. Enforce memory protection ceiling.
-        let nextW = direction == .horizontal ? current.width + shift : current.width
-        let nextH = direction == .vertical ? current.height + shift : current.height
+        let nextW = direction == .horizontal ? totalPixelWidth + shift : totalPixelWidth
+        let nextH = direction == .vertical ? totalPixelHeight + shift : totalPixelHeight
         if nextW > maxOutputDimension || nextH > maxOutputDimension || (nextW * nextH) > maxOutputPixels {
             return .memoryCapReached
         }
 
-        guard let appended = stitchAppend(existing: current, nextFrame: frame, shift: shift) else {
+        guard let slice = cropNewStrip(from: frame, shift: shift) else {
             return .unchanged
         }
-        stitchedImage = appended
+        strips.append(slice)
+        totalPixelWidth = nextW
+        totalPixelHeight = nextH
         lastFrame = frame
         frameCount += 1
         return .stitched(deltaPixels: shift)
@@ -101,7 +117,7 @@ public struct CaptureScrollStitcher: Sendable {
 
     /// Returns the stitched image after applying optional non-destructive head & tail trimming (`CAP-P2-03`).
     public func finalTrimmedImage() -> CGImage? {
-        guard let img = stitchedImage else { return nil }
+        guard let img = composeAllStrips() else { return nil }
         let lo = min(0.45, max(0.0, headTrimFraction))
         let hi = min(0.45, max(0.0, tailTrimFraction))
         guard lo + hi > 0.001, lo + hi < 0.92 else { return img }
@@ -118,41 +134,73 @@ public struct CaptureScrollStitcher: Sendable {
         }
     }
 
-    private func stitchAppend(existing: CGImage, nextFrame: CGImage, shift: Int) -> CGImage? {
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    /// Renders a compact live HUD thumbnail directly from retained strips without allocating full-resolution intermediate canvases.
+    public func makePreviewThumbnail(maxDimension: Int = 360) -> CGImage? {
+        guard !strips.isEmpty, totalPixelWidth > 0, totalPixelHeight > 0 else { return nil }
+        let maxSide = max(totalPixelWidth, totalPixelHeight)
+        let scale = maxSide > maxDimension ? CGFloat(maxDimension) / CGFloat(maxSide) : 1.0
+        let outW = max(1, Int((CGFloat(totalPixelWidth) * scale).rounded()))
+        let outH = max(1, Int((CGFloat(totalPixelHeight) * scale).rounded()))
+        return composeStrips(outputWidth: outW, outputHeight: outH)
+    }
+
+    private func cropNewStrip(from nextFrame: CGImage, shift: Int) -> CGImage? {
         switch direction {
         case .vertical:
-            let outW = existing.width
-            let outH = existing.height + shift
-            // Top-left crop of the newly revealed bottom band of `nextFrame`
             let sliceRect = CGRect(x: 0, y: nextFrame.height - shift, width: nextFrame.width, height: shift)
-            guard let slice = nextFrame.cropping(to: sliceRect),
-                  let ctx = CGContext(
-                      data: nil, width: outW, height: outH, bitsPerComponent: 8, bytesPerRow: 0,
-                      space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                  ) else {
-                return nil
-            }
-            // CoreGraphics bottom-left origin: new bottom slice sits at y=0, existing canvas sits above it at y=shift
-            ctx.draw(slice, in: CGRect(x: 0, y: 0, width: outW, height: shift))
-            ctx.draw(existing, in: CGRect(x: 0, y: shift, width: outW, height: existing.height))
-            return ctx.makeImage()
-
+            return nextFrame.cropping(to: sliceRect)
         case .horizontal:
-            let outW = existing.width + shift
-            let outH = existing.height
             let sliceRect = CGRect(x: nextFrame.width - shift, y: 0, width: shift, height: nextFrame.height)
-            guard let slice = nextFrame.cropping(to: sliceRect),
-                  let ctx = CGContext(
-                      data: nil, width: outW, height: outH, bitsPerComponent: 8, bytesPerRow: 0,
-                      space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                  ) else {
-                return nil
-            }
-            ctx.draw(existing, in: CGRect(x: 0, y: 0, width: existing.width, height: outH))
-            ctx.draw(slice, in: CGRect(x: existing.width, y: 0, width: shift, height: outH))
-            return ctx.makeImage()
+            return nextFrame.cropping(to: sliceRect)
         }
+    }
+
+    private func composeAllStrips() -> CGImage? {
+        guard !strips.isEmpty else { return nil }
+        if strips.count == 1 { return strips[0] }
+        return composeStrips(outputWidth: totalPixelWidth, outputHeight: totalPixelHeight)
+    }
+
+    private func composeStrips(outputWidth outW: Int, outputHeight outH: Int) -> CGImage? {
+        guard !strips.isEmpty, outW > 0, outH > 0, totalPixelWidth > 0, totalPixelHeight > 0 else { return nil }
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil, width: outW, height: outH, bitsPerComponent: 8, bytesPerRow: 0,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+        ctx.interpolationQuality = .medium
+        let scaleX = CGFloat(outW) / CGFloat(totalPixelWidth)
+        let scaleY = CGFloat(outH) / CGFloat(totalPixelHeight)
+        switch direction {
+        case .vertical:
+            // CoreGraphics origin is bottom-left: first strip sits at the top (highest y).
+            var topRemaining = totalPixelHeight
+            for strip in strips {
+                topRemaining -= strip.height
+                let rect = CGRect(
+                    x: 0,
+                    y: CGFloat(topRemaining) * scaleY,
+                    width: CGFloat(outW),
+                    height: CGFloat(strip.height) * scaleY
+                )
+                ctx.draw(strip, in: rect)
+            }
+        case .horizontal:
+            var xOffset = 0
+            for strip in strips {
+                let rect = CGRect(
+                    x: CGFloat(xOffset) * scaleX,
+                    y: 0,
+                    width: CGFloat(strip.width) * scaleX,
+                    height: CGFloat(outH)
+                )
+                ctx.draw(strip, in: rect)
+                xOffset += strip.width
+            }
+        }
+        return ctx.makeImage()
     }
 
     private func estimateForwardShift(previous: CGImage, next: CGImage, stickyLead: Int) -> Int? {

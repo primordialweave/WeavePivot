@@ -1,6 +1,9 @@
 import AppKit
 import QuartzCore
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Live background status badge rendered inside the macOS 26 Liquid Glass satellite pearl
 /// (`GlassEffectContainer` + `glassEffectID`, `ADR-024` Phase 3).

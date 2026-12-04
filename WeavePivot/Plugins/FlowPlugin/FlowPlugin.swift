@@ -152,16 +152,21 @@ public final class FlowPlugin: @unchecked Sendable,
 
     public let runner: FlowPresetRunner
     public let orchestrator: WorkflowOrchestrator
-    public var hostActions: FlowPluginHostActions
 
     private let stateLock = NSLock()
+    private var _hostActions: FlowPluginHostActions
     private var cachedMenuItems: [PluginMenuBarItemDescriptor] = []
     private var cachedShortcuts: [PluginShortcutDescriptor] = []
     private var cachedAutoRuleSuggestionsEnabled: Bool = true
     private var cachedStepTimeoutSeconds: Int = 30
     private var cachedMistEnabled: Bool = false
-    private var activeContext: PluginContext?
-    private var eventStreamTask: Task<Void, Never>?
+    private var _activeContext: PluginContext?
+    private var _eventStreamTask: Task<Void, Never>?
+
+    public var hostActions: FlowPluginHostActions {
+        get { stateLock.withLock { _hostActions } }
+        set { stateLock.withLock { _hostActions = newValue } }
+    }
 
     public var supportsMenuBarPin: Bool { true }
 
@@ -186,7 +191,7 @@ public final class FlowPlugin: @unchecked Sendable,
     ) {
         self.runner = runner
         self.orchestrator = orchestrator
-        self.hostActions = hostActions
+        self._hostActions = hostActions
         self.manifest = PluginManifest(
             id: Self.pluginID,
             displayNameKey: "flow.sidebar.title",
@@ -202,12 +207,21 @@ public final class FlowPlugin: @unchecked Sendable,
         )
     }
 
+    deinit {
+        let task = stateLock.withLock { () -> Task<Void, Never>? in
+            let current = _eventStreamTask
+            _eventStreamTask = nil
+            return current
+        }
+        task?.cancel()
+    }
+
     public func activate(context: PluginContext) async throws {
         guard context.hasCapability(.assetStoreReadWrite),
               context.hasCapability(.localVision) else {
             return
         }
-        activeContext = context
+        stateLock.withLock { _activeContext = context }
         await applyStoredSettings(from: context.services?.settings)
         await MainActor.run {
             runner.observeTasks()
@@ -217,19 +231,21 @@ public final class FlowPlugin: @unchecked Sendable,
     }
 
     public func deactivate() async {
-        eventStreamTask?.cancel()
-        eventStreamTask = nil
-        activeContext = nil
-        stateLock.withLock {
+        let previousTask = stateLock.withLock { () -> Task<Void, Never>? in
+            let task = _eventStreamTask
+            _eventStreamTask = nil
+            _activeContext = nil
             cachedMenuItems = []
             cachedShortcuts = []
+            return task
         }
+        previousTask?.cancel()
         await MainActor.run {
             runner.stopObservingTasks()
         }
     }
 
-    public var isActivated: Bool { activeContext != nil }
+    public var isActivated: Bool { stateLock.withLock { _activeContext != nil } }
 
     /// Refreshes lock-protected menu bar workflows & per-workflow dynamic shortcut descriptors (`ADR-022`, `ADR-023`).
     public func refreshMenuBarSnapshot() async {
@@ -305,8 +321,9 @@ public final class FlowPlugin: @unchecked Sendable,
         case FlowPresetID.captureExtractClean.rawValue:
             var outputs: [PluginFlowItem] = []
             for item in inputs {
+                let payloadData = (try? item.readPayloadData()) ?? item.data
                 if item.kind == .image,
-                   let source = CGImageSourceCreateWithData(item.data as CFData, nil),
+                   let source = CGImageSourceCreateWithData(payloadData as CFData, nil),
                    let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) {
                     let recognized = try await runner.ocrService.recognizeText(
                         in: cgImage,
@@ -323,7 +340,7 @@ public final class FlowPlugin: @unchecked Sendable,
                             fileExtension: "txt"
                         )
                     )
-                } else if let text = item.text {
+                } else if let text = item.text ?? (item.kind == .text ? String(data: payloadData, encoding: .utf8) : nil), !text.isEmpty {
                     let cleaned = OCRTextCleaner.clean(text)
                     outputs.append(
                         PluginFlowItem(
@@ -344,8 +361,9 @@ public final class FlowPlugin: @unchecked Sendable,
             let options = ImageConversionOptions(format: fmt, compressionQuality: quality)
             var outputs: [PluginFlowItem] = []
             for item in inputs where item.kind == .image {
+                let imageData = try item.readPayloadData()
                 let converted = try runner.imageConverter.convert(
-                    imageData: item.data,
+                    imageData: imageData,
                     sourceName: item.stem,
                     options: options
                 )
@@ -361,10 +379,13 @@ public final class FlowPlugin: @unchecked Sendable,
             return outputs
 
         case FlowPresetID.bundleArchiveZip.rawValue:
-            let entries = inputs.enumerated().map { idx, item in
+            var entries: [ArchiveInputEntry] = []
+            entries.reserveCapacity(inputs.count)
+            for (idx, item) in inputs.enumerated() {
                 let ext = item.fileExtension.isEmpty ? "dat" : item.fileExtension
                 let name = "\(item.stem.isEmpty ? "item-\(idx + 1)" : item.stem).\(ext)"
-                return ArchiveInputEntry(relativePath: name, data: item.data)
+                let payloadData = try item.readPayloadData()
+                entries.append(ArchiveInputEntry(relativePath: name, data: payloadData))
             }
             let zipData = try runner.zipService.createArchive(entries: entries)
             let base = parameters["archiveName"]?.stringValue ?? "WeavePivot-Bundle"
@@ -549,6 +570,23 @@ public final class FlowPlugin: @unchecked Sendable,
         isCompartment: Bool,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot {
+        // Respect Mist Shield (`ADR-009`, `P1-10`): never leak custom user workflow names when masked.
+        if stateLock.withLock({ cachedMistEnabled }) {
+            return JadeDeclarativeViewSnapshot(
+                title: "island.widget.flowQuickRuns.title",
+                subtitle: nil,
+                iconName: "mistVeil",
+                nodes: [
+                    .emptyState(
+                        id: "flow.widget.mistMasked",
+                        iconName: "mistVeil",
+                        title: "island.mist.title",
+                        subtitle: nil
+                    )
+                ],
+                revision: isCompartment ? 1000 : 1001
+            )
+        }
         let workflows = await MainActor.run { orchestrator.workflows }
         let limit: Int = if isCompartment {
             4
@@ -610,6 +648,9 @@ public final class FlowPlugin: @unchecked Sendable,
         size: IslandWidgetSize,
         isCompartment: Bool
     ) async -> JadeDeclarativeViewSnapshot? {
+        guard !stateLock.withLock({ cachedMistEnabled }) else {
+            return nil
+        }
         if event.actionID == "openStudio" {
             await hostActions.openFlowStudio(nil, [])
             return nil
@@ -625,21 +666,27 @@ public final class FlowPlugin: @unchecked Sendable,
     // MARK: - Kernel Event Observation
 
     private func startEventObservation(from bus: (any PluginEventSubscribing)?) {
-        eventStreamTask?.cancel()
-        guard let bus else { return }
-        eventStreamTask = Task { [weak self] in
-            let stream = bus.events()
-            for await event in stream {
-                guard !Task.isCancelled, let self else { break }
-                if case .mistShieldChanged(let enabled) = event {
-                    self.stateLock.withLock { self.cachedMistEnabled = enabled }
-                    if enabled {
-                        await MainActor.run {
-                            self.orchestrator.clearSensitiveSessionPreviews()
+        let nextTask: Task<Void, Never>? = bus.map { bus in
+            Task { [weak self] in
+                let stream = bus.events()
+                for await event in stream {
+                    guard !Task.isCancelled, let self else { break }
+                    if case .mistShieldChanged(let enabled) = event {
+                        self.stateLock.withLock { self.cachedMistEnabled = enabled }
+                        if enabled {
+                            await MainActor.run {
+                                self.orchestrator.clearSensitiveSessionPreviews()
+                            }
                         }
                     }
                 }
             }
         }
+        let previousTask = stateLock.withLock { () -> Task<Void, Never>? in
+            let previous = _eventStreamTask
+            _eventStreamTask = nextTask
+            return previous
+        }
+        previousTask?.cancel()
     }
 }

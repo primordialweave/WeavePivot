@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 // MARK: - Standardized 31 × 29 Layered Geometry Kit (Liquid-Glass × Song Jade)
 

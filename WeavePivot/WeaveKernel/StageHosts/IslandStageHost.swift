@@ -109,7 +109,10 @@ final class IslandStageHost {
     private(set) var registeredIslandWidgets: [IslandWidgetDescriptor] = []
     private(set) var islandWidgetSnapshots: [String: JadeDeclarativeViewSnapshot] = [:]
     private(set) var activeWidgetLiveWing: IslandWidgetLiveWingSnapshot?
+    @ObservationIgnored private var liveWingRefreshGeneration: UInt64 = 0
+    @ObservationIgnored private var liveWingRefreshTask: Task<Void, Never>?
     @ObservationIgnored private(set) var shelfThumbnails: [String: NSImage] = [:]
+    private(set) var shelfThumbnailRevision: UInt64 = 0
     @ObservationIgnored private(set) var shelfSourceIcons: [String: NSImage] = [:]
     private(set) var clipboardTotalCount: Int = 0
     private(set) var deskTotalCount: Int = 0
@@ -230,6 +233,20 @@ final class IslandStageHost {
     @ObservationIgnored private(set) var isVerticalGestureActive = false
 
     @ObservationIgnored private let dragPasteboard = NSPasteboard(name: .drag)
+    @ObservationIgnored private var cachedDragChangeCount: Int?
+    @ObservationIgnored private var cachedDragHasFileURL = false
+
+    private func dragPasteboardHasFileURL(changeCount: Int? = nil) -> Bool {
+        let count = changeCount ?? dragPasteboard.changeCount
+        if cachedDragChangeCount == count {
+            return cachedDragHasFileURL
+        }
+        let hasFile = dragPasteboard.types?.contains(.fileURL) == true
+        cachedDragChangeCount = count
+        cachedDragHasFileURL = hasFile
+        return hasFile
+    }
+
     @ObservationIgnored private let localize: (String) -> String
     @ObservationIgnored private let onOpenHub: @MainActor () -> Void
     @ObservationIgnored private let onOpenSettings: @MainActor () -> Void
@@ -1234,13 +1251,16 @@ final class IslandStageHost {
     }
 
     func refreshIslandLiveWings() {
-        Task { @MainActor [weak self] in
+        liveWingRefreshTask?.cancel()
+        liveWingRefreshTask = Task { @MainActor [weak self] in
             await self?.refreshIslandLiveWingsNow()
         }
     }
 
     /// Event-driven dormant live-wing & satellite status refresh (`ADR-025` Step 3, zero background timers).
     func refreshIslandLiveWingsNow() async {
+        liveWingRefreshGeneration &+= 1
+        let generation = liveWingRefreshGeneration
         let previousLive = hasLiveDormantWings
         let previousWing = activeWidgetLiveWing
         guard !mistEnabled,
@@ -1261,6 +1281,13 @@ final class IslandStageHost {
                 .map(\.widgetID)
         )
         let snapshots = await fetcher()
+        // Drop stale or Mist-superseded results if another refresh or Mist Shield activation happened during await (`P1-10`).
+        guard !Task.isCancelled,
+              generation == liveWingRefreshGeneration,
+              !mistEnabled,
+              islandPreferences.showsDormantLiveWings else {
+            return
+        }
         let winner = snapshots
             .filter { enabledWidgetIDs.contains($0.widgetID) }
             .sorted { lhs, rhs in
@@ -1530,6 +1557,9 @@ final class IslandStageHost {
         }
         refreshSearchHits()
         if enabled {
+            liveWingRefreshGeneration &+= 1
+            liveWingRefreshTask?.cancel()
+            liveWingRefreshTask = nil
             activeWidgetLiveWing = nil
         }
         if previousLive != hasLiveDormantWings && context.state == .dormant {
@@ -1630,6 +1660,11 @@ final class IslandStageHost {
         wingResult = wingArbitrator.resolve(at: ProcessInfo.processInfo.systemUptime)
     }
 
+    func withdrawWingClaim(id: String) {
+        wingArbitrator.withdraw(id: id)
+        wingResult = wingArbitrator.resolve(at: ProcessInfo.processInfo.systemUptime)
+    }
+
     func withdrawWingClaims(forPluginID pluginID: String) {
         wingArbitrator.withdrawAll(forPluginID: pluginID)
         wingResult = wingArbitrator.resolve(at: ProcessInfo.processInfo.systemUptime)
@@ -1656,8 +1691,12 @@ final class IslandStageHost {
         deskCount: Int
     ) {
         let wasEmpty = recentShelfItems.isEmpty
+        let previousThumbKeys = Set(shelfThumbnails.keys)
         recentShelfItems = Array(items.prefix(16))
         shelfThumbnails = thumbnails
+        if Set(thumbnails.keys) != previousThumbKeys || !thumbnails.isEmpty {
+            shelfThumbnailRevision &+= 1
+        }
         shelfSourceIcons = sourceIcons
         clipboardTotalCount = max(0, clipboardCount)
         deskTotalCount = max(0, deskCount)
@@ -2107,8 +2146,8 @@ final class IslandStageHost {
             ),
             screenFrame: layout.screenFrame,
             horizontalRange: layout.magnetHorizontalRange,
-            hasFileURL: { [dragPasteboard] in
-                dragPasteboard.types?.contains(.fileURL) == true
+            hasFileURL: { [weak self] in
+                self?.dragPasteboardHasFileURL(changeCount: snapshot.dragPasteboardChangeCount) ?? false
             }
         )
 
@@ -2128,7 +2167,7 @@ final class IslandStageHost {
         if snapshot.primaryButtonDown {
             pouchDismissTimer?.invalidate()
             pouchDismissTimer = nil
-            let dragHasFiles = dragPasteboard.types?.contains(.fileURL) == true
+            let dragHasFiles = dragPasteboardHasFileURL(changeCount: snapshot.dragPasteboardChangeCount)
             if islandPreferences.cursorShakePouchEnabled,
                dragHasFiles,
                !isWeftVisible,

@@ -1,5 +1,11 @@
 import CoreGraphics
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 
 /// Validation errors produced by pure screen-capture geometry and session calculations.
 public enum CaptureGeometryError: Error, Equatable, Sendable {

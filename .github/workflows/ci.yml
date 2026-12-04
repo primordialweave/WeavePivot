@@ -1,0 +1,64 @@
+name: WeavePivot CI
+
+on:
+  push:
+    branches: [main, "codex/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  standards-and-tooling:
+    name: Engineering Standards & CLI Self-Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run 32-Rule Engineering Standards Gate
+        run: python3 scripts/check-engineering-standards.py
+
+      - name: Run Plugin CLI Self-Test
+        run: python3 scripts/weave-plugin.py --self-test
+
+  macos-build-and-test:
+    name: macOS 26+ Native Build & Unit Tests
+    runs-on: macos-26
+    needs: standards-and-tooling
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & macOS Version
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: Verify Local SwiftPM 5-Module DAG Boundaries
+        run: swift build
+
+      - name: Run Unit Test Suite
+        run: |
+          xcodebuild \
+            -project WeavePivot.xcodeproj \
+            -scheme WeavePivot \
+            -configuration Debug \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath .build/ci/TestDerivedData \
+            test
+
+      - name: Verify Universal Release Build & Entitlements
+        run: |
+          DERIVED_DATA="$PWD/.build/ci/ReleaseDerivedData" \
+          CREATE_ZIP=0 \
+          bash scripts/package-release.sh

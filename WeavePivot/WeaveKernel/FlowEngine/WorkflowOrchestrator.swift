@@ -3,6 +3,15 @@ import Foundation
 import ImageIO
 import Observation
 import UniformTypeIdentifiers
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
+#if canImport(WeaveServices)
+import WeaveServices
+#endif
 
 public struct WorkflowStepRunRecord: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
@@ -222,7 +231,7 @@ public struct PersistedWorkflowState: Codable, Sendable, Equatable {
 }
 
 /// Atomic local workflow definitions and redacted execution history store (`FLOW-02`).
-public final class WorkflowPersistenceStore {
+public final class WorkflowPersistenceStore: @unchecked Sendable {
     public enum Mode: Sendable, Equatable {
         case persistent(fileURL: URL)
         case ephemeral
@@ -230,11 +239,18 @@ public final class WorkflowPersistenceStore {
 
     public static let maxHistoryCount = 50
     public let mode: Mode
-    public private(set) var current: PersistedWorkflowState
+    private let stateLock = NSRecursiveLock()
+    private var _current: PersistedWorkflowState
+
+    public var current: PersistedWorkflowState {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return _current
+    }
 
     public init(mode: Mode) {
         self.mode = mode
-        self.current = Self.load(mode: mode)
+        self._current = Self.load(mode: mode)
     }
 
     public static func defaultFileURL() -> URL {
@@ -247,6 +263,9 @@ public final class WorkflowPersistenceStore {
     }
 
     public func save(_ state: PersistedWorkflowState) throws {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+
         let sanitizedHistory = state.runHistory.prefix(Self.maxHistoryCount).map { record in
             var copy = record
             if let summary = copy.errorSummary {
@@ -265,26 +284,24 @@ public final class WorkflowPersistenceStore {
             workflows: state.workflows,
             runHistory: Array(sanitizedHistory)
         )
-        current = sanitized
 
-        guard case .persistent(let fileURL) = mode else { return }
-        let dir = fileURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(
-            at: dir,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700]
-        )
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(sanitized)
-        try data.write(to: fileURL, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        if case .persistent(let fileURL) = mode {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(sanitized)
+            do {
+                try POSIXAtomicFileStore.writeAtomic(data, to: fileURL)
+            } catch let error as POSIXAtomicFileStoreError {
+                throw error.nsError
+            }
+        }
+        _current = sanitized
     }
 
     private static func load(mode: Mode) -> PersistedWorkflowState {
         guard case .persistent(let fileURL) = mode,
-              let data = try? Data(contentsOf: fileURL) else {
+              let data = try? POSIXAtomicFileStore.readRegularFile(at: fileURL, maxBytes: 4 * 1024 * 1024) else {
             return PersistedWorkflowState()
         }
         let decoder = JSONDecoder()
@@ -336,7 +353,7 @@ public enum WorkflowExecutionError: Error, LocalizedError, Equatable, Sendable {
 
 /// Manages per-run temporary spill files for large payloads (> 4 MB) so batch flows stay memory-safe (`FLOW-P1-03`).
 /// Uses `0o700` / `0o600` private permissions and cleans up every run directory deterministically.
-private final class FlowTempArtifactManager: Sendable {
+final class FlowTempArtifactManager: Sendable {
     static let inlineMemoryThresholdBytes = 4 * 1024 * 1024
     let runDirectory: URL
 
@@ -366,6 +383,17 @@ private final class FlowTempArtifactManager: Sendable {
         } catch {
             return (data, nil)
         }
+    }
+
+    func containsTrustedSpillFile(_ url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+            return false
+        }
+        let canonicalRoot = runDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        let canonicalFile = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let prefix = canonicalRoot.hasSuffix("/") ? canonicalRoot : canonicalRoot + "/"
+        return canonicalFile.hasPrefix(prefix) && FileManager.default.fileExists(atPath: canonicalFile)
     }
 
     func cleanup() {
@@ -429,7 +457,11 @@ private struct WorkflowPipelineItem: Sendable {
     }
 
     static func fromPluginItem(_ item: PluginFlowItem, tempManager: FlowTempArtifactManager?) -> WorkflowPipelineItem {
-        if let existingURL = item.fileURL, item.data.isEmpty {
+        // Security boundary (`P0-1`): external plugins may NEVER inject arbitrary host filesystem paths
+        // via `PluginFlowItem.fileURL`. Only spill files inside this run's managed `FlowTempArtifactManager`
+        // directory (non-symlink, canonical prefix match) are accepted.
+        if let existingURL = item.fileURL, item.data.isEmpty,
+           tempManager?.containsTrustedSpillFile(existingURL) == true {
             return WorkflowPipelineItem(
                 kind: item.kind,
                 data: Data(),
@@ -458,7 +490,7 @@ private struct WorkflowPipelineItem: Sendable {
             text: item.text,
             stem: item.stem,
             fileExtension: item.fileExtension,
-            fileURL: item.fileURL,
+            fileURL: nil,
             metadata: item.metadata
         )
     }
@@ -738,81 +770,87 @@ public final class WorkflowOrchestrator {
 
     public func refreshStagedInputPreviewsNow() async {
         let assetIDs = stagedAssetIDs
-        let scope = stagedScope
+        let scopes = FlowPresetRunner.scopes(for: assetIDs, from: stagedScope)
         let files = stagedFileURLs
         let inlineText = stagedInlineText
         let deskRepo = repository
         let clipRepo = clipboardInputRepository?()
         let mist = isMistShieldActive()
 
-        var previews: [FlowStagedInputPreview] = []
+        let previews = await Task.detached(priority: .utility) { () -> [FlowStagedInputPreview] in
+            var built: [FlowStagedInputPreview] = []
 
-        if let inlineText, !inlineText.isEmpty, !mist {
-            let firstLine = inlineText
-                .split(whereSeparator: \.isNewline)
-                .first
-                .map(String.init)?
-                .trimmingCharacters(in: .whitespaces) ?? ""
-            previews.append(FlowStagedInputPreview(
-                id: "inline-text",
-                source: .inlineText,
-                assetKind: .text,
-                title: firstLine.isEmpty ? "Text" : String(firstLine.prefix(40)),
-                byteCount: inlineText.utf8.count,
-                textSnippet: String(inlineText.prefix(120))
-            ))
-        }
-
-        if !assetIDs.isEmpty {
-            let scopes = FlowPresetRunner.scopes(for: assetIDs, from: scope)
-            let resolved = (try? await AssetPayloadReader.workflowInputs(
-                selection: assetIDs,
-                kind: nil,
-                limit: 100,
-                desk: deskRepo,
-                clipboard: clipRepo,
-                scopes: scopes
-            )) ?? []
-            for input in resolved {
-                let asset = input.asset
-                var thumbData: Data? = nil
-                if asset.kind == .image, !mist,
-                   let (raw, _) = try? await AssetPayloadReader.readData(for: asset, repository: input.repository) {
-                    thumbData = Self.makeCompactThumbnailPNG(from: raw, maxEdge: 96)
-                }
-                let snippet: String? = mist ? nil : asset.readableText.map { String($0.prefix(80)) }
-                previews.append(FlowStagedInputPreview(
-                    id: "asset:\(asset.id.uuidString)",
-                    source: .asset(asset.id),
-                    assetKind: asset.kind,
-                    title: mist ? MistShieldMask.fixedPlaceholder : asset.defaultDisplayTitle,
-                    byteCount: Int(max(0, asset.byteCount)),
-                    thumbnailData: thumbData,
-                    textSnippet: snippet
+            if let inlineText, !inlineText.isEmpty, !mist {
+                let firstLine = inlineText
+                    .split(whereSeparator: \.isNewline)
+                    .first
+                    .map(String.init)?
+                    .trimmingCharacters(in: .whitespaces) ?? ""
+                built.append(FlowStagedInputPreview(
+                    id: "inline-text",
+                    source: .inlineText,
+                    assetKind: .text,
+                    title: firstLine.isEmpty ? "Text" : String(firstLine.prefix(40)),
+                    byteCount: inlineText.utf8.count,
+                    textSnippet: String(inlineText.prefix(120))
                 ))
             }
-        }
 
-        for url in files {
-            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
-            let size = values?.fileSize ?? 0
-            let ut = values?.contentType ?? UTType(filenameExtension: url.pathExtension)
-            let kind: AssetKind = (ut?.conforms(to: .image) == true) ? .image : .file
-            var thumbData: Data? = nil
-            if kind == .image, !mist, size > 0, size <= 32 * 1024 * 1024,
-               let raw = try? Data(contentsOf: url) {
-                thumbData = Self.makeCompactThumbnailPNG(from: raw, maxEdge: 96)
+            if !assetIDs.isEmpty {
+                let resolved = (try? await AssetPayloadReader.workflowInputs(
+                    selection: assetIDs,
+                    kind: nil,
+                    limit: 100,
+                    desk: deskRepo,
+                    clipboard: clipRepo,
+                    scopes: scopes
+                )) ?? []
+                for input in resolved {
+                    if Task.isCancelled { return built }
+                    let asset = input.asset
+                    var thumbData: Data? = nil
+                    if asset.kind == .image, !mist,
+                       let (raw, _) = try? await AssetPayloadReader.readData(for: asset, repository: input.repository) {
+                        thumbData = Self.makeCompactThumbnailPNG(from: raw, maxEdge: 96)
+                    }
+                    let snippet: String? = mist ? nil : asset.readableText.map { String($0.prefix(80)) }
+                    built.append(FlowStagedInputPreview(
+                        id: "asset:\(asset.id.uuidString)",
+                        source: .asset(asset.id),
+                        assetKind: asset.kind,
+                        title: mist ? MistShieldMask.fixedPlaceholder : asset.defaultDisplayTitle,
+                        byteCount: Int(max(0, asset.byteCount)),
+                        thumbnailData: thumbData,
+                        textSnippet: snippet
+                    ))
+                }
             }
-            previews.append(FlowStagedInputPreview(
-                id: "file:\(url.path)",
-                source: .file(url),
-                assetKind: kind,
-                title: mist ? MistShieldMask.fixedPlaceholder : url.lastPathComponent,
-                byteCount: size,
-                thumbnailData: thumbData
-            ))
-        }
 
+            for url in files {
+                if Task.isCancelled { return built }
+                let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+                let size = values?.fileSize ?? 0
+                let ut = values?.contentType ?? UTType(filenameExtension: url.pathExtension)
+                let kind: AssetKind = (ut?.conforms(to: .image) == true) ? .image : .file
+                var thumbData: Data? = nil
+                if kind == .image, !mist, size > 0, size <= 64 * 1024 * 1024,
+                   let cg = ThumbnailService.downsample(url: url, maxPixelSize: 96) {
+                    thumbData = ThumbnailService.encodePNG(from: cg)
+                }
+                built.append(FlowStagedInputPreview(
+                    id: "file:\(url.path)",
+                    source: .file(url),
+                    assetKind: kind,
+                    title: mist ? MistShieldMask.fixedPlaceholder : url.lastPathComponent,
+                    byteCount: size,
+                    thumbnailData: thumbData
+                ))
+            }
+
+            return built
+        }.value
+
+        guard !Task.isCancelled else { return }
         stagedInputPreviews = previews
     }
 
@@ -1017,7 +1055,7 @@ public final class WorkflowOrchestrator {
             case .multiSelect(_, let defs): defaults[field.id] = .stringList(defs)
             case .folderPicker: defaults[field.id] = .string("")
             case .templateText(_, let def, _): defaults[field.id] = .string(def)
-            case .permissionLink: break
+            case .permissionLink, .secret: break
             }
         }
         let newStep = WorkflowStep(
@@ -1239,9 +1277,9 @@ public final class WorkflowOrchestrator {
                     continue
                 }
                 let data: Data
-                if var zipBudget {
-                    data = try SafeZipArchiveService.readArchiveInput(at: safeURL, budget: zipBudget)
-                    try zipBudget.add(UInt64(data.count))
+                if let budget = zipBudget {
+                    data = try SafeZipArchiveService.readArchiveInput(at: safeURL, budget: budget)
+                    try zipBudget?.add(UInt64(data.count))
                 } else {
                     data = try Data(contentsOf: safeURL)
                 }
@@ -1407,13 +1445,33 @@ public final class WorkflowOrchestrator {
             isExecutingRun = true
             defer { isExecutingRun = false }
             let nextRunID = UUID()
+            // Isolate retry temp directory from prior checkpoint so subsequent failures or cleanup never alias/delete live artifacts (`P2-17`).
+            let isolatedTempManager = FlowTempArtifactManager(runID: nextRunID)
+            let clonedItems = await Task.detached(priority: .userInitiated) {
+                checkpoint.itemsBeforeFailedStep.map { item -> WorkflowPipelineItem in
+                    guard let srcURL = item.fileURL, FileManager.default.fileExists(atPath: srcURL.path),
+                          let data = try? Data(contentsOf: srcURL, options: .mappedIfSafe) else {
+                        return item
+                    }
+                    let spilled = isolatedTempManager.spillIfLarge(data, fileExtension: item.fileExtension)
+                    return WorkflowPipelineItem(
+                        kind: item.kind,
+                        data: spilled.inlineData,
+                        text: item.text,
+                        stem: item.stem,
+                        fileExtension: item.fileExtension,
+                        fileURL: spilled.fileURL,
+                        metadata: item.metadata
+                    )
+                }
+            }.value
             let result = await executePipeline(
                 runID: nextRunID,
-                tempManager: checkpoint.tempManager ?? FlowTempArtifactManager(runID: nextRunID),
+                tempManager: isolatedTempManager,
                 workflow: checkpoint.workflowSnapshot,
                 enabledSteps: enabledSteps,
                 startIndex: checkpoint.nextStepIndex,
-                initialItems: checkpoint.itemsBeforeFailedStep,
+                initialItems: clonedItems,
                 priorStepRecords: checkpoint.priorStepRecords,
                 priorCommittedAssets: checkpoint.committedAssets,
                 inputAssetIDs: checkpoint.inputAssetIDs,
@@ -2419,20 +2477,38 @@ public final class WorkflowOrchestrator {
         )
     }
 
+    /// Maximum per-item and total inline raw bytes retained in `lastRunOutputs` (`P1-15`).
+    public static let maxOutputPreviewItemRawBytes = 2 * 1024 * 1024
+    public static let maxOutputPreviewTotalRawBytes = 12 * 1024 * 1024
+
     private static func buildOutputPreviews(
         items: [WorkflowPipelineItem],
         committedAssets: [WeaveAsset]
     ) -> [WorkflowOutputPreviewItem] {
-        Array(items.prefix(12)).enumerated().map { idx, item in
+        var remainingRawBudget = maxOutputPreviewTotalRawBytes
+        return Array(items.prefix(12)).enumerated().map { idx, item in
             let assetID = idx < committedAssets.count ? committedAssets[idx].id : nil
             let bytes = item.byteCount
-            let rawData: Data? = bytes <= 12 * 1024 * 1024 ? (try? item.readData()) : nil
+            let inlineRawData: Data?
+            if bytes <= maxOutputPreviewItemRawBytes && bytes <= remainingRawBudget,
+               let loaded = try? item.readData() {
+                inlineRawData = loaded
+                remainingRawBudget = max(0, remainingRawBudget - loaded.count)
+            } else {
+                inlineRawData = nil
+            }
             var thumb: Data? = nil
-            if item.kind == .image, let rawData {
-                thumb = makeCompactThumbnailPNG(from: rawData, maxEdge: 180)
+            if item.kind == .image {
+                if let fileURL = item.fileURL, let cg = ThumbnailService.downsample(url: fileURL, maxPixelSize: 180) {
+                    thumb = ThumbnailService.encodePNG(from: cg)
+                } else if let inlineRawData {
+                    thumb = makeCompactThumbnailPNG(from: inlineRawData, maxEdge: 180)
+                } else if bytes <= 32 * 1024 * 1024, let transient = try? item.readData() {
+                    thumb = makeCompactThumbnailPNG(from: transient, maxEdge: 180)
+                }
             }
             let fullText: String? = item.kind == .text
-                ? (item.text ?? rawData.map { String(decoding: $0, as: UTF8.self) })
+                ? (item.text ?? inlineRawData.map { String(decoding: $0, as: UTF8.self) })
                 : nil
             let snippet = fullText.map { String($0.prefix(240)) }
             let ext = ManagedBlobStore.sanitizeExtension(item.fileExtension)
@@ -2446,13 +2522,13 @@ public final class WorkflowOrchestrator {
                 textSnippet: snippet,
                 fullText: fullText,
                 thumbnailData: thumb,
-                rawData: rawData,
+                rawData: inlineRawData,
                 fileURL: nil
             )
         }
     }
 
-    private static func makeCompactThumbnailPNG(from data: Data, maxEdge: Int) -> Data? {
+    nonisolated private static func makeCompactThumbnailPNG(from data: Data, maxEdge: Int) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -2460,7 +2536,7 @@ public final class WorkflowOrchestrator {
             kCGImageSourceCreateThumbnailWithTransform: true
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else { return nil }
-        return CaptureFlowImageService.encodePNG(cg)
+        return ThumbnailService.encodePNG(from: cg)
     }
 
     private func syncSelectedStepAndValidation() {

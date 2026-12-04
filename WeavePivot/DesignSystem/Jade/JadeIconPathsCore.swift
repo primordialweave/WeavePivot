@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 extension JadeIconScene {
     /// Master router producing an animated 3-layer Liquid-Glass Jade scene at `progress ∈ [0, 1]`.

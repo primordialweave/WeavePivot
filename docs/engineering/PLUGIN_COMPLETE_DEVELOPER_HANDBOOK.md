@@ -876,3 +876,147 @@ bash scripts/build-local-app.sh
 | 手改 `project.pbxproj` 后 `plutil -lint` 报 `OK` 但新文件未参与编译 | 漏写了 `PBXFileReference`，`plutil` 不校验悬空 UUID | 新文件必须同时登记 `PBXFileReference`、`PBXBuildFile`、`PBXGroup`、`PBXSourcesBuildPhase` 四处 |
 | 离线审包报 `symlinkRejected` | `.weaveplugin` 目录或内部入口文件为符号链接 | 使用真实文件副本打包，避免软链接 |
 | 插件内 `@Sendable` 本地化闭包触发 `@MainActor` 隔离错误 | 直接捕获了 `@MainActor` 的 `ApplicationController.state.language` | 通过锁保护的 `PluginLanguageBox` 读取当前语言并调用 `ShellL10n.text` |
+
+---
+
+## 13. 联网能力、声明式域名白名单与 Keychain 密钥托管（`ADR-026`）
+
+> 织枢坚守 `ADR-006`「默认 100% 本地离线」隐私基线。自 `ADR-026` 起，插件可按需声明有限联网能力，但**所有插件安装后默认处于完全离线态**，只有用户在「设置 → 插件 → 对应插件 → 联网权限」中**手动开启并勾选域名**后，请求才经由宿主唯一审计代理 `PluginNetworkGateway` 放行。
+
+### 13.1 在 `manifest.json` 中声明 `networkOutbound` 与 `networkPolicy`
+
+```json
+{
+  "id": "com.example.translator",
+  "displayNameKey": "translator.title",
+  "version": "1.0.0",
+  "minKernelVersion": "0.1.0",
+  "tier": "jscScript",
+  "requiredCapabilities": ["networkOutbound"],
+  "networkPolicy": {
+    "domains": [
+      { "host": "api.example.com", "reasonKey": "translator.net.reason" }
+    ],
+    "allowLocalhost": false,
+    "allowUserCustomEndpoints": true
+  },
+  "canDisable": true
+}
+```
+
+- **零通配符铁律**：`domains[].host` 严禁包含 `*`（如 `*` / `*.example.com`）、协议头、路径、裸 IP 或单段内网主机名，离线校验 `PluginManifest.validate()` 会直接拒绝。
+- **升级域名扩散重审**：插件升级时若 `networkPolicy.domains` 新增域名，`PluginCapabilityDiff.addedNetworkDomains` 会强制触发升级审阅弹窗，并要求用户显式授权。
+
+### 13.2 Keychain 密钥控件（`.secret`）与宿主侧 `{{secret:<key>}}` 注入
+
+在声明式设置 Schema 中使用 `.secret(placeholderKey:)` 采集 API Key / Token：
+
+```json
+{
+  "id": "api_key",
+  "titleKey": "translator.apiKey",
+  "control": { "secret": { "placeholderKey": "translator.apiKey.placeholder" } }
+}
+```
+
+- 密钥写入 macOS Keychain（`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`，按插件命名空间隔离，绝不落盘到 `Preferences/Plugins/<pluginID>.json`）。
+- 插件**无法直接读取明文密钥**；仅可在授权 HTTP 请求头中使用占位符 `Authorization: Bearer {{secret:api_key}}`。宿主 `PluginNetworkGateway` 仅在目标 URL 通过域名白名单、HTTPS 与反 SSRF 校验后，才在宿主侧实时替换并发送。
+
+### 13.3 JavaScriptCore 插件联网与密钥 Bridge API
+
+`WeaveJSCWorker` 独立子进程本身零联网、零 Keychain 访问权限；脚本调用均经由 stdio RPC 交由宿主 `PluginNetworkGateway` 审计代理执行：
+
+```javascript
+module.exports = {
+  executeQuickCommand(id) {
+    if (!weave.isNetworkEnabled()) {
+      weave.toast("请在插件设置中手动开启联网权限", "warning");
+      return;
+    }
+    if (!weave.hasSecret("api_key")) {
+      weave.toast("请先在插件设置中配置 API Key", "warning");
+      return;
+    }
+    const res = weave.fetch({
+      url: "https://api.example.com/v1/translate",
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer {{secret:api_key}}"
+      },
+      body: JSON.stringify({ text: "Hello WeavePivot" }),
+      timeoutSeconds: 10
+    });
+    if (!res.ok) {
+      weave.log("warning", "fetch blocked/failed: " + res.code);
+      return;
+    }
+    weave.log("info", "status=" + res.status + " host=" + res.finalHost);
+  }
+};
+```
+
+### 13.4 宿主强制安全护栏一览
+
+1. **默认离线 + 一键撤销**：未开启或撤销授权立即拒绝新请求并取消所有在途连接；禁用插件或卸载插件同步清空内存态、授权记录与 Keychain 密钥。
+2. **强制 HTTPS & 反 SSRF**：拒绝 `http://`（除非插件声明且用户勾选 `allowLocalhost` 访问 `localhost`/`127.0.0.1`/`::1`）；拦截全部私网/保留 IPv4 & IPv6（含 `169.254.169.254` 云元数据、`10/8`、`172.16/12`、`192.168/16`、`::ffff:` 映射地址与 DNS Rebinding 解析结果）。
+3. **防 302 跳转逃逸**：每次重定向都会重新校验目标主机与反 SSRF，且跨主机重定向自动剥离 `Authorization` / `Cookie`。
+4. **零持久化 Ephemeral 会话 + 配额**：单请求体 `≤ 1 MB`、单响应体 `≤ 5 MB`、超时上限 `15s`、滑动速率 `≤ 30 req/min`。
+5. **雾隐护盾 / 安全模式 / 前台触发**：开启雾隐护盾自动暂停联网（可按插件独立配置）；`⌥` 安全模式强阻断所有联网；默认 `foregroundOnly = true` 阻断 `activate()` 静默后台外联。
+6. **脱敏审计日志与全局一键撤权**：内存中仅保留最近 `20` 条「时间 + 方法 + 域名 + 状态码/拦截原因 + 耗时」，绝不记录 URL Path/Query、请求头或请求/响应体；在「设置 → 权限与隐私」可全局检视全部联网插件并一键撤销全部联网授权。
+7. **OS 级进程沙盒与 `ExtensionKit` 对称代理**：`WeaveJSCWorker` 携带独立 `WeaveJSCWorker.entitlements`（仅 `com.apple.security.app-sandbox` 与 `com.apple.security.cs.allow-jit`，零 `network.client` 与文件系统权限），从 macOS 内核层封死脚本子进程直连外网；`ExtensionKitHostPlugin` 通过 `ExtensionKitHostCallbackRequest`（`.networkFetch` / `.hasSecret` / `.isNetworkEnabled`）共享同一 `PluginNetworkGateway` 与 `PluginSecretStore`。
+
+### 13.5 官方参考示范插件与 `weave-plugin` 开发者 CLI
+
+- **可安装示范插件**：仓库内 [examples/weave-weather.weaveplugin](../../examples/weave-weather.weaveplugin) 提供完整的 `ADR-026` 可选联网参考实现（Open-Meteo 实时天气 + 可选本机/自定义端点 + Keychain `{{secret:api_key}}` + 织岛 3.0 微件 + 主窗页 + 织流步骤），可在「设置 → 插件 → 安装本地插件包」中直接安装体验。
+- **零依赖开发者 CLI**（[scripts/weave-plugin.py](../../scripts/weave-plugin.py)）：
+
+```bash
+# 创建新插件骨架（可选附带 ADR-026 联网 + Keychain 凭据与织岛微件）
+python3 scripts/weave-plugin.py init com.example.mytool --network --island-widget
+
+# 离线审校清单、能力、域名白名单（拒绝 * 通配符）、软链接与双语目录
+python3 scripts/weave-plugin.py validate examples/weave-weather.weaveplugin
+
+# 校验并打包无软链接分发压缩包
+python3 scripts/weave-plugin.py pack examples/weave-weather.weaveplugin -o /tmp/weave-weather.weaveplugin.zip
+
+# 生成 ExtensionKit `.appex` 跨进程插件模板
+python3 scripts/weave-plugin.py init com.example.myext --tier extensionKit --network
+```
+
+---
+
+## 14. 双向 `ExtensionKit` XPC 实连接与 Ed25519 签名离线插件目录（`ADR-026` Phase 3）
+
+### 14.1 双向 `NSXPCConnection` 纯 `Data` 协议
+
+`WeavePivot/WeaveKernel/Registry/ExtensionKitPluginHost.swift` 通过两个纯 UTF-8 JSON `Data` 接口在宿主与 `.appex` 进程间双向通信，避免任何任意 `NSSecureCoding` ObjC 对象反序列化面：
+
+- **宿主 → 扩展（`WeaveExtensionRemoteXPCProtocol`）**：`performRequest(_ envelopeData: Data, reply:)` 传输 `ExtensionKitRequestEnvelope` / `ExtensionKitResponseEnvelope`（内置超时保护与意外断开自动置 `.interrupted`）。
+- **扩展 → 宿主（`WeaveExtensionHostCallbackXPCProtocol`）**：`performHostCallback(_ callbackData: Data, reply:)` 传输 `ExtensionKitHostCallbackRequest` / `ExtensionKitHostCallbackResponse`（`.networkFetch` / `.hasSecret` / `.isNetworkEnabled`），复核 `pluginID` 并统一经由宿主 `PluginNetworkGateway` 与 `PluginSecretStore` 代发。
+
+### 14.2 离线 Ed25519 签名目录与递归 SHA-256 包完整性校验
+
+- **零静默拉取**：织枢永不在后台自动联网下载目录索引；用户可在「设置 → 插件 → 发现」中离线添加受信任 Ed25519 公钥并导入本地 `.json` 签名目录，冷启动加载时自动重验签名防止磁盘篡改。
+- **确定性包哈希**：`PluginBundleDigest.computeSHA256(bundleURL:)` 与 `python3 scripts/weave-plugin.py hash` 采用完全一致的字节流格式（按 UTF-8 字典序遍历全部普通文件、跳过 `.DS_Store`、拒绝符号链接），安装已收录插件时若检测到哪怕 1 字节篡改，`ExternalPluginManager` 会直接以 `catalogIntegrityMismatch` 硬拦截。
+
+```bash
+# 1. 计算插件包规范递归 SHA-256
+python3 scripts/weave-plugin.py hash examples/weave-weather.weaveplugin
+
+# 2. 生成 Ed25519 签名密钥对（私钥 0600 妥善保管，公钥 JSON 可分发给用户）
+python3 scripts/weave-plugin.py keygen --out-dir /tmp/weave-keys --key-id my-org-2026 --label "My Org"
+
+# 3. 签发离线插件目录 JSON
+python3 scripts/weave-plugin.py catalog-sign \
+  --catalog-id org.example.catalog \
+  --title "Example Verified Catalog" \
+  --key-id my-org-2026 \
+  --private-key /tmp/weave-keys/my-org-2026.private.pem \
+  --bundles examples/weave-weather.weaveplugin \
+  -o /tmp/example-catalog.json
+
+# 4. 离线验签目录 JSON
+python3 scripts/weave-plugin.py catalog-verify /tmp/example-catalog.json --trusted-key /tmp/weave-keys/my-org-2026.trusted-key.json
+```

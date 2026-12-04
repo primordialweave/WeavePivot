@@ -104,13 +104,23 @@ public final class DeskPlugin: @unchecked Sendable,
     public let mistSafeDeepLinkActions: Set<String> = ["open"]
 
     public let store: DeskStore
-    public var hostActions: DeskPluginHostActions
-    private var activeContext: PluginContext?
-    private var eventStreamTask: Task<Void, Never>?
+    private let stateLock = NSLock()
+    private var _hostActions: DeskPluginHostActions
+    private var _activeContext: PluginContext?
+    private var _eventStreamTask: Task<Void, Never>?
+
+    public var hostActions: DeskPluginHostActions {
+        get { stateLock.withLock { _hostActions } }
+        set { stateLock.withLock { _hostActions = newValue } }
+    }
+
+    private var activeContext: PluginContext? {
+        stateLock.withLock { _activeContext }
+    }
 
     public init(store: DeskStore, hostActions: DeskPluginHostActions = DeskPluginHostActions()) {
         self.store = store
-        self.hostActions = hostActions
+        self._hostActions = hostActions
         self.manifest = PluginManifest(
             id: Self.pluginID,
             displayNameKey: "island.action.desk",
@@ -126,12 +136,21 @@ public final class DeskPlugin: @unchecked Sendable,
         )
     }
 
+    deinit {
+        let task = stateLock.withLock { () -> Task<Void, Never>? in
+            let current = _eventStreamTask
+            _eventStreamTask = nil
+            return current
+        }
+        task?.cancel()
+    }
+
     public func activate(context: PluginContext) async throws {
         guard context.hasCapability(.assetStoreReadWrite),
               context.hasCapability(.externalFileBookmark) else {
             return
         }
-        activeContext = context
+        stateLock.withLock { _activeContext = context }
         await applyStoredSettings(from: context.services?.settings)
         await MainActor.run {
             store.observeTasks()
@@ -141,9 +160,13 @@ public final class DeskPlugin: @unchecked Sendable,
     }
 
     public func deactivate() async {
-        eventStreamTask?.cancel()
-        eventStreamTask = nil
-        activeContext = nil
+        let previousTask = stateLock.withLock { () -> Task<Void, Never>? in
+            let task = _eventStreamTask
+            _eventStreamTask = nil
+            _activeContext = nil
+            return task
+        }
+        previousTask?.cancel()
         await MainActor.run {
             store.stopObservingTasks()
         }
@@ -314,23 +337,29 @@ public final class DeskPlugin: @unchecked Sendable,
     // MARK: - Kernel Event Observation
 
     private func startEventObservation(from bus: (any PluginEventSubscribing)?) {
-        eventStreamTask?.cancel()
-        guard let bus else { return }
-        eventStreamTask = Task { [weak self] in
-            let stream = bus.events()
-            for await event in stream {
-                guard !Task.isCancelled, let self else { break }
-                switch event {
-                case .mistShieldChanged(let enabled):
-                    await MainActor.run {
-                        self.store.setMistEnabled(enabled)
+        let nextTask: Task<Void, Never>? = bus.map { bus in
+            Task { [weak self] in
+                let stream = bus.events()
+                for await event in stream {
+                    guard !Task.isCancelled, let self else { break }
+                    switch event {
+                    case .mistShieldChanged(let enabled):
+                        await MainActor.run {
+                            self.store.setMistEnabled(enabled)
+                        }
+                    case .assetCollected(_, _, let scopes) where scopes.contains(.deskResident):
+                        await self.store.reload()
+                    default:
+                        break
                     }
-                case .assetCollected(_, _, let scopes) where scopes.contains(.deskResident):
-                    await self.store.reload()
-                default:
-                    break
                 }
             }
         }
+        let previousTask = stateLock.withLock { () -> Task<Void, Never>? in
+            let previous = _eventStreamTask
+            _eventStreamTask = nextTask
+            return previous
+        }
+        previousTask?.cancel()
     }
 }

@@ -1,3 +1,6 @@
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 /// Spacing, corner radius, typography and motion tokens of DESIGN_SYSTEM.md sections 4, 5 and 7,
 /// as pure values in points and milliseconds.
 

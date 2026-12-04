@@ -1,7 +1,3 @@
-public enum ShellLanguage: String, CaseIterable, Sendable {
-    case system, en, zhHans
-}
-
 public enum ShellAction: Equatable, Sendable {
     case openHub
     case openSettings

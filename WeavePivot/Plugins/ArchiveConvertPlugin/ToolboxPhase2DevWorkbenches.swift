@@ -835,8 +835,24 @@ struct ToolboxRegexLabWorkbenchView: View {
     let bridge: ToolboxHostBridge
     let localize: (String) -> String
 
-    private var evaluation: ToolboxRegexResult {
-        ToolboxRegexLabService.evaluate(
+    private struct EvalInput: Equatable, Sendable {
+        let pattern: String
+        let text: String
+        let replacement: String
+        let options: ToolboxRegexOptions
+    }
+
+    @State private var evaluationResult = ToolboxRegexResult(
+        isValid: true,
+        errorMessage: nil,
+        totalMatchCount: 0,
+        matches: [],
+        replacedText: ""
+    )
+    @State private var hasEvaluatedOnce = false
+
+    private var evalInput: EvalInput {
+        EvalInput(
             pattern: store.regexPattern,
             text: store.regexTestText,
             replacement: store.regexReplacement,
@@ -845,7 +861,7 @@ struct ToolboxRegexLabWorkbenchView: View {
     }
 
     var body: some View {
-        let res = evaluation
+        let res = evaluationResult
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -902,6 +918,24 @@ struct ToolboxRegexLabWorkbenchView: View {
         .scrollIndicators(.hidden)
         .scrollClipDisabled(false)
         .clipped()
+        .task(id: evalInput) {
+            let input = evalInput
+            if hasEvaluatedOnce {
+                try? await Task.sleep(for: .milliseconds(90))
+            }
+            guard !Task.isCancelled else { return }
+            let computed = await Task.detached(priority: .userInitiated) {
+                ToolboxRegexLabService.evaluate(
+                    pattern: input.pattern,
+                    text: input.text,
+                    replacement: input.replacement,
+                    options: input.options
+                )
+            }.value
+            guard !Task.isCancelled else { return }
+            evaluationResult = computed
+            hasEvaluatedOnce = true
+        }
     }
 
     private func patternCard(result: ToolboxRegexResult) -> some View {

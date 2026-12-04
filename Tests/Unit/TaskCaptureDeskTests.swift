@@ -997,7 +997,7 @@ final class TaskCaptureDeskTests: XCTestCase {
         let repo = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: blobStore)
 
         let migratedVersion = try await repo.schemaVersion()
-        XCTAssertEqual(migratedVersion, 3)
+        XCTAssertEqual(migratedVersion, SQLiteAssetRepository.currentSchemaVersion)
 
         let coordinator = CaptureCoordinator(
             repository: repo,

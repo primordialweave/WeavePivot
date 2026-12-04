@@ -2583,13 +2583,14 @@ public final class ArchiveConvertPlugin: @unchecked Sendable,
             for (idx, item) in inputs.enumerated() where item.fileExtension.lowercased() == "pdf" || item.kind == .file {
                 let payload = try item.readPayloadData()
                 guard payload.starts(with: Data("%PDF".utf8)) else { continue }
-                let pdfURL = tempDir.appendingPathComponent("\(idx)-\(item.stem).pdf")
+                let safeStem = Self.sanitizedTempFilenameComponent(item.stem, fallback: "doc")
+                let pdfURL = tempDir.appendingPathComponent("\(idx)-\(safeStem).pdf")
                 try payload.write(to: pdfURL, options: .atomic)
                 let pages = try ToolboxPDFService.inspectPages(from: pdfURL, thumbnailMaxDimension: 48)
                 allPages.append(contentsOf: pages)
             }
             let docName = (parameters["documentName"]?.stringValue ?? "WeavePivot-Merged").trimmingCharacters(in: .whitespacesAndNewlines)
-            let safeName = docName.isEmpty ? "WeavePivot-Merged" : docName
+            let safeName = Self.sanitizedTempFilenameComponent(docName, fallback: "WeavePivot-Merged")
             let mergedData = try ToolboxPDFService.mergeAndOrganize(pages: allPages, title: safeName)
             return [PluginFlowItem(kind: .file, data: mergedData, stem: safeName, fileExtension: "pdf")]
 
@@ -2604,14 +2605,15 @@ public final class ArchiveConvertPlugin: @unchecked Sendable,
             for (idx, item) in inputs.enumerated() where item.fileExtension.lowercased() == "pdf" || item.kind == .file {
                 let payload = try item.readPayloadData()
                 guard payload.starts(with: Data("%PDF".utf8)) else { continue }
-                let pdfURL = tempDir.appendingPathComponent("\(idx)-\(item.stem).pdf")
+                let safeStem = Self.sanitizedTempFilenameComponent(item.stem, fallback: "doc")
+                let pdfURL = tempDir.appendingPathComponent("\(idx)-\(safeStem).pdf")
                 try payload.write(to: pdfURL, options: .atomic)
                 let rendered = try ToolboxPDFService.renderPagesAsImages(url: pdfURL, format: fmt, dpi: dpi)
                 for page in rendered {
                     outputs.append(PluginFlowItem(
                         kind: .image,
                         data: page.data,
-                        stem: "\(item.stem)-p\(page.pageNumber)",
+                        stem: "\(safeStem)-p\(page.pageNumber)",
                         fileExtension: fmt.fileExtension,
                         metadata: item.metadata
                     ))
@@ -2628,12 +2630,13 @@ public final class ArchiveConvertPlugin: @unchecked Sendable,
             defer { try? FileManager.default.removeItem(at: tempDir) }
             var outputs: [PluginFlowItem] = []
             for (idx, item) in inputs.enumerated() where item.kind == .file {
-                let ext = item.fileExtension.isEmpty ? "mp4" : item.fileExtension
+                let safeExt = ManagedBlobStore.sanitizeExtension(item.fileExtension.isEmpty ? "mp4" : item.fileExtension)
+                let safeStem = Self.sanitizedTempFilenameComponent(item.stem, fallback: "video")
                 let sourceURL: URL
                 if let existing = item.fileURL, FileManager.default.fileExists(atPath: existing.path) {
                     sourceURL = existing
                 } else {
-                    let tempURL = tempDir.appendingPathComponent("\(idx)-\(item.stem).\(ext)")
+                    let tempURL = tempDir.appendingPathComponent("\(idx)-\(safeStem).\(safeExt.isEmpty ? "mp4" : safeExt)")
                     try item.readPayloadData().write(to: tempURL, options: .atomic)
                     sourceURL = tempURL
                 }
@@ -2641,7 +2644,7 @@ public final class ArchiveConvertPlugin: @unchecked Sendable,
                 outputs.append(PluginFlowItem(
                     kind: .image,
                     data: gif.data,
-                    stem: "\(item.stem)-clip",
+                    stem: "\(safeStem)-clip",
                     fileExtension: "gif",
                     metadata: item.metadata
                 ))
@@ -2660,6 +2663,19 @@ public final class ArchiveConvertPlugin: @unchecked Sendable,
         default:
             return inputs
         }
+    }
+
+    /// Sanitizes untrusted stems/names before constructing temporary file paths (`P2-17`).
+    static func sanitizedTempFilenameComponent(_ raw: String, fallback: String) -> String {
+        let trimmed = raw
+            .replacingOccurrences(of: "\0", with: "")
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: "\\", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .replacingOccurrences(of: "..", with: "_")
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+        let bounded = String(trimmed.prefix(80))
+        return bounded.isEmpty ? fallback : bounded
     }
 
     // MARK: - Quick Commands

@@ -1,4 +1,13 @@
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
+#if canImport(WeaveServices)
+import WeaveServices
+#endif
 
 /// Pure kernel execution engine managing queued, running, and completed task records.
 public actor TaskEngine: TaskExecuting {

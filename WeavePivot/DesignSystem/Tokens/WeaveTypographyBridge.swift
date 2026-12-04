@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Platform font bridge for `WeaveTypography` (DESIGN_SYSTEM.md section 4).
 /// Uses system native PingFang SC / SF Pro / SF Mono exclusively — no bundled font files (ADR-010).

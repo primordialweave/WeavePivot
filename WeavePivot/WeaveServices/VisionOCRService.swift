@@ -2,20 +2,53 @@ import CoreGraphics
 import Foundation
 import os
 import Vision
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 
 public enum VisionOCRError: Error, Equatable, Sendable {
     case emptyRecognitionResult
 }
 
-/// Protocol abstracting on-device text recognition so unit tests stay 100% deterministic.
-public protocol TextRecognizing: Sendable {
-    func recognizeText(in image: CGImage, languages: [String]) async throws -> String
+/// Combined offline Vision analysis for a copied image: recognized OCR text plus decoded QR/barcodes (`CLP-06`, `CLP-P0-04`).
+public struct ImageVisionAnalysis: Equatable, Sendable {
+    public let ocrText: String?
+    public let barcodes: [String]
+
+    public init(ocrText: String?, barcodes: [String] = []) {
+        let cleaned = ocrText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.ocrText = (cleaned?.isEmpty == false) ? cleaned : nil
+        self.barcodes = WeaveAsset.normalizedQRPayloads(barcodes)
+    }
+
+    public var isEmpty: Bool {
+        ocrText == nil && barcodes.isEmpty
+    }
 }
 
-/// Local offline Apple `Vision` OCR runner (`CAP-02`, PRD §6 / `TC-CAP-04`, `CLP-06`).
+/// Protocol abstracting on-device text & QR/barcode recognition so unit tests stay 100% deterministic.
+public protocol TextRecognizing: Sendable {
+    func recognizeText(in image: CGImage, languages: [String]) async throws -> String
+    func analyzeImage(_ image: CGImage, languages: [String]) async throws -> ImageVisionAnalysis
+}
+
+/// Semantic refinement protocol for services providing combined single-pass OCR + QR/barcode recognition (`CLP-P0-04`).
+public protocol ImageVisionAnalyzing: TextRecognizing {}
+
+extension TextRecognizing {
+    public func analyzeImage(_ image: CGImage, languages: [String]) async throws -> ImageVisionAnalysis {
+        let text = try? await recognizeText(in: image, languages: languages)
+        return ImageVisionAnalysis(ocrText: text, barcodes: [])
+    }
+}
+
+/// Local offline Apple `Vision` OCR & QR/barcode runner (`CAP-02`, PRD §6 / `TC-CAP-04`, `CLP-06`, `CLP-P0-04`).
 /// Executes off the main actor with cooperative cancellation checks, oversized-image downscaling,
 /// one-shot background E5RT model warm-up, and zero network access.
-public struct AppleVisionOCRService: TextRecognizing {
+public struct AppleVisionOCRService: ImageVisionAnalyzing {
     private static let warmUpState = OSAllocatedUnfairLock(initialState: false)
     private static let maxOCRPixelDimension = 2400
 
@@ -72,6 +105,49 @@ public struct AppleVisionOCRService: TextRecognizing {
                 throw VisionOCRError.emptyRecognitionResult
             }
             return joined
+        }.value
+    }
+
+    /// Runs OCR and QR/barcode recognition in a single Vision handler pass (zero extra bitmap decode, 100% offline).
+    public func analyzeImage(
+        _ image: CGImage,
+        languages: [String] = ["zh-Hans", "zh-Hant", "en-US"]
+    ) async throws -> ImageVisionAnalysis {
+        try Task.checkCancellation()
+        return try await Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let workingImage = Self.downscaleIfNeeded(image, maxDimension: Self.maxOCRPixelDimension)
+            let textRequest = VNRecognizeTextRequest()
+            textRequest.revision = VNRecognizeTextRequestRevision3
+            textRequest.recognitionLevel = .accurate
+            textRequest.usesLanguageCorrection = true
+            textRequest.recognitionLanguages = languages
+
+            let barcodeRequest = VNDetectBarcodesRequest()
+            let handler = VNImageRequestHandler(cgImage: workingImage, options: [:])
+            try? handler.perform([textRequest, barcodeRequest])
+            try Task.checkCancellation()
+
+            let lines = (textRequest.results ?? []).compactMap { observation in
+                observation.topCandidates(1).first?.string
+            }
+            let joinedText = lines
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+
+            let barcodes = (barcodeRequest.results ?? []).compactMap { observation -> String? in
+                guard let payload = observation.payloadStringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !payload.isEmpty else {
+                    return nil
+                }
+                return payload
+            }
+
+            return ImageVisionAnalysis(
+                ocrText: joinedText.isEmpty ? nil : joinedText,
+                barcodes: barcodes
+            )
         }.value
     }
 

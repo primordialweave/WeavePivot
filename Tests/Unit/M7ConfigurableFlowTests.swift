@@ -1132,6 +1132,110 @@ final class M7ConfigurableFlowTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - Phase 1 Flow Sandbox, Spill-File Data Integrity & Mist Shield Regressions (P0-1, P1-10, P1-12)
+
+    func testPhase1FlowTempArtifactManagerRejectsExternalAndSymlinkPaths() throws {
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let spillManager = FlowTempArtifactManager(runID: UUID())
+        defer { spillManager.cleanup() }
+
+        let largePayload = Data(repeating: 0x41, count: FlowTempArtifactManager.inlineMemoryThresholdBytes + 128)
+        let spilled = spillManager.spillIfLarge(largePayload, fileExtension: "txt")
+        let trustedFile = try XCTUnwrap(spilled.fileURL)
+        XCTAssertTrue(spillManager.containsTrustedSpillFile(trustedFile))
+
+        let outsideFile = tempDir.appendingPathComponent("outside.txt")
+        try Data("secret".utf8).write(to: outsideFile)
+        XCTAssertFalse(spillManager.containsTrustedSpillFile(outsideFile))
+
+        let symlinkInside = spillManager.runDirectory.appendingPathComponent("evil-link.txt")
+        try FileManager.default.createSymbolicLink(at: symlinkInside, withDestinationURL: outsideFile)
+        XCTAssertFalse(spillManager.containsTrustedSpillFile(symlinkInside))
+    }
+
+    @MainActor
+    func testPhase1FlowPluginArchiveAndCleanReadSpilledFileURLPayloads() async throws {
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let spilledTextFile = tempDir.appendingPathComponent("spilled-note.txt")
+        try Data("Hello   Spilled\n\n\nWorld".utf8).write(to: spilledTextFile)
+
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let engine = TaskEngine()
+        let runner = FlowPresetRunner(repository: repo, taskEngine: engine)
+        let orchestrator = WorkflowOrchestrator(
+            repository: repo,
+            store: WorkflowPersistenceStore(mode: .ephemeral),
+            taskEngine: engine
+        )
+        let flowPlugin = FlowPlugin(
+            runner: runner,
+            orchestrator: orchestrator,
+            hostActions: FlowPluginHostActions()
+        )
+        let eventBus = KernelEventBus()
+        let ctx = PluginContext(
+            pluginID: FlowPlugin.pluginID,
+            grantedCapabilities: [.assetStoreReadWrite, .localVision, .pasteboardWrite],
+            kernelVersion: SemanticVersion(major: 0, minor: 1, patch: 0),
+            services: PluginContextServices(eventBus: eventBus)
+        )
+        try await flowPlugin.activate(context: ctx)
+        defer { Task { await flowPlugin.deactivate() } }
+
+        // Spilled item has empty inline `data` and payload on disk via `fileURL` (`P1-12`).
+        let spilledItem = PluginFlowItem(
+            kind: .text,
+            data: Data(),
+            text: nil,
+            stem: "spilled-note",
+            fileExtension: "txt",
+            fileURL: spilledTextFile
+        )
+        let zipped = try await flowPlugin.executeFlowStep(
+            stepID: FlowPresetID.bundleArchiveZip.rawValue,
+            inputs: [spilledItem],
+            parameters: ["archiveName": .string("SpillCheck")]
+        )
+        let zipItem = try XCTUnwrap(zipped.first)
+        XCTAssertFalse(zipItem.data.isEmpty)
+
+        // Extract archive and verify the spilled bytes were NOT zeroed out!
+        let zipFileURL = tempDir.appendingPathComponent("SpillCheck.zip")
+        try zipItem.data.write(to: zipFileURL)
+        let zipService = SafeZipArchiveService()
+        let extractDir = tempDir.appendingPathComponent("extracted", isDirectory: true)
+        try FileManager.default.createDirectory(at: extractDir, withIntermediateDirectories: true)
+        let extractedFiles = try zipService.extractSafeArchive(fileURL: zipFileURL, destinationRoot: extractDir)
+        let extractedFile = try XCTUnwrap(extractedFiles.first)
+        XCTAssertEqual(try String(contentsOf: extractedFile, encoding: .utf8), "Hello   Spilled\n\n\nWorld")
+
+        // Also verify FlowPlugin Island Widget masks custom workflow names and blocks actions under Mist Shield (`P1-10`).
+        orchestrator.saveWorkflow(SerialWorkflowDefinition(name: "Confidential Payroll Export", steps: []))
+        let unmasked = await flowPlugin.renderIslandWidget(
+            widgetID: "flow.quickRuns",
+            size: .wide2x1,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        let unmaskedJSON = String(decoding: try JSONEncoder().encode(unmasked), as: UTF8.self)
+        XCTAssertTrue(unmaskedJSON.contains("Confidential Payroll Export"))
+
+        await eventBus.publish(.mistShieldChanged(enabled: true))
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        let masked = await flowPlugin.renderIslandWidget(
+            widgetID: "flow.quickRuns",
+            size: .wide2x1,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        let maskedJSON = String(decoding: try JSONEncoder().encode(masked), as: UTF8.self)
+        XCTAssertFalse(maskedJSON.contains("Confidential Payroll Export"))
+    }
 }
 
 @MainActor

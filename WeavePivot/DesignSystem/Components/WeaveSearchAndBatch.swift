@@ -1,5 +1,8 @@
 import Foundation
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Pure 150 ms debouncer for `WeaveSearchField` & `SIG-03` (DESIGN_SYSTEM.md section 8, item 3).
 @MainActor

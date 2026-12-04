@@ -1058,42 +1058,89 @@ struct WeftArtifactBodyView: View {
                         }
                         .frame(width: spineWidth)
 
-                        // Right cover + Song double-framed ivory title slip (`宋版双框题签`)
-                        VStack(spacing: 5.5) {
-                            Spacer(minLength: isDirectory ? 16 : 14)
-                            if isDirectory {
-                                JadeFolderGlyph(width: 34, height: 27)
-                            } else {
-                                Image(nsImage: fileIcon)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: 28, height: 28)
-                            }
+                        // Right cover + visual thumbnail preview or Song double-framed ivory title slip (`宋版双框题签`)
+                        if !isDirectory, let thumbnail {
+                            let icon = JadeIconName.forAsset(asset)
+                            let isVideo = icon == .video
+                            let isDocumentCrop = !isVideo && icon != .image
 
-                            Text(asset.preferredDisplayTitle)
-                                .font(.system(size: 10.2, weight: .semibold))
-                                .foregroundStyle(JadePalette.ink)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3.8)
-                                .frame(maxWidth: .infinity)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .fill(isDark ? Color(red: 0.06, green: 0.12, blue: 0.11).opacity(0.86) : Color(red: 0.995, green: 0.986, blue: 0.960))
-                                )
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .strokeBorder(rimColor.opacity(0.65), lineWidth: 0.75)
+                            VStack(spacing: 4) {
+                                Color.clear
+                                    .overlay(alignment: isDocumentCrop ? .top : .center) {
+                                        Image(nsImage: thumbnail)
+                                            .resizable()
+                                            .interpolation(.high)
+                                            .scaledToFill()
+                                    }
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                    .overlay {
+                                        if isVideo {
+                                            JadeVideoPlayBadge(diameter: 24)
+                                        }
+                                    }
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                            .strokeBorder(rimColor.opacity(0.55), lineWidth: 0.7)
+                                    }
+
+                                Text(asset.preferredDisplayTitle)
+                                    .font(.system(size: 9.8, weight: .semibold))
+                                    .foregroundStyle(JadePalette.ink)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2.5)
+                                    .frame(maxWidth: .infinity)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                            .fill(isDark ? Color(red: 0.06, green: 0.12, blue: 0.11).opacity(0.86) : Color(red: 0.995, green: 0.986, blue: 0.960))
+                                    )
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                            .strokeBorder(rimColor.opacity(0.65), lineWidth: 0.65)
+                                    }
+                            }
+                            .padding(.top, 14)
+                            .padding(.bottom, 6)
+                            .padding(.horizontal, 7)
+                        } else {
+                            VStack(spacing: 5.5) {
+                                Spacer(minLength: isDirectory ? 16 : 14)
+                                if isDirectory {
+                                    JadeFolderGlyph(width: 34, height: 27)
+                                } else {
+                                    Image(nsImage: fileIcon)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(width: 28, height: 28)
                                 }
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                        .strokeBorder(rimColor.opacity(0.28), lineWidth: 0.45)
-                                        .padding(2)
-                                }
-                            Spacer(minLength: 5)
+
+                                Text(asset.preferredDisplayTitle)
+                                    .font(.system(size: 10.2, weight: .semibold))
+                                    .foregroundStyle(JadePalette.ink)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.center)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3.8)
+                                    .frame(maxWidth: .infinity)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                            .fill(isDark ? Color(red: 0.06, green: 0.12, blue: 0.11).opacity(0.86) : Color(red: 0.995, green: 0.986, blue: 0.960))
+                                    )
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                            .strokeBorder(rimColor.opacity(0.65), lineWidth: 0.75)
+                                    }
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                            .strokeBorder(rimColor.opacity(0.28), lineWidth: 0.45)
+                                            .padding(2)
+                                    }
+                                Spacer(minLength: 5)
+                            }
+                            .padding(.horizontal, 9)
                         }
-                        .padding(.horizontal, 9)
                     }
                     .clipShape(shape)
                 }

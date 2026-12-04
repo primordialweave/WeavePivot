@@ -114,8 +114,12 @@ public final class LiveAppleEventsMediaProvider: @unchecked Sendable, MediaContr
     private var observers: [NSObjectProtocol] = []
     private var cachedSnapshot: MediaPlaybackSnapshot = .idle
     private var changeHandler: (@Sendable (MediaPlaybackSnapshot) -> Void)?
+    private let scriptQueue = DispatchQueue(label: "com.weavepivot.media.applescript", qos: .userInitiated)
+    private let scriptTimeoutSeconds: TimeInterval
 
-    public init() {}
+    public init(scriptTimeoutSeconds: TimeInterval = 1.5) {
+        self.scriptTimeoutSeconds = max(0.05, scriptTimeoutSeconds)
+    }
 
     deinit {
         let existing = lock.withLock {
@@ -418,22 +422,73 @@ public final class LiveAppleEventsMediaProvider: @unchecked Sendable, MediaContr
         }
     }
 
+    private final class SingleShotResumeGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var resumed = false
+
+        func claim() -> Bool {
+            lock.withLock {
+                guard !resumed else { return false }
+                resumed = true
+                return true
+            }
+        }
+    }
+
+    /// Executes a blocking synchronous closure on a dedicated GCD queue (never Swift's cooperative pool)
+    /// with a bounded wall-clock timeout and strictly single-shot continuation resumption.
+    static func executeOffCooperativePool<T: Sendable>(
+        on queue: DispatchQueue,
+        timeoutSeconds: TimeInterval,
+        fallback: T,
+        work: @escaping @Sendable () -> T
+    ) async -> T {
+        await withCheckedContinuation { continuation in
+            let gate = SingleShotResumeGate()
+            let finish: @Sendable (T) -> Void = { value in
+                if gate.claim() {
+                    continuation.resume(returning: value)
+                }
+            }
+
+            DispatchQueue.global(qos: .utility).asyncAfter(
+                deadline: .now() + max(0.05, timeoutSeconds)
+            ) {
+                finish(fallback)
+            }
+
+            queue.async {
+                let value = work()
+                finish(value)
+            }
+        }
+    }
+
     private func runAppleScript(_ source: String) async -> (output: String?, permissionDenied: Bool) {
-        await Task.detached(priority: .userInitiated) {
+        struct ScriptResult: Sendable {
+            let output: String?
+            let permissionDenied: Bool
+        }
+        let result = await Self.executeOffCooperativePool(
+            on: scriptQueue,
+            timeoutSeconds: scriptTimeoutSeconds,
+            fallback: ScriptResult(output: nil, permissionDenied: false)
+        ) {
             guard let script = NSAppleScript(source: source) else {
-                return (nil, false)
+                return ScriptResult(output: nil, permissionDenied: false)
             }
             var errorDict: NSDictionary?
             let descriptor = script.executeAndReturnError(&errorDict)
             if let errorDict {
                 let code = (errorDict[NSAppleScript.errorNumber] as? Int) ?? 0
                 if code == -1743 {
-                    return (nil, true)
+                    return ScriptResult(output: nil, permissionDenied: true)
                 }
-                return (nil, false)
+                return ScriptResult(output: nil, permissionDenied: false)
             }
-            return (descriptor.stringValue, false)
-        }.value
+            return ScriptResult(output: descriptor.stringValue, permissionDenied: false)
+        }
+        return (result.output, result.permissionDenied)
     }
 }
 

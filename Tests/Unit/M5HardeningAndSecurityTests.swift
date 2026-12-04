@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import CoreMedia
 import Darwin
 import Foundation
 import ImageIO
@@ -757,4 +758,522 @@ final class M5HardeningAndSecurityTests: XCTestCase {
         XCTAssertThrowsError(try store.save(PersistedPreferences()))
         XCTAssertEqual(try Data(contentsOf: targetFile), Data("do-not-overwrite".utf8))
     }
+
+    // MARK: - Phase 1 Privacy & Deep-Link Hardening Regressions (P1-8, P1-9, P1-10, P1-11, P2-8)
+
+    @MainActor
+    func testPhase1PasteboardBatchRejectsWholeSnapshotWhenAnyItemOrBoardHasSensitiveMarker() {
+        let board = NSPasteboard(name: NSPasteboard.Name("weavepivot.p111.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+
+        let broker = PasteboardBroker(board: board)
+        broker.suppressCurrent()
+
+        // Item 1 is plain text, item 2 carries the 1Password concealed marker — entire batch must be rejected.
+        let cleanItem = NSPasteboardItem()
+        cleanItem.setString("super-secret-password", forType: .string)
+        let markerItem = NSPasteboardItem()
+        markerItem.setData(Data([1]), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        board.clearContents()
+        XCTAssertTrue(board.writeObjects([cleanItem, markerItem]))
+
+        let outcomes = broker.pollOnce()
+        XCTAssertEqual(outcomes, [.rejected(.sensitiveMarker)])
+    }
+
+    @MainActor
+    func testPhase1WeaveWeftBlocksDoubleClickCopyPathAndShareUnderMistShield() async throws {
+        let host = WeaveWeftHost()
+        var copiedText: String?
+        host.onCopyText = { text in
+            copiedText = text
+            return true
+        }
+        let sample = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/private-report.pdf"),
+            plainText: "/tmp/private-report.pdf",
+            contentFingerprint: "p110-weft-mist",
+            byteCount: 42
+        )
+        host.setMistEnabled(true)
+        host.handleCardDoubleClick(sample)
+        host.copyPath(for: sample)
+        host.shareAsset(sample)
+        XCTAssertNil(copiedText, "Weave Weft must not copy paths or trigger double-click actions under Mist Shield")
+        XCTAssertTrue(host.copiedIDs.isEmpty)
+    }
+
+    func testPhase1DeepLinkBlocksDisablingMistShieldAndPrevalidatesDormantPlugin() async throws {
+        let registry = PluginRegistry()
+        let dormantManifest = PluginManifest(
+            id: "com.example.dormant",
+            displayNameKey: "Dormant",
+            summaryKey: "Summary",
+            version: "1.0.0",
+            minKernelVersion: "0.1.0",
+            tier: .jscScript,
+            requiredCapabilities: [],
+            canDisable: true
+        )
+        final class ActivationTracker: @unchecked Sendable {
+            var activated = false
+        }
+        let tracker = ActivationTracker()
+        let dormantPlugin = TestDormantDeepLinkPlugin(manifest: dormantManifest) {
+            tracker.activated = true
+        }
+        try await registry.register(dormantPlugin)
+
+        final class KernelToggleTracker: @unchecked Sendable {
+            var called = false
+        }
+        let toggleTracker = KernelToggleTracker()
+        let router = PluginDeepLinkRouter(
+            registry: registry,
+            mistShieldProvider: { true },
+            kernelRouteHandler: { _ in
+                toggleTracker.called = true
+                return PluginDeepLinkResponse(succeeded: true)
+            }
+        )
+
+        // 1. Dormant plugin with undeclared action is rejected BEFORE activation (`P1-9`).
+        do {
+            let route = try PluginDeepLinkRouter.parse(url: URL(string: "weavepivot://plugin/com.example.dormant/unknown")!)
+            _ = try await router.dispatch(route)
+            XCTFail("Expected unsupportedAction")
+        } catch let err as PluginDeepLinkError {
+            XCTAssertEqual(err, .unsupportedAction(pluginID: "com.example.dormant", action: "unknown"))
+        }
+        XCTAssertFalse(tracker.activated, "Dormant plugin must NOT be activated on rejected deep link")
+
+        // 2. Kernel `toggleMist` cannot disable Mist Shield when already enabled (`P1-8`).
+        do {
+            let route = try PluginDeepLinkRouter.parse(url: URL(string: "weavepivot://mist")!)
+            _ = try await router.dispatch(route)
+            XCTFail("Expected blockedByMistShield when trying to disable Mist Shield via deep link")
+        } catch let err as PluginDeepLinkError {
+            XCTAssertEqual(err, .blockedByMistShield(pluginID: "kernel", action: "mist"))
+        }
+        XCTAssertFalse(toggleTracker.called)
+    }
+
+    func testPhase1IslandWingArbitratorWithdrawsSingleClaimWithoutWipingSiblings() {
+        var arbitrator = IslandWingArbitrator()
+        let now = ProcessInfo.processInfo.systemUptime
+        arbitrator.submit(IslandWingClaim(
+            id: "com.demo.p.claimA",
+            pluginID: "com.demo.p",
+            side: .left,
+            priority: .ambient,
+            label: "A",
+            symbolName: "clock",
+            submittedAt: now,
+            expiresAt: now + 60
+        ))
+        arbitrator.submit(IslandWingClaim(
+            id: "com.demo.p.claimB",
+            pluginID: "com.demo.p",
+            side: .right,
+            priority: .ambient,
+            label: "B",
+            symbolName: "bolt",
+            submittedAt: now,
+            expiresAt: now + 60
+        ))
+        arbitrator.withdraw(id: "com.demo.p.claimA")
+        let resolved = arbitrator.resolve(at: now)
+        XCTAssertNil(resolved.activeLeft)
+        XCTAssertEqual(resolved.activeRight?.id, "com.demo.p.claimB")
+    }
+
+    // MARK: - Phase 2 Architecture, Performance, Memory Bounds & Reliability Regressions
+
+    func testPhase2CapturePTSAdjusterShiftsTimelineAcrossPauseAndResume() {
+        var adjuster = CaptureRecordingPTSAdjuster()
+        let t0 = CMTime(seconds: 10.0, preferredTimescale: 600)
+        let t1 = CMTime(seconds: 10.5, preferredTimescale: 600)
+        let tPauseStart = CMTime(seconds: 11.0, preferredTimescale: 600)
+        let tPauseMid = CMTime(seconds: 13.0, preferredTimescale: 600)
+        let tResume = CMTime(seconds: 15.0, preferredTimescale: 600)
+        let tAfter = CMTime(seconds: 15.5, preferredTimescale: 600)
+
+        XCTAssertEqual(adjuster.nextVideoPTS(for: t0)?.seconds ?? -1, 10.0, accuracy: 0.001)
+        XCTAssertEqual(adjuster.nextVideoPTS(for: t1)?.seconds ?? -1, 10.5, accuracy: 0.001)
+
+        adjuster.setPaused(true)
+        XCTAssertNil(adjuster.nextVideoPTS(for: tPauseStart))
+        XCTAssertNil(adjuster.nextVideoPTS(for: tPauseMid))
+        XCTAssertNil(adjuster.adjustedAudioPTS(for: tPauseMid))
+
+        adjuster.setPaused(false)
+        // 4.0s elapsed between tPauseStart (11.0) and tResume (15.0) -> adjusted timeline stays continuous at 11.0s!
+        XCTAssertEqual(adjuster.nextVideoPTS(for: tResume)?.seconds ?? -1, 11.0, accuracy: 0.001)
+        XCTAssertEqual(adjuster.adjustedAudioPTS(for: tAfter)?.seconds ?? -1, 11.5, accuracy: 0.001)
+        XCTAssertEqual(adjuster.nextVideoPTS(for: tAfter)?.seconds ?? -1, 11.5, accuracy: 0.001)
+        // Non-monotonic timestamp is dropped cleanly.
+        XCTAssertNil(adjuster.nextVideoPTS(for: tResume))
+    }
+
+    func testPhase2CaptureScrollStitcherAccumulatesStripsLazilyWithBoundedPreview() throws {
+        func makeDistinctStripedImage(width: Int, height: Int, yOffset: Int) throws -> CGImage {
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else {
+                throw NSError(domain: "Phase2Tests", code: 1)
+            }
+            for y in 0..<height {
+                let row = y + yOffset
+                let r = CGFloat((row * 17) % 251) / 255.0
+                let g = CGFloat((row * 43 + 31) % 251) / 255.0
+                let b = CGFloat((row * 71 + 97) % 251) / 255.0
+                ctx.setFillColor(red: r, green: g, blue: b, alpha: 1.0)
+                ctx.fill(CGRect(x: 0, y: y, width: width, height: 1))
+            }
+            guard let img = ctx.makeImage() else {
+                throw NSError(domain: "Phase2Tests", code: 2)
+            }
+            return img
+        }
+
+        var stitcher = CaptureScrollStitcher(direction: .vertical)
+        let f1 = try makeDistinctStripedImage(width: 96, height: 120, yOffset: 0)
+        let f2 = try makeDistinctStripedImage(width: 96, height: 120, yOffset: 30)
+        let f3 = try makeDistinctStripedImage(width: 96, height: 120, yOffset: 60)
+
+        XCTAssertEqual(stitcher.appendFrame(f1), .seeded)
+        XCTAssertEqual(stitcher.appendFrame(f2), .stitched(deltaPixels: 30))
+        XCTAssertEqual(stitcher.appendFrame(f3), .stitched(deltaPixels: 30))
+        XCTAssertEqual(stitcher.stripCount, 3)
+        XCTAssertEqual(stitcher.currentPixelSize, CGSize(width: 96, height: 180))
+
+        let preview = try XCTUnwrap(stitcher.makePreviewThumbnail(maxDimension: 90))
+        XCTAssertLessThanOrEqual(max(preview.width, preview.height), 90)
+
+        let stitched = try XCTUnwrap(stitcher.stitchedImage)
+        XCTAssertEqual(stitched.width, 96)
+        XCTAssertEqual(stitched.height, 180)
+    }
+
+    func testPhase2SafeZipStreamingExtractionRoundTripsMultiChunkAndRejectsCorruptCRCAndSymlinkClobber() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let service = SafeZipArchiveService()
+        // Payload larger than the 64 KB streaming chunk size exercises multi-chunk deflate/inflate + incremental CRC32.
+        let payload = Data((0..<(200 * 1024)).map { UInt8(($0 * 13 + 7) & 0xFF) })
+        let archiveData = try service.createArchive(entries: [
+            ArchiveInputEntry(relativePath: "nested/large.bin", data: payload)
+        ])
+        let zipURL = dir.appendingPathComponent("multi-chunk.zip")
+        try archiveData.write(to: zipURL)
+
+        let dest = dir.appendingPathComponent("out", isDirectory: true)
+        let extracted = try service.extractSafeArchive(fileURL: zipURL, destinationRoot: dest)
+        XCTAssertEqual(extracted.count, 1)
+        let extractedURL = try XCTUnwrap(extracted.first)
+        XCTAssertTrue(extractedURL.path.hasSuffix("/nested/large.bin"))
+        let roundTripped = try Data(contentsOf: extractedURL)
+        XCTAssertEqual(roundTripped, payload)
+
+        // Corrupt a byte inside the compressed stream -> incremental CRC32/inflate check must reject cleanly.
+        var corrupted = archiveData
+        let corruptIndex = min(corrupted.count - 1, 128)
+        corrupted[corruptIndex] ^= 0xFF
+        let corruptZipURL = dir.appendingPathComponent("corrupt-chunk.zip")
+        try corrupted.write(to: corruptZipURL)
+        XCTAssertThrowsError(try service.extractSafeArchive(fileURL: corruptZipURL, destinationRoot: dest))
+
+        // Existing folder with a symlink inside destinationRoot must never be clobbered (atomic non-overwriting publish).
+        let outsideFile = dir.appendingPathComponent("outside-secret.txt")
+        try Data("intact".utf8).write(to: outsideFile)
+        let poisonedDest = dir.appendingPathComponent("poisoned", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: poisonedDest.appendingPathComponent("multi-chunk/nested", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.createSymbolicLink(
+            at: poisonedDest.appendingPathComponent("multi-chunk/nested/large.bin"),
+            withDestinationURL: outsideFile
+        )
+        let safeExtracted = try service.extractSafeArchive(fileURL: zipURL, destinationRoot: poisonedDest)
+        XCTAssertEqual(safeExtracted.count, 1)
+        XCTAssertEqual(try String(contentsOf: outsideFile, encoding: .utf8), "intact")
+    }
+
+    func testPhase2ThumbnailServiceDeduplicatesConcurrentRendersAndBoundsDiskCache() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
+        let service = ThumbnailService(
+            mode: .persistent(cacheDirectory: dir),
+            maxEntries: 8,
+            maxDiskBytes: 1024 * 1024,
+            maxDiskFiles: 32,
+            maxConcurrentRenders: 2
+        )
+
+        let pngData = try makeTinyPNGData(width: 64, height: 64)
+        let asset = WeaveAsset(
+            kind: .image,
+            scopes: [.clipboardHistory],
+            payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+            contentFingerprint: "p2-thumb-dedup",
+            byteCount: Int64(pngData.count)
+        )
+        let published = try await repo.publishManagedAssets([
+            SQLiteAssetRepository.ManagedAssetDraft(asset: asset, title: "thumb.png", searchText: "thumb", blobData: pngData)
+        ])
+        let saved = try XCTUnwrap(published.first)
+
+        // Launch 6 concurrent requests for the same asset -> deduplicated cleanly with identical result.
+        let results = await withTaskGroup(of: Data?.self, returning: [Data?].self) { group in
+            for _ in 0..<6 {
+                group.addTask {
+                    await service.thumbnailData(for: saved, repository: repo)
+                }
+            }
+            var out: [Data?] = []
+            for await item in group { out.append(item) }
+            return out
+        }
+        let nonNil = results.compactMap { $0 }
+        XCTAssertEqual(nonNil.count, 6)
+        XCTAssertTrue(nonNil.allSatisfy { !$0.isEmpty && $0 == nonNil[0] })
+
+        // Invalidation clears memory/disk entry cleanly and disk LRU sweep succeeds.
+        await service.removeThumbnails(for: [saved])
+        _ = await service.enforceDiskCacheLimitNow()
+        let regenerated = await service.thumbnailData(for: saved, repository: repo)
+        XCTAssertNotNil(regenerated)
+    }
+
+    func testPhase2ReDoSGuardBlocksAdjacentUnboundedPatternsAndProtectsToolboxServices() {
+        let dangerousPatterns = [
+            "(a+)+",
+            "(a|a)+",
+            "\\w+\\w+\\w+\\w+!",
+            ".*.*.*x",
+            "[a-z]+[a-z]+[a-z]+!",
+            "(.*)(.*)(.*)x",
+            "(.*a){20}"
+        ]
+        for pattern in dangerousPatterns {
+            XCTAssertTrue(
+                ClipboardAdvancedMatcher.hasCatastrophicBacktrackingRisk(pattern),
+                "Expected ReDoS guard to reject pattern: \(pattern)"
+            )
+            let regexEval = ToolboxRegexLabService.evaluate(pattern: pattern, text: String(repeating: "a", count: 40))
+            XCTAssertNotNil(regexEval.errorMessage, "ToolboxRegexLabService must reject dangerous pattern: \(pattern)")
+            XCTAssertTrue(regexEval.matches.isEmpty)
+
+            var rule = ToolboxBatchRenameRule()
+            rule.findText = pattern
+            rule.replaceText = "x"
+            rule.useRegex = true
+            let renamePreview = ToolboxBatchRenameService.preview(
+                urls: [URL(fileURLWithPath: "/tmp/aaaaaaaaaaaaaaaaaaaaaaaa.txt")],
+                rule: rule
+            )
+            XCTAssertNotNil(renamePreview.regexError, "ToolboxBatchRenameService must reject dangerous pattern: \(pattern)")
+        }
+
+        // All built-in benign presets must continue to pass without false positives.
+        for preset in ToolboxRegexLabService.presets {
+            XCTAssertFalse(
+                ClipboardAdvancedMatcher.hasCatastrophicBacktrackingRisk(preset.pattern),
+                "Benign preset \(preset.id) should not trigger ReDoS guard"
+            )
+        }
+    }
+
+    @MainActor
+    func testPhase2JadeRestingIconCacheAndFileIconCacheHitOnRepeat() {
+        JadeRestingIconCache.shared.clear()
+        let firstIcon = JadeRestingIconCache.shared.restingImage(
+            name: .clipboard,
+            size: 20,
+            displayScale: 2.0,
+            style: .duoJade,
+            material: .celadonJade,
+            flat: false,
+            strokeScale: 1.0,
+            colorScheme: .light
+        )
+        XCTAssertNotNil(firstIcon)
+        XCTAssertEqual(JadeRestingIconCache.shared.missCount, 1)
+        XCTAssertEqual(JadeRestingIconCache.shared.hitCount, 0)
+
+        let secondIcon = JadeRestingIconCache.shared.restingImage(
+            name: .clipboard,
+            size: 20,
+            displayScale: 2.0,
+            style: .duoJade,
+            material: .celadonJade,
+            flat: false,
+            strokeScale: 1.0,
+            colorScheme: .light
+        )
+        XCTAssertNotNil(secondIcon)
+        XCTAssertEqual(JadeRestingIconCache.shared.missCount, 1)
+        XCTAssertEqual(JadeRestingIconCache.shared.hitCount, 1)
+
+        JadeFileIconCache.shared.clear()
+        _ = JadeFileIconCache.shared.icon(forFilePath: "/tmp/weavepivot-phase2-sample.txt")
+        XCTAssertEqual(JadeFileIconCache.shared.missCount, 1)
+        XCTAssertEqual(JadeFileIconCache.shared.hitCount, 0)
+        _ = JadeFileIconCache.shared.icon(forFilePath: "/tmp/weavepivot-phase2-sample.txt")
+        XCTAssertEqual(JadeFileIconCache.shared.missCount, 1)
+        XCTAssertEqual(JadeFileIconCache.shared.hitCount, 1)
+    }
+
+    @MainActor
+    func testPhase2EphemeralBurnSchedulesZeroTasksWhenEmptyAndTracksUnpinnedEarliestDate() async throws {
+        let board = NSPasteboard(name: NSPasteboard.Name("weavepivot.p2burn.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        var settings = UserSettings.defaults
+        settings.clipboardPersistenceEnabled = false
+        settings.ephemeralBurnMinutes = 5
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board),
+            settings: settings,
+            deskRepository: repo,
+            ocrService: nil
+        )
+        defer { store.stopMonitoring() }
+
+        // Empty repository with monitoring active -> burn task checks once and exits to nil (zero idle polling timer).
+        store.startMonitoring()
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertFalse(store.hasScheduledEphemeralBurnTask, "Empty clipboard should leave zero active ephemeral burn tasks")
+
+        // Pinned items are excluded from earliestUnpinnedClipboardDate; unpinned items are tracked accurately.
+        let olderPinnedDate = Date().addingTimeInterval(-600)
+        let newerUnpinnedDate = Date().addingTimeInterval(-60)
+        let pinnedAsset = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("pinned"),
+            plainText: "pinned",
+            contentFingerprint: "p2-burn-pinned",
+            isPinned: true,
+            byteCount: 6,
+            createdAt: olderPinnedDate,
+            updatedAt: olderPinnedDate
+        )
+        let unpinnedAsset = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("ephemeral"),
+            plainText: "ephemeral",
+            contentFingerprint: "p2-burn-ephemeral",
+            isPinned: false,
+            byteCount: 9,
+            createdAt: newerUnpinnedDate,
+            updatedAt: newerUnpinnedDate
+        )
+        _ = try await repo.upsert(pinnedAsset, title: "pinned", searchText: "pinned")
+        let pinnedOnlyEarliest = try await repo.earliestUnpinnedClipboardDate()
+        XCTAssertNil(pinnedOnlyEarliest)
+
+        _ = try await repo.upsert(unpinnedAsset, title: "ephemeral", searchText: "ephemeral")
+        let earliest = try await repo.earliestUnpinnedClipboardDate()
+        XCTAssertNotNil(earliest)
+        XCTAssertEqual(earliest?.timeIntervalSince1970 ?? 0, newerUnpinnedDate.timeIntervalSince1970, accuracy: 0.01)
+
+        await store.reload()
+        XCTAssertTrue(store.hasScheduledEphemeralBurnTask, "Unpinned ephemeral item should arm a single-shot wake task")
+        store.stopMonitoring()
+        XCTAssertFalse(store.hasScheduledEphemeralBurnTask, "stopMonitoring must cancel ephemeral burn task")
+    }
+
+    func testPhase2MediaAppleScriptOffPoolTimeoutResumesOnce() async {
+        let serialQueue = DispatchQueue(label: "com.weavepivot.test.media.offpool")
+        let releaseSemaphore = DispatchSemaphore(value: 0)
+
+        // 1. Hung work times out cleanly with fallback without blocking caller.
+        let start = CFAbsoluteTimeGetCurrent()
+        let timedOut = await LiveAppleEventsMediaProvider.executeOffCooperativePool(
+            on: serialQueue,
+            timeoutSeconds: 0.12,
+            fallback: "timed-out"
+        ) {
+            _ = releaseSemaphore.wait(timeout: .now() + 0.5)
+            return "late-result"
+        }
+        let elapsed = CFAbsoluteTimeGetCurrent() - start
+        releaseSemaphore.signal()
+        XCTAssertEqual(timedOut, "timed-out")
+        XCTAssertLessThan(elapsed, 0.45)
+
+        // 2. Fast work returns actual value cleanly.
+        let fast = await LiveAppleEventsMediaProvider.executeOffCooperativePool(
+            on: serialQueue,
+            timeoutSeconds: 1.0,
+            fallback: "fallback"
+        ) {
+            "ok-result"
+        }
+        XCTAssertEqual(fast, "ok-result")
+    }
+
+    private func makeTinyPNGData(width: Int, height: Int) throws -> Data {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            throw NSError(domain: "Phase2Tests", code: 10)
+        }
+        ctx.setFillColor(red: 0.25, green: 0.65, blue: 0.55, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        guard let cgImage = ctx.makeImage() else {
+            throw NSError(domain: "Phase2Tests", code: 11)
+        }
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data as CFMutableData, UTType.png.identifier as CFString, 1, nil) else {
+            throw NSError(domain: "Phase2Tests", code: 12)
+        }
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        guard CGImageDestinationFinalize(dest) else {
+            throw NSError(domain: "Phase2Tests", code: 13)
+        }
+        return data as Data
+    }
+}
+
+private final class TestDormantDeepLinkPlugin: @unchecked Sendable, WeavePlugin {
+    let manifest: PluginManifest
+    private let onActivate: @Sendable () -> Void
+
+    init(manifest: PluginManifest, onActivate: @escaping @Sendable () -> Void) {
+        self.manifest = manifest
+        self.onActivate = onActivate
+    }
+
+    func activate(context: PluginContext) async throws {
+        _ = context
+        onActivate()
+    }
+
+    func deactivate() async {}
 }

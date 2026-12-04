@@ -291,9 +291,15 @@ public enum WeaveWeftCatalog {
         searchQuery: String,
         mistEnabled: Bool,
         isSearchActive: Bool = false,
+        selectedBoardID: UUID? = nil,
         maxLooseCount: Int = 24
     ) -> (items: [WeaveAsset], pinnedCount: Int) {
-        let visible = assets.filter { !hiddenIDs.contains($0.id) }
+        let unhidden = assets.filter { !hiddenIDs.contains($0.id) }
+        let visible: [WeaveAsset] = if !mistEnabled, let boardID = selectedBoardID {
+            unhidden.filter { $0.boardIDs.contains(boardID) }
+        } else {
+            unhidden
+        }
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         if isSearchActive || !trimmed.isEmpty {
@@ -309,6 +315,7 @@ public enum WeaveWeftCatalog {
                     asset.defaultSearchableText,
                     asset.readableText ?? "",
                     asset.ocrText ?? "",
+                    asset.detectedQRPayloads.joined(separator: "\n"),
                     asset.sourceBundleID ?? ""
                 ].joined(separator: "\n")
                 if haystack.lowercased().contains(trimmed) {
@@ -316,12 +323,17 @@ public enum WeaveWeftCatalog {
                 }
                 return ClipboardPinyinHelper.matchesPinyin(query: trimmed, in: haystack)
             }
-            let newestFirst = matches.sorted { left, right in
+            let ranked = matches.sorted { left, right in
+                if !mistEnabled && !trimmed.isEmpty {
+                    let lRank = aliasRank(for: left, needle: trimmed)
+                    let rRank = aliasRank(for: right, needle: trimmed)
+                    if lRank != rRank { return lRank < rRank }
+                }
                 if left.updatedAt != right.updatedAt { return left.updatedAt > right.updatedAt }
                 return left.id.uuidString < right.id.uuidString
             }
-            // Keep the most recent matches, with the latest card on the right.
-            return (Array(newestFirst.prefix(16).reversed()), 0)
+            // Keep the most relevant/recent matches, with rank #1 card on the right.
+            return (Array(ranked.prefix(16).reversed()), 0)
         }
 
         let pinned = visible
@@ -333,6 +345,14 @@ public enum WeaveWeftCatalog {
             .prefix(maxLooseCount)
             .reversed()
         return (pinned + Array(loose), pinned.count)
+    }
+
+    private static func aliasRank(for asset: WeaveAsset, needle: String) -> Int {
+        guard let alias = asset.customAlias?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !alias.isEmpty else { return 2 }
+        if alias == needle { return 0 }
+        if alias.hasPrefix(needle) { return 1 }
+        return 2
     }
 }
 

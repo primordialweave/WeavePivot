@@ -1,25 +1,38 @@
 import Darwin
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
-/// Review summary presented to the user before installing or upgrading a local `.weaveplugin` bundle (`ADR-022`).
+/// Review summary presented to the user before installing or upgrading a local `.weaveplugin` bundle (`ADR-022`, `ADR-026`).
 public struct ExternalPluginInstallReview: Sendable, Equatable {
     public let validationReport: PluginPackageValidationReport
     public let capabilityDiff: PluginCapabilityDiff?
     public let appexInspection: ExtensionKitBundleInspection?
     public let isUpgrade: Bool
+    public let bundleDigestSHA256: String?
+    public let catalogMatch: PluginBundleCatalogMatch?
 
-    public var canInstall: Bool { validationReport.isValid && validationReport.manifest != nil }
+    public var canInstall: Bool {
+        validationReport.isValid
+            && validationReport.manifest != nil
+            && catalogMatch?.isDigestMismatch != true
+    }
 
     public init(
         validationReport: PluginPackageValidationReport,
         capabilityDiff: PluginCapabilityDiff?,
         appexInspection: ExtensionKitBundleInspection?,
-        isUpgrade: Bool
+        isUpgrade: Bool,
+        bundleDigestSHA256: String? = nil,
+        catalogMatch: PluginBundleCatalogMatch? = nil
     ) {
         self.validationReport = validationReport
         self.capabilityDiff = capabilityDiff
         self.appexInspection = appexInspection
         self.isUpgrade = isUpgrade
+        self.bundleDigestSHA256 = bundleDigestSHA256
+        self.catalogMatch = catalogMatch
     }
 }
 
@@ -50,6 +63,7 @@ public struct InstalledExternalPluginRecord: Codable, Sendable, Equatable, Ident
 public enum ExternalPluginInstallError: Error, Equatable, Sendable {
     case validationFailed([PluginPackageIssue])
     case capabilityApprovalRequired(PluginCapabilityDiff)
+    case catalogIntegrityMismatch(expected: String, actual: String)
     case copyFailed(String)
     case loadFailed(String)
     case notInstalled(String)
@@ -67,18 +81,27 @@ public actor ExternalPluginManager {
     private let registry: PluginRegistry
     private let settingsStore: PluginSettingsStore
     private let dataStore: PluginDataStore
+    private let secretStore: PluginSecretStore?
+    private let networkGateway: PluginNetworkGateway?
+    private let catalogStore: PluginCatalogStore?
     private var installedRecords: [String: InstalledExternalPluginRecord] = [:]
 
     public init(
         mode: Mode,
         registry: PluginRegistry,
         settingsStore: PluginSettingsStore,
-        dataStore: PluginDataStore
+        dataStore: PluginDataStore,
+        secretStore: PluginSecretStore? = nil,
+        networkGateway: PluginNetworkGateway? = nil,
+        catalogStore: PluginCatalogStore? = nil
     ) {
         self.mode = mode
         self.registry = registry
         self.settingsStore = settingsStore
         self.dataStore = dataStore
+        self.secretStore = secretStore
+        self.networkGateway = networkGateway
+        self.catalogStore = catalogStore
     }
 
     public static func defaultDirectoryURL() -> URL {
@@ -118,11 +141,22 @@ public actor ExternalPluginManager {
         let appexInspection: ExtensionKitBundleInspection? = manifest.tier == .extensionKit
             ? (try? ExtensionKitBundleInspector.inspect(bundleURL: bundleURL))
             : nil
+        let catalogMatch: PluginBundleCatalogMatch?
+        let digest: String?
+        if let catalogStore {
+            catalogMatch = try? await catalogStore.matchBundle(at: bundleURL, pluginID: manifest.id, version: manifest.version)
+            digest = catalogMatch?.digestSHA256 ?? (try? PluginBundleDigest.computeSHA256(bundleURL: bundleURL))
+        } else {
+            digest = try? PluginBundleDigest.computeSHA256(bundleURL: bundleURL)
+            catalogMatch = digest.map { .unlisted(digest: $0) }
+        }
         return ExternalPluginInstallReview(
             validationReport: report,
             capabilityDiff: diff,
             appexInspection: appexInspection,
-            isUpgrade: existingSnapshot != nil
+            isUpgrade: existingSnapshot != nil,
+            bundleDigestSHA256: digest,
+            catalogMatch: catalogMatch
         )
     }
 
@@ -136,6 +170,9 @@ public actor ExternalPluginManager {
         disabledPluginIDs: Set<String> = []
     ) async throws -> InstalledExternalPluginRecord {
         let review = await reviewBundle(at: sourceURL)
+        if case .digestMismatch(_, _, let expected, let actual) = review.catalogMatch {
+            throw ExternalPluginInstallError.catalogIntegrityMismatch(expected: expected, actual: actual)
+        }
         guard review.canInstall, let manifest = review.validationReport.manifest else {
             throw ExternalPluginInstallError.validationFailed(review.validationReport.issues)
         }
@@ -147,7 +184,35 @@ public actor ExternalPluginManager {
         guard previous?.manifest.tier != .builtInCore else {
             throw PluginRegistryError.duplicatePluginID(manifest.id)
         }
-        let targetURL = try copyIntoManagedDirectory(sourceURL: sourceURL, pluginID: manifest.id)
+
+        // Stage into a private `0o700` directory, re-validate + re-verify SHA-256 digest on the staged copy,
+        // and swap atomically with rollback if instantiation or registration fails (`P1-6`).
+        let staged = try await stageAndReverifyBundle(
+            sourceURL: sourceURL,
+            expectedManifest: manifest,
+            expectedDigest: review.bundleDigestSHA256
+        )
+        defer {
+            if let stagingParent = staged.stagingParent {
+                try? FileManager.default.removeItem(at: stagingParent)
+            }
+        }
+
+        let (targetURL, backupURL) = try promoteStagedBundle(staged.bundleURL, pluginID: manifest.id)
+        var succeeded = false
+        defer {
+            if let backupURL {
+                if succeeded {
+                    try? FileManager.default.removeItem(at: backupURL)
+                } else {
+                    try? FileManager.default.removeItem(at: targetURL)
+                    try? FileManager.default.moveItem(at: backupURL, to: targetURL)
+                }
+            } else if !succeeded, case .persistent = mode {
+                try? FileManager.default.removeItem(at: targetURL)
+            }
+        }
+
         let plugin = try await instantiatePlugin(at: targetURL, manifest: manifest)
         if previous != nil {
             try? await registry.unregister(id: manifest.id)
@@ -167,6 +232,7 @@ public actor ExternalPluginManager {
             } catch PluginRegistryError.blockedBySafeMode { }
         }
 
+        succeeded = true
         let record = InstalledExternalPluginRecord(
             pluginID: manifest.id,
             tier: manifest.tier,
@@ -198,7 +264,8 @@ public actor ExternalPluginManager {
         } catch {
             return ["managed_root": String(describing: error)]
         }
-        for name in contents.sorted() where name.hasSuffix(".\(PluginPackageValidator.bundleExtension)") {
+        for name in contents.sorted()
+            where !name.hasPrefix(".") && name.hasSuffix(".\(PluginPackageValidator.bundleExtension)") {
             let bundleURL = rootDir.appendingPathComponent(name, isDirectory: true)
             let review = await reviewBundle(at: bundleURL)
             guard review.canInstall, let manifest = review.validationReport.manifest else {
@@ -269,16 +336,97 @@ public actor ExternalPluginManager {
         }
         try settingsStore.removeAll(for: id)
         try await dataStore.removeAllData(for: id)
+        if let secretStore {
+            try await secretStore.removeAllSecrets(for: id)
+        }
+        if let networkGateway {
+            await networkGateway.removeState(for: id)
+        }
         if let managedRootFD, let managedBundleName {
             try Self.removeManagedDirectory(named: managedBundleName, parentFD: managedRootFD)
         }
         installedRecords.removeValue(forKey: id)
     }
 
-    private func copyIntoManagedDirectory(sourceURL: URL, pluginID: String) throws -> URL {
+    private func stageAndReverifyBundle(
+        sourceURL: URL,
+        expectedManifest: PluginManifest,
+        expectedDigest: String?
+    ) async throws -> (bundleURL: URL, stagingParent: URL?) {
         switch mode {
         case .ephemeral:
-            return sourceURL
+            // Even in ephemeral mode, re-verify digest if computed so source tampering between review and load fails.
+            if let expectedDigest {
+                let currentDigest = try? PluginBundleDigest.computeSHA256(bundleURL: sourceURL)
+                if currentDigest != expectedDigest {
+                    throw ExternalPluginInstallError.catalogIntegrityMismatch(
+                        expected: expectedDigest,
+                        actual: currentDigest ?? "unreadable"
+                    )
+                }
+            }
+            return (sourceURL, nil)
+
+        case .persistent(let rootDir):
+            let fm = FileManager.default
+            let stagingParent: URL
+            let stagedBundleURL: URL
+            do {
+                guard let safeRoot = try resolvedManagedRoot(rootURL: rootDir, createIfMissing: true) else {
+                    throw ExternalPluginInstallError.loadFailed("managed_plugin_root_unavailable")
+                }
+                stagingParent = safeRoot.appendingPathComponent(".staging-\(UUID().uuidString)", isDirectory: true)
+                try fm.createDirectory(
+                    at: stagingParent,
+                    withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o700]
+                )
+                let sanitized = PluginDataStore.sanitizedDirectoryName(for: expectedManifest.id)
+                stagedBundleURL = stagingParent.appendingPathComponent(
+                    "\(sanitized).\(PluginPackageValidator.bundleExtension)",
+                    isDirectory: true
+                )
+                try fm.copyItem(at: sourceURL, to: stagedBundleURL)
+            } catch let err as ExternalPluginInstallError {
+                throw err
+            } catch {
+                throw ExternalPluginInstallError.copyFailed(error.localizedDescription)
+            }
+
+            // Re-validate the private staged copy to eliminate TOCTOU swap between review and install (`P1-6`).
+            let allowed = await registry.allowedCapabilitiesByTier
+            let stagedReport = PluginPackageValidator.validate(
+                bundleURL: stagedBundleURL,
+                currentKernelVersion: registry.kernelVersion,
+                allowedCapabilitiesByTier: allowed
+            )
+            guard stagedReport.isValid, let stagedManifest = stagedReport.manifest else {
+                try? fm.removeItem(at: stagingParent)
+                throw ExternalPluginInstallError.validationFailed(stagedReport.issues)
+            }
+            guard stagedManifest == expectedManifest else {
+                try? fm.removeItem(at: stagingParent)
+                throw ExternalPluginInstallError.loadFailed("manifest_changed_since_review")
+            }
+            if let expectedDigest {
+                let stagedDigest = try? PluginBundleDigest.computeSHA256(bundleURL: stagedBundleURL)
+                guard stagedDigest == expectedDigest else {
+                    try? fm.removeItem(at: stagingParent)
+                    throw ExternalPluginInstallError.catalogIntegrityMismatch(
+                        expected: expectedDigest,
+                        actual: stagedDigest ?? "unreadable"
+                    )
+                }
+            }
+            return (stagedBundleURL, stagingParent)
+        }
+    }
+
+    private func promoteStagedBundle(_ stagedBundleURL: URL, pluginID: String) throws -> (targetURL: URL, backupURL: URL?) {
+        switch mode {
+        case .ephemeral:
+            return (stagedBundleURL, nil)
+
         case .persistent(let rootDir):
             let fm = FileManager.default
             do {
@@ -286,12 +434,30 @@ public actor ExternalPluginManager {
                     throw ExternalPluginInstallError.loadFailed("managed_plugin_root_unavailable")
                 }
                 let sanitized = PluginDataStore.sanitizedDirectoryName(for: pluginID)
-                let destination = safeRoot.appendingPathComponent("\(sanitized).\(PluginPackageValidator.bundleExtension)", isDirectory: true)
+                let destination = safeRoot.appendingPathComponent(
+                    "\(sanitized).\(PluginPackageValidator.bundleExtension)",
+                    isDirectory: true
+                )
+                var backupURL: URL?
                 if fm.fileExists(atPath: destination.path) {
-                    try fm.removeItem(at: destination)
+                    let backup = safeRoot.appendingPathComponent(
+                        ".backup-\(sanitized)-\(UUID().uuidString).\(PluginPackageValidator.bundleExtension)",
+                        isDirectory: true
+                    )
+                    try fm.moveItem(at: destination, to: backup)
+                    backupURL = backup
                 }
-                try fm.copyItem(at: sourceURL, to: destination)
-                return destination
+                do {
+                    try fm.moveItem(at: stagedBundleURL, to: destination)
+                } catch {
+                    if let backupURL {
+                        try? fm.moveItem(at: backupURL, to: destination)
+                    }
+                    throw error
+                }
+                return (destination, backupURL)
+            } catch let err as ExternalPluginInstallError {
+                throw err
             } catch {
                 throw ExternalPluginInstallError.copyFailed(error.localizedDescription)
             }

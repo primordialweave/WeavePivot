@@ -1,17 +1,8 @@
 import Foundation
 import SwiftUI
-
-/// SIG-06 ("Celadon Mist Shield"): fixed-length privacy mask that never leaks character counts.
-public enum MistShieldMask {
-    public static let fixedPlaceholder = "••••  ••••  ••••"
-    public static let fixedSlotCount = 12
-
-    /// Always returns the exact same placeholder string regardless of `rawText` length or contents.
-    public static func maskedSummary(for rawText: String) -> String {
-        _ = rawText
-        return fixedPlaceholder
-    }
-}
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 public struct AssetTileModel: Identifiable, Equatable, Sendable {
     public let id: UUID
@@ -490,7 +481,7 @@ public struct AssetTile: View {
 
     private var detectedColorSwatch: Color? {
         guard model.kind == .text, !model.mistEnabled || isHovering,
-              case .hexColor(_, let rgba) = AssetContextDetector.detect(in: model.summary) else {
+              let (_, rgba) = WeaveRGBA.parseColor(model.summary) else {
             return nil
         }
         return rgba.swiftUIColor

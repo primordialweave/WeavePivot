@@ -2,6 +2,9 @@ import Foundation
 import Darwin
 import os
 import SQLite3
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 public struct SourceAppCount: Sendable, Equatable, Identifiable {
     public let bundleID: String
@@ -23,6 +26,23 @@ public struct AssetScopeSummary: Sendable, Equatable {
         self.totalCount = totalCount
         self.pinnedCount = pinnedCount
         self.countsByKind = countsByKind
+    }
+}
+
+/// Aggregated smart-group counts computed in SQL without deserializing full asset rows (`CLP-P0-02`).
+public struct AssetSmartGroupCounts: Sendable, Equatable {
+    public let today: Int
+    public let code: Int
+    public let color: Int
+    public let link: Int
+    public let email: Int
+
+    public init(today: Int = 0, code: Int = 0, color: Int = 0, link: Int = 0, email: Int = 0) {
+        self.today = today
+        self.code = code
+        self.color = color
+        self.link = link
+        self.email = email
     }
 }
 
@@ -83,61 +103,6 @@ public enum SQLiteRepositoryError: Error, Equatable, Sendable {
 
 private let sqliteTransientDestructor = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-extension WeaveAsset {
-    /// Returns the user-assigned alias when present, falling back to `defaultDisplayTitle` (`CLP-20`).
-    public var preferredDisplayTitle: String {
-        if let customAlias, !customAlias.isEmpty {
-            return customAlias
-        }
-        return defaultDisplayTitle
-    }
-
-    /// Concise single-line display summary derived from `payloadLocation` and companion `plainText`.
-    public var defaultDisplayTitle: String {
-        switch payloadLocation {
-        case .inlineText(let text):
-            return Self.conciseDisplayTitle(from: text, fallback: kind.rawValue)
-        case .managedBlob(_, let fileExtension):
-            if kind == .text, let plainText, !plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return Self.conciseDisplayTitle(from: plainText, fallback: "\(kind.rawValue.uppercased()) (\(fileExtension))")
-            }
-            return "\(kind.rawValue.uppercased()) (\(fileExtension))"
-        case .externalReference(_, let lastKnownPath):
-            let name = URL(fileURLWithPath: lastKnownPath).lastPathComponent
-            return name.isEmpty ? lastKnownPath : name
-        }
-    }
-
-    public var defaultSearchableText: String {
-        let base: String = {
-            switch payloadLocation {
-            case .inlineText(let text):
-                return String(text.prefix(65_536))
-            case .managedBlob(let blobID, let fileExtension):
-                if let plainText, !plainText.isEmpty {
-                    if kind == .image {
-                        return "\(kind.rawValue) \(fileExtension) \(String(plainText.prefix(65_536)))"
-                    }
-                    return String(plainText.prefix(65_536))
-                }
-                return "\(kind.rawValue) \(fileExtension) \(blobID.uuidString)"
-            case .externalReference(_, let lastKnownPath):
-                return lastKnownPath
-            }
-        }()
-        let meta = ([customAlias].compactMap { $0 } + tags).joined(separator: " ")
-        return meta.isEmpty ? base : "\(meta)\n\(base)"
-    }
-
-    private static func conciseDisplayTitle(from text: String, fallback: String) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return fallback }
-        let firstLine = trimmed.split(whereSeparator: \.isNewline).first.map(String.init) ?? trimmed
-        if firstLine.count <= 96 { return firstLine }
-        return String(firstLine.prefix(96))
-    }
-}
-
 /// Native macOS `libsqlite3` + FTS5 local storage repository (ADR-020).
 /// Supports `.persistent` (WAL + Foreign Keys) and zero-disk `.memoryOnly` (`:memory:`),
 /// while coordinating with `ManagedBlobStore` and never touching external user files.
@@ -166,20 +131,27 @@ public actor SQLiteAssetRepository: AssetRepository {
         }
     }
 
-    public static let currentSchemaVersion: Int32 = 3
+    public static let currentSchemaVersion: Int32 = 5
 
-    public let mode: Mode
-    public let blobStore: ManagedBlobStore
+    public nonisolated let mode: Mode
+    public nonisolated let blobStore: ManagedBlobStore
     private let connection: ConnectionBox
     private var managedPublishesInFlight = 0
     private var blobReconciliation: Task<Int, Error>?
     private var clipboardBlobsPendingRemoval: [UUID: String] = [:]
 
-    struct ManagedAssetDraft: Sendable {
-        let asset: WeaveAsset
-        let title: String
-        let searchText: String
-        let blobData: Data?
+    public struct ManagedAssetDraft: Sendable {
+        public let asset: WeaveAsset
+        public let title: String
+        public let searchText: String
+        public let blobData: Data?
+
+        public init(asset: WeaveAsset, title: String, searchText: String, blobData: Data?) {
+            self.asset = asset
+            self.title = title
+            self.searchText = searchText
+            self.blobData = blobData
+        }
     }
 
     public init(mode: Mode, blobStore: ManagedBlobStore) throws {
@@ -265,6 +237,11 @@ public actor SQLiteAssetRepository: AssetRepository {
         try await blobStore.readBlob(id: id, fileExtension: fileExtension)
     }
 
+    /// Returns a POSIX-verified on-disk URL for a persistent managed blob (always `nil` in `.memoryOnly` mode).
+    public func managedBlobURL(id: UUID, fileExtension: String) async -> URL? {
+        await blobStore.existingBlobURL(id: id, fileExtension: fileExtension)
+    }
+
     @discardableResult
     public func upsert(_ asset: WeaveAsset) async throws -> WeaveAsset {
         try await upsert(asset, title: asset.defaultDisplayTitle, searchText: asset.defaultSearchableText)
@@ -290,7 +267,7 @@ public actor SQLiteAssetRepository: AssetRepository {
 
     /// Publishes staged assets and their managed payloads in one SQLite transaction.
     /// No existing row or payload is removed if preparing or publishing the batch fails.
-    func publishManagedAssets(_ drafts: [ManagedAssetDraft]) async throws -> [WeaveAsset] {
+    public func publishManagedAssets(_ drafts: [ManagedAssetDraft]) async throws -> [WeaveAsset] {
         guard !drafts.isEmpty else { return [] }
         managedPublishesInFlight += 1
         defer { managedPublishesInFlight -= 1 }
@@ -374,6 +351,15 @@ public actor SQLiteAssetRepository: AssetRepository {
             if !asset.tags.isEmpty {
                 merged.tags = WeaveAsset.normalizedTags(merged.tags + asset.tags)
             }
+            if !asset.bundledFilePaths.isEmpty {
+                merged.bundledFilePaths = asset.bundledFilePaths
+            }
+            if !asset.detectedQRPayloads.isEmpty {
+                merged.detectedQRPayloads = WeaveAsset.normalizedQRPayloads(merged.detectedQRPayloads + asset.detectedQRPayloads)
+            }
+            if !asset.boardIDs.isEmpty {
+                merged.boardIDs = WeaveAsset.normalizedBoardIDs(merged.boardIDs + asset.boardIDs)
+            }
             let mergedMask = Self.encodeScopes(merged.scopes)
             let persistedInlineText: String? = {
                 switch merged.payloadLocation {
@@ -389,10 +375,12 @@ public actor SQLiteAssetRepository: AssetRepository {
                 fallbackTitle: preservedTitle ?? title,
                 supplementalSearchText: [preservedTitle, searchText].compactMap { $0 }.joined(separator: "\n")
             )
+            let smartGroupMask = AssetSmartGroupMask.compute(for: merged)
+            let pinyinSearch = Self.computePinyinSearch(title: effectiveTitle, searchText: effectiveSearchText)
 
             let updateSQL = """
                 UPDATE assets
-                SET scopes_mask = ?, source_bundle_id = ?, is_pinned = ?, updated_at = ?, title = ?, search_text = ?, inline_text = ?, custom_alias = ?, tags_json = ?
+                SET scopes_mask = ?, source_bundle_id = ?, is_pinned = ?, updated_at = ?, title = ?, search_text = ?, inline_text = ?, custom_alias = ?, tags_json = ?, bundled_file_paths_json = ?, qr_payloads_json = ?, smart_group_mask = ?, pinyin_search = ?, board_ids_json = ?
                 WHERE id = ?;
                 """
             let stmt = try prepare(updateSQL, on: db)
@@ -406,20 +394,28 @@ public actor SQLiteAssetRepository: AssetRepository {
             bindOptionalText(persistedInlineText, at: 7, in: stmt)
             bindOptionalText(merged.customAlias, at: 8, in: stmt)
             bindOptionalText(Self.encodeTagsJSON(merged.tags), at: 9, in: stmt)
-            bindText(merged.id.uuidString, at: 10, in: stmt)
+            bindOptionalText(Self.encodeStringListJSON(merged.bundledFilePaths), at: 10, in: stmt)
+            bindOptionalText(Self.encodeStringListJSON(merged.detectedQRPayloads), at: 11, in: stmt)
+            bindInt64(Int64(smartGroupMask), at: 12, in: stmt)
+            bindOptionalText(pinyinSearch, at: 13, in: stmt)
+            bindOptionalText(Self.encodeUUIDListJSON(merged.boardIDs), at: 14, in: stmt)
+            bindText(merged.id.uuidString, at: 15, in: stmt)
             try stepDone(stmt, on: db)
 
-            try upsertFTSEntry(id: merged.id, title: effectiveTitle, searchText: effectiveSearchText, on: db)
+            try upsertFTSEntry(id: merged.id, title: effectiveTitle, searchText: effectiveSearchText, pinyinSearch: pinyinSearch, on: db)
             return merged
         }
+
+        let smartGroupMask = AssetSmartGroupMask.compute(for: asset)
+        let pinyinSearch = Self.computePinyinSearch(title: title, searchText: searchText)
 
         let insertSQL = """
             INSERT INTO assets (
                 id, kind, scopes_mask, storage_kind, inline_text, blob_id, blob_ext,
                 bookmark_data, last_known_path, title, search_text, content_fingerprint,
                 source_bundle_id, is_pinned, source_availability, byte_count, created_at, updated_at,
-                custom_alias, tags_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                custom_alias, tags_json, bundled_file_paths_json, qr_payloads_json, smart_group_mask, pinyin_search, board_ids_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """
         let stmt = try prepare(insertSQL, on: db)
         defer { sqlite3_finalize(stmt) }
@@ -461,13 +457,18 @@ public actor SQLiteAssetRepository: AssetRepository {
         bindDouble(asset.updatedAt.timeIntervalSince1970, at: 18, in: stmt)
         bindOptionalText(asset.customAlias, at: 19, in: stmt)
         bindOptionalText(Self.encodeTagsJSON(asset.tags), at: 20, in: stmt)
+        bindOptionalText(Self.encodeStringListJSON(asset.bundledFilePaths), at: 21, in: stmt)
+        bindOptionalText(Self.encodeStringListJSON(asset.detectedQRPayloads), at: 22, in: stmt)
+        bindInt64(Int64(smartGroupMask), at: 23, in: stmt)
+        bindOptionalText(pinyinSearch, at: 24, in: stmt)
+        bindOptionalText(Self.encodeUUIDListJSON(asset.boardIDs), at: 25, in: stmt)
         try stepDone(stmt, on: db)
 
-        try upsertFTSEntry(id: asset.id, title: title, searchText: searchText, on: db)
+        try upsertFTSEntry(id: asset.id, title: title, searchText: searchText, pinyinSearch: pinyinSearch, on: db)
         return asset
     }
 
-    func asset(id: UUID, in scope: RetentionScope? = nil) throws -> WeaveAsset? {
+    public func asset(id: UUID, in scope: RetentionScope? = nil) throws -> WeaveAsset? {
         guard let asset = try fetchByID(id, on: openHandle()),
               scope.map(asset.scopes.contains) ?? true else {
             return nil
@@ -491,6 +492,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         enum BindValue {
             case text(String)
             case int(Int64)
+            case double(Double)
         }
         var bindings: [BindValue] = []
 
@@ -516,22 +518,53 @@ public actor SQLiteAssetRepository: AssetRepository {
             clauses.append("instr(a.content_fingerprint, ?) = 1")
             bindings.append(.text(prefix))
         }
+        if let smartBit = filter.smartGroupBit, smartBit != 0 {
+            clauses.append("(a.smart_group_mask & ?) != 0")
+            bindings.append(.int(Int64(smartBit)))
+        }
+        if let updatedSince = filter.updatedSince {
+            clauses.append("a.updated_at >= ?")
+            bindings.append(.double(updatedSince.timeIntervalSince1970))
+        }
+        if let tag = filter.tag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty {
+            clauses.append("a.tags_json IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(a.tags_json) WHERE LOWER(value) = LOWER(?))")
+            bindings.append(.text(tag))
+        }
+        if let boardID = filter.boardID {
+            clauses.append("a.board_ids_json IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(a.board_ids_json) WHERE LOWER(value) = LOWER(?))")
+            bindings.append(.text(boardID.uuidString))
+        }
 
         let trimmedQuery = filter.searchText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !trimmedQuery.isEmpty {
             let escapedLike = "%" + Self.escapeLike(trimmedQuery) + "%"
-            if let ftsQuery = Self.buildFTSMatchExpression(for: trimmedQuery) {
-                if Self.isPureASCIITokenQuery(trimmedQuery) {
-                    clauses.append("a.id IN (SELECT asset_id FROM assets_fts WHERE assets_fts MATCH ?)")
-                    bindings.append(.text(ftsQuery))
-                } else {
-                    clauses.append("(a.id IN (SELECT asset_id FROM assets_fts WHERE assets_fts MATCH ?) OR LOWER(a.title) LIKE LOWER(?) ESCAPE '\\' OR LOWER(a.search_text) LIKE LOWER(?) ESCAPE '\\')")
-                    bindings.append(.text(ftsQuery))
-                    bindings.append(.text(escapedLike))
-                    bindings.append(.text(escapedLike))
-                }
+            if Self.isPureASCIITokenQuery(trimmedQuery),
+               let ftsQuery = Self.buildFTSMatchExpression(for: trimmedQuery) {
+                clauses.append("a.id IN (SELECT asset_id FROM assets_fts WHERE assets_fts MATCH ?)")
+                bindings.append(.text(ftsQuery))
+            } else if Self.isPureTokenOrWhitespaceQuery(trimmedQuery),
+                      let ftsQuery = Self.buildFTSMatchExpression(for: trimmedQuery) {
+                clauses.append(
+                    """
+                    (a.id IN (SELECT asset_id FROM assets_fts WHERE assets_fts MATCH ?)
+                     OR LOWER(a.title) LIKE LOWER(?) ESCAPE '\\'
+                     OR LOWER(a.search_text) LIKE LOWER(?) ESCAPE '\\')
+                    """
+                )
+                bindings.append(.text(ftsQuery))
+                bindings.append(.text(escapedLike))
+                bindings.append(.text(escapedLike))
             } else {
-                clauses.append("(LOWER(a.title) LIKE LOWER(?) ESCAPE '\\' OR LOWER(a.search_text) LIKE LOWER(?) ESCAPE '\\')")
+                clauses.append(
+                    """
+                    (LOWER(a.title) LIKE LOWER(?) ESCAPE '\\'
+                     OR LOWER(a.search_text) LIKE LOWER(?) ESCAPE '\\'
+                     OR (a.pinyin_search IS NOT NULL AND LOWER(a.pinyin_search) LIKE LOWER(?) ESCAPE '\\')
+                     OR (a.source_bundle_id IS NOT NULL AND LOWER(a.source_bundle_id) LIKE LOWER(?) ESCAPE '\\'))
+                    """
+                )
+                bindings.append(.text(escapedLike))
+                bindings.append(.text(escapedLike))
                 bindings.append(.text(escapedLike))
                 bindings.append(.text(escapedLike))
             }
@@ -543,7 +576,7 @@ public actor SQLiteAssetRepository: AssetRepository {
             SELECT a.id, a.kind, a.scopes_mask, a.storage_kind, a.inline_text, a.blob_id, a.blob_ext,
                    a.bookmark_data, a.last_known_path, a.content_fingerprint, a.source_bundle_id,
                    a.is_pinned, a.source_availability, a.byte_count, a.created_at, a.updated_at,
-                   a.custom_alias, a.tags_json
+                   a.custom_alias, a.tags_json, a.bundled_file_paths_json, a.qr_payloads_json, a.board_ids_json
             FROM assets a
             \(whereClause)
             ORDER BY a.is_pinned DESC, a.updated_at DESC, a.id
@@ -558,6 +591,7 @@ public actor SQLiteAssetRepository: AssetRepository {
             switch value {
             case .text(let s): bindText(s, at: paramIndex, in: stmt)
             case .int(let n): bindInt64(n, at: paramIndex, in: stmt)
+            case .double(let d): bindDouble(d, at: paramIndex, in: stmt)
             }
             paramIndex += 1
         }
@@ -577,6 +611,26 @@ public actor SQLiteAssetRepository: AssetRepository {
             }
         }
         return results
+    }
+
+    /// Updates `updated_at` on an existing asset to bump it to the top of recency (`CLP-P0-03`).
+    @discardableResult
+    public func touchUpdatedAt(id: UUID, now: Date = Date()) async throws -> WeaveAsset? {
+        let db = try openHandle()
+        try execute("BEGIN IMMEDIATE;", on: db)
+        do {
+            let stmt = try prepare("UPDATE assets SET updated_at = ? WHERE id = ?;", on: db)
+            defer { sqlite3_finalize(stmt) }
+            bindDouble(now.timeIntervalSince1970, at: 1, in: stmt)
+            bindText(id.uuidString, at: 2, in: stmt)
+            try stepDone(stmt, on: db)
+            let updated = try fetchByID(id, on: db)
+            try execute("COMMIT;", on: db)
+            return updated
+        } catch {
+            try? execute("ROLLBACK;", on: db)
+            throw error
+        }
     }
 
     public func setPinned(id: UUID, pinned: Bool) async throws -> WeaveAsset? {
@@ -663,6 +717,8 @@ public actor SQLiteAssetRepository: AssetRepository {
             existing.plainText = nil
             existing.sourceAvailability = availability
             let (title, searchText) = Self.indexedFields(for: existing)
+            let smartGroupMask = AssetSmartGroupMask.compute(for: existing)
+            let pinyinSearch = Self.computePinyinSearch(title: title, searchText: searchText)
             let stmt = try prepare(
                 """
                 UPDATE assets
@@ -674,6 +730,8 @@ public actor SQLiteAssetRepository: AssetRepository {
                     last_known_path = ?,
                     title = ?,
                     search_text = ?,
+                    smart_group_mask = ?,
+                    pinyin_search = ?,
                     source_availability = ?,
                     updated_at = ?
                 WHERE id = ?;
@@ -685,11 +743,13 @@ public actor SQLiteAssetRepository: AssetRepository {
             bindText(lastKnownPath, at: 2, in: stmt)
             bindText(title, at: 3, in: stmt)
             bindText(searchText, at: 4, in: stmt)
-            bindText(availability.rawValue, at: 5, in: stmt)
-            bindDouble(Date().timeIntervalSince1970, at: 6, in: stmt)
-            bindText(id.uuidString, at: 7, in: stmt)
+            bindInt64(Int64(smartGroupMask), at: 5, in: stmt)
+            bindOptionalText(pinyinSearch, at: 6, in: stmt)
+            bindText(availability.rawValue, at: 7, in: stmt)
+            bindDouble(Date().timeIntervalSince1970, at: 8, in: stmt)
+            bindText(id.uuidString, at: 9, in: stmt)
             try stepDone(stmt, on: db)
-            try upsertFTSEntry(id: id, title: title, searchText: searchText, on: db)
+            try upsertFTSEntry(id: id, title: title, searchText: searchText, pinyinSearch: pinyinSearch, on: db)
             let updated = try fetchByID(id, on: db)
             try execute("COMMIT;", on: db)
             return updated
@@ -937,8 +997,32 @@ public actor SQLiteAssetRepository: AssetRepository {
     public func enforceRetentionReturningRemoved(settings: UserSettings, now: Date = Date()) async throws -> [WeaveAsset] {
         let candidates = try clipboardRetentionCandidates(settings: settings, now: now)
         return try await removeAssets(ids: Set(candidates.keys), from: .clipboardHistory) { asset in
-            !asset.isPinned && asset.scopes == [.clipboardHistory] && candidates[asset.id] == asset.updatedAt
+            !asset.isPinned && asset.boardIDs.isEmpty && asset.scopes == [.clipboardHistory] && candidates[asset.id] == asset.updatedAt
         }
+    }
+
+    /// Returns the earliest `updatedAt` among unpinned, unboarded clipboard-history-only items, or `nil` when none exist.
+    public func earliestUnpinnedClipboardDate() throws -> Date? {
+        let db = try openHandle()
+        let statement = try prepare(
+            """
+            SELECT MIN(updated_at)
+            FROM assets
+            WHERE scopes_mask = ? AND is_pinned = 0 AND (board_ids_json IS NULL OR board_ids_json = '[]');
+            """,
+            on: db
+        )
+        defer { sqlite3_finalize(statement) }
+        bindInt64(Int64(Self.scopeBit(for: .clipboardHistory)), at: 1, in: statement)
+        let result = sqlite3_step(statement)
+        guard result == SQLITE_ROW else {
+            if result == SQLITE_DONE { return nil }
+            throw SQLiteRepositoryError.executionFailed(result, Self.lastErrorMessage(db))
+        }
+        guard sqlite3_column_type(statement, 0) != SQLITE_NULL else {
+            return nil
+        }
+        return Date(timeIntervalSince1970: sqlite3_column_double(statement, 0))
     }
 
     func clipboardRetentionRemovalCount(settings: UserSettings, now: Date = Date()) throws -> Int {
@@ -946,21 +1030,27 @@ public actor SQLiteAssetRepository: AssetRepository {
     }
 
     private func clipboardRetentionCandidates(settings: UserSettings, now: Date) throws -> [UUID: Date] {
-        var cutoff = now.addingTimeInterval(-Double(max(1, settings.clipboardRetentionDays)) * 86_400).timeIntervalSince1970
+        var cutoff: TimeInterval? = settings.clipboardRetentionDays > 0
+            ? now.addingTimeInterval(-Double(settings.clipboardRetentionDays) * 86_400).timeIntervalSince1970
+            : nil
         if let burnMinutes = settings.ephemeralBurnMinutes, burnMinutes > 0 {
             let burnCutoff = now.addingTimeInterval(-Double(burnMinutes) * 60.0).timeIntervalSince1970
-            cutoff = max(cutoff, burnCutoff)
+            cutoff = cutoff.map { max($0, burnCutoff) } ?? burnCutoff
         }
         let entries = try clipboardRetentionEntries()
         let unpinned = entries.filter { !$0.isPinned }
         var candidatesToEvict: [UUID: Date] = [:]
-        for item in unpinned where item.updatedAt.timeIntervalSince1970 < cutoff {
-            candidatesToEvict[item.id] = item.updatedAt
+        if let cutoff {
+            for item in unpinned where item.updatedAt.timeIntervalSince1970 < cutoff {
+                candidatesToEvict[item.id] = item.updatedAt
+            }
         }
 
         let remainingByRecency = unpinned.filter { candidatesToEvict[$0.id] == nil }
-        for overflow in remainingByRecency.dropFirst(max(0, settings.clipboardMaxItems)) {
-            candidatesToEvict[overflow.id] = overflow.updatedAt
+        if settings.clipboardMaxItems > 0 {
+            for overflow in remainingByRecency.dropFirst(settings.clipboardMaxItems) {
+                candidatesToEvict[overflow.id] = overflow.updatedAt
+            }
         }
 
         // A shared Desk payload remains on disk after history removal, so it belongs to Desk capacity.
@@ -989,7 +1079,9 @@ public actor SQLiteAssetRepository: AssetRepository {
         let db = try openHandle()
         let statement = try prepare(
             """
-            SELECT id, updated_at, is_pinned, CASE WHEN storage_kind = 'blob' THEN byte_count ELSE 0 END
+            SELECT id, updated_at,
+                   CASE WHEN is_pinned != 0 OR (board_ids_json IS NOT NULL AND board_ids_json != '[]') THEN 1 ELSE 0 END,
+                   CASE WHEN storage_kind = 'blob' THEN byte_count ELSE 0 END
             FROM assets
             WHERE scopes_mask = ?
             ORDER BY updated_at DESC, id;
@@ -1064,8 +1156,22 @@ public actor SQLiteAssetRepository: AssetRepository {
     /// Indexes locally recognized Vision OCR text on an image asset for full-text search & quick copy (`CLP-06`).
     @discardableResult
     public func updateImageOCRText(id: UUID, ocrText: String) async throws -> WeaveAsset? {
-        let cleaned = ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return nil }
+        try await updateImageVisionIntelligence(id: id, ocrText: ocrText, qrPayloads: nil)
+    }
+
+    /// Atomically persists Vision OCR text and decoded QR/barcode payloads on an image asset and refreshes `assets_fts` (`CLP-06`, `CLP-P0-04`).
+    @discardableResult
+    public func updateImageVisionIntelligence(
+        id: UUID,
+        ocrText: String?,
+        qrPayloads: [String]?
+    ) async throws -> WeaveAsset? {
+        let cleanedOCR = ocrText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedQR = qrPayloads.map(WeaveAsset.normalizedQRPayloads)
+        let hasOCR = cleanedOCR?.isEmpty == false
+        let hasQR = normalizedQR?.isEmpty == false
+        guard hasOCR || hasQR else { return nil }
+
         let db = try openHandle()
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
@@ -1075,25 +1181,39 @@ public actor SQLiteAssetRepository: AssetRepository {
             }
             let storedTitle = try fetchStoredTitle(id: id, on: db)
             let preservedTitle = Self.preservedDescriptiveTitle(storedTitle: storedTitle, asset: existing)
-            existing.plainText = cleaned
+            if let cleanedOCR, !cleanedOCR.isEmpty {
+                existing.plainText = cleanedOCR
+            }
+            if let normalizedQR, !normalizedQR.isEmpty {
+                existing.detectedQRPayloads = WeaveAsset.normalizedQRPayloads(existing.detectedQRPayloads + normalizedQR)
+            }
             let (title, searchText) = Self.indexedFields(
                 for: existing,
                 fallbackTitle: preservedTitle,
                 supplementalSearchText: preservedTitle
             )
+            let smartGroupMask = AssetSmartGroupMask.compute(for: existing)
+            let pinyinSearch = Self.computePinyinSearch(title: title, searchText: searchText)
 
             let stmt = try prepare(
-                "UPDATE assets SET inline_text = ?, title = ?, search_text = ? WHERE id = ?;",
+                """
+                UPDATE assets
+                SET inline_text = ?, qr_payloads_json = ?, title = ?, search_text = ?, smart_group_mask = ?, pinyin_search = ?
+                WHERE id = ?;
+                """,
                 on: db
             )
             defer { sqlite3_finalize(stmt) }
-            bindText(cleaned, at: 1, in: stmt)
-            bindText(title, at: 2, in: stmt)
-            bindText(searchText, at: 3, in: stmt)
-            bindText(id.uuidString, at: 4, in: stmt)
+            bindOptionalText(existing.plainText, at: 1, in: stmt)
+            bindOptionalText(Self.encodeStringListJSON(existing.detectedQRPayloads), at: 2, in: stmt)
+            bindText(title, at: 3, in: stmt)
+            bindText(searchText, at: 4, in: stmt)
+            bindInt64(Int64(smartGroupMask), at: 5, in: stmt)
+            bindOptionalText(pinyinSearch, at: 6, in: stmt)
+            bindText(id.uuidString, at: 7, in: stmt)
             try stepDone(stmt, on: db)
 
-            try upsertFTSEntry(id: id, title: title, searchText: searchText, on: db)
+            try upsertFTSEntry(id: id, title: title, searchText: searchText, pinyinSearch: pinyinSearch, on: db)
             let updated = try fetchByID(id, on: db)
             try execute("COMMIT;", on: db)
             return updated
@@ -1130,13 +1250,16 @@ public actor SQLiteAssetRepository: AssetRepository {
                 collision.tags = WeaveAsset.normalizedTags(collision.tags + existing.tags)
                 collision.updatedAt = now
                 let (mergedTitle, mergedSearchText) = Self.indexedFields(for: collision)
+                let mergedSmartMask = AssetSmartGroupMask.compute(for: collision)
+                let mergedPinyin = Self.computePinyinSearch(title: mergedTitle, searchText: mergedSearchText)
 
                 do {
                     let stmt = try prepare(
                         """
                         UPDATE assets
                         SET scopes_mask = ?, is_pinned = ?, updated_at = ?,
-                            custom_alias = ?, tags_json = ?, title = ?, search_text = ?
+                            custom_alias = ?, tags_json = ?, title = ?, search_text = ?,
+                            smart_group_mask = ?, pinyin_search = ?
                         WHERE id = ?;
                         """,
                         on: db
@@ -1149,10 +1272,12 @@ public actor SQLiteAssetRepository: AssetRepository {
                     bindOptionalText(Self.encodeTagsJSON(collision.tags), at: 5, in: stmt)
                     bindText(mergedTitle, at: 6, in: stmt)
                     bindText(mergedSearchText, at: 7, in: stmt)
-                    bindText(collision.id.uuidString, at: 8, in: stmt)
+                    bindInt64(Int64(mergedSmartMask), at: 8, in: stmt)
+                    bindOptionalText(mergedPinyin, at: 9, in: stmt)
+                    bindText(collision.id.uuidString, at: 10, in: stmt)
                     try stepDone(stmt, on: db)
                 }
-                try upsertFTSEntry(id: collision.id, title: mergedTitle, searchText: mergedSearchText, on: db)
+                try upsertFTSEntry(id: collision.id, title: mergedTitle, searchText: mergedSearchText, pinyinSearch: mergedPinyin, on: db)
 
                 if case .managedBlob(let blobID, let ext) = existing.payloadLocation {
                     oldBlobToDelete = (blobID, ext)
@@ -1204,6 +1329,8 @@ public actor SQLiteAssetRepository: AssetRepository {
                 tags: existing.tags
             )
             let (title, searchText) = Self.indexedFields(for: updatedAsset)
+            let smartGroupMask = AssetSmartGroupMask.compute(for: updatedAsset)
+            let pinyinSearch = Self.computePinyinSearch(title: title, searchText: searchText)
 
             let stmt = try prepare(
                 """
@@ -1214,6 +1341,8 @@ public actor SQLiteAssetRepository: AssetRepository {
                     blob_ext = NULL,
                     title = ?,
                     search_text = ?,
+                    smart_group_mask = ?,
+                    pinyin_search = ?,
                     content_fingerprint = ?,
                     byte_count = ?,
                     updated_at = ?
@@ -1225,13 +1354,15 @@ public actor SQLiteAssetRepository: AssetRepository {
             bindText(newText, at: 1, in: stmt)
             bindText(title, at: 2, in: stmt)
             bindText(searchText, at: 3, in: stmt)
-            bindText(newFingerprint, at: 4, in: stmt)
-            bindInt64(updatedAsset.byteCount, at: 5, in: stmt)
-            bindDouble(now.timeIntervalSince1970, at: 6, in: stmt)
-            bindText(id.uuidString, at: 7, in: stmt)
+            bindInt64(Int64(smartGroupMask), at: 4, in: stmt)
+            bindOptionalText(pinyinSearch, at: 5, in: stmt)
+            bindText(newFingerprint, at: 6, in: stmt)
+            bindInt64(updatedAsset.byteCount, at: 7, in: stmt)
+            bindDouble(now.timeIntervalSince1970, at: 8, in: stmt)
+            bindText(id.uuidString, at: 9, in: stmt)
             try stepDone(stmt, on: db)
 
-            try upsertFTSEntry(id: id, title: title, searchText: searchText, on: db)
+            try upsertFTSEntry(id: id, title: title, searchText: searchText, pinyinSearch: pinyinSearch, on: db)
             let reloaded = try fetchByID(id, on: db)
             try execute("COMMIT;", on: db)
             if let (blobID, ext) = oldBlobToDelete {
@@ -1275,10 +1406,11 @@ public actor SQLiteAssetRepository: AssetRepository {
                 fallbackTitle: preservedTitle,
                 supplementalSearchText: preservedTitle
             )
+            let pinyinSearch = Self.computePinyinSearch(title: title, searchText: searchText)
             let stmt = try prepare(
                 """
                 UPDATE assets
-                SET custom_alias = ?, tags_json = ?, title = ?, search_text = ?
+                SET custom_alias = ?, tags_json = ?, title = ?, search_text = ?, pinyin_search = ?
                 WHERE id = ?;
                 """,
                 on: db
@@ -1288,10 +1420,11 @@ public actor SQLiteAssetRepository: AssetRepository {
             bindOptionalText(Self.encodeTagsJSON(existing.tags), at: 2, in: stmt)
             bindText(title, at: 3, in: stmt)
             bindText(searchText, at: 4, in: stmt)
-            bindText(id.uuidString, at: 5, in: stmt)
+            bindOptionalText(pinyinSearch, at: 5, in: stmt)
+            bindText(id.uuidString, at: 6, in: stmt)
             try stepDone(stmt, on: db)
 
-            try upsertFTSEntry(id: id, title: title, searchText: searchText, on: db)
+            try upsertFTSEntry(id: id, title: title, searchText: searchText, pinyinSearch: pinyinSearch, on: db)
             let reloaded = try fetchByID(id, on: db)
             try execute("COMMIT;", on: db)
             return reloaded
@@ -1299,6 +1432,103 @@ public actor SQLiteAssetRepository: AssetRepository {
             try? execute("ROLLBACK;", on: db)
             throw error
         }
+    }
+
+    /// Updates Pinboard memberships for an existing asset (`CLP-P1-01`).
+    @discardableResult
+    public func updateBoardMembership(id: UUID, boardIDs: [UUID]) async throws -> WeaveAsset? {
+        let db = try openHandle()
+        let normalized = WeaveAsset.normalizedBoardIDs(boardIDs)
+        try execute("BEGIN IMMEDIATE;", on: db)
+        do {
+            let stmt = try prepare("UPDATE assets SET board_ids_json = ? WHERE id = ?;", on: db)
+            defer { sqlite3_finalize(stmt) }
+            bindOptionalText(Self.encodeUUIDListJSON(normalized), at: 1, in: stmt)
+            bindText(id.uuidString, at: 2, in: stmt)
+            try stepDone(stmt, on: db)
+            let updated = try fetchByID(id, on: db)
+            try execute("COMMIT;", on: db)
+            return updated
+        } catch {
+            try? execute("ROLLBACK;", on: db)
+            throw error
+        }
+    }
+
+    /// Removes references to a deleted Pinboard from all assets without deleting the assets themselves (`CLP-P1-01`).
+    public func removeBoardReferences(boardID: UUID) async throws {
+        let db = try openHandle()
+        try execute("BEGIN IMMEDIATE;", on: db)
+        do {
+            let selectStmt = try prepare(
+                """
+                SELECT id, board_ids_json FROM assets
+                WHERE board_ids_json IS NOT NULL
+                  AND EXISTS (SELECT 1 FROM json_each(board_ids_json) WHERE LOWER(value) = LOWER(?));
+                """,
+                on: db
+            )
+            defer { sqlite3_finalize(selectStmt) }
+            bindText(boardID.uuidString, at: 1, in: selectStmt)
+            var updates: [(String, [UUID])] = []
+            while true {
+                let rc = sqlite3_step(selectStmt)
+                if rc == SQLITE_ROW {
+                    if let assetID = Self.columnText(at: 0, in: selectStmt) {
+                        let remaining = Self.decodeUUIDListJSON(Self.columnText(at: 1, in: selectStmt)).filter { $0 != boardID }
+                        updates.append((assetID, remaining))
+                    }
+                } else if rc == SQLITE_DONE {
+                    break
+                } else {
+                    throw SQLiteRepositoryError.executionFailed(rc, Self.lastErrorMessage(db))
+                }
+            }
+            if !updates.isEmpty {
+                let updateStmt = try prepare("UPDATE assets SET board_ids_json = ? WHERE id = ?;", on: db)
+                defer { sqlite3_finalize(updateStmt) }
+                for (assetID, remaining) in updates {
+                    sqlite3_reset(updateStmt)
+                    sqlite3_clear_bindings(updateStmt)
+                    bindOptionalText(Self.encodeUUIDListJSON(remaining), at: 1, in: updateStmt)
+                    bindText(assetID, at: 2, in: updateStmt)
+                    try stepDone(updateStmt, on: db)
+                }
+            }
+            try execute("COMMIT;", on: db)
+        } catch {
+            try? execute("ROLLBACK;", on: db)
+            throw error
+        }
+    }
+
+    /// Aggregates per-Pinboard item counts via SQL `json_each` without decoding asset payloads (`CLP-P1-01`).
+    public func boardCounts(scope: RetentionScope) async throws -> [UUID: Int] {
+        let db = try openHandle()
+        let sql = """
+            SELECT j.value, COUNT(*)
+            FROM assets a, json_each(a.board_ids_json) j
+            WHERE (a.scopes_mask & ?) != 0 AND a.board_ids_json IS NOT NULL
+            GROUP BY j.value;
+            """
+        let stmt = try prepare(sql, on: db)
+        defer { sqlite3_finalize(stmt) }
+        bindInt64(Int64(Self.scopeBit(for: scope)), at: 1, in: stmt)
+
+        var counts: [UUID: Int] = [:]
+        while true {
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_ROW {
+                if let raw = Self.columnText(at: 0, in: stmt), let id = UUID(uuidString: raw) {
+                    counts[id, default: 0] += Int(sqlite3_column_int64(stmt, 1))
+                }
+            } else if rc == SQLITE_DONE {
+                break
+            } else {
+                throw SQLiteRepositoryError.executionFailed(rc, Self.lastErrorMessage(db))
+            }
+        }
+        return counts
     }
 
     /// Returns distinct custom tags currently attached to assets in `scope`, sorted by frequency (`CLP-20`).
@@ -1371,6 +1601,49 @@ public actor SQLiteAssetRepository: AssetRepository {
         return AssetScopeSummary(totalCount: total, pinnedCount: pinned, countsByKind: byKind)
     }
 
+    /// Aggregates smart-group counts (`today`, `code`, `color`, `link`, `email`) in a single SQL pass
+    /// without decoding asset payloads (`CLP-P0-02`).
+    public func smartGroupCounts(
+        scope: RetentionScope,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) async throws -> AssetSmartGroupCounts {
+        let db = try openHandle()
+        let startOfToday = calendar.startOfDay(for: now).timeIntervalSince1970
+        let endOfToday = (calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))
+            ?? calendar.startOfDay(for: now).addingTimeInterval(86_400)).timeIntervalSince1970
+        let sql = """
+            SELECT
+                COALESCE(SUM(CASE WHEN updated_at >= ? AND updated_at < ? THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN (smart_group_mask & ?) != 0 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN (smart_group_mask & ?) != 0 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN (smart_group_mask & ?) != 0 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN (smart_group_mask & ?) != 0 THEN 1 ELSE 0 END), 0)
+            FROM assets
+            WHERE (scopes_mask & ?) != 0;
+            """
+        let stmt = try prepare(sql, on: db)
+        defer { sqlite3_finalize(stmt) }
+        bindDouble(startOfToday, at: 1, in: stmt)
+        bindDouble(endOfToday, at: 2, in: stmt)
+        bindInt64(Int64(AssetSmartGroupMask.code), at: 3, in: stmt)
+        bindInt64(Int64(AssetSmartGroupMask.color), at: 4, in: stmt)
+        bindInt64(Int64(AssetSmartGroupMask.link), at: 5, in: stmt)
+        bindInt64(Int64(AssetSmartGroupMask.email), at: 6, in: stmt)
+        bindInt64(Int64(Self.scopeBit(for: scope)), at: 7, in: stmt)
+
+        guard sqlite3_step(stmt) == SQLITE_ROW else {
+            throw SQLiteRepositoryError.executionFailed(sqlite3_errcode(db), Self.lastErrorMessage(db))
+        }
+        return AssetSmartGroupCounts(
+            today: Int(sqlite3_column_int64(stmt, 0)),
+            code: Int(sqlite3_column_int64(stmt, 1)),
+            color: Int(sqlite3_column_int64(stmt, 2)),
+            link: Int(sqlite3_column_int64(stmt, 3)),
+            email: Int(sqlite3_column_int64(stmt, 4))
+        )
+    }
+
     /// Runs `PRAGMA quick_check(1)` + FTS5 drift check and transactionally rebuilds `assets_fts` if out of sync.
     /// Returns `true` if FTS5 index healing was performed.
     @discardableResult
@@ -1400,7 +1673,17 @@ public actor SQLiteAssetRepository: AssetRepository {
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
             try execute("DELETE FROM assets_fts;", on: db)
-            try execute("INSERT INTO assets_fts(asset_id, title, search_text) SELECT id, title, search_text FROM assets;", on: db)
+            try execute(
+                """
+                INSERT INTO assets_fts(asset_id, title, search_text)
+                SELECT id, title,
+                       CASE WHEN pinyin_search IS NOT NULL AND pinyin_search != ''
+                            THEN search_text || char(10) || pinyin_search
+                            ELSE search_text END
+                FROM assets;
+                """,
+                on: db
+            )
             try execute("COMMIT;", on: db)
             return true
         } catch {
@@ -1693,7 +1976,12 @@ public actor SQLiteAssetRepository: AssetRepository {
                 tags_json TEXT,
                 capture_project_json TEXT,
                 original_blob_id TEXT,
-                original_blob_ext TEXT
+                original_blob_ext TEXT,
+                bundled_file_paths_json TEXT,
+                qr_payloads_json TEXT,
+                smart_group_mask INTEGER NOT NULL DEFAULT 0,
+                pinyin_search TEXT,
+                board_ids_json TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_assets_order ON assets(is_pinned DESC, updated_at DESC);
             CREATE INDEX IF NOT EXISTS idx_assets_kind_order ON assets(kind, is_pinned DESC, updated_at DESC);
@@ -1747,8 +2035,164 @@ public actor SQLiteAssetRepository: AssetRepository {
                 try execStatic("ALTER TABLE assets ADD COLUMN original_blob_ext TEXT;", on: db)
             }
         }
+        if version < 4 {
+            // Smooth v3 -> v4 migration (`CLP-P0-01/02/04`): add multi-file bundle, QR payloads,
+            // smart-group bitmask, and Pinyin index columns, then backfill existing rows once.
+            let existingColumns = try tableColumnNames("assets", on: db)
+            if !existingColumns.contains("bundled_file_paths_json") {
+                try execStatic("ALTER TABLE assets ADD COLUMN bundled_file_paths_json TEXT;", on: db)
+            }
+            if !existingColumns.contains("qr_payloads_json") {
+                try execStatic("ALTER TABLE assets ADD COLUMN qr_payloads_json TEXT;", on: db)
+            }
+            if !existingColumns.contains("smart_group_mask") {
+                try execStatic("ALTER TABLE assets ADD COLUMN smart_group_mask INTEGER NOT NULL DEFAULT 0;", on: db)
+            }
+            if !existingColumns.contains("pinyin_search") {
+                try execStatic("ALTER TABLE assets ADD COLUMN pinyin_search TEXT;", on: db)
+            }
+            try execStatic(
+                "CREATE INDEX IF NOT EXISTS idx_assets_scope_smart ON assets(scopes_mask, smart_group_mask, updated_at DESC);",
+                on: db
+            )
+            try backfillV4SmartGroupAndPinyinIndex(on: db)
+        }
+        if version < 5 {
+            // Smooth v4 -> v5 migration (`CLP-P1-01`): add custom Pinboard membership column if missing.
+            let existingColumns = try tableColumnNames("assets", on: db)
+            if !existingColumns.contains("board_ids_json") {
+                try execStatic("ALTER TABLE assets ADD COLUMN board_ids_json TEXT;", on: db)
+            }
+        }
         if version < currentSchemaVersion {
             try execStatic("PRAGMA user_version = \(currentSchemaVersion);", on: db)
+        }
+    }
+
+    private static func backfillV4SmartGroupAndPinyinIndex(on db: OpaquePointer) throws {
+        var selectStmt: OpaquePointer?
+        let selectSQL = """
+            SELECT id, kind, scopes_mask, storage_kind, inline_text, blob_id, blob_ext,
+                   bookmark_data, last_known_path, content_fingerprint, source_bundle_id,
+                   is_pinned, source_availability, byte_count, created_at, updated_at,
+                   custom_alias, tags_json, bundled_file_paths_json, qr_payloads_json, NULL AS board_ids_json, title, search_text
+            FROM assets;
+            """
+        let rc = sqlite3_prepare_v2(db, selectSQL, -1, &selectStmt, nil)
+        guard rc == SQLITE_OK, let selectStmt else {
+            throw SQLiteRepositoryError.prepareFailed(rc, lastErrorMessage(db))
+        }
+        defer { sqlite3_finalize(selectStmt) }
+
+        struct RowUpdate {
+            let id: String
+            let title: String
+            let searchText: String
+            let smartMask: Int
+            let pinyin: String?
+        }
+        var updates: [RowUpdate] = []
+        while true {
+            let step = sqlite3_step(selectStmt)
+            if step == SQLITE_ROW {
+                let asset = try decodeAsset(from: selectStmt)
+                let title = columnText(at: 21, in: selectStmt) ?? asset.preferredDisplayTitle
+                let searchText = columnText(at: 22, in: selectStmt) ?? asset.defaultSearchableText
+                let mask = AssetSmartGroupMask.compute(for: asset)
+                let pinyin = computePinyinSearch(title: title, searchText: searchText)
+                updates.append(RowUpdate(
+                    id: asset.id.uuidString,
+                    title: title,
+                    searchText: searchText,
+                    smartMask: mask,
+                    pinyin: pinyin
+                ))
+            } else if step == SQLITE_DONE {
+                break
+            } else {
+                throw SQLiteRepositoryError.executionFailed(step, lastErrorMessage(db))
+            }
+        }
+        guard !updates.isEmpty else { return }
+
+        try execStatic("BEGIN IMMEDIATE;", on: db)
+        do {
+            var updateStmt: OpaquePointer?
+            let uRC = sqlite3_prepare_v2(
+                db,
+                "UPDATE assets SET smart_group_mask = ?, pinyin_search = ? WHERE id = ?;",
+                -1,
+                &updateStmt,
+                nil
+            )
+            guard uRC == SQLITE_OK, let updateStmt else {
+                throw SQLiteRepositoryError.prepareFailed(uRC, lastErrorMessage(db))
+            }
+            defer { sqlite3_finalize(updateStmt) }
+
+            var delFTS: OpaquePointer?
+            let dRC = sqlite3_prepare_v2(db, "DELETE FROM assets_fts WHERE asset_id = ?;", -1, &delFTS, nil)
+            guard dRC == SQLITE_OK, let delFTS else {
+                throw SQLiteRepositoryError.prepareFailed(dRC, lastErrorMessage(db))
+            }
+            defer { sqlite3_finalize(delFTS) }
+
+            var insFTS: OpaquePointer?
+            let iRC = sqlite3_prepare_v2(db, "INSERT INTO assets_fts (asset_id, title, search_text) VALUES (?, ?, ?);", -1, &insFTS, nil)
+            guard iRC == SQLITE_OK, let insFTS else {
+                throw SQLiteRepositoryError.prepareFailed(iRC, lastErrorMessage(db))
+            }
+            defer { sqlite3_finalize(insFTS) }
+
+            for row in updates {
+                sqlite3_reset(updateStmt)
+                sqlite3_clear_bindings(updateStmt)
+                sqlite3_bind_int64(updateStmt, 1, Int64(row.smartMask))
+                if let pinyin = row.pinyin {
+                    _ = pinyin.withCString { ptr in
+                        sqlite3_bind_text64(updateStmt, 2, ptr, UInt64(pinyin.utf8.count), sqliteTransientDestructor, UInt8(SQLITE_UTF8))
+                    }
+                } else {
+                    sqlite3_bind_null(updateStmt, 2)
+                }
+                _ = row.id.withCString { ptr in
+                    sqlite3_bind_text64(updateStmt, 3, ptr, UInt64(row.id.utf8.count), sqliteTransientDestructor, UInt8(SQLITE_UTF8))
+                }
+                guard sqlite3_step(updateStmt) == SQLITE_DONE else {
+                    throw SQLiteRepositoryError.executionFailed(sqlite3_errcode(db), lastErrorMessage(db))
+                }
+
+                if let pinyin = row.pinyin, !pinyin.isEmpty {
+                    sqlite3_reset(delFTS)
+                    sqlite3_clear_bindings(delFTS)
+                    _ = row.id.withCString { ptr in
+                        sqlite3_bind_text64(delFTS, 1, ptr, UInt64(row.id.utf8.count), sqliteTransientDestructor, UInt8(SQLITE_UTF8))
+                    }
+                    guard sqlite3_step(delFTS) == SQLITE_DONE else {
+                        throw SQLiteRepositoryError.executionFailed(sqlite3_errcode(db), lastErrorMessage(db))
+                    }
+
+                    let combinedSearch = "\(row.searchText)\n\(pinyin)"
+                    sqlite3_reset(insFTS)
+                    sqlite3_clear_bindings(insFTS)
+                    _ = row.id.withCString { ptr in
+                        sqlite3_bind_text64(insFTS, 1, ptr, UInt64(row.id.utf8.count), sqliteTransientDestructor, UInt8(SQLITE_UTF8))
+                    }
+                    _ = row.title.withCString { ptr in
+                        sqlite3_bind_text64(insFTS, 2, ptr, UInt64(row.title.utf8.count), sqliteTransientDestructor, UInt8(SQLITE_UTF8))
+                    }
+                    _ = combinedSearch.withCString { ptr in
+                        sqlite3_bind_text64(insFTS, 3, ptr, UInt64(combinedSearch.utf8.count), sqliteTransientDestructor, UInt8(SQLITE_UTF8))
+                    }
+                    guard sqlite3_step(insFTS) == SQLITE_DONE else {
+                        throw SQLiteRepositoryError.executionFailed(sqlite3_errcode(db), lastErrorMessage(db))
+                    }
+                }
+            }
+            try execStatic("COMMIT;", on: db)
+        } catch {
+            try? execStatic("ROLLBACK;", on: db)
+            throw error
         }
     }
 
@@ -1841,17 +2285,35 @@ public actor SQLiteAssetRepository: AssetRepository {
         return (effectiveTitle, baseSearch)
     }
 
-    private func upsertFTSEntry(id: UUID, title: String, searchText: String, on db: OpaquePointer) throws {
+    private static func computePinyinSearch(title: String, searchText: String) -> String? {
+        let combined = title.isEmpty ? searchText : "\(title)\n\(searchText)"
+        return AssetPinyinIndex.searchString(for: combined)
+    }
+
+    private func upsertFTSEntry(
+        id: UUID,
+        title: String,
+        searchText: String,
+        pinyinSearch: String? = nil,
+        on db: OpaquePointer
+    ) throws {
         let del = try prepare("DELETE FROM assets_fts WHERE asset_id = ?;", on: db)
         defer { sqlite3_finalize(del) }
         bindText(id.uuidString, at: 1, in: del)
         try stepDone(del, on: db)
 
+        let ftsBody: String
+        if let pinyinSearch, !pinyinSearch.isEmpty {
+            ftsBody = "\(searchText)\n\(pinyinSearch)"
+        } else {
+            ftsBody = searchText
+        }
+
         let ins = try prepare("INSERT INTO assets_fts (asset_id, title, search_text) VALUES (?, ?, ?);", on: db)
         defer { sqlite3_finalize(ins) }
         bindText(id.uuidString, at: 1, in: ins)
         bindText(title, at: 2, in: ins)
-        bindText(searchText, at: 3, in: ins)
+        bindText(ftsBody, at: 3, in: ins)
         try stepDone(ins, on: db)
     }
 
@@ -1860,7 +2322,7 @@ public actor SQLiteAssetRepository: AssetRepository {
             SELECT id, kind, scopes_mask, storage_kind, inline_text, blob_id, blob_ext,
                    bookmark_data, last_known_path, content_fingerprint, source_bundle_id,
                    is_pinned, source_availability, byte_count, created_at, updated_at,
-                   custom_alias, tags_json
+                   custom_alias, tags_json, bundled_file_paths_json, qr_payloads_json, board_ids_json
             FROM assets WHERE id = ? LIMIT 1;
             """
         let stmt = try prepare(sql, on: db)
@@ -1881,7 +2343,7 @@ public actor SQLiteAssetRepository: AssetRepository {
             SELECT id, kind, scopes_mask, storage_kind, inline_text, blob_id, blob_ext,
                    bookmark_data, last_known_path, content_fingerprint, source_bundle_id,
                    is_pinned, source_availability, byte_count, created_at, updated_at,
-                   custom_alias, tags_json
+                   custom_alias, tags_json, bundled_file_paths_json, qr_payloads_json, board_ids_json
             FROM assets WHERE content_fingerprint = ? LIMIT 1;
             """
         let stmt = try prepare(sql, on: db)
@@ -1934,6 +2396,9 @@ public actor SQLiteAssetRepository: AssetRepository {
 
         let customAlias = columnText(at: 16, in: stmt)
         let tags = decodeTagsJSON(columnText(at: 17, in: stmt))
+        let bundledFilePaths = decodeStringListJSON(columnText(at: 18, in: stmt))
+        let detectedQRPayloads = decodeStringListJSON(columnText(at: 19, in: stmt))
+        let boardIDs = decodeUUIDListJSON(columnText(at: 20, in: stmt))
 
         return WeaveAsset(
             id: id,
@@ -1949,8 +2414,38 @@ public actor SQLiteAssetRepository: AssetRepository {
             createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 14)),
             updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 15)),
             customAlias: customAlias,
-            tags: tags
+            tags: tags,
+            bundledFilePaths: bundledFilePaths,
+            detectedQRPayloads: detectedQRPayloads,
+            boardIDs: boardIDs
         )
+    }
+
+    private static func encodeUUIDListJSON(_ values: [UUID]) -> String? {
+        let normalized = WeaveAsset.normalizedBoardIDs(values)
+        guard !normalized.isEmpty else { return nil }
+        return encodeStringListJSON(normalized.map(\.uuidString))
+    }
+
+    private static func decodeUUIDListJSON(_ raw: String?) -> [UUID] {
+        WeaveAsset.normalizedBoardIDs(decodeStringListJSON(raw).compactMap(UUID.init(uuidString:)))
+    }
+
+    private static func encodeStringListJSON(_ values: [String]) -> String? {
+        guard !values.isEmpty,
+              let data = try? JSONEncoder().encode(values),
+              let json = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        return json
+    }
+
+    private static func decodeStringListJSON(_ raw: String?) -> [String] {
+        guard let raw, let data = raw.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return decoded
     }
 
     private static func encodeTagsJSON(_ tags: [String]) -> String? {
@@ -2080,7 +2575,16 @@ public actor SQLiteAssetRepository: AssetRepository {
     private static func isPureASCIITokenQuery(_ query: String) -> Bool {
         var sawAlnum = false
         for scalar in query.unicodeScalars {
-            guard scalar.isASCII else { return false }
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) { continue }
+            guard scalar.isASCII && CharacterSet.alphanumerics.contains(scalar) else { return false }
+            sawAlnum = true
+        }
+        return sawAlnum
+    }
+
+    private static func isPureTokenOrWhitespaceQuery(_ query: String) -> Bool {
+        var sawAlnum = false
+        for scalar in query.unicodeScalars {
             if CharacterSet.whitespacesAndNewlines.contains(scalar) { continue }
             guard CharacterSet.alphanumerics.contains(scalar) else { return false }
             sawAlnum = true

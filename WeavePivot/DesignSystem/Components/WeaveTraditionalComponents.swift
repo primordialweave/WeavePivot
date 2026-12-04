@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Song-dynasty quatrefoil begonia window lattice shape (`海棠花窗纹`).
 /// Conforms to `InsettableShape` so it can be passed directly to `.weaveGlassSurface(in: BegoniaWindowShape())`.

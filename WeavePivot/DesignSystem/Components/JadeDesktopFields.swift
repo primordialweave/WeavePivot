@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// The host provides the location and picker action. Rendering a field performs no filesystem I/O.
 struct JadeFileLocationField: View {

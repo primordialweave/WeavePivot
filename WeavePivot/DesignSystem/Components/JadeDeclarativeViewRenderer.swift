@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Native Liquid Celadon Jade renderer for `JadeDeclarativeViewSnapshot` trees (`ADR-016`, `ADR-022`).
 /// Used by dynamic Hub sidebar plugins, Toolbox micro-tools, and `JavaScriptCore` / `ExtensionKit` extensions

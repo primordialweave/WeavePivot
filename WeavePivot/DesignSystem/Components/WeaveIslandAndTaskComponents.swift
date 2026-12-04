@@ -1,5 +1,8 @@
 import Foundation
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Obsidian-celadon quick-action tile inside Weave Island (`PROTO-ISL-01` ⑤).
 /// Uses crisp translucent obsidian surfaces with `JadeIcon` & active `jadeAccentMaterial`

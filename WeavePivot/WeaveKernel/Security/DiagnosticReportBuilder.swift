@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 public struct DiagnosticSnapshot: Codable, Sendable, Equatable {
     public let appVersion: String

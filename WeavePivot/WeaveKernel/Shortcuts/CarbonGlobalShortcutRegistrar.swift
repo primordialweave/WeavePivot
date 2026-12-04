@@ -1,5 +1,8 @@
 import Carbon.HIToolbox
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Public Carbon HIToolbox global hotkey registrar (CORE-02).
 /// Uses `RegisterEventHotKey` / `InstallEventHandler` exclusively — requires zero TCC permissions.

@@ -2821,6 +2821,876 @@ final class StorageAndClipboardTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: sentinelURL), originalSentinel)
     }
 
+    // MARK: - P0 Hardening & Performance Tests (`CLP-P0-01` .. `CLP-P0-04`)
+
+    private struct StubVisionIntelligenceService: ImageVisionAnalyzing {
+        let result: ImageVisionAnalysis
+
+        func recognizeText(in image: CGImage, languages: [String]) async throws -> String {
+            guard let text = result.ocrText else { throw VisionOCRError.emptyRecognitionResult }
+            return text
+        }
+
+        func analyzeImage(_ image: CGImage, languages: [String]) async throws -> ImageVisionAnalysis {
+            result
+        }
+    }
+
+    @MainActor
+    func testMultiFileBundleCoalescingWriteBackQuickLookAndOriginalFileSafety() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        var urls: [URL] = []
+        for idx in 1...20 {
+            let fileURL = directory.appendingPathComponent(String(format: "bundle-item-%02d.txt", idx))
+            try Data("synthetic bundle payload \(idx)".utf8).write(to: fileURL)
+            urls.append(fileURL)
+        }
+
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let broker = PasteboardBroker(board: board, frontmostBundleIDProvider: { "com.apple.finder" })
+        board.clearContents()
+        XCTAssertTrue(board.writeObjects(urls as [NSURL]))
+
+        let outcomes = broker.pollOnce()
+        let payloads: [ParsedPasteboardPayload] = outcomes.compactMap { outcome in
+            if case .payload(let parsed) = outcome { return parsed }
+            return nil
+        }
+        XCTAssertEqual(payloads.count, 1, "Multi-file Finder copy must coalesce into one atomic bundle")
+        guard let bundlePayload = payloads.first else {
+            XCTFail("Expected coalesced bundle payload")
+            return
+        }
+        XCTAssertEqual(bundlePayload.kind, AssetKind.file)
+        XCTAssertEqual(bundlePayload.bundledFilePaths.count, 20)
+
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let quickLook = ClipboardQuickLookController(stagingDirectory: directory.appendingPathComponent("ql"))
+        let store = ClipboardStore(
+            repository: repo,
+            broker: broker,
+            settings: UserSettings.defaults,
+            quickLookController: quickLook
+        )
+
+        let saved = await store.ingest(payload: bundlePayload, sourceBundleID: "com.apple.finder")
+        XCTAssertNotNil(saved)
+        XCTAssertEqual(store.items.count, 1)
+        guard let asset = store.items.first else {
+            XCTFail("Expected ingested bundle asset")
+            return
+        }
+        XCTAssertTrue(asset.isMultiFileBundle)
+        XCTAssertEqual(asset.bundledFilePaths.count, 20)
+        XCTAssertTrue(asset.defaultDisplayTitle.contains("(+19)"))
+
+        // Atomic write-back restores all 20 file URLs to the isolated pasteboard.
+        board.clearContents()
+        let copiedFiles = await store.copyBack(asset, plainTextOnly: false)
+        XCTAssertTrue(copiedFiles)
+        let writtenURLs = (board.readObjects(forClasses: [NSURL.self]) as? [URL]) ?? []
+        XCTAssertEqual(writtenURLs.count, 20)
+        XCTAssertEqual(
+            Set(writtenURLs.map { $0.standardizedFileURL.path }),
+            Set(urls.map { $0.standardizedFileURL.path })
+        )
+
+        // Plain-text write-back joins all 20 paths with newlines.
+        board.clearContents()
+        let copiedPaths = await store.copyBack(asset, plainTextOnly: true)
+        XCTAssertTrue(copiedPaths)
+        let writtenText = board.string(forType: .string) ?? ""
+        XCTAssertEqual(writtenText.split(separator: "\n").count, 20)
+
+        // Multi-item Quick Look prepares all 20 preview URLs.
+        let previewURLs = await quickLook.preparePreviewURLs(for: asset, repository: repo)
+        XCTAssertEqual(previewURLs.count, 20)
+
+        // Removing the bundle from clipboard never deletes or modifies external user files.
+        await store.remove(asset)
+        XCTAssertEqual(store.items.count, 0)
+        for url in urls {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        }
+        await repo.close()
+    }
+
+    func testSQLiteV3ToV4MigrationAndSQLPushdownSearchSmartGroupsAndTags() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let dbURL = directory.appendingPathComponent("legacy-v3.sqlite")
+
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &rawDB), SQLITE_OK)
+        let v3DDL = """
+        CREATE TABLE assets (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            scopes_mask INTEGER NOT NULL,
+            storage_kind TEXT NOT NULL,
+            inline_text TEXT,
+            blob_id TEXT,
+            blob_ext TEXT,
+            bookmark_data BLOB,
+            last_known_path TEXT,
+            title TEXT NOT NULL,
+            search_text TEXT NOT NULL,
+            content_fingerprint TEXT NOT NULL UNIQUE,
+            source_bundle_id TEXT,
+            is_pinned INTEGER NOT NULL,
+            source_availability TEXT NOT NULL,
+            byte_count INTEGER NOT NULL,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            custom_alias TEXT,
+            tags_json TEXT,
+            capture_project_json TEXT,
+            original_blob_id TEXT,
+            original_blob_ext TEXT
+        );
+        CREATE VIRTUAL TABLE assets_fts USING fts5(asset_id UNINDEXED, title, search_text, tokenize = 'unicode61');
+        PRAGMA user_version = 3;
+        """
+        XCTAssertEqual(sqlite3_exec(rawDB, v3DDL, nil, nil, nil), SQLITE_OK)
+
+        let nowTs = Date().timeIntervalSince1970
+        let yesterdayTs = nowTs - 90_000
+        let zhID = UUID().uuidString
+        let codeID = UUID().uuidString
+        let colorID = UUID().uuidString
+        let linkID = UUID().uuidString
+        let emailID = UUID().uuidString
+        let seedRows = """
+        INSERT INTO assets (id, kind, scopes_mask, storage_kind, inline_text, title, search_text, content_fingerprint, is_pinned, source_availability, byte_count, created_at, updated_at, tags_json) VALUES
+        ('\(zhID)', 'text', 1, 'inline', '织枢效率中枢', '织枢效率中枢', '织枢效率中枢 Release Design', 'fp-zh', 0, 'available', 18, \(nowTs), \(nowTs), '["Release","Design"]'),
+        ('\(codeID)', 'text', 1, 'inline', 'func deploy() {\n  return true\n}', 'func deploy()', 'func deploy() return true', 'fp-code', 0, 'available', 32, \(nowTs), \(nowTs), '[]'),
+        ('\(colorID)', 'text', 1, 'inline', '#2E7D6B', '#2E7D6B', '#2E7D6B', 'fp-color', 0, 'available', 7, \(yesterdayTs), \(yesterdayTs), '[]'),
+        ('\(linkID)', 'link', 1, 'inline', 'https://primordialweave.dev', 'https://primordialweave.dev', 'https://primordialweave.dev', 'fp-link', 0, 'available', 27, \(yesterdayTs), \(yesterdayTs), '[]'),
+        ('\(emailID)', 'text', 1, 'inline', 'hello@weave.dev', 'hello@weave.dev', 'hello@weave.dev', 'fp-email', 0, 'available', 15, \(yesterdayTs), \(yesterdayTs), '[]');
+        INSERT INTO assets_fts (asset_id, title, search_text) VALUES
+        ('\(zhID)', '织枢效率中枢', '织枢效率中枢 Release Design'),
+        ('\(codeID)', 'func deploy()', 'func deploy() return true'),
+        ('\(colorID)', '#2E7D6B', '#2E7D6B'),
+        ('\(linkID)', 'https://primordialweave.dev', 'https://primordialweave.dev'),
+        ('\(emailID)', 'hello@weave.dev', 'hello@weave.dev');
+        """
+        XCTAssertEqual(sqlite3_exec(rawDB, seedRows, nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_close(rawDB), SQLITE_OK)
+
+        let repo = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: dbURL),
+            blobStore: ManagedBlobStore(mode: .memoryOnly)
+        )
+        let version = try await repo.schemaVersion()
+        XCTAssertEqual(version, SQLiteAssetRepository.currentSchemaVersion)
+
+        // Leading AND mid-phrase Pinyin initials + full pinyin pushed down via SQLite FTS5 after v3->v4 backfill.
+        for pinyinQuery in ["zs", "zhishu", "xl", "xiaolv"] {
+            let hits = try await repo.query(AssetQuery(scope: .clipboardHistory, searchText: pinyinQuery))
+            XCTAssertEqual(hits.count, 1, "Expected FTS5 Pinyin hit for '\(pinyinQuery)'")
+            XCTAssertEqual(hits.first?.readableText, "织枢效率中枢")
+        }
+
+        // Punctuation query (#2E7D6B) uses exact SQL LIKE without FTS5 stripping '#'.
+        let colorHits = try await repo.query(AssetQuery(scope: .clipboardHistory, searchText: "#2E7D6B"))
+        XCTAssertEqual(colorHits.count, 1)
+        XCTAssertEqual(colorHits.first?.readableText, "#2E7D6B")
+
+        // Tag filter pushed down via SQLite json_each (case-insensitive).
+        let tagHits = try await repo.query(AssetQuery(scope: .clipboardHistory, tag: "release"))
+        XCTAssertEqual(tagHits.count, 1)
+        XCTAssertEqual(tagHits.first?.readableText, "织枢效率中枢")
+
+        // Smart-group bitmask pushdown + aggregate counts parity with Swift classifier.
+        let codeHits = try await repo.query(AssetQuery(scope: .clipboardHistory, smartGroupBit: AssetSmartGroupMask.code))
+        XCTAssertEqual(codeHits.count, 1)
+        XCTAssertEqual(codeHits.first?.contentFingerprint, "fp-code")
+
+        let allAssets = try await repo.query(AssetQuery(scope: .clipboardHistory))
+        let now = Date()
+        let sqlCounts = try await repo.smartGroupCounts(scope: .clipboardHistory, now: now)
+        let swiftCounts = ClipboardSmartGroupClassifier.counts(for: allAssets, now: now)
+        XCTAssertEqual(sqlCounts.today, swiftCounts[.today])
+        XCTAssertEqual(sqlCounts.code, swiftCounts[.code])
+        XCTAssertEqual(sqlCounts.color, swiftCounts[.color])
+        XCTAssertEqual(sqlCounts.link, swiftCounts[.link])
+        XCTAssertEqual(sqlCounts.email, swiftCounts[.email])
+
+        await repo.close()
+    }
+
+    func testExpandedRetentionForeverAndUnlimitedLimitsAndStricterPredicate() async throws {
+        XCTAssertTrue(UserSettings.isStricterRetention(next: 30, previous: 0))
+        XCTAssertFalse(UserSettings.isStricterRetention(next: 0, previous: 30))
+        XCTAssertTrue(UserSettings.isStricterRetention(next: 30, previous: 365))
+        XCTAssertFalse(UserSettings.isStricterRetention(next: 365, previous: 30))
+        XCTAssertFalse(UserSettings.isStricterRetention(next: 0, previous: 0))
+        XCTAssertTrue(UserSettings.allowedRetentionDays.contains(365))
+        XCTAssertTrue(UserSettings.allowedRetentionDays.contains(0))
+        XCTAssertTrue(UserSettings.allowedMaxItems.contains(5000))
+        XCTAssertTrue(UserSettings.allowedMaxItems.contains(0))
+
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let now = Date()
+        let twoYearsAgo = now.addingTimeInterval(-730 * 86_400)
+        for idx in 0..<520 {
+            let ts = twoYearsAgo.addingTimeInterval(Double(idx))
+            _ = try await repo.upsert(WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("Old entry \(idx)"),
+                contentFingerprint: "ret-\(idx)",
+                createdAt: ts,
+                updatedAt: ts
+            ))
+        }
+
+        // Forever (0) + Unlimited (0) keeps every single unpinned item.
+        var foreverUnlimited = UserSettings.defaults
+        foreverUnlimited.clipboardRetentionDays = 0
+        foreverUnlimited.clipboardMaxItems = 0
+        let evictedNone = try await repo.enforceRetentionReturningRemoved(settings: foreverUnlimited, now: now)
+        XCTAssertEqual(evictedNone.count, 0)
+        let keptAfterForever = try await repo.summaryCounts(scope: .clipboardHistory).totalCount
+        XCTAssertEqual(keptAfterForever, 520)
+
+        // Forever (0) + 5000 max items keeps all 520 items.
+        var fiveThousand = foreverUnlimited
+        fiveThousand.clipboardMaxItems = 5000
+        let evictedStillNone = try await repo.enforceRetentionReturningRemoved(settings: fiveThousand, now: now)
+        XCTAssertEqual(evictedStillNone.count, 0)
+
+        // Switching to 365 days evicts the 2-year-old unpinned items.
+        var oneYear = foreverUnlimited
+        oneYear.clipboardRetentionDays = 365
+        let evictedOld = try await repo.enforceRetentionReturningRemoved(settings: oneYear, now: now)
+        XCTAssertEqual(evictedOld.count, 520)
+        let remainingAfter365 = try await repo.summaryCounts(scope: .clipboardHistory).totalCount
+        XCTAssertEqual(remainingAfter365, 0)
+        await repo.close()
+    }
+
+    @MainActor
+    func testMoveToTopOnPasteAndUniversalHandoffPolicy() async throws {
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board, frontmostBundleIDProvider: { nil }),
+            settings: UserSettings.defaults
+        )
+
+        let t0 = Date().addingTimeInterval(-120)
+        let t1 = Date().addingTimeInterval(-60)
+        let older = try await repo.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Older note"),
+            plainText: "Older note",
+            contentFingerprint: "mtt-older",
+            createdAt: t0,
+            updatedAt: t0
+        ))
+        let newer = try await repo.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Newer note"),
+            plainText: "Newer note",
+            contentFingerprint: "mtt-newer",
+            createdAt: t1,
+            updatedAt: t1
+        ))
+        await store.reload()
+        XCTAssertEqual(store.items.map(\.id), [newer.id, older.id])
+
+        // Default: clipboardMoveToTopOnPaste == false preserves chronological order.
+        let copiedDefault = await store.copyBack(older)
+        XCTAssertTrue(copiedDefault)
+        XCTAssertEqual(store.items.map(\.id), [newer.id, older.id])
+
+        // Opt-in: clipboardMoveToTopOnPaste == true bumps updatedAt to top after copy.
+        var enabled = store.settings
+        enabled.clipboardMoveToTopOnPaste = true
+        await store.applySettings(enabled)
+        let copiedMoveTop = await store.copyBack(older)
+        XCTAssertTrue(copiedMoveTop)
+        XCTAssertEqual(store.items.first?.id, older.id)
+
+        // Universal Handoff write-back policy checks.
+        let smallText = WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("hello"), plainText: "hello", contentFingerprint: "uh-1", byteCount: 5)
+        let hugeBlob = WeaveAsset(kind: .image, scopes: [.clipboardHistory], payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"), contentFingerprint: "uh-2", byteCount: 3 * 1024 * 1024)
+        let extFile = WeaveAsset(kind: .file, scopes: [.clipboardHistory], payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/demo.txt"), contentFingerprint: "uh-3", byteCount: 128)
+
+        // Disabled by default -> everything restricted to current host.
+        XCTAssertTrue(store.shouldRestrictWriteToCurrentHost(for: smallText, plainTextOnly: false))
+        XCTAssertTrue(store.shouldRestrictWriteToCurrentHost(for: hugeBlob, plainTextOnly: false))
+        XCTAssertTrue(store.shouldRestrictWriteToCurrentHost(for: extFile, plainTextOnly: false))
+
+        enabled.clipboardAllowUniversalHandoffOnCopy = true
+        await store.applySettings(enabled)
+        XCTAssertFalse(store.shouldRestrictWriteToCurrentHost(for: smallText, plainTextOnly: false))
+        XCTAssertTrue(store.shouldRestrictWriteToCurrentHost(for: hugeBlob, plainTextOnly: false), "Oversized >2 MB payloads must stay local")
+        XCTAssertTrue(store.shouldRestrictWriteToCurrentHost(for: extFile, plainTextOnly: false), "External file URLs must stay local")
+        XCTAssertFalse(store.shouldRestrictWriteToCurrentHost(for: extFile, plainTextOnly: true), "Plain-text paths may hand off")
+        await repo.close()
+    }
+
+    @MainActor
+    func testOfflineVisionQRAnalysisIndexingAndSearch() async throws {
+        let pngData = try makeTinyPNGData(width: 24, height: 24)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let stubVision = StubVisionIntelligenceService(
+            result: ImageVisionAnalysis(
+                ocrText: "Invoice 2026",
+                barcodes: ["https://weavepivot.app/qr/42"]
+            )
+        )
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board, frontmostBundleIDProvider: { nil }),
+            settings: UserSettings.defaults,
+            ocrService: stubVision,
+            autoOCRImages: false
+        )
+
+        let payload = ParsedPasteboardPayload(
+            kind: .image,
+            contentType: "public.png",
+            data: pngData,
+            searchableText: "png image",
+            fileExtension: "png"
+        )
+        guard let ingested = await store.ingest(payload: payload, sourceBundleID: nil) else {
+            XCTFail("Expected image ingest")
+            return
+        }
+        let analysis = await store.analyzeImageVision(ingested)
+        XCTAssertEqual(analysis?.ocrText, "Invoice 2026")
+        XCTAssertEqual(analysis?.barcodes, ["https://weavepivot.app/qr/42"])
+
+        guard let updated = store.items.first(where: { $0.id == ingested.id }) else {
+            XCTFail("Expected updated image asset")
+            return
+        }
+        XCTAssertEqual(updated.detectedQRPayloads, ["https://weavepivot.app/qr/42"])
+        XCTAssertTrue(updated.hasDetectedQRCodes)
+
+        // SQLite FTS5/LIKE search finds the image by its offline QR payload.
+        let sqlMatches = await store.searchRetainedAssets(in: .clipboardHistory, query: "weavepivot.app/qr/42", masked: false)
+        XCTAssertEqual(sqlMatches.map(\.id), [ingested.id])
+
+        // Golden Weft catalog matches QR payloads normally, and hides them under Mist Shield.
+        let weftUnmasked = WeaveWeftCatalog.orderedItems(
+            from: [updated], hiddenIDs: [], searchQuery: "qr/42", mistEnabled: false, isSearchActive: true
+        )
+        XCTAssertEqual(weftUnmasked.items.map { $0.id }, [ingested.id])
+
+        let weftMasked = WeaveWeftCatalog.orderedItems(
+            from: [updated], hiddenIDs: [], searchQuery: "qr/42", mistEnabled: true, isSearchActive: true
+        )
+        XCTAssertTrue(weftMasked.items.isEmpty)
+        await repo.close()
+    }
+
+    @MainActor
+    func testMultiStepTextUndoDeleteUndoAndQueueReorder() async throws {
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board, frontmostBundleIDProvider: { nil }),
+            settings: UserSettings.defaults
+        )
+
+        // 1. Multi-step text edit undo stack (LIFO across 4 sequential edits).
+        guard let snippet = await store.createSnippet(text: "v0", pinned: true) else {
+            XCTFail("Expected snippet")
+            return
+        }
+        var current = snippet
+        for step in 1...4 {
+            guard let next = await store.updateTextAsset(current, newText: "v\(step)", saveAsNew: false) else {
+                XCTFail("Expected update step \(step)")
+                return
+            }
+            current = next
+        }
+        XCTAssertTrue(store.canUndoLastTextEdit)
+        for expected in ["v3", "v2", "v1", "v0"] {
+            let reverted = await store.undoLastTextEdit()
+            XCTAssertTrue(reverted)
+            let refreshed = store.items.first(where: { $0.id == current.id })
+            XCTAssertEqual(refreshed?.readableText, expected)
+            if let refreshed { current = refreshed }
+        }
+        XCTAssertFalse(store.canUndoLastTextEdit)
+
+        // 2. Delete undo restores both inline text and managed image blob bytes.
+        let pngBytes = try makeTinyPNGData(width: 16, height: 16)
+        let imgPayload = ParsedPasteboardPayload(
+            kind: .image,
+            contentType: "public.png",
+            data: pngBytes,
+            searchableText: "undo image",
+            fileExtension: "png"
+        )
+        guard let imageAsset = await store.ingest(payload: imgPayload, sourceBundleID: nil) else {
+            XCTFail("Expected image asset")
+            return
+        }
+        await store.removeBatch([current.id, imageAsset.id])
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertTrue(store.canUndoLastDelete)
+        XCTAssertEqual(store.lastDeletedCount, 2)
+
+        let restoredCount = await store.undoLastDelete()
+        XCTAssertEqual(restoredCount, 2)
+        XCTAssertFalse(store.canUndoLastDelete)
+        XCTAssertEqual(store.items.count, 2)
+        if let restoredImage = store.items.first(where: { $0.id == imageAsset.id }),
+           case .managedBlob(let blobID, let ext) = restoredImage.payloadLocation {
+            let roundTripped = try await repo.readManagedBlob(id: blobID, fileExtension: ext)
+            XCTAssertEqual(roundTripped, pngBytes)
+        } else {
+            XCTFail("Expected restored image with intact managed blob")
+        }
+
+        // 3. Mist Shield immediately purges delete & text undo stacks.
+        _ = await store.updateTextAsset(current, newText: "mist-secret", saveAsNew: false)
+        await store.remove(imageAsset)
+        XCTAssertTrue(store.canUndoLastDelete)
+        XCTAssertTrue(store.canUndoLastTextEdit)
+        store.setMistEnabled(true)
+        XCTAssertFalse(store.canUndoLastDelete)
+        XCTAssertFalse(store.canUndoLastTextEdit)
+        store.setMistEnabled(false)
+
+        // 4. Paste queue reorder in FIFO and LIFO modes.
+        let a = try await repo.upsert(WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("A"), contentFingerprint: "q-a"))
+        let b = try await repo.upsert(WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("B"), contentFingerprint: "q-b"))
+        let c = try await repo.upsert(WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("C"), contentFingerprint: "q-c"))
+        await store.reload()
+        store.setPasteQueueMode(.fifo)
+        store.enqueueToPasteQueue([a.id, b.id, c.id])
+        XCTAssertEqual(store.orderedPasteQueueIDs, [a.id, b.id, c.id])
+
+        store.moveInPasteQueue(assetID: c.id, offset: -1)
+        XCTAssertEqual(store.orderedPasteQueueIDs, [a.id, c.id, b.id])
+        XCTAssertEqual(store.orderedQueuedAssets.map(\.id), [a.id, c.id, b.id])
+
+        store.setPasteQueueMode(.lifo)
+        XCTAssertEqual(store.orderedPasteQueueIDs, [b.id, c.id, a.id])
+        store.moveInPasteQueue(assetID: a.id, offset: -1)
+        XCTAssertEqual(store.orderedPasteQueueIDs, [b.id, a.id, c.id])
+        await repo.close()
+    }
+
+    // MARK: - P1 Differentiation & Power-User Tests (`CLP-P1-01` .. `CLP-P1-04`)
+
+    @MainActor
+    func testCustomPinboardsSQLiteV4ToV5MigrationRetentionProtectionAndWeftFilter() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let dbURL = directory.appendingPathComponent("legacy-v4.sqlite")
+
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &rawDB), SQLITE_OK)
+        let v4DDL = """
+        CREATE TABLE assets (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            scopes_mask INTEGER NOT NULL,
+            storage_kind TEXT NOT NULL,
+            inline_text TEXT,
+            blob_id TEXT,
+            blob_ext TEXT,
+            bookmark_data BLOB,
+            last_known_path TEXT,
+            title TEXT NOT NULL,
+            search_text TEXT NOT NULL,
+            content_fingerprint TEXT NOT NULL UNIQUE,
+            source_bundle_id TEXT,
+            is_pinned INTEGER NOT NULL,
+            source_availability TEXT NOT NULL,
+            byte_count INTEGER NOT NULL,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            custom_alias TEXT,
+            tags_json TEXT,
+            capture_project_json TEXT,
+            original_blob_id TEXT,
+            original_blob_ext TEXT,
+            bundled_file_paths_json TEXT,
+            qr_payloads_json TEXT,
+            smart_group_mask INTEGER NOT NULL DEFAULT 0,
+            pinyin_search TEXT
+        );
+        CREATE VIRTUAL TABLE assets_fts USING fts5(asset_id UNINDEXED, title, search_text, tokenize = 'unicode61');
+        PRAGMA user_version = 4;
+        """
+        XCTAssertEqual(sqlite3_exec(rawDB, v4DDL, nil, nil, nil), SQLITE_OK)
+        let oldTs = Date().addingTimeInterval(-400 * 86_400).timeIntervalSince1970
+        let protectedID = UUID()
+        let disposableID = UUID()
+        let seed = """
+        INSERT INTO assets (id, kind, scopes_mask, storage_kind, inline_text, title, search_text, content_fingerprint, is_pinned, source_availability, byte_count, created_at, updated_at) VALUES
+        ('\(protectedID.uuidString)', 'text', 1, 'inline', 'Quarterly report template', 'Quarterly report template', 'Quarterly report template', 'v4-protected', 0, 'available', 25, \(oldTs), \(oldTs)),
+        ('\(disposableID.uuidString)', 'text', 1, 'inline', 'Temporary note', 'Temporary note', 'Temporary note', 'v4-disposable', 0, 'available', 14, \(oldTs), \(oldTs));
+        """
+        XCTAssertEqual(sqlite3_exec(rawDB, seed, nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_close(rawDB), SQLITE_OK)
+
+        let repo = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let migratedVersion = try await repo.schemaVersion()
+        XCTAssertEqual(migratedVersion, SQLiteAssetRepository.currentSchemaVersion)
+
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board, frontmostBundleIDProvider: { nil }),
+            settings: UserSettings.defaults
+        )
+        await store.reload()
+        guard let workBoard = store.createPinboard(name: "Work", iconName: "workBag", materialRaw: "amberHoney"),
+              let protectedAsset = store.items.first(where: { $0.id == protectedID }) else {
+            XCTFail("Expected pinboard and seeded v4 asset")
+            return
+        }
+
+        _ = await store.toggleBoardMembership(protectedAsset, boardID: workBoard.id)
+        XCTAssertEqual(store.boardCounts[workBoard.id], 1)
+
+        // SQL json_each board filter returns only items assigned to `workBoard`.
+        store.selectedBoardID = workBoard.id
+        await store.reload()
+        XCTAssertEqual(store.items.map(\.id), [protectedID])
+        store.selectedBoardID = nil
+        await store.reload()
+
+        // Golden Weft catalog filters by board when unmasked and ignores board filter under Mist Shield.
+        let weftBoarded = WeaveWeftCatalog.orderedItems(
+            from: store.items, hiddenIDs: [], searchQuery: "", mistEnabled: false, selectedBoardID: workBoard.id
+        )
+        XCTAssertEqual(weftBoarded.items.map(\.id), [protectedID])
+        let weftMasked = WeaveWeftCatalog.orderedItems(
+            from: store.items, hiddenIDs: [], searchQuery: "", mistEnabled: true, selectedBoardID: workBoard.id
+        )
+        XCTAssertEqual(weftMasked.items.count, 2)
+
+        // Strict rolling retention evicts unpinned/unboarded disposable item but PROTECTS boarded item.
+        var strict = store.settings
+        strict.clipboardRetentionDays = 1
+        strict.clipboardMaxItems = 100
+        let evicted = try await repo.enforceRetentionReturningRemoved(settings: strict)
+        XCTAssertEqual(evicted.map(\.id), [disposableID])
+        await store.reload()
+        XCTAssertEqual(store.items.map(\.id), [protectedID])
+
+        // Deleting a Pinboard cleans references while keeping underlying assets intact.
+        await store.deletePinboard(id: workBoard.id)
+        XCTAssertTrue(store.pinboards.isEmpty)
+        XCTAssertEqual(store.items.map(\.id), [protectedID])
+        XCTAssertTrue(store.items.first?.boardIDs.isEmpty == true)
+        await repo.close()
+    }
+
+    @MainActor
+    func testDynamicSnippetTemplateExpansionInteractiveFieldsMistRedactionAndAliasPriority() async throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let fixedNow = cal.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: 9, minute: 5))!
+
+        let rawTemplate = "Hi {{input:Recipient|Team}}, date={{date}} time={{time}} dt={{datetime}} id={{uuid}} clip={{clipboard}} keep={{unknown}} again={{input:recipient}}"
+        XCTAssertTrue(ClipboardSnippetTemplateEngine.hasTemplateVariables(in: rawTemplate))
+        let fields = ClipboardSnippetTemplateEngine.extractInputFields(from: rawTemplate)
+        XCTAssertEqual(fields.count, 1, "Repeated {{input:...}} placeholders must deduplicate case-insensitively")
+        XCTAssertEqual(fields.first?.label, "Recipient")
+        XCTAssertEqual(fields.first?.defaultValue, "Team")
+
+        let expanded = ClipboardSnippetTemplateEngine.render(
+            rawTemplate,
+            inputs: ["recipient": "Alice"],
+            clipboardText: "PASTE-VAL",
+            now: fixedNow,
+            calendar: cal,
+            uuidProvider: { "UUID-FIXED-1" }
+        )
+        XCTAssertEqual(
+            expanded,
+            "Hi Alice, date=2026-12-04 time=09:05 dt=2026-12-04 09:05 id=UUID-FIXED-1 clip=PASTE-VAL keep={{unknown}} again=Alice"
+        )
+
+        // Default value fallback when input is omitted.
+        let defaultExpanded = ClipboardSnippetTemplateEngine.render(
+            "Hello {{input:Recipient|Team}}",
+            inputs: [:],
+            now: fixedNow,
+            calendar: cal
+        )
+        XCTAssertEqual(defaultExpanded, "Hello Team")
+
+        // ClipboardStore pasteOrCopy auto-expands dynamic templates and supports raw template copy.
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board, frontmostBundleIDProvider: { nil }),
+            settings: UserSettings.defaults
+        )
+
+        board.clearContents()
+        XCTAssertTrue(board.setString("CLIP-SOURCE", forType: .string))
+        guard let snippet = await store.createSnippet(text: "Ref {{clipboard}} @ {{date}}", pinned: true) else {
+            XCTFail("Expected template snippet")
+            return
+        }
+        let expandedOutcome = await store.pasteOrCopy(snippet, allowDirectPaste: false, expandTemplate: true)
+        XCTAssertEqual(expandedOutcome, .copiedOnly)
+        let expandedWritten = board.string(forType: .string) ?? ""
+        XCTAssertTrue(expandedWritten.hasPrefix("Ref CLIP-SOURCE @ "))
+        XCTAssertFalse(expandedWritten.contains("{{"))
+
+        // Raw template copy writes verbatim placeholders.
+        let rawOutcome = await store.pasteOrCopy(snippet, plainTextOnly: true, allowDirectPaste: false, expandTemplate: false)
+        XCTAssertEqual(rawOutcome, .copiedOnly)
+        XCTAssertEqual(board.string(forType: .string), "Ref {{clipboard}} @ {{date}}")
+
+        // Mist Shield refuses template expansion and never leaks clipboard contents.
+        store.setMistEnabled(true)
+        XCTAssertNil(store.currentClipboardPlainTextForTemplate())
+        XCTAssertNil(store.renderTemplate(for: snippet))
+        store.setMistEnabled(false)
+
+        // Exact & prefix `customAlias` relevance boost ranks alias match #1 in search.
+        let bodyNewer = try await repo.upsert(WeaveAsset(
+            kind: .text, scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Discussing sig verification details"),
+            plainText: "Discussing sig verification details",
+            contentFingerprint: "alias-body", updatedAt: Date()
+        ))
+        let aliasExact = try await repo.upsert(WeaveAsset(
+            kind: .text, scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Best regards,\nWeavePivot"),
+            plainText: "Best regards,\nWeavePivot",
+            contentFingerprint: "alias-exact", updatedAt: Date().addingTimeInterval(-3600),
+            customAlias: "sig"
+        ))
+        let searchHits = await store.searchRetainedAssets(in: .clipboardHistory, query: "sig", masked: false)
+        XCTAssertEqual(searchHits.first?.id, aliasExact.id)
+        XCTAssertTrue(searchHits.contains(where: { $0.id == bodyNewer.id }))
+
+        // On Golden Weft, rank #1 sits at the rightmost end of ordered items.
+        let weftSearch = WeaveWeftCatalog.orderedItems(
+            from: [bodyNewer, aliasExact], hiddenIDs: [], searchQuery: "sig", mistEnabled: false, isSearchActive: true
+        )
+        XCTAssertEqual(weftSearch.items.last?.id, aliasExact.id)
+        await repo.close()
+    }
+
+    @MainActor
+    func testClipboardAutomationRulesIngestExecutionMistGuardAndInvalidRegexSafety() async throws {
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+
+        let codeBoard = ClipboardPinboard(name: "Code", iconName: "code", materialRaw: "blueWater")
+        let targetWorkflowID = UUID()
+        var settings = UserSettings.defaults
+        settings.clipboardPinboards = [codeBoard]
+        settings.clipboardAutomationRulesEnabled = true
+        settings.clipboardAutomationRules = [
+            ClipboardAutomationRule(
+                name: "Tag Xcode",
+                matchSourceBundleID: "com.apple.dt.Xcode",
+                action: .addTag("xcode")
+            ),
+            ClipboardAutomationRule(
+                name: "File Code to Board",
+                matchSmartGroup: .code,
+                action: .assignToPinboard(codeBoard.id)
+            ),
+            ClipboardAutomationRule(
+                name: "Pin Release Ticket",
+                matchRegexPattern: #"REL-[0-9]{4}"#,
+                action: .pinItem
+            ),
+            ClipboardAutomationRule(
+                name: "Clean Tracking Links",
+                matchKind: .link,
+                action: .applyTextTransform(TextTransformKind.cleanTrackingURL.rawValue)
+            ),
+            ClipboardAutomationRule(
+                name: "Flow on Image",
+                matchKind: .image,
+                action: .runWorkflow(targetWorkflowID)
+            ),
+            ClipboardAutomationRule(
+                name: "Invalid Regex Ignored Safely",
+                matchRegexPattern: "[unclosed",
+                action: .pinItem
+            )
+        ]
+
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board, frontmostBundleIDProvider: { nil }),
+            settings: settings
+        )
+        var triggeredFlows: [(UUID, UUID)] = []
+        store.onTriggerAutomationWorkflow = { wfID, assetID in
+            triggeredFlows.append((wfID, assetID))
+        }
+
+        // 1. Code copied from Xcode containing REL-2026 hits tag + pinboard + pin rules simultaneously.
+        let codeStr = "func ship() {\n  // REL-2026\n  return true\n}"
+        let codePayload = ParsedPasteboardPayload(
+            kind: .text,
+            contentType: "public.utf8-plain-text",
+            data: Data(codeStr.utf8),
+            searchableText: codeStr,
+            plainText: codeStr,
+            fileExtension: "txt"
+        )
+        guard let savedCode = await store.ingest(payload: codePayload, sourceBundleID: "com.apple.dt.Xcode") else {
+            XCTFail("Expected ingested code asset")
+            return
+        }
+        XCTAssertTrue(savedCode.tags.contains("xcode"))
+        XCTAssertTrue(savedCode.boardIDs.contains(codeBoard.id))
+        XCTAssertTrue(savedCode.isPinned)
+
+        // 2. Link with utm_source is automatically cleaned in place on ingest.
+        let dirtyLink = "https://primordialweave.dev/docs?id=7&utm_source=x&fbclid=abc#top"
+        let linkPayload = ParsedPasteboardPayload(
+            kind: .link,
+            contentType: "public.url",
+            data: Data(dirtyLink.utf8),
+            searchableText: dirtyLink,
+            plainText: dirtyLink,
+            fileExtension: "url"
+        )
+        guard let savedLink = await store.ingest(payload: linkPayload, sourceBundleID: "com.apple.Safari") else {
+            XCTFail("Expected ingested link asset")
+            return
+        }
+        XCTAssertEqual(savedLink.readableText, "https://primordialweave.dev/docs?id=7#top")
+
+        // 3. Image triggers decoupled Flow workflow callback once.
+        let pngData = try makeTinyPNGData(width: 12, height: 12)
+        let imgPayload = ParsedPasteboardPayload(
+            kind: .image,
+            contentType: "public.png",
+            data: pngData,
+            searchableText: "png image",
+            fileExtension: "png"
+        )
+        guard let savedImg = await store.ingest(payload: imgPayload, sourceBundleID: nil) else {
+            XCTFail("Expected ingested image asset")
+            return
+        }
+        XCTAssertEqual(triggeredFlows.count, 1)
+        XCTAssertEqual(triggeredFlows.first?.0, targetWorkflowID)
+        XCTAssertEqual(triggeredFlows.first?.1, savedImg.id)
+
+        // 4. Mist Shield completely suppresses all automation rules.
+        store.setMistEnabled(true)
+        let mistPayload = ParsedPasteboardPayload(
+            kind: .text,
+            contentType: "public.utf8-plain-text",
+            data: Data("func secret() { // REL-9999 }".utf8),
+            searchableText: "func secret() { // REL-9999 }",
+            plainText: "func secret() { // REL-9999 }",
+            fileExtension: "txt"
+        )
+        let mistAsset = await store.ingest(payload: mistPayload, sourceBundleID: "com.apple.dt.Xcode")
+        XCTAssertNotNil(mistAsset)
+        XCTAssertTrue(mistAsset?.tags.isEmpty == true)
+        XCTAssertTrue(mistAsset?.boardIDs.isEmpty == true)
+        XCTAssertEqual(mistAsset?.isPinned, false)
+        await repo.close()
+    }
+
+    @MainActor
+    func testCleanTrackingURLTransformAndPerTargetAppPlainTextPasteOverride() async throws {
+        // 1. Offline URL tracking parameter cleanup preserves semantic query params & fragments.
+        XCTAssertEqual(
+            AssetContextDetector.cleanTrackingURL("https://example.com/item?id=42&utm_source=newsletter&utm_medium=email&fbclid=xyz&page=2#sec"),
+            "https://example.com/item?id=42&page=2#sec"
+        )
+        XCTAssertEqual(
+            AssetContextDetector.cleanTrackingURL("https://b23.tv/video?spm_id_from=333.1007&vd_source=abc"),
+            "https://b23.tv/video"
+        )
+        XCTAssertNil(AssetContextDetector.cleanTrackingURL("https://example.com/item?id=42"))
+        XCTAssertNil(AssetContextDetector.cleanTrackingURL("not a url utm_source=1"))
+
+        // 2. Per-target-app plain-text paste override writes plain text to configured apps while keeping RTF elsewhere.
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+
+        var settings = UserSettings.defaults
+        settings.clipboardPrefersPlainText = false
+        settings.clipboardPlainTextBundleIDs = ["com.apple.Terminal"]
+
+        let fakeTargetPID: pid_t = 4242
+        let directPaste = DirectPasteService(
+            isTrustedProvider: { false },
+            isFrontmostAppSelfProvider: { false },
+            frontmostPIDProvider: { fakeTargetPID }
+        )
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board, frontmostBundleIDProvider: { nil }),
+            settings: settings,
+            directPasteService: directPaste
+        )
+
+        let rtfString = #"{\rtf1\ansi\deff0 {\b Bold Text}}"#
+        let rtfData = Data(rtfString.utf8)
+        let rtfPayload = ParsedPasteboardPayload(
+            kind: .text,
+            contentType: "public.rtf",
+            data: rtfData,
+            searchableText: "Bold Text",
+            plainText: "Bold Text",
+            fileExtension: "rtf"
+        )
+        guard let rtfAsset = await store.ingest(payload: rtfPayload, sourceBundleID: "com.apple.TextEdit") else {
+            XCTFail("Expected RTF asset")
+            return
+        }
+
+        // Target is Terminal -> automatically strips RTF to plain text.
+        store.targetBundleIDProvider = { _ in "com.apple.Terminal" }
+        board.clearContents()
+        _ = await store.pasteOrCopy(rtfAsset, plainTextOnly: nil, allowDirectPaste: false)
+        XCTAssertEqual(board.string(forType: .string), "Bold Text")
+        XCTAssertNil(board.data(forType: .rtf), "Terminal must receive plain text without RTF data")
+
+        // Target is TextEdit -> preserves RTF rich text.
+        store.targetBundleIDProvider = { _ in "com.apple.TextEdit" }
+        board.clearContents()
+        _ = await store.pasteOrCopy(rtfAsset, plainTextOnly: nil, allowDirectPaste: false)
+        XCTAssertNotNil(board.data(forType: .rtf), "Non-listed app must preserve RTF rich text")
+
+        // Explicit user override (`plainTextOnly: false`) overrides Terminal's plain-text rule.
+        store.targetBundleIDProvider = { _ in "com.apple.Terminal" }
+        board.clearContents()
+        _ = await store.pasteOrCopy(rtfAsset, plainTextOnly: false, allowDirectPaste: false)
+        XCTAssertNotNil(board.data(forType: .rtf), "Explicit format override must win over per-app default")
+        await repo.close()
+    }
+
     private func makeTinyPNGData(width: Int, height: Int) throws -> Data {
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(

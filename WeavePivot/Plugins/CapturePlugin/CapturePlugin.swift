@@ -403,18 +403,31 @@ public final class CaptureCoordinator {
         let trimmedData: Data?
         switch latest.format {
         case .gif:
-            trimmedData = CaptureRecordingTrimmer.trimGIF(data: latest.data, range: range)
+            let sourceData = latest.data
+            trimmedData = await Task.detached(priority: .userInitiated) {
+                CaptureRecordingTrimmer.trimGIF(data: sourceData, range: range)
+            }.value
         case .mp4:
-            let tmpIn = FileManager.default.temporaryDirectory.appendingPathComponent("weave-trim-in-\(UUID().uuidString).mp4")
-            let tmpOut = FileManager.default.temporaryDirectory.appendingPathComponent("weave-trim-out-\(UUID().uuidString).mp4")
-            defer {
-                try? FileManager.default.removeItem(at: tmpIn)
-                try? FileManager.default.removeItem(at: tmpOut)
-            }
+            let sourceData = latest.data
+            let sourceFileURL = latest.fileURL
             do {
-                try latest.data.write(to: tmpIn, options: .atomic)
-                _ = try await CaptureRecordingTrimmer.trimMP4(sourceURL: tmpIn, outputURL: tmpOut, range: range)
-                trimmedData = try Data(contentsOf: tmpOut)
+                trimmedData = try await Task.detached(priority: .userInitiated) {
+                    let tmpIn = FileManager.default.temporaryDirectory.appendingPathComponent("weave-trim-in-\(UUID().uuidString).mp4")
+                    let tmpOut = FileManager.default.temporaryDirectory.appendingPathComponent("weave-trim-out-\(UUID().uuidString).mp4")
+                    defer {
+                        try? FileManager.default.removeItem(at: tmpIn)
+                        try? FileManager.default.removeItem(at: tmpOut)
+                    }
+                    let inputURL: URL
+                    if let sourceFileURL, FileManager.default.fileExists(atPath: sourceFileURL.path) {
+                        inputURL = sourceFileURL
+                    } else {
+                        try sourceData.write(to: tmpIn, options: .atomic)
+                        inputURL = tmpIn
+                    }
+                    _ = try await CaptureRecordingTrimmer.trimMP4(sourceURL: inputURL, outputURL: tmpOut, range: range)
+                    return try Data(contentsOf: tmpOut, options: .mappedIfSafe)
+                }.value
             } catch {
                 lastErrorMessage = LogRedactor.redact(error.localizedDescription)
                 return nil
@@ -1670,7 +1683,11 @@ public final class CaptureCoordinator {
                    var stitcher = self.activeScrollingStitcher {
                     let status = stitcher.appendFrame(frameOutput.cgImage)
                     self.activeScrollingStitcher = stitcher
-                    self.scrollingHUDState.previewImage = stitcher.stitchedImage
+                    if case .stitched = status {
+                        self.scrollingHUDState.previewImage = stitcher.makePreviewThumbnail(maxDimension: 360)
+                    } else if status == .seeded {
+                        self.scrollingHUDState.previewImage = stitcher.makePreviewThumbnail(maxDimension: 360)
+                    }
                     self.scrollingHUDState.pixelWidth = Int(stitcher.currentPixelSize.width)
                     self.scrollingHUDState.pixelHeight = Int(stitcher.currentPixelSize.height)
                     switch status {

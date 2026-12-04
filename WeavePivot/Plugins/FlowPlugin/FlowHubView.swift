@@ -160,6 +160,9 @@ public struct FlowHubView: View {
         }
         .task {
             await orchestrator.refreshStagedInputPreviewsNow()
+            Task.detached(priority: .utility) {
+                Self.purgeStaleDragTempDirectories()
+            }
         }
     }
 
@@ -628,7 +631,7 @@ public struct FlowHubView: View {
 
     private func stagedInputChip(_ preview: FlowStagedInputPreview) -> some View {
         HStack(spacing: 6) {
-            if let thumbData = preview.thumbnailData, let nsImage = NSImage(data: thumbData) {
+            if let thumbData = preview.thumbnailData, let nsImage = Self.cachedPreviewThumbnail(keyID: preview.id, data: thumbData) {
                 Image(nsImage: nsImage)
                     .resizable()
                     .scaledToFill()
@@ -658,11 +661,12 @@ public struct FlowHubView: View {
     }
 
     private var deskAssetPickerPopover: some View {
-        let assets = onPickDeskAssets?() ?? []
+        let mist = orchestrator.isMistShieldActive()
+        let assets = mist ? [] : (onPickDeskAssets?() ?? [])
         return VStack(alignment: .leading, spacing: 8) {
             JadeSectionHeader(localize("flow.input.fromDesk"))
             if assets.isEmpty {
-                Text(localize("component.results.none"))
+                Text(mist ? MistShieldMask.fixedPlaceholder : localize("component.results.none"))
                     .font(JadeTypography.caption)
                     .foregroundStyle(JadePalette.muted)
                     .frame(maxWidth: .infinity, minHeight: 54)
@@ -678,7 +682,7 @@ public struct FlowHubView: View {
                             } label: {
                                 HStack(spacing: 8) {
                                     JadeIcon(name: icon(for: asset.kind), size: 16, style: .duoJade, useSemanticMaterial: true)
-                                    Text(asset.defaultDisplayTitle)
+                                    Text(mist ? MistShieldMask.fixedPlaceholder : asset.defaultDisplayTitle)
                                         .font(JadeTypography.caption)
                                         .foregroundStyle(JadePalette.ink)
                                         .lineLimit(1)
@@ -1165,7 +1169,7 @@ public struct FlowHubView: View {
         let isCopied = copiedOutputID == item.id
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                if let thumbData = item.thumbnailData, let nsImage = NSImage(data: thumbData) {
+                if let thumbData = item.thumbnailData, let nsImage = Self.cachedPreviewThumbnail(id: item.id, data: thumbData) {
                     Image(nsImage: nsImage)
                         .resizable()
                         .scaledToFill()
@@ -1264,7 +1268,12 @@ public struct FlowHubView: View {
                     try raw.write(to: fileURL, options: .atomic)
                     try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
                     completion(fileURL, false, nil)
+                    Task.detached(priority: .utility) {
+                        try? await Task.sleep(for: .seconds(120))
+                        try? FileManager.default.removeItem(at: dir)
+                    }
                 } catch {
+                    try? FileManager.default.removeItem(at: dir)
                     completion(nil, false, error)
                 }
                 return nil
@@ -1278,6 +1287,46 @@ public struct FlowHubView: View {
             return NSItemProvider(object: text as NSString)
         }
         return NSItemProvider()
+    }
+
+    private static let previewThumbnailCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 48
+        cache.totalCostLimit = 8 * 1024 * 1024
+        return cache
+    }()
+
+    private static func cachedPreviewThumbnail(id: UUID, data: Data) -> NSImage? {
+        cachedPreviewThumbnail(keyID: id.uuidString, data: data)
+    }
+
+    private static func cachedPreviewThumbnail(keyID: String, data: Data) -> NSImage? {
+        let key = "\(keyID)-\(data.count)" as NSString
+        if let existing = previewThumbnailCache.object(forKey: key) {
+            return existing
+        }
+        guard let decoded = NSImage(data: data) else { return nil }
+        previewThumbnailCache.setObject(decoded, forKey: key, cost: data.count)
+        return decoded
+    }
+
+    nonisolated static func purgeStaleDragTempDirectories(olderThan maxAge: TimeInterval = 900) {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory
+        guard let entries = try? fm.contentsOfDirectory(
+            at: tempRoot,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey],
+            options: [.skipsSubdirectoryDescendants]
+        ) else {
+            return
+        }
+        let cutoff = Date().addingTimeInterval(-maxAge)
+        for url in entries where url.lastPathComponent.hasPrefix("weave-flow-drag-") {
+            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+            if (values?.contentModificationDate ?? .distantPast) < cutoff {
+                try? fm.removeItem(at: url)
+            }
+        }
     }
 
     // MARK: - Step Parameters Inspector
@@ -1831,7 +1880,7 @@ public struct FlowHubView: View {
                 }
             }
 
-        case .permissionLink:
+        case .permissionLink, .secret:
             EmptyView()
         }
     }

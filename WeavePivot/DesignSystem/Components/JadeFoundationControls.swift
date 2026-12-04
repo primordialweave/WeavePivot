@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 struct JadeChoice<ID: Hashable>: Identifiable {
     let id: ID

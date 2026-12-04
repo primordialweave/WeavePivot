@@ -1,5 +1,8 @@
 import Darwin
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 public enum PathSafetyError: Error, Equatable, Sendable {
     case notFileURL
@@ -54,9 +57,9 @@ public enum PathSafetyGuard {
 }
 
 /// Publishes one complete file or directory without replacing an existing destination entry.
-enum NonOverwritingExport {
+public enum NonOverwritingExport {
     @discardableResult
-    static func publish(
+    public static func publish(
         in directory: URL,
         stem: String,
         fileExtension: String,

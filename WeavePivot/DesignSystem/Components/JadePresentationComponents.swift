@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Each successful operation gets an increasing event number from its owner.
 /// A delayed duplicate or an expired timer cannot replace a newer result.
@@ -239,9 +242,9 @@ struct JadeSheetContainer<HeaderTrailing: View, Content: View, Footer: View>: Vi
     var iconMaterial: JadeMaterial = .celadonJade
     var minWidth: CGFloat = 340
     var idealWidth: CGFloat? = nil
-    @ViewBuilder var headerTrailing: () -> HeaderTrailing
-    @ViewBuilder var content: () -> Content
-    @ViewBuilder var footer: () -> Footer
+    let headerTrailing: HeaderTrailing
+    let content: Content
+    let footer: Footer
 
     init(
         title: String,
@@ -249,18 +252,18 @@ struct JadeSheetContainer<HeaderTrailing: View, Content: View, Footer: View>: Vi
         iconMaterial: JadeMaterial = .celadonJade,
         minWidth: CGFloat = 340,
         idealWidth: CGFloat? = nil,
-        @ViewBuilder headerTrailing: @escaping () -> HeaderTrailing = { EmptyView() },
-        @ViewBuilder content: @escaping () -> Content,
-        @ViewBuilder footer: @escaping () -> Footer
+        @ViewBuilder headerTrailing: () -> HeaderTrailing = { EmptyView() },
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder footer: () -> Footer
     ) {
         self.title = title
         self.icon = icon
         self.iconMaterial = iconMaterial
         self.minWidth = minWidth
         self.idealWidth = idealWidth
-        self.headerTrailing = headerTrailing
-        self.content = content
-        self.footer = footer
+        self.headerTrailing = headerTrailing()
+        self.content = content()
+        self.footer = footer()
     }
 
     var body: some View {
@@ -276,17 +279,17 @@ struct JadeSheetContainer<HeaderTrailing: View, Content: View, Footer: View>: Vi
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
-                headerTrailing()
+                headerTrailing
             }
 
             JadeDivider()
 
-            content()
+            content
 
             JadeDivider()
 
             HStack(spacing: 10) {
-                footer()
+                footer
             }
         }
         .padding(20)

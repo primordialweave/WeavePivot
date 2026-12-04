@@ -1,6 +1,12 @@
 import Darwin
 import Foundation
 import zlib
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 
 public enum ZipSecurityViolation: Equatable, Sendable {
     case pathTraversal(entryName: String)
@@ -44,21 +50,21 @@ public struct ZipSecurityPolicy: Sendable, Equatable {
     }
 }
 
-struct ZipInputBudget: Sendable {
-    let policy: ZipSecurityPolicy
+public struct ZipInputBudget: Sendable {
+    public let policy: ZipSecurityPolicy
     private var used: UInt64 = 0
 
-    init(policy: ZipSecurityPolicy = .init()) {
+    public init(policy: ZipSecurityPolicy = .init()) {
         self.policy = policy
     }
 
-    func checkEntryCount(_ count: Int) throws {
+    public func checkEntryCount(_ count: Int) throws {
         guard count <= policy.maxEntries else {
             throw SafeZipError.securityViolation([.entryCountExceeded(count: count, limit: policy.maxEntries)])
         }
     }
 
-    func checkAdding(_ bytes: UInt64) throws {
+    public func checkAdding(_ bytes: UInt64) throws {
         let (total, overflow) = used.addingReportingOverflow(bytes)
         guard bytes <= policy.maxSingleEntryBytes else {
             throw SafeZipError.securityViolation([.uncompressedBudgetExceeded(bytes: bytes, limit: policy.maxSingleEntryBytes)])
@@ -70,7 +76,7 @@ struct ZipInputBudget: Sendable {
         }
     }
 
-    mutating func add(_ bytes: UInt64) throws {
+    public mutating func add(_ bytes: UInt64) throws {
         try checkAdding(bytes)
         used += bytes
     }
@@ -188,7 +194,7 @@ public struct SafeZipArchiveService: Sendable {
 
     public init() {}
 
-    static func readArchiveInput(at url: URL, budget: ZipInputBudget) throws -> Data {
+    public static func readArchiveInput(at url: URL, budget: ZipInputBudget) throws -> Data {
         try ArchiveFile(url: url).readArchiveInput(budget: budget)
     }
 
@@ -459,11 +465,9 @@ public struct SafeZipArchiveService: Sendable {
                 if entry.isDirectory {
                     try fm.createDirectory(at: targetURL, withIntermediateDirectories: true)
                 } else {
-                    let bytes = try extractEntryData(from: file, entry: entry, policy: policy)
-                    try Task.checkCancellation()
                     try fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    // A path alias or duplicate entry must not overwrite an earlier output.
-                    try bytes.write(to: targetURL, options: .withoutOverwriting)
+                    // Stream directly to disk in bounded 64 KB chunks with O_CREAT|O_EXCL no-overwrite enforcement (`P2-17`).
+                    try extractEntryToFile(from: file, entry: entry, destinationURL: targetURL, policy: policy)
                     writtenPaths.append(entry.path)
                 }
             }
@@ -710,6 +714,170 @@ public struct SafeZipArchiveService: Sendable {
             throw SafeZipError.compressionFailed(result)
         }
         return output
+    }
+
+    private func extractEntryToFile(
+        from file: ArchiveFile,
+        entry: ZipEntryDescriptor,
+        destinationURL: URL,
+        policy: ZipSecurityPolicy
+    ) throws {
+        try Task.checkCancellation()
+        guard !Self.hasPathTraversal(entry.path) else {
+            throw SafeZipError.securityViolation([.pathTraversal(entryName: entry.path)])
+        }
+        guard entry.uncompressedBytes <= policy.maxSingleEntryBytes else {
+            throw SafeZipError.securityViolation([.uncompressedBudgetExceeded(bytes: entry.uncompressedBytes, limit: policy.maxSingleEntryBytes)])
+        }
+
+        let length = file.length
+        guard let localOffset = Int(exactly: entry.localHeaderOffset), length >= 30, localOffset <= length - 30 else {
+            throw SafeZipError.invalidArchive("invalid_local_header")
+        }
+        let header = try file.read(offset: localOffset, count: 30)
+        guard readUInt32(header, at: 0) == 0x0403_4B50 else {
+            throw SafeZipError.invalidArchive("invalid_local_header")
+        }
+        let nameLen = Int(readUInt16(header, at: 26))
+        let extraLen = Int(readUInt16(header, at: 28))
+        guard nameLen + extraLen <= length - localOffset - 30,
+              let compressedCount = Int(exactly: entry.compressedBytes) else {
+            throw SafeZipError.invalidArchive("entry_payload_out_of_bounds")
+        }
+        let payloadStart = localOffset + 30 + nameLen + extraLen
+        guard compressedCount <= length - payloadStart else {
+            throw SafeZipError.invalidArchive("entry_payload_out_of_bounds")
+        }
+
+        let fd = Darwin.open(destinationURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        var succeeded = false
+        defer {
+            _ = Darwin.close(fd)
+            if !succeeded {
+                try? FileManager.default.removeItem(at: destinationURL)
+            }
+        }
+
+        var writtenBytes: UInt64 = 0
+        var runningCRC: uLong = 0
+        let maxBytes = min(entry.uncompressedBytes, policy.maxSingleEntryBytes)
+
+        let writeChunk: (UnsafePointer<UInt8>, Int) throws -> Void = { ptr, count in
+            guard count > 0 else { return }
+            let nextTotal = writtenBytes + UInt64(count)
+            guard nextTotal <= maxBytes else {
+                throw SafeZipError.securityViolation([.uncompressedBudgetExceeded(bytes: nextTotal, limit: maxBytes)])
+            }
+            runningCRC = zlib.crc32(runningCRC, ptr, uInt(count))
+            var sent = 0
+            while sent < count {
+                let n = Darwin.write(fd, ptr.advanced(by: sent), count - sent)
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                }
+                sent += n
+            }
+            writtenBytes = nextTotal
+        }
+
+        switch entry.compressionMethod {
+        case 0:
+            guard entry.compressedBytes == entry.uncompressedBytes else {
+                throw SafeZipError.invalidArchive("stored_entry_size_mismatch")
+            }
+            let chunkSize = 64 * 1024
+            var offset = 0
+            while offset < compressedCount {
+                try Task.checkCancellation()
+                let count = min(chunkSize, compressedCount - offset)
+                let chunk = try file.read(offset: payloadStart + offset, count: count)
+                try chunk.withUnsafeBytes { raw in
+                    guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+                    try writeChunk(base, raw.count)
+                }
+                offset += count
+            }
+        case 8:
+            try Self.inflateRawDeflateStreaming(
+                inputCount: compressedCount,
+                maxOutputBytes: maxBytes,
+                read: { offset, count in try file.read(offset: payloadStart + offset, count: count) },
+                sink: writeChunk
+            )
+        default:
+            throw SafeZipError.securityViolation([.unsupportedCompressionMethod(entryName: entry.path, method: entry.compressionMethod)])
+        }
+
+        guard writtenBytes <= policy.maxSingleEntryBytes, writtenBytes == entry.uncompressedBytes else {
+            throw SafeZipError.securityViolation([.uncompressedBudgetExceeded(bytes: writtenBytes, limit: entry.uncompressedBytes)])
+        }
+        guard UInt32(truncatingIfNeeded: runningCRC) == entry.crc32 else {
+            throw SafeZipError.securityViolation([.crcMismatch(entryName: entry.path)])
+        }
+        succeeded = true
+    }
+
+    private static func inflateRawDeflateStreaming(
+        inputCount: Int,
+        maxOutputBytes: UInt64,
+        read: ReadRange,
+        sink: (UnsafePointer<UInt8>, Int) throws -> Void
+    ) throws {
+        if inputCount == 0 && maxOutputBytes == 0 { return }
+        var stream = z_stream()
+        let initStatus = inflateInit2_(
+            &stream,
+            -MAX_WBITS,
+            ZLIB_VERSION,
+            Int32(MemoryLayout<z_stream>.size)
+        )
+        guard initStatus == Z_OK else {
+            throw SafeZipError.decompressionFailed(initStatus)
+        }
+        defer { inflateEnd(&stream) }
+
+        let chunkSize = 64 * 1024
+        var scratch = [UInt8](repeating: 0, count: chunkSize)
+        var offset = 0
+        while offset < inputCount {
+            try Task.checkCancellation()
+            let count = min(chunkSize, inputCount - offset)
+            let input = try read(offset, count)
+            offset += count
+
+            let status: Int32 = try input.withUnsafeBytes { rawInput in
+                guard let inPtr = rawInput.bindMemory(to: Bytef.self).baseAddress else { return Z_DATA_ERROR }
+                stream.next_in = UnsafeMutablePointer(mutating: inPtr)
+                stream.avail_in = uInt(rawInput.count)
+                var status = Z_OK
+                repeat {
+                    try Task.checkCancellation()
+                    let produced = scratch.withUnsafeMutableBytes { rawOut -> Int in
+                        stream.next_out = rawOut.bindMemory(to: Bytef.self).baseAddress
+                        stream.avail_out = uInt(chunkSize)
+                        status = inflate(&stream, Z_NO_FLUSH)
+                        return chunkSize - Int(stream.avail_out)
+                    }
+                    if produced > 0 {
+                        try scratch.withUnsafeBufferPointer { buf in
+                            guard let base = buf.baseAddress else { return }
+                            try sink(base, produced)
+                        }
+                    }
+                    if status == Z_BUF_ERROR && stream.avail_in == 0 { return Z_OK }
+                    if status != Z_OK { return status }
+                } while stream.avail_in > 0 || stream.avail_out == 0
+                return status
+            }
+
+            if status == Z_STREAM_END { return }
+            guard status == Z_OK else { throw SafeZipError.decompressionFailed(status) }
+        }
+        throw SafeZipError.decompressionFailed(Z_BUF_ERROR)
     }
 
     private static func inflateRawDeflate(inputCount: Int, maxOutputBytes: UInt64, read: ReadRange) throws -> Data {

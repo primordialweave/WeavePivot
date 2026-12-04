@@ -1,6 +1,9 @@
 import AppKit
 import os
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Core design tokens for the Liquid Celadon Glass (`青玉`) & Obsidian Jade (`玄墨`) component system.
 /// Dynamically resolves Light (`青玉`) and Dark (`玄墨`) appearances via native macOS `NSColor` providers.

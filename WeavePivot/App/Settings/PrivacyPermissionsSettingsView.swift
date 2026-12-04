@@ -6,6 +6,7 @@ import SwiftUI
 struct PrivacyPermissionsSettingsView: View {
     let controller: ApplicationController
     let onOpenClipboardSettings: () -> Void
+    var onOpenPluginSettings: (String) -> Void = { _ in }
 
     @State private var accessibilityGranted = false
     @State private var screenRecordingGranted = false
@@ -141,14 +142,24 @@ struct PrivacyPermissionsSettingsView: View {
                     }
                 }
 
+                let authorizedNetCount = controller.authorizedNetworkPluginSnapshots().count
                 JadeDivider(opacity: 0.22)
                 HStack(spacing: 8) {
-                    JadeTagPill(
-                        title: controller.text("settings.privacy.offlineOnlyBadge"),
-                        icon: .shield,
-                        material: .imperialEmerald,
-                        emphasis: .soft
-                    )
+                    if authorizedNetCount == 0 {
+                        JadeTagPill(
+                            title: controller.text("settings.privacy.offlineOnlyBadge"),
+                            icon: .shield,
+                            material: .imperialEmerald,
+                            emphasis: .soft
+                        )
+                    } else {
+                        JadeTagPill(
+                            title: "\(authorizedNetCount) · \(controller.text("settings.privacy.networkAuthorizedCount"))",
+                            icon: .globe,
+                            material: .amberHoney,
+                            emphasis: .soft
+                        )
+                    }
                     JadeTagPill(
                         title: controller.text("settings.privacy.nonDestructiveBadge"),
                         icon: .checkCircle,
@@ -160,6 +171,11 @@ struct PrivacyPermissionsSettingsView: View {
             }
             .padding(14)
             .jadeSurface(.card, radius: 16)
+
+            let networkCapable = controller.networkCapablePluginSnapshots()
+            if !networkCapable.isEmpty {
+                pluginNetworkAuditSection(networkCapable)
+            }
 
             capabilityAuditSection
         }
@@ -219,6 +235,71 @@ struct PrivacyPermissionsSettingsView: View {
             }
             .padding(.leading, 32)
         }
+    }
+
+    private func pluginNetworkAuditSection(_ snapshots: [PluginSnapshot]) -> some View {
+        let anyAuthorized = snapshots.contains { controller.pluginNetworkAuthorization(for: $0.id).isEnabled }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                JadeSectionHeader(controller.text("settings.privacy.pluginNetworkSection"), showsRule: true)
+                if anyAuthorized {
+                    JadePill(
+                        controller.text("settings.privacy.revokeAllNetwork"),
+                        icon: .shield,
+                        emphasis: .soft,
+                        height: 26,
+                        horizontalPadding: 10
+                    ) {
+                        controller.revokeAllPluginNetworkAuthorizations()
+                    }
+                    .accessibilityIdentifier("settings.privacy.revokeAllNetwork")
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(snapshots) { snapshot in
+                    let auth = controller.pluginNetworkAuthorization(for: snapshot.id)
+                    let approvedCount = auth.effectiveAllowedHosts(policy: snapshot.manifest.networkPolicy).count
+                    HStack(spacing: 10) {
+                        JadeIcon(name: .globe, size: 16, style: .duoJade, active: auth.isEnabled)
+                        Text(controller.localizedPluginText(snapshot.manifest.displayNameKey, pluginID: snapshot.id))
+                            .font(JadeTypography.label)
+                            .foregroundStyle(JadePalette.ink)
+                            .lineLimit(1)
+                        StatusBadge(
+                            kind: auth.isEnabled ? .succeeded : .paused,
+                            text: controller.text(
+                                auth.isEnabled
+                                    ? "settings.plugin.network.status.enabled"
+                                    : "settings.plugin.network.status.offline"
+                            )
+                        )
+                        if auth.isEnabled && approvedCount > 0 {
+                            JadeTagPill(
+                                title: "\(approvedCount) \(controller.text("settings.privacy.domainsApprovedCount"))",
+                                material: .celadonJade,
+                                emphasis: .soft
+                            )
+                        }
+                        Spacer(minLength: 8)
+                        JadePill(
+                            controller.text("settings.privacy.configure"),
+                            icon: .chevronRight,
+                            emphasis: .soft,
+                            height: 28,
+                            horizontalPadding: 10
+                        ) {
+                            onOpenPluginSettings(snapshot.id)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .jadeSurface(.inset, radius: 10)
+                }
+            }
+            .padding(14)
+            .jadeSurface(.card, radius: 16)
+        }
+        .accessibilityIdentifier("settings.privacy.pluginNetworkSection")
     }
 
     private var capabilityAuditSection: some View {

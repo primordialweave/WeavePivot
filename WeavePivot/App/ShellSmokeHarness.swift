@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import CryptoKit
 import Foundation
 import SwiftUI
 
@@ -237,6 +238,51 @@ enum ShellSmokeHarness {
                 && capturePermissionCleared
                 && captureRestoredSettings
                 && captureRestoredPermission
+        )
+        let smokeSecretEphemeral = controller.pluginSecretStore.mode == .ephemeral
+        let smokeNetAuthEmptyBefore = controller.authorizedNetworkPluginSnapshots().isEmpty
+        controller.updatePluginNetworkAuthorization(
+            PluginNetworkAuthorization(isEnabled: true, approvedDomains: ["api.open-meteo.com"]),
+            for: "smoke.adr026.probe"
+        )
+        let smokeNetAuthPersisted = controller.pluginNetworkAuthorization(for: "smoke.adr026.probe").isEnabled
+        controller.revokeAllPluginNetworkAuthorizations()
+        let smokeNetAuthRevoked = !controller.pluginNetworkAuthorization(for: "smoke.adr026.probe").isEnabled
+        check(
+            "adr026-network-opt-in-privacy-center-and-ephemeral-secrets",
+            smokeSecretEphemeral && smokeNetAuthEmptyBefore && smokeNetAuthPersisted && smokeNetAuthRevoked
+        )
+        let smokeCatalogEphemeral = controller.pluginCatalogStore.mode == .ephemeral
+        let smokeSigningKey = Curve25519.Signing.PrivateKey()
+        let smokeTrustedKey = PluginCatalogTrustedKey(
+            id: "smoke.ed25519",
+            label: "Smoke Key",
+            publicKeyBase64: smokeSigningKey.publicKey.rawRepresentation.base64EncodedString()
+        )
+        let smokeCatalogPayload = PluginCatalogPayload(
+            catalogID: "smoke.catalog",
+            title: "Smoke Signed Catalog",
+            entries: []
+        )
+        var smokeCatalogVerified = false
+        if let signed = try? PluginCatalogVerifier.sign(
+            payload: smokeCatalogPayload,
+            signingKeyID: smokeTrustedKey.id,
+            privateKey: smokeSigningKey
+        ),
+           let data = try? JSONEncoder().encode(signed) {
+            try? await controller.addTrustedCatalogKey(smokeTrustedKey)
+            if let verified = try? await controller.pluginCatalogStore.importSignedCatalog(data: data) {
+                smokeCatalogVerified = verified.id == "smoke.catalog"
+            }
+            try? await controller.removeVerifiedPluginCatalog(id: "smoke.catalog")
+            try? await controller.removeTrustedCatalogKey(id: smokeTrustedKey.id)
+        }
+        check(
+            "adr026-phase3-catalog-store-ephemeral-and-ed25519-verify",
+            smokeCatalogEphemeral && smokeCatalogVerified
+                && controller.verifiedPluginCatalogs.isEmpty
+                && controller.trustedCatalogKeys.isEmpty
         )
         check(
             "brand-about-assets-bundled",

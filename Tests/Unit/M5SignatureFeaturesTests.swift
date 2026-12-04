@@ -427,7 +427,157 @@ final class M5SignatureFeaturesTests: XCTestCase {
         return mutable as Data
     }
 
-    private func writeSyntheticMP4Video(to url: URL, width: Int, height: Int) async throws {
+    func testManagedBlobVideoNonZeroPTSAndMemoryOnlyThumbnailPrivacy() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weavepivot-video-thumb-\(UUID().uuidString)", isDirectory: true)
+        let cacheDir = dir.appendingPathComponent("Cache", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let offsetVideoURL = dir.appendingPathComponent("screen-recording-offset.mp4")
+        let nonZeroStart = CMTime(seconds: 2.5, preferredTimescale: 600)
+        try await writeSyntheticMP4Video(to: offsetVideoURL, width: 160, height: 96, startTime: nonZeroStart)
+        let videoBytes = try Data(contentsOf: offsetVideoURL)
+
+        // 1. Persistent managed-blob video (Capture quick recording / Desk copy-on-import) + external non-zero PTS video
+        let persistentRepo = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: dir.appendingPathComponent("store.sqlite")),
+            blobStore: ManagedBlobStore(mode: .persistent(rootURL: dir.appendingPathComponent("Blobs", isDirectory: true)))
+        )
+        let persistentService = ThumbnailService(mode: .persistent(cacheDirectory: cacheDir), maxEntries: 16)
+
+        let managedBlobID = UUID()
+        let managedDigest = try await persistentRepo.storeManagedBlob(id: managedBlobID, data: videoBytes, fileExtension: "mp4")
+        let resolvedBlobURL = await persistentRepo.managedBlobURL(id: managedBlobID, fileExtension: "mp4")
+        XCTAssertNotNil(resolvedBlobURL, "Persistent managed video blob should expose its POSIX-verified on-disk URL")
+
+        let managedVideoAsset = try await persistentRepo.upsert(WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .managedBlob(blobID: managedBlobID, fileExtension: "mp4"),
+            contentFingerprint: managedDigest,
+            byteCount: Int64(videoBytes.count)
+        ))
+
+        let managedThumbData = await persistentService.thumbnailData(for: managedVideoAsset, repository: persistentRepo, maxPixelSize: 240)
+        let managedBytes = try XCTUnwrap(managedThumbData, "Persistent managed-blob .mp4 video must render a native preview frame")
+        let managedRep = try XCTUnwrap(NSImage(data: managedBytes)?.representations.first)
+        XCTAssertGreaterThan(managedRep.pixelsWide, 0)
+        XCTAssertGreaterThan(managedRep.pixelsHigh, 0)
+
+        let externalOffsetAsset = try await persistentRepo.upsert(WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: offsetVideoURL.path),
+            contentFingerprint: "offset-mp4-1",
+            byteCount: Int64(videoBytes.count)
+        ))
+        let externalOffsetData = await persistentService.thumbnailData(for: externalOffsetAsset, repository: persistentRepo, maxPixelSize: 240)
+        let externalBytes = try XCTUnwrap(externalOffsetData, "External video with non-zero track start PTS must render a native preview frame")
+        let externalRep = try XCTUnwrap(NSImage(data: externalBytes)?.representations.first)
+        XCTAssertGreaterThan(externalRep.pixelsWide, 0)
+        XCTAssertGreaterThan(externalRep.pixelsHigh, 0)
+
+        // 2. Memory-only mode must never write/stage managed video blobs to disk
+        let memoryRepo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let memoryCacheDir = dir.appendingPathComponent("ShouldNotExistMemory", isDirectory: true)
+        let memoryService = ThumbnailService(mode: .persistent(cacheDirectory: memoryCacheDir), maxEntries: 16)
+        let memoryBlobID = UUID()
+        let memoryDigest = try await memoryRepo.storeManagedBlob(id: memoryBlobID, data: videoBytes, fileExtension: "mp4")
+        let memoryBlobURL = await memoryRepo.managedBlobURL(id: memoryBlobID, fileExtension: "mp4")
+        XCTAssertNil(memoryBlobURL, "Memory-only managed blobs must never expose or stage an on-disk URL")
+
+        let memoryVideoAsset = try await memoryRepo.upsert(WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .managedBlob(blobID: memoryBlobID, fileExtension: "mp4"),
+            contentFingerprint: memoryDigest,
+            byteCount: Int64(videoBytes.count)
+        ))
+        let memoryThumbData = await memoryService.thumbnailData(for: memoryVideoAsset, repository: memoryRepo, maxPixelSize: 240)
+        XCTAssertNil(memoryThumbData, "Memory-only managed video blobs should skip disk staging cleanly")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: memoryCacheDir.path),
+                       "Memory-only thumbnail path must not create disk cache directory")
+
+        await memoryRepo.close()
+        await persistentRepo.close()
+    }
+
+    @MainActor
+    func testWeaveWeftPreviewPrewarmReactivityAndQuickLookControl() async {
+        let host = WeaveWeftHost(localize: { $0 })
+        var requestedIDs: [UUID] = []
+        var quickLookedIDs: [UUID] = []
+
+        host.requestThumbnail = { asset in
+            requestedIDs.append(asset.id)
+        }
+        host.onQuickLook = { asset in
+            quickLookedIDs.append(asset.id)
+        }
+
+        let videoAsset = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/demo.mp4"),
+            contentFingerprint: "weft-video-1",
+            byteCount: 2048
+        )
+        let pdfAsset = WeaveAsset(
+            kind: .file,
+            scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/spec.pdf"),
+            contentFingerprint: "weft-pdf-1",
+            byteCount: 1024
+        )
+        let zipAsset = WeaveAsset(
+            kind: .file,
+            scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/archive.zip"),
+            contentFingerprint: "weft-zip-1",
+            byteCount: 512
+        )
+        let textAsset = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Hello"),
+            contentFingerprint: "weft-text-1",
+            byteCount: 5
+        )
+
+        host.updateAssets([videoAsset, pdfAsset, zipAsset, textAsset])
+        XCTAssertEqual(Set(requestedIDs), Set([videoAsset.id, pdfAsset.id]),
+                       "Golden Weft should prewarm thumbnails for videos and PDFs while skipping archives and plain text")
+
+        let initialRevision = host.thumbnailRevision
+        host.notifyThumbnailLoaded(UUID())
+        XCTAssertEqual(host.thumbnailRevision, initialRevision,
+                       "Unrelated asset thumbnail completion must not bump thumbnailRevision")
+
+        host.notifyThumbnailLoaded(videoAsset.id)
+        XCTAssertEqual(host.thumbnailRevision, initialRevision + 1,
+                       "Hosted asset thumbnail completion must bump thumbnailRevision so cards & zoom preview re-render")
+
+        host.requestQuickLook(for: videoAsset)
+        await Task.yield()
+        await Task.yield()
+        XCTAssertEqual(quickLookedIDs, [videoAsset.id],
+                       "Golden Weft requestQuickLook must dispatch to onQuickLook")
+
+        let panel = WeaveWeftPanel(contentView: NSView())
+        XCTAssertFalse(panel.acceptsPreviewPanelControl(nil),
+                       "Hidden non-key WeaveWeftPanel must not hijack QLPreviewPanel from ShellWindow")
+        panel.holdsKey = true
+        XCTAssertTrue(panel.acceptsPreviewPanelControl(nil),
+                      "Active WeaveWeftPanel holding key must participate in QLPreviewPanelController responder chain")
+    }
+
+    private func writeSyntheticMP4Video(
+        to url: URL,
+        width: Int,
+        height: Int,
+        startTime: CMTime = .zero
+    ) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let settings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.h264,
@@ -444,7 +594,7 @@ final class M5SignatureFeaturesTests: XCTestCase {
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: attrs)
         writer.add(input)
         XCTAssertTrue(writer.startWriting())
-        writer.startSession(atSourceTime: .zero)
+        writer.startSession(atSourceTime: startTime)
 
         var pixelBuffer: CVPixelBuffer?
         let status = CVPixelBufferCreate(
@@ -466,11 +616,12 @@ final class M5SignatureFeaturesTests: XCTestCase {
         while !input.isReadyForMoreMediaData {
             try await Task.sleep(nanoseconds: 5_000_000)
         }
-        XCTAssertTrue(adaptor.append(buffer, withPresentationTime: .zero))
+        XCTAssertTrue(adaptor.append(buffer, withPresentationTime: startTime))
         while !input.isReadyForMoreMediaData {
             try await Task.sleep(nanoseconds: 5_000_000)
         }
-        XCTAssertTrue(adaptor.append(buffer, withPresentationTime: CMTime(value: 1, timescale: 2)))
+        let secondFrameTime = CMTimeAdd(startTime, CMTime(value: 1, timescale: 2))
+        XCTAssertTrue(adaptor.append(buffer, withPresentationTime: secondFrameTime))
         input.markAsFinished()
         await writer.finishWriting()
         XCTAssertEqual(writer.status, .completed)

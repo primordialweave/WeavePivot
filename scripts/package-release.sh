@@ -35,17 +35,24 @@ xcodebuild \
 
 echo "[2/4] Verifying Universal architectures, Version, Hardened Runtime & minimum OS..."
 APP_BINARY="$APP_PATH/Contents/MacOS/WeavePivot"
-architectures="$(lipo -archs "$APP_BINARY")"
-if [[ " $architectures " != *" arm64 "* || " $architectures " != *" x86_64 "* ]]; then
-  echo "Error: expected arm64 and x86_64 slices, found $architectures" >&2
+WORKER_BINARY="$APP_PATH/Contents/MacOS/WeaveJSCWorker"
+if [[ ! -f "$WORKER_BINARY" ]]; then
+  echo "Error: missing embedded helper binary at $WORKER_BINARY" >&2
   exit 1
 fi
-for arch in arm64 x86_64; do
-  minos="$(xcrun vtool -arch "$arch" -show-build "$APP_BINARY" | awk '$1 == "minos" { print $2 }')"
-  if [[ "$minos" != "26.0" ]]; then
-    echo "Error: unexpected minimum macOS version $minos for $arch" >&2
+for binary in "$APP_BINARY" "$WORKER_BINARY"; do
+  architectures="$(lipo -archs "$binary")"
+  if [[ " $architectures " != *" arm64 "* || " $architectures " != *" x86_64 "* ]]; then
+    echo "Error: expected arm64 and x86_64 slices for $(basename "$binary"), found $architectures" >&2
     exit 1
   fi
+  for arch in arm64 x86_64; do
+    minos="$(xcrun vtool -arch "$arch" -show-build "$binary" | awk '$1 == "minos" { print $2 }')"
+    if [[ "$minos" != "26.0" ]]; then
+      echo "Error: unexpected minimum macOS version $minos for $(basename "$binary") ($arch)" >&2
+      exit 1
+    fi
+  done
 done
 APP_VERSION="$(plutil -extract CFBundleShortVersionString raw "$APP_PATH/Contents/Info.plist")"
 APP_LSUI="$(plutil -extract LSUIElement raw "$APP_PATH/Contents/Info.plist")"
@@ -65,6 +72,14 @@ if [[ -n "${DEVELOPER_ID_SIGNING_IDENTITY:-}" ]]; then
       done < <(find "$nested_dir" -depth \( -name "*.dylib" -o -name "*.framework" -o -name "*.xpc" -o -name "*.appex" \) -print0)
     fi
   done
+  WORKER_BINARY="$APP_PATH/Contents/MacOS/WeaveJSCWorker"
+  WORKER_ENTS="$ROOT_DIR/WeavePivot/WeaveJSCWorker/WeaveJSCWorker.entitlements"
+  if [[ -f "$WORKER_BINARY" ]]; then
+    codesign --force --options runtime --timestamp \
+      --identifier "com.willxue.pw.weavepivot.jscworker" \
+      --entitlements "$WORKER_ENTS" \
+      --sign "$DEVELOPER_ID_SIGNING_IDENTITY" "$WORKER_BINARY"
+  fi
   codesign --force --options runtime --timestamp \
     --sign "$DEVELOPER_ID_SIGNING_IDENTITY" "$APP_PATH"
 fi
@@ -84,6 +99,21 @@ fi
 RELEASE_ENTS="$(codesign -d --entitlements - --xml "$APP_PATH" 2>/dev/null)"
 if grep -q "com.apple.security.get-task-allow" <<< "$RELEASE_ENTS"; then
   echo "Error: Release bundle unexpectedly contains get-task-allow entitlement" >&2
+  exit 1
+fi
+
+WORKER_CODESIGN_INFO="$(codesign -dv --verbose=4 "$WORKER_BINARY" 2>&1)"
+if ! grep -qE "flags=0x1000[02]\([^)]*runtime" <<< "$WORKER_CODESIGN_INFO"; then
+  echo "Error: WeaveJSCWorker does not enable Hardened Runtime" >&2
+  exit 1
+fi
+WORKER_RELEASE_ENTS="$(codesign -d --entitlements - --xml "$WORKER_BINARY" 2>/dev/null)"
+if ! grep -q "com.apple.security.app-sandbox" <<< "$WORKER_RELEASE_ENTS"; then
+  echo "Error: WeaveJSCWorker is missing required com.apple.security.app-sandbox entitlement" >&2
+  exit 1
+fi
+if grep -q "com.apple.security.get-task-allow" <<< "$WORKER_RELEASE_ENTS"; then
+  echo "Error: WeaveJSCWorker unexpectedly contains get-task-allow entitlement" >&2
   exit 1
 fi
 

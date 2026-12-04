@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Tactile press-scale button style following Emil Kowalski's craft rules and ADR-012:
 /// - Scales cleanly to `0.97` over `120 ms` `easeOut` when pressed and enabled.

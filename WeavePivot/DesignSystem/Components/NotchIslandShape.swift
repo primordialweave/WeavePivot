@@ -1,6 +1,9 @@
 import AppKit
 import QuartzCore
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Unified $G^2$-continuous superellipse silhouette for Weave Island 2.0 (`WEAVE_ISLAND_SPEC §2.2`, `ADR-024`).
 /// Uses smooth cubic Bézier superellipse transitions for both concave top-shoulder ears and bottom corners

@@ -71,6 +71,18 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
     public var customAlias: String?
     /// Optional custom tags displayed as `JadeTagPill` badges and indexed in FTS5 (`CLP-20`).
     public var tags: [String]
+    /// Ordered external file paths when a single Finder copy captured multiple files atomically (`CLP-P0-01`).
+    public var bundledFilePaths: [String]
+    /// Offline Vision-decoded QR codes and barcodes detected inside copied image assets (`CLP-P0-04`).
+    public var detectedQRPayloads: [String]
+    /// User-assigned custom Pinboard IDs (`CLP-P1-01`). Boarded items are protected from rolling retention eviction.
+    public var boardIDs: [UUID]
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, scopes, payloadLocation, plainText, contentFingerprint
+        case sourceBundleID, isPinned, sourceAvailability, byteCount, createdAt, updatedAt
+        case customAlias, tags, bundledFilePaths, detectedQRPayloads, boardIDs
+    }
 
     public init(
         id: UUID = UUID(),
@@ -86,7 +98,10 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
         customAlias: String? = nil,
-        tags: [String] = []
+        tags: [String] = [],
+        bundledFilePaths: [String] = [],
+        detectedQRPayloads: [String] = [],
+        boardIDs: [UUID] = []
     ) {
         self.id = id
         self.kind = kind
@@ -103,6 +118,62 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
         let trimmedAlias = customAlias?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.customAlias = (trimmedAlias?.isEmpty == false) ? trimmedAlias : nil
         self.tags = Self.normalizedTags(tags)
+        self.bundledFilePaths = Self.normalizedOrderedPaths(bundledFilePaths)
+        self.detectedQRPayloads = Self.normalizedQRPayloads(detectedQRPayloads)
+        self.boardIDs = Self.normalizedBoardIDs(boardIDs)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.kind = try c.decode(AssetKind.self, forKey: .kind)
+        self.scopes = try c.decode(Set<RetentionScope>.self, forKey: .scopes)
+        self.payloadLocation = try c.decode(PayloadStorageLocation.self, forKey: .payloadLocation)
+        self.plainText = try c.decodeIfPresent(String.self, forKey: .plainText)
+        self.contentFingerprint = try c.decode(String.self, forKey: .contentFingerprint)
+        self.sourceBundleID = try c.decodeIfPresent(String.self, forKey: .sourceBundleID)
+        self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        self.sourceAvailability = try c.decodeIfPresent(SourceAvailability.self, forKey: .sourceAvailability) ?? .available
+        self.byteCount = max(0, try c.decodeIfPresent(Int64.self, forKey: .byteCount) ?? 0)
+        self.createdAt = try c.decode(Date.self, forKey: .createdAt)
+        self.updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        let trimmedAlias = try c.decodeIfPresent(String.self, forKey: .customAlias)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.customAlias = (trimmedAlias?.isEmpty == false) ? trimmedAlias : nil
+        self.tags = Self.normalizedTags(try c.decodeIfPresent([String].self, forKey: .tags) ?? [])
+        self.bundledFilePaths = Self.normalizedOrderedPaths(try c.decodeIfPresent([String].self, forKey: .bundledFilePaths) ?? [])
+        self.detectedQRPayloads = Self.normalizedQRPayloads(try c.decodeIfPresent([String].self, forKey: .detectedQRPayloads) ?? [])
+        self.boardIDs = Self.normalizedBoardIDs(try c.decodeIfPresent([UUID].self, forKey: .boardIDs) ?? [])
+    }
+
+    public static func normalizedBoardIDs(_ raw: [UUID]) -> [UUID] {
+        var seen = Set<UUID>()
+        var result: [UUID] = []
+        for id in raw where seen.insert(id).inserted {
+            result.append(id)
+        }
+        return result
+    }
+
+    public static func normalizedOrderedPaths(_ raw: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for entry in raw {
+            let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.hasPrefix("/"), seen.insert(trimmed).inserted else { continue }
+            result.append(trimmed)
+        }
+        return result
+    }
+
+    public static func normalizedQRPayloads(_ raw: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for entry in raw {
+            let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            result.append(String(trimmed.prefix(4_096)))
+        }
+        return result
     }
 
     public static func normalizedTags(_ raw: [String]) -> [String] {
@@ -144,6 +215,27 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
         return plainText
     }
 
+    /// All external file paths represented by this asset (1 path for single-file reference, >= 2 for Finder multi-file bundles).
+    public var allExternalFilePaths: [String] {
+        if bundledFilePaths.count > 1 {
+            return bundledFilePaths
+        }
+        if case .externalReference(_, let lastKnownPath) = payloadLocation, !lastKnownPath.isEmpty {
+            return [lastKnownPath]
+        }
+        return bundledFilePaths
+    }
+
+    /// True when this asset represents multiple Finder files captured atomically in one copy operation (`CLP-P0-01`).
+    public var isMultiFileBundle: Bool {
+        kind == .file && bundledFilePaths.count > 1
+    }
+
+    /// True when offline Vision decoded one or more QR codes or barcodes from this image asset (`CLP-P0-04`).
+    public var hasDetectedQRCodes: Bool {
+        !detectedQRPayloads.isEmpty
+    }
+
     /// True when this asset stores styled rich text (RTF/HTML) as a managed blob.
     public var isRichText: Bool {
         guard kind == .text, case .managedBlob(_, let ext) = payloadLocation else { return false }
@@ -174,6 +266,14 @@ public struct AssetQuery: Sendable, Equatable {
     public var pinnedOnly: Bool
     public var limit: Int?
     public var contentFingerprintPrefix: String?
+    /// Bitmask value matching `AssetSmartGroupMask` for SQLite-pushed smart-group filtering (`CLP-P0-02`).
+    public var smartGroupBit: Int?
+    /// Inclusive lower bound on `updated_at` for SQLite-pushed time filters such as Today (`CLP-P0-02`).
+    public var updatedSince: Date?
+    /// Exact case-insensitive custom tag filter pushed down to SQLite (`CLP-P0-02`).
+    public var tag: String?
+    /// Custom Pinboard UUID filter pushed down to SQLite `json_each(board_ids_json)` (`CLP-P1-01`).
+    public var boardID: UUID?
 
     public init(
         scope: RetentionScope? = nil,
@@ -182,7 +282,11 @@ public struct AssetQuery: Sendable, Equatable {
         sourceBundleID: String? = nil,
         pinnedOnly: Bool = false,
         limit: Int? = nil,
-        contentFingerprintPrefix: String? = nil
+        contentFingerprintPrefix: String? = nil,
+        smartGroupBit: Int? = nil,
+        updatedSince: Date? = nil,
+        tag: String? = nil,
+        boardID: UUID? = nil
     ) {
         self.scope = scope
         self.kind = kind
@@ -191,6 +295,75 @@ public struct AssetQuery: Sendable, Equatable {
         self.pinnedOnly = pinnedOnly
         self.limit = limit
         self.contentFingerprintPrefix = contentFingerprintPrefix
+        self.smartGroupBit = smartGroupBit
+        self.updatedSince = updatedSince
+        self.tag = tag
+        self.boardID = boardID
+    }
+}
+
+extension WeaveAsset {
+    /// Returns the user-assigned alias when present, falling back to `defaultDisplayTitle` (`CLP-20`).
+    public var preferredDisplayTitle: String {
+        if let customAlias, !customAlias.isEmpty {
+            return customAlias
+        }
+        return defaultDisplayTitle
+    }
+
+    /// Concise single-line display summary derived from `payloadLocation` and companion `plainText`.
+    public var defaultDisplayTitle: String {
+        switch payloadLocation {
+        case .inlineText(let text):
+            return Self.conciseDisplayTitle(from: text, fallback: kind.rawValue)
+        case .managedBlob(_, let fileExtension):
+            if kind == .text, let plainText, !plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return Self.conciseDisplayTitle(from: plainText, fallback: "\(kind.rawValue.uppercased()) (\(fileExtension))")
+            }
+            return "\(kind.rawValue.uppercased()) (\(fileExtension))"
+        case .externalReference(_, let lastKnownPath):
+            if isMultiFileBundle {
+                let firstPath = bundledFilePaths[0]
+                let firstName = URL(fileURLWithPath: firstPath).lastPathComponent
+                let lead = firstName.isEmpty ? firstPath : firstName
+                return "\(lead) (+\(bundledFilePaths.count - 1))"
+            }
+            let name = URL(fileURLWithPath: lastKnownPath).lastPathComponent
+            return name.isEmpty ? lastKnownPath : name
+        }
+    }
+
+    public var defaultSearchableText: String {
+        let base: String = {
+            switch payloadLocation {
+            case .inlineText(let text):
+                return String(text.prefix(65_536))
+            case .managedBlob(let blobID, let fileExtension):
+                if let plainText, !plainText.isEmpty {
+                    if kind == .image {
+                        return "\(kind.rawValue) \(fileExtension) \(String(plainText.prefix(65_536)))"
+                    }
+                    return String(plainText.prefix(65_536))
+                }
+                return "\(kind.rawValue) \(fileExtension) \(blobID.uuidString)"
+            case .externalReference(_, let lastKnownPath):
+                if isMultiFileBundle {
+                    return String(bundledFilePaths.joined(separator: "\n").prefix(65_536))
+                }
+                return lastKnownPath
+            }
+        }()
+        let meta = ([customAlias].compactMap { $0 } + tags).joined(separator: " ")
+        let qr = detectedQRPayloads.joined(separator: "\n")
+        return [meta, base, qr].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    private static func conciseDisplayTitle(from text: String, fallback: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return fallback }
+        let firstLine = trimmed.split(whereSeparator: \.isNewline).first.map(String.init) ?? trimmed
+        if firstLine.count <= 96 { return firstLine }
+        return String(firstLine.prefix(96))
     }
 }
 
@@ -890,13 +1063,121 @@ public struct AppearancePreferences: Codable, Sendable, Equatable {
     public static let defaults = AppearancePreferences()
 }
 
-/// Frozen ADR-009 retention and storage defaults.
+/// User-defined Clipboard Pinboard / Collection (`CLP-P1-01`).
+/// Items filed into any Pinboard are protected from automatic rolling retention eviction.
+public struct ClipboardPinboard: Identifiable, Codable, Equatable, Hashable, Sendable {
+    public static let availableIconNames: [String] = [
+        "bookmark", "star", "workBag", "code", "palette", "book", "flask", "link"
+    ]
+    public static let availableMaterialRaws: [String] = [
+        "celadonJade", "imperialEmerald", "blueWater", "amberHoney", "cinnabarRed", "obsidianJade"
+    ]
+
+    public let id: UUID
+    public var name: String
+    public var iconName: String
+    public var materialRaw: String
+    public var sortOrder: Int
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        iconName: String = "bookmark",
+        materialRaw: String = "celadonJade",
+        sortOrder: Int = 0
+    ) {
+        self.id = id
+        self.name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32))
+        self.iconName = Self.availableIconNames.contains(iconName) ? iconName : "bookmark"
+        self.materialRaw = Self.availableMaterialRaws.contains(materialRaw) ? materialRaw : "celadonJade"
+        self.sortOrder = sortOrder
+    }
+}
+
+/// Content smart-group condition available to Clipboard Automation Rules (`CLP-P1-03`).
+public enum ClipboardRuleSmartGroup: String, CaseIterable, Codable, Sendable, Equatable, Hashable, Identifiable {
+    case code
+    case color
+    case link
+    case email
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .code: "clipboard.smart.code"
+        case .color: "clipboard.smart.color"
+        case .link: "clipboard.smart.link"
+        case .email: "clipboard.smart.email"
+        }
+    }
+}
+
+/// Action executed locally when an incoming clipboard item matches a `ClipboardAutomationRule` (`CLP-P1-03`).
+public enum ClipboardRuleAction: Codable, Sendable, Equatable, Hashable {
+    case addTag(String)
+    case assignToPinboard(UUID)
+    case pinItem
+    case applyTextTransform(String)
+    case runWorkflow(UUID)
+}
+
+/// Local, opt-in Clipboard → Tag / Pinboard / Transform / Flow automation rule (`CLP-P1-03`).
+public struct ClipboardAutomationRule: Identifiable, Codable, Equatable, Hashable, Sendable {
+    public let id: UUID
+    public var name: String
+    public var isEnabled: Bool
+    public var matchKind: AssetKind?
+    public var matchSourceBundleID: String?
+    public var matchSmartGroup: ClipboardRuleSmartGroup?
+    public var matchRegexPattern: String?
+    public var action: ClipboardRuleAction
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        isEnabled: Bool = true,
+        matchKind: AssetKind? = nil,
+        matchSourceBundleID: String? = nil,
+        matchSmartGroup: ClipboardRuleSmartGroup? = nil,
+        matchRegexPattern: String? = nil,
+        action: ClipboardRuleAction
+    ) {
+        self.id = id
+        self.name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48))
+        self.isEnabled = isEnabled
+        self.matchKind = matchKind
+        let trimmedBundle = matchSourceBundleID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.matchSourceBundleID = (trimmedBundle?.isEmpty == false) ? trimmedBundle : nil
+        self.matchSmartGroup = matchSmartGroup
+        let trimmedRegex = matchRegexPattern?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.matchRegexPattern = (trimmedRegex?.isEmpty == false) ? trimmedRegex : nil
+        self.action = action
+    }
+
+    /// True when at least one match predicate is configured so rules never blindly fire on every copy.
+    public var hasCondition: Bool {
+        matchKind != nil || matchSourceBundleID != nil || matchSmartGroup != nil || matchRegexPattern != nil
+    }
+}
+
+/// Frozen ADR-009 retention and storage defaults (`0` = unlimited / forever for optional expanded limits).
 public struct UserSettings: Codable, Sendable, Equatable {
-    public static let allowedRetentionDays = [1, 7, 30, 90]
-    public static let allowedMaxItems = [100, 200, 500, 1000]
+    /// Sentinel value meaning "forever" (for `clipboardRetentionDays`) or "unlimited" (for `clipboardMaxItems`).
+    public static let unlimitedRetentionSentinel = 0
+    public static let allowedRetentionDays = [1, 7, 30, 90, 365, unlimitedRetentionSentinel]
+    public static let allowedMaxItems = [100, 200, 500, 1000, 5000, unlimitedRetentionSentinel]
     public static let allowedEphemeralBurnMinutes = [5, 15, 30, 60]
     public static let defaultMaxSinglePayloadBytes: Int64 = 10 * 1024 * 1024
     public static let defaultManagedBlobSoftLimitBytes: Int64 = 512 * 1024 * 1024
+
+    /// Returns `true` when switching from `previous` to `next` makes a retention limit stricter (could evict items).
+    public static func isStricterRetention(next: Int, previous: Int) -> Bool {
+        guard next != previous else { return false }
+        if next == unlimitedRetentionSentinel { return false }
+        if previous == unlimitedRetentionSentinel { return true }
+        return next < previous
+    }
     /// Default password managers & credential vaults excluded from passive clipboard capture (`CLP-04`, ADR-013).
     public static let defaultExcludedClipboardBundleIDs: Set<String> = [
         "com.apple.Passwords",
@@ -924,6 +1205,18 @@ public struct UserSettings: Codable, Sendable, Equatable {
     public var clipboardAutoPasteEnabled: Bool
     public var clipboardPrefersPlainText: Bool
     public var clipboardPreservesBrowserHTML: Bool
+    /// Optional opt-in toggle bumping a re-pasted/re-copied history entry to the top of recency (`CLP-P0-03`).
+    public var clipboardMoveToTopOnPaste: Bool
+    /// Optional opt-in toggle allowing eligible clipboard write-backs to sync via Apple Universal Clipboard (`CLP-P0-03`).
+    public var clipboardAllowUniversalHandoffOnCopy: Bool
+    /// User-defined custom Clipboard Pinboards (`CLP-P1-01`).
+    public var clipboardPinboards: [ClipboardPinboard]
+    /// Master switch for local Clipboard automation rules (`CLP-P1-03`).
+    public var clipboardAutomationRulesEnabled: Bool
+    /// User-defined local Clipboard automation rules evaluated on external pasteboard capture (`CLP-P1-03`).
+    public var clipboardAutomationRules: [ClipboardAutomationRule]
+    /// Target application bundle IDs where pasting defaults to plain text regardless of global format (`CLP-P1-04`).
+    public var clipboardPlainTextBundleIDs: Set<String>
     /// Dormant Weave Island golden border style (`ADR-021`, `CLP-12`, defaults `.pulseOnEvent`).
     /// Mirrored bidirectionally with `island.rimStyle` so legacy mutations and Phase 2 settings stay in strict sync.
     public var islandGoldRimStyle: DormantGoldRimStyle {
@@ -1014,6 +1307,12 @@ public struct UserSettings: Codable, Sendable, Equatable {
         case clipboardAutoPasteEnabled
         case clipboardPrefersPlainText
         case clipboardPreservesBrowserHTML
+        case clipboardMoveToTopOnPaste
+        case clipboardAllowUniversalHandoffOnCopy
+        case clipboardPinboards
+        case clipboardAutomationRulesEnabled
+        case clipboardAutomationRules
+        case clipboardPlainTextBundleIDs
         case islandGoldRimStyle
         case weftHoverEnabled
         case weftHoverZoomEnabled
@@ -1046,6 +1345,12 @@ public struct UserSettings: Codable, Sendable, Equatable {
         clipboardAutoPasteEnabled: Bool = false,
         clipboardPrefersPlainText: Bool = false,
         clipboardPreservesBrowserHTML: Bool = false,
+        clipboardMoveToTopOnPaste: Bool = false,
+        clipboardAllowUniversalHandoffOnCopy: Bool = false,
+        clipboardPinboards: [ClipboardPinboard] = [],
+        clipboardAutomationRulesEnabled: Bool = true,
+        clipboardAutomationRules: [ClipboardAutomationRule] = [],
+        clipboardPlainTextBundleIDs: Set<String> = [],
         islandGoldRimStyle: DormantGoldRimStyle = .pulseOnEvent,
         weftHoverEnabled: Bool = true,
         weftHoverZoomEnabled: Bool = false,
@@ -1076,6 +1381,12 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.clipboardAutoPasteEnabled = clipboardAutoPasteEnabled
         self.clipboardPrefersPlainText = clipboardPrefersPlainText
         self.clipboardPreservesBrowserHTML = clipboardPreservesBrowserHTML
+        self.clipboardMoveToTopOnPaste = clipboardMoveToTopOnPaste
+        self.clipboardAllowUniversalHandoffOnCopy = clipboardAllowUniversalHandoffOnCopy
+        self.clipboardPinboards = clipboardPinboards
+        self.clipboardAutomationRulesEnabled = clipboardAutomationRulesEnabled
+        self.clipboardAutomationRules = clipboardAutomationRules
+        self.clipboardPlainTextBundleIDs = clipboardPlainTextBundleIDs
         let resolvedIsland = (island ?? IslandPreferences.migrated(
             goldRimStyle: islandGoldRimStyle,
             weftHoverEnabled: weftHoverEnabled,
@@ -1121,6 +1432,12 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.clipboardAutoPasteEnabled = try container.decodeIfPresent(Bool.self, forKey: .clipboardAutoPasteEnabled) ?? false
         self.clipboardPrefersPlainText = try container.decodeIfPresent(Bool.self, forKey: .clipboardPrefersPlainText) ?? false
         self.clipboardPreservesBrowserHTML = try container.decodeIfPresent(Bool.self, forKey: .clipboardPreservesBrowserHTML) ?? false
+        self.clipboardMoveToTopOnPaste = try container.decodeIfPresent(Bool.self, forKey: .clipboardMoveToTopOnPaste) ?? false
+        self.clipboardAllowUniversalHandoffOnCopy = try container.decodeIfPresent(Bool.self, forKey: .clipboardAllowUniversalHandoffOnCopy) ?? false
+        self.clipboardPinboards = try container.decodeIfPresent([ClipboardPinboard].self, forKey: .clipboardPinboards) ?? []
+        self.clipboardAutomationRulesEnabled = try container.decodeIfPresent(Bool.self, forKey: .clipboardAutomationRulesEnabled) ?? true
+        self.clipboardAutomationRules = try container.decodeIfPresent([ClipboardAutomationRule].self, forKey: .clipboardAutomationRules) ?? []
+        self.clipboardPlainTextBundleIDs = try container.decodeIfPresent(Set<String>.self, forKey: .clipboardPlainTextBundleIDs) ?? []
         let legacyRimStyle = try container.decodeIfPresent(DormantGoldRimStyle.self, forKey: .islandGoldRimStyle) ?? .pulseOnEvent
         let legacyWeftHover = try container.decodeIfPresent(Bool.self, forKey: .weftHoverEnabled) ?? true
         self.weftHoverZoomEnabled = try container.decodeIfPresent(Bool.self, forKey: .weftHoverZoomEnabled) ?? false

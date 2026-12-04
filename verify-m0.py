@@ -45,7 +45,11 @@ def capture(argv):
 
 REQUIRED_DEPLOYMENT_TARGET = "26.0"  # ADR-007
 REQUIRED_SWIFT_LANGUAGE_MODE = "6"  # ADR-007
-BUNDLE_IDENTIFIERS = {"WeavePivot": "com.willxue.pw.weavepivot", "WeavePivotTests": "com.willxue.pw.weavepivot.tests"}
+BUNDLE_IDENTIFIERS = {
+    "WeavePivot": "com.willxue.pw.weavepivot",
+    "WeavePivotTests": "com.willxue.pw.weavepivot.tests",
+    "WeaveJSCWorker": "com.willxue.pw.weavepivot.jscworker",
+}
 TARGETS = set(BUNDLE_IDENTIFIERS)
 SOURCES = ["verify-m0.py", "WeavePivot", "Tests", "WeavePivot.xcodeproj"]
 

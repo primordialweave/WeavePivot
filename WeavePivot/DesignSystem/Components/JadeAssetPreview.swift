@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 enum JadeAssetPreviewState: String, CaseIterable {
     case ready, loading, noThumbnail, missingSource

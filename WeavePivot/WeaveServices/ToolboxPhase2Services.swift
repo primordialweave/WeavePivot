@@ -4,6 +4,12 @@ import Foundation
 import ImageIO
 import Security
 import UniformTypeIdentifiers
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 
 // MARK: - TBX-P2-01: Text Diff Engine (`CollectionDifference` + Inline Diff)
 
@@ -1268,6 +1274,16 @@ public enum ToolboxRegexLabService {
             )
         }
 
+        if ClipboardAdvancedMatcher.hasCatastrophicBacktrackingRisk(pattern) {
+            return ToolboxRegexResult(
+                isValid: false,
+                errorMessage: "Pattern rejected: potential catastrophic backtracking (ReDoS) risk.",
+                totalMatchCount: 0,
+                matches: [],
+                replacedText: text
+            )
+        }
+
         let regex: NSRegularExpression
         do {
             regex = try NSRegularExpression(pattern: pattern, options: options.nsOptions)
@@ -1458,6 +1474,23 @@ public enum ToolboxBatchRenameService {
     ) -> ToolboxBatchRenamePreview {
         var compiledRegex: NSRegularExpression?
         if rule.useRegex && !rule.findText.isEmpty {
+            if ClipboardAdvancedMatcher.hasCatastrophicBacktrackingRisk(rule.findText) {
+                let fallback = urls.map { url in
+                    ToolboxBatchRenameItem(
+                        sourceURL: url,
+                        originalName: url.lastPathComponent,
+                        proposedName: url.lastPathComponent,
+                        changed: false,
+                        conflictReason: nil
+                    )
+                }
+                return ToolboxBatchRenamePreview(
+                    items: fallback,
+                    changedCount: 0,
+                    conflictCount: 0,
+                    regexError: "Pattern rejected: potential catastrophic backtracking (ReDoS) risk."
+                )
+            }
             do {
                 let opts: NSRegularExpression.Options = rule.caseSensitive ? [] : [.caseInsensitive]
                 compiledRegex = try NSRegularExpression(pattern: rule.findText, options: opts)

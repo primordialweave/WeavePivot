@@ -1,5 +1,11 @@
 import AppKit
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 
 /// Rate-limited VoiceOver live-region announcement coordinator (`A11Y-01` V1.0 Complete).
 /// Coalesces rapid bursts (`minimumInterval = 1.2s`) and skips work cleanly when VoiceOver is disabled.

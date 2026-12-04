@@ -1,5 +1,10 @@
 import Foundation
+import os
+import Security
 import UniformTypeIdentifiers
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 #if canImport(ExtensionFoundation)
 import ExtensionFoundation
 #endif
@@ -86,6 +91,55 @@ public struct ExtensionKitResponseEnvelope: Codable, Sendable, Equatable {
     }
 }
 
+/// Host-mediated reverse XPC callback verbs issued by an isolated `.appex` process (`ADR-026`).
+/// All outbound HTTP and Keychain secret checks route through the host's `PluginNetworkGateway` & `PluginSecretStore`.
+public enum ExtensionKitHostCallbackKind: String, Codable, Sendable, Equatable {
+    case networkFetch
+    case hasSecret
+    case isNetworkEnabled
+}
+
+public struct ExtensionKitHostCallbackRequest: Codable, Sendable, Equatable {
+    public let requestID: UUID
+    public let pluginID: String
+    public let kind: ExtensionKitHostCallbackKind
+    public let payloadJSON: Data?
+
+    public init(
+        requestID: UUID = UUID(),
+        pluginID: String,
+        kind: ExtensionKitHostCallbackKind,
+        payloadJSON: Data? = nil
+    ) {
+        self.requestID = requestID
+        self.pluginID = pluginID
+        self.kind = kind
+        self.payloadJSON = payloadJSON
+    }
+}
+
+public struct ExtensionKitHostCallbackResponse: Codable, Sendable, Equatable {
+    public let requestID: UUID
+    public let succeeded: Bool
+    public let payloadJSON: Data?
+    public let errorCode: String?
+    public let errorMessage: String?
+
+    public init(
+        requestID: UUID,
+        succeeded: Bool,
+        payloadJSON: Data? = nil,
+        errorCode: String? = nil,
+        errorMessage: String? = nil
+    ) {
+        self.requestID = requestID
+        self.succeeded = succeeded
+        self.payloadJSON = payloadJSON
+        self.errorCode = errorCode
+        self.errorMessage = errorMessage
+    }
+}
+
 public enum ExtensionKitHostError: Error, Equatable, Sendable {
     case invalidBundle([PluginPackageIssue])
     case missingAppexBundle
@@ -103,6 +157,7 @@ public struct ExtensionKitBundleInspection: Codable, Sendable, Equatable {
     public let version: String
     public let extensionPointIdentifier: String?
     public let hasCodeSignatureDirectory: Bool
+    public let hasValidCodeSignature: Bool
     public let matchesWeaveExtensionPoint: Bool
 
     public init(
@@ -110,13 +165,15 @@ public struct ExtensionKitBundleInspection: Codable, Sendable, Equatable {
         bundleIdentifier: String,
         version: String,
         extensionPointIdentifier: String?,
-        hasCodeSignatureDirectory: Bool
+        hasCodeSignatureDirectory: Bool,
+        hasValidCodeSignature: Bool = false
     ) {
         self.appexName = appexName
         self.bundleIdentifier = bundleIdentifier
         self.version = version
         self.extensionPointIdentifier = extensionPointIdentifier
         self.hasCodeSignatureDirectory = hasCodeSignatureDirectory
+        self.hasValidCodeSignature = hasValidCodeSignature
         self.matchesWeaveExtensionPoint = (extensionPointIdentifier == ExtensionKitHostConfig.extensionPointIdentifier)
     }
 }
@@ -151,23 +208,58 @@ public enum ExtensionKitBundleInspector {
             .appendingPathComponent("Contents", isDirectory: true)
             .appendingPathComponent("_CodeSignature", isDirectory: true)
         let hasCodeSig = fm.fileExists(atPath: sigDir.path)
+        let hasValidSig = hasCodeSig && verifyStaticCodeSignature(at: appexURL)
 
         return ExtensionKitBundleInspection(
             appexName: appexName,
             bundleIdentifier: bundleID,
             version: version,
             extensionPointIdentifier: extPointID,
-            hasCodeSignatureDirectory: hasCodeSig
+            hasCodeSignatureDirectory: hasCodeSig,
+            hasValidCodeSignature: hasValidSig
         )
+    }
+
+    private static func verifyStaticCodeSignature(at appexURL: URL) -> Bool {
+        var staticCode: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(appexURL as CFURL, SecCSFlags(), &staticCode) == errSecSuccess,
+              let code = staticCode else {
+            return false
+        }
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures)
+        return SecStaticCodeCheckValidity(code, flags, nil) == errSecSuccess
     }
 }
 
+/// JSON-over-Data-only XPC contract implemented by an isolated `.appex` extension process (`ADR-026` Phase 3).
+/// Passing raw UTF-8 JSON `Data` avoids arbitrary Objective-C `NSSecureCoding` object graph deserialization.
+@objc(WeaveExtensionRemoteXPCProtocol)
+public protocol WeaveExtensionRemoteXPCProtocol {
+    func performRequest(_ envelopeData: Data, reply: @escaping (Data?, String?) -> Void)
+}
+
+/// Reverse JSON-over-Data-only XPC contract exported by the WeavePivot host so an `.appex`
+/// invokes audited host brokers (`.networkFetch`, `.hasSecret`, `.isNetworkEnabled`) without direct sockets or Keychain access.
+@objc(WeaveExtensionHostCallbackXPCProtocol)
+public protocol WeaveExtensionHostCallbackXPCProtocol {
+    func performHostCallback(_ callbackData: Data, reply: @escaping (Data?, String?) -> Void)
+}
+
+public typealias ExtensionKitHostCallbackHandler = @Sendable (ExtensionKitHostCallbackRequest) async -> ExtensionKitHostCallbackResponse
+
 /// Transport abstraction isolating XPC process lifecycle so both real `ExtensionFoundation.AppExtensionProcess`
-/// sessions and deterministic crash-isolation unit tests share one code path.
+/// sessions, live `NSXPCListener.anonymous()` loopback tests, and deterministic crash-isolation stubs share one path.
 public protocol ExtensionKitTransport: Sendable {
+    func setHostCallbackHandler(_ handler: ExtensionKitHostCallbackHandler?) async
     func launchProcess(onInterruption: @escaping @Sendable () -> Void) async throws
     func send(_ request: ExtensionKitRequestEnvelope) async throws -> ExtensionKitResponseEnvelope
     func invalidateProcess() async
+}
+
+public extension ExtensionKitTransport {
+    func setHostCallbackHandler(_ handler: ExtensionKitHostCallbackHandler?) async {
+        _ = handler
+    }
 }
 
 /// Discovered system-registered `AppExtensionIdentity` summary (UI-free value mirror).
@@ -216,24 +308,48 @@ public enum ExtensionKitDiscoveryService {
     }
 }
 
-/// Default live `ExtensionFoundation` transport skeleton ready to bind a signed `.appex` XPC session.
+/// Production bidirectional `NSXPCConnection` transport backed by `ExtensionFoundation.AppExtensionProcess`
+/// or an explicit `NSXPCListenerEndpoint` (`ADR-026` Phase 3).
 public actor LiveExtensionKitProcessTransport: ExtensionKitTransport {
     private let bundleIdentifier: String
     private let extensionPointID: String
+    private let explicitEndpoint: NSXPCListenerEndpoint?
+    private let requestTimeoutSeconds: TimeInterval
     #if canImport(ExtensionFoundation)
     private var process: AppExtensionProcess?
     #endif
+    private var xpcConnection: NSXPCConnection?
+    private var hostCallbackHandler: ExtensionKitHostCallbackHandler?
+    private let explicitInvalidationFlag = OSAllocatedUnfairLock(initialState: false)
     private var isRunning = false
 
     public init(
         bundleIdentifier: String,
-        extensionPointID: String = ExtensionKitHostConfig.extensionPointIdentifier
+        extensionPointID: String = ExtensionKitHostConfig.extensionPointIdentifier,
+        endpoint: NSXPCListenerEndpoint? = nil,
+        requestTimeoutSeconds: TimeInterval = 18
     ) {
         self.bundleIdentifier = bundleIdentifier
         self.extensionPointID = extensionPointID
+        self.explicitEndpoint = endpoint
+        self.requestTimeoutSeconds = max(1, requestTimeoutSeconds)
+    }
+
+    public func setHostCallbackHandler(_ handler: ExtensionKitHostCallbackHandler?) async {
+        self.hostCallbackHandler = handler
     }
 
     public func launchProcess(onInterruption: @escaping @Sendable () -> Void) async throws {
+        explicitInvalidationFlag.withLock { $0 = false }
+
+        if let explicitEndpoint {
+            let connection = NSXPCConnection(listenerEndpoint: explicitEndpoint)
+            attachXPCConnection(connection, onInterruption: onInterruption)
+            self.xpcConnection = connection
+            self.isRunning = true
+            return
+        }
+
         #if canImport(ExtensionFoundation)
         if let point = try? AppExtensionPoint(identifier: ExtensionKitHostConfig.extensionPointStaticIdentifier),
            let monitor = try? await AppExtensionPoint.Monitor(appExtensionPoint: point),
@@ -245,7 +361,11 @@ public actor LiveExtensionKitProcessTransport: ExtensionKitTransport {
                 appExtensionIdentity: matchedIdentity,
                 onInterruption: onInterruption
             )
-            self.process = try await AppExtensionProcess(configuration: config)
+            let launched = try await AppExtensionProcess(configuration: config)
+            let connection = try launched.makeXPCConnection()
+            attachXPCConnection(connection, onInterruption: onInterruption)
+            self.process = launched
+            self.xpcConnection = connection
             self.isRunning = true
             return
         }
@@ -254,13 +374,35 @@ public actor LiveExtensionKitProcessTransport: ExtensionKitTransport {
         self.isRunning = true
     }
 
+    private func attachXPCConnection(
+        _ connection: NSXPCConnection,
+        onInterruption: @escaping @Sendable () -> Void
+    ) {
+        connection.remoteObjectInterface = NSXPCInterface(with: WeaveExtensionRemoteXPCProtocol.self)
+        connection.exportedInterface = NSXPCInterface(with: WeaveExtensionHostCallbackXPCProtocol.self)
+        connection.exportedObject = ExtensionKitHostCallbackXPCBridge(handler: hostCallbackHandler)
+        let flag = explicitInvalidationFlag
+        let fireIfUnexpected: @Sendable () -> Void = {
+            let expected = flag.withLock { $0 }
+            if !expected {
+                onInterruption()
+            }
+        }
+        connection.interruptionHandler = fireIfUnexpected
+        connection.invalidationHandler = fireIfUnexpected
+        connection.resume()
+    }
+
     public func send(_ request: ExtensionKitRequestEnvelope) async throws -> ExtensionKitResponseEnvelope {
         guard isRunning else {
             throw ExtensionKitHostError.processNotRunning
         }
-        // When paired with a signed `.appex` XPC endpoint (`process.makeXPCConnection()`),
-        // envelopes serialize verbatim across NSXPCConnection. Without an active remote endpoint,
-        // activate/deactivate succeed cleanly and execution verbs report a structured remote error.
+
+        if let connection = xpcConnection {
+            return try await sendOverXPC(request, connection: connection)
+        }
+
+        // Offline inspected developer `.appex` without a registered XPC endpoint.
         switch request.command {
         case .activate, .deactivate:
             return ExtensionKitResponseEnvelope(requestID: request.requestID, succeeded: true)
@@ -276,12 +418,136 @@ public actor LiveExtensionKitProcessTransport: ExtensionKitTransport {
         }
     }
 
+    private func sendOverXPC(
+        _ request: ExtensionKitRequestEnvelope,
+        connection: NSXPCConnection
+    ) async throws -> ExtensionKitResponseEnvelope {
+        let encodedRequest = try JSONEncoder().encode(request)
+        let timeout = requestTimeoutSeconds
+        let pluginID = request.pluginID
+
+        final class XPCRequestGate: @unchecked Sendable {
+            private let lock = OSAllocatedUnfairLock(initialState: (
+                resumed: false,
+                continuation: nil as CheckedContinuation<ExtensionKitResponseEnvelope, any Error>?,
+                timeoutTask: nil as Task<Void, Never>?
+            ))
+
+            func install(
+                continuation: CheckedContinuation<ExtensionKitResponseEnvelope, any Error>,
+                timeoutTask: Task<Void, Never>
+            ) -> Bool {
+                lock.withLock { state in
+                    if state.resumed {
+                        timeoutTask.cancel()
+                        return false
+                    }
+                    state.continuation = continuation
+                    state.timeoutTask = timeoutTask
+                    return true
+                }
+            }
+
+            func finish(_ result: Result<ExtensionKitResponseEnvelope, any Error>) {
+                let pending: (CheckedContinuation<ExtensionKitResponseEnvelope, any Error>?, Task<Void, Never>?) = lock.withLock { state in
+                    if state.resumed { return (nil, nil) }
+                    state.resumed = true
+                    let cont = state.continuation
+                    let task = state.timeoutTask
+                    state.continuation = nil
+                    state.timeoutTask = nil
+                    return (cont, task)
+                }
+                pending.1?.cancel()
+                pending.0?.resume(with: result)
+            }
+        }
+
+        let gate = XPCRequestGate()
+
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                let timeoutTask = Task {
+                    do {
+                        try await Task.sleep(for: .seconds(timeout))
+                    } catch {
+                        return
+                    }
+                    guard !Task.isCancelled else { return }
+                    gate.finish(.failure(ExtensionKitHostError.remoteError("xpc_request_timeout")))
+                }
+
+                guard gate.install(continuation: continuation, timeoutTask: timeoutTask) else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+
+                let proxy = connection.remoteObjectProxyWithErrorHandler { error in
+                    gate.finish(.failure(ExtensionKitHostError.remoteError(error.localizedDescription)))
+                } as? any WeaveExtensionRemoteXPCProtocol
+
+                guard let proxy else {
+                    gate.finish(.failure(ExtensionKitHostError.processInterrupted(pluginID: pluginID)))
+                    return
+                }
+
+                proxy.performRequest(encodedRequest) { responseData, errorMessage in
+                    if let errorMessage, !errorMessage.isEmpty {
+                        gate.finish(.failure(ExtensionKitHostError.remoteError(errorMessage)))
+                        return
+                    }
+                    guard let responseData,
+                          let decoded = try? JSONDecoder().decode(ExtensionKitResponseEnvelope.self, from: responseData) else {
+                        gate.finish(.failure(ExtensionKitHostError.invalidResponsePayload))
+                        return
+                    }
+                    gate.finish(.success(decoded))
+                }
+            }
+        } onCancel: {
+            gate.finish(.failure(CancellationError()))
+        }
+    }
+
     public func invalidateProcess() async {
+        explicitInvalidationFlag.withLock { $0 = true }
+        xpcConnection?.invalidate()
+        xpcConnection = nil
         #if canImport(ExtensionFoundation)
         process?.invalidate()
         process = nil
         #endif
         isRunning = false
+    }
+}
+
+private final class ExtensionKitHostCallbackXPCBridge: NSObject, WeaveExtensionHostCallbackXPCProtocol, @unchecked Sendable {
+    private let handler: ExtensionKitHostCallbackHandler?
+
+    init(handler: ExtensionKitHostCallbackHandler?) {
+        self.handler = handler
+    }
+
+    func performHostCallback(_ callbackData: Data, reply: @escaping (Data?, String?) -> Void) {
+        guard let handler else {
+            reply(nil, "host_callback_unavailable")
+            return
+        }
+        guard let request = try? JSONDecoder().decode(ExtensionKitHostCallbackRequest.self, from: callbackData) else {
+            reply(nil, "invalid_callback_payload")
+            return
+        }
+        nonisolated(unsafe) let replyBox = reply
+        Task {
+            let response = await handler(request)
+            do {
+                let encoded = try JSONEncoder().encode(response)
+                replyBox(encoded, nil)
+            } catch {
+                replyBox(nil, error.localizedDescription)
+            }
+        }
     }
 }
 
@@ -318,6 +584,8 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
     private let stateLock = NSLock()
     private var _processState: ExtensionKitProcessState = .idle
     private var _interruptionCount: Int = 0
+    private var _activeContext: PluginContext?
+    private var _activeUserInitiatedCalls: Int = 0
     private var onProcessInterrupted: (@Sendable (String) -> Void)?
 
     public var processState: ExtensionKitProcessState { stateLock.withLock { _processState } }
@@ -411,34 +679,185 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
 
     public func activate(context: PluginContext) async throws {
         let pid = manifest.id
+        await transport.setHostCallbackHandler { [weak self] callbackRequest in
+            guard let self else {
+                return ExtensionKitHostCallbackResponse(
+                    requestID: callbackRequest.requestID,
+                    succeeded: false,
+                    errorCode: "processNotRunning",
+                    errorMessage: "Extension host released."
+                )
+            }
+            return await self.handleHostCallback(callbackRequest)
+        }
         try await transport.launchProcess { [weak self] in
             self?.handleInterruption()
         }
-        stateLock.withLock { _processState = .running }
-        let response = try await sendEnvelope(command: .activate, targetID: pid, payload: nil)
+        stateLock.withLock {
+            _processState = .running
+            _activeContext = context
+            _activeUserInitiatedCalls = 0
+        }
+        let response: ExtensionKitResponseEnvelope
+        do {
+            response = try await sendEnvelope(command: .activate, targetID: pid, payload: nil, isUserInitiated: false)
+        } catch {
+            await cleanupAfterActivationFailure()
+            throw error
+        }
         guard response.succeeded else {
-            await transport.invalidateProcess()
-            stateLock.withLock { _processState = .invalidated }
+            await cleanupAfterActivationFailure()
             throw ExtensionKitHostError.remoteError(response.errorMessage ?? "activate_failed")
+        }
+    }
+
+    private func cleanupAfterActivationFailure() async {
+        await transport.invalidateProcess()
+        await transport.setHostCallbackHandler(nil)
+        stateLock.withLock {
+            _processState = .invalidated
+            _activeContext = nil
+            _activeUserInitiatedCalls = 0
         }
     }
 
     public func deactivate() async {
         if processState == .running {
-            _ = try? await sendEnvelope(command: .deactivate, targetID: manifest.id, payload: nil)
+            _ = try? await sendEnvelope(command: .deactivate, targetID: manifest.id, payload: nil, isUserInitiated: false)
         }
         await transport.invalidateProcess()
-        stateLock.withLock { _processState = .invalidated }
+        await transport.setHostCallbackHandler(nil)
+        stateLock.withLock {
+            _processState = .invalidated
+            _activeContext = nil
+            _activeUserInitiatedCalls = 0
+        }
     }
 
     public func localizedString(forKey key: String, languageCode: String) -> String? {
         stringCatalog.string(forKey: key, languageCode: languageCode)
     }
 
+    /// Executes an audited reverse host callback (`.networkFetch`, `.hasSecret`, `.isNetworkEnabled`) on behalf of the `.appex` (`ADR-026`).
+    /// Never leaks raw Keychain secrets; all outbound traffic passes through `PluginNetworkGateway`.
+    public func handleHostCallback(_ request: ExtensionKitHostCallbackRequest) async -> ExtensionKitHostCallbackResponse {
+        let snapshot: (state: ExtensionKitProcessState, context: PluginContext?) = stateLock.withLock {
+            (_processState, _activeContext)
+        }
+        guard request.pluginID == manifest.id else {
+            return ExtensionKitHostCallbackResponse(
+                requestID: request.requestID,
+                succeeded: false,
+                errorCode: "pluginIDMismatch",
+                errorMessage: "Callback pluginID does not match extension identity."
+            )
+        }
+        guard snapshot.state == .running, let context = snapshot.context else {
+            return ExtensionKitHostCallbackResponse(
+                requestID: request.requestID,
+                succeeded: false,
+                errorCode: "processNotRunning",
+                errorMessage: "Extension process is not active."
+            )
+        }
+
+        switch request.kind {
+        case .isNetworkEnabled:
+            let enabled = await context.services?.network?.isNetworkEnabled() ?? false
+            let data = try? JSONEncoder().encode(enabled)
+            return ExtensionKitHostCallbackResponse(requestID: request.requestID, succeeded: true, payloadJSON: data)
+
+        case .hasSecret:
+            struct SecretKeyRequest: Decodable { let key: String }
+            guard let payload = request.payloadJSON,
+                  let decoded = try? JSONDecoder().decode(SecretKeyRequest.self, from: payload) else {
+                return ExtensionKitHostCallbackResponse(
+                    requestID: request.requestID,
+                    succeeded: false,
+                    errorCode: "invalidPayload",
+                    errorMessage: "Missing secret key payload."
+                )
+            }
+            let exists = await context.services?.secrets?.hasSecret(forKey: decoded.key) ?? false
+            let data = try? JSONEncoder().encode(exists)
+            return ExtensionKitHostCallbackResponse(requestID: request.requestID, succeeded: true, payloadJSON: data)
+
+        case .networkFetch:
+            guard let network = context.services?.network else {
+                return ExtensionKitHostCallbackResponse(
+                    requestID: request.requestID,
+                    succeeded: false,
+                    errorCode: "networkDisabledByUser",
+                    errorMessage: PluginNetworkError.networkDisabledByUser.localizedDescription
+                )
+            }
+            guard let payload = request.payloadJSON,
+                  let decodedRequest = try? JSONDecoder().decode(PluginHTTPRequest.self, from: payload) else {
+                return ExtensionKitHostCallbackResponse(
+                    requestID: request.requestID,
+                    succeeded: false,
+                    errorCode: "invalidURL",
+                    errorMessage: PluginNetworkError.invalidURL.localizedDescription
+                )
+            }
+            // Security boundary (`P1-4`): NEVER trust `isUserInitiated` claimed by the untrusted `.appex`.
+            // Host tracks active user-initiated envelope invocations authoritatively.
+            let hostUserInitiated = stateLock.withLock { _activeUserInitiatedCalls > 0 }
+            let httpRequest = PluginHTTPRequest(
+                url: decodedRequest.url,
+                method: decodedRequest.method,
+                headers: decodedRequest.headers,
+                body: decodedRequest.body,
+                timeoutSeconds: decodedRequest.timeoutSeconds,
+                isUserInitiated: hostUserInitiated
+            )
+            do {
+                let response = try await network.send(httpRequest)
+                let data = try JSONEncoder().encode(response)
+                return ExtensionKitHostCallbackResponse(requestID: request.requestID, succeeded: true, payloadJSON: data)
+            } catch let error as PluginNetworkError {
+                return ExtensionKitHostCallbackResponse(
+                    requestID: request.requestID,
+                    succeeded: false,
+                    errorCode: Self.networkErrorCode(error),
+                    errorMessage: error.localizedDescription
+                )
+            } catch {
+                return ExtensionKitHostCallbackResponse(
+                    requestID: request.requestID,
+                    succeeded: false,
+                    errorCode: "transportFailed",
+                    errorMessage: error.localizedDescription
+                )
+            }
+        }
+    }
+
+    private static func networkErrorCode(_ error: PluginNetworkError) -> String {
+        switch error {
+        case .networkDisabledByUser: "networkDisabledByUser"
+        case .safeModeBlocked: "safeModeBlocked"
+        case .blockedByMistShield: "blockedByMistShield"
+        case .backgroundRequestDisallowed: "backgroundRequestDisallowed"
+        case .invalidURL: "invalidURL"
+        case .httpsRequired: "httpsRequired"
+        case .domainNotAuthorized: "domainNotAuthorized"
+        case .ssrfBlocked: "ssrfBlocked"
+        case .redirectToUnauthorizedHost: "redirectToUnauthorizedHost"
+        case .requestBodyTooLarge: "requestBodyTooLarge"
+        case .responseBodyTooLarge: "responseBodyTooLarge"
+        case .rateLimitExceeded: "rateLimitExceeded"
+        case .secretNotFound: "secretNotFound"
+        case .cancelled: "cancelled"
+        case .transportFailed: "transportFailed"
+        }
+    }
+
     private func handleInterruption() {
         let callback = stateLock.withLock { () -> (@Sendable (String) -> Void)? in
             _processState = .interrupted
             _interruptionCount += 1
+            _activeContext = nil
             return onProcessInterrupted
         }
         callback?(manifest.id)
@@ -447,7 +866,8 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
     private func sendEnvelope(
         command: ExtensionKitXPCCommand,
         targetID: String? = nil,
-        payload: Data? = nil
+        payload: Data? = nil,
+        isUserInitiated: Bool = false
     ) async throws -> ExtensionKitResponseEnvelope {
         let state = processState
         guard state == .running else {
@@ -462,12 +882,20 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
             targetID: targetID,
             payloadJSON: payload
         )
+        if isUserInitiated {
+            stateLock.withLock { _activeUserInitiatedCalls += 1 }
+        }
+        defer {
+            if isUserInitiated {
+                stateLock.withLock { _activeUserInitiatedCalls = max(0, _activeUserInitiatedCalls - 1) }
+            }
+        }
         return try await transport.send(req)
     }
 
     public func handleIslandDrop(urls: [URL], typeIdentifiers: [String]) async throws -> String? {
         let body = try JSONEncoder().encode(["files": urls.map(\.lastPathComponent), "types": typeIdentifiers])
-        let res = try await sendEnvelope(command: .executeCommand, targetID: "islandDrop", payload: body)
+        let res = try await sendEnvelope(command: .executeCommand, targetID: "islandDrop", payload: body, isUserInitiated: true)
         guard res.succeeded, let data = res.payloadJSON else { return nil }
         return try? JSONDecoder().decode(String.self, from: data)
     }
@@ -478,7 +906,7 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
     ) async -> JadeDeclarativeViewSnapshot {
         struct QueryPayload: Codable { let searchQuery: String; let fieldValues: [String: PluginSettingValue] }
         let payload = try? JSONEncoder().encode(QueryPayload(searchQuery: searchQuery, fieldValues: fieldValues))
-        if let res = try? await sendEnvelope(command: .renderHubView, payload: payload),
+        if let res = try? await sendEnvelope(command: .renderHubView, payload: payload, isUserInitiated: false),
            res.succeeded,
            let data = res.payloadJSON,
            let decoded = try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data) {
@@ -493,18 +921,31 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
 
     public func handleHubAction(_ event: JadeDeclarativeActionEvent) async -> JadeDeclarativeViewSnapshot? {
         let payload = try? JSONEncoder().encode(event)
-        guard let res = try? await sendEnvelope(command: .handleHubAction, targetID: event.actionID, payload: payload),
+        guard let res = try? await sendEnvelope(command: .handleHubAction, targetID: event.actionID, payload: payload, isUserInitiated: true),
               res.succeeded, let data = res.payloadJSON else { return nil }
         return try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data)
     }
 
     public func executeDeskContextAction(actionID: String, assets: [WeaveAsset]) async throws {
         let payload = try JSONEncoder().encode(assets.map(\.id))
-        let res = try await sendEnvelope(command: .executeDeskAction, targetID: actionID, payload: payload)
+        let res = try await sendEnvelope(command: .executeDeskAction, targetID: actionID, payload: payload, isUserInitiated: true)
         if !res.succeeded {
             throw ExtensionKitHostError.remoteError(res.errorMessage ?? "desk_action_failed")
         }
     }
+
+    /// Strict wire DTO intentionally omitting `fileURL` so an untrusted `.appex` can never smuggle host filesystem paths (`P0-1`).
+    private struct WireExtensionFlowItem: Decodable {
+        let kind: AssetKind
+        let data: Data?
+        let text: String?
+        let stem: String?
+        let fileExtension: String?
+        let metadata: [String: String]?
+    }
+
+    private static let maxWireFlowItems = 128
+    private static let maxWireFlowTotalBytes = 32 * 1024 * 1024
 
     public func executeFlowStep(
         stepID: String,
@@ -512,23 +953,57 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
         parameters: [String: PluginSettingValue]
     ) async throws -> [PluginFlowItem] {
         struct FlowPayload: Codable { let inputs: [PluginFlowItem]; let parameters: [String: PluginSettingValue] }
-        let payload = try JSONEncoder().encode(FlowPayload(inputs: inputs, parameters: parameters))
-        let res = try await sendEnvelope(command: .executeFlowStep, targetID: stepID, payload: payload)
+        let sanitizedInputs = inputs.map { item in
+            PluginFlowItem(
+                kind: item.kind,
+                data: item.data,
+                text: item.text,
+                stem: item.stem,
+                fileExtension: item.fileExtension,
+                fileURL: nil,
+                metadata: item.metadata
+            )
+        }
+        let payload = try JSONEncoder().encode(FlowPayload(inputs: sanitizedInputs, parameters: parameters))
+        let res = try await sendEnvelope(command: .executeFlowStep, targetID: stepID, payload: payload, isUserInitiated: true)
         guard res.succeeded, let data = res.payloadJSON else {
             throw ExtensionKitHostError.remoteError(res.errorMessage ?? "flow_step_failed")
         }
-        return try JSONDecoder().decode([PluginFlowItem].self, from: data)
+        let wireItems = try JSONDecoder().decode([WireExtensionFlowItem].self, from: data)
+        guard wireItems.count <= Self.maxWireFlowItems else {
+            throw ExtensionKitHostError.invalidResponsePayload
+        }
+        var totalBytes = 0
+        var output: [PluginFlowItem] = []
+        output.reserveCapacity(wireItems.count)
+        for wire in wireItems {
+            let itemData = wire.data ?? (wire.text.map { Data($0.utf8) } ?? Data())
+            totalBytes += itemData.count
+            guard totalBytes <= Self.maxWireFlowTotalBytes else {
+                throw ExtensionKitHostError.invalidResponsePayload
+            }
+            output.append(PluginFlowItem(
+                kind: wire.kind,
+                data: itemData,
+                text: wire.text,
+                stem: wire.stem ?? "output",
+                fileExtension: ManagedBlobStore.sanitizeExtension(wire.fileExtension ?? "dat"),
+                fileURL: nil,
+                metadata: wire.metadata ?? [:]
+            ))
+        }
+        return output
     }
 
     public func executeQuickCommand(commandID: String) async throws {
-        let res = try await sendEnvelope(command: .executeCommand, targetID: commandID)
+        let res = try await sendEnvelope(command: .executeCommand, targetID: commandID, isUserInitiated: true)
         if !res.succeeded {
             throw ExtensionKitHostError.remoteError(res.errorMessage ?? "command_failed")
         }
     }
 
     public func executeShortcut(actionID: String) async throws {
-        let res = try await sendEnvelope(command: .executeShortcut, targetID: actionID)
+        let res = try await sendEnvelope(command: .executeShortcut, targetID: actionID, isUserInitiated: true)
         if !res.succeeded {
             throw ExtensionKitHostError.remoteError(res.errorMessage ?? "shortcut_failed")
         }
@@ -537,13 +1012,13 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
     public func searchWorkspace(query: String, mistEnabled: Bool) async -> [PluginSearchResult] {
         guard declaredContributionPoints.contains(.workspaceSearch), !mistEnabled else { return [] }
         let payload = try? JSONEncoder().encode(query)
-        guard let res = try? await sendEnvelope(command: .searchWorkspace, payload: payload),
+        guard let res = try? await sendEnvelope(command: .searchWorkspace, payload: payload, isUserInitiated: false),
               res.succeeded, let data = res.payloadJSON else { return [] }
         return (try? JSONDecoder().decode([PluginSearchResult].self, from: data)) ?? []
     }
 
     public func openSearchResult(_ result: PluginSearchResult) async {
-        _ = try? await sendEnvelope(command: .executeCommand, targetID: result.id)
+        _ = try? await sendEnvelope(command: .executeCommand, targetID: result.id, isUserInitiated: true)
     }
 
     public func renderToolboxTool(
@@ -572,7 +1047,7 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
 
     public func handleToolboxAction(_ event: JadeDeclarativeActionEvent) async -> JadeDeclarativeViewSnapshot? {
         let payload = try? JSONEncoder().encode(event)
-        guard let res = try? await sendEnvelope(command: .handleToolboxAction, targetID: event.actionID, payload: payload),
+        guard let res = try? await sendEnvelope(command: .handleToolboxAction, targetID: event.actionID, payload: payload, isUserInitiated: true),
               res.succeeded, let data = res.payloadJSON else { return nil }
         return try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data)
     }
@@ -592,7 +1067,7 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
         let payload = try? JSONEncoder().encode(
             RenderRequest(widgetID: widgetID, size: size, isCompartment: isCompartment, fieldValues: fieldValues)
         )
-        if let res = try? await sendEnvelope(command: .renderIslandWidget, targetID: widgetID, payload: payload),
+        if let res = try? await sendEnvelope(command: .renderIslandWidget, targetID: widgetID, payload: payload, isUserInitiated: false),
            res.succeeded, let data = res.payloadJSON,
            let decoded = try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data) {
             return decoded
@@ -622,14 +1097,14 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
         let payload = try? JSONEncoder().encode(
             ActionRequest(event: event, widgetID: widgetID, size: size, isCompartment: isCompartment)
         )
-        guard let res = try? await sendEnvelope(command: .handleIslandWidgetAction, targetID: widgetID, payload: payload),
+        guard let res = try? await sendEnvelope(command: .handleIslandWidgetAction, targetID: widgetID, payload: payload, isUserInitiated: true),
               res.succeeded, let data = res.payloadJSON else { return nil }
         return try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data)
     }
 
     public func islandLiveWingSnapshot(widgetID: String) async -> IslandWidgetLiveWingSnapshot? {
         guard let desc = islandWidgets.first(where: { $0.id == widgetID && $0.supportsDormantLiveWing }),
-              let res = try? await sendEnvelope(command: .islandLiveWingSnapshot, targetID: widgetID, payload: nil),
+              let res = try? await sendEnvelope(command: .islandLiveWingSnapshot, targetID: widgetID, payload: nil, isUserInitiated: false),
               res.succeeded, let data = res.payloadJSON,
               let decoded = try? JSONDecoder().decode(IslandWidgetLiveWingSnapshot.self, from: data) else {
             return nil
@@ -646,7 +1121,7 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
 
     public func applyAssetTransform(transformID: String, asset: WeaveAsset) async throws -> PluginAssetTransformOutput {
         let payload = try JSONEncoder().encode(asset.readableText ?? "")
-        let res = try await sendEnvelope(command: .applyAssetTransform, targetID: transformID, payload: payload)
+        let res = try await sendEnvelope(command: .applyAssetTransform, targetID: transformID, payload: payload, isUserInitiated: true)
         guard res.succeeded, let data = res.payloadJSON,
               let text = try? JSONDecoder().decode(String.self, from: data) else {
             throw ExtensionKitHostError.remoteError(res.errorMessage ?? "transform_failed")
@@ -655,7 +1130,7 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
     }
 
     public func executeMenuBarItem(itemID: String) async throws {
-        let res = try await sendEnvelope(command: .executeMenuBarItem, targetID: itemID)
+        let res = try await sendEnvelope(command: .executeMenuBarItem, targetID: itemID, isUserInitiated: true)
         if !res.succeeded {
             throw ExtensionKitHostError.remoteError(res.errorMessage ?? "menubar_failed")
         }
@@ -663,7 +1138,7 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
 
     public func diagnosticMetrics() async -> [String: String] {
         var metrics = ["processState": processState.rawValue, "interruptions": "\(interruptionCount)"]
-        if let res = try? await sendEnvelope(command: .diagnosticMetrics),
+        if let res = try? await sendEnvelope(command: .diagnosticMetrics, isUserInitiated: false),
            res.succeeded, let data = res.payloadJSON,
            let remote = try? JSONDecoder().decode([String: String].self, from: data) {
             for (k, v) in remote { metrics[k] = v }
@@ -673,7 +1148,7 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
 
     public func handleDeepLink(_ request: PluginDeepLinkRequest) async throws -> PluginDeepLinkResponse {
         let payload = try JSONEncoder().encode(request)
-        let res = try await sendEnvelope(command: .handleDeepLink, targetID: request.action, payload: payload)
+        let res = try await sendEnvelope(command: .handleDeepLink, targetID: request.action, payload: payload, isUserInitiated: true)
         guard res.succeeded else {
             throw ExtensionKitHostError.remoteError(res.errorMessage ?? "deeplink_failed")
         }

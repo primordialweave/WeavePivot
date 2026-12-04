@@ -1,5 +1,8 @@
 import Darwin
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 struct JSCWorkerRequestTimeoutError: Error, Sendable {
     let seconds: TimeInterval
@@ -24,6 +27,9 @@ struct JSCWorkerEvent: Codable, Sendable {
 private struct JSCWorkerWireMessage: Decodable {
     let id: String?
     let event: String?
+    let hostCall: String?
+    let callID: String?
+    let payloadJSON: String?
     let success: Bool?
     let resultJSON: String?
     let error: String?
@@ -89,43 +95,97 @@ actor JSCWorkerProcessClient {
     private struct PendingRequest {
         let command: String
         let continuation: PendingContinuation
+        let timeoutTask: Task<Void, Never>
     }
+
+    typealias HostCallHandler = @Sendable (String, String?) async -> Result<String?, any Error>
+
+    private static let ignoreSIGPIPEOnce: Void = {
+        _ = Darwin.signal(SIGPIPE, SIG_IGN)
+    }()
+
+    private static let maxOutputBufferBytes = 16 * 1024 * 1024
+    private static let maxStderrRingBytes = 16 * 1024
+    private static let maxConcurrentHostCalls = 8
 
     private let pluginID: String
     private let eventHandler: @Sendable (JSCWorkerEvent) -> Void
+    private let hostCallHandler: HostCallHandler?
     private var process: Process?
     private var inputHandle: FileHandle?
     private var outputHandle: FileHandle?
+    private var stderrHandle: FileHandle?
     private var pending: [String: PendingRequest] = [:]
     private var outputBuffer = Data()
+    private var stderrRingBuffer = Data()
+    private var activeHostCalls = 0
 
-    init(pluginID: String, eventHandler: @escaping @Sendable (JSCWorkerEvent) -> Void) {
+    init(
+        pluginID: String,
+        eventHandler: @escaping @Sendable (JSCWorkerEvent) -> Void,
+        hostCallHandler: HostCallHandler? = nil
+    ) {
         self.pluginID = pluginID
         self.eventHandler = eventHandler
+        self.hostCallHandler = hostCallHandler
+    }
+
+    deinit {
+        if let process, process.isRunning {
+            process.terminate()
+            let pid = process.processIdentifier
+            if pid > 0 {
+                _ = Darwin.kill(pid, SIGKILL)
+            }
+        }
+        try? inputHandle?.close()
+        try? outputHandle?.close()
+        try? stderrHandle?.close()
+    }
+
+    func recentStderrDiagnostic() -> String {
+        String(decoding: stderrRingBuffer, as: UTF8.self)
     }
 
     func request(command: String, payload: Data, timeoutSeconds: TimeInterval) async throws -> String? {
         let requestID = UUID().uuidString
+        var message = try JSONSerialization.jsonObject(with: payload) as? [String: Any] ?? [:]
+        message["id"] = requestID
+        message["command"] = command
+        var encoded = try JSONSerialization.data(withJSONObject: message, options: [.sortedKeys])
+        encoded.append(0x0A)
+
+        try ensureWorkerIsRunning()
+
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                do {
-                    try ensureWorkerIsRunning()
-                    guard let inputHandle else { throw JSCWorkerProcessError.workerExited }
-                    pending[requestID] = PendingRequest(command: command, continuation: continuation)
-
-                    var message = try JSONSerialization.jsonObject(with: payload) as? [String: Any] ?? [:]
-                    message["id"] = requestID
-                    message["command"] = command
-                    var encoded = try JSONSerialization.data(withJSONObject: message, options: [.sortedKeys])
-                    encoded.append(0x0A)
-                    inputHandle.write(encoded)
-
-                    Task { [weak self] in
-                        try? await Task.sleep(for: .seconds(timeoutSeconds))
-                        await self?.expireRequest(requestID, timeoutSeconds: timeoutSeconds)
+                guard let inputHandle else {
+                    continuation.resume(throwing: JSCWorkerProcessError.workerExited)
+                    return
+                }
+                let timeoutTask = Task { [weak self] in
+                    do {
+                        try await Task.sleep(for: .seconds(timeoutSeconds))
+                    } catch {
+                        return
                     }
+                    guard !Task.isCancelled else { return }
+                    await self?.expireRequest(requestID, timeoutSeconds: timeoutSeconds)
+                }
+                pending[requestID] = PendingRequest(
+                    command: command,
+                    continuation: continuation,
+                    timeoutTask: timeoutTask
+                )
+                do {
+                    // Use throwing `write(contentsOf:)` instead of legacy `write(_:)` which raises an uncatchable Obj-C NSException on broken pipe (`P0-2`).
+                    try inputHandle.write(contentsOf: encoded)
                 } catch {
-                    continuation.resume(throwing: error)
+                    if let removed = pending.removeValue(forKey: requestID) {
+                        removed.timeoutTask.cancel()
+                        removed.continuation.resume(throwing: error)
+                    }
+                    terminateWorker(error: error)
                 }
             }
         } onCancel: {
@@ -138,6 +198,7 @@ actor JSCWorkerProcessClient {
     }
 
     private func ensureWorkerIsRunning() throws {
+        _ = Self.ignoreSIGPIPEOnce
         guard process == nil else { return }
         guard let executableURL = Self.workerExecutableURL() else {
             throw JSCWorkerProcessError.executableUnavailable(Bundle.main.bundleURL.path)
@@ -148,34 +209,67 @@ actor JSCWorkerProcessClient {
 
         let inputPipe = Pipe()
         let outputPipe = Pipe()
+        let stderrPipe = Pipe()
         let worker = Process()
         worker.executableURL = executableURL
         worker.arguments = []
         worker.standardInput = inputPipe
         worker.standardOutput = outputPipe
-        worker.standardError = FileHandle.nullDevice
+        worker.standardError = stderrPipe
 
         do {
             try worker.run()
         } catch {
+            try? inputPipe.fileHandleForReading.close()
+            try? inputPipe.fileHandleForWriting.close()
+            try? outputPipe.fileHandleForReading.close()
+            try? outputPipe.fileHandleForWriting.close()
+            try? stderrPipe.fileHandleForReading.close()
+            try? stderrPipe.fileHandleForWriting.close()
             throw JSCWorkerProcessError.launchFailed(error.localizedDescription)
         }
+
+        try? inputPipe.fileHandleForReading.close()
+        try? outputPipe.fileHandleForWriting.close()
+        try? stderrPipe.fileHandleForWriting.close()
 
         process = worker
         inputHandle = inputPipe.fileHandleForWriting
         outputHandle = outputPipe.fileHandleForReading
-        let reader = WorkerOutputReader(handle: outputPipe.fileHandleForReading)
+        stderrHandle = stderrPipe.fileHandleForReading
+
+        let stdoutReader = WorkerOutputReader(handle: outputPipe.fileHandleForReading)
         Task.detached { [weak self] in
             while true {
-                let data = reader.handle.availableData
+                let data = stdoutReader.handle.availableData
                 guard !data.isEmpty else { break }
                 await self?.receiveOutput(data)
             }
             await self?.workerClosedOutput()
         }
+
+        let stderrReader = WorkerOutputReader(handle: stderrPipe.fileHandleForReading)
+        Task.detached { [weak self] in
+            while true {
+                let data = stderrReader.handle.availableData
+                guard !data.isEmpty else { break }
+                await self?.receiveStderr(data)
+            }
+        }
+    }
+
+    private func receiveStderr(_ data: Data) {
+        stderrRingBuffer.append(data)
+        if stderrRingBuffer.count > Self.maxStderrRingBytes {
+            stderrRingBuffer.removeFirst(stderrRingBuffer.count - Self.maxStderrRingBytes)
+        }
     }
 
     private func receiveOutput(_ data: Data) {
+        if outputBuffer.count + data.count > Self.maxOutputBufferBytes {
+            terminateWorker(error: JSCWorkerProcessError.workerError("Worker output exceeded 16 MB safety limit."))
+            return
+        }
         outputBuffer.append(data)
         let newline = Data([0x0A])
         while let boundary = outputBuffer.range(of: newline) {
@@ -183,11 +277,35 @@ actor JSCWorkerProcessClient {
             outputBuffer.removeSubrange(outputBuffer.startIndex..<boundary.upperBound)
             guard let message = try? JSONDecoder().decode(JSCWorkerWireMessage.self, from: line) else { continue }
 
+            if let hostCall = message.hostCall, let callID = message.callID {
+                guard activeHostCalls < Self.maxConcurrentHostCalls else {
+                    sendHostReply(
+                        callID: callID,
+                        result: .failure(JSCWorkerProcessError.workerError("Too many concurrent host calls."))
+                    )
+                    continue
+                }
+                activeHostCalls += 1
+                let handler = hostCallHandler
+                let payloadJSON = message.payloadJSON
+                Task { [weak self] in
+                    let reply: Result<String?, any Error>
+                    if let handler {
+                        reply = await handler(hostCall, payloadJSON)
+                    } else {
+                        reply = .failure(JSCWorkerProcessError.workerError("Host call '\(hostCall)' is unavailable."))
+                    }
+                    await self?.finishHostCall(callID: callID, result: reply)
+                }
+                continue
+            }
+
             if let event = message.workerEvent {
                 eventHandler(event)
                 continue
             }
             guard let id = message.id, let request = pending.removeValue(forKey: id) else { continue }
+            request.timeoutTask.cancel()
             if message.success == true {
                 request.continuation.resume(returning: message.resultJSON)
             } else {
@@ -196,6 +314,27 @@ actor JSCWorkerProcessClient {
                 )
             }
         }
+    }
+
+    private func finishHostCall(callID: String, result: Result<String?, any Error>) {
+        activeHostCalls = max(0, activeHostCalls - 1)
+        sendHostReply(callID: callID, result: result)
+    }
+
+    private func sendHostReply(callID: String, result: Result<String?, any Error>) {
+        guard let inputHandle else { return }
+        var payload: [String: Any] = ["hostReply": callID]
+        switch result {
+        case .success(let resultJSON):
+            payload["success"] = true
+            payload["resultJSON"] = resultJSON as Any? ?? NSNull()
+        case .failure(let error):
+            payload["success"] = false
+            payload["error"] = error.localizedDescription
+        }
+        guard var encoded = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else { return }
+        encoded.append(0x0A)
+        try? inputHandle.write(contentsOf: encoded)
     }
 
     private func workerClosedOutput() {
@@ -216,18 +355,25 @@ actor JSCWorkerProcessClient {
         let outstanding = pending.values
         pending.removeAll()
         for request in outstanding {
+            request.timeoutTask.cancel()
             request.continuation.resume(throwing: error)
         }
 
         if let process, process.isRunning {
             process.terminate()
-            _ = Darwin.kill(process.processIdentifier, SIGKILL)
+            let pid = process.processIdentifier
+            if pid > 0 {
+                _ = Darwin.kill(pid, SIGKILL)
+            }
         }
         try? inputHandle?.close()
         try? outputHandle?.close()
+        try? stderrHandle?.close()
         process = nil
         inputHandle = nil
         outputHandle = nil
+        stderrHandle = nil
+        activeHostCalls = 0
         outputBuffer.removeAll(keepingCapacity: false)
     }
 

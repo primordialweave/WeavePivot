@@ -1,5 +1,8 @@
 import Darwin
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 public enum PluginDataStoreError: Error, Equatable, Sendable {
     case invalidRelativePath(String)
@@ -67,42 +70,23 @@ public actor PluginDataStore {
 
         case .persistent(let rootURL):
             let pluginDir = rootURL.appendingPathComponent(Self.sanitizedDirectoryName(for: pluginID), isDirectory: true)
-            let dirFD = Darwin.open(pluginDir.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            guard dirFD >= 0 else {
-                let err = errno
-                if err == ENOENT { throw PluginDataStoreError.fileNotFound(filename) }
-                if err == ELOOP { throw PluginDataStoreError.symlinkRejected(pluginDir.lastPathComponent) }
-                throw PluginDataStoreError.ioFailure(err)
-            }
-            defer { Darwin.close(dirFD) }
-
-            let fd = openat(dirFD, filename, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-            guard fd >= 0 else {
-                let err = errno
-                if err == ENOENT { throw PluginDataStoreError.fileNotFound(filename) }
-                if err == ELOOP { throw PluginDataStoreError.symlinkRejected(filename) }
-                throw PluginDataStoreError.ioFailure(err)
-            }
-            defer { Darwin.close(fd) }
-
-            var st = stat()
-            guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+            do {
+                return try POSIXAtomicFileStore.readRegularFile(
+                    fileName: filename,
+                    inDirectory: pluginDir,
+                    maxBytes: Int64(Self.maxSingleFileBytes)
+                )
+            } catch POSIXAtomicFileStoreError.fileNotFound {
+                throw PluginDataStoreError.fileNotFound(filename)
+            } catch POSIXAtomicFileStoreError.symlinkOrNonRegularFile {
                 throw PluginDataStoreError.symlinkRejected(filename)
+            } catch POSIXAtomicFileStoreError.fileTooLarge(let size) {
+                throw PluginDataStoreError.fileTooLarge(Int(size))
+            } catch POSIXAtomicFileStoreError.directoryOwnershipMismatch {
+                throw PluginDataStoreError.ioFailure(EPERM)
+            } catch POSIXAtomicFileStoreError.posix(let err) {
+                throw PluginDataStoreError.ioFailure(err)
             }
-            if st.st_size > Self.maxSingleFileBytes {
-                throw PluginDataStoreError.fileTooLarge(Int(st.st_size))
-            }
-
-            var data = Data()
-            var buffer = [UInt8](repeating: 0, count: 16_384)
-            while true {
-                let count = Darwin.read(fd, &buffer, buffer.count)
-                if count < 0 && errno == EINTR { continue }
-                if count < 0 { throw PluginDataStoreError.ioFailure(errno) }
-                if count == 0 { break }
-                data.append(contentsOf: buffer.prefix(count))
-            }
-            return data
         }
     }
 
@@ -122,66 +106,15 @@ public actor PluginDataStore {
                 attributes: [.posixPermissions: 0o700]
             )
             let pluginDir = rootURL.appendingPathComponent(Self.sanitizedDirectoryName(for: pluginID), isDirectory: true)
-            try FileManager.default.createDirectory(
-                at: pluginDir,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
-
-            let dirFD = Darwin.open(pluginDir.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            guard dirFD >= 0 else {
-                let err = errno
-                if err == ELOOP { throw PluginDataStoreError.symlinkRejected(pluginDir.lastPathComponent) }
+            do {
+                try POSIXAtomicFileStore.writeAtomic(data, fileName: filename, inDirectory: pluginDir)
+            } catch POSIXAtomicFileStoreError.symlinkOrNonRegularFile {
+                throw PluginDataStoreError.symlinkRejected(filename)
+            } catch POSIXAtomicFileStoreError.directoryOwnershipMismatch {
+                throw PluginDataStoreError.ioFailure(EPERM)
+            } catch POSIXAtomicFileStoreError.posix(let err) {
                 throw PluginDataStoreError.ioFailure(err)
             }
-            defer { Darwin.close(dirFD) }
-
-            var dirStat = stat()
-            guard fstat(dirFD, &dirStat) == 0,
-                  (dirStat.st_mode & S_IFMT) == S_IFDIR,
-                  dirStat.st_uid == geteuid() else {
-                throw PluginDataStoreError.ioFailure(EPERM)
-            }
-            if (dirStat.st_mode & 0o077) != 0 {
-                _ = fchmod(dirFD, mode_t(0o700))
-            }
-
-            var existingStat = stat()
-            if fstatat(dirFD, filename, &existingStat, AT_SYMLINK_NOFOLLOW) == 0 {
-                guard (existingStat.st_mode & S_IFMT) == S_IFREG else {
-                    throw PluginDataStoreError.symlinkRejected(filename)
-                }
-            }
-
-            let tempName = ".\(filename).\(UUID().uuidString).tmp"
-            let tempFD = openat(dirFD, tempName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
-            guard tempFD >= 0 else {
-                throw PluginDataStoreError.ioFailure(errno)
-            }
-            var renamed = false
-            defer {
-                Darwin.close(tempFD)
-                if !renamed { _ = unlinkat(dirFD, tempName, 0) }
-            }
-
-            if !data.isEmpty {
-                try data.withUnsafeBytes { rawBuffer in
-                    guard let base = rawBuffer.baseAddress else { return }
-                    var offset = 0
-                    while offset < rawBuffer.count {
-                        let count = Darwin.write(tempFD, base.advanced(by: offset), rawBuffer.count - offset)
-                        if count < 0 && errno == EINTR { continue }
-                        guard count > 0 else {
-                            throw PluginDataStoreError.ioFailure(errno == 0 ? EIO : errno)
-                        }
-                        offset += count
-                    }
-                }
-            }
-            guard fsync(tempFD) == 0 else { throw PluginDataStoreError.ioFailure(errno) }
-            guard renameat(dirFD, tempName, dirFD, filename) == 0 else { throw PluginDataStoreError.ioFailure(errno) }
-            renamed = true
-            _ = fsync(dirFD)
         }
     }
 
@@ -193,21 +126,12 @@ public actor PluginDataStore {
 
         case .persistent(let rootURL):
             let pluginDir = rootURL.appendingPathComponent(Self.sanitizedDirectoryName(for: pluginID), isDirectory: true)
-            let dirFD = Darwin.open(pluginDir.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            guard dirFD >= 0 else {
-                if errno == ENOENT { return }
-                throw PluginDataStoreError.ioFailure(errno)
-            }
-            defer { Darwin.close(dirFD) }
-
-            var st = stat()
-            if fstatat(dirFD, filename, &st, AT_SYMLINK_NOFOLLOW) == 0 {
-                guard (st.st_mode & S_IFMT) == S_IFREG else {
-                    throw PluginDataStoreError.symlinkRejected(filename)
-                }
-                if unlinkat(dirFD, filename, 0) != 0 && errno != ENOENT {
-                    throw PluginDataStoreError.ioFailure(errno)
-                }
+            do {
+                try POSIXAtomicFileStore.deleteRegularFile(fileName: filename, inDirectory: pluginDir)
+            } catch POSIXAtomicFileStoreError.symlinkOrNonRegularFile {
+                throw PluginDataStoreError.symlinkRejected(filename)
+            } catch POSIXAtomicFileStoreError.posix(let err) {
+                throw PluginDataStoreError.ioFailure(err)
             }
         }
     }

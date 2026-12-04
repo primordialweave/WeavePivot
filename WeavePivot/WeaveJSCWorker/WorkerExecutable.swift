@@ -14,7 +14,7 @@ enum JSCWorkerExecutable {
 
     static func run() {
         let session = WorkerSession()
-        while let line = readLine() {
+        while let line = session.nextInboundLine() {
             guard let data = line.data(using: .utf8),
                   let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let requestID = request["id"] as? String,
@@ -50,13 +50,55 @@ private final class WorkerSession {
     private var defaultIconName = "plugins"
     private var settings: [String: Any] = [:]
     private var lastException: String?
+    private var isUserInitiatedInvocation = false
+    private var pendingInboundLines: [String] = []
+
+    func nextInboundLine() -> String? {
+        if !pendingInboundLines.isEmpty {
+            return pendingInboundLines.removeFirst()
+        }
+        return readLine()
+    }
+
+    /// Synchronously executes an audited host RPC (e.g. `fetch`, `hasSecret`, `isNetworkEnabled`) over stdio.
+    /// Any unrelated host commands arriving while awaiting the reply are buffered in `pendingInboundLines`.
+    func performHostCall(method: String, payload: [String: Any]) -> (success: Bool, resultJSON: String?, error: String?) {
+        let callID = UUID().uuidString
+        let payloadJSON: String
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+           let text = String(data: data, encoding: .utf8) {
+            payloadJSON = text
+        } else {
+            payloadJSON = "{}"
+        }
+        JSCWorkerExecutable.writeMessage([
+            "hostCall": method,
+            "callID": callID,
+            "payloadJSON": payloadJSON
+        ])
+        while let line = readLine() {
+            if let data = line.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let replyID = obj["hostReply"] as? String,
+               replyID == callID {
+                let ok = obj["success"] as? Bool ?? false
+                let resultJSON = obj["resultJSON"] as? String
+                let error = obj["error"] as? String
+                return (ok, resultJSON, error)
+            }
+            pendingInboundLines.append(line)
+        }
+        return (false, nil, "Host connection closed before replying to '\(method)'.")
+    }
 
     func perform(command: String, request: [String: Any]) throws -> String? {
         switch command {
         case "activate":
+            isUserInitiatedInvocation = false
             try activate(request)
             return nil
         case "deactivate":
+            isUserInitiatedInvocation = false
             try callVoid(method: "deactivate")
             context = nil
             return nil
@@ -65,12 +107,16 @@ private final class WorkerSession {
                 throw WorkerError.invalidRequest
             }
             let arguments = try decodeArguments(request["argumentsJSON"] as? String)
+            isUserInitiatedInvocation = (request["userInitiated"] as? Bool) ?? false
+            defer { isUserInitiatedInvocation = false }
             return try callJSON(method: method, arguments: arguments)
         case "callVoid":
             guard let method = request["method"] as? String else {
                 throw WorkerError.invalidRequest
             }
             let arguments = try decodeArguments(request["argumentsJSON"] as? String)
+            isUserInitiatedInvocation = (request["userInitiated"] as? Bool) ?? false
+            defer { isUserInitiatedInvocation = false }
             try callVoid(method: method, arguments: arguments)
             return nil
         case "settingChanged":
@@ -193,6 +239,66 @@ private final class WorkerSession {
             JSCWorkerExecutable.writeMessage(["event": "storageWrite", "path": path, "text": text])
         }
         weave?.setObject(storageWrite, forKeyedSubscript: "storageWrite" as NSString)
+
+        let fetch: @convention(block) (JSValue) -> Any = { [weak self] rawRequest in
+            guard let dict = rawRequest.toDictionary() as? [String: Any],
+                  let url = dict["url"] as? String else {
+                return [
+                    "ok": false,
+                    "code": "invalidURL",
+                    "error": "Request object must include a valid 'url' string."
+                ]
+            }
+            var payload: [String: Any] = [
+                "url": url,
+                "method": (dict["method"] as? String ?? "GET").uppercased(),
+                "isUserInitiated": self?.isUserInitiatedInvocation ?? false
+            ]
+            if let headers = dict["headers"] as? [String: String] {
+                payload["headers"] = headers
+            } else if let rawHeaders = dict["headers"] as? [String: Any] {
+                var stringHeaders: [String: String] = [:]
+                for (k, v) in rawHeaders {
+                    stringHeaders[k] = String(describing: v)
+                }
+                payload["headers"] = stringHeaders
+            }
+            if let body = dict["body"] as? String {
+                payload["body"] = body
+            }
+            if let timeout = dict["timeoutSeconds"] as? Double {
+                payload["timeoutSeconds"] = timeout
+            }
+            guard let self else {
+                return ["ok": false, "code": "cancelled", "error": "Worker session inactive."]
+            }
+            let reply = self.performHostCall(method: "fetch", payload: payload)
+            if let json = reply.resultJSON,
+               let data = json.data(using: .utf8),
+               let decoded = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                return decoded
+            }
+            return [
+                "ok": false,
+                "code": "transportFailed",
+                "error": reply.error ?? "Host network request failed."
+            ]
+        }
+        weave?.setObject(fetch, forKeyedSubscript: "fetch" as NSString)
+
+        let hasSecret: @convention(block) (String) -> Bool = { [weak self] key in
+            guard let self else { return false }
+            let reply = self.performHostCall(method: "hasSecret", payload: ["key": key])
+            return reply.success && reply.resultJSON == "true"
+        }
+        weave?.setObject(hasSecret, forKeyedSubscript: "hasSecret" as NSString)
+
+        let isNetworkEnabled: @convention(block) () -> Bool = { [weak self] in
+            guard let self else { return false }
+            let reply = self.performHostCall(method: "isNetworkEnabled", payload: [:])
+            return reply.success && reply.resultJSON == "true"
+        }
+        weave?.setObject(isNetworkEnabled, forKeyedSubscript: "isNetworkEnabled" as NSString)
 
         context.setObject(weave, forKeyedSubscript: "weave" as NSString)
     }

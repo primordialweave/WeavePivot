@@ -37,15 +37,14 @@ class Violation:
     hint: str
 
 
-# Audited legacy cross-plugin coupling ratchet (BKD-03):
-# Must ONLY shrink over time; adding any new cross-plugin coupling fails the guard.
-BKD03_FROZEN_COUPLINGS: set[tuple[str, str, str]] = {
-    ("ArchiveConvertPlugin/ToolboxHubView.swift", "ClipboardPlugin", "ClipboardStore"),
-    ("CapturePlugin/CaptureHubView.swift", "ClipboardPlugin", "ClipboardStore"),
-    ("CapturePlugin/CaptureHubView.swift", "DeskPlugin", "DeskStore"),
-    ("ClipboardPlugin/ClipboardStore.swift", "DeskPlugin", "DeskStore"),
-    ("ClipboardPlugin/ClipboardStore.swift", "DeskPlugin", "DeskViewMode"),
-    ("DeskPlugin/DeskHubView.swift", "ClipboardPlugin", "ClipboardStore"),
+# Audited cross-plugin coupling ratchet (BKD-03):
+# Zeroed in Phase 3; any cross-plugin reference now fails the guard unconditionally.
+BKD03_FROZEN_COUPLINGS: set[tuple[str, str, str]] = set()
+
+BKD04_NETWORK_ALLOWLIST: set[str] = {
+    # ADR-026: Single host-mediated opt-in network broker with domain allowlist, anti-SSRF,
+    # redirect re-validation, ephemeral sessions, Mist Shield gating, and redacted audit.
+    "WeavePivot/WeaveKernel/Network/PluginNetworkBroker.swift",
 }
 
 BKD07_PRINT_ALLOWLIST: set[str] = {
@@ -123,8 +122,8 @@ def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violatio
         if is_non_ui_kernel and ui_import_rx.search(code):
             violations.append(Violation("BKD-02", rel_path, idx, stripped, "WeaveKernel outside StageHosts must remain UI-free (zero SwiftUI/AppKit imports)."))
 
-        if network_rx.search(code):
-            violations.append(Violation("BKD-04", rel_path, idx, stripped, "Unapproved networking API forbidden by ADR-006 (offline-first)."))
+        if rel_path not in BKD04_NETWORK_ALLOWLIST and network_rx.search(code):
+            violations.append(Violation("BKD-04", rel_path, idx, stripped, "Unapproved networking API forbidden by ADR-006/ADR-026 (only PluginNetworkBroker.swift allowed)."))
 
         if private_rx.search(code):
             violations.append(Violation("BKD-05", rel_path, idx, stripped, "Private API / dynamic class/symbol probing forbidden."))

@@ -1,6 +1,9 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 enum JadeAssetDropState: Equatable {
     case idle, accepting(Int), rejected, received(Int)

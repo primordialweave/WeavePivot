@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Layer 2/3 empty state canvas aligned with `PROTO-DESK-01` B:
 /// Left-aligned crisp typography in the high-contrast safe zone (`x = 8%–56%`) framed by

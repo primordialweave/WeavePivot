@@ -183,6 +183,14 @@ else
       done < <(find "$nested_dir" -depth \( -name "*.dylib" -o -name "*.framework" -o -name "*.xpc" -o -name "*.appex" \) -print0)
     fi
   done
+  WORKER_BINARY="$BUILT_APP/Contents/MacOS/WeaveJSCWorker"
+  WORKER_ENTS="$ROOT_DIR/WeavePivot/WeaveJSCWorker/WeaveJSCWorker.entitlements"
+  if [[ -f "$WORKER_BINARY" ]]; then
+    codesign --force --options runtime "$TIMESTAMP_FLAG" \
+      --identifier "com.willxue.pw.weavepivot.jscworker" \
+      --entitlements "$WORKER_ENTS" \
+      --sign "$SIGN_ID" "$WORKER_BINARY"
+  fi
   codesign --force --options runtime "$TIMESTAMP_FLAG" --sign "$SIGN_ID" "$BUILT_APP"
 fi
 

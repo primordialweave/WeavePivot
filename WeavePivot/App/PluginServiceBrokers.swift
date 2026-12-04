@@ -7,15 +7,23 @@ import os
 /// Concrete capability-gated asset bus broker injected only when `.assetStoreReadWrite` is granted.
 private final class LivePluginAssetBroker: @unchecked Sendable, PluginAssetBroker {
     private let pluginID: String
+    private let isBuiltInCore: Bool
     private weak var controller: ApplicationController?
 
-    init(pluginID: String, controller: ApplicationController) {
+    init(pluginID: String, isBuiltInCore: Bool, controller: ApplicationController) {
         self.pluginID = pluginID
+        self.isBuiltInCore = isBuiltInCore
         self.controller = controller
     }
 
     func query(_ filter: AssetQuery) async throws -> [WeaveAsset] {
-        guard let repo = await MainActor.run(body: { self.controller?.clipboardStore.deskRepository }) else {
+        let state = await MainActor.run(body: {
+            (repo: self.controller?.clipboardStore.deskRepository, mistEnabled: self.controller?.clipboardStore.mistEnabled ?? false)
+        })
+        if !isBuiltInCore && state.mistEnabled {
+            return []
+        }
+        guard let repo = state.repo else {
             return []
         }
         return try await repo.query(filter)
@@ -148,7 +156,13 @@ private final class LivePluginAssetBroker: @unchecked Sendable, PluginAssetBroke
     }
 
     func readManagedBlob(id: UUID, fileExtension: String) async throws -> Data {
-        guard let repo = await MainActor.run(body: { self.controller?.clipboardStore.deskRepository }) else {
+        let state = await MainActor.run(body: {
+            (repo: self.controller?.clipboardStore.deskRepository, mistEnabled: self.controller?.clipboardStore.mistEnabled ?? false)
+        })
+        if !isBuiltInCore && state.mistEnabled {
+            throw CapabilityGateError.capabilityNotGranted(pluginID: pluginID, capability: .assetStoreReadWrite)
+        }
+        guard let repo = state.repo else {
             throw CapabilityGateError.capabilityNotGranted(pluginID: pluginID, capability: .assetStoreReadWrite)
         }
         return try await repo.readManagedBlob(id: id, fileExtension: fileExtension)
@@ -440,7 +454,7 @@ private final class LivePluginWingBroker: @unchecked Sendable, PluginWingBroker 
 
     func withdrawClaim(id: String) async {
         await MainActor.run {
-            self.controller?.islandHost.withdrawWingClaims(forPluginID: self.pluginID)
+            self.controller?.islandHost.withdrawWingClaim(id: "\(self.pluginID).\(id)")
         }
     }
 
@@ -534,6 +548,8 @@ extension ApplicationController {
         optional: Set<PluginCapability>,
         settingsStore: PluginSettingsStore,
         dataStore: PluginDataStore,
+        secretStore: PluginSecretStore,
+        networkGateway: PluginNetworkGateway,
         taskEngine: TaskEngine,
         eventBus: KernelEventBus
     ) -> PluginContextServices {
@@ -541,7 +557,7 @@ extension ApplicationController {
         let pid = manifest.id
 
         let assetBroker: (any PluginAssetBroker)? = allGranted.contains(.assetStoreReadWrite)
-            ? LivePluginAssetBroker(pluginID: pid, controller: self)
+            ? LivePluginAssetBroker(pluginID: pid, isBuiltInCore: manifest.tier == .builtInCore, controller: self)
             : nil
         let allowPBRead = allGranted.contains(.pasteboardObserve)
         let allowPBWrite = allGranted.contains(.pasteboardWrite)
@@ -550,6 +566,9 @@ extension ApplicationController {
             : nil
         let pinBroker: (any PluginPinBroker)? = allGranted.contains(.overlayPinWindow)
             ? LivePluginPinBroker(controller: self)
+            : nil
+        let networkBroker: (any PluginNetworkBroker)? = allGranted.contains(.networkOutbound)
+            ? networkGateway.broker(for: pid, policy: manifest.networkPolicy)
             : nil
 
         return PluginContextServices(
@@ -563,7 +582,9 @@ extension ApplicationController {
             pinning: pinBroker,
             dataDirectory: dataStore.broker(for: pid),
             eventBus: eventBus,
-            logger: LivePluginLogger(pluginID: pid)
+            logger: LivePluginLogger(pluginID: pid),
+            network: networkBroker,
+            secrets: secretStore.broker(for: pid)
         )
     }
 }
