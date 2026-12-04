@@ -45,6 +45,85 @@ final class DesignSystemComponentsTests: XCTestCase {
     }
 
     @MainActor
+    func testWorkspaceSearchRefusesAutomaticInitialFocusAndSupportsExplicitFocusAndResign() throws {
+        var query = "jade"
+        let initial = ShellWorkspaceSearchField(
+            prompt: "Search",
+            clearLabel: "Clear",
+            text: Binding(get: { query }, set: { query = $0 }),
+            focusRequest: 0,
+            resignFocusRequest: 0
+        )
+        let host = NSHostingView(rootView: initial)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 280, height: 42),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.orderOut(nil) }
+        host.layoutSubtreeIfNeeded()
+
+        func findEditor(in view: NSView) -> NSTextField? {
+            if let editor = view as? NSTextField { return editor }
+            for child in view.subviews {
+                if let editor = findEditor(in: child) { return editor }
+            }
+            return nil
+        }
+
+        let editor = try XCTUnwrap(findEditor(in: host))
+        // 1. Must refuse unsolicited automatic AppKit first-responder focus on window/tab display.
+        XCTAssertFalse(editor.acceptsFirstResponder)
+        XCTAssertNil(editor.currentEditor())
+        _ = window.makeFirstResponder(editor)
+        XCTAssertFalse(window.firstResponder === editor)
+        XCTAssertNil(editor.currentEditor())
+
+        // 2. Explicit focusRequest (⌘F / ⌘K / click) focuses cleanly.
+        host.rootView = ShellWorkspaceSearchField(
+            prompt: "Search",
+            clearLabel: "Clear",
+            text: Binding(get: { query }, set: { query = $0 }),
+            focusRequest: 1,
+            resignFocusRequest: 0
+        )
+        host.layoutSubtreeIfNeeded()
+        XCTAssertNotNil(editor.currentEditor(), "Explicit focusRequest must activate editing")
+
+        // 3. Escape first clears non-empty query, then resigns focus when empty.
+        let delegate = try XCTUnwrap(editor.delegate)
+        let fieldEditor = try XCTUnwrap(editor.currentEditor() as? NSTextView)
+        XCTAssertTrue(delegate.control?(editor, textView: fieldEditor, doCommandBy: #selector(NSResponder.cancelOperation(_:))) == true)
+        XCTAssertEqual(query, "")
+        XCTAssertTrue(delegate.control?(editor, textView: fieldEditor, doCommandBy: #selector(NSResponder.cancelOperation(_:))) == true)
+        XCTAssertNil(editor.currentEditor(), "Second Escape on empty search must cleanly exit focus")
+
+        // 4. Explicit focus followed by tab-switch resignFocusRequest cleanly blurs search.
+        host.rootView = ShellWorkspaceSearchField(
+            prompt: "Search",
+            clearLabel: "Clear",
+            text: Binding(get: { query }, set: { query = $0 }),
+            focusRequest: 2,
+            resignFocusRequest: 0
+        )
+        host.layoutSubtreeIfNeeded()
+        XCTAssertNotNil(editor.currentEditor())
+
+        host.rootView = ShellWorkspaceSearchField(
+            prompt: "Search",
+            clearLabel: "Clear",
+            text: Binding(get: { query }, set: { query = $0 }),
+            focusRequest: 2,
+            resignFocusRequest: 1
+        )
+        host.layoutSubtreeIfNeeded()
+        XCTAssertNil(editor.currentEditor(), "Switching workspace tabs must resign search focus")
+    }
+
+    @MainActor
     func testSearchDebouncerCoalescesRapidInputAndFlushesCleanly() async {
         let debouncer = WeaveSearchDebouncer(delayMilliseconds: 60)
         var committed: [String] = []
@@ -172,14 +251,14 @@ final class DesignSystemComponentsTests: XCTestCase {
         )
         _ = AssetTile(model: AssetTileModel(id: UUID(), kind: .image, title: "Shot", summary: "100x100", metadataText: "1 KB"))
         _ = ClipRow(model: ClipRowModel(id: UUID(), kind: .text, summary: "Hello", relativeTimeText: "now", sizeText: "5 B"))
-        _ = IslandActionTile(title: "Desk", featureIcon: .weaveDesk, shortcutHint: "⇧⌘D") {}
+        _ = IslandActionTile(title: "Desk", jadeIcon: .desk, shortcutHint: "⇧⌘D") {}
         _ = TaskProgressRow(
             model: TaskProgressDisplayModel(id: UUID(), title: "Export", state: .running, progress: 0.5),
             statusText: "Running",
             cancelTitle: "Cancel",
             retryTitle: "Retry"
         )
-        _ = EmptyStateView(title: "Empty", subtitle: "Drop files", featureIcon: .weaveDesk)
+        _ = EmptyStateView(title: "Empty", subtitle: "Drop files", jadeIcon: .desk)
         _ = PermissionExplainer(
             model: PermissionExplainerModel(permissionTitle: "Screen", purposeText: "Why", dataScopeText: "Scope", state: .denied),
             statusText: "Denied",

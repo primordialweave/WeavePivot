@@ -91,13 +91,14 @@ public struct JadeButton: View {
     }
 
     private let title: String
-    private let systemIcon: WeaveSystemIcon?
+    private let iconName: JadeIconName?
     private let shortcutHint: String?
     private let variant: Variant
     private let surfaceStyle: SurfaceStyle
     private let isLoading: Bool
     private let action: @MainActor () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.jadeAccentMaterial) private var accentMaterial
@@ -113,7 +114,25 @@ public struct JadeButton: View {
         action: @escaping @MainActor () -> Void
     ) {
         self.title = title
-        self.systemIcon = systemIcon
+        self.iconName = systemIcon?.jadeIcon
+        self.shortcutHint = shortcutHint
+        self.variant = variant
+        self.surfaceStyle = surfaceStyle
+        self.isLoading = isLoading
+        self.action = action
+    }
+
+    init(
+        _ title: String,
+        jadeIcon: JadeIconName,
+        shortcutHint: String? = nil,
+        variant: Variant = .secondary,
+        surfaceStyle: SurfaceStyle = .solid,
+        isLoading: Bool = false,
+        action: @escaping @MainActor () -> Void
+    ) {
+        self.title = title
+        self.iconName = jadeIcon
         self.shortcutHint = shortcutHint
         self.variant = variant
         self.surfaceStyle = surfaceStyle
@@ -131,14 +150,13 @@ public struct JadeButton: View {
                 HStack(spacing: 6) {
                     if isLoading {
                         JadeSpinner(size: 13.5, lineWidth: 1.8, tint: foregroundColor)
-                    } else if let systemIcon {
+                    } else if let iconName {
                         JadeIcon(
-                            name: systemIcon.jadeIcon,
+                            name: iconName,
                             size: 16.5,
                             style: isSolidCabochon ? .engraved : .duoJade,
                             material: variant == .destructive ? .cinnabarRed : accentMaterial,
-                            monochromeColor: isSolidCabochon ? foregroundColor : nil,
-                            active: isHovering && isEnabled
+                            monochromeColor: isSolidCabochon ? foregroundColor : nil
                         )
                     }
                     if !title.isEmpty {
@@ -155,6 +173,7 @@ public struct JadeButton: View {
                 .padding(.horizontal, title.isEmpty ? 10 : 14)
                 .frame(minWidth: 32, minHeight: 34)
                 .opacity(isEnabled && !isLoading ? 1 : 0.48)
+                .environment(\.jadeIconHovered, isHovering && isEnabled)
             }
         }
         .buttonStyle(JadePressableStyle(scale: 0.97))
@@ -177,13 +196,13 @@ public struct JadeButton: View {
     private var foregroundColor: Color {
         switch variant {
         case .primary:
-            surfaceStyle == .solid ? accentMaterial.spec.foreground : JadePalette.ink
+            surfaceStyle == .solid ? accentMaterial.resolvedSpec(for: colorScheme).foreground : JadePalette.ink
         case .secondary:
             JadePalette.ink
         case .quiet:
             isHovering && isEnabled ? JadePalette.ink : JadePalette.secondaryInk
         case .destructive:
-            JadeMaterial.cinnabarRed.spec.foreground
+            JadeMaterial.cinnabarRed.resolvedSpec(for: colorScheme).foreground
         }
     }
 
@@ -196,16 +215,17 @@ public struct JadeButton: View {
     private func styledLabel<Label: View>(@ViewBuilder _ label: () -> Label) -> some View {
         let shape = Capsule()
         let highlighted = isHovering && isEnabled
+        let softSpec = accentMaterial.resolvedSoftSelectionSpec(for: colorScheme)
 
         if variant == .quiet {
             label()
                 .background(
-                    highlighted ? accentMaterial.softSelectionSpec.crown.opacity(0.65) : .clear,
+                    highlighted ? softSpec.crown.opacity(0.65) : .clear,
                     in: shape
                 )
                 .overlay {
                     shape.strokeBorder(
-                        highlighted ? accentMaterial.softSelectionSpec.deepEdge.opacity(0.28) : .clear,
+                        highlighted ? softSpec.deepEdge.opacity(0.28) : .clear,
                         lineWidth: 0.85
                     )
                     .allowsHitTesting(false)
@@ -227,7 +247,7 @@ public struct JadeButton: View {
                 .nativeJadeGlass(
                     in: shape,
                     tint: variant == .primary
-                        ? accentMaterial.softSelectionSpec.crown.opacity(0.55)
+                        ? softSpec.crown.opacity(0.55)
                         : JadePalette.milky.opacity(0.55),
                     interactive: true
                 )
@@ -326,6 +346,7 @@ public struct StatusBadge: View {
         }
     }
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
@@ -340,7 +361,7 @@ public struct StatusBadge: View {
 
     public var body: some View {
         let flat = forceOpaqueFallback || reduceTransparency || contrast == .increased
-        let soft = kind.jadeMaterial.softSelectionSpec
+        let soft = kind.jadeMaterial.resolvedSoftSelectionSpec(for: colorScheme)
         HStack(spacing: 5) {
             JadeIcon(name: kind.jadeIcon, size: 15, style: .relief, material: kind.jadeMaterial)
             Text(text)

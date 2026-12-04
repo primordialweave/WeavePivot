@@ -15,6 +15,8 @@ final class IslandPanelCallbacks {
     var onDormantClick: (() -> Void)?
     var isExpandedForSwipe: (() -> Bool)?
     var onSwipeCompartment: ((Int) -> Void)?
+    /// Processes a trackpad `.scrollWheel` vertical pull/push sample; returns `true` when swallowed.
+    var onVerticalScrollSample: ((IslandVerticalPullRecognizer.EventSample) -> Bool)?
     var onEscapePressed: (() -> Void)?
     var onMoveSelection: ((Int) -> Void)?
     var onSubmitSelection: (() -> Void)?
@@ -28,6 +30,8 @@ final class IslandPanel: NSPanel {
     var holdsKey = false
     /// Active island silhouette rect in top-down canvas coordinates for exact `hitTest` passthrough.
     var activeHitCanvasRect: CGRect = .zero
+    /// Optional trailing Liquid Glass satellite pearl rect in top-down canvas coordinates (`ADR-024` Phase 3).
+    var satelliteHitCanvasRect: CGRect = .zero
     var activeHitEarRadius: CGFloat = 0
     var activeHitBottomPadding: CGFloat = 2
     /// Horizontal exclusion zone in top-down canvas coordinates (e.g., Shelf horizontal strip).
@@ -116,15 +120,13 @@ final class IslandPanel: NSPanel {
             }
         }
         if event.type == .scrollWheel,
-           let container = contentView as? IslandHostContainerView,
-           container.callbacks.isExpandedForSwipe?() == true {
+           let container = contentView as? IslandHostContainerView {
             let localPoint = container.convert(event.locationInWindow, from: nil)
             let canvasPoint = CGPoint(x: localPoint.x, y: container.bounds.height - localPoint.y)
-            let insideExcluded = !horizontalScrollExclusionCanvasRect.isEmpty
-                && horizontalScrollExclusionCanvasRect.contains(canvasPoint)
-            let hasHorizontalScroll = insideExcluded || container.hasHorizontalScrollView(at: localPoint)
 
-            let sample = IslandSwipeCompartmentRecognizer.EventSample(
+            // 1. Vertical pull-to-expand / push-to-dismiss two-finger gesture (`ADR-024`).
+            let hasVerticalScroll = container.hasVerticalScrollView(at: localPoint)
+            let vSample = IslandVerticalPullRecognizer.EventSample(
                 isBeganOrMayBegin: event.phase == .began || event.phase == .mayBegin,
                 isEndedOrCancelled: event.phase == .ended || event.phase == .cancelled,
                 isMomentum: !event.momentumPhase.isEmpty,
@@ -132,18 +134,39 @@ final class IslandPanel: NSPanel {
                 deltaX: event.scrollingDeltaX,
                 deltaY: event.scrollingDeltaY,
                 isDirectionInverted: event.isDirectionInvertedFromDevice,
-                isInsideHorizontalScrollable: hasHorizontalScroll
+                isInsideVerticalScrollable: hasVerticalScroll
             )
-            switch swipeRecognizer.process(sample) {
-            case .passThrough:
-                super.sendEvent(event)
-            case .swallow:
-                return
-            case .switchCompartment(let delta):
-                container.callbacks.onSwipeCompartment?(delta)
+            if container.callbacks.onVerticalScrollSample?(vSample) == true {
                 return
             }
-            return
+
+            // 2. Horizontal two-finger swipe compartment switching when expanded.
+            if container.callbacks.isExpandedForSwipe?() == true {
+                let insideExcluded = !horizontalScrollExclusionCanvasRect.isEmpty
+                    && horizontalScrollExclusionCanvasRect.contains(canvasPoint)
+                let hasHorizontalScroll = insideExcluded || container.hasHorizontalScrollView(at: localPoint)
+
+                let sample = IslandSwipeCompartmentRecognizer.EventSample(
+                    isBeganOrMayBegin: event.phase == .began || event.phase == .mayBegin,
+                    isEndedOrCancelled: event.phase == .ended || event.phase == .cancelled,
+                    isMomentum: !event.momentumPhase.isEmpty,
+                    hasPreciseDeltas: event.hasPreciseScrollingDeltas,
+                    deltaX: event.scrollingDeltaX,
+                    deltaY: event.scrollingDeltaY,
+                    isDirectionInverted: event.isDirectionInvertedFromDevice,
+                    isInsideHorizontalScrollable: hasHorizontalScroll
+                )
+                switch swipeRecognizer.process(sample) {
+                case .passThrough:
+                    super.sendEvent(event)
+                case .swallow:
+                    return
+                case .switchCompartment(let delta):
+                    container.callbacks.onSwipeCompartment?(delta)
+                    return
+                }
+                return
+            }
         }
         super.sendEvent(event)
     }
@@ -233,7 +256,9 @@ final class IslandHostContainerView: NSView {
                 width: panel.activeHitCanvasRect.width + panel.activeHitEarRadius * 2,
                 height: panel.activeHitCanvasRect.height + panel.activeHitBottomPadding
             )
-            if !activeRect.contains(canvasPoint) {
+            let inSatellite = !panel.satelliteHitCanvasRect.isEmpty
+                && panel.satelliteHitCanvasRect.insetBy(dx: -3, dy: -3).contains(canvasPoint)
+            if !activeRect.contains(canvasPoint) && !inSatellite {
                 let screenPoint = panel.convertPoint(toScreen: convert(local, to: nil))
                 if callbacks.isDormantForClick?() != true || callbacks.isDormantClickHit?(screenPoint) != true {
                     return nil
@@ -249,6 +274,19 @@ final class IslandHostContainerView: NSView {
             if let scroll = current as? NSScrollView,
                let doc = scroll.documentView,
                doc.bounds.width > scroll.contentView.bounds.width + 1 {
+                return true
+            }
+            view = current.superview
+        }
+        return false
+    }
+
+    func hasVerticalScrollView(at localPoint: NSPoint) -> Bool {
+        var view = hitTest(convert(localPoint, to: superview))
+        while let current = view {
+            if let scroll = current as? NSScrollView,
+               let doc = scroll.documentView,
+               doc.bounds.height > scroll.contentView.bounds.height + 1 {
                 return true
             }
             view = current.superview
@@ -375,9 +413,17 @@ struct IslandSearchTextField: NSViewRepresentable {
             field.setAccessibilityLabel(placeholder)
         }
 
-        let editorHasMarkedText = (field.currentEditor() as? NSTextView)?.hasMarkedText() == true
-        if !editorHasMarkedText && field.stringValue != text {
+        let editor = field.currentEditor() as? NSTextView
+        let editorHasMarkedText = editor?.hasMarkedText() == true
+        if text.isEmpty {
+            if !field.stringValue.isEmpty || editor?.string.isEmpty == false || editorHasMarkedText {
+                editor?.unmarkText()
+                field.stringValue = ""
+                editor?.string = ""
+            }
+        } else if !editorHasMarkedText && field.stringValue != text {
             field.stringValue = text
+            editor?.string = text
         }
 
         if let editor = field.currentEditor() as? NSTextView {

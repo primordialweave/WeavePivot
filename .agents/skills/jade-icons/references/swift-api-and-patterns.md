@@ -12,9 +12,17 @@ let cr = g.cr // 1.2 (interior ivory content radius)
 
 | Helper | Purpose |
 | :--- | :--- |
-| `g.lerp(a, b, t)` | Linear interpolation for `t ∈ [0, 1]` |
-| `g.phase(t, from: 0.0, to: 0.5)` | Sub-range `[0, 1]` progress for staged choreography |
-| `g.dampedWave(t, cycles: 2.0)` | Damped oscillation `(1 - t) * sin(cycles * π * t)` returning to `0` smoothly |
+| `g.lerp(a, b, t)` | Linear interpolation for eased `t ∈ [0, 1]` |
+| `g.unease(t)` | Exact inverse of `cubic-bezier(0.22, 1, 0.36, 1)` returning linear real time `u ∈ [0, 1]` |
+| `g.rease(u)` | Forward `cubic-bezier(0.22, 1, 0.36, 1)` converting linear real time `u ∈ [0, 1]` → eased `t` (for Inspector scrubbing & sampling) |
+| `g.span(t, from: 0.0, to: 0.55)` | Real-time sub-window `[0, 1]` progress (uses `unease(t)` internally; **always prefer over `phase`**) |
+| `g.dampedWave(t, cycles: 2.0)` | Real-time damped oscillation `(1 - s) · sin(cycles · π · s)` where `s = smoothstep(unease(t))`, zero value & derivative at `t = 0, 1` |
+| `g.dampedWaveLinear(u, cycles: 2.0)` | Same damped oscillation `(1 - s) · sin(cycles · π · s)` on an already-linear sub-window `u = g.span(...)` |
+| `g.dampedCosine(t, cycles: 1.5)` | Real-time damped cosine `(1 - u)² · cos(cycles · π · u)` starting at `1` and settling smoothly to `0` |
+| `g.bump(t)` | Smooth real-time `0 → 1 → 0` pulse `sin(π · settle(unease(t)))` with zero terminal slope for blinks & pulses |
+| `g.rattle(t, amplitude: 14.0, halfTurns: 3.0)` | Real-time damped alert/whisk shake (`amplitude · 0.75 · (1 - s) · sin(k · π · s)`, `k ≤ 3`) returning smoothly to `0` |
+| `g.springSettle(t, cycles: 1.5)` | Tactile arrival `1 - (1 - u)³ · cos(cycles · π · u)` (`0 → ~1.05–1.06 → 1.0`) settling onto exact `1.0` |
+| `g.logicalToCanvasTransform(for: size)` | Shared `31 × 29` → `Canvas` transform used identically by `JadeIconRenderer.render` and `renderDiagnostics` |
 | `g.rect(x, y, w, h, r: kr)` | Uniform rounded rectangle |
 | `g.rect(x, y, w, h, radii: (tl, tr, br, bl))` | Per-corner rounded rectangle (great for front flaps & header strips) |
 | `g.poly([(x, y), ...], r: kr)` / `radii: [...]` | Smooth quadratic-corner rounded polygon |
@@ -28,11 +36,16 @@ let cr = g.cr // 1.2 (interior ivory content radius)
 | `g.star(cx:cy:points:rOut:rIn:corner:)` | Carved Chinese begonia-star (`海棠玉星`) |
 | `g.sector(cx:cy:startDeg:sweepDeg:r:)` | Circular pie sector (`0°` = 12 o'clock clockwise) |
 | `g.arcArrow(cx:cy:fromDeg:toDeg:r:)` | Returns `(arc: Path, head: Path)` with crisp solid triangle arrowhead |
-| `g.arrowHead(tip:dir:length:halfWidth:)` | Crisp solid rounded triangular arrowhead (never thick V-strokes) |
+| `g.arrowHead(tip:dir:length:halfWidth:corner:)` | Crisp solid rounded triangular arrowhead (`corner = 0.45` default; never thick V-strokes) |
+| `g.arrow(from:to:headLength:headHalfWidth:headCorner:)` | Returns `(shaft: Path, head: Path)` with shaft automatically trimmed inside arrowhead base |
+| `g.gear(cx:cy:teeth:rOut:rIn:toothRatio:corner:holeRadius:)` | Smooth rounded mechanical gear (with optional even-odd center hole when `holeRadius > 0`) |
+| `g.scaleAt(path, scaleX, scaleY:pivot:)` | Shorthand scaling helper around a chosen pivot point (`JadeIconGeo.center` default) |
 | `g.ruyiFolderBack(x:y:w:h:tabW:tabH:tiltX:)` | Ruyi-eared traditional jade folio back piece (`如意云耳`) |
 | `g.transformed(path, translate:rotateDeg:scaleX:scaleY:pivot:)` | Transforms geometry before lighting so top-down luster stays upright |
 
-## 2. `JadeIconLayer` & `JadeMarkRole`
+> **Deprecated pattern**: Never call `g.phase(t, ...)` or pass eased `t` directly to `sin`/`cos` in new icons — always use `g.span(t, from:to:)` or real-time helpers (`dampedWave`, `bump`, `rattle`).
+
+## 2. `JadeIconLayer`, Combinators & `JadeMarkRole`
 
 ```swift
 // Layer cases (drawn strictly back-to-front)
@@ -43,11 +56,17 @@ let cr = g.cr // 1.2 (interior ivory content radius)
 .stroke(Path, width: CGFloat = 1.8, role: JadeMarkRole, opacity: CGFloat = 1.0, trimTo: CGFloat = 1.0)
 .clipped(Path, [JadeIconLayer])
 .group(opacity: CGFloat, [JadeIconLayer])
+.knockout(mask: Path, opacity: CGFloat = 1.0, children: [JadeIconLayer]) // isolated ctx.drawLayer + .destinationOut
+
+// Scene combinators built on .knockout
+scene.withCornerSeal(at: .bottomRight, radius: 4.8, gap: 1.4, role: .cinnabarSeal, glyph: ...)
+scene.withCornerSeal(mask: customMask, opacity: 1.0, sealLayers: [...])
+scene.withSlash(from: (5.0, 21.5), to: (26.0, 3.5), width: 2.2, gap: 1.6, role: .deepMark, trimTo: t)
 
 // Roles: .whiteMark | .deepMark | .softLine | .accent | .cinnabarSeal | .secondaryStone(JadeMaterial)
 ```
 
-## 3. Six Canonical Structural Archetypes
+## 3. Seven Canonical Structural Archetypes
 
 Pick the closest archetype before writing a new icon.
 
@@ -66,7 +85,7 @@ let front = g.poly([
 return JadeIconScene(layers: [
     .backJade(back, bandHeight: 19.8),
     .ivory(scroll),
-    .stroke(g.lines(x: 10.2, y: scrollY + 2.6, widths: [7.4]), width: 1.3, role: .softLine),
+    .stroke(g.lines(x: 10.2, y: scrollY + 2.6, widths: [7.4]), width: 1.5, role: .softLine),
     .fill(g.rect(19.4, scrollY + 1.8, 2.2, 2.2, r: 0.5), role: .cinnabarSeal),
     .frontGlass(front, bandHeight: g.lerp(15.2, 10.2, t), shadow: true)
 ])
@@ -135,25 +154,65 @@ return JadeIconScene(layers: [
 ])
 ```
 
-### Archetype F — Damped Oscillation (Zero Terminal Velocity Snap)
-Use for bells, tags, pendulums, whisks (`bell`, `tag`, `broom`):
+### Archetype F — Real-Time Damped Oscillation & Staggered Ripple (`returnsToRestAtEnd == true`)
+Use for bells, tags, warnings, whisks (`.oscillate`) and ripples/pulses/blinks (`.ripple`):
 ```swift
-let swing = g.dampedWave(t, cycles: 2.0) * 14.0
+// Pendulum / alert rattle (returns cleanly to rest at t = 1)
+let swing = g.rattle(t, amplitude: 14.0)
 let body = g.transformed(rawBody, rotateDeg: swing, pivot: CGPoint(x: 15.5, y: 3.0))
+
+// Staggered real-time ripple across 3 beads
+let r0 = g.dampedWaveLinear(g.span(t, from: 0.00, to: 0.65), cycles: 1.0)
+let r1 = g.dampedWaveLinear(g.span(t, from: 0.15, to: 0.80), cycles: 1.0)
+let r2 = g.dampedWaveLinear(g.span(t, from: 0.30, to: 0.95), cycles: 1.0)
 ```
 
-## 4. UI Call-Site Usage Rules
+### Archetype G — Rigid-Body Compound Tool with Shared Pivot (`eyedropper` / `broom`)
+When multiple layers represent one rigid physical instrument, build or pre-rotate them in rest pose and share one `pivot` + `rotateDeg` so parts stay locked together across every frame:
+```swift
+let pivot = CGPoint(x: 15.5, y: 12.5)
+let angle = g.lerp(42.0, 32.0, g.springSettle(t))
+let bulb   = g.transformed(g.rect(12.8, 2.2, 5.4, 7.6, r: 2.5), rotateDeg: angle, pivot: pivot)
+let collar = g.transformed(g.rect(11.3, 9.0, 8.4, 2.6, r: 1.1), rotateDeg: angle, pivot: pivot)
+let tube   = g.transformed(g.rect(13.6, 11.2, 3.8, 9.8, radii: (0.8, 0.8, 1.8, 1.8)), rotateDeg: angle, pivot: pivot)
+```
+
+## 4. UI Call-Site & Inspector Environment Rules
 
 ```swift
-// Navigation / toolbar / list icon (15–22 pt)
-JadeIcon(name: .clipboard, size: 18, style: isSelected ? .relief : .duoJade, useSemanticMaterial: true)
+// Navigation / toolbar / list icon (15–22 pt) with hover vs active luminescence separation
+JadeIcon(
+    name: .clipboard,
+    size: 18,
+    style: isSelected ? .relief : .duoJade,
+    useSemanticMaterial: true,
+    active: isSelected,     // optional subsurface caustic luminescence (independent of hover)
+    pulse: clickCount       // optional tactile 320 ms compression-rebound + glow boost
+)
 
 // Monochrome incised icon sitting on a solid saturated emerald button
 JadeIcon(name: .copy, size: 16, style: .engraved, monochromeColor: .white)
 
-// Large header / card emblem (32–52 pt)
-JadeGlyph(.capture, size: 38)
+// Adaptive engraved icon (auto Light/Dark foreground ink when monochromeColor is nil)
+JadeIcon(name: .copy, size: 16, style: .engraved)
+
+// Large header / card emblem (32–52 pt) — supports optional active / pulse (hover propagates via .jadeHoverTrigger())
+JadeGlyph(.capture, size: 38, active: isRunning)
 
 // Propagate parent hover into descendant JadeIcon / JadeGlyph
 rowView.jadeHoverTrigger()
+
+// Deterministic scrubbing & optical diagnostics (Icon Inspector / visual tests)
+JadeIcon(name: .eyedropper, size: 52, style: .duoJade, useSemanticMaterial: true)
+    .environment(\.jadeIconPreviewProgress, JadeIconGeo.rease(linearU))
+    .environment(\.jadeIconPreviewAnimated, false)
+    .environment(\.jadeIconDiagnostics, .all)
+```
+
+## 5. Headless Telemetry API (`JadeIconScene.motionMetrics`)
+
+```swift
+let metrics = JadeIconScene.motionMetrics(for: .bell)
+// metrics.restBounds, metrics.unionBounds, metrics.flattenedLayerCount, metrics.inferredKeyline
+// metrics.restToEndTotalDelta, metrics.maxMidFlightTotalDelta, metrics.hasMeasurableMotion
 ```

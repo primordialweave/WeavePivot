@@ -273,7 +273,7 @@ private struct FloatingPouchBadgeView: View {
     var body: some View {
         VStack(spacing: 6) {
             JadeIcon(
-                name: .download,
+                name: .desk,
                 size: 24,
                 style: .engraved,
                 monochromeColor: WeaveColorToken.jadePrimary.color

@@ -45,7 +45,7 @@ final class UIPolishAndAnimationTests: XCTestCase {
         _ = EmptyStateView(
             title: "Empty",
             subtitle: "Drop here",
-            featureIcon: .weaveDesk,
+            jadeIcon: .desk,
             backdropAssetName: "bg-bamboo-empty"
         )
         _ = AssetTile(
@@ -73,7 +73,7 @@ final class UIPolishAndAnimationTests: XCTestCase {
         )
         _ = IslandActionTile(
             title: "Desk",
-            featureIcon: .weaveDesk,
+            jadeIcon: .desk,
             shortcutHint: "⇧⌘D",
             badgeText: "4"
         ) {}
@@ -99,8 +99,8 @@ final class UIPolishAndAnimationTests: XCTestCase {
         )
         let expanded = IslandLayoutEngine.layout(state: .expanded, on: notch)
         XCTAssertNotNil(expanded)
-        XCTAssertEqual(expanded?.islandRect.height ?? 0, 280, accuracy: 0.1)
+        XCTAssertEqual(expanded?.islandRect.height ?? 0, 268, accuracy: 0.1)
         XCTAssertLessThanOrEqual(expanded?.islandRect.maxY ?? 999, expanded?.panelFrame.height ?? 0)
-        XCTAssertEqual(expanded?.bottomRadius, 24)
+        XCTAssertEqual(expanded?.bottomRadius, 26)
     }
 }

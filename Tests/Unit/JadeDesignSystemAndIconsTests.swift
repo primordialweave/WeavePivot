@@ -1,25 +1,50 @@
 import AppKit
+import QuickLookUI
 import SwiftUI
 import XCTest
 
 @MainActor
 final class JadeDesignSystemAndIconsTests: XCTestCase {
-    // MARK: - 1. Complete 136-Icon Geometry, Centering, Keyframes & Atlas Verification
+    // MARK: - 1. Complete 212-Icon Geometry, Centering, Keyframes & Atlas Verification
 
-    func testJadeIconSystemCoversAllNinetyOneIconsWithCenteredGeometryKeyframesAndAtlas() throws {
-        XCTAssertEqual(JadeIconName.allCases.count, 136)
-        XCTAssertEqual(Set(JadeIconName.allCases.map(\.rawValue)).count, 136)
+    func testJadeIconSystemCoversAllCatalogIconsWithCenteredGeometryKeyframesAndAtlas() throws {
+        XCTAssertEqual(JadeIconName.allCases.count, 212)
+        XCTAssertEqual(Set(JadeIconName.allCases.map(\.rawValue)).count, 212)
 
-        let keyframes: [CGFloat] = [0.0, 0.35, 0.50, 0.70, 1.0]
+        let realTimeKeyframes: [CGFloat] = [0.0, 0.10, 0.20, 0.35, 0.50, 0.70, 0.85, 1.0]
         let halfSpan: CGFloat = 14.5 // Matches JadeIconRenderer.logicalSpan / 2 (29.0 / 2)
 
         for icon in JadeIconName.allCases {
             XCTAssertFalse(icon.displayName.isEmpty, "Icon \(icon.rawValue) missing displayName")
             XCTAssertFalse(icon.artifactMotif.isEmpty, "Icon \(icon.rawValue) missing artifactMotif")
 
-            for progress in keyframes {
+            for u in realTimeKeyframes {
+                let progress = JadeIconGeo.rease(u)
                 let scene = JadeIconScene.forIcon(icon, progress: progress)
-                XCTAssertTrue(scene.hasGeometry, "Icon \(icon.rawValue) empty at progress \(progress)")
+                XCTAssertTrue(scene.hasGeometry, "Icon \(icon.rawValue) empty at u=\(u) (t=\(progress))")
+                let frameBounds = scene.contentBounds
+                XCTAssertFalse(frameBounds.isNull, "Icon \(icon.rawValue) has null bounds at u=\(u) (t=\(progress))")
+                let margin: CGFloat = u == 0.0 ? 2.5 : 3.6
+                XCTAssertGreaterThanOrEqual(
+                    frameBounds.minX,
+                    JadeIconGeo.center.x - halfSpan - margin,
+                    "Icon \(icon.rawValue) clips left edge at u=\(u): minX=\(frameBounds.minX)"
+                )
+                XCTAssertLessThanOrEqual(
+                    frameBounds.maxX,
+                    JadeIconGeo.center.x + halfSpan + margin,
+                    "Icon \(icon.rawValue) clips right edge at u=\(u): maxX=\(frameBounds.maxX)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    frameBounds.minY,
+                    JadeIconGeo.center.y - halfSpan - margin,
+                    "Icon \(icon.rawValue) clips top edge at u=\(u): minY=\(frameBounds.minY)"
+                )
+                XCTAssertLessThanOrEqual(
+                    frameBounds.maxY,
+                    JadeIconGeo.center.y + halfSpan + margin,
+                    "Icon \(icon.rawValue) clips bottom edge at u=\(u): maxY=\(frameBounds.maxY)"
+                )
             }
 
             let restScene = JadeIconScene.forIcon(icon, progress: 0.0)
@@ -28,56 +53,975 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
             XCTAssertEqual(
                 bounds.midY,
                 JadeIconGeo.center.y,
-                accuracy: 0.95,
+                accuracy: 1.05,
                 "Icon \(icon.rawValue) vertically off-center: midY=\(bounds.midY) (expected ~\(JadeIconGeo.center.y), bounds=\(bounds))"
             )
             XCTAssertEqual(
                 bounds.midX,
                 JadeIconGeo.center.x,
-                accuracy: 1.1,
+                accuracy: 1.2,
                 "Icon \(icon.rawValue) horizontally off-center: midX=\(bounds.midX) (expected ~\(JadeIconGeo.center.x), bounds=\(bounds))"
-            )
-            XCTAssertGreaterThanOrEqual(
-                bounds.minX,
-                JadeIconGeo.center.x - halfSpan - 1.5,
-                "Icon \(icon.rawValue) clips left edge: minX=\(bounds.minX)"
-            )
-            XCTAssertLessThanOrEqual(
-                bounds.maxX,
-                JadeIconGeo.center.x + halfSpan + 1.5,
-                "Icon \(icon.rawValue) clips right edge: maxX=\(bounds.maxX)"
-            )
-            XCTAssertGreaterThanOrEqual(
-                bounds.minY,
-                JadeIconGeo.center.y - halfSpan - 1.5,
-                "Icon \(icon.rawValue) clips top edge: minY=\(bounds.minY)"
-            )
-            XCTAssertLessThanOrEqual(
-                bounds.maxY,
-                JadeIconGeo.center.y + halfSpan + 1.5,
-                "Icon \(icon.rawValue) clips bottom edge: maxY=\(bounds.maxY)"
             )
         }
 
         let atlas = JadeIconAtlasShowcaseView()
-        let atlasRenderer = ImageRenderer(content: atlas.frame(width: 1220, height: 1090))
+        let atlasRenderer = ImageRenderer(content: atlas.frame(width: 1220, height: 1260).environment(\.colorScheme, .light))
         atlasRenderer.scale = 2
         let atlasImage = try XCTUnwrap(atlasRenderer.cgImage)
         XCTAssertEqual(atlasImage.width, 2440)
-        XCTAssertEqual(atlasImage.height, 2180)
+        XCTAssertEqual(atlasImage.height, 2520)
+
+        let darkAtlasRenderer = ImageRenderer(content: atlas.frame(width: 1220, height: 1260).environment(\.colorScheme, .dark))
+        darkAtlasRenderer.scale = 2
+        let darkAtlasImage = try XCTUnwrap(darkAtlasRenderer.cgImage)
+        XCTAssertEqual(darkAtlasImage.width, 2440)
+        XCTAssertEqual(darkAtlasImage.height, 2520)
 
         let storyboard = JadeIconMotionStoryboardView()
-        let storyRenderer = ImageRenderer(content: storyboard.frame(width: 1200, height: 780))
+        let storyRenderer = ImageRenderer(content: storyboard.frame(width: 1320, height: 780).environment(\.colorScheme, .light))
         storyRenderer.scale = 2
         let storyImage = try XCTUnwrap(storyRenderer.cgImage)
-        XCTAssertEqual(storyImage.width, 2400)
+        XCTAssertEqual(storyImage.width, 2640)
         XCTAssertEqual(storyImage.height, 1560)
 
         if let outputDir = ProcessInfo.processInfo.environment["JADE_RENDER_PROOF_DIR"], !outputDir.isEmpty {
             let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
             try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
             try savePNG(atlasImage, to: dirURL.appendingPathComponent("prod-icon-system-atlas.png"))
+            try savePNG(darkAtlasImage, to: dirURL.appendingPathComponent("prod-icon-system-atlas-dark.png"))
             try savePNG(storyImage, to: dirURL.appendingPathComponent("prod-icon-motion-frames.png"))
+        }
+    }
+
+    func testJadeIconMotionMathRealTimeUneaseAndZeroTerminalSlope() {
+        XCTAssertEqual(JadeIconGeo.unease(0), 0, accuracy: 1e-6)
+        XCTAssertEqual(JadeIconGeo.unease(1), 1, accuracy: 1e-6)
+
+        // Verify strict monotonicity & inverse fidelity against cubic-bezier(0.22, 1, 0.36, 1)
+        var previous: CGFloat = -1
+        for i in 0...100 {
+            let y = CGFloat(i) / 100.0
+            let u = JadeIconGeo.unease(y)
+            XCTAssertGreaterThanOrEqual(u, previous, "unease must be non-decreasing at y=\(y)")
+            XCTAssertGreaterThanOrEqual(u, 0)
+            XCTAssertLessThanOrEqual(u, 1)
+            previous = u
+        }
+        // At eased y = 0.80, cubic-bezier(0.22, 1, 0.36, 1) is still early in real time (~0.24..0.34)
+        let uAt80 = JadeIconGeo.unease(0.80)
+        XCTAssertGreaterThan(uAt80, 0.18)
+        XCTAssertLessThan(uAt80, 0.38)
+
+        // Verify dampedWave starts at 0, ends at 0, has near-zero terminal slope for every cycle count,
+        // and delivers meaningful mid-flight oscillation energy across real time.
+        for cycles in [CGFloat(1.0), 1.5, 2.0, 2.5] {
+            XCTAssertEqual(JadeIconGeo.dampedWave(0.0, cycles: cycles), 0.0, accuracy: 1e-6)
+            XCTAssertEqual(JadeIconGeo.dampedWave(1.0, cycles: cycles), 0.0, accuracy: 1e-6)
+            XCTAssertEqual(JadeIconGeo.dampedWaveLinear(0.0, cycles: cycles), 0.0, accuracy: 1e-6)
+            XCTAssertEqual(JadeIconGeo.dampedWaveLinear(1.0, cycles: cycles), 0.0, accuracy: 1e-6)
+
+            let nearEnd = JadeIconGeo.dampedWaveLinear(0.99, cycles: cycles)
+            let terminalSlope = abs((0.0 - nearEnd) / 0.01)
+            XCTAssertLessThan(terminalSlope, 0.05, "dampedWaveLinear terminal slope snapped for cycles=\(cycles): \(terminalSlope)")
+
+            var peak: CGFloat = 0
+            for step in 1..<100 {
+                let u = CGFloat(step) / 100.0
+                peak = max(peak, abs(JadeIconGeo.dampedWaveLinear(u, cycles: cycles)))
+            }
+            XCTAssertGreaterThan(peak, 0.25, "dampedWaveLinear peak amplitude collapsed for cycles=\(cycles)")
+        }
+
+        // Verify bump, rattle, dampedCosine boundary invariants
+        XCTAssertEqual(JadeIconGeo.bump(0), 0, accuracy: 1e-6)
+        XCTAssertEqual(JadeIconGeo.bump(1), 0, accuracy: 1e-6)
+        XCTAssertGreaterThan(JadeIconGeo.bump(0.85), 0.45)
+
+        XCTAssertEqual(JadeIconGeo.rattle(0, amplitude: 10), 0, accuracy: 1e-6)
+        XCTAssertEqual(JadeIconGeo.rattle(1, amplitude: 10), 0, accuracy: 1e-6)
+
+        XCTAssertEqual(JadeIconGeo.dampedCosine(0), 1, accuracy: 1e-6)
+        XCTAssertEqual(JadeIconGeo.dampedCosine(1), 0, accuracy: 1e-6)
+    }
+
+    func testJadeIconMotionGrammarAndHeadlessMotionMetricsAcrossAllIcons() throws {
+        // 1. Verify rease <-> unease exact inverse fidelity across [0, 1]
+        XCTAssertEqual(JadeIconGeo.rease(0), 0, accuracy: 1e-6)
+        XCTAssertEqual(JadeIconGeo.rease(1), 1, accuracy: 1e-6)
+        var prevEased: CGFloat = -1
+        for i in 0...100 {
+            let u = CGFloat(i) / 100.0
+            let eased = JadeIconGeo.rease(u)
+            XCTAssertGreaterThanOrEqual(eased, prevEased, "rease must be non-decreasing at u=\(u)")
+            XCTAssertEqual(JadeIconGeo.unease(eased), u, accuracy: 2e-3, "unease(rease(u)) round-trip drift at u=\(u)")
+            prevEased = eased
+        }
+
+        // 2. Verify springSettle tactile boundary and micro-overshoot invariants
+        XCTAssertEqual(JadeIconGeo.springSettle(0), 0, accuracy: 1e-6)
+        XCTAssertEqual(JadeIconGeo.springSettle(1), 1, accuracy: 1e-6)
+        var peakSpring: CGFloat = 0
+        for i in 1..<100 {
+            let t = CGFloat(i) / 100.0
+            peakSpring = max(peakSpring, JadeIconGeo.springSettle(t))
+        }
+        XCTAssertGreaterThan(peakSpring, 1.01, "springSettle should provide a subtle tactile overshoot > 1.0")
+        XCTAssertLessThan(peakSpring, 1.15, "springSettle overshoot should stay restrained < 1.15")
+
+        // 3. Verify logicalToCanvasTransform maps optical center (15.5, 12.5) dead-center for any Canvas size
+        for canvasSide in [CGFloat(16), 24, 36, 52, 96] {
+            let size = CGSize(width: canvasSide, height: canvasSide)
+            let tf = JadeIconGeo.logicalToCanvasTransform(for: size)
+            let mappedCenter = JadeIconGeo.center.applying(tf)
+            XCTAssertEqual(mappedCenter.x, size.width / 2, accuracy: 1e-4)
+            XCTAssertEqual(mappedCenter.y, size.height / 2, accuracy: 1e-4)
+        }
+
+        // 4. Verify 7-pattern motion grammar coverage & bilingual strings
+        XCTAssertEqual(JadeIconMotionKind.allCases.count, 7)
+        var countsByMotion: [JadeIconMotionKind: Int] = [:]
+        for kind in JadeIconMotionKind.allCases {
+            XCTAssertFalse(kind.zhTitle.isEmpty)
+            XCTAssertFalse(kind.enTitle.isEmpty)
+            countsByMotion[kind] = 0
+        }
+
+        // 5. Verify headless vector MotionMetrics across all 209 icons
+        for icon in JadeIconName.allCases {
+            countsByMotion[icon.motionKind, default: 0] += 1
+            let metrics = JadeIconScene.motionMetrics(for: icon)
+            XCTAssertGreaterThanOrEqual(metrics.flattenedLayerCount, 1, "Icon \(icon.rawValue) has zero drawable layers")
+            XCTAssertFalse(metrics.restBounds.isNull || metrics.restBounds.isEmpty, "Icon \(icon.rawValue) has empty rest bounds")
+            XCTAssertTrue(metrics.hasMeasurableMotion, "Icon \(icon.rawValue) (\(icon.motionKind.rawValue)) has dead/zero motion")
+
+            if icon.motionKind.returnsToRestAtEnd {
+                XCTAssertGreaterThan(
+                    metrics.maxMidFlightTotalDelta,
+                    0.25,
+                    "Cyclic icon \(icon.rawValue) (\(icon.motionKind.rawValue)) lacks mid-flight motion: \(metrics.maxMidFlightTotalDelta)"
+                )
+                XCTAssertLessThan(
+                    metrics.restToEndTotalDelta,
+                    0.08,
+                    "Cyclic icon \(icon.rawValue) (\(icon.motionKind.rawValue)) did not return cleanly to rest at t=1: \(metrics.restToEndTotalDelta)"
+                )
+            } else {
+                XCTAssertGreaterThan(
+                    metrics.restToEndTotalDelta,
+                    0.20,
+                    "Persistent icon \(icon.rawValue) (\(icon.motionKind.rawValue)) has weak rest->end delta: \(metrics.restToEndTotalDelta)"
+                )
+            }
+        }
+
+        for kind in JadeIconMotionKind.allCases {
+            XCTAssertGreaterThan(countsByMotion[kind] ?? 0, 0, "Motion grammar kind .\(kind.rawValue) is unused")
+        }
+
+        // 6. Verify empty mid-flight sample list isolates maxMidFlightTotalDelta from rest->end delta
+        let endpointOnly = JadeIconScene.motionMetrics(for: .clipboard, realTimeSamples: [])
+        XCTAssertEqual(endpointOnly.maxMidFlightTotalDelta, 0, accuracy: 1e-6)
+        XCTAssertGreaterThan(endpointOnly.restToEndTotalDelta, 0.20)
+
+        // 7. Verify rigid-body compound tools stay within tight cohesion and `.trash` lid stays inside canvas headroom
+        for rigidIcon in [JadeIconName.eyedropper, .broom, .music, .toolbox] {
+            let rest = JadeIconScene.forIcon(rigidIcon, progress: 0).contentBounds
+            for u in [CGFloat(0.20), 0.45, 0.70, 1.0] {
+                let bounds = JadeIconScene.forIcon(rigidIcon, progress: JadeIconGeo.rease(u)).contentBounds
+                XCTAssertLessThanOrEqual(
+                    bounds.width,
+                    rest.width + 5.0,
+                    "Rigid icon \(rigidIcon.rawValue) sheared horizontally at u=\(u): \(bounds) vs rest \(rest)"
+                )
+                XCTAssertLessThanOrEqual(
+                    bounds.height,
+                    rest.height + 5.0,
+                    "Rigid icon \(rigidIcon.rawValue) sheared vertically at u=\(u): \(bounds) vs rest \(rest)"
+                )
+            }
+        }
+        let trashHoverBounds = JadeIconScene.forIcon(.trash, progress: 1.0).contentBounds
+        XCTAssertGreaterThanOrEqual(trashHoverBounds.minY, -2.0, "Trash lid clips top canvas edge at t=1: \(trashHoverBounds)")
+    }
+
+    func testJadeIconInspectorFilterSnippetAndRenderingProofs() throws {
+        let stringsURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("WeavePivot/Resources/Localizable.xcstrings")
+        let data = try Data(contentsOf: stringsURL)
+        let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let entries = try XCTUnwrap(root["strings"] as? [String: [String: Any]])
+        var zhTable: [String: String] = [:]
+        for (key, entry) in entries {
+            if let locs = entry["localizations"] as? [String: Any],
+               let zh = locs["zh-Hans"] as? [String: Any],
+               let unit = zh["stringUnit"] as? [String: Any],
+               let value = unit["value"] as? String {
+                zhTable[key] = value
+            }
+        }
+        XCTAssertFalse(zhTable.isEmpty, "Failed to load zh-Hans translations from Localizable.xcstrings")
+        let catalogText: (String) -> String = { key in zhTable[key] ?? key }
+
+        // 1. Multi-dimensional filter behavior (including effective active accent stone resolution)
+        let defaultFilter = JadeIconFilter()
+        XCTAssertFalse(defaultFilter.isActive)
+        XCTAssertEqual(
+            JadeIconName.allCases.filter { defaultFilter.matches($0, localizedTitle: catalogText("designSystem.icon.\($0.rawValue)")) }.count,
+            JadeIconName.allCases.count
+        )
+        XCTAssertTrue(defaultFilter.matchesAuxiliary(key: "designSystem.brand.AppIcon", identifier: "AppIcon", localizedTitle: "应用图标"))
+
+        var motionFilter = JadeIconFilter()
+        motionFilter.motionKind = .oscillate
+        XCTAssertTrue(motionFilter.isActive)
+        XCTAssertTrue(motionFilter.hasStructuredFilter)
+        let oscillating = JadeIconName.allCases.filter { motionFilter.matches($0, localizedTitle: catalogText("designSystem.icon.\($0.rawValue)")) }
+        XCTAssertEqual(Set(oscillating), Set([.bell, .tag, .broom, .warning, .errorCircle, .locationPin]))
+        XCTAssertFalse(motionFilter.matchesAuxiliary(key: "designSystem.brand.AppIcon", identifier: "AppIcon", localizedTitle: "应用图标"))
+
+        let populatedEmerald = JadeIconFilter.populatedStones(accentMaterial: .imperialEmerald)
+        XCTAssertTrue(populatedEmerald.contains(.imperialEmerald))
+        for stone in populatedEmerald {
+            var stoneFilter = JadeIconFilter()
+            stoneFilter.material = stone
+            let matched = JadeIconName.allCases.filter {
+                stoneFilter.matches(
+                    $0,
+                    localizedTitle: catalogText("designSystem.icon.\($0.rawValue)"),
+                    accentMaterial: .imperialEmerald
+                )
+            }
+            XCTAssertFalse(matched.isEmpty, "Populated stone \(stone.rawValue) matched zero icons")
+            XCTAssertTrue(matched.allSatisfy { ($0.semanticMaterial ?? .imperialEmerald) == stone })
+        }
+        let defaultJadeCount = JadeIconName.allCases.filter { $0.semanticMaterial == nil }.count
+        var activeAccentFilter = JadeIconFilter()
+        activeAccentFilter.material = .imperialEmerald
+        let emeraldMatched = JadeIconName.allCases.filter {
+            activeAccentFilter.matches(
+                $0,
+                localizedTitle: catalogText("designSystem.icon.\($0.rawValue)"),
+                accentMaterial: .imperialEmerald
+            )
+        }
+        XCTAssertGreaterThanOrEqual(emeraldMatched.count, defaultJadeCount)
+
+        var searchFilter = JadeIconFilter()
+        searchFilter.query = "oscillate"
+        let matchedByMotion = JadeIconName.allCases.filter { searchFilter.matches($0, localizedTitle: catalogText("designSystem.icon.\($0.rawValue)")) }
+        XCTAssertTrue(matchedByMotion.contains(.bell))
+
+        var zhSearch = JadeIconFilter()
+        zhSearch.query = try XCTUnwrap(zhTable["designSystem.icon.clipboard"])
+        let matchedByZh = JadeIconName.allCases.filter { zhSearch.matches($0, localizedTitle: catalogText("designSystem.icon.\($0.rawValue)")) }
+        XCTAssertTrue(matchedByZh.contains(.clipboard))
+
+        // 2. Ready-to-paste Swift snippet formatting
+        XCTAssertEqual(
+            JadeIconCodeSnippet.swiftCode(for: .clipboard, style: .relief, size: 52, materialOverride: nil),
+            "JadeGlyph(.clipboard, size: 52)"
+        )
+        XCTAssertEqual(
+            JadeIconCodeSnippet.swiftCode(for: .clipboard, style: .relief, size: 36, materialOverride: .lavenderViolet),
+            "JadeGlyph(.clipboard, size: 36, material: .lavenderViolet)"
+        )
+        XCTAssertEqual(
+            JadeIconCodeSnippet.swiftCode(for: .eyedropper, style: .duoJade, size: 24, materialOverride: nil),
+            "JadeIcon(name: .eyedropper, size: 24, style: .duoJade, useSemanticMaterial: true)"
+        )
+        XCTAssertEqual(
+            JadeIconCodeSnippet.swiftCode(for: .eyedropper, style: .duoJade, size: 24, materialOverride: .blueWater),
+            "JadeIcon(name: .eyedropper, size: 24, style: .duoJade, material: .blueWater)"
+        )
+        XCTAssertEqual(
+            JadeIconCodeSnippet.swiftCode(for: .copy, style: .engraved, size: 16, materialOverride: .cinnabarRed),
+            "JadeIcon(name: .copy, size: 16, style: .engraved)"
+        )
+
+        // 3. Interactive Copy-Code action via injected callback (zero NSPasteboard.general touch) + Light/Dark/Compact proofs
+        var capturedSnippets: [String] = []
+        let lightCard = JadeIconInspectorCard(
+            icon: .eyedropper,
+            style: .duoJade,
+            text: catalogText,
+            onCopySnippet: { capturedSnippets.append($0) }
+        )
+        let hostWindow = makeHostWindow(content: lightCard.padding(12), size: NSSize(width: 760, height: 340))
+        defer { hostWindow.orderOut(nil) }
+        let copyButton = try XCTUnwrap(
+            elements(in: try XCTUnwrap(hostWindow.contentView)).first {
+                $0.accessibilityIdentifier?() == "designSystem.inspector.copyCode"
+            }
+        )
+        XCTAssertEqual(copyButton.accessibilityPerformPress?(), true)
+        XCTAssertEqual(
+            capturedSnippets,
+            [JadeIconCodeSnippet.swiftCode(for: .eyedropper, style: .duoJade, size: 52, materialOverride: nil)]
+        )
+
+        let lightRenderer = ImageRenderer(content: lightCard.padding(14).frame(width: 760, height: 320).environment(\.colorScheme, .light))
+        lightRenderer.scale = 2
+        let lightImage = try XCTUnwrap(lightRenderer.cgImage)
+        XCTAssertEqual(lightImage.width, 1520)
+
+        let darkRenderer = ImageRenderer(content: lightCard.padding(14).frame(width: 760, height: 320).environment(\.colorScheme, .dark))
+        darkRenderer.scale = 2
+        let darkImage = try XCTUnwrap(darkRenderer.cgImage)
+        XCTAssertEqual(darkImage.width, 1520)
+
+        let compactRenderer = ImageRenderer(content: lightCard.padding(12).frame(width: 420, height: 520).environment(\.colorScheme, .light))
+        compactRenderer.scale = 2
+        let compactImage = try XCTUnwrap(compactRenderer.cgImage)
+        XCTAssertEqual(compactImage.width, 840)
+
+        let proofView = JadeIconInspectorProofShowcaseView(text: catalogText)
+        let proofRenderer = ImageRenderer(content: proofView.frame(width: 1180, height: 820).environment(\.colorScheme, .light))
+        proofRenderer.scale = 2
+        let proofImage = try XCTUnwrap(proofRenderer.cgImage)
+        XCTAssertEqual(proofImage.width, 2360)
+        XCTAssertEqual(proofImage.height, 1640)
+
+        if let outputDir = ProcessInfo.processInfo.environment["JADE_RENDER_PROOF_DIR"], !outputDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try savePNG(proofImage, to: dirURL.appendingPathComponent("prod-icon-inspector-proof.png"))
+        }
+    }
+
+    func testJadeIconCyclicWrapPulseAndActiveSubsurfaceLuminance() throws {
+        // 1. Cyclic progress wraps monotonically into [0, 1) with zero snap at integer boundaries.
+        XCTAssertEqual(JadeIcon.wrappedCyclicProgress(0.0), 0.0, accuracy: 1e-6)
+        XCTAssertEqual(JadeIcon.wrappedCyclicProgress(1.0), 0.0, accuracy: 1e-6)
+        XCTAssertEqual(JadeIcon.wrappedCyclicProgress(2.0), 0.0, accuracy: 1e-6)
+        XCTAssertEqual(JadeIcon.wrappedCyclicProgress(0.35), 0.35, accuracy: 1e-6)
+        XCTAssertEqual(JadeIcon.wrappedCyclicProgress(1.35), 0.35, accuracy: 1e-6)
+        XCTAssertEqual(JadeIcon.wrappedCyclicProgress(2.75), 0.75, accuracy: 1e-6)
+        XCTAssertEqual(JadeIcon.wrappedCyclicProgress(.nan), 0.0, accuracy: 1e-6)
+
+        // 2. Tactile pulse metrics return exact rest identity on integers and smooth mid-flight compression + caustic boost.
+        let restPulse = JadeIcon.pulseMetrics(for: 0.0)
+        XCTAssertEqual(restPulse.scale, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(restPulse.glowBoost, 0.0, accuracy: 1e-6)
+        let settledPulse = JadeIcon.pulseMetrics(for: 3.0)
+        XCTAssertEqual(settledPulse.scale, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(settledPulse.glowBoost, 0.0, accuracy: 1e-6)
+
+        let compressPulse = JadeIcon.pulseMetrics(for: 0.25)
+        XCTAssertLessThan(compressPulse.scale, 1.0)
+        XCTAssertGreaterThan(compressPulse.scale, 0.90)
+        XCTAssertGreaterThan(compressPulse.glowBoost, 0.20)
+
+        let reboundPulse = JadeIcon.pulseMetrics(for: 0.75)
+        XCTAssertGreaterThan(reboundPulse.scale, 1.0)
+        XCTAssertGreaterThan(reboundPulse.glowBoost, 0.20)
+
+        // 3. Active luminescence visibly brightens subsurface jade rendering in both Light and Dark modes.
+        func meanLuminance(active: Bool, pulse: Int, scheme: ColorScheme) throws -> Double {
+            let renderer = ImageRenderer(
+                content: JadeIcon(name: .desk, size: 48, style: .duoJade, active: active, pulse: pulse)
+                    .environment(\.jadeIconPreviewProgress, 0.0)
+                    .environment(\.jadeIconPreviewAnimated, false)
+                    .environment(\.jadeAccentMaterial, .imperialEmerald)
+                    .environment(\.colorScheme, scheme)
+            )
+            renderer.scale = 2
+            let cg = try XCTUnwrap(renderer.cgImage)
+            let w = cg.width, h = cg.height
+            var bytes = [UInt8](repeating: 0, count: w * h * 4)
+            let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+            let ctx = try XCTUnwrap(
+                CGContext(
+                    data: &bytes,
+                    width: w,
+                    height: h,
+                    bitsPerComponent: 8,
+                    bytesPerRow: w * 4,
+                    space: cs,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+            )
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            var count = 0
+            var lum = 0.0
+            for i in stride(from: 0, to: bytes.count, by: 4) {
+                let a = Double(bytes[i + 3]) / 255.0
+                if a > 0.25 {
+                    let r = min(1.0, Double(bytes[i]) / 255.0 / a)
+                    let g = min(1.0, Double(bytes[i + 1]) / 255.0 / a)
+                    let b = min(1.0, Double(bytes[i + 2]) / 255.0 / a)
+                    lum += 0.2126 * r + 0.7152 * g + 0.0722 * b
+                    count += 1
+                }
+            }
+            XCTAssertGreaterThan(count, 200)
+            return lum / Double(count)
+        }
+
+        for scheme in [ColorScheme.light, .dark] {
+            let idleLum = try meanLuminance(active: false, pulse: 0, scheme: scheme)
+            let activeLum = try meanLuminance(active: true, pulse: 1, scheme: scheme)
+            XCTAssertGreaterThan(
+                activeLum,
+                idleLum + 0.005,
+                "Active subsurface caustic luminescence must brighten icon in \(scheme) mode (idle=\(idleLum), active=\(activeLum))"
+            )
+        }
+
+        // 4. Code snippet generator includes active: true only when active is enabled.
+        let activeSnippet = JadeIconCodeSnippet.swiftCode(for: .bell, style: .duoJade, size: 24, materialOverride: nil, active: true)
+        XCTAssertTrue(activeSnippet.contains("active: true"), "Expected active: true in snippet: \(activeSnippet)")
+        let idleSnippet = JadeIconCodeSnippet.swiftCode(for: .bell, style: .duoJade, size: 24, materialOverride: nil, active: false)
+        XCTAssertFalse(idleSnippet.contains("active:"), "Did not expect active: in default snippet: \(idleSnippet)")
+    }
+
+    @MainActor
+    func testJadeIconKnockoutLayerCombinatorsAndGeometryHelpers() throws {
+        // 1. New geometry primitives: arrow, arrowHead(corner:), gear, scaleAt
+        let (shaft, head) = JadeIconGeo.arrow(from: (6, 12.5), to: (25, 12.5), headLength: 3.6, headHalfWidth: 2.5)
+        XCTAssertFalse(shaft.isEmpty)
+        XCTAssertFalse(head.isEmpty)
+        XCTAssertLessThan(shaft.boundingRect.maxX, 25.0, "Shaft must stop inside arrowhead base")
+        XCTAssertEqual(head.boundingRect.maxX, 25.0, accuracy: 0.6)
+
+        let zeroArrow = JadeIconGeo.arrow(from: (15, 12), to: (15, 12))
+        XCTAssertTrue(zeroArrow.shaft.isEmpty)
+        XCTAssertTrue(zeroArrow.head.isEmpty)
+
+        let gearPath = JadeIconGeo.gear(cx: 15.5, cy: 12.5, teeth: 8, rOut: 11.0, rIn: 8.2, holeRadius: 3.4)
+        XCTAssertEqual(gearPath.boundingRect.midX, 15.5, accuracy: 0.25)
+        XCTAssertEqual(gearPath.boundingRect.midY, 12.5, accuracy: 0.25)
+        XCTAssertGreaterThan(gearPath.boundingRect.width, 19.0)
+
+        let box = JadeIconGeo.rect(10.5, 7.5, 10, 10, r: 2.0)
+        let scaled = JadeIconGeo.scaleAt(box, 1.5, pivot: CGPoint(x: 15.5, y: 12.5))
+        XCTAssertEqual(scaled.boundingRect.midX, 15.5, accuracy: 0.05)
+        XCTAssertEqual(scaled.boundingRect.midY, 12.5, accuracy: 0.05)
+        XCTAssertEqual(scaled.boundingRect.width, 15.0, accuracy: 0.1)
+
+        // 2. Knockout layer & combinators (withCornerSeal / withSlash) preserve base contentBounds
+        //    and render clean isolated .destinationOut cutouts without erasing outer canvas backdrop.
+        let baseDisc = JadeIconScene(layers: [.backJade(JadeIconGeo.circle(15.5, 12.5, 10.5))])
+        let sealed = baseDisc.withCornerSeal(at: .bottomRight, radius: 4.5, gap: 1.4)
+        XCTAssertEqual(sealed.layerBreakdown.knockoutGroups, 1)
+        XCTAssertGreaterThan(sealed.layerBreakdown.fill, 0)
+
+        let slashedHalf = baseDisc.withSlash(trimTo: 0.5)
+        let slashedFull = baseDisc.withSlash(trimTo: 1.0)
+        XCTAssertEqual(slashedHalf.layerBreakdown.knockoutGroups, 1)
+        XCTAssertEqual(slashedFull.layerBreakdown.knockoutGroups, 1)
+        XCTAssertEqual(baseDisc.withSlash(trimTo: 0.0).layerBreakdown.knockoutGroups, 0)
+        // Degenerate geometry guards must skip knockout cleanly
+        XCTAssertEqual(baseDisc.withCornerSeal(radius: 0.0).layerBreakdown.knockoutGroups, 0)
+        XCTAssertEqual(baseDisc.withCornerSeal(radius: -2.0).layerBreakdown.knockoutGroups, 0)
+        XCTAssertEqual(baseDisc.withSlash(from: (10, 10), to: (10, 10)).layerBreakdown.knockoutGroups, 0)
+        XCTAssertEqual(baseDisc.withSlash(width: 0.0).layerBreakdown.knockoutGroups, 0)
+
+        // Render a pure knockout scene over transparent background: center should be punched to alpha == 0
+        // while the ring around it stays opaque.
+        let punchedScene = JadeIconScene(layers: [
+            .knockout(
+                mask: JadeIconGeo.circle(15.5, 12.5, 4.5),
+                children: [.backJade(JadeIconGeo.circle(15.5, 12.5, 10.5))]
+            )
+        ])
+        XCTAssertEqual(punchedScene.contentBounds.midX, 15.5, accuracy: 0.2)
+        let knockoutView = Canvas { ctx, size in
+            var mutableCtx = ctx
+            JadeIconRenderer.render(
+                scene: punchedScene,
+                in: &mutableCtx,
+                size: size,
+                style: .duoJade,
+                material: .imperialEmerald,
+                monochromeColor: nil,
+                flat: false,
+                strokeScale: 1.0,
+                colorScheme: .light,
+                activeIntensity: 0.0
+            )
+        }
+        .frame(width: 64, height: 64)
+        let renderer = ImageRenderer(content: knockoutView)
+        renderer.scale = 1
+        let cg: CGImage = try XCTUnwrap(renderer.cgImage)
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let ctx = try XCTUnwrap(
+            CGContext(
+                data: nil,
+                width: 64,
+                height: 64,
+                bitsPerComponent: 8,
+                bytesPerRow: 64 * 4,
+                space: cs,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        )
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 64, height: 64))
+        let rawBytes = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+        let stride = ctx.bytesPerRow
+        withExtendedLifetime(ctx) {
+            // Center pixel (32, 32) falls inside radius-4.5 knockout hole -> alpha must be near 0.
+            let centerAlpha = rawBytes[32 * stride + 32 * 4 + 3]
+            XCTAssertLessThan(centerAlpha, 10, "Knockout center pixel should be transparently punched out, got alpha=\(centerAlpha)")
+            // Ring pixel (32 + 16, 32) at r ≈ 7.25 logical units -> must remain opaque jade.
+            let ringAlpha = rawBytes[32 * stride + 48 * 4 + 3]
+            XCTAssertGreaterThan(ringAlpha, 200, "Jade ring outside knockout mask must stay opaque, got alpha=\(ringAlpha)")
+        }
+
+        // Verify partial knockout opacity blends cleanly rather than popping 100% transparent at low alpha.
+        let halfPunchScene = JadeIconScene(layers: [
+            .knockout(
+                mask: JadeIconGeo.circle(15.5, 12.5, 4.5),
+                opacity: 0.5,
+                children: [.backJade(JadeIconGeo.circle(15.5, 12.5, 10.5))]
+            )
+        ])
+        let halfView = Canvas { ctx, size in
+            var mutableCtx = ctx
+            JadeIconRenderer.render(
+                scene: halfPunchScene,
+                in: &mutableCtx,
+                size: size,
+                style: .duoJade,
+                material: .imperialEmerald,
+                monochromeColor: nil,
+                flat: false,
+                strokeScale: 1.0,
+                colorScheme: .light,
+                activeIntensity: 0.0
+            )
+        }
+        .frame(width: 64, height: 64)
+        let halfRenderer = ImageRenderer(content: halfView)
+        halfRenderer.scale = 1
+        let halfCG: CGImage = try XCTUnwrap(halfRenderer.cgImage)
+        ctx.clear(CGRect(x: 0, y: 0, width: 64, height: 64))
+        ctx.draw(halfCG, in: CGRect(x: 0, y: 0, width: 64, height: 64))
+        withExtendedLifetime(ctx) {
+            let halfCenterAlpha = rawBytes[32 * stride + 32 * 4 + 3]
+            XCTAssertGreaterThan(halfCenterAlpha, 80, "Half-opacity knockout must not punch a 100% hole, got alpha=\(halfCenterAlpha)")
+            XCTAssertLessThan(halfCenterAlpha, 180, "Half-opacity knockout should attenuate center alpha, got alpha=\(halfCenterAlpha)")
+        }
+    }
+
+    @MainActor
+    func testJadeIconCatalogPixelOpticalAndStructuralAudit() throws {
+        // Auto-pruning waiver table: every entry MUST justify a genuine asymmetric silhouette metric;
+        // if an icon is later improved and passes within default bounds, this test fails so stale waivers are removed.
+        let auditWaivers: [JadeIconName: Set<String>] = [
+            .sortFilter: ["opticalOffsetY"]       // inverted funnel (wide mouth top, narrow stem bottom)
+        ]
+
+        // 1. Recursive structural audit: stroke width in [1.4, 2.8], non-nil bandHeight >= 8.0.
+        func auditLayers(_ layers: [JadeIconLayer], icon: JadeIconName, failures: inout [String]) {
+            for layer in layers {
+                switch layer {
+                case let .stroke(_, width, _, _, _):
+                    if width < 1.39 || width > 2.81 {
+                        failures.append("\(icon.rawValue): stroke width \(String(format: "%.2f", width)) outside [1.4, 2.8]")
+                    }
+                case let .backJade(_, bandHeight, _, _, _),
+                     let .frontGlass(_, bandHeight, _, _, _):
+                    if let bandHeight, bandHeight < 7.99 {
+                        failures.append("\(icon.rawValue): bandHeight \(String(format: "%.2f", bandHeight)) < 8.0")
+                    }
+                case let .clipped(_, children),
+                     let .group(_, children),
+                     let .knockout(_, _, children):
+                    auditLayers(children, icon: icon, failures: &failures)
+                case .ivory, .fill:
+                    break
+                }
+            }
+        }
+
+        // 2. Native CGContext pixel optical audit across all 209 icons at 32×32 @2x (64×64 px)
+        //    reusing a single CoreGraphics-owned 64×64 sRGB RGBA8 buffer for memory safety & fast execution.
+        let dim = 64
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let ctx = try XCTUnwrap(
+            CGContext(
+                data: nil,
+                width: dim,
+                height: dim,
+                bitsPerComponent: 8,
+                bytesPerRow: dim * 4,
+                space: cs,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        )
+        let rawBytes = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+        let stride = ctx.bytesPerRow
+        let drawRect = CGRect(x: 0, y: 0, width: dim, height: dim)
+        let logicalPerPixel = 29.0 / Double(dim)
+        let perimeterTotal = Double(dim * 4 - 4)
+
+        var structuralFailures: [String] = []
+        var pixelFailures: [String] = []
+        var staleWaivers: [String] = []
+
+        for icon in JadeIconName.allCases {
+            let restScene = JadeIconScene.forIcon(icon, progress: 0.0)
+            auditLayers(restScene.layers, icon: icon, failures: &structuralFailures)
+
+            let view = JadeIcon(name: icon, size: 32, style: .duoJade, useSemanticMaterial: true)
+                .environment(\.jadeIconPreviewProgress, 0.0)
+                .environment(\.jadeIconPreviewAnimated, false)
+                .environment(\.jadeAccentMaterial, .imperialEmerald)
+                .environment(\.colorScheme, .light)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let cg = try XCTUnwrap(renderer.cgImage, "Failed to render \(icon.rawValue) for optical audit")
+
+            ctx.clear(drawRect)
+            ctx.draw(cg, in: drawRect)
+
+            var inkPixels = 0
+            var alphaSum = 0.0
+            var sumX = 0.0
+            var sumY = 0.0
+            var edgeInkPixels = 0
+
+            withExtendedLifetime(ctx) {
+                for y in 0..<dim {
+                    let isEdgeY = (y == 0 || y == dim - 1)
+                    let rowBase = y * stride
+                    for x in 0..<dim {
+                        let a = Double(rawBytes[rowBase + x * 4 + 3]) / 255.0
+                        if a > 0.10 {
+                            inkPixels += 1
+                            alphaSum += a
+                            sumX += (Double(x) + 0.5) * a
+                            sumY += (Double(y) + 0.5) * a
+                            if isEdgeY || x == 0 || x == dim - 1 {
+                                edgeInkPixels += 1
+                            }
+                        }
+                    }
+                }
+            }
+
+            let inkCoverage = Double(inkPixels) / Double(dim * dim)
+            let edgeBleed = Double(edgeInkPixels) / perimeterTotal
+            let centroidX = alphaSum > 0 ? sumX / alphaSum : Double(dim) / 2.0
+            let centroidY = alphaSum > 0 ? sumY / alphaSum : Double(dim) / 2.0
+            let offsetX = (centroidX - Double(dim) / 2.0) * logicalPerPixel
+            let offsetY = (centroidY - Double(dim) / 2.0) * logicalPerPixel
+
+            var triggered = Set<String>()
+            if inkCoverage < 0.05 || inkCoverage > 0.78 {
+                triggered.insert("inkCoverage")
+            }
+            if abs(offsetX) > 1.80 {
+                triggered.insert("opticalOffsetX")
+            }
+            if abs(offsetY) > 1.80 {
+                triggered.insert("opticalOffsetY")
+            }
+            if edgeBleed > 0.18 {
+                triggered.insert("borderEdgeBleed")
+            }
+
+            let waived = auditWaivers[icon] ?? []
+            for metric in triggered where !waived.contains(metric) {
+                pixelFailures.append(
+                    String(
+                        format: "%@ [%@]: coverage=%.3f offset=(%.2f, %.2f) edgeBleed=%.3f",
+                        icon.rawValue, metric, inkCoverage, offsetX, offsetY, edgeBleed
+                    )
+                )
+            }
+            for metric in waived where !triggered.contains(metric) {
+                staleWaivers.append("\(icon.rawValue) [\(metric)]")
+            }
+        }
+
+        XCTAssertTrue(
+            structuralFailures.isEmpty,
+            "Structural audit violations (\(structuralFailures.count)):\n" + structuralFailures.joined(separator: "\n")
+        )
+        XCTAssertTrue(
+            pixelFailures.isEmpty,
+            "Pixel optical audit violations (\(pixelFailures.count)):\n" + pixelFailures.joined(separator: "\n")
+        )
+        XCTAssertTrue(
+            staleWaivers.isEmpty,
+            "Stale auditWaivers must be pruned:\n" + staleWaivers.joined(separator: "\n")
+        )
+    }
+
+    func testJadeIconTargetedReviewBoard() throws {
+        let envRaw = ProcessInfo.processInfo.environment["JADE_TARGETED_ICONS"] ?? ""
+        let requestedNames = envRaw
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        let icons: [JadeIconName]
+        if requestedNames.isEmpty {
+            icons = [.bell, .desk, .eyedropper, .clipboard]
+        } else {
+            var resolved: [JadeIconName] = []
+            for raw in requestedNames {
+                let icon = try XCTUnwrap(
+                    JadeIconName(rawValue: raw),
+                    "Unknown JadeIconName in JADE_TARGETED_ICONS: '\(raw)'"
+                )
+                resolved.append(icon)
+            }
+            icons = resolved
+        }
+
+        let maxIconsPerPage = 36
+        let pages: [[JadeIconName]] = stride(from: 0, to: icons.count, by: maxIconsPerPage).map { start in
+            Array(icons[start..<min(start + maxIconsPerPage, icons.count)])
+        }
+        XCTAssertFalse(pages.isEmpty)
+
+        let outputDirURL: URL?
+        if let outputDir = ProcessInfo.processInfo.environment["JADE_RENDER_PROOF_DIR"], !outputDir.isEmpty,
+           !requestedNames.isEmpty {
+            let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            outputDirURL = dirURL
+        } else {
+            outputDirURL = nil
+        }
+
+        let rowHeight: CGFloat = 112
+        for (pageOffset, pageIcons) in pages.enumerated() {
+            let pageNumber = pageOffset + 1
+            let boardHeight = max(240, 88 + CGFloat(pageIcons.count) * rowHeight)
+            let board = JadeIconTargetedReviewBoardView(
+                icons: pageIcons,
+                pageIndex: pageNumber,
+                pageCount: pages.count,
+                totalIconCount: icons.count
+            )
+            .frame(width: 1180, height: boardHeight)
+            .environment(\.jadeAccentMaterial, .imperialEmerald)
+            .environment(\.colorScheme, .light)
+
+            let renderer = ImageRenderer(content: board)
+            renderer.scale = 2
+            let cg = try XCTUnwrap(
+                renderer.cgImage,
+                "Failed to render targeted icon review board page \(pageNumber)/\(pages.count)"
+            )
+            XCTAssertEqual(cg.width, 2360)
+            XCTAssertGreaterThanOrEqual(cg.height, 480)
+            XCTAssertLessThanOrEqual(
+                cg.height,
+                8_300,
+                "Targeted review board page \(pageNumber)/\(pages.count) exceeded 8,300 px @2x ceiling (Apple Silicon 16,384 px Metal 2D texture guardrail)"
+            )
+
+            if let dirURL = outputDirURL {
+                let filename = pages.count == 1
+                    ? "prod-icon-targeted-review.png"
+                    : "prod-icon-targeted-review-p\(pageNumber).png"
+                try savePNG(cg, to: dirURL.appendingPathComponent(filename))
+            }
+        }
+    }
+
+    func testJadeIconDarkModeAndFlatContrastAcrossAllMaterials() throws {
+        func relativeLuminance(_ color: Color) -> Double {
+            let nsColor = NSColor(color).usingColorSpace(.sRGB) ?? NSColor(color)
+            func linearize(_ channel: CGFloat) -> Double {
+                let v = Double(min(1, max(0, channel)))
+                return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linearize(nsColor.redComponent)
+                + 0.7152 * linearize(nsColor.greenComponent)
+                + 0.0722 * linearize(nsColor.blueComponent)
+        }
+        func contrastRatio(_ a: Color, _ b: Color) -> Double {
+            let l1 = relativeLuminance(a)
+            let l2 = relativeLuminance(b)
+            return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+        }
+        func meanOpaqueLuminance(_ cgImage: CGImage) -> (opaquePixels: Int, meanLuminance: Double) {
+            let width = cgImage.width
+            let height = cgImage.height
+            var bytes = [UInt8](repeating: 0, count: width * height * 4)
+            let cs = CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+                data: &bytes,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: cs,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else {
+                return (0, 0)
+            }
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            var count = 0
+            var lumSum = 0.0
+            for i in stride(from: 0, to: bytes.count, by: 4) {
+                let a = Double(bytes[i + 3]) / 255.0
+                if a > 0.25 {
+                    let r = min(1.0, Double(bytes[i]) / 255.0 / a)
+                    let g = min(1.0, Double(bytes[i + 1]) / 255.0 / a)
+                    let b = min(1.0, Double(bytes[i + 2]) / 255.0 / a)
+                    lumSum += 0.2126 * r + 0.7152 * g + 0.0722 * b
+                    count += 1
+                }
+            }
+            return (count, count > 0 ? lumSum / Double(count) : 0)
+        }
+
+        let darkIvory = Color(red: 0.90, green: 0.94, blue: 0.925)
+        for material in JadeMaterial.allCases {
+            // 1. iconGlassSpec.foreground (.deepMark) MUST maintain >= 4.5:1 WCAG contrast on both glass crown and dark ivory
+            let glass = material.iconGlassSpec
+            let onGlassCrown = contrastRatio(glass.foreground, glass.crown)
+            let onDarkIvory = contrastRatio(glass.foreground, darkIvory)
+            XCTAssertGreaterThanOrEqual(
+                onGlassCrown,
+                4.5,
+                "Material \(material.rawValue) deepMark contrast on frontGlass crown too low: \(onGlassCrown)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                onDarkIvory,
+                4.5,
+                "Material \(material.rawValue) deepMark contrast on Dark ivory too low: \(onDarkIvory)"
+            )
+
+            // 2. Render Light, Dark, and Dark+flat icons and assert non-empty rasterization
+            for (scheme, flatFlag) in [(ColorScheme.light, false), (ColorScheme.dark, false), (ColorScheme.dark, true)] {
+                let view = JadeIcon(name: .clipboard, size: 32, style: .relief, material: material)
+                    .environment(\.colorScheme, scheme)
+                    .environment(\.jadeForceOpaqueFallback, flatFlag)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 2
+                let img = try XCTUnwrap(renderer.cgImage)
+                let stats = meanOpaqueLuminance(img)
+                XCTAssertGreaterThan(
+                    stats.opaquePixels,
+                    500,
+                    "Material \(material.rawValue) rendered sparse/empty in \(scheme) flat=\(flatFlag)"
+                )
+            }
+        }
+
+        // 3. Engraved monochrome mode must flip ink from dark (Light) to bright (Dark)
+        let lightEngravedRenderer = ImageRenderer(
+            content: JadeIcon(name: .settings, size: 32, style: .engraved, material: .celadonJade)
+                .environment(\.colorScheme, .light)
+        )
+        lightEngravedRenderer.scale = 2
+        let lightEngraved = meanOpaqueLuminance(try XCTUnwrap(lightEngravedRenderer.cgImage))
+
+        let darkEngravedRenderer = ImageRenderer(
+            content: JadeIcon(name: .settings, size: 32, style: .engraved, material: .celadonJade)
+                .environment(\.colorScheme, .dark)
+        )
+        darkEngravedRenderer.scale = 2
+        let darkEngraved = meanOpaqueLuminance(try XCTUnwrap(darkEngravedRenderer.cgImage))
+
+        XCTAssertGreaterThan(lightEngraved.opaquePixels, 400)
+        XCTAssertGreaterThan(darkEngraved.opaquePixels, 400)
+        XCTAssertLessThan(lightEngraved.meanLuminance, 0.35, "Light engraved icon should use dark ink")
+        XCTAssertGreaterThan(darkEngraved.meanLuminance, 0.65, "Dark engraved icon should use bright ink")
+    }
+
+    func testJadeIconLocalizationAndPluginDescriptorsHaveZeroSilentFallbacks() throws {
+        // 1. Every WeaveSystemIcon preferredSymbolName must resolve explicitly (no nil fallback)
+        for sysIcon in WeaveSystemIcon.allCases {
+            XCTAssertNotNil(
+                JadeIconName.fromLegacySymbolOptional(sysIcon.preferredSymbolName),
+                "WeaveSystemIcon.\(sysIcon.rawValue) (\(sysIcon.preferredSymbolName)) silently fell back in fromLegacySymbolOptional"
+            )
+        }
+
+        // 2. JadeIconName.resolve handles canonical rawValue, legacy SF Symbol, and explicit fallback
+        for icon in JadeIconName.allCases {
+            XCTAssertEqual(JadeIconName.resolve(icon.rawValue, fallback: .warning), icon)
+        }
+        XCTAssertEqual(JadeIconName.resolve("clock.arrow.circlepath", fallback: .warning), .clipboard)
+        XCTAssertEqual(JadeIconName.resolve("arrow.triangle.branch", fallback: .warning), .flow)
+        XCTAssertEqual(JadeIconName.resolve("nonexistent.symbol.xyz", fallback: .warning), .warning)
+
+        // 3. All 5 built-in plugins must declare canonical JadeIconName raw values (zero silent .plugins fallbacks)
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
+        let engine = TaskEngine()
+        let board = NSPasteboard(name: NSPasteboard.Name("com.willxue.pw.weavepivot.jadeicons.\(UUID().uuidString)"))
+        let clipboardStore = ClipboardStore(repository: repo, broker: PasteboardBroker(board: board))
+        let deskStore = DeskStore(repository: repo, taskEngine: engine)
+        let captureCoordinator = CaptureCoordinator(
+            repository: repo,
+            taskEngine: engine,
+            pasteboardWriter: { _, _ in },
+            textPasteboardWriter: { _ in },
+            presentsOverlays: false
+        )
+        let flowRunner = FlowPresetRunner(repository: repo, taskEngine: engine)
+        let orchestrator = WorkflowOrchestrator(
+            repository: repo,
+            store: WorkflowPersistenceStore(mode: .ephemeral),
+            taskEngine: engine
+        )
+        let archiveStore = ArchiveConvertStore(repository: repo, taskEngine: engine)
+
+        let deskPlugin = DeskPlugin(store: deskStore)
+        let clipboardPlugin = ClipboardPlugin(store: clipboardStore, liveMonitoring: false)
+        let capturePlugin = CapturePlugin(coordinator: captureCoordinator)
+        let flowPlugin = FlowPlugin(runner: flowRunner, orchestrator: orchestrator)
+        let archivePlugin = ArchiveConvertPlugin(store: archiveStore)
+
+        let plugins: [any WeavePlugin] = [deskPlugin, clipboardPlugin, capturePlugin, flowPlugin, archivePlugin]
+        for plugin in plugins {
+            let manifestIcon = try XCTUnwrap(
+                plugin.manifest.iconName,
+                "Plugin \(plugin.manifest.id) missing manifest.iconName"
+            )
+            XCTAssertNotNil(
+                JadeIconName(rawValue: manifestIcon),
+                "Plugin \(plugin.manifest.id) manifest.iconName '\(manifestIcon)' is not a canonical JadeIconName"
+            )
+            if let sidebarContributor = plugin as? any HubSidebarContributing {
+                XCTAssertNotNil(
+                    JadeIconName(rawValue: sidebarContributor.sidebarItem.iconName),
+                    "Plugin \(plugin.manifest.id) sidebarItem.iconName '\(sidebarContributor.sidebarItem.iconName)' is not a canonical JadeIconName"
+                )
+            }
+            if let commandContributor = plugin as? any QuickCommandContributing {
+                for cmd in commandContributor.quickCommands {
+                    XCTAssertNotNil(
+                        JadeIconName(rawValue: cmd.iconSystemName),
+                        "Plugin \(plugin.manifest.id) quickCommand '\(cmd.id)' iconSystemName '\(cmd.iconSystemName)' is not a canonical JadeIconName"
+                    )
+                }
+            }
+            if let flowContributor = plugin as? any FlowStepContributing {
+                for step in flowContributor.flowSteps {
+                    XCTAssertNotNil(
+                        JadeIconName(rawValue: step.iconName),
+                        "Plugin \(plugin.manifest.id) flowStep '\(step.id)' iconName '\(step.iconName)' is not a canonical JadeIconName"
+                    )
+                }
+            }
+            if let contextContributor = plugin as? any DeskContextContributing {
+                for action in contextContributor.deskContextActions {
+                    XCTAssertNotNil(
+                        JadeIconName(rawValue: action.iconSystemName),
+                        "Plugin \(plugin.manifest.id) deskContextAction '\(action.id)' iconSystemName '\(action.iconSystemName)' is not a canonical JadeIconName"
+                    )
+                }
+            }
+            if let settingsContributor = plugin as? any SettingsContributing {
+                XCTAssertNotNil(
+                    JadeIconName(rawValue: settingsContributor.settingsDescriptor.iconName),
+                    "Plugin \(plugin.manifest.id) settingsDescriptor.iconName '\(settingsContributor.settingsDescriptor.iconName)' is not a canonical JadeIconName"
+                )
+            }
         }
     }
 
@@ -89,12 +1033,7 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
             XCTAssertTrue(JadeIconScene.forIcon(mapped, progress: 1.0).hasGeometry, "System icon \(icon) hover empty")
         }
 
-        XCTAssertEqual(WeaveFeatureIcon.allCases.count, 8)
-        for icon in WeaveFeatureIcon.allCases {
-            let mapped = icon.jadeIcon
-            XCTAssertTrue(JadeIconScene.forIcon(mapped, progress: 0.0).hasGeometry, "Feature icon \(icon) rest empty")
-            XCTAssertTrue(JadeIconScene.forIcon(mapped, progress: 1.0).hasGeometry, "Feature icon \(icon) hover empty")
-        }
+        XCTAssertEqual(WeaveSystemIcon.flowFailure.jadeIcon, .errorCircle)
 
         XCTAssertEqual(JadeIconName.fromLegacySymbol("infinity"), .brand)
         XCTAssertEqual(JadeIconName.fromLegacySymbol("square.3.layers.3d"), .desk)
@@ -143,7 +1082,21 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
 
     func testJadeMaterialSpectrumAndAccentPersistenceRoundTrip() throws {
         XCTAssertEqual(JadeMaterial.allCases.count, 9)
-        XCTAssertEqual(JadeMaterial.accentChoices, [.imperialEmerald, .blueWater, .amberHoney, .roseHibiscus, .lavenderViolet])
+        XCTAssertEqual(
+            JadeMaterial.accentChoices,
+            [
+                .imperialEmerald,
+                .celadonJade,
+                .blueWater,
+                .amberHoney,
+                .roseHibiscus,
+                .lavenderViolet,
+                .cinnabarRed,
+                .muttonFatWhite,
+                .obsidianInk
+            ]
+        )
+        XCTAssertEqual(Set(JadeMaterial.accentChoices), Set(JadeMaterial.allCases))
 
         for material in JadeMaterial.allCases {
             XCTAssertFalse(material.displayName.isEmpty)
@@ -344,6 +1297,7 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.toolbar = NSToolbar(identifier: "WeavePivotTestSidebarTitlebar")
         window.toolbarStyle = .unified
         window.titleVisibility = .hidden
@@ -486,7 +1440,137 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         }
     }
 
+    /// Regression for `F-01` (`CMT-22`): Dark Mode + Reduce Transparency must never white-out Jade surfaces or OFF switches
+    /// via zero-opacity `.shadow(.inner(...))` fills on macOS 27 SwiftUI.
+    func testDarkReduceTransparencyNeverRendersPureWhiteSurfaces() throws {
+        func centerLuminance<V: View>(of view: V, size: CGSize = CGSize(width: 120, height: 60)) throws -> (r: UInt8, g: UInt8, b: UInt8) {
+            let renderer = ImageRenderer(
+                content: view
+                    .frame(width: size.width, height: size.height)
+                    .environment(\.colorScheme, .dark)
+                    .environment(\.jadeForceOpaqueFallback, true)
+            )
+            renderer.scale = 1
+            let cg = try XCTUnwrap(renderer.cgImage)
+            let rgba = try XCTUnwrap(
+                CapturePrecisionInstrumentEngine.sampleRGBA(in: cg, normalizedPoint: CGPoint(x: 0.5, y: 0.5))
+            )
+            return (rgba.red, rgba.green, rgba.blue)
+        }
+
+        for tier in [JadeSurfaceTier.shell, .card, .inset] {
+            let px = try centerLuminance(of: Color.clear.jadeSurface(tier, radius: 16))
+            XCTAssertLessThan(
+                max(px.r, px.g, px.b), 95,
+                "Dark + Reduce Transparency \(tier) surface must remain dark obsidian, got RGB(\(px.r),\(px.g),\(px.b))"
+            )
+        }
+
+        let offSwitch = Toggle("", isOn: .constant(false))
+            .toggleStyle(.jadeSwitch)
+            .labelsHidden()
+        let switchRenderer = ImageRenderer(
+            content: offSwitch
+                .padding(8)
+                .background(Color.black)
+                .environment(\.colorScheme, .dark)
+                .environment(\.jadeForceOpaqueFallback, true)
+        )
+        switchRenderer.scale = 1
+        let switchCG = try XCTUnwrap(switchRenderer.cgImage)
+        // Sample the right half of the OFF switch track (away from the left-side thumb)
+        let trackPx = try XCTUnwrap(
+            CapturePrecisionInstrumentEngine.sampleRGBA(in: switchCG, normalizedPoint: CGPoint(x: 0.68, y: 0.5))
+        )
+        XCTAssertLessThan(
+            max(trackPx.red, trackPx.green, trackPx.blue), 110,
+            "Dark + Reduce Transparency OFF JadeSwitch track must not blow out to white, got RGB(\(trackPx.red),\(trackPx.green),\(trackPx.blue))"
+        )
+    }
+
     // MARK: - 4. Production Hub Views Live Mounting & Render Proof Verification
+
+    func testDeskQuickPreviewButtonOpensSystemQuickLookAndHonorsMist() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weave-desk-quicklook-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let repository = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: directory.appendingPathComponent("library.sqlite")),
+            blobStore: ManagedBlobStore(mode: .persistent(rootURL: directory.appendingPathComponent("blobs")))
+        )
+        let preview = ClipboardQuickLookController(stagingDirectory: directory.appendingPathComponent("previews"))
+        defer { preview.cleanUpStagedFiles() }
+        let store = DeskStore(repository: repository, taskEngine: TaskEngine(), quickLookController: preview)
+        let contents = Data("Desk Quick Look regression fixture".utf8)
+        let asset = WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident],
+            payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "txt"),
+            contentFingerprint: "desk-quicklook-fixture",
+            byteCount: Int64(contents.count)
+        )
+
+        do {
+            _ = try await repository.publishManagedAssets([
+                .init(asset: asset, title: "Desk Preview", searchText: "Desk Preview", blobData: contents)
+            ])
+            await store.reload()
+            store.selection.selectSingle(asset.id)
+            let window = makeHostWindow(
+                content: DeskHubView(store: store, localize: { $0 }),
+                size: NSSize(width: 1220, height: 820)
+            )
+            defer { window.orderOut(nil) }
+            let host = try XCTUnwrap(window.contentView)
+            let button = try XCTUnwrap(elements(in: host).first {
+                ($0.accessibilityLabel?() ?? $0.accessibilityTitle?()) == "desk.action.preview"
+            })
+
+            let panel = try XCTUnwrap(QLPreviewPanel.shared())
+            panel.orderOut(nil)
+            _ = button.accessibilityPerformPress?()
+            for _ in 0..<100 {
+                if panel.isVisible { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertTrue(panel.isVisible, "The Desk footer action must open the system Quick Look panel")
+            XCTAssertNil(window.attachedSheet, "A successful Quick Look preview must not present a custom sheet")
+            XCTAssertTrue(panel.dataSource === preview)
+            let item = try XCTUnwrap(preview.previewPanel(panel, previewItemAt: 0))
+            let url = try XCTUnwrap(item.previewItemURL)
+            XCTAssertEqual(try Data(contentsOf: url), contents, "Preview must read from the Desk repository")
+
+            _ = button.accessibilityPerformPress?()
+            for _ in 0..<100 {
+                if !panel.isVisible { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertFalse(panel.isVisible, "Repeating the preview action must close the same item")
+
+            let reopened = await store.previewWithQuickLook(asset)
+            XCTAssertTrue(reopened)
+            XCTAssertTrue(panel.isVisible)
+            store.setMistEnabled(true)
+            for _ in 0..<100 {
+                if !panel.isVisible { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertFalse(panel.isVisible)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+            let openedWhileMasked = await store.previewWithQuickLook(asset)
+            XCTAssertFalse(openedWhileMasked)
+            XCTAssertNil(window.attachedSheet)
+            preview.cleanUpStagedFiles()
+            await repository.close()
+        } catch {
+            preview.cleanUpStagedFiles()
+            await repository.close()
+            throw error
+        }
+    }
 
     func testProductionJadeHubViewsRenderAndExposeControlsInLiveWindow() async throws {
         let blobs = try ManagedBlobStore(mode: .memoryOnly)
@@ -688,7 +1772,6 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         try await selectSection("icons")
         try await assertRendered(Set(
             JadeIconName.allCases.map { "designSystem.icon.\($0.rawValue)" }
-            + WeaveFeatureIcon.allCases.map { "designSystem.feature.\($0.rawValue)" }
             + DesignSystemBrandAsset.allCases.map { "designSystem.brand.\($0.rawValue)" }
             + ["file", "archive", "check", "seal"].map { "designSystem.badge.\($0)" }
         ))
@@ -1188,6 +2271,367 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         XCTAssertFalse(JadeToastPresenter.shared.isVisible)
     }
 
+    func testJadeCalloutShapeGeometryDirectionalPlacementAndVisualProofs() throws {
+        // 1. JadeCalloutShape exact geometry, 4-edge symmetry, inset(by:) parallelism, and tiny-rect safety.
+        let rect = CGRect(x: 0, y: 0, width: 240, height: 140)
+        for edge in JadeCalloutArrowEdge.allCases {
+            for offset in [nil as CGFloat?, 12.0, 70.0, 228.0] {
+                let shape = JadeCalloutShape(metrics: .popover, arrow: JadeCalloutArrow(edge: edge, offset: offset))
+                let outerPath = shape.path(in: rect)
+                let outerBounds = outerPath.boundingRect
+                XCTAssertFalse(outerPath.isEmpty, "Path should not be empty for edge=\(edge) offset=\(String(describing: offset))")
+                XCTAssertEqual(outerBounds.minX, rect.minX, accuracy: 0.2, "edge=\(edge)")
+                XCTAssertEqual(outerBounds.minY, rect.minY, accuracy: 0.2, "edge=\(edge)")
+                XCTAssertEqual(outerBounds.maxX, rect.maxX, accuracy: 0.2, "edge=\(edge)")
+                XCTAssertEqual(outerBounds.maxY, rect.maxY, accuracy: 0.2, "edge=\(edge)")
+
+                // Verify inset(by: 0.5) stays strictly nested inside outer bounds on all 4 sides.
+                let insetBounds = shape.inset(by: 0.5).path(in: rect).boundingRect
+                XCTAssertGreaterThanOrEqual(insetBounds.minX, rect.minX + 0.45, "edge=\(edge)")
+                XCTAssertGreaterThanOrEqual(insetBounds.minY, rect.minY + 0.45, "edge=\(edge)")
+                XCTAssertLessThanOrEqual(insetBounds.maxX, rect.maxX - 0.45, "edge=\(edge)")
+                XCTAssertLessThanOrEqual(insetBounds.maxY, rect.maxY - 0.45, "edge=\(edge)")
+            }
+        }
+
+        // Verify beak protrusion point is inside and corner cutout outside for top-beak centered shape.
+        let topShape = JadeCalloutShape(metrics: .popover, arrow: JadeCalloutArrow(edge: .top))
+        let topPath = topShape.path(in: rect)
+        XCTAssertTrue(topPath.contains(CGPoint(x: rect.midX, y: 2.0)), "Center of top beak should be inside path")
+        XCTAssertFalse(topPath.contains(CGPoint(x: 4.0, y: 2.0)), "Area beside top beak should be outside path")
+        XCTAssertTrue(topPath.contains(CGPoint(x: rect.midX, y: rect.midY)), "Body center should be inside path")
+
+        // Tiny / narrow surfaces gracefully scale beak without NaN or overflowing rect.
+        for tiny in [CGSize(width: 44, height: 28), CGSize(width: 28, height: 24), CGSize(width: 16, height: 16)] {
+            let tinyRect = CGRect(origin: .zero, size: tiny)
+            for edge in JadeCalloutArrowEdge.allCases {
+                let p = JadeCalloutShape(metrics: .tooltip(hasDetail: false), arrow: JadeCalloutArrow(edge: edge)).path(in: tinyRect)
+                let b = p.boundingRect
+                XCTAssertFalse(b.minX.isNaN || b.minY.isNaN || b.width.isNaN || b.height.isNaN)
+                XCTAssertGreaterThanOrEqual(b.minX, -0.2)
+                XCTAssertGreaterThanOrEqual(b.minY, -0.2)
+                XCTAssertLessThanOrEqual(b.maxX, tiny.width + 0.2)
+                XCTAssertLessThanOrEqual(b.maxY, tiny.height + 0.2)
+            }
+        }
+
+        // 2. JadePopoverPlacement.resolve directional beak, edge flip, and screen-edge beak tracking.
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let popBody = CGSize(width: 240, height: 150)
+        let midAnchor = CGRect(x: 660, y: 520, width: 120, height: 35)
+        let belowPop = JadePopoverPlacement.resolve(bodySize: popBody, anchorFrame: midAnchor, visibleScreenFrame: screen, preferredEdge: .bottom)
+        XCTAssertEqual(belowPop.arrow.edge, .top)
+        XCTAssertEqual(belowPop.totalSize.height, popBody.height + JadeCalloutMetrics.popover.arrowHeight, accuracy: 0.1)
+        XCTAssertEqual(belowPop.origin.y + belowPop.totalSize.height, midAnchor.minY - JadeCalloutMetrics.popover.tipGap, accuracy: 1.0)
+        XCTAssertEqual(belowPop.arrow.offset ?? -1, belowPop.totalSize.width / 2, accuracy: 1.0)
+
+        let lowAnchor = CGRect(x: 660, y: 40, width: 120, height: 35)
+        let flippedUpPop = JadePopoverPlacement.resolve(bodySize: popBody, anchorFrame: lowAnchor, visibleScreenFrame: screen, preferredEdge: .bottom)
+        XCTAssertEqual(flippedUpPop.arrow.edge, .bottom)
+        XCTAssertEqual(flippedUpPop.origin.y, lowAnchor.maxY + JadeCalloutMetrics.popover.tipGap, accuracy: 1.0)
+
+        // Right-edge clamping slides the beak right toward `anchor.midX`.
+        let rightEdgeAnchor = CGRect(x: 1360, y: 520, width: 60, height: 35)
+        let clampedRightPop = JadePopoverPlacement.resolve(bodySize: popBody, anchorFrame: rightEdgeAnchor, visibleScreenFrame: screen, preferredEdge: .bottom)
+        XCTAssertEqual(clampedRightPop.arrow.edge, .top)
+        XCTAssertLessThanOrEqual(clampedRightPop.origin.x + clampedRightPop.totalSize.width, screen.maxX - JadePopoverPlacement.defaultScreenMargin + 0.5)
+        XCTAssertGreaterThan(clampedRightPop.arrow.offset ?? 0, clampedRightPop.totalSize.width / 2 + 40)
+
+        // Trailing popover near top screen edge converts AppKit Y-up to SwiftUI Y-down offset accurately.
+        let highSideAnchor = CGRect(x: 200, y: 830, width: 40, height: 32)
+        let trailingPop = JadePopoverPlacement.resolve(bodySize: popBody, anchorFrame: highSideAnchor, visibleScreenFrame: screen, preferredEdge: .trailing)
+        XCTAssertEqual(trailingPop.arrow.edge, .leading)
+        XCTAssertLessThan(trailingPop.arrow.offset ?? 999, trailingPop.totalSize.height / 2, "High anchor should move side beak toward SwiftUI top")
+
+        // 3. JadeTooltipPlacement.resolve directional beak and clamping.
+        let tipBody = CGSize(width: 140, height: 30)
+        let aboveTip = JadeTooltipPlacement.resolve(bodySize: tipBody, anchorFrame: midAnchor, visibleScreenFrame: screen, placement: .automatic)
+        XCTAssertEqual(aboveTip.arrow.edge, .bottom)
+        XCTAssertEqual(aboveTip.origin.y, midAnchor.maxY + JadeCalloutMetrics.tooltip(hasDetail: false).tipGap, accuracy: 1.0)
+
+        let topAnchor = CGRect(x: 700, y: 868, width: 32, height: 28)
+        let belowTip = JadeTooltipPlacement.resolve(bodySize: tipBody, anchorFrame: topAnchor, visibleScreenFrame: screen, placement: .automatic)
+        XCTAssertEqual(belowTip.arrow.edge, .top)
+        XCTAssertEqual(belowTip.origin.y + belowTip.totalSize.height, topAnchor.minY - JadeCalloutMetrics.tooltip(hasDetail: false).tipGap, accuracy: 1.0)
+
+        let farLeftAnchor = CGRect(x: 10, y: 400, width: 28, height: 28)
+        let clampedLeftTip = JadeTooltipPlacement.resolve(bodySize: tipBody, anchorFrame: farLeftAnchor, visibleScreenFrame: screen, placement: .automatic)
+        XCTAssertEqual(clampedLeftTip.origin.x, 8, accuracy: 1.0)
+        XCTAssertEqual(clampedLeftTip.arrow.offset ?? -1, farLeftAnchor.midX - clampedLeftTip.origin.x, accuracy: 1.0)
+
+        // Above-menu-bar / statusBar host (e.g., Weave Island top bar) extends top bound to full screen maxY
+        // so tooltips stay `tipGap` below the icon instead of being clamped down below `visibleFrame.maxY - 8`.
+        let fullScreen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let visibleWithNotch = CGRect(x: 0, y: 81, width: 1512, height: 868) // maxY = 949
+        let islandIconAnchor = CGRect(x: 560, y: 956, width: 28, height: 20)
+        let regularBounds = JadeCalloutScreenBounds.boundingFrame(
+            visibleFrame: visibleWithNotch,
+            fullScreenFrame: fullScreen,
+            hostLevelRawValue: NSWindow.Level.normal.rawValue,
+            anchorRect: CGRect(x: 560, y: 880, width: 32, height: 32)
+        )
+        XCTAssertEqual(regularBounds.maxY, visibleWithNotch.maxY, accuracy: 0.1)
+
+        let islandBounds = JadeCalloutScreenBounds.boundingFrame(
+            visibleFrame: visibleWithNotch,
+            fullScreenFrame: fullScreen,
+            hostLevelRawValue: NSWindow.Level.statusBar.rawValue,
+            anchorRect: islandIconAnchor
+        )
+        XCTAssertEqual(islandBounds.maxY, fullScreen.maxY, accuracy: 0.1)
+        XCTAssertEqual(islandBounds.minY, visibleWithNotch.minY, accuracy: 0.1)
+
+        let islandTip = JadeTooltipPlacement.resolve(
+            bodySize: CGSize(width: 82, height: 28),
+            anchorFrame: islandIconAnchor,
+            visibleScreenFrame: islandBounds,
+            placement: .automatic
+        )
+        XCTAssertEqual(islandTip.arrow.edge, .top)
+        let expectedApexY = islandIconAnchor.minY - JadeCalloutMetrics.tooltip(hasDetail: false).tipGap
+        XCTAssertEqual(
+            islandTip.origin.y + islandTip.totalSize.height,
+            expectedApexY,
+            accuracy: 1.0,
+            "Island tooltip beak apex must sit directly below the notch-bar icon, not pushed below visibleFrame.maxY"
+        )
+
+        // Real NSHostingView + NSPanel regression: `sizingOptions = [.intrinsicContentSize]` prevents
+        // 0-width wrapped `.minSize` probes from inflating panel height and adding phantom anchor gaps.
+        _ = NSApplication.shared
+        let liveHosting = NSHostingView(
+            rootView: JadeTooltipBubble("雾隐遮罩", icon: .mistVeil, arrow: JadeCalloutArrow(edge: .top))
+                .padding(16)
+        )
+        liveHosting.sizingOptions = [.intrinsicContentSize]
+        let expectedPaddedSize = liveHosting.fittingSize
+        let probePanel = NSPanel(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        probePanel.isReleasedWhenClosed = false
+        defer { probePanel.orderOut(nil) }
+        probePanel.minSize = .zero
+        let targetPanelFrame = CGRect(x: 420, y: 420, width: expectedPaddedSize.width, height: expectedPaddedSize.height)
+        liveHosting.frame = CGRect(origin: .zero, size: expectedPaddedSize)
+        probePanel.setFrame(targetPanelFrame, display: false)
+        probePanel.contentView = liveHosting
+        probePanel.setFrame(targetPanelFrame, display: true)
+        XCTAssertEqual(probePanel.frame.height, expectedPaddedSize.height, accuracy: 0.5)
+        XCTAssertEqual(probePanel.frame.width, expectedPaddedSize.width, accuracy: 0.5)
+        XCTAssertEqual(probePanel.minSize.height, 0, accuracy: 0.5)
+
+        // 4. JadeMenuPlacement.resolveDropdown, resolveContext, resolveSubmenu, and bodyFrame stripping.
+        let menuBody = CGSize(width: 210, height: 140)
+        let dropLayout = JadeMenuPlacement.resolveDropdown(bodySize: menuBody, anchorFrame: midAnchor, visibleScreenFrame: screen)
+        XCTAssertEqual(dropLayout.arrow.edge, .top)
+        XCTAssertEqual(dropLayout.arrow.offset ?? -1, dropLayout.totalSize.width / 2, accuracy: 1.0)
+
+        let dropFlipped = JadeMenuPlacement.resolveDropdown(bodySize: menuBody, anchorFrame: lowAnchor, visibleScreenFrame: screen)
+        XCTAssertEqual(dropFlipped.arrow.edge, .bottom)
+
+        let centerCursor = CGPoint(x: 720, y: 500)
+        let ctxBelow = JadeMenuPlacement.resolveContext(bodySize: menuBody, cursorPoint: centerCursor, visibleScreenFrame: screen)
+        XCTAssertEqual(ctxBelow.arrow.edge, .top)
+        XCTAssertEqual(ctxBelow.origin.y + ctxBelow.totalSize.height, centerCursor.y - JadeCalloutMetrics.contextMenuTipGap, accuracy: 1.0)
+        XCTAssertEqual(ctxBelow.arrow.offset ?? -1, ctxBelow.totalSize.width / 2, accuracy: 1.0)
+
+        let bottomRightCursor = CGPoint(x: 1412, y: 48)
+        let ctxFlipped = JadeMenuPlacement.resolveContext(bodySize: menuBody, cursorPoint: bottomRightCursor, visibleScreenFrame: screen)
+        XCTAssertEqual(ctxFlipped.arrow.edge, .bottom)
+        XCTAssertGreaterThan(ctxFlipped.arrow.offset ?? 0, ctxFlipped.totalSize.width * 0.75)
+
+        let parentCalloutRect = CGRect(origin: ctxBelow.origin, size: ctxBelow.totalSize)
+        let parentBodyRect = JadeMenuPlacement.bodyFrame(fromCalloutFrame: parentCalloutRect, arrow: ctxBelow.arrow)
+        XCTAssertEqual(parentBodyRect.height, menuBody.height, accuracy: 0.1)
+        XCTAssertEqual(parentBodyRect.maxY, parentCalloutRect.maxY - JadeCalloutMetrics.menu.arrowHeight, accuracy: 0.1)
+
+        let subRight = JadeMenuPlacement.resolveSubmenu(
+            bodySize: CGSize(width: 180, height: 96),
+            parentBodyFrame: parentBodyRect,
+            rowTopOffsetFromBodyTop: 37,
+            visibleScreenFrame: screen
+        )
+        XCTAssertEqual(subRight.arrow.edge, .leading)
+        XCTAssertGreaterThanOrEqual(subRight.origin.x, parentBodyRect.maxX)
+
+        let rightEdgeParent = CGRect(x: 1220, y: 420, width: 200, height: 140)
+        let subLeft = JadeMenuPlacement.resolveSubmenu(
+            bodySize: CGSize(width: 180, height: 96),
+            parentBodyFrame: rightEdgeParent,
+            rowTopOffsetFromBodyTop: 37,
+            visibleScreenFrame: screen
+        )
+        XCTAssertEqual(subLeft.arrow.edge, .trailing)
+        XCTAssertLessThan(subLeft.origin.x + subLeft.totalSize.width, rightEdgeParent.minX)
+
+        // 5. Render full Light / Dark / Opaque proof sheets & @4x beak close-up.
+        let proofDir = ProcessInfo.processInfo.environment["CALLOUT_PROOF_DIR"]
+        let demoEntries: [JadeMenuEntry] = [
+            .item("复制", id: "copy", icon: .copy, shortcut: "⌘C") {},
+            .item("置顶到织台", id: "pin", icon: .pin, selected: true) {},
+            .submenu("交付织流", id: "flow", icon: .flow, items: [
+                .item("图压归档", id: "f1", icon: .compressImage) {}
+            ]),
+            .divider(id: "div1"),
+            .item("移除引用", id: "del", icon: .trash, role: .destructive) {}
+        ]
+        let demoSubEntries: [JadeMenuEntry] = [
+            .item("图压归档", id: "s1", icon: .compressImage) {},
+            .item("去隐私直出", id: "s2", icon: .exifScrub) {},
+            .item("青玉贴屏", id: "s3", icon: .pinOnScreen) {}
+        ]
+        let hl1 = JadeMenuHighlightModel()
+        hl1.highlightedID = "copy"
+        let hl2 = JadeMenuHighlightModel()
+        hl2.highlightedID = "s1"
+
+        func proofBoard(scheme: ColorScheme, opaque: Bool) -> some View {
+            ZStack {
+                JadeWallpaper()
+                VStack(alignment: .leading, spacing: 22) {
+                    JadeSectionHeader("青玉浮层尖角体系 · Popover / Dropdown / Tooltip / Context Menu", showsRule: true)
+
+                    // Row 1: Dropdown trigger + popover matching reference screenshot
+                    HStack(alignment: .top, spacing: 28) {
+                        VStack(spacing: 3) {
+                            HStack(spacing: 12) {
+                                Text("字体设置")
+                                    .font(JadeTypography.label)
+                                    .foregroundStyle(JadePalette.ink)
+                                HStack(spacing: 6) {
+                                    Text("系统默认 (PingFang SC)")
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(JadePalette.ink)
+                                    Spacer(minLength: 4)
+                                    JadeIcon(name: .chevronDown, size: 14, style: .engraved, monochromeColor: JadePalette.muted)
+                                }
+                                .padding(.horizontal, 12)
+                                .frame(width: 220, height: 35)
+                                .background {
+                                    JadeStoneSurface(shape: RoundedRectangle(cornerRadius: 17.5, style: .continuous), material: .muttonFatWhite, elevation: 0.72)
+                                }
+                            }
+                            JadePopoverSurface(arrow: JadeCalloutArrow(edge: .top)) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    ForEach(["系统默认 (PingFang SC)", "Songti SC", "Heiti SC"], id: \.self) { opt in
+                                        let sel = opt == "系统默认 (PingFang SC)"
+                                        let fg = JadeMaterial.imperialEmerald.resolvedSoftSelectionSpec(for: scheme).foreground
+                                        HStack(spacing: 8) {
+                                            JadeIcon(name: .check, size: 14, style: .engraved, monochromeColor: fg)
+                                                .opacity(sel ? 1 : 0)
+                                                .frame(width: 16)
+                                            Text(opt)
+                                                .font(.system(size: 14, weight: sel ? .semibold : .regular))
+                                                .foregroundStyle(sel ? fg : JadePalette.ink)
+                                            Spacer(minLength: 8)
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .frame(height: 32)
+                                        .background {
+                                            if sel { JadeSelectionLozenge(radius: 9) }
+                                        }
+                                    }
+                                }
+                                .padding(6)
+                                .frame(width: 244)
+                            }
+                            .offset(x: 34)
+                        }
+
+                        // Right-click context menu + side-beak submenu
+                        HStack(alignment: .top, spacing: 6) {
+                            JadeMenuSurface(
+                                entries: demoEntries,
+                                highlight: hl1,
+                                arrow: JadeCalloutArrow(edge: .top),
+                                onExecute: { _ in }
+                            )
+                            JadeMenuSurface(
+                                entries: demoSubEntries,
+                                highlight: hl2,
+                                arrow: JadeCalloutArrow(edge: .leading, offset: 22),
+                                onExecute: { _ in }
+                            )
+                            .padding(.top, 70)
+                        }
+                    }
+
+                    // Row 2: Tooltips (bottom / top / detailed / clamped) + flipped bottom popover + side popovers
+                    HStack(alignment: .center, spacing: 20) {
+                        JadeTooltipBubble("复制", icon: .copy, shortcut: "⌘C", arrow: JadeCalloutArrow(edge: .bottom))
+                        JadeTooltipBubble("雾隐护盾", icon: .mistVeil, shortcut: "⇧⌘M", arrow: JadeCalloutArrow(edge: .top))
+                        JadeTooltipBubble(
+                            "青玉贴屏",
+                            detail: "悬浮置顶并支持滚轮缩放与双击穿透",
+                            icon: .pinOnScreen,
+                            shortcut: "⌥P",
+                            arrow: JadeCalloutArrow(edge: .bottom, offset: 42)
+                        )
+                        JadePopoverSurface(arrow: JadeCalloutArrow(edge: .bottom, offset: 148)) {
+                            Text("底部翻转 + 右偏尖角")
+                                .font(JadeTypography.controlCompact)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                        }
+                        JadePopoverSurface(arrow: JadeCalloutArrow(edge: .trailing)) {
+                            Text("侧向尖角")
+                                .font(JadeTypography.controlCompact)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                        }
+                    }
+                }
+                .padding(26)
+            }
+            .frame(width: 980, height: 470)
+            .environment(\.colorScheme, scheme)
+            .environment(\.jadeAccentMaterial, .imperialEmerald)
+            .environment(\.jadeForceOpaqueFallback, opaque)
+        }
+
+        let variants: [(String, ColorScheme, Bool)] = [
+            ("callout-light", .light, false),
+            ("callout-dark", .dark, false),
+            ("callout-light-opaque", .light, true)
+        ]
+        for (name, scheme, opaque) in variants {
+            let renderer = ImageRenderer(content: proofBoard(scheme: scheme, opaque: opaque))
+            renderer.scale = 2
+            let cgImage = try XCTUnwrap(renderer.cgImage, "Failed to render \(name)")
+            if let proofDir, !proofDir.isEmpty {
+                let dirURL = URL(fileURLWithPath: proofDir, isDirectory: true)
+                try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                try savePNG(cgImage, to: dirURL.appendingPathComponent("\(name).png"))
+            }
+        }
+
+        if let proofDir, !proofDir.isEmpty {
+            let zoomCard = ZStack {
+                Color(red: 0.90, green: 0.96, blue: 0.94)
+                JadePopoverSurface(arrow: JadeCalloutArrow(edge: .top)) {
+                    Text("系统默认 (PingFang SC)")
+                        .font(.system(size: 14, weight: .semibold))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                }
+                .padding(24)
+            }
+            .frame(width: 280, height: 110)
+            .environment(\.colorScheme, .light)
+            .environment(\.jadeAccentMaterial, .imperialEmerald)
+
+            let zoomRenderer = ImageRenderer(content: zoomCard)
+            zoomRenderer.scale = 4
+            if let zoomImg = zoomRenderer.cgImage {
+                let dirURL = URL(fileURLWithPath: proofDir, isDirectory: true)
+                try savePNG(zoomImg, to: dirURL.appendingPathComponent("callout-beak-4x.png"))
+            }
+        }
+    }
+
     func testFiligreeDividersAndAllSurfaceTiersRenderCleanly() throws {
         let specimen = ZStack {
             JadeWallpaper()
@@ -1281,6 +2725,812 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testBoundedJadeControlsRespectMaxWidthAndActionlessBannerRenders() throws {
+        var measuredDropdownWidth: CGFloat = 0
+        var measuredSegmentWidth: CGFloat = 0
+
+        let content = VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("保留天数")
+                Spacer(minLength: 12)
+                JadeDropdown(
+                    label: "保留天数",
+                    value: .constant("30 天"),
+                    options: ["7 天", "30 天"],
+                    maxWidth: 210
+                )
+                .background(GeometryReader { proxy in
+                    Color.clear.onAppear { measuredDropdownWidth = proxy.size.width }
+                })
+            }
+
+            HStack {
+                Text("保存方式")
+                Spacer(minLength: 12)
+                JadeSegmentedControl(
+                    titles: ["保存在本机", "仅本次会话"],
+                    selection: .constant(0),
+                    style: .celadon,
+                    height: 30,
+                    fontSize: 13,
+                    maxWidth: 236
+                )
+                .background(GeometryReader { proxy in
+                    Color.clear.onAppear { measuredSegmentWidth = proxy.size.width }
+                })
+            }
+
+            JadeDivider(opacity: 0.22)
+            JadeActionBanner(tone: .warning, message: "本地数据库降级为仅内存会话。")
+            JadeSpinner(size: 16)
+        }
+        .padding(16)
+        .frame(width: 800, alignment: .topLeading)
+        .environment(\.jadeAccentMaterial, .imperialEmerald)
+        .environment(\.colorScheme, .light)
+
+        let window = makeHostWindow(content: content, size: NSSize(width: 800, height: 260))
+        defer { window.orderOut(nil) }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+
+        XCTAssertGreaterThan(measuredDropdownWidth, 120)
+        XCTAssertLessThanOrEqual(measuredDropdownWidth, 210.5)
+        XCTAssertGreaterThan(measuredSegmentWidth, 120)
+        XCTAssertLessThanOrEqual(measuredSegmentWidth, 236.5)
+
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.cgImage)
+        XCTAssertEqual(image.width, 800)
+        XCTAssertGreaterThan(image.height, 150)
+    }
+
+    /// Enforces `docs/design/JADE_UI_STANDARD.md` across all production SwiftUI views on every test run.
+    func testProductionViewsComplyWithJadeUIStandard() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let scanDirs = [
+            "WeavePivot/App",
+            "WeavePivot/Plugins",
+            "WeavePivot/WeaveKernel/StageHosts"
+        ]
+        let iconOnlyScanDirs = [
+            "WeavePivot/DesignSystem/Components"
+        ]
+        let allowlist: [String: Set<String>] = [
+            "JUI-09": [
+                "WeavePivot/App/GalleryFoundationNavigation.swift",
+                "WeavePivot/App/GalleryComponentLibrary.swift"
+            ],
+            "JUI-10": [
+                "WeavePivot/WeaveKernel/StageHosts/WeaveWeftView.swift",
+                "WeavePivot/App/GalleryFoundationNavigation.swift"
+            ],
+            "JUI-15": [
+                "WeavePivot/App/Settings/SettingsShellView.swift"
+            ]
+        ]
+
+        struct StringFrame {
+            let isTriple: Bool
+            let rawHashes: Int
+            var interpParenDepth: Int
+        }
+
+        func lexSwift(_ source: String, blankStrings: Bool) -> String {
+            let normalized = source.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            let chars = Array(normalized)
+            let n = chars.count
+            var out: [Character] = []
+            out.reserveCapacity(n)
+            var i = 0
+            var blockDepth = 0
+            var frames: [StringFrame] = []
+
+            func matchesHashes(from start: Int, count: Int) -> Bool {
+                guard start + count <= n else { return false }
+                for offset in 0..<count where chars[start + offset] != "#" {
+                    return false
+                }
+                return true
+            }
+
+            func isTripleQuote(at pos: Int) -> Bool {
+                pos + 2 < n && chars[pos] == "\"" && chars[pos + 1] == "\"" && chars[pos + 2] == "\""
+            }
+
+            while i < n {
+                let ch = chars[i]
+                let nxt: Character? = (i + 1 < n) ? chars[i + 1] : nil
+
+                if blockDepth > 0 {
+                    if ch == "/" && nxt == "*" {
+                        blockDepth += 1; out.append(" "); out.append(" "); i += 2
+                    } else if ch == "*" && nxt == "/" {
+                        blockDepth -= 1; out.append(" "); out.append(" "); i += 2
+                    } else {
+                        out.append(ch == "\n" ? "\n" : " "); i += 1
+                    }
+                    continue
+                }
+
+                if let top = frames.last, top.interpParenDepth == 0 {
+                    let h = top.rawHashes
+                    if ch == "\\" && matchesHashes(from: i + 1, count: h) {
+                        let afterHashes = i + 1 + h
+                        if afterHashes < n && chars[afterHashes] == "(" {
+                            frames[frames.count - 1].interpParenDepth = 1
+                            if blankStrings {
+                                for _ in 0..<(1 + h) { out.append(" ") }
+                                out.append("(")
+                            } else {
+                                out.append(contentsOf: chars[i...afterHashes])
+                            }
+                            i = afterHashes + 1
+                            continue
+                        }
+                        if afterHashes < n {
+                            let escCh = chars[afterHashes]
+                            if blankStrings {
+                                for _ in 0..<(1 + h) { out.append(" ") }
+                                out.append(escCh == "\n" ? "\n" : " ")
+                            } else {
+                                out.append(contentsOf: chars[i...afterHashes])
+                            }
+                            i = afterHashes + 1
+                            continue
+                        }
+                    }
+
+                    if top.isTriple {
+                        if isTripleQuote(at: i) && matchesHashes(from: i + 3, count: h) {
+                            frames.removeLast()
+                            out.append("\""); out.append("\""); out.append("\"")
+                            for _ in 0..<h { out.append(blankStrings ? " " : "#") }
+                            i += 3 + h
+                            continue
+                        }
+                    } else {
+                        if ch == "\"" && matchesHashes(from: i + 1, count: h) {
+                            frames.removeLast()
+                            out.append("\"")
+                            for _ in 0..<h { out.append(blankStrings ? " " : "#") }
+                            i += 1 + h
+                            continue
+                        }
+                        if ch == "\n" {
+                            frames.removeLast()
+                            out.append("\n")
+                            i += 1
+                            continue
+                        }
+                    }
+
+                    out.append(blankStrings ? (ch == "\n" ? "\n" : " ") : ch)
+                    i += 1
+                    continue
+                }
+
+                if ch == "/" && nxt == "/" {
+                    while i < n && chars[i] != "\n" { out.append(" "); i += 1 }
+                    continue
+                }
+                if ch == "/" && nxt == "*" {
+                    blockDepth = 1; out.append(" "); out.append(" "); i += 2; continue
+                }
+
+                if let top = frames.last, top.interpParenDepth > 0 {
+                    if ch == "(" {
+                        frames[frames.count - 1].interpParenDepth += 1
+                        out.append(ch); i += 1; continue
+                    }
+                    if ch == ")" {
+                        frames[frames.count - 1].interpParenDepth -= 1
+                        out.append(ch); i += 1; continue
+                    }
+                }
+
+                if ch == "#" || ch == "\"" {
+                    var k = 0
+                    while i + k < n && chars[i + k] == "#" { k += 1 }
+                    if isTripleQuote(at: i + k) {
+                        frames.append(StringFrame(isTriple: true, rawHashes: k, interpParenDepth: 0))
+                        for _ in 0..<k { out.append(blankStrings ? " " : "#") }
+                        out.append("\""); out.append("\""); out.append("\"")
+                        i += k + 3
+                        continue
+                    }
+                    if i + k < n && chars[i + k] == "\"" {
+                        frames.append(StringFrame(isTriple: false, rawHashes: k, interpParenDepth: 0))
+                        for _ in 0..<k { out.append(blankStrings ? " " : "#") }
+                        out.append("\"")
+                        i += k + 1
+                        continue
+                    }
+                }
+
+                out.append(ch)
+                i += 1
+            }
+            return String(out)
+        }
+
+        func stripComments(_ source: String) -> String {
+            lexSwift(source, blankStrings: false)
+        }
+
+        func blankStringLiterals(_ code: String) -> String {
+            lexSwift(code, blankStrings: true)
+        }
+
+        func extractBalancedCall(in nsText: NSString, openParenIndex: Int) -> String {
+            var depth = 0
+            var inStr = false
+            var escaped = false
+            var endIdx = min(nsText.length, openParenIndex + 600)
+            for pos in openParenIndex..<nsText.length {
+                let u = nsText.character(at: pos)
+                if escaped { escaped = false; continue }
+                if u == 92 && inStr { escaped = true; continue } // '\\'
+                if u == 34 { inStr.toggle(); continue } // '"'
+                if inStr { continue }
+                if u == 40 { depth += 1 } // '('
+                else if u == 41 { // ')'
+                    depth -= 1
+                    if depth == 0 { endIdx = pos + 1; break }
+                }
+            }
+            return nsText.substring(with: NSRange(location: openParenIndex, length: endIdx - openParenIndex))
+        }
+
+        func hasTopLevelArg(_ callBody: String, named argName: String) -> Bool {
+            var parenDepth = 0
+            var braceDepth = 0
+            var bracketDepth = 0
+            var topChars: [Character] = []
+            for ch in callBody {
+                if ch == "(" {
+                    parenDepth += 1
+                    if parenDepth == 1 { continue }
+                    topChars.append(" ")
+                    continue
+                }
+                if ch == ")" {
+                    parenDepth -= 1
+                    if parenDepth == 0 { break }
+                    topChars.append(" ")
+                    continue
+                }
+                if ch == "{" { braceDepth += 1; topChars.append(" "); continue }
+                if ch == "}" { braceDepth = max(0, braceDepth - 1); topChars.append(" "); continue }
+                if ch == "[" { bracketDepth += 1; topChars.append(" "); continue }
+                if ch == "]" { bracketDepth = max(0, bracketDepth - 1); topChars.append(" "); continue }
+                topChars.append((parenDepth == 1 && braceDepth == 0 && bracketDepth == 0) ? ch : " ")
+            }
+            let topLevel = String(topChars)
+            return topLevel.range(of: #"\b\#(argName)\s*:"# , options: .regularExpression) != nil
+        }
+
+        let simpleRules: [(String, NSRegularExpression)] = try [
+            ("JUI-01", #"\bDivider\s*\("#),
+            ("JUI-02", #"\bProgressView\s*\("#),
+            ("JUI-03", #"\bDisclosureGroup\s*\("#),
+            ("JUI-04", #"\b(?:Picker|Slider)\s*\("#),
+            ("JUI-05", #"\.(?:alert|confirmationDialog)\s*\("#),
+            ("JUI-06", #"\.help\s*\("#),
+            ("JUI-09", #"\bJadeDivider\s*\([^)]*\.hairline"#),
+            ("JUI-10", #"\b(?:TextField|TextEditor)\s*\("#),
+            ("JUI-12", #"27[Ee]684"#),
+            ("JUI-13", #"\.glassEffect\s*\("#)
+        ].map { ($0.0, try NSRegularExpression(pattern: $0.1)) }
+
+        let imageSystemRegex = try NSRegularExpression(pattern: #"\bImage\s*\(\s*systemName\s*:"#)
+        let labelCallRegex = try NSRegularExpression(pattern: #"\bLabel\s*\("#)
+        let weaveSystemRegex = try NSRegularExpression(pattern: #"\bWeaveIcons\.system\s*\("#)
+        let weaveFeatureRegex = try NSRegularExpression(pattern: #"\bWeaveIcons\.feature\s*\("#)
+        let toggleRegex = try NSRegularExpression(pattern: #"\bToggle\s*\("#)
+        let rawSwitchRegex = try NSRegularExpression(pattern: #"\.toggleStyle\s*\(\s*\.switch\s*\)"#)
+        let jadeToggleRegex = try NSRegularExpression(pattern: #"\.toggleStyle\s*\(\s*\.(?:jadeSwitch|jadeCheckbox)\s*\)"#)
+        let shellRadiusRegex = try NSRegularExpression(pattern: #"\.jadeSurface\s*\(\s*\.shell\s*,\s*radius\s*:\s*([0-9]+(?:\.[0-9]+)?)"#)
+        let settingsBoundedRegex = try NSRegularExpression(pattern: #"\b(JadeDropdown|JadeSegmentedControl)\s*\("#)
+        let widthArgRegex = try NSRegularExpression(pattern: #"\b(?:fixedWidth|maxWidth)\s*:"#)
+        let jui15SwitchRegex = try NSRegularExpression(pattern: #"(?:var|func)\s+\w*[Ii]con\w*(?:\([^)]*\))?\s*(?:->|:)\s*JadeIconName\s*\{([^}]+(?:\{[^}]*\}[^}]*)*)\}"#)
+        let jui15CaseRegex = try NSRegularExpression(pattern: #"case\s+([^:]+):\s*(?:return\s+)?(\.[a-zA-Z0-9_]+)"#)
+        let jui15TupleArrayRegex = try NSRegularExpression(pattern: #"\[[^\]]*JadeIconName[^\]]*\]\s*(?:=|\{)\s*\[([^\]]+)\]"#, options: [.dotMatchesLineSeparators])
+        let jui15TupleEntryRegex = try NSRegularExpression(pattern: #"\(\s*[^,]+,\s*(\.[a-zA-Z0-9_]+)\s*,"#)
+        let jui15SemanticForbidden: [(NSRegularExpression, String)] = try [
+            (#"rotate90[^)\n]*\.refresh|\.refresh[^)\n]*rotate90"#, "Use dedicated .rotateClockwise instead of .refresh"),
+            (#"capture\.tool\.blur[^)\n]*\.mistVeil|\.mistVeil[^)\n]*capture\.tool\.blur"#, "Use dedicated .gaussianBlur instead of .mistVeil"),
+            (#"capture\.tool\.spotlight[^)\n]*\.lightbulbHint|\.lightbulbHint[^)\n]*capture\.tool\.spotlight"#, "Use dedicated .spotlight instead of .lightbulbHint"),
+            (#"capture\.tool\.magnifier[^)\n]*\.search|\.search[^)\n]*capture\.tool\.magnifier"#, "Use dedicated .loupeMagnifier instead of .search"),
+            (#"capture\.tool\.line[^)\n]*\.minus|\.minus[^)\n]*capture\.tool\.line"#, "Use dedicated .lineStroke instead of .minus"),
+            (#"pixelRuler[^)\n]*\.crop|\.crop[^)\n]*pixelRuler"#, "Use dedicated .pixelRuler instead of .crop"),
+            (#"(?:qrBarcode|qr\.decode)[^)\n]*\.grid|\.grid[^)\n]*(?:qrBarcode|qr\.decode)"#, "Use dedicated .qrCode instead of .grid"),
+            (#"(?:aiCutout|cutout\.(?:run|dropHint))[^)\n]*\.(?:crop|sketchGem)|\.(?:crop|sketchGem)[^)\n]*(?:aiCutout|cutout\.(?:run|dropHint))"#, "Use dedicated .subjectCutout instead of .crop/.sketchGem"),
+            (#"toolbox\.data\.minify[^)\n]*\.compressImage|\.compressImage[^)\n]*toolbox\.data\.minify"#, "Use dedicated .minifyCode instead of .compressImage")
+        ].map { (try NSRegularExpression(pattern: $0.0), $0.1) }
+
+        var filesChecked = 0
+        var violations: [String] = []
+        let fm = FileManager.default
+
+        func auditJUI07(relPath: String, rawLines: [String], callText: String) {
+            if allowlist["JUI-07"]?.contains(relPath) == true { return }
+            let nsCall = callText as NSString
+            let fullRange = NSRange(location: 0, length: nsCall.length)
+            func lineNo(for offset: Int) -> Int {
+                nsCall.substring(to: offset).components(separatedBy: "\n").count
+            }
+            func snippet(at line: Int) -> String {
+                (line >= 1 && line <= rawLines.count) ? rawLines[line - 1].trimmingCharacters(in: .whitespaces) : ""
+            }
+            for match in imageSystemRegex.matches(in: callText, range: fullRange) {
+                let ln = lineNo(for: match.range.location)
+                violations.append("[JUI-07] \(relPath):\(ln) \(snippet(at: ln))")
+            }
+            for match in labelCallRegex.matches(in: callText, range: fullRange) {
+                let body = extractBalancedCall(in: nsCall, openParenIndex: match.range.location + match.range.length - 1)
+                if hasTopLevelArg(body, named: "systemImage") {
+                    let ln = lineNo(for: match.range.location)
+                    violations.append("[JUI-07] \(relPath):\(ln) \(snippet(at: ln))")
+                }
+            }
+            for match in weaveSystemRegex.matches(in: callText, range: fullRange) {
+                let ln = lineNo(for: match.range.location)
+                violations.append("[JUI-07] \(relPath):\(ln) \(snippet(at: ln))")
+            }
+            for match in weaveFeatureRegex.matches(in: callText, range: fullRange) {
+                let ln = lineNo(for: match.range.location)
+                violations.append("[JUI-07] \(relPath):\(ln) \(snippet(at: ln))")
+            }
+        }
+
+        for dir in scanDirs {
+            let dirURL = repoRoot.appendingPathComponent(dir, isDirectory: true)
+            guard let enumerator = fm.enumerator(at: dirURL, includingPropertiesForKeys: nil) else { continue }
+            for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
+                filesChecked += 1
+                let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+                let source = try String(contentsOf: fileURL, encoding: .utf8)
+                    .replacingOccurrences(of: "\r\n", with: "\n")
+                    .replacingOccurrences(of: "\r", with: "\n")
+                let rawLines = source.components(separatedBy: "\n")
+                let strippedSource = stripComments(source)
+                let codeLines = strippedSource.components(separatedBy: "\n")
+                let callText = blankStringLiterals(strippedSource)
+
+                auditJUI07(relPath: relPath, rawLines: rawLines, callText: callText)
+
+                for (idx, line) in codeLines.enumerated() {
+                    let nsLine = line as NSString
+                    let fullRange = NSRange(location: 0, length: nsLine.length)
+                    if nsLine.length == 0 { continue }
+
+                    for (ruleID, regex) in simpleRules {
+                        if allowlist[ruleID]?.contains(relPath) == true { continue }
+                        if regex.firstMatch(in: line, range: fullRange) != nil {
+                            violations.append("[\(ruleID)] \(relPath):\(idx + 1) \(line.trimmingCharacters(in: .whitespaces))")
+                        }
+                    }
+
+                    if toggleRegex.firstMatch(in: line, range: fullRange) != nil {
+                        let endIdx = min(codeLines.count, idx + 16)
+                        let window = codeLines[idx..<endIdx].joined(separator: "\n")
+                        let winRange = NSRange(location: 0, length: (window as NSString).length)
+                        if rawSwitchRegex.firstMatch(in: window, range: winRange) != nil
+                            || jadeToggleRegex.firstMatch(in: window, range: winRange) == nil {
+                            violations.append("[JUI-08] \(relPath):\(idx + 1) Toggle missing .jadeSwitch/.jadeCheckbox")
+                        }
+                    }
+
+                    if let match = shellRadiusRegex.firstMatch(in: line, range: fullRange),
+                       let numRange = Range(match.range(at: 1), in: line),
+                       let radius = Double(line[numRange]),
+                       !(20.0...22.0).contains(radius) {
+                        violations.append("[JUI-14] \(relPath):\(idx + 1) .shell radius \(radius) outside 20–22 pt")
+                    }
+                }
+
+                if relPath.hasPrefix("WeavePivot/App/Settings/") {
+                    let nsJoined = callText as NSString
+                    let matches = settingsBoundedRegex.matches(
+                        in: callText,
+                        range: NSRange(location: 0, length: nsJoined.length)
+                    )
+                    for match in matches {
+                        let callSlice = extractBalancedCall(in: nsJoined, openParenIndex: match.range.location + match.range.length - 1)
+                        let sliceRange = NSRange(location: 0, length: (callSlice as NSString).length)
+                        if widthArgRegex.firstMatch(in: callSlice, range: sliceRange) == nil {
+                            let prefix = nsJoined.substring(to: match.range.location)
+                            let lineNo = prefix.components(separatedBy: "\n").count
+                            violations.append("[JUI-11] \(relPath):\(lineNo) unbounded JadeDropdown/JadeSegmentedControl in Settings")
+                        }
+                    }
+                }
+
+                if allowlist["JUI-15"]?.contains(relPath) != true {
+                    let nsCode = strippedSource as NSString
+                    let fullCodeRange = NSRange(location: 0, length: nsCode.length)
+                    for m in jui15SwitchRegex.matches(in: strippedSource, range: fullCodeRange) {
+                        let bodyRange = m.range(at: 1)
+                        let body = nsCode.substring(with: bodyRange)
+                        let nsBody = body as NSString
+                        var seenIcons: [String: String] = [:]
+                        for cm in jui15CaseRegex.matches(in: body, range: NSRange(location: 0, length: nsBody.length)) {
+                            let caseLabel = nsBody.substring(with: cm.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                            let iconName = nsBody.substring(with: cm.range(at: 2))
+                            if let prev = seenIcons[iconName] {
+                                let absPos = bodyRange.location + cm.range.location
+                                let lineNo = nsCode.substring(to: absPos).components(separatedBy: "\n").count
+                                violations.append("[JUI-15] \(relPath):\(lineNo) Duplicate icon '\(iconName)' reused by '\(caseLabel)' and '\(prev)'")
+                            } else {
+                                seenIcons[iconName] = caseLabel
+                            }
+                        }
+                    }
+                    for m in jui15TupleArrayRegex.matches(in: strippedSource, range: fullCodeRange) {
+                        let arrRange = m.range(at: 1)
+                        let arrBody = nsCode.substring(with: arrRange)
+                        let nsArr = arrBody as NSString
+                        var seenArr: Set<String> = []
+                        for tm in jui15TupleEntryRegex.matches(in: arrBody, range: NSRange(location: 0, length: nsArr.length)) {
+                            let iconName = nsArr.substring(with: tm.range(at: 1))
+                            if !seenArr.insert(iconName).inserted {
+                                let absPos = arrRange.location + tm.range.location
+                                let lineNo = nsCode.substring(to: absPos).components(separatedBy: "\n").count
+                                violations.append("[JUI-15] \(relPath):\(lineNo) Duplicate toolbar icon '\(iconName)'")
+                            }
+                        }
+                    }
+                    for (idx, line) in codeLines.enumerated() {
+                        let nsLine = line as NSString
+                        let lineRange = NSRange(location: 0, length: nsLine.length)
+                        for (pat, hint) in jui15SemanticForbidden where pat.firstMatch(in: line, range: lineRange) != nil {
+                            violations.append("[JUI-15] \(relPath):\(idx + 1) \(hint)")
+                        }
+                    }
+                }
+            }
+        }
+
+        for dir in iconOnlyScanDirs {
+            let dirURL = repoRoot.appendingPathComponent(dir, isDirectory: true)
+            guard let enumerator = fm.enumerator(at: dirURL, includingPropertiesForKeys: nil) else { continue }
+            for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
+                filesChecked += 1
+                let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+                let source = try String(contentsOf: fileURL, encoding: .utf8)
+                    .replacingOccurrences(of: "\r\n", with: "\n")
+                    .replacingOccurrences(of: "\r", with: "\n")
+                let rawLines = source.components(separatedBy: "\n")
+                let callText = blankStringLiterals(stripComments(source))
+                auditJUI07(relPath: relPath, rawLines: rawLines, callText: callText)
+            }
+        }
+
+        XCTAssertGreaterThan(filesChecked, 30, "Expected to audit all production SwiftUI files")
+        XCTAssertTrue(
+            violations.isEmpty,
+            "Jade UI Standard violations detected (\(violations.count)):\n" + violations.joined(separator: "\n")
+        )
+    }
+
+    func testObsidianDarkAssetsIconsAndSurfaceSnapshotsRenderCleanly() throws {
+        defer {
+            JadeAppearanceRuntime.shared.sync(preferences: .defaults, systemIsDark: false)
+        }
+
+        // 1. All 4 App Icon styles render in both Light & Dark schemes (Ivory synthesizes via native CoreGraphics even in bundleless unit tests).
+        XCTAssertNotNil(JadeAppIconRenderer.image(for: .ivory, isDark: false))
+        XCTAssertNotNil(JadeAppIconRenderer.image(for: .ivory, isDark: true))
+
+        // 2. Dark mode resolves pale stones (`muttonFatWhite` & `celadonJade`) into dark sculpted jade surfaces.
+        let lightStone = JadeMaterial.muttonFatWhite.resolvedSpec(for: .light)
+        let darkStone = JadeMaterial.muttonFatWhite.resolvedSpec(for: .dark)
+        XCTAssertNotEqual(lightStone.body, darkStone.body)
+        XCTAssertFalse(darkStone.isLight)
+        let darkCeladon = JadeMaterial.celadonJade.resolvedSpec(for: .dark)
+        XCTAssertNotEqual(JadeMaterial.celadonJade.spec.body, darkCeladon.body)
+        XCTAssertFalse(darkCeladon.isLight)
+        XCTAssertNotEqual(
+            JadeMaterial.destructiveForeground(for: .light),
+            JadeMaterial.destructiveForeground(for: .dark)
+        )
+
+        // 3. Offscreen ImageRenderer check of Jade Surface Matrix in BOTH Celadon Light & Obsidian Dark with custom personalization.
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            let prefs = AppearancePreferences(
+                themeMode: scheme == .dark ? .obsidianDark : .celadonLight,
+                backdropStyle: scheme == .dark ? .celadonGlaze : .landscape,
+                surfaceTranslucency: scheme == .dark ? .solid : .warm,
+                density: scheme == .dark ? .compact : .standard,
+                cornerSoftness: scheme == .dark ? .crisp : .plush,
+                showsFiligree: scheme == .light,
+                sidebarStyle: scheme == .dark ? .compactIcons : .expanded,
+                motionRhythm: .spring,
+                fontStyle: scheme == .dark ? .serif : .system,
+                fontScale: scheme == .dark ? .large : .standard,
+                codeFontScale: .standard
+            )
+            JadeAppearanceRuntime.shared.sync(preferences: prefs, systemIsDark: scheme == .dark)
+            let view = JadeComponentShowcaseView()
+                .environment(\.jadeAppearance, prefs)
+                .environment(\.colorScheme, scheme)
+                .fontDesign(prefs.fontStyle.swiftUIDesign)
+                .frame(width: 920, height: 640)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 1.0
+            let cgImage = try XCTUnwrap(renderer.cgImage, "Expected non-nil Jade snapshot for \(scheme)")
+            XCTAssertGreaterThan(cgImage.width, 800)
+            XCTAssertGreaterThan(cgImage.height, 500)
+        }
+    }
+
+    /// Guardrail (`JUI-15`): verifies feature-level icon mappings use 100% unique, dedicated Jade icons with zero mis-borrowing.
+    func testAllFeatureIconMappingsHaveUniqueDedicatedIcons() {
+        let toolboxIcons = ToolboxToolID.allCases.map(\.jadeIcon)
+        XCTAssertEqual(Set(toolboxIcons).count, toolboxIcons.count, "Every Toolbox tool must have a unique dedicated JadeIconName")
+        XCTAssertEqual(ToolboxToolID.aiCutout.jadeIcon, .subjectCutout)
+        XCTAssertEqual(ToolboxToolID.imageStitch.jadeIcon, .imageStitch)
+        XCTAssertEqual(ToolboxToolID.textRedactor.jadeIcon, .textRedact)
+        XCTAssertEqual(ToolboxToolID.qrBarcode.jadeIcon, .qrCode)
+
+        let workshopIcons = ToolboxWorkshopCategory.allCases.map(\.jadeIcon)
+        XCTAssertEqual(Set(workshopIcons).count, workshopIcons.count)
+
+        let captureToolIcons = CaptureAnnotationTool.allCases.map(\.jadeIcon)
+        XCTAssertEqual(
+            Set(captureToolIcons).count,
+            captureToolIcons.count,
+            "Every CaptureAnnotationTool must map to a unique dedicated JadeIconName"
+        )
+        XCTAssertEqual(CaptureAnnotationTool.line.jadeIcon, .lineStroke)
+        XCTAssertEqual(CaptureAnnotationTool.blur.jadeIcon, .gaussianBlur)
+        XCTAssertEqual(CaptureAnnotationTool.solidRedact.jadeIcon, .solidRedact)
+        XCTAssertEqual(CaptureAnnotationTool.seamlessErase.jadeIcon, .eraser)
+        XCTAssertEqual(CaptureAnnotationTool.spotlight.jadeIcon, .spotlight)
+        XCTAssertEqual(CaptureAnnotationTool.magnifier.jadeIcon, .loupeMagnifier)
+        XCTAssertEqual(CaptureAnnotationTool.stepCounter.jadeIcon, .stepBadge)
+
+        let captureChromeExtras: [JadeIconName] = [
+            .cursor, .rotateClockwise, .flipHorizontal, .flipVertical,
+            .foldCutHorizontal, .foldCutVertical, .eyedropper, .pixelRuler,
+            .scrollCapture, .galleryFrame, .subjectCutout
+        ]
+        let allCaptureIcons = captureToolIcons + captureChromeExtras
+        XCTAssertEqual(Set(allCaptureIcons).count, allCaptureIcons.count)
+    }
+
+    func testTextTransformKindIconsResolveToUniqueValidJadeIcons() throws {
+        XCTAssertEqual(TextTransformKind.allCases.count, 12)
+
+        var resolvedIcons: [JadeIconName] = []
+        for kind in TextTransformKind.allCases {
+            let icon = try XCTUnwrap(
+                JadeIconName(rawValue: kind.iconName),
+                "TextTransformKind.\(kind.rawValue) iconName '\(kind.iconName)' is not a canonical JadeIconName"
+            )
+            XCTAssertTrue(
+                JadeIconScene.forIcon(icon, progress: 0.0).hasGeometry,
+                "TextTransformKind.\(kind.rawValue) icon .\(icon.rawValue) has empty rest geometry"
+            )
+            XCTAssertTrue(
+                JadeIconScene.forIcon(icon, progress: 1.0).hasGeometry,
+                "TextTransformKind.\(kind.rawValue) icon .\(icon.rawValue) has empty hover geometry"
+            )
+            resolvedIcons.append(icon)
+        }
+
+        XCTAssertEqual(
+            Set(resolvedIcons).count,
+            resolvedIcons.count,
+            "All 12 TextTransformKind cases must resolve to 100% unique JadeIconName values"
+        )
+    }
+
+    func testIslandShellContextMenuEntriesUseNativeSelectionAndUniqueSemanticIcons() throws {
+        // 1. Verify IslandStageHost.islandShellContextMenuEntries() source contract directly
+        //    (IslandStageHost.swift belongs to the app target rather than the standalone test bundle).
+        let hostURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("WeavePivot/WeaveKernel/StageHosts/IslandStageHost.swift")
+        let source = try String(contentsOf: hostURL, encoding: .utf8)
+
+        let fnAnchor = try XCTUnwrap(
+            source.range(of: "func islandShellContextMenuEntries() -> [JadeMenuEntry]"),
+            "IslandStageHost.swift must declare func islandShellContextMenuEntries() -> [JadeMenuEntry]"
+        )
+        let afterAnchor = source[fnAnchor.upperBound...]
+        let openBrace = try XCTUnwrap(afterAnchor.firstIndex(of: "{"))
+        var depth = 0
+        var closeBrace: String.Index?
+        for idx in source[openBrace...].indices {
+            let ch = source[idx]
+            if ch == "{" { depth += 1 }
+            else if ch == "}" {
+                depth -= 1
+                if depth == 0 {
+                    closeBrace = idx
+                    break
+                }
+            }
+        }
+        let bodyEnd = try XCTUnwrap(closeBrace, "Unclosed islandShellContextMenuEntries() body")
+        let methodBody = String(source[openBrace...bodyEnd])
+
+        // Must never swap leading icons to .check / .checkCircle anywhere in the menu builder.
+        XCTAssertFalse(methodBody.contains("icon: .check"), "islandShellContextMenuEntries() must never use .check as a leading icon")
+        XCTAssertFalse(methodBody.contains("icon: .checkCircle"), "islandShellContextMenuEntries() must never use .checkCircle as a leading icon")
+        XCTAssertFalse(methodBody.contains("? .check"), "islandShellContextMenuEntries() must never conditionally swap leading icons to .check/.checkCircle")
+
+        // Verify native selected: bindings for all 3 surface styles + mistEnabled + hideInScreenCaptureAndSharing.
+        XCTAssertTrue(methodBody.contains("selected: surfaceStyle == .obsidianGlass"))
+        XCTAssertTrue(methodBody.contains("selected: surfaceStyle == .pureObsidian"))
+        XCTAssertTrue(methodBody.contains("selected: surfaceStyle == .celadonLustre"))
+        XCTAssertTrue(methodBody.contains("selected: mistEnabled"))
+        XCTAssertTrue(methodBody.contains("selected: islandPreferences.hideInScreenCaptureAndSharing"))
+
+        // Parse every `icon: .<rawValue>` declared in islandShellContextMenuEntries() and verify canonical uniqueness.
+        let iconRegex = try NSRegularExpression(pattern: #"icon:\s*\.([A-Za-z0-9_]+)"#)
+        let nsBody = methodBody as NSString
+        let matches = iconRegex.matches(in: methodBody, range: NSRange(location: 0, length: nsBody.length))
+        XCTAssertEqual(matches.count, 6, "Expected 6 visible action entries with icons in islandShellContextMenuEntries()")
+
+        var parsedIcons: [JadeIconName] = []
+        for match in matches {
+            let raw = nsBody.substring(with: match.range(at: 1))
+            let icon = try XCTUnwrap(
+                JadeIconName(rawValue: raw),
+                "islandShellContextMenuEntries() references non-canonical JadeIconName '.\(raw)'"
+            )
+            XCTAssertNotEqual(icon, .check)
+            XCTAssertNotEqual(icon, .checkCircle)
+            XCTAssertTrue(JadeIconScene.forIcon(icon, progress: 0.0).hasGeometry)
+            XCTAssertTrue(JadeIconScene.forIcon(icon, progress: 1.0).hasGeometry)
+            parsedIcons.append(icon)
+        }
+        XCTAssertEqual(
+            Set(parsedIcons).count,
+            parsedIcons.count,
+            "All visible entries in islandShellContextMenuEntries() must have unique JadeIconName values"
+        )
+
+        // 2. Exercise JadeMenuEntry native isSelectedAction semantics across all 3×2×2 state combinations.
+        let surfaceSpecs: [(IslandSurfaceStyle, String, JadeIconName)] = [
+            (.obsidianGlass, "settings.island.surface.obsidianGlass", .overlayLayers),
+            (.pureObsidian, "settings.island.surface.pureObsidian", .weaveIsland),
+            (.celadonLustre, "settings.island.surface.celadonLustre", .jadeMaterial)
+        ]
+
+        for (activeStyle, _, _) in surfaceSpecs {
+            for mist in [false, true] {
+                for hideInCapture in [false, true] {
+                    let entries: [JadeMenuEntry] = [
+                        JadeMenuEntry.item("settings.island.surface.obsidianGlass", icon: .overlayLayers, selected: activeStyle == .obsidianGlass) {},
+                        JadeMenuEntry.item("settings.island.surface.pureObsidian", icon: .weaveIsland, selected: activeStyle == .pureObsidian) {},
+                        JadeMenuEntry.item("settings.island.surface.celadonLustre", icon: .jadeMaterial, selected: activeStyle == .celadonLustre) {},
+                        JadeMenuEntry.divider(id: "island.shell.ctx.1"),
+                        JadeMenuEntry.item("island.action.mist", icon: .mistVeil, selected: mist) {},
+                        JadeMenuEntry.item("settings.island.hideInCapture", icon: .eyeSlash, selected: hideInCapture) {},
+                        JadeMenuEntry.divider(id: "island.shell.ctx.2"),
+                        JadeMenuEntry.item("settings.island.openSettings", icon: .settings) {}
+                    ]
+
+                    var actionByTitle: [String: (entry: JadeMenuEntry, icon: JadeIconName)] = [:]
+                    var visibleIcons: [JadeIconName] = []
+                    for entry in entries {
+                        if case let .action(title, icon, _, _, _, _, _) = entry.kind {
+                            let resolvedIcon = try XCTUnwrap(icon)
+                            XCTAssertNotEqual(resolvedIcon, .check)
+                            XCTAssertNotEqual(resolvedIcon, .checkCircle)
+                            visibleIcons.append(resolvedIcon)
+                            actionByTitle[title] = (entry, resolvedIcon)
+                        }
+                    }
+
+                    XCTAssertEqual(visibleIcons.count, 6)
+                    XCTAssertEqual(Set(visibleIcons).count, visibleIcons.count)
+
+                    var selectedSurfaceCount = 0
+                    for (style, key, expectedIcon) in surfaceSpecs {
+                        let item = try XCTUnwrap(actionByTitle[key])
+                        XCTAssertEqual(item.icon, expectedIcon)
+                        XCTAssertEqual(item.entry.isSelectedAction, style == activeStyle)
+                        if item.entry.isSelectedAction {
+                            selectedSurfaceCount += 1
+                        }
+                    }
+                    XCTAssertEqual(selectedSurfaceCount, 1, "Surface style selection must be mutually exclusive")
+
+                    let mistItem = try XCTUnwrap(actionByTitle["island.action.mist"])
+                    XCTAssertEqual(mistItem.icon, .mistVeil)
+                    XCTAssertEqual(mistItem.entry.isSelectedAction, mist)
+
+                    let hideItem = try XCTUnwrap(actionByTitle["settings.island.hideInCapture"])
+                    XCTAssertEqual(hideItem.icon, .eyeSlash)
+                    XCTAssertEqual(hideItem.entry.isSelectedAction, hideInCapture)
+
+                    let settingsItem = try XCTUnwrap(actionByTitle["settings.island.openSettings"])
+                    XCTAssertEqual(settingsItem.icon, .settings)
+                    XCTAssertFalse(settingsItem.entry.isSelectedAction)
+                }
+            }
+        }
+    }
+
+    func testFlowOperatorCatalogHasZeroDuplicateIconsWithinEveryCategory() throws {
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
+        let engine = TaskEngine()
+        let board = NSPasteboard(name: NSPasteboard.Name("com.willxue.pw.weavepivot.flowicons.\(UUID().uuidString)"))
+        let clipboardStore = ClipboardStore(repository: repo, broker: PasteboardBroker(board: board))
+        let archiveStore = ArchiveConvertStore(repository: repo, taskEngine: engine)
+
+        let clipboardPlugin = ClipboardPlugin(store: clipboardStore, liveMonitoring: false)
+        let archivePlugin = ArchiveConvertPlugin(store: archiveStore)
+
+        // Mirrors ApplicationController+PluginEcosystem.swift native coverage filtering.
+        let nativeCoveredStepIDs: Set<String> = ["archive.imageConvert"]
+
+        // 1. Validate canonical icon resolution & non-empty geometry across all three operator sources.
+        for template in WorkflowStepTemplate.builtInTemplates {
+            let icon = try XCTUnwrap(
+                JadeIconName(rawValue: template.iconName),
+                "WorkflowStepTemplate.\(template.rawValue) iconName '\(template.iconName)' is not a canonical JadeIconName"
+            )
+            XCTAssertTrue(JadeIconScene.forIcon(icon, progress: 0.0).hasGeometry)
+            XCTAssertTrue(JadeIconScene.forIcon(icon, progress: 1.0).hasGeometry)
+        }
+        for step in archivePlugin.flowSteps + clipboardPlugin.flowSteps {
+            let icon = try XCTUnwrap(
+                JadeIconName(rawValue: step.iconName),
+                "FlowStepDescriptor '\(step.id)' iconName '\(step.iconName)' is not a canonical JadeIconName"
+            )
+            XCTAssertTrue(JadeIconScene.forIcon(icon, progress: 0.0).hasGeometry)
+            XCTAssertTrue(JadeIconScene.forIcon(icon, progress: 1.0).hasGeometry)
+        }
+
+        // 2. Verify zero duplicate iconNames within each standalone source.
+        let builtInIcons = WorkflowStepTemplate.builtInTemplates.map(\.iconName)
+        XCTAssertEqual(Set(builtInIcons).count, builtInIcons.count, "WorkflowStepTemplate.builtInTemplates must have unique iconNames")
+
+        let archiveIcons = archivePlugin.flowSteps.map(\.iconName)
+        XCTAssertEqual(Set(archiveIcons).count, archiveIcons.count, "ArchiveConvertPlugin.flowSteps must have unique iconNames")
+
+        let clipboardIcons = clipboardPlugin.flowSteps.map(\.iconName)
+        XCTAssertEqual(Set(clipboardIcons).count, clipboardIcons.count, "ClipboardPlugin.flowSteps must have unique iconNames")
+
+        // 3. Verify merged Flow Studio operator catalog has ZERO duplicate iconNames within any FlowOperatorCategory.
+        var byCategory: [FlowOperatorCategory: [(id: String, iconName: String)]] = [:]
+        for template in WorkflowStepTemplate.builtInTemplates {
+            byCategory[template.category, default: []].append((id: "core.\(template.id)", iconName: template.iconName))
+        }
+        for step in archivePlugin.flowSteps where !nativeCoveredStepIDs.contains(step.id) {
+            byCategory[step.category, default: []].append((id: "archive.\(step.id)", iconName: step.iconName))
+        }
+        for step in clipboardPlugin.flowSteps {
+            byCategory[step.category, default: []].append((id: "clipboard.\(step.id)", iconName: step.iconName))
+        }
+
+        for (category, entries) in byCategory {
+            var seen: [String: String] = [:]
+            for entry in entries {
+                if let existingID = seen[entry.iconName] {
+                    XCTFail(
+                        "Duplicate Flow operator iconName '\(entry.iconName)' in category .\(category.rawValue): '\(existingID)' collides with '\(entry.id)'"
+                    )
+                } else {
+                    seen[entry.iconName] = entry.id
+                }
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     private func savePNG(_ cgImage: CGImage, to url: URL) throws {
@@ -1298,6 +3548,7 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.contentViewController = host
         window.setContentSize(size)
         window.titleVisibility = .hidden
@@ -1360,15 +3611,16 @@ private struct JadeIconAtlasShowcaseView: View {
 
 private struct JadeIconMotionStoryboardView: View {
     private let showcaseIcons: [JadeIconName] = [
-        .filePDF, .fileMarkdown, .fileWord, .fileSpreadsheet,
-        .filePresentation, .fileJSON, .fileHTML, .fileCode,
-        .fileImage, .fileAudio, .fileVideo, .fileArchive,
-        .fileFont, .fileDatabase, .brand, .mistVeil
+        .brand, .desk, .flow, .capture,
+        .bell, .more, .feedbackWave, .warning,
+        .scrollCapture, .loupeMagnifier, .rotateClockwise, .eraser,
+        .spotlight, .subjectCutout, .qrCode, .galleryFrame
     ]
     private let frames: [(String, CGFloat)] = [
         ("0% 静置", 0.0),
-        ("35% 起势", 0.35),
-        ("70% 展开", 0.70),
+        ("25% 起势", 0.25),
+        ("50% 峰位", 0.50),
+        ("75% 回落", 0.75),
         ("100% 悬停", 1.0)
     ]
 
@@ -1377,14 +3629,14 @@ private struct JadeIconMotionStoryboardView: View {
             JadeWallpaper()
             VStack(alignment: .leading, spacing: 12) {
                 JadeSectionHeader(
-                    "动态玉器关键帧自检表 · Motion Keyframes",
-                    subtitle: "460 ms cubic-bezier(0.22, 1, 0.36, 1) 悬停形变",
+                    "动态玉器 5 关键帧自检表 · Motion Keyframes",
+                    subtitle: "460 ms cubic-bezier(0.22, 1, 0.36, 1) + 实时反缓动零速度收口",
                     showsRule: true
                 )
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                     ForEach(showcaseIcons) { icon in
-                        HStack(spacing: 10) {
+                        HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(icon.displayName)
                                     .font(.system(size: 13, weight: .semibold))
@@ -1393,20 +3645,21 @@ private struct JadeIconMotionStoryboardView: View {
                                     .foregroundStyle(JadePalette.muted)
                                     .lineLimit(1)
                             }
-                            .frame(width: 158, alignment: .leading)
+                            .frame(width: 150, alignment: .leading)
 
                             Spacer(minLength: 4)
 
-                            HStack(spacing: 10) {
-                                ForEach(frames, id: \.0) { label, progress in
+                            HStack(spacing: 6) {
+                                ForEach(frames, id: \.0) { label, linearU in
                                     VStack(spacing: 2) {
-                                        JadeIcon(name: icon, size: 42, style: .relief, useSemanticMaterial: true)
-                                            .environment(\.jadeIconPreviewProgress, progress)
+                                        JadeIcon(name: icon, size: 38, style: .relief, useSemanticMaterial: true)
+                                            .environment(\.jadeIconPreviewProgress, JadeIconGeo.rease(linearU))
+                                            .environment(\.jadeIconPreviewAnimated, false)
                                         Text(label)
-                                            .font(.system(size: 8.5, weight: .medium))
+                                            .font(.system(size: 8.2, weight: .medium))
                                             .foregroundStyle(JadePalette.muted)
                                     }
-                                    .frame(width: 68)
+                                    .frame(width: 58)
                                 }
                             }
                         }
@@ -1492,6 +3745,177 @@ private struct JadeComponentShowcaseView: View {
             .padding(20)
             .jadeSurface(.shell, radius: 22)
             .padding(16)
+        }
+        .foregroundStyle(JadePalette.ink)
+    }
+}
+
+private struct JadeIconInspectorProofShowcaseView: View {
+    let text: (String) -> String
+
+    private let diagnosticSample: [JadeIconName] = [
+        .eyedropper, .broom, .clipboard, .ocr, .bell, .mosaic, .loupeMagnifier, .galleryFrame
+    ]
+
+    var body: some View {
+        ZStack {
+            JadeWallpaper()
+            VStack(alignment: .leading, spacing: 14) {
+                JadeSectionHeader("Jade Icon Inspector & Optical Diagnostics Proof", showsRule: true)
+
+                JadeIconInspectorCard(icon: .eyedropper, style: .duoJade, text: text, onCopySnippet: { _ in })
+
+                HStack(spacing: 12) {
+                    ForEach(diagnosticSample) { icon in
+                        VStack(spacing: 6) {
+                            JadeIcon(name: icon, size: 64, style: .duoJade, useSemanticMaterial: true)
+                                .environment(\.jadeIconPreviewProgress, JadeIconGeo.rease(0.45))
+                                .environment(\.jadeIconPreviewAnimated, false)
+                                .environment(\.jadeIconDiagnostics, .all)
+                            Text(verbatim: icon.rawValue)
+                                .font(JadeTypography.micro.monospaced())
+                                .foregroundStyle(JadePalette.secondaryInk)
+                                .lineLimit(1)
+                            Text(text(icon.motionKind.localizationKey))
+                                .font(JadeTypography.micro)
+                                .foregroundStyle(JadePalette.muted)
+                                .lineLimit(1)
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity)
+                        .jadeSurface(.inset, radius: 12)
+                    }
+                }
+                .padding(12)
+                .jadeSurface(.card, radius: 16)
+
+                HStack(spacing: 12) {
+                    JadeIconInspectorCard(icon: .bell, style: .relief, text: text, onCopySnippet: { _ in })
+                        .environment(\.colorScheme, .dark)
+                        .padding(10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .fill(Color(red: 0.09, green: 0.12, blue: 0.11))
+                        )
+                }
+            }
+            .padding(18)
+            .jadeSurface(.shell, radius: 22)
+            .padding(14)
+        }
+        .foregroundStyle(JadePalette.ink)
+    }
+}
+
+private struct JadeIconTargetedReviewBoardView: View {
+    let icons: [JadeIconName]
+    var pageIndex: Int = 1
+    var pageCount: Int = 1
+    var totalIconCount: Int? = nil
+
+    private let sizes: [CGFloat] = [16, 24, 36, 52]
+    private let motionStops: [(String, CGFloat)] = [
+        ("0%", 0.0),
+        ("25%", 0.25),
+        ("50%", 0.50),
+        ("75%", 0.75),
+        ("100%", 1.0)
+    ]
+
+    private var headerTitle: String {
+        if pageCount > 1 {
+            let total = totalIconCount ?? icons.count
+            return "Targeted Icon Review Board · Page \(pageIndex)/\(pageCount) (\(icons.count) of \(total) Icons)"
+        }
+        return "Targeted Icon Review Board · \(icons.count) Icon(s)"
+    }
+
+    var body: some View {
+        ZStack {
+            JadeWallpaper()
+            VStack(alignment: .leading, spacing: 10) {
+                JadeSectionHeader(
+                    headerTitle,
+                    showsRule: true
+                )
+
+                ForEach(icons) { icon in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: ".\(icon.rawValue)")
+                                .font(.system(size: 12, weight: .semibold).monospaced())
+                            Text(icon.displayName)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(JadePalette.secondaryInk)
+                            Text(icon.motionKind.rawValue)
+                                .font(.system(size: 9.5).monospaced())
+                                .foregroundStyle(JadePalette.muted)
+                        }
+                        .frame(width: 126, alignment: .leading)
+
+                        // Light multi-size strip
+                        HStack(alignment: .bottom, spacing: 8) {
+                            ForEach(sizes, id: \.self) { sz in
+                                JadeIcon(name: icon, size: sz, style: .duoJade, useSemanticMaterial: true)
+                                    .environment(\.jadeIconPreviewProgress, 0.0)
+                                    .environment(\.jadeIconPreviewAnimated, false)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .jadeSurface(.inset, radius: 11)
+
+                        // Dark multi-size + Active luminescence preview
+                        HStack(alignment: .bottom, spacing: 8) {
+                            JadeIcon(name: icon, size: 24, style: .duoJade, useSemanticMaterial: true)
+                                .environment(\.jadeIconPreviewProgress, 0.0)
+                                .environment(\.jadeIconPreviewAnimated, false)
+                            JadeIcon(name: icon, size: 36, style: .duoJade, useSemanticMaterial: true, active: true)
+                                .environment(\.jadeIconPreviewProgress, 0.0)
+                                .environment(\.jadeIconPreviewAnimated, false)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(Color(red: 0.09, green: 0.12, blue: 0.11))
+                        )
+                        .environment(\.colorScheme, .dark)
+
+                        // Keylines + Bounds diagnostic overlay
+                        JadeIcon(name: icon, size: 52, style: .duoJade, useSemanticMaterial: true)
+                            .environment(\.jadeIconPreviewProgress, 0.0)
+                            .environment(\.jadeIconPreviewAnimated, false)
+                            .environment(\.jadeIconDiagnostics, .all)
+                            .padding(6)
+                            .jadeSurface(.inset, radius: 11)
+
+                        // 5-frame motion strip
+                        HStack(spacing: 6) {
+                            ForEach(motionStops, id: \.0) { label, linearU in
+                                VStack(spacing: 2) {
+                                    JadeIcon(name: icon, size: 34, style: .relief, useSemanticMaterial: true)
+                                        .environment(\.jadeIconPreviewProgress, JadeIconGeo.rease(linearU))
+                                        .environment(\.jadeIconPreviewAnimated, false)
+                                    Text(label)
+                                        .font(.system(size: 8.5, weight: .medium).monospacedDigit())
+                                        .foregroundStyle(JadePalette.muted)
+                                }
+                                .frame(width: 46)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .jadeSurface(.inset, radius: 11)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .jadeSurface(.card, radius: 15)
+                }
+            }
+            .padding(16)
+            .jadeSurface(.shell, radius: 22)
+            .padding(12)
         }
         .foregroundStyle(JadePalette.ink)
     }

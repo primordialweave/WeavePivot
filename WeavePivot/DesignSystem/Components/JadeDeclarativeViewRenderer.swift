@@ -1,0 +1,266 @@
+import SwiftUI
+
+/// Native Liquid Celadon Jade renderer for `JadeDeclarativeViewSnapshot` trees (`ADR-016`, `ADR-022`).
+/// Used by dynamic Hub sidebar plugins, Toolbox micro-tools, and `JavaScriptCore` / `ExtensionKit` extensions
+/// so every plugin inherits WCAG contrast, Jade materials, Reduce Motion, and Reduce Transparency automatically.
+struct JadeDeclarativeViewRenderer: View {
+    let pluginID: String
+    let surfaceID: String
+    let snapshot: JadeDeclarativeViewSnapshot
+    let resolveText: (String) -> String
+    let onAction: @MainActor (JadeDeclarativeActionEvent) -> Void
+
+    @State private var fieldValues: [String: PluginSettingValue] = [:]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(snapshot.nodes) { node in
+                renderNode(node)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private func renderNode(_ node: JadeDeclarativeNode) -> AnyView {
+        switch node {
+        case .vstack(_, let spacing, let children):
+            return AnyView(
+                VStack(alignment: .leading, spacing: CGFloat(max(0, min(32, spacing)))) {
+                    ForEach(children) { child in
+                        renderNode(child)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            )
+
+        case .hstack(_, let spacing, let children):
+            return AnyView(
+                HStack(alignment: .center, spacing: CGFloat(max(0, min(28, spacing)))) {
+                    ForEach(children) { child in
+                        renderNode(child)
+                    }
+                }
+            )
+
+        case .section(_, let title, let children):
+            return AnyView(
+                VStack(alignment: .leading, spacing: 8) {
+                    JadeSectionHeader(resolveText(title), showsRule: true)
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(children) { child in
+                            renderNode(child)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            )
+
+        case .card(_, let title, let subtitle, let iconName, let children):
+            return AnyView(
+                VStack(alignment: .leading, spacing: 10) {
+                    if title != nil || subtitle != nil || iconName != nil {
+                        HStack(spacing: 8) {
+                            if let iconName {
+                                JadeIcon(
+                                    name: JadeIconName.resolve(iconName, fallback: .plugins),
+                                    size: 20,
+                                    style: .relief,
+                                    useSemanticMaterial: true
+                                )
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                if let title {
+                                    Text(resolveText(title))
+                                        .font(JadeTypography.sectionHeader)
+                                        .foregroundStyle(JadePalette.ink)
+                                }
+                                if let subtitle {
+                                    Text(resolveText(subtitle))
+                                        .font(JadeTypography.caption)
+                                        .foregroundStyle(JadePalette.secondaryInk)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    ForEach(children) { child in
+                        renderNode(child)
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .jadeSurface(.card, radius: 16)
+            )
+
+        case .text(_, let content, let style):
+            return AnyView(
+                Text(resolveText(content))
+                    .font(font(for: style))
+                    .foregroundStyle(style == .caption ? JadePalette.secondaryInk : JadePalette.ink)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            )
+
+        case .keyValue(_, let label, let value, let monospaced):
+            return AnyView(
+                HStack(spacing: 10) {
+                    Text(resolveText(label))
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadePalette.secondaryInk)
+                    Spacer(minLength: 8)
+                    Text(value)
+                        .font(monospaced ? JadeTypography.code : JadeTypography.label)
+                        .foregroundStyle(JadePalette.ink)
+                        .textSelection(.enabled)
+                        .lineLimit(2)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .jadeSurface(.inset, radius: 10)
+            )
+
+        case .badge(_, let title, let iconName, let tone):
+            return AnyView(
+                JadeTagPill(
+                    title: resolveText(title),
+                    icon: iconName.flatMap { $0.isEmpty ? nil : JadeIconName.resolve($0, fallback: .plugins) },
+                    material: material(for: tone),
+                    emphasis: .soft
+                )
+            )
+
+        case .progress(_, let label, let fraction):
+            let clamped = min(1.0, max(0.0, fraction))
+            return AnyView(
+                VStack(alignment: .leading, spacing: 5) {
+                    if let label {
+                        HStack {
+                            Text(resolveText(label))
+                                .font(JadeTypography.caption)
+                                .foregroundStyle(JadePalette.secondaryInk)
+                            Spacer()
+                            Text("\(Int((clamped * 100).rounded()))%")
+                                .font(JadeTypography.caption.monospacedDigit())
+                                .foregroundStyle(JadePalette.muted)
+                        }
+                    }
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(JadePalette.deep.opacity(0.14))
+                            Capsule()
+                                .fill(JadePalette.gemMid)
+                                .frame(width: max(4, proxy.size.width * clamped))
+                        }
+                    }
+                    .frame(height: 6)
+                }
+            )
+
+        case .actionButton(_, let title, let iconName, let actionID, let emphasis):
+            return AnyView(
+                JadePill(
+                    resolveText(title),
+                    icon: iconName.flatMap { $0.isEmpty ? nil : JadeIconName.resolve($0, fallback: .plugins) },
+                    selected: emphasis == .primary,
+                    emphasis: emphasis == .subtle ? .soft : .regular,
+                    height: 34,
+                    horizontalPadding: 13
+                ) {
+                    onAction(
+                        JadeDeclarativeActionEvent(
+                            pluginID: pluginID,
+                            surfaceID: surfaceID,
+                            actionID: actionID,
+                            fieldValues: fieldValues
+                        )
+                    )
+                }
+            )
+
+        case .textInput(_, let fieldID, let label, let placeholder, let defaultValue, let monospaced):
+            return AnyView(
+                VStack(alignment: .leading, spacing: 5) {
+                    if let label {
+                        Text(resolveText(label))
+                            .font(JadeTypography.captionMedium)
+                            .foregroundStyle(JadePalette.secondaryInk)
+                    }
+                    JadeTextField(
+                        placeholder: resolveText(placeholder),
+                        text: Binding(
+                            get: { fieldValues[fieldID]?.stringValue ?? defaultValue },
+                            set: { fieldValues[fieldID] = .string($0) }
+                        ),
+                        monospaced: monospaced,
+                        height: 34
+                    )
+                }
+            )
+
+        case .toggleInput(_, let fieldID, let title, let defaultOn):
+            return AnyView(
+                HStack {
+                    Text(resolveText(title))
+                        .font(JadeTypography.label)
+                        .foregroundStyle(JadePalette.ink)
+                    Spacer(minLength: 8)
+                    Toggle(resolveText(title), isOn: Binding(
+                        get: { fieldValues[fieldID]?.boolValue ?? defaultOn },
+                        set: { fieldValues[fieldID] = .bool($0) }
+                    ))
+                    .toggleStyle(.jadeSwitch)
+                    .labelsHidden()
+                }
+            )
+
+        case .divider:
+            return AnyView(JadeDivider())
+
+        case .emptyState(_, let iconName, let title, let subtitle):
+            return AnyView(
+                VStack(spacing: 8) {
+                    JadeIcon(
+                        name: iconName.map { JadeIconName.resolve($0, fallback: .plugins) } ?? .plugins,
+                        size: 30,
+                        style: .relief,
+                        useSemanticMaterial: true
+                    )
+                    Text(resolveText(title))
+                        .font(JadeTypography.sectionHeader)
+                        .foregroundStyle(JadePalette.ink)
+                    if let subtitle {
+                        Text(resolveText(subtitle))
+                            .font(JadeTypography.caption)
+                            .foregroundStyle(JadePalette.secondaryInk)
+                            .multilineTextAlignment(.center)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 160)
+                .padding(16)
+                .jadeSurface(.inset, radius: 14)
+            )
+        }
+    }
+
+    private func font(for style: JadeDeclarativeTextStyle) -> Font {
+        switch style {
+        case .title: JadeTypography.panelTitle
+        case .sectionHeader: JadeTypography.sectionHeader
+        case .body: JadeTypography.label
+        case .caption: JadeTypography.caption
+        case .code: JadeTypography.code
+        }
+    }
+
+    private func material(for tone: JadeDeclarativeTone) -> JadeMaterial {
+        switch tone {
+        case .jade: .celadonJade
+        case .emerald: .imperialEmerald
+        case .amber: .amberHoney
+        case .blue: .blueWater
+        case .muted: .muttonFatWhite
+        case .destructive: .cinnabarRed
+        }
+    }
+}

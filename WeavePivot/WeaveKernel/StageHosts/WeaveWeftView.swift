@@ -30,6 +30,7 @@ struct WeaveWeftView: View {
     var body: some View {
         let _ = host.localizationGeneration
         let sizePreset = host.weftSize
+        let isFlat = host.layoutStyle == .flat
         let cardW = WeaveWeftLayout.cardWidth(size: sizePreset)
         let cardAreaH = WeaveWeftLayout.photoMaxHeight(size: sizePreset) + 90
 
@@ -55,7 +56,7 @@ struct WeaveWeftView: View {
                 )
 
             ZStack(alignment: .topLeading) {
-                GoldenWeftCordView(width: width, revealed: host.isRevealed, reduceMotion: host.reduceMotion)
+                GoldenWeftCordView(width: width, revealed: host.isRevealed, reduceMotion: host.reduceMotion, flat: isFlat)
 
                 if host.displayedItems.isEmpty {
                     Text(host.text(host.isSearchActive ? "component.results.none" : "weft.empty.hint"))
@@ -64,13 +65,13 @@ struct WeaveWeftView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .jadeSurface(.card, radius: 16, selected: true)
-                        .position(x: width / 2, y: WeaveWeftLayout.ropeY(x: width / 2, width: width) + 38)
+                        .position(x: width / 2, y: WeaveWeftLayout.ropeY(x: width / 2, width: width, flat: isFlat) + 38)
                         .transition(.opacity)
                 }
 
                 if let knotX {
                     WeaveKnotView()
-                        .position(x: knotX, y: WeaveWeftLayout.ropeY(x: knotX, width: width) + 0.5)
+                        .position(x: knotX, y: WeaveWeftLayout.ropeY(x: knotX, width: width, flat: isFlat) + 0.5)
                         .transition(.opacity)
                 }
 
@@ -83,7 +84,7 @@ struct WeaveWeftView: View {
                         scrollOffset: host.scrollOffset,
                         pinnedCount: activePinnedCount
                     )
-                    let ropeY = WeaveWeftLayout.ropeY(x: x, width: width)
+                    let ropeY = WeaveWeftLayout.ropeY(x: x, width: width, flat: isFlat)
                     let cardLeft = x - cardW / 2
                     let cardRight = x + cardW / 2
                     let bounds = index >= activePinnedCount ? scrollBounds : nil
@@ -166,7 +167,9 @@ struct WeaveWeftView: View {
         }
         .environment(\.jadeTooltipActiveAlways, true)
         .environment(\.jadeAccentMaterial, host.accentMaterial)
-        .environment(\.colorScheme, .light)
+        .environment(\.jadeAppearance, host.appearancePreferences)
+        .environment(\.colorScheme, host.resolvedColorScheme)
+        .fontDesign(host.appearancePreferences.fontStyle.swiftUIDesign)
     }
 
     private func searchBar(width: CGFloat, yOffset: CGFloat) -> some View {
@@ -242,15 +245,20 @@ private struct GoldenWeftCordView: View {
     let width: CGFloat
     let revealed: Bool
     let reduceMotion: Bool
+    var flat: Bool = false
 
     private var cordPath: Path {
         Path { p in
             let top = WeaveWeftLayout.ropeTop
             p.move(to: CGPoint(x: -20, y: top))
-            p.addQuadCurve(
-                to: CGPoint(x: width + 20, y: top),
-                control: CGPoint(x: width / 2, y: top + 2 * WeaveWeftLayout.sag(width: width))
-            )
+            if flat {
+                p.addLine(to: CGPoint(x: width + 20, y: top))
+            } else {
+                p.addQuadCurve(
+                    to: CGPoint(x: width + 20, y: top),
+                    control: CGPoint(x: width / 2, y: top + 2 * WeaveWeftLayout.sag(width: width))
+                )
+            }
         }
     }
 
@@ -409,40 +417,55 @@ private struct WeftHangingCardView: View {
             JadeClaspView(pinned: asset.isPinned)
                 .zIndex(2)
 
-            // Inlaid recessed Jade card matching WeavePivot's sculpted celadon surface & selected emerald rim.
-            cardContent
-                .frame(width: contentSize.width, height: contentSize.height)
-                .clipShape(RoundedRectangle(cornerRadius: innerCorner, style: .continuous))
-                .overlay {
-                    if !host.reduceTransparency {
-                        RoundedRectangle(cornerRadius: innerCorner, style: .continuous)
-                            .strokeBorder(JadePalette.deep.opacity(0.14), lineWidth: 1.0)
-                            .shadow(color: JadePalette.deep.opacity(0.22), radius: 2.0, x: 0, y: 1.4)
-                            .clipShape(RoundedRectangle(cornerRadius: innerCorner, style: .continuous))
-                            .allowsHitTesting(false)
-                    }
+            Group {
+                if host.cardStyle == .artifact {
+                    WeftArtifactBodyView(
+                        asset: asset,
+                        form: WeftArtifactClassifier.classify(asset),
+                        contentSize: contentSize,
+                        thumbnail: isMasked ? nil : host.thumbnailProvider?(asset.id),
+                        isMasked: isMasked,
+                        isSelected: isSelected,
+                        isHovering: hovering,
+                        reduceTransparency: host.reduceTransparency
+                    )
+                } else {
+                    // Classic uniform recessed Jade card (`经典素笺`)
+                    cardContent
+                        .frame(width: contentSize.width, height: contentSize.height)
+                        .clipShape(RoundedRectangle(cornerRadius: innerCorner, style: .continuous))
+                        .overlay {
+                            if !host.reduceTransparency {
+                                RoundedRectangle(cornerRadius: innerCorner, style: .continuous)
+                                    .strokeBorder(JadePalette.deep.opacity(0.14), lineWidth: 1.0)
+                                    .shadow(color: JadePalette.deep.opacity(0.22), radius: 2.0, x: 0, y: 1.4)
+                                    .clipShape(RoundedRectangle(cornerRadius: innerCorner, style: .continuous))
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .jadeSurface(.inset, radius: innerCorner)
+                        .padding(inset)
+                        .jadeSurface(.card, radius: corner, selected: true, hovered: hovering)
+                        .overlay {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                                    .strokeBorder(
+                                        LinearGradient(
+                                            colors: [
+                                                emeraldSpec.crown,
+                                                emeraldSpec.body,
+                                                emeraldSpec.caustic
+                                            ],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        ),
+                                        lineWidth: 2.4
+                                    )
+                                    .allowsHitTesting(false)
+                            }
+                        }
                 }
-                .jadeSurface(.inset, radius: innerCorner)
-                .padding(inset)
-                .jadeSurface(.card, radius: corner, selected: true, hovered: hovering)
-                .overlay {
-                    if isSelected {
-                        RoundedRectangle(cornerRadius: corner, style: .continuous)
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        emeraldSpec.crown,
-                                        emeraldSpec.body,
-                                        emeraldSpec.caustic
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 2.4
-                            )
-                            .allowsHitTesting(false)
-                    }
-                }
+            }
                 .saturation(isHeld ? 0.1 : 1.0)
                 .opacity(isHeld ? 0.34 : 1.0)
                 // Measure card hit rects BEFORE `.scaleEffect(...)` so hover scaling never shifts
@@ -497,7 +520,7 @@ private struct WeftHangingCardView: View {
                         .focusEffectDisabled()
                         .jadeTooltip(
                             host.text(asset.isPinned ? "component.asset.unpin" : "weft.action.takedown"),
-                            icon: asset.isPinned ? .pin : .xmark
+                            icon: asset.isPinned ? .pinFilled : .xmark
                         )
                         .padding(6)
                         .transition(host.reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.65)))
@@ -541,17 +564,25 @@ private struct WeftHangingCardView: View {
                 .overlay(alignment: .bottom) {
                     if isCopied {
                         let key = host.copiedFeedbackByID[asset.id] ?? "clipboard.copied"
-                        Label(host.text(key), systemImage: "checkmark")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(JadePalette.ink)
-                            .fixedSize()
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(JadePalette.milky.opacity(0.94), in: Capsule())
-                            .overlay(Capsule().strokeBorder(WeaveColorToken.jadePrimary.color.opacity(0.5), lineWidth: 0.8))
-                            .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
-                            .offset(y: 16)
-                            .transition(.opacity.combined(with: .offset(y: -4)))
+                        HStack(spacing: 4) {
+                            JadeIcon(
+                                name: .check,
+                                size: 11,
+                                style: .engraved,
+                                monochromeColor: JadePalette.ink
+                            )
+                            Text(host.text(key))
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(JadePalette.ink)
+                        .fixedSize()
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(JadePalette.milky.opacity(0.94), in: Capsule())
+                        .overlay(Capsule().strokeBorder(WeaveColorToken.jadePrimary.color.opacity(0.5), lineWidth: 0.8))
+                        .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
+                        .offset(y: 16)
+                        .transition(.opacity.combined(with: .offset(y: -4)))
                     }
                 }
                 .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))

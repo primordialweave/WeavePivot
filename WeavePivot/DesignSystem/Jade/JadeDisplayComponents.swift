@@ -12,25 +12,23 @@ struct JadeGlyph: View {
     private let size: CGFloat
     private let materialOverride: JadeMaterial?
     private let useSemanticMaterial: Bool
+    private let active: Bool
+    private let pulse: Int
 
-    init(_ icon: JadeIconName, size: CGFloat = 34, material: JadeMaterial? = nil, useSemanticMaterial: Bool = true) {
+    init(
+        _ icon: JadeIconName,
+        size: CGFloat = 34,
+        material: JadeMaterial? = nil,
+        useSemanticMaterial: Bool = true,
+        active: Bool = false,
+        pulse: Int = 0
+    ) {
         self.icon = icon
         self.size = size
         self.materialOverride = material
         self.useSemanticMaterial = useSemanticMaterial
-    }
-
-    init(_ legacySymbol: String, size: CGFloat = 34, tint: Color? = nil, material: JadeMaterial? = nil) {
-        self.icon = JadeIconName.fromLegacySymbol(legacySymbol)
-        self.size = size
-        if let material {
-            self.materialOverride = material
-        } else if tint == JadePalette.linkBlue {
-            self.materialOverride = .blueWater
-        } else {
-            self.materialOverride = nil
-        }
-        self.useSemanticMaterial = true
+        self.active = active
+        self.pulse = pulse
     }
 
     private var resolvedMaterial: JadeMaterial {
@@ -42,6 +40,7 @@ struct JadeGlyph: View {
     var body: some View {
         let stone = resolvedMaterial
         let isHovered = localHovered || parentHovered
+        let isLit = isHovered || active
         let shape = RoundedRectangle(cornerRadius: size * 0.30, style: .continuous)
 
         JadeIcon(
@@ -49,14 +48,16 @@ struct JadeGlyph: View {
             size: size * 0.84,
             style: .relief,
             material: stone,
-            active: isHovered
+            active: active,
+            pulse: pulse
         )
+        .environment(\.jadeIconHovered, isHovered)
         .frame(width: size, height: size)
         .background {
             ZStack {
-                JadeStoneSurface(shape: shape, material: .muttonFatWhite, hovered: isHovered, elevation: 0.56)
+                JadeStoneSurface(shape: shape, material: .muttonFatWhite, hovered: isLit, elevation: 0.56)
                 shape
-                    .fill(stone.softSelectionSpec.crown.opacity(isHovered ? 0.38 : 0.22))
+                    .fill(stone.softSelectionSpec.crown.opacity(isLit ? 0.38 : 0.22))
                     .padding(1)
             }
         }
@@ -75,6 +76,7 @@ struct JadeCheckBadge: View {
         case roundedSquare
     }
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
 
     let selected: Bool
@@ -92,7 +94,7 @@ struct JadeCheckBadge: View {
                         name: .check,
                         size: size * 0.56,
                         style: .engraved,
-                        monochromeColor: accentMaterial.spec.foreground,
+                        monochromeColor: accentMaterial.resolvedSpec(for: colorScheme).foreground,
                         strokeScale: 1.15
                     )
                 }
@@ -185,8 +187,10 @@ struct JadeSectionHeader: View {
 
 /// Reusable row with tactile hover and plump 3D translucent jade selection lozenge.
 struct JadeSelectableRow<Leading: View, Trailing: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.jadeAppearance) private var appearance
     @State private var isHovered = false
 
     let title: String
@@ -241,15 +245,15 @@ struct JadeSelectableRow<Leading: View, Trailing: View>: View {
             HStack(spacing: spacing) {
                 leading
                 Text(title)
-                    .font(.system(size: fontSize, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? accentMaterial.softSelectionSpec.foreground : JadePalette.ink)
+                    .font(.system(size: fontSize * JadeTypography.currentUIScale, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? accentMaterial.resolvedSoftSelectionSpec(for: colorScheme).foreground : JadePalette.ink)
                     .lineLimit(titleLineLimit)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 2)
                 trailing
             }
             .padding(.horizontal, horizontalPadding)
-            .frame(height: height)
+            .frame(height: max(24, height + CGFloat(appearance.density.rowHeightDelta)))
             .background {
                 if selected {
                     JadeSelectionLozenge(radius: radius, hovered: isHovered)
@@ -331,23 +335,18 @@ struct JadeFloatingBar<Content: View>: View {
 struct JadeDetailRow: View {
     let title: String
     let value: String?
-    var icon: String? = nil
     var jadeIcon: JadeIconName? = nil
     var valueImage: NSImage? = nil
     var wrapsValue = false
     var emptyPlaceholder = ""
     var copy: (label: String, perform: (String) -> Void)?
 
-    private var resolvedIcon: JadeIconName? {
-        jadeIcon ?? icon.map { JadeIconName.fromLegacySymbol($0) }
-    }
-
     var body: some View {
         let display = value.flatMap { $0.isEmpty ? nil : $0 } ?? emptyPlaceholder
         HStack(spacing: 8) {
-            if let resolvedIcon {
+            if let jadeIcon {
                 JadeIcon(
-                    name: resolvedIcon,
+                    name: jadeIcon,
                     size: 20,
                     style: .duoJade
                 )
@@ -401,6 +400,7 @@ struct JadeBadge: View {
         case accent
     }
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -446,8 +446,8 @@ struct JadeBadge: View {
     private var foregroundColor: Color {
         switch style {
         case .subtle: JadePalette.secondaryInk
-        case .selected: activeMaterial.softSelectionSpec.foreground
-        case .accent: activeMaterial.spec.foreground
+        case .selected: activeMaterial.resolvedSoftSelectionSpec(for: colorScheme).foreground
+        case .accent: activeMaterial.resolvedSpec(for: colorScheme).foreground
         }
     }
 
@@ -491,6 +491,7 @@ struct JadeTagPill: View {
         case neutral
     }
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
 
     let title: String
@@ -546,8 +547,8 @@ struct JadeTagPill: View {
 
     private var foregroundColor: Color {
         switch emphasis {
-        case .soft: activeMaterial.softSelectionSpec.foreground
-        case .prominent: activeMaterial.spec.foreground
+        case .soft: activeMaterial.resolvedSoftSelectionSpec(for: colorScheme).foreground
+        case .prominent: activeMaterial.resolvedSpec(for: colorScheme).foreground
         case .neutral: JadePalette.secondaryInk
         }
     }
@@ -556,7 +557,7 @@ struct JadeTagPill: View {
     private var backgroundSurface: some View {
         switch emphasis {
         case .soft:
-            JadeStoneSurface(shape: Capsule(), spec: activeMaterial.softSelectionSpec, elevation: 0.50)
+            JadeStoneSurface(shape: Capsule(), spec: activeMaterial.resolvedSoftSelectionSpec(for: colorScheme), elevation: 0.50)
         case .prominent:
             JadeStoneSurface(shape: Capsule(), material: activeMaterial, elevation: 0.72)
         case .neutral:
@@ -599,6 +600,7 @@ struct JadeStatusPill: View {
 /// Sculpted spherical cabochon jade orb representing each real jade variety
 /// (帝王绿翡翠 / 晴水蓝玉 / 黄沁蜜玉 / 芙蓉粉玉 / 春彩紫玉).
 struct JadeColorSwatch: View {
+    @Environment(\.colorScheme) private var colorScheme
     let material: JadeMaterial
     let selected: Bool
     var tooltipLabel: String? = nil
@@ -606,18 +608,43 @@ struct JadeColorSwatch: View {
 
     var body: some View {
         let label = tooltipLabel ?? material.displayName
+        let isDark = colorScheme == .dark
+        let ringColor: Color = {
+            if material == .muttonFatWhite {
+                return isDark ? Color(red: 0.88, green: 0.92, blue: 0.89) : Color(red: 0.34, green: 0.62, blue: 0.52)
+            }
+            if material == .obsidianInk {
+                return isDark ? Color(red: 0.58, green: 0.82, blue: 0.76) : material.spec.body
+            }
+            return material.spec.body
+        }()
+        let orbRimColor: Color = {
+            if material == .muttonFatWhite && !isDark {
+                return Color(red: 0.42, green: 0.62, blue: 0.55).opacity(0.36)
+            }
+            if material == .obsidianInk && isDark {
+                return Color(red: 0.62, green: 0.84, blue: 0.78).opacity(0.42)
+            }
+            return .clear
+        }()
+
         Button(action: action) {
+            // Render authentic mineral color (`material.spec`) so Mutton-Fat White & Obsidian Ink remain recognizable in both Light & Dark themes.
             JadeStoneSurface(
                 shape: Circle(),
-                material: material,
+                spec: material.spec,
                 hovered: selected,
                 elevation: selected ? 1.15 : 0.85
             )
-            .frame(width: 30, height: 30)
+            .overlay {
+                Circle()
+                    .strokeBorder(orbRimColor, lineWidth: 0.9)
+            }
+            .frame(width: 28, height: 28)
             .padding(3.5)
             .overlay {
                 Circle()
-                    .strokeBorder(selected ? material.spec.body : .clear, lineWidth: 1.9)
+                    .strokeBorder(selected ? ringColor : .clear, lineWidth: 1.9)
             }
         }
         .buttonStyle(JadePressableStyle(scale: 0.90))
@@ -643,9 +670,9 @@ struct JadeFolderGlyph: View {
             name: .files,
             size: max(width, height) * 1.05,
             style: .relief,
-            material: accentMaterial,
-            active: localHovered || parentHovered
+            material: accentMaterial
         )
+        .environment(\.jadeIconHovered, localHovered || parentHovered)
         .frame(width: width, height: height)
         .onHover { localHovered = $0 }
         .accessibilityHidden(true)
@@ -655,20 +682,17 @@ struct JadeFolderGlyph: View {
 /// Sculpted 3D jade file badge mapped to authentic jade stone varieties
 /// (PDF -> 朱砂红玉, W -> 晴水蓝玉, Ai -> 玄墨玉, etc.).
 struct JadeFileBadge: View {
-    let symbol: String
     let code: String
     let material: JadeMaterial
     var size: CGFloat = 44
 
-    init(symbol: String, code: String, material: JadeMaterial, size: CGFloat = 44) {
-        self.symbol = symbol
+    init(symbol: String = "", code: String, material: JadeMaterial, size: CGFloat = 44) {
         self.code = code
         self.material = material
         self.size = size
     }
 
-    init(symbol: String, code: String, color: Color, size: CGFloat = 44) {
-        self.symbol = symbol
+    init(symbol: String = "", code: String, color: Color, size: CGFloat = 44) {
         self.code = code
         self.size = size
         switch code {
@@ -745,21 +769,25 @@ struct JadeDivider: View {
     var label: String? = nil
     var opacity: Double = 0.26
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
+    @Environment(\.jadeAppearance) private var appearance
 
     private var flat: Bool {
         forceOpaqueFallback || reduceTransparency || contrast == .increased
     }
 
     var body: some View {
-        let spec = accentMaterial.spec
-        let midJade = spec.body
-        let deepInk = spec.deepEdge
-        let crownJade = spec.crown
-        let lineOpacity = flat ? max(opacity, 0.34) : max(opacity, 0.22)
+        let isDark = colorScheme == .dark
+        let spec = accentMaterial.resolvedSpec(for: colorScheme)
+        let midJade = isDark ? spec.crown : spec.body
+        let deepInk = isDark ? spec.caustic : spec.deepEdge
+        let crownJade = isDark ? spec.rimLight : spec.crown
+        let lineOpacity = flat ? max(opacity, 0.34) : max(opacity, isDark ? 0.28 : 0.22)
+        let effectiveStyle: Style = (style == .filigree && !appearance.showsFiligree) ? .hairline : style
 
         switch orientation {
         case .horizontal:
@@ -775,7 +803,7 @@ struct JadeDivider: View {
                 }
                 .frame(height: 16)
                 .accessibilityElement(children: .combine)
-            } else if style == .hairline {
+            } else if effectiveStyle == .hairline {
                 Rectangle()
                     .fill(
                         LinearGradient(
@@ -787,6 +815,8 @@ struct JadeDivider: View {
                         )
                     )
                     .frame(height: 1)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: style == .filigree ? 10 : 1)
                     .accessibilityHidden(true)
             } else {
                 Canvas { ctx, size in
@@ -848,7 +878,7 @@ struct JadeDivider: View {
                     outer.addLine(to: CGPoint(x: mx, y: cy + knotHalfH))
                     outer.closeSubpath()
                     if !flat {
-                        ctx.fill(outer, with: .color(.white.opacity(0.65)))
+                        ctx.fill(outer, with: .color(isDark ? .black.opacity(0.35) : .white.opacity(0.65)))
                     }
                     ctx.stroke(outer, with: .color(knotStroke), style: StrokeStyle(lineWidth: 0.9, lineJoin: .round))
 
@@ -1071,14 +1101,18 @@ struct JadeSkeleton: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
-    @State private var phase: CGFloat = -1.0
+    @State private var animating = false
+
+    private var shouldAnimate: Bool {
+        !reduceMotion && !forceOpaqueFallback
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         shape
             .fill(JadePalette.deep.opacity(forceOpaqueFallback ? 0.14 : 0.095))
             .overlay {
-                if !reduceMotion && !forceOpaqueFallback {
+                if shouldAnimate {
                     GeometryReader { proxy in
                         let w = max(proxy.size.width, 40)
                         LinearGradient(
@@ -1087,7 +1121,11 @@ struct JadeSkeleton: View {
                             endPoint: .trailing
                         )
                         .frame(width: w * 0.65)
-                        .offset(x: phase * w * 1.4)
+                        .offset(x: (animating ? 1.2 : -1.0) * w * 1.4)
+                        .animation(
+                            animating ? .easeInOut(duration: 1.35).repeatForever(autoreverses: false) : nil,
+                            value: animating
+                        )
                     }
                     .clipShape(shape)
                 }
@@ -1096,12 +1134,10 @@ struct JadeSkeleton: View {
                 shape.strokeBorder(.white.opacity(0.5), lineWidth: 0.6)
             }
             .frame(maxWidth: width == nil ? .infinity : width, minHeight: height, maxHeight: height)
-            .onAppear {
-                guard !reduceMotion && !forceOpaqueFallback else { return }
-                withAnimation(.easeInOut(duration: 1.35).repeatForever(autoreverses: false)) {
-                    phase = 1.2
-                }
-            }
+            .onAppear { animating = shouldAnimate }
+            .onDisappear { animating = false }
+            .onChange(of: reduceMotion) { _, _ in animating = shouldAnimate }
+            .onChange(of: forceOpaqueFallback) { _, _ in animating = shouldAnimate }
             .accessibilityHidden(true)
     }
 }

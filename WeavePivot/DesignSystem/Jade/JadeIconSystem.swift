@@ -12,10 +12,70 @@ enum JadeIconStyle: String, CaseIterable, Sendable {
     case engraved
 }
 
-/// Complete semantic catalog of 136 custom animated Liquid-Glass Jade icons with traditional Chinese motifs.
+/// Canonical 7-pattern motion grammar for the WeavePivot Liquid-Glass Jade Dynamic Icon System.
+enum JadeIconMotionKind: String, CaseIterable, Identifiable, Sendable {
+    /// Hinged lid, corner peel, or fanned card opening (`启合展卷`).
+    case unfold
+    /// Axial rotation, celestial dial, or mechanical turn (`旋枢转璧`).
+    case revolve
+    /// Directional glide, track slide, or vertical lift (`移位轻进`).
+    case translate
+    /// Symmetric inward pinch-to-lock or outward radial bloom (`榫合聚散`).
+    case converge
+    /// Scan bar sweep, stroke flourish, or stylus-ink glide (`运墨扫光`).
+    case sweep
+    /// Damped pendulum swing or 3-half-turn alert rattle returning cleanly to rest (`编钟轻摆`).
+    case oscillate
+    /// Real-time pulse, blink, or multi-element staggered ripple returning cleanly to rest (`珠涌涟漪`).
+    case ripple
+
+    var id: String { rawValue }
+
+    var localizationKey: String { "designSystem.motionKind.\(rawValue)" }
+
+    var localizedTitle: String {
+        NSLocalizedString(localizationKey, bundle: .main, comment: "Jade icon motion grammar")
+    }
+
+    var zhTitle: String {
+        switch self {
+        case .unfold: "启合展卷"
+        case .revolve: "旋枢转璧"
+        case .translate: "移位轻进"
+        case .converge: "榫合聚散"
+        case .sweep: "运墨扫光"
+        case .oscillate: "编钟轻摆"
+        case .ripple: "珠涌涟漪"
+        }
+    }
+
+    var enTitle: String {
+        switch self {
+        case .unfold: "Unfold"
+        case .revolve: "Revolve"
+        case .translate: "Glide"
+        case .converge: "Converge"
+        case .sweep: "Sweep"
+        case .oscillate: "Oscillate"
+        case .ripple: "Ripple"
+        }
+    }
+
+    /// Whether the icon performs a cyclic oscillation/ripple mid-flight (`u ∈ (0, 1)`)
+    /// and returns cleanly to its rest silhouette at `t = 1.0`.
+    var returnsToRestAtEnd: Bool {
+        switch self {
+        case .oscillate, .ripple: true
+        case .unfold, .revolve, .translate, .converge, .sweep: false
+        }
+    }
+}
+
+/// Complete semantic catalog of 211 custom animated Liquid-Glass Jade icons with traditional Chinese motifs.
 enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
-    // MARK: - Core Navigation & Workspace Modules (12)
+    // MARK: - Core Navigation & Workspace Modules (15)
     case brand
+    case weaveIsland
     case desk
     case flow
     case clipboard
@@ -27,24 +87,33 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case designSystem
     case workspaceProfiles
     case mistVeil
+    case quickNote
+    case calendar
 
-    // MARK: - Window Toolbar & Common Actions (42)
+    // MARK: - Window Toolbar & Common Actions (57)
     case bell
     case help
     case profile
     case search
     case eye
+    case eyeSlash
     case sortFilter
     case sortOrder
+    case swapHorizontal
     case grid
     case list
     case columns
     case copy
+    case copyRichFormat
+    case copyPath
     case moveFolder
     case export
+    case importFile
+    case saveToDesk
     case openExternal
     case pin
     case pinFilled
+    case pinOnScreen
     case star
     case starFilled
     case trash
@@ -60,6 +129,8 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case undo
     case redo
     case refresh
+    case revertOriginal
+    case resetTransform
     case arrowLeft
     case arrowRight
     case arrowUp
@@ -70,9 +141,16 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case save
     case folderOpen
     case merge
+    case mergeComma
+    case mergeSpace
     case locateFile
+    case hourglass
+    case skipPrevious
+    case skipNext
+    case clearRecent
+    case clearUnpinned
 
-    // MARK: - Content Types, Files & Smart Groups (36)
+    // MARK: - Content Types, Files & Smart Groups (43)
     case text
     case image
     case video
@@ -95,6 +173,12 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case mail
     case missingFile
     case sourceApp
+    case fileSize
+    case cameraLens
+    case locationPin
+    case goldenWeft
+    case islandShelf
+    case islandDrop
     case filePDF
     case fileMarkdown
     case fileWord
@@ -110,10 +194,18 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case fileFont
     case fileDatabase
 
-    // MARK: - Flow, Toolbox & Settings Modules (37)
+    // MARK: - Flow, Toolbox & Settings Modules (80)
     case ocr
     case textClean
+    case textReplace
+    case compactLines
+    case textUppercase
+    case textLowercase
+    case textCamelCase
+    case urlEncode
+    case urlDecode
     case convert
+    case dataConvert
     case split
     case compressImage
     case crop
@@ -121,6 +213,24 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case jsonBraces
     case regexSparkles
     case base64
+    case base64Decode
+    case jwtToken
+    case hashChecksum
+    case timestampCron
+    case iconSlicer
+    case batchRename
+    case exifScrub
+    case mediaTranscode
+    case pdfToImage
+    case videoToGif
+    case screenRecord
+    case videoTrim
+    case clickRipple
+    case clickThrough
+    case dockToEdge
+    case translateText
+    case flowInput
+    case runHistory
     case broom
     case power
     case command
@@ -128,6 +238,18 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case queue
     case presets
     case actualSize
+    case rotateClockwise
+    case flipHorizontal
+    case flipVertical
+    case foldCutHorizontal
+    case foldCutVertical
+    case pixelRuler
+    case scrollCapture
+    case subjectCutout
+    case imageStitch
+    case qrCode
+    case textRedact
+    case minifyCode
     case sliders
     case layoutSplit
     case cloudSync
@@ -136,6 +258,12 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case warning
     case errorCircle
     case permissionKey
+    case accessibility
+    case reduceMotion
+    case highContrast
+    case jadeMaterial
+    case activityPulse
+    case returnFlight
     case globe
     case sunHorizon
     case bookmark
@@ -149,15 +277,22 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case scenarioStage
     case formLab
 
-    // MARK: - Screenshot Editor Annotation Tools
+    // MARK: - Screenshot Editor Annotation Tools (16)
     case cursor
     case rectShape
     case ovalShape
     case arrowDiagonal
+    case lineStroke
     case pencil
     case stepBadge
     case mosaic
+    case gaussianBlur
+    case solidRedact
+    case eraser
+    case spotlight
+    case loupeMagnifier
     case highlighter
+    case galleryFrame
     case sticker
 
     var id: String { rawValue }
@@ -175,37 +310,97 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
 
     var category: Category {
         switch self {
-        case .brand, .desk, .flow, .clipboard, .capture, .files, .toolbox, .settings,
-             .plugins, .designSystem, .workspaceProfiles, .mistVeil:
+        case .brand, .weaveIsland, .desk, .flow, .clipboard, .capture, .files, .toolbox, .settings,
+             .plugins, .designSystem, .workspaceProfiles, .mistVeil, .quickNote, .calendar:
             return .modules
-        case .bell, .help, .profile, .search, .eye, .sortFilter, .sortOrder, .grid, .list, .columns,
-             .copy, .moveFolder, .export, .openExternal, .pin, .pinFilled, .star, .starFilled,
+        case .bell, .help, .profile, .search, .eye, .eyeSlash, .sortFilter, .sortOrder, .swapHorizontal,
+             .grid, .list, .columns, .copy, .copyRichFormat, .copyPath, .moveFolder, .export, .importFile,
+             .saveToDesk, .openExternal, .pin, .pinFilled, .pinOnScreen, .star, .starFilled,
              .trash, .more, .plus, .minus, .xmark, .check, .checkCircle, .play, .pause, .stop,
-             .undo, .redo, .refresh, .arrowLeft, .arrowRight, .arrowUp, .arrowDown,
-             .chevronRight, .chevronDown, .expand, .save, .folderOpen, .merge, .locateFile:
+             .undo, .redo, .refresh, .revertOriginal, .resetTransform, .arrowLeft, .arrowRight, .arrowUp, .arrowDown,
+             .chevronRight, .chevronDown, .expand, .save, .folderOpen, .merge, .mergeComma, .mergeSpace,
+             .locateFile, .hourglass, .skipPrevious, .skipNext, .clearRecent, .clearUnpinned:
             return .actions
         case .text, .image, .video, .code, .link, .document, .archive, .unarchive, .tag, .clock,
              .desktop, .download, .music, .book, .workBag, .palette, .flask, .numberHash, .sketchGem,
-             .mail, .missingFile, .sourceApp,
+             .mail, .missingFile, .sourceApp, .fileSize, .cameraLens, .locationPin, .goldenWeft,
+             .islandShelf, .islandDrop,
              .filePDF, .fileMarkdown, .fileWord, .fileSpreadsheet, .filePresentation, .fileJSON,
              .fileHTML, .fileCode, .fileImage, .fileAudio, .fileVideo, .fileArchive, .fileFont, .fileDatabase:
             return .content
-        case .ocr, .textClean, .convert, .split, .compressImage, .crop, .eyedropper, .jsonBraces,
-             .regexSparkles, .base64, .broom, .power, .command, .bolt, .laptop,
-             .queue, .presets, .actualSize:
+        case .ocr, .textClean, .textReplace, .compactLines, .textUppercase, .textLowercase, .textCamelCase,
+             .urlEncode, .urlDecode, .convert, .dataConvert, .split, .compressImage, .crop, .eyedropper,
+             .jsonBraces, .regexSparkles, .base64, .base64Decode, .jwtToken, .hashChecksum, .timestampCron,
+             .iconSlicer, .batchRename, .exifScrub, .mediaTranscode, .pdfToImage, .videoToGif,
+             .screenRecord, .videoTrim, .clickRipple, .clickThrough, .dockToEdge, .translateText,
+             .flowInput, .runHistory, .broom, .power, .command, .bolt, .laptop,
+             .queue, .presets, .actualSize,
+             .rotateClockwise, .flipHorizontal, .flipVertical, .foldCutHorizontal, .foldCutVertical,
+             .pixelRuler, .scrollCapture, .subjectCutout, .imageStitch, .qrCode, .textRedact, .minifyCode:
             return .tools
         case .sliders, .layoutSplit, .cloudSync, .shield, .info, .warning, .errorCircle, .permissionKey,
+             .accessibility, .reduceMotion, .highContrast, .jadeMaterial, .activityPulse, .returnFlight,
              .globe, .sunHorizon, .bookmark, .componentBlock, .designTokens, .iconAtlas,
              .lightbulbHint, .feedbackWave, .overlayLayers, .scenarioStage, .formLab:
             return .settings
-        case .cursor, .rectShape, .ovalShape, .arrowDiagonal, .pencil, .stepBadge, .mosaic, .highlighter, .sticker:
+        case .cursor, .rectShape, .ovalShape, .arrowDiagonal, .lineStroke, .pencil, .stepBadge,
+             .mosaic, .gaussianBlur, .solidRedact, .eraser, .spotlight, .loupeMagnifier,
+             .highlighter, .galleryFrame, .sticker:
             return .editor
+        }
+    }
+
+    /// Canonical motion grammar classification for every icon in the catalog.
+    var motionKind: JadeIconMotionKind {
+        switch self {
+        case .bell, .tag, .broom, .warning, .errorCircle, .locationPin:
+            return .oscillate
+        case .more, .feedbackWave, .palette, .eye, .help, .info, .base64, .mosaic,
+             .activityPulse, .jwtToken, .videoToGif, .screenRecord, .clickRipple:
+            return .ripple
+        case .weaveIsland, .desk, .files, .toolbox, .workspaceProfiles, .quickNote, .calendar,
+             .columns, .copy, .copyRichFormat,
+             .moveFolder, .trash, .folderOpen, .image, .document, .book, .workBag, .mail, .missingFile,
+             .islandShelf, .filePDF, .fileMarkdown, .fileWord, .fileSpreadsheet, .filePresentation, .fileJSON,
+             .fileHTML, .fileCode, .fileImage, .fileAudio, .fileVideo, .fileArchive, .fileFont, .fileDatabase,
+             .split, .laptop, .presets, .designTokens, .scenarioStage, .sticker,
+             .base64Decode, .pdfToImage, .translateText, .textUppercase, .textLowercase, .textCamelCase, .urlDecode:
+            return .unfold
+        case .brand, .settings, .star, .starFilled, .plus, .xmark, .undo, .redo, .refresh,
+             .revertOriginal, .swapHorizontal, .hourglass, .clock, .sketchGem, .cameraLens,
+             .highContrast, .jadeMaterial, .convert, .dataConvert, .regexSparkles, .command,
+             .rotateClockwise, .timestampCron, .mediaTranscode, .runHistory,
+             .globe, .permissionKey, .lightbulbHint, .eyedropper, .numberHash:
+            return .revolve
+        case .plugins, .capture, .designSystem, .minus, .pause, .stop, .expand, .merge,
+             .mergeComma, .mergeSpace, .resetTransform, .fileSize, .accessibility, .reduceMotion,
+             .video, .code, .link, .compressImage, .crop, .jsonBraces, .actualSize,
+             .flipHorizontal, .flipVertical, .foldCutHorizontal, .foldCutVertical,
+             .imageStitch, .minifyCode, .iconSlicer, .hashChecksum, .videoTrim, .compactLines,
+             .componentBlock, .rectShape, .ovalShape,
+             .stepBadge, .gaussianBlur, .spotlight, .loupeMagnifier, .galleryFrame:
+            return .converge
+        case .flow, .clipboard, .list, .check, .checkCircle, .eyeSlash, .clearRecent, .clearUnpinned,
+             .goldenWeft, .returnFlight, .ocr, .textClean, .textReplace, .batchRename, .exifScrub, .urlEncode,
+             .qrCode, .textRedact, .shield, .lineStroke, .pencil, .solidRedact,
+             .eraser, .highlighter:
+            return .sweep
+        case .mistVeil, .profile, .search, .sortFilter, .sortOrder, .grid, .export, .importFile,
+             .saveToDesk, .copyPath, .openExternal, .pin, .pinFilled, .pinOnScreen, .play, .skipPrevious, .skipNext,
+             .arrowLeft, .arrowRight, .arrowUp, .arrowDown, .chevronRight, .chevronDown, .save, .locateFile,
+             .text, .archive, .unarchive, .desktop, .download, .music, .flask, .sourceApp, .islandDrop,
+             .power, .bolt, .queue, .pixelRuler, .scrollCapture, .subjectCutout,
+             .clickThrough, .dockToEdge, .flowInput,
+             .sliders, .layoutSplit, .cloudSync, .sunHorizon, .bookmark, .iconAtlas, .overlayLayers, .formLab,
+             .cursor, .arrowDiagonal:
+            return .translate
         }
     }
 
     var displayName: String {
         switch self {
         case .brand: "织枢"
+        case .weaveIsland: "织岛"
         case .desk: "织台"
         case .flow: "织流"
         case .clipboard: "剪贴板"
@@ -217,22 +412,31 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .designSystem: "设计系统"
         case .workspaceProfiles: "场景织席"
         case .mistVeil: "雾隐护盾"
+        case .quickNote: "随手便签"
+        case .calendar: "日程日历"
         case .bell: "通知"
         case .help: "帮助"
         case .profile: "关于"
         case .search: "搜索"
         case .eye: "预览"
+        case .eyeSlash: "录屏隐身"
         case .sortFilter: "排序筛选"
         case .sortOrder: "反转顺序"
+        case .swapHorizontal: "左右互换"
         case .grid: "网格"
         case .list: "列表"
         case .columns: "分栏"
         case .copy: "复制"
+        case .copyRichFormat: "复制原格式"
+        case .copyPath: "复制路径"
         case .moveFolder: "移动"
         case .export: "导出"
+        case .importFile: "导入文件"
+        case .saveToDesk: "收入织台"
         case .openExternal: "新窗口"
         case .pin: "置顶"
         case .pinFilled: "已置顶"
+        case .pinOnScreen: "屏幕贴图"
         case .star: "收藏"
         case .starFilled: "已收藏"
         case .trash: "删除"
@@ -248,6 +452,8 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .undo: "撤销"
         case .redo: "重做"
         case .refresh: "刷新"
+        case .revertOriginal: "还原原图"
+        case .resetTransform: "重置变换"
         case .arrowLeft: "返回"
         case .arrowRight: "前进"
         case .arrowUp: "上移"
@@ -258,7 +464,14 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .save: "保存"
         case .folderOpen: "打开目录"
         case .merge: "合并"
+        case .mergeComma: "逗号合并"
+        case .mergeSpace: "空格合并"
         case .locateFile: "重新定位"
+        case .hourglass: "长时暂停"
+        case .skipPrevious: "上一曲"
+        case .skipNext: "跳过下次"
+        case .clearRecent: "清理近期"
+        case .clearUnpinned: "清理未置顶"
         case .text: "文本"
         case .image: "图片"
         case .video: "视频"
@@ -277,10 +490,16 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .palette: "外观"
         case .flask: "科研"
         case .numberHash: "计数"
-        case .sketchGem: "材质"
+        case .sketchGem: "设计稿"
         case .mail: "邮件"
         case .missingFile: "源文件缺失"
         case .sourceApp: "来源应用"
+        case .fileSize: "容量大小"
+        case .cameraLens: "相机镜头"
+        case .locationPin: "地理位置"
+        case .goldenWeft: "金纬织线"
+        case .islandShelf: "织岛货架"
+        case .islandDrop: "织岛直投"
         case .filePDF: "PDF 文档"
         case .fileMarkdown: "Markdown"
         case .fileWord: "Word 文档"
@@ -297,7 +516,15 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .fileDatabase: "数据库"
         case .ocr: "OCR"
         case .textClean: "清洗"
+        case .textReplace: "文本替换"
+        case .compactLines: "合并空行"
+        case .textUppercase: "转为大写"
+        case .textLowercase: "转为小写"
+        case .textCamelCase: "驼峰命名"
+        case .urlEncode: "URL 编码"
+        case .urlDecode: "URL 解码"
         case .convert: "转换"
+        case .dataConvert: "结构化互转"
         case .split: "分割"
         case .compressImage: "压缩图"
         case .crop: "裁剪"
@@ -305,6 +532,24 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .jsonBraces: "JSON"
         case .regexSparkles: "正则"
         case .base64: "编解码"
+        case .base64Decode: "Base64 解码"
+        case .jwtToken: "JWT 令牌"
+        case .hashChecksum: "哈希校验"
+        case .timestampCron: "时间戳与定时"
+        case .iconSlicer: "图标切片"
+        case .batchRename: "批量重命名"
+        case .exifScrub: "隐私洗白"
+        case .mediaTranscode: "音视频转码"
+        case .pdfToImage: "PDF 转图"
+        case .videoToGif: "视频转 GIF"
+        case .screenRecord: "快速录屏"
+        case .videoTrim: "视频裁剪"
+        case .clickRipple: "点击波纹"
+        case .clickThrough: "鼠标穿透"
+        case .dockToEdge: "贴边收起"
+        case .translateText: "离线翻译"
+        case .flowInput: "织流输入"
+        case .runHistory: "运行记录"
         case .broom: "清理"
         case .power: "启动项"
         case .command: "快捷键"
@@ -312,6 +557,18 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .queue: "粘贴队列"
         case .presets: "预设中心"
         case .actualSize: "原寸比例"
+        case .rotateClockwise: "顺时针旋转"
+        case .flipHorizontal: "水平翻转"
+        case .flipVertical: "垂直翻转"
+        case .foldCutHorizontal: "横向折叠"
+        case .foldCutVertical: "纵向折叠"
+        case .pixelRuler: "像素标尺"
+        case .scrollCapture: "滚动长图"
+        case .subjectCutout: "智能抠图"
+        case .imageStitch: "图片拼接"
+        case .qrCode: "二维码"
+        case .textRedact: "敏感脱敏"
+        case .minifyCode: "压缩代码"
         case .sliders: "参数"
         case .layoutSplit: "对比"
         case .cloudSync: "同步"
@@ -320,6 +577,12 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .warning: "警告"
         case .errorCircle: "错误"
         case .permissionKey: "系统授权"
+        case .accessibility: "辅助功能"
+        case .reduceMotion: "减少动态"
+        case .highContrast: "增加对比度"
+        case .jadeMaterial: "玉石材质"
+        case .activityPulse: "实时动态"
+        case .returnFlight: "归岛飞线"
         case .globe: "语言"
         case .sunHorizon: "深浅色"
         case .bookmark: "书签"
@@ -336,10 +599,17 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .rectShape: "矩形"
         case .ovalShape: "椭圆"
         case .arrowDiagonal: "箭头"
+        case .lineStroke: "直线"
         case .pencil: "画笔"
         case .stepBadge: "序号"
         case .mosaic: "马赛克"
+        case .gaussianBlur: "模糊"
+        case .solidRedact: "涂黑遮盖"
+        case .eraser: "橡皮擦"
+        case .spotlight: "聚光灯"
+        case .loupeMagnifier: "放大镜"
         case .highlighter: "高亮"
+        case .galleryFrame: "宋瓷装裱"
         case .sticker: "贴图"
         }
     }
@@ -348,6 +618,7 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     var artifactMotif: String {
         switch self {
         case .brand: "四方青玉云结 · 悬停旋枢"
+        case .weaveIsland: "玄墨玉屏灵岛 · 悬停展岛"
         case .desk: "三叠如意玉案 · 悬停展层"
         case .flow: "玉珠连环织流 · 悬停珠动"
         case .clipboard: "如意玉夹手札 · 悬停批钩"
@@ -359,21 +630,30 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .designSystem: "规矩玉尺 · 悬停度量"
         case .workspaceProfiles: "织席玉盘 · 悬停换席"
         case .mistVeil: "云雾玉屏 · 悬停掩雾"
+        case .quickNote: "竹简青玉便签 · 悬停揭角"
+        case .calendar: "月令青玉历牌 · 悬停翻笺"
         case .bell: "青玉编钟 · 悬停轻摆"
         case .help: "玉璧问津 · 悬停轻跃"
         case .profile: "玉佩人影 · 悬停昂首"
         case .search: "玉柄观镜 · 悬停移览"
         case .eye: "青玉明眸 · 悬停凝视"
+        case .eyeSlash: "掩眸云遮 · 悬停划隐"
         case .sortFilter: "青玉漏筛 · 悬停滤落"
         case .sortOrder: "阴阳双矢 · 悬停错移"
+        case .swapHorizontal: "双羽对易 · 悬停互换"
         case .grid: "四格博古架 · 悬停浮格"
         case .list: "竹玉简条 · 悬停展行"
         case .columns: "三扇玉屏风 · 悬停舒展"
         case .copy: "双叠玉简 · 悬停错出"
-        case .moveFolder: "青玉书匣加印 · 悬停启印"
+        case .copyRichFormat: "锦笺双叠 · 悬停展纹"
+        case .copyPath: "径碑玉拓 · 悬停拓径"
+        case .moveFolder: "青玉书匣移矢 · 悬停滑入"
         case .export: "玉盘升云 · 悬停腾升"
+        case .importFile: "迎卷入匣 · 悬停滑入"
+        case .saveToDesk: "玉盘纳卷 · 悬停落盘"
         case .openExternal: "破窗展卷 · 悬停跃出"
         case .pin, .pinFilled: "玉簪定针 · 悬停轻簪"
+        case .pinOnScreen: "悬屏玉钉 · 悬停定屏"
         case .star, .starFilled: "海棠玉星 · 悬停旋绽"
         case .trash: "青玉鼎簏 · 悬停掀盖"
         case .more: "三珠玉串 · 悬停涌动"
@@ -387,12 +667,21 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .undo: "回纹返步 · 悬停回旋"
         case .redo: "回纹进步 · 悬停前旋"
         case .refresh: "双弧玉环 · 悬停半周"
+        case .revertOriginal: "溯初玉环 · 悬停返原"
+        case .resetTransform: "归正四隅 · 悬停回正"
         case .arrowLeft, .arrowRight, .arrowUp, .arrowDown, .chevronRight, .chevronDown: "玉镞指路 · 悬停轻移"
         case .expand: "展卷四方 · 悬停撑展"
         case .save: "藏玉存卷 · 悬停入匣"
         case .folderOpen: "启匣选卷 · 悬停展盖"
         case .merge: "合璧玉扣 · 悬停汇流"
+        case .mergeComma: "玉珠逗号合 · 悬停合简"
+        case .mergeSpace: "留白玉桥合 · 悬停合简"
         case .locateFile: "寻卷玉针 · 悬停定标"
+        case .hourglass: "流沙玉漏 · 悬停转漏"
+        case .skipPrevious: "回简轻跃 · 悬停回推"
+        case .skipNext: "越简轻跃 · 悬停飞越"
+        case .clearRecent: "拂晷净刻 · 悬停扫刻"
+        case .clearUnpinned: "释簪净卷 · 悬停划清"
         case .text: "雕版字帖 · 悬停浮字"
         case .image: "青绿山水画 · 悬停展卷"
         case .video: "走马影匣 · 悬停开镜"
@@ -415,6 +704,12 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .mail: "青玉信笺 · 悬停启封"
         case .missingFile: "断签残卷 · 悬停微离"
         case .sourceApp: "玉窗溯源 · 悬停映印"
+        case .fileSize: "玉量衡筒 · 悬停升度"
+        case .cameraLens: "玉瞳光圈 · 悬停旋叶"
+        case .locationPin: "朱砂地标 · 悬停轻摇"
+        case .goldenWeft: "金纬悬玉 · 悬停流光"
+        case .islandShelf: "双层玉架 · 悬停展匣"
+        case .islandDrop: "灵岛纳珠 · 悬停直投"
         case .filePDF: "朱砂折页玉卷 · 悬停展印"
         case .fileMarkdown: "青玉墨简折页 · 悬停落矢"
         case .fileWord: "晴水文书折页 · 悬停展行"
@@ -431,7 +726,15 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .fileDatabase: "紫玉三叠玉缸 · 悬停升层"
         case .ocr: "窗棂拓字 · 悬停扫光"
         case .textClean: "玉简理行 · 悬停星拭"
+        case .textReplace: "易字玉简 · 悬停替行"
+        case .compactLines: "收行聚简 · 悬停紧合"
+        case .textUppercase: "升楷玉印 · 悬停昂升"
+        case .textLowercase: "落楷玉印 · 悬停轻降"
+        case .textCamelCase: "峰韵玉印 · 悬停起伏"
+        case .urlEncode: "链码玉印 · 悬停扫编"
+        case .urlDecode: "链译玉印 · 悬停展链"
         case .convert: "太极流转 · 悬停旋换"
+        case .dataConvert: "双简互译 · 悬停流转"
         case .split: "玉屏分卷 · 悬停双分"
         case .compressImage: "缩卷聚玉 · 悬停收拢"
         case .crop: "雕窗裁框 · 悬停紧裁"
@@ -439,6 +742,24 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .jsonBraces: "花括玉印 · 悬停舒展"
         case .regexSparkles: "灵犀星芒 · 悬停旋耀"
         case .base64: "玉码方印 · 悬停翻码"
+        case .base64Decode: "玉码启译 · 悬停展文"
+        case .jwtToken: "三节玉符 · 悬停验纹"
+        case .hashChecksum: "密纹校验印 · 悬停核印"
+        case .timestampCron: "玉历刻晷 · 悬停转刻"
+        case .iconSlicer: "方璧裁片 · 悬停分倍"
+        case .batchRename: "联签更名 · 悬停游标"
+        case .exifScrub: "净影去痕 · 悬停拭隐"
+        case .mediaTranscode: "影卷流转 · 悬停转码"
+        case .pdfToImage: "赤卷化图 · 悬停展画"
+        case .videoToGif: "走马动帧 · 悬停连帧"
+        case .screenRecord: "朱瞳录屏 · 悬停跃光"
+        case .videoTrim: "玉夹裁影 · 悬停合钳"
+        case .clickRipple: "点羽漾波 · 悬停生涟"
+        case .clickThrough: "透屏飞矢 · 悬停穿幕"
+        case .dockToEdge: "玉片归缘 · 悬停靠边"
+        case .translateText: "双文玉笺 · 悬停互译"
+        case .flowInput: "纳流玉斗 · 悬停入流"
+        case .runHistory: "溯录玉笺 · 悬停回览"
         case .broom: "玉柄拂尘 · 悬停轻拂"
         case .power: "玉环启枢 · 悬停凝光"
         case .command: "盘长中国结 · 悬停旋结"
@@ -446,6 +767,18 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .queue: "玉简序列 · 悬停递进"
         case .presets: "织方玉册 · 悬停展方"
         case .actualSize: "原寸玉尺 · 悬停回正"
+        case .rotateClockwise: "旋玉九十度 · 悬停右旋"
+        case .flipHorizontal: "对镜左右翻 · 悬停合翼"
+        case .flipVertical: "对镜上下翻 · 悬停合翼"
+        case .foldCutHorizontal: "横折裁玉刃 · 悬停收缝"
+        case .foldCutVertical: "纵折裁玉刃 · 悬停收缝"
+        case .pixelRuler: "玉度直尺 · 悬停游标"
+        case .scrollCapture: "卷轴长图截 · 悬停展卷"
+        case .subjectCutout: "玉剪灵抠影 · 悬停离底"
+        case .imageStitch: "双璧拼图版 · 悬停合缝"
+        case .qrCode: "玄玉方阵码 · 悬停扫格"
+        case .textRedact: "密文玉遮印 · 悬停掩密"
+        case .minifyCode: "收括凝码印 · 悬停聚拢"
         case .sliders: "玉算调珠 · 悬停拨珠"
         case .layoutSplit: "双扉玉窗 · 悬停移扉"
         case .cloudSync: "祥云流转 · 悬停云升"
@@ -454,6 +787,12 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .warning: "悬钟玉警 · 悬停微震"
         case .errorCircle: "朱砂止印 · 悬停微颤"
         case .permissionKey: "玉钥启权 · 悬停转钥"
+        case .accessibility: "圆璧通达 · 悬停舒展"
+        case .reduceMotion: "敛波归静 · 悬停定心"
+        case .highContrast: "阴阳玉璧 · 悬停转明"
+        case .jadeMaterial: "八面琢玉 · 悬停流彩"
+        case .activityPulse: "灵脉玉波 · 悬停涌动"
+        case .returnFlight: "金弧归岛 · 悬停飞掠"
         case .globe: "浑仪玉球 · 悬停经纬旋"
         case .sunHorizon: "山岚旭日 · 悬停初升"
         case .bookmark: "朱玉流苏签 · 悬停垂穗"
@@ -470,10 +809,17 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .rectShape: "雕窗方框 · 悬停显点"
         case .ovalShape: "玉环椭镜 · 悬停倾光"
         case .arrowDiagonal: "飞羽玉矢 · 悬停疾飞"
+        case .lineStroke: "直尺玉墨线 · 悬停延线"
         case .pencil: "狼毫玉管笔 · 悬停运墨"
         case .stepBadge: "玉珠序号 · 悬停漾环"
         case .mosaic: "冰裂青瓷纹 · 悬停流光"
+        case .gaussianBlur: "水墨玉滴晕 · 悬停散晕"
+        case .solidRedact: "玄墨封条印 · 悬停压封"
+        case .eraser: "羊脂玉擦块 · 悬停轻拭"
+        case .spotlight: "玉镜聚光圆 · 悬停亮瞳"
+        case .loupeMagnifier: "光学玉放大镜 · 悬停增倍"
         case .highlighter: "朱砂蜜玉笔 · 悬停抹亮"
+        case .galleryFrame: "宋瓷画框轴 · 悬停展框"
         case .sticker: "雕玉花贴 · 悬停翘角"
         }
     }
@@ -483,32 +829,51 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     var semanticMaterial: JadeMaterial? {
         switch self {
         case .link, .image, .video, .cloudSync, .desktop, .globe, .eyedropper, .download,
-             .mail, .locateFile, .iconAtlas, .fileWord, .fileHTML, .fileImage, .fileVideo:
+             .mail, .locateFile, .iconAtlas, .fileWord, .fileHTML, .fileImage, .fileVideo,
+             .gaussianBlur, .loupeMagnifier, .imageStitch,
+             .copyRichFormat, .copyPath, .fileSize, .cameraLens, .accessibility,
+             .urlEncode, .urlDecode, .iconSlicer, .mediaTranscode, .clickRipple, .translateText:
             return .blueWater
         case .archive, .unarchive, .starFilled, .bolt, .sketchGem, .highlighter, .sunHorizon, .bell,
              .pause, .warning, .missingFile, .permissionKey, .queue, .lightbulbHint,
-             .filePresentation, .fileArchive:
+             .filePresentation, .fileArchive, .spotlight, .textRedact,
+             .revertOriginal, .clearRecent, .hourglass, .skipPrevious, .skipNext, .goldenWeft, .activityPulse,
+             .returnFlight, .highContrast, .timestampCron, .exifScrub, .videoTrim:
             return .amberHoney
-        case .palette, .music, .sticker, .designTokens, .fileAudio, .fileFont:
+        case .palette, .music, .sticker, .designTokens, .fileAudio, .fileFont,
+             .eraser, .subjectCutout, .pinOnScreen, .videoToGif:
             return .roseHibiscus
         case .code, .jsonBraces, .regexSparkles, .base64, .flask, .presets,
-             .fileJSON, .fileCode, .fileDatabase:
+             .fileJSON, .fileCode, .fileDatabase, .minifyCode,
+             .eyeSlash, .reduceMotion, .base64Decode, .jwtToken, .hashChecksum, .dataConvert, .clickThrough:
             return .lavenderViolet
-        case .bookmark, .pinFilled, .stop, .errorCircle, .filePDF:
+        case .bookmark, .pinFilled, .stop, .errorCircle, .filePDF,
+             .clearUnpinned, .locationPin, .pdfToImage, .screenRecord:
             return .cinnabarRed
         default:
             return nil
         }
     }
 
-    /// Maps legacy SF Symbol names to the Liquid-Glass Jade Dynamic Icon catalog.
-    static func fromLegacySymbol(_ symbol: String) -> JadeIconName {
+    /// Resolves either a canonical `JadeIconName.rawValue` or a legacy SF Symbol name,
+    /// returning `fallback` only when unknown.
+    static func resolve(_ identifier: String, fallback: JadeIconName = .plugins) -> JadeIconName {
+        if let direct = JadeIconName(rawValue: identifier) {
+            return direct
+        }
+        return fromLegacySymbolOptional(identifier) ?? fallback
+    }
+
+    /// Maps legacy SF Symbol names to `JadeIconName`,
+    /// returning `nil` when unrecognized so callers and tests can detect unmapped identifiers.
+    static func fromLegacySymbolOptional(_ symbol: String) -> JadeIconName? {
         switch symbol {
         case "infinity": .brand
         case "square.3.layers.3d": .desk
-        case "point.3.connected.trianglepath.dotted": .flow
-        case "document.on.clipboard", "clipboard", "list.clipboard": .clipboard
-        case "viewfinder": .capture
+        case "point.3.connected.trianglepath.dotted", "arrow.triangle.branch": .flow
+        case "document.on.clipboard", "doc.on.clipboard", "clipboard", "list.clipboard",
+             "clock.arrow.circlepath": .clipboard
+        case "viewfinder", "camera": .capture
         case "text.viewfinder": .ocr
         case "folder", "folder.fill": .files
         case "briefcase": .toolbox
@@ -522,8 +887,9 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case "arrow.up.arrow.down": .sortOrder
         case "square.grid.2x2": .grid
         case "list.bullet": .list
+        case "list.bullet.rectangle": .presets
         case "rectangle.split.3x1": .columns
-        case "document.on.document": .copy
+        case "document.on.document", "doc.on.doc": .copy
         case "folder.badge.plus": .moveFolder
         case "square.and.arrow.up": .export
         case "arrow.up.right", "arrow.up.right.square": .openExternal
@@ -533,7 +899,7 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case "star.fill": .starFilled
         case "trash": .trash
         case "ellipsis": .more
-        case "plus": .plus
+        case "plus", "plus.circle": .plus
         case "minus": .minus
         case "xmark", "xmark.circle", "xmark.circle.fill": .xmark
         case "checkmark": .check
@@ -565,13 +931,17 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case "chevron.left.forwardslash.chevron.right": .code
         case "link": .link
         case "doc", "doc.fill", "doc.text", "app.fill": .document
-        case "doc.zipper", "rectangle.compress.vertical": .archive
+        case "doc.zipper", "rectangle.compress.vertical", "archivebox": .archive
         case "lock.open", "arrow.down.app": .unarchive
         case "tag": .tag
         case "clock": .clock
+        case "calendar", "calendar.badge.clock": .calendar
+        case "note.text", "square.and.pencil", "sticky.note": .quickNote
         case "display": .desktop
-        case "arrow.down.to.line": .download
+        case "arrow.down.to.line", "square.and.arrow.down", "tray.and.arrow.down": .download
         case "music.note": .music
+        case "backward.end.fill", "backward.fill": .skipPrevious
+        case "forward.end.fill", "forward.fill": .skipNext
         case "book": .book
         case "paintpalette": .palette
         case "flask": .flask
@@ -591,9 +961,9 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case "command": .command
         case "bolt": .bolt
         case "slider.horizontal.3": .sliders
-        case "rectangle.split.2x1": .layoutSplit
+        case "rectangle.split.2x1", "macwindow": .layoutSplit
         case "icloud.and.arrow.up": .cloudSync
-        case "lock.shield": .shield
+        case "lock.shield", "lock": .shield
         case "info.circle": .info
         case "globe.asia.australia": .globe
         case "sun.and.horizon": .sunHorizon
@@ -602,12 +972,17 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case "cursorarrow": .cursor
         case "rectangle", "square.fill": .rectShape
         case "circle": .ovalShape
-        case "pencil": .pencil
+        case "pencil", "pencil.tip": .pencil
         case "1.circle": .stepBadge
         case "highlighter": .highlighter
         case "photo.badge.plus", "plus.app": .sticker
-        default: .desk
+        default: nil
         }
+    }
+
+    /// Maps legacy SF Symbol names (or canonical `JadeIconName` raw values) to the Liquid-Glass Jade Dynamic Icon catalog.
+    static func fromLegacySymbol(_ symbol: String) -> JadeIconName {
+        resolve(symbol, fallback: .desk)
     }
 
     /// Resolves a common file extension (with or without leading dot) to a dedicated
@@ -687,10 +1062,17 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
 
 extension EnvironmentValues {
     /// Propagates hover state from interactive parent buttons/rows/cards into nested `JadeIcon` instances
-    /// (matching Kubai's `trigger="parent"` interactive motion).
+    /// (parent-container interactive hover propagation).
     @Entry var jadeIconHovered: Bool = false
-    /// Deterministic animation progress override (`0.0` rest … `1.0` hover) for visual testing & atlases.
+    /// Deterministic animation progress override (`0.0` rest … `1.0` hover) for visual testing, atlases & Inspector scrubbing.
     @Entry var jadeIconPreviewProgress: CGFloat? = nil
+    /// Controls whether `jadeIconPreviewProgress` animates along `JadeIcon.enterCurve` / `retreatCurve` (`true` for Replay)
+    /// or tracks instantaneously (`false` during continuous slider scrubbing).
+    @Entry var jadeIconPreviewAnimated: Bool = true
+    /// Selects `JadeIcon.retreatCurve` (260 ms) instead of `enterCurve` (460 ms) during animated preview retreat playback.
+    @Entry var jadeIconPreviewRetreating: Bool = false
+    /// Optional optical diagnostics overlay (keylines, crosshair, content bounds) used by the Icon Inspector.
+    @Entry var jadeIconDiagnostics: JadeIconDiagnosticOptions = []
 }
 
 private struct JadeHoverTriggerModifier: ViewModifier {
@@ -704,7 +1086,7 @@ private struct JadeHoverTriggerModifier: ViewModifier {
 }
 
 extension View {
-    /// Broadcasts hover state to any descendant `JadeIcon` or `JadeGlyph` (Kubai-style parent trigger).
+    /// Broadcasts hover state to any descendant `JadeIcon` or `JadeGlyph` from an interactive parent container.
     func jadeHoverTrigger() -> some View {
         modifier(JadeHoverTriggerModifier())
     }
@@ -713,8 +1095,10 @@ extension View {
 // MARK: - Animated Liquid-Glass Jade Icon View
 
 /// Native SwiftUI animated icon view rendering any `JadeIconName` through the 3-layer
-/// Liquid-Glass × Jade engine with Kubai's 460 ms `cubic-bezier(0.22, 1, 0.36, 1)` motion curve.
+/// Liquid-Glass × Jade engine with a 460 ms `cubic-bezier(0.22, 1, 0.36, 1)` motion curve,
+/// smooth hover-out retreat (zero backwards rewind on cyclic icons), and tactile active/pulse feedback.
 struct JadeIcon: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -722,8 +1106,15 @@ struct JadeIcon: View {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.jadeIconHovered) private var parentHovered
     @Environment(\.jadeIconPreviewProgress) private var previewProgress
+    @Environment(\.jadeIconPreviewAnimated) private var previewAnimated
+    @Environment(\.jadeIconPreviewRetreating) private var previewRetreating
+    @Environment(\.jadeIconDiagnostics) private var diagnostics
 
     @State private var localHovered = false
+    @State private var cycleCount = 0
+    @State private var lastCycleTrigger: ContinuousClock.Instant? = nil
+    @State private var pulseCount = 0
+    @State private var animationResetToken = 0
 
     let name: JadeIconName
     var size: CGFloat = 18
@@ -733,6 +1124,72 @@ struct JadeIcon: View {
     var monochromeColor: Color? = nil
     var strokeScale: CGFloat = 1.0
     var active: Bool = false
+    var pulse: Int = 0
+
+    init(
+        name: JadeIconName,
+        size: CGFloat = 18,
+        style: JadeIconStyle = .duoJade,
+        material: JadeMaterial? = nil,
+        useSemanticMaterial: Bool = false,
+        monochromeColor: Color? = nil,
+        strokeScale: CGFloat = 1.0,
+        active: Bool = false,
+        pulse: Int = 0
+    ) {
+        self.name = name
+        self.size = size
+        self.style = style
+        self.material = material
+        self.useSemanticMaterial = useSemanticMaterial
+        self.monochromeColor = monochromeColor
+        self.strokeScale = strokeScale
+        self.active = active
+        self.pulse = pulse
+    }
+
+    private enum CanvasMode: Hashable {
+        case preview
+        case cyclic
+        case persistent
+    }
+
+    private struct CanvasIdentity: Hashable {
+        let name: JadeIconName
+        let mode: CanvasMode
+        let resetToken: Int
+    }
+
+    /// Signature 460 ms smooth ease-out enter timing curve (`cubic-bezier(0.22, 1, 0.36, 1)`).
+    static let enterCurve = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.46)
+    /// Backward-compatible alias for `enterCurve`.
+    static let motionCurve = enterCurve
+    /// Crisp 260 ms hover-out settle curve for persistent-end icons (`cubic-bezier(0.32, 0, 0.22, 1)`).
+    static let retreatCurve = Animation.timingCurve(0.32, 0.0, 0.22, 1.0, duration: 0.26)
+    /// Tactile 320 ms jade-seal compression-release curve for explicit `pulse` clicks.
+    static let pulseCurve = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.32)
+
+    /// Wraps a monotonic cyclic `progress` counter (`0 -> 1 -> 2 -> ...`) into `[0, 1)` so cyclic
+    /// icons settle seamlessly forward to rest on integer boundaries with zero backwards rewind.
+    nonisolated static func wrappedCyclicProgress(_ rawProgress: CGFloat) -> CGFloat {
+        guard rawProgress.isFinite else { return 0 }
+        let rem = rawProgress.truncatingRemainder(dividingBy: 1.0)
+        let normalized = rem < 0 ? rem + 1.0 : rem
+        if normalized < 1e-5 || normalized > 1.0 - 1e-5 {
+            return 0
+        }
+        return normalized
+    }
+
+    /// Evaluates tactile compression-release scale and subsurface caustic boost for a monotonic `pulsePhase`.
+    /// Integer boundaries (`0, 1, 2, ...`) map strictly to `(scale: 1.0, glowBoost: 0.0)`.
+    nonisolated static func pulseMetrics(for rawPhase: CGFloat) -> (scale: CGFloat, glowBoost: CGFloat) {
+        let f = wrappedCyclicProgress(rawPhase)
+        guard f > 0 else { return (scale: 1.0, glowBoost: 0.0) }
+        let scale = 1.0 - 0.07 * sin(2.0 * .pi * f) * (1.0 - f)
+        let glowBoost = 0.35 * sin(.pi * f)
+        return (scale: scale, glowBoost: max(0, glowBoost))
+    }
 
     private var flat: Bool {
         forceOpaqueFallback || reduceTransparency || contrast == .increased
@@ -744,26 +1201,111 @@ struct JadeIcon: View {
         return accentMaterial
     }
 
-    private var targetProgress: CGFloat {
-        if let previewProgress { return min(1, max(0, previewProgress)) }
-        return (localHovered || parentHovered || active) ? 1.0 : 0.0
+    private var isEngaged: Bool {
+        localHovered || parentHovered || active
     }
 
-    /// Kubai Icons' signature 460 ms smooth ease-out timing curve (reversible mid-flight).
-    private static let motionCurve = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.46)
+    private var canvasMode: CanvasMode {
+        if previewProgress != nil { return .preview }
+        return name.motionKind.returnsToRestAtEnd ? .cyclic : .persistent
+    }
+
+    private var canvasProgress: CGFloat {
+        switch canvasMode {
+        case .preview:
+            return min(1, max(0, previewProgress ?? 0))
+        case .cyclic:
+            return CGFloat(cycleCount)
+        case .persistent:
+            return isEngaged ? 1.0 : 0.0
+        }
+    }
+
+    private var targetActiveGlow: CGFloat {
+        active ? 1.0 : 0.0
+    }
+
+    private var progressAnimation: Animation? {
+        if reduceMotion { return nil }
+        switch canvasMode {
+        case .preview:
+            guard previewAnimated else { return nil }
+            return previewRetreating ? Self.retreatCurve : Self.enterCurve
+        case .cyclic:
+            return Self.enterCurve
+        case .persistent:
+            return isEngaged ? Self.enterCurve : Self.retreatCurve
+        }
+    }
+
+    private var activeAnimation: Animation? {
+        if reduceMotion { return nil }
+        return active ? Self.enterCurve : Self.retreatCurve
+    }
+
+    private var pulseAnimation: Animation? {
+        if reduceMotion { return nil }
+        return Self.pulseCurve
+    }
+
+    private func triggerCyclicMotion(debounced: Bool) {
+        guard canvasMode == .cyclic else { return }
+        let now = ContinuousClock.now
+        if debounced, let last = lastCycleTrigger, last.duration(to: now) < .milliseconds(220) {
+            return
+        }
+        lastCycleTrigger = now
+        cycleCount += 1
+    }
 
     var body: some View {
-        JadeAnimatedIconCanvas(
-            name: name,
-            progress: targetProgress,
-            style: style,
-            material: resolvedMaterial,
-            monochromeColor: monochromeColor,
-            flat: flat,
-            strokeScale: strokeScale
-        )
+        JadeAnimatableScalar(value: CGFloat(pulseCount)) { interpolatedPulse in
+            JadeAnimatableScalar(value: targetActiveGlow) { interpolatedActiveGlow in
+                JadeAnimatedIconCanvas(
+                    name: name,
+                    progress: canvasProgress,
+                    activeGlow: interpolatedActiveGlow,
+                    pulsePhase: interpolatedPulse,
+                    wrapsCyclicProgress: canvasMode == .cyclic,
+                    style: style,
+                    material: resolvedMaterial,
+                    monochromeColor: monochromeColor,
+                    flat: flat,
+                    strokeScale: strokeScale,
+                    colorScheme: colorScheme,
+                    diagnostics: diagnostics
+                )
+                .id(CanvasIdentity(name: name, mode: canvasMode, resetToken: animationResetToken))
+                .animation(progressAnimation, value: canvasProgress)
+            }
+            .animation(activeAnimation, value: targetActiveGlow)
+        }
+        .animation(pulseAnimation, value: pulseCount)
         .frame(width: size, height: size)
-        .animation(reduceMotion ? nil : Self.motionCurve, value: targetProgress)
+        .onChange(of: isEngaged) { oldValue, newValue in
+            if !oldValue && newValue && !active {
+                triggerCyclicMotion(debounced: true)
+            }
+        }
+        .onChange(of: active) { oldValue, newValue in
+            if !oldValue && newValue {
+                triggerCyclicMotion(debounced: false)
+            }
+        }
+        .onChange(of: pulse) { oldValue, newValue in
+            guard oldValue != newValue else { return }
+            pulseCount += 1
+            triggerCyclicMotion(debounced: false)
+        }
+        .onChange(of: name) { _, _ in
+            cycleCount = 0
+            lastCycleTrigger = nil
+        }
+        .onChange(of: previewAnimated) { oldValue, newValue in
+            if oldValue && !newValue && previewProgress != nil {
+                animationResetToken += 1
+            }
+        }
         .onHover { hovering in
             localHovered = hovering
         }
@@ -771,16 +1313,37 @@ struct JadeIcon: View {
     }
 }
 
+/// Independent single-scalar `Animatable` wrapper so `pulse` (320 ms), `active` luminescence,
+/// and hover/retreat `progress` (460 ms / 260 ms) each keep their own SwiftUI timing curve.
+private struct JadeAnimatableScalar<Content: View>: View, Animatable {
+    nonisolated var value: CGFloat
+    let content: (CGFloat) -> Content
+
+    nonisolated var animatableData: CGFloat {
+        get { value }
+        set { value = newValue }
+    }
+
+    var body: some View {
+        content(value)
+    }
+}
+
 /// SwiftUI `Animatable` wrapper driving smooth per-frame vector interpolation on Metal
-/// ONLY during the 460 ms active transition (0% idle CPU when at rest).
+/// ONLY during active hover/retreat transitions (0% idle CPU when at rest).
 private struct JadeAnimatedIconCanvas: View, Animatable {
     let name: JadeIconName
     nonisolated var progress: CGFloat
+    let activeGlow: CGFloat
+    let pulsePhase: CGFloat
+    let wrapsCyclicProgress: Bool
     let style: JadeIconStyle
     let material: JadeMaterial
     let monochromeColor: Color?
     let flat: Bool
     let strokeScale: CGFloat
+    let colorScheme: ColorScheme
+    let diagnostics: JadeIconDiagnosticOptions
 
     nonisolated var animatableData: CGFloat {
         get { progress }
@@ -788,7 +1351,12 @@ private struct JadeAnimatedIconCanvas: View, Animatable {
     }
 
     var body: some View {
-        let scene = JadeIconScene.forIcon(name, progress: progress)
+        let resolvedProgress = wrapsCyclicProgress
+            ? JadeIcon.wrappedCyclicProgress(progress)
+            : min(1, max(0, progress))
+        let pulse = JadeIcon.pulseMetrics(for: pulsePhase)
+        let activeIntensity = min(1.0, max(0.0, activeGlow + pulse.glowBoost))
+        let scene = JadeIconScene.forIcon(name, progress: resolvedProgress)
         Canvas { context, canvasSize in
             var ctx = context
             JadeIconRenderer.render(
@@ -799,8 +1367,20 @@ private struct JadeAnimatedIconCanvas: View, Animatable {
                 material: material,
                 monochromeColor: monochromeColor,
                 flat: flat,
-                strokeScale: strokeScale
+                strokeScale: strokeScale,
+                colorScheme: colorScheme,
+                activeIntensity: activeIntensity
             )
+            if !diagnostics.isEmpty {
+                JadeIconRenderer.renderDiagnostics(
+                    scene: scene,
+                    in: &ctx,
+                    size: canvasSize,
+                    options: diagnostics,
+                    colorScheme: colorScheme
+                )
+            }
         }
+        .scaleEffect(pulse.scale)
     }
 }

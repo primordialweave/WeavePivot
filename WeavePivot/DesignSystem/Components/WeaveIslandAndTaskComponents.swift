@@ -11,7 +11,6 @@ public struct IslandActionTile: View {
 
     private let title: String
     private let systemIcon: WeaveSystemIcon?
-    private let featureIcon: WeaveFeatureIcon?
     private let jadeIconOverride: JadeIconName?
     private let shortcutHint: String?
     private let badgeText: String?
@@ -20,14 +19,12 @@ public struct IslandActionTile: View {
     public init(
         title: String,
         systemIcon: WeaveSystemIcon? = nil,
-        featureIcon: WeaveFeatureIcon? = nil,
         shortcutHint: String? = nil,
         badgeText: String? = nil,
         action: @escaping @MainActor () -> Void
     ) {
         self.title = title
         self.systemIcon = systemIcon
-        self.featureIcon = featureIcon
         self.jadeIconOverride = nil
         self.shortcutHint = shortcutHint
         self.badgeText = badgeText
@@ -43,7 +40,6 @@ public struct IslandActionTile: View {
     ) {
         self.title = title
         self.systemIcon = nil
-        self.featureIcon = nil
         self.jadeIconOverride = jadeIcon
         self.shortcutHint = shortcutHint
         self.badgeText = badgeText
@@ -52,68 +48,68 @@ public struct IslandActionTile: View {
 
     private var resolvedJadeIcon: JadeIconName {
         if let jadeIconOverride { return jadeIconOverride }
-        if let featureIcon { return featureIcon.jadeIcon }
         if let systemIcon { return systemIcon.jadeIcon }
         return .brand
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        let accentSpec = accentMaterial.spec
+        let optics = IslandAccentOptics.resolve(for: accentMaterial)
         let sublabel = badgeText ?? shortcutHint
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 5) {
                     JadeIcon(
                         name: resolvedJadeIcon,
-                        size: 16,
+                        size: 13.5,
                         style: .duoJade,
                         material: accentMaterial,
                         active: isHovering
                     )
-                    .frame(width: 28, height: 28)
+                    .frame(width: 22, height: 22)
                     .background(
-                        accentSpec.body.opacity(isHovering ? 0.24 : 0.14),
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        LinearGradient(
+                            colors: [
+                                optics.crown.opacity(isHovering ? 0.30 : 0.18),
+                                optics.body.opacity(isHovering ? 0.18 : 0.09)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(accentSpec.crown.opacity(isHovering ? 0.45 : 0.18), lineWidth: 0.75)
+                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                            .strokeBorder(optics.crown.opacity(isHovering ? 0.56 : 0.22), lineWidth: 0.7)
                     )
+                    .offset(y: isHovering && !reduceMotion ? -1.2 : 0)
 
                     Spacer(minLength: 0)
 
                     if let sublabel, !sublabel.isEmpty {
                         Text(sublabel)
-                            .font(.system(size: 10, weight: .medium).monospacedDigit())
-                            .foregroundStyle(Color.white.opacity(0.56))
+                            .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(isHovering ? optics.crown.opacity(0.92) : Color.white.opacity(0.56))
+                            .contentTransition(.numericText())
                             .lineLimit(1)
                     }
                 }
 
                 Text(title)
-                    .font(WeaveTypography.compactLabel.font.weight(.semibold))
-                    .foregroundStyle(Color.white.opacity(0.94))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(isHovering ? 0.98 : 0.92))
                     .lineLimit(1)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
-            .background(
-                shape.fill(
-                    isHovering
-                        ? accentSpec.body.opacity(0.18)
-                        : Color.white.opacity(0.06)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+            .background {
+                IslandObsidianSlotBackground(
+                    cornerRadius: 11,
+                    accentColor: optics.body,
+                    accentHighlight: optics.crown,
+                    isHighlighted: isHovering
                 )
-            )
-            .overlay(
-                shape.strokeBorder(
-                    isHovering
-                        ? accentSpec.crown.opacity(0.55)
-                        : Color.white.opacity(0.10),
-                    lineWidth: 1
-                )
-            )
+            }
         }
         .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.96))
         .focusEffectDisabled()
@@ -122,7 +118,7 @@ public struct IslandActionTile: View {
             if reduceMotion {
                 isHovering = hovering
             } else {
-                withAnimation(.easeOut(duration: 0.14)) {
+                withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
                     isHovering = hovering
                 }
             }
@@ -301,7 +297,7 @@ public struct TaskProgressRow: View {
                         JadeButton(cancelTitle, variant: .quiet, action: onCancel)
                     }
                     if model.showsRetryButton, let onRetry {
-                        JadeButton(retryTitle, systemIcon: .flowRepeat, variant: .secondary, action: onRetry)
+                        JadeButton(retryTitle, jadeIcon: .refresh, variant: .secondary, action: onRetry)
                     }
                 }
             }

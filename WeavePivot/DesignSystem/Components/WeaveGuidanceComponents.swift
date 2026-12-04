@@ -10,7 +10,6 @@ public struct EmptyStateView: View {
 
     private let title: String
     private let subtitle: String
-    private let featureIcon: WeaveFeatureIcon?
     private let systemIcon: WeaveSystemIcon?
     private let jadeIconOverride: JadeIconName?
     private let backdropAssetName: String?
@@ -20,7 +19,6 @@ public struct EmptyStateView: View {
     public init(
         title: String,
         subtitle: String,
-        featureIcon: WeaveFeatureIcon? = nil,
         systemIcon: WeaveSystemIcon? = nil,
         backdropAssetName: String? = nil,
         actionTitle: String? = nil,
@@ -28,7 +26,6 @@ public struct EmptyStateView: View {
     ) {
         self.title = title
         self.subtitle = subtitle
-        self.featureIcon = featureIcon
         self.systemIcon = systemIcon
         self.jadeIconOverride = nil
         self.backdropAssetName = backdropAssetName
@@ -46,7 +43,6 @@ public struct EmptyStateView: View {
     ) {
         self.title = title
         self.subtitle = subtitle
-        self.featureIcon = nil
         self.systemIcon = nil
         self.jadeIconOverride = jadeIcon
         self.backdropAssetName = backdropAssetName
@@ -55,7 +51,7 @@ public struct EmptyStateView: View {
     }
 
     private var resolvedJadeIcon: JadeIconName {
-        jadeIconOverride ?? featureIcon?.jadeIcon ?? systemIcon?.jadeIcon ?? .desk
+        jadeIconOverride ?? systemIcon?.jadeIcon ?? .desk
     }
 
     public var body: some View {
@@ -360,7 +356,7 @@ public struct ConfirmSheet: View {
                 } else {
                     JadeButton(model.cancelTitle, variant: .secondary, action: onCancel)
                 }
-                JadeButton(model.confirmTitle, systemIcon: .clipboardClear, variant: .destructive, action: onConfirm)
+                JadeButton(model.confirmTitle, jadeIcon: .trash, variant: .destructive, action: onConfirm)
             }
             .padding(.top, 4)
         }

@@ -91,22 +91,4 @@ final class DesignSystemBridgeAndIconsTests: XCTestCase {
         )
         XCTAssertEqual(secondaryHit, "circle")
     }
-
-    func testAllEightFeatureIconsResolveSafelyWithFallback() {
-        XCTAssertEqual(WeaveFeatureIcon.allCases.count, 8)
-        XCTAssertEqual(Set(WeaveFeatureIcon.allCases.map(\.assetName)).count, 8)
-
-        for icon in WeaveFeatureIcon.allCases {
-            XCTAssertTrue(icon.assetName.hasPrefix("wp-icon-"), icon.assetName)
-            XCTAssertTrue(
-                WeaveIcons.systemSymbolExists(icon.fallbackSystemName),
-                "Feature fallback symbol missing: \(icon.rawValue) -> \(icon.fallbackSystemName)"
-            )
-            // Even without Assets.xcassets bundled, featureNSImage resolves cleanly to a template image.
-            let image = WeaveIcons.featureNSImage(icon, bundle: .main, accessibilityDescription: icon.rawValue)
-            XCTAssertNotNil(image, icon.rawValue)
-            XCTAssertEqual(image?.isTemplate, true, icon.rawValue)
-            _ = WeaveIcons.feature(icon)
-        }
-    }
 }

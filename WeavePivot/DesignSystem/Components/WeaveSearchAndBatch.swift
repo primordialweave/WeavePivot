@@ -133,13 +133,14 @@ public struct WeaveSearchField: View {
 
     private var standardCapsule: some View {
         HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-            WeaveIcons.system(.clipboardSearch)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(
-                    darkObsidian
-                        ? Color.white.opacity(isCurrentlyFocused ? 0.92 : 0.62)
-                        : (isCurrentlyFocused ? Color.primary : Color.secondary)
-                )
+            JadeIcon(
+                name: .search,
+                size: 13.5,
+                style: .engraved,
+                monochromeColor: darkObsidian
+                    ? Color.white.opacity(isCurrentlyFocused ? 0.92 : 0.62)
+                    : (isCurrentlyFocused ? Color.primary : Color.secondary)
+            )
 
             editor
 
@@ -226,6 +227,7 @@ public struct BatchActionItem: Identifiable, Sendable {
     public let id: String
     public let title: String
     public let systemIcon: WeaveSystemIcon
+    let jadeIcon: JadeIconName
     public let variant: JadeButton.Variant
     public let isEnabled: Bool
     public let action: @MainActor () -> Void
@@ -241,6 +243,24 @@ public struct BatchActionItem: Identifiable, Sendable {
         self.id = id
         self.title = title
         self.systemIcon = systemIcon
+        self.jadeIcon = systemIcon.jadeIcon
+        self.variant = variant
+        self.isEnabled = isEnabled
+        self.action = action
+    }
+
+    init(
+        id: String,
+        title: String,
+        jadeIcon: JadeIconName,
+        variant: JadeButton.Variant = .secondary,
+        isEnabled: Bool = true,
+        action: @escaping @MainActor () -> Void
+    ) {
+        self.id = id
+        self.title = title
+        self.systemIcon = .clipboardCopy
+        self.jadeIcon = jadeIcon
         self.variant = variant
         self.isEnabled = isEnabled
         self.action = action
@@ -313,7 +333,7 @@ public struct BatchActionBar: View {
                     HStack(spacing: 8) {
                         selectionLabel
                         ForEach(actions) { item in
-                            JadePill(item.title, icon: item.systemIcon.jadeIcon, emphasis: .regular, height: 30,
+                            JadePill(item.title, icon: item.jadeIcon, emphasis: .regular, height: 30,
                                      horizontalPadding: 10, action: item.action)
                                 .disabled(!item.isEnabled)
                         }
@@ -328,7 +348,7 @@ public struct BatchActionBar: View {
                         selectionLabel
                         Spacer(minLength: 4)
                         if let primary = actions.first {
-                            JadeIconButton(icon: primary.systemIcon.jadeIcon, title: primary.title,
+                            JadeIconButton(icon: primary.jadeIcon, title: primary.title,
                                            size: 30, standAlone: false, action: primary.action)
                                 .disabled(!primary.isEnabled)
                                 .accessibilityIdentifier("batchAction.primary." + primary.id)
@@ -368,7 +388,7 @@ public struct BatchActionBar: View {
                     ForEach(actions) { item in
                         JadeButton(
                             item.title,
-                            systemIcon: item.systemIcon,
+                            jadeIcon: item.jadeIcon,
                             variant: item.variant,
                             surfaceStyle: .solid,
                             action: item.action
@@ -400,7 +420,7 @@ public struct BatchActionBar: View {
             JadeMenuEntry.item(
                 item.title,
                 id: "batch.\(item.id)",
-                icon: item.systemIcon.jadeIcon,
+                icon: item.jadeIcon,
                 role: item.variant == .destructive ? .destructive : .standard,
                 enabled: item.isEnabled,
                 action: item.action

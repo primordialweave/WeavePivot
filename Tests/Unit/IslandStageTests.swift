@@ -499,30 +499,46 @@ final class IslandStageTests: XCTestCase {
         }
         let bitmap = NSBitmapImageRep(cgImage: cgImage)
         // Sample directly below the physical 32 pt notch bottom edge (y = 33.5 pt -> pixel y = 67 at 2x),
-        // where the outward-offset gold rim must be clearly visible (warm gold R > B, non-zero alpha).
+        // where the outward-offset gold rim must be clearly visible (warm gold R > B, strong alpha).
         let centerX = Int(notchRect.midX * 2.0)
         var maxGoldAlpha: CGFloat = 0
         var sawWarmGold = false
         for py in 64...71 {
             guard let color = bitmap.colorAt(x: centerX, y: py)?.usingColorSpace(.sRGB) else { continue }
             maxGoldAlpha = max(maxGoldAlpha, color.alphaComponent)
-            if color.alphaComponent > 0.35 && color.redComponent > color.blueComponent + 0.15 {
+            if color.alphaComponent > 0.80 && color.redComponent > color.blueComponent + 0.25 {
                 sawWarmGold = true
             }
         }
-        XCTAssertGreaterThan(maxGoldAlpha, 0.35, "Expected visible gold rim pixels outside the 32 pt physical notch bottom edge")
-        XCTAssertTrue(sawWarmGold, "Expected warm gold tint along the outward dormant rim")
+        XCTAssertGreaterThan(maxGoldAlpha, 0.80, "Expected strong visible gold rim pixels outside the 32 pt physical notch bottom edge")
+        XCTAssertTrue(sawWarmGold, "Expected rich warm gold tint along the outward dormant rim")
 
-        // Also sample along the left vertical outer edge outside the 185 pt physical cutout (x = 200 pt -> px = 400).
-        let leftEdgeY = Int(16.0 * 2.0)
+        // Sample along BOTH left (x = 200 pt -> px = 400) and right (x = 388 pt -> px = 776) vertical outer edges
+        // outside the 185 pt physical cutout; sides must maintain high burnished-gold opacity (not crushed to 0.42).
+        let sideEdgeY = Int(16.0 * 2.0)
+        var maxLeftAlpha: CGFloat = 0
         var sawLeftRim = false
         for px in 397...403 {
-            guard let color = bitmap.colorAt(x: px, y: leftEdgeY)?.usingColorSpace(.sRGB) else { continue }
-            if color.alphaComponent > 0.30 && color.redComponent > color.blueComponent + 0.12 {
+            guard let color = bitmap.colorAt(x: px, y: sideEdgeY)?.usingColorSpace(.sRGB) else { continue }
+            maxLeftAlpha = max(maxLeftAlpha, color.alphaComponent)
+            if color.alphaComponent > 0.75 && color.redComponent > color.blueComponent + 0.30 {
                 sawLeftRim = true
             }
         }
-        XCTAssertTrue(sawLeftRim, "Expected visible gold rim pixels along the left side outside the physical notch cutout")
+        XCTAssertGreaterThan(maxLeftAlpha, 0.75, "Expected high-visibility gold rim opacity along the left vertical notch edge")
+        XCTAssertTrue(sawLeftRim, "Expected rich burnished gold along the left vertical notch edge")
+
+        var maxRightAlpha: CGFloat = 0
+        var sawRightRim = false
+        for px in 773...779 {
+            guard let color = bitmap.colorAt(x: px, y: sideEdgeY)?.usingColorSpace(.sRGB) else { continue }
+            maxRightAlpha = max(maxRightAlpha, color.alphaComponent)
+            if color.alphaComponent > 0.75 && color.redComponent > color.blueComponent + 0.30 {
+                sawRightRim = true
+            }
+        }
+        XCTAssertGreaterThan(maxRightAlpha, 0.75, "Expected high-visibility gold rim opacity along the right vertical notch edge")
+        XCTAssertTrue(sawRightRim, "Expected rich burnished gold along the right vertical notch edge")
 
         // Verify the top notch hardware seam (y = 0 pt -> pixel y = 0) stays strictly black without gold leak.
         if let seamColor = bitmap.colorAt(x: centerX, y: 0)?.usingColorSpace(.sRGB) {
@@ -530,6 +546,62 @@ final class IslandStageTests: XCTestCase {
             XCTAssertLessThan(seamColor.greenComponent, 0.05)
             XCTAssertLessThan(seamColor.blueComponent, 0.05)
         }
+
+        // Verify static dormant gold rim (shimmer = 0) maintains clear chromatic & luminance contrast
+        // against a pure white (#FFFFFF) maximized window / light menu bar on bottom, left, and right edges.
+        let whiteBackdropView = ZStack(alignment: .topLeading) {
+            Color.white
+            IslandObsidianSurface(
+                shape: shape,
+                bloomAmount: 0,
+                safeAreaTop: 32,
+                canvasHeight: 310,
+                showSheen: false,
+                showDormantGoldRim: true,
+                goldShimmerPhase: 0.5,
+                goldShimmerIntensity: 0.0,
+                reduceMotion: false,
+                reduceTransparency: false
+            )
+        }
+        .frame(width: 588, height: 310, alignment: .topLeading)
+        let whiteRenderer = ImageRenderer(content: whiteBackdropView)
+        whiteRenderer.scale = 2.0
+        guard let whiteCG = whiteRenderer.cgImage else {
+            XCTFail("Expected ImageRenderer to render white-backdrop IslandObsidianSurface")
+            return
+        }
+        let whiteBitmap = NSBitmapImageRep(cgImage: whiteCG)
+        let relativeLuminance: (NSColor) -> CGFloat = { c in
+            0.2126 * pow(c.redComponent, 2.2) + 0.7152 * pow(c.greenComponent, 2.2) + 0.0722 * pow(c.blueComponent, 2.2)
+        }
+
+        var sawBottomWhiteContrast = false
+        for py in 65...70 {
+            guard let color = whiteBitmap.colorAt(x: centerX, y: py)?.usingColorSpace(.sRGB) else { continue }
+            if color.redComponent - color.blueComponent > 0.35 && relativeLuminance(color) < 0.55 {
+                sawBottomWhiteContrast = true
+            }
+        }
+        XCTAssertTrue(sawBottomWhiteContrast, "Expected dormant bottom gold rim to remain clearly visible over a white window")
+
+        var sawLeftWhiteContrast = false
+        for px in 398...402 {
+            guard let color = whiteBitmap.colorAt(x: px, y: sideEdgeY)?.usingColorSpace(.sRGB) else { continue }
+            if color.redComponent - color.blueComponent > 0.35 && relativeLuminance(color) < 0.45 {
+                sawLeftWhiteContrast = true
+            }
+        }
+        XCTAssertTrue(sawLeftWhiteContrast, "Expected left vertical gold rim to maintain strong contrast over a light menu bar / white window")
+
+        var sawRightWhiteContrast = false
+        for px in 774...778 {
+            guard let color = whiteBitmap.colorAt(x: px, y: sideEdgeY)?.usingColorSpace(.sRGB) else { continue }
+            if color.redComponent - color.blueComponent > 0.35 && relativeLuminance(color) < 0.45 {
+                sawRightWhiteContrast = true
+            }
+        }
+        XCTAssertTrue(sawRightWhiteContrast, "Expected right vertical gold rim to maintain strong contrast over a light menu bar / white window")
 
         // Verify flat / reduceTransparency mode renders a crisp opaque rim without clipping.
         let flatView = IslandObsidianSurface(
@@ -555,7 +627,7 @@ final class IslandStageTests: XCTestCase {
         var sawFlatGold = false
         for py in 65...70 {
             guard let color = flatBitmap.colorAt(x: centerX, y: py)?.usingColorSpace(.sRGB) else { continue }
-            if color.alphaComponent > 0.60 && color.redComponent > color.blueComponent + 0.15 {
+            if color.alphaComponent > 0.85 && color.redComponent > color.blueComponent + 0.35 {
                 sawFlatGold = true
             }
         }
@@ -1511,7 +1583,8 @@ final class IslandStageTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(openPath.boundingRect.minY, 1.49)
         XCTAssertEqual(openPath.boundingRect.maxY, 32, accuracy: 0.5)
 
-        // ISL-MT-23: Verify GPU CoreAnimation rim view updates and stops cleanly with zero timers.
+        // ISL-MT-23: Verify GPU CoreAnimation rim view updates across normal, flat, high-contrast,
+        // and reduceMotion states and stops cleanly with zero timers.
         let rimView = DormantGoldRimNSView(frame: NSRect(x: 0, y: 0, width: 220, height: 42))
         rimView.update(
             shape: shape,
@@ -1522,6 +1595,22 @@ final class IslandStageTests: XCTestCase {
             increasedContrast: false
         )
         XCTAssertNil(rimView.hitTest(NSPoint(x: 110, y: 20)))
+        rimView.update(
+            shape: shape,
+            ambientActive: false,
+            pulseToken: 2,
+            reduceMotion: false,
+            flat: true,
+            increasedContrast: true
+        )
+        rimView.update(
+            shape: shape,
+            ambientActive: true,
+            pulseToken: 3,
+            reduceMotion: true,
+            flat: false,
+            increasedContrast: false
+        )
         rimView.stopAnimations()
     }
 
@@ -1767,5 +1856,2073 @@ final class IslandStageTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(700))
         XCTAssertFalse(host.copiedIDs.contains(item.id))
         XCTAssertNil(host.copiedFeedbackByID[item.id])
+    }
+
+    private struct SilentTestHaptics: WeaveHapticsPerforming {
+        @MainActor func perform(_ kind: WeaveHapticKind, reduceMotion: Bool) {}
+    }
+
+    @MainActor
+    func testWeftRetainsKeyForImmediateUndoAfterTakingDownLastCardAndReleasesOnExit() throws {
+        let host = WeaveWeftHost(haptics: SilentTestHaptics())
+        let item = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Last Card Undo Fixture"),
+            contentFingerprint: "mt17-last-card"
+        )
+        host.updateAssets([item])
+        host.reveal(openSearch: false, ignoreFullScreenCheck: true)
+        let beforeWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
+        host.install(liveMonitoring: true)
+        defer { host.shutDown() }
+
+        let panel = try XCTUnwrap(NSApp.windows.first {
+            !beforeWindows.contains(ObjectIdentifier($0)) && String(describing: type(of: $0)).contains("WeaveWeftPanel")
+        })
+        panel.setFrame(CGRect(x: -9000, y: -9000, width: 1440, height: 208), display: false)
+        host.updateCardHitRects([item.id: CGRect(x: 640, y: 20, width: 160, height: 120)])
+
+        // 1. Blank area releases keyboard and stays click-through.
+        let blankPoint = CGPoint(x: panel.frame.minX + 1400, y: panel.frame.maxY - 75)
+        host.handlePointerSample(location: blankPoint, insideIslandZone: true)
+        XCTAssertFalse(panel.canBecomeKey)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+
+        // 2. Hovering card acquires non-activating key eligibility.
+        let cardPoint = CGPoint(x: panel.frame.minX + 720, y: panel.frame.maxY - 75)
+        host.handlePointerSample(location: cardPoint, insideIslandZone: true)
+        XCTAssertEqual(host.hoveredAssetID, item.id)
+        XCTAssertTrue(panel.canBecomeKey)
+        XCTAssertFalse(panel.ignoresMouseEvents)
+
+        // 3. Taking down the last card keeps panel key-eligible for an immediate `⌘Z` even across 60 Hz pointer polls (`MT-17`).
+        host.takeDown(item)
+        XCTAssertTrue(host.displayedItems.isEmpty)
+        XCTAssertNil(host.hoveredAssetID)
+        XCTAssertTrue(panel.canBecomeKey)
+
+        host.handlePointerSample(location: cardPoint, insideIslandZone: true)
+        XCTAssertTrue(panel.canBecomeKey)
+
+        // 4. Immediate `⌘Z` restores the card and clears pending-undo key hold once stack empties.
+        let cmdZ = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: .command,
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: panel.windowNumber,
+            context: nil,
+            characters: "z",
+            charactersIgnoringModifiers: "z",
+            isARepeat: false,
+            keyCode: 6
+        ))
+        panel.keyDown(with: cmdZ)
+        XCTAssertEqual(host.displayedItems.map(\.id), [item.id])
+        XCTAssertFalse(panel.canBecomeKey)
+
+        // 5. Taking down again and moving pointer below the Weft band releases keyboard immediately.
+        host.takeDown(item)
+        XCTAssertTrue(panel.canBecomeKey)
+        let outsideBelow = CGPoint(x: panel.frame.minX + 720, y: panel.frame.minY - 120)
+        host.handlePointerSample(location: outsideBelow, insideIslandZone: false)
+        XCTAssertFalse(panel.canBecomeKey)
+    }
+
+    @MainActor
+    func testMistShieldClearsPreExistingWeftSearchQuery() {
+        let weftHost = WeaveWeftHost(haptics: SilentTestHaptics())
+        let item = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Confidential Query Target"),
+            contentFingerprint: "mt21-weft-query"
+        )
+        weftHost.updateAssets([item])
+        weftHost.reveal(openSearch: true, ignoreFullScreenCheck: true)
+        weftHost.searchQuery = "Confidential"
+        XCTAssertEqual(weftHost.displayedItems.count, 1)
+
+        weftHost.setMistEnabled(true)
+        XCTAssertTrue(weftHost.mistEnabled)
+        XCTAssertEqual(weftHost.searchQuery, "")
+    }
+
+    @MainActor
+    func testOpenWeftAcceptsExternalFileDragWithoutDismissingOnFocusLoss() throws {
+        @MainActor final class DragProbeBox {
+            var active = false
+        }
+        let dragProbe = DragProbeBox()
+        let weftHost = WeaveWeftHost(haptics: SilentTestHaptics())
+        weftHost.externalFileDragProbe = { dragProbe.active }
+        weftHost.reveal(openSearch: true, ignoreFullScreenCheck: true)
+        let beforeWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
+        weftHost.install(liveMonitoring: true)
+        defer { weftHost.shutDown() }
+
+        let panel = try XCTUnwrap(NSApp.windows.first {
+            !beforeWindows.contains(ObjectIdentifier($0)) && String(describing: type(of: $0)).contains("WeaveWeftPanel")
+        })
+        panel.setFrame(CGRect(x: -9000, y: -9000, width: 1440, height: 256), display: false)
+
+        let emptyCordPoint = CGPoint(x: panel.frame.minX + 300, y: panel.frame.maxY - 80)
+        weftHost.handlePointerSample(location: emptyCordPoint, insideIslandZone: false)
+        XCTAssertTrue(panel.ignoresMouseEvents, "Blank Weft cord must remain click-through outside external file drags")
+
+        dragProbe.active = true
+        weftHost.handlePointerSample(location: emptyCordPoint, insideIslandZone: false)
+        XCTAssertFalse(panel.ignoresMouseEvents, "Open Weft must accept mouse/drop delivery during external .fileURL drags")
+        XCTAssertTrue(weftHost.isRevealed)
+
+        // Focus shift during an active external file drag must not dismiss search-revealed Weft (`MT-18`).
+        if let weftPanel = panel as? WeaveWeftPanel {
+            weftPanel.onKeyFocusLost?()
+        }
+        XCTAssertTrue(weftHost.isRevealed)
+    }
+
+    @MainActor
+    func testWeftAndIslandRetainedSearchKeepInstantHitsDuringDebounceAndInvertShiftFormat() async throws {
+        let weftHost = WeaveWeftHost(haptics: SilentTestHaptics())
+        let richData = Data("<b>Styled</b>".utf8)
+        let recent = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "html"),
+            plainText: "Recent alpha match",
+            contentFingerprint: "weft-instant-recent",
+            byteCount: Int64(richData.count)
+        )
+        let archived = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Archived alpha match"),
+            contentFingerprint: "weft-instant-archived"
+        )
+        weftHost.updateAssets([recent])
+        weftHost.onSearchRetainedAssets = { query, _ in
+            query.lowercased().contains("alpha") ? [recent, archived] : []
+        }
+        weftHost.reveal(openSearch: true, ignoreFullScreenCheck: true)
+        weftHost.searchQuery = "alpha"
+
+        // Immediately (before the 150ms retained-search debounce completes), the fast in-memory match stays visible.
+        XCTAssertEqual(weftHost.displayedItems.map(\.id), [recent.id])
+
+        // After debounce completes, the older retained archive match is merged in smoothly.
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(Set(weftHost.displayedItems.map(\.id)), Set([recent.id, archived.id]))
+
+        // When default format is Plain Text, Shift shortcut inverts to copy Original Format (`plainTextOnly == false`).
+        var settings = UserSettings.defaults
+        settings.clipboardPrefersPlainText = true
+        weftHost.applySettings(settings)
+        var capturedFlags: [Bool] = []
+        weftHost.onCopyAsset = { _, plainTextOnly, _ in
+            capturedFlags.append(plainTextOnly)
+            return .copiedOnly
+        }
+        weftHost.searchQuery = ""
+        weftHost.updateAssets([recent])
+        XCTAssertTrue(weftHost.performShortcut(rank: 1, plainTextOnly: false))
+        XCTAssertTrue(weftHost.performShortcut(rank: 1, plainTextOnly: true))
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertEqual(capturedFlags, [true, false])
+    }
+
+    func testDetachedCapsuleTrailingPositionAndFlatWeftGeometry() throws {
+        // 1. Notchless display supports centered vs trailing detached capsule while staying in screen bounds.
+        let external = externalScreen()
+        let centered = try XCTUnwrap(
+            IslandLayoutEngine.layout(state: .dormant, on: external, detachedPosition: .center)
+        )
+        let trailing = try XCTUnwrap(
+            IslandLayoutEngine.layout(state: .dormant, on: external, detachedPosition: .trailing)
+        )
+        XCTAssertEqual(centered.mode, .detachedCapsule)
+        XCTAssertEqual(trailing.mode, .detachedCapsule)
+        XCTAssertGreaterThan(trailing.islandScreenRect.midX, centered.islandScreenRect.midX + 400)
+        XCTAssertLessThanOrEqual(trailing.islandScreenRect.maxX, external.screenFrame.maxX)
+        XCTAssertGreaterThanOrEqual(trailing.islandScreenRect.minX, external.screenFrame.minX)
+
+        let trailingExpanded = try XCTUnwrap(
+            IslandLayoutEngine.layout(state: .expanded, on: external, detachedPosition: .trailing)
+        )
+        XCTAssertLessThanOrEqual(trailingExpanded.islandScreenRect.maxX, external.screenFrame.maxX)
+        XCTAssertGreaterThanOrEqual(trailingExpanded.islandScreenRect.minX, external.screenFrame.minX)
+
+        // 2. Physical notched display ignores trailing preference and remains fused to camera cutout.
+        let notch = notchedScreen()
+        let notchCenter = try XCTUnwrap(
+            IslandLayoutEngine.layout(state: .dormant, on: notch, detachedPosition: .center)
+        )
+        let notchTrailing = try XCTUnwrap(
+            IslandLayoutEngine.layout(state: .dormant, on: notch, detachedPosition: .trailing)
+        )
+        XCTAssertEqual(notchTrailing.mode, .notchFused)
+        XCTAssertEqual(notchTrailing.islandScreenRect.midX, notchCenter.islandScreenRect.midX, accuracy: 0.01)
+
+        // 3. Golden Weft flat layout stays completely horizontal at ropeTop while catenary sags in center.
+        let width: CGFloat = 1440
+        XCTAssertEqual(WeaveWeftLayout.ropeY(x: width / 2, width: width, flat: true), WeaveWeftLayout.ropeTop, accuracy: 0.001)
+        XCTAssertEqual(WeaveWeftLayout.ropeY(x: 200, width: width, flat: true), WeaveWeftLayout.ropeTop, accuracy: 0.001)
+        XCTAssertGreaterThan(WeaveWeftLayout.ropeY(x: width / 2, width: width, flat: false), WeaveWeftLayout.ropeTop + 10)
+    }
+
+    @MainActor
+    func testWeftArtifactClassifierCoversAllTraditionalFormsAndRendersDualTheme() throws {
+        // 1. Regular image vs WeavePivot capture screenshot -> Song scroll painting (`宋画立轴`)
+        let photo = WeaveAsset(
+            kind: .image,
+            scopes: [.clipboardHistory],
+            payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+            contentFingerprint: "img-photo-1",
+            sourceBundleID: "com.apple.Preview"
+        )
+        XCTAssertEqual(WeftArtifactClassifier.classify(photo), .scrollPainting(isScreenshot: false))
+
+        let capture = WeaveAsset(
+            kind: .image,
+            scopes: [.clipboardHistory],
+            payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+            contentFingerprint: "capture-png:deadbeef",
+            sourceBundleID: "com.willxue.pw.weavepivot"
+        )
+        XCTAssertEqual(WeftArtifactClassifier.classify(capture), .scrollPainting(isScreenshot: true))
+
+        // 2. Plain text vs Rich text -> Xuan paper note (`乌丝栏宣纸花笺`)
+        let plainText = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("青玉温润，清雅有序"),
+            contentFingerprint: "txt-plain-1"
+        )
+        XCTAssertEqual(WeftArtifactClassifier.classify(plainText), .xuanPaperNote(isRichText: false))
+
+        let richText = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "rtf"),
+            plainText: "宋版花笺富文本",
+            contentFingerprint: "txt-rich-1"
+        )
+        XCTAssertEqual(WeftArtifactClassifier.classify(richText), .xuanPaperNote(isRichText: true))
+
+        // 3. Code & JSON snippets -> Bamboo code slip (`墨竹简牍`)
+        let swiftCode = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("struct JadeCard: View {\n    func body() -> Int { return 1 }\n}"),
+            contentFingerprint: "code-swift-1"
+        )
+        XCTAssertEqual(WeftArtifactClassifier.classify(swiftCode), .bambooCodeSlip(languageTag: "SWIFT"))
+
+        let jsonSnippet = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("{\"theme\": \"celadon\", \"version\": 2}"),
+            contentFingerprint: "code-json-1"
+        )
+        XCTAssertEqual(WeftArtifactClassifier.classify(jsonSnippet), .bambooCodeSlip(languageTag: "JSON"))
+
+        // 4. Color values -> Pigment color dish (`丹青颜料碟`)
+        let hexColor = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("#2D9E75"),
+            contentFingerprint: "color-1"
+        )
+        if case let .pigmentColorDish(normalizedHex, _) = WeftArtifactClassifier.classify(hexColor) {
+            XCTAssertEqual(normalizedHex, "#2D9E75")
+        } else {
+            XCTFail("Expected .pigmentColorDish for #2D9E75")
+        }
+
+        // 5. Links & URL text -> Notched jade plaque (`削肩青玉牌`)
+        let linkAsset = WeaveAsset(
+            kind: .link,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("https://developer.apple.com/design"),
+            contentFingerprint: "link-1"
+        )
+        XCTAssertEqual(WeftArtifactClassifier.classify(linkAsset), .jadeLinkPlaque)
+
+        let urlTextAsset = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("https://swift.org/documentation"),
+            contentFingerprint: "link-text-1"
+        )
+        XCTAssertEqual(WeftArtifactClassifier.classify(urlTextAsset), .jadeLinkPlaque)
+
+        // 6. Local file vs directory -> Thread-bound folio (`线装书匣`)
+        let docFile = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/WeavePivot-Design.pdf"),
+            contentFingerprint: "file-doc-1"
+        )
+        XCTAssertEqual(WeftArtifactClassifier.classify(docFile, isDirectoryOverride: false), .threadBoundFolio(isDirectory: false))
+        XCTAssertEqual(WeftArtifactClassifier.classify(docFile, isDirectoryOverride: true), .threadBoundFolio(isDirectory: true))
+
+        // 7. Archive package -> Sealed archive casket (`封缄锦匣`)
+        let zipFile = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/WeavePivot-Release.zip"),
+            contentFingerprint: "file-zip-1"
+        )
+        XCTAssertEqual(WeftArtifactClassifier.classify(zipFile, isDirectoryOverride: false), .sealedArchiveCasket(extensionLabel: "ZIP"))
+
+        // 8. Legacy AppearancePreferences JSON without `weftCardStyle` migrates safely to `.artifact`.
+        let legacyAppearanceJSON = """
+        {
+          "themeMode": "celadonLight",
+          "weftLayoutStyle": "catenary"
+        }
+        """.data(using: .utf8)!
+        let decodedAppearance = try JSONDecoder().decode(AppearancePreferences.self, from: legacyAppearanceJSON)
+        XCTAssertEqual(decodedAppearance.weftCardStyle, .artifact)
+
+        // 9. Smoke-render all 7 forms + Mist Shield veil in both Celadon Light and Obsidian Dark.
+        let renderSamples: [(WeaveAsset, WeftArtifactForm)] = [
+            (capture, .scrollPainting(isScreenshot: true)),
+            (richText, .xuanPaperNote(isRichText: true)),
+            (swiftCode, .bambooCodeSlip(languageTag: "SWIFT")),
+            (hexColor, WeftArtifactClassifier.classify(hexColor)),
+            (linkAsset, .jadeLinkPlaque),
+            (docFile, .threadBoundFolio(isDirectory: true)),
+            (zipFile, .sealedArchiveCasket(extensionLabel: "ZIP"))
+        ]
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            for masked in [false, true] {
+                for (asset, form) in renderSamples {
+                    let view = WeftArtifactBodyView(
+                        asset: asset,
+                        form: form,
+                        contentSize: CGSize(width: 148, height: 102),
+                        thumbnail: nil,
+                        isMasked: masked,
+                        isSelected: false,
+                        isHovering: false,
+                        reduceTransparency: false
+                    )
+                    .padding(10)
+                    .environment(\.colorScheme, scheme)
+                    let renderer = ImageRenderer(content: view)
+                    renderer.scale = 1.0
+                    XCTAssertNotNil(renderer.cgImage, "Failed to render \(form.kind.rawValue) in \(scheme) masked=\(masked)")
+                }
+            }
+        }
+
+        // 10. Smoke-render the carved Han Miuzhuan `織` cinnabar seal across scroll sizes.
+        for sealSize in [CGFloat(16), 20, 48] {
+            let sealRenderer = ImageRenderer(content: WeftAncientZhiSealView(size: sealSize).padding(4))
+            sealRenderer.scale = 2.0
+            XCTAssertNotNil(sealRenderer.cgImage, "Failed to render WeftAncientZhiSealView at size \(sealSize)")
+        }
+    }
+
+    @MainActor
+    func testInspectorArtifactPreviewCardAllEightFormsDualThemeAndMistShield() throws {
+        _ = NSApplication.shared
+
+        // 1. Verify external image files with a loaded thumbnail promote to Song Hanging Scroll while
+        // non-image files, missing files, and archives keep their folio / casket forms.
+        let externalPhotoFile = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/mountain-scroll.png"),
+            contentFingerprint: "desk-ext-img-1"
+        )
+        XCTAssertEqual(
+            JadeInspectorArtifactPreviewCard.resolvedForm(for: externalPhotoFile, hasThumbnail: true),
+            .scrollPainting(isScreenshot: false)
+        )
+        XCTAssertEqual(
+            JadeInspectorArtifactPreviewCard.resolvedForm(for: externalPhotoFile, hasThumbnail: false, isDirectoryOverride: false),
+            .threadBoundFolio(isDirectory: false)
+        )
+
+        var missingPhotoFile = externalPhotoFile
+        missingPhotoFile.sourceAvailability = .missingExternalFile
+        XCTAssertEqual(
+            JadeInspectorArtifactPreviewCard.resolvedForm(for: missingPhotoFile, hasThumbnail: true, isDirectoryOverride: false),
+            .threadBoundFolio(isDirectory: false)
+        )
+
+        let pdfFile = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/Architecture-Spec.pdf"),
+            contentFingerprint: "desk-ext-pdf-1"
+        )
+        XCTAssertEqual(
+            JadeInspectorArtifactPreviewCard.resolvedForm(for: pdfFile, hasThumbnail: true, isDirectoryOverride: false),
+            .threadBoundFolio(isDirectory: false)
+        )
+
+        let zipArchive = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/WeavePivot-v0.2.zip"),
+            contentFingerprint: "desk-ext-zip-1"
+        )
+        XCTAssertEqual(
+            JadeInspectorArtifactPreviewCard.resolvedForm(for: zipArchive, hasThumbnail: true, isDirectoryOverride: false),
+            .sealedArchiveCasket(extensionLabel: "ZIP")
+        )
+
+        // 2. Build realistic 8-form specimens and verify rendering across Light, Dark, Opaque, and Mist Shield.
+        let tempFolder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("WeavePivot-Inspector-Folder-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempFolder) }
+
+        let landscapeThumb: NSImage = {
+            let img = NSImage(size: NSSize(width: 260, height: 150))
+            img.lockFocus()
+            NSGradient(
+                starting: NSColor(calibratedRed: 0.85, green: 0.94, blue: 0.90, alpha: 1),
+                ending: NSColor(calibratedRed: 0.48, green: 0.76, blue: 0.66, alpha: 1)
+            )?.draw(in: NSRect(x: 0, y: 0, width: 260, height: 150), angle: -90)
+            let hill = NSBezierPath()
+            hill.move(to: NSPoint(x: 0, y: 0))
+            hill.line(to: NSPoint(x: 0, y: 58))
+            hill.curve(to: NSPoint(x: 260, y: 52), controlPoint1: NSPoint(x: 84, y: 98), controlPoint2: NSPoint(x: 176, y: 24))
+            hill.line(to: NSPoint(x: 260, y: 0))
+            hill.close()
+            NSColor(calibratedRed: 0.14, green: 0.42, blue: 0.34, alpha: 0.86).setFill()
+            hill.fill()
+            img.unlockFocus()
+            return img
+        }()
+
+        let captureThumb: NSImage = {
+            let img = NSImage(size: NSSize(width: 260, height: 150))
+            img.lockFocus()
+            NSColor(calibratedRed: 0.08, green: 0.14, blue: 0.13, alpha: 1).setFill()
+            NSRect(x: 0, y: 0, width: 260, height: 150).fill()
+            NSColor(calibratedRed: 0.16, green: 0.30, blue: 0.26, alpha: 1).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 16, y: 18, width: 228, height: 114), xRadius: 10, yRadius: 10).fill()
+            NSColor(calibratedRed: 0.28, green: 0.78, blue: 0.60, alpha: 0.92).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 32, y: 88, width: 88, height: 22), xRadius: 6, yRadius: 6).fill()
+            NSColor.white.withAlphaComponent(0.75).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 32, y: 56, width: 164, height: 12), xRadius: 4, yRadius: 4).fill()
+            NSBezierPath(roundedRect: NSRect(x: 32, y: 34, width: 124, height: 10), xRadius: 4, yRadius: 4).fill()
+            img.unlockFocus()
+            return img
+        }()
+
+        let samples: [(WeaveAsset, NSImage?)] = [
+            (
+                WeaveAsset(
+                    kind: .image,
+                    scopes: [.deskResident],
+                    payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+                    contentFingerprint: "insp-scroll-photo",
+                    sourceBundleID: "com.apple.Preview"
+                ),
+                landscapeThumb
+            ),
+            (
+                WeaveAsset(
+                    kind: .image,
+                    scopes: [.clipboardHistory],
+                    payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+                    contentFingerprint: "capture-png:insp-demo",
+                    sourceBundleID: "com.willxue.pw.weavepivot"
+                ),
+                captureThumb
+            ),
+            (
+                WeaveAsset(
+                    kind: .text,
+                    scopes: [.clipboardHistory],
+                    payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "rtf"),
+                    plainText: "青玉流光·宋版摘录\n温润青玉与液态玻璃相融，织台与剪贴板右侧预览同步呈现八雅器物。",
+                    contentFingerprint: "insp-xuan-rich"
+                ),
+                nil
+            ),
+            (
+                WeaveAsset(
+                    kind: .text,
+                    scopes: [.clipboardHistory],
+                    payloadLocation: .inlineText("struct JadeCard: View {\n    func body() -> some View {\n        return JadeInspectorArtifactPreviewCard(...)\n    }\n}"),
+                    contentFingerprint: "insp-bamboo-code"
+                ),
+                nil
+            ),
+            (
+                WeaveAsset(
+                    kind: .text,
+                    scopes: [.clipboardHistory],
+                    payloadLocation: .inlineText("#2D9E75"),
+                    contentFingerprint: "insp-pigment-hex"
+                ),
+                nil
+            ),
+            (
+                WeaveAsset(
+                    kind: .link,
+                    scopes: [.clipboardHistory],
+                    payloadLocation: .inlineText("https://developer.apple.com/design/human-interface-guidelines"),
+                    contentFingerprint: "insp-link-plaque"
+                ),
+                nil
+            ),
+            (
+                WeaveAsset(
+                    kind: .file,
+                    scopes: [.deskResident],
+                    payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: tempFolder.path),
+                    contentFingerprint: "insp-folder-folio"
+                ),
+                nil
+            ),
+            (
+                zipArchive,
+                nil
+            )
+        ]
+
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            for opaque in [false, true] {
+                for masked in [false, true] {
+                    for (asset, thumb) in samples {
+                        let card = JadeInspectorArtifactPreviewCard(
+                            asset: asset,
+                            height: 158,
+                            thumbnail: masked ? nil : thumb,
+                            isMasked: masked,
+                            missingSourceBadgeText: "源文件已移动",
+                            relocateActionTitle: "重新定位",
+                            onRelocate: {},
+                            onOpenURL: { _ in }
+                        )
+                        .frame(width: 296)
+                        .padding(10)
+                        .environment(\.colorScheme, scheme)
+                        .environment(\.jadeForceOpaqueFallback, opaque)
+
+                        let renderer = ImageRenderer(content: card)
+                        renderer.scale = 1.0
+                        XCTAssertNotNil(
+                            renderer.cgImage,
+                            "Inspector card failed render for \(asset.contentFingerprint) scheme=\(scheme) opaque=\(opaque) masked=\(masked)"
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. Also verify missing-external-file recovery card renders cleanly.
+        let missingCard = JadeInspectorArtifactPreviewCard(
+            asset: missingPhotoFile,
+            height: 158,
+            thumbnail: nil,
+            isMasked: false,
+            missingSourceBadgeText: "Missing source",
+            relocateActionTitle: "Relocate",
+            onRelocate: {}
+        )
+        .frame(width: 296)
+        .padding(8)
+        .environment(\.colorScheme, .dark)
+        XCTAssertNotNil(ImageRenderer(content: missingCard).cgImage)
+
+        // 4. Optional high-res visual QA sheet output when TEST_RUNNER_INSPECTOR_ARTIFACT_PROOF_DIR is set.
+        if let proofDir = ProcessInfo.processInfo.environment["INSPECTOR_ARTIFACT_PROOF_DIR"], !proofDir.isEmpty {
+            let folder = URL(fileURLWithPath: proofDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for (scheme, tag) in [(ColorScheme.light, "light"), (ColorScheme.dark, "dark")] {
+                let sheet = VStack(spacing: 16) {
+                    ForEach([false, true], id: \.self) { masked in
+                        VStack(spacing: 12) {
+                            HStack(spacing: 14) {
+                                ForEach(0..<4, id: \.self) { idx in
+                                    let (asset, thumb) = samples[idx]
+                                    JadeInspectorArtifactPreviewCard(
+                                        asset: asset,
+                                        height: 158,
+                                        thumbnail: masked ? nil : thumb,
+                                        isMasked: masked,
+                                        onOpenURL: { _ in }
+                                    )
+                                    .frame(width: 296)
+                                    .padding(12)
+                                    .jadeSurface(.shell, radius: 20)
+                                }
+                            }
+                            HStack(spacing: 14) {
+                                ForEach(4..<8, id: \.self) { idx in
+                                    let (asset, thumb) = samples[idx]
+                                    JadeInspectorArtifactPreviewCard(
+                                        asset: asset,
+                                        height: 158,
+                                        thumbnail: masked ? nil : thumb,
+                                        isMasked: masked,
+                                        onOpenURL: { _ in }
+                                    )
+                                    .frame(width: 296)
+                                    .padding(12)
+                                    .jadeSurface(.shell, radius: 20)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(20)
+                .background(JadeWallpaper(backdropOverride: .landscape))
+                .environment(\.colorScheme, scheme)
+
+                let hosting = NSHostingView(rootView: sheet)
+                hosting.appearance = scheme == .dark ? NSAppearance(named: .darkAqua) : NSAppearance(named: .aqua)
+                let fitting = hosting.fittingSize
+                hosting.frame = CGRect(origin: .zero, size: fitting)
+                hosting.layoutSubtreeIfNeeded()
+                if let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
+                    hosting.cacheDisplay(in: hosting.bounds, to: rep)
+                    if let png = rep.representation(using: .png, properties: [:]) {
+                        try png.write(to: folder.appendingPathComponent("inspector-8-artifacts-\(tag).png"), options: .atomic)
+                    }
+                }
+            }
+        }
+    }
+
+    func testIslandDropToFlowGeometryHysteresisAndBackwardCompatibility() throws {
+        let notchedScreen = IslandScreenTop(
+            displayID: 1,
+            screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 950),
+            safeAreaTop: 32,
+            auxLeft: CGRect(x: 0, y: 950, width: 656, height: 32),
+            auxRight: CGRect(x: 856, y: 950, width: 656, height: 32)
+        )
+
+        // 1. Without flow slots, geometry matches exact baseline Dual-Zone Drop Dock (96 pt below neck).
+        let baseLayout = try XCTUnwrap(IslandLayoutEngine.layout(
+            state: .awake,
+            on: notchedScreen,
+            isDragMagnetActive: true,
+            hasFlowDropSlots: false
+        ))
+        XCTAssertEqual(baseLayout.islandRect.height, 32 + 96)
+
+        // 2. With pinned flow slots, Drop Dock grows by +44 pt while staying well within maxCanvasHeight.
+        let flowLayout = try XCTUnwrap(IslandLayoutEngine.layout(
+            state: .awake,
+            on: notchedScreen,
+            isDragMagnetActive: true,
+            hasFlowDropSlots: true
+        ))
+        XCTAssertEqual(flowLayout.islandRect.height, 32 + 96 + 44)
+        XCTAssertLessThanOrEqual(flowLayout.islandRect.height, IslandLayoutEngine.maxCanvasHeight)
+
+        let slotA = UUID()
+        let slotB = UUID()
+        let slotC = UUID()
+        let slots = [slotA, slotB, slotC]
+        let panelH = flowLayout.panelFrame.height
+
+        func winPt(canvasX: CGFloat, canvasY: CGFloat) -> CGPoint {
+            CGPoint(x: canvasX, y: panelH - canvasY)
+        }
+
+        // Upper band maps left 60% -> Desk, right 40% -> Weft
+        let upperY = flowLayout.bodyRect.minY + 30
+        XCTAssertEqual(
+            flowLayout.dropZone(atWindowPoint: winPt(canvasX: flowLayout.islandRect.minX + 40, canvasY: upperY), panelHeight: panelH, flowSlotIDs: slots),
+            .desk
+        )
+        XCTAssertEqual(
+            flowLayout.dropZone(atWindowPoint: winPt(canvasX: flowLayout.islandRect.maxX - 40, canvasY: upperY), panelHeight: panelH, flowSlotIDs: slots),
+            .weft
+        )
+
+        // Lower flow strip maps horizontally across the 3 pinned flow slots
+        let lowerY = flowLayout.islandRect.maxY - 22
+        let innerMinX = flowLayout.islandRect.minX + 14
+        let innerW = flowLayout.islandRect.width - 28
+        let hitA = flowLayout.dropZone(atWindowPoint: winPt(canvasX: innerMinX + innerW * 0.15, canvasY: lowerY), panelHeight: panelH, flowSlotIDs: slots)
+        let hitB = flowLayout.dropZone(atWindowPoint: winPt(canvasX: innerMinX + innerW * 0.50, canvasY: lowerY), panelHeight: panelH, flowSlotIDs: slots)
+        let hitC = flowLayout.dropZone(atWindowPoint: winPt(canvasX: innerMinX + innerW * 0.85, canvasY: lowerY), panelHeight: panelH, flowSlotIDs: slots)
+        XCTAssertEqual(hitA, .flow(slotA))
+        XCTAssertEqual(hitB, .flow(slotB))
+        XCTAssertEqual(hitC, .flow(slotC))
+
+        // Horizontal hysteresis around boundary between slotA and slotB prevents flicker
+        let boundaryAB = innerMinX + innerW / 3.0
+        let stickyA = flowLayout.dropZone(
+            atWindowPoint: winPt(canvasX: boundaryAB + 2, canvasY: lowerY),
+            panelHeight: panelH,
+            previousZone: .flow(slotA),
+            flowSlotIDs: slots
+        )
+        XCTAssertEqual(stickyA, .flow(slotA))
+    }
+
+    // MARK: - Weave Island 2.0 Phase 1 (`ADR-024`)
+
+    func testIsland2DynamicFluidSizingCornerSoftnessAndSneakPeekGeometry() throws {
+        let notch = notchedScreen()
+
+        // Dynamic fluid sizing eliminates fixed 280 pt empty black box across compartments.
+        let hubEmpty = try XCTUnwrap(IslandLayoutEngine.layout(state: .expanded, on: notch, expandedContent: .hub(hasShelfItems: false)))
+        let hubFilled = try XCTUnwrap(IslandLayoutEngine.layout(state: .expanded, on: notch, expandedContent: .hub(hasShelfItems: true)))
+        let shelfEmpty = try XCTUnwrap(IslandLayoutEngine.layout(state: .expanded, on: notch, expandedContent: .shelf(itemCount: 0)))
+        let shelfFilled = try XCTUnwrap(IslandLayoutEngine.layout(state: .expanded, on: notch, expandedContent: .shelf(itemCount: 5)))
+        let activityIdle = try XCTUnwrap(IslandLayoutEngine.layout(state: .expanded, on: notch, expandedContent: .activity(taskCount: 0, hasActiveQueue: false)))
+        let activityBusy = try XCTUnwrap(IslandLayoutEngine.layout(state: .expanded, on: notch, expandedContent: .activity(taskCount: 3, hasActiveQueue: true)))
+        let searchNone = try XCTUnwrap(IslandLayoutEngine.layout(state: .expanded, on: notch, expandedContent: .search(hitCount: 0)))
+        let searchMany = try XCTUnwrap(IslandLayoutEngine.layout(state: .expanded, on: notch, expandedContent: .search(hitCount: 6)))
+
+        XCTAssertLessThan(hubEmpty.islandRect.height, hubFilled.islandRect.height)
+        XCTAssertLessThan(hubFilled.islandRect.height, 260)
+        XCTAssertLessThan(shelfEmpty.islandRect.height, shelfFilled.islandRect.height)
+        XCTAssertLessThan(activityIdle.islandRect.height, activityBusy.islandRect.height)
+        XCTAssertLessThan(searchNone.islandRect.height, searchMany.islandRect.height)
+        XCTAssertLessThanOrEqual(searchMany.islandRect.maxY, searchMany.panelFrame.height)
+
+        // Sneak Peek slim tag is markedly slimmer than the hovered 3-action result strip.
+        let sneakPeek = try XCTUnwrap(IslandLayoutEngine.layout(state: .result, on: notch, resultPresentation: .sneakPeekSlim))
+        let fullResult = try XCTUnwrap(IslandLayoutEngine.layout(state: .result, on: notch, resultPresentation: .expandedActionStrip))
+        XCTAssertLessThan(sneakPeek.islandRect.width, fullResult.islandRect.width - 80)
+        XCTAssertLessThan(sneakPeek.islandRect.height, fullResult.islandRect.height)
+
+        // CornerSoftness proportionally scales concentric island corners.
+        let crisp = try XCTUnwrap(IslandLayoutEngine.layout(state: .expanded, on: notch, cornerSoftness: .crisp))
+        let warm = try XCTUnwrap(IslandLayoutEngine.layout(state: .expanded, on: notch, cornerSoftness: .warm))
+        let plush = try XCTUnwrap(IslandLayoutEngine.layout(state: .expanded, on: notch, cornerSoftness: .plush))
+        XCTAssertLessThan(crisp.bottomRadius, warm.bottomRadius)
+        XCTAssertLessThan(warm.bottomRadius, plush.bottomRadius)
+    }
+
+    func testIsland2VerticalPullPushRubberBandAndSneakPeekStateMachine() {
+        // 1. Rubber-band math stays finite, bounded, and volume-conserving.
+        let smallStretch = IslandRubberBandPhysics.stretch(distance: 20)
+        let hugeStretch = IslandRubberBandPhysics.stretch(distance: 900)
+        XCTAssertGreaterThan(smallStretch, 0)
+        XCTAssertLessThan(smallStretch, hugeStretch)
+        XCTAssertLessThanOrEqual(hugeStretch, 44)
+        XCTAssertLessThan(IslandRubberBandPhysics.widthDelta(forPullDeltaY: 24), 0)
+        XCTAssertGreaterThan(IslandRubberBandPhysics.widthDelta(forPullDeltaY: -18), 0)
+
+        // 2. Vertical pull recognizer: yields to horizontal swipes, mouse wheel, vertical scroll views, and momentum.
+        var rec = IslandVerticalPullRecognizer()
+        XCTAssertEqual(
+            rec.process(.init(hasPreciseDeltas: false, deltaY: 50), isCollapsed: true),
+            .passThrough
+        )
+        XCTAssertEqual(
+            rec.process(.init(isBeganOrMayBegin: true, deltaY: 30, isInsideVerticalScrollable: true), isCollapsed: false),
+            .passThrough
+        )
+        _ = rec.process(.init(isEndedOrCancelled: true), isCollapsed: false)
+
+        // Pull down from collapsed across primary threshold -> commits compact.
+        _ = rec.process(.init(isBeganOrMayBegin: true, deltaY: 16), isCollapsed: true)
+        let pulled = rec.process(.init(deltaY: 24), isCollapsed: true)
+        if case let .pulling(progress, _, crossed) = pulled {
+            XCTAssertGreaterThanOrEqual(progress, 1.0)
+            XCTAssertTrue(crossed)
+        } else {
+            XCTFail("Expected .pulling across primary threshold, got \(pulled)")
+        }
+        XCTAssertEqual(rec.process(.init(isEndedOrCancelled: true), isCollapsed: true), .commitOpen(expanded: false))
+
+        // Deep pull crosses openExpandedThreshold -> commits expanded directly.
+        _ = rec.process(.init(isBeganOrMayBegin: true, deltaY: 45), isCollapsed: true)
+        _ = rec.process(.init(deltaY: 50), isCollapsed: true)
+        XCTAssertEqual(rec.process(.init(isEndedOrCancelled: true), isCollapsed: true), .commitOpen(expanded: true))
+
+        // Upward push from open state commits dismiss.
+        _ = rec.process(.init(isBeganOrMayBegin: true, deltaY: -20), isCollapsed: false)
+        let pushed = rec.process(.init(deltaY: -22), isCollapsed: false)
+        if case let .pushing(progress, _, crossed) = pushed {
+            XCTAssertGreaterThanOrEqual(progress, 1.0)
+            XCTAssertTrue(crossed)
+        } else {
+            XCTFail("Expected .pushing across dismiss threshold, got \(pushed)")
+        }
+        XCTAssertEqual(rec.process(.init(isEndedOrCancelled: true), isCollapsed: false), .commitDismiss)
+
+        // 3. State machine: vertical pull/push, compartment direction, and Sneak Peek hover upgrade.
+        var ctx = IslandContext()
+        _ = IslandStateMachine.reduce(&ctx, event: .verticalPullCommitted(expanded: false))
+        XCTAssertEqual(ctx.state, .compact)
+        XCTAssertTrue(ctx.holdsKey)
+
+        _ = IslandStateMachine.reduce(&ctx, event: .compartmentSelected(.activity))
+        XCTAssertEqual(ctx.state, .expanded)
+        XCTAssertEqual(ctx.compartmentTransitionDirection, 1)
+
+        _ = IslandStateMachine.reduce(&ctx, event: .compartmentSelected(.hub))
+        XCTAssertEqual(ctx.compartmentTransitionDirection, -1)
+
+        _ = IslandStateMachine.reduce(&ctx, event: .verticalPushDismissed)
+        XCTAssertEqual(ctx.state, .dormant)
+        XCTAssertFalse(ctx.holdsKey)
+
+        // Deliberate collect starts as calm Sneak Peek slim tag and expands on hover.
+        _ = IslandStateMachine.reduce(&ctx, event: .deliberateCollect(summary: "screenshot.png"))
+        XCTAssertEqual(ctx.state, .result)
+        XCTAssertEqual(ctx.resultPresentation, .sneakPeekSlim)
+
+        _ = IslandStateMachine.reduce(&ctx, event: .pointerEntered)
+        XCTAssertEqual(ctx.state, .result)
+        XCTAssertEqual(ctx.resultPresentation, .expandedActionStrip)
+    }
+
+    @MainActor
+    func testIsland2ThreePersonasMultiJadeOpticsReduceTransparencyAndVisualProof() throws {
+        // 1. All 9 JadeMaterials resolve high-legibility dark-island optics and valid shader RGB.
+        for stone in JadeMaterial.accentChoices {
+            let optics = IslandAccentOptics.resolve(for: stone)
+            XCTAssertGreaterThan(optics.shaderRGB.x + optics.shaderRGB.y + optics.shaderRGB.z, 0.5, "Expected luminous dark-island RGB for \(stone.rawValue)")
+        }
+
+        // 2. Render all 3 surface personas (obsidianGlass / pureObsidian / celadonLustre) + flat Reduce Transparency
+        //    over bright white backdrop to prove crisp collar protection, zero white-wash bugs, and valid optics.
+        let proofDir = ProcessInfo.processInfo.environment["ISLAND_PHASE1_PROOF_DIR"]
+        if let proofDir, !proofDir.isEmpty {
+            try? FileManager.default.createDirectory(atPath: proofDir, withIntermediateDirectories: true)
+        }
+
+        let notchShape = NotchIslandShape(
+            midX: 294,
+            width: 508,
+            height: 228,
+            earRadius: 10,
+            bottomRadius: 24,
+            isNotchFused: true
+        )
+        let optics = IslandAccentOptics.resolve(for: .imperialEmerald)
+
+        for style in IslandSurfaceStyle.allCases {
+            for flat in [false, true] {
+                let sampleView = ZStack(alignment: .topLeading) {
+                    LinearGradient(
+                        colors: [Color(red: 0.92, green: 0.95, blue: 0.94), Color(red: 0.80, green: 0.88, blue: 0.85)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    IslandObsidianSurface(
+                        shape: notchShape,
+                        bloomAmount: 0,
+                        safeAreaTop: 32,
+                        canvasHeight: 280,
+                        showSheen: true,
+                        surfaceStyle: style,
+                        translucency: .warm,
+                        showsFiligree: true,
+                        cursorSpecularX: 0.62,
+                        reduceMotion: flat,
+                        reduceTransparency: flat,
+                        accentColor: optics.body,
+                        accentHighlightColor: optics.crown
+                    )
+                    .weaveJadeRipple(
+                        in: notchShape,
+                        origin: CGPoint(x: 294, y: 210),
+                        progress: flat ? 0 : 0.35,
+                        safeTop: 32,
+                        maxRadius: 260,
+                        accentColor: optics.body,
+                        accentHighlight: optics.crown,
+                        accentRGB: optics.shaderRGB,
+                        reduceMotion: flat
+                    )
+                    VStack(spacing: 10) {
+                        Spacer().frame(height: 38)
+                        HStack(spacing: 8) {
+                            ForEach(0..<4, id: \.self) { idx in
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(Color.clear)
+                                    .frame(height: 58)
+                                    .background {
+                                        IslandObsidianSlotBackground(
+                                            cornerRadius: 11,
+                                            accentColor: optics.body,
+                                            accentHighlight: optics.crown,
+                                            isHighlighted: idx == 1
+                                        )
+                                    }
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                    }
+                    .frame(width: 508, height: 228, alignment: .top)
+                    .offset(x: 294 - 254, y: 0)
+                    .clipShape(notchShape)
+                }
+                .frame(width: 588, height: 280, alignment: .topLeading)
+
+                let renderer = ImageRenderer(content: sampleView)
+                renderer.scale = 2.0
+                let cgImage = try XCTUnwrap(renderer.cgImage, "Expected render for \(style.rawValue) flat=\(flat)")
+                let bitmap = NSBitmapImageRep(cgImage: cgImage)
+
+                // Hardware collar center (y = 8 pt -> px = 16) must stay strictly pure black (ADR-015).
+                if let collarColor = bitmap.colorAt(x: 294 * 2, y: 16)?.usingColorSpace(.sRGB) {
+                    XCTAssertLessThan(collarColor.redComponent, 0.04)
+                    XCTAssertLessThan(collarColor.greenComponent, 0.04)
+                    XCTAssertLessThan(collarColor.blueComponent, 0.04)
+                }
+                // Body center (y = 130 pt -> px = 260) must stay deep obsidian (never white-washed to #FFFFFF).
+                if let bodyColor = bitmap.colorAt(x: 294 * 2, y: 260)?.usingColorSpace(.sRGB) {
+                    XCTAssertLessThan(bodyColor.redComponent, 0.35, "Expected dark obsidian interior for \(style.rawValue) flat=\(flat)")
+                    XCTAssertLessThan(bodyColor.greenComponent, 0.45)
+                }
+
+                if let proofDir, !proofDir.isEmpty, let pngData = bitmap.representation(using: .png, properties: [:]) {
+                    let filename = "island-v2-\(style.rawValue)-\(flat ? "flat" : "glass").png"
+                    try? pngData.write(to: URL(fileURLWithPath: proofDir).appendingPathComponent(filename))
+                }
+            }
+        }
+    }
+
+    func testDormantVerticalPullHitGeometryAndMomentumReset() {
+        // 1. Dormant vertical pull hit geometry covers physical notch + immediate hover rim (where users park
+        //    the visible cursor tip after hover-opening Golden Weft), while staying strictly above Weft cards.
+        let notch = notchedScreen()
+        let dormantNotch = IslandLayoutEngine.layout(state: .dormant, on: notch)!
+        let notchInterior = CGPoint(x: dormantNotch.islandScreenRect.midX, y: dormantNotch.islandScreenRect.midY)
+        let notchBottomRim = CGPoint(x: dormantNotch.islandScreenRect.midX, y: notch.screenFrame.maxY - notch.safeAreaTop - 3)
+        let weftCardZone = CGPoint(x: dormantNotch.islandScreenRect.midX, y: notch.screenFrame.maxY - notch.safeAreaTop - 28)
+        let flankingMenuBar = CGPoint(x: dormantNotch.islandScreenRect.minX - 14, y: dormantNotch.islandScreenRect.midY)
+
+        XCTAssertTrue(dormantNotch.containsDormantVerticalPullPoint(notchInterior, currentlyInsideHover: true, isWeftVisible: true))
+        XCTAssertTrue(dormantNotch.containsDormantVerticalPullPoint(notchBottomRim, currentlyInsideHover: true, isWeftVisible: true))
+        XCTAssertFalse(dormantNotch.containsDormantVerticalPullPoint(weftCardZone, currentlyInsideHover: true, isWeftVisible: true))
+        XCTAssertFalse(dormantNotch.containsDormantVerticalPullPoint(flankingMenuBar, currentlyInsideHover: true, isWeftVisible: true))
+
+        // Notchless display covers detached capsule hover zone while rejecting off-capsule regions.
+        let external = externalScreen()
+        let detachedDormant = IslandLayoutEngine.layout(state: .dormant, on: external)!
+        XCTAssertTrue(
+            detachedDormant.containsDormantVerticalPullPoint(
+                CGPoint(x: detachedDormant.islandScreenRect.midX, y: detachedDormant.islandScreenRect.midY),
+                currentlyInsideHover: true,
+                isWeftVisible: true
+            )
+        )
+        XCTAssertFalse(
+            detachedDormant.containsDormantVerticalPullPoint(
+                CGPoint(x: external.screenFrame.minX + 40, y: external.screenFrame.midY),
+                currentlyInsideHover: true,
+                isWeftVisible: true
+            )
+        )
+
+        // 2. Recognizer momentum frame after locked gesture resets cleanly so subsequent momentum passes through.
+        var rec = IslandVerticalPullRecognizer()
+        _ = rec.process(.init(isBeganOrMayBegin: true, deltaY: 12), isCollapsed: true)
+        XCTAssertEqual(rec.process(.init(isMomentum: true, deltaY: 4), isCollapsed: true), .cancel)
+        XCTAssertEqual(rec.process(.init(isMomentum: true, deltaY: 2), isCollapsed: true), .passThrough)
+    }
+
+    func testIsland2Phase2PreferencesMigrationSanitizationSizingDetachedFormsAndScenarios() throws {
+        // 1. Legacy UserSettings JSON without `island` migrates rimStyle, weftHoverEnabled, and detachedPosition losslessly.
+        let legacyJSON = """
+        {
+          "islandGoldRimStyle": "ambientFlow",
+          "weftHoverEnabled": false,
+          "appearance": {
+            "detachedCapsulePosition": "trailing"
+          }
+        }
+        """
+        let decodedLegacy = try JSONDecoder().decode(UserSettings.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decodedLegacy.island.rimStyle, .ambientFlow)
+        XCTAssertEqual(decodedLegacy.island.hoverAction, .peekIsland)
+        XCTAssertEqual(decodedLegacy.island.detachedPosition, .trailing)
+        XCTAssertEqual(decodedLegacy.island.surfaceStyle, .obsidianGlass)
+
+        // 2. Full IslandPreferences round-trip preserves all fields and keeps mirrored legacy fields synced.
+        var customSettings = UserSettings.defaults
+        var customIsland = IslandPreferences(
+            surfaceStyle: .celadonLustre,
+            sizePreset: .spacious,
+            rimStyle: .ambientFlow,
+            rimPalette: .followAccent,
+            detachedStyle: .autoHideThread,
+            detachedPosition: .leading,
+            motionStyle: .inkCalm,
+            returnFlightEnabled: false,
+            jadeRippleEnabled: false,
+            cursorSpecularEnabled: false,
+            hapticsEnabled: false,
+            hoverAction: .rimShimmerOnly,
+            hoverDelayMilliseconds: 280,
+            clickAction: .openExpanded,
+            verticalSwipeEnabled: false,
+            dragMagnetEnabled: false,
+            cursorShakePouchEnabled: false,
+            sneakPeekStyle: .inlineWings,
+            displayPolicy: .builtInNotchOnly,
+            fullScreenPolicy: .hideCompletely,
+            hideInScreenCaptureAndSharing: true,
+            defaultCompartment: .shelf,
+            enabledCompartments: [.hub, .shelf],
+            quickActionIDs: [.clipboard, .captureScroll, .openToolbox, .pinnedFlow],
+            showsDormantLiveWings: false
+        )
+        customSettings.applyIslandPreferences(customIsland)
+        XCTAssertEqual(customSettings.islandGoldRimStyle, .ambientFlow)
+        XCTAssertFalse(customSettings.weftHoverEnabled)
+        XCTAssertEqual(customSettings.appearance.detachedCapsulePosition, .leading)
+
+        let roundTripped = try JSONDecoder().decode(UserSettings.self, from: JSONEncoder().encode(customSettings))
+        XCTAssertEqual(roundTripped.island, customIsland.sanitized())
+        XCTAssertTrue(roundTripped.island.hideInScreenCaptureAndSharing)
+        XCTAssertEqual(roundTripped.island.defaultCompartment, .shelf)
+
+        // 3. Sanitization clamps delay, enforces 3–5 unique quick actions, and guards non-empty compartments.
+        customIsland.hoverDelayMilliseconds = 12
+        customIsland.enabledCompartments = []
+        customIsland.defaultCompartment = .activity
+        customIsland.quickActionIDs = [.clipboard, .clipboard]
+        let clampedLow = customIsland.sanitized()
+        XCTAssertEqual(clampedLow.hoverDelayMilliseconds, 80)
+        XCTAssertEqual(clampedLow.enabledCompartments, [.hub])
+        XCTAssertEqual(clampedLow.defaultCompartment, .hub)
+        XCTAssertEqual(clampedLow.quickActionIDs.count, IslandPreferences.minQuickActions)
+
+        customIsland.hoverDelayMilliseconds = 900
+        customIsland.quickActionIDs = IslandQuickActionID.allCases
+        let clampedHigh = customIsland.sanitized()
+        XCTAssertEqual(clampedHigh.hoverDelayMilliseconds, 400)
+        XCTAssertEqual(clampedHigh.quickActionIDs.count, IslandPreferences.maxQuickActions)
+
+        // 4. Scenario presets apply coherent, distinct configurations.
+        var focus = IslandPreferences.defaults
+        IslandScenarioPreset.minimalFocus.apply(to: &focus)
+        XCTAssertEqual(focus.surfaceStyle, .pureObsidian)
+        XCTAssertEqual(focus.hoverAction, .rimShimmerOnly)
+        XCTAssertEqual(focus.sneakPeekStyle, .inlineWings)
+
+        var warm = IslandPreferences.defaults
+        IslandScenarioPreset.warmJade.apply(to: &warm)
+        XCTAssertEqual(warm.surfaceStyle, .celadonLustre)
+        XCTAssertEqual(warm.rimPalette, .followAccent)
+
+        var power = IslandPreferences.defaults
+        IslandScenarioPreset.powerCollector.apply(to: &power)
+        XCTAssertEqual(power.sizePreset, .spacious)
+        XCTAssertEqual(power.clickAction, .openExpanded)
+        XCTAssertEqual(power.quickActionIDs.count, 5)
+
+        // 5. IslandSizePreset scales layout width monotonically (.compact < .standard < .spacious).
+        let notch = notchedScreen()
+        let compactW = IslandLayoutEngine.layout(state: .expanded, on: notch, sizePreset: .compact)!.islandRect.width
+        let standardW = IslandLayoutEngine.layout(state: .expanded, on: notch, sizePreset: .standard)!.islandRect.width
+        let spaciousW = IslandLayoutEngine.layout(state: .expanded, on: notch, sizePreset: .spacious)!.islandRect.width
+        XCTAssertLessThan(compactW, standardW)
+        XCTAssertLessThan(standardW, spaciousW)
+
+        // 6. Inline wings sneak peek drops 0 pt below notch safeAreaTop.
+        let inlineResult = IslandLayoutEngine.layout(state: .result, on: notch, resultPresentation: .inlineWings)!
+        XCTAssertEqual(inlineResult.islandRect.height, notch.safeAreaTop, accuracy: 0.5)
+
+        // 7. Notchless detached styles & 3 horizontal positions (.leading < .center < .trailing).
+        let external = externalScreen()
+        let pill = IslandLayoutEngine.layout(state: .dormant, on: external, detachedStyle: .floatingPill)!
+        let thread = IslandLayoutEngine.layout(state: .dormant, on: external, detachedStyle: .autoHideThread)!
+        let docked = IslandLayoutEngine.layout(state: .dormant, on: external, detachedStyle: .topDockedNotch)!
+        XCTAssertEqual(pill.islandRect.height, 28, accuracy: 0.5)
+        XCTAssertEqual(thread.islandRect.height, 4, accuracy: 0.5)
+        XCTAssertTrue(docked.isTopDocked)
+        XCTAssertEqual(docked.earRadius, 8, accuracy: 0.5)
+        XCTAssertFalse(pill.isTopDocked)
+
+        let leadingX = IslandLayoutEngine.layout(state: .dormant, on: external, detachedPosition: .leading)!.islandScreenRect.midX
+        let centerX = IslandLayoutEngine.layout(state: .dormant, on: external, detachedPosition: .center)!.islandScreenRect.midX
+        let trailingX = IslandLayoutEngine.layout(state: .dormant, on: external, detachedPosition: .trailing)!.islandScreenRect.midX
+        XCTAssertLessThan(leadingX, centerX)
+        XCTAssertLessThan(centerX, trailingX)
+    }
+
+    func testIsland2Phase3SatelliteGeometryJadeBeamAndWorkspaceProfileLinkage() throws {
+        // 1. Satellite orb geometry fits cleanly inside panelFrame for dormant/compact/result and merges away on expanded/error/drag.
+        let notch = notchedScreen()
+        let dormantLayout = IslandLayoutEngine.layout(state: .dormant, on: notch, hasLiveDormantWings: true)!
+        let compactLayout = IslandLayoutEngine.layout(state: .compact, on: notch)!
+        let resultLayout = IslandLayoutEngine.layout(state: .result, on: notch, resultPresentation: .sneakPeekSlim)!
+        let expandedLayout = IslandLayoutEngine.layout(state: .expanded, on: notch)!
+        let errorLayout = IslandLayoutEngine.layout(state: .error, on: notch)!
+
+        let dormantOrb = try XCTUnwrap(dormantLayout.satelliteOrbRect(hasBadge: true))
+        XCTAssertEqual(dormantOrb.width, 28, accuracy: 0.5)
+        XCTAssertEqual(dormantOrb.minX, dormantLayout.islandRect.maxX + 10, accuracy: 0.5)
+        XCTAssertLessThanOrEqual(dormantOrb.maxX, dormantLayout.panelFrame.width - 4)
+
+        let compactOrb = try XCTUnwrap(compactLayout.satelliteOrbRect(hasBadge: true))
+        XCTAssertLessThanOrEqual(compactOrb.maxX, compactLayout.panelFrame.width - 4)
+        XCTAssertGreaterThan(compactOrb.minY, 0)
+        XCTAssertNotNil(compactLayout.satelliteOrbScreenRect(hasBadge: true))
+
+        XCTAssertNotNil(resultLayout.satelliteOrbRect(hasBadge: true))
+        XCTAssertNil(compactLayout.satelliteOrbRect(hasBadge: false))
+        XCTAssertNil(compactLayout.satelliteOrbRect(hasBadge: true, isDragMagnetActive: true))
+        XCTAssertNil(expandedLayout.satelliteOrbRect(hasBadge: true))
+        XCTAssertNil(errorLayout.satelliteOrbRect(hasBadge: true))
+
+        // 2. Satellite badge model metadata & icon uniqueness.
+        XCTAssertEqual(IslandSatelliteBadgeModel.activeTask(count: 3).countText, "3")
+        XCTAssertEqual(IslandSatelliteBadgeModel.activeTask(count: 3).iconName, .bolt)
+        XCTAssertTrue(IslandSatelliteBadgeModel.activeTask(count: 1).isTaskProgress)
+        XCTAssertEqual(IslandSatelliteBadgeModel.pasteQueue(count: 4).countText, "4")
+        XCTAssertEqual(IslandSatelliteBadgeModel.pasteQueue(count: 4).iconName, .queue)
+        XCTAssertNil(IslandSatelliteBadgeModel.mistActive.countText)
+        XCTAssertEqual(IslandSatelliteBadgeModel.mistActive.iconName, .mistVeil)
+
+        // 3. Built-in WorkspaceProfile Island linkage + capture stealth mapping.
+        XCTAssertNil(WorkspaceProfile.allRound.linkedIslandScenario)
+        XCTAssertNil(WorkspaceProfile.allRound.hidesIslandInScreenCapture)
+        XCTAssertEqual(WorkspaceProfile.coding.linkedIslandScenario, .minimalFocus)
+        XCTAssertEqual(WorkspaceProfile.visualCapture.linkedIslandScenario, .powerCollector)
+        XCTAssertEqual(WorkspaceProfile.focusPresentation.linkedIslandScenario, .minimalFocus)
+        XCTAssertEqual(WorkspaceProfile.focusPresentation.hidesIslandInScreenCapture, true)
+
+        // 4. CustomWorkspaceProfile lossless legacy JSON decoding + Phase 3 round-trip.
+        let legacyProfileID = UUID()
+        let legacyJSON = """
+        {
+          "id": "\(legacyProfileID.uuidString)",
+          "name": "Legacy Focus",
+          "disabledPluginIDs": ["builtin.capture"],
+          "enablesMistShield": true,
+          "recommendedCategories": []
+        }
+        """.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(CustomWorkspaceProfile.self, from: legacyJSON)
+        XCTAssertEqual(decodedLegacy.id, legacyProfileID)
+        XCTAssertNil(decodedLegacy.islandScenario)
+        XCTAssertNil(decodedLegacy.hidesIslandInScreenCapture)
+
+        let linkedProfile = CustomWorkspaceProfile(
+            name: "Keynote Stealth",
+            disabledPluginIDs: ["builtin.clipboard"],
+            enablesMistShield: true,
+            islandScenario: .minimalFocus,
+            hidesIslandInScreenCapture: true
+        )
+        let roundTripped = try JSONDecoder().decode(CustomWorkspaceProfile.self, from: JSONEncoder().encode(linkedProfile))
+        XCTAssertEqual(roundTripped, linkedProfile)
+        XCTAssertEqual(roundTripped.islandScenario, .minimalFocus)
+        XCTAssertEqual(roundTripped.hidesIslandInScreenCapture, true)
+
+        // 5. PersistedPreferences preserves islandPreferencesBeforeProfileOverride across JSON round-trip.
+        var saved = IslandPreferences.defaults
+        saved.surfaceStyle = .celadonLustre
+        saved.rimPalette = .followAccent
+        let persisted = PersistedPreferences(
+            activeProfile: .focusPresentation,
+            islandPreferencesBeforeProfileOverride: saved
+        )
+        let decodedPersisted = try JSONDecoder().decode(PersistedPreferences.self, from: JSONEncoder().encode(persisted))
+        XCTAssertEqual(decodedPersisted.islandPreferencesBeforeProfileOverride, saved)
+    }
+
+    func testIsland3Step1ElasticCanvasBentoSolverDeskFilterAndPluginCompartments() throws {
+        // 1. Default Hub (0 widgets) shrinks elastically to sleek iPhone-proportioned compact form (`102 pt` below neck).
+        let notch = notchedScreen()
+        let emptyHub = try XCTUnwrap(
+            IslandLayoutEngine.layout(state: .expanded, on: notch, expandedContent: .hubBento(.empty))
+        )
+        XCTAssertEqual(emptyHub.islandRect.height - notch.safeAreaTop, 102, accuracy: 0.5)
+        XCTAssertEqual(emptyHub.islandRect.width, 436, accuracy: 0.5)
+
+        // 2. Horizontal 2D Bento Grid Solver (`4 × 2` max capacity = up to 4 width-2 plugins, max height = 2 rows).
+        let oneWide = [IslandWidgetPlacementConfig(widgetID: "w.music", pluginID: "p.music", enabled: true, size: .wide2x1)]
+        let singleSol = IslandBentoGridSolver.solve(widgets: oneWide, maxCanvasWidth: 604)
+        XCTAssertEqual(singleSol.columnBudget, 2)
+        XCTAssertEqual(singleSol.usedRows, 1)
+        XCTAssertEqual(singleSol.gridHeight, IslandBentoGridSolver.unitCellHeight, accuracy: 0.5)
+
+        // Two width-2 widgets arrange horizontally side-by-side in 1 sleek row (4 cols × 1 row).
+        let twoWide = [
+            IslandWidgetPlacementConfig(widgetID: "w.note", pluginID: "p.note", enabled: true, size: .wide2x1),
+            IslandWidgetPlacementConfig(widgetID: "w.cal", pluginID: "p.cal", enabled: true, size: .wide2x1)
+        ]
+        let twoWideSol = IslandBentoGridSolver.solve(widgets: twoWide, maxCanvasWidth: 604)
+        XCTAssertEqual(twoWideSol.usedColumns, 4)
+        XCTAssertEqual(twoWideSol.usedRows, 1)
+        XCTAssertEqual(twoWideSol.placements.map(\.column), [0, 2])
+        XCTAssertEqual(twoWideSol.placements.map(\.row), [0, 0])
+
+        // Four width-2 widgets fill exact 4 × 2 max capacity; a 5th overflows instead of growing to 3 rows.
+        let fiveWide = (1...5).map { idx in
+            IslandWidgetPlacementConfig(widgetID: "w.\(idx)", pluginID: "p.\(idx)", enabled: true, size: .wide2x1)
+        }
+        let fiveWideSol = IslandBentoGridSolver.solve(widgets: fiveWide, maxCanvasWidth: 604)
+        XCTAssertEqual(fiveWideSol.placements.count, 4)
+        XCTAssertEqual(fiveWideSol.usedColumns, 4)
+        XCTAssertEqual(fiveWideSol.usedRows, 2)
+        XCTAssertEqual(fiveWideSol.occupiedCells, 8)
+        XCTAssertEqual(fiveWideSol.overflowWidgetIDs, ["w.5"])
+
+        // True 2D iPhone packing: 2×2 left + two stacked 2×1 on right fill 4 × 2 with zero holes.
+        let mixedWidgets = [
+            IslandWidgetPlacementConfig(widgetID: "w.note", pluginID: "p.note", enabled: true, size: .canvas2x2),
+            IslandWidgetPlacementConfig(widgetID: "w.cal", pluginID: "p.cal", enabled: true, size: .wide2x1),
+            IslandWidgetPlacementConfig(widgetID: "w.flow", pluginID: "p.flow", enabled: true, size: .wide2x1)
+        ]
+        let multiSol = IslandBentoGridSolver.solve(widgets: mixedWidgets, maxCanvasWidth: 604)
+        XCTAssertEqual(multiSol.columnBudget, 4)
+        XCTAssertEqual(multiSol.usedRows, 2)
+        XCTAssertEqual(multiSol.occupiedCells, 8)
+        XCTAssertTrue(multiSol.overflowWidgetIDs.isEmpty)
+        XCTAssertEqual(multiSol.placements.map { "\($0.column),\($0.row)" }, ["0,0", "2,0", "2,1"])
+        XCTAssertGreaterThan(multiSol.suggestedBodyWidth, singleSol.suggestedBodyWidth)
+        XCTAssertGreaterThan(multiSol.gridHeight, singleSol.gridHeight)
+
+        let multiHubLayout = try XCTUnwrap(
+            IslandLayoutEngine.layout(state: .expanded, on: notch, expandedContent: .hubBento(multiSol))
+        )
+        XCTAssertGreaterThan(multiHubLayout.islandRect.width, IslandLayoutEngine.maxBodyWidth)
+        XCTAssertLessThanOrEqual(multiHubLayout.islandRect.width, IslandLayoutEngine.maxElasticWidth(for: notch))
+        XCTAssertLessThanOrEqual(
+            multiHubLayout.islandRect.height - notch.safeAreaTop,
+            IslandLayoutEngine.maxElasticBelowNeckHeight(for: notch)
+        )
+        XCTAssertGreaterThanOrEqual(multiHubLayout.panelFrame.height, multiHubLayout.islandRect.height + IslandLayoutEngine.canvasBleed)
+
+        // 3. Dedicated Plugin Compartment scales elastically and respects screen percentage caps.
+        let pluginLayout = try XCTUnwrap(
+            IslandLayoutEngine.layout(
+                state: .expanded,
+                on: notch,
+                expandedContent: .plugin(preferredWidth: 960, preferredHeight: 620)
+            )
+        )
+        XCTAssertLessThanOrEqual(pluginLayout.islandRect.width, IslandLayoutEngine.maxElasticWidth(for: notch))
+        XCTAssertLessThanOrEqual(
+            pluginLayout.islandRect.height - notch.safeAreaTop,
+            IslandLayoutEngine.maxElasticBelowNeckHeight(for: notch)
+        )
+
+        // 4. IslandStateMachine handles dedicated plugin compartment transitions cleanly.
+        var ctx = IslandContext()
+        _ = IslandStateMachine.reduce(&ctx, event: .pluginCompartmentSelected(widgetID: "builtin.flow.quickRuns", direction: 1))
+        XCTAssertEqual(ctx.state, .expanded)
+        XCTAssertEqual(ctx.activePluginCompartmentID, "builtin.flow.quickRuns")
+        XCTAssertTrue(ctx.holdsKey)
+        _ = IslandStateMachine.reduce(&ctx, event: .compartmentSelected(.shelf))
+        XCTAssertNil(ctx.activePluginCompartmentID)
+        XCTAssertEqual(ctx.activeCompartment, .shelf)
+        XCTAssertEqual(ctx.compartmentTransitionDirection, -1)
+        _ = IslandStateMachine.reduce(&ctx, event: .pluginCompartmentSelected(widgetID: "builtin.flow.quickRuns", direction: 1))
+        _ = IslandStateMachine.reduce(&ctx, event: .escapePressed)
+        XCTAssertEqual(ctx.state, .dormant)
+        XCTAssertNil(ctx.activePluginCompartmentID)
+
+        // 5. Pure Desk Shelf kind filter matches accurately.
+        XCTAssertTrue(IslandShelfKindFilter.all.matches(.file))
+        XCTAssertTrue(IslandShelfKindFilter.image.matches(.image))
+        XCTAssertFalse(IslandShelfKindFilter.image.matches(.file))
+        XCTAssertTrue(IslandShelfKindFilter.document.matches(.file))
+        XCTAssertTrue(IslandShelfKindFilter.document.matches(.text))
+        XCTAssertFalse(IslandShelfKindFilter.document.matches(.link))
+        XCTAssertTrue(IslandShelfKindFilter.link.matches(.link))
+
+        // 6. IslandPreferences.widgetPlacements deduplicates by widgetID and round-trips losslessly.
+        var prefs = IslandPreferences.defaults
+        prefs.widgetPlacements = [
+            IslandWidgetPlacementConfig(widgetID: "builtin.flow.quickRuns", pluginID: "builtin.flow", enabled: true, size: .wide2x1, showInHub: true, showAsCompartment: true),
+            IslandWidgetPlacementConfig(widgetID: "builtin.flow.quickRuns", pluginID: "builtin.flow", enabled: false, size: .small1x1)
+        ]
+        let sanitized = prefs.sanitized()
+        XCTAssertEqual(sanitized.widgetPlacements.count, 1)
+        XCTAssertTrue(sanitized.widgetPlacements[0].showAsCompartment)
+        let decoded = try JSONDecoder().decode(IslandPreferences.self, from: JSONEncoder().encode(sanitized))
+        XCTAssertEqual(decoded.widgetPlacements, sanitized.widgetPlacements)
+    }
+
+    func testIsland3Step2QuickNotePluginLifecyclePersistenceDeskExportAndMistShield() async throws {
+        final class TestMistBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            var isEnabled: Bool { lock.withLock { value } }
+            func set(_ next: Bool) { lock.withLock { value = next } }
+        }
+        final class TestPasteboardBox: @unchecked Sendable, PluginPasteboardBroker {
+            private let lock = NSLock()
+            private var written: [String] = []
+            var lastWritten: String? { lock.withLock { written.last } }
+            func readCurrentText() async -> String? { nil }
+            func writeText(_ text: String, currentHostOnly: Bool) async -> Bool {
+                lock.withLock { written.append(text) }
+                return true
+            }
+            func writePNGImage(_ pngData: Data, currentHostOnly: Bool) async -> Bool { false }
+        }
+        actor TestAssetBox: PluginAssetBroker {
+            private(set) var savedTexts: [(text: String, alias: String?, tags: [String])] = []
+            func query(_ filter: AssetQuery) async throws -> [WeaveAsset] { [] }
+            func upsert(_ asset: WeaveAsset) async throws -> WeaveAsset { asset }
+            func saveTextToDesk(_ text: String, alias: String?, tags: [String], triggerReturnFlight: Bool) async throws -> WeaveAsset {
+                savedTexts.append((text, alias, tags))
+                return WeaveAsset(
+                    kind: .text,
+                    scopes: [.deskResident],
+                    payloadLocation: .inlineText(text),
+                    plainText: text,
+                    contentFingerprint: "note-\(savedTexts.count)"
+                )
+            }
+            func saveManagedBlobToDesk(data: Data, fileExtension: String, kind: AssetKind, plainText: String?, alias: String?, tags: [String], triggerReturnFlight: Bool) async throws -> WeaveAsset {
+                WeaveAsset(
+                    kind: kind,
+                    scopes: [.deskResident],
+                    payloadLocation: .managedBlob(blobID: UUID(), fileExtension: fileExtension),
+                    plainText: plainText,
+                    contentFingerprint: "blob-\(data.count)"
+                )
+            }
+            func readManagedBlob(id: UUID, fileExtension: String) async throws -> Data { Data() }
+            func remove(ids: Set<UUID>) async throws {}
+        }
+        struct TestDataDirectoryBroker: PluginDataDirectoryBroker {
+            let store: PluginDataStore
+            let pluginID: String
+            func readFile(relativePath: String) async throws -> Data {
+                try await store.readFile(pluginID: pluginID, relativePath: relativePath)
+            }
+            func writeFile(_ data: Data, relativePath: String) async throws {
+                try await store.writeFile(data, pluginID: pluginID, relativePath: relativePath)
+            }
+            func deleteFile(relativePath: String) async throws {
+                try await store.deleteFile(pluginID: pluginID, relativePath: relativePath)
+            }
+            func listFiles() async throws -> [String] {
+                try await store.listFiles(pluginID: pluginID)
+            }
+            func removeAllData() async throws {
+                try await store.removeAllData(for: pluginID)
+            }
+        }
+
+        let dataStore = PluginDataStore(mode: .ephemeral)
+        let pasteboard = TestPasteboardBox()
+        let assets = TestAssetBox()
+        let mist = TestMistBox()
+
+        let plugin = QuickNotePlugin(
+            hostActions: QuickNotePluginHostActions(
+                isMistEnabled: { mist.isEnabled },
+                localize: { $0 }
+            )
+        )
+        let services = PluginContextServices(
+            assets: assets,
+            pasteboard: pasteboard,
+            dataDirectory: TestDataDirectoryBroker(store: dataStore, pluginID: QuickNotePlugin.pluginID)
+        )
+        let ctx = PluginContext(
+            pluginID: QuickNotePlugin.pluginID,
+            grantedCapabilities: [.assetStoreReadWrite, .pasteboardWrite],
+            kernelVersion: SemanticVersion(major: 1, minor: 0, patch: 0),
+            services: services
+        )
+        try await plugin.activate(context: ctx)
+
+        // 1. Add notes via both button action and Return submit action
+        let snap1 = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: QuickNotePlugin.pluginID,
+                surfaceID: QuickNotePlugin.widgetID,
+                actionID: "quicknote.add",
+                fieldValues: ["draft": .string("Review Jade Island Step 2")]
+            ),
+            widgetID: QuickNotePlugin.widgetID,
+            size: .wide2x1,
+            isCompartment: false
+        )
+        XCTAssertNotNil(snap1)
+        let snap2 = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: QuickNotePlugin.pluginID,
+                surfaceID: QuickNotePlugin.widgetID,
+                actionID: "submit:draft",
+                fieldValues: ["draft": .string("Ship Quick Note & Calendar")]
+            ),
+            widgetID: QuickNotePlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertNotNil(snap2)
+        let items = await plugin.currentItems()
+        XCTAssertEqual(items.count, 2)
+        XCTAssertEqual(items[0].text, "Ship Quick Note & Calendar")
+
+        // 2. Toggle completion & verify persistence across fresh plugin activation
+        let toggledID = items[1].id
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: QuickNotePlugin.pluginID,
+                surfaceID: QuickNotePlugin.widgetID,
+                actionID: "toggle:note.\(toggledID.uuidString)"
+            ),
+            widgetID: QuickNotePlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        let reloadedPlugin = QuickNotePlugin()
+        try await reloadedPlugin.activate(context: ctx)
+        let reloadedItems = await reloadedPlugin.currentItems()
+        XCTAssertEqual(reloadedItems.count, 2)
+        XCTAssertEqual(reloadedItems.first(where: { $0.id == toggledID })?.isDone, true)
+
+        // 3. Copy to pasteboard & Save to Desk export only active items when active items exist
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: QuickNotePlugin.pluginID,
+                surfaceID: QuickNotePlugin.widgetID,
+                actionID: "quicknote.copy"
+            ),
+            widgetID: QuickNotePlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertEqual(pasteboard.lastWritten, "- Ship Quick Note & Calendar")
+
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: QuickNotePlugin.pluginID,
+                surfaceID: QuickNotePlugin.widgetID,
+                actionID: "quicknote.saveToDesk"
+            ),
+            widgetID: QuickNotePlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        let savedToDesk = await assets.savedTexts
+        XCTAssertEqual(savedToDesk.count, 1)
+        XCTAssertEqual(savedToDesk.first?.text, "- Ship Quick Note & Calendar")
+        XCTAssertEqual(savedToDesk.first?.tags, ["quick-note"])
+
+        // 4. Clear completed items removes done entries cleanly
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: QuickNotePlugin.pluginID,
+                surfaceID: QuickNotePlugin.widgetID,
+                actionID: "quicknote.clearDone"
+            ),
+            widgetID: QuickNotePlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        let afterClear = await plugin.currentItems()
+        XCTAssertEqual(afterClear.count, 1)
+
+        // 5. Mist Shield hides all note text, and diagnostics never leak raw note content
+        mist.set(true)
+        let mistSnapshot = await plugin.renderIslandWidget(
+            widgetID: QuickNotePlugin.widgetID,
+            size: .wide2x1,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        let mistEncoded = try String(data: JSONEncoder().encode(mistSnapshot), encoding: .utf8) ?? ""
+        XCTAssertFalse(mistEncoded.contains("Ship Quick Note"))
+        let diag = await plugin.diagnosticMetrics()
+        XCTAssertEqual(diag["totalNotes"], "1")
+        XCTAssertFalse(diag.values.joined(separator: " ").contains("Ship Quick Note"))
+
+        await plugin.deactivate()
+        await reloadedPlugin.deactivate()
+    }
+
+    func testIsland3Step2CalendarPluginAuthorizationCountdownMistShieldAndStudioBento() async throws {
+        final class TestMistBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            var isEnabled: Bool { lock.withLock { value } }
+            func set(_ next: Bool) { lock.withLock { value = next } }
+        }
+        final class TestPasteboardBox: @unchecked Sendable, PluginPasteboardBroker {
+            private let lock = NSLock()
+            private var written: [String] = []
+            var lastWritten: String? { lock.withLock { written.last } }
+            func readCurrentText() async -> String? { nil }
+            func writeText(_ text: String, currentHostOnly: Bool) async -> Bool {
+                lock.withLock { written.append(text) }
+                return true
+            }
+            func writePNGImage(_ pngData: Data, currentHostOnly: Bool) async -> Bool { false }
+        }
+
+        let fixedNow = Date(timeIntervalSince1970: 1_796_280_000)
+        let sampleEvents = [
+            CalendarAgendaItem(
+                id: "ev-1",
+                title: "Liquid Jade Design Review",
+                startDate: fixedNow.addingTimeInterval(15 * 60),
+                endDate: fixedNow.addingTimeInterval(45 * 60),
+                isAllDay: false,
+                calendarTitle: "Work",
+                location: "Studio A",
+                meetingURLString: "https://meet.example.com/jade-review"
+            ),
+            CalendarAgendaItem(
+                id: "ev-2",
+                title: "Release Planning",
+                startDate: fixedNow.addingTimeInterval(3 * 3600),
+                endDate: fixedNow.addingTimeInterval(4 * 3600),
+                isAllDay: false,
+                calendarTitle: "Work"
+            ),
+            CalendarAgendaItem(
+                id: "ev-all-day",
+                title: "Sprint Milestone Day",
+                startDate: fixedNow,
+                endDate: fixedNow.addingTimeInterval(12 * 3600),
+                isAllDay: true,
+                calendarTitle: "Team"
+            )
+        ]
+
+        let provider = MockCalendarEventProvider(state: .notDetermined, grantOnRequest: true, events: sampleEvents)
+        let pasteboard = TestPasteboardBox()
+        let mist = TestMistBox()
+        let plugin = CalendarPlugin(
+            provider: provider,
+            hostActions: CalendarPluginHostActions(
+                isMistEnabled: { mist.isEnabled },
+                localize: { $0 }
+            ),
+            nowProvider: { fixedNow }
+        )
+        let ctx = PluginContext(
+            pluginID: CalendarPlugin.pluginID,
+            grantedCapabilities: [.pasteboardWrite],
+            optionalGrantedCapabilities: [.calendarRead],
+            kernelVersion: SemanticVersion(major: 1, minor: 0, patch: 0),
+            services: PluginContextServices(pasteboard: pasteboard)
+        )
+        try await plugin.activate(context: ctx)
+
+        // 1. Unauthorized state passively renders explicit authorization button without touching events
+        let unauthSnap = await plugin.renderIslandWidget(
+            widgetID: CalendarPlugin.widgetID,
+            size: .wide2x1,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        let unauthJSON = try String(data: JSONEncoder().encode(unauthSnap), encoding: .utf8) ?? ""
+        XCTAssertTrue(unauthJSON.contains("calendar.authorize"))
+        XCTAssertFalse(unauthJSON.contains("Liquid Jade Design Review"))
+
+        // 2. Explicit user action requests access and renders upcoming agenda + meeting URL copy
+        let rawAuthSnap = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: CalendarPlugin.pluginID,
+                surfaceID: CalendarPlugin.widgetID,
+                actionID: "calendar.authorize"
+            ),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        let authSnap = try XCTUnwrap(rawAuthSnap)
+        let authJSON = try String(data: JSONEncoder().encode(authSnap), encoding: .utf8) ?? ""
+        XCTAssertTrue(authJSON.contains("Liquid Jade Design Review"))
+        XCTAssertTrue(authJSON.contains("Release Planning"))
+        XCTAssertTrue(authJSON.contains("calendar.copyMeetingLink"))
+
+        // 3. Copy meeting link writes exact https URL to pasteboard
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: CalendarPlugin.pluginID,
+                surfaceID: CalendarPlugin.widgetID,
+                actionID: "calendar.copyMeetingLink"
+            ),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertEqual(pasteboard.lastWritten, "https://meet.example.com/jade-review")
+
+        // 4. All-day toggle filters out all-day events cleanly
+        await plugin.handleSettingChanged(key: "includeAllDayEvents", value: .bool(false))
+        let noAllDaySnap = await plugin.renderIslandWidget(
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true,
+            fieldValues: [:]
+        )
+        let noAllDayJSON = try String(data: JSONEncoder().encode(noAllDaySnap), encoding: .utf8) ?? ""
+        XCTAssertFalse(noAllDayJSON.contains("Sprint Milestone Day"))
+
+        // 5. Mist Shield hides event titles/locations while preserving relative ETA + redacted diagnostics
+        mist.set(true)
+        let mistSnap = await plugin.renderIslandWidget(
+            widgetID: CalendarPlugin.widgetID,
+            size: .wide2x1,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        let mistJSON = try String(data: JSONEncoder().encode(mistSnap), encoding: .utf8) ?? ""
+        XCTAssertFalse(mistJSON.contains("Liquid Jade Design Review"))
+        XCTAssertFalse(mistJSON.contains("Studio A"))
+        let diag = await plugin.diagnosticMetrics()
+        XCTAssertEqual(diag["authorizationState"], "authorized")
+        XCTAssertFalse(diag.values.joined(separator: " ").contains("Liquid Jade"))
+
+        // 6. 3-widget Studio Bento (`QuickNote 2×1 + Calendar 1×1 + Flow 2×1`) packs horizontally into 4 cols × 2 rows within iPhone bounds
+        let studioSolution = IslandBentoGridSolver.solve(
+            widgets: [
+                IslandWidgetPlacementConfig(widgetID: QuickNotePlugin.widgetID, pluginID: QuickNotePlugin.pluginID, enabled: true, size: .wide2x1, showInHub: true, showAsCompartment: true),
+                IslandWidgetPlacementConfig(widgetID: CalendarPlugin.widgetID, pluginID: CalendarPlugin.pluginID, enabled: true, size: .small1x1, showInHub: true, showAsCompartment: true),
+                IslandWidgetPlacementConfig(widgetID: "builtin.flow.quickRuns", pluginID: FlowPlugin.pluginID, enabled: true, size: .wide2x1, showInHub: true, showAsCompartment: false)
+            ],
+            maxCanvasWidth: 604
+        )
+        XCTAssertEqual(studioSolution.columnBudget, 3)
+        XCTAssertEqual(studioSolution.usedRows, 2)
+        XCTAssertEqual(studioSolution.occupiedCells, 5)
+        XCTAssertTrue(studioSolution.overflowWidgetIDs.isEmpty)
+        XCTAssertLessThanOrEqual(studioSolution.suggestedBodyWidth, 604)
+
+        await plugin.deactivate()
+    }
+
+    @MainActor
+    func testIsland3WidgetSizeAndCompartmentReconfigUpdatesSnapshotsAndJadePillSelection() async throws {
+        // 1. Regression guard: JadePill(selected: true, emphasis: .soft) MUST render prominently (never silently overwritten by `.soft`).
+        let selectedPill = JadePill("2×1", icon: .check, selected: true, emphasis: .soft, height: 26, horizontalPadding: 9)
+            .padding(6)
+            .environment(\.colorScheme, .dark)
+        let unselectedPill = JadePill("2×1", icon: .check, selected: false, emphasis: .soft, height: 26, horizontalPadding: 9)
+            .padding(6)
+            .environment(\.colorScheme, .dark)
+        let selImg = try XCTUnwrap(ImageRenderer(content: selectedPill).cgImage)
+        let unselImg = try XCTUnwrap(ImageRenderer(content: unselectedPill).cgImage)
+        let selData = try XCTUnwrap(selImg.dataProvider?.data as Data?)
+        let unselData = try XCTUnwrap(unselImg.dataProvider?.data as Data?)
+        XCTAssertNotEqual(selData, unselData, "Selected JadePill must visually differ from unselected soft JadePill")
+
+        // 2. Regression guard: Rendering the same widget across small1x1 / wide2x1 / canvas2x2 produces distinct adaptive layouts.
+        let notePlugin = QuickNotePlugin()
+        await notePlugin.seedItemsForTesting([
+            QuickNoteItem(text: "Check Bento resize", isDone: false),
+            QuickNoteItem(text: "Check top-wing compartment", isDone: false)
+        ])
+        let wideSnap = await notePlugin.renderIslandWidget(
+            widgetID: QuickNotePlugin.widgetID,
+            size: .wide2x1,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        let smallSnap = await notePlugin.renderIslandWidget(
+            widgetID: QuickNotePlugin.widgetID,
+            size: .small1x1,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        let canvasSnap = await notePlugin.renderIslandWidget(
+            widgetID: QuickNotePlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        let wideJSON = try String(data: JSONEncoder().encode(wideSnap), encoding: .utf8) ?? ""
+        let smallJSON = try String(data: JSONEncoder().encode(smallSnap), encoding: .utf8) ?? ""
+        let canvasJSON = try String(data: JSONEncoder().encode(canvasSnap), encoding: .utf8) ?? ""
+        XCTAssertTrue(wideJSON.contains("quicknote.composer"), "wide2x1 should render composer HStack")
+        XCTAssertFalse(smallJSON.contains("quicknote.composer"), "small1x1 should render compact single input without wide composer row")
+        XCTAssertTrue(canvasJSON.contains("quicknote.footer"), "canvas2x2 should render footer action bar")
+    }
+
+    @MainActor
+    func testIsland3Step3MediaControlDormantLiveWingPriorityAndSatelliteTap() async throws {
+        final class TestMistBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            var isEnabled: Bool { lock.withLock { value } }
+            func set(_ next: Bool) { lock.withLock { value = next } }
+        }
+
+        let mist = TestMistBox()
+        let tracks = [
+            MediaPlaybackSnapshot(
+                player: .appleMusic,
+                state: .playing,
+                trackTitle: "Celadon Rain",
+                artist: "Studio Jade",
+                album: "Primordial",
+                automationState: .authorized
+            ),
+            MediaPlaybackSnapshot(
+                player: .appleMusic,
+                state: .playing,
+                trackTitle: "Obsidian Moon",
+                artist: "Studio Jade",
+                album: "Primordial",
+                automationState: .authorized
+            )
+        ]
+        let mockMedia = MockMediaControlProvider(tracks: tracks, automationState: .authorized)
+        let mediaPlugin = MediaControlPlugin(
+            provider: mockMedia,
+            hostActions: MediaControlPluginHostActions(
+                isMistEnabled: { mist.isEnabled },
+                localize: { $0 }
+            )
+        )
+
+        let now = Date()
+        let mockCal = MockCalendarEventProvider(
+            state: .authorized,
+            events: [
+                CalendarAgendaItem(
+                    id: "wing-ev-1",
+                    title: "Island Review",
+                    startDate: now.addingTimeInterval(12 * 60),
+                    endDate: now.addingTimeInterval(42 * 60),
+                    calendarTitle: "Work"
+                )
+            ]
+        )
+        let calPlugin = CalendarPlugin(
+            provider: mockCal,
+            hostActions: CalendarPluginHostActions(
+                isMistEnabled: { mist.isEnabled },
+                localize: { $0 }
+            ),
+            nowProvider: { now }
+        )
+
+        let registry = PluginRegistry()
+        try await registry.register(mediaPlugin)
+        try await registry.register(calPlugin)
+        try await registry.activate(id: MediaControlPlugin.pluginID)
+        try await registry.activate(id: CalendarPlugin.pluginID)
+
+        // 1. Media widget renders distinct adaptive 1x1, 2x1, and compartment views with dedicated skipPrevious/pause/skipNext icons.
+        let wideSnap = await mediaPlugin.renderIslandWidget(widgetID: MediaControlPlugin.widgetID, size: .wide2x1, isCompartment: false, fieldValues: [:])
+        let wideJSON = try String(data: JSONEncoder().encode(wideSnap), encoding: .utf8) ?? ""
+        XCTAssertTrue(wideJSON.contains("Celadon Rain"))
+        XCTAssertTrue(wideJSON.contains("skipPrevious"))
+        XCTAssertTrue(wideJSON.contains("pause"))
+        XCTAssertTrue(wideJSON.contains("skipNext"))
+
+        let compSnap = await mediaPlugin.renderIslandWidget(widgetID: MediaControlPlugin.widgetID, size: .wide2x1, isCompartment: true, fieldValues: [:])
+        let compJSON = try String(data: JSONEncoder().encode(compSnap), encoding: .utf8) ?? ""
+        XCTAssertTrue(compJSON.contains("media.action.previous"))
+        XCTAssertTrue(compJSON.contains("media.action.pause"))
+        XCTAssertTrue(compJSON.contains("media.action.next"))
+
+        // 2. Transport actions advance track and toggle play/pause cleanly.
+        let nextSnap = await mediaPlugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: MediaControlPlugin.pluginID, surfaceID: MediaControlPlugin.widgetID, actionID: "media.next"),
+            widgetID: MediaControlPlugin.widgetID,
+            size: .wide2x1,
+            isCompartment: false
+        )
+        let nextJSON = try String(data: JSONEncoder().encode(nextSnap), encoding: .utf8) ?? ""
+        XCTAssertTrue(nextJSON.contains("Obsidian Moon"))
+
+        // 3. Dormant Live Wing arbitration via PluginRegistry: urgent Calendar meeting (priority 25) preempts playing Music (priority 18).
+        let bothWings = await registry.activeIslandLiveWingSnapshots()
+        XCTAssertEqual(bothWings.count, 2)
+        XCTAssertEqual(bothWings[0].snapshot.widgetID, CalendarPlugin.widgetID)
+        XCTAssertEqual(bothWings[0].snapshot.rightLabel, "12m")
+        XCTAssertEqual(bothWings[0].snapshot.badgeCount, 12)
+        XCTAssertEqual(bothWings[0].snapshot.priority, 25)
+        XCTAssertEqual(bothWings[1].snapshot.widgetID, MediaControlPlugin.widgetID)
+        XCTAssertEqual(bothWings[1].snapshot.rightLabel, "♪")
+        XCTAssertEqual(bothWings[1].snapshot.priority, 18)
+
+        let calSatellite = IslandSatelliteBadgeModel.widget(
+            widgetID: bothWings[0].snapshot.widgetID,
+            iconName: bothWings[0].snapshot.iconName,
+            badgeText: bothWings[0].snapshot.badgeCount.map { "\($0)" },
+            isUrgent: bothWings[0].snapshot.priority >= 20
+        )
+        XCTAssertEqual(calSatellite.countText, "12")
+        XCTAssertEqual(calSatellite.iconName, .calendar)
+
+        // When no imminent meeting exists, playing Music seamlessly wins the dormant live wing.
+        await mockCal.setState(.authorized, events: [])
+        let musicOnlyWings = await registry.activeIslandLiveWingSnapshots()
+        XCTAssertEqual(musicOnlyWings.count, 1)
+        XCTAssertEqual(musicOnlyWings[0].snapshot.widgetID, MediaControlPlugin.widgetID)
+        XCTAssertEqual(musicOnlyWings[0].snapshot.rightLabel, "♪")
+        let musicSatellite = IslandSatelliteBadgeModel.widget(
+            widgetID: musicOnlyWings[0].snapshot.widgetID,
+            iconName: musicOnlyWings[0].snapshot.iconName,
+            badgeText: nil,
+            isUrgent: false
+        )
+        XCTAssertNil(musicSatellite.countText)
+        XCTAssertEqual(musicSatellite.iconName, .music)
+
+        // Pausing playback clears Music live wing cleanly.
+        _ = await mediaPlugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: MediaControlPlugin.pluginID, surfaceID: MediaControlPlugin.widgetID, actionID: "media.playPause"),
+            widgetID: MediaControlPlugin.widgetID,
+            size: .wide2x1,
+            isCompartment: false
+        )
+        let pausedWings = await registry.activeIslandLiveWingSnapshots()
+        XCTAssertTrue(pausedWings.isEmpty)
+
+        // Re-playing + enabling Mist Shield redacts track title and suppresses dormant live wing.
+        _ = await mediaPlugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: MediaControlPlugin.pluginID, surfaceID: MediaControlPlugin.widgetID, actionID: "media.playPause"),
+            widgetID: MediaControlPlugin.widgetID,
+            size: .wide2x1,
+            isCompartment: false
+        )
+        mist.set(true)
+        let mistSnap = await mediaPlugin.renderIslandWidget(widgetID: MediaControlPlugin.widgetID, size: .wide2x1, isCompartment: false, fieldValues: [:])
+        let mistJSON = try String(data: JSONEncoder().encode(mistSnap), encoding: .utf8) ?? ""
+        XCTAssertFalse(mistJSON.contains("Obsidian Moon"))
+        let mistWing = await mediaPlugin.islandLiveWingSnapshot(widgetID: MediaControlPlugin.widgetID)
+        XCTAssertNil(mistWing)
+
+        await registry.deactivateAll()
+    }
+
+    @MainActor
+    func testIsland3Step3ExternalJSCAndExtensionKitPluginsContributeDualFormIslandWidgets() async throws {
+        // 1. Real third-party `.weaveplugin` JSC bundle with `contributions.json` declaring `islandWidgets` + isolated localization.
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weavepivot-ext-island-\(UUID().uuidString)", isDirectory: true)
+        let bundleURL = tempRoot.appendingPathComponent("com.demo.pomodoro.weaveplugin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bundleURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let manifest = PluginManifest(
+            id: "com.demo.pomodoro",
+            displayNameKey: "pomodoro.plugin.title",
+            summaryKey: "pomodoro.plugin.summary",
+            iconName: "clock",
+            version: "1.0.0",
+            minKernelVersion: "0.1.0",
+            tier: .jscScript,
+            requiredCapabilities: [.localProcessStatus],
+            activationEvents: [.onLaunch],
+            canDisable: true
+        )
+        try JSONEncoder().encode(manifest).write(to: bundleURL.appendingPathComponent("manifest.json"))
+
+        // Include both a valid widget (with attempted spoofed pluginID) and a forbidden `builtin.` widget ID.
+        let contributionsJSON = """
+        {
+          "islandWidgets": [
+            {
+              "id": "com.demo.pomodoro.timer",
+              "pluginID": "builtin.calendar",
+              "displayNameKey": "pomodoro.widget.title",
+              "iconName": "clock",
+              "supportedSizes": ["small1x1", "wide2x1"],
+              "defaultSize": "wide2x1",
+              "placement": "both",
+              "supportsDormantLiveWing": true
+            },
+            {
+              "id": "builtin.spoofed.widget",
+              "displayNameKey": "bad",
+              "iconName": "bolt"
+            }
+          ]
+        }
+        """
+        try Data(contributionsJSON.utf8).write(to: bundleURL.appendingPathComponent("contributions.json"))
+
+        let stringsJSON = """
+        {
+          "sourceLanguage": "en",
+          "strings": {
+            "pomodoro.widget.title": {
+              "localizations": {
+                "en": { "stringUnit": { "state": "translated", "value": "Pomodoro Focus" } },
+                "zh-Hans": { "stringUnit": { "state": "translated", "value": "番茄专注" } }
+              }
+            }
+          }
+        }
+        """
+        try Data(stringsJSON.utf8).write(to: bundleURL.appendingPathComponent("Localizable.xcstrings"))
+
+        let script = """
+        let running = false;
+        let rev = 1;
+        function buildSnapshot(widgetID, size, isComp) {
+          return {
+            title: "pomodoro.widget.title",
+            subtitle: running ? "24:59" : "25:00",
+            iconName: "clock",
+            revision: rev,
+            nodes: [
+              {
+                text: { id: "p.status", content: running ? "Focusing" : "Ready", style: "sectionHeader" }
+              },
+              {
+                actionButton: {
+                  id: "p.toggle",
+                  title: running ? "Pause" : "Start",
+                  iconName: running ? "pause" : "play",
+                  actionID: "pomodoro.toggle",
+                  emphasis: "primary"
+                }
+              }
+            ]
+          };
+        }
+        module.exports = {
+          activate() {},
+          renderIslandWidget(widgetID, size, isComp, fields) {
+            return buildSnapshot(widgetID, size, isComp);
+          },
+          handleIslandWidgetAction(actionID, widgetID, size, isComp, fields) {
+            if (actionID === "pomodoro.toggle") {
+              running = !running;
+              rev += 1;
+            }
+            return buildSnapshot(widgetID, size, isComp);
+          },
+          islandLiveWingSnapshot(widgetID) {
+            return running ? {
+              widgetID: widgetID,
+              iconName: "clock",
+              leftLabel: "Focus",
+              rightLabel: "25m",
+              badgeCount: 25,
+              priority: 99
+            } : null;
+          }
+        };
+        """
+        try Data(script.utf8).write(to: bundleURL.appendingPathComponent("index.js"))
+
+        let registry = PluginRegistry()
+        let localizer = PluginLocalizer()
+        await registry.setLocalizer(localizer)
+        let manager = ExternalPluginManager(
+            mode: .ephemeral,
+            registry: registry,
+            settingsStore: PluginSettingsStore(mode: .ephemeral),
+            dataStore: PluginDataStore(mode: .ephemeral)
+        )
+        _ = try await manager.installBundle(at: bundleURL, approvedCapabilities: true, activateImmediately: true)
+
+        // Security check: reserved `builtin.` widget rejected & owner pluginID re-stamped to `com.demo.pomodoro`.
+        let widgets = await registry.activeIslandWidgetDescriptors()
+        XCTAssertEqual(widgets.count, 1)
+        XCTAssertEqual(widgets[0].id, "com.demo.pomodoro.timer")
+        XCTAssertEqual(widgets[0].pluginID, "com.demo.pomodoro")
+
+        // Plugin-isolated localization resolves cleanly.
+        XCTAssertEqual(
+            localizer.resolve(key: "pomodoro.widget.title", pluginID: "com.demo.pomodoro", languageCode: "zh-Hans", hostFallback: { $0 }),
+            "番茄专注"
+        )
+        XCTAssertEqual(
+            localizer.resolve(key: "pomodoro.widget.title", pluginID: "com.demo.pomodoro", languageCode: "en", hostFallback: { $0 }),
+            "Pomodoro Focus"
+        )
+
+        // Render initial widget snapshot & dispatch toggle action inside isolated JSC worker.
+        let rawInitial = await registry.renderIslandWidget(pluginID: "com.demo.pomodoro", widgetID: "com.demo.pomodoro.timer", size: .wide2x1, isCompartment: false)
+        let initial = try XCTUnwrap(rawInitial)
+        XCTAssertEqual(initial.subtitle, "25:00")
+        let wingBefore = await registry.activeIslandLiveWingSnapshots()
+        XCTAssertTrue(wingBefore.isEmpty)
+
+        let rawToggled = await registry.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: "com.demo.pomodoro", surfaceID: "com.demo.pomodoro.timer", actionID: "pomodoro.toggle"),
+            widgetID: "com.demo.pomodoro.timer",
+            size: .wide2x1,
+            isCompartment: false
+        )
+        let toggled = try XCTUnwrap(rawToggled)
+        XCTAssertEqual(toggled.subtitle, "24:59")
+
+        // External live wing priority is clamped <= 19 so untrusted plugins cannot hijack urgent built-in Calendar (25).
+        let wingsAfter = await registry.activeIslandLiveWingSnapshots()
+        XCTAssertEqual(wingsAfter.count, 1)
+        XCTAssertEqual(wingsAfter[0].snapshot.widgetID, "com.demo.pomodoro.timer")
+        XCTAssertEqual(wingsAfter[0].snapshot.rightLabel, "25m")
+        XCTAssertLessThanOrEqual(wingsAfter[0].snapshot.priority, 19)
+
+        // 2. ExtensionKit out-of-process XPC bridge round-trip for renderIslandWidget / handleIslandWidgetAction / islandLiveWingSnapshot.
+        final class MockIslandXPCTransport: @unchecked Sendable, ExtensionKitTransport {
+            func launchProcess(onInterruption: @escaping @Sendable () -> Void) async throws {}
+            func invalidateProcess() async {}
+            func send(_ request: ExtensionKitRequestEnvelope) async throws -> ExtensionKitResponseEnvelope {
+                switch request.command {
+                case .activate, .deactivate:
+                    return ExtensionKitResponseEnvelope(requestID: request.requestID, succeeded: true)
+                case .renderIslandWidget:
+                    let snap = JadeDeclarativeViewSnapshot(title: "ext.widget", subtitle: "XPC", iconName: "plugins", nodes: [], revision: 1)
+                    return ExtensionKitResponseEnvelope(requestID: request.requestID, succeeded: true, payloadJSON: try JSONEncoder().encode(snap))
+                case .handleIslandWidgetAction:
+                    let snap = JadeDeclarativeViewSnapshot(title: "ext.widget", subtitle: "Acted", iconName: "plugins", nodes: [], revision: 2)
+                    return ExtensionKitResponseEnvelope(requestID: request.requestID, succeeded: true, payloadJSON: try JSONEncoder().encode(snap))
+                case .islandLiveWingSnapshot:
+                    let wing = IslandWidgetLiveWingSnapshot(widgetID: "com.ext.xpc.card", iconName: "plugins", leftLabel: "Sync", rightLabel: "OK", priority: 50)
+                    return ExtensionKitResponseEnvelope(requestID: request.requestID, succeeded: true, payloadJSON: try JSONEncoder().encode(wing))
+                default:
+                    return ExtensionKitResponseEnvelope(requestID: request.requestID, succeeded: false)
+                }
+            }
+        }
+
+        let extManifest = PluginManifest(
+            id: "com.ext.xpc",
+            displayNameKey: "ext.title",
+            version: "1.0.0",
+            minKernelVersion: "0.1.0",
+            tier: .extensionKit,
+            requiredCapabilities: [.localProcessStatus],
+            canDisable: true
+        )
+        let extPlugin = ExtensionKitHostPlugin(
+            manifest: extManifest,
+            contributions: ExternalPluginContributionsManifest(
+                islandWidgets: [
+                    IslandWidgetDescriptor(
+                        id: "com.ext.xpc.card",
+                        pluginID: "spoofed",
+                        displayNameKey: "ext.card",
+                        iconName: "plugins",
+                        supportsDormantLiveWing: true
+                    )
+                ]
+            ),
+            transport: MockIslandXPCTransport()
+        )
+        try await registry.register(extPlugin)
+        try await registry.activate(id: extManifest.id)
+
+        XCTAssertEqual(extPlugin.islandWidgets.first?.pluginID, "com.ext.xpc")
+        let rawExtSnap = await registry.renderIslandWidget(pluginID: "com.ext.xpc", widgetID: "com.ext.xpc.card", size: .wide2x1, isCompartment: true)
+        let extSnap = try XCTUnwrap(rawExtSnap)
+        XCTAssertEqual(extSnap.subtitle, "XPC")
+        let rawExtActed = await registry.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: "com.ext.xpc", surfaceID: "com.ext.xpc.card", actionID: "refresh"),
+            widgetID: "com.ext.xpc.card",
+            size: .wide2x1,
+            isCompartment: true
+        )
+        let extActed = try XCTUnwrap(rawExtActed)
+        XCTAssertEqual(extActed.subtitle, "Acted")
+        let rawExtWing = await extPlugin.islandLiveWingSnapshot(widgetID: "com.ext.xpc.card")
+        let extWing = try XCTUnwrap(rawExtWing)
+        XCTAssertEqual(extWing.rightLabel, "OK")
+        XCTAssertLessThanOrEqual(extWing.priority, 19)
+
+        await registry.deactivateAll()
     }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // MARK: - Sculpted 3D Jade Pill Button
@@ -13,6 +14,7 @@ struct JadePill: View {
         case soft
     }
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
@@ -24,6 +26,7 @@ struct JadePill: View {
     private let height: CGFloat
     private let horizontalPadding: CGFloat
     private let fullWidth: Bool
+    private let fontSize: CGFloat?
     private let action: () -> Void
 
     init(
@@ -35,60 +38,52 @@ struct JadePill: View {
         height: CGFloat = 39,
         horizontalPadding: CGFloat = 16,
         fullWidth: Bool = false,
+        fontSize: CGFloat? = nil,
         action: @escaping () -> Void = {}
     ) {
         self.title = title
         self.icon = icon
-        self.emphasis = emphasis ?? (selected ? .prominent : .regular)
+        self.emphasis = selected ? .prominent : (emphasis ?? .regular)
         self.materialOverride = material
         self.height = height
         self.horizontalPadding = horizontalPadding
         self.fullWidth = fullWidth
+        self.fontSize = fontSize
         self.action = action
-    }
-
-    init(
-        _ title: String,
-        icon legacySymbol: String,
-        selected: Bool = false,
-        emphasis: Emphasis? = nil,
-        material: JadeMaterial? = nil,
-        height: CGFloat = 39,
-        horizontalPadding: CGFloat = 16,
-        fullWidth: Bool = false,
-        action: @escaping () -> Void = {}
-    ) {
-        self.init(
-            title,
-            icon: JadeIconName.fromLegacySymbol(legacySymbol),
-            selected: selected,
-            emphasis: emphasis,
-            material: material,
-            height: height,
-            horizontalPadding: horizontalPadding,
-            fullWidth: fullWidth,
-            action: action
-        )
     }
 
     private var isSelected: Bool { emphasis == .prominent }
     private var activeMaterial: JadeMaterial { materialOverride ?? accentMaterial }
 
+    private var labelFont: Font {
+        if let fontSize {
+            return .system(size: fontSize, weight: isSelected ? .semibold : .medium)
+        }
+        if height <= 30 {
+            let compactSize = max(11.5, min(13.5, height * 0.46))
+            return .system(size: compactSize, weight: isSelected ? .semibold : .medium)
+        }
+        return isSelected ? .system(size: 15.5, weight: .semibold) : JadeTypography.control
+    }
+
+    private var iconSize: CGFloat {
+        height <= 32 ? max(14, min(18, height * 0.56)) : 21
+    }
+
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) {
+            HStack(spacing: height <= 30 ? 5 : 7) {
                 if let icon {
                     JadeIcon(
                         name: icon,
-                        size: 21,
+                        size: iconSize,
                         style: isSelected ? .engraved : .duoJade,
                         material: activeMaterial,
-                        monochromeColor: isSelected ? activeMaterial.spec.foreground : nil,
-                        active: isHovered
+                        monochromeColor: isSelected ? activeMaterial.resolvedSpec(for: colorScheme).foreground : nil
                     )
                 }
                 Text(title)
-                    .font(isSelected ? .system(size: 15.5, weight: .semibold) : JadeTypography.control)
+                    .font(labelFont)
                     .monospacedDigit()
                     .lineLimit(1)
                     .fixedSize(horizontal: !fullWidth, vertical: false)
@@ -99,6 +94,7 @@ struct JadePill: View {
             .frame(height: height)
             .background { backgroundSurface }
             .contentShape(Capsule())
+            .environment(\.jadeIconHovered, isHovered)
         }
         .buttonStyle(JadePressableStyle())
         .onHover { isHovered = $0 }
@@ -109,8 +105,8 @@ struct JadePill: View {
 
     private var foregroundColor: Color {
         switch emphasis {
-        case .prominent: activeMaterial.spec.foreground
-        case .soft: activeMaterial.softSelectionSpec.foreground
+        case .prominent: activeMaterial.resolvedSpec(for: colorScheme).foreground
+        case .soft: activeMaterial.resolvedSoftSelectionSpec(for: colorScheme).foreground
         case .regular: JadePalette.ink
         }
     }
@@ -129,7 +125,7 @@ struct JadePill: View {
         case .soft:
             JadeStoneSurface(
                 shape: Capsule(),
-                spec: activeMaterial.softSelectionSpec,
+                spec: activeMaterial.resolvedSoftSelectionSpec(for: colorScheme),
                 hovered: isHovered,
                 elevation: 0.90
             )
@@ -156,25 +152,24 @@ struct JadeSegmentedControl: View {
         case celadon
     }
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Namespace private var thumbNamespace
     @State private var hoveredIndex: Int? = nil
 
     let titles: [String]
-    var icons: [String] = []
     var jadeIcons: [JadeIconName] = []
     @Binding var selection: Int
     var style: Style = .gem
     var height: CGFloat = 38
     var fontSize: CGFloat = 15
+    var maxWidth: CGFloat? = nil
     var accessibilityIdentifiers: [String] = []
     var disabledIndices: Set<Int> = []
 
     private func iconForIndex(_ index: Int) -> JadeIconName? {
-        if jadeIcons.indices.contains(index) { return jadeIcons[index] }
-        if icons.indices.contains(index) { return JadeIconName.fromLegacySymbol(icons[index]) }
-        return nil
+        jadeIcons.indices.contains(index) ? jadeIcons[index] : nil
     }
 
     var body: some View {
@@ -194,16 +189,16 @@ struct JadeSegmentedControl: View {
                                 size: fontSize >= 14.5 ? 20 : 17.5,
                                 style: isSelected ? (style == .gem ? .engraved : .relief) : .duoJade,
                                 useSemanticMaterial: !isSelected || style != .gem,
-                                monochromeColor: isSelected && style == .gem ? accentMaterial.spec.foreground : nil,
-                                active: isHovered
+                                monochromeColor: isSelected && style == .gem ? accentMaterial.resolvedSpec(for: colorScheme).foreground : nil
                             )
                         }
                         Text(titles[index])
                             .font(.system(size: fontSize, weight: isSelected ? .semibold : .regular))
                             .monospacedDigit()
                             .lineLimit(1)
-                            .minimumScaleFactor(0.82)
+                            .minimumScaleFactor(0.80)
                     }
+                    .padding(.horizontal, 10)
                     .foregroundStyle(foreground(isSelected: isSelected))
                     .frame(maxWidth: .infinity)
                     .frame(height: height)
@@ -221,6 +216,7 @@ struct JadeSegmentedControl: View {
                         }
                     }
                     .contentShape(Capsule())
+                    .environment(\.jadeIconHovered, isHovered)
                 }
                 .buttonStyle(.plain)
                 .focusEffectDisabled()
@@ -237,12 +233,15 @@ struct JadeSegmentedControl: View {
             }
         }
         .padding(3)
+        .frame(maxWidth: maxWidth)
         .jadeSurface(.inset, radius: (height + 6) / 2)
     }
 
     private func foreground(isSelected: Bool) -> Color {
         guard isSelected else { return JadePalette.secondaryInk }
-        return style == .gem ? accentMaterial.spec.foreground : accentMaterial.softSelectionSpec.foreground
+        return style == .gem
+            ? accentMaterial.resolvedSpec(for: colorScheme).foreground
+            : accentMaterial.resolvedSoftSelectionSpec(for: colorScheme).foreground
     }
 }
 
@@ -250,6 +249,7 @@ struct JadeSegmentedControl: View {
 
 /// Floating circular macOS 26 Liquid Glass + rounded jade bevel button.
 struct JadeCircleButton: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
@@ -268,18 +268,13 @@ struct JadeCircleButton: View {
         self.action = action
     }
 
-    init(symbol: String, label: String, size: CGFloat = 36, selected: Bool = false, action: @escaping () -> Void) {
-        self.init(icon: JadeIconName.fromLegacySymbol(symbol), label: label, size: size, selected: selected, action: action)
-    }
-
     var body: some View {
         Button(action: action) {
             JadeIcon(
                 name: icon,
                 size: size * 0.62,
                 style: selected ? .engraved : .relief,
-                monochromeColor: selected ? accentMaterial.spec.foreground : nil,
-                active: isHovered
+                monochromeColor: selected ? accentMaterial.resolvedSpec(for: colorScheme).foreground : nil
             )
             .frame(width: size, height: size)
             .background {
@@ -289,6 +284,7 @@ struct JadeCircleButton: View {
             }
             .modifier(ConditionalCircleGlass(active: !selected, hovered: isHovered))
             .contentShape(Circle())
+            .environment(\.jadeIconHovered, isHovered)
         }
         .buttonStyle(JadePressableStyle(scale: 0.94))
         .onHover { isHovered = $0 }
@@ -319,6 +315,13 @@ private struct ConditionalCircleGlass: ViewModifier {
 
 /// Compact sculpted jade icon button for toolbars and grouped icon rails.
 struct JadeIconButton: View {
+    enum Size: CGFloat, Sendable {
+        case small = 24
+        case regular = 29
+        case large = 38
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
@@ -353,20 +356,20 @@ struct JadeIconButton: View {
     }
 
     init(
-        symbol: String,
+        icon: JadeIconName,
         title: String,
         selected: Bool = false,
-        size: CGFloat = 29,
+        size: Size,
         standAlone: Bool = true,
         shortcut: String? = nil,
         tooltipPlacement: JadeTooltipPlacement = .automatic,
         action: @escaping () -> Void
     ) {
         self.init(
-            icon: JadeIconName.fromLegacySymbol(symbol),
+            icon: icon,
             title: title,
             selected: selected,
-            size: size,
+            size: size.rawValue,
             standAlone: standAlone,
             shortcut: shortcut,
             tooltipPlacement: tooltipPlacement,
@@ -380,8 +383,7 @@ struct JadeIconButton: View {
                 name: icon,
                 size: min(24, size * 0.68),
                 style: selected ? .engraved : (isHovered ? .relief : .duoJade),
-                monochromeColor: selected ? accentMaterial.spec.foreground : nil,
-                active: isHovered
+                monochromeColor: selected ? accentMaterial.resolvedSpec(for: colorScheme).foreground : nil
             )
             .frame(width: size, height: size)
             .background {
@@ -404,6 +406,7 @@ struct JadeIconButton: View {
                 }
             }
             .contentShape(Capsule())
+            .environment(\.jadeIconHovered, isHovered)
         }
         .buttonStyle(JadePressableStyle(scale: 0.94))
         .onHover { isHovered = $0 }
@@ -436,6 +439,7 @@ struct JadeIconGroup<Content: View>: View {
 
 /// Vertical icon + caption tactile mutton-fat jade button for inspector footers and filmstrips.
 struct JadeCaptionAction: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
@@ -469,28 +473,6 @@ struct JadeCaptionAction: View {
         self.action = action
     }
 
-    init(
-        symbol: String,
-        title: String,
-        height: CGFloat = 40,
-        elevated: Bool = true,
-        selected: Bool = false,
-        showsTitle: Bool = true,
-        tooltipPlacement: JadeTooltipPlacement = .top,
-        action: @escaping () -> Void
-    ) {
-        self.init(
-            icon: JadeIconName.fromLegacySymbol(symbol),
-            title: title,
-            height: height,
-            elevated: elevated,
-            selected: selected,
-            showsTitle: showsTitle,
-            tooltipPlacement: tooltipPlacement,
-            action: action
-        )
-    }
-
     var body: some View {
         let highlighted = selected || isHovered
         Button(action: action) {
@@ -499,13 +481,16 @@ struct JadeCaptionAction: View {
                     name: icon,
                     size: showsTitle ? (elevated ? 23 : 26) : 23,
                     style: highlighted ? .relief : .duoJade,
-                    useSemanticMaterial: icon == .starFilled,
-                    active: isHovered
+                    useSemanticMaterial: icon == .starFilled
                 )
                 if showsTitle {
                     Text(title)
                         .font(.system(size: elevated ? 13 : 14, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(highlighted ? accentMaterial.softSelectionSpec.foreground : JadePalette.secondaryInk)
+                        .foregroundStyle(
+                            highlighted
+                                ? accentMaterial.resolvedSoftSelectionSpec(for: colorScheme).foreground
+                                : JadePalette.secondaryInk
+                        )
                         .lineLimit(1)
                         .minimumScaleFactor(0.84)
                 }
@@ -516,7 +501,9 @@ struct JadeCaptionAction: View {
                 if elevated {
                     JadeStoneSurface(
                         shape: RoundedRectangle(cornerRadius: 11, style: .continuous),
-                        spec: highlighted ? accentMaterial.softSelectionSpec : JadeMaterial.muttonFatWhite.spec,
+                        spec: highlighted
+                            ? accentMaterial.resolvedSoftSelectionSpec(for: colorScheme)
+                            : JadeMaterial.muttonFatWhite.resolvedSpec(for: colorScheme),
                         hovered: isHovered,
                         elevation: selected ? 0.78 : 0.62
                     )
@@ -525,6 +512,7 @@ struct JadeCaptionAction: View {
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .environment(\.jadeIconHovered, isHovered)
         }
         .buttonStyle(JadePressableStyle(scale: 0.96))
         .onHover { isHovered = $0 }
@@ -541,12 +529,14 @@ struct JadeCaptionAction: View {
 /// Sculpted slider with a carved recessed jade channel, glowing cabochon fill bar,
 /// and a plump 3D mutton-fat white jade pearl thumb.
 struct JadeSlider: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @State private var isDragging = false
+    @GestureState private var isGestureActive = false
     @State private var isHovered = false
     @FocusState private var isTrackFocused: Bool
 
@@ -557,6 +547,7 @@ struct JadeSlider: View {
     let display: String
     var readoutWidth: CGFloat = 58
     var showsReadout: Bool = true
+    var onEditingChanged: ((Bool) -> Void)? = nil
 
     private var normalized: CGFloat {
         let span = range.upperBound - range.lowerBound
@@ -577,29 +568,42 @@ struct JadeSlider: View {
 
                 ZStack(alignment: .leading) {
                     // Carved recessed porcelain-jade channel
-                    Capsule()
-                        .fill(
-                            (flat ? JadePalette.celadonMist : JadePalette.recessedWell.opacity(0.92))
-                                .shadow(.inner(color: JadePalette.deep.opacity(flat ? 0 : 0.22), radius: 2, x: 0, y: 1.5))
-                                .shadow(.inner(color: .white.opacity(flat ? 0 : 0.85), radius: 1, x: 0, y: -1))
-                        )
-                        .frame(height: 8)
-                        .overlay {
-                            Capsule().strokeBorder(JadePalette.deep.opacity(flat ? 0.35 : 0.14), lineWidth: 0.7)
+                    Group {
+                        if flat {
+                            Capsule()
+                                .fill(colorScheme == .dark ? JadePalette.recessedWell : JadePalette.celadonMist)
+                        } else {
+                            Capsule()
+                                .fill(
+                                    JadePalette.recessedWell.opacity(0.92)
+                                        .shadow(.inner(color: JadePalette.deep.opacity(0.22), radius: 2, x: 0, y: 1.5))
+                                        .shadow(.inner(color: .white.opacity(colorScheme == .dark ? 0.14 : 0.85), radius: 1, x: 0, y: -1))
+                                )
                         }
+                    }
+                    .frame(height: 8)
+                    .overlay {
+                        Capsule().strokeBorder(JadePalette.deep.opacity(flat ? 0.35 : 0.14), lineWidth: 0.7)
+                    }
 
                     // Rounded translucent jade fill bar
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [spec.crown, spec.body, spec.deepEdge],
-                                startPoint: .top,
-                                endPoint: .bottom
+                    let fillGradient = LinearGradient(
+                        colors: [spec.crown, spec.body, spec.deepEdge],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    Group {
+                        if flat {
+                            Capsule().fill(fillGradient)
+                        } else {
+                            Capsule().fill(
+                                fillGradient
+                                    .shadow(.inner(color: spec.rimLight.opacity(0.65), radius: 1.2, x: 0, y: 1))
                             )
-                            .shadow(.inner(color: spec.rimLight.opacity(flat ? 0 : 0.65), radius: 1.2, x: 0, y: 1))
-                        )
-                        .frame(width: max(8, thumbCenterX), height: 8)
-                        .shadow(color: spec.castShadow.opacity(flat ? 0 : 0.24), radius: 3, y: 1.5)
+                        }
+                    }
+                    .frame(width: max(8, thumbCenterX), height: 8)
+                    .shadow(color: spec.castShadow.opacity(flat ? 0 : 0.24), radius: 3, y: 1.5)
 
                     // 3D sculpted mutton-fat white jade pearl bead
                     JadeStoneSurface(
@@ -622,8 +626,14 @@ struct JadeSlider: View {
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
+                        .updating($isGestureActive) { _, state, _ in
+                            state = true
+                        }
                         .onChanged { gesture in
-                            isDragging = true
+                            if !isDragging {
+                                isDragging = true
+                                onEditingChanged?(true)
+                            }
                             let clamped = min(max(0, gesture.location.x - thumbDiameter / 2), usableWidth)
                             let fraction = Double(clamped / usableWidth)
                             let raw = range.lowerBound + fraction * (range.upperBound - range.lowerBound)
@@ -631,9 +641,24 @@ struct JadeSlider: View {
                             value = min(range.upperBound, max(range.lowerBound, stepped))
                         }
                         .onEnded { _ in
-                            isDragging = false
+                            if isDragging {
+                                isDragging = false
+                                onEditingChanged?(false)
+                            }
                         }
                 )
+                .onChange(of: isGestureActive) { _, active in
+                    if !active, isDragging {
+                        isDragging = false
+                        onEditingChanged?(false)
+                    }
+                }
+                .onDisappear {
+                    if isDragging {
+                        isDragging = false
+                        onEditingChanged?(false)
+                    }
+                }
             }
             .frame(height: 22)
             .onHover { isHovered = $0 }
@@ -673,13 +698,17 @@ struct JadeSlider: View {
     }
 
     private func adjust(by delta: Double) {
-        value = min(range.upperBound, max(range.lowerBound, value + delta))
+        let next = min(range.upperBound, max(range.lowerBound, value + delta))
+        onEditingChanged?(true)
+        value = next
+        onEditingChanged?(false)
     }
 }
 
 // MARK: - Custom 3D Jade Switch & Checkbox Toggle Styles
 
 struct JadeSwitchToggleStyle: ToggleStyle {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -687,6 +716,7 @@ struct JadeSwitchToggleStyle: ToggleStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let flat = forceOpaqueFallback || reduceTransparency || contrast == .increased
+        let isDark = colorScheme == .dark
         Button {
             withAnimation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion)) {
                 configuration.isOn.toggle()
@@ -697,22 +727,30 @@ struct JadeSwitchToggleStyle: ToggleStyle {
                     JadeGemSurface(shape: Capsule())
                         .frame(width: 46, height: 26)
                 } else {
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: flat
-                                    ? [JadePalette.celadonMist, JadePalette.pearl]
-                                    : [JadePalette.recessedWell.opacity(0.95), JadePalette.milky.opacity(0.88)],
-                                startPoint: .top,
-                                endPoint: .bottom
+                    let offTrackGradient = LinearGradient(
+                        colors: flat
+                            ? (isDark
+                                ? [JadePalette.recessedWell, JadePalette.celadonMist]
+                                : [JadePalette.celadonMist, JadePalette.pearl])
+                            : [JadePalette.recessedWell.opacity(0.95), JadePalette.milky.opacity(0.88)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    Group {
+                        if flat {
+                            Capsule().fill(offTrackGradient)
+                        } else {
+                            Capsule().fill(
+                                offTrackGradient
+                                    .shadow(.inner(color: JadePalette.deep.opacity(0.18), radius: 2.6, x: 0, y: 1.8))
+                                    .shadow(.inner(color: .white.opacity(isDark ? 0.14 : 0.80), radius: 1.5, x: 0, y: -1.2))
                             )
-                            .shadow(.inner(color: JadePalette.deep.opacity(flat ? 0 : 0.18), radius: 2.6, x: 0, y: 1.8))
-                            .shadow(.inner(color: .white.opacity(flat ? 0 : 0.80), radius: 1.5, x: 0, y: -1.2))
-                        )
-                        .frame(width: 46, height: 26)
-                        .overlay {
-                            Capsule().strokeBorder(JadePalette.deep.opacity(flat ? 0.45 : 0.22), lineWidth: 0.9)
                         }
+                    }
+                    .frame(width: 46, height: 26)
+                    .overlay {
+                        Capsule().strokeBorder(JadePalette.deep.opacity(flat ? 0.45 : 0.22), lineWidth: 0.9)
+                    }
                 }
 
                 // Plump 3D mutton-fat white jade pearl knob
@@ -734,6 +772,7 @@ struct JadeSwitchToggleStyle: ToggleStyle {
 }
 
 struct JadeCheckboxToggleStyle: ToggleStyle {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.jadeAccentMaterial) private var accentMaterial
 
@@ -758,7 +797,13 @@ struct JadeCheckboxToggleStyle: ToggleStyle {
                                     .strokeBorder(JadePalette.deep.opacity(0.32), lineWidth: 1)
                             }
                     }
-                    JadeIcon(name: .check, size: 15, style: .engraved, monochromeColor: accentMaterial.spec.foreground, strokeScale: 1.15)
+                    JadeIcon(
+                        name: .check,
+                        size: 15,
+                        style: .engraved,
+                        monochromeColor: accentMaterial.resolvedSpec(for: colorScheme).foreground,
+                        strokeScale: 1.15
+                    )
                         .scaleEffect(configuration.isOn ? 1 : (reduceMotion ? 1 : 0.58))
                         .opacity(configuration.isOn ? 1 : 0)
                 }
@@ -787,6 +832,7 @@ extension ToggleStyle where Self == JadeCheckboxToggleStyle {
 
 /// Plump mutton-fat white jade dropdown pill with native popover selection list.
 struct JadeDropdown: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
@@ -795,11 +841,13 @@ struct JadeDropdown: View {
     let label: String
     @Binding var value: String
     let options: [String]
+    var displayText: String? = nil
     var height: CGFloat = 35
     var radius: CGFloat = 17.5
     var fontSize: CGFloat = 15
     var horizontalPadding: CGFloat = 12
     var fixedWidth: CGFloat? = nil
+    var maxWidth: CGFloat? = nil
     var onSelect: (() -> Void)? = nil
 
     var body: some View {
@@ -807,7 +855,7 @@ struct JadeDropdown: View {
             isPresented.toggle()
         } label: {
             HStack(spacing: 6) {
-                Text(value)
+                Text(displayText ?? value)
                     .font(.system(size: fontSize, weight: .medium))
                     .foregroundStyle(JadePalette.ink)
                     .lineLimit(1)
@@ -818,7 +866,7 @@ struct JadeDropdown: View {
                     .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: isPresented)
             }
             .padding(.horizontal, horizontalPadding)
-            .frame(maxWidth: fixedWidth == nil ? .infinity : nil)
+            .frame(maxWidth: fixedWidth == nil ? (maxWidth ?? .infinity) : nil)
             .frame(width: fixedWidth)
             .frame(height: height)
             .background {
@@ -837,41 +885,84 @@ struct JadeDropdown: View {
         .accessibilityLabel(label)
         .accessibilityValue(value)
         .jadePopover(isPresented: $isPresented, edge: .bottom) {
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(options, id: \.self) { option in
-                    let isSelected = option == value
-                    Button {
-                        value = option
-                        onSelect?()
-                        isPresented = false
-                    } label: {
-                        HStack(spacing: 8) {
-                            JadeIcon(name: .check, size: 14, style: .engraved, monochromeColor: accentMaterial.softSelectionSpec.foreground)
-                                .opacity(isSelected ? 1 : 0)
-                                .frame(width: 16)
-                            Text(option)
-                                .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
-                                .foregroundStyle(isSelected ? accentMaterial.softSelectionSpec.foreground : JadePalette.ink)
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(height: 32)
-                        .background {
-                            if isSelected {
-                                JadeSelectionLozenge(radius: 9)
-                            }
-                        }
-                        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .focusEffectDisabled()
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                }
+            JadeDropdownMenuList(
+                options: options,
+                selection: value,
+                minWidth: max(124, fixedWidth ?? maxWidth ?? 136)
+            ) { option in
+                value = option
+                onSelect?()
+                isPresented = false
             }
-            .padding(6)
-            .frame(minWidth: max(124, fixedWidth ?? 136))
         }
+    }
+}
+
+/// Hosted option list inside `JadeDropdown`'s callout popover so hover highlights animate locally
+/// without re-rendering or re-measuring the parent trigger.
+private struct JadeDropdownMenuList: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var hoveredOption: String?
+
+    let options: [String]
+    let selection: String
+    let minWidth: CGFloat
+    let onChoose: (String) -> Void
+
+    private var flat: Bool {
+        forceOpaqueFallback || reduceTransparency || contrast == .increased
+    }
+
+    var body: some View {
+        let softSpec = accentMaterial.resolvedSoftSelectionSpec(for: colorScheme)
+        let isDark = colorScheme == .dark
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(options, id: \.self) { option in
+                let isSelected = option == selection
+                let isHovered = hoveredOption == option
+                Button {
+                    onChoose(option)
+                } label: {
+                    HStack(spacing: 8) {
+                        JadeIcon(name: .check, size: 14, style: .engraved, monochromeColor: softSpec.foreground)
+                            .opacity(isSelected ? 1 : 0)
+                            .frame(width: 16)
+                        Text(option)
+                            .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? softSpec.foreground : JadePalette.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 32)
+                    .background {
+                        if isSelected {
+                            JadeSelectionLozenge(radius: 9, hovered: isHovered)
+                        } else if isHovered {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(
+                                    flat
+                                        ? softSpec.body.opacity(0.16)
+                                        : softSpec.crown.opacity(isDark ? 0.24 : 0.44)
+                                )
+                        }
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .onHover { hovering in
+                    hoveredOption = hovering ? option : (hoveredOption == option ? nil : hoveredOption)
+                }
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(6)
+        .frame(minWidth: minWidth)
     }
 }
 
@@ -887,6 +978,7 @@ struct JadeTextField: View {
     var height: CGFloat = 34
     var radius: CGFloat = 10
     var clearLabel: String? = nil
+    var autoFocusOnAppear: Bool = false
     var onSubmit: (() -> Void)? = nil
 
     @FocusState private var isFocused: Bool
@@ -934,6 +1026,13 @@ struct JadeTextField: View {
         .frame(minHeight: height)
         .jadeSurface(.inset, radius: radius, selected: focused)
         .jadeFocusRing(focused, in: shape, outset: 1.5)
+        .onAppear {
+            if autoFocusOnAppear {
+                DispatchQueue.main.async {
+                    isFocused = true
+                }
+            }
+        }
     }
 }
 
@@ -960,5 +1059,140 @@ struct JadeTextArea: View {
             .frame(minHeight: minHeight)
             .jadeSurface(.inset, radius: radius, selected: focused)
             .jadeFocusRing(focused, in: shape, outset: 1.5)
+    }
+}
+
+// MARK: - Borderless Direct-On-Canvas Inline Text Editor (Zero Input Chrome)
+
+/// Transparent, zero-chrome AppKit `NSTextView` wrapper for typing directly inside a dashed
+/// bounding rectangle on a screenshot canvas (supports live font size, live color, Chinese IME
+/// composition, `Shift/Option+Return` newlines, plain `Return` commit, and `Escape` exit).
+struct JadeCanvasInlineTextEditor: NSViewRepresentable {
+    @Binding var text: String
+    let fontSize: CGFloat
+    let textColor: NSColor
+    let castsShadow: Bool
+    var onCommit: () -> Void
+    var onCancelOrCommit: () -> Void
+    var onRequestWindowFocus: (() -> Void)? = nil
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> InlineCanvasNSTextView {
+        let tv = InlineCanvasNSTextView()
+        tv.delegate = context.coordinator
+        tv.drawsBackground = false
+        tv.backgroundColor = .clear
+        tv.isRichText = false
+        tv.importsGraphics = false
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.isAutomaticTextReplacementEnabled = false
+        tv.allowsUndo = true
+        tv.focusRingType = .none
+        tv.textContainerInset = .zero
+        tv.textContainer?.lineFragmentPadding = 0
+        tv.textContainer?.widthTracksTextView = true
+        tv.isHorizontallyResizable = false
+        tv.isVerticallyResizable = false
+        tv.string = text
+        applyTypography(to: tv)
+        tv.onDidMoveToWindow = { [weak tv] in
+            onRequestWindowFocus?()
+            DispatchQueue.main.async {
+                guard let tv, let win = tv.window else { return }
+                win.makeKey()
+                win.makeFirstResponder(tv)
+                tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+            }
+        }
+        return tv
+    }
+
+    func updateNSView(_ tv: InlineCanvasNSTextView, context: Context) {
+        context.coordinator.parent = self
+        if !tv.hasMarkedText(), tv.string != text {
+            let sel = tv.selectedRange()
+            tv.string = text
+            let len = (text as NSString).length
+            tv.setSelectedRange(NSRange(location: min(sel.location, len), length: 0))
+        }
+        applyTypography(to: tv)
+    }
+
+    private func applyTypography(to tv: InlineCanvasNSTextView) {
+        let font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
+        tv.font = font
+        tv.textColor = textColor
+        tv.insertionPointColor = textColor
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: textColor
+        ]
+        if castsShadow {
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.55)
+            shadow.shadowOffset = NSSize(width: 0, height: -1)
+            shadow.shadowBlurRadius = 2.5
+            attrs[.shadow] = shadow
+        }
+        tv.typingAttributes = attrs
+        if !tv.hasMarkedText(), let storage = tv.textStorage, storage.length > 0 {
+            storage.setAttributes(attrs, range: NSRange(location: 0, length: storage.length))
+        }
+    }
+
+    final class InlineCanvasNSTextView: NSTextView {
+        var onDidMoveToWindow: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil {
+                onDidMoveToWindow?()
+            }
+        }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+            true
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: JadeCanvasInlineTextEditor
+
+        init(parent: JadeCanvasInlineTextEditor) {
+            self.parent = parent
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = notification.object as? NSTextView else { return }
+            if parent.text != tv.string {
+                parent.text = tv.string
+            }
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            // Respect active IME composition (e.g. Chinese Pinyin candidate selection) first.
+            if textView.hasMarkedText() {
+                return false
+            }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                let flags = NSApp.currentEvent?.modifierFlags ?? []
+                if flags.contains(.shift) || flags.contains(.option) {
+                    textView.insertNewlineIgnoringFieldEditor(nil)
+                    return true
+                }
+                parent.onCommit()
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                parent.onCancelOrCommit()
+                return true
+            }
+            return false
+        }
     }
 }

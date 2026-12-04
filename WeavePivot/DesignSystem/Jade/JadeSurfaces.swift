@@ -12,12 +12,14 @@ import SwiftUI
 /// 4. Delicate directional rim catch-light
 /// 5. Grounded contact shadow + colored transmitted caustic shadow
 struct JadeStoneSurface<Surface: InsettableShape>: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
 
     let shape: Surface
-    let spec: JadeMaterial.OpticalSpec
+    private let materialSource: JadeMaterial?
+    private let explicitSpec: JadeMaterial.OpticalSpec?
     var hovered = false
     var pressed = false
     var elevation: CGFloat = 1.0
@@ -30,7 +32,8 @@ struct JadeStoneSurface<Surface: InsettableShape>: View {
         elevation: CGFloat = 1.0
     ) {
         self.shape = shape
-        self.spec = material.spec
+        self.materialSource = material
+        self.explicitSpec = nil
         self.hovered = hovered
         self.pressed = pressed
         self.elevation = elevation
@@ -44,10 +47,16 @@ struct JadeStoneSurface<Surface: InsettableShape>: View {
         elevation: CGFloat = 1.0
     ) {
         self.shape = shape
-        self.spec = spec
+        self.materialSource = nil
+        self.explicitSpec = spec
         self.hovered = hovered
         self.pressed = pressed
         self.elevation = elevation
+    }
+
+    private var spec: JadeMaterial.OpticalSpec {
+        if let materialSource { return materialSource.resolvedSpec(for: colorScheme) }
+        return explicitSpec ?? JadeMaterial.muttonFatWhite.resolvedSpec(for: colorScheme)
     }
 
     private var flat: Bool {
@@ -204,6 +213,7 @@ struct JadeGemSurface<Surface: InsettableShape>: View {
 
 /// Plump 3D translucent celadon/ice-jade selection lozenge for sidebar, nav rails, and soft segments.
 struct JadeSelectionLozenge: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
 
     let radius: CGFloat
@@ -211,7 +221,7 @@ struct JadeSelectionLozenge: View {
     var hovered = false
 
     var body: some View {
-        let activeSpec = (material ?? accentMaterial).softSelectionSpec
+        let activeSpec = (material ?? accentMaterial).resolvedSoftSelectionSpec(for: colorScheme)
         JadeStoneSurface(
             shape: RoundedRectangle(cornerRadius: radius, style: .continuous),
             spec: activeSpec,
@@ -225,12 +235,14 @@ struct JadeSelectionLozenge: View {
 // MARK: - Sculpted Porcelain-Jade & Liquid Glass Surface Modifiers
 
 private struct JadeSurfaceModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.jadeIconHovered) private var envHovered
+    @Environment(\.jadeAppearance) private var appearance
 
     let tier: JadeSurfaceTier
     let radius: CGFloat
@@ -243,20 +255,40 @@ private struct JadeSurfaceModifier: ViewModifier {
         forceOpaqueFallback || reduceTransparency || contrast == .increased
     }
 
+    private var effectiveRadius: CGFloat {
+        let scaled = radius * CGFloat(appearance.cornerSoftness.radiusMultiplier)
+        switch tier {
+        case .floatingGlass: return min(26, max(12, scaled))
+        case .shell: return min(25, max(14, scaled))
+        case .card: return min(22, max(8, scaled))
+        case .inset: return min(20, max(6, scaled))
+        }
+    }
+
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let accentSpec = accentMaterial.spec
-        let softSpec = accentMaterial.softSelectionSpec
+        let resolvedRadius = effectiveRadius
+        let shape = RoundedRectangle(cornerRadius: resolvedRadius, style: .continuous)
+        let isDark = colorScheme == .dark
+        let accentSpec = accentMaterial.resolvedSpec(for: colorScheme)
+        let softSpec = accentMaterial.resolvedSoftSelectionSpec(for: colorScheme)
+        let stoneCardSpec = JadeMaterial.muttonFatWhite.resolvedSpec(for: colorScheme)
+        let showFiligree = filigree && appearance.showsFiligree
+        let shellFactor = appearance.surfaceTranslucency.shellOpacityFactor
+        let cardFactor = appearance.surfaceTranslucency.cardOpacityFactor
 
         switch tier {
         case .floatingGlass:
             let glassSurface = content
-                .nativeJadeGlass(in: shape, tint: JadePalette.milky.opacity(0.24), interactive: false)
+                .nativeJadeGlass(
+                    in: shape,
+                    tint: isDark ? JadePalette.milky.opacity(0.45) : JadePalette.milky.opacity(0.24),
+                    interactive: false
+                )
                 .overlay {
-                    if filigree {
+                    if showFiligree {
                         JadeFiligreeBorder(
                             tier: .floatingGlass,
-                            radius: radius,
+                            radius: resolvedRadius,
                             selected: selected,
                             hovered: hovered,
                             skipTopLeftCornerFlourish: skipTopLeftCornerFiligree
@@ -266,39 +298,48 @@ private struct JadeSurfaceModifier: ViewModifier {
                 }
             if flat {
                 glassSurface
-                    .shadow(color: JadePalette.deep.opacity(0.10), radius: 8, y: 3)
+                    .shadow(color: (isDark ? Color.black : JadePalette.deep).opacity(isDark ? 0.34 : 0.10), radius: 8, y: 3)
             } else {
                 glassSurface
             }
 
         case .shell:
+            let topOpacity = flat ? 1.0 : min(0.98, (isDark ? 0.84 : 0.80) * shellFactor)
+            let midOpacity = flat ? 1.0 : min(0.96, (isDark ? 0.78 : 0.70) * shellFactor)
+            let botOpacity = flat ? 1.0 : min(0.95, (isDark ? 0.74 : 0.66) * shellFactor)
+            let shellGradient = LinearGradient(
+                stops: [
+                    .init(color: JadePalette.milky.opacity(topOpacity), location: 0.0),
+                    .init(color: JadePalette.pearl.opacity(midOpacity), location: 0.62),
+                    .init(color: JadePalette.celadonMist.opacity(botOpacity), location: 1.0)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
             content
+                .clipShape(shape)
                 .background {
                     ZStack {
-                        shape.fill(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: JadePalette.milky.opacity(flat ? 1.0 : 0.80), location: 0.0),
-                                    .init(color: JadePalette.pearl.opacity(flat ? 1.0 : 0.70), location: 0.62),
-                                    .init(color: JadePalette.celadonMist.opacity(flat ? 1.0 : 0.66), location: 1.0)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+                        if flat {
+                            shape.fill(shellGradient)
+                        } else {
+                            shape.fill(
+                                shellGradient
+                                    .shadow(.inner(color: .white.opacity(isDark ? 0.14 : 0.85), radius: 2.5, x: 0, y: 2))
+                                    .shadow(.inner(color: (isDark ? Color.black : JadePalette.deep).opacity(isDark ? 0.36 : 0.08), radius: 4, x: 0, y: -2.5))
                             )
-                            .shadow(.inner(color: .white.opacity(flat ? 0 : 0.85), radius: 2.5, x: 0, y: 2))
-                            .shadow(.inner(color: JadePalette.deep.opacity(flat ? 0 : 0.08), radius: 4, x: 0, y: -2.5))
-                        )
+                        }
                     }
-                    .shadow(color: JadePalette.deep.opacity(flat ? 0.08 : 0.13), radius: 11, y: 4.5)
-                    .shadow(color: JadePalette.deep.opacity(flat ? 0 : 0.06), radius: 2, y: 1)
+                    .shadow(color: (isDark ? Color.black : JadePalette.deep).opacity(flat ? (isDark ? 0.30 : 0.08) : (isDark ? 0.42 : 0.13)), radius: 11, y: 4.5)
+                    .shadow(color: (isDark ? Color.black : JadePalette.deep).opacity(flat ? 0 : (isDark ? 0.22 : 0.06)), radius: 2, y: 1)
                 }
                 .overlay {
                     ZStack {
-                        bevelStroke(shape: shape, highlighted: false, accentSpec: accentSpec)
-                        if filigree {
+                        bevelStroke(shape: shape, highlighted: false, isDark: isDark, accentSpec: accentSpec)
+                        if showFiligree {
                             JadeFiligreeBorder(
                                 tier: .shell,
-                                radius: radius,
+                                radius: resolvedRadius,
                                 selected: selected,
                                 hovered: hovered,
                                 skipTopLeftCornerFlourish: skipTopLeftCornerFiligree
@@ -310,47 +351,52 @@ private struct JadeSurfaceModifier: ViewModifier {
 
         case .card:
             let activeHover = hovered || envHovered
+            let cardTopOp = flat ? 1.0 : min(0.99, (isDark ? (activeHover ? 0.96 : 0.90) : (activeHover ? 0.99 : 0.95)) * cardFactor)
+            let cardBotOp = flat ? 1.0 : min(0.98, (isDark ? (activeHover ? 0.92 : 0.86) : (activeHover ? 0.94 : 0.88)) * cardFactor)
+            let cardGradient = LinearGradient(
+                colors: selected
+                    ? [
+                        softSpec.crown.opacity(flat ? 1.0 : 0.96),
+                        softSpec.body.opacity(flat ? (isDark ? 0.92 : 0.45) : (isDark ? 0.84 : 0.36))
+                    ]
+                    : [
+                        stoneCardSpec.crown.opacity(cardTopOp),
+                        stoneCardSpec.body.opacity(cardBotOp)
+                    ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
             content
                 .background {
                     ZStack {
-                        shape.fill(
-                            LinearGradient(
-                                colors: selected
-                                    ? [
-                                        softSpec.crown.opacity(flat ? 1.0 : 0.96),
-                                        softSpec.body.opacity(flat ? 0.45 : 0.36)
-                                    ]
-                                    : [
-                                        JadeMaterial.muttonFatWhite.spec.crown.opacity(flat ? 1.0 : (activeHover ? 0.99 : 0.95)),
-                                        JadeMaterial.muttonFatWhite.spec.body.opacity(flat ? 1.0 : (activeHover ? 0.94 : 0.88))
-                                    ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+                        if flat {
+                            shape.fill(cardGradient)
+                        } else {
+                            shape.fill(
+                                cardGradient
+                                    .shadow(
+                                        .inner(
+                                            color: .white.opacity(isDark ? 0.13 : 0.92),
+                                            radius: 2.2,
+                                            x: 0,
+                                            y: 1.8
+                                        )
+                                    )
+                                    .shadow(
+                                        .inner(
+                                            color: (selected ? softSpec.deepEdge : stoneCardSpec.deepEdge)
+                                                .opacity(isDark ? 0.50 : (selected ? 0.24 : 0.26)),
+                                            radius: 3.4,
+                                            x: 0,
+                                            y: -2.2
+                                        )
+                                    )
                             )
-                            // Rounded porcelain-jade pillow bevel inside cards
-                            .shadow(
-                                .inner(
-                                    color: .white.opacity(flat ? 0 : 0.92),
-                                    radius: 2.2,
-                                    x: 0,
-                                    y: 1.8
-                                )
-                            )
-                            .shadow(
-                                .inner(
-                                    color: (selected ? softSpec.deepEdge : JadeMaterial.muttonFatWhite.spec.deepEdge)
-                                        .opacity(flat ? 0 : (selected ? 0.24 : 0.26)),
-                                    radius: 3.4,
-                                    x: 0,
-                                    y: -2.2
-                                )
-                            )
-                        )
+                        }
 
                         if !flat && selected {
-                            // Soft lower subsurface glow on selected jade cards
                             RadialGradient(
-                                colors: [softSpec.caustic.opacity(0.45), .clear],
+                                colors: [softSpec.caustic.opacity(isDark ? 0.28 : 0.45), .clear],
                                 center: UnitPoint(x: 0.5, y: 1.0),
                                 startRadius: 2,
                                 endRadius: 110
@@ -359,24 +405,24 @@ private struct JadeSurfaceModifier: ViewModifier {
                         }
                     }
                     .shadow(
-                        color: (selected ? accentSpec.castShadow : JadePalette.deep)
-                            .opacity(flat ? 0.08 : (selected ? 0.24 : (activeHover ? 0.17 : 0.12))),
+                        color: (selected ? accentSpec.castShadow : (isDark ? Color.black : JadePalette.deep))
+                            .opacity(flat ? (isDark ? 0.28 : 0.08) : (selected ? (isDark ? 0.36 : 0.24) : (activeHover ? (isDark ? 0.34 : 0.17) : (isDark ? 0.26 : 0.12)))),
                         radius: selected ? 9.5 : (activeHover ? 8.0 : 5.5),
                         y: selected ? 4 : (activeHover ? 3.4 : 2.5)
                     )
                     .shadow(
-                        color: JadePalette.deep.opacity(flat ? 0 : 0.06),
+                        color: (isDark ? Color.black : JadePalette.deep).opacity(flat ? 0 : (isDark ? 0.22 : 0.06)),
                         radius: 1.6,
                         y: 1
                     )
                 }
                 .overlay {
                     ZStack {
-                        bevelStroke(shape: shape, highlighted: selected, accentSpec: accentSpec)
-                        if filigree {
+                        bevelStroke(shape: shape, highlighted: selected, isDark: isDark, accentSpec: accentSpec)
+                        if showFiligree {
                             JadeFiligreeBorder(
                                 tier: .card,
-                                radius: radius,
+                                radius: resolvedRadius,
                                 selected: selected,
                                 hovered: activeHover,
                                 skipTopLeftCornerFlourish: skipTopLeftCornerFiligree
@@ -389,19 +435,28 @@ private struct JadeSurfaceModifier: ViewModifier {
                 .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: selected)
 
         case .inset:
+            let insetGradient = LinearGradient(
+                colors: flat
+                    ? (isDark
+                        ? [JadePalette.recessedWell, JadePalette.celadonMist]
+                        : [JadePalette.pearl, JadePalette.milky])
+                    : (isDark
+                        ? [JadePalette.recessedWell.opacity(0.86), JadePalette.celadonMist.opacity(0.76)]
+                        : [JadePalette.recessedWell.opacity(0.56), JadePalette.milky.opacity(0.62)]),
+                startPoint: .top,
+                endPoint: .bottom
+            )
             content
                 .background {
-                    shape.fill(
-                        LinearGradient(
-                            colors: flat
-                                ? [JadePalette.pearl, JadePalette.milky]
-                                : [JadePalette.recessedWell.opacity(0.56), JadePalette.milky.opacity(0.62)],
-                            startPoint: .top,
-                            endPoint: .bottom
+                    if flat {
+                        shape.fill(insetGradient)
+                    } else {
+                        shape.fill(
+                            insetGradient
+                                .shadow(.inner(color: (isDark ? Color.black : JadePalette.deep).opacity(isDark ? 0.45 : 0.13), radius: 3.2, x: 0, y: 2.0))
+                                .shadow(.inner(color: .white.opacity(isDark ? 0.08 : 0.85), radius: 2.0, x: 0, y: -1.5))
                         )
-                        .shadow(.inner(color: JadePalette.deep.opacity(flat ? 0 : 0.13), radius: 3.2, x: 0, y: 2.0))
-                        .shadow(.inner(color: .white.opacity(flat ? 0 : 0.85), radius: 2.0, x: 0, y: -1.5))
-                    )
+                    }
                 }
                 .overlay {
                     ZStack {
@@ -409,16 +464,18 @@ private struct JadeSurfaceModifier: ViewModifier {
                             LinearGradient(
                                 colors: flat
                                     ? [JadePalette.deep.opacity(0.35), JadePalette.deep.opacity(0.35)]
-                                    : [JadePalette.deep.opacity(0.14), .white.opacity(0.88)],
+                                    : (isDark
+                                        ? [Color.black.opacity(0.42), .white.opacity(0.14)]
+                                        : [JadePalette.deep.opacity(0.14), .white.opacity(0.88)]),
                                 startPoint: .top,
                                 endPoint: .bottom
                             ),
                             lineWidth: 0.9
                         )
-                        if filigree {
+                        if showFiligree {
                             JadeFiligreeBorder(
                                 tier: .inset,
-                                radius: radius,
+                                radius: resolvedRadius,
                                 selected: selected,
                                 hovered: hovered,
                                 skipTopLeftCornerFlourish: skipTopLeftCornerFiligree
@@ -436,6 +493,7 @@ private struct JadeSurfaceModifier: ViewModifier {
     private func bevelStroke(
         shape: RoundedRectangle,
         highlighted: Bool,
+        isDark: Bool,
         accentSpec: JadeMaterial.OpticalSpec
     ) -> some View {
         if highlighted {
@@ -458,12 +516,19 @@ private struct JadeSurfaceModifier: ViewModifier {
                 LinearGradient(
                     stops: flat
                         ? [.init(color: JadePalette.deep.opacity(0.45), location: 0), .init(color: JadePalette.deep.opacity(0.45), location: 1)]
-                        : [
-                            .init(color: .white.opacity(0.96), location: 0.0),
-                            .init(color: .white.opacity(0.54), location: 0.48),
-                            .init(color: JadePalette.highlight.opacity(0.42), location: 0.84),
-                            .init(color: .white.opacity(0.84), location: 1.0)
-                        ],
+                        : (isDark
+                            ? [
+                                .init(color: .white.opacity(0.20), location: 0.0),
+                                .init(color: .white.opacity(0.08), location: 0.48),
+                                .init(color: JadePalette.highlight.opacity(0.22), location: 0.84),
+                                .init(color: .white.opacity(0.14), location: 1.0)
+                            ]
+                            : [
+                                .init(color: .white.opacity(0.96), location: 0.0),
+                                .init(color: .white.opacity(0.54), location: 0.48),
+                                .init(color: JadePalette.highlight.opacity(0.42), location: 0.84),
+                                .init(color: .white.opacity(0.84), location: 1.0)
+                            ]),
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 ),
@@ -478,6 +543,7 @@ private struct JadeSurfaceModifier: ViewModifier {
 // MARK: - Native macOS 26 Liquid Glass + Rounded Jade Bevel
 
 struct NativeJadeGlass<Surface: InsettableShape>: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
@@ -491,6 +557,7 @@ struct NativeJadeGlass<Surface: InsettableShape>: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        let isDark = colorScheme == .dark
         if flat {
             content
                 .background(JadePalette.milky, in: shape)
@@ -504,7 +571,7 @@ struct NativeJadeGlass<Surface: InsettableShape>: ViewModifier {
             content
                 .glassEffect(finish, in: shape)
                 .overlay {
-                    shape.strokeBorder(.white.opacity(0.72), lineWidth: 0.9)
+                    shape.strokeBorder(.white.opacity(isDark ? 0.18 : 0.72), lineWidth: 0.9)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -579,6 +646,7 @@ struct JadeFocusRingModifier<Surface: InsettableShape>: ViewModifier {
 /// `.card`, and sizable `.inset` surfaces: double jade hairline, corner scroll arcs with inset
 /// jade diamond pins, top/bottom endless-weave knots (`盘长织结`), and mid-edge vertical weave nodes.
 struct JadeFiligreeBorder: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -595,10 +663,11 @@ struct JadeFiligreeBorder: View {
     }
 
     var body: some View {
-        let spec = accentMaterial.spec
-        let deepInk = spec.deepEdge
-        let midJade = spec.body
-        let crownJade = spec.crown
+        let isDark = colorScheme == .dark
+        let spec = accentMaterial.resolvedSpec(for: colorScheme)
+        let deepInk = isDark ? spec.caustic : spec.deepEdge
+        let midJade = isDark ? spec.crown : spec.body
+        let crownJade = isDark ? spec.rimLight : spec.crown
         let cornerRadius = radius
         let activeTier = tier
         let isSelected = selected

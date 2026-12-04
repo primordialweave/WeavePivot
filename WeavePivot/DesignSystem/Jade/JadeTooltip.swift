@@ -3,12 +3,68 @@ import SwiftUI
 
 // MARK: - Custom Sculpted Jade Hover Tooltip (`青玉悬停提示`)
 
+struct JadeTooltipLayout: Sendable, Equatable {
+    /// AppKit screen-space bottom-left origin of the total tooltip callout frame (body + beak).
+    let origin: CGPoint
+    /// Total callout bounding size including the protruding beak.
+    let totalSize: CGSize
+    /// Resolved beak edge (`.bottom` when above anchor, `.top` when below) and SwiftUI local X offset.
+    let arrow: JadeCalloutArrow
+}
+
 /// Placement preference for `JadeTooltip`.
 enum JadeTooltipPlacement: Sendable, Equatable {
     /// Prefers above the anchor (keeping cursor clear of the text) and automatically flips below near the screen top edge.
     case automatic
     case top
     case bottom
+
+    /// Pure screen-coordinate layout calculator returning both origin and directional callout beak.
+    static func resolve(
+        bodySize: CGSize,
+        anchorFrame: CGRect,
+        visibleScreenFrame: CGRect,
+        placement: JadeTooltipPlacement = .automatic,
+        arrowHeight: CGFloat = JadeCalloutMetrics.tooltip(hasDetail: false).arrowHeight,
+        tipGap: CGFloat = JadeCalloutMetrics.tooltip(hasDetail: false).tipGap,
+        screenPadding: CGFloat = 8
+    ) -> JadeTooltipLayout {
+        let totalSize = CGSize(width: bodySize.width, height: bodySize.height + arrowHeight)
+        let aboveY = anchorFrame.maxY + tipGap
+        let belowY = anchorFrame.minY - tipGap - totalSize.height
+        let topLimit = visibleScreenFrame.maxY - screenPadding
+        let bottomLimit = visibleScreenFrame.minY + screenPadding
+
+        let aboveFits = aboveY + totalSize.height <= topLimit
+        let belowFits = belowY >= bottomLimit
+
+        let placedAbove: Bool
+        switch placement {
+        case .automatic:
+            placedAbove = aboveFits || !belowFits
+        case .top:
+            placedAbove = aboveFits || !belowFits
+        case .bottom:
+            placedAbove = !belowFits && aboveFits
+        }
+
+        let rawY = placedAbove ? aboveY : belowY
+        let chosenY = min(max(rawY, bottomLimit), max(bottomLimit, topLimit - totalSize.height))
+
+        let idealX = anchorFrame.midX - totalSize.width / 2
+        let minX = visibleScreenFrame.minX + screenPadding
+        let maxX = max(minX, visibleScreenFrame.maxX - screenPadding - totalSize.width)
+        let clampedX = min(max(idealX, minX), maxX)
+        let origin = CGPoint(x: clampedX.rounded(), y: chosenY.rounded())
+
+        let arrowEdge: JadeCalloutArrowEdge = placedAbove ? .bottom : .top
+        let arrowOffset = anchorFrame.midX - origin.x
+        return JadeTooltipLayout(
+            origin: origin,
+            totalSize: totalSize,
+            arrow: JadeCalloutArrow(edge: arrowEdge, offset: arrowOffset)
+        )
+    }
 
     /// Pure screen-coordinate layout calculator (AppKit bottom-left origin).
     static func computeOrigin(
@@ -19,39 +75,15 @@ enum JadeTooltipPlacement: Sendable, Equatable {
         gap: CGFloat = 6,
         screenPadding: CGFloat = 8
     ) -> CGPoint {
-        let aboveY = anchorFrame.maxY + gap
-        let belowY = anchorFrame.minY - gap - tooltipSize.height
-        let topLimit = visibleScreenFrame.maxY - screenPadding
-        let bottomLimit = visibleScreenFrame.minY + screenPadding
-
-        let aboveFits = aboveY + tooltipSize.height <= topLimit
-        let belowFits = belowY >= bottomLimit
-
-        let chosenY: CGFloat
-        switch placement {
-        case .automatic:
-            if aboveFits {
-                chosenY = aboveY
-            } else if belowFits {
-                chosenY = belowY
-            } else {
-                chosenY = min(max(aboveY, bottomLimit), max(bottomLimit, topLimit - tooltipSize.height))
-            }
-        case .top:
-            chosenY = aboveFits || !belowFits
-                ? min(max(aboveY, bottomLimit), max(bottomLimit, topLimit - tooltipSize.height))
-                : belowY
-        case .bottom:
-            chosenY = belowFits || !aboveFits
-                ? min(max(belowY, bottomLimit), max(bottomLimit, topLimit - tooltipSize.height))
-                : aboveY
-        }
-
-        let idealX = anchorFrame.midX - tooltipSize.width / 2
-        let minX = visibleScreenFrame.minX + screenPadding
-        let maxX = max(minX, visibleScreenFrame.maxX - screenPadding - tooltipSize.width)
-        let clampedX = min(max(idealX, minX), maxX)
-        return CGPoint(x: clampedX.rounded(), y: chosenY.rounded())
+        resolve(
+            bodySize: tooltipSize,
+            anchorFrame: anchorFrame,
+            visibleScreenFrame: visibleScreenFrame,
+            placement: placement,
+            arrowHeight: 0,
+            tipGap: gap,
+            screenPadding: screenPadding
+        ).origin
     }
 }
 
@@ -68,38 +100,34 @@ struct JadeTooltipContent: Equatable, Sendable {
     }
 }
 
-/// Sculpted Liquid Celadon Glass tooltip surface used both inside the floating `NSPanel`
+/// Sculpted Liquid Celadon Glass tooltip callout surface used both inside the floating `NSPanel`
 /// presenter and inline in Design System previews.
 struct JadeTooltipBubble: View {
-    @Environment(\.jadeAccentMaterial) private var accentMaterial
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
-
     let content: JadeTooltipContent
+    let arrow: JadeCalloutArrow?
 
     init(
         _ title: String,
         detail: String? = nil,
         icon: JadeIconName? = nil,
-        shortcut: String? = nil
+        shortcut: String? = nil,
+        arrow: JadeCalloutArrow? = JadeCalloutArrow(edge: .bottom)
     ) {
         self.content = JadeTooltipContent(title: title, detail: detail, icon: icon, shortcut: shortcut)
+        self.arrow = arrow
     }
 
-    init(content: JadeTooltipContent) {
+    init(
+        content: JadeTooltipContent,
+        arrow: JadeCalloutArrow? = JadeCalloutArrow(edge: .bottom)
+    ) {
         self.content = content
-    }
-
-    private var flat: Bool {
-        forceOpaqueFallback || reduceTransparency || contrast == .increased
+        self.arrow = arrow
     }
 
     var body: some View {
         let hasDetail = !(content.detail?.isEmpty ?? true)
-        let cornerRadius: CGFloat = hasDetail ? 12 : 10.5
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let softSpec = accentMaterial.softSelectionSpec
+        let metrics = JadeCalloutMetrics.tooltip(hasDetail: hasDetail)
 
         JadeTooltipMaxWidthLayout(maxWidth: 272) {
             HStack(alignment: hasDetail ? .top : .center, spacing: 6.5) {
@@ -135,39 +163,7 @@ struct JadeTooltipBubble: View {
             .padding(.horizontal, 10.5)
             .padding(.vertical, hasDetail ? 7 : 6)
         }
-        .background {
-            if flat {
-                shape.fill(JadePalette.milky)
-            } else {
-                shape.fill(
-                    LinearGradient(
-                        colors: [
-                            JadePalette.milky.opacity(0.98),
-                            JadePalette.pearl.opacity(0.96)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .shadow(.inner(color: .white.opacity(0.95), radius: 1.4, x: 0, y: 1.1))
-                    .shadow(.inner(color: softSpec.deepEdge.opacity(0.16), radius: 2.2, x: 0, y: -1.4))
-                )
-            }
-        }
-        .overlay {
-            shape.strokeBorder(
-                LinearGradient(
-                    colors: flat
-                        ? [JadePalette.deep.opacity(0.58), JadePalette.deep.opacity(0.58)]
-                        : [.white.opacity(0.92), accentMaterial.spec.body.opacity(0.28), JadePalette.deep.opacity(0.20)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                lineWidth: flat ? 1.1 : 0.95
-            )
-            .allowsHitTesting(false)
-        }
-        .shadow(color: JadePalette.deep.opacity(flat ? 0.12 : 0.18), radius: flat ? 4 : 10, y: flat ? 2 : 4)
-        .shadow(color: JadePalette.deep.opacity(flat ? 0 : 0.08), radius: 2, y: 1)
+        .jadeCalloutChrome(metrics: metrics, arrow: arrow, elevation: .tooltip)
         .accessibilityElement(children: .combine)
     }
 }
@@ -178,7 +174,13 @@ private struct JadeTooltipMaxWidthLayout: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let child = subviews.first else { return .zero }
-        let limit = min(proposal.width ?? maxWidth, maxWidth)
+        // Guard against AppKit/SwiftUI 0-width minimum-size probes so single-line titles never falsely wrap.
+        let limit: CGFloat
+        if let proposedW = proposal.width, proposedW > 0 {
+            limit = min(proposedW, maxWidth)
+        } else {
+            limit = maxWidth
+        }
         let measured = child.sizeThatFits(ProposedViewSize(width: limit, height: proposal.height))
         return CGSize(width: min(ceil(measured.width), limit), height: ceil(measured.height))
     }
@@ -295,29 +297,49 @@ final class JadeTooltipPresenter {
         guard anchorInScreen.width > 0, anchorInScreen.height > 0 else { return }
 
         let screen = hostWindow.screen ?? NSScreen.main
-        let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let boundingFrame = JadeCalloutScreenBounds.boundingFrame(
+            for: hostWindow,
+            anchorRect: anchorInScreen,
+            on: screen
+        )
 
-        let rootView = JadeTooltipBubble(content: content)
-            .padding(Self.shadowInset)
-            .environment(\.jadeAccentMaterial, accentMaterial)
-            .environment(\.colorScheme, .light)
+        let hasDetail = !(content.detail?.isEmpty ?? true)
+        let metrics = JadeCalloutMetrics.tooltip(hasDetail: hasDetail)
+        let seedArrow = JadeCalloutArrow(edge: content.placement == .bottom ? .top : .bottom)
+        let makeRootView: (JadeCalloutArrow) -> AnyView = { arrow in
+            AnyView(
+                JadeTooltipBubble(content: content, arrow: arrow)
+                    .padding(Self.shadowInset)
+                    .environment(\.jadeAccentMaterial, accentMaterial)
+                    .environment(\.jadeAppearance, JadeAppearanceRuntime.shared.preferences)
+                    .environment(\.colorScheme, JadeAppearanceRuntime.shared.resolvedColorScheme)
+                    .fontDesign(JadeAppearanceRuntime.shared.preferences.fontStyle.swiftUIDesign)
+            )
+        }
 
-        let hosting = NSHostingView(rootView: rootView)
+        let hosting = NSHostingView(rootView: makeRootView(seedArrow))
+        // Prevent NSHostingView from writing a 0-width wrapped `.minSize` onto `NSPanel`, which
+        // would inflate the panel height and add a phantom gap between the anchor and beak tip.
+        hosting.sizingOptions = [.intrinsicContentSize]
         let paddedSize = hosting.fittingSize
-        let bubbleSize = CGSize(
-            width: max(1, paddedSize.width - Self.shadowInset * 2),
-            height: max(1, paddedSize.height - Self.shadowInset * 2)
-        )
+        let totalWidth = max(1, paddedSize.width - Self.shadowInset * 2)
+        let totalHeight = max(1, paddedSize.height - Self.shadowInset * 2)
+        let bodySize = CGSize(width: totalWidth, height: max(1, totalHeight - metrics.arrowHeight))
 
-        let bubbleOrigin = JadeTooltipPlacement.computeOrigin(
-            tooltipSize: bubbleSize,
+        let layout = JadeTooltipPlacement.resolve(
+            bodySize: bodySize,
             anchorFrame: anchorInScreen,
-            visibleScreenFrame: visibleFrame,
-            placement: content.placement
+            visibleScreenFrame: boundingFrame,
+            placement: content.placement,
+            arrowHeight: metrics.arrowHeight,
+            tipGap: metrics.tipGap
         )
+        if layout.arrow != seedArrow {
+            hosting.rootView = makeRootView(layout.arrow)
+        }
         let panelFrame = CGRect(
-            x: bubbleOrigin.x - Self.shadowInset,
-            y: bubbleOrigin.y - Self.shadowInset,
+            x: layout.origin.x - Self.shadowInset,
+            y: layout.origin.y - Self.shadowInset,
             width: paddedSize.width,
             height: paddedSize.height
         )
@@ -325,6 +347,9 @@ final class JadeTooltipPresenter {
         let panel = ensurePanel()
         let requiredLevel = max(NSWindow.Level.statusBar.rawValue, hostWindow.level.rawValue + 1)
         panel.level = NSWindow.Level(rawValue: requiredLevel)
+        panel.minSize = .zero
+        hosting.frame = CGRect(origin: .zero, size: paddedSize)
+        panel.setFrame(panelFrame, display: false)
         panel.contentView = hosting
         panel.setFrame(panelFrame, display: true)
 
@@ -357,6 +382,7 @@ final class JadeTooltipPresenter {
         created.isOpaque = false
         created.backgroundColor = .clear
         created.hasShadow = false
+        created.minSize = .zero
         created.ignoresMouseEvents = true
         // Keep tooltips visible above `.nonactivatingPanel` hosts (Weave Island, Golden Weft, JadePin)
         // when `NSApp.isActive == false`; regular windows still dismiss via `didResignActiveNotification`.

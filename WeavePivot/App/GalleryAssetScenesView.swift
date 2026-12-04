@@ -120,7 +120,8 @@ struct GalleryAssetScenesView: View {
                 ),
                 style: .celadon,
                 height: 34,
-                fontSize: 14
+                fontSize: 14,
+                maxWidth: 420
             )
             HStack {
                 JadeChoicePicker(label: t("preview.state"),
@@ -141,7 +142,7 @@ struct GalleryAssetScenesView: View {
                               state = .ready
                               choosingReplacement = false
                           }) {
-                JadeDetailRow(title: text("gallery.library.sampleFile"), value: item.title, icon: "doc")
+                JadeDetailRow(title: text("gallery.library.sampleFile"), value: item.title, jadeIcon: .document)
             }
         }
     }
@@ -241,11 +242,6 @@ private struct GalleryAnnotationCanvas: View {
     }
 
     private func icon(_ tool: CaptureAnnotationTool) -> JadeIconName {
-        switch tool {
-        case .rectangle: .rectShape
-        case .arrow: .arrowDiagonal
-        case .mosaic: .mosaic
-        case .text: .text
-        }
+        tool.jadeIcon
     }
 }

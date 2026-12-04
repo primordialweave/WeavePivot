@@ -1,3 +1,4 @@
+import CoreGraphics
 import SwiftUI
 
 /// Platform animation bridge for `WeaveMotion` (ADR-012, DESIGN_SYSTEM.md section 7).
@@ -34,5 +35,171 @@ extension WeaveMotion {
         case .hold:
             return nil
         }
+    }
+}
+
+// MARK: - Weave Island 2.0 Fluid Motion Engine (ADR-024)
+
+/// Pure mathematical rubber-band stretch physics for interactive pull-to-expand and push-to-dismiss gestures.
+public enum IslandRubberBandPhysics {
+    /// Progressive asymptotic resistance: `f(d) = (d * c) / (d + c)`.
+    public static func stretch(distance: CGFloat, coefficient: CGFloat = 48, maxOutput: CGFloat = 44) -> CGFloat {
+        guard distance.isFinite, distance > 0, coefficient > 0, maxOutput > 0 else { return 0 }
+        let raw = (distance * coefficient) / (distance + coefficient)
+        return min(maxOutput, raw)
+    }
+
+    /// Volume-conserving horizontal waist pinch during vertical pull (`-0.18 * deltaY`),
+    /// or gentle horizontal bloom during upward squash (`+0.14 * squashY`).
+    public static func widthDelta(forPullDeltaY deltaY: CGFloat) -> CGFloat {
+        guard deltaY.isFinite else { return 0 }
+        if deltaY >= 0 {
+            return -min(10, deltaY * 0.18)
+        } else {
+            return min(8, abs(deltaY) * 0.14)
+        }
+    }
+}
+
+/// Centralized 120 Hz native fluid spring factory for Weave Island 2.0 (`ADR-024`, `MOT-05`).
+/// Automatically scales with the user's global `MotionRhythm` and degrades cleanly under `reduceMotion`.
+public enum IslandMotion {
+    private static func resolvedScale(rhythm: MotionRhythm? = nil) -> Double {
+        (rhythm ?? JadeMotion.currentRhythm).durationScale
+    }
+
+    private static func styleMultipliers(for style: IslandMotionStyle) -> (duration: Double, bounce: Double) {
+        switch style {
+        case .fluidSpring: (1.0, 1.0)
+        case .snappy: (0.72, 0.45)
+        case .inkCalm: (1.18, 0.35)
+        case .followSystem: (1.0, 0.85)
+        }
+    }
+
+    /// Fluid opening spring (slightly buoyant liquid drop-down feel).
+    public static func expand(
+        isFullExpand: Bool,
+        reduceMotion: Bool,
+        rhythm: MotionRhythm? = nil,
+        style: IslandMotionStyle = .fluidSpring
+    ) -> Animation? {
+        if reduceMotion {
+            return .linear(duration: isFullExpand ? 0.11 : 0.09)
+        }
+        let scale = resolvedScale(rhythm: rhythm)
+        guard scale > 0 else { return nil }
+        let mult = styleMultipliers(for: style)
+        let baseDuration = (isFullExpand ? 0.38 : 0.32) * mult.duration
+        let rawBounce = scale < 0.8 ? (isFullExpand ? 0.08 : 0.10) : (isFullExpand ? 0.16 : 0.20)
+        return .spring(duration: baseDuration * scale, bounce: min(0.28, rawBounce * mult.bounce))
+    }
+
+    /// Horizontal wing & pill axis spring (leads body height by a beat for organic two-axis desync).
+    public static func wingAxis(
+        reduceMotion: Bool,
+        rhythm: MotionRhythm? = nil,
+        style: IslandMotionStyle = .fluidSpring
+    ) -> Animation? {
+        if reduceMotion {
+            return .linear(duration: 0.09)
+        }
+        let scale = resolvedScale(rhythm: rhythm)
+        guard scale > 0 else { return nil }
+        let mult = styleMultipliers(for: style)
+        let rawBounce = scale < 0.8 ? 0.10 : 0.20
+        return .spring(duration: 0.30 * mult.duration * scale, bounce: min(0.28, rawBounce * mult.bounce))
+    }
+
+    /// Strictly critically-damped (`bounce: 0.0`) collapse spring so the island snaps cleanly back into the notch.
+    public static func collapse(
+        reduceMotion: Bool,
+        rhythm: MotionRhythm? = nil,
+        style: IslandMotionStyle = .fluidSpring
+    ) -> Animation? {
+        if reduceMotion {
+            return .linear(duration: 0.08)
+        }
+        let scale = resolvedScale(rhythm: rhythm)
+        guard scale > 0 else { return nil }
+        let mult = styleMultipliers(for: style)
+        return .spring(duration: 0.25 * mult.duration * scale, bounce: 0.0)
+    }
+
+    /// Lightweight hover wake & sneak peek reveal curve.
+    public static func peek(
+        reduceMotion: Bool,
+        rhythm: MotionRhythm? = nil,
+        style: IslandMotionStyle = .fluidSpring
+    ) -> Animation? {
+        if reduceMotion {
+            return .linear(duration: 0.08)
+        }
+        let scale = resolvedScale(rhythm: rhythm)
+        guard scale > 0 else { return nil }
+        let mult = styleMultipliers(for: style)
+        let rawBounce = scale < 0.8 ? 0.06 : 0.14
+        return .spring(duration: 0.26 * mult.duration * scale, bounce: min(0.22, rawBounce * mult.bounce))
+    }
+
+    /// Compartment switch & dynamic content-height breathing curve.
+    public static func compartmentSwitch(
+        reduceMotion: Bool,
+        rhythm: MotionRhythm? = nil,
+        style: IslandMotionStyle = .fluidSpring
+    ) -> Animation? {
+        if reduceMotion {
+            return .linear(duration: 0.09)
+        }
+        let scale = resolvedScale(rhythm: rhythm)
+        guard scale > 0 else { return nil }
+        let mult = styleMultipliers(for: style)
+        let rawBounce = scale < 0.8 ? 0.05 : 0.11
+        return .spring(duration: 0.28 * mult.duration * scale, bounce: min(0.20, rawBounce * mult.bounce))
+    }
+
+    /// Interactive gesture-follow spring (low latency, tracks fingers closely without lag).
+    public static func interactiveFollow(reduceMotion: Bool) -> Animation? {
+        if reduceMotion { return nil }
+        let scale = resolvedScale()
+        guard scale > 0 else { return nil }
+        return .interactiveSpring(response: 0.24 * max(0.7, scale), dampingFraction: 0.86)
+    }
+
+    /// Subtle liquid-swallow settle impulse when a flying thumbnail lands inside the notch.
+    public static func swallowSettle(reduceMotion: Bool) -> Animation? {
+        if reduceMotion { return nil }
+        let scale = resolvedScale()
+        guard scale > 0 else { return nil }
+        return .spring(duration: 0.34 * scale, bounce: 0.28)
+    }
+
+    /// Dynamic-Island-inspired blur-focus content reveal transition (falls back to clean opacity under Reduce Motion).
+    @MainActor
+    public static func contentRevealTransition(reduceMotion: Bool) -> AnyTransition {
+        if reduceMotion || JadeMotion.currentRhythm == .reduced {
+            return .opacity
+        }
+        return .asymmetric(
+            insertion: AnyTransition(.blurReplace)
+                .combined(with: .scale(scale: 0.96, anchor: .top))
+                .combined(with: .offset(y: -4)),
+            removal: .opacity.combined(with: .scale(scale: 0.98, anchor: .top))
+        )
+    }
+
+    /// Directional slide + blur focus transition matching two-finger horizontal swipe direction (`+1` next, `-1` prev).
+    @MainActor
+    public static func compartmentSlideTransition(direction: Int, reduceMotion: Bool) -> AnyTransition {
+        if reduceMotion || JadeMotion.currentRhythm == .reduced {
+            return .opacity
+        }
+        let offsetX: CGFloat = direction >= 0 ? 18 : -18
+        return .asymmetric(
+            insertion: AnyTransition(.blurReplace)
+                .combined(with: .offset(x: offsetX)),
+            removal: .opacity
+                .combined(with: .offset(x: -offsetX * 0.65))
+        )
     }
 }

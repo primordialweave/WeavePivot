@@ -18,7 +18,7 @@ struct DesignSystemSettingsPage: View {
                     HStack(spacing: 18) {
                         heading
                         Spacer(minLength: 0)
-                        sectionTabs.frame(maxWidth: 530)
+                        sectionTabs
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 18)
@@ -57,6 +57,8 @@ struct DesignSystemSettingsPage: View {
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .scrollClipDisabled(false)
+        .clipped()
         .id(section)
         .transition(.identity)
         .animation(nil, value: section)
@@ -75,9 +77,10 @@ struct DesignSystemSettingsPage: View {
     private var sectionTabs: some View {
         JadeSegmentedControl(
             titles: Section.allCases.map { text($0 == .fields ? "gallery.library.components" : $0.key) },
-            jadeIcons: [.componentBlock, .designTokens, .sketchGem, .iconAtlas],
+            jadeIcons: [.componentBlock, .designTokens, .jadeMaterial, .iconAtlas],
             selection: Binding(get: { section.rawValue }, set: { section = Section(rawValue: $0) ?? .fields }),
             height: 37, fontSize: 14,
+            maxWidth: 440,
             accessibilityIdentifiers: Section.allCases.map(\.key)
         )
     }
@@ -111,9 +114,7 @@ struct DesignSystemFieldsView: View {
     @State private var filter: Item?
     @State private var amount = 65.0
     @State private var sampleMaterial: JadeMaterial?
-    @FocusState private var focusedInput: Input?
 
-    private enum Input { case name, note }
     private var material: JadeMaterial { sampleMaterial ?? accent }
     private var visibleItems: [Item] {
         ([kind] + Item.allCases.filter { $0 != kind }).filter { item in
@@ -183,7 +184,7 @@ struct DesignSystemFieldsView: View {
     private var choiceFields: some View {
         group("designSystem.fields.selection") {
             row("color") {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     ForEach(JadeMaterial.accentChoices) { stone in
                         let label = text("jade.material.\(stone.rawValue)")
                         JadeColorSwatch(material: stone, selected: stone == material, tooltipLabel: label) {
@@ -200,7 +201,7 @@ struct DesignSystemFieldsView: View {
             row("segments") {
                 JadeSegmentedControl(titles: [text("desk.view.grid"), text("desk.view.list")],
                                      jadeIcons: [.grid, .list], selection: $layout,
-                                     style: .celadon, height: 32, fontSize: 13.5)
+                                     style: .celadon, height: 32, fontSize: 13.5, maxWidth: 220)
             }
             row("dropdown") {
                 JadeDropdown(label: text("designSystem.field.dropdown"), value: Binding(
@@ -208,7 +209,7 @@ struct DesignSystemFieldsView: View {
                     set: { selected in
                         if let item = Item.allCases.first(where: { text($0.key) == selected }) { kind = item }
                     }
-                ), options: Item.allCases.map { text($0.key) })
+                ), options: Item.allCases.map { text($0.key) }, maxWidth: 210)
             }
             row("filter") {
                 FilterChipBar(
@@ -235,15 +236,14 @@ struct DesignSystemFieldsView: View {
     private var inputFields: some View {
         group("designSystem.fields.input") {
             row("text") {
-                TextField(text("designSystem.field.namePlaceholder"), text: $name)
-                    .textFieldStyle(.plain)
-                    .focusEffectDisabled()
-                    .font(JadeTypography.caption)
-                    .focused($focusedInput, equals: .name)
-                    .padding(.horizontal, 13)
-                    .frame(minHeight: 35)
-                    .modifier(JadeEditorWell(focused: focusedInput == .name, radius: 14))
-                    .accessibilityLabel(text("designSystem.field.text"))
+                JadeTextField(
+                    placeholder: text("designSystem.field.namePlaceholder"),
+                    text: $name,
+                    height: 35,
+                    radius: 14,
+                    clearLabel: text("component.search.clear")
+                )
+                .accessibilityLabel(text("designSystem.field.text"))
             }
             row("search") {
                 WeaveSearchField(query: $query, placeholder: text("designSystem.field.searchPlaceholder"),
@@ -255,14 +255,8 @@ struct DesignSystemFieldsView: View {
                                           focusRequest: toolbarFocusRequest, accessibilityID: "designSystem.field.toolbarSearch")
             }
             row("multiline") {
-                TextEditor(text: $note)
-                    .font(JadeTypography.caption)
-                    .focusEffectDisabled()
-                    .focused($focusedInput, equals: .note)
-                    .scrollContentBackground(.hidden)
-                    .padding(6)
-                    .frame(height: 58)
-                    .modifier(JadeEditorWell(focused: focusedInput == .note, radius: 12))
+                JadeTextArea(text: $note, minHeight: 58, radius: 12)
+                    .frame(height: 68)
                     .accessibilityLabel(text("designSystem.field.multiline"))
             }
         }

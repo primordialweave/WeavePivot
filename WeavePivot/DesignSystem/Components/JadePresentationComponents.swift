@@ -47,6 +47,7 @@ enum JadeNoticeTone {
 
 /// A persistent, nonmodal message. Its host decides when the underlying condition is resolved.
 struct JadeActionBanner: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
@@ -55,36 +56,54 @@ struct JadeActionBanner: View {
     var icon: JadeIconName? = nil
     let message: String
     var subtitle: String? = nil
-    let actionTitle: String
-    let action: () -> Void
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
 
     private var flat: Bool {
         forceOpaqueFallback || reduceTransparency || contrast == .increased
     }
 
     var body: some View {
-        let softSpec = tone.material.softSelectionSpec
+        let softSpec = tone.material.resolvedSoftSelectionSpec(for: colorScheme)
         let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
 
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { messageView; Spacer(minLength: 6); actionButton }
-            VStack(alignment: .leading, spacing: 8) { messageView; actionButton }
+        Group {
+            if let actionTitle, let action {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        messageView
+                        Spacer(minLength: 6)
+                        JadePill(actionTitle, emphasis: .regular, height: 30, horizontalPadding: 12, action: action)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        messageView
+                        JadePill(actionTitle, emphasis: .regular, height: 30, horizontalPadding: 12, action: action)
+                    }
+                }
+            } else {
+                messageView
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            shape.fill(
-                LinearGradient(
-                    colors: [
-                        softSpec.crown.opacity(flat ? 1.0 : 0.72),
-                        softSpec.body.opacity(flat ? 0.34 : 0.24)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .shadow(.inner(color: .white.opacity(flat ? 0 : 0.72), radius: 1.5, x: 0, y: 1))
+            let bannerGradient = LinearGradient(
+                colors: [
+                    softSpec.crown.opacity(flat ? 1.0 : 0.72),
+                    softSpec.body.opacity(flat ? (colorScheme == .dark ? 0.92 : 0.34) : 0.24)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
             )
+            if flat {
+                shape.fill(bannerGradient)
+            } else {
+                shape.fill(
+                    bannerGradient
+                        .shadow(.inner(color: .white.opacity(colorScheme == .dark ? 0.12 : 0.72), radius: 1.5, x: 0, y: 1))
+                )
+            }
         }
         .overlay {
             shape.strokeBorder(
@@ -101,7 +120,7 @@ struct JadeActionBanner: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(message)
                     .font(JadeTypography.label)
-                    .foregroundStyle(tone.material.softSelectionSpec.foreground)
+                    .foregroundStyle(tone.material.resolvedSoftSelectionSpec(for: colorScheme).foreground)
                     .fixedSize(horizontal: false, vertical: true)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
@@ -111,10 +130,6 @@ struct JadeActionBanner: View {
                 }
             }
         }
-    }
-
-    private var actionButton: some View {
-        JadePill(actionTitle, emphasis: .regular, height: 30, horizontalPadding: 12, action: action)
     }
 }
 
@@ -288,9 +303,9 @@ struct JadeAlertDialog: View {
     let title: String
     let message: String
     let confirmTitle: String
-    let cancelTitle: String
+    var cancelTitle: String? = nil
     var destructive: Bool = false
-    let onCancel: @MainActor () -> Void
+    var onCancel: (@MainActor () -> Void)? = nil
     let onConfirm: @MainActor () -> Void
 
     @FocusState private var cancelFocused: Bool
@@ -310,11 +325,13 @@ struct JadeAlertDialog: View {
                 .fixedSize(horizontal: false, vertical: true)
         } footer: {
             Spacer()
-            JadeButton(cancelTitle, variant: .secondary, action: onCancel)
-                .focusable()
-                .focused($cancelFocused)
-                .jadeFocusRing(isCancelFocused, in: Capsule())
-                .keyboardShortcut(.cancelAction)
+            if let cancelTitle, let onCancel {
+                JadeButton(cancelTitle, variant: .secondary, action: onCancel)
+                    .focusable()
+                    .focused($cancelFocused)
+                    .jadeFocusRing(isCancelFocused, in: Capsule())
+                    .keyboardShortcut(.cancelAction)
+            }
             JadeButton(
                 confirmTitle,
                 variant: destructive ? .destructive : .primary,
@@ -322,7 +339,11 @@ struct JadeAlertDialog: View {
             )
             .keyboardShortcut(.defaultAction)
         }
-        .onAppear { cancelFocused = true }
+        .onAppear {
+            if cancelTitle != nil && onCancel != nil {
+                cancelFocused = true
+            }
+        }
     }
 }
 

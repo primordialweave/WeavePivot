@@ -57,6 +57,7 @@ enum JadeToastPlacement {
 struct JadeToastBubble: View {
     let item: JadeToastItem
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -66,7 +67,8 @@ struct JadeToastBubble: View {
     }
 
     var body: some View {
-        let softSpec = item.tone.material.softSelectionSpec
+        let isDark = colorScheme == .dark
+        let softSpec = item.tone.material.resolvedSoftSelectionSpec(for: colorScheme)
         let hasDetail = !(item.detail?.isEmpty ?? true)
         let shape = RoundedRectangle(cornerRadius: hasDetail ? 14 : 18, style: .continuous)
 
@@ -108,8 +110,8 @@ struct JadeToastBubble: View {
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .shadow(.inner(color: .white.opacity(0.95), radius: 1.5, x: 0, y: 1.1))
-                    .shadow(.inner(color: softSpec.deepEdge.opacity(0.16), radius: 2.4, x: 0, y: -1.4))
+                    .shadow(.inner(color: .white.opacity(isDark ? 0.14 : 0.95), radius: 1.5, x: 0, y: 1.1))
+                    .shadow(.inner(color: softSpec.deepEdge.opacity(isDark ? 0.36 : 0.16), radius: 2.4, x: 0, y: -1.4))
                 )
             }
         }
@@ -118,7 +120,7 @@ struct JadeToastBubble: View {
                 LinearGradient(
                     colors: flat
                         ? [JadePalette.deep.opacity(0.55), JadePalette.deep.opacity(0.55)]
-                        : [.white.opacity(0.94), item.tone.material.spec.body.opacity(0.32), JadePalette.deep.opacity(0.18)],
+                        : [.white.opacity(isDark ? 0.16 : 0.94), item.tone.material.spec.body.opacity(0.32), JadePalette.deep.opacity(0.18)],
                     startPoint: .top,
                     endPoint: .bottom
                 ),
@@ -169,9 +171,12 @@ final class JadeToastPresenter {
 
         let rootView = JadeToastBubble(item: item)
             .padding(Self.shadowInset)
-            .environment(\.colorScheme, .light)
+            .environment(\.jadeAppearance, JadeAppearanceRuntime.shared.preferences)
+            .environment(\.colorScheme, JadeAppearanceRuntime.shared.resolvedColorScheme)
+            .fontDesign(JadeAppearanceRuntime.shared.preferences.fontStyle.swiftUIDesign)
 
         let hosting = NSHostingView(rootView: rootView)
+        hosting.sizingOptions = [.intrinsicContentSize]
         let paddedSize = hosting.fittingSize
         let toastSize = CGSize(
             width: max(1, paddedSize.width - Self.shadowInset * 2),
@@ -190,6 +195,9 @@ final class JadeToastPresenter {
         )
 
         let panel = ensurePanel()
+        panel.minSize = .zero
+        hosting.frame = CGRect(origin: .zero, size: paddedSize)
+        panel.setFrame(frame, display: false)
         panel.contentView = hosting
         panel.setFrame(frame, display: true)
 
@@ -244,6 +252,7 @@ final class JadeToastPresenter {
         created.isOpaque = false
         created.backgroundColor = .clear
         created.hasShadow = false
+        created.minSize = .zero
         created.ignoresMouseEvents = true
         created.hidesOnDeactivate = true
         created.level = .statusBar

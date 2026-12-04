@@ -72,6 +72,15 @@ public struct AssetTileModel: Identifiable, Equatable, Sendable {
         case .link: .fileLink
         }
     }
+
+    var jadeIcon: JadeIconName {
+        switch kind {
+        case .text: .text
+        case .image: .image
+        case .file: .document
+        case .link: .link
+        }
+    }
 }
 
 /// Layer 2 unified asset card (`PROTO-DESK-01`):
@@ -191,9 +200,12 @@ public struct AssetTile: View {
                     RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.sm.value), style: .continuous)
                         .fill(WeaveColorToken.surfacePanelSubtle.color)
                         .overlay(
-                            WeaveIcons.system(.archiveEncrypted)
-                                .font(.system(size: 22, weight: .medium))
-                                .foregroundStyle(Color.secondary)
+                            JadeIcon(
+                                name: .mistVeil,
+                                size: 22,
+                                style: .engraved,
+                                monochromeColor: Color.secondary
+                            )
                         )
                 } else {
                     Image(nsImage: image)
@@ -237,9 +249,12 @@ public struct AssetTile: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if model.isPinned {
-                    WeaveIcons.system(.clipboardPin)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color.secondary)
+                    JadeIcon(
+                        name: .pinFilled,
+                        size: 12,
+                        style: .engraved,
+                        monochromeColor: Color.secondary
+                    )
                 }
             }
 
@@ -258,9 +273,12 @@ public struct AssetTile: View {
                 kindBadgePill
                 Spacer(minLength: 4)
                 if model.isPinned {
-                    WeaveIcons.system(.clipboardPin)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color.secondary)
+                    JadeIcon(
+                        name: .pinFilled,
+                        size: 12,
+                        style: .engraved,
+                        monochromeColor: Color.secondary
+                    )
                 }
                 selectionCircle
             }
@@ -385,9 +403,9 @@ public struct AssetTile: View {
 
             if !relocateTitle.isEmpty {
                 HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-                    JadeButton(relocateTitle, systemIcon: .fileFolder, variant: .secondary, action: onRelocateMissing)
+                    JadeButton(relocateTitle, jadeIcon: .locateFile, variant: .secondary, action: onRelocateMissing)
                     if !removeTitle.isEmpty {
-                        JadeButton(removeTitle, systemIcon: .clipboardClear, variant: .quiet, action: onRemove)
+                        JadeButton(removeTitle, jadeIcon: .trash, variant: .quiet, action: onRemove)
                     }
                 }
             }
@@ -403,8 +421,12 @@ public struct AssetTile: View {
         case .image: "Image"
         }
         return HStack(spacing: 4) {
-            WeaveIcons.system(model.systemIcon)
-                .font(.system(size: 10.5, weight: .medium))
+            JadeIcon(
+                name: model.jadeIcon,
+                size: 12,
+                style: .engraved,
+                monochromeColor: Color.secondary
+            )
             Text(labelText)
                 .font(WeaveTypography.compactLabel.monospacedDigitFont)
         }
@@ -427,23 +449,31 @@ public struct AssetTile: View {
             HStack(spacing: 4) {
                 if let onQuickLook {
                     Button(action: onQuickLook) {
-                        WeaveIcons.system(.capturePreview)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color.primary)
-                            .frame(width: 26, height: 26)
-                            .background(WeaveColorToken.surfaceCard.color.opacity(0.94), in: Circle())
+                        JadeIcon(
+                            name: .eye,
+                            size: 13,
+                            style: .engraved,
+                            monochromeColor: Color.primary
+                        )
+                        .frame(width: 26, height: 26)
+                        .background(WeaveColorToken.surfaceCard.color.opacity(0.94), in: Circle())
                     }
                     .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
+                    .accessibilityLabel("Quick Look")
                 }
                 if let onCopy {
                     Button(action: triggerCopyFeedback(onCopy)) {
-                        WeaveIcons.system(showCopiedCheck ? .flowSuccess : .clipboardCopy)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(showCopiedCheck ? WeaveColorToken.stateSuccess.color : Color.primary)
-                            .frame(width: 26, height: 26)
-                            .background(WeaveColorToken.surfaceCard.color.opacity(0.94), in: Circle())
+                        JadeIcon(
+                            name: showCopiedCheck ? .checkCircle : .copy,
+                            size: 13,
+                            style: .engraved,
+                            monochromeColor: showCopiedCheck ? WeaveColorToken.stateSuccess.color : Color.primary
+                        )
+                        .frame(width: 26, height: 26)
+                        .background(WeaveColorToken.surfaceCard.color.opacity(0.94), in: Circle())
                     }
                     .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
+                    .accessibilityLabel(showCopiedCheck ? "Copied" : "Copy")
                 }
             }
             .shadow(color: Color.black.opacity(0.16), radius: 5, y: 2)
@@ -607,7 +637,7 @@ public struct ClipRow: View {
                 icon: model.isPinned ? .pinFilled : .pin,
                 action: onTogglePin
             )
-            JadeMenuEntry.item(localize("capture.action.collect"), icon: .download, action: onSendToDesk)
+            JadeMenuEntry.item(localize("capture.action.collect"), icon: .saveToDesk, action: onSendToDesk)
             if let contextActionTitle, let onContextAction, !model.mistEnabled || isHovering {
                 JadeMenuEntry.item(contextActionTitle, icon: .openExternal, action: onContextAction)
             }
@@ -627,9 +657,12 @@ public struct ClipRow: View {
                         thumbnailShape
                             .fill(WeaveColorToken.surfacePanelSubtle.color)
                             .overlay(
-                                WeaveIcons.system(.archiveEncrypted)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(Color.secondary)
+                                JadeIcon(
+                                    name: .mistVeil,
+                                    size: 13,
+                                    style: .engraved,
+                                    monochromeColor: Color.secondary
+                                )
                             )
                     } else {
                         Image(nsImage: thumbnailImage)
@@ -653,11 +686,14 @@ public struct ClipRow: View {
                     .overlay(Circle().strokeBorder(imageOutline, lineWidth: 1))
                     .frame(width: 28, height: 28)
             } else {
-                WeaveIcons.system(iconForKind)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Color.secondary)
-                    .frame(width: 30, height: 30)
-                    .background(Color.primary.opacity(0.05), in: BegoniaWindowShape())
+                JadeIcon(
+                    name: iconForKind,
+                    size: 15,
+                    style: .duoJade,
+                    useSemanticMaterial: true
+                )
+                .frame(width: 30, height: 30)
+                .background(Color.primary.opacity(0.05), in: BegoniaWindowShape())
             }
 
             VStack(alignment: .leading, spacing: 3) {
@@ -673,10 +709,14 @@ public struct ClipRow: View {
                         Text(model.sizeText)
                     }
                     if model.isPinned {
-                        WeaveIcons.system(.clipboardPin)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color.secondary)
-                            .accessibilityLabel(localize("clipboard.filter.pinned"))
+                        JadeIcon(
+                            name: .pinFilled,
+                            size: 11,
+                            style: .engraved,
+                            monochromeColor: Color.secondary
+                        )
+                        .accessibilityHidden(false)
+                        .accessibilityLabel(localize("clipboard.filter.pinned"))
                     }
                 }
                 .font(WeaveTypography.caption.monospacedDigitFont)
@@ -692,12 +732,12 @@ public struct ClipRow: View {
         .padding(.vertical, 8)
     }
 
-    private var iconForKind: WeaveSystemIcon {
+    private var iconForKind: JadeIconName {
         switch model.kind {
-        case .text: .clipboardPaste
-        case .image: .capturePreview
-        case .file: .fileOpen
-        case .link: .fileLink
+        case .text: .text
+        case .image: .image
+        case .file: .document
+        case .link: .link
         }
     }
 

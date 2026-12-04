@@ -83,17 +83,17 @@ struct GalleryBatchBarExample: View {
                 selectedCount: selection.count,
                 selectedLabel: String(format: text("gallery.library.selectedCount"), selection.count),
                 actions: [
-                    BatchActionItem(id: "copy", title: text("gallery.library.copy"), systemIcon: .clipboardCopy,
+                    BatchActionItem(id: "copy", title: text("gallery.library.copy"), jadeIcon: .copy,
                                     isEnabled: !selection.isEmpty) { merge(separator: " · ") },
                     BatchActionItem(id: "pin", title: text(allPinned ? "gallery.library.unpin" : "gallery.library.pin"),
-                                    systemIcon: .clipboardPin, isEnabled: !selection.isEmpty) {
+                                    jadeIcon: .pin, isEnabled: !selection.isEmpty) {
                         if allPinned { pinned.subtract(selection) } else { pinned.formUnion(selection) }
                     }
                 ],
                 additionalMenu: BatchActionMenu(title: text("gallery.library.merge"), jadeIcon: .merge, choices: [
-                    BatchActionItem(id: "lines", title: text("gallery.library.lines"), systemIcon: .clipboardCopy,
+                    BatchActionItem(id: "lines", title: text("gallery.library.lines"), jadeIcon: .merge,
                                     isEnabled: selection.count > 1) { merge(separator: "\n") },
-                    BatchActionItem(id: "commas", title: text("gallery.library.commas"), systemIcon: .clipboardCopy,
+                    BatchActionItem(id: "commas", title: text("gallery.library.commas"), jadeIcon: .mergeComma,
                                     isEnabled: selection.count > 1) { merge(separator: ", ") }
                 ]),
                 overflowTitle: text("gallery.library.more"), showsWhenEmpty: true

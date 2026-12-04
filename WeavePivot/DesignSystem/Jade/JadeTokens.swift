@@ -1,16 +1,28 @@
 import AppKit
+import os
 import SwiftUI
 
-/// Core design tokens for the Liquid Celadon Glass & sculpted warm jade component system.
-/// Promoted from `poc/jade-workspace/` into the production `WeavePivot` app.
+/// Core design tokens for the Liquid Celadon Glass (`青玉`) & Obsidian Jade (`玄墨`) component system.
+/// Dynamically resolves Light (`青玉`) and Dark (`玄墨`) appearances via native macOS `NSColor` providers.
 public enum JadePalette {
-    // MARK: - Warm Ink & Text Hierarchy (Softened for Long-Session Comfort, WCAG AA+)
-    /// Primary headings & key content — warm ink-jade `#1C2E2A` (~13.5:1 on milky jade).
-    public static let ink = Color(red: 0.110, green: 0.180, blue: 0.165)
-    /// Form labels, body copy & subtle controls — calm celadon slate `#3A544F` (~7.8:1).
-    public static let secondaryInk = Color(red: 0.228, green: 0.329, blue: 0.310)
-    /// Subtitles, metadata, timestamps & counts — gentle misty ink `#55706B` (~5.1:1, AA).
-    public static let muted = Color(red: 0.333, green: 0.439, blue: 0.420)
+    private static func adaptive(
+        light: (CGFloat, CGFloat, CGFloat),
+        dark: (CGFloat, CGFloat, CGFloat)
+    ) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let c = isDark ? dark : light
+            return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1.0)
+        })
+    }
+
+    // MARK: - Warm Ink & Text Hierarchy (WCAG AA+ on Both 青玉 Light & 玄墨 Dark)
+    /// Primary headings & key content — Light `#1C2E2A` (~13.5:1), Dark `#EAF5F0` (~13.8:1).
+    public static let ink = adaptive(light: (0.110, 0.180, 0.165), dark: (0.918, 0.961, 0.941))
+    /// Form labels, body copy & subtle controls — Light `#3A544F` (~7.8:1), Dark `#A8C6BC` (~7.6:1).
+    public static let secondaryInk = adaptive(light: (0.228, 0.329, 0.310), dark: (0.659, 0.776, 0.737))
+    /// Subtitles, metadata, timestamps & counts — Light `#55706B` (~5.1:1), Dark `#82A499` (~5.3:1).
+    public static let muted = adaptive(light: (0.333, 0.439, 0.420), dark: (0.510, 0.643, 0.600))
 
     // MARK: - Luminous Cabochon Jade Gem (3D Prominent Controls)
     public static let gemTop = Color(red: 0.205, green: 0.775, blue: 0.505)
@@ -21,27 +33,27 @@ public enum JadePalette {
 
     // MARK: - Selected & Accent Jade Ink
     public static let jade = gemMid
-    /// Refined deep celadon for selected labels & icons `#176A4F` (~6.2:1 on light jade).
-    public static let deep = Color(red: 0.090, green: 0.416, blue: 0.310)
-    public static let highlight = Color(red: 0.640, green: 0.945, blue: 0.785)
+    /// Refined celadon ink — Light `#176A4F` (~6.2:1), Dark `#72E3C0` (~9.5:1).
+    public static let deep = adaptive(light: (0.090, 0.416, 0.310), dark: (0.447, 0.890, 0.753))
+    public static let highlight = adaptive(light: (0.640, 0.945, 0.785), dark: (0.357, 0.847, 0.686))
 
     // MARK: - Soft Celadon Selection & Aura
-    public static let selectionTop = Color(red: 0.855, green: 0.985, blue: 0.915)
-    public static let selectionBottom = Color(red: 0.595, green: 0.895, blue: 0.745)
-    public static let selectionStroke = Color(red: 0.200, green: 0.710, blue: 0.480)
-    public static let selectedCardTop = Color(red: 0.925, green: 0.992, blue: 0.958)
-    public static let selectedCardBottom = Color(red: 0.855, green: 0.968, blue: 0.912)
+    public static let selectionTop = adaptive(light: (0.855, 0.985, 0.915), dark: (0.110, 0.278, 0.227))
+    public static let selectionBottom = adaptive(light: (0.595, 0.895, 0.745), dark: (0.075, 0.204, 0.169))
+    public static let selectionStroke = adaptive(light: (0.200, 0.710, 0.480), dark: (0.320, 0.790, 0.620))
+    public static let selectedCardTop = adaptive(light: (0.925, 0.992, 0.958), dark: (0.098, 0.224, 0.188))
+    public static let selectedCardBottom = adaptive(light: (0.855, 0.968, 0.912), dark: (0.071, 0.169, 0.141))
 
-    // MARK: - Warm Porcelain-Jade Surfaces
-    public static let milky = Color(red: 0.975, green: 0.998, blue: 0.988)
-    public static let pearl = Color(red: 0.915, green: 0.975, blue: 0.952)
-    public static let celadonMist = Color(red: 0.865, green: 0.952, blue: 0.918)
-    public static let recessedWell = Color(red: 0.840, green: 0.935, blue: 0.898)
-    public static let divider = Color(red: 0.110, green: 0.460, blue: 0.340)
+    // MARK: - Warm Porcelain-Jade (Light) & Smoked Obsidian-Jade (Dark) Surfaces
+    public static let milky = adaptive(light: (0.975, 0.998, 0.988), dark: (0.082, 0.149, 0.133))
+    public static let pearl = adaptive(light: (0.915, 0.975, 0.952), dark: (0.063, 0.118, 0.106))
+    public static let celadonMist = adaptive(light: (0.865, 0.952, 0.918), dark: (0.043, 0.086, 0.078))
+    public static let recessedWell = adaptive(light: (0.840, 0.935, 0.898), dark: (0.031, 0.063, 0.055))
+    public static let divider = adaptive(light: (0.110, 0.460, 0.340), dark: (0.369, 0.788, 0.655))
 
     // MARK: - Semantic Accents
     public static let starGold = Color(red: 0.965, green: 0.705, blue: 0.070)
-    public static let linkBlue = Color(red: 0.085, green: 0.510, blue: 0.925)
+    public static let linkBlue = adaptive(light: (0.085, 0.510, 0.925), dark: (0.435, 0.729, 1.000))
     public static let zipTop = Color(red: 0.995, green: 0.835, blue: 0.365)
     public static let zipBottom = Color(red: 0.865, green: 0.495, blue: 0.055)
     public static let pdfRed = Color(red: 0.925, green: 0.255, blue: 0.175)
@@ -49,27 +61,62 @@ public enum JadePalette {
 
 /// Comfortable desktop typography scale backed by macOS native system fonts
 /// (PingFang SC for Simplified Chinese, SF Pro for Latin/digits, SF Mono for code).
+/// Dynamically honors user `InterfaceFontScale`, `CodeFontScale`, and `.fontDesign(...)`.
 public enum JadeTypography {
-    public static let brandTitle = Font.system(size: 23, weight: .semibold)
-    public static let brandSubtitle = Font.system(size: 13.5, weight: .medium)
-    public static let panelTitle = Font.system(size: 21, weight: .semibold)
-    public static let sectionHeader = Font.system(size: 17, weight: .semibold)
-    public static let navItem = Font.system(size: 16.5, weight: .regular)
-    public static let navItemSelected = Font.system(size: 16.5, weight: .semibold)
-    public static let cardTitle = Font.system(size: 16.5, weight: .medium)
-    public static let cardTitleProminent = Font.system(size: 18.5, weight: .semibold)
-    public static let body = Font.system(size: 16.5, weight: .regular)
-    public static let label = Font.system(size: 15.5, weight: .regular)
-    public static let control = Font.system(size: 15.5, weight: .medium)
-    public static let controlCompact = Font.system(size: 14.5, weight: .medium)
-    public static let caption = Font.system(size: 14, weight: .regular)
-    public static let captionMedium = Font.system(size: 14, weight: .medium)
-    public static let micro = Font.system(size: 13, weight: .medium)
-    public static let code = Font.system(size: 15.5, weight: .regular, design: .monospaced)
+    private struct ScaleState: Sendable {
+        var uiScale: CGFloat = 1.0
+        var codeScale: CGFloat = 1.0
+    }
+
+    private static let scaleLock = OSAllocatedUnfairLock(initialState: ScaleState())
+
+    public static func configureScales(uiScale: Double, codeScale: Double) {
+        let clampedUI = CGFloat(min(1.35, max(0.82, uiScale)))
+        let clampedCode = CGFloat(min(1.35, max(0.82, codeScale)))
+        scaleLock.withLock { state in
+            state.uiScale = clampedUI
+            state.codeScale = clampedCode
+        }
+    }
+
+    public static var currentUIScale: CGFloat {
+        scaleLock.withLock(\.uiScale)
+    }
+
+    public static var currentCodeScale: CGFloat {
+        scaleLock.withLock(\.codeScale)
+    }
+
+    public static var brandTitle: Font { .system(size: 23 * currentUIScale, weight: .semibold) }
+    public static var brandSubtitle: Font { .system(size: 13.5 * currentUIScale, weight: .medium) }
+    public static var panelTitle: Font { .system(size: 21 * currentUIScale, weight: .semibold) }
+    public static var sectionHeader: Font { .system(size: 17 * currentUIScale, weight: .semibold) }
+    public static var navItem: Font { .system(size: 16.5 * currentUIScale, weight: .regular) }
+    public static var navItemSelected: Font { .system(size: 16.5 * currentUIScale, weight: .semibold) }
+    public static var cardTitle: Font { .system(size: 16.5 * currentUIScale, weight: .medium) }
+    public static var cardTitleProminent: Font { .system(size: 18.5 * currentUIScale, weight: .semibold) }
+    public static var body: Font { .system(size: 16.5 * currentUIScale, weight: .regular) }
+    public static var label: Font { .system(size: 15.5 * currentUIScale, weight: .regular) }
+    public static var control: Font { .system(size: 15.5 * currentUIScale, weight: .medium) }
+    public static var controlCompact: Font { .system(size: 14.5 * currentUIScale, weight: .medium) }
+    public static var caption: Font { .system(size: 14 * currentUIScale, weight: .regular) }
+    public static var captionMedium: Font { .system(size: 14 * currentUIScale, weight: .medium) }
+    public static var micro: Font { .system(size: 13 * currentUIScale, weight: .medium) }
+    public static var code: Font { .system(size: 15.5 * currentCodeScale, weight: .regular, design: .monospaced) }
 }
 
-/// Interruptible motion curves that automatically collapse when Reduce Motion is enabled.
+/// Interruptible motion curves that automatically collapse under Reduce Motion or user `MotionRhythm`.
 public enum JadeMotion {
+    private static let rhythmLock = OSAllocatedUnfairLock(initialState: MotionRhythm.spring)
+
+    public static func configureRhythm(_ rhythm: MotionRhythm) {
+        rhythmLock.withLock { $0 = rhythm }
+    }
+
+    public static var currentRhythm: MotionRhythm {
+        rhythmLock.withLock { $0 }
+    }
+
     enum Preset: String, CaseIterable {
         case interactive, selection, hover
 
@@ -105,11 +152,19 @@ public enum JadeMotion {
     public static let enter = Animation.spring(duration: 0.23, bounce: 0.08)
 
     public static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation? {
-        reduceMotion ? nil : animation
+        guard !reduceMotion else { return nil }
+        switch currentRhythm {
+        case .spring:
+            return animation
+        case .snappy:
+            return animation.speed(1.0 / MotionRhythm.snappy.durationScale)
+        case .reduced:
+            return nil
+        }
     }
 
     public static func revealTransition(reduceMotion: Bool, offsetY: CGFloat = 5) -> AnyTransition {
-        guard !reduceMotion else { return .identity }
+        guard !reduceMotion, currentRhythm != .reduced else { return .identity }
         return .asymmetric(
             insertion: .opacity.combined(with: .offset(y: offsetY)),
             removal: .opacity
@@ -117,7 +172,7 @@ public enum JadeMotion {
     }
 
     public static func scaleRevealTransition(reduceMotion: Bool, scale: CGFloat = 0.97) -> AnyTransition {
-        guard !reduceMotion else { return .identity }
+        guard !reduceMotion, currentRhythm != .reduced else { return .identity }
         return .opacity.combined(with: .scale(scale: scale))
     }
 }
@@ -131,6 +186,7 @@ public enum JadeLayout {
     public static let windowMinWidth: CGFloat = 1020
     public static let windowMinHeight: CGFloat = 620
     public static let sidebarWidth: CGFloat = 158
+    public static let compactSidebarWidth: CGFloat = 74
     public static let windowInset: CGFloat = 8
     public static let columnSpacing: CGFloat = 10
     public static let leadingColumnRatio: CGFloat = 0.156
@@ -149,29 +205,108 @@ public enum JadeSurfaceTier: String, CaseIterable, Sendable {
     case floatingGlass
 }
 
-extension EnvironmentValues {
-    @Entry public var jadeForceOpaqueFallback = false
+extension InterfaceFontStyle {
+    public var swiftUIDesign: Font.Design {
+        switch self {
+        case .system: .default
+        case .rounded: .rounded
+        case .serif: .serif
+        case .monospaced: .monospaced
+        }
+    }
 }
 
-/// Misty celadon mountain window backdrop with automatic opaque fallback under
-/// Reduce Transparency or Increased Contrast.
-public struct JadeWallpaper: View {
-    private static let cachedLandscapeImage: NSImage? = NSImage(named: NSImage.Name("bg-celadon-landscape-window-light"))
+extension AppearanceThemeMode {
+    public var preferredColorScheme: ColorScheme? {
+        switch self {
+        case .celadonLight: .light
+        case .obsidianDark: .dark
+        case .system: nil
+        }
+    }
 
+    public var nsAppearance: NSAppearance? {
+        switch self {
+        case .celadonLight: NSAppearance(named: .aqua)
+        case .obsidianDark: NSAppearance(named: .darkAqua)
+        case .system: nil
+        }
+    }
+
+    public func resolvedColorScheme(systemScheme: ColorScheme) -> ColorScheme {
+        switch self {
+        case .celadonLight: .light
+        case .obsidianDark: .dark
+        case .system: systemScheme
+        }
+    }
+}
+
+/// Shared runtime bridge so AppKit-hosted floating overlays (`JadeMenu`, `JadePopover`, `JadeTooltip`,
+/// `JadeToastPresenter`) stay synchronized with user `AppearancePreferences` and resolved theme.
+@MainActor
+public final class JadeAppearanceRuntime {
+    public static let shared = JadeAppearanceRuntime()
+    public var preferences: AppearancePreferences = .defaults
+    public var resolvedColorScheme: ColorScheme = .light
+
+    private init() {}
+
+    public func sync(preferences: AppearancePreferences, systemIsDark: Bool) {
+        self.preferences = preferences
+        self.resolvedColorScheme = switch preferences.themeMode {
+        case .celadonLight: .light
+        case .obsidianDark: .dark
+        case .system: systemIsDark ? .dark : .light
+        }
+        JadeTypography.configureScales(
+            uiScale: preferences.fontScale.multiplier,
+            codeScale: preferences.codeFontScale.multiplier
+        )
+        JadeMotion.configureRhythm(preferences.motionRhythm)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry public var jadeForceOpaqueFallback = false
+    @Entry public var jadeAppearance: AppearancePreferences = .defaults
+}
+
+/// Renders the user-selected window backdrop (`山水意境` / `竹影留白` / `青瓷釉面` / `纯净渐变`)
+/// automatically matching 青玉 (Light) and 玄墨 (Dark), with opaque accessibility fallback.
+public struct JadeWallpaper: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
+    @Environment(\.jadeAppearance) private var appearance
 
     public let alignment: Alignment
+    public var backdropOverride: WindowBackdropStyle?
 
-    public init(alignment: Alignment = .center) {
+    public init(alignment: Alignment = .center, backdropOverride: WindowBackdropStyle? = nil) {
         self.alignment = alignment
+        self.backdropOverride = backdropOverride
+    }
+
+    private static let imageCacheLock = OSAllocatedUnfairLock(initialState: [String: NSImage]())
+
+    public static func cachedBackdropImage(named name: String) -> NSImage? {
+        if let existing = imageCacheLock.withLock({ $0[name] }) {
+            return existing
+        }
+        guard let loaded = NSImage(named: NSImage.Name(name)) else { return nil }
+        imageCacheLock.withLock { $0[name] = loaded }
+        return loaded
     }
 
     public var body: some View {
+        let style = backdropOverride ?? appearance.backdropStyle
+        let isDark = colorScheme == .dark
         GeometryReader { proxy in
             if !forceOpaqueFallback, !reduceTransparency, contrast != .increased,
-               let image = Self.cachedLandscapeImage {
+               let assetName = style.assetName(isDark: isDark),
+               let image = Self.cachedBackdropImage(named: assetName) {
                 Image(nsImage: image)
                     .resizable()
                     .interpolation(.medium)
@@ -180,7 +315,13 @@ public struct JadeWallpaper: View {
                     .clipped()
             } else {
                 LinearGradient(
-                    colors: [JadePalette.milky, JadePalette.pearl, JadePalette.celadonMist],
+                    colors: isDark
+                        ? [
+                            Color(red: 0.055, green: 0.118, blue: 0.104),
+                            Color(red: 0.039, green: 0.086, blue: 0.078),
+                            Color(red: 0.027, green: 0.063, blue: 0.059)
+                        ]
+                        : [JadePalette.milky, JadePalette.pearl, JadePalette.celadonMist],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
@@ -191,12 +332,80 @@ public struct JadeWallpaper: View {
     }
 }
 
+/// Renders runtime Dock / Switcher / Preview app icons using bundled high-res assets and native drawing.
+@MainActor
+public enum JadeAppIconRenderer {
+    private static var cache: [String: NSImage] = [:]
+
+    public static func image(for style: AppIconStyle, isDark: Bool) -> NSImage? {
+        let effectiveStyle: AppIconStyle = style == .followTheme
+            ? (isDark ? .obsidian : .celadon)
+            : style
+        let cacheKey = effectiveStyle.rawValue
+        if let cached = cache[cacheKey] { return cached }
+
+        let result: NSImage?
+        switch effectiveStyle {
+        case .celadon, .followTheme:
+            result = NSImage(named: NSImage.Name("brand-app-icon-light"))
+                ?? NSImage(named: NSImage.Name("brand-jade-mark"))
+        case .obsidian:
+            result = NSImage(named: NSImage.Name("brand-app-icon-dark"))
+                ?? NSImage(named: NSImage.Name("brand-jade-mark"))
+        case .ivory:
+            result = makeIvoryJadeIcon()
+        }
+        if let result { cache[cacheKey] = result }
+        return result
+    }
+
+    private static func makeIvoryJadeIcon() -> NSImage? {
+        let size = NSSize(width: 512, height: 512)
+        let image = NSImage(size: size)
+        image.lockFocus()
+        defer { image.unlockFocus() }
+
+        let rect = NSRect(origin: .zero, size: size).insetBy(dx: 28, dy: 28)
+        let squircle = NSBezierPath(roundedRect: rect, xRadius: 108, yRadius: 108)
+        let gradient = NSGradient(
+            starting: NSColor(srgbRed: 0.988, green: 0.968, blue: 0.922, alpha: 1),
+            ending: NSColor(srgbRed: 0.929, green: 0.892, blue: 0.816, alpha: 1)
+        )
+        gradient?.draw(in: squircle, angle: -90)
+        NSColor(srgbRed: 0.788, green: 0.675, blue: 0.408, alpha: 0.52).setStroke()
+        squircle.lineWidth = 5
+        squircle.stroke()
+
+        if let mark = NSImage(named: NSImage.Name("brand-weavepivot-mark-primary"))
+            ?? NSImage(named: NSImage.Name("brand-jade-mark")) {
+            let markRect = rect.insetBy(dx: 76, dy: 76)
+            mark.draw(in: markRect, from: .zero, operation: .sourceOver, fraction: 0.96)
+        }
+        return image
+    }
+}
+
 /// Brand four-fold Song-celadon ruyi knot & satin-gold pivot emblem for the full-height sidebar.
 public struct JadeBrandMark: View {
-    public init() {}
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeAppearance) private var appearance
+
+    public var styleOverride: AppIconStyle?
+
+    public init(styleOverride: AppIconStyle? = nil) {
+        self.styleOverride = styleOverride
+    }
 
     public var body: some View {
-        if let image = NSImage(named: NSImage.Name("brand-jade-mark"))
+        let activeStyle = styleOverride ?? appearance.appIconStyle
+        let isDark = colorScheme == .dark
+        if activeStyle != .followTheme,
+           let iconImage = JadeAppIconRenderer.image(for: activeStyle, isDark: isDark) {
+            Image(nsImage: iconImage)
+                .resizable()
+                .scaledToFit()
+                .accessibilityHidden(true)
+        } else if let image = NSImage(named: NSImage.Name("brand-jade-mark"))
             ?? NSImage(named: NSImage.Name("brand-weavepivot-mark-primary")) {
             Image(nsImage: image)
                 .resizable()
@@ -208,7 +417,7 @@ public struct JadeBrandMark: View {
     }
 }
 
-/// Bridges legacy `WeaveSystemIcon` & `WeaveFeatureIcon` identifiers onto the 121-icon Liquid-Glass Jade system.
+/// Bridges legacy `WeaveSystemIcon` identifiers onto the 209-icon Liquid-Glass Jade system.
 extension WeaveSystemIcon {
     var jadeIcon: JadeIconName {
         switch self {
@@ -241,22 +450,7 @@ extension WeaveSystemIcon {
         case .flowRepeat: .refresh
         case .flowAddStep: .plus
         case .flowSuccess: .checkCircle
-        case .flowFailure: .warning
-        }
-    }
-}
-
-extension WeaveFeatureIcon {
-    var jadeIcon: JadeIconName {
-        switch self {
-        case .islandHub: .brand
-        case .weaveDesk: .desk
-        case .weaveFlow: .flow
-        case .quickCollect: .download
-        case .captureToDesk: .capture
-        case .clipboardToFlow: .clipboard
-        case .flowPresets: .presets
-        case .flowResults: .checkCircle
+        case .flowFailure: .errorCircle
         }
     }
 }

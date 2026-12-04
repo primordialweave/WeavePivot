@@ -2,7 +2,7 @@
 
 > **文档版本**：V2.1 正式定稿（同步 Brand V3 与 122 枚动态玉器图标） · **最后更新**：2026-11-29 · **目标系统**：macOS 26.0+（Tahoe 及以上）
 > **核心语言**：温润青玉 × 原生液态玻璃（Liquid Celadon Glass）
-> **权威声明**：本文件定义全应用统一的色彩令牌、macOS 26+ Liquid Glass 材质分层铁律、字体排版、同心圆角栅格、组件契约与动效参数；彻底覆盖早期概念海报（已归档至 Git 历史）中的非标准色值与冲突参数。
+> **权威声明**：本文件定义全应用统一的色彩令牌、macOS 26+ Liquid Glass 材质分层铁律、字体排版、同心圆角栅格、组件契约与动效参数；彻底覆盖早期概念海报（已归档至 Git 历史）中的非标准色值与冲突参数。具体 SwiftUI 编码落地、60+ `Jade*` 自定义组件强制替换表、五层 `.jadeSurface` 合法嵌套矩阵、控件限宽细则与自动化机检门禁见配套标准 [JADE_UI_STANDARD.md](JADE_UI_STANDARD.md)。
 
 ---
 
@@ -143,6 +143,8 @@ flowchart TB
 ---
 
 ## 7. 标准动效系统（Motion System · ADR-012 冻结）
+
+> **强制编码细则**：`JadeMotion` 真实代码令牌（`hover / interactive / page / enter / selection`）、CoreAnimation GPU 零定时器分工、渲染五大禁区（如严禁 `Canvas(rendersAsynchronously: true)` 与空闲 `TimelineView`）及自动机检门禁（`MOT-01..05`）详见正式标准 [MOTION_STANDARD.md](MOTION_STANDARD.md)。
 
 所有界面过渡均采用平台原生可打断弹簧或缓动曲线（Interruptible Spring / Ease），**严禁任何空闲无限循环动画（Idle Looping）**，**拖拽进行中严禁触发布局重排动画**。
 

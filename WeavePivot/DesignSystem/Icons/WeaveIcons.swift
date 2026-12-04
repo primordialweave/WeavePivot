@@ -1,7 +1,10 @@
 import AppKit
 import SwiftUI
 
+/// FROZEN LEGACY SYMBOL BRIDGE (P2 Boundary — do not add new cases or call from SwiftUI views).
 /// 30 semantic SF Symbols mappings from `design/sources/icons/icon-mapping.json` (AST-SYM-01).
+/// Retained exclusively for AppKit/NSMenu (`NSImage`) adapters and legacy mapping compatibility;
+/// all SwiftUI views MUST use `JadeIcon(name:style:)` / `JadeGlyph(_:size:)` directly (`JUI-07`).
 public enum WeaveSystemIcon: String, CaseIterable, Sendable {
     // Clipboard (6)
     case clipboardHistory = "clipboard-history"
@@ -116,37 +119,9 @@ public enum WeaveSystemIcon: String, CaseIterable, Sendable {
     public var secondaryFallbackSymbolName: String { "circle" }
 }
 
-/// 8 custom template feature icons from `design/sources/batch01/icon-mapping.json` (AST-ICON-02).
-/// Falls back cleanly to a verified system symbol when the asset catalog has not been bundled yet.
-public enum WeaveFeatureIcon: String, CaseIterable, Sendable {
-    case islandHub = "island-hub"
-    case weaveDesk = "weave-desk"
-    case weaveFlow = "weave-flow"
-    case quickCollect = "quick-collect"
-    case captureToDesk = "capture-to-desk"
-    case clipboardToFlow = "clipboard-to-flow"
-    case flowPresets = "flow-presets"
-    case flowResults = "flow-results"
-
-    public var assetName: String { "wp-icon-\(rawValue)" }
-
-    public var fallbackSystemName: String {
-        switch self {
-        case .islandHub: "rectangle"
-        case .weaveDesk: "rectangle.split.2x1"
-        case .weaveFlow: "arrow.triangle.branch"
-        case .quickCollect: "tray.and.arrow.down"
-        case .captureToDesk: "viewfinder"
-        case .clipboardToFlow: "doc.on.clipboard"
-        case .flowPresets: "list.bullet.rectangle"
-        case .flowResults: "checkmark.circle"
-        }
-    }
-
-    public var secondaryFallbackSymbolName: String { "circle" }
-}
-
-/// Dual-track icon loader (DESIGN_SYSTEM.md section 6.1).
+/// FROZEN LEGACY APPKIT ICON LOADER (`DESIGN_SYSTEM.md` §6.1).
+/// Retained exclusively for AppKit/NSMenu (`systemNSImage`).
+/// Production SwiftUI views MUST NOT call `WeaveIcons.system(...)` (enforced by `JUI-07`).
 public enum WeaveIcons {
     public static func systemSymbolExists(_ name: String) -> Bool {
         NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil
@@ -234,39 +209,5 @@ public enum WeaveIcons {
             fallback: icon.fallbackSymbolName,
             accessibilityDescription: accessibilityDescription
         )
-    }
-
-    /// Loads a custom template asset from `bundle`, falling back to a verified SF Symbol
-    /// when the asset catalog is not yet bundled in the target.
-    public static func featureNSImage(
-        _ icon: WeaveFeatureIcon,
-        bundle: Bundle = .main,
-        accessibilityDescription: String? = nil
-    ) -> NSImage? {
-        if let custom = bundle.image(forResource: NSImage.Name(icon.assetName)) {
-            custom.isTemplate = true
-            custom.accessibilityDescription = accessibilityDescription
-            return custom
-        }
-        return systemNSImage(
-            icon.fallbackSystemName,
-            fallback: icon.secondaryFallbackSymbolName,
-            accessibilityDescription: accessibilityDescription
-        )
-    }
-
-    public static func feature(
-        _ icon: WeaveFeatureIcon,
-        bundle: Bundle = .main,
-        accessibilityDescription: String? = nil
-    ) -> Image {
-        if let image = featureNSImage(
-            icon,
-            bundle: bundle,
-            accessibilityDescription: accessibilityDescription
-        ) {
-            return Image(nsImage: image).renderingMode(.template)
-        }
-        return Image(systemName: icon.secondaryFallbackSymbolName)
     }
 }

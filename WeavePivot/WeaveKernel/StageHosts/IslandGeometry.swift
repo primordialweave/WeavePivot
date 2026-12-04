@@ -18,24 +18,318 @@ public enum IslandDisplayState: String, CaseIterable, Sendable, Equatable {
     }
 }
 
-/// Compartments inside expanded Weave Island (`WEAVE_ISLAND_SPEC` section 3.5).
-public enum IslandCompartment: String, CaseIterable, Sendable, Equatable, Identifiable {
-    /// Quick command launchpad (Clipboard, Capture, Paste to Desk, Hub, Mist).
-    case hub
-    /// Horizontal recent staging shelf with rich previews & outbound drag-and-drop.
-    case shelf
-    /// Live background tasks & Paste Queue controls (auto-badged when active).
-    case activity
-
-    public var id: String { rawValue }
+/// Drop target zones during SIG-05 Dual-Zone Drop Dock + optional Drop-to-Flow slots (`WEAVE_ISLAND_SPEC` section 6.5, `FLOW-P1-08`).
+public enum IslandDropZone: Sendable, Equatable, Hashable {
+    /// Upper-left 60%: Stage non-destructively onto Weave Desk (`收入织台`).
+    case desk
+    /// Upper-right 40%: Hang directly onto Golden Weft (`挂上金纬`).
+    case weft
+    /// Optional bottom strip slot (max 3 pinned workflows): Execute a Flow directly on dropped files.
+    case flow(UUID)
 }
 
-/// Drop target zones during SIG-05 Dual-Zone Drop Dock (`WEAVE_ISLAND_SPEC` section 6.5).
-public enum IslandDropZone: String, CaseIterable, Sendable, Equatable {
-    /// Left 60%: Stage non-destructively onto Weave Desk (`收入织台`).
-    case desk
-    /// Right 40%: Hang directly onto Golden Weft (`挂上金纬`).
-    case weft
+/// Lightweight pinned Flow descriptor rendered on the Island Drop Dock strip (`FLOW-P1-08`).
+public struct IslandDropFlowSlot: Identifiable, Sendable, Equatable, Hashable {
+    public let id: UUID
+    public let name: String
+    public let iconName: String
+
+    public init(id: UUID, name: String, iconName: String = "flow") {
+        self.id = id
+        self.name = name
+        self.iconName = iconName
+    }
+}
+
+/// Presentation sub-mode for `.result` state (`ADR-024`):
+/// starts as a calm, slim Sneak Peek tag (or zero-drop inline wings) and blooms into the full 3-action strip on hover.
+public enum IslandResultPresentation: String, Sendable, Equatable {
+    case sneakPeekSlim
+    case inlineWings
+    case expandedActionStrip
+}
+
+/// Content metrics driving Elastic Fluid Sizing inside `.expanded` (`ADR-024`, `ADR-025`):
+/// dynamically adapts both width and height to the active compartment's real content topology
+/// (sleek compact Hub when 0 widgets enabled, multi-column Bento Hub when widgets enabled,
+/// pure Weave Desk Shelf with filter bar, or plugin-declared elastic compartment bounds).
+public enum IslandExpandedContentMetrics: Sendable, Equatable {
+    /// Legacy full-canvas baseline (`520 x 248 pt`) preserved for default layout queries.
+    case standard
+    /// Modular Hub compartment (`ADR-025`): search bar + quick actions + optional Bento widget grid.
+    case hubBento(IslandBentoGridSolution)
+    /// Pure Weave Desk Shelf compartment with optional kind-filter bar.
+    case shelf(itemCount: Int, hasFilterBar: Bool = true)
+    case activity(taskCount: Int, hasActiveQueue: Bool)
+    case search(hitCount: Int)
+    /// Dedicated top-wing plugin compartment with elastic width & height bounds (`ADR-025`).
+    case plugin(preferredWidth: CGFloat, preferredHeight: CGFloat)
+
+    /// Backward-compatible constructor mapping legacy empty vs populated Hub sizing onto elastic Bento metrics.
+    public static func hub(hasShelfItems: Bool) -> IslandExpandedContentMetrics {
+        guard hasShelfItems else { return .hubBento(.empty) }
+        return .hubBento(
+            IslandBentoGridSolution(
+                placements: [
+                    IslandBentoPlacedWidget(
+                        placement: IslandWidgetPlacementConfig(widgetID: "compat.row", pluginID: "builtin", enabled: true, size: .wide2x1),
+                        column: 0,
+                        row: 0,
+                        columnSpan: 2,
+                        rowSpan: 1
+                    )
+                ],
+                usedColumns: 2,
+                usedRows: 1,
+                columnBudget: 2,
+                occupiedCells: 2,
+                suggestedBodyWidth: 436,
+                gridHeight: IslandBentoGridSolver.unitCellHeight
+            )
+        )
+    }
+
+    public var targetWidth: CGFloat {
+        switch self {
+        case .standard:
+            return IslandLayoutEngine.maxBodyWidth
+        case .shelf:
+            return 468
+        case .hubBento(let solution):
+            return CGFloat(solution.suggestedBodyWidth)
+        case .search:
+            return 460
+        case .activity:
+            return 448
+        case .plugin(let preferredWidth, _):
+            return min(IslandLayoutEngine.maxElasticBodyWidth, max(380, preferredWidth))
+        }
+    }
+
+    public var belowNeckHeight: CGFloat {
+        switch self {
+        case .standard:
+            return 236
+        case .hubBento(let solution):
+            // Sleek iPhone-proportioned Hub: 102 pt compact header (search + quick tiles),
+            // expanding horizontally up to 4 cols × max 2 rows (194 pt for 1 row, 286 pt for 2 rows).
+            let baseChrome: CGFloat = 102
+            if solution.isEmpty {
+                return baseChrome
+            }
+            let gridGap: CGFloat = 8
+            let raw = baseChrome + gridGap + CGFloat(solution.gridHeight)
+            return min(IslandLayoutEngine.maxElasticBodyHeight, max(baseChrome, raw))
+        case .shelf(let itemCount, let hasFilterBar):
+            let filterExtra: CGFloat = hasFilterBar ? 26 : 0
+            return itemCount > 0 ? (182 + filterExtra) : (112 + (hasFilterBar ? 18 : 0))
+        case .activity(let taskCount, _):
+            if taskCount == 0 { return 136 }
+            if taskCount == 1 { return 164 }
+            return 194
+        case .search(let hitCount):
+            if hitCount <= 0 { return 86 }
+            let clamped = min(hitCount, 6)
+            return min(220, 54 + CGFloat(clamped) * 28)
+        case .plugin(_, let preferredHeight):
+            // Adds search-capsule + bottom margin (`50 pt`) to plugin's intrinsic canvas height, clamped cleanly.
+            let raw = 50 + preferredHeight
+            return min(IslandLayoutEngine.maxElasticBodyHeight, max(128, raw))
+        }
+    }
+
+    /// True when this compartment requests an elastic canvas wider or taller than the legacy fixed baseline.
+    public var requestsElasticExpansion: Bool {
+        switch self {
+        case .hubBento(let solution):
+            return !solution.isEmpty
+        case .plugin:
+            return true
+        case .standard, .shelf, .activity, .search:
+            return false
+        }
+    }
+}
+
+/// Pure vertical two-finger trackpad gesture recognizer for interactive pull-to-expand and push-to-dismiss (`ADR-024`).
+/// Ignores trackpad inertia (`isMomentum`), locks axis after 6 pt movement so horizontal swipes and
+/// vertical scroll views remain conflict-free, and emits continuous progress for rubber-band physics.
+public struct IslandVerticalPullRecognizer: Sendable, Equatable {
+    public enum AxisLock: Sendable, Equatable {
+        case undecided
+        case verticalGesture
+        case passThrough
+    }
+
+    public struct EventSample: Sendable, Equatable {
+        public let isBeganOrMayBegin: Bool
+        public let isEndedOrCancelled: Bool
+        public let isMomentum: Bool
+        public let hasPreciseDeltas: Bool
+        public let deltaX: CGFloat
+        public let deltaY: CGFloat
+        public let isDirectionInverted: Bool
+        public let isInsideVerticalScrollable: Bool
+
+        public init(
+            isBeganOrMayBegin: Bool = false,
+            isEndedOrCancelled: Bool = false,
+            isMomentum: Bool = false,
+            hasPreciseDeltas: Bool = true,
+            deltaX: CGFloat = 0,
+            deltaY: CGFloat = 0,
+            isDirectionInverted: Bool = true,
+            isInsideVerticalScrollable: Bool = false
+        ) {
+            self.isBeganOrMayBegin = isBeganOrMayBegin
+            self.isEndedOrCancelled = isEndedOrCancelled
+            self.isMomentum = isMomentum
+            self.hasPreciseDeltas = hasPreciseDeltas
+            self.deltaX = deltaX
+            self.deltaY = deltaY
+            self.isDirectionInverted = isDirectionInverted
+            self.isInsideVerticalScrollable = isInsideVerticalScrollable
+        }
+    }
+
+    public enum Action: Sendable, Equatable {
+        case passThrough
+        /// Continuous rubber-band pull progress while pulling down from dormant/awake/compact.
+        case pulling(progress: CGFloat, rawDistance: CGFloat, crossedThreshold: Bool)
+        /// Continuous rubber-band push progress while pushing up from compact/expanded.
+        case pushing(progress: CGFloat, rawDistance: CGFloat, crossedThreshold: Bool)
+        /// User released past open threshold (`expanded == true` when pulled past deep threshold).
+        case commitOpen(expanded: Bool)
+        /// User released past upward dismiss threshold.
+        case commitDismiss
+        /// User released before reaching threshold; spring back to resting geometry.
+        case cancel
+    }
+
+    public static let axisLockThreshold: CGFloat = 6
+    public static let openCompactThreshold: CGFloat = 34
+    public static let openExpandedThreshold: CGFloat = 86
+    public static let dismissThreshold: CGFloat = 36
+
+    public private(set) var axisLock: AxisLock = .undecided
+    public private(set) var accumX: CGFloat = 0
+    public private(set) var accumFingerY: CGFloat = 0
+    public private(set) var crossedPrimaryThreshold = false
+    public private(set) var crossedDeepThreshold = false
+    public private(set) var trackingCollapsedPull = true
+
+    public init() {}
+
+    public mutating func reset() {
+        axisLock = .undecided
+        accumX = 0
+        accumFingerY = 0
+        crossedPrimaryThreshold = false
+        crossedDeepThreshold = false
+    }
+
+    /// Processes a scroll-wheel trackpad sample.
+    /// - Parameter isCollapsed: `true` when starting from `dormant`/`awake` (pull down opens);
+    ///   `false` when starting from `compact`/`expanded`/`result` (push up dismisses, or pull down from `compact` expands).
+    /// - Parameter allowsExpandFurther: `true` in `compact` so pulling down expands to `expanded`.
+    public mutating func process(
+        _ sample: EventSample,
+        isCollapsed: Bool,
+        allowsExpandFurther: Bool = false
+    ) -> Action {
+        if sample.isMomentum {
+            if axisLock == .verticalGesture {
+                reset()
+                return .cancel
+            }
+            return .passThrough
+        }
+
+        if sample.isBeganOrMayBegin {
+            reset()
+            trackingCollapsedPull = isCollapsed
+            if !sample.hasPreciseDeltas || sample.isInsideVerticalScrollable {
+                axisLock = .passThrough
+                return .passThrough
+            }
+        }
+
+        if sample.isEndedOrCancelled {
+            defer { reset() }
+            guard axisLock == .verticalGesture else { return .passThrough }
+            if trackingCollapsedPull {
+                if accumFingerY >= Self.openExpandedThreshold {
+                    return .commitOpen(expanded: true)
+                }
+                if accumFingerY >= Self.openCompactThreshold {
+                    return .commitOpen(expanded: false)
+                }
+                return .cancel
+            } else {
+                if -accumFingerY >= Self.dismissThreshold {
+                    return .commitDismiss
+                }
+                if allowsExpandFurther && accumFingerY >= Self.openCompactThreshold {
+                    return .commitOpen(expanded: true)
+                }
+                return .cancel
+            }
+        }
+
+        guard sample.hasPreciseDeltas, axisLock != .passThrough else {
+            return .passThrough
+        }
+
+        // Convert AppKit scroll delta into physical finger travel (+Y = downward pull, -Y = upward push).
+        let fingerDeltaY = sample.isDirectionInverted ? sample.deltaY : -sample.deltaY
+        accumX += sample.deltaX
+        accumFingerY += fingerDeltaY
+
+        if axisLock == .undecided {
+            if hypot(accumX, accumFingerY) < Self.axisLockThreshold {
+                return .passThrough
+            }
+            if abs(accumX) * 1.35 >= abs(accumFingerY) {
+                axisLock = .passThrough
+                return .passThrough
+            }
+            // Only lock when pulling in an actionable direction for the current state.
+            if isCollapsed && accumFingerY <= 0 {
+                axisLock = .passThrough
+                return .passThrough
+            }
+            if !isCollapsed && !allowsExpandFurther && accumFingerY >= 0 {
+                axisLock = .passThrough
+                return .passThrough
+            }
+            trackingCollapsedPull = isCollapsed
+            axisLock = .verticalGesture
+        }
+
+        if trackingCollapsedPull || (allowsExpandFurther && accumFingerY > 0) {
+            let pullDist = max(0, accumFingerY)
+            let progress = pullDist / Self.openCompactThreshold
+            let newlyCrossedPrimary = !crossedPrimaryThreshold && pullDist >= Self.openCompactThreshold
+            let newlyCrossedDeep = trackingCollapsedPull && !crossedDeepThreshold && pullDist >= Self.openExpandedThreshold
+            if pullDist >= Self.openCompactThreshold { crossedPrimaryThreshold = true }
+            if pullDist >= Self.openExpandedThreshold { crossedDeepThreshold = true }
+            return .pulling(
+                progress: progress,
+                rawDistance: pullDist,
+                crossedThreshold: newlyCrossedPrimary || newlyCrossedDeep
+            )
+        } else {
+            let pushDist = max(0, -accumFingerY)
+            let progress = pushDist / Self.dismissThreshold
+            let newlyCrossed = !crossedPrimaryThreshold && pushDist >= Self.dismissThreshold
+            if pushDist >= Self.dismissThreshold { crossedPrimaryThreshold = true }
+            return .pushing(
+                progress: progress,
+                rawDistance: pushDist,
+                crossedThreshold: newlyCrossed
+            )
+        }
+    }
 }
 
 /// Pure gesture recognizer for two-finger horizontal swipe compartment switching on `IslandPanel`.
@@ -246,7 +540,7 @@ public struct IslandScreenTop: Sendable, Equatable {
     }
 }
 
-/// Target island geometry across all 6 states per WEAVE_ISLAND_SPEC section 3.
+/// Target island geometry across all 6 states per WEAVE_ISLAND_SPEC section 3 & ADR-024 Dynamic Fluid Sizing.
 public struct IslandSizeSpec: Sendable, Equatable {
     public let width: CGFloat
     public let belowNeckHeight: CGFloat
@@ -258,67 +552,111 @@ public struct IslandSizeSpec: Sendable, Equatable {
         gapWidth: CGFloat,
         mode: IslandFusionMode,
         isDragMagnetActive: Bool = false,
-        hasLiveDormantWings: Bool = false
+        hasLiveDormantWings: Bool = false,
+        hasFlowDropSlots: Bool = false,
+        expandedContent: IslandExpandedContentMetrics = .standard,
+        resultPresentation: IslandResultPresentation = .expandedActionStrip,
+        cornerSoftness: CornerSoftness = .warm,
+        sizePreset: IslandSizePreset = .standard,
+        detachedStyle: DetachedIslandStyle = .floatingPill
     ) -> IslandSizeSpec {
-        let notchEar = mode == .notchFused ? IslandLayoutEngine.earRadius : 0
+        let isTopDocked = mode == .notchFused || detachedStyle == .topDockedNotch
+        let notchEar = isTopDocked ? IslandLayoutEngine.earRadius : 0
+        let cornerScale = CGFloat(cornerSoftness.radiusMultiplier)
+        let widthScale = CGFloat(sizePreset.widthScale)
+        func scaledRadius(_ base: CGFloat) -> CGFloat {
+            (base * cornerScale).rounded()
+        }
+        func scaledWidth(_ base: CGFloat, minWidth: CGFloat = 280) -> CGFloat {
+            max(minWidth, (base * widthScale).rounded())
+        }
+
         switch state {
         case .dormant:
             if hasLiveDormantWings {
                 return IslandSizeSpec(
                     width: mode == .notchFused ? max(gapWidth + 104, 290) : 176,
                     belowNeckHeight: 0,
-                    earRadius: mode == .notchFused ? 8 : 0,
+                    earRadius: isTopDocked ? 8 : 0,
                     bottomRadius: 12
                 )
             }
+            if mode == .detachedCapsule {
+                switch detachedStyle {
+                case .floatingPill:
+                    return IslandSizeSpec(width: 120, belowNeckHeight: 0, earRadius: 0, bottomRadius: 10)
+                case .autoHideThread:
+                    return IslandSizeSpec(width: 88, belowNeckHeight: 0, earRadius: 0, bottomRadius: 2)
+                case .topDockedNotch:
+                    return IslandSizeSpec(width: 148, belowNeckHeight: 0, earRadius: 8, bottomRadius: 11)
+                }
+            }
             return IslandSizeSpec(
-                width: mode == .notchFused ? gapWidth : 120,
+                width: gapWidth,
                 belowNeckHeight: 0,
                 earRadius: 0,
                 bottomRadius: 10
             )
         case .awake:
             if isDragMagnetActive {
+                let flowStripExtra: CGFloat = hasFlowDropSlots ? 44 : 0
                 return IslandSizeSpec(
-                    width: 468,
-                    belowNeckHeight: mode == .notchFused ? 96 : 104,
+                    width: scaledWidth(472, minWidth: 420),
+                    belowNeckHeight: (mode == .notchFused ? 96 : 104) + flowStripExtra,
                     earRadius: notchEar,
-                    bottomRadius: 20
+                    bottomRadius: scaledRadius(20)
                 )
             }
             return IslandSizeSpec(
-                width: mode == .notchFused ? max(gapWidth + 104, 290) : 196,
-                belowNeckHeight: mode == .notchFused ? 6 : 28,
-                earRadius: mode == .notchFused ? 8 : 0,
-                bottomRadius: 14
+                width: mode == .notchFused ? max(gapWidth + 96, 282) : 192,
+                belowNeckHeight: mode == .notchFused ? 5 : 28,
+                earRadius: isTopDocked ? 8 : 0,
+                bottomRadius: scaledRadius(14)
             )
         case .compact:
             return IslandSizeSpec(
-                width: 488,
-                belowNeckHeight: 46,
+                width: scaledWidth(468, minWidth: 416),
+                belowNeckHeight: 42,
                 earRadius: notchEar,
-                bottomRadius: 18
+                bottomRadius: scaledRadius(18)
             )
         case .result:
-            return IslandSizeSpec(
-                width: 468,
-                belowNeckHeight: 46,
-                earRadius: notchEar,
-                bottomRadius: 18
-            )
+            switch resultPresentation {
+            case .inlineWings:
+                return IslandSizeSpec(
+                    width: mode == .notchFused ? max(gapWidth + 180, 368) : 268,
+                    belowNeckHeight: mode == .notchFused ? 0 : 28,
+                    earRadius: isTopDocked ? 8 : 0,
+                    bottomRadius: scaledRadius(14)
+                )
+            case .sneakPeekSlim:
+                return IslandSizeSpec(
+                    width: scaledWidth(348, minWidth: 312),
+                    belowNeckHeight: 34,
+                    earRadius: notchEar,
+                    bottomRadius: scaledRadius(16)
+                )
+            case .expandedActionStrip:
+                return IslandSizeSpec(
+                    width: scaledWidth(452, minWidth: 400),
+                    belowNeckHeight: 44,
+                    earRadius: notchEar,
+                    bottomRadius: scaledRadius(18)
+                )
+            }
         case .expanded:
             return IslandSizeSpec(
-                width: IslandLayoutEngine.maxBodyWidth,
-                belowNeckHeight: 248,
+                width: scaledWidth(expandedContent.targetWidth, minWidth: 380),
+                belowNeckHeight: expandedContent.belowNeckHeight,
                 earRadius: notchEar,
-                bottomRadius: 24
+                bottomRadius: scaledRadius(26)
             )
         case .error:
             return IslandSizeSpec(
-                width: 480,
-                belowNeckHeight: 124,
+                width: scaledWidth(476, minWidth: 420),
+                belowNeckHeight: 118,
                 earRadius: notchEar,
-                bottomRadius: 20
+                bottomRadius: scaledRadius(20)
             )
         }
     }
@@ -327,6 +665,7 @@ public struct IslandSizeSpec: Sendable, Equatable {
 /// Resolved window-local and screen-global geometry for one display and island state.
 public struct IslandLayout: Sendable, Equatable {
     public let mode: IslandFusionMode
+    public let isTopDocked: Bool
     public let state: IslandDisplayState
     public let screenFrame: CGRect
     /// Fixed panel frame in AppKit screen points (`maxY == screenFrame.maxY` when notch-fused).
@@ -350,6 +689,50 @@ public struct IslandLayout: Sendable, Equatable {
             y: panelFrame.maxY - islandRect.maxY,
             width: islandRect.width,
             height: islandRect.height
+        )
+    }
+
+    /// Trailing Liquid Glass satellite pearl bounds in canvas-local coordinates (`ADR-024` Phase 3).
+    /// Returns `nil` when `.expanded`, `.error`, drag-magnet active, or when trailing panel margin
+    /// cannot fit the `28 pt` circular orb cleanly (zero clipping guaranteed).
+    public func satelliteOrbRect(hasBadge: Bool, isDragMagnetActive: Bool = false) -> CGRect? {
+        guard hasBadge,
+              !isDragMagnetActive,
+              state != .expanded,
+              state != .error else {
+            return nil
+        }
+        let diameter: CGFloat = 28
+        let gap: CGFloat = 10
+        let orbX = islandRect.maxX + gap
+        guard orbX + diameter <= panelFrame.width - 4 else { return nil }
+        let orbY: CGFloat
+        if state == .dormant || state == .awake {
+            if mode == .notchFused {
+                orbY = max(2, (safeAreaTop - diameter) * 0.5)
+            } else {
+                orbY = max(2, islandRect.midY - diameter * 0.5)
+            }
+        } else {
+            // `.compact` / `.result`: visually aligned with the lower interactive capsule band.
+            let anchorMidY = mode == .notchFused
+                ? max(safeAreaTop + 14, bodyRect.midY)
+                : islandRect.midY
+            orbY = max(2, min(panelFrame.height - diameter - 4, anchorMidY - diameter * 0.5))
+        }
+        return CGRect(x: orbX, y: orbY, width: diameter, height: diameter)
+    }
+
+    /// Trailing Liquid Glass satellite pearl frame in AppKit screen coordinates.
+    public func satelliteOrbScreenRect(hasBadge: Bool, isDragMagnetActive: Bool = false) -> CGRect? {
+        guard let rect = satelliteOrbRect(hasBadge: hasBadge, isDragMagnetActive: isDragMagnetActive) else {
+            return nil
+        }
+        return CGRect(
+            x: panelFrame.minX + rect.minX,
+            y: panelFrame.maxY - rect.maxY,
+            width: rect.width,
+            height: rect.height
         )
     }
 
@@ -412,7 +795,8 @@ public struct IslandLayout: Sendable, Equatable {
     public func dropZone(
         atWindowPoint windowPoint: CGPoint,
         panelHeight: CGFloat? = nil,
-        previousZone: IslandDropZone? = nil
+        previousZone: IslandDropZone? = nil,
+        flowSlotIDs: [UUID] = []
     ) -> IslandDropZone? {
         guard windowPoint.x.isFinite, windowPoint.y.isFinite else { return nil }
         let height = panelHeight ?? panelFrame.height
@@ -420,6 +804,35 @@ public struct IslandLayout: Sendable, Equatable {
         let canvasPoint = CGPoint(x: windowPoint.x, y: height - windowPoint.y)
         let hitZone = islandRect.insetBy(dx: -Self.dropHitHorizontalPadding, dy: -Self.dropHitVerticalPadding)
         guard hitZone.contains(canvasPoint) else { return nil }
+
+        let slots = Array(flowSlotIDs.prefix(3))
+        if !slots.isEmpty {
+            let flowBandHeight: CGFloat = 48
+            let flowSplitY = islandRect.maxY - flowBandHeight
+            let verticalHysteresis: CGFloat = 4
+            let wasInFlow: Bool = if case .flow = previousZone { true } else { false }
+            let inFlowBand = wasInFlow
+                ? canvasPoint.y >= flowSplitY - verticalHysteresis
+                : canvasPoint.y >= flowSplitY + verticalHysteresis
+
+            if inFlowBand {
+                let innerMinX = islandRect.minX + 14
+                let innerWidth = max(1, islandRect.width - 28)
+                let slotWidth = innerWidth / CGFloat(slots.count)
+                let rawIndex = Int(floor((canvasPoint.x - innerMinX) / slotWidth))
+                let clampedIndex = min(max(rawIndex, 0), slots.count - 1)
+                if case .flow(let prevID) = previousZone,
+                   let prevIndex = slots.firstIndex(of: prevID),
+                   prevIndex != clampedIndex {
+                    let boundaryX = innerMinX + CGFloat(max(prevIndex, clampedIndex)) * slotWidth
+                    if abs(canvasPoint.x - boundaryX) <= 4 {
+                        return .flow(prevID)
+                    }
+                }
+                return .flow(slots[clampedIndex])
+            }
+        }
+
         let splitX = dropDockSplitX
         let hysteresis: CGFloat = 6
         if let previousZone {
@@ -428,6 +841,8 @@ public struct IslandLayout: Sendable, Equatable {
                 return canvasPoint.x > splitX + hysteresis ? .weft : .desk
             case .weft:
                 return canvasPoint.x < splitX - hysteresis ? .desk : .weft
+            case .flow:
+                return canvasPoint.x >= splitX ? .weft : .desk
             }
         }
         return canvasPoint.x >= splitX ? .weft : .desk
@@ -522,6 +937,32 @@ public struct IslandLayout: Sendable, Equatable {
         return currentlyInside ? hoverCloseScreenRect.contains(point) : islandScreenRect.contains(point)
     }
 
+    /// Whether a screen-space pointer point can initiate a two-finger vertical pull-down gesture
+    /// from `.dormant`/`.awake` (including while Golden Weft is expanded on hover).
+    /// Matches the physical notch + its immediate golden hover rim strictly above Golden Weft cards,
+    /// and on notchless displays covers the detached capsule hover zone (Weft cards remain isolated
+    /// by `WeaveWeftPanel` event ownership).
+    public func containsDormantVerticalPullPoint(
+        _ screenPoint: CGPoint,
+        currentlyInsideHover: Bool,
+        isWeftVisible: Bool
+    ) -> Bool {
+        guard screenPoint.x.isFinite, screenPoint.y.isFinite else { return false }
+        if containsDormantClickPoint(screenPoint, isWeftVisible: isWeftVisible) {
+            return true
+        }
+        guard containsInHoverZone(screenPoint, currentlyInside: currentlyInsideHover) else {
+            return false
+        }
+        if mode == .notchFused && isWeftVisible {
+            // Stay strictly above Golden Weft cards/cord while covering the notch bottom rim where
+            // users naturally park the visible cursor tip after hover-opening Golden Weft.
+            let minPullY = screenFrame.maxY - safeAreaTop - 8
+            return screenPoint.y >= minPullY
+        }
+        return true
+    }
+
     public func containsInDragMagnetZone(_ point: CGPoint, alreadyInside: Bool) -> Bool {
         Self.containsInDragMagnetZone(
             point,
@@ -558,35 +999,107 @@ public enum IslandLayoutEngine {
     public static let earRadius: CGFloat = 10
     public static let canvasBleed: CGFloat = 24
     public static let maxBodyWidth: CGFloat = 520
+    public static let maxSpaciousBodyWidth: CGFloat = 584
+    /// Bounded elastic ceiling for iPhone-proportioned `4 × 2` horizontal Bento & dedicated plugin compartments (`ADR-025`).
+    public static let maxElasticBodyWidth: CGFloat = 604
+    public static let maxElasticBodyHeight: CGFloat = 300
     public static let maxCanvasHeight: CGFloat = 310
     public static let detachedTopOffset: CGFloat = 8
     public static let magnetHalfWidth: CGFloat = 230
     public static let magnetEnterDistance: CGFloat = 60
     public static let magnetLeaveDistance: CGFloat = 84
 
+    /// Screen-percentage-clamped elastic width ceiling (`<= min(604 pt, 48% screen width)`).
+    public static func maxElasticWidth(for screen: IslandScreenTop) -> CGFloat {
+        max(maxBodyWidth, min(maxElasticBodyWidth, floor(screen.screenFrame.width * 0.48)))
+    }
+
+    /// Screen-percentage-clamped elastic below-neck height ceiling (`<= min(300 pt, 36% visible height)`).
+    public static func maxElasticBelowNeckHeight(for screen: IslandScreenTop) -> CGFloat {
+        max(248, min(maxElasticBodyHeight, floor(screen.visibleFrame.height * 0.36)))
+    }
+
     public static func layout(
         state: IslandDisplayState,
         on screen: IslandScreenTop,
         forceDetached: Bool = false,
         isDragMagnetActive: Bool = false,
-        hasLiveDormantWings: Bool = false
+        hasLiveDormantWings: Bool = false,
+        hasFlowDropSlots: Bool = false,
+        detachedPosition: DetachedCapsulePosition = .center,
+        expandedContent: IslandExpandedContentMetrics = .standard,
+        resultPresentation: IslandResultPresentation = .expandedActionStrip,
+        cornerSoftness: CornerSoftness = .warm,
+        sizePreset: IslandSizePreset = .standard,
+        detachedStyle: DetachedIslandStyle = .floatingPill
     ) -> IslandLayout? {
         guard screen.isUsable else { return nil }
         let usableGap = forceDetached ? nil : screen.usableNotchGap
         let mode: IslandFusionMode = usableGap != nil ? .notchFused : .detachedCapsule
+        let isTopDocked = mode == .notchFused || detachedStyle == .topDockedNotch
         let neck = usableGap?.height ?? 0
-        let centerX = usableGap?.midX ?? screen.screenFrame.midX
 
-        let rawCanvasWidth = maxBodyWidth + 2 * earRadius + 2 * canvasBleed
+        let screenElasticMaxWidth = maxElasticWidth(for: screen)
+        let screenElasticMaxBelowNeck = maxElasticBelowNeckHeight(for: screen)
+
+        let spec = IslandSizeSpec.spec(
+            for: state,
+            gapWidth: usableGap?.width ?? 120,
+            mode: mode,
+            isDragMagnetActive: isDragMagnetActive,
+            hasLiveDormantWings: hasLiveDormantWings,
+            hasFlowDropSlots: hasFlowDropSlots,
+            expandedContent: expandedContent,
+            resultPresentation: resultPresentation,
+            cornerSoftness: cornerSoftness,
+            sizePreset: sizePreset,
+            detachedStyle: detachedStyle
+        )
+
+        let baselineMaxBodyWidth = sizePreset == .spacious ? maxSpaciousBodyWidth : maxBodyWidth
+        let effectiveMaxBodyWidth: CGFloat = (state == .expanded && expandedContent.requestsElasticExpansion)
+            ? min(screenElasticMaxWidth, max(baselineMaxBodyWidth, spec.width))
+            : baselineMaxBodyWidth
+        let rawCanvasWidth = effectiveMaxBodyWidth + 2 * earRadius + 2 * canvasBleed
         let canvasWidth = ceil(min(rawCanvasWidth, screen.screenFrame.width))
-        let canvasHeight = min(maxCanvasHeight, neck + 254 + canvasBleed)
+
+        let clampedBelowNeckHeight = min(spec.belowNeckHeight, screenElasticMaxBelowNeck)
+        let baselineCanvasHeight = min(maxCanvasHeight, neck + 254 + canvasBleed)
+        let requiredExpandedHeight = (mode == .notchFused ? neck + clampedBelowNeckHeight : max(28, clampedBelowNeckHeight + 12)) + canvasBleed
+        let canvasHeight = max(baselineCanvasHeight, min(neck + screenElasticMaxBelowNeck + canvasBleed, ceil(requiredExpandedHeight)))
+
+        let islandWidth = min(spec.width, effectiveMaxBodyWidth, canvasWidth - 2 * earRadius)
+
+        let centerX: CGFloat
+        if let gap = usableGap {
+            centerX = gap.midX
+        } else {
+            let margin: CGFloat = 24
+            let minCenter = screen.screenFrame.minX + islandWidth / 2 + 12
+            let maxCenter = screen.screenFrame.maxX - islandWidth / 2 - margin
+            switch detachedPosition {
+            case .leading:
+                let preferredCenter = screen.visibleFrame.minX + max(islandWidth / 2, 110) + margin
+                centerX = min(max(preferredCenter, minCenter), max(minCenter, maxCenter))
+            case .center:
+                centerX = screen.screenFrame.midX
+            case .trailing:
+                let preferredCenter = screen.visibleFrame.maxX - max(islandWidth / 2, 110) - margin
+                centerX = min(max(preferredCenter, minCenter), max(minCenter, maxCenter))
+            }
+        }
 
         let canvasTop: CGFloat
         if mode == .notchFused {
             canvasTop = screen.screenFrame.maxY
         } else {
             let safeTopY = min(screen.visibleFrame.maxY, screen.screenFrame.maxY - screen.safeAreaTop)
-            canvasTop = floor(safeTopY - detachedTopOffset)
+            let topInset: CGFloat = switch detachedStyle {
+            case .floatingPill: detachedTopOffset
+            case .autoHideThread: state == .dormant && !hasLiveDormantWings ? 2 : detachedTopOffset
+            case .topDockedNotch: 0
+            }
+            canvasTop = floor(safeTopY - topInset)
         }
 
         let panelX = floor(
@@ -600,30 +1113,30 @@ public enum IslandLayoutEngine {
         guard canvasWidth > 0, panelHeight > 0 else { return nil }
         let panelFrame = CGRect(x: panelX, y: panelY, width: canvasWidth, height: panelHeight)
 
-        let spec = IslandSizeSpec.spec(
-            for: state,
-            gapWidth: usableGap?.width ?? 120,
-            mode: mode,
-            isDragMagnetActive: isDragMagnetActive,
-            hasLiveDormantWings: hasLiveDormantWings
-        )
-        let islandWidth = min(spec.width, maxBodyWidth, canvasWidth - 2 * earRadius)
         let islandHeight: CGFloat
         if mode == .notchFused {
-            islandHeight = neck + spec.belowNeckHeight
+            islandHeight = neck + clampedBelowNeckHeight
+        } else if state == .dormant && !hasLiveDormantWings {
+            switch detachedStyle {
+            case .floatingPill: islandHeight = 28
+            case .autoHideThread: islandHeight = 4
+            case .topDockedNotch: islandHeight = 24
+            }
         } else {
-            islandHeight = max(28, spec.belowNeckHeight + 12)
+            islandHeight = max(28, clampedBelowNeckHeight + 12)
         }
 
-        let localCenterX = centerX - panelFrame.minX
+        let ear = isTopDocked ? spec.earRadius : 0
+        let minLocalCenter = islandWidth / 2 + ear
+        let maxLocalCenter = max(minLocalCenter, canvasWidth - islandWidth / 2 - ear)
+        let localCenterX = min(max(centerX - panelFrame.minX, minLocalCenter), maxLocalCenter)
         let islandRect = CGRect(
             x: localCenterX - islandWidth / 2,
             y: 0,
             width: islandWidth,
             height: islandHeight
         )
-        let ear = mode == .notchFused ? spec.earRadius : 0
-        let bottomRadius = mode == .notchFused
+        let bottomRadius = isTopDocked
             ? spec.bottomRadius
             : min(spec.bottomRadius, islandHeight / 2)
 
@@ -650,6 +1163,7 @@ public enum IslandLayoutEngine {
 
         return IslandLayout(
             mode: mode,
+            isTopDocked: isTopDocked,
             state: state,
             screenFrame: screen.screenFrame,
             panelFrame: panelFrame,

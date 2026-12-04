@@ -1,6 +1,6 @@
 # 织枢 WeavePivot — 架构与产品决策记录（ADR）V2.0 正式定稿
 
-> **文档版本**：V2.1 正式定稿（ADR-001～021） · **最后更新**：2026-11-29 · **维护方**：Primordial Weave（原初织界）
+> **文档版本**：V2.2 正式定稿（ADR-001～023） · **最后更新**：2026-12-02 · **维护方**：Primordial Weave（原初织界）
 > **定位**：本文件是织枢（WeavePivot）产品方向、设计边界与核心工程决策的最高书面依据（仅次于 macOS 平台安全、用户隐私与公开 API 物理边界）。任何影响版本范围、系统兼容、隐私保留、交互语义或视觉令牌的变更，必须先在此新增或修订 ADR，再同步至下游规格文档。
 
 ---
@@ -233,6 +233,7 @@
   3. **第二轨：外部社区安全扩展（V0.3–V1.0 开放）**：采用 Apple 原生 **`ExtensionKit`（进程隔离扩展）** + 系统内置 **`JavaScriptCore`（免编译声明式液态青玉 UI 扩展，零 Node/Electron 依赖）** 双引擎，默认无网络权限（`.networkNone`），保障安全与统一颜值。
 - **裁决补充（2026-11-24，维护者）**：正式工程的目录结构**采用微内核加插件**，以 `REPOSITORY_STRUCTURE.md` 第 1 节的目录树为唯一基准（`WeavePluginKit/`、`WeaveKernel/`、`DesignSystem/`、`Plugins/`），不采用 `Core/` + `Features/` 的四层目录。`ARCHITECTURE.md` 的四层保留为依赖方向的说明，路径已按下表改写：`Core/Domain` → `WeavePluginKit/`；`Core/Application` → `WeaveKernel/`；`Core/Infrastructure` 的存储 → `WeaveKernel/Storage/`；`Features/Island` → `WeaveKernel/StageHosts/` 与 `DesignSystem/Components/`；`Features/Clipboard`、`Capture`、`Desk` → `Plugins/` 下对应插件；`Features/Flow` → `WeaveKernel/FlowEngine/`。同进程的 `CapabilityGate` 是纪律与 CI 检查，不是沙箱，对外文案不得写成隔离。
 - **裁决补充（2026-11-25，维护者）**：① 正式批准将 `PLUGIN_ARCHITECTURE.md` 第 6–11 节细化方案并入本 ADR——增设 **`WeaveServices` 系统能力代理层**（全应用单一粘贴板观察器、指针采样器、热键表与文件访问代理，隐私闸门与引用计数零开销启停收归代理层）、声明先行按需激活、织岛翼位纯函数仲裁、三条协作通道及单插件故障隔离预算；② 外部扩展（`ExtensionKit` / `JavaScriptCore`）开放时间统一以 `FEATURE_MATRIX.md` 的 `EXT-01`（**V1.x**）为准，消除原正文 V0.3–V1.0 冲突。
+- **裁决补充（2026-12-02，维护者）**：提前补齐完整的微内核插件底座与联动机制（供后续升级现有内置插件与外部扩展共用）：① 在 `WeavePluginKit` 落地能力门禁服务句柄（`PluginContextServices`）、声明式液态青玉 UI 树（`JadeDeclarativeNode`）、强类型 `KernelEventBus`、`PluginDataStore`（POSIX `O_NOFOLLOW`）、`PluginLocalizer` 及全量可执行贡献点（织流算子 `FlowStepExecuting`、织台上下文 `DeskContextExecuting`、动态侧栏 `HubDeclarativeViewProviding`、右上角联合搜索 `WorkspaceSearchContributing`、工具箱微工具 `ToolboxToolContributing`、金纬微变换 `AssetTransformContributing`、统一灵犀上下文梭 `ContextSuggestionContributing`、菜单栏 `MenuBarContributing`、隐私过滤贡献 `ClipboardPolicyContributing`、脱敏诊断 `DiagnosticContributing`、深链 `DeepLinkContributing`）；② 在 `PluginRegistry` 落地 `activationEvents` 按需懒激活与空闲回收、3 次启动失败自动隔离名单、激活超时保护与 `⌥` 安全模式；③ 本轮同步纳入离线沙箱 `JavaScriptCore`（`JSCSandboxedPlugin`）、`ExtensionKit` 进程外宿主骨架（`ExtensionKitHostPlugin` + `ExtensionKitStageView`）与带能力升级差异审查的 `ExternalPluginManager`；④ 通过 `WeavePivot/Resources/Info.plist` 注册 `weavepivot://` URL Scheme 并启用 `AppIntents` 快捷指令入口，全部外部触发严格受安全模式、插件启停与雾隐护盾门禁管控。
 
 ---
 
@@ -309,3 +310,105 @@
   4. **东方器物分区与贴屏合一**：「同心织结」左定右流（结左置顶项挂鎏金墨玉扣稳锚不动、结右新项挂素青玉扣横向滚览）；右键「青玉贴屏（Hold）」与 ADR-018 #4 合一，支持图片与可划词文本置顶悬浮对照。
 - **影响与约束**：严格使用公开 `NSPanel` / `SwiftUI` / `CGEvent` / `QuickLookUI` API；透明空白区 100% 鼠标穿透；摘下外部文件绝不删除原件。
 - **验证依据**：详见 [WEAVE_WEFT_INTERACTION_SPEC.md](../design/WEAVE_WEFT_INTERACTION_SPEC.md) 与 [CLIPBOARD_ROADMAP_TRACKER.md](../product/CLIPBOARD_ROADMAP_TRACKER.md)（`CLP-12` ~ `CLP-17`）。
+
+---
+
+### ADR-022 — 可扩展设置信息架构、插件三元注册契约（快捷键 / 权限 / 设置）与插件市场演进基线
+- **日期**：2026-11-29（维护者定稿批准）
+- **状态**：已批准（Accepted · 扩展 ADR-016 微内核契约，补充修订 ADR-014 设置页市场预留口径）
+- **背景**：随着剪贴板、区域截图、织流、工具箱等内置插件落地与 V1.x 外部插件生态临近，原设置页与 `WeavePluginKit` 暴露出四项结构性瓶颈：① 设置页 3 栏固定（所有子页右侧常驻 `previewColumn`），造成空间浪费与开关重复；② 快捷键写死为封闭枚举 `GlobalShortcutAction`，插件无法动态声明热键且停用后无法自动释放；③ 系统 TCC 权限与 `PluginCapability` 分散在各业务页，缺少统一的透明权限审计中心；④ 所有插件配置耦合于单一巨型 `UserSettings` 与硬编码 `ShellViews`，无法平滑演进至 `.weaveplugin` 开发规范与插件市场。
+- **决策**：
+  1. **设置界面 8 分区信息架构与自适应布局**：
+     - **系统核心（侧栏顶部固定）**：
+       1. **通用**：语言、织岛基础行为，以及常驻不可停用的核心插件 **织台（`builtin.desk`）** 配置（外部文件引用/复制策略、未固定清理提醒等）。
+       2. **外观（唯一带实时微型预览区）**：玉石强调色（`JadeMaterial`）、**织岛与金纬视觉及悬索交互**（盘纬流光金线样式、悬停展开金纬、悬停卡片放大、金纬卡片尺寸）、系统无障碍降级态只读反馈；其余设置页移除右侧 `previewColumn`，回归清爽 2 栏阅读布局。
+       3. **插件**：场景织席（`WorkspaceProfile`）、已安装插件管理（含核心锁定/启停/版本/能力标签/故障熔断态/直达设置），并**预留「发现市场」与「本地 `.weaveplugin` 验证加载」入口**（补充修订 ADR-014：此入口不得展示虚假目录或静默联网，须诚实呈现本地离线信任模型与真实本地清单检验能力）。
+       4. **快捷键**：内核与所有已启用插件动态注册的快捷键统一管理表，按归属（内核 / 各插件）分组，支持内联录键、跨插件冲突检测、macOS 系统保留键防冲突、单条清空与恢复默认。
+       5. **权限与隐私**：动态汇总所有已启用插件依赖的 **macOS 系统权限**（剪贴板读取、辅助功能、屏幕录制、文件夹访问书签，纯被动状态查询零静默弹窗）与 **`CapabilityGate` 插件能力审计矩阵**；集中承载全局「雾隐护盾（Mist Shield）」、本地离线声明与受管缓存清理；对「剪贴板排除应用与敏感正则」提供**只读摘要行 + 一键跳转至剪贴板设置**（避免两处重复表单）。
+     - **插件设置（侧栏中部独立动态区）**：仅自动呈现 **「已启用 且 声明了配置项」** 的插件（初期自动挂载 `剪贴板`、`区域截图`、`织流`；无配置项的插件如当前 `工具箱` 不占空位）；停用正在浏览的插件时自动回退至「插件」总览页。未来插件数量超出侧栏舒适阈值（> 8）时保留置顶与「插件」页搜索直达。
+     - **信息与开发（侧栏底部固定）**：**关于**（品牌徽章、版本、本地离线声明、脱敏诊断 JSON 复制）；**设计系统**严格以 `#if DEBUG` 隔离，Release 正式包绝不暴露。
+  2. **插件三元注册契约（`WeavePluginKit` V2）**：
+     - **元数据升级（`PluginManifest` V2）**：补齐 `summaryKey`、`iconName`、`author`、`category`、`license`、`minMacOSVersion`、`activationEvents`（声明先行、按需激活）与 `trustLevel`（`.builtInCore` / `.notarizedExtension` / `.localDeveloper`），向后兼容既有 JSON 编解码。
+     - **快捷键注册契约（`ShortcutContributing`）**：将封闭枚举 `GlobalShortcutAction` 泛化为带命名空间的 `ShortcutActionID`（如 `kernel.toggleIsland`、`builtin.clipboard.showHistory`、`builtin.capture.region`）与 `ShortcutDescriptor`（含 `scope`、`defaultCombination?`）。第三方插件默认热键必须为 `nil` 或经冲突降级，严禁静默抢占已有键位；插件停用时 `GlobalShortcutManager` **自动反注册释放系统热键**；`SettingsStore` 自动平滑迁移旧版 `customShortcuts` 键名。
+     - **双层权限注册契约（`PluginCapability` × `OSPermissionKind`）**：清单区分 `requiredCapabilities`（缺一不可激活）与 `optionalCapabilities`（按子开关按需触发，未开启功能绝不索权）；每项 `PluginCapability` 静态映射其对应的 `OSPermissionKind` 与 `usageReasonKey`，驱动「权限与隐私」页零硬编码自动审计。严守 ADR-006 默认零网络红线与 ADR-016 诚实边界（同进程内置插件为契约纪律 + CI 检查，OS 级沙箱归属 V1.x `ExtensionKit` / `JavaScriptCore`）。
+     - **双轨设置注册契约（`SettingsContributing`）**：
+       - **轨道 A（声明式 Schema，全层级通用、第三方强制）**：插件声明 `[PluginSettingSection]` / `[PluginSettingField]`（开关、分段、下拉、文本、正则列表、动作、权限状态条等），宿主使用 100% 原生 Jade 组件自动渲染，强制保证「液态青玉」视觉一致、双语与无障碍完整。
+       - **轨道 B（原生视图逃生口，仅限 `.builtInCore`）**：允许剪贴板等重交互内置插件提供原生 SwiftUI 设置体，由宿主统一包裹插件顶栏（图标、版本、启停开关、权限胶囊）。
+       - **插件隔离存储（`PluginSettingsStore`）**：面向未来插件建立独立命名空间 `Preferences/Plugins/<pluginID>.json`（`0o600` 权限，含 `schemaVersion`），卸载插件可清理其自有偏好而绝不触碰外部用户原文件；内置插件维持与 `UserSettings` 的平滑兼容迁移。
+  3. **`.weaveplugin` 开发规范与离线优先插件市场契约**：
+     - 冻结 `.weaveplugin` 包目录结构（`manifest.json`、`Localizable.xcstrings`、模板图标、入口载体）与 `docs/engineering/PLUGIN_DEV_GUIDE.md` 开发者规范。
+     - 未来插件市场严守 ADR-006 离线优先：默认零后台联网轮询，仅用户主动触发「发现 / 刷新」才拉取只读签名索引；安装前强制展示**权限透明审查卡**；延续 ADR-016 连续 3 次激活失败熔断与 `⌥` 安全模式。
+- **影响与约束**：
+  - 全部公开 API 保持 100% 原生 Swift 6 + SwiftUI + AppKit（`macOS 26.0+`），零私有 API、零第三方依赖、零 Swift 警告。
+  - 「权限与隐私」页仅在展示时调用被动查询 API（`NSPasteboard.general.accessBehavior`、`AXIsProcessTrusted()`、`CGPreflightScreenCaptureAccess()`），严禁打开设置页即触发系统弹窗。
+  - 停用 `CapturePlugin` 必须同步停止 `SystemScreenshotWatcher` 与释放区域截图全局热键，确保 ADR-016 禁用插件 `0.0% CPU` 承诺。
+  - 需同步维护中英双语 `Localizable.xcstrings`、无障碍标签、Reduce Motion / Reduce Transparency 适配与 `--smoke` 冒烟验证。
+- **验证依据**：`WeavePluginKit` 契约单测、快捷键动态注册/注销与旧配置迁移单测、权限映射与零弹窗单测、设置页 8 分区中英及不透明降级离屏验证、原生 `--smoke` 与 Universal Release 签核（详见关联实施计划与 `PLUGIN_DEV_GUIDE.md`）。
+
+---
+
+### ADR-023 — 织流 V2 架构重构：单引擎算子注册表、流式载荷模型、优化三栏工坊与全场景触发闭环
+- **日期**：2026-12-02（维护者拍板批准）
+- **状态**：已批准（Accepted · 演进 ADR-002 / ADR-016 / ADR-022，追踪台账见 `docs/product/FLOW_ROADMAP_TRACKER.md`）
+- **背景**：随着剪贴板（24/24）、截图工坊（22/22）、工具箱（21/21）与微内核 16 大贡献点相继成熟，早期 M6/M7 阶段的织流实现暴露出六项结构性瓶颈：① `FlowPresetRunner` 与 `WorkflowOrchestrator` 双引擎并存、界面「编排室/预设」割裂；② 内置算子硬编码在 `WorkflowStepKind` 并靠黑名单屏蔽插件重复项，`.pluginStep` 丢失 `UTType` 静态校验；③ 未选素材时默认静默扫全库最多 500 条织台记录，且缺乏显式输入源与运行产物预览；④ `WorkflowPipelineItem` 全内存加载存在大载荷峰值风险；⑤ 触发摩擦过高，织台/金纬/织岛/截图无法一键后台直跑，用户工作流无法绑定独立全局热键或动态暴露给系统快捷指令。
+- **决策**：
+  1. **单引擎与织方模板（Single Engine & Flow Recipes）**：彻底取消「编排室 / 预设」双模式切换，将旧版 `FlowPresetRunner` 收口为统一引擎兼容门面；全部高频预设升级为内置「织方模板（Flow Recipes）」，与用户自定义工作流共享单一 `WorkflowOrchestrator` 引擎、持久化模型与 `.weaveflow` 安全导入导出格式（导入强制清空外部导出路径防止目录越权）。
+  2. **真·统一算子注册表与流式载荷（Unified Operators & Streaming Payload）**：扩展 `WeavePluginKit`（`PluginSettingValue`、`PluginSettingControl` 富控件、`FlowStepDescriptor` 分类/并发/搜索词、以及支持受管临时文件 `fileURL` 溢出与 `metadata` 的 `PluginFlowItem`），将工具箱高频离线能力（AI 抠图、目标体积压图、EXIF 洗白、PDF 合并/渲染、结构化互转、文本脱敏、正则替换、视频转 GIF 等）、剪贴板与截图算子统一接入 `FlowStepExecuting`，`WorkflowValidator` 基于真实 `UTType` 端口做链路校验；执行层支持限流 `TaskGroup` 并发、单项容错跳过与分步快照。
+  3. **优化后的三栏织流工坊**：保留并升级三栏结构（左：我的织流 + 可折叠织方模板库；中：显式输入源卡片 [禁空选暗扫 500 条] + 可拖拽重排/原位插入/带流动介质胶囊的算子链 + 固定交付出口卡；右：步骤参数 / 产物与运行轨迹双签，支持原位文本复制、缩略图/体积对比、青玉贴屏与原生 `NSItemProvider` 拖出）。
+  4. **全场景零摩擦触发闭环**：打通织台/剪贴板/金纬右键「交付织流 ▸」按类型匹配一键后台直跑（不抢焦）、织岛顶边 `SIG-05` 拖拽坞最多 3 枚置顶 **Drop-to-Flow** 落槽（无置顶时 100% 保持原双区几何）、截图浮卡一键接续织流、依托 `ADR-022` 为每条工作流动态注册独立全局快捷键，并升级 `AppIntents` 动态暴露 `WeaveFlowEntity` 与 `RunWeaveFlowIntent`。
+  5. **分阶段路线边界**：Phase 1 聚焦上述单引擎重构、统一算子、三栏工坊与全场景直跑；Phase 2 规划轻流控（条件滤网/多路分发/跨步变量）、零轮询 `FSEvents` 目录守望与场景织席联动；Phase 3 规划 macOS 26+ 端侧 `FoundationModels` 离线 AI 算子与自然语言织流（仅编排期介入，重复执行保持 100% 确定性原生零开销）及 `.weaveflow` 社区生态。
+- **影响与约束**：
+  - 严守 `ADR-006` 离线隐私（含雾隐护盾下禁止泄露自定义工作流名称与剪贴板输入）、`ADR-009` 非破坏性原文件保护（外部输入只读，临时文件落 `0o700` 受管目录并在结束后自动清理）、`BKD-03` 零跨插件耦合、`JUI-15` 算子图标唯一性与 `MOT-01..05` 零空闲轮询。
+- **验证依据**：`FLOW_ROADMAP_TRACKER.md` Phase 1 全量单测、32 条全栈工程门禁（`scripts/check-engineering-standards.py`）、`xcodebuild test` 全绿、离屏浅/深/降低透明度视觉验收、Debug `--smoke` 与 Universal Release 打包验签。
+
+---
+
+### ADR-024 — 织岛 2.0（Weave Island 2.0）：$G^2$ 超椭圆三气质材质、120 Hz 流体物理引擎、全面个性化配置与顶边真岛实时预览
+- **日期**：2026-12-02（维护者拍板批准）
+- **状态**：已批准（Accepted · 演进 ADR-012 / ADR-015 / ADR-017 / ADR-018 / ADR-019 / ADR-021 / ADR-022）
+- **背景**：第一代织岛已完成固定画布顶边融合与三舱闭环，但仍存在三项核心短板：① 视觉层次单薄（`addQuadCurve` 耳角生硬、内部灰框同质化、`expanded` 恒定 `280 pt` 形成大片空黑盒、120 ms 墨晕短暂关停原生玻璃导致跳闪）；② 动效机械（状态与布局事务分离引发重排抖动、60 Hz `Timer` 驱动水波、缺少上下双指橡皮筋手势）；③ 个性化极度缺失（仅有静默金边与胶囊位置 2 项独立开关，未继承主窗 `AppearancePreferences`，缺少独立设置页与顶边真岛实时预览）。
+- **决策**：
+  1. **材质与几何升级（Phase 1）**：将 `NotchIslandShape` 升级为 $G^2$ 曲率连续三次贝塞尔超椭圆与 `14 pt` 羽化纯黑领口（`0...safeAreaTop` 严格 `#000000`、`ADR-015` 不可破），引入三套一键气质预设（`.obsidianGlass` 玄墨液态玻璃 / `.pureObsidian` 纯墨隐身 / `.celadonLustre` 青玉润光）、顶部线性淡出环境投影、内容驱动动态黄金尺寸（`IslandExpandedContentMetrics`）与迷你八雅货架编码；废除前 120 ms 关停原生玻璃的墨晕实现，改为全程无染色 `.glassEffect(.regular)` + `.blurReplace` 焦距浮现 + 固定终态宽度外框裁剪（Zero-Reflow Morphing）。
+  2. **120 Hz 原生流体物理与四向手势（Phase 1）**：以 `IslandMotion`（双轴错拍果冻弹簧 + 严格临界阻尼 `bounce: 0.0` 回吸）替代刚性收起曲线；以 SwiftUI `Animatable` + 多玉种 RGB `weaveJadeRipple` Metal 着色器彻底消灭 60 Hz 动画 `Timer`；升级 `ReturnFlightOverlay` 为真实缩略图水滴吞咽飞线；新增展开态底缘青玉拂光（`cursorSpecularX`）与非打扰微探头（`sneakPeekSlim` / `inlineWings`）；新增零 TCC 纵向双指橡皮筋拉出/推回手势（`IslandVerticalPullRecognizer`，并支持在悬停金纬展开态下直接下滑丝滑收起金纬并拉出织岛）。
+  3. **完整 `IslandPreferences` 与独立「织岛」设置页（Phase 2）**：在纯 Foundation `WeavePluginKit/IslandPreferences.swift` 落地 25 项完整配置模型并挂载于 `UserSettings.island`（100% 无损迁移旧版 JSON 并与旧字段双向同步），全量联动 `AppearancePreferences` 与 9 大 `JadeMaterial`；涵盖 3 套气质、3 个一键情景预设、3 档尺寸、金纬/玉石双色韵 GPU 静默边光、4 种动效风格、悬停行为/灵敏度/单击行为、四向手势与磁吸/织囊/飞线/水波/拂光/触觉独立开关、3–5 枚自选可重排枢台快捷磁贴、多屏策略、无刘海屏三形态（悬空胶囊 / 顶边 `4 pt` 玉丝 / 贴顶拟态刘海）与三位置（居左/居中/居右）、全屏策略与公开 `NSWindow.sharingType = .none` 录屏隐身。
+  4. **顶边真岛实时预览锁与右键原地菜单（Phase 2）**：在设置侧栏核心区新增独立一级页签「织岛」（配套经 `jade-icons` 生成并验收的专属 `.weaveIsland` 动态青玉图标），内置顶边真岛实时预览控制条（不抢占设置窗焦点，切离或关闭自动解锁）与水波/飞线实机试播按钮；织岛非卡片区新增右键 `JadeContextMenu` 支持原地切换气质、雾隐与录屏隐身。
+  5. **Phase 3 演进预留**：macOS 26 `GlassEffectContainer` 卫星珠玉露分合、GPU 单 Pass `JadeBorderBeam` 游龙任务边光、与 `CustomWorkspaceProfile` 情景织席联动以及 `open` 启动实机 `Animation Hitches` 压测。
+- **影响与约束**：
+  - 严守 `BKD-01`（`IslandPreferences.swift` 零 UI 导入）、`BKD-03`（快捷动作经宿主回调路由、零跨插件耦合）、`JUI-13`（原生 `.glassEffect` 仅收口于 `DesignSystem/`）、`JUI-15`（`.weaveIsland` 与 9 枚快捷动作图标 100% 专属无重复）、`MOT-01..05`（零空闲动画定时器、`--smoke` 空转 CPU `< 0.1%`）与 `ADR-006` 零联网离线隐私；录屏隐身仅用公开 `NSWindow.sharingType`。
+- **Phase 3 增量收口（2026-12-03）**：在 `DesignSystem/Components/IslandOpticalEffects.swift` 集中落地 GPU CoreAnimation「游龙玉丝（`IslandJadeBorderBeamLayerView`）」轮廓彗星流光与 macOS 26 无染色 `GlassEffectContainer` + `glassEffectID` 液态玻璃卫星玉珠（严守 `JUI-13` 与 `MOT-01..05`）；扩展 `WorkspaceProfile` / `CustomWorkspaceProfile` 与 `PersistedPreferences.islandPreferencesBeforeProfileOverride` 实现场景织席无损联动（进入「专注演示」自动切纯墨防误触 + 录屏隐身，切回「全能织枢」无损恢复用户原调教）。
+- **验证依据**：`verify_jade_icons.sh`（156 枚全检）、`scripts/check-engineering-standards.py`（32 条全绿，192 文件 0 违规）、`xcodebuild test` 全量 351/351 单测（含 `IslandStageTests` 51/51）、`IslandSettingsView`/`PluginsAndMarketplaceSettingsView`/GPU `JadeBorderBeam` + 卫星玉珠离屏视觉走查、Debug `--smoke` 66/66（空转第 3 样本 CPU `0.0076%`）、Universal Release 打包验签及 LaunchServices `open -n` + `xcrun xctrace` 轻量 `Hitches` 实测（`0` hitches、`0.0%` 空转 CPU）。详见 `docs/testing/reports/2026-12-03/WEAVE-ISLAND-2-PHASE3.md`。
+
+---
+
+### ADR-025 — 织岛 3.0（Weave Island 3.0）：模块化插件双形态上岛、有界弹性非固定画布与三态职责收敛
+- **日期**：2026-12-03（维护者拍板批准）
+- **状态**：已批准（Accepted · 演进 ADR-012 / ADR-015 / ADR-016 / ADR-022 / ADR-024）
+- **背景**：织岛 2.0 完成了 $G^2$ 超椭圆三气质、120 Hz 流体物理与 25 项个性化配置，但面向未来音频控制、日历、天气、随手便签及第三方插件上岛时暴露出三项结构性限制：① 枢台（Hub）底部重复展示近期文件，与货架（Shelf）及金纬（Weft）存在职责重叠；② 货架混杂剪贴板与织台条目，未清晰绑定为纯织台文件舱；③ 展开态采用相对固定的槽位宽高，无法根据挂载微件数量或独立插件舱需求自适应弹性缩放，亦缺少纯 Foundation 的插件上岛契约。
+- **决策**：
+  1. **三态职责清晰收敛（Step 1）**：
+     - **金纬（Weft）**：专职悬停态近期剪贴板与素材速取带（逻辑保持不变）；
+     - **枢台（Hub）**：彻底移除底部近期文件条，回归「搜索栏（`26 pt`）+ 3–5 枚紧凑快捷磁贴（`46 pt`）+ 可选模块化插件 `4 × 2` 2D Bento 微件网格」；当 `0` 个微件开启时，画布自动弹性收束为极简紧凑高度（`436 × 102 pt` 领口下方）；
+     - **货架（Shelf）**：收敛为**纯织台文件工作舱**（`468 pt` 宽，仅同步 `DeskStore` 织台常驻文件，最多 `16` 项），顶部内置曜黑青玉类型筛选胶囊（全部 / 图片 / 文档 / 链接）与匹配计数，保留原样拖出与悬停快览。
+  2. **双形态插件上岛契约（`WeavePluginKit/IslandWidgetContracts.swift`）**：
+     - 冻结纯 `Foundation` 协议 `IslandWidgetContributing`（严守 `BKD-01` 零 UI 导入），支持插件按需声明两种上岛形态：
+       - **形态 A · 枢台横向 2D Bento 微件（`.hubGrid`）**：参考 iPhone 主屏 / StandBy 比例采用 **`≤ 4 列 × ≤ 2 行`（上限 `8` 格，最多并排展示 `4` 枚宽 `2` 插件，无纵向滚动高塔）** 紧凑网格，单格尺寸 `132 × 84 pt`（`8 pt` 间距，`2×1 = 272 × 84 pt`，`2×2 = 272 × 176 pt`，卡片圆角 `15 pt`）；由纯 2D 占位矩阵求解器 `IslandBentoGridSolver` 横向优先紧密装箱（支持 `2×2` 与双行 `2×1` 零空洞并列），超限微件归入 `overflowWidgetIDs` 并在设置页以琥珀「`4×2 已满`」与「`N / 8 格`」徽标清晰提示；
+       - **形态 B · 顶翼独立插件舱（`.dedicatedCompartment`）**：最多同时展示 `4` 个活跃插件舱室（默认紧凑规格 `468 × 204–214 pt`），按需挂载于顶带左翼分隔圆点（`·`）之后，支持点击切换与触控板双指横扫统一遍历；同时支持 `.both` 双形态共存。
+     - 岛上微件界面统一经 `PluginDeclarativeUI`（`PluginViewNode`）由宿主曜黑液态青玉渲染器（`IslandObsidianDeclarativeView`）绘制，强制保障深色高对比、零原生控件回退（`JUI-10` 使用 `JadeTextField`）与双语无障碍一致。
+  3. **有界弹性非固定画布引擎（Bounded Elastic Canvas）**：
+     - 升级 `IslandExpandedContentMetrics` 支持 `.hubBento(IslandBentoGridSolution)`、`.shelf(itemCount:hasFilterBar:)` 与 `.plugin(preferredWidth:preferredHeight:)`；
+     - `IslandLayoutEngine` 为弹性展开施加紧凑桌面天花板（主体宽按 `1–2 列 = 436 pt`、`3 列 = 476 pt`、`4 列 = 576 pt` 自适应且 `≤ min(604 pt, 屏幕宽 × 48%)`；主体高 1 行 `194 pt`、2 行封顶 `286 pt` 且 `≤ min(300 pt, 可见屏高 × 36%)`；外底圆角 `26 pt`），彻底告别超大黑盒与无限纵向膨胀；
+     - 保持 `0...safeAreaTop` 纯光学黑领口（`ADR-015` 不可破）与零重排外框裁剪。
+  4. **配置模型、设置面板与 Step 1 零权限示范闭环**：
+     - `IslandPreferences` 新增向后兼容字段 `widgetPlacements: [IslandWidgetPlacementConfig] = []`（旧 JSON 缺省平滑回退为空数组，`.sanitized()` 按 `widgetID` 去重）；
+     - 「设置 → 织岛」第 4 分区新增「岛上插件与微件」编辑器，可实时启停微件、切换「枢台微件 / 顶翼舱室」形态与 `1×1 / 2×1 / 1×2 / 2×2` 尺寸，联动顶边真岛预览即刻见效；
+     - 既有内置 `FlowPlugin` 率先实现 `IslandWidgetContributing`（`builtin.flow.quickRuns`「快捷织流」，默认关闭、零权限、零联网），开箱验证双形态运行链路。
+  5. **Step 2 落地增量（2026-12-03）与 Step 3 演进边界**：
+     - **Step 2（已落地）**：交付两款 100% 本地离线内置插件并配套专属液态青玉动态图标 `.quickNote` / `.calendar`（目录扩至 `211` 枚）：① **`QuickNotePlugin`**（`builtin.quicknote.scratchpad`，零 TCC 权限、零联网，依托 `PluginDataStore` `O_NOFOLLOW`/`0o600` 持久化，支持织岛原位回车快记、清单勾选、一键复制/存入织台并触发归岛飞线、清理已完成与雾隐自动脱敏）；② **`CalendarPlugin`**（`builtin.calendar.agenda`，零联网、零轮询，新增 `OSPermissionKind.calendars` + `PluginCapability.calendarRead` 与 `Info.plist` 日历说明，接入设置 → 权限与隐私零硬编码审计；被动检测 `EKEventStore.authorizationStatus(for: .event)` 绝不启动弹窗，仅在用户主动点击授权后读取本地日程，定时会议优先于全天横幅展示倒计时与一键复制会议链接，完整雾隐脱敏，并通过 `CalendarEventProviding` 协议隔离供离线测试与 `--smoke` 零 TCC 验证）；同步将枢台 Bento 行布局升级为原生 SwiftUI 等比列宽 `IslandBentoRowLayout`（精确 `2:1` / `1:1` 分配）。
+     - **Step 3（已落地 · 2026-12-03）**：
+       1. **静默双翼与卫星玉珠微件实况通道**：`IslandWidgetContributing` 扩展可选 `islandLiveWingSnapshot(widgetID:)`，经 `PluginRegistry.activeIslandLiveWingSnapshots()` 按优先级仲裁汇入 `IslandStageHost.activeWidgetLiveWing` 与 `IslandSatelliteBadgeModel.widget`（`CalendarPlugin` 30 分钟内会议优先级 `25` 琥珀倒计时、`MediaControlPlugin` 播放中优先级 `18` 青玉音符），点击卫星玉珠直达对应插件舱或枢台，无刘海屏 `detachedDormantLiveBar` 同步适配；纯事件驱动刷新、零后台轮询、雾隐护盾下自动隐藏；
+       2. **外部 `.weaveplugin` 双形态上岛生态**：`ExternalPluginContributionsManifest` 新增向后兼容 `islandWidgets: [IslandWidgetDescriptor]`，`JSCSandboxedPlugin`（独立沙盒进程 `WeaveJSCWorker`）与 `ExtensionKitHostPlugin`（XPC 强类型信封 `renderIslandWidget` / `handleIslandWidgetAction` / `islandLiveWingSnapshot`）双双遵循 `IslandWidgetContributing`；强制执行 `sanitizedForExternalPlugin`（封堵 `builtin.` 保留 ID 伪造、重盖真实 `pluginID`、钳制独立舱尺寸与 `priority ≤ 19`），并优先经 `PluginLocalizer` 解析插件自身多语言；
+       3. **纯公开 API 音乐播控内置插件（`MediaControlPlugin`）**：新增专属图标 `.skipPrevious`（目录扩至 `212` 枚），严禁私有 `MediaRemote.framework`、零联网；以公开 `DistributedNotificationCenter` 被动接收 Apple Music / Spotify 曲目变化（零权限、零轮询），以公开 `AEDeterminePermissionToAutomateTarget(..., askUserIfNeeded: false)` 被动检查权限，仅在用户主动点按播控按钮时执行硬编码字面量 `NSAppleScript` 且永不自动拉起未运行播放器；新增 `OSPermissionKind.automation`、`PluginCapability.mediaAutomation` 与 `Info.plist` `NSAppleEventsUsageDescription` 全量接入「设置 → 权限与隐私」；
+       4. **天气微件（暂缓）**：按维护者决策与 `ADR-006` 暂缓接入，继续保持主工程 100% 本地离线零联网；未来如需接入须先签发独立外部联网隐私 ADR。
+- **影响与约束**：
+  - 严守 `BKD-01`（`IslandWidgetContracts.swift` / `QuickNotePlugin.swift` 仅 `import Foundation`，`CalendarPlugin.swift` 仅 `Foundation + EventKit`）、`BKD-03`（所有插件微件动作经 `PluginRegistry` + 宿主回调路由、零跨插件耦合）、`JUI-10`（声明式输入行使用 `JadeTextField` 并支持 `onSubmit` 回车提交）、`JUI-15`（`.quickNote` / `.calendar` / `.skipPrevious` 专属动态图标通过 212 枚全量像素审计 0 警告）、`ADR-006`（零联网、零私有 `MediaRemote` 与零静默 TCC 弹窗）、`ADR-009`（货架仅操作织台受管索引，绝不删除用户外部原文件）与 `MOT-01..05`（零新增常驻轮询定时器，微件快照与静默双翼纯事件驱动刷新）。
+- **验证依据**：`verify_jade_icons.sh`（212 枚全量像素与动效审计 0 失败 0 Swift 警告）、`scripts/check-engineering-standards.py`（32 条全绿，199 文件 0 违规）、受影响 5 大单测套件 `109 / 109` 通过（含 `IslandStageTests` `57 / 57`、`JadeDesignSystemAndIconsTests` `35 / 35`、`PluginContractsAndSettingsTests` `9 / 9`、`BuiltInPluginUpgradesTests` `5 / 5`、`UIPolishAndAnimationTests` `3 / 3`）、Debug `--smoke` `69 / 69`（含 `4×2` 满格四枚 `2×1` 插件、音乐独立舱及静默双翼 + 液态玻璃卫星玉珠实图目视零截断验收）及 Universal Release 打包验签。

@@ -5,9 +5,11 @@ struct JadeBusyAction: View {
     let icon: JadeIconName
     let isBusy: Bool
     let action: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accent
 
     var body: some View {
+        let fg = accent.resolvedSpec(for: colorScheme).foreground
         Button {
             guard !isBusy else { return }
             action()
@@ -15,15 +17,15 @@ struct JadeBusyAction: View {
             HStack(spacing: 6) {
                 ZStack {
                     if isBusy {
-                        JadeSpinner(size: 15, lineWidth: 1.9, tint: accent.spec.foreground)
+                        JadeSpinner(size: 15, lineWidth: 1.9, tint: fg)
                     } else {
-                        JadeIcon(name: icon, size: 17, style: .engraved, monochromeColor: accent.spec.foreground)
+                        JadeIcon(name: icon, size: 17, style: .engraved, monochromeColor: fg)
                     }
                 }.frame(width: 18, height: 18).accessibilityHidden(true)
                 Text(title).font(JadeTypography.controlCompact)
             }
             .padding(.horizontal, 14).frame(height: 34)
-            .foregroundStyle(accent.spec.foreground)
+            .foregroundStyle(fg)
             .background { JadeGemSurface(shape: Capsule()) }.contentShape(Capsule())
         }
         .buttonStyle(JadePressableStyle(scale: 0.97))
@@ -49,6 +51,7 @@ struct JadeCommandMenu: View {
     @State private var anchorView: NSView?
     @FocusState private var primaryFocused: Bool
     @FocusState private var triggerFocused: Bool
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -76,6 +79,11 @@ struct JadeCommandMenu: View {
         let isPrimaryFocused = primaryFocused
         let isTriggerFocused = triggerFocused
         let needsProbe = isHovered || isPrimaryHovered || isTriggerFocused || isMenuOpen
+        let softSpec = accent.resolvedSoftSelectionSpec(for: colorScheme)
+        let surfaceSpec: JadeMaterial.OpticalSpec = material == .celadonJade
+            ? softSpec
+            : material.resolvedSpec(for: colorScheme)
+        let foreground = surfaceSpec.foreground
 
         HStack(spacing: 0) {
             if let primary {
@@ -100,7 +108,7 @@ struct JadeCommandMenu: View {
                                 topTrailingRadius: 0,
                                 style: .continuous
                             )
-                            .fill(accent.softSelectionSpec.body.opacity(0.22))
+                            .fill(softSpec.body.opacity(0.22))
                         }
                     }
                     .contentShape(Rectangle())
@@ -121,35 +129,36 @@ struct JadeCommandMenu: View {
                 .onHover { isPrimaryHovered = $0 }
 
                 Rectangle()
-                    .fill(JadePalette.deep.opacity(0.14))
+                    .fill(foreground.opacity(0.18))
                     .frame(width: 1, height: max(14, height * 0.48))
             }
 
             Button {
                 toggleMenu()
             } label: {
-                HStack(spacing: 5.5) {
+                HStack(spacing: fullWidth && primary == nil ? 4.5 : 5.5) {
                     if primary == nil {
                         if let icon {
                             JadeIcon(name: icon, size: 16.5, style: .duoJade, active: isHovered || isMenuOpen)
                         }
                         Text(title)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.84)
                             .fixedSize(horizontal: !fullWidth, vertical: false)
                         if fullWidth {
-                            Spacer(minLength: 4)
+                            Spacer(minLength: 2)
                         }
                     }
                     JadeIcon(
                         name: .chevronDown,
                         size: 11.5,
                         style: .engraved,
-                        monochromeColor: JadePalette.deep
+                        monochromeColor: foreground.opacity(0.86)
                     )
                     .rotationEffect(.degrees(isMenuOpen ? 180 : 0))
                     .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: isMenuOpen)
                 }
-                .padding(.horizontal, primary == nil ? 12 : 10)
+                .padding(.horizontal, primary == nil ? (fullWidth ? 9 : 12) : 10)
                 .frame(maxWidth: fullWidth && primary == nil ? .infinity : nil, minHeight: height)
                 .background {
                     if isHovered || isMenuOpen {
@@ -161,7 +170,7 @@ struct JadeCommandMenu: View {
                                 topTrailingRadius: height / 2,
                                 style: .continuous
                             )
-                            .fill(accent.softSelectionSpec.body.opacity(isMenuOpen ? 0.30 : 0.20))
+                            .fill(softSpec.body.opacity(isMenuOpen ? 0.30 : 0.20))
                         }
                     }
                 }
@@ -179,12 +188,12 @@ struct JadeCommandMenu: View {
             .accessibilityLabel(primary == nil ? title : (optionsLabel.isEmpty ? title : optionsLabel))
         }
         .font(JadeTypography.controlCompact)
-        .foregroundStyle(JadePalette.ink)
+        .foregroundStyle(foreground)
         .frame(maxWidth: fullWidth ? .infinity : nil)
         .background {
             JadeStoneSurface(
                 shape: Capsule(),
-                material: material,
+                spec: surfaceSpec,
                 hovered: isHovered || isPrimaryHovered || isMenuOpen,
                 elevation: isMenuOpen ? 0.92 : 0.78
             )
@@ -327,6 +336,7 @@ struct JadeFoundationDisclosure<Content: View>: View {
     @FocusState private var headerFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeAccentMaterial) private var accent
@@ -337,9 +347,10 @@ struct JadeFoundationDisclosure<Content: View>: View {
     }
 
     var body: some View {
+        let isDark = colorScheme == .dark
         let isHeaderFocused = headerFocused
         let containerShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        let softSpec = accent.softSelectionSpec
+        let softSpec = accent.resolvedSoftSelectionSpec(for: colorScheme)
 
         VStack(alignment: .leading, spacing: 0) {
             Button {
@@ -385,6 +396,8 @@ struct JadeFoundationDisclosure<Content: View>: View {
                         Text(expanded ? expandedLabel : collapsedLabel)
                             .font(JadeTypography.captionMedium)
                             .foregroundStyle(expanded ? softSpec.foreground : JadePalette.secondaryInk)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     .padding(.horizontal, 8.5)
                     .padding(.vertical, 3.5)
@@ -481,7 +494,7 @@ struct JadeFoundationDisclosure<Content: View>: View {
                             startPoint: .top,
                             endPoint: .bottom
                         )
-                        .shadow(.inner(color: .white.opacity(0.92), radius: 1.4, x: 0, y: 1))
+                        .shadow(.inner(color: .white.opacity(isDark ? 0.12 : 0.92), radius: 1.4, x: 0, y: 1))
                         .shadow(.inner(color: JadePalette.deep.opacity(0.06), radius: 2, x: 0, y: -1))
                     )
                 }
@@ -500,7 +513,7 @@ struct JadeFoundationDisclosure<Content: View>: View {
                                     endPoint: .bottom
                                 )
                                 .shadow(.inner(color: JadePalette.deep.opacity(0.07), radius: 2.2, x: 0, y: 1.2))
-                                .shadow(.inner(color: .white.opacity(0.82), radius: 1.2, x: 0, y: -1))
+                                .shadow(.inner(color: .white.opacity(isDark ? 0.10 : 0.82), radius: 1.2, x: 0, y: -1))
                             )
                     )
             }
@@ -511,8 +524,8 @@ struct JadeFoundationDisclosure<Content: View>: View {
                     colors: flat
                         ? [JadePalette.deep.opacity(0.45), JadePalette.deep.opacity(0.45)]
                         : (expanded
-                            ? [.white.opacity(0.92), accent.spec.body.opacity(0.28), JadePalette.deep.opacity(0.15)]
-                            : [.white.opacity(0.75), JadePalette.deep.opacity(0.13)]),
+                            ? [.white.opacity(isDark ? 0.18 : 0.92), accent.spec.body.opacity(0.28), JadePalette.deep.opacity(0.15)]
+                            : [.white.opacity(isDark ? 0.14 : 0.75), JadePalette.deep.opacity(0.13)]),
                     startPoint: .top,
                     endPoint: .bottom
                 ),

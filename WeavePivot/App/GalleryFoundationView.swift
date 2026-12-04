@@ -114,11 +114,11 @@ private struct GalleryFoundationActions: View {
                 HStack(spacing: 10) {
                     JadeCommandMenu(title: t("pause"), optionsLabel: t("options"), icon: .pause) {
                         JadeMenuEntry.item(t("shortPause"), icon: .clock) { feedback = "shortPause" }
-                        JadeMenuEntry.item(t("longPause"), icon: .clock) { feedback = "longPause" }
+                        JadeMenuEntry.item(t("longPause"), icon: .hourglass) { feedback = "longPause" }
                     }
                     JadeCommandMenu(title: t("merge"), optionsLabel: t("mergeOptions"), icon: .merge, primary: { feedback = "mergedLines" }) {
                         JadeMenuEntry.item(t("byLine"), icon: .merge) { feedback = "mergedLines" }
-                        JadeMenuEntry.item(t("bySpace"), icon: .text) { feedback = "mergedSpace" }
+                        JadeMenuEntry.item(t("bySpace"), icon: .mergeSpace) { feedback = "mergedSpace" }
                     }
                 }
                 if !feedback.isEmpty { Text(feedback == "items" ? "\(t("items")) \(count)" : t(feedback)).font(JadeTypography.caption).foregroundStyle(JadePalette.secondaryInk) }

@@ -11,23 +11,28 @@ Author and maintain WeavePivot's native Swift 6 + SwiftUI `Canvas` (Metal) dynam
 
 | File | Responsibility |
 | :--- | :--- |
-| `WeavePivot/DesignSystem/Jade/JadeIconEngine.swift` | `JadeIconGeo` geometry kit (`31 × 29` canvas), `JadeIconLayer`, `JadeMarkRole`, `JadeIconScene`, and Metal-backed `JadeIconRenderer` (reuse as-is unless adding a reusable geometric primitive) |
-| `WeavePivot/DesignSystem/Jade/JadeMaterials.swift` | 9 authentic jade stone varieties (`JadeMaterial`) and `OpticalSpec` / `softSelectionSpec` |
-| `WeavePivot/DesignSystem/Jade/JadeIconSystem.swift` | `JadeIconName` enum (`category`, `displayName`, `artifactMotif`, `semanticMaterial`, `fromLegacySymbol`), `JadeIconStyle`, `JadeIcon`, and `jadeHoverTrigger()` |
+| `WeavePivot/DesignSystem/Jade/JadeIconEngine.swift` | `JadeIconGeo` geometry & real-time motion kit (`31 × 29` canvas, `unease`/`rease`/`span`/`dampedWave`/`dampedWaveLinear`/`bump`/`rattle`/`dampedCosine`/`springSettle`, `arrow`/`arrowHead(corner:)`/`gear`/`scaleAt`, `logicalToCanvasTransform`), `JadeIconLayer` (including `.knockout(mask:children:)`), `JadeMarkRole`, `JadeIconScene` (`withCornerSeal`, `withSlash`, stroke/outline/clip `contentBounds`, `layerBreakdown`, `inferredKeyline`, headless `MotionMetrics`), `JadeIconDiagnosticOptions`, and appearance-aware Metal-backed `JadeIconRenderer` (with `active` subsurface caustic luminescence) |
+| `WeavePivot/DesignSystem/Jade/JadeMaterials.swift` | 9 authentic jade stone varieties (`JadeMaterial`), `OpticalSpec`, `iconGlassSpec` (pure sRGB translucent ice-jade glaze immune to Dark Mode `NSColor` double-flip), and `resolvedIconBackSpec(for:)` |
+| `WeavePivot/DesignSystem/Jade/JadeIconSystem.swift` | `JadeIconMotionKind` (7-pattern motion grammar with `returnsToRestAtEnd`), `JadeIconName` enum (`category`, `displayName`, `artifactMotif`, `motionKind`, `semanticMaterial`, `resolve(_:fallback:)`, `fromLegacySymbolOptional(_:)`, `fromLegacySymbol(_:)`), `JadeIconStyle`, `JadeIcon` (monotonic cyclic wrap-forward without backwards rewind, directional 460 ms enter / 260 ms retreat curves, optional `pulse: Int = 0` tactile click feedback & `active: Bool = false` luminescence, `jadeIconPreviewProgress` / `jadeIconPreviewAnimated` / `jadeIconDiagnostics`), and `jadeHoverTrigger()` |
 | `WeavePivot/DesignSystem/Jade/JadeTooltip.swift` | Custom Liquid Celadon Glass hover tooltip (`JadeTooltipBubble`, `JadeTooltipPresenter`, `.jadeTooltip(...)`) mandatory for all icon hovers |
 | `WeavePivot/DesignSystem/Jade/JadeIconPathsCore.swift` | `JadeIconScene.forIcon` router + Categories **A** (`modules`) & **B** (`actions`) |
 | `WeavePivot/DesignSystem/Jade/JadeIconPathsContent.swift` | Categories **C** (`content`) & **E** (`settings`) |
 | `WeavePivot/DesignSystem/Jade/JadeIconPathsTools.swift` | Categories **D** (`tools`) & **F** (`editor`) |
-| `Tests/Unit/JadeDesignSystemAndIconsTests.swift` | Automated verification: count, non-empty metadata, 5-keyframe geometry, optical centering, headroom, `@2x` atlas + motion storyboard proof rendering |
+| `WeavePivot/DesignSystem/Icons/WeaveIcons.swift` | **Frozen AppKit-only legacy boundary** (`systemNSImage` for `NSStatusItem` / `NSMenu`). Legacy `WeaveFeatureIcon` / `WeaveIcons.feature` and `wp-icon-*` SVG assets have been permanently removed; never call `WeaveIcons.system(` or `Image(systemName:)` in SwiftUI views (`JUI-07`). |
+| `WeavePivot/App/DesignSystemIconsView.swift` | Settings → Design System → Icons gallery with multi-dimensional filters (category / motion grammar / stone) and the interactive `JadeIconInspectorCard` (Light/Dark/`flat`/Keyline stage, `16/24/36/52 pt` sizes, real-time `rease` scrubber, Live/Retreat/Active interaction toggles, single-shot Replay, telemetry pills & 1-click Swift snippet copy) |
+| `Tests/Unit/JadeDesignSystemAndIconsTests.swift` | Automated verification: count, non-empty metadata, 7-pattern motion grammar & headless `MotionMetrics` invariants, 8-keyframe geometry & headroom, catalog-wide `64×64 @2x` native `CGContext` pixel optical & structural audit (ink coverage, centroid offset, edge bleed, stroke-width ladder, `bandHeight`, auto-pruning `auditWaivers`), monotonic cyclic wrap / pulse / active luminescence, `.knockout` & combinator tests, Light/Dark/`flat` contrast, plugin/legacy zero-fallback bridge, hardened `JUI-07` gate, Inspector & targeted review board `@2x` PNG proofs |
 
 ## Bundled References & Verifier
 
 Load only what the task requires:
 
 - **Hard visual, geometry, optical & motion rules**: Read [references/design-rules.md](references/design-rules.md) before designing any new or modified icon.
-- **Swift API & 6 canonical structural recipes**: Read [references/swift-api-and-patterns.md](references/swift-api-and-patterns.md) when writing `JadeIconScene` Swift code.
-- **Current 121-icon catalog & semantic materials**: Read [references/catalog-index.md](references/catalog-index.md) first to verify an icon does not already exist and to match neighboring motifs.
-- **Deterministic verification script**: Run `scripts/verify_jade_icons.sh` after every icon change (supports `--proof-dir <dir>` to render `@2x` PNG atlas & 5-keyframe motion storyboard for visual inspection).
+- **Swift API & 7 canonical structural recipes**: Read [references/swift-api-and-patterns.md](references/swift-api-and-patterns.md) when writing `JadeIconScene` Swift code.
+- **Current 209-icon catalog & semantic materials (SSOT-generated)**: Read [references/catalog-index.md](references/catalog-index.md) or query via `python3 .agents/skills/jade-icons/scripts/lookup_jade_icon.py <query>` first to verify an icon does not already exist and to match neighboring motifs. Regenerate via `python3 .agents/skills/jade-icons/scripts/sync_jade_catalog.py --write` (never edit manually).
+- **Pre-delivery review checklist**: Read [references/review-checklist.md](references/review-checklist.md) before signing off any icon PR.
+- **Pitfalls & engineering changelog**: Read [references/pitfalls-changelog.md](references/pitfalls-changelog.md) to avoid known optical, motion, Dark Mode, and `JUI-07` pitfalls.
+- **CLI lookup & fallback auditor**: Run `python3 .agents/skills/jade-icons/scripts/lookup_jade_icon.py <query>` to search by rawValue/alias/EN/ZH/motif, or `--audit-fallbacks` to audit production SwiftUI surfaces for legacy icon leaks.
+- **Deterministic verification script**: Run `scripts/verify_jade_icons.sh` after every icon change (runs SSOT + l10n + engineering standards fail-fast checks, then full Jade Icon XCTest suite with cached DerivedData; supports `--proof-dir <dir>` for `@2x` PNG proofs, `--only <csv>` / `--changed` + `--with <csv>` for fast targeted review boards `prod-icon-targeted-review.png`, and `--clean` for a fresh build).
 
 ## Step-by-Step Workflow
 
@@ -50,24 +55,32 @@ Follow [references/design-rules.md](references/design-rules.md):
 ### 4. Study 1–2 Nearest Production Examples, Then Implement
 Read the structurally closest icon(s) in `JadeIconPathsCore.swift`, `JadeIconPathsContent.swift`, or `JadeIconPathsTools.swift` (or use [references/swift-api-and-patterns.md](references/swift-api-and-patterns.md)).
 
-Wire all 4 touchpoints:
-1. Add the enum case + `category` + `displayName` + `artifactMotif` (+ optional `semanticMaterial` & `fromLegacySymbol`) in `WeavePivot/DesignSystem/Jade/JadeIconSystem.swift`.
-2. Add the `case .<name>:` scene builder in the matching `JadeIconPaths*.swift` file for its category.
-3. Update the expected total count in `Tests/Unit/JadeDesignSystemAndIconsTests.swift` (`XCTAssertEqual(JadeIconName.allCases.count, N)` and unique rawValue count) and update [references/catalog-index.md](references/catalog-index.md).
-4. If the icon sits inside a button, card, or selectable row, attach `.jadeHoverTrigger()` on the parent container so hover propagates smoothly into the nested `JadeIcon`.
-5. **Mandatory Custom Tooltip (`JadeTooltip`)**: Every hoverable icon button, toolbar icon, icon tile, or compact swatch MUST use `.jadeTooltip(...)` (`JadeTooltip.swift`) instead of system `.help(...)`. `JadeIconButton`, `JadeCircleButton`, and `JadeColorSwatch` wire `.jadeTooltip(...)` automatically.
+Wire all 5 touchpoints:
+1. Add the enum case + `category` + `displayName` + `artifactMotif` + `motionKind` (`JadeIconMotionKind`: `.unfold` / `.revolve` / `.translate` / `.converge` / `.sweep` / `.oscillate` / `.ripple`) (+ optional `semanticMaterial` & `fromLegacySymbolOptional`) in `WeavePivot/DesignSystem/Jade/JadeIconSystem.swift`.
+2. Add the matching `"designSystem.icon.<name>"` bilingual entry (`en` + `zh-Hans`, with `zh-Hans == displayName`) in `WeavePivot/Resources/Localizable.xcstrings`, then regenerate [references/catalog-index.md](references/catalog-index.md) via `python3 .agents/skills/jade-icons/scripts/sync_jade_catalog.py --write`.
+3. Add the `case .<name>:` scene builder in the matching `JadeIconPaths*.swift` file for its category:
+   - Use `g.span(t, from:to:)` (real-time `unease`-based) instead of eased-`t` `g.phase(...)` or raw `sin(t * ...)`.
+   - For cyclic icons (`motionKind.returnsToRestAtEnd == true`, i.e. `.oscillate` / `.ripple`), use `g.dampedWave` / `g.dampedWaveLinear` / `g.bump` / `g.rattle` so the icon animates decisively mid-flight (`u ∈ (0, 1)`) and returns cleanly to rest at `t = 1`.
+   - For persistent-end icons (`returnsToRestAtEnd == false`), ensure measurable end-state delta (`MotionMetrics.restToEndTotalDelta`) and use `g.springSettle(t)` where tactile settling fits.
+   - For multi-part rigid tools (brushes, droppers, pens), share one pivot + rotation angle across all rigidly joined parts so sub-parts never shear apart.
+4. Update the expected total count in `Tests/Unit/JadeDesignSystemAndIconsTests.swift` (`XCTAssertEqual(JadeIconName.allCases.count, N)` and unique rawValue count). In plugins and descriptors, always store canonical `JadeIconName.rawValue` strings (or resolve via `JadeIconName.resolve(_:fallback:)`).
+5. Attach `.jadeHoverTrigger()` on the parent button/card/row container so hover propagates smoothly into the nested `JadeIcon`, and use `.jadeTooltip(...)` (`JadeTooltip.swift`) instead of system `.help(...)`.
 
 ### 5. Run Mandatory Verification & Visual QA
-Run the bundled verification script:
+Run the bundled verification script (or fast targeted review during iteration):
 
 ```bash
+# Fast targeted review board for newly edited icon(s) + neighbors
+.agents/skills/jade-icons/scripts/verify_jade_icons.sh --changed --with clipboard,settings --proof-dir /tmp/jade-icon-proof
+
+# Full catalog verification & all 4 proof sheets (required before delivery)
 .agents/skills/jade-icons/scripts/verify_jade_icons.sh --proof-dir /tmp/jade-icon-proof
 ```
 
 Verify every check passes with **0 failures and 0 Swift warnings**:
-1. Automated test asserts non-empty geometry across all 5 keyframes (`0.0, 0.35, 0.50, 0.70, 1.0`).
-2. Rest bounds satisfy optical centering (`midX = 15.5 ± 1.1`, `midY = 12.5 ± 0.95`) and safe headroom (`±14.5 + 1.5` from center) so nothing clips at 14–52 pt.
-3. Inspect `/tmp/jade-icon-proof/prod-icon-system-atlas.png` and `prod-icon-motion-frames.png` (using `read_file`) to confirm silhouette clarity at small sizes, clean outside outlines, no sliver gaps, smooth hover arrival with zero terminal snap, and visual parity with neighboring icons.
+1. Fail-fast Python gates verify `sync_jade_catalog.py --check` (100% l10n, `motionKind` coverage, `displayName` parity, zero stale catalog drift) and `scripts/check-engineering-standards.py` (0 violations, including hardened `JUI-07` across `App`, `Plugins`, `StageHosts`, and `DesignSystem/Components`).
+2. Automated XCTest asserts non-empty geometry and safe headroom across all **8 real-time keyframes** (`u ∈ {0.0, 0.10, 0.20, 0.35, 0.50, 0.70, 0.85, 1.0}` mapped via `rease(u)`), rest optical centering (`midX = 15.5 ± 1.2`, `midY = 12.5 ± 1.05`), catalog-wide `64×64 @2x` native `CGContext` pixel optical & structural audit (ink coverage, optical centroid, edge bleed, stroke-width ladder `1.4...2.8`, `bandHeight ≥ 8.0`), monotonic cyclic wrap / pulse / active luminescence, headless `MotionMetrics` invariants, real-time `unease`/`rease`/`dampedWave`/`springSettle` math, Light/Dark/`flat` contrast across all 9 jade stones, Inspector & targeted review board proofs, and zero silent plugin/legacy fallbacks.
+3. Inspect `/tmp/jade-icon-proof/prod-icon-system-atlas.png`, `prod-icon-system-atlas-dark.png`, `prod-icon-motion-frames.png`, `prod-icon-inspector-proof.png` (or `prod-icon-targeted-review.png` in targeted mode) using `Read` — or interactively scrub the icon in **Settings → Design System → Icons** with the Keylines + Bounds overlay enabled — against [references/review-checklist.md](references/review-checklist.md).
 4. Clean up `/tmp/jade-icon-proof` after inspection.
 
 ## Non-Negotiable Guardrails

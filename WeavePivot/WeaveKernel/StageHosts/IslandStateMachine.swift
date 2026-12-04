@@ -1,19 +1,25 @@
 import Foundation
 
-/// Orthogonal state model for Weave Island (WEAVE_ISLAND_SPEC sections 3-5, ADR-012, ADR-017, ADR-018, ADR-019).
+/// Orthogonal state model for Weave Island (WEAVE_ISLAND_SPEC sections 3-5, ADR-012, ADR-017..019, ADR-024).
 public struct IslandContext: Sendable, Equatable {
     public var state: IslandDisplayState
     public var isDragMagnetActive: Bool
     public var isDropHovered: Bool
     /// Active expanded compartment (`hub` / `shelf` / `activity`). Preserved orthogonally across sessions.
     public var activeCompartment: IslandCompartment
-    /// Highlighted drop zone during SIG-05 Dual-Zone Drop Dock (`desk` vs `weft`).
+    /// Optional active dedicated plugin compartment widget ID (`ADR-025`); when non-nil, takes precedence over `activeCompartment`.
+    public var activePluginCompartmentID: String?
+    /// Last horizontal compartment transition direction (`+1` forward, `-1` backward) for directional slide animation.
+    public var compartmentTransitionDirection: Int
+    /// Presentation density when `state == .result` (starts as calm Sneak Peek tag, upgrades to full 3-action strip on hover).
+    public var resultPresentation: IslandResultPresentation
+    /// Highlighted drop zone during SIG-05 Dual-Zone Drop Dock (`desk` vs `weft` vs pinned `flow`).
     public var hoveredDropZone: IslandDropZone?
     /// Background tasks remain strictly orthogonal to visual presentation state; Escape never cancels them.
     public var activeTasks: Int
     /// Monotonic token invalidating stale async hover/hold callbacks.
     public var generation: UInt64
-    /// True ONLY when explicit click or hotkey opens the island; hover/drag NEVER takes key status (ADR-017).
+    /// True ONLY when explicit click, hotkey, or pull gesture opens the island; hover/drag NEVER takes key status (ADR-017).
     public var holdsKey: Bool
     public var pointerInside: Bool
     public var errorMessage: String?
@@ -24,6 +30,9 @@ public struct IslandContext: Sendable, Equatable {
         isDragMagnetActive: Bool = false,
         isDropHovered: Bool = false,
         activeCompartment: IslandCompartment = .hub,
+        activePluginCompartmentID: String? = nil,
+        compartmentTransitionDirection: Int = 1,
+        resultPresentation: IslandResultPresentation = .sneakPeekSlim,
         hoveredDropZone: IslandDropZone? = nil,
         activeTasks: Int = 0,
         generation: UInt64 = 0,
@@ -36,6 +45,9 @@ public struct IslandContext: Sendable, Equatable {
         self.isDragMagnetActive = isDragMagnetActive
         self.isDropHovered = isDropHovered
         self.activeCompartment = activeCompartment
+        self.activePluginCompartmentID = activePluginCompartmentID
+        self.compartmentTransitionDirection = compartmentTransitionDirection >= 0 ? 1 : -1
+        self.resultPresentation = resultPresentation
         self.hoveredDropZone = hoveredDropZone
         self.activeTasks = max(0, activeTasks)
         self.generation = generation
@@ -54,6 +66,9 @@ public enum IslandEvent: Sendable, Equatable {
     case clickedIsland
     case expandRequested
     case compartmentSelected(IslandCompartment)
+    case pluginCompartmentSelected(widgetID: String, direction: Int)
+    case verticalPullCommitted(expanded: Bool)
+    case verticalPushDismissed
     case firstCharacterTyped
     case escapePressed
     case outsideClicked
@@ -97,9 +112,11 @@ public enum IslandStateMachine {
             let hadKey = context.holdsKey
             bumpGeneration()
             context.state = .dormant
+            context.activePluginCompartmentID = nil
             context.isDragMagnetActive = false
             context.isDropHovered = false
             context.hoveredDropZone = nil
+            context.resultPresentation = .sneakPeekSlim
             context.holdsKey = false
             context.errorMessage = nil
             context.resultSummary = nil
@@ -115,7 +132,8 @@ public enum IslandStateMachine {
                 bumpGeneration()
                 effects.append(.scheduleHoverWake(generation: context.generation))
             } else if context.state == .result {
-                // Keep visible while pointer stays inside by invalidating the scheduled collapse timer.
+                // Upgrade calm Sneak Peek tag into the full 3-action strip on hover and suspend auto-collapse.
+                context.resultPresentation = .expandedActionStrip
                 bumpGeneration()
             }
 
@@ -136,7 +154,6 @@ public enum IslandStateMachine {
                 bumpGeneration()
                 effects.append(.scheduleCompletionHold(generation: context.generation))
             } else if context.state == .dormant {
-                // Cancel pending hover-wake debounce if the pointer left before hoverWake elapsed.
                 bumpGeneration()
             }
 
@@ -188,12 +205,49 @@ public enum IslandStateMachine {
             }
 
         case .compartmentSelected(let compartment):
+            let all = IslandCompartment.allCases
+            if context.activePluginCompartmentID != nil {
+                context.compartmentTransitionDirection = -1
+            } else if let oldIdx = all.firstIndex(of: context.activeCompartment),
+               let newIdx = all.firstIndex(of: compartment),
+               oldIdx != newIdx {
+                context.compartmentTransitionDirection = newIdx > oldIdx ? 1 : -1
+            }
+            context.activePluginCompartmentID = nil
             context.activeCompartment = compartment
             if context.state != .expanded && context.state != .error {
                 bumpGeneration()
                 context.state = .expanded
                 context.holdsKey = true
                 effects.append(.triggerInkBloom)
+            }
+
+        case .pluginCompartmentSelected(let widgetID, let direction):
+            context.compartmentTransitionDirection = direction >= 0 ? 1 : -1
+            context.activePluginCompartmentID = widgetID
+            if context.state != .expanded && context.state != .error {
+                bumpGeneration()
+                context.state = .expanded
+                context.holdsKey = true
+                effects.append(.triggerInkBloom)
+            }
+
+        case .verticalPullCommitted(let expanded):
+            guard context.state != .error else { break }
+            let target: IslandDisplayState = expanded ? .expanded : .compact
+            if context.state != target {
+                bumpGeneration()
+                context.state = target
+                context.holdsKey = true
+                context.isDragMagnetActive = false
+                context.errorMessage = nil
+                effects.append(.triggerInkBloom)
+                effects.append(.focusSearchInput)
+            }
+
+        case .verticalPushDismissed:
+            if context.state != .dormant && context.state != .error && !context.isDragMagnetActive {
+                collapseToDormant()
             }
 
         case .firstCharacterTyped:
@@ -227,12 +281,7 @@ public enum IslandStateMachine {
             }
 
         case .dragApproached:
-            // SIG-05: do not override an active error surface with the Drop Dock.
             guard context.state != .error else { break }
-            // Suspend any collapse timer and transition into the non-key `.awake` Dual-Zone Drop Dock
-            // (releasing key focus if `.compact`/`.expanded` was open so the Drop Dock renders consistently).
-            // Clear stale `pointerInside` (hover polling is suspended during drags) so `.dragRetreated`
-            // / `.dragEnded` always collapses cleanly once the cursor retreats (`ISL-MT-14`).
             bumpGeneration()
             context.pointerInside = false
             context.isDragMagnetActive = true
@@ -273,6 +322,7 @@ public enum IslandStateMachine {
             context.hoveredDropZone = nil
             context.holdsKey = false
             context.state = .result
+            context.resultPresentation = context.pointerInside ? .expandedActionStrip : .sneakPeekSlim
             context.resultSummary = summary
             effects.append(.releaseKeyboard)
             effects.append(.triggerJadeRipple(intensity: 1.0))
@@ -288,11 +338,11 @@ public enum IslandStateMachine {
             }
 
         case .deliberateCollect(let summary):
-            // SIG-02 + WEAVE_ISLAND_SPEC section 5: user-initiated collect/capture moves dormant/awake into result.
             guard context.state != .error else { break }
             bumpGeneration()
             context.isDragMagnetActive = false
             context.state = .result
+            context.resultPresentation = context.pointerInside ? .expandedActionStrip : .sneakPeekSlim
             context.resultSummary = summary
             if context.holdsKey {
                 context.holdsKey = false
@@ -302,15 +352,14 @@ public enum IslandStateMachine {
             effects.append(.scheduleCompletionHold(generation: context.generation))
 
         case .taskStarted:
-            // Strictly orthogonal: never auto-expand from dormant/awake.
             context.activeTasks += 1
 
         case .taskCompleted(let summary):
             context.activeTasks = max(0, context.activeTasks - 1)
-            // Passive completion only surfaces in-place when island is already visible in compact/expanded.
             if (context.state == .compact || context.state == .expanded) && !context.isDragMagnetActive {
                 bumpGeneration()
                 context.state = .result
+                context.resultPresentation = .expandedActionStrip
                 context.resultSummary = summary
                 if context.holdsKey {
                     context.holdsKey = false
@@ -322,7 +371,6 @@ public enum IslandStateMachine {
 
         case .taskFailed(let message):
             context.activeTasks = max(0, context.activeTasks - 1)
-            // Only enters error surface if currently visible (WEAVE_ISLAND_SPEC section 5).
             if context.state == .compact || context.state == .expanded || context.state == .result {
                 bumpGeneration()
                 context.state = .error
@@ -345,7 +393,6 @@ public enum IslandStateMachine {
             }
 
         case .screenConfigurationChanged:
-            // Preserve logical state; layout recalculation handles notch -> capsule fallback cleanly.
             break
         }
 

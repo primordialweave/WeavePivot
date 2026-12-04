@@ -20,7 +20,6 @@ struct GalleryFoundationNavigation: View {
     @State private var copiedKey: String?
     @FocusState private var inspectorTrigger: Bool
     @FocusState private var draftFocused: Bool
-    @FocusState private var folderFocused: Bool
 
     private func t(_ key: String) -> String { text("gallery.base." + key) }
     private var items: [String] { ["landscape", "draft", "notes"] }
@@ -43,15 +42,13 @@ struct GalleryFoundationNavigation: View {
             VStack(alignment: .leading, spacing: 10) {
                 Toggle(t("compact"), isOn: $compact).toggleStyle(.jadeCheckbox)
                 JadeAdaptiveFormRow(title: t("destination"), compact: compact) {
-                    let isFolderFocused = folderFocused
-                    TextField(t("sampleFolder"), text: $folder)
-                        .textFieldStyle(.plain)
-                        .focusEffectDisabled()
-                        .focused($folderFocused)
-                        .accessibilityLabel(t("destination"))
-                        .padding(8)
-                        .jadeSurface(.inset, radius: 9, selected: isFolderFocused)
-                        .jadeFocusRing(isFolderFocused, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    JadeTextField(
+                        placeholder: t("sampleFolder"),
+                        text: $folder,
+                        height: 32,
+                        radius: 9
+                    )
+                    .accessibilityLabel(t("destination"))
                 }
                 JadeAdaptiveFormRow(title: t("includeInspector"), compact: compact) {
                     Toggle(t("includeInspector"), isOn: $showsInspector).labelsHidden().toggleStyle(.jadeSwitch)
@@ -123,7 +120,7 @@ struct GalleryFoundationNavigation: View {
                                     .font(JadeTypography.controlCompact)
                                     .foregroundStyle(JadePalette.ink)
                                 Spacer()
-                                if item == "notes" { StatusBadge(kind: .warning, text: t("missing")) }
+                                if item == "notes" { StatusBadge(kind: .missingSource, text: t("missing")) }
                                 Text(date(for: item), format: .number.grouping(.never))
                                     .font(JadeTypography.caption.monospacedDigit())
                                     .foregroundStyle(JadePalette.muted)
@@ -147,7 +144,7 @@ struct GalleryFoundationNavigation: View {
             }
         case .details:
             VStack(alignment: .leading, spacing: 8) {
-                JadeDetailRow(title: t("name"), value: t("landscape"), icon: "photo")
+                JadeDetailRow(title: t("name"), value: t("landscape"), jadeIcon: .image)
                 JadeDetailRow(title: t("annotation"), value: t("longValue"), wrapsValue: true,
                               copy: (t("copyDetails"), { _ in copiedKey = "longValue" }))
                 JadeDetailRow(title: t("source"), value: nil, emptyPlaceholder: "—")

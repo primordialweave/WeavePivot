@@ -66,14 +66,31 @@ public struct IslandResultPreview: Equatable, Sendable {
     }
 }
 
-/// Production coordinator for the Weave Island stage (ISL-01..03, SIG-01..05, SIG-07, CORE-02).
+/// Real-time top-edge preview mode driven from Settings → Weave Island (`ADR-024`).
+public enum IslandLivePreviewMode: String, CaseIterable, Sendable, Equatable, Identifiable {
+    case off
+    case dormantRim
+    case compact
+    case expanded
+    case dropDock
+    case sneakPeek
+
+    public var id: String { rawValue }
+}
+
+/// Production coordinator for the Weave Island stage (ISL-01..03, SIG-01..05, SIG-07, CORE-02, ADR-024).
 /// Owns `IslandPanel`, unified `PointerSampler`, `GlobalShortcutManager`, `DragActivationGuard`,
 /// and accessibility/screen observers while staying strictly decoupled from feature plugins.
 @MainActor
 @Observable
 final class IslandStageHost {
+    let motion = IslandMotionTransientState()
     private(set) var context = IslandContext()
     private(set) var layout: IslandLayout
+    private(set) var islandPreferences: IslandPreferences = .defaults
+    private(set) var livePreviewMode: IslandLivePreviewMode = .off
+    private(set) var surfaceStyle: IslandSurfaceStyle = .obsidianGlass
+    private(set) var appearance: AppearancePreferences = .defaults
     private(set) var mistEnabled = false
     private(set) var reduceMotion = false
     private(set) var reduceTransparency = false
@@ -85,7 +102,13 @@ final class IslandStageHost {
     private(set) var focusToken: UInt64 = 0
     private(set) var localizationGeneration: UInt64 = 0
     private(set) var shortcutStatuses: [GlobalShortcutAction: ShortcutBindingStatus] = [:]
+    private(set) var shortcutStatusesByActionID: [String: ShortcutBindingStatus] = [:]
+    private(set) var activeShortcutDescriptors: [PluginShortcutDescriptor] = []
     private(set) var recentShelfItems: [IslandShelfItem] = []
+    private(set) var shelfKindFilter: IslandShelfKindFilter = .all
+    private(set) var registeredIslandWidgets: [IslandWidgetDescriptor] = []
+    private(set) var islandWidgetSnapshots: [String: JadeDeclarativeViewSnapshot] = [:]
+    private(set) var activeWidgetLiveWing: IslandWidgetLiveWingSnapshot?
     @ObservationIgnored private(set) var shelfThumbnails: [String: NSImage] = [:]
     @ObservationIgnored private(set) var shelfSourceIcons: [String: NSImage] = [:]
     private(set) var clipboardTotalCount: Int = 0
@@ -94,15 +117,20 @@ final class IslandStageHost {
     private(set) var activeTaskModels: [TaskProgressDisplayModel] = []
     private(set) var pasteQueueActive: Bool = false
     private(set) var pasteQueueCount: Int = 0
+    private(set) var previewTaskBeamActive: Bool = false
+    @ObservationIgnored private var previewTaskBeamTask: Task<Void, Never>?
+    @ObservationIgnored private var previewTaskBeamGeneration: UInt64 = 0
     private(set) var pasteQueueMode: PasteQueueMode = .fifo
     private(set) var latestResultPreview: IslandResultPreview?
     @ObservationIgnored private(set) var latestResultThumbnail: NSImage?
     private(set) var goldRimStyle: DormantGoldRimStyle = .pulseOnEvent
+    private(set) var detachedCapsulePosition: DetachedCapsulePosition = .center
     private(set) var goldRimAmbientActive = false
     private(set) var goldRimPulseToken: UInt64 = 0
     private(set) var isWeftVisible = false
     private(set) var weftHoverEnabled = true
     private(set) var isOutboundDragActive = false
+    private(set) var pinnedDropFlows: [IslandDropFlowSlot] = []
 
     var usesGPUGoldRim: Bool { liveMonitoringEnabled }
 
@@ -128,6 +156,8 @@ final class IslandStageHost {
     @ObservationIgnored private var searchSession = IslandSearchSession()
     @ObservationIgnored private var wingArbitrator = IslandWingArbitrator()
     @ObservationIgnored private var searchCatalog: [IslandSearchItem] = []
+    @ObservationIgnored var onSearchRetainedAssets: (@MainActor (String, Bool) async -> [IslandSearchHit])?
+    @ObservationIgnored private var retainedSearchTask: Task<Void, Never>?
     @ObservationIgnored private var pluginCommandItems: [IslandSearchItem] = []
 
     @ObservationIgnored private var hoverWakeTimer: Timer?
@@ -135,7 +165,7 @@ final class IslandStageHost {
     @ObservationIgnored private var dropGraceTimer: Timer?
     @ObservationIgnored private var policyRestoreTimer: Timer?
     @ObservationIgnored private var pouchDismissTimer: Timer?
-    @ObservationIgnored private var animationTimer: Timer?
+    @ObservationIgnored private var swallowResetTask: Task<Void, Never>?
     @ObservationIgnored private var handBackTimer: Timer?
     @ObservationIgnored private var isScreenAsleep = false
     @ObservationIgnored private var isSessionInactive = false
@@ -148,15 +178,25 @@ final class IslandStageHost {
     @ObservationIgnored var onWeftDismissRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onPointerSampledForWeft: (@MainActor (CGPoint, Bool) -> Void)?
     @ObservationIgnored var onFilesHungToWeft: (@MainActor ([URL]) -> Void)?
+    @ObservationIgnored var onFilesDroppedToFlow: (@MainActor (UUID, [URL]) -> Void)?
     @ObservationIgnored var onCancelTask: (@MainActor (UUID) async -> Void)?
     @ObservationIgnored var onTogglePasteQueueRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onClearPasteQueueRequested: (@MainActor () -> Void)?
+    @ObservationIgnored var onDynamicShortcutTriggered: (@MainActor (String) -> Void)?
     @ObservationIgnored var onShelfTogglePin: (@MainActor (UUID, RetentionScope?) async -> Void)?
     @ObservationIgnored var onShelfRemove: (@MainActor (UUID, RetentionScope?) async -> Void)?
     @ObservationIgnored var onShelfPromoteToDesk: (@MainActor (UUID, RetentionScope?) async -> Void)?
     @ObservationIgnored var onShelfQuickLook: (@MainActor (UUID, RetentionScope?) async -> Void)?
     @ObservationIgnored var onShelfCopy: (@MainActor (UUID, RetentionScope?) async -> Void)?
     @ObservationIgnored var makeShelfDragProvider: (@MainActor (UUID) -> NSItemProvider)?
+    @ObservationIgnored var onOpenIslandSettings: (@MainActor () -> Void)?
+    @ObservationIgnored var onOpenToolboxRequested: (@MainActor () -> Void)?
+    @ObservationIgnored var onRunPrimaryFlowRequested: (@MainActor () -> Void)?
+    @ObservationIgnored var onQuickUpdateIslandPreferences: (@MainActor ((inout IslandPreferences) -> Void) -> Void)?
+    @ObservationIgnored var onRenderIslandWidget: (@MainActor (String, String, IslandWidgetSize, Bool) async -> JadeDeclarativeViewSnapshot?)?
+    @ObservationIgnored var onHandleIslandWidgetAction: (@MainActor (JadeDeclarativeActionEvent, String, IslandWidgetSize, Bool) async -> JadeDeclarativeViewSnapshot?)?
+    @ObservationIgnored var onFetchIslandLiveWingSnapshots: (@MainActor () async -> [IslandWidgetLiveWingSnapshot])?
+    @ObservationIgnored var localizeForPlugin: ((String, String) -> String)?
     @ObservationIgnored private var latestPointerLocation: CGPoint?
     @ObservationIgnored private lazy var floatingPouch = FloatingPouchHost(
         localize: localize,
@@ -180,9 +220,14 @@ final class IslandStageHost {
     @ObservationIgnored private var droppedInCurrentPress = false
     @ObservationIgnored private var enteredDropInCurrentPress = false
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var panelOcclusionObserver: NSObjectProtocol?
     @ObservationIgnored private var clickOutsideMonitor: Any?
     @ObservationIgnored private var dormantClickMonitor: Any?
     @ObservationIgnored private var dormantLocalClickMonitor: Any?
+    @ObservationIgnored private var dormantScrollMonitor: Any?
+    @ObservationIgnored private var dormantLocalScrollMonitor: Any?
+    @ObservationIgnored private var verticalPullRecognizer = IslandVerticalPullRecognizer()
+    @ObservationIgnored private(set) var isVerticalGestureActive = false
 
     @ObservationIgnored private let dragPasteboard = NSPasteboard(name: .drag)
     @ObservationIgnored private let localize: (String) -> String
@@ -226,12 +271,25 @@ final class IslandStageHost {
     var panelIgnoresMouseEvents: Bool { panel?.ignoresMouseEvents ?? true }
     var panelIsKey: Bool { panel?.isKeyWindow ?? false }
     var panelFrame: CGRect { panel?.frame ?? .zero }
+    var panelSharingType: NSWindow.SharingType { panel?.sharingType ?? .readOnly }
     var activeShortcutStatuses: [GlobalShortcutAction: ShortcutBindingStatus] {
         shortcutManager?.statuses ?? [:]
     }
 
+    private func performHaptic(_ kind: WeaveHapticKind) {
+        guard islandPreferences.hapticsEnabled else { return }
+        haptics.perform(kind, reduceMotion: reduceMotion)
+    }
+
     func text(_ key: String) -> String {
         localize(key)
+    }
+
+    func text(_ key: String, pluginID: String?) -> String {
+        if let pluginID, let localizeForPlugin {
+            return localizeForPlugin(key, pluginID)
+        }
+        return localize(key)
     }
 
     func shortcutHint(for action: GlobalShortcutAction) -> String? {
@@ -254,6 +312,7 @@ final class IslandStageHost {
         createdPanel.setFrame(layout.panelFrame, display: false)
         createdPanel.ignoresMouseEvents = true
         createdPanel.holdsKey = false
+        createdPanel.sharingType = islandPreferences.hideInScreenCaptureAndSharing ? .none : .readOnly
         createdPanel.orderFrontRegardless()
 
         self.panel = createdPanel
@@ -286,6 +345,10 @@ final class IslandStageHost {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
         observers.removeAll()
+        if let panelOcclusionObserver {
+            NotificationCenter.default.removeObserver(panelOcclusionObserver)
+            self.panelOcclusionObserver = nil
+        }
 
         if dragGuard.policyProhibited {
             NSApp.setActivationPolicy(.accessory)
@@ -293,10 +356,18 @@ final class IslandStageHost {
         }
 
         context = IslandContext()
+        livePreviewMode = .off
+        previewTaskBeamTask?.cancel()
+        previewTaskBeamTask = nil
+        previewTaskBeamActive = false
         queryText = ""
         searchHits = []
         bloomAmount = 0
         rippleProgress = 0
+        isVerticalGestureActive = false
+        verticalPullRecognizer.reset()
+        motion.resetInteractiveTransients()
+        motion.swallowHeightDelta = 0
 
         panel?.releaseKeyboard()
         panel?.orderOut(nil)
@@ -316,7 +387,111 @@ final class IslandStageHost {
     }
 
     func handleIslandTap() {
+        if livePreviewMode != .off { return }
+        if (context.state == .dormant || context.state == .awake) && !context.isDragMagnetActive {
+            if islandPreferences.clickAction == .openExpanded {
+                selectCompartment(islandPreferences.defaultCompartment)
+                return
+            }
+        }
         dispatch(.clickedIsland)
+    }
+
+    func executeQuickAction(_ action: IslandQuickActionID) {
+        switch action {
+        case .clipboard:
+            triggerShortcut(.showClipboard)
+        case .captureRegion:
+            triggerShortcut(.captureRegion)
+        case .captureScroll:
+            triggerShortcut(.captureScrolling)
+        case .captureQuickRecord:
+            triggerShortcut(.captureQuickRecord)
+        case .pasteToDesk:
+            requestPasteToDesk()
+        case .openHub:
+            triggerShortcut(.openHub)
+        case .toggleMist:
+            triggerShortcut(.toggleMist)
+        case .openToolbox:
+            dispatch(.outsideClicked)
+            if let onOpenToolboxRequested {
+                onOpenToolboxRequested()
+            } else {
+                onOpenHub()
+            }
+        case .pinnedFlow:
+            dispatch(.outsideClicked)
+            if let onRunPrimaryFlowRequested {
+                onRunPrimaryFlowRequested()
+            } else {
+                onOpenHub()
+            }
+        }
+    }
+
+    /// Context menu entries shown when right-clicking non-card Weave Island chrome (`ADR-024`).
+    @JadeMenuBuilder
+    func islandShellContextMenuEntries() -> [JadeMenuEntry] {
+        JadeMenuEntry.item(
+            text("settings.island.surface.obsidianGlass"),
+            icon: .overlayLayers,
+            selected: surfaceStyle == .obsidianGlass
+        ) { [weak self] in
+            self?.mutateIslandPreferences { $0.surfaceStyle = .obsidianGlass }
+        }
+        JadeMenuEntry.item(
+            text("settings.island.surface.pureObsidian"),
+            icon: .weaveIsland,
+            selected: surfaceStyle == .pureObsidian
+        ) { [weak self] in
+            self?.mutateIslandPreferences { $0.surfaceStyle = .pureObsidian }
+        }
+        JadeMenuEntry.item(
+            text("settings.island.surface.celadonLustre"),
+            icon: .jadeMaterial,
+            selected: surfaceStyle == .celadonLustre
+        ) { [weak self] in
+            self?.mutateIslandPreferences { $0.surfaceStyle = .celadonLustre }
+        }
+        JadeMenuEntry.divider(id: "island.shell.ctx.1")
+        JadeMenuEntry.item(
+            text("island.action.mist"),
+            icon: .mistVeil,
+            selected: mistEnabled
+        ) { [weak self] in
+            self?.triggerShortcut(.toggleMist)
+        }
+        JadeMenuEntry.item(
+            text("settings.island.hideInCapture"),
+            icon: .eyeSlash,
+            selected: islandPreferences.hideInScreenCaptureAndSharing
+        ) { [weak self] in
+            self?.mutateIslandPreferences { $0.hideInScreenCaptureAndSharing.toggle() }
+        }
+        JadeMenuEntry.divider(id: "island.shell.ctx.2")
+        JadeMenuEntry.item(
+            text("settings.island.openSettings"),
+            icon: .settings
+        ) { [weak self] in
+            guard let self else { return }
+            self.dispatch(.outsideClicked)
+            if let onOpenIslandSettings = self.onOpenIslandSettings {
+                onOpenIslandSettings()
+            } else {
+                self.onOpenSettings()
+            }
+        }
+    }
+
+    private func mutateIslandPreferences(_ transform: @escaping (inout IslandPreferences) -> Void) {
+        if let onQuickUpdateIslandPreferences {
+            onQuickUpdateIslandPreferences(transform)
+        } else {
+            var next = islandPreferences
+            transform(&next)
+            applyIslandPreferences(next)
+        }
     }
 
     @discardableResult
@@ -349,7 +524,7 @@ final class IslandStageHost {
             showClipboardPanel()
         case .pasteQueueNext:
             break
-        case .captureRegion:
+        case .captureRegion, .captureRepeatLast, .captureFullscreen, .captureDelayed, .captureScrolling, .captureQuickRecord:
             dispatch(.outsideClicked)
         case .toggleMist:
             let next = !mistEnabled
@@ -367,16 +542,439 @@ final class IslandStageHost {
         focusToken &+= 1
     }
 
-    /// Applies persisted Golden Weft & dormant rim preferences (`ADR-021`, `CLP-12`/`CLP-13`).
+    /// Applies persisted Weave Island 2.0, Golden Weft & dormant rim preferences (`ADR-021`, `ADR-024`, `CLP-12`/`CLP-13`).
     func applyGoldRimSettings(_ settings: UserSettings) {
-        goldRimStyle = settings.islandGoldRimStyle
-        weftHoverEnabled = settings.weftHoverEnabled
+        applyAppearanceSettings(settings.appearance)
+        applyIslandPreferences(settings.island)
+    }
+
+    func applyIslandPreferences(_ preferences: IslandPreferences) {
+        let next = preferences.sanitized()
+        let previous = islandPreferences
+        let previousLive = hasLiveDormantWings
+        islandPreferences = next
+        surfaceStyle = next.surfaceStyle
+        goldRimStyle = next.rimStyle
+        weftHoverEnabled = next.hoverAction == .revealWeft
+        detachedCapsulePosition = next.detachedPosition
+
+        syncPanelSharingType(hidden: next.hideInScreenCaptureAndSharing)
+
+        if !next.cursorSpecularEnabled && motion.cursorSpecularX != nil {
+            motion.cursorSpecularX = nil
+        }
+
+        if !next.enabledCompartments.contains(context.activeCompartment) {
+            context.activeCompartment = next.defaultCompartment
+        }
+
         if goldRimStyle == .hidden {
             pendingGoldRimPulse = false
         } else if liveMonitoringEnabled && goldRimStyle == .ambientFlow {
             refreshFullScreenStateIfStale(force: true)
         }
+
+        let layoutChanged = previous.sizePreset != next.sizePreset
+            || previous.detachedStyle != next.detachedStyle
+            || previous.detachedPosition != next.detachedPosition
+            || previous.displayPolicy != next.displayPolicy
+            || previous.sneakPeekStyle != next.sneakPeekStyle
+            || previous.widgetPlacements != next.widgetPlacements
+            || previousLive != hasLiveDormantWings
+
+        if let activePluginID = context.activePluginCompartmentID,
+           !activePluginCompartmentDescriptors.contains(where: { $0.id == activePluginID }) {
+            context.activePluginCompartmentID = nil
+        }
+
+        if previous.widgetPlacements != next.widgetPlacements || previous.showsDormantLiveWings != next.showsDormantLiveWings {
+            // Invalidate cached snapshots whose Bento size or placement changed so collapsed edits never show stale node trees on next expand.
+            let prevByID = Dictionary(uniqueKeysWithValues: previous.widgetPlacements.map { ($0.widgetID, $0) })
+            for item in next.widgetPlacements {
+                if prevByID[item.widgetID]?.size != item.size || prevByID[item.widgetID]?.enabled != item.enabled {
+                    islandWidgetSnapshots.removeValue(forKey: snapshotKey(widgetID: item.widgetID, isCompartment: false))
+                }
+            }
+            if context.state == .expanded || livePreviewMode == .expanded {
+                refreshActiveIslandWidgetSnapshots()
+            }
+            refreshIslandLiveWings()
+        }
+
+        if livePreviewMode != .off {
+            applyLivePreviewPresentation(livePreviewMode, animate: true)
+        } else if layoutChanged {
+            recomputeLayout(for: activeScreen(), animation: IslandMotion.compartmentSwitch(
+                reduceMotion: reduceMotion,
+                rhythm: appearance.motionRhythm,
+                style: next.motionStyle
+            ))
+        }
+
+        syncFullScreenVisibility()
         syncGoldRimAmbientState()
+    }
+
+    func applyAppearanceSettings(_ preferences: AppearancePreferences) {
+        let layoutAffectingChange = detachedCapsulePosition != preferences.detachedCapsulePosition
+            || appearance.cornerSoftness != preferences.cornerSoftness
+        appearance = preferences
+        detachedCapsulePosition = preferences.detachedCapsulePosition
+        if islandPreferences.detachedPosition != preferences.detachedCapsulePosition {
+            islandPreferences.detachedPosition = preferences.detachedCapsulePosition
+        }
+        if layoutAffectingChange {
+            recomputeLayout(for: activeScreen(), animation: nil)
+        }
+    }
+
+    func setSurfaceStyle(_ style: IslandSurfaceStyle) {
+        guard surfaceStyle != style else { return }
+        surfaceStyle = style
+        islandPreferences.surfaceStyle = style
+    }
+
+    /// Locks or releases the real top-edge `IslandPanel` for WYSIWYG live preview in Settings → Weave Island (`ADR-024`).
+    /// Never takes keyboard focus away from the Settings window (`holdsKey = false`).
+    func setLivePreviewMode(_ mode: IslandLivePreviewMode) {
+        guard livePreviewMode != mode else { return }
+        livePreviewMode = mode
+        if mode == .off {
+            previewTaskBeamTask?.cancel()
+            previewTaskBeamTask = nil
+            previewTaskBeamActive = false
+            if latestResultPreview?.assetUUID == nil && latestResultPreview?.summary == text("settings.island.preview.sampleResult") {
+                latestResultPreview = nil
+            }
+            if context.state != .dormant {
+                dispatch(.escapePressed)
+            } else {
+                recomputeLayout(for: activeScreen(), animation: IslandMotion.collapse(
+                    reduceMotion: reduceMotion,
+                    rhythm: appearance.motionRhythm,
+                    style: islandPreferences.motionStyle
+                ))
+            }
+            syncFullScreenVisibility()
+            syncGoldRimAmbientState()
+            return
+        }
+
+        if isWeftVisible {
+            onWeftDismissRequested?()
+        }
+        applyLivePreviewPresentation(mode, animate: true)
+    }
+
+    /// Triggers a live 120 Hz Metal jade ripple directly on the top-edge island from Settings preview controls.
+    func previewTriggerRipple() {
+        if livePreviewMode == .off {
+            setLivePreviewMode(.compact)
+        }
+        if JadeRippleSpec.isEnabled(reduceMotion: reduceMotion) {
+            motion.rippleToken &+= 1
+        }
+        performHaptic(.confirmation)
+    }
+
+    /// Triggers a live return-flight thumbnail & Liquid Swallow impulse into the top-edge island from Settings.
+    func previewTriggerReturnFlight() {
+        if livePreviewMode != .off && livePreviewMode != .sneakPeek {
+            setLivePreviewMode(.sneakPeek)
+        }
+        let screenFrame = layout.screenFrame
+        let source = CGPoint(x: screenFrame.midX, y: screenFrame.midY + 40)
+        let target = CGPoint(x: layout.islandScreenRect.midX, y: layout.islandScreenRect.minY + 4)
+        let optics = IslandAccentOptics.resolve(for: accentMaterial)
+        if liveMonitoringEnabled {
+            flightController.present(
+                from: source,
+                to: target,
+                screenFrame: screenFrame,
+                sourceScreenID: currentDisplayID,
+                islandScreenID: currentDisplayID,
+                reduceMotion: reduceMotion,
+                thumbnail: nil,
+                kind: .image,
+                accentColor: optics.body,
+                accentHighlight: optics.crown,
+                onNearArrival: { [weak self] in
+                    self?.triggerSwallowReceptiveDip()
+                },
+                onArrived: { [weak self] in
+                    self?.triggerSwallowSettle()
+                    if let self, JadeRippleSpec.isEnabled(reduceMotion: self.reduceMotion) {
+                        self.motion.rippleToken &+= 1
+                    }
+                }
+            )
+        }
+        performHaptic(.confirmation)
+    }
+
+    /// Triggers a 3.6 s live preview of the GPU `JadeBorderBeam` contour light and macOS 26
+    /// `GlassEffectContainer` satellite pearl directly on the top-edge island (`ADR-024` Phase 3).
+    /// Uses a cancellable Swift `Task` with generation token (`MOT-03` compliant, zero `Timer`).
+    func previewTriggerTaskBeam() {
+        if livePreviewMode == .off || livePreviewMode == .expanded || livePreviewMode == .dropDock {
+            setLivePreviewMode(.compact)
+        }
+        previewTaskBeamTask?.cancel()
+        previewTaskBeamGeneration &+= 1
+        let token = previewTaskBeamGeneration
+        previewTaskBeamActive = true
+        syncSatelliteHitRect()
+        performHaptic(.confirmation)
+        previewTaskBeamTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3.6))
+            guard let self, self.previewTaskBeamGeneration == token else { return }
+            self.previewTaskBeamActive = false
+            self.previewTaskBeamTask = nil
+            self.syncSatelliteHitRect()
+        }
+    }
+
+    /// Active status badge shown inside the macOS 26 Liquid Glass satellite orb (`ADR-024` Phase 3).
+    /// Priority: running tasks > active paste queue > Mist Shield (gated by `showsDormantLiveWings` when dormant).
+    var activeSatelliteBadge: IslandSatelliteBadgeModel? {
+        if isWeftVisible || context.isDragMagnetActive || context.state == .expanded || context.state == .error {
+            return nil
+        }
+        if context.state == .dormant && !islandPreferences.showsDormantLiveWings && !previewTaskBeamActive {
+            return nil
+        }
+        if context.activeTasks > 0 {
+            return .activeTask(count: context.activeTasks)
+        }
+        if previewTaskBeamActive {
+            return .activeTask(count: 1)
+        }
+        if pasteQueueActive && pasteQueueCount > 0 {
+            return .pasteQueue(count: pasteQueueCount)
+        }
+        if mistEnabled && context.state != .dormant {
+            return .mistActive
+        }
+        if !mistEnabled, let wing = activeWidgetLiveWing {
+            let badgeText = wing.badgeCount.flatMap { $0 > 0 ? "\($0)" : nil }
+            return .widget(
+                widgetID: wing.widgetID,
+                iconName: wing.iconName,
+                badgeText: badgeText,
+                isUrgent: wing.priority >= 20
+            )
+        }
+        return nil
+    }
+
+    /// Canvas-local bounds of the trailing satellite pearl when visible, else `nil`.
+    var activeSatelliteCanvasRect: CGRect? {
+        layout.satelliteOrbRect(
+            hasBadge: activeSatelliteBadge != nil,
+            isDragMagnetActive: context.isDragMagnetActive
+        )
+    }
+
+    /// Whether the GPU CoreAnimation `JadeBorderBeam` contour light should actively orbit the island rim.
+    var showsJadeBorderBeam: Bool {
+        guard (context.activeTasks > 0 || previewTaskBeamActive),
+              !isWeftVisible,
+              !isScreenAsleep,
+              !isSessionInactive,
+              !isPanelOccluded else {
+            return false
+        }
+        return true
+    }
+
+    /// Handles a tap on the trailing Liquid Glass satellite pearl by expanding straight into the matching compartment.
+    func handleSatelliteTap() {
+        guard let badge = activeSatelliteBadge else { return }
+        performHaptic(.confirmation)
+        switch badge {
+        case .activeTask:
+            dispatch(.compartmentSelected(.activity))
+        case .pasteQueue:
+            dispatch(.compartmentSelected(.shelf))
+        case .mistActive:
+            dispatch(.compartmentSelected(.hub))
+        case .widget(let widgetID, _, _, _):
+            if activePluginCompartmentDescriptors.contains(where: { $0.id == widgetID }) {
+                selectPluginCompartment(widgetID)
+            } else {
+                dispatch(.compartmentSelected(.hub))
+                refreshActiveIslandWidgetSnapshots()
+            }
+        }
+    }
+
+    private func syncSatelliteHitRect() {
+        panel?.satelliteHitCanvasRect = activeSatelliteCanvasRect ?? .zero
+        updatePanelMousePassthrough(pointer: latestPointerLocation)
+    }
+
+    private func applyLivePreviewPresentation(_ mode: IslandLivePreviewMode, animate: Bool) {
+        hoverWakeTimer?.invalidate()
+        hoverWakeTimer = nil
+        completionHoldTimer?.invalidate()
+        completionHoldTimer = nil
+
+        var nextContext = context
+        nextContext.holdsKey = false
+        nextContext.isDragMagnetActive = false
+        nextContext.isDropHovered = false
+        nextContext.hoveredDropZone = nil
+        nextContext.errorMessage = nil
+
+        switch mode {
+        case .off:
+            return
+        case .dormantRim:
+            nextContext.state = .dormant
+        case .compact:
+            nextContext.state = .compact
+        case .expanded:
+            nextContext.state = .expanded
+            nextContext.activeCompartment = islandPreferences.defaultCompartment
+        case .dropDock:
+            nextContext.state = .awake
+            nextContext.isDragMagnetActive = true
+        case .sneakPeek:
+            nextContext.state = .result
+            nextContext.resultPresentation = islandPreferences.sneakPeekStyle == .inlineWings
+                ? .inlineWings
+                : .sneakPeekSlim
+            if latestResultPreview == nil {
+                latestResultPreview = IslandResultPreview(
+                    assetUUID: nil,
+                    kind: .image,
+                    summary: text("settings.island.preview.sampleResult"),
+                    isPinned: false,
+                    destination: .desk
+                )
+            }
+        }
+
+        let screen = activeScreen()
+        let nextLayout = Self.resolveLayout(
+            state: nextContext.state,
+            screen: screen,
+            isDragMagnetActive: nextContext.isDragMagnetActive,
+            hasLiveDormantWings: liveDormantWingsActive(for: nextContext),
+            hasFlowDropSlots: !pinnedDropFlows.isEmpty,
+            detachedPosition: islandPreferences.detachedPosition,
+            expandedContent: expandedContentMetrics(for: nextContext),
+            resultPresentation: nextContext.resultPresentation,
+            cornerSoftness: appearance.cornerSoftness,
+            sizePreset: islandPreferences.sizePreset,
+            detachedStyle: islandPreferences.detachedStyle
+        )
+        let anim = animate ? transitionAnimation(from: context.state, to: nextContext.state, isSameStateResize: true) : nil
+        if let anim {
+            withAnimation(anim) {
+                context = nextContext
+                layout = nextLayout
+                motion.pullDeltaY = 0
+                motion.pullWidthDelta = 0
+            }
+        } else {
+            context = nextContext
+            layout = nextLayout
+            motion.pullDeltaY = 0
+            motion.pullWidthDelta = 0
+        }
+        applyResolvedLayoutToPanel(nextLayout, screen: screen)
+        panel?.alphaValue = 1
+        panel?.releaseKeyboard()
+        if liveMonitoringEnabled {
+            panel?.orderFrontRegardless()
+        }
+        syncGoldRimAmbientState()
+        if mode == .expanded {
+            refreshActiveIslandWidgetSnapshots()
+        }
+        if mode == .dormantRim {
+            goldRimPulseToken &+= 1
+        }
+    }
+
+    private func syncFullScreenVisibility() {
+        guard let panel else { return }
+        let shouldHide = liveMonitoringEnabled
+            && livePreviewMode == .off
+            && isFrontmostFullScreen
+            && islandPreferences.fullScreenPolicy == .hideCompletely
+            && context.state == .dormant
+        let targetAlpha: CGFloat = shouldHide ? 0 : 1
+        if abs(panel.alphaValue - targetAlpha) > 0.01 {
+            panel.alphaValue = targetAlpha
+        }
+    }
+
+    /// Synchronizes `NSWindow.sharingType` for screen-capture stealth (`ADR-024`).
+    /// On macOS 26/27 AppKit treats `sharingType = .none` as a one-way latch on an existing `NSWindow`
+    /// (writing `.readOnly` back is silently ignored). When restoring capture visibility, transparently
+    /// rebuild the `IslandPanel` host and replace the old panel without flicker.
+    private func syncPanelSharingType(hidden: Bool) {
+        guard let existingPanel = panel else { return }
+        let targetSharing: NSWindow.SharingType = hidden ? .none : .readOnly
+        guard existingPanel.sharingType != targetSharing else { return }
+        existingPanel.sharingType = targetSharing
+        guard existingPanel.sharingType != targetSharing, !hidden else { return }
+
+        let rebuilt = IslandPanel(frame: layout.panelFrame)
+        let freshContainer = IslandHostContainerView(
+            rootView: AnyView(IslandStageView(host: self)),
+            callbacks: panelCallbacks
+        )
+        rebuilt.contentView = freshContainer
+        rebuilt.setFrame(layout.panelFrame, display: false)
+        rebuilt.ignoresMouseEvents = existingPanel.ignoresMouseEvents
+        rebuilt.holdsKey = existingPanel.holdsKey
+        rebuilt.alphaValue = existingPanel.alphaValue
+        rebuilt.activeHitCanvasRect = existingPanel.activeHitCanvasRect
+        rebuilt.satelliteHitCanvasRect = existingPanel.satelliteHitCanvasRect
+        rebuilt.activeHitEarRadius = existingPanel.activeHitEarRadius
+        rebuilt.activeHitBottomPadding = existingPanel.activeHitBottomPadding
+        rebuilt.horizontalScrollExclusionCanvasRect = existingPanel.horizontalScrollExclusionCanvasRect
+        rebuilt.sharingType = .readOnly
+        let shouldRestoreKey = existingPanel.isKeyWindow && rebuilt.holdsKey
+        rebuilt.orderFrontRegardless()
+
+        existingPanel.holdsKey = false
+        self.panel = rebuilt
+        self.containerView = freshContainer
+        if shouldRestoreKey {
+            rebuilt.makeKeyAndOrderFront(nil)
+        } else {
+            existingPanel.releaseKeyboard()
+        }
+        existingPanel.orderOut(nil)
+        existingPanel.contentView = nil
+        if liveMonitoringEnabled {
+            installPanelOcclusionObserver(for: rebuilt)
+        }
+    }
+
+    private func installPanelOcclusionObserver(for panel: IslandPanel) {
+        if let panelOcclusionObserver {
+            NotificationCenter.default.removeObserver(panelOcclusionObserver)
+            self.panelOcclusionObserver = nil
+        }
+        panelOcclusionObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self, weak panel] _ in
+            MainActor.assumeIsolated {
+                guard let self, let panel else { return }
+                let occluded = !panel.isVisible || !panel.occlusionState.contains(.visible)
+                if self.isPanelOccluded != occluded {
+                    self.isPanelOccluded = occluded
+                    self.syncGoldRimAmbientState()
+                }
+            }
+        }
     }
 
     func setWeftVisible(_ visible: Bool) {
@@ -389,7 +987,7 @@ final class IslandStageHost {
             hoverWakeTimer?.invalidate()
             hoverWakeTimer = nil
         }
-        if !visible && context.state == .awake && !context.isDragMagnetActive {
+        if !visible && context.state == .awake && !context.isDragMagnetActive && !isVerticalGestureActive {
             dispatch(.pointerLeft)
         }
         if previousLive != hasLiveDormantWings && context.state == .dormant {
@@ -432,7 +1030,7 @@ final class IslandStageHost {
         if previousFullScreen != isFrontmostFullScreen {
             syncGoldRimAmbientState()
         }
-        if isFrontmostFullScreen {
+        if isFrontmostFullScreen && islandPreferences.fullScreenPolicy != .keepActive {
             return
         }
         goldRimPulseToken &+= 1
@@ -443,6 +1041,7 @@ final class IslandStageHost {
         guard force || (now - lastFullScreenCheckUptime) >= 1.0 else { return }
         lastFullScreenCheckUptime = now
         isFrontmostFullScreen = WeaveWeftFullScreenDetector.isFrontmostAppFullScreen(on: screen ?? activeScreen())
+        syncFullScreenVisibility()
     }
 
     private func syncGoldRimAmbientState() {
@@ -457,6 +1056,7 @@ final class IslandStageHost {
                 self?.triggerGoldRimPulse()
             }
         }
+        let allowInFullScreen = islandPreferences.fullScreenPolicy == .keepActive || livePreviewMode == .dormantRim
         let shouldRunAmbient = liveMonitoringEnabled
             && goldRimStyle == .ambientFlow
             && context.state == .dormant
@@ -465,7 +1065,7 @@ final class IslandStageHost {
             && !isScreenAsleep
             && !isSessionInactive
             && !isPanelOccluded
-            && !isFrontmostFullScreen
+            && (!isFrontmostFullScreen || allowInFullScreen)
             && !ProcessInfo.processInfo.isLowPowerModeEnabled
 
         if goldRimAmbientActive != shouldRunAmbient {
@@ -480,18 +1080,25 @@ final class IslandStageHost {
 
     func openSettingsFromIsland() {
         dispatch(.outsideClicked)
-        onOpenSettings()
+        if let onOpenIslandSettings {
+            onOpenIslandSettings()
+        } else {
+            onOpenSettings()
+        }
     }
 
     var hasLiveDormantWings: Bool {
-        (context.activeTasks > 0 || pasteQueueActive || mistEnabled) && !isWeftVisible
+        liveDormantWingsActive(for: context)
+    }
+
+    private func liveDormantWingsActive(for targetContext: IslandContext) -> Bool {
+        islandPreferences.showsDormantLiveWings
+            && (targetContext.activeTasks > 0 || pasteQueueActive || mistEnabled || activeWidgetLiveWing != nil)
+            && !isWeftVisible
     }
 
     var availableCompartments: [IslandCompartment] {
-        if context.activeTasks > 0 || pasteQueueActive || !activeTaskModels.isEmpty {
-            return [.hub, .shelf, .activity]
-        }
-        return [.hub, .shelf, .activity]
+        islandPreferences.enabledCompartments
     }
 
     var shouldShowActivityBadge: Bool {
@@ -502,24 +1109,248 @@ final class IslandStageHost {
         accentMaterial = material
     }
 
+    /// Pure Weave Desk items filtered by the active Shelf kind pill (`ADR-025`).
+    var filteredDeskShelfItems: [IslandShelfItem] {
+        recentShelfItems.filter { shelfKindFilter.matches($0.kind) }
+    }
+
+    /// Enabled Hub Bento widget placements whose contributing plugins are currently active (`ADR-025`).
+    var activeHubWidgets: [IslandWidgetPlacementConfig] {
+        let descriptorByID = Dictionary(uniqueKeysWithValues: registeredIslandWidgets.map { ($0.id, $0) })
+        return islandPreferences.widgetPlacements.compactMap { placement -> IslandWidgetPlacementConfig? in
+            guard placement.enabled, placement.showInHub,
+                  let desc = descriptorByID[placement.widgetID],
+                  desc.placement.allowsHubGrid else {
+                return nil
+            }
+            var clamped = placement
+            if !desc.supportedSizes.contains(clamped.size) {
+                clamped.size = desc.defaultSize
+            }
+            return clamped
+        }
+    }
+
+    /// Active dedicated top-wing plugin compartment descriptors (capped at 4 to keep top notch wings airy).
+    var activePluginCompartmentDescriptors: [IslandWidgetDescriptor] {
+        let descriptorByID = Dictionary(uniqueKeysWithValues: registeredIslandWidgets.map { ($0.id, $0) })
+        var ordered: [IslandWidgetDescriptor] = []
+        for placement in islandPreferences.widgetPlacements where placement.enabled && placement.showAsCompartment {
+            guard let desc = descriptorByID[placement.widgetID],
+                  desc.placement.allowsDedicatedCompartment else { continue }
+            ordered.append(desc)
+            if ordered.count >= 4 { break }
+        }
+        return ordered
+    }
+
+    /// Deterministic Bento grid layout for currently enabled Hub widgets, bounded to the active screen's elastic ceiling.
+    var hubBentoSolution: IslandBentoGridSolution {
+        let screenMaxWidth: Double = {
+            if let screen = activeScreen() {
+                return Double(min(IslandLayoutEngine.maxElasticBodyWidth, floor(screen.frame.width * 0.56)))
+            }
+            return Double(IslandLayoutEngine.maxElasticBodyWidth)
+        }()
+        return IslandBentoGridSolver.solve(widgets: activeHubWidgets, maxCanvasWidth: screenMaxWidth)
+    }
+
+    func descriptor(forWidgetID id: String) -> IslandWidgetDescriptor? {
+        registeredIslandWidgets.first { $0.id == id }
+    }
+
+    func setShelfKindFilter(_ filter: IslandShelfKindFilter) {
+        guard shelfKindFilter != filter else { return }
+        shelfKindFilter = filter
+        if context.state == .expanded && context.activePluginCompartmentID == nil && context.activeCompartment == .shelf && queryText.isEmpty {
+            recomputeLayout(
+                for: activeScreen(),
+                animation: IslandMotion.compartmentSwitch(
+                    reduceMotion: reduceMotion,
+                    rhythm: appearance.motionRhythm,
+                    style: islandPreferences.motionStyle
+                )
+            )
+        }
+    }
+
+    func updateRegisteredIslandWidgets(_ descriptors: [IslandWidgetDescriptor]) {
+        guard registeredIslandWidgets != descriptors else { return }
+        registeredIslandWidgets = descriptors
+        let validIDs = Set(descriptors.map(\.id))
+        islandWidgetSnapshots = islandWidgetSnapshots.filter { key, _ in
+            validIDs.contains(where: { key.hasPrefix($0 + "::") })
+        }
+        if let activeID = context.activePluginCompartmentID,
+           !activePluginCompartmentDescriptors.contains(where: { $0.id == activeID }) {
+            context.activePluginCompartmentID = nil
+        }
+        if context.state == .expanded {
+            recomputeLayout(
+                for: activeScreen(),
+                animation: IslandMotion.compartmentSwitch(
+                    reduceMotion: reduceMotion,
+                    rhythm: appearance.motionRhythm,
+                    style: islandPreferences.motionStyle
+                )
+            )
+            refreshActiveIslandWidgetSnapshots()
+        }
+    }
+
+    func snapshotKey(widgetID: String, isCompartment: Bool) -> String {
+        "\(widgetID)::\(isCompartment ? "compartment" : "hub")"
+    }
+
+    func widgetSnapshot(widgetID: String, isCompartment: Bool) -> JadeDeclarativeViewSnapshot? {
+        islandWidgetSnapshots[snapshotKey(widgetID: widgetID, isCompartment: isCompartment)]
+    }
+
+    func refreshActiveIslandWidgetSnapshots() {
+        Task { @MainActor [weak self] in
+            await self?.refreshActiveIslandWidgetSnapshotsNow()
+        }
+    }
+
+    func refreshActiveIslandWidgetSnapshotsNow() async {
+        guard let renderer = onRenderIslandWidget else { return }
+        if let activePluginID = context.activePluginCompartmentID,
+           let desc = descriptor(forWidgetID: activePluginID) {
+            let key = snapshotKey(widgetID: desc.id, isCompartment: true)
+            let size = islandPreferences.widgetPlacements.first(where: { $0.widgetID == desc.id })?.size ?? desc.defaultSize
+            if let snapshot = await renderer(desc.pluginID, desc.id, size, true) {
+                islandWidgetSnapshots[key] = snapshot
+            }
+            return
+        }
+        if context.activeCompartment == .hub {
+            for placement in activeHubWidgets {
+                let key = snapshotKey(widgetID: placement.widgetID, isCompartment: false)
+                if let snapshot = await renderer(placement.pluginID, placement.widgetID, placement.size, false) {
+                    islandWidgetSnapshots[key] = snapshot
+                }
+            }
+        }
+    }
+
+    func refreshIslandLiveWings() {
+        Task { @MainActor [weak self] in
+            await self?.refreshIslandLiveWingsNow()
+        }
+    }
+
+    /// Event-driven dormant live-wing & satellite status refresh (`ADR-025` Step 3, zero background timers).
+    func refreshIslandLiveWingsNow() async {
+        let previousLive = hasLiveDormantWings
+        let previousWing = activeWidgetLiveWing
+        guard !mistEnabled,
+              islandPreferences.showsDormantLiveWings,
+              let fetcher = onFetchIslandLiveWingSnapshots else {
+            activeWidgetLiveWing = nil
+            if (previousLive != hasLiveDormantWings || previousWing != nil) && context.state == .dormant {
+                recomputeLayout(for: activeScreen(), animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion))
+            } else {
+                syncSatelliteHitRect()
+            }
+            return
+        }
+
+        let enabledWidgetIDs = Set(
+            islandPreferences.widgetPlacements
+                .filter { $0.enabled && ($0.showInHub || $0.showAsCompartment) }
+                .map(\.widgetID)
+        )
+        let snapshots = await fetcher()
+        let winner = snapshots
+            .filter { enabledWidgetIDs.contains($0.widgetID) }
+            .sorted { lhs, rhs in
+                if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
+                return lhs.widgetID < rhs.widgetID
+            }
+            .first
+
+        activeWidgetLiveWing = winner
+        if (previousLive != hasLiveDormantWings || previousWing != winner) && context.state == .dormant {
+            recomputeLayout(for: activeScreen(), animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion))
+        } else {
+            syncSatelliteHitRect()
+        }
+    }
+
+    func dispatchIslandWidgetAction(
+        _ event: JadeDeclarativeActionEvent,
+        widgetID: String,
+        size: IslandWidgetSize,
+        isCompartment: Bool
+    ) {
+        guard let handler = onHandleIslandWidgetAction else { return }
+        let key = snapshotKey(widgetID: widgetID, isCompartment: isCompartment)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let updated = await handler(event, widgetID, size, isCompartment) {
+                self.islandWidgetSnapshots[key] = updated
+            }
+            await self.refreshIslandLiveWingsNow()
+        }
+    }
+
     func selectCompartment(_ compartment: IslandCompartment) {
-        guard context.activeCompartment != compartment || context.state != .expanded else { return }
+        let target = availableCompartments.contains(compartment) ? compartment : islandPreferences.defaultCompartment
+        guard context.activePluginCompartmentID != nil || context.activeCompartment != target || context.state != .expanded else { return }
         if !queryText.isEmpty {
             queryText = ""
             searchHits = []
             searchSelection = 0
         }
-        dispatch(.compartmentSelected(compartment))
+        dispatch(.compartmentSelected(target))
+        if target == .hub {
+            refreshActiveIslandWidgetSnapshots()
+        }
+    }
+
+    func selectPluginCompartment(_ widgetID: String) {
+        let plugins = activePluginCompartmentDescriptors
+        guard let targetIdx = plugins.firstIndex(where: { $0.id == widgetID }) else { return }
+        guard context.activePluginCompartmentID != widgetID || context.state != .expanded else { return }
+        let direction: Int = {
+            if let currentID = context.activePluginCompartmentID,
+               let currentIdx = plugins.firstIndex(where: { $0.id == currentID }) {
+                return targetIdx >= currentIdx ? 1 : -1
+            }
+            return 1
+        }()
+        if !queryText.isEmpty {
+            queryText = ""
+            searchHits = []
+            searchSelection = 0
+        }
+        dispatch(.pluginCompartmentSelected(widgetID: widgetID, direction: direction))
+        refreshActiveIslandWidgetSnapshots()
     }
 
     func stepCompartment(delta: Int) {
         guard context.state == .expanded else { return }
-        let list = IslandCompartment.allCases
-        guard let currentIndex = list.firstIndex(of: context.activeCompartment) else { return }
-        let nextIndex = min(max(currentIndex + delta, 0), list.count - 1)
+        enum TabSlot: Equatable {
+            case builtIn(IslandCompartment)
+            case plugin(String)
+        }
+        let allTabs: [TabSlot] = availableCompartments.map { .builtIn($0) }
+            + activePluginCompartmentDescriptors.map { .plugin($0.id) }
+        let current: TabSlot = if let activePluginID = context.activePluginCompartmentID {
+            .plugin(activePluginID)
+        } else {
+            .builtIn(context.activeCompartment)
+        }
+        guard let currentIndex = allTabs.firstIndex(of: current) else { return }
+        let nextIndex = min(max(currentIndex + delta, 0), allTabs.count - 1)
         guard nextIndex != currentIndex else { return }
-        haptics.perform(.alignment, reduceMotion: reduceMotion)
-        selectCompartment(list[nextIndex])
+        performHaptic(.alignment)
+        switch allTabs[nextIndex] {
+        case .builtIn(let compartment):
+            selectCompartment(compartment)
+        case .plugin(let widgetID):
+            selectPluginCompartment(widgetID)
+        }
     }
 
     func collapseForExternalStage() {
@@ -597,10 +1428,15 @@ final class IslandStageHost {
 
     func updateTasks(_ models: [TaskProgressDisplayModel]) {
         let previousLive = hasLiveDormantWings
+        let previousCount = activeTaskModels.count
         activeTaskModels = models
         context.activeTasks = models.filter { !$0.state.isTerminal }.count
         if previousLive != hasLiveDormantWings && context.state == .dormant {
-            recomputeLayout(for: activeScreen(), animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion))
+            recomputeLayout(for: activeScreen(), animation: IslandMotion.peek(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm))
+        } else if previousCount != models.count && context.state == .expanded && context.activeCompartment == .activity && queryText.isEmpty {
+            recomputeLayout(for: activeScreen(), animation: IslandMotion.compartmentSwitch(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm))
+        } else {
+            syncSatelliteHitRect()
         }
     }
 
@@ -611,6 +1447,8 @@ final class IslandStageHost {
         pasteQueueMode = mode
         if previousLive != hasLiveDormantWings && context.state == .dormant {
             recomputeLayout(for: activeScreen(), animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion))
+        } else {
+            syncSatelliteHitRect()
         }
     }
 
@@ -685,9 +1523,22 @@ final class IslandStageHost {
         guard mistEnabled != enabled else { return }
         let previousLive = hasLiveDormantWings
         mistEnabled = enabled
+        if enabled && !queryText.isEmpty {
+            queryText = ""
+            searchHits = []
+            searchSelection = 0
+        }
         refreshSearchHits()
+        if enabled {
+            activeWidgetLiveWing = nil
+        }
         if previousLive != hasLiveDormantWings && context.state == .dormant {
             recomputeLayout(for: activeScreen(), animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion))
+        } else {
+            syncSatelliteHitRect()
+        }
+        if !enabled {
+            refreshIslandLiveWings()
         }
     }
 
@@ -697,6 +1548,8 @@ final class IslandStageHost {
         context.activeTasks = max(0, count)
         if previousLive != hasLiveDormantWings && context.state == .dormant {
             recomputeLayout(for: activeScreen(), animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion))
+        } else {
+            syncSatelliteHitRect()
         }
     }
 
@@ -730,19 +1583,46 @@ final class IslandStageHost {
             destination: destination
         )
         latestResultThumbnail = thumbnail
-        if let sourcePoint {
+        if let sourcePoint, islandPreferences.returnFlightEnabled {
             let screenFrame = layout.screenFrame
             let targetPoint = CGPoint(x: layout.islandScreenRect.midX, y: layout.islandScreenRect.minY + 4)
+            let optics = IslandAccentOptics.resolve(for: accentMaterial)
             flightController.present(
                 from: sourcePoint,
                 to: targetPoint,
                 screenFrame: screenFrame,
                 sourceScreenID: sourceScreenID,
                 islandScreenID: currentDisplayID,
-                reduceMotion: reduceMotion
+                reduceMotion: reduceMotion,
+                thumbnail: mistEnabled ? nil : thumbnail,
+                kind: kind,
+                accentColor: optics.body,
+                accentHighlight: optics.crown,
+                onNearArrival: { [weak self] in
+                    self?.triggerSwallowReceptiveDip()
+                },
+                onArrived: { [weak self] in
+                    self?.triggerSwallowSettle()
+                }
             )
         }
+        if islandPreferences.sneakPeekStyle == .off {
+            triggerGoldRimPulse()
+            if islandPreferences.jadeRippleEnabled && JadeRippleSpec.isEnabled(reduceMotion: reduceMotion) {
+                motion.rippleToken &+= 1
+            }
+            performHaptic(.confirmation)
+            return
+        }
         dispatch(.deliberateCollect(summary: summary))
+        if islandPreferences.sneakPeekStyle == .inlineWings && context.state == .result {
+            context.resultPresentation = .inlineWings
+            recomputeLayout(for: activeScreen(), animation: IslandMotion.peek(
+                reduceMotion: reduceMotion,
+                rhythm: appearance.motionRhythm,
+                style: islandPreferences.motionStyle
+            ))
+        }
     }
 
     func submitWingClaim(_ claim: IslandWingClaim) {
@@ -775,11 +1655,25 @@ final class IslandStageHost {
         clipboardCount: Int,
         deskCount: Int
     ) {
-        recentShelfItems = Array(items.prefix(8))
+        let wasEmpty = recentShelfItems.isEmpty
+        recentShelfItems = Array(items.prefix(16))
         shelfThumbnails = thumbnails
         shelfSourceIcons = sourceIcons
         clipboardTotalCount = max(0, clipboardCount)
         deskTotalCount = max(0, deskCount)
+        if wasEmpty != recentShelfItems.isEmpty && context.state == .expanded && queryText.isEmpty
+            && context.activePluginCompartmentID == nil && context.activeCompartment == .shelf {
+            recomputeLayout(for: activeScreen(), animation: IslandMotion.compartmentSwitch(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm))
+        }
+    }
+
+    func updatePinnedDropFlows(_ slots: [IslandDropFlowSlot]) {
+        let capped = Array(slots.prefix(3))
+        guard pinnedDropFlows != capped else { return }
+        pinnedDropFlows = capped
+        if context.state == .awake && context.isDragMagnetActive {
+            recomputeLayout(for: activeScreen(), animation: nil)
+        }
     }
 
     func requestPasteToDesk() {
@@ -790,17 +1684,47 @@ final class IslandStageHost {
         onShelfItemClicked(item)
     }
 
-    func transitionAnimation(from previous: IslandDisplayState, to next: IslandDisplayState) -> Animation? {
-        guard previous != next else { return nil }
+    func transitionAnimation(
+        from previous: IslandDisplayState,
+        to next: IslandDisplayState,
+        isSameStateResize: Bool = false
+    ) -> Animation? {
+        let style = islandPreferences.motionStyle
+        if previous == next {
+            return isSameStateResize
+                ? IslandMotion.compartmentSwitch(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm, style: style)
+                : nil
+        }
         switch next {
         case .dormant:
-            return WeaveMotion.collapse.animation(reduceMotion: reduceMotion)
-        case .awake:
-            return WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion)
-        case .compact, .result, .error:
-            return WeaveMotion.compactExpand.animation(reduceMotion: reduceMotion)
+            return IslandMotion.collapse(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm, style: style)
+        case .awake, .result:
+            return IslandMotion.peek(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm, style: style)
+        case .compact, .error:
+            return IslandMotion.expand(isFullExpand: false, reduceMotion: reduceMotion, rhythm: appearance.motionRhythm, style: style)
         case .expanded:
-            return WeaveMotion.fullExpand.animation(reduceMotion: reduceMotion)
+            return IslandMotion.expand(isFullExpand: true, reduceMotion: reduceMotion, rhythm: appearance.motionRhythm, style: style)
+        }
+    }
+
+    private func expandedContentMetrics(for targetContext: IslandContext) -> IslandExpandedContentMetrics {
+        if !queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .search(hitCount: searchHits.count)
+        }
+        if let activePluginID = targetContext.activePluginCompartmentID,
+           let desc = descriptor(forWidgetID: activePluginID) {
+            return .plugin(
+                preferredWidth: CGFloat(desc.preferredCompartmentWidth),
+                preferredHeight: CGFloat(desc.preferredCompartmentHeight)
+            )
+        }
+        switch targetContext.activeCompartment {
+        case .hub:
+            return .hubBento(hubBentoSolution)
+        case .shelf:
+            return .shelf(itemCount: filteredDeskShelfItems.count, hasFilterBar: !recentShelfItems.isEmpty)
+        case .activity:
+            return .activity(taskCount: activeTaskModels.count, hasActiveQueue: pasteQueueActive)
         }
     }
 
@@ -830,44 +1754,145 @@ final class IslandStageHost {
     #endif
 
     private func dispatch(_ event: IslandEvent) {
+        if livePreviewMode != .off {
+            switch event {
+            case .outsideClicked, .keyFocusLost, .pointerEntered, .pointerLeft, .hoverWakeExpired, .completionHoldExpired:
+                return
+            default:
+                break
+            }
+        }
+
         let previousState = context.state
         let previousHoldsKey = context.holdsKey
         let previousMagnet = context.isDragMagnetActive
-        let effects = IslandStateMachine.reduce(&context, event: event)
+        let previousCompartment = context.activeCompartment
+        let previousPluginCompartment = context.activePluginCompartmentID
+        let previousResultPresentation = context.resultPresentation
 
-        // Strict Island / Weft mutual exclusion:
-        // (1) If hovering dormant with `weftHoverEnabled`, hand off seamlessly to Golden Weft
-        //     without leaving an `awake` dark bar underneath WeftPanel.
+        var nextContext = context
+        let effects = IslandStateMachine.reduce(&nextContext, event: event)
+
+        // When entering `.expanded` from a non-expanded state (unless explicitly selecting a compartment),
+        // open the user's configured default compartment (`ADR-024`).
+        if previousState != .expanded && nextContext.state == .expanded {
+            switch event {
+            case .compartmentSelected, .pluginCompartmentSelected:
+                break
+            default:
+                nextContext.activePluginCompartmentID = nil
+                nextContext.activeCompartment = islandPreferences.defaultCompartment
+            }
+        }
+
+        // Strict Island / Weft mutual exclusion + configurable hover behavior (`ADR-021`, `ADR-024`):
         if case .hoverWakeExpired = event,
            previousState == .dormant,
-           context.state == .awake,
-           !context.isDragMagnetActive,
-           weftHoverEnabled,
+           nextContext.state == .awake,
+           !nextContext.isDragMagnetActive,
            liveMonitoringEnabled {
-            context.state = .dormant
-            context.holdsKey = false
-            guard !isWeftVisible else { return }
-            syncGoldRimAmbientState()
-            onWeftRevealRequested?(activeScreen(), false)
-            return
+            if isFrontmostFullScreen && islandPreferences.fullScreenPolicy != .keepActive {
+                nextContext.state = .dormant
+                nextContext.holdsKey = false
+                context = nextContext
+                return
+            }
+            switch islandPreferences.hoverAction {
+            case .revealWeft:
+                nextContext.state = .dormant
+                nextContext.holdsKey = false
+                context = nextContext
+                guard !isWeftVisible, !isVerticalGestureActive else { return }
+                syncGoldRimAmbientState()
+                onWeftRevealRequested?(activeScreen(), false)
+                return
+            case .rimShimmerOnly:
+                nextContext.state = .dormant
+                nextContext.holdsKey = false
+                context = nextContext
+                guard !isWeftVisible, !isVerticalGestureActive else { return }
+                triggerGoldRimPulse()
+                return
+            case .peekIsland:
+                // Fall through and present slim `.awake` wing peek.
+                break
+            }
         }
 
         // (2) Whenever Island explicitly expands or opens its Drop Dock, dismiss Golden Weft first
         //     so both `.statusBar + 1` panels never overlap below `safeAreaTop`.
         if isWeftVisible && (
-            context.state == .compact
-            || context.state == .expanded
-            || context.state == .error
-            || context.isDragMagnetActive
+            nextContext.state == .compact
+            || nextContext.state == .expanded
+            || nextContext.state == .error
+            || nextContext.isDragMagnetActive
         ) {
             onWeftDismissRequested?()
         }
 
         let isScreenChange: Bool = if case .screenConfigurationChanged = event { true } else { false }
-        if isScreenChange || previousState != context.state || previousMagnet != context.isDragMagnetActive {
-            let animation = isScreenChange ? nil : transitionAnimation(from: previousState, to: context.state)
-            recomputeLayout(for: activeScreen(), animation: animation)
+        let compartmentChanged = previousCompartment != nextContext.activeCompartment
+            || previousPluginCompartment != nextContext.activePluginCompartmentID
+        let resultPresChanged = previousResultPresentation != nextContext.resultPresentation
+        let needsLayout = isScreenChange
+            || previousState != nextContext.state
+            || previousMagnet != nextContext.isDragMagnetActive
+            || compartmentChanged
+            || resultPresChanged
+
+        // Commit state + layout + gesture stretch reset inside ONE SwiftUI animation transaction
+        // so the outer superellipse morph and inner blur-reveal stay 100% phase-locked (`ADR-024`).
+        if needsLayout {
+            let screen = activeScreen()
+            let nextLayout = Self.resolveLayout(
+                state: nextContext.state,
+                screen: screen,
+                isDragMagnetActive: nextContext.isDragMagnetActive,
+                hasLiveDormantWings: liveDormantWingsActive(for: nextContext),
+                hasFlowDropSlots: !pinnedDropFlows.isEmpty,
+                detachedPosition: islandPreferences.detachedPosition,
+                expandedContent: expandedContentMetrics(for: nextContext),
+                resultPresentation: nextContext.resultPresentation,
+                cornerSoftness: appearance.cornerSoftness,
+                sizePreset: islandPreferences.sizePreset,
+                detachedStyle: islandPreferences.detachedStyle
+            )
+            let animation = isScreenChange
+                ? nil
+                : transitionAnimation(
+                    from: previousState,
+                    to: nextContext.state,
+                    isSameStateResize: compartmentChanged || resultPresChanged || previousMagnet != nextContext.isDragMagnetActive
+                )
+            if let animation {
+                withAnimation(animation) {
+                    context = nextContext
+                    layout = nextLayout
+                    motion.pullDeltaY = 0
+                    motion.pullWidthDelta = 0
+                }
+            } else {
+                context = nextContext
+                layout = nextLayout
+                motion.pullDeltaY = 0
+                motion.pullWidthDelta = 0
+            }
+            applyResolvedLayoutToPanel(nextLayout, screen: screen)
+        } else {
+            context = nextContext
         }
+
+        if context.state == .dormant {
+            if previousState != .dormant || !isVerticalGestureActive {
+                isVerticalGestureActive = false
+                verticalPullRecognizer.reset()
+                motion.resetInteractiveTransients()
+            }
+        } else if context.isDragMagnetActive {
+            isVerticalGestureActive = false
+            verticalPullRecognizer.reset()
+        }
+
         syncPanelWindowState(previousHoldsKey: previousHoldsKey)
 
         for effect in effects {
@@ -875,7 +1900,6 @@ final class IslandStageHost {
         }
 
         if previousState == .result && context.state != .result && context.state != .dormant {
-            // Abandon deferred screenshot pulse when the user explicitly enters another state.
             pendingGoldRimPulse = false
         }
 
@@ -883,7 +1907,11 @@ final class IslandStageHost {
             refreshFullScreenStateIfStale(force: true)
             syncGoldRimAmbientState()
         } else if previousState != context.state {
+            syncFullScreenVisibility()
             syncGoldRimAmbientState()
+        }
+        if previousState != .expanded && context.state == .expanded {
+            refreshActiveIslandWidgetSnapshots()
         }
     }
 
@@ -896,7 +1924,7 @@ final class IslandStageHost {
             completionHoldTimer = nil
 
         case .scheduleHoverWake(let generation):
-            let delay = Double(WeaveMotion.hoverWake.milliseconds) / 1000.0
+            let delay = Double(islandPreferences.hoverDelayMilliseconds) / 1000.0
             hoverWakeTimer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.dispatch(.hoverWakeExpired(generation: generation))
@@ -907,7 +1935,11 @@ final class IslandStageHost {
             }
 
         case .scheduleCompletionHold(let generation):
-            let delay = Double(WeaveMotion.completionHold.milliseconds) / 1000.0
+            // Calm Sneak Peek tag rests slightly longer (1.15 s) so users can glance or move up to act;
+            // after hovering off the expanded strip it retracts briskly in 600 ms.
+            let delay: TimeInterval = (context.resultPresentation == .sneakPeekSlim || context.resultPresentation == .inlineWings)
+                ? 1.15
+                : Double(WeaveMotion.completionHold.milliseconds) / 1000.0
             completionHoldTimer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.dispatch(.completionHoldExpired(generation: generation))
@@ -918,17 +1950,15 @@ final class IslandStageHost {
             }
 
         case .triggerInkBloom:
-            // Skip heavy 60 Hz Canvas Gaussian blur on lightweight passive hover peek (`.awake` without drag magnet)
-            // so moving across the notch edge stays silky smooth; reserve InkBloom for `.compact`/`.expanded`/Drop Dock.
-            if context.state != .awake || context.isDragMagnetActive {
-                startBloomAnimation()
-            } else {
-                bloomAmount = 0
-            }
+            // Replaced legacy 60 Hz blurred Canvas mask (which fought Liquid Glass) with native
+            // fluid spring morph + `.blurReplace` focus reveal (`ADR-024`).
+            bloomAmount = 0
 
         case .triggerJadeRipple:
-            startJadeRippleAnimation()
-            haptics.perform(.confirmation, reduceMotion: reduceMotion)
+            if islandPreferences.jadeRippleEnabled && JadeRippleSpec.isEnabled(reduceMotion: reduceMotion) {
+                motion.rippleToken &+= 1
+            }
+            performHaptic(.confirmation)
 
         case .releaseKeyboard:
             panel?.releaseKeyboard()
@@ -942,6 +1972,7 @@ final class IslandStageHost {
         guard let panel else { return }
 
         panel.activeHitCanvasRect = layout.islandRect
+        panel.satelliteHitCanvasRect = activeSatelliteCanvasRect ?? .zero
         panel.activeHitEarRadius = context.state == .dormant
             ? (layout.mode == .notchFused ? 1.5 : 2)
             : layout.earRadius
@@ -1003,7 +2034,7 @@ final class IslandStageHost {
             } else {
                 shouldAcceptMouse = true
             }
-        } else if pendingDropEnd || isOutboundDragActive {
+        } else if pendingDropEnd || isOutboundDragActive || isVerticalGestureActive {
             shouldAcceptMouse = true
         } else if context.state == .dormant {
             // Accept direct clicks ONLY when the cursor is strictly inside the dormant notch / capsule silhouette:
@@ -1012,14 +2043,22 @@ final class IslandStageHost {
             // - Otherwise accept clicks across the dormant silhouette with `<= 1.5 pt` rim pad so flanking menu bar
             //   icons remain 100% click-through and right-clickable.
             if let pointer, dragDetector.phase != .draggingFiles {
-                shouldAcceptMouse = layout.containsDormantClickPoint(pointer, isWeftVisible: isWeftVisible)
+                let inSatellite = layout.satelliteOrbScreenRect(
+                    hasBadge: activeSatelliteBadge != nil,
+                    isDragMagnetActive: false
+                )?.insetBy(dx: -3, dy: -3).contains(pointer) == true
+                shouldAcceptMouse = inSatellite || layout.containsDormantClickPoint(pointer, isWeftVisible: isWeftVisible)
             } else {
                 shouldAcceptMouse = false
             }
         } else if isWeftVisible {
             shouldAcceptMouse = false
         } else if let pointer {
-            shouldAcceptMouse = layout.containsInteractivePoint(pointer)
+            let inSatellite = layout.satelliteOrbScreenRect(
+                hasBadge: activeSatelliteBadge != nil,
+                isDragMagnetActive: context.isDragMagnetActive
+            )?.insetBy(dx: -3, dy: -3).contains(pointer) == true
+            shouldAcceptMouse = inSatellite || layout.containsInteractivePoint(pointer)
         } else {
             shouldAcceptMouse = true
         }
@@ -1041,8 +2080,10 @@ final class IslandStageHost {
             return
         }
 
-        // Follow the cursor across connected displays in dormant state (O(1) fast path on current display).
-        if context.state == .dormant,
+        // Follow the cursor across connected displays in dormant state when displayPolicy == .followActivePointer.
+        if islandPreferences.displayPolicy == .followActivePointer,
+           livePreviewMode == .off,
+           context.state == .dormant,
            !isWeftVisible,
            !context.isDragMagnetActive,
            !pendingDropEnd,
@@ -1088,7 +2129,9 @@ final class IslandStageHost {
             pouchDismissTimer?.invalidate()
             pouchDismissTimer = nil
             let dragHasFiles = dragPasteboard.types?.contains(.fileURL) == true
-            if dragHasFiles,
+            if islandPreferences.cursorShakePouchEnabled,
+               dragHasFiles,
+               !isWeftVisible,
                !context.isDragMagnetActive,
                shakeDetector.ingest(CursorShakeDetector.Sample(point: snapshot.location, timestamp: snapshot.time)) {
                 let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(snapshot.location) }) ?? activeScreen()
@@ -1110,9 +2153,9 @@ final class IslandStageHost {
         }
         wasNearTopForGoldRim = nearGoldBand
 
-        // Hover wake & leave (suppressed while holding primary button down so drag magnet governs cleanly).
+        // Hover wake & leave (suppressed while holding primary button down or actively stretching vertically).
         var insideHover = context.pointerInside
-        if !snapshot.primaryButtonDown && !context.isDragMagnetActive {
+        if !snapshot.primaryButtonDown && !context.isDragMagnetActive && !isVerticalGestureActive {
             insideHover = layout.containsInHoverZone(snapshot.location, currentlyInside: context.pointerInside)
             if isWeftVisible && context.state == .dormant {
                 // While Golden Weft is already revealed, never re-arm `hoverWakeTimer` when brushing the notch rim;
@@ -1138,6 +2181,23 @@ final class IslandStageHost {
         // Exact per-point mouse passthrough outside the visible island silhouette.
         updatePanelMousePassthrough(pointer: snapshot.location)
 
+        // Interactive jade specular rim highlight (`青玉拂光`) strictly while open & hovered (0 idle cost).
+        if islandPreferences.cursorSpecularEnabled, !reduceMotion, context.state != .dormant, !isWeftVisible, layout.containsInteractivePoint(snapshot.location) {
+            let rect = layout.islandScreenRect
+            if rect.width > 1 {
+                let normalized = min(1, max(0, (snapshot.location.x - rect.minX) / rect.width))
+                if let current = motion.cursorSpecularX {
+                    if abs(current - normalized) > 0.008 {
+                        motion.cursorSpecularX = normalized
+                    }
+                } else {
+                    motion.cursorSpecularX = normalized
+                }
+            }
+        } else if motion.cursorSpecularX != nil {
+            motion.cursorSpecularX = nil
+        }
+
         if isWeftVisible {
             let forwardInside = (layout.mode == .detachedCapsule && context.state == .dormant) ? false : insideHover
             onPointerSampledForWeft?(snapshot.location, forwardInside)
@@ -1151,7 +2211,15 @@ final class IslandStageHost {
         )
     }
 
-    private func handleDragSignal(_ signal: DragMagnetSignal, now: TimeInterval) {
+    func handleDragSignal(_ signal: DragMagnetSignal, now: TimeInterval) {
+        if case .approached = signal, !islandPreferences.dragMagnetEnabled {
+            return
+        }
+        if isWeftVisible && !context.isDragMagnetActive && !pendingDropEnd {
+            // While Golden Weft is already open, yield top-edge external file drops to Weft
+            // instead of activating Island's Dual-Zone Drop Dock and dismissing Weft mid-drag (`MT-18`, `CLP-15`).
+            return
+        }
         switch signal {
         case .approached:
             dismissFloatingPouch()
@@ -1286,8 +2354,37 @@ final class IslandStageHost {
     }
 
     private func refreshSearchHits() {
-        searchHits = IslandSearchEngine.search(queryText, in: searchCatalog, mistEnabled: mistEnabled)
+        retainedSearchTask?.cancel()
+        retainedSearchTask = nil
+        let query = queryText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let masked = mistEnabled
+        // Synchronously filter the fast in-memory catalog so recent clipboard/desk hits stay
+        // immediately visible and selectable without flickering to command-only hits during debounce.
+        let previousHitCount = searchHits.count
+        searchHits = IslandSearchEngine.search(query, in: searchCatalog, mistEnabled: masked)
         moveSearchSelection(delta: 0)
+        if context.state == .expanded && (previousHitCount != searchHits.count || query.isEmpty) {
+            recomputeLayout(for: activeScreen(), animation: IslandMotion.compartmentSwitch(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm))
+        }
+        guard !query.isEmpty, let onSearchRetainedAssets else { return }
+        let commands = searchCatalog.filter { $0.group == .command }
+        retainedSearchTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            let hits = await onSearchRetainedAssets(query, masked)
+            guard let self, !Task.isCancelled, self.mistEnabled == masked,
+                  self.queryText.trimmingCharacters(in: .whitespacesAndNewlines) == query else { return }
+            let commandHits = IslandSearchEngine.search(query, in: commands, mistEnabled: masked)
+            let beforeAsyncCount = self.searchHits.count
+            self.searchHits = hits + commandHits
+            self.moveSearchSelection(delta: 0)
+            if self.context.state == .expanded && beforeAsyncCount != self.searchHits.count {
+                self.recomputeLayout(
+                    for: self.activeScreen(),
+                    animation: IslandMotion.compartmentSwitch(reduceMotion: self.reduceMotion, rhythm: self.appearance.motionRhythm)
+                )
+            }
+        }
     }
 
     private func rebuildCommandSearchCatalog() {
@@ -1316,59 +2413,154 @@ final class IslandStageHost {
         ] + pluginCommandItems + searchCatalog.filter { $0.group != .command }
     }
 
-    // MARK: - Animations
+    // MARK: - 120 Hz Fluid Impulse & Interactive Gesture Physics (Zero Polling Timers)
 
-    private func startBloomAnimation() {
+    func triggerSwallowReceptiveDip() {
+        guard !reduceMotion else { return }
+        swallowResetTask?.cancel()
+        withAnimation(IslandMotion.interactiveFollow(reduceMotion: reduceMotion)) {
+            motion.swallowHeightDelta = 3.5
+        }
+    }
+
+    func triggerSwallowSettle() {
         guard !reduceMotion else {
-            bloomAmount = 0
+            motion.swallowHeightDelta = 0
             return
         }
-        let start = ProcessInfo.processInfo.systemUptime
-        bloomAmount = 1
-        startDisplayAnimationLoop { [weak self] now in
-            guard let self else { return false }
-            let progress = min(1, max(0, (now - start) / InkBloomSpec.duration))
-            self.bloomAmount = max(0, 1 - CGFloat(progress))
-            if progress >= 1 {
-                self.bloomAmount = 0
-                return false
+        swallowResetTask?.cancel()
+        withAnimation(IslandMotion.interactiveFollow(reduceMotion: reduceMotion)) {
+            motion.swallowHeightDelta = -3.0
+        }
+        swallowResetTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(75))
+            guard let self, !Task.isCancelled else { return }
+            withAnimation(IslandMotion.swallowSettle(reduceMotion: self.reduceMotion)) {
+                self.motion.swallowHeightDelta = 0
             }
+        }
+    }
+
+    @discardableResult
+    func handleVerticalScrollSample(_ sample: IslandVerticalPullRecognizer.EventSample) -> Bool {
+        guard islandPreferences.verticalSwipeEnabled,
+              livePreviewMode == .off,
+              !context.isDragMagnetActive,
+              context.state != .error else {
+            if isVerticalGestureActive {
+                verticalPullRecognizer.reset()
+                isVerticalGestureActive = false
+                cancelVerticalGestureStretch()
+                updatePanelMousePassthrough(pointer: latestPointerLocation)
+            }
+            return false
+        }
+
+        let isCollapsed = context.state == .dormant || context.state == .awake
+        let allowsExpandFurther = context.state == .compact
+        let effectiveSample = isCollapsed
+            ? IslandVerticalPullRecognizer.EventSample(
+                isBeganOrMayBegin: sample.isBeganOrMayBegin,
+                isEndedOrCancelled: sample.isEndedOrCancelled,
+                isMomentum: sample.isMomentum,
+                hasPreciseDeltas: sample.hasPreciseDeltas,
+                deltaX: sample.deltaX,
+                deltaY: sample.deltaY,
+                isDirectionInverted: sample.isDirectionInverted,
+                isInsideVerticalScrollable: false
+            )
+            : sample
+
+        switch verticalPullRecognizer.process(
+            effectiveSample,
+            isCollapsed: isCollapsed,
+            allowsExpandFurther: allowsExpandFurther
+        ) {
+        case .passThrough:
+            if isVerticalGestureActive {
+                isVerticalGestureActive = false
+                cancelVerticalGestureStretch()
+                updatePanelMousePassthrough(pointer: latestPointerLocation)
+            }
+            return false
+        case .pulling(_, let rawDistance, let crossed):
+            handleVerticalGestureStretch(rawSignedDistance: rawDistance, crossedThreshold: crossed)
+            return true
+        case .pushing(_, let rawDistance, let crossed):
+            handleVerticalGestureStretch(rawSignedDistance: -rawDistance, crossedThreshold: crossed)
+            return true
+        case .commitOpen(let expanded):
+            isVerticalGestureActive = false
+            performHaptic(.alignment)
+            dispatch(.verticalPullCommitted(expanded: expanded))
+            return true
+        case .commitDismiss:
+            isVerticalGestureActive = false
+            performHaptic(.alignment)
+            dispatch(.verticalPushDismissed)
+            return true
+        case .cancel:
+            isVerticalGestureActive = false
+            cancelVerticalGestureStretch()
+            updatePanelMousePassthrough(pointer: latestPointerLocation)
             return true
         }
     }
 
-    private func startJadeRippleAnimation() {
-        guard JadeRippleSpec.isEnabled(reduceMotion: reduceMotion) else {
-            rippleProgress = 0
-            return
+    func handleVerticalGestureStretch(rawSignedDistance: CGFloat, crossedThreshold: Bool) {
+        let beganGesture = !isVerticalGestureActive
+        isVerticalGestureActive = true
+
+        // Cancel any pending hover-wake timer so Golden Weft never pops open mid-pull.
+        if hoverWakeTimer != nil {
+            hoverWakeTimer?.invalidate()
+            hoverWakeTimer = nil
         }
-        let start = ProcessInfo.processInfo.systemUptime
-        rippleProgress = 0.01
-        startDisplayAnimationLoop { [weak self] now in
-            guard let self else { return false }
-            let next = JadeRippleSpec.normalizedProgress(elapsed: now - start, reduceMotion: self.reduceMotion)
-            self.rippleProgress = Double(next)
-            if next >= 1 {
-                self.rippleProgress = 0
-                return false
+
+        // Strict ADR-021 mutual exclusion: when pulling downward from the notch while Golden Weft
+        // is revealed, dismiss Weft immediately and bring IslandPanel above the dismissing WeftPanel.
+        if rawSignedDistance > 0 && isWeftVisible {
+            onWeftDismissRequested?()
+            if liveMonitoringEnabled {
+                panel?.orderFrontRegardless()
             }
-            return true
+        } else if beganGesture && rawSignedDistance > 0 && liveMonitoringEnabled {
+            panel?.orderFrontRegardless()
+        }
+
+        if beganGesture {
+            updatePanelMousePassthrough(pointer: latestPointerLocation)
+        }
+
+        if crossedThreshold {
+            performHaptic(.alignment)
+        }
+        guard !reduceMotion else { return }
+        let signedStretch: CGFloat
+        if rawSignedDistance >= 0 {
+            signedStretch = IslandRubberBandPhysics.stretch(distance: rawSignedDistance, coefficient: 48, maxOutput: 42)
+        } else {
+            signedStretch = -IslandRubberBandPhysics.stretch(distance: -rawSignedDistance, coefficient: 42, maxOutput: 24)
+        }
+        let widthDelta: CGFloat
+        if (context.state == .dormant || context.state == .awake) && signedStretch > 0 {
+            // Gently bloom outward from the physical notch rather than pinching inside the camera cutout.
+            widthDelta = min(32, signedStretch * 0.85)
+        } else {
+            widthDelta = IslandRubberBandPhysics.widthDelta(forPullDeltaY: signedStretch)
+        }
+        withAnimation(IslandMotion.interactiveFollow(reduceMotion: reduceMotion)) {
+            motion.pullDeltaY = signedStretch
+            motion.pullWidthDelta = widthDelta
         }
     }
 
-    private func startDisplayAnimationLoop(_ step: @escaping @MainActor (TimeInterval) -> Bool) {
-        animationTimer?.invalidate()
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if !step(ProcessInfo.processInfo.systemUptime) {
-                    self.animationTimer?.invalidate()
-                    self.animationTimer = nil
-                }
-            }
+    func cancelVerticalGestureStretch() {
+        guard motion.pullDeltaY != 0 || motion.pullWidthDelta != 0 else { return }
+        withAnimation(IslandMotion.collapse(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm)) {
+            motion.pullDeltaY = 0
+            motion.pullWidthDelta = 0
         }
-        RunLoop.main.add(timer, forMode: .common)
-        animationTimer = timer
     }
 
     // MARK: - Panel Callbacks & System Observers
@@ -1405,12 +2597,16 @@ final class IslandStageHost {
         panelCallbacks.onSwipeCompartment = { [weak self] delta in
             self?.stepCompartment(delta: delta)
         }
+        panelCallbacks.onVerticalScrollSample = { [weak self] sample in
+            self?.handleVerticalScrollSample(sample) == true
+        }
         panelCallbacks.onDragEntered = { [weak self] location in
             guard let self, self.context.state != .error else { return false }
             guard let zone = self.layout.dropZone(
                 atWindowPoint: location,
                 panelHeight: self.panel?.frame.height,
-                previousZone: self.context.hoveredDropZone
+                previousZone: self.context.hoveredDropZone,
+                flowSlotIDs: self.pinnedDropFlows.map(\.id)
             ) else {
                 return false
             }
@@ -1424,7 +2620,8 @@ final class IslandStageHost {
             let zone = self.layout.dropZone(
                 atWindowPoint: location,
                 panelHeight: self.panel?.frame.height,
-                previousZone: self.context.hoveredDropZone
+                previousZone: self.context.hoveredDropZone,
+                flowSlotIDs: self.pinnedDropFlows.map(\.id)
             )
             if let zone {
                 self.enteredDropInCurrentPress = true
@@ -1457,12 +2654,25 @@ final class IslandStageHost {
             let resolvedZone = self.layout.dropZone(
                 atWindowPoint: location,
                 panelHeight: self.panel?.frame.height,
-                previousZone: self.context.hoveredDropZone
+                previousZone: self.context.hoveredDropZone,
+                flowSlotIDs: self.pinnedDropFlows.map(\.id)
             ) ?? self.context.hoveredDropZone ?? .desk
             self.droppedInCurrentPress = true
-            let rawFileLabel = urls.count == 1
-                ? urls[0].lastPathComponent
-                : "\(urls.count) \(self.text(resolvedZone == .weft ? "island.result.hungToWeft" : "island.result.collected"))"
+            let rawFileLabel: String
+            switch resolvedZone {
+            case .flow(let workflowID):
+                let flowName = self.pinnedDropFlows.first(where: { $0.id == workflowID })?.name
+                    ?? self.text("flow.sidebar.title")
+                rawFileLabel = "\(flowName) · \(urls.count)"
+            case .weft:
+                rawFileLabel = urls.count == 1
+                    ? urls[0].lastPathComponent
+                    : "\(urls.count) \(self.text("island.result.hungToWeft"))"
+            case .desk:
+                rawFileLabel = urls.count == 1
+                    ? urls[0].lastPathComponent
+                    : "\(urls.count) \(self.text("island.result.collected"))"
+            }
             let fileLabel = self.mistEnabled ? MistShieldMask.fixedPlaceholder : rawFileLabel
             self.latestResultPreview = IslandResultPreview(
                 assetUUID: nil,
@@ -1472,10 +2682,21 @@ final class IslandStageHost {
                 destination: resolvedZone
             )
             self.latestResultThumbnail = nil
-            if resolvedZone == .weft, let onFilesHungToWeft = self.onFilesHungToWeft {
-                onFilesHungToWeft(urls)
-            } else {
+            switch resolvedZone {
+            case .weft:
+                if let onFilesHungToWeft = self.onFilesHungToWeft {
+                    onFilesHungToWeft(urls)
+                } else {
+                    self.onFilesCollected(urls)
+                }
+            case .desk:
                 self.onFilesCollected(urls)
+            case .flow(let workflowID):
+                if let onFilesDroppedToFlow = self.onFilesDroppedToFlow {
+                    onFilesDroppedToFlow(workflowID, urls)
+                } else {
+                    self.onFilesCollected(urls)
+                }
             }
             self.dispatch(.dragDropped(fileCount: urls.count, summary: fileLabel))
             if self.pendingDropEnd {
@@ -1563,18 +2784,7 @@ final class IslandStageHost {
             }
         )
         if let panel {
-            observers.append(
-                nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: panel, queue: .main) { [weak self, weak panel] _ in
-                    MainActor.assumeIsolated {
-                        guard let self, let panel else { return }
-                        let occluded = !panel.isVisible || !panel.occlusionState.contains(.visible)
-                        if self.isPanelOccluded != occluded {
-                            self.isPanelOccluded = occluded
-                            self.syncGoldRimAmbientState()
-                        }
-                    }
-                }
-            )
+            installPanelOcclusionObserver(for: panel)
         }
         observers.append(
             wnc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
@@ -1622,6 +2832,9 @@ final class IslandStageHost {
         manager.onTrigger = { [weak self] action in
             self?.triggerShortcut(action)
         }
+        manager.onDynamicTrigger = { [weak self] actionID in
+            self?.onDynamicShortcutTriggered?(actionID)
+        }
         manager.applyDefaults()
         if case .conflicted = manager.status(for: .toggleIsland),
            let alt = GlobalShortcutAction.toggleIsland.suggestedAlternative {
@@ -1632,23 +2845,61 @@ final class IslandStageHost {
     }
 
     func applyCustomShortcuts(_ custom: [GlobalShortcutAction: KeyCombination]) {
+        var mapped: [String: KeyCombination] = [:]
+        for (action, combo) in custom {
+            mapped[action.namespacedID] = combo
+        }
+        applyCustomShortcutBindings(mapped)
+    }
+
+    func applyCustomShortcutBindings(_ bindings: [String: KeyCombination]) {
         guard let shortcutManager else { return }
         shortcutManager.resetToDefaults()
         if case .conflicted = shortcutManager.status(for: .toggleIsland),
-           custom[.toggleIsland] == nil,
+           bindings[GlobalShortcutAction.toggleIsland.namespacedID] == nil,
            let alt = GlobalShortcutAction.toggleIsland.suggestedAlternative {
             _ = shortcutManager.bind(alt, to: .toggleIsland)
         }
-        for (action, combo) in custom {
-            _ = shortcutManager.bind(combo, to: action)
+        for (actionID, combo) in bindings {
+            _ = shortcutManager.bindDynamic(combo, to: actionID)
+        }
+        updateShortcutStatuses(shortcutManager.statuses)
+    }
+
+    func syncPluginShortcuts(
+        activeDescriptors: [PluginShortcutDescriptor],
+        disabledOwnerIDs: Set<String>,
+        persistedBindings: [String: KeyCombination]
+    ) {
+        guard let shortcutManager else { return }
+        for ownerID in disabledOwnerIDs {
+            shortcutManager.unregisterPluginShortcuts(ownerID: ownerID)
+        }
+        let activeByOwner = Dictionary(grouping: activeDescriptors, by: \.ownerPluginID)
+        let existingDynamicOwners = Set(shortcutManager.dynamicDescriptors.values.map(\.ownerPluginID))
+        for ownerID in existingDynamicOwners where !disabledOwnerIDs.contains(ownerID) {
+            let keepIDs = Set((activeByOwner[ownerID] ?? []).map(\.id))
+            shortcutManager.pruneDynamicShortcuts(ownerID: ownerID, keeping: keepIDs)
+        }
+        for (ownerID, descriptors) in activeByOwner where !disabledOwnerIDs.contains(ownerID) {
+            shortcutManager.registerPluginShortcuts(
+                descriptors,
+                persistedBindings: persistedBindings,
+                allowDefaults: ownerID.hasPrefix("builtin.") || ownerID == GlobalShortcutAction.kernelOwnerID
+            )
         }
         updateShortcutStatuses(shortcutManager.statuses)
     }
 
     @discardableResult
     func rebindShortcut(_ combination: KeyCombination?, for action: GlobalShortcutAction) -> ShortcutBindingStatus {
+        rebindShortcut(combination, forActionID: action.namespacedID)
+    }
+
+    @discardableResult
+    func rebindShortcut(_ combination: KeyCombination?, forActionID actionID: String) -> ShortcutBindingStatus {
         guard let shortcutManager else { return .unassigned }
-        let status = shortcutManager.bind(combination, to: action)
+        let status = shortcutManager.bindDynamic(combination, to: actionID)
         updateShortcutStatuses(shortcutManager.statuses)
         return status
     }
@@ -1665,6 +2916,8 @@ final class IslandStageHost {
 
     private func updateShortcutStatuses(_ statuses: [GlobalShortcutAction: ShortcutBindingStatus]) {
         shortcutStatuses = statuses
+        shortcutStatusesByActionID = shortcutManager?.allStatusesByActionID ?? [:]
+        activeShortcutDescriptors = shortcutManager?.activeDescriptors() ?? GlobalShortcutAction.allCases.map(\.descriptor)
         rebuildCommandSearchCatalog()
         refreshSearchHits()
     }
@@ -1738,6 +2991,75 @@ final class IslandStageHost {
                 return event
             }
         }
+        if dormantScrollMonitor == nil {
+            // Zero-TCC fallback scroll observer for dormant notch / bottom-rim / detached-capsule two-finger
+            // pull-down when WindowServer delivers `.scrollWheel` outside `IslandPanel` (for example, when the
+            // user parks the visible cursor tip on the notch bottom rim after hover-revealing Golden Weft, or
+            // before WindowServer commits `ignoresMouseEvents = false`). Never sees events delivered to our own
+            // `IslandPanel` or `WeaveWeftPanel`.
+            dormantScrollMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
+                MainActor.assumeIsolated {
+                    _ = self?.handleFallbackDormantScroll(event)
+                }
+            }
+        }
+        if dormantLocalScrollMonitor == nil {
+            // Complementary local observer when WeavePivot is active and a dormant notch pull lands on the menu
+            // bar (`event.window == nil`) or top edge outside `IslandPanel`. Never intercepts `WeaveWeftPanel`
+            // card scrolling or `IslandPanel` itself (handled directly in `IslandPanel.sendEvent`).
+            dormantLocalScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
+                guard let self else { return event }
+                guard event.window !== self.panel, !(event.window is WeaveWeftPanel) else {
+                    return event
+                }
+                return self.handleFallbackDormantScroll(event) ? nil : event
+            }
+        }
+    }
+
+    private func handleFallbackDormantScroll(_ event: NSEvent) -> Bool {
+        guard liveMonitoringEnabled,
+              !JadeMenuPresenter.shared.isVisible,
+              !JadePopoverPresenter.shared.isVisible,
+              dragDetector.phase != .draggingFiles,
+              !context.isDragMagnetActive,
+              !pendingDropEnd,
+              context.state != .error else {
+            return false
+        }
+
+        let isCollapsed = context.state == .dormant || context.state == .awake
+        if !isVerticalGestureActive {
+            guard isCollapsed else { return false }
+            let point = NSEvent.mouseLocation
+            latestPointerLocation = point
+            if !layout.screenFrame.contains(point),
+               let pointerScreen = NSScreen.screens.first(where: { $0.frame.contains(point) }) {
+                recomputeLayout(for: pointerScreen, animation: nil)
+            }
+            guard layout.containsDormantVerticalPullPoint(
+                point,
+                currentlyInsideHover: context.pointerInside,
+                isWeftVisible: isWeftVisible
+            ) else {
+                if event.phase == .ended || event.phase == .cancelled {
+                    verticalPullRecognizer.reset()
+                }
+                return false
+            }
+        }
+
+        let sample = IslandVerticalPullRecognizer.EventSample(
+            isBeganOrMayBegin: event.phase == .began || event.phase == .mayBegin,
+            isEndedOrCancelled: event.phase == .ended || event.phase == .cancelled,
+            isMomentum: !event.momentumPhase.isEmpty,
+            hasPreciseDeltas: event.hasPreciseScrollingDeltas,
+            deltaX: event.scrollingDeltaX,
+            deltaY: event.scrollingDeltaY,
+            isDirectionInverted: event.isDirectionInvertedFromDevice,
+            isInsideVerticalScrollable: false
+        )
+        return handleVerticalScrollSample(sample)
     }
 
     private func removeDormantClickMonitor() {
@@ -1748,6 +3070,14 @@ final class IslandStageHost {
         if let dormantLocalClickMonitor {
             NSEvent.removeMonitor(dormantLocalClickMonitor)
             self.dormantLocalClickMonitor = nil
+        }
+        if let dormantScrollMonitor {
+            NSEvent.removeMonitor(dormantScrollMonitor)
+            self.dormantScrollMonitor = nil
+        }
+        if let dormantLocalScrollMonitor {
+            NSEvent.removeMonitor(dormantLocalScrollMonitor)
+            self.dormantLocalScrollMonitor = nil
         }
     }
 
@@ -1783,8 +3113,8 @@ final class IslandStageHost {
         policyRestoreTimer = nil
         pouchDismissTimer?.invalidate()
         pouchDismissTimer = nil
-        animationTimer?.invalidate()
-        animationTimer = nil
+        swallowResetTask?.cancel()
+        swallowResetTask = nil
         handBackTimer?.invalidate()
         handBackTimer = nil
         goldRimAmbientActive = false
@@ -1818,8 +3148,15 @@ final class IslandStageHost {
     }
 
     private func activeScreen() -> NSScreen? {
-        let pointer = NSEvent.mouseLocation
-        return NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main ?? NSScreen.screens.first
+        switch islandPreferences.displayPolicy {
+        case .followActivePointer:
+            let pointer = NSEvent.mouseLocation
+            return NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main ?? NSScreen.screens.first
+        case .builtInNotchOnly:
+            return NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? NSScreen.screens.first
+        case .primaryDisplayOnly:
+            return NSScreen.screens.first ?? NSScreen.main
+        }
     }
 
     private func recomputeLayout(for screen: NSScreen?, animation: Animation? = nil) {
@@ -1827,7 +3164,14 @@ final class IslandStageHost {
             state: context.state,
             screen: screen,
             isDragMagnetActive: context.isDragMagnetActive,
-            hasLiveDormantWings: hasLiveDormantWings
+            hasLiveDormantWings: hasLiveDormantWings,
+            hasFlowDropSlots: !pinnedDropFlows.isEmpty,
+            detachedPosition: islandPreferences.detachedPosition,
+            expandedContent: expandedContentMetrics(for: context),
+            resultPresentation: context.resultPresentation,
+            cornerSoftness: appearance.cornerSoftness,
+            sizePreset: islandPreferences.sizePreset,
+            detachedStyle: islandPreferences.detachedStyle
         )
         if let animation {
             withAnimation(animation) {
@@ -1836,6 +3180,10 @@ final class IslandStageHost {
         } else {
             layout = nextLayout
         }
+        applyResolvedLayoutToPanel(nextLayout, screen: screen)
+    }
+
+    private func applyResolvedLayoutToPanel(_ nextLayout: IslandLayout, screen: NSScreen?) {
         if let screen, let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
             currentDisplayID = number.uint32Value
         }
@@ -1843,6 +3191,10 @@ final class IslandStageHost {
             panel.setFrame(nextLayout.panelFrame, display: false)
         }
         panel?.activeHitCanvasRect = nextLayout.islandRect
+        panel?.satelliteHitCanvasRect = nextLayout.satelliteOrbRect(
+            hasBadge: activeSatelliteBadge != nil,
+            isDragMagnetActive: context.isDragMagnetActive
+        ) ?? .zero
         panel?.activeHitEarRadius = context.state == .dormant
             ? (nextLayout.mode == .notchFused ? 1.5 : 2)
             : nextLayout.earRadius
@@ -1859,7 +3211,14 @@ final class IslandStageHost {
         state: IslandDisplayState,
         screen: NSScreen?,
         isDragMagnetActive: Bool = false,
-        hasLiveDormantWings: Bool = false
+        hasLiveDormantWings: Bool = false,
+        hasFlowDropSlots: Bool = false,
+        detachedPosition: DetachedCapsulePosition = .center,
+        expandedContent: IslandExpandedContentMetrics = .standard,
+        resultPresentation: IslandResultPresentation = .expandedActionStrip,
+        cornerSoftness: CornerSoftness = .warm,
+        sizePreset: IslandSizePreset = .standard,
+        detachedStyle: DetachedIslandStyle = .floatingPill
     ) -> IslandLayout {
         if let screen {
             let screenID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
@@ -1876,7 +3235,14 @@ final class IslandStageHost {
                 state: state,
                 on: model,
                 isDragMagnetActive: isDragMagnetActive,
-                hasLiveDormantWings: hasLiveDormantWings
+                hasLiveDormantWings: hasLiveDormantWings,
+                hasFlowDropSlots: hasFlowDropSlots,
+                detachedPosition: detachedPosition,
+                expandedContent: expandedContent,
+                resultPresentation: resultPresentation,
+                cornerSoftness: cornerSoftness,
+                sizePreset: sizePreset,
+                detachedStyle: detachedStyle
             ) {
                 return computed
             }
@@ -1895,7 +3261,14 @@ final class IslandStageHost {
             state: state,
             on: fallbackScreen,
             isDragMagnetActive: isDragMagnetActive,
-            hasLiveDormantWings: hasLiveDormantWings
+            hasLiveDormantWings: hasLiveDormantWings,
+            hasFlowDropSlots: hasFlowDropSlots,
+            detachedPosition: detachedPosition,
+            expandedContent: expandedContent,
+            resultPresentation: resultPresentation,
+            cornerSoftness: cornerSoftness,
+            sizePreset: sizePreset,
+            detachedStyle: detachedStyle
         )!
     }
 }

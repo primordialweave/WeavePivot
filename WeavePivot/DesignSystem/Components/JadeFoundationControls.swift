@@ -26,12 +26,14 @@ struct JadeScopeCheckbox<ID: Hashable>: View {
     let title: String
     let scope: Set<ID>
     @Binding var selection: Set<ID>
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
     private var state: JadeSelectionScope.State { JadeSelectionScope.state(scope, selected: selection) }
 
     var body: some View {
+        let accentFG = accent.resolvedSpec(for: colorScheme).foreground
         Button {
             withAnimation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion)) {
                 selection = JadeSelectionScope.toggled(scope, selected: selection)
@@ -53,14 +55,14 @@ struct JadeScopeCheckbox<ID: Hashable>: View {
                         JadeGemSurface(shape: shape, hovered: isHovered)
                         if state == .mixed {
                             Capsule()
-                                .fill(accent.spec.foreground)
+                                .fill(accentFG)
                                 .frame(width: 11.5, height: 2.4)
                         } else {
                             JadeIcon(
                                 name: .check,
                                 size: 15,
                                 style: .engraved,
-                                monochromeColor: accent.spec.foreground,
+                                monochromeColor: accentFG,
                                 strokeScale: 1.15
                             )
                         }
@@ -91,12 +93,14 @@ struct JadeRadioChoices<ID: Hashable>: View {
     let choices: [JadeChoice<ID>]
     @Binding var selection: ID
     @FocusState private var focused: Bool
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredID: ID?
 
     var body: some View {
         let isFocused = focused
+        let accentSpec = accent.resolvedSpec(for: colorScheme)
         VStack(alignment: .leading, spacing: 5) {
             ForEach(choices) { choice in
                 let isSelected = choice.id == selection
@@ -106,9 +110,9 @@ struct JadeRadioChoices<ID: Hashable>: View {
                         if isSelected {
                             JadeGemSurface(shape: Circle(), hovered: isHovered)
                             Circle()
-                                .fill(accent.spec.foreground)
+                                .fill(accentSpec.foreground)
                                 .frame(width: 7.5, height: 7.5)
-                                .shadow(color: accent.spec.deepEdge.opacity(0.32), radius: 1, y: 0.5)
+                                .shadow(color: accentSpec.deepEdge.opacity(0.32), radius: 1, y: 0.5)
                         } else {
                             Circle()
                                 .fill(
@@ -198,6 +202,7 @@ struct JadeChoicePicker<ID: Hashable>: View {
     @State private var isHovered = false
     @FocusState private var triggerFocused: Bool
     @State private var searchFocused = false
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accent
     private var visible: [JadeChoice<ID>] {
         query.isEmpty ? choices : choices.filter { $0.title.localizedStandardContains(query) || $0.detail.localizedStandardContains(query) }
@@ -265,7 +270,7 @@ struct JadeChoicePicker<ID: Hashable>: View {
                                         name: .check,
                                         size: 14,
                                         style: .engraved,
-                                        monochromeColor: accent.softSelectionSpec.foreground
+                                        monochromeColor: accent.resolvedSoftSelectionSpec(for: colorScheme).foreground
                                     )
                                     .opacity(isChosen ? 1 : 0)
                                     .frame(width: 16)
@@ -387,6 +392,7 @@ struct JadeFoundationEditor: View {
     var onSubmit: () -> Void = {}
     @State private var error: String?
     @FocusState private var focused: Bool
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var enabled
 
     static var hasMarkedText: Bool {
@@ -447,7 +453,7 @@ struct JadeFoundationEditor: View {
                     }
                     Text(error)
                         .font(WeaveTypography.caption.font)
-                        .foregroundStyle(JadeMaterial.cinnabarRed.spec.deepEdge)
+                        .foregroundStyle(JadeMaterial.destructiveForeground(for: colorScheme))
                 }
             } else if !help.isEmpty {
                 Text(help)
@@ -496,6 +502,7 @@ struct JadePreciseNumber: View {
     @State private var draft = ""
     @State private var invalid = false
     @FocusState private var focused: Bool
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -557,7 +564,7 @@ struct JadePreciseNumber: View {
                     JadeIcon(name: .errorCircle, size: 14, style: .relief, material: .cinnabarRed)
                     Text(invalidHint)
                         .font(WeaveTypography.caption.font)
-                        .foregroundStyle(JadeMaterial.cinnabarRed.spec.deepEdge)
+                        .foregroundStyle(JadeMaterial.destructiveForeground(for: colorScheme))
                 }
             }
             let steps = (scale.range.upperBound - scale.range.lowerBound) / scale.step
