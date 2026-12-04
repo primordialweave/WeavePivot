@@ -1,0 +1,5 @@
+INFO startup scheduled Vision warm-up at 0.842s
+OBS mode=prewarmed image=1 keyword=6402 capture_s=0.053 at1_s=1.020 at1_found=true at2_s=2.022 at2_found=true first_hit_s=0.211 max_sample_interval_s=0.028
+PASS MT-06 matching image visible at 2s checkpoint
+PASS MT-06 eventual search and OCR copy text=测试标题 6402 / WeavePivot 6402
+SUMMARY mode=prewarmed checks=2 passed=2 failed=0

@@ -11,9 +11,57 @@ public enum PasteboardReadRejection: String, Sendable, Equatable {
     case emptyOrUnavailable
     case accessDenied
     case accessRequiresUserConsent
+    case skippedNextCopy
     case pendingContinuityImage
     case unsupportedOrInvalid
     case tooLarge
+}
+
+public enum ClipboardSystemAccessRestriction: Sendable, Equatable {
+    case notDetermined
+    case asksEveryTime
+    case denied
+
+    var readRejection: PasteboardReadRejection {
+        self == .denied ? .accessDenied : .accessRequiresUserConsent
+    }
+}
+
+public enum ClipboardCaptureState: Sendable, Equatable {
+    case inactive
+    case recording
+    case skippingNextCopy
+    case paused(until: Date?)
+    case systemAccessRestricted(ClipboardSystemAccessRestriction)
+
+    var isAccessRestricted: Bool {
+        if case .systemAccessRestricted = self { return true }
+        return false
+    }
+
+    func localizedTitle(using localize: (String) -> String) -> String {
+        switch self {
+        case .inactive:
+            return localize("clipboard.status.inactive")
+        case .recording:
+            return localize("clipboard.status.live")
+        case .skippingNextCopy:
+            return localize("clipboard.status.skippingNext")
+        case .paused(let until?):
+            return String(
+                format: localize("clipboard.status.pausedUntil"),
+                until.formatted(date: .omitted, time: .shortened)
+            )
+        case .paused(nil):
+            return localize("clipboard.status.pausedManually")
+        case .systemAccessRestricted(.notDetermined):
+            return localize("clipboard.status.accessNotDetermined")
+        case .systemAccessRestricted(.asksEveryTime):
+            return localize("clipboard.status.accessAsks")
+        case .systemAccessRestricted(.denied):
+            return localize("clipboard.status.accessDenied")
+        }
+    }
 }
 
 public struct ParsedPasteboardPayload: Sendable, Equatable {
@@ -100,24 +148,35 @@ public enum PasteboardMultiRepresentationParser {
         "com.agilebits.onepassword"
     ]
 
-    private static let priorityCandidates: [(type: String, kind: AssetKind, ext: String)] = [
+    private typealias FormatCandidate = (type: String, kind: AssetKind, ext: String)
+
+    private static let primaryFormats: [FormatCandidate] = [
         ("public.file-url", .file, "url"),
         ("public.png", .image, "png"),
         ("public.tiff", .image, "tiff"),
         ("public.heic", .image, "heic"),
         ("public.jpeg", .image, "jpg"),
         ("public.url", .link, "url"),
-        ("public.rtf", .text, "rtf"),
-        ("public.utf8-plain-text", .text, "txt"),
-        ("public.utf16-plain-text", .text, "txt"),
-        ("public.html", .text, "html")
+        ("public.rtf", .text, "rtf")
     ]
+    private static let plainTextFormats: [FormatCandidate] = [
+        ("public.utf8-plain-text", .text, "txt"),
+        ("public.utf16-plain-text", .text, "txt")
+    ]
+    private static let htmlFormat: [FormatCandidate] = [("public.html", .text, "html")]
+    private static let priorityCandidates = primaryFormats + plainTextFormats + htmlFormat
+    private static let htmlFirstCandidates = primaryFormats + htmlFormat + plainTextFormats
 
     public static func parse(
         pasteboardItem item: NSPasteboardItem,
-        maxPayloadBytes: Int = Int(UserSettings.defaultMaxSinglePayloadBytes)
+        maxPayloadBytes: Int = Int(UserSettings.defaultMaxSinglePayloadBytes),
+        preservesBrowserHTML: Bool = false
     ) -> PasteboardParseOutcome {
-        parse(item: AppKitPasteboardItemAdapter(item: item), maxPayloadBytes: maxPayloadBytes)
+        parse(
+            item: AppKitPasteboardItemAdapter(item: item),
+            maxPayloadBytes: maxPayloadBytes,
+            preservesBrowserHTML: preservesBrowserHTML
+        )
     }
 
     /// Decodes `public.utf16-plain-text` safely: honors BOM when present, otherwise defaults to host little-endian UTF-16
@@ -134,7 +193,8 @@ public enum PasteboardMultiRepresentationParser {
 
     public static func parse(
         item: any PasteboardItemInspecting,
-        maxPayloadBytes: Int = Int(UserSettings.defaultMaxSinglePayloadBytes)
+        maxPayloadBytes: Int = Int(UserSettings.defaultMaxSinglePayloadBytes),
+        preservesBrowserHTML: Bool = false
     ) -> PasteboardParseOutcome {
         let types = item.availableTypes
         if types.contains(where: { sensitiveTypeIdentifiers.contains($0) }) {
@@ -165,7 +225,8 @@ public enum PasteboardMultiRepresentationParser {
             return nil
         }()
 
-        for candidate in priorityCandidates where types.contains(candidate.type) {
+        let candidates = preservesBrowserHTML ? htmlFirstCandidates : priorityCandidates
+        for candidate in candidates where types.contains(candidate.type) {
             sawAnyCandidate = true
             guard let data = item.data(forType: candidate.type), !data.isEmpty else {
                 if candidate.kind == .image {
@@ -256,19 +317,19 @@ public enum PasteboardMultiRepresentationParser {
                         )
                     )
                 } else {
-                    // Native RTF (`public.rtf`) keeps priority above plain text for macOS rich-text apps
-                    // (TextEdit, Notes, Safari, Pages), while `public.html` acts as an offline dual-track
-                    // fallback when no valid plain-text sibling exists so Chrome/ChatGPT/Electron plain
-                    // copies are never mislabeled as HTML (`CLP-02`, ADR-013).
                     let extractedPlain: String?
-                    if let plainSiblingText, !plainSiblingText.isEmpty {
+                    if candidate.type == "public.html" {
+                        guard let html = decodeHTML(data) else { continue }
+                        extractedPlain = plainSiblingText ?? extractPlainTextFromHTML(html)
+                        if preservesBrowserHTML, let plainSiblingText,
+                           plainSiblingText.utf8.count > maxPayloadBytes - data.count {
+                            sawTooLarge = true
+                            continue
+                        }
+                    } else if let plainSiblingText {
                         extractedPlain = plainSiblingText
-                    } else if candidate.type == "public.rtf" {
-                        extractedPlain = extractPlainTextFromRTF(data)
-                    } else if candidate.type == "public.html" {
-                        extractedPlain = extractPlainTextFromHTML(data)
                     } else {
-                        extractedPlain = String(data: data, encoding: .utf8)
+                        extractedPlain = extractPlainTextFromRTF(data)
                     }
                     let searchable = (extractedPlain?.isEmpty == false ? extractedPlain! : candidate.type)
                     return .payload(
@@ -306,10 +367,23 @@ public enum PasteboardMultiRepresentationParser {
 
     /// Extracts plain text offline from raw HTML bytes using pure Swift stripping (never launches WebKit or loads remote resources).
     public static func extractPlainTextFromHTML(_ data: Data) -> String? {
-        guard !data.isEmpty,
-              let raw = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else {
-            return nil
+        decodeHTML(data).flatMap { extractPlainTextFromHTML($0) }
+    }
+
+    static func decodeHTML(_ data: Data) -> String? {
+        guard !data.isEmpty else { return nil }
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            return String(data: data, encoding: .utf16)
         }
+        if let utf8 = String(data: data, encoding: .utf8), !utf8.contains("\u{0}") {
+            return utf8
+        }
+        return [String.Encoding.utf16BigEndian, .utf16LittleEndian].lazy
+            .compactMap { String(data: data, encoding: $0) }
+            .first { $0.contains("<") && $0.contains(">") && !$0.contains("\u{0}") }
+    }
+
+    private static func extractPlainTextFromHTML(_ raw: String) -> String? {
         var text = raw
         // Strip script and style blocks completely before tag removal.
         for pattern in ["(?is)<script[^>]*>.*?</script>", "(?is)<style[^>]*>.*?</style>", "(?is)<!--.*?-->"] {
@@ -427,15 +501,27 @@ public final class PasteboardBroker {
     public let maxPayloadBytes: Int
     public private(set) var isRunning = false
     public private(set) var isPaused = false
+    public private(set) var captureState: ClipboardCaptureState = .inactive
+    var isSkipNextCopyArmed: Bool { skipArmedAtChangeCount != nil }
+    private var pauseDeadline: Date?
+    private var skipArmedAtChangeCount: Int? {
+        didSet {
+            if (oldValue == nil) != (skipArmedAtChangeCount == nil) {
+                onSkipNextCopyChanged?(skipArmedAtChangeCount != nil)
+            }
+        }
+    }
     private(set) var captureGeneration: UInt64 = 0 {
         didSet { onCaptureInvalidated?() }
     }
     var allowsPassiveCapture: Bool { !isPaused && !pausedBySleep }
-    var onPauseChanged: (@MainActor (Bool) -> Void)?
+    var onCaptureStateChanged: (@MainActor (ClipboardCaptureState) -> Void)?
+    var onSkipNextCopyChanged: (@MainActor (Bool) -> Void)?
     var onCaptureInvalidated: (@MainActor () -> Void)?
     public var excludedBundleIDs: Set<String> = []
     /// Per-type passive capture toggles (`CLP-23`).
     public var capturePolicy: ClipboardCapturePolicy = .allowAll
+    var preservesBrowserHTML = false
     /// Precompiled sensitive token/private-key regex filter (`CLP-22`).
     public var sensitiveFilter: SensitiveContentFilter = SensitiveContentFilter()
 
@@ -448,12 +534,14 @@ public final class PasteboardBroker {
     private var workspaceObservers: [NSObjectProtocol] = []
     private var pausedBySleep = false
     private let frontmostBundleIDProvider: @MainActor () -> String?
+    private let accessBehaviorProvider: @MainActor () -> NSPasteboard.AccessBehavior
 
     public init(
         board: NSPasteboard = .general,
         maxPayloadBytes: Int = Int(UserSettings.defaultMaxSinglePayloadBytes),
         minimumInterval: TimeInterval = 0.15,
         maximumInterval: TimeInterval = 1.5,
+        accessBehaviorProvider: (@MainActor () -> NSPasteboard.AccessBehavior)? = nil,
         frontmostBundleIDProvider: @escaping @MainActor () -> String? = {
             NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         }
@@ -463,6 +551,7 @@ public final class PasteboardBroker {
         self.lastChangeCount = board.changeCount
         self.backoff = PasteboardBackoffPolicy(minimum: minimumInterval, maximum: maximumInterval)
         self.frontmostBundleIDProvider = frontmostBundleIDProvider
+        self.accessBehaviorProvider = accessBehaviorProvider ?? { board.accessBehavior }
     }
 
     public func start(onCapture: @escaping @MainActor ([ParsedPasteboardPayload], String?) -> Void) {
@@ -479,6 +568,7 @@ public final class PasteboardBroker {
                     self.captureGeneration &+= 1
                     self.stopPollingTask()
                     self.cancelContinuityRetry()
+                    self.refreshCaptureState()
                 }
             }
         )
@@ -492,11 +582,13 @@ public final class PasteboardBroker {
                         self.lastChangeCount = self.board.changeCount
                         self.startPollingTask()
                     }
+                    self.refreshCaptureState()
                 }
             }
         )
 
         isRunning = true
+        refreshCaptureState()
         if !isPaused && !pausedBySleep {
             startPollingTask()
         }
@@ -504,6 +596,7 @@ public final class PasteboardBroker {
 
     public func stop() {
         isRunning = false
+        skipArmedAtChangeCount = nil
         captureGeneration &+= 1
         pausedBySleep = false
         stopPollingTask()
@@ -514,10 +607,10 @@ public final class PasteboardBroker {
             wnc.removeObserver(observer)
         }
         workspaceObservers.removeAll()
+        refreshCaptureState()
     }
 
     public func pause(duration: TimeInterval? = nil) {
-        let pauseChanged = !isPaused
         isPaused = true
         captureGeneration &+= 1
         stopPollingTask()
@@ -526,13 +619,19 @@ public final class PasteboardBroker {
         pauseExpiryTask = nil
 
         if let duration, duration > 0, duration < Double(Int64.max) {
+            let deadline = Date.now.addingTimeInterval(duration)
+            let clock = ContinuousClock()
+            let expires = clock.now.advanced(by: .seconds(duration))
+            pauseDeadline = deadline
             pauseExpiryTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(duration))
-                guard !Task.isCancelled else { return }
+                try? await clock.sleep(until: expires)
+                guard !Task.isCancelled, self?.pauseDeadline == deadline else { return }
                 self?.resume()
             }
+        } else {
+            pauseDeadline = nil
         }
-        if pauseChanged { onPauseChanged?(true) }
+        refreshCaptureState()
     }
 
     /// Resumes collection cleanly: resets `lastChangeCount` so anything copied while paused
@@ -542,13 +641,97 @@ public final class PasteboardBroker {
         pauseExpiryTask = nil
         let pauseChanged = isPaused
         isPaused = false
+        pauseDeadline = nil
         lastChangeCount = board.changeCount
         if pauseChanged { captureGeneration &+= 1 }
         _ = backoff.update(changed: true)
         if isRunning && !pausedBySleep && pollTask == nil {
             startPollingTask()
         }
-        if pauseChanged { onPauseChanged?(false) }
+        refreshCaptureState()
+    }
+
+    public func refreshCaptureState() {
+        let restriction = isRunning && !isPaused && !pausedBySleep ? systemAccessRestriction() : nil
+        updateCaptureState(accessRestriction: restriction)
+    }
+
+    public func skipNextCopy() {
+        refreshCaptureState()
+        guard captureState == .recording else { return }
+        skipArmedAtChangeCount = board.changeCount
+        _ = backoff.update(changed: true)
+        refreshCaptureState()
+    }
+
+    public func cancelSkippingNextCopy() {
+        skipArmedAtChangeCount = nil
+        refreshCaptureState()
+    }
+
+    /// Called only by the explicit Start Recording action. Performs a single minimal content
+    /// probe on the first non-sensitive pasteboard item (discarding its bytes immediately without
+    /// forwarding to `onCapture`) so macOS 15.4+ presents its pasteboard privacy consent dialog
+    /// and registers WeavePivot in System Settings.
+    @discardableResult
+    public func requestInitialSystemAccess() -> ClipboardCaptureState {
+        guard isRunning, !isPaused, systemAccessRestriction() == .notDetermined else { return captureState }
+        if let items = board.pasteboardItems {
+            for item in items {
+                let rawTypes = item.types.map(\.rawValue)
+                if rawTypes.contains(where: { PasteboardMultiRepresentationParser.sensitiveTypeIdentifiers.contains($0) }) {
+                    continue
+                }
+                if let probeType = item.types.first {
+                    _ = item.data(forType: probeType)
+                    break
+                }
+            }
+        }
+        suppressCurrent()
+        refreshCaptureState()
+        return captureState
+    }
+
+    private func systemAccessRestriction() -> ClipboardSystemAccessRestriction? {
+        Self.accessRestriction(for: accessBehaviorProvider(), isGeneralPasteboard: board.name == .general)
+    }
+
+    static func accessRestriction(
+        for behavior: NSPasteboard.AccessBehavior,
+        isGeneralPasteboard: Bool
+    ) -> ClipboardSystemAccessRestriction? {
+        switch behavior {
+        case .alwaysDeny: return .denied
+        case .ask: return .asksEveryTime
+        case .alwaysAllow: return nil
+        case .default: return isGeneralPasteboard ? .notDetermined : nil
+        @unknown default: return .asksEveryTime
+        }
+    }
+
+    private func updateCaptureState(accessRestriction: ClipboardSystemAccessRestriction?) {
+        let next: ClipboardCaptureState
+        if isPaused {
+            next = .paused(until: pauseDeadline)
+        } else if !isRunning || pausedBySleep {
+            next = .inactive
+        } else if let accessRestriction {
+            next = .systemAccessRestricted(accessRestriction)
+        } else if skipArmedAtChangeCount != nil {
+            next = .skippingNextCopy
+        } else {
+            next = .recording
+        }
+        guard next != captureState else { return }
+        let previous = captureState
+        captureState = next
+        if next.isAccessRestricted || (previous.isAccessRestricted && !next.isAccessRestricted) {
+            cancelContinuityRetry()
+            lastChangeCount = board.changeCount
+            captureGeneration &+= 1
+        }
+        onCaptureStateChanged?(next)
     }
 
     public func suppressCurrent() {
@@ -569,7 +752,7 @@ public final class PasteboardBroker {
         cancelContinuityRetry()
 
         let frontBundleID = frontmostBundleIDProvider()
-        let outcomes = readCaptureOutcomes(sourceBundleID: frontBundleID)
+        let outcomes = readCaptureOutcomes(sourceBundleID: frontBundleID, newChangeCount: currentCount)
         let payloads = acceptedPayloads(from: outcomes)
         if !payloads.isEmpty {
             onCapture?(payloads, frontBundleID)
@@ -579,21 +762,21 @@ public final class PasteboardBroker {
         return outcomes
     }
 
-    private func readCaptureOutcomes(sourceBundleID: String?) -> [PasteboardParseOutcome] {
-        if let sourceBundleID, excludedBundleIDs.contains(sourceBundleID) {
-            return []
+    private func readCaptureOutcomes(sourceBundleID: String?, newChangeCount: Int? = nil) -> [PasteboardParseOutcome] {
+        let previousState = captureState
+        let restriction = systemAccessRestriction()
+        updateCaptureState(accessRestriction: restriction)
+        if let restriction { return [.rejected(restriction.readRejection)] }
+        // The change which prompted the post-authorization check may predate consent.
+        if previousState.isAccessRestricted { return [] }
+        if let newChangeCount, let armedAt = skipArmedAtChangeCount, newChangeCount != armedAt {
+            skipArmedAtChangeCount = nil
+            updateCaptureState(accessRestriction: nil)
+            return [.rejected(.skippedNextCopy)]
         }
 
-        if #available(macOS 15.4, *) {
-            switch board.accessBehavior {
-            case .alwaysDeny:
-                return [.rejected(.accessDenied)]
-            case .ask:
-                // Never trigger repeated system pasteboard consent popups from background polling.
-                return [.rejected(.accessRequiresUserConsent)]
-            default:
-                break
-            }
+        if let sourceBundleID, excludedBundleIDs.contains(sourceBundleID) {
+            return []
         }
 
         guard let items = board.pasteboardItems, !items.isEmpty else {
@@ -607,7 +790,8 @@ public final class PasteboardBroker {
             }
             let outcome = PasteboardMultiRepresentationParser.parse(
                 item: AppKitPasteboardItemAdapter(item: item),
-                maxPayloadBytes: maxPayloadBytes
+                maxPayloadBytes: maxPayloadBytes,
+                preservesBrowserHTML: preservesBrowserHTML
             )
             switch outcome {
             case .payload(let parsed):
@@ -616,6 +800,11 @@ public final class PasteboardBroker {
                 }
                 let textToCheck = parsed.plainText ?? (parsed.kind == .text || parsed.kind == .link ? parsed.searchableText : nil)
                 if let textToCheck, sensitiveFilter.shouldIgnore(textToCheck) {
+                    return .rejected(.sensitiveContentPattern)
+                }
+                if sensitiveFilter.isEnabled, parsed.contentType == "public.html",
+                   let markup = PasteboardMultiRepresentationParser.decodeHTML(parsed.data),
+                   sensitiveFilter.shouldIgnore(markup) {
                     return .rejected(.sensitiveContentPattern)
                 }
                 return outcome
@@ -635,9 +824,13 @@ public final class PasteboardBroker {
         }
     }
 
+    enum WriteFailure: Error {
+        case unavailableFile
+        case unusablePayload
+        case cancelled
+    }
+
     /// Writes an asset back to the pasteboard while suppressing immediate self-recollection.
-    /// Preserves native rich text (`.rtf`/`.html` + plain sibling) and exact image UTIs (`CLP-02`, `CLP-03`),
-    /// and supports explicit plain-text stripping when `plainTextOnly == true`.
     @discardableResult
     public func writeBack(
         asset: WeaveAsset,
@@ -645,95 +838,110 @@ public final class PasteboardBroker {
         plainTextOnly: Bool = false,
         currentHostOnly: Bool = true
     ) -> Bool {
+        (try? writeValidatedAsset(
+            asset,
+            blobData: blobData,
+            plainTextOnly: plainTextOnly,
+            currentHostOnly: currentHostOnly,
+            canWrite: { true }
+        )) != nil
+    }
+
+    func writeValidatedAsset(
+        _ asset: WeaveAsset,
+        blobData: Data?,
+        plainTextOnly: Bool,
+        currentHostOnly: Bool,
+        canWrite: @MainActor () -> Bool
+    ) throws(WriteFailure) -> Int {
+        guard canWrite() else { throw .cancelled }
+        let item = try prepareWriteItem(for: asset, blobData: blobData, plainTextOnly: plainTextOnly)
+        guard canWrite() else { throw .cancelled }
+
         let options: NSPasteboard.ContentsOptions = currentHostOnly ? [.currentHostOnly] : []
         board.prepareForNewContents(with: options)
-
-        var wrote = false
-        if plainTextOnly {
-            if case .externalReference = asset.payloadLocation {
-                // Handled in `.externalReference` branch below so `isFileURL` + `fileExists` validation applies.
-            } else if let plain = resolvedPlainText(for: asset, blobData: blobData) {
-                wrote = board.setString(plain, forType: .string)
-                suppressCurrent()
-                return wrote
-            }
-        }
-
-        switch asset.payloadLocation {
-        case .inlineText(let text):
-            switch asset.kind {
-            case .link:
-                let item = NSPasteboardItem()
-                item.setString(text, forType: .URL)
-                item.setString(text, forType: .string)
-                wrote = board.writeObjects([item])
-            case .text, .file, .image:
-                wrote = board.setString(text, forType: .string)
-            }
-        case .managedBlob(_, let ext):
-            if let blobData {
-                let normalizedExt = ext.lowercased()
-                if asset.kind == .image {
-                    let item = NSPasteboardItem()
-                    let nativeType = Self.imagePasteboardType(forExtension: normalizedExt)
-                    item.setData(blobData, forType: nativeType)
-                    if nativeType != .png && nativeType != .tiff,
-                       let pngFallback = Self.transcodeToPNGData(blobData) {
-                        item.setData(pngFallback, forType: .png)
-                    }
-                    wrote = board.writeObjects([item])
-                } else if asset.kind == .text && normalizedExt == "rtf" {
-                    let item = NSPasteboardItem()
-                    item.setData(blobData, forType: .rtf)
-                    if let plain = resolvedPlainText(for: asset, blobData: blobData) {
-                        item.setString(plain, forType: .string)
-                    }
-                    wrote = board.writeObjects([item])
-                } else if asset.kind == .text && normalizedExt == "html" {
-                    let item = NSPasteboardItem()
-                    item.setData(blobData, forType: .html)
-                    if let plain = resolvedPlainText(for: asset, blobData: blobData) {
-                        item.setString(plain, forType: .string)
-                    }
-                    wrote = board.writeObjects([item])
-                } else if let plain = resolvedPlainText(for: asset, blobData: blobData) {
-                    wrote = board.setString(plain, forType: .string)
-                } else if let utf8 = String(data: blobData, encoding: .utf8) {
-                    wrote = board.setString(utf8, forType: .string)
-                } else {
-                    wrote = board.setData(blobData, forType: NSPasteboard.PasteboardType(normalizedExt))
-                }
-            } else if let plain = asset.readableText {
-                wrote = board.setString(plain, forType: .string)
-            }
-        case .externalReference(let bookmarkData, let lastKnownPath):
-            let resolvedURL: URL? = {
-                guard !bookmarkData.isEmpty else { return nil }
-                var isStale = false
-                guard let url = try? URL(
-                    resolvingBookmarkData: bookmarkData,
-                    options: [.withoutUI, .withoutMounting],
-                    relativeTo: nil,
-                    bookmarkDataIsStale: &isStale
-                ), url.isFileURL else {
-                    return nil
-                }
-                return url
-            }()
-            let fallbackURL: URL? = lastKnownPath.isEmpty ? nil : URL(fileURLWithPath: lastKnownPath)
-            if let targetURL = resolvedURL ?? fallbackURL,
-               targetURL.isFileURL,
-               FileManager.default.fileExists(atPath: targetURL.path) {
-                if plainTextOnly {
-                    wrote = board.setString(targetURL.path, forType: .string)
-                } else {
-                    wrote = board.writeObjects([targetURL as NSURL])
-                }
-            }
-        }
-
+        let wrote = board.writeObjects([item])
         suppressCurrent()
-        return wrote
+        guard wrote else { throw .unusablePayload }
+        return board.changeCount
+    }
+
+    /// Validates the complete item before acquiring the board, including representation setters.
+    private func prepareWriteItem(
+        for asset: WeaveAsset,
+        blobData: Data?,
+        plainTextOnly: Bool
+    ) throws(WriteFailure) -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        switch asset.payloadLocation {
+        case .externalReference(let bookmarkData, let lastKnownPath):
+            let absolutePath = lastKnownPath.hasPrefix("/") ? lastKnownPath : ""
+            let resolvedURL = ClipboardDragProviderFactory.resolveExternalURL(
+                bookmarkData: bookmarkData, lastKnownPath: absolutePath
+            )
+            let originalURL = absolutePath.isEmpty ? nil : URL(fileURLWithPath: absolutePath)
+            guard let url = [resolvedURL, originalURL].compactMap({ $0 }).first(where: {
+                $0.isFileURL && FileManager.default.fileExists(atPath: $0.path)
+            }) else { throw .unavailableFile }
+            let inserted = plainTextOnly
+                ? item.setString(url.path, forType: .string)
+                : item.setString(url.absoluteString, forType: .fileURL)
+            guard inserted else { throw .unusablePayload }
+
+        case .inlineText(let value):
+            guard item.setString(value, forType: .string) else { throw .unusablePayload }
+            if asset.kind == .link && !plainTextOnly {
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let url = URL(string: trimmed), let scheme = url.scheme, !scheme.isEmpty {
+                    guard item.setString(url.absoluteString, forType: .URL) else { throw .unusablePayload }
+                }
+            }
+
+        case .managedBlob(_, let fileExtension):
+            let ext = fileExtension.lowercased()
+            if plainTextOnly {
+                guard let plain = resolvedPlainText(for: asset, blobData: blobData),
+                      item.setString(plain, forType: .string) else { throw .unusablePayload }
+                return item
+            }
+            if asset.kind == .image {
+                guard let blobData, !blobData.isEmpty,
+                      let source = CGImageSourceCreateWithData(blobData as CFData, nil),
+                      CGImageSourceGetCount(source) > 0,
+                      CGImageSourceGetStatus(source) == .statusComplete,
+                      let contentType = CGImageSourceGetType(source),
+                      let imageType = UTType(contentType as String),
+                      imageType.conforms(to: .image) else {
+                    throw .unusablePayload
+                }
+                let nativeType = NSPasteboard.PasteboardType(imageType.identifier)
+                guard item.setData(blobData, forType: nativeType) else { throw .unusablePayload }
+                if nativeType != .png && nativeType != .tiff,
+                   let pngFallback = Self.transcodeToPNGData(blobData) {
+                    guard item.setData(pngFallback, forType: .png) else { throw .unusablePayload }
+                }
+                return item
+            }
+
+            let plain = resolvedPlainText(for: asset, blobData: blobData)
+            if let blobData, ext == "rtf",
+               NSAttributedString(rtf: blobData, documentAttributes: nil) != nil {
+                guard item.setData(blobData, forType: .rtf) else { throw .unusablePayload }
+            } else if let blobData, ext == "html",
+                      PasteboardMultiRepresentationParser.decodeHTML(blobData) != nil {
+                guard item.setData(blobData, forType: .html) else { throw .unusablePayload }
+            }
+            if let plain {
+                guard item.setString(plain, forType: .string) else { throw .unusablePayload }
+            } else if asset.kind == .file, let blobData, !blobData.isEmpty {
+                let type = UTType(filenameExtension: ext) ?? .data
+                guard item.setData(blobData, forType: NSPasteboard.PasteboardType(type.identifier)) else {
+                    throw .unusablePayload
+                }
+            }
+            guard !item.types.isEmpty else { throw .unusablePayload }
+        }
+        return item
     }
 
     public static func imagePasteboardType(forExtension ext: String) -> NSPasteboard.PasteboardType {

@@ -1,0 +1,18 @@
+PASS MT-08 trimWhitespace available=true english=Trim Whitespace zh=去除首尾空白 board="织枢 A"
+PASS MT-08 collapseNewlines available=true english=Collapse Newlines zh=合并多余换行 board="织枢 A B"
+PASS MT-08 uppercase available=true english=UPPERCASE zh=全部大写 board="WEAVE 枢"
+PASS MT-08 lowercase available=true english=lowercase zh=全部小写 board="weave 枢"
+PASS MT-08 camelCase available=true english=camelCase zh=转为驼峰 camelCase board="weavePivotTest"
+PASS MT-08 urlEncode available=true english=URL Encode zh=URL 编码 board="Weave%20%E6%9E%A2%20%2F%3F%26%3D"
+PASS MT-08 urlDecode available=true english=URL Decode zh=URL 解码 board="Weave 枢 /?&="
+PASS MT-08 base64Encode available=true english=Base64 Encode zh=Base64 编码 board="V2VhdmUg5p6iIC8/Jj0="
+PASS MT-08 base64Decode available=true english=Base64 Decode zh=Base64 解码 board="Weave 枢 /?&="
+PASS MT-08 jsonPretty available=true english=Pretty JSON zh=美化 JSON board="{\n  \"name\" : \"WeavePivot\",\n  \"phase\" : 3\n}"
+PASS MT-08 jsonMinify available=true english=Minify JSON zh=压缩 JSON board="{\"name\":\"WeavePivot\",\"phase\":3}"
+PASS MT-08 stripMarkdown available=true english=Strip Markdown zh=清除 Markdown 标记 board="标题\n织枢 Link code"
+PASS MT-08 ordinary phrase has no JSON commands
+PASS MT-08 Markdown has no JSON commands
+PASS MT-08 valid JSON exposes both JSON commands
+PASS MT-08 Base64 input exposes decode command
+PASS MT-08 plain English sample hides invalid Base64 decode
+SUMMARY checks=17 passed=17 failed=0

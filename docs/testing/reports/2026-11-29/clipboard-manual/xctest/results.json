@@ -1,0 +1,64 @@
+{
+  "date": "2026-11-29",
+  "commit": "3da32798f7ff56ff3a1456fd20c1e62bab34f881",
+  "sourceMethodCount": 233,
+  "excludedBeforeRun": [
+    "GalleryAssetTests/testNativeTagEditorLeavesMarkedTextToTheInputMethod",
+    "GalleryDesktopFieldTests/testCompactBatchBarKeepsItsPrimaryActionAvailableOutsideTheMenu",
+    "GalleryPresentationTests/testConfirmationKeepsCancelAndCommitIndependent",
+    "GlobalShortcutTests/testCarbonRegistrarLiveRoundTripAndDuplicateGuard",
+    "IslandStageTests/testNonActivatingKeyReleaseKeepsVisiblePanelOrderedAndReleasesKeyCleanly",
+    "IslandStageTests/testWeaveWeftMistClosesVisibleZoomAndCancelsPendingPreview",
+    "IslandStageTests/testWeaveWeftPassiveHoverAcquiresNonActivatingKeyForSpaceAndReleasesOnExit",
+    "IslandStageTests/testWeftToggleSearchModeRestoresMouseHitTestingAndCancelsStaleCopiedFlash",
+    "JadeDesignSystemAndIconsTests/testFullHeightSidebarRailWrapsTrafficLightsAtMinAndDefaultSizes",
+    "JadeDesignSystemAndIconsTests/testJadeBadgeAndTagPillFormattingAndAccessibility",
+    "JadeDesignSystemAndIconsTests/testJadeCustomControlsUpdateStateAndExposeLiveAccessibility",
+    "JadeDesignSystemAndIconsTests/testProductionJadeHubViewsRenderAndExposeControlsInLiveWindow",
+    "JadeDesignSystemAndIconsTests/testSettingsDesignSystemNavigatesAndRendersCompleteCatalog",
+    "StorageAndClipboardTests/testDeskCopyUsesInjectedBrokerWriterToPreventClipboardSelfRecollection"
+  ],
+  "totalTestCount": 219,
+  "passedTests": 219,
+  "failedTests": 0,
+  "skippedTests": 0,
+  "expectedFailures": 0,
+  "result": "Passed",
+  "executedBySuite": {
+    "DesignSystemBridgeAndIconsTests": 5,
+    "DesignSystemComponentsTests": 7,
+    "DesignTokenTests": 13,
+    "GalleryAssetTests": 4,
+    "GalleryDesktopFieldTests": 1,
+    "GalleryFoundationTests": 6,
+    "GalleryPresentationTests": 2,
+    "GlobalShortcutTests": 4,
+    "IslandStageTests": 34,
+    "JadeDesignSystemAndIconsTests": 12,
+    "M5CompleteV01Tests": 10,
+    "M5HardeningAndSecurityTests": 19,
+    "M5SignatureFeaturesTests": 4,
+    "M6FlowAndArchiveTests": 10,
+    "M7ConfigurableFlowTests": 11,
+    "M8V10ReleaseReadinessTests": 4,
+    "PluginKernelTests": 7,
+    "ShellStateTests": 13,
+    "StorageAndClipboardTests": 38,
+    "TaskCaptureDeskTests": 12,
+    "UIPolishAndAnimationTests": 3
+  },
+  "runtimeWarnings": [
+    {
+      "message": "Accessing FocusState's value outside of the body of a View. This will result in a constant Binding of the initial value and will not update.",
+      "file": "WeavePivot/DesignSystem/Jade/JadeControls.swift"
+    },
+    {
+      "message": "Accessing FocusState's value outside of the body of a View. This will result in a constant Binding of the initial value and will not update.",
+      "file": "WeavePivot/DesignSystem/Components/JadeFoundationLayouts.swift"
+    },
+    {
+      "message": "Accessing FocusState's value outside of the body of a View. This will result in a constant Binding of the initial value and will not update.",
+      "file": "WeavePivot/DesignSystem/Components/JadePresentationComponents.swift"
+    }
+  ]
+}

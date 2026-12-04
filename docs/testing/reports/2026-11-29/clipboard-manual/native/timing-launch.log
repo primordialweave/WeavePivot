@@ -1,0 +1,8 @@
+INFO startup scheduled Vision warm-up at 0.810s
+OBS mode=launch image=1 keyword=4280 capture_s=0.170 at1_s=1.005 at1_found=false at2_s=2.013 at2_found=false first_hit_s=15.001 max_sample_interval_s=0.025
+FAIL MT-06 matching image visible at 2s checkpoint
+PASS MT-06 eventual search and OCR copy text=测试标题 4280 / WeavePivot 4280
+OBS mode=launch image=2 keyword=5391 capture_s=0.984 at1_s=1.007 at1_found=false at2_s=2.015 at2_found=true first_hit_s=1.055 max_sample_interval_s=0.027
+PASS MT-06 matching image visible at 2s checkpoint
+PASS MT-06 eventual search and OCR copy text=测试标题 5391 / WeavePivot 5391
+SUMMARY mode=launch checks=4 passed=3 failed=1

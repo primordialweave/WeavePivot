@@ -27,6 +27,10 @@ public actor TaskEngine: TaskExecuting {
         let now = Date()
         let record = TaskRecord(
             kind: request.kind,
+            pluginID: request.pluginID,
+            titleKey: request.titleKey,
+            titleFallback: request.titleFallback,
+            feedbackPolicy: request.feedbackPolicy,
             inputAssetIDs: request.inputAssetIDs,
             state: .queued,
             progress: 0.0,
@@ -48,6 +52,10 @@ public actor TaskEngine: TaskExecuting {
         let now = Date()
         let record = TaskRecord(
             kind: request.kind,
+            pluginID: request.pluginID,
+            titleKey: request.titleKey,
+            titleFallback: request.titleFallback,
+            feedbackPolicy: request.feedbackPolicy,
             inputAssetIDs: request.inputAssetIDs,
             state: .running,
             progress: 0.0,

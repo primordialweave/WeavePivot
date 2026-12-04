@@ -4,6 +4,7 @@ public struct FlowRuleSuggestion: Equatable, Sendable, Identifiable {
     public let id: UUID
     public let assetIDs: [UUID]
     public let targetPreset: FlowPresetID
+    public let targetRecipe: FlowRecipeID
     public let titleKey: String
     public let actionTitleKey: String
 
@@ -11,12 +12,14 @@ public struct FlowRuleSuggestion: Equatable, Sendable, Identifiable {
         id: UUID = UUID(),
         assetIDs: [UUID],
         targetPreset: FlowPresetID,
+        targetRecipe: FlowRecipeID? = nil,
         titleKey: String,
         actionTitleKey: String
     ) {
         self.id = id
         self.assetIDs = assetIDs
         self.targetPreset = targetPreset
+        self.targetRecipe = targetRecipe ?? targetPreset.correspondingRecipeID
         self.titleKey = titleKey
         self.actionTitleKey = actionTitleKey
     }

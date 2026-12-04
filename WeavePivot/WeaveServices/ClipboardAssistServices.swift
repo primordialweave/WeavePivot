@@ -36,7 +36,7 @@ public final class SourceAppMetadataResolver {
             return SourceAppInfo(bundleID: "", displayName: fallbackName, icon: nil)
         }
         if bundleID == Bundle.main.bundleIdentifier {
-            return SourceAppInfo(bundleID: bundleID, displayName: fallbackName, icon: NSApp.applicationIconImage)
+            return SourceAppInfo(bundleID: bundleID, displayName: fallbackName, icon: NSApp?.applicationIconImage)
         }
         if let hit = cache[bundleID] {
             return SourceAppInfo(bundleID: bundleID, displayName: hit.displayName, icon: hit.icon)
@@ -73,6 +73,26 @@ public enum DirectPasteOutcome: String, Equatable, Sendable {
     case pastedDirectly
     /// Auto-paste is enabled, but macOS Accessibility permission is absent; gracefully fell back to copy-only.
     case fellBackPermissionMissing
+    case copyFailed
+    case sourceFileUnavailable
+    case superseded
+
+    var failureMessageKey: String? {
+        switch self {
+        case .copyFailed: "clipboard.copyFailed"
+        case .sourceFileUnavailable: "clipboard.copyFileUnavailable"
+        default: nil
+        }
+    }
+
+    func successMessageKey(plainTextOnly: Bool = false) -> String? {
+        switch self {
+        case .pastedDirectly: "clipboard.pasted"
+        case .copiedOnly, .fellBackPermissionMissing:
+            plainTextOnly ? "clipboard.copiedPlainText" : "clipboard.copied"
+        case .copyFailed, .sourceFileUnavailable, .superseded: nil
+        }
+    }
 }
 
 /// Optional opt-in direct paste helper gated on macOS Accessibility permission (`CLP-11`).
@@ -621,8 +641,9 @@ private final class ClipboardMemoryPreviewPanel: NSPanel {
 
 /// Presents file-backed Quick Look or a native in-memory preview, depending on the asset's repository.
 @MainActor
-public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSource {
+public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     public static let shared = ClipboardQuickLookController()
+    public static weak var activeController: ClipboardQuickLookController?
 
     private let stagingDirectory: URL
     private var currentItem: ClipboardQuickLookItem?
@@ -697,14 +718,38 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
         }
         guard let panel = QLPreviewPanel.shared() else { return false }
         hideMemoryPreview()
+        Self.activeController = self
         currentItem = ClipboardQuickLookItem(url: url, title: asset.defaultDisplayTitle, assetID: asset.id)
         panel.dataSource = self
+        panel.delegate = self
         panel.hidesOnDeactivate = false
         panel.reloadData()
         if !panel.isVisible {
             panel.makeKeyAndOrderFront(nil)
+            // Re-assert ownership if AppKit's responder chain did not adopt QLPreviewPanelController.
+            if panel.dataSource !== self { panel.dataSource = self }
+            if panel.delegate !== self { panel.delegate = self }
+            panel.reloadData()
         }
         return true
+    }
+
+    /// Attaches this controller when a host window accepts `QLPreviewPanelController` control.
+    public func beginControl(for panel: QLPreviewPanel) {
+        panel.dataSource = self
+        panel.delegate = self
+        panel.hidesOnDeactivate = false
+        panel.reloadData()
+    }
+
+    /// Detaches this controller when a host window relinquishes `QLPreviewPanelController` control.
+    public func endControl(for panel: QLPreviewPanel) {
+        if panel.dataSource === self {
+            panel.dataSource = nil
+        }
+        if panel.delegate === self {
+            panel.delegate = nil
+        }
     }
 
     public func toggle(asset: WeaveAsset, repository: SQLiteAssetRepository) async -> Bool {
@@ -969,7 +1014,7 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
         if let failure { throw ManagedBlobStoreError.posix(failure) }
     }
 
-    // MARK: - QLPreviewPanelDataSource
+    // MARK: - QLPreviewPanelDataSource & QLPreviewPanelDelegate
 
     public nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
         MainActor.assumeIsolated { currentItem == nil ? 0 : 1 }
@@ -977,5 +1022,17 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
 
     public nonisolated func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
         MainActor.assumeIsolated { currentItem }
+    }
+
+    public nonisolated func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        guard let event, event.type == .keyDown else { return false }
+        let keyCode = event.keyCode
+        guard keyCode == 49 || keyCode == 53 else { return false }
+        return MainActor.assumeIsolated {
+            previewGeneration &+= 1
+            QLPreviewPanel.shared()?.orderOut(nil)
+            currentItem = nil
+            return true
+        }
     }
 }

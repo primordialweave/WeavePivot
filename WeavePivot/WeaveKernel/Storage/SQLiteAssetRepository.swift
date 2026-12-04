@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import os
 import SQLite3
 
@@ -22,6 +23,53 @@ public struct AssetScopeSummary: Sendable, Equatable {
         self.totalCount = totalCount
         self.pinnedCount = pinnedCount
         self.countsByKind = countsByKind
+    }
+}
+
+/// Non-destructive capture project metadata linking a rendered asset blob back to its pristine original blob
+/// and structured layer document JSON (`CAP-P0-03`).
+public struct CaptureProjectRecord: Sendable, Equatable {
+    public let assetID: UUID
+    public let currentBlobID: UUID
+    public let currentBlobExtension: String
+    public let originalBlobID: UUID
+    public let originalBlobExtension: String
+    public let projectJSON: String?
+
+    public var hasNonDestructiveEdits: Bool {
+        projectJSON != nil && !(projectJSON?.isEmpty ?? true)
+    }
+
+    public init(
+        assetID: UUID,
+        currentBlobID: UUID,
+        currentBlobExtension: String,
+        originalBlobID: UUID,
+        originalBlobExtension: String,
+        projectJSON: String?
+    ) {
+        self.assetID = assetID
+        self.currentBlobID = currentBlobID
+        self.currentBlobExtension = currentBlobExtension
+        self.originalBlobID = originalBlobID
+        self.originalBlobExtension = originalBlobExtension
+        self.projectJSON = projectJSON
+    }
+}
+
+enum ClipboardHistoryRemoval: Equatable, Sendable {
+    case all
+    case unpinned
+    case since(Date)
+    case source(String)
+
+    func includes(_ asset: WeaveAsset) -> Bool {
+        switch self {
+        case .all: true
+        case .unpinned: !asset.isPinned
+        case .since(let cutoff): asset.updatedAt >= cutoff
+        case .source(let id): asset.sourceBundleID == id
+        }
     }
 }
 
@@ -118,7 +166,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         }
     }
 
-    public static let currentSchemaVersion: Int32 = 2
+    public static let currentSchemaVersion: Int32 = 3
 
     public let mode: Mode
     public let blobStore: ManagedBlobStore
@@ -153,10 +201,23 @@ public actor SQLiteAssetRepository: AssetRepository {
                 withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700]
             )
-            path = databaseURL.path
+            guard let resolvedDirectory = realpath(dir.path, nil) else {
+                throw SQLiteRepositoryError.openFailed(SQLITE_CANTOPEN, "Unable to resolve database directory")
+            }
+            defer { free(resolvedDirectory) }
+            let resolvedPath = String(cString: resolvedDirectory) + "/" + databaseURL.lastPathComponent
+            var databaseInfo = stat()
+            if lstat(resolvedPath, &databaseInfo) == 0 {
+                guard (databaseInfo.st_mode & mode_t(S_IFMT)) != mode_t(S_IFLNK) else {
+                    throw SQLiteRepositoryError.openFailed(SQLITE_CANTOPEN, "Database path must not be a symbolic link")
+                }
+            } else if errno != ENOENT {
+                throw SQLiteRepositoryError.openFailed(SQLITE_CANTOPEN, "Unable to inspect database path")
+            }
+            path = resolvedPath
         }
 
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW
         let status = sqlite3_open_v2(path, &handle, flags, nil)
         guard status == SQLITE_OK, let handle else {
             let msg = handle.flatMap { sqlite3_errmsg($0) }.map { String(cString: $0) } ?? "sqlite3_open_v2 failed"
@@ -655,6 +716,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         guard !ids.isEmpty else { return [] }
         let db = try openHandle()
         var deleted: [WeaveAsset] = []
+        var deletedOriginalBlobs: [(UUID, String)] = []
 
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
@@ -671,6 +733,11 @@ public actor SQLiteAssetRepository: AssetRepository {
                         try stepDone(update, on: db)
                         continue
                     }
+                }
+
+                if let project = try fetchCaptureProjectRow(id: id, on: db),
+                   project.originalBlobID != project.currentBlobID {
+                    deletedOriginalBlobs.append((project.originalBlobID, project.originalBlobExtension))
                 }
 
                 let delFTS = try prepare("DELETE FROM assets_fts WHERE asset_id = ?;", on: db)
@@ -690,11 +757,14 @@ public actor SQLiteAssetRepository: AssetRepository {
             throw error
         }
 
-        // Delete ONLY owned managed blobs; external user files are never touched (ADR-009).
+        // Delete ONLY owned managed blobs (rendered + distinct original capture blob); external user files are never touched (ADR-009).
         for asset in deleted {
             if case .managedBlob(let blobID, let ext) = asset.payloadLocation {
                 clipboardBlobsPendingRemoval[blobID] = ext
             }
+        }
+        for (origBlobID, origExt) in deletedOriginalBlobs {
+            clipboardBlobsPendingRemoval[origBlobID] = origExt
         }
         var firstBlobError: (any Error)?
         for (blobID, ext) in clipboardBlobsPendingRemoval {
@@ -711,30 +781,61 @@ public actor SQLiteAssetRepository: AssetRepository {
         return deleted
     }
 
+    func clipboardHistoryCount(matching filter: ClipboardHistoryRemoval) async throws -> Int {
+        if filter == .all { return try await summaryCounts(scope: .clipboardHistory).totalCount }
+        return try clipboardHistoryAssets(matching: filter).count
+    }
+
+    func removeClipboardHistory(
+        matching filter: ClipboardHistoryRemoval
+    ) async throws -> (affectedIDs: Set<UUID>, deletedAssets: [WeaveAsset]) {
+        precondition(filter != .all, "Use full-history clearing for the all-records scope.")
+        let assets = try clipboardHistoryAssets(matching: filter)
+        let ids = Set(assets.map(\.id))
+        let deleted = try await removeAssets(ids: ids, from: .clipboardHistory, matching: filter.includes)
+        return (ids, deleted)
+    }
+
+    func compactClipboardHistoryAfterRemoval() throws {
+        if case .persistent = mode { try compactClipboardHistory(on: openHandle()) }
+    }
+
+    private func clipboardHistoryAssets(matching filter: ClipboardHistoryRemoval) throws -> [WeaveAsset] {
+        let sourceID: String? = if case .source(let id) = filter { id } else { nil }
+        let assets = try query(AssetQuery(scope: .clipboardHistory, sourceBundleID: sourceID), excludingPinned: false)
+        return assets.filter(filter.includes)
+    }
+
     public func clearClipboardHistory() async throws {
         let db = try openHandle()
         let clipboardBit = Self.scopeBit(for: .clipboardHistory)
-        let deskBit = Self.scopeBit(for: .deskResident)
+        let preservedMask = Self.scopeBit(for: .deskResident) | Self.scopeBit(for: .captureHistory)
         var blobsToDelete: [(UUID, String)] = []
 
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
             let collectSQL = """
-                SELECT id, blob_id, blob_ext
+                SELECT id, blob_id, blob_ext, original_blob_id, original_blob_ext
                 FROM assets
                 WHERE (scopes_mask & ?) != 0 AND (scopes_mask & ?) = 0 AND storage_kind = 'blob';
                 """
             let collectStmt = try prepare(collectSQL, on: db)
             defer { sqlite3_finalize(collectStmt) }
             bindInt64(Int64(clipboardBit), at: 1, in: collectStmt)
-            bindInt64(Int64(deskBit), at: 2, in: collectStmt)
+            bindInt64(Int64(preservedMask), at: 2, in: collectStmt)
             while true {
                 let rc = sqlite3_step(collectStmt)
                 if rc == SQLITE_ROW {
-                    if let blobStr = Self.columnText(at: 1, in: collectStmt),
-                       let blobUUID = UUID(uuidString: blobStr) {
+                    let primaryUUID = Self.columnText(at: 1, in: collectStmt).flatMap(UUID.init(uuidString:))
+                    if let blobUUID = primaryUUID {
                         let ext = Self.columnText(at: 2, in: collectStmt) ?? "bin"
                         blobsToDelete.append((blobUUID, ext))
+                    }
+                    if let origStr = Self.columnText(at: 3, in: collectStmt),
+                       let origUUID = UUID(uuidString: origStr),
+                       origUUID != primaryUUID {
+                        let origExt = Self.columnText(at: 4, in: collectStmt) ?? "png"
+                        blobsToDelete.append((origUUID, origExt))
                     }
                 } else if rc == SQLITE_DONE {
                     break
@@ -743,7 +844,7 @@ public actor SQLiteAssetRepository: AssetRepository {
                 }
             }
 
-            // Preserve items also saved to Weave Desk by removing only the clipboard bit.
+            // Preserve items also retained in Weave Desk or Recent Captures by removing only the clipboard bit.
             let stripStmt = try prepare(
                 "UPDATE assets SET scopes_mask = (scopes_mask & ?) WHERE (scopes_mask & ?) != 0 AND (scopes_mask & ?) != 0;",
                 on: db
@@ -751,7 +852,7 @@ public actor SQLiteAssetRepository: AssetRepository {
             defer { sqlite3_finalize(stripStmt) }
             bindInt64(Int64(~clipboardBit), at: 1, in: stripStmt)
             bindInt64(Int64(clipboardBit), at: 2, in: stripStmt)
-            bindInt64(Int64(deskBit), at: 3, in: stripStmt)
+            bindInt64(Int64(preservedMask), at: 3, in: stripStmt)
             try stepDone(stripStmt, on: db)
 
             // Delete FTS + asset rows belonging exclusively to clipboardHistory.
@@ -761,7 +862,7 @@ public actor SQLiteAssetRepository: AssetRepository {
             )
             defer { sqlite3_finalize(deleteFTSStmt) }
             bindInt64(Int64(clipboardBit), at: 1, in: deleteFTSStmt)
-            bindInt64(Int64(deskBit), at: 2, in: deleteFTSStmt)
+            bindInt64(Int64(preservedMask), at: 2, in: deleteFTSStmt)
             try stepDone(deleteFTSStmt, on: db)
 
             let deleteStmt = try prepare(
@@ -770,7 +871,7 @@ public actor SQLiteAssetRepository: AssetRepository {
             )
             defer { sqlite3_finalize(deleteStmt) }
             bindInt64(Int64(clipboardBit), at: 1, in: deleteStmt)
-            bindInt64(Int64(deskBit), at: 2, in: deleteStmt)
+            bindInt64(Int64(preservedMask), at: 2, in: deleteStmt)
             try stepDone(deleteStmt, on: db)
 
             try execute("INSERT INTO assets_fts(assets_fts) VALUES('optimize');", on: db)
@@ -786,26 +887,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         var failure: (any Error)?
         if case .persistent = mode {
             do {
-                // Rebuild live pages after FTS compaction, then remove older WAL frames.
-                try execute("VACUUM;", on: db)
-                var logFrames: Int32 = -1
-                var checkpointedFrames: Int32 = -1
-                let status = sqlite3_wal_checkpoint_v2(
-                    db,
-                    nil,
-                    SQLITE_CHECKPOINT_TRUNCATE,
-                    &logFrames,
-                    &checkpointedFrames
-                )
-                guard status == SQLITE_OK else {
-                    throw SQLiteRepositoryError.executionFailed(status, Self.lastErrorMessage(db))
-                }
-                guard logFrames == checkpointedFrames && (logFrames == 0 || logFrames == -1) else {
-                    throw SQLiteRepositoryError.executionFailed(
-                        SQLITE_BUSY,
-                        "Incomplete WAL truncation (\(checkpointedFrames)/\(logFrames))"
-                    )
-                }
+                try compactClipboardHistory(on: db)
             } catch {
                 failure = error
             }
@@ -821,6 +903,29 @@ public actor SQLiteAssetRepository: AssetRepository {
         if let failure { throw failure }
     }
 
+    private func compactClipboardHistory(on db: OpaquePointer) throws {
+        // Rebuild live pages after FTS compaction, then remove older WAL frames.
+        try execute("VACUUM;", on: db)
+        var logFrames: Int32 = -1
+        var checkpointedFrames: Int32 = -1
+        let status = sqlite3_wal_checkpoint_v2(
+            db,
+            nil,
+            SQLITE_CHECKPOINT_TRUNCATE,
+            &logFrames,
+            &checkpointedFrames
+        )
+        guard status == SQLITE_OK else {
+            throw SQLiteRepositoryError.executionFailed(status, Self.lastErrorMessage(db))
+        }
+        guard logFrames == checkpointedFrames && (logFrames == 0 || logFrames == -1) else {
+            throw SQLiteRepositoryError.executionFailed(
+                SQLITE_BUSY,
+                "Incomplete WAL truncation (\(checkpointedFrames)/\(logFrames))"
+            )
+        }
+    }
+
     /// Enforces ADR-009 rolling retention caps (age days, optional short-lived ephemeral burn, max item count,
     /// soft blob limit) exclusively on unpinned clipboard-only items (`CLP-23`).
     @discardableResult
@@ -830,6 +935,17 @@ public actor SQLiteAssetRepository: AssetRepository {
 
     /// Enforces ADR-009 rolling retention caps and returns removed assets so callers can purge temporary staging files.
     public func enforceRetentionReturningRemoved(settings: UserSettings, now: Date = Date()) async throws -> [WeaveAsset] {
+        let candidates = try clipboardRetentionCandidates(settings: settings, now: now)
+        return try await removeAssets(ids: Set(candidates.keys), from: .clipboardHistory) { asset in
+            !asset.isPinned && asset.scopes == [.clipboardHistory] && candidates[asset.id] == asset.updatedAt
+        }
+    }
+
+    func clipboardRetentionRemovalCount(settings: UserSettings, now: Date = Date()) throws -> Int {
+        try clipboardRetentionCandidates(settings: settings, now: now).count
+    }
+
+    private func clipboardRetentionCandidates(settings: UserSettings, now: Date) throws -> [UUID: Date] {
         var cutoff = now.addingTimeInterval(-Double(max(1, settings.clipboardRetentionDays)) * 86_400).timeIntervalSince1970
         if let burnMinutes = settings.ephemeralBurnMinutes, burnMinutes > 0 {
             let burnCutoff = now.addingTimeInterval(-Double(burnMinutes) * 60.0).timeIntervalSince1970
@@ -859,9 +975,7 @@ public actor SQLiteAssetRepository: AssetRepository {
             runningBlobBytes = max(0, runningBlobBytes - candidate.blobBytes)
         }
 
-        return try await removeAssets(ids: Set(candidatesToEvict.keys), from: .clipboardHistory) { asset in
-            !asset.isPinned && asset.scopes == [.clipboardHistory] && candidatesToEvict[asset.id] == asset.updatedAt
-        }
+        return candidatesToEvict
     }
 
     private struct ClipboardRetentionEntry {
@@ -1318,16 +1432,204 @@ public actor SQLiteAssetRepository: AssetRepository {
         return try await reconciliation.value
     }
 
+    /// Fetches non-destructive capture project metadata for a managed image asset (`CAP-P0-03`).
+    public func fetchCaptureProject(id: UUID) throws -> CaptureProjectRecord? {
+        let db = try openHandle()
+        return try fetchCaptureProjectRow(id: id, on: db)
+    }
+
+    /// Saves a non-destructive capture edit: preserves the original pristine capture blob, stages and commits
+    /// a newly rendered output blob for downstream consumers (Desk / Weft / Copy / Drag), persists `projectJSON`,
+    /// and reclaims any superseded intermediate rendered blob (`CAP-P0-03`).
+    @discardableResult
+    public func saveCaptureProjectEdit(
+        id: UUID,
+        renderedBlobData: Data,
+        renderedExtension: String,
+        projectJSON: String?,
+        now: Date = Date()
+    ) async throws -> WeaveAsset? {
+        managedPublishesInFlight += 1
+        defer { managedPublishesInFlight -= 1 }
+        if let blobReconciliation {
+            _ = try await blobReconciliation.value
+        }
+        let ownership = try await blobStore.acquireOwnershipLease()
+        defer { ownership?.release() }
+
+        let sanitizedExt = ManagedBlobStore.sanitizeExtension(renderedExtension)
+        let newBlobID = UUID()
+        _ = try await storeManagedBlob(id: newBlobID, data: renderedBlobData, fileExtension: sanitizedExt)
+
+        var supersededIntermediateBlob: (UUID, String)?
+        let db = try openHandle()
+        do {
+            try execute("BEGIN IMMEDIATE;", on: db)
+            do {
+                guard let project = try fetchCaptureProjectRow(id: id, on: db) else {
+                    try execute("ROLLBACK;", on: db)
+                    await discardStagedBlobs([newBlobID: sanitizedExt])
+                    return nil
+                }
+
+                let preservedOriginalID = project.originalBlobID
+                let preservedOriginalExt = project.originalBlobExtension
+                if project.currentBlobID != preservedOriginalID {
+                    supersededIntermediateBlob = (project.currentBlobID, project.currentBlobExtension)
+                }
+
+                let stmt = try prepare(
+                    """
+                    UPDATE assets
+                    SET blob_id = ?,
+                        blob_ext = ?,
+                        original_blob_id = ?,
+                        original_blob_ext = ?,
+                        capture_project_json = ?,
+                        byte_count = ?,
+                        updated_at = ?
+                    WHERE id = ?;
+                    """,
+                    on: db
+                )
+                defer { sqlite3_finalize(stmt) }
+                bindText(newBlobID.uuidString, at: 1, in: stmt)
+                bindText(sanitizedExt, at: 2, in: stmt)
+                bindText(preservedOriginalID.uuidString, at: 3, in: stmt)
+                bindText(preservedOriginalExt, at: 4, in: stmt)
+                let cleanedJSON = projectJSON?.trimmingCharacters(in: .whitespacesAndNewlines)
+                bindOptionalText((cleanedJSON?.isEmpty == false) ? cleanedJSON : nil, at: 5, in: stmt)
+                bindInt64(Int64(renderedBlobData.count), at: 6, in: stmt)
+                bindDouble(now.timeIntervalSince1970, at: 7, in: stmt)
+                bindText(id.uuidString, at: 8, in: stmt)
+                try stepDone(stmt, on: db)
+
+                let updated = try fetchByID(id, on: db)
+                try execute("COMMIT;", on: db)
+                if let (oldID, oldExt) = supersededIntermediateBlob {
+                    try? await blobStore.deleteBlob(id: oldID, fileExtension: oldExt)
+                }
+                return updated
+            } catch {
+                try? execute("ROLLBACK;", on: db)
+                throw error
+            }
+        } catch {
+            await discardStagedBlobs([newBlobID: sanitizedExt])
+            throw error
+        }
+    }
+
+    /// Reverts a non-destructively edited capture back to its pristine original blob and clears `capture_project_json` (`CAP-P0-03`).
+    @discardableResult
+    public func revertCaptureProjectToOriginal(
+        id: UUID,
+        now: Date = Date()
+    ) async throws -> WeaveAsset? {
+        managedPublishesInFlight += 1
+        defer { managedPublishesInFlight -= 1 }
+        if let blobReconciliation {
+            _ = try await blobReconciliation.value
+        }
+        let ownership = try await blobStore.acquireOwnershipLease()
+        defer { ownership?.release() }
+
+        let db = try openHandle()
+        guard let project = try fetchCaptureProjectRow(id: id, on: db) else {
+            return nil
+        }
+        let originalData = try await readManagedBlob(
+            id: project.originalBlobID,
+            fileExtension: project.originalBlobExtension
+        )
+        let intermediateToDelete: (UUID, String)? =
+            (project.currentBlobID != project.originalBlobID)
+                ? (project.currentBlobID, project.currentBlobExtension)
+                : nil
+
+        try execute("BEGIN IMMEDIATE;", on: db)
+        do {
+            let stmt = try prepare(
+                """
+                UPDATE assets
+                SET blob_id = ?,
+                    blob_ext = ?,
+                    capture_project_json = NULL,
+                    byte_count = ?,
+                    updated_at = ?
+                WHERE id = ?;
+                """,
+                on: db
+            )
+            defer { sqlite3_finalize(stmt) }
+            bindText(project.originalBlobID.uuidString, at: 1, in: stmt)
+            bindText(project.originalBlobExtension, at: 2, in: stmt)
+            bindInt64(Int64(originalData.count), at: 3, in: stmt)
+            bindDouble(now.timeIntervalSince1970, at: 4, in: stmt)
+            bindText(id.uuidString, at: 5, in: stmt)
+            try stepDone(stmt, on: db)
+
+            let updated = try fetchByID(id, on: db)
+            try execute("COMMIT;", on: db)
+            if let (oldID, oldExt) = intermediateToDelete {
+                try? await blobStore.deleteBlob(id: oldID, fileExtension: oldExt)
+            }
+            return updated
+        } catch {
+            try? execute("ROLLBACK;", on: db)
+            throw error
+        }
+    }
+
+    private func fetchCaptureProjectRow(id: UUID, on db: OpaquePointer) throws -> CaptureProjectRecord? {
+        let sql = """
+            SELECT blob_id, blob_ext, original_blob_id, original_blob_ext, capture_project_json
+            FROM assets
+            WHERE id = ? AND storage_kind = 'blob'
+            LIMIT 1;
+            """
+        let stmt = try prepare(sql, on: db)
+        defer { sqlite3_finalize(stmt) }
+        bindText(id.uuidString, at: 1, in: stmt)
+        let rc = sqlite3_step(stmt)
+        if rc == SQLITE_DONE { return nil }
+        guard rc == SQLITE_ROW else {
+            throw SQLiteRepositoryError.executionFailed(rc, Self.lastErrorMessage(db))
+        }
+        guard let currentBlobStr = Self.columnText(at: 0, in: stmt),
+              let currentBlobID = UUID(uuidString: currentBlobStr) else {
+            return nil
+        }
+        let currentExt = Self.columnText(at: 1, in: stmt) ?? "png"
+        let origBlobID = Self.columnText(at: 2, in: stmt).flatMap(UUID.init(uuidString:)) ?? currentBlobID
+        let origExt = Self.columnText(at: 3, in: stmt) ?? currentExt
+        let projectJSON = Self.columnText(at: 4, in: stmt)
+        return CaptureProjectRecord(
+            assetID: id,
+            currentBlobID: currentBlobID,
+            currentBlobExtension: currentExt,
+            originalBlobID: origBlobID,
+            originalBlobExtension: origExt,
+            projectJSON: projectJSON
+        )
+    }
+
     /// Take the snapshot while holding the same directory lease as the staged publisher.
     private func referencedBlobIDs() throws -> Set<UUID> {
         let db = try openHandle()
         var validBlobIDs = Set<UUID>()
-        let stmt = try prepare("SELECT blob_id FROM assets WHERE blob_id IS NOT NULL;", on: db)
+        let stmt = try prepare(
+            "SELECT blob_id, original_blob_id FROM assets WHERE blob_id IS NOT NULL OR original_blob_id IS NOT NULL;",
+            on: db
+        )
         defer { sqlite3_finalize(stmt) }
         while true {
             let rc = sqlite3_step(stmt)
             if rc == SQLITE_ROW {
                 if let raw = Self.columnText(at: 0, in: stmt), let uuid = UUID(uuidString: raw) {
+                    validBlobIDs.insert(uuid)
+                }
+                if let rawOrig = Self.columnText(at: 1, in: stmt), let uuid = UUID(uuidString: rawOrig) {
                     validBlobIDs.insert(uuid)
                 }
             } else if rc == SQLITE_DONE {
@@ -1388,7 +1690,10 @@ public actor SQLiteAssetRepository: AssetRepository {
                 created_at REAL NOT NULL,
                 updated_at REAL NOT NULL,
                 custom_alias TEXT,
-                tags_json TEXT
+                tags_json TEXT,
+                capture_project_json TEXT,
+                original_blob_id TEXT,
+                original_blob_ext TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_assets_order ON assets(is_pinned DESC, updated_at DESC);
             CREATE INDEX IF NOT EXISTS idx_assets_kind_order ON assets(kind, is_pinned DESC, updated_at DESC);
@@ -1427,6 +1732,19 @@ public actor SQLiteAssetRepository: AssetRepository {
             }
             if !existingColumns.contains("tags_json") {
                 try execStatic("ALTER TABLE assets ADD COLUMN tags_json TEXT;", on: db)
+            }
+        }
+        if version < 3 {
+            // Smooth v2 -> v3 migration (`CAP-P0-03`): add non-destructive capture project columns if missing.
+            let existingColumns = try tableColumnNames("assets", on: db)
+            if !existingColumns.contains("capture_project_json") {
+                try execStatic("ALTER TABLE assets ADD COLUMN capture_project_json TEXT;", on: db)
+            }
+            if !existingColumns.contains("original_blob_id") {
+                try execStatic("ALTER TABLE assets ADD COLUMN original_blob_id TEXT;", on: db)
+            }
+            if !existingColumns.contains("original_blob_ext") {
+                try execStatic("ALTER TABLE assets ADD COLUMN original_blob_ext TEXT;", on: db)
             }
         }
         if version < currentSchemaVersion {
@@ -1736,6 +2054,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         switch scope {
         case .clipboardHistory: 1 << 0
         case .deskResident: 1 << 1
+        case .captureHistory: 1 << 2
         }
     }
 
@@ -1747,6 +2066,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         var result = Set<RetentionScope>()
         if (mask & scopeBit(for: .clipboardHistory)) != 0 { result.insert(.clipboardHistory) }
         if (mask & scopeBit(for: .deskResident)) != 0 { result.insert(.deskResident) }
+        if (mask & scopeBit(for: .captureHistory)) != 0 { result.insert(.captureHistory) }
         return result
     }
 

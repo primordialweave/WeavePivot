@@ -1,0 +1,8 @@
+{
+  "self_process_clock_seconds": 0.35,
+  "proc_raw_units": 8400294,
+  "raw_times_1e_minus_9_seconds": 0.008400294,
+  "raw_times_timebase_seconds": 0.35001225,
+  "tb_numerator": 125,
+  "tb_denominator": 3
+}

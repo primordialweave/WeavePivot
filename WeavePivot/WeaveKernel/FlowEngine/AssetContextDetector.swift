@@ -21,11 +21,12 @@ public enum AssetContextHint: Equatable, Sendable {
     }
 }
 
-/// Supported clipboard color output formats (`CLP-07`).
+/// Supported clipboard & capture color output formats (`CLP-07`, `CAP-P2-06`).
 public enum ColorFormatOption: String, CaseIterable, Sendable, Identifiable {
     case hex
     case rgb
     case hsl
+    case oklch
     case swiftUI
     case css
 
@@ -36,6 +37,7 @@ public enum ColorFormatOption: String, CaseIterable, Sendable, Identifiable {
         case .hex: "HEX"
         case .rgb: "RGB"
         case .hsl: "HSL"
+        case .oklch: "OKLCH"
         case .swiftUI: "SwiftUI"
         case .css: "CSS"
         }
@@ -105,6 +107,23 @@ public enum TextTransformKind: String, CaseIterable, Sendable, Identifiable {
         case .stripMarkdown: "clipboard.transform.stripMarkdown"
         }
     }
+
+    public var iconName: String {
+        switch self {
+        case .trimWhitespace: "textClean"
+        case .collapseNewlines: "compactLines"
+        case .uppercase: "textUppercase"
+        case .lowercase: "textLowercase"
+        case .camelCase: "textCamelCase"
+        case .urlEncode: "urlEncode"
+        case .urlDecode: "urlDecode"
+        case .base64Encode: "base64"
+        case .base64Decode: "base64Decode"
+        case .jsonPretty: "jsonBraces"
+        case .jsonMinify: "minifyCode"
+        case .stripMarkdown: "fileMarkdown"
+        }
+    }
 }
 
 /// Pure Foundation detector, metadata analyzer, and offline text transformer (zero network calls).
@@ -143,6 +162,8 @@ public enum AssetContextDetector {
             return rgbColorString(for: rgba)
         case .hsl:
             return hslColorString(for: rgba)
+        case .oklch:
+            return oklchColorString(for: rgba)
         case .swiftUI:
             return swiftUIColorSnippet(for: rgba)
         case .css:
@@ -194,6 +215,34 @@ public enum AssetContextDetector {
             return String(format: "hsla(%d, %d%%, %d%%, %.2f)", hDeg, sPct, lPct, rgba.alpha)
         }
         return "hsl(\(hDeg), \(sPct)%, \(lPct)%)"
+    }
+
+    public static func oklchColorString(for rgba: WeaveRGBA) -> String {
+        func linearize(_ c: Double) -> Double {
+            c <= 0.04045 ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4)
+        }
+        let r = linearize(Double(rgba.red) / 255.0)
+        let g = linearize(Double(rgba.green) / 255.0)
+        let b = linearize(Double(rgba.blue) / 255.0)
+
+        let l = cbrt(max(0.0, 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b))
+        let m = cbrt(max(0.0, 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b))
+        let s = cbrt(max(0.0, 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b))
+
+        let bigL = min(1.0, max(0.0, 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s))
+        let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+        let bLab = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+
+        let c = hypot(a, bLab)
+        var h = atan2(bLab, a) * 180.0 / .pi
+        if h < 0 { h += 360.0 }
+        let lPct = String(format: "%.1f%%", bigL * 100.0)
+        let cStr = String(format: "%.3f", c)
+        let hStr = String(format: "%.1f", c < 0.0005 ? 0.0 : h)
+        if rgba.alpha < 0.999 {
+            return String(format: "oklch(%@ %@ %@ / %.2f)", lPct, cStr, hStr, rgba.alpha)
+        }
+        return "oklch(\(lPct) \(cStr) \(hStr))"
     }
 
     public static func swiftUIColorSnippet(for rgba: WeaveRGBA) -> String {

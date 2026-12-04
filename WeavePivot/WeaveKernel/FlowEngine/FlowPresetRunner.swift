@@ -10,6 +10,24 @@ public enum FlowPresetID: String, CaseIterable, Codable, Sendable, Identifiable 
     case bundleArchiveZip = "flow.preset.bundleZip"
 
     public var id: String { rawValue }
+
+    /// Maps legacy V0.2 preset IDs onto unified Flow Recipes (`ADR-023`, `FLOW-P1-02`).
+    public var correspondingRecipeID: FlowRecipeID {
+        switch self {
+        case .captureExtractClean: .ocrCleanCopy
+        case .batchConvertImages: .imageResizeHEIC
+        case .bundleArchiveZip: .renameSafeZip
+        }
+    }
+
+    /// Deterministic starter workflow UUID corresponding to this legacy preset.
+    public var starterWorkflowUUID: UUID {
+        switch self {
+        case .captureExtractClean: UUID(uuidString: "A1000000-0000-4000-8000-000000000001")!
+        case .batchConvertImages: UUID(uuidString: "A1000000-0000-4000-8000-000000000002")!
+        case .bundleArchiveZip: UUID(uuidString: "A1000000-0000-4000-8000-000000000003")!
+        }
+    }
 }
 
 public enum AssetPayloadReadError: Error, Equatable, Sendable {
@@ -41,13 +59,45 @@ public enum AssetPayloadReader {
         var inputs: [Input] = []
         for id in selection {
             let requestedScope = scopes[id]
-            let deskAsset = requestedScope == .clipboardHistory ? nil : try await desk.asset(id: id, in: .deskResident)
-            let clipboardAsset = requestedScope == .deskResident ? nil : try await clipboard?.asset(id: id, in: .clipboardHistory)
+            let deskAsset: WeaveAsset?
+            let resolvedDeskScope: RetentionScope
+            if requestedScope == .clipboardHistory {
+                deskAsset = nil
+                resolvedDeskScope = .deskResident
+            } else if requestedScope == .captureHistory {
+                if let captured = try await desk.asset(id: id, in: .captureHistory) {
+                    deskAsset = captured
+                    resolvedDeskScope = .captureHistory
+                } else if let legacyDesk = try await desk.asset(id: id, in: .deskResident) {
+                    deskAsset = legacyDesk
+                    resolvedDeskScope = .deskResident
+                } else {
+                    deskAsset = nil
+                    resolvedDeskScope = .captureHistory
+                }
+            } else if requestedScope == .deskResident {
+                deskAsset = try await desk.asset(id: id, in: .deskResident)
+                resolvedDeskScope = .deskResident
+            } else {
+                if let resident = try await desk.asset(id: id, in: .deskResident) {
+                    deskAsset = resident
+                    resolvedDeskScope = .deskResident
+                } else if let captured = try await desk.asset(id: id, in: .captureHistory) {
+                    deskAsset = captured
+                    resolvedDeskScope = .captureHistory
+                } else {
+                    deskAsset = nil
+                    resolvedDeskScope = .deskResident
+                }
+            }
+            let clipboardAsset = (requestedScope == .deskResident || requestedScope == .captureHistory)
+                ? nil
+                : try await clipboard?.asset(id: id, in: .clipboardHistory)
             // Legacy callers can omit scope when the ID identifies one record. Do not guess across repositories.
             if deskAsset != nil, clipboardAsset != nil, let clipboard, clipboard !== desk { return [] }
             let input: Input
             if let asset = deskAsset {
-                input = Input(asset: asset, repository: desk, scope: .deskResident)
+                input = Input(asset: asset, repository: desk, scope: resolvedDeskScope)
             } else if let clipboard, let asset = clipboardAsset {
                 input = Input(asset: asset, repository: clipboard, scope: .clipboardHistory)
             } else {

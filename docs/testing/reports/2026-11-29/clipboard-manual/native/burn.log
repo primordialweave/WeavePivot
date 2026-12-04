@@ -1,0 +1,3 @@
+PASS MT-24 0s before ordinary=true pinned=true desk=true
+PASS MT-24 270s ordinary=true pinned=true desk=true
+PASS MT-24 335s ordinary=false pinned=true desk=true

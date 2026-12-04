@@ -1,0 +1,3 @@
+PASS MT-08 mounted localized product inspector commands=9 uppercase=全部大写 enabled=true windowVisible=false
+PASS MT-08 rendering inspector computed feedback=已复制 initialAbsence=true appearedSeconds=1.297 board=WEAVEPIVOT HELLO
+SUMMARY checks=2 passed=2 failed=0

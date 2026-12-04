@@ -1,4 +1,5 @@
 import AppKit
+import QuickLookUI
 import SwiftUI
 
 @MainActor
@@ -17,6 +18,26 @@ final class ShellWindow: NSWindow {
     }
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { performClose(nil) } else { super.keyDown(with: event) }
+    }
+
+    nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        MainActor.assumeIsolated {
+            kind == .hub
+        }
+    }
+
+    nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated {
+            guard let sharedPanel = QLPreviewPanel.shared() else { return }
+            (ClipboardQuickLookController.activeController ?? .shared).beginControl(for: sharedPanel)
+        }
+    }
+
+    nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated {
+            guard let sharedPanel = QLPreviewPanel.shared() else { return }
+            (ClipboardQuickLookController.activeController ?? .shared).endControl(for: sharedPanel)
+        }
     }
 }
 
@@ -47,11 +68,15 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
             hosting.sizingOptions = []
             window.contentViewController = hosting
             window.setFrame(hubFrame, display: false)
+            window.initialFirstResponder = nil
             window.delegate = self
             window.ignoresMouseEvents = controller.automated
             hub = window
         }
         relabel(); show(hub, activate: activate)
+        if activate {
+            hub?.makeFirstResponder(nil)
+        }
     }
 
     func showSettings(activate: Bool) {

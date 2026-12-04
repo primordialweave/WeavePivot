@@ -1,0 +1,12 @@
+PROCESS phase=write pid=20330
+PASS MT-24 write starts persisted
+PASS MT-24 write saved memory setting, switched current repository
+PASS MT-24 write session-only record visible to writer
+PROCESS phase=restart pid=20331
+PASS MT-24 restart new process read memory setting
+PASS MT-24 restart fresh memory history empty
+PASS MT-24 restart scanned all 4 app-root regular files, no session-only marker
+PASS MT-24 restart restored preceding persistent history only
+PROCESS phase=recheck pid=20332
+PASS MT-24 recheck third process read persisted setting
+PASS MT-24 recheck contains exactly two persisted records, no session-only item

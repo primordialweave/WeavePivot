@@ -1,6 +1,9 @@
 import AppKit
+import AVFoundation
 import CoreGraphics
+import CoreVideo
 import Foundation
+import QuickLookUI
 import XCTest
 
 private final class StubTextRecognizer: TextRecognizing, @unchecked Sendable {
@@ -194,5 +197,282 @@ final class M5SignatureFeaturesTests: XCTestCase {
         await plugin.deactivate()
         XCTAssertEqual(coordinator.activePinnedWindowCount, 0)
         await repo.close()
+    }
+
+    @MainActor
+    func testSpacebarQuickLookPolicyRespectsWindowTextInputsOverlaysAndShellWindowControl() throws {
+        let hostWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 220),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        hostWindow.isReleasedWhenClosed = false
+        let otherWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 140),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        otherWindow.isReleasedWhenClosed = false
+        defer {
+            hostWindow.close()
+            otherWindow.close()
+        }
+
+        func makeKeyEvent(
+            keyCode: UInt16,
+            window: NSWindow,
+            modifiers: NSEvent.ModifierFlags = [],
+            isARepeat: Bool = false
+        ) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: modifiers,
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                characters: keyCode == 49 ? " " : "a",
+                charactersIgnoringModifiers: keyCode == 49 ? " " : "a",
+                isARepeat: isARepeat,
+                keyCode: keyCode
+            ))
+        }
+
+        // Plain Space on hostWindow with no firstResponder (e.g. initial tab load or after search blur) triggers QuickLook.
+        hostWindow.makeFirstResponder(nil)
+        let plainSpace = try makeKeyEvent(keyCode: 49, window: hostWindow)
+        XCTAssertTrue(JadeSpacebarKeyPolicy.shouldHandleSpacebar(
+            event: plainSpace,
+            in: hostWindow,
+            isEnabled: true,
+            isOverlayActive: false
+        ))
+
+        // Disabled, overlay active, modifiers, repeat, wrong key, or wrong window must all be ignored.
+        XCTAssertFalse(JadeSpacebarKeyPolicy.shouldHandleSpacebar(
+            event: plainSpace, in: hostWindow, isEnabled: false, isOverlayActive: false
+        ))
+        XCTAssertFalse(JadeSpacebarKeyPolicy.shouldHandleSpacebar(
+            event: plainSpace, in: hostWindow, isEnabled: true, isOverlayActive: true
+        ))
+        let cmdSpace = try makeKeyEvent(keyCode: 49, window: hostWindow, modifiers: [.command])
+        XCTAssertFalse(JadeSpacebarKeyPolicy.shouldHandleSpacebar(
+            event: cmdSpace, in: hostWindow, isEnabled: true, isOverlayActive: false
+        ))
+        let repeatSpace = try makeKeyEvent(keyCode: 49, window: hostWindow, isARepeat: true)
+        XCTAssertFalse(JadeSpacebarKeyPolicy.shouldHandleSpacebar(
+            event: repeatSpace, in: hostWindow, isEnabled: true, isOverlayActive: false
+        ))
+        let returnKey = try makeKeyEvent(keyCode: 36, window: hostWindow)
+        XCTAssertFalse(JadeSpacebarKeyPolicy.shouldHandleSpacebar(
+            event: returnKey, in: hostWindow, isEnabled: true, isOverlayActive: false
+        ))
+        let otherWindowSpace = try makeKeyEvent(keyCode: 49, window: otherWindow)
+        XCTAssertFalse(JadeSpacebarKeyPolicy.shouldHandleSpacebar(
+            event: otherWindowSpace, in: hostWindow, isEnabled: true, isOverlayActive: false
+        ))
+
+        // Active text editor must never have Spacebar stolen.
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 120, height: 40))
+        hostWindow.contentView?.addSubview(textView)
+        hostWindow.makeFirstResponder(textView)
+        XCTAssertFalse(JadeSpacebarKeyPolicy.shouldHandleSpacebar(
+            event: plainSpace, in: hostWindow, isEnabled: true, isOverlayActive: false
+        ))
+
+        // ClipboardQuickLookController attaches/detaches QLPreviewPanel control cleanly and handles Space/Esc dismiss.
+        let qlController = ClipboardQuickLookController(
+            stagingDirectory: FileManager.default.temporaryDirectory
+                .appendingPathComponent("weavepivot-ql-test-\(UUID().uuidString)", isDirectory: true)
+        )
+        defer { qlController.cleanUpStagedFiles() }
+        if let panel = QLPreviewPanel.shared() {
+            qlController.beginControl(for: panel)
+            XCTAssertTrue(panel.dataSource === qlController)
+            XCTAssertTrue(panel.delegate === qlController)
+            XCTAssertTrue(qlController.previewPanel(panel, handle: plainSpace))
+            XCTAssertFalse(qlController.previewPanel(panel, handle: returnKey))
+            qlController.endControl(for: panel)
+            XCTAssertNil(panel.dataSource)
+            XCTAssertNil(panel.delegate)
+        }
+    }
+
+    func testThumbnailServiceGeneratesFilePDFVideoAndImageThumbnailsAndPreservesOnReconcile() async throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weavepivot-thumb-files-\(UUID().uuidString)", isDirectory: true)
+        let cacheDir = rootDir.appendingPathComponent("Cache", isDirectory: true)
+        let folderURL = rootDir.appendingPathComponent("SampleFolder", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let pdfURL = rootDir.appendingPathComponent("brief.pdf")
+        let pdfData = try makeSyntheticPDFData()
+        try pdfData.write(to: pdfURL)
+
+        let videoURL = rootDir.appendingPathComponent("clip.mp4")
+        try await writeSyntheticMP4Video(to: videoURL, width: 160, height: 120)
+
+        let externalPhotoURL = rootDir.appendingPathComponent("copied-photo.png")
+        try makeLargePNG(width: 480, height: 320).write(to: externalPhotoURL)
+
+        let zipURL = rootDir.appendingPathComponent("archive.zip")
+        try Data("PK\u{05}\u{06}".utf8).write(to: zipURL)
+
+        let repo = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: rootDir.appendingPathComponent("test.sqlite")),
+            blobStore: ManagedBlobStore(mode: .persistent(rootURL: rootDir.appendingPathComponent("Blobs", isDirectory: true)))
+        )
+        let service = ThumbnailService(mode: .persistent(cacheDirectory: cacheDir), maxEntries: 16)
+
+        let pdfAsset = try await repo.upsert(WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: pdfURL.path),
+            contentFingerprint: "pdf-1",
+            byteCount: Int64(pdfData.count)
+        ))
+        let videoAsset = try await repo.upsert(WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident, .clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: videoURL.path),
+            contentFingerprint: "mp4-1",
+            byteCount: 1024
+        ))
+        let finderCopiedPhoto = try await repo.upsert(WeaveAsset(
+            kind: .file,
+            scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: externalPhotoURL.path),
+            contentFingerprint: "file-png-1",
+            byteCount: 2048
+        ))
+        let zipAsset = try await repo.upsert(WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: zipURL.path),
+            contentFingerprint: "zip-1",
+            byteCount: 4
+        ))
+        let folderAsset = try await repo.upsert(WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: folderURL.path),
+            contentFingerprint: "dir-1",
+            byteCount: 0
+        ))
+
+        XCTAssertTrue(ThumbnailService.supportsThumbnail(for: pdfAsset))
+        XCTAssertTrue(ThumbnailService.supportsThumbnail(for: videoAsset))
+        XCTAssertTrue(ThumbnailService.supportsThumbnail(for: finderCopiedPhoto))
+        XCTAssertFalse(ThumbnailService.supportsThumbnail(for: zipAsset))
+
+        for asset in [pdfAsset, videoAsset, finderCopiedPhoto] {
+            let thumbData = await service.thumbnailData(for: asset, repository: repo, maxPixelSize: 320)
+            let bytes = try XCTUnwrap(thumbData, "Expected thumbnail for \(asset.defaultDisplayTitle)")
+            let rep = try XCTUnwrap(NSImage(data: bytes)?.representations.first)
+            XCTAssertGreaterThan(rep.pixelsWide, 0)
+            XCTAssertLessThanOrEqual(max(rep.pixelsWide, rep.pixelsHigh), 320)
+        }
+
+        // Archives and directories must keep bespoke Jade glyphs (nil thumbnail).
+        let zipThumb = await service.thumbnailData(for: zipAsset, repository: repo, maxPixelSize: 320)
+        XCTAssertNil(zipThumb)
+        let folderThumb = await service.thumbnailData(for: folderAsset, repository: repo, maxPixelSize: 320)
+        XCTAssertNil(folderThumb)
+
+        // Reconcile must retain cached thumbnails for active `.file` assets while purging orphans.
+        let orphanFile = cacheDir.appendingPathComponent("orphan-stale.png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: orphanFile)
+        let removed = await service.reconcileOrphanedThumbnails(keeping: [pdfAsset, videoAsset, finderCopiedPhoto])
+        XCTAssertEqual(removed, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphanFile.path))
+        let cachedAfterReconcile = await service.cachedCount()
+        XCTAssertEqual(cachedAfterReconcile, 3)
+
+        // Memory-only managed PDF blob renders in memory without touching disk cache.
+        let memRepo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let memCacheDir = rootDir.appendingPathComponent("ShouldNotExist", isDirectory: true)
+        let memService = ThumbnailService(mode: .persistent(cacheDirectory: memCacheDir))
+        let pdfBlobID = UUID()
+        let pdfDigest = try await memRepo.storeManagedBlob(id: pdfBlobID, data: pdfData, fileExtension: "pdf")
+        let memPDFAsset = try await memRepo.upsert(WeaveAsset(
+            kind: .file,
+            scopes: [.clipboardHistory],
+            payloadLocation: .managedBlob(blobID: pdfBlobID, fileExtension: "pdf"),
+            contentFingerprint: pdfDigest,
+            byteCount: Int64(pdfData.count)
+        ))
+        let memPDFThumb = await memService.thumbnailData(for: memPDFAsset, repository: memRepo, maxPixelSize: 320)
+        XCTAssertNotNil(memPDFThumb)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: memCacheDir.path))
+
+        await memRepo.close()
+        await repo.close()
+    }
+
+    private func makeSyntheticPDFData() throws -> Data {
+        let mutable = NSMutableData()
+        var mediaBox = CGRect(x: 0, y: 0, width: 200, height: 260)
+        guard let consumer = CGDataConsumer(data: mutable as CFMutableData),
+              let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            throw NSError(domain: "M5Tests", code: 2)
+        }
+        ctx.beginPDFPage(nil)
+        ctx.setFillColor(CGColor(red: 0.12, green: 0.56, blue: 0.44, alpha: 1))
+        ctx.fill(CGRect(x: 20, y: 180, width: 160, height: 48))
+        ctx.endPDFPage()
+        ctx.closePDF()
+        return mutable as Data
+    }
+
+    private func writeSyntheticMP4Video(to url: URL, width: Int, height: Int) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input.expectsMediaDataInRealTime = false
+        let attrs: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height
+        ]
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: attrs)
+        writer.add(input)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+
+        var pixelBuffer: CVPixelBuffer?
+        let status = CVPixelBufferCreate(
+            kCFAllocatorDefault,
+            width,
+            height,
+            kCVPixelFormatType_32BGRA,
+            attrs as CFDictionary,
+            &pixelBuffer
+        )
+        XCTAssertEqual(status, kCVReturnSuccess)
+        let buffer = try XCTUnwrap(pixelBuffer)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        if let base = CVPixelBufferGetBaseAddress(buffer) {
+            memset(base, 0x7A, CVPixelBufferGetBytesPerRow(buffer) * height)
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+
+        while !input.isReadyForMoreMediaData {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertTrue(adaptor.append(buffer, withPresentationTime: .zero))
+        while !input.isReadyForMoreMediaData {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertTrue(adaptor.append(buffer, withPresentationTime: CMTime(value: 1, timescale: 2)))
+        input.markAsFinished()
+        await writer.finishWriting()
+        XCTAssertEqual(writer.status, .completed)
     }
 }

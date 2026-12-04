@@ -1,5 +1,8 @@
+import AppKit
 import CoreGraphics
 import Foundation
+import PDFKit
+import SwiftUI
 import XCTest
 
 private final class CountingWorkflowOCRService: TextRecognizing, @unchecked Sendable {
@@ -49,6 +52,38 @@ private final class ExportPublicationGate: @unchecked Sendable {
         isReleased = true
         condition.broadcast()
         condition.unlock()
+    }
+}
+
+private actor WorkflowIntentExecutionGate {
+    private var hasEntered = false
+    private var isReleased = false
+    private var enteredWaiter: CheckedContinuation<Void, Never>?
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func suspend() async {
+        await withCheckedContinuation { continuation in
+            hasEntered = true
+            enteredWaiter?.resume()
+            enteredWaiter = nil
+            if isReleased {
+                continuation.resume()
+            } else {
+                releaseWaiters.append(continuation)
+            }
+        }
+    }
+
+    func waitUntilEntered() async {
+        guard !hasEntered else { return }
+        await withCheckedContinuation { enteredWaiter = $0 }
+    }
+
+    func release() {
+        isReleased = true
+        let waiters = releaseWaiters
+        releaseWaiters.removeAll()
+        waiters.forEach { $0.resume() }
     }
 }
 
@@ -611,4 +646,509 @@ final class M7ConfigurableFlowTests: XCTestCase {
         let exportedAfterSuccess = try FileManager.default.contentsOfDirectory(atPath: exportDir.path)
         XCTAssertEqual(exportedAfterSuccess.count, 1)
     }
+
+    // MARK: - Phase 1 Flow Refactoring Coverage (`ADR-023`, `FLOW-P1-01`..`FLOW-P1-10`)
+
+    func testPhase1UTTypeChainValidationDetectsIncompatiblePluginStepChain() {
+        let textStep = RegisteredPluginFlowStep(
+            pluginID: ArchiveConvertPlugin.pluginID,
+            descriptor: FlowStepDescriptor(
+                id: "toolbox.jsonFormat",
+                titleKey: "plugin.toolbox.flow.jsonFormat",
+                inputTypeIdentifiers: ["public.utf8-plain-text"],
+                outputTypeIdentifiers: ["public.utf8-plain-text"]
+            )
+        )
+        let imageStep = RegisteredPluginFlowStep(
+            pluginID: ArchiveConvertPlugin.pluginID,
+            descriptor: FlowStepDescriptor(
+                id: "toolbox.exifScrub",
+                titleKey: "plugin.toolbox.flow.exifScrub",
+                inputTypeIdentifiers: ["public.image"],
+                outputTypeIdentifiers: ["public.image"]
+            )
+        )
+        let catalog = [textStep, imageStep]
+
+        // Incompatible chain: JSON format (text) -> EXIF scrub (image)
+        let invalidFlow = SerialWorkflowDefinition(
+            name: "Bad Text-to-Image Chain",
+            steps: [
+                WorkflowStep(kind: .pluginStep(pluginID: ArchiveConvertPlugin.pluginID, stepID: "toolbox.jsonFormat", title: "JSON", parameters: [:])),
+                WorkflowStep(kind: .pluginStep(pluginID: ArchiveConvertPlugin.pluginID, stepID: "toolbox.exifScrub", title: "EXIF", parameters: [:]))
+            ]
+        )
+        let invalidIssues = WorkflowValidator.validate(invalidFlow, pluginSteps: catalog)
+        XCTAssertTrue(invalidIssues.contains {
+            if case .incompatibleStepChain(_, let idx, _) = $0 { return idx == 1 }
+            return false
+        })
+
+        // Compatible chain: JSON format (text) -> Clean text (text)
+        let validFlow = SerialWorkflowDefinition(
+            name: "Good Text Chain",
+            steps: [
+                WorkflowStep(kind: .pluginStep(pluginID: ArchiveConvertPlugin.pluginID, stepID: "toolbox.jsonFormat", title: "JSON", parameters: [:])),
+                WorkflowStep(kind: .cleanText(mergeLineWraps: true, trimWhitespace: true, collapseBlankLines: true))
+            ]
+        )
+        XCTAssertTrue(WorkflowValidator.validate(validFlow, pluginSteps: catalog).isEmpty)
+    }
+
+    @MainActor
+    func testPhase1ExplicitInputRefusesSilentDeskSweepAndRunsOnDroppedFilesAndInlineText() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let blobs = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobs)
+        for idx in 0..<5 {
+            _ = try await repo.upsert(WeaveAsset(
+                kind: .text,
+                scopes: [.deskResident],
+                payloadLocation: .inlineText("Desk item \(idx)"),
+                contentFingerprint: "explicit-desk-\(idx)"
+            ))
+        }
+
+        var copiedTexts: [String] = []
+        let orchestrator = WorkflowOrchestrator(
+            repository: repo,
+            store: WorkflowPersistenceStore(mode: .ephemeral),
+            taskEngine: TaskEngine(),
+            onWritePasteboardText: { copiedTexts.append($0) }
+        )
+
+        let flow = SerialWorkflowDefinition(
+            name: "Explicit Clean Copy",
+            steps: [
+                WorkflowStep(kind: .cleanText(mergeLineWraps: true, trimWhitespace: true, collapseBlankLines: true)),
+                WorkflowStep(kind: .deliverOutput(copyTextToPasteboard: true, saveToDesk: true, exportDirectoryPath: nil))
+            ],
+            inputSourceMode: .explicitOrSelected
+        )
+        orchestrator.saveWorkflow(flow)
+
+        // 1. Running with zero staged inputs MUST NOT silently sweep Desk items.
+        let swept = await orchestrator.runWorkflow(id: flow.id)
+        XCTAssertTrue(swept.isEmpty)
+        XCTAssertEqual(orchestrator.runHistory.first?.state, .failed)
+        XCTAssertTrue(copiedTexts.isEmpty)
+
+        // 2. Explicit inline text stages and produces live output preview.
+        let rawInline = "Hello\n\n\n   WeaveFlow   "
+        let expectedCleaned = OCRTextCleaner.clean(
+            rawInline,
+            mergeLineWraps: true,
+            trimWhitespace: true,
+            collapseBlankLines: true
+        )
+        orchestrator.stageInlineText(rawInline)
+        let inlineOutputs = await orchestrator.runWorkflow(id: flow.id)
+        XCTAssertEqual(inlineOutputs.count, 1)
+        XCTAssertEqual(orchestrator.runHistory.first?.state, .succeeded)
+        XCTAssertEqual(copiedTexts.last, expectedCleaned)
+        XCTAssertEqual(orchestrator.lastRunOutputs.count, 1)
+        XCTAssertEqual(orchestrator.lastRunOutputs.first?.fullText, expectedCleaned)
+
+        // 3. Mist Shield clears sensitive session previews immediately.
+        orchestrator.clearSensitiveSessionPreviews()
+        XCTAssertTrue(orchestrator.lastRunOutputs.isEmpty)
+        XCTAssertNil(orchestrator.stagedInlineText)
+
+        // 4. Dropped external file runs non-destructively (original untouched on disk).
+        let sourceFile = dir.appendingPathComponent("notes.txt")
+        let originalContent = "Line A   \n\n\nLine B  "
+        try originalContent.write(to: sourceFile, atomically: true, encoding: .utf8)
+        orchestrator.stageFileURLs([sourceFile])
+        let fileOutputs = await orchestrator.runWorkflow(id: flow.id)
+        XCTAssertEqual(fileOutputs.count, 1)
+        XCTAssertEqual(orchestrator.runHistory.first?.state, .succeeded)
+        XCTAssertEqual(try String(contentsOf: sourceFile, encoding: .utf8), originalContent)
+    }
+
+    @MainActor
+    func testWorkflowIntentExecutionReturnsRequestLocalResultAndPreservesOtherStagedInput() async throws {
+        let blobs = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobs)
+        let orchestrator = WorkflowOrchestrator(
+            repository: repo,
+            store: WorkflowPersistenceStore(mode: .ephemeral),
+            taskEngine: TaskEngine()
+        )
+        let gate = WorkflowIntentExecutionGate()
+        let pluginID = "test.workflow-intent"
+        let stepID = "hold"
+        let descriptor = FlowStepDescriptor(
+            id: stepID,
+            titleKey: "test.workflowIntent.hold",
+            inputTypeIdentifiers: ["public.utf8-plain-text"],
+            outputTypeIdentifiers: ["public.utf8-plain-text"]
+        )
+        orchestrator.availablePluginSteps = [RegisteredPluginFlowStep(pluginID: pluginID, descriptor: descriptor)]
+        orchestrator.pluginStepExecutor = { _, _, inputs, _ in inputs }
+        let workflow = SerialWorkflowDefinition(
+            name: "Request Local Intent",
+            steps: [WorkflowStep(kind: .pluginStep(pluginID: pluginID, stepID: stepID, title: "Hold", parameters: [:]))],
+            inputSourceMode: .explicitOrSelected
+        )
+        orchestrator.saveWorkflow(workflow)
+        let previousResult = await orchestrator.runWorkflowRequest(id: workflow.id, inlineText: "previous completed run")
+        let previousRecordID = try XCTUnwrap(previousResult.record?.id)
+
+        orchestrator.pluginStepExecutor = { _, _, inputs, _ in
+            await gate.suspend()
+            return inputs
+        }
+        orchestrator.stageInlineText("Input staged by Flow Studio")
+
+        let firstRun = Task { @MainActor in
+            await orchestrator.runWorkflowRequest(id: workflow.id, inlineText: "first request")
+        }
+        await gate.waitUntilEntered()
+
+        let overlappingRun = await orchestrator.runWorkflowRequest(id: workflow.id, inlineText: "second request")
+        XCTAssertEqual(overlappingRun.status, .alreadyRunning)
+        XCTAssertNil(overlappingRun.record)
+        XCTAssertEqual(orchestrator.runHistory.first?.id, previousRecordID)
+        XCTAssertEqual(orchestrator.stagedInlineText, "Input staged by Flow Studio")
+
+        await gate.release()
+        let firstResult = await firstRun.value
+        XCTAssertEqual(firstResult.status, .finished)
+        XCTAssertEqual(firstResult.record?.state, .succeeded)
+        XCTAssertEqual(firstResult.outputs.first?.fullText, "first request")
+        XCTAssertEqual(orchestrator.stagedInlineText, "Input staged by Flow Studio")
+    }
+
+    @MainActor
+    func testPhase1FilterItemsPerItemErrorIsolationAndUndoRedo() async throws {
+        let blobs = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobs)
+
+        let goodText = try await repo.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident],
+            payloadLocation: .inlineText("{\"b\":2,\"a\":1}"),
+            contentFingerprint: "phase1-good-json",
+            customAlias: "report-good"
+        ))
+        let badText = try await repo.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident],
+            payloadLocation: .inlineText("{not valid json"),
+            contentFingerprint: "phase1-bad-json",
+            customAlias: "report-bad"
+        ))
+        let skippedByName = try await repo.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident],
+            payloadLocation: .inlineText("{\"ignored\":true}"),
+            contentFingerprint: "phase1-ignored-json",
+            customAlias: "scratch-ignore"
+        ))
+
+        let orchestrator = WorkflowOrchestrator(
+            repository: repo,
+            store: WorkflowPersistenceStore(mode: .ephemeral),
+            taskEngine: TaskEngine()
+        )
+        let toolboxStore = ArchiveConvertStore(repository: repo, taskEngine: TaskEngine())
+        let toolboxPlugin = ArchiveConvertPlugin(store: toolboxStore)
+        orchestrator.availablePluginSteps = toolboxPlugin.flowSteps.map {
+            RegisteredPluginFlowStep(pluginID: ArchiveConvertPlugin.pluginID, descriptor: $0)
+        }
+        orchestrator.pluginStepExecutor = { pluginID, stepID, inputs, params in
+            XCTAssertEqual(pluginID, ArchiveConvertPlugin.pluginID)
+            return try await toolboxPlugin.executeFlowStep(stepID: stepID, inputs: inputs, parameters: params)
+        }
+
+        let flow = SerialWorkflowDefinition(
+            name: "Filter + Skip Failed JSON",
+            steps: [
+                WorkflowStep(kind: .filterItems(allowedKinds: [.text], minKB: nil, maxKB: nil, nameContains: "report")),
+                WorkflowStep(kind: .pluginStep(
+                    pluginID: ArchiveConvertPlugin.pluginID,
+                    stepID: "toolbox.jsonFormat",
+                    title: "JSON",
+                    parameters: ["compact": .bool(true), "sortedKeys": .bool(true)]
+                )),
+                WorkflowStep(kind: .deliverOutput(copyTextToPasteboard: false, saveToDesk: true, exportDirectoryPath: nil))
+            ],
+            itemErrorPolicy: .skipFailedItems
+        )
+        orchestrator.saveWorkflow(flow)
+
+        let outputs = await orchestrator.runWorkflow(
+            id: flow.id,
+            explicitAssetIDs: [goodText.id, badText.id, skippedByName.id]
+        )
+        XCTAssertEqual(outputs.count, 1)
+        let record = try XCTUnwrap(orchestrator.runHistory.first)
+        XCTAssertEqual(record.state, .succeeded)
+        XCTAssertEqual(record.stepRecords[0].inputCount, 3)
+        XCTAssertEqual(record.stepRecords[0].outputCount, 2)
+        XCTAssertEqual(record.stepRecords[1].skippedItemCount, 1)
+        XCTAssertEqual(record.stepRecords[1].outputCount, 1)
+
+        // Undo / Redo editing verification
+        orchestrator.selectedWorkflowID = flow.id
+        XCTAssertFalse(orchestrator.canUndoSelectedWorkflow)
+        orchestrator.mutateSelectedWorkflow { wf in
+            wf.name = "Renamed Flow"
+        }
+        XCTAssertEqual(orchestrator.selectedWorkflow?.name, "Renamed Flow")
+        XCTAssertTrue(orchestrator.canUndoSelectedWorkflow)
+        orchestrator.undoSelectedWorkflow()
+        XCTAssertEqual(orchestrator.selectedWorkflow?.name, "Filter + Skip Failed JSON")
+        XCTAssertTrue(orchestrator.canRedoSelectedWorkflow)
+        orchestrator.redoSelectedWorkflow()
+        XCTAssertEqual(orchestrator.selectedWorkflow?.name, "Renamed Flow")
+    }
+
+    @MainActor
+    func testPhase1FlowRecipesWeaveFlowExportImportSanitizationAndIslandDropPinCap() async throws {
+        let blobs = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobs)
+        let orchestrator = WorkflowOrchestrator(
+            repository: repo,
+            store: WorkflowPersistenceStore(mode: .ephemeral),
+            taskEngine: TaskEngine()
+        )
+
+        // 1. All 6 Flow Recipes instantiate valid workflows.
+        for recipe in FlowRecipeID.allCases {
+            let wf = orchestrator.cloneRecipe(recipe, localizedTitle: recipe.rawValue)
+            let issues = WorkflowValidator.validate(wf, pluginSteps: orchestrator.availablePluginSteps)
+            XCTAssertTrue(issues.isEmpty, "Recipe \(recipe.rawValue) failed validation: \(issues)")
+        }
+
+        // 2. `.weaveflow` export & import MUST strip host exportDirectoryPath and flag missing plugins.
+        let sensitiveFlow = SerialWorkflowDefinition(
+            name: "Shareable Export Flow",
+            steps: [
+                WorkflowStep(kind: .pluginStep(pluginID: "community.sample.ext", stepID: "ext.step", title: "Ext", parameters: [:])),
+                WorkflowStep(kind: .deliverOutput(copyTextToPasteboard: false, saveToDesk: true, exportDirectoryPath: "/Users/alice/SecretFolder"))
+            ]
+        )
+        orchestrator.saveWorkflow(sensitiveFlow)
+        let exportedData = try orchestrator.exportWorkflowData(id: sensitiveFlow.id)
+        let exportedJSON = try XCTUnwrap(String(data: exportedData, encoding: .utf8))
+        XCTAssertFalse(exportedJSON.contains("/Users/alice/SecretFolder"))
+
+        let (imported, missingPlugins) = try orchestrator.importWorkflow(
+            from: exportedData,
+            activePluginIDs: [ArchiveConvertPlugin.pluginID]
+        )
+        XCTAssertEqual(missingPlugins, ["community.sample.ext"])
+        if case .deliverOutput(_, _, let importedExportDir) = imported.steps.last?.kind {
+            XCTAssertNil(importedExportDir)
+        } else {
+            XCTFail("Expected deliverOutput step")
+        }
+
+        // 3. Island Drop-to-Flow pin cap strictly enforces max 3 slots.
+        let ids = orchestrator.workflows.prefix(5).map(\.id)
+        for id in ids {
+            orchestrator.toggleIslandDropPin(id: id)
+        }
+        XCTAssertEqual(orchestrator.pinnedIslandDropWorkflows.count, WorkflowOrchestrator.maxPinnedIslandDropSlots)
+    }
+
+    @MainActor
+    func testPhase1ToolboxAndClipboardFlowOperatorsAndDynamicWorkflowShortcuts() async throws {
+        let blobs = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobs)
+        let taskEngine = TaskEngine()
+        let toolboxPlugin = ArchiveConvertPlugin(store: ArchiveConvertStore(repository: repo, taskEngine: taskEngine))
+
+        // 1. Toolbox structuredConvert (JSON -> YAML)
+        let jsonIn = PluginFlowItem(kind: .text, data: Data("{\"name\":\"Weave\",\"v\":2}".utf8), text: "{\"name\":\"Weave\",\"v\":2}", stem: "cfg", fileExtension: "json")
+        let yamlOut = try await toolboxPlugin.executeFlowStep(
+            stepID: "toolbox.structuredConvert",
+            inputs: [jsonIn],
+            parameters: ["sourceFormat": .string("json"), "targetFormat": .string("yaml")]
+        )
+        XCTAssertEqual(yamlOut.count, 1)
+        XCTAssertEqual(yamlOut[0].fileExtension, "yaml")
+        XCTAssertTrue(yamlOut[0].text?.contains("Weave") == true)
+
+        // 2. Toolbox imageTargetCompress
+        let pngBytes = try makeTestImageData()
+        let imgIn = PluginFlowItem(kind: .image, data: pngBytes, stem: "sample", fileExtension: "png")
+        let compressedOut = try await toolboxPlugin.executeFlowStep(
+            stepID: "toolbox.imageTargetCompress",
+            inputs: [imgIn],
+            parameters: ["targetKB": .double(100)]
+        )
+        XCTAssertEqual(compressedOut.count, 1)
+        XCTAssertEqual(compressedOut[0].kind, .image)
+        XCTAssertFalse(compressedOut[0].data.isEmpty)
+
+        // 3. Toolbox pdfMerge + pdfRenderImages
+        let docA = PDFDocument()
+        let pageA = PDFPage(image: NSImage(size: NSSize(width: 120, height: 120), flipped: false) { rect in
+            NSColor.systemTeal.setFill()
+            rect.fill()
+            return true
+        })!
+        docA.insert(pageA, at: 0)
+        let pdfBytesA = try XCTUnwrap(docA.dataRepresentation())
+        let pdfIn1 = PluginFlowItem(kind: .file, data: pdfBytesA, stem: "doc1", fileExtension: "pdf")
+        let pdfIn2 = PluginFlowItem(kind: .file, data: pdfBytesA, stem: "doc2", fileExtension: "pdf")
+        let mergedPDF = try await toolboxPlugin.executeFlowStep(
+            stepID: "toolbox.pdfMerge",
+            inputs: [pdfIn1, pdfIn2],
+            parameters: ["documentName": .string("merged-pack")]
+        )
+        XCTAssertEqual(mergedPDF.count, 1)
+        XCTAssertEqual(PDFDocument(data: mergedPDF[0].data)?.pageCount, 2)
+
+        let renderedPages = try await toolboxPlugin.executeFlowStep(
+            stepID: "toolbox.pdfRenderImages",
+            inputs: mergedPDF,
+            parameters: ["dpi": .double(72), "format": .string("png")]
+        )
+        XCTAssertEqual(renderedPages.count, 2)
+        XCTAssertEqual(renderedPages[0].kind, .image)
+
+        // 4. ClipboardPlugin Flow operators (textTransform + mergeText)
+        let isolatedBoard = NSPasteboard(name: NSPasteboard.Name("com.willxue.pw.test.clipflow.\(UUID().uuidString)"))
+        let clipStore = try ClipboardStore.makeDefault(memoryOnly: true, allowPersistentUpgrade: false, board: isolatedBoard)
+        let clipPlugin = ClipboardPlugin(store: clipStore, liveMonitoring: false)
+        let transformed = try await clipPlugin.executeFlowStep(
+            stepID: "clipboard.flow.textTransform",
+            inputs: [PluginFlowItem(kind: .text, data: Data("hello world".utf8), text: "hello world", stem: "note", fileExtension: "txt")],
+            parameters: ["transform": .string("uppercase")]
+        )
+        XCTAssertEqual(transformed.first?.text, "HELLO WORLD")
+
+        let merged = try await clipPlugin.executeFlowStep(
+            stepID: "clipboard.flow.mergeText",
+            inputs: [
+                PluginFlowItem(kind: .text, data: Data("Alpha".utf8), text: "Alpha", stem: "a", fileExtension: "txt"),
+                PluginFlowItem(kind: .text, data: Data("Beta".utf8), text: "Beta", stem: "b", fileExtension: "txt")
+            ],
+            parameters: ["separator": .string("divider")]
+        )
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged[0].text, "Alpha\n\n---\n\nBeta")
+
+        // 5. FlowPlugin dynamic workflow shortcuts + stepTimeout sync + GlobalShortcutManager pruning
+        let orchestrator = WorkflowOrchestrator(
+            repository: repo,
+            store: WorkflowPersistenceStore(mode: .ephemeral),
+            taskEngine: taskEngine
+        )
+        let runner = FlowPresetRunner(repository: repo, taskEngine: taskEngine)
+        let flowPlugin = FlowPlugin(runner: runner, orchestrator: orchestrator)
+        await flowPlugin.refreshMenuBarSnapshot()
+        XCTAssertEqual(flowPlugin.shortcutDescriptors.count, orchestrator.workflows.count)
+
+        await flowPlugin.handleSettingChanged(key: "flowDefaultStepTimeoutSeconds", value: .string("60"))
+        XCTAssertEqual(orchestrator.defaultStepTimeoutSeconds, 60)
+
+        let fakeRegistrar = Phase1NoOpRegistrar()
+        let shortcutManager = GlobalShortcutManager(registrar: fakeRegistrar)
+        shortcutManager.registerPluginShortcuts(flowPlugin.shortcutDescriptors)
+        let initialDynamicCount = shortcutManager.dynamicDescriptors.count
+        XCTAssertEqual(initialDynamicCount, orchestrator.workflows.count)
+
+        let removedID = try XCTUnwrap(orchestrator.workflows.last?.id)
+        orchestrator.deleteWorkflow(id: removedID)
+        await flowPlugin.refreshMenuBarSnapshot()
+        shortcutManager.pruneDynamicShortcuts(
+            ownerID: FlowPlugin.pluginID,
+            keeping: Set(flowPlugin.shortcutDescriptors.map(\.id))
+        )
+        XCTAssertEqual(shortcutManager.dynamicDescriptors.count, initialDynamicCount - 1)
+        XCTAssertNil(shortcutManager.dynamicDescriptors["\(FlowPlugin.pluginID).run.\(removedID.uuidString)"])
+    }
+
+    @MainActor
+    func testPhase1RefactoredFlowStudioRendersInLightDarkAndOpaqueModes() async throws {
+        let blobs = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobs)
+        let orchestrator = WorkflowOrchestrator(
+            repository: repo,
+            store: WorkflowPersistenceStore(mode: .ephemeral),
+            taskEngine: TaskEngine()
+        )
+        orchestrator.stageInlineText("Sample Flow Studio preview text")
+
+        let xcstringsURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("WeavePivot/Resources/Localizable.xcstrings")
+        var zhTable: [String: String] = [:]
+        if let raw = try? Data(contentsOf: xcstringsURL),
+           let root = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+           let strings = root["strings"] as? [String: [String: Any]] {
+            for (k, entry) in strings {
+                if let locs = entry["localizations"] as? [String: [String: Any]],
+                   let zh = locs["zh-Hans"]?["stringUnit"] as? [String: Any],
+                   let val = zh["value"] as? String {
+                    zhTable[k] = val
+                }
+            }
+        }
+        let localizer: (String) -> String = { key in zhTable[key] ?? key }
+
+        let modes: [(ColorScheme, Bool, String)] = [
+            (.light, false, "flow-studio-light.png"),
+            (.dark, false, "flow-studio-dark.png"),
+            (.dark, true, "flow-studio-dark-opaque.png")
+        ]
+        for (scheme, opaque, filename) in modes {
+            let root = ZStack {
+                JadeWallpaper()
+                FlowHubView(
+                    orchestrator: orchestrator,
+                    activePluginIDs: [ArchiveConvertPlugin.pluginID, ClipboardPlugin.pluginID],
+                    localize: localizer
+                )
+                .padding(10)
+            }
+            .frame(width: 1220, height: 780)
+            .environment(\.colorScheme, scheme)
+            .environment(\.jadeAccentMaterial, .imperialEmerald)
+            .environment(\.jadeForceOpaqueFallback, opaque)
+
+            let hosting = NSHostingView(rootView: root)
+            hosting.frame = NSRect(x: 0, y: 0, width: 1220, height: 780)
+            hosting.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+            hosting.layoutSubtreeIfNeeded()
+            let rep = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            let cg = try XCTUnwrap(rep.cgImage)
+            XCTAssertGreaterThan(cg.width, 0)
+            XCTAssertGreaterThan(cg.height, 0)
+            if let proofDir = ProcessInfo.processInfo.environment["FLOW_P1_PROOF_DIR"] ?? ProcessInfo.processInfo.environment["TEST_RUNNER_FLOW_P1_PROOF_DIR"], !proofDir.isEmpty {
+                let dirURL = URL(fileURLWithPath: proofDir, isDirectory: true)
+                try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                let png = try XCTUnwrap(CaptureFlowImageService.encodePNG(cg))
+                try png.write(to: dirURL.appendingPathComponent(filename), options: .atomic)
+            }
+        }
+    }
+}
+
+@MainActor
+private final class Phase1NoOpRegistrar: GlobalShortcutRegistrar {
+    private var nextID: UInt32 = 1
+
+    func register(combination: KeyCombination, handler: @escaping @MainActor () -> Void) -> GlobalShortcutRegistrationResult {
+        _ = combination
+        _ = handler
+        let token = GlobalShortcutRegistrationToken(id: nextID)
+        nextID &+= 1
+        return .registered(token)
+    }
+
+    func unregister(token: GlobalShortcutRegistrationToken) {
+        _ = token
+    }
+
+    func unregisterAll() {}
 }

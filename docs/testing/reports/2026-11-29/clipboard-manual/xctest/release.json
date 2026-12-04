@@ -1,0 +1,47 @@
+{
+  "providedExecutableSHA256": "7f6014b50a4abd2015450fcf832c917aeece4d4cbf21cdafc94c1f5a09ca5110",
+  "freshExecutableSHA256": "1766a3f0ccb336bdf3015795eac3e81dc4533f6d644d554af745162dc007f921",
+  "providedFileCount": 8,
+  "rebuildFileCount": 8,
+  "differentOrMissingFiles": [
+    "Contents/MacOS/WeavePivot",
+    "Contents/Resources/Assets.car",
+    "Contents/_CodeSignature/CodeResources"
+  ],
+  "machOFileBackedSections": {
+    "x86_64": {
+      "providedCount": 35,
+      "rebuildCount": 35,
+      "differentOrMissingSections": [],
+      "providedMachineCode": {
+        "bytes": 6150752,
+        "sha256": "e27c97a44ec6e16dbffa34b77086158ea452bcc3d3f43abcb6978ec9dd6771dc"
+      },
+      "freshMachineCode": {
+        "bytes": 6150752,
+        "sha256": "e27c97a44ec6e16dbffa34b77086158ea452bcc3d3f43abcb6978ec9dd6771dc"
+      }
+    },
+    "arm64": {
+      "providedCount": 37,
+      "rebuildCount": 37,
+      "differentOrMissingSections": [],
+      "providedMachineCode": {
+        "bytes": 5777528,
+        "sha256": "fd754bacfeb31beab3b658dd1cc43c49ed9868a0004da6f858a26a0d8f348813"
+      },
+      "freshMachineCode": {
+        "bytes": 5777528,
+        "sha256": "fd754bacfeb31beab3b658dd1cc43c49ed9868a0004da6f858a26a0d8f348813"
+      }
+    }
+  },
+  "assetutilInfo": {
+    "providedRenditions": 72,
+    "freshRenditions": 72,
+    "allRenditionEntriesEqual": true,
+    "differentHeaderFields": [
+      "Timestamp"
+    ]
+  }
+}

@@ -1,0 +1,195 @@
+# 2026-11-29 Release desktop observations. Synthetic inputs only.
+# Exploratory checks are retained alongside controlled follow-ups. See REPORT.md for interpretation.
+MT02-row True
+MT-02/search 1
+MT-02/Return-shift=False textMatch true RTF true bold true blue true link true
+MT-02/TextEdit-paste-recopy-shift=False textMatch true RTF true bold true blue true link true
+MT-02/search 1
+MT-02/Return-shift=True textMatch true RTF false bold false blue false link false
+MT-02/TextEdit-paste-recopy-shift=True textMatch true RTF true bold true blue true link false
+MT04-banner True
+MT04-resumed [(0,)]
+MT05-inspector [('HEX', ''), ('RGB', ''), ('HSL', ''), ('SwiftUI', ''), ('CSS', ''), ('', '大小、7 B · 7 字 · 1 行')]
+MT05-copy-HEX True
+MT05-copy-RGB True
+MT05-copy-HSL True
+MT05-copy-SwiftUI True
+MT05-copy-CSS True
+MT05-inspector [('HEX', ''), ('RGB', ''), ('HSL', ''), ('SwiftUI', ''), ('CSS', ''), ('', '大小、23 B · 23 字 · 1 行')]
+MT05-copy-HEX True
+MT05-copy-RGB True
+MT05-copy-HSL True
+MT05-copy-SwiftUI True
+MT05-copy-CSS True
+MT05-inspector [('', '大小、17 B · 17 字 · 2 行')]
+MT12-group-今日 ['QA blue TEXT、⌘1、文本 · 12 B · 刚刚', '# QA **Bold**、⌘2、文本 · 13 B · 刚刚', 'https://example.invalid/4280、⌘3、文本 · 28 B · 刚刚']
+MT12-group-代码 ['{"name":"WeavePivot","phase":3}、⌘1、文本 · 31 B · 刚刚']
+MT12-group-颜色 ['rgba(46, 125, 107, 0.8)、⌘1、文本 · 23 B · 刚刚', '#2E7D6B、⌘2、文本 · 7 B · 刚刚']
+MT12-group-链接 ['https://example.invalid/4280、⌘1、文本 · 28 B · 刚刚']
+MT12-group-邮箱 ['team@example.com、⌘1、文本 · 16 B · 刚刚']
+MT-07-create [('QA 常用片段 001', 1)]
+MT-07-edit [('QA 编辑后 002', 1)]
+MT-07-undo [('QA 常用片段 001',)]
+MT-07-saveAs [('QA 常用片段 001', 1), ('QA 副本 003', 1)]
+MT-12-query ['测试库只读提示、⌘1、文本 · 19 B · 刚刚、#ops、#prod']
+MT-13-zs ['织枢剪贴板 QA 4280 — Bold Link、RTF、⌘1、文本 · 460 B · 刚刚', '织枢剪贴板 QA 4280 — Bold Link、RTF、⌘2、文本 · 570 B · 刚刚']
+MT-13-zhishu ['织枢剪贴板 QA 4280 — Bold Link、RTF、⌘1、文本 · 460 B · 刚刚', '织枢剪贴板 QA 4280 — Bold Link、RTF、⌘2、文本 · 570 B · 刚刚']
+MT-13-valid-regex ['#2E7D6B、⌘1、文本 · 7 B · 刚刚']
+MT-13-invalid-regex []
+MT21-metadata [('', '大小、••••  ••••  ••••'), ('', '来源、••••  ••••  ••••')]
+MT21-query ['织枢剪贴板', 0]
+MT21-query ['zhishu', 0]
+MT21-query ['4280', 0]
+MT10-trust [('', '辅助功能已授权')]
+MT10-return {'front': True, 'added': True, 'clipboard': True}
+MT-08-live {'action': '美化 JSON', 'expectedResult': True, 'feedback': True}
+MT-08-live {'action': '压缩 JSON', 'expectedResult': True, 'feedback': True}
+MT-08-live {'action': '清除 Markdown 标记', 'expectedResult': True, 'feedback': True}
+MT-08-menu-plain-JSON-hidden True
+MT-08-live {'action': '全部大写', 'expectedResult': True, 'feedback': True}
+MT-08-live {'action': '全部小写', 'expectedResult': True, 'feedback': True}
+MT-08-live {'action': '转为驼峰 camelCase', 'expectedResult': True, 'feedback': True}
+MT-08-live {'action': 'Base64 编码', 'expectedResult': True, 'feedback': True}
+MT-08-live {'action': 'Base64 解码', 'expectedResult': True, 'feedback': True}
+MT-08-live {'action': 'URL 编码', 'expectedResult': True, 'feedback': True}
+MT-08-live {'action': 'URL 解码', 'expectedResult': True, 'feedback': True}
+MT11-native-label ['合并复制', '送入织流']
+MT-11-按换行合并 True
+MT-11-按逗号合并 True
+MT-11-按空格合并 True
+MT-11-自定义分隔符… True
+MT-11-present [('w.0.1.2', '织流'), ('w.0.29', '合并复制'), ('w.0.30', '加入队列'), ('w.0.31', '收入织台'), ('w.0.32', '送入织流'), ('w.0.37', '收入织台')]
+MT-11-scope [('QABATCH alpha', 3), ('QABATCH bravo', 3), ('QABATCH charlie', 3)]
+MT11-target True
+MT10-reset 0
+MT24-image-off True
+MT23-sandbox ['已拦截']
+MT23-sandbox ['已拦截']
+MT23-sandbox ['安全放行']
+MT23-filter [('sk-test_1234567890abcdefghijklmnop', 0), ('SECRET-2026', 0), ('QA-privacy-control', 1)]
+MT24-burn-setting 5 分钟
+MT24-burn-baseline [('QABURN pinned', 1, 1), ('QABURN desk', 0, 3), ('QABURN ordinary', 0, 1)]
+MT05-image ['大小、640 × 180 · PNG · 12.4 KB']
+MT06-warm-board expected 测试标题4280 equal true change 234
+MT06-warm-found True
+MT24-burn-clock {'sec': 13.59, 'state': [('QABURN desk', 0, 3), ('QABURN ordinary', 0, 1), ('QABURN pinned', 1, 1)]}
+MT24-burn-clock {'sec': 31.64, 'state': [('QABURN desk', 0, 3), ('QABURN ordinary', 0, 1), ('QABURN pinned', 1, 1)]}
+MT24-burn-clock {'sec': 61.71, 'state': [('QABURN desk', 0, 3), ('QABURN ordinary', 0, 1), ('QABURN pinned', 1, 1)]}
+MT24-burn-clock {'sec': 91.78, 'state': [('QABURN desk', 0, 3), ('QABURN ordinary', 0, 1), ('QABURN pinned', 1, 1)]}
+MT24-burn-clock {'sec': 121.86, 'state': [('QABURN desk', 0, 3), ('QABURN ordinary', 0, 1), ('QABURN pinned', 1, 1)]}
+MT15-alpha-click {'x': 24, 'alpha': 0, 'open': 1, 'closedControl': 1}
+MT15-alpha-click {'x': 100, 'alpha': 0, 'open': 1, 'closedControl': 1}
+MT15-alpha-click {'x': 1420, 'alpha': 0, 'open': 1, 'closedControl': 1}
+MT17-hover-space ['QABURN pinned', 0, True, True]
+MT24-burn-clock {'sec': 151.92, 'state': [('QABURN desk', 0, 3), ('QABURN ordinary', 0, 1), ('QABURN pinned', 1, 1)]}
+MT16-before [('QA 中文', -361), ('UUEg5Lit5paH', -187), ('qa example 42', -13), ('测试库只读提示', 176), ('QA 常用片段 001', 176), ('qa%20example%2042', 161), ('QA 副本 003', 335), ('QABATCH alpha', 335), ('QABURN pinned', 509), ('QABATCH bravo', 509), ('QABATCH charlie', 683), ('QA-privacy-control', 857), ('QABURN ordinary', 1031), ('QABURN desk', 1205)]
+MT16-after+ [('测试库只读提示', 176), ('QA 常用片段 001', 176), ('QA 中文', 239), ('QA 副本 003', 335), ('UUEg5Lit5paH', 413), ('QABURN pinned', 509), ('qa example 42', 587), ('qa%20example%2042', 761), ('QABATCH alpha', 935), ('QABATCH bravo', 1109), ('QABATCH charlie', 1283), ('QA-privacy-control', 1457), ('QABURN ordinary', 1631), ('QABURN desk', 1805)]
+MT16-after- [('QA 中文', -361), ('UUEg5Lit5paH', -187), ('qa example 42', -13), ('测试库只读提示', 176), ('QA 常用片段 001', 176), ('qa%20example%2042', 161), ('QA 副本 003', 335), ('QABATCH alpha', 335), ('QABURN pinned', 509), ('QABATCH bravo', 509), ('QABATCH charlie', 683), ('QA-privacy-control', 857), ('QABURN ordinary', 1031), ('QABURN desk', 1205)]
+MT18-text-drag {'payload': 'QABURN pinned', 'changed': True, 'present': True}
+MT18-zoom True
+MT17-click ['QABURN pinned', True]
+MT20-text-menu ['复制', '复制纯文本', '编辑文本', '文本变换', '取消固定', '青玉贴屏', '快速预览', '收入织台', '共享…', '从金纬取下', '共享文件', '打开文件']
+MT20-text-after AXWindow|AXSystemDialog||||||@536,308,440,320 / AXWindow|AXSystemDialog||||||@0,32,1512,208 / AXWindow|AXSystemDialog||||||@462,0,588,310 / AXWindow|Quick Look|快速查看|||||@348,67,816,801 / AXWindow|AXSystemDialog||||||@596,216,320,138 / AXWindow|AXStandardWindow|织枢|织枢||||@66,47,1380,840
+MT24-burn-clock {'sec': 181.98, 'state': [('QABURN desk', 0, 3), ('QABURN ordinary', 0, 1), ('QABURN pinned', 1, 1)]}
+MT01-source {'fixture': 'WP29SAFARI', 'board': True, 'sourceMatch': True}
+MT01-Notes-local-account-or-onboarding ['继续']
+MT24-burn-clock {'sec': 210.04, 'state': [('QABURN desk', 0, 3), ('QABURN ordinary', 0, 1), ('QABURN pinned', 1, 1)]}
+MT24-burn-clock {'sec': 212.04, 'state': [('QABURN desk', 0, 3), ('QABURN ordinary', 0, 1), ('QABURN pinned', 1, 1)]}
+MT24-burn-clock {'sec': 240.11, 'state': [('QABURN desk', 0, 3), ('QABURN ordinary', 0, 1), ('QABURN pinned', 1, 1)]}
+MT24-burn-clock {'sec': 242.11, 'state': [('QABURN desk', 0, 3), ('QABURN ordinary', 0, 1), ('QABURN pinned', 1, 1)]}
+MT24-burn-clock {'sec': 270.17, 'state': [('QABURN desk', 0, 3), ('QABURN ordinary', 0, 1), ('QABURN pinned', 1, 1)]}
+MT24-burn-clock {'sec': 272.18, 'state': [('QABURN desk', 0, 3), ('QABURN ordinary', 0, 1), ('QABURN pinned', 1, 1)]}
+MT-14-TextEdit-full {'frontBefore': True, 'frontAfter': True, 'AXFullScreen': 'true', 'weftVisible': False, 'window': '0,33,1512,949'}
+MT14-mode 全天候低频缓流
+MT14-mode 纯黑隐匿
+MT14-mode 微金触光
+MT22-badges ['①', '②', '③']
+MT22-FIFO ['第一项', True]
+MT22-FIFO ['第二项', True]
+MT22-FIFO ['第三项', True]
+MT24-burn-clock {'sec': 300.23, 'state': [('QABURN desk', 0, 3), ('QABURN ordinary', 0, 1), ('QABURN pinned', 1, 1)]}
+MT24-burn-clock {'sec': 302.24, 'state': [('QABURN desk', 0, 3), ('QABURN pinned', 1, 1)]}
+MT22-LIFO-skip ['堆栈乙', True]
+MT22-LIFO-skip ['堆栈甲', True]
+MT22-LIFO-skip ['堆栈丙', True]
+MT19-OCRimage True
+MT20-two-pins AXWindow|AXSystemDialog||||||@536,309,440,320 / AXWindow|AXSystemDialog||||||@0,32,1512,256 / AXWindow|AXSystemDialog||||||@462,0,588,310 / AXWindow|AXSystemDialog||||||@590,245,380,120 / AXWindow|AXSystemDialog||||||@596,216,320,138 / AXWindow|Quick Look|快速查看|||||@348,67,816,801 / AXWindow|AXStandardWindow|织枢|织枢||||@66,47,1380,840
+MT20-cg 4681 27 {     Height = 320;     Width = 440;     X = 536;     Y = 309; } 4523 26 {     Height = 256;     Width = 1512;     X = 0;     Y = 32; } 4522 26 {     Height = 310;     Width = 588;     X = 462;     Y = 0; } 4743 3 {     Height = 120;     Width = 380;     X = 590;     Y = 245; } 4686 3 {     Height = 138;     Width = 320;     X = 596;     Y = 216; } 4682 0 {     Height = 801;     Width = 816;     X = 348;     Y = 67; } 4534 0 {     Height = 840;     Width = 1380;     X = 66;     Y = 47; }
+MT26-system-reduce-transparency (0, 1)
+MT26-restore-reduce-transparency True
+MT26-system-reduce-motion (1, 0)
+MT26-restore-reduce-motion True
+MT20-opacity ['1', '0.25']
+MT09-Finder [('com.apple.finder',)]
+MT09-ql [False, True]
+MT09-delete [[(0,)], True]
+MT23-excluded-copy [True, [(0,)]]
+MT23-unexcluded-copy [True, [(1,)]]
+MT20-img-controls 2
+MT20-pass-through 1
+MT20-image-closed True
+MT20-text-controls 3
+MT20-text-copy expected QABURN pinned equal true change 253
+MT20-text-closed True
+MT19-rank {'n': 1, 'query': 'rank', 'firstClosed': True, 'firstCopy': True, 'after': 'WP29RANK 10', 'finalClosed': True, 'externalFocus': True}
+MT19-rank {'n': 2, 'query': 'rank', 'firstClosed': True, 'firstCopy': True, 'after': 'WP29RANK 9', 'finalClosed': True, 'externalFocus': True}
+MT19-rank {'n': 3, 'query': 'rank', 'firstClosed': True, 'firstCopy': True, 'after': 'WP29RANK 8', 'finalClosed': True, 'externalFocus': True}
+MT19-rank {'n': 4, 'query': 'rank', 'firstClosed': True, 'firstCopy': True, 'after': 'WP29RANK 7', 'finalClosed': True, 'externalFocus': True}
+MT19-rank {'n': 5, 'query': 'rank', 'firstClosed': True, 'firstCopy': True, 'after': 'WP29RANK 6', 'finalClosed': True, 'externalFocus': True}
+MT19-rank {'n': 6, 'query': 'rank', 'firstClosed': True, 'firstCopy': True, 'after': 'WP29RANK 5', 'finalClosed': True, 'externalFocus': True}
+MT19-rank {'n': 7, 'query': 'rank', 'firstClosed': True, 'firstCopy': True, 'after': 'WP29RANK 4', 'finalClosed': True, 'externalFocus': True}
+MT19-rank {'n': 8, 'query': 'rank', 'firstClosed': False, 'firstCopy': False, 'after': 'WP29RANK 3', 'finalClosed': True, 'externalFocus': True}
+MT19-rank {'n': 9, 'query': 'rank', 'firstClosed': False, 'firstCopy': False, 'after': 'WP29RANK 2', 'finalClosed': True, 'externalFocus': True}
+MT-25-region-start AXWindow|AXSystemDialog||||||@0,0,1512,982 / AXWindow|AXSystemDialog||||||@462,0,588,310 / AXWindow|AXStandardWindow|织枢|织枢||||@66,47,1380,840
+MT-25-region-end {'imageCountDelta': 1, 'scopes': [(2,)], 'board': '["public.png", "Apple PNG pasteboard type", "public.tiff", "NeXT TIFF v4.0 pasteboard type"]', 'windows': 'AXWindow|AXSystemDialog||||||@462,0,588,310 / AXWindow|AXStandardWindow|织枢|织枢||||@66,47,1380,840'}
+MT-25-system-watch {'matches': 1, 'pixels': (426, 182), 'sourceUnchanged': True}
+MT-25-watch-images [(3, 'image', 5747), (2, 'image', 5061)]
+MT25-weft-query {'query': 'system', 'field': [True], 'image': False, 'count': ['0']}
+MT25-weft-query {'query': 'system', 'field': [True], 'image': False, 'count': ['0']}
+MT25-dedup [(1, 3, 3)]
+MT03-TextEdit-attachment {'input': 'png', 'inspector': '大小、640 × 180 · PNG · 12.9 KB', 'received': [(640, 180)], 'verified': True}
+MT03-TextEdit-attachment {'input': 'jpeg', 'inspector': '大小、641 × 180 · JPG · 12.9 KB', 'received': [(641, 180)], 'verified': True}
+MT03-TextEdit-attachment {'input': 'heic', 'inspector': '大小、642 × 180 · HEIC · 5.5 KB', 'received': [(642, 180)], 'verified': True}
+MT03-TextEdit-attachment {'input': 'tiff', 'inspector': '大小、643 × 180 · TIFF · 455.5 KB', 'received': [(643, 180)], 'verified': True}
+MT06-Release-OCR {'image': 'cold.png', 'secondsFromLaunchWhenWritten': 0.508, 'firstCaptured': 0.076, 'sample1': [1.005, True], 'sample2': [2.014, True], 'firstSearchable': 0.31}
+MT06-Release-OCR {'image': 'warm.png', 'secondsFromLaunchWhenWritten': 2.546, 'firstCaptured': 0.367, 'sample1': [1.023, True], 'sample2': [2.037, True], 'firstSearchable': 0.423}
+MT12-release-restart ['测试库只读提示、⌘1、文本 · 19 B · 25 分钟前、#ops、#prod']
+MT12-sidebar-tag ['测试库只读提示、⌘1、文本 · 19 B · 25 分钟前、#ops、#prod']
+MT21-weft-masked {'placeholder': True, 'protectedVisible': False}
+MT21-weft-peek ['QABURN pinned']
+MT21-weft-search ['只读提示', ['0']]
+MT21-weft-search ['zhishu', ['0']]
+MT21-weft-search ['4280', ['0']]
+MT24-memory-before ['QAMEMORY1129ONLY、⌘1、文本 · 16 B · 刚刚']
+MT24-memory-after []
+MT24-memory-files {'checked': 12, 'match': False}
+MT17-lone-file-in-main ['test-safe.txt、⌘1、文件 · 70 B · 刚刚']
+MT17-lone-file-undo {'hiddenAfterDelete': True, 'restoredInRibbon': False, 'externalKeyDown': 1, 'originalIntact': True}
+MT06-live-search [0, [[0.885, False], [1.793, True], [2.906, True]]]
+MT06-live-control True
+MT01-terminal-target selected true
+MT01-terminal-source [True, ['来源、终端']]
+MT18-Finder-drop {'ribbonAtDrop': True, 'acquired': False, 'sourceIntact': True}
+MT21-existing-query {'original': 'WP29-SHIELD-PRIVATE-901', 'after': 'WP29-SHIELD-PRIVATE-901', 'matchingRows': 1, 'noPostToggleTyping': True}
+MT21-unmasked-before []
+MT21-toggle-trace {'sec': 0.4, 'field': 'QATT-SECRET-8411', 'rows': [], 'details': []}
+MT21-toggle-trace {'sec': 1.65, 'field': 'QATT-SECRET-8411', 'rows': [], 'details': []}
+MT21-after-edit ['QATT-UNRELATED-6612', []]
+MT21-after-edit ['QATT-SECRET-8411', []]
+MT21-after-edit ['definitely-absent-908', []]
+MT21-controlled-switch {'before': ['WP29-SHIELD-PRIVATE-901、⌘1、文本 · 23 B · 4 分钟前'], 'priorQuery': 'WP29-SHIELD-PRIVATE-901', 'visible': ['••••  ••••  ••••、⌘1、文本 · 4 分钟前'], 'size': ['大小、••••  ••••  ••••']}
+MT21-controlled-switch {'before': ['WP29-SHIELD-PRIVATE-901、⌘1、文本 · 23 B · 4 分钟前'], 'priorQuery': 'WP29-SHIELD-PRIVATE-901', 'visible': ['••••  ••••  ••••、⌘1、文本 · 4 分钟前'], 'size': ['大小、••••  ••••  ••••']}
+MT21-novel []
+MT21-back []
+MT18-desk-target []
+MT18-ribbon-target [('AXTextField', '', 'QA-Direct-Drop'), ('AXUnknown', '0', '')]
+MT18-positive-drag {'sourceDragFile': 'verified', 'ribbonOnScreen': True, 'deskResults': [], 'weftResults': [], 'unchanged': True}
+MT25-clean-region {'boardHasPNG': True, 'scopes': [(2,)], 'weftCopiedSame': True}
+MT-25-system-watch2 {'matches': 1, 'pixels': (426, 182), 'sourceUnchanged': True}
+MT25-clean-system {'singleDualScope': [(1,)], 'weftCopiedSame': True, 'originalIntact': True}
+MT18-at-mouseup {'namedFileVerified': True, 'liveRibbonBefore': True, 'sameLiveRibbonAtMouseUp': False, 'releasedOnImageCard': False, 'productDatabaseMatches': [], 'originalIntact': True}
+MT-25-system-after {'matches': 1, 'pixels': (426, 182), 'sourceUnchanged': True}
+MT25-system-file watch 426x182 SHA256 f45da9f29ec8aad2d126d7f8e70d83ac919a7e64ded7130f26e4549c7d2eaf22 originalBytesMatch=true
+MT25-system-file watch2 426x182 SHA256 f45da9f29ec8aad2d126d7f8e70d83ac919a7e64ded7130f26e4549c7d2eaf22 originalBytesMatch=true
+MT25-system-file after 426x182 SHA256 f92bd1d4293f350a7daa6c6e906f2a50da126b132dacc4adb2f75abe58840c15 originalBytesMatch=true
+Cleanup original pasteboard representation types and bytes exactly matched, original input source and frontmost application restored, system Reduce Motion and Reduce Transparency restored to 0 0, visible hub bounds restored to (66,46,1380,840), original-profile app count=1, test-profile files attached=false.

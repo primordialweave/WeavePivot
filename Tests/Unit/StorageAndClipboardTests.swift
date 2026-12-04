@@ -15,6 +15,96 @@ final class StorageAndClipboardTests: XCTestCase {
         return base
     }
 
+    @MainActor
+    func testScopedClipboardCleanupAndRetentionPreviewPreserveDeskAndSession() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = directory.appendingPathComponent("clip.sqlite")
+        let blobs = directory.appendingPathComponent("blobs", isDirectory: true)
+        let original = directory.appendingPathComponent("original.txt")
+        let originalBytes = Data("synthetic external file".utf8)
+        try originalBytes.write(to: original)
+
+        let saved = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: database),
+            blobStore: ManagedBlobStore(mode: .persistent(rootURL: blobs))
+        )
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let store = ClipboardStore(
+            repository: saved,
+            broker: PasteboardBroker(board: board),
+            deskRepository: saved,
+            quickLookController: ClipboardQuickLookController(
+                stagingDirectory: directory.appendingPathComponent("preview")
+            )
+        )
+        let now = Date()
+        let yesterday = now.addingTimeInterval(-2 * 86_400)
+        let old = WeaveAsset(
+            kind: .text, scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("old record"), contentFingerprint: "old",
+            createdAt: yesterday, updatedAt: yesterday
+        )
+        let pinned = WeaveAsset(
+            kind: .text, scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("fixed record"), contentFingerprint: "fixed",
+            isPinned: true, createdAt: yesterday, updatedAt: yesterday
+        )
+        let recent = WeaveAsset(
+            kind: .text, scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("recent record"), contentFingerprint: "recent",
+            sourceBundleID: "test.source.audit", createdAt: now, updatedAt: now
+        )
+        let shared = WeaveAsset(
+            kind: .file, scopes: [.clipboardHistory, .deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: original.path),
+            contentFingerprint: "shared", sourceBundleID: "test.source.audit",
+            createdAt: now, updatedAt: now
+        )
+        for asset in [old, pinned, recent, shared] { _ = try await saved.upsert(asset) }
+        var stricter = UserSettings.defaults
+        stricter.clipboardRetentionDays = 1
+        let predictedRemoval = await store.retentionRemovalCount(for: stricter)
+        XCTAssertEqual(predictedRemoval, 1)
+        let fiveMinutes = ClipboardHistoryRemoval.since(now.addingTimeInterval(-300))
+        let recentCount = await store.clipboardHistoryCount(matching: fiveMinutes)
+        let sourceCount = await store.clipboardHistoryCount(matching: .source("test.source.audit"))
+        XCTAssertEqual(recentCount, 2)
+        XCTAssertEqual(sourceCount, 2)
+
+        await store.clearClipboardHistory(matching: fiveMinutes)
+        XCTAssertFalse(store.historyClearFailed)
+        let remaining = try await saved.query(AssetQuery(scope: .clipboardHistory))
+        let desk = try await saved.asset(id: shared.id, in: .deskResident)
+        let sharedHistory = try await saved.asset(id: shared.id, in: .clipboardHistory)
+        XCTAssertEqual(Set(remaining.map(\.id)), Set([old.id, pinned.id]))
+        XCTAssertEqual(desk?.scopes, [.deskResident])
+        XCTAssertNil(sharedHistory)
+        XCTAssertEqual(try Data(contentsOf: original), originalBytes)
+
+        await store.clearClipboardHistory(matching: .unpinned)
+        let remainingPinned = try await saved.query(AssetQuery(scope: .clipboardHistory))
+        XCTAssertEqual(remainingPinned.map(\.id), [pinned.id])
+
+        await store.setMemoryOnly(true)
+        XCTAssertTrue(store.hasSavedClipboardHistoryStore)
+        let sessionEntry = await store.createSnippet(text: "session-only record")
+        let archivedCount = await store.clipboardHistoryCount(matching: .all, savedHistory: true)
+        XCTAssertEqual(archivedCount, 1)
+        await store.clearClipboardHistory(matching: .all, savedHistory: true)
+        XCTAssertFalse(store.historyClearFailed)
+        let sessionHistory = try await store.repository.query(AssetQuery(scope: .clipboardHistory))
+        let savedHistory = try await saved.query(AssetQuery(scope: .clipboardHistory))
+        let savedDesk = try await saved.query(AssetQuery(scope: .deskResident))
+        XCTAssertEqual(sessionHistory.first?.id, sessionEntry?.id)
+        XCTAssertTrue(savedHistory.isEmpty)
+        XCTAssertEqual(savedDesk.map(\.id), [shared.id])
+        XCTAssertEqual(try Data(contentsOf: original), originalBytes)
+        await store.repository.close()
+        await saved.close()
+    }
+
     func testManagedBlobStoreSupportsPersistentAtomicOpsAndReconciliation() async throws {
         let tempDir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -517,6 +607,130 @@ final class StorageAndClipboardTests: XCTestCase {
     }
 
     @MainActor
+    private final class AccessBehaviorBox {
+        var value: NSPasteboard.AccessBehavior
+        init(_ value: NSPasteboard.AccessBehavior) { self.value = value }
+    }
+
+    @MainActor
+    func testClipboardCaptureStatusReflectsAccessAndNeverHarvestsBlockedCopies() throws {
+        let board = NSPasteboard(name: NSPasteboard.Name("test.capture-access.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let behavior = AccessBehaviorBox(.default)
+        let broker = PasteboardBroker(
+            board: board,
+            accessBehaviorProvider: { behavior.value },
+            frontmostBundleIDProvider: { nil }
+        )
+        let blobs = try ManagedBlobStore(mode: .memoryOnly)
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobs)
+        let store = ClipboardStore(repository: repository, broker: broker)
+        var recorded: [String] = []
+        broker.start { payloads, _ in recorded += payloads.map(\.searchableText) }
+        defer { broker.stop() }
+
+        XCTAssertEqual(PasteboardBroker.accessRestriction(for: .default, isGeneralPasteboard: true), .notDetermined)
+        XCTAssertNil(PasteboardBroker.accessRestriction(for: .default, isGeneralPasteboard: false))
+        XCTAssertEqual(store.captureState, .recording)
+
+        behavior.value = .ask
+        board.clearContents()
+        XCTAssertTrue(board.setString("Blocked by consent setting", forType: .string))
+        XCTAssertEqual(broker.pollOnce(), [.rejected(.accessRequiresUserConsent)])
+        XCTAssertEqual(store.captureState, .systemAccessRestricted(.asksEveryTime))
+
+        behavior.value = .alwaysDeny
+        store.refreshCaptureState()
+        XCTAssertEqual(store.captureState, .systemAccessRestricted(.denied))
+        board.clearContents()
+        XCTAssertTrue(board.setString("Blocked by deny setting", forType: .string))
+        XCTAssertEqual(broker.pollOnce(), [.rejected(.accessDenied)])
+
+        board.clearContents()
+        XCTAssertTrue(board.setString("Copied before access was restored", forType: .string))
+        behavior.value = .alwaysAllow
+        store.refreshCaptureState()
+        XCTAssertTrue(broker.pollOnce().isEmpty)
+        XCTAssertTrue(recorded.isEmpty)
+        XCTAssertEqual(store.captureState, .recording)
+
+        board.clearContents()
+        XCTAssertTrue(board.setString("Copied after access was restored", forType: .string))
+        XCTAssertEqual(broker.pollOnce().count, 1)
+        XCTAssertEqual(recorded, ["Copied after access was restored"])
+
+        broker.stop()
+        XCTAssertEqual(store.captureState, .inactive)
+    }
+
+    @MainActor
+    func testSkipNextClipboardCopySurvivesSuppressionPauseAndAccessChanges() throws {
+        let board = NSPasteboard(name: NSPasteboard.Name("test.skip-next.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let behavior = AccessBehaviorBox(.alwaysAllow)
+        let broker = PasteboardBroker(
+            board: board,
+            accessBehaviorProvider: { behavior.value },
+            frontmostBundleIDProvider: { nil }
+        )
+        let blobs = try ManagedBlobStore(mode: .memoryOnly)
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobs)
+        let store = ClipboardStore(repository: repository, broker: broker)
+        var recorded: [String] = []
+        broker.start { payloads, _ in recorded += payloads.map(\.searchableText) }
+        defer { broker.stop() }
+
+        func write(_ value: String) {
+            board.clearContents()
+            XCTAssertTrue(board.setString(value, forType: .string))
+        }
+
+        write("already copied when skip was armed")
+        store.skipNextCopy()
+        XCTAssertEqual(store.captureState, .skippingNextCopy)
+        XCTAssertEqual(broker.pollOnce().count, 1)
+        XCTAssertTrue(store.isSkipNextCopyArmed)
+
+        write("WeavePivot write-back")
+        broker.suppressCurrent()
+        XCTAssertTrue(broker.pollOnce().isEmpty)
+        XCTAssertTrue(store.isSkipNextCopyArmed)
+
+        store.pause(duration: nil)
+        write("copied while paused")
+        XCTAssertTrue(broker.pollOnce().isEmpty)
+        XCTAssertTrue(store.isSkipNextCopyArmed)
+        store.resume()
+        XCTAssertEqual(store.captureState, .skippingNextCopy)
+        XCTAssertTrue(broker.pollOnce().isEmpty)
+
+        behavior.value = .ask
+        write("copied without permission")
+        XCTAssertEqual(broker.pollOnce(), [.rejected(.accessRequiresUserConsent)])
+        XCTAssertTrue(store.isSkipNextCopyArmed)
+        behavior.value = .alwaysAllow
+        store.refreshCaptureState()
+        XCTAssertEqual(store.captureState, .skippingNextCopy)
+        XCTAssertTrue(broker.pollOnce().isEmpty)
+
+        write("copy to skip")
+        XCTAssertEqual(broker.pollOnce(), [.rejected(.skippedNextCopy)])
+        XCTAssertFalse(store.isSkipNextCopyArmed)
+        XCTAssertEqual(store.captureState, .recording)
+
+        store.skipNextCopy()
+        store.cancelSkippingNextCopy()
+        write("copied after canceling skip")
+        XCTAssertEqual(broker.pollOnce().count, 1)
+        XCTAssertEqual(recorded, ["already copied when skip was armed", "copied after canceling skip"])
+
+        store.skipNextCopy()
+        broker.stop()
+        XCTAssertEqual(store.captureState, .inactive)
+        XCTAssertFalse(store.isSkipNextCopyArmed)
+    }
+
+    @MainActor
     func testTimedPasteboardPauseResumesStoreAndClearsWingWithoutBackfill() async throws {
         let board = NSPasteboard(name: NSPasteboard.Name("test.pause-expiry.\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
@@ -527,7 +741,14 @@ final class StorageAndClipboardTests: XCTestCase {
         var wingClaims: [IslandWingClaim?] = []
         store.onWingClaimChanged = { wingClaims.append($0) }
 
+        store.pause(duration: nil)
+        XCTAssertEqual(store.captureState, .paused(until: nil))
+        let earliestDeadline = Date.now.addingTimeInterval(0.02)
         store.pause(duration: 0.02)
+        guard case .paused(let resumeDate?) = store.captureState else {
+            return XCTFail("A timed pause must expose its resume date")
+        }
+        XCTAssertGreaterThanOrEqual(resumeDate, earliestDeadline)
         XCTAssertTrue(store.isPaused)
         XCTAssertTrue(broker.isPaused)
         XCTAssertEqual((wingClaims.last ?? nil)?.id, "clipboard.paused")
@@ -542,6 +763,7 @@ final class StorageAndClipboardTests: XCTestCase {
         }
         XCTAssertFalse(store.isPaused)
         XCTAssertFalse(broker.isPaused)
+        XCTAssertEqual(store.captureState, .inactive)
         XCTAssertEqual(wingClaims.count, 2)
         XCTAssertNil(wingClaims.last ?? nil)
         XCTAssertTrue(broker.pollOnce().isEmpty)
@@ -1340,6 +1562,82 @@ final class StorageAndClipboardTests: XCTestCase {
     }
 
     @MainActor
+    func testRetainedSearchFindsOldClipboardEntriesBeyondFastInventories() async throws {
+        let board = NSPasteboard(name: NSPasteboard.Name("test.retained-search.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        var settings = UserSettings.defaults
+        settings.clipboardMaxItems = 1000
+        let store = ClipboardStore(repository: repo, broker: PasteboardBroker(board: board), settings: settings)
+        let old = Date(timeIntervalSinceNow: -2000)
+        let oldText = try await repo.upsert(WeaveAsset(
+            kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("织枢 unique archived 431"),
+            contentFingerprint: "retained-old-text", sourceBundleID: "test.archived.app", updatedAt: old,
+            tags: ["archived-text"]
+        ))
+        let oldColor = try await repo.upsert(WeaveAsset(
+            kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("#A4C692"),
+            contentFingerprint: "retained-old-color", updatedAt: old
+        ))
+        let oldPinned = try await repo.upsert(WeaveAsset(
+            kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("historical pin 924"),
+            contentFingerprint: "retained-old-pin", isPinned: true, updatedAt: old
+        ))
+        for index in 0..<1060 {
+            let group = index % 26
+            _ = try await repo.upsert(WeaveAsset(
+                kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("new fixture \(index)"),
+                contentFingerprint: "retained-fixture-\(index)", sourceBundleID: "test.fixtures.\(group)",
+                isPinned: index < 62, tags: ["fixture-\(group)"]
+            ))
+        }
+
+        await store.reload()
+        XCTAssertEqual(store.totalClipboardCount, 1063)
+        XCTAssertEqual(store.items.count, 200)
+        XCTAssertTrue(store.hasMoreHistory)
+        store.loadMoreHistory()
+        await store.reload()
+        XCTAssertEqual(store.items.count, 400)
+        XCTAssertFalse(store.recentClipboard.contains { $0.id == oldText.id || $0.id == oldPinned.id })
+        XCTAssertTrue(store.availableSourceApps.contains { $0.bundleID == "test.archived.app" })
+        XCTAssertTrue(store.availableTags.contains("archived-text"))
+
+        for query in ["unique archived", "zhishu"] {
+            store.searchQuery = query
+            await store.reload()
+            XCTAssertEqual(store.items.map(\.id), [oldText.id])
+        }
+        store.searchMode = .regex
+        store.searchQuery = #"archived [0-9]{3}$"#
+        await store.reload()
+        XCTAssertEqual(store.items.map(\.id), [oldText.id])
+
+        store.clearFilters()
+        store.selectedSmartGroup = .color
+        await store.reload()
+        XCTAssertEqual(store.items.map(\.id), [oldColor.id])
+        store.clearFilters()
+        store.selectedTag = "archived-text"
+        store.selectedSourceBundleID = "test.archived.app"
+        await store.reload()
+        XCTAssertEqual(store.items.map(\.id), [oldText.id])
+
+        let overlayMatches = await store.searchRetainedAssets(in: .clipboardHistory, query: "zhishu", masked: false)
+        XCTAssertEqual(overlayMatches.map(\.id), [oldText.id])
+        let islandHits = await store.searchIslandAssets("historical pin", masked: false, includesClipboard: true)
+        XCTAssertEqual(islandHits.map(\.id), [oldPinned.id.uuidString])
+
+        store.setMistEnabled(true)
+        XCTAssertTrue(store.items.isEmpty)
+        let maskedHits = await store.searchIslandAssets("historical pin", masked: true, includesClipboard: true)
+        XCTAssertTrue(maskedHits.isEmpty)
+        await store.reload()
+        XCTAssertEqual(store.totalClipboardCount, 1063)
+        XCTAssertEqual(store.items.count, 200)
+    }
+
+    @MainActor
     func testUnreadableQueuedAssetDoesNotConsumeEntryOrOverwritePasteboard() async throws {
         let board = NSPasteboard(name: NSPasteboard.Name("fixture.queue.\(UUID().uuidString)"))
         let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
@@ -1355,7 +1653,7 @@ final class StorageAndClipboardTests: XCTestCase {
         store.enqueueToPasteQueue([stored.id])
 
         let outcome = await store.popAndPasteNextFromQueue()
-        XCTAssertNil(outcome)
+        XCTAssertEqual(outcome, .copyFailed)
         XCTAssertEqual(store.pasteQueue.peekNext, stored.id)
         XCTAssertEqual(board.changeCount, changeCount)
         XCTAssertEqual(board.string(forType: .string), "existing clipboard text")
@@ -1493,11 +1791,11 @@ final class StorageAndClipboardTests: XCTestCase {
         XCTAssertEqual(sqlite3_exec(rawDB, legacySQL, nil, nil, nil), SQLITE_OK)
         sqlite3_close(rawDB)
 
-        // Opening via SQLiteAssetRepository smoothly migrates schema v1 -> v2 preserving legacy row.
+        // Opening via SQLiteAssetRepository smoothly migrates schema v1 -> currentSchemaVersion preserving legacy row.
         let blobStore = try ManagedBlobStore(mode: .persistent(rootURL: blobsURL))
         let repo = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: blobStore)
         let version = try await repo.schemaVersion()
-        XCTAssertEqual(version, 2)
+        XCTAssertEqual(version, SQLiteAssetRepository.currentSchemaVersion)
 
         let migrated = try await repo.query(AssetQuery(scope: .clipboardHistory))
         XCTAssertEqual(migrated.count, 1)
@@ -1526,6 +1824,8 @@ final class StorageAndClipboardTests: XCTestCase {
         let colorAsset = WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("#2E7D6B"), contentFingerprint: "c2", updatedAt: now)
         let emailAsset = WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("Contact: team@primordialweave.dev"), contentFingerprint: "c3", updatedAt: now)
         let linkAsset = WeaveAsset(kind: .link, scopes: [.clipboardHistory], payloadLocation: .inlineText("https://example.com/weave"), contentFingerprint: "c4", updatedAt: now)
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: now) ?? now.addingTimeInterval(-86_400)
+        let textURLAsset = WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("https://primordialweave.dev/docs"), contentFingerprint: "c5", updatedAt: yesterday)
 
         XCTAssertTrue(ClipboardSmartGroupClassifier.matches(codeAsset, group: .code, now: now))
         XCTAssertTrue(ClipboardSmartGroupClassifier.matches(codeAsset, group: .today, now: now))
@@ -1533,6 +1833,18 @@ final class StorageAndClipboardTests: XCTestCase {
         XCTAssertTrue(ClipboardSmartGroupClassifier.matches(emailAsset, group: .email, now: now))
         XCTAssertTrue(ClipboardSmartGroupClassifier.matches(linkAsset, group: .link, now: now))
         XCTAssertFalse(ClipboardSmartGroupClassifier.matches(colorAsset, group: .email, now: now))
+
+        let batch = [codeAsset, colorAsset, emailAsset, linkAsset, textURLAsset]
+        let counts = ClipboardSmartGroupClassifier.counts(for: batch, now: now)
+        for group in ClipboardSmartGroup.allCases {
+            let expected = batch.filter { ClipboardSmartGroupClassifier.matches($0, group: group, now: now) }.count
+            XCTAssertEqual(counts[group], expected, "Single-pass count must match per-item predicate for \(group)")
+        }
+        XCTAssertEqual(counts[.today], 4)
+        XCTAssertEqual(counts[.code], 1)
+        XCTAssertEqual(counts[.color], 1)
+        XCTAssertEqual(counts[.link], 2)
+        XCTAssertEqual(counts[.email], 1)
     }
 
     func testTimelineGroupingPinyinRegexSearchAndSearchHighlighting() {
@@ -2080,6 +2392,433 @@ final class StorageAndClipboardTests: XCTestCase {
             XCTAssertEqual(walSize, 0)
         }
         _ = a2
+    }
+
+    @MainActor
+    func testMistShieldClearsPreExistingSearchAndFiltersAcrossClipboardAndDesk() async throws {
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
+        let secret = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("WP29-SHIELD-PRIVATE-901"),
+            contentFingerprint: "mist-secret-1",
+            sourceBundleID: "com.apple.TextEdit",
+            tags: ["ops", "prod"]
+        )
+        let ordinary = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Ordinary Clipboard Item"),
+            contentFingerprint: "mist-ordinary-2",
+            sourceBundleID: "com.apple.Safari"
+        )
+        _ = try await repo.upsert(secret)
+        _ = try await repo.upsert(ordinary)
+
+        let board = NSPasteboard(name: NSPasteboard.Name("test.mist.clear.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let store = ClipboardStore(repository: repo, broker: PasteboardBroker(board: board))
+        await store.reload()
+        XCTAssertEqual(store.items.count, 2)
+
+        // Pre-populate search query and sidebar filters to narrow down to 1 matching row.
+        store.searchQuery = "WP29-SHIELD-PRIVATE-901"
+        store.selectedTag = "ops"
+        store.selectedSourceBundleID = "com.apple.TextEdit"
+        await store.reload()
+        XCTAssertEqual(store.items.map(\.id), [secret.id])
+
+        // Toggling Mist Shield on must immediately wipe plaintext query/filters and drop narrowed hit rows (`MT-21`).
+        store.setMistEnabled(true)
+        XCTAssertTrue(store.mistEnabled)
+        XCTAssertEqual(store.searchQuery, "")
+        XCTAssertNil(store.selectedTag)
+        XCTAssertNil(store.selectedSourceBundleID)
+        XCTAssertNil(store.selectedSmartGroup)
+        XCTAssertTrue(store.items.isEmpty)
+
+        // Reloading under Mist Shield restores the full unfiltered masked history (no single-row existence oracle).
+        await store.reload()
+        XCTAssertEqual(store.items.count, 2)
+
+        // Programmatic tag/source filters do not narrow rows while Mist Shield is active, and queries return 0.
+        store.selectedTag = "ops"
+        store.selectedSourceBundleID = "com.apple.TextEdit"
+        await store.reload()
+        XCTAssertEqual(store.items.count, 2)
+
+        store.searchQuery = "WP29-SHIELD-PRIVATE-901"
+        await store.reload()
+        XCTAssertTrue(store.items.isEmpty)
+
+        // DeskStore enforces the exact same search clearing & zero-oracle guarantee under Mist Shield.
+        let deskSecret = WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident],
+            payloadLocation: .inlineText("DeskSecretToken-404"),
+            contentFingerprint: "desk-mist-1"
+        )
+        let deskOther = WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident],
+            payloadLocation: .inlineText("Regular Desk Reference"),
+            contentFingerprint: "desk-mist-2"
+        )
+        _ = try await repo.upsert(deskSecret)
+        _ = try await repo.upsert(deskOther)
+
+        let deskStore = DeskStore(repository: repo, taskEngine: TaskEngine())
+        await deskStore.updateSearch("DeskSecretToken")
+        XCTAssertEqual(deskStore.items.map(\.id), [deskSecret.id])
+
+        deskStore.setMistEnabled(true)
+        XCTAssertEqual(deskStore.searchText, "")
+        XCTAssertTrue(deskStore.items.isEmpty)
+        await deskStore.reload()
+        XCTAssertEqual(deskStore.items.count, 2)
+
+        await deskStore.updateSearch("DeskSecretToken")
+        XCTAssertTrue(deskStore.items.isEmpty)
+    }
+
+    @MainActor
+    func testClipboardRestoreFailuresKeepEveryExistingPasteboardRepresentation() async throws {
+        let board = NSPasteboard(name: .init("fixture.clipboard-restore.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let broker = PasteboardBroker(board: board)
+        let store = ClipboardStore(repository: repository, broker: broker)
+        let original = NSPasteboardItem()
+        let html = Data("<b>existing clipboard content</b>".utf8)
+        XCTAssertTrue(original.setData(html, forType: .html))
+        XCTAssertTrue(original.setString("existing clipboard content", forType: .string))
+        board.prepareForNewContents(with: [.currentHostOnly])
+        XCTAssertTrue(board.writeObjects([original]))
+        let originalChangeCount = board.changeCount
+
+        let missingURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let missingFile = try await repository.upsert(WeaveAsset(
+            kind: .file, scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: missingURL.path),
+            contentFingerprint: "fixture-unavailable-file"
+        ))
+        let missingFileOutcome = await store.pasteOrCopyByID(missingFile.id.uuidString)
+        XCTAssertEqual(missingFileOutcome, .sourceFileUnavailable)
+        store.enqueueToPasteQueue([missingFile.id])
+        let queuedFileOutcome = await store.popAndPasteNextFromQueue()
+        XCTAssertEqual(queuedFileOutcome, .sourceFileUnavailable)
+        XCTAssertEqual(store.pasteQueue.peekNext, missingFile.id)
+
+        let damaged = Data("not an image".utf8)
+        let damagedBlob = try await repository.publishManagedAssets([
+            .init(
+                asset: WeaveAsset(
+                    kind: .image, scopes: [.clipboardHistory],
+                    payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+                    contentFingerprint: "fixture-corrupt-clipboard-image", byteCount: Int64(damaged.count)
+                ),
+                title: "Fixture image",
+                searchText: "Fixture image",
+                blobData: damaged
+            )
+        ])
+        let corruptImage = try XCTUnwrap(damagedBlob.first)
+        let corruptImageOutcome = await store.pasteOrCopy(corruptImage)
+        XCTAssertEqual(corruptImageOutcome, .copyFailed)
+        XCTAssertEqual(board.data(forType: .html), html)
+        XCTAssertEqual(board.string(forType: .string), "existing clipboard content")
+        XCTAssertEqual(board.changeCount, originalChangeCount)
+    }
+
+    @MainActor
+    func testExplicitClipboardCopyWritesWithoutPostingPasteWhenDirectPasteIsEnabled() async throws {
+        let board = NSPasteboard(name: .init("fixture.copy-only.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        var posts = 0
+        let directPaste = DirectPasteService(
+            isTrustedProvider: { true },
+            eventPoster: {
+                posts += 1
+                return true
+            },
+            settleDelayNanoseconds: 0,
+            frontmostPIDProvider: { 41 }
+        )
+        let store = ClipboardStore(
+            repository: repository, broker: PasteboardBroker(board: board),
+            settings: UserSettings(clipboardAutoPasteEnabled: true), directPasteService: directPaste
+        )
+        let asset = WeaveAsset(
+            kind: .text, scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("explicit copy"),
+            contentFingerprint: "fixture-explicit-copy"
+        )
+        let copyOutcome = await store.pasteOrCopy(asset, allowDirectPaste: false)
+        XCTAssertEqual(copyOutcome, .copiedOnly)
+        XCTAssertEqual(board.string(forType: .string), "explicit copy")
+        XCTAssertEqual(posts, 0)
+
+        let directOutcome = await store.pasteOrCopy(asset)
+        XCTAssertEqual(directOutcome, .pastedDirectly)
+        XCTAssertEqual(posts, 1)
+    }
+
+    @MainActor
+    func testClipboardPastePreferencesRoundTripAndApplyToRetainedItemsAndQueue() async throws {
+        let legacy = try JSONDecoder().decode(UserSettings.self, from: Data("{}".utf8))
+        XCTAssertFalse(legacy.clipboardPrefersPlainText)
+        XCTAssertFalse(legacy.clipboardPreservesBrowserHTML)
+
+        let preferred = UserSettings(clipboardPrefersPlainText: true, clipboardPreservesBrowserHTML: true)
+        let decoded = try JSONDecoder().decode(UserSettings.self, from: JSONEncoder().encode(preferred))
+        XCTAssertEqual(decoded, preferred)
+
+        let board = NSPasteboard(name: .init("fixture.clipboard-format.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let broker = PasteboardBroker(board: board)
+        let store = ClipboardStore(repository: repository, broker: broker, settings: decoded)
+        let text = "Styled clipboard sample"
+        let markup = Data("<b>\(text)</b>".utf8)
+        let source = NSPasteboardItem()
+        XCTAssertTrue(source.setData(markup, forType: .html))
+        XCTAssertTrue(source.setString(text, forType: .string))
+        board.prepareForNewContents(with: [.currentHostOnly])
+        XCTAssertTrue(board.writeObjects([source]))
+        let payload = try XCTUnwrap(broker.pollOnce().compactMap { outcome -> ParsedPasteboardPayload? in
+            guard case .payload(let parsed) = outcome else { return nil }
+            return parsed
+        }.first)
+        XCTAssertEqual(payload.contentType, "public.html")
+        XCTAssertEqual(payload.searchableText, text)
+        XCTAssertEqual(payload.data, markup)
+
+        let saved = await store.ingest(payload: payload, sourceBundleID: "fixture.browser")
+        let asset = try XCTUnwrap(saved)
+        let defaultOutcome = await store.pasteOrCopyByID(asset.id.uuidString)
+        XCTAssertEqual(defaultOutcome, .copiedOnly)
+        XCTAssertNil(board.data(forType: .html))
+        XCTAssertEqual(board.string(forType: .string), text)
+
+        let originalOutcome = await store.pasteOrCopy(asset, plainTextOnly: false, allowDirectPaste: false)
+        XCTAssertEqual(originalOutcome, .copiedOnly)
+        XCTAssertEqual(board.data(forType: .html), markup)
+        XCTAssertEqual(board.string(forType: .string), text)
+
+        store.enqueueToPasteQueue([asset.id])
+        let queuedOutcome = await store.popAndPasteNextFromQueue()
+        XCTAssertEqual(queuedOutcome, .copiedOnly)
+        XCTAssertNil(board.data(forType: .html))
+        XCTAssertEqual(board.string(forType: .string), text)
+    }
+
+    @MainActor
+    func testBrowserHTMLCaptureEnforcesPrivacyAndFallsBackUnderThePayloadLimit() {
+        let plain = "Web sample"
+        let markup = Data("<b>\(plain)</b>".utf8)
+        let fixture = MockPasteboardItemSnapshot(
+            availableTypes: ["public.html", "public.utf8-plain-text"],
+            storage: ["public.html": markup, "public.utf8-plain-text": Data(plain.utf8)]
+        )
+        let limit = PasteboardMultiRepresentationParser.parse(
+            item: fixture, maxPayloadBytes: markup.count, preservesBrowserHTML: true
+        )
+        guard case .payload(let fallback) = limit else { return XCTFail("Expected the plain-text sibling") }
+        XCTAssertEqual(fallback.contentType, "public.utf8-plain-text")
+        XCTAssertEqual(fallback.plainText, plain)
+
+        let board = NSPasteboard(name: .init("fixture.html-filter.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let broker = PasteboardBroker(board: board)
+        broker.preservesBrowserHTML = true
+        broker.sensitiveFilter = SensitiveContentFilter(customPatterns: ["FIXTURE-PRIVATE-LOCATION"])
+        let source = NSPasteboardItem()
+        let markupWithPrivateAttribute = Data("<a href='https://example.test/FIXTURE-PRIVATE-LOCATION'>\(plain)</a>".utf8)
+        XCTAssertTrue(source.setData(markupWithPrivateAttribute, forType: .html))
+        XCTAssertTrue(source.setString(plain, forType: .string))
+        board.prepareForNewContents(with: [.currentHostOnly])
+        XCTAssertTrue(board.writeObjects([source]))
+        XCTAssertEqual(broker.pollOnce(), [.rejected(.sensitiveContentPattern)])
+    }
+
+    @MainActor
+    func testEditedLinkFallbackReversedPaginationSavedRetentionPreviewAndUndoClear() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let saved = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: dir.appendingPathComponent("audit.sqlite")),
+            blobStore: ManagedBlobStore(mode: .persistent(rootURL: dir.appendingPathComponent("blobs", isDirectory: true)))
+        )
+        defer { Task { await saved.close() } }
+        let board = NSPasteboard(name: .init("fixture.review-regressions.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let broker = PasteboardBroker(board: board)
+        let store = ClipboardStore(repository: saved, broker: broker, deskRepository: saved)
+
+        // 1. Edited `.link` asset with spaces/invalid URL characters falls back cleanly to plain `.string`.
+        let link = try await saved.upsert(WeaveAsset(
+            kind: .link,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("https://example.test/docs"),
+            contentFingerprint: "edited-link-1"
+        ))
+        let editedRaw = await store.updateTextAsset(link, newText: "https://example.test/中文 路径 note")
+        let editedLink = try XCTUnwrap(editedRaw)
+        XCTAssertTrue(store.canUndoLastTextEdit)
+        let linkOutcome = await store.pasteOrCopy(editedLink, plainTextOnly: false, allowDirectPaste: false)
+        XCTAssertEqual(linkOutcome, .copiedOnly)
+        XCTAssertEqual(board.string(forType: .string), "https://example.test/中文 路径 note")
+
+        // 2. Scoped cleanup invalidates `canUndoLastTextEdit` when the edited record is removed.
+        await store.clearClipboardHistory(matching: .since(Date().addingTimeInterval(-300)))
+        XCTAssertFalse(store.canUndoLastTextEdit)
+
+        // 3. Reversed pagination (>200 items) preserves pinned entries and reverses time bucket order.
+        let now = Date()
+        let todayStart = Calendar.current.startOfDay(for: now)
+        let todayStep = max(0.001, min(1.0, now.timeIntervalSince(todayStart) / 25.0))
+        let oldDate = now.addingTimeInterval(-10 * 86_400)
+        let pinnedItem = try await saved.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Pinned anchor record"),
+            contentFingerprint: "rev-pin-1",
+            isPinned: true,
+            createdAt: oldDate,
+            updatedAt: oldDate
+        ))
+        for idx in 0..<215 {
+            // Keep the newest 20 entries within the current local calendar day regardless of wall-clock hour.
+            let ts = idx < 20
+                ? now.addingTimeInterval(-Double(idx) * todayStep)
+                : now.addingTimeInterval(-Double(idx) * 3600)
+            _ = try await saved.upsert(WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("History entry \(idx)"),
+                contentFingerprint: "rev-entry-\(idx)",
+                createdAt: ts,
+                updatedAt: ts
+            ))
+        }
+        store.isSortReversed = true
+        await store.reload()
+        XCTAssertEqual(store.items.count, 200)
+        XCTAssertTrue(store.items.contains { $0.id == pinnedItem.id }, "Reversed pagination must keep pinned items")
+
+        let bucketsOldestFirst = ClipboardTimelineGrouper.group(store.items, now: now, oldestFirst: true)
+        XCTAssertEqual(bucketsOldestFirst.first?.section, .pinned)
+        let timedSections = bucketsOldestFirst.dropFirst().map(\.section)
+        XCTAssertEqual(timedSections.first, .earlier)
+        XCTAssertEqual(timedSections.last, .today)
+
+        // 4. In memory-only mode, `retentionRemovalCount(for:savedHistory: true)` predicts disk evictions accurately.
+        await store.setMemoryOnly(true)
+        var strict = UserSettings.defaults
+        strict.clipboardRetentionDays = 1
+        strict.clipboardMaxItems = 100
+        let sessionEvictions = await store.retentionRemovalCount(for: strict, savedHistory: false)
+        let diskEvictions = await store.retentionRemovalCount(for: strict, savedHistory: true)
+        XCTAssertEqual(sessionEvictions, 0)
+        XCTAssertGreaterThan(diskEvictions ?? 0, 100)
+        await store.repository.close()
+    }
+
+    @MainActor
+    func testRequestInitialSystemAccessSkipsSensitiveDataAndNeverEmitsCapture() {
+        let board = NSPasteboard(name: .init("fixture.initial-access.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let behavior = AccessBehaviorBox(.default)
+        let broker = PasteboardBroker(
+            board: board,
+            accessBehaviorProvider: { behavior.value },
+            frontmostBundleIDProvider: { nil }
+        )
+        var capturedCount = 0
+        broker.start { _, _ in capturedCount += 1 }
+        defer { broker.stop() }
+
+        let item = NSPasteboardItem()
+        XCTAssertTrue(item.setString("initial probe sample", forType: .string))
+        board.prepareForNewContents(with: [.currentHostOnly])
+        XCTAssertTrue(board.writeObjects([item]))
+
+        // Named pasteboard returns `.recording` for `.default`, so verify no capture fires when already allowed.
+        XCTAssertEqual(broker.requestInitialSystemAccess(), .recording)
+        XCTAssertEqual(capturedCount, 0)
+
+        // With `.ask`, explicit request stays restricted without invoking `onCapture`.
+        behavior.value = .ask
+        broker.refreshCaptureState()
+        XCTAssertEqual(broker.requestInitialSystemAccess(), .systemAccessRestricted(.asksEveryTime))
+        XCTAssertEqual(capturedCount, 0)
+    }
+
+    @MainActor
+    func testClipboardStoreSmartGroupCountsMatchRetainedHistoryAndResetOnClear() async throws {
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
+        let board = NSPasteboard(name: NSPasteboard.Name("weave.test.smartcounts.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board, frontmostBundleIDProvider: { nil }),
+            settings: UserSettings.defaults
+        )
+
+        let now = Date()
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: now) ?? now.addingTimeInterval(-86_400)
+        let samples: [(WeaveAsset, String)] = [
+            (WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("func hello() {\n  return 1\n}"), contentFingerprint: "sg-code", updatedAt: now), "code"),
+            (WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("#3A8A76"), contentFingerprint: "sg-color", updatedAt: now), "color"),
+            (WeaveAsset(kind: .link, scopes: [.clipboardHistory], payloadLocation: .inlineText("https://example.com"), contentFingerprint: "sg-link", updatedAt: yesterday), "link"),
+            (WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("qa@primordialweave.dev"), contentFingerprint: "sg-email", updatedAt: yesterday), "email")
+        ]
+        for (asset, title) in samples {
+            _ = try await repo.upsert(asset, title: title, searchText: asset.readableText ?? title)
+        }
+
+        // Sidebar smart group counts must reflect full retained history regardless of active filters.
+        store.selectedKind = .link
+        await store.reload()
+        XCTAssertEqual(store.smartGroupCounts[.today], 2)
+        XCTAssertEqual(store.smartGroupCounts[.code], 1)
+        XCTAssertEqual(store.smartGroupCounts[.color], 1)
+        XCTAssertEqual(store.smartGroupCounts[.link], 1)
+        XCTAssertEqual(store.smartGroupCounts[.email], 1)
+
+        await store.clearClipboardHistory(matching: .all)
+        XCTAssertTrue(store.smartGroupCounts.isEmpty)
+    }
+
+    func testPersistentDatabaseSymlinkIsRejectedWithoutModifyingTarget() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let sentinelURL = directory.appendingPathComponent("sentinel.sqlite")
+        var sentinelDatabase: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(sentinelURL.path, &sentinelDatabase), SQLITE_OK)
+        let seedSQL = "CREATE TABLE sentinel (value TEXT NOT NULL); INSERT INTO sentinel VALUES ('preserve me');"
+        XCTAssertEqual(sqlite3_exec(sentinelDatabase, seedSQL, nil, nil, nil), SQLITE_OK)
+        if let sentinelDatabase {
+            XCTAssertEqual(sqlite3_close(sentinelDatabase), SQLITE_OK)
+        }
+        let originalSentinel = try Data(contentsOf: sentinelURL)
+
+        let databaseURL = directory.appendingPathComponent("weavepivot.sqlite")
+        try FileManager.default.createSymbolicLink(at: databaseURL, withDestinationURL: sentinelURL)
+
+        let repository = try? SQLiteAssetRepository(
+            mode: .persistent(databaseURL: databaseURL),
+            blobStore: ManagedBlobStore(mode: .memoryOnly)
+        )
+        XCTAssertNil(repository, "A persistent database path that is a symbolic link must be rejected")
+        if let repository {
+            await repository.close()
+        }
+        XCTAssertEqual(try Data(contentsOf: sentinelURL), originalSentinel)
     }
 
     private func makeTinyPNGData(width: Int, height: Int) throws -> Data {

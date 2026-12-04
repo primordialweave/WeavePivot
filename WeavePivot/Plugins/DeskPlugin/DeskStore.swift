@@ -209,6 +209,7 @@ public final class DeskStore {
     @ObservationIgnored public private(set) var repository: SQLiteAssetRepository
     @ObservationIgnored public let taskEngine: TaskEngine
     @ObservationIgnored public let thumbnailService: ThumbnailService?
+    @ObservationIgnored public let quickLookController: ClipboardQuickLookController
     @ObservationIgnored public var copyExternalFilesOnImport: Bool = false
     @ObservationIgnored public var autoRuleSuggestionsEnabled: Bool = true
     @ObservationIgnored public var pasteboardWriter: (@MainActor (WeaveAsset, Data?) -> Bool)?
@@ -227,17 +228,20 @@ public final class DeskStore {
     @ObservationIgnored private var taskStreamTask: Task<Void, Never>?
     @ObservationIgnored private var thumbnailLoadsInFlight: Set<UUID> = []
     @ObservationIgnored private var reloadGeneration: UInt64 = 0
+    @ObservationIgnored private var mistReloadTask: Task<Void, Never>?
     @ObservationIgnored private var pendingInventorySync = false
 
     public init(
         repository: SQLiteAssetRepository,
         taskEngine: TaskEngine,
         thumbnailService: ThumbnailService? = nil,
+        quickLookController: ClipboardQuickLookController = .shared,
         localize: @escaping (String) -> String = { $0 }
     ) {
         self.repository = repository
         self.taskEngine = taskEngine
         self.thumbnailService = thumbnailService
+        self.quickLookController = quickLookController
         self.localize = localize
     }
 
@@ -259,8 +263,23 @@ public final class DeskStore {
         }
     }
 
+    /// Invalidates cached thumbnail for an updated capture asset so Desk & filmstrip re-render fresh edits (`CAP-P0-04`).
+    public func invalidateThumbnail(for assetID: UUID) {
+        thumbnails.removeValue(forKey: assetID)
+        thumbnailLoadsInFlight.remove(assetID)
+    }
+
+    /// Pre-seeds an already downsampled thumbnail so freshly captured screenshots render immediately with zero placeholder flash.
+    public func seedThumbnail(for assetID: UUID, image: NSImage) {
+        thumbnails[assetID] = image
+        thumbnailLoadsInFlight.remove(assetID)
+        if thumbnails.count > Self.maxCachedThumbnails {
+            pruneThumbnailCache()
+        }
+    }
+
     public func ensureThumbnail(for asset: WeaveAsset) {
-        guard asset.kind == .image,
+        guard ThumbnailService.supportsThumbnail(for: asset),
               let thumbnailService,
               thumbnails[asset.id] == nil,
               !thumbnailLoadsInFlight.contains(asset.id) else {
@@ -303,6 +322,8 @@ public final class DeskStore {
     }
 
     public func reload() async {
+        mistReloadTask?.cancel()
+        mistReloadTask = nil
         await reload(refreshingCaptures: true)
     }
 
@@ -320,7 +341,14 @@ public final class DeskStore {
             totalDeskCount = summary.totalCount
             allCountsByKind = summary.countsByKind
             if shouldRefreshCaptures {
-                let captures = try await activeRepository.query(
+                let historyCaptures = try await activeRepository.query(
+                    AssetQuery(
+                        scope: .captureHistory,
+                        kind: .image,
+                        limit: 500
+                    )
+                )
+                let legacyDeskCaptures = try await activeRepository.query(
                     AssetQuery(
                         scope: .deskResident,
                         kind: .image,
@@ -329,18 +357,36 @@ public final class DeskStore {
                     )
                 )
                 guard reloadGeneration == generation, activeRepository === repository else { return }
-                captureItems = captures
+                var seenCaptureIDs = Set<UUID>()
+                seenCaptureIDs.reserveCapacity(historyCaptures.count + legacyDeskCaptures.count)
+                var mergedCaptures: [WeaveAsset] = []
+                mergedCaptures.reserveCapacity(historyCaptures.count + legacyDeskCaptures.count)
+                for asset in historyCaptures + legacyDeskCaptures where seenCaptureIDs.insert(asset.id).inserted {
+                    mergedCaptures.append(asset)
+                }
+                mergedCaptures.sort {
+                    if $0.isPinned != $1.isPinned { return $0.isPinned }
+                    if $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
+                    return $0.id.uuidString < $1.id.uuidString
+                }
+                captureItems = Array(mergedCaptures.prefix(500))
             }
 
-            let fetched = try await activeRepository.query(
-                AssetQuery(
-                    scope: .deskResident,
-                    kind: selectedKind,
-                    searchText: searchText.isEmpty ? nil : searchText,
-                    pinnedOnly: false,
-                    limit: 500
+            let trimmedSearch = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fetched: [WeaveAsset]
+            if mistEnabled && !trimmedSearch.isEmpty {
+                fetched = []
+            } else {
+                fetched = try await activeRepository.query(
+                    AssetQuery(
+                        scope: .deskResident,
+                        kind: selectedKind,
+                        searchText: trimmedSearch.isEmpty ? nil : trimmedSearch,
+                        pinnedOnly: false,
+                        limit: 500
+                    )
                 )
-            )
+            }
             guard reloadGeneration == generation, activeRepository === repository else { return }
 
             let externalChecks: [(id: UUID, bookmarkData: Data, lastPath: String, current: SourceAvailability)] = fetched.compactMap { asset in
@@ -471,11 +517,15 @@ public final class DeskStore {
     }
 
     public func setFilter(kind: AssetKind?) async {
+        mistReloadTask?.cancel()
+        mistReloadTask = nil
         selectedKind = kind
         await reload(refreshingCaptures: false)
     }
 
     public func updateSearch(_ query: String) async {
+        mistReloadTask?.cancel()
+        mistReloadTask = nil
         searchText = query
         await reload(refreshingCaptures: false)
     }
@@ -487,7 +537,22 @@ public final class DeskStore {
     }
 
     public func setMistEnabled(_ enabled: Bool) {
+        let changed = mistEnabled != enabled
         mistEnabled = enabled
+        quickLookController.setMistEnabled(enabled)
+        guard enabled else { return }
+        let hadSearch = !searchText.isEmpty
+        if hadSearch {
+            searchText = ""
+            items = []
+        }
+        if hadSearch || changed {
+            mistReloadTask?.cancel()
+            mistReloadTask = Task { @MainActor [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                await self.reload(refreshingCaptures: false)
+            }
+        }
     }
 
     public func dismissRuleSuggestion() {
@@ -686,7 +751,63 @@ public final class DeskStore {
         for id in ids {
             thumbnails.removeValue(forKey: id)
         }
-        ClipboardQuickLookController.shared.purgeStagedFiles(matchingIDs: stagedIDs)
+        quickLookController.purgeStagedFiles(matchingIDs: stagedIDs)
+        if !removedBlobIDs.isEmpty {
+            try? await DeskDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs)
+            try? await ClipboardDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs)
+        }
+        if !deletedAssets.isEmpty {
+            await thumbnailService?.removeThumbnails(for: deletedAssets)
+        }
+        selection.clear()
+        await reload()
+    }
+
+    /// Promotes a capture-history screenshot into Weave Desk (`.deskResident`) without duplicating blobs or losing edits.
+    @discardableResult
+    public func promoteCaptureToDesk(_ asset: WeaveAsset) async -> WeaveAsset? {
+        do {
+            let promoted = try await repository.promoteToDesk(id: asset.id)
+            if promoted != nil {
+                await reload()
+            }
+            return promoted
+        } catch {
+            lastErrorMessage = LogRedactor.redact(error.localizedDescription)
+            return nil
+        }
+    }
+
+    /// Removes screenshots from Recent Captures and Weave Desk, preserving any clipboard history and external user files.
+    public func removeCaptures(ids: Set<UUID>) async {
+        guard !ids.isEmpty else { return }
+        var removedBlobIDs: Set<UUID> = []
+        var deletedAssets: [WeaveAsset] = []
+        var stagedIDs = ids
+        for item in items where ids.contains(item.id) {
+            if let blobID = item.payloadLocation.ownedBlobID {
+                removedBlobIDs.insert(blobID)
+                stagedIDs.insert(blobID)
+            }
+        }
+        for item in captureItems where ids.contains(item.id) {
+            if let blobID = item.payloadLocation.ownedBlobID {
+                removedBlobIDs.insert(blobID)
+                stagedIDs.insert(blobID)
+            }
+        }
+        do {
+            deletedAssets.append(contentsOf: try await repository.remove(ids: ids, from: .captureHistory))
+            deletedAssets.append(contentsOf: try await repository.remove(ids: ids, from: .deskResident))
+            removedBlobIDs.formUnion(deletedAssets.compactMap { $0.payloadLocation.ownedBlobID })
+            stagedIDs.formUnion(removedBlobIDs)
+        } catch {
+            lastErrorMessage = LogRedactor.redact(error.localizedDescription)
+        }
+        for id in ids {
+            thumbnails.removeValue(forKey: id)
+        }
+        quickLookController.purgeStagedFiles(matchingIDs: stagedIDs)
         if !removedBlobIDs.isEmpty {
             try? await DeskDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs)
             try? await ClipboardDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs)
@@ -700,6 +821,12 @@ public final class DeskStore {
 
     public func dragItemProvider(for asset: WeaveAsset) -> NSItemProvider {
         DeskDragProviderFactory.makeItemProvider(for: asset, repository: repository)
+    }
+
+    @discardableResult
+    public func previewWithQuickLook(_ asset: WeaveAsset) async -> Bool {
+        guard !mistEnabled else { return false }
+        return await quickLookController.toggle(asset: asset, repository: repository)
     }
 
     /// Submits an async cancellable batch export job to `TaskEngine` (`TASK-01`, `DESK-02`).

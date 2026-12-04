@@ -261,6 +261,46 @@ public enum ClipboardSmartGroupClassifier {
         }
     }
 
+    /// Computes exact per-group counts across `assets` in a single pass with semantics identical to `matches(_:group:now:calendar:)`.
+    public static func counts(
+        for assets: [WeaveAsset],
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> [ClipboardSmartGroup: Int] {
+        var totals: [ClipboardSmartGroup: Int] = Dictionary(
+            uniqueKeysWithValues: ClipboardSmartGroup.allCases.map { ($0, 0) }
+        )
+        for asset in assets {
+            if calendar.isDate(asset.updatedAt, inSameDayAs: now) {
+                totals[.today, default: 0] += 1
+            }
+            if asset.kind == .link {
+                totals[.link, default: 0] += 1
+            }
+            guard let text = asset.readableText else { continue }
+            switch AssetContextDetector.detect(in: text) {
+            case .hexColor:
+                totals[.color, default: 0] += 1
+            case .webURL:
+                if asset.kind != .link {
+                    totals[.link, default: 0] += 1
+                }
+            case .prettyJSON, .none:
+                break
+            }
+            if let regex = emailRegex {
+                let ns = text as NSString
+                if regex.firstMatch(in: text, range: NSRange(location: 0, length: min(ns.length, 4096))) != nil {
+                    totals[.email, default: 0] += 1
+                }
+            }
+            if asset.kind == .text, looksLikeCode(text) {
+                totals[.code, default: 0] += 1
+            }
+        }
+        return totals
+    }
+
     public static func looksLikeCode(_ raw: String) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 4 else { return false }
@@ -322,7 +362,8 @@ public enum ClipboardTimelineGrouper {
     public static func group(
         _ items: [WeaveAsset],
         now: Date = Date(),
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        oldestFirst: Bool = false
     ) -> [ClipboardTimelineBucket] {
         var pinned: [WeaveAsset] = []
         var today: [WeaveAsset] = []
@@ -348,13 +389,10 @@ public enum ClipboardTimelineGrouper {
             }
         }
 
-        let ordered: [(ClipboardTimelineSection, [WeaveAsset])] = [
-            (.pinned, pinned),
-            (.today, today),
-            (.yesterday, yesterday),
-            (.thisWeek, thisWeek),
-            (.earlier, earlier)
-        ]
+        let timed: [(ClipboardTimelineSection, [WeaveAsset])] = oldestFirst
+            ? [(.earlier, earlier), (.thisWeek, thisWeek), (.yesterday, yesterday), (.today, today)]
+            : [(.today, today), (.yesterday, yesterday), (.thisWeek, thisWeek), (.earlier, earlier)]
+        let ordered: [(ClipboardTimelineSection, [WeaveAsset])] = [(.pinned, pinned)] + timed
         return ordered.compactMap { section, list in
             list.isEmpty ? nil : ClipboardTimelineBucket(section: section, items: list)
         }
