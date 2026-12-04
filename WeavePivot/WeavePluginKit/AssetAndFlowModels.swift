@@ -24,6 +24,8 @@ public enum RetentionScope: String, Codable, Sendable, Hashable, CaseIterable {
     case clipboardHistory
     /// Resident on Weave Desk until explicitly removed by the user.
     case deskResident
+    /// Retained in Recent Captures history without automatically entering Weave Desk.
+    case captureHistory
 }
 
 /// Strictly separates WeavePivot-owned managed cache blobs from external user files (ADR-006, ADR-009).
@@ -130,6 +132,12 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
         }
     }
 
+    /// The format preference affects text and links. A caller may expressly copy a file's path.
+    func usesPlainTextForClipboardCopy(defaultPreference: Bool, override: Bool?) -> Bool {
+        if case .externalReference = payloadLocation { return override == true }
+        return (kind == .text || kind == .link) && (override ?? defaultPreference)
+    }
+
     /// Locally recognized Vision OCR text indexed for image assets (`CLP-06`).
     public var ocrText: String? {
         guard kind == .image, let plainText, !plainText.isEmpty else { return nil }
@@ -150,9 +158,11 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
     }
 
     /// Whether removing this asset from clipboard history should delete its owned blob.
-    /// Assets also pinned to Weave Desk keep their managed blob until removed from Desk as well.
+    /// Assets also retained in Weave Desk or Recent Captures keep their managed blob until removed there as well.
     public var canDeleteOwnedBlobWhenClearingClipboard: Bool {
-        payloadLocation.ownedBlobID != nil && !scopes.contains(.deskResident)
+        payloadLocation.ownedBlobID != nil
+            && !scopes.contains(.deskResident)
+            && !scopes.contains(.captureHistory)
     }
 }
 
@@ -200,9 +210,21 @@ public enum TaskState: String, Codable, Sendable, Equatable {
     }
 }
 
+/// Completion feedback strategy declared by a plugin when submitting a task (`TaskEngine` plugin integration).
+public enum PluginTaskFeedbackPolicy: String, Codable, Sendable, Equatable {
+    case none
+    case toast
+    case islandCollect
+    case haptic
+}
+
 public struct TaskRecord: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public let kind: String
+    public let pluginID: String?
+    public let titleKey: String?
+    public let titleFallback: String?
+    public let feedbackPolicy: PluginTaskFeedbackPolicy
     public let inputAssetIDs: [UUID]
     public var state: TaskState
     public var progress: Double?
@@ -215,6 +237,10 @@ public struct TaskRecord: Codable, Sendable, Equatable, Identifiable {
     public init(
         id: UUID = UUID(),
         kind: String,
+        pluginID: String? = nil,
+        titleKey: String? = nil,
+        titleFallback: String? = nil,
+        feedbackPolicy: PluginTaskFeedbackPolicy = .none,
         inputAssetIDs: [UUID] = [],
         state: TaskState = .queued,
         progress: Double? = nil,
@@ -226,6 +252,10 @@ public struct TaskRecord: Codable, Sendable, Equatable, Identifiable {
     ) {
         self.id = id
         self.kind = kind
+        self.pluginID = pluginID
+        self.titleKey = titleKey
+        self.titleFallback = titleFallback
+        self.feedbackPolicy = feedbackPolicy
         self.inputAssetIDs = inputAssetIDs
         self.state = state
         self.progress = progress
@@ -235,17 +265,107 @@ public struct TaskRecord: Codable, Sendable, Equatable, Identifiable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, pluginID, titleKey, titleFallback, feedbackPolicy
+        case inputAssetIDs, state, progress, isCancellable, outputAssetIDs, errorSummary, createdAt, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.kind = try c.decode(String.self, forKey: .kind)
+        self.pluginID = try c.decodeIfPresent(String.self, forKey: .pluginID)
+        self.titleKey = try c.decodeIfPresent(String.self, forKey: .titleKey)
+        self.titleFallback = try c.decodeIfPresent(String.self, forKey: .titleFallback)
+        self.feedbackPolicy = try c.decodeIfPresent(PluginTaskFeedbackPolicy.self, forKey: .feedbackPolicy) ?? .none
+        self.inputAssetIDs = try c.decodeIfPresent([UUID].self, forKey: .inputAssetIDs) ?? []
+        self.state = try c.decode(TaskState.self, forKey: .state)
+        self.progress = try c.decodeIfPresent(Double.self, forKey: .progress)
+        self.isCancellable = try c.decodeIfPresent(Bool.self, forKey: .isCancellable) ?? true
+        self.outputAssetIDs = try c.decodeIfPresent([UUID].self, forKey: .outputAssetIDs) ?? []
+        self.errorSummary = try c.decodeIfPresent(String.self, forKey: .errorSummary)
+        self.createdAt = try c.decode(Date.self, forKey: .createdAt)
+        self.updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+    }
 }
 
 public struct TaskSubmission: Sendable, Equatable {
     public let kind: String
+    public let pluginID: String?
+    public let titleKey: String?
+    public let titleFallback: String?
+    public let feedbackPolicy: PluginTaskFeedbackPolicy
     public let inputAssetIDs: [UUID]
     public let isCancellable: Bool
 
-    public init(kind: String, inputAssetIDs: [UUID] = [], isCancellable: Bool = true) {
+    public init(
+        kind: String,
+        pluginID: String? = nil,
+        titleKey: String? = nil,
+        titleFallback: String? = nil,
+        feedbackPolicy: PluginTaskFeedbackPolicy = .none,
+        inputAssetIDs: [UUID] = [],
+        isCancellable: Bool = true
+    ) {
         self.kind = kind
+        self.pluginID = pluginID
+        self.titleKey = titleKey
+        self.titleFallback = titleFallback
+        self.feedbackPolicy = feedbackPolicy
         self.inputAssetIDs = inputAssetIDs
         self.isCancellable = isCancellable
+    }
+}
+
+/// User-defined workspace profile pairing a custom plugin disable set, Mist Shield preference,
+/// and optional Weave Island 2.0 scenario / capture-stealth linkage (`ADR-024` Phase 3).
+public struct CustomWorkspaceProfile: Codable, Sendable, Equatable, Identifiable {
+    public let id: UUID
+    public var name: String
+    public var disabledPluginIDs: Set<String>
+    public var enablesMistShield: Bool
+    public var recommendedCategories: Set<PluginCategory>
+    public var islandScenario: IslandScenarioPreset?
+    public var hidesIslandInScreenCapture: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case disabledPluginIDs
+        case enablesMistShield
+        case recommendedCategories
+        case islandScenario
+        case hidesIslandInScreenCapture
+    }
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        disabledPluginIDs: Set<String> = [],
+        enablesMistShield: Bool = false,
+        recommendedCategories: Set<PluginCategory> = [],
+        islandScenario: IslandScenarioPreset? = nil,
+        hidesIslandInScreenCapture: Bool? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.disabledPluginIDs = disabledPluginIDs
+        self.enablesMistShield = enablesMistShield
+        self.recommendedCategories = recommendedCategories
+        self.islandScenario = islandScenario
+        self.hidesIslandInScreenCapture = hidesIslandInScreenCapture
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.disabledPluginIDs = try container.decodeIfPresent(Set<String>.self, forKey: .disabledPluginIDs) ?? []
+        self.enablesMistShield = try container.decodeIfPresent(Bool.self, forKey: .enablesMistShield) ?? false
+        self.recommendedCategories = try container.decodeIfPresent(Set<PluginCategory>.self, forKey: .recommendedCategories) ?? []
+        self.islandScenario = try container.decodeIfPresent(IslandScenarioPreset.self, forKey: .islandScenario)
+        self.hidesIslandInScreenCapture = try container.decodeIfPresent(Bool.self, forKey: .hidesIslandInScreenCapture)
     }
 }
 
@@ -319,6 +439,457 @@ public struct ClipboardCapturePolicy: Codable, Sendable, Equatable {
     public static let allowAll = ClipboardCapturePolicy()
 }
 
+// MARK: - Appearance & Personalization Preferences (`ADR-015`, `ADR-022`)
+
+public enum AppearanceThemeMode: String, Codable, Sendable, CaseIterable, Identifiable {
+    case celadonLight
+    case obsidianDark
+    case system
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .celadonLight: "settings.appearance.theme.celadon"
+        case .obsidianDark: "settings.appearance.theme.obsidian"
+        case .system: "settings.appearance.theme.system"
+        }
+    }
+
+    public var subtitleKey: String {
+        switch self {
+        case .celadonLight: "settings.appearance.theme.celadonSubtitle"
+        case .obsidianDark: "settings.appearance.theme.obsidianSubtitle"
+        case .system: "settings.appearance.theme.systemSubtitle"
+        }
+    }
+}
+
+public enum WindowBackdropStyle: String, Codable, Sendable, CaseIterable, Identifiable {
+    case landscape
+    case bamboo
+    case celadonGlaze
+    case pureGradient
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .landscape: "settings.appearance.backdrop.landscape"
+        case .bamboo: "settings.appearance.backdrop.bamboo"
+        case .celadonGlaze: "settings.appearance.backdrop.celadonGlaze"
+        case .pureGradient: "settings.appearance.backdrop.pureGradient"
+        }
+    }
+
+    public func assetName(isDark: Bool) -> String? {
+        switch self {
+        case .landscape:
+            isDark ? "bg-celadon-landscape-window-dark" : "bg-celadon-landscape-window-light"
+        case .bamboo:
+            isDark ? "bg-bamboo-window-dark" : "bg-bamboo-window-light"
+        case .celadonGlaze:
+            isDark ? "bg-celadon-glaze-window-dark" : "bg-celadon-glaze-window-light"
+        case .pureGradient:
+            nil
+        }
+    }
+}
+
+public enum SurfaceTranslucencyLevel: String, Codable, Sendable, CaseIterable, Identifiable {
+    case airy
+    case warm
+    case solid
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .airy: "settings.appearance.translucency.airy"
+        case .warm: "settings.appearance.translucency.warm"
+        case .solid: "settings.appearance.translucency.solid"
+        }
+    }
+
+    /// Shell surface opacity multiplier within WCAG-safe contrast bounds.
+    public var shellOpacityFactor: Double {
+        switch self {
+        case .airy: 0.78
+        case .warm: 1.00
+        case .solid: 1.24
+        }
+    }
+
+    /// Card surface opacity multiplier within WCAG-safe contrast bounds.
+    public var cardOpacityFactor: Double {
+        switch self {
+        case .airy: 0.88
+        case .warm: 1.00
+        case .solid: 1.14
+        }
+    }
+}
+
+public enum InterfaceDensity: String, Codable, Sendable, CaseIterable, Identifiable {
+    case comfortable
+    case standard
+    case compact
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .comfortable: "settings.appearance.density.comfortable"
+        case .standard: "settings.appearance.density.standard"
+        case .compact: "settings.appearance.density.compact"
+        }
+    }
+
+    public var cardPadding: Double {
+        switch self {
+        case .comfortable: 16
+        case .standard: 14
+        case .compact: 10
+        }
+    }
+
+    public var rowSpacing: Double {
+        switch self {
+        case .comfortable: 14
+        case .standard: 12
+        case .compact: 8
+        }
+    }
+
+    public var sectionSpacing: Double {
+        switch self {
+        case .comfortable: 18
+        case .standard: 16
+        case .compact: 12
+        }
+    }
+
+    public var rowHeightDelta: Double {
+        switch self {
+        case .comfortable: 4
+        case .standard: 0
+        case .compact: -4
+        }
+    }
+}
+
+public enum CornerSoftness: String, Codable, Sendable, CaseIterable, Identifiable {
+    case crisp
+    case warm
+    case plush
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .crisp: "settings.appearance.corners.crisp"
+        case .warm: "settings.appearance.corners.warm"
+        case .plush: "settings.appearance.corners.plush"
+        }
+    }
+
+    /// Concentric radius scale applied proportionally across `.shell` / `.card` / `.inset`.
+    public var radiusMultiplier: Double {
+        switch self {
+        case .crisp: 0.78
+        case .warm: 1.00
+        case .plush: 1.15
+        }
+    }
+}
+
+public enum MotionRhythm: String, Codable, Sendable, CaseIterable, Identifiable {
+    case spring
+    case snappy
+    case reduced
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .spring: "settings.appearance.motion.spring"
+        case .snappy: "settings.appearance.motion.snappy"
+        case .reduced: "settings.appearance.motion.reduced"
+        }
+    }
+
+    public var durationScale: Double {
+        switch self {
+        case .spring: 1.0
+        case .snappy: 0.65
+        case .reduced: 0.0
+        }
+    }
+}
+
+public enum InterfaceFontStyle: String, Codable, Sendable, CaseIterable, Identifiable {
+    case system
+    case rounded
+    case serif
+    case monospaced
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .system: "settings.appearance.font.system"
+        case .rounded: "settings.appearance.font.rounded"
+        case .serif: "settings.appearance.font.serif"
+        case .monospaced: "settings.appearance.font.monospaced"
+        }
+    }
+}
+
+public enum InterfaceFontScale: String, Codable, Sendable, CaseIterable, Identifiable {
+    case small
+    case standard
+    case large
+    case extraLarge
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .small: "settings.appearance.fontSize.small"
+        case .standard: "settings.appearance.fontSize.standard"
+        case .large: "settings.appearance.fontSize.large"
+        case .extraLarge: "settings.appearance.fontSize.extraLarge"
+        }
+    }
+
+    public var multiplier: Double {
+        switch self {
+        case .small: 0.90
+        case .standard: 1.00
+        case .large: 1.12
+        case .extraLarge: 1.25
+        }
+    }
+}
+
+public enum CodeFontScale: String, Codable, Sendable, CaseIterable, Identifiable {
+    case small
+    case standard
+    case large
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .small: "settings.appearance.fontSize.small"
+        case .standard: "settings.appearance.fontSize.standard"
+        case .large: "settings.appearance.fontSize.large"
+        }
+    }
+
+    public var multiplier: Double {
+        switch self {
+        case .small: 0.90
+        case .standard: 1.00
+        case .large: 1.12
+        }
+    }
+}
+
+public enum AppIconStyle: String, Codable, Sendable, CaseIterable, Identifiable {
+    case followTheme
+    case celadon
+    case obsidian
+    case ivory
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .followTheme: "settings.appearance.appIcon.followTheme"
+        case .celadon: "settings.appearance.appIcon.celadon"
+        case .obsidian: "settings.appearance.appIcon.obsidian"
+        case .ivory: "settings.appearance.appIcon.ivory"
+        }
+    }
+}
+
+public enum MenuBarIconStyle: String, Codable, Sendable, CaseIterable, Identifiable {
+    case monochromeTemplate
+    case celadonTinted
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .monochromeTemplate: "settings.appearance.menuBar.monochrome"
+        case .celadonTinted: "settings.appearance.menuBar.celadon"
+        }
+    }
+}
+
+public enum SidebarPresentationStyle: String, Codable, Sendable, CaseIterable, Identifiable {
+    case expanded
+    case compactIcons
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .expanded: "settings.appearance.sidebar.expanded"
+        case .compactIcons: "settings.appearance.sidebar.compact"
+        }
+    }
+}
+
+public enum WeftLayoutStyle: String, Codable, Sendable, CaseIterable, Identifiable {
+    case catenary
+    case flat
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .catenary: "settings.appearance.weftLayout.catenary"
+        case .flat: "settings.appearance.weftLayout.flat"
+        }
+    }
+}
+
+/// Visual framing mode for hanging Golden Weft slips (`金纬玉笺样式`).
+public enum WeftCardStyle: String, Codable, Sendable, CaseIterable, Identifiable {
+    /// Traditional sculpted Eastern artifact silhouettes differentiated by material kind (default).
+    case artifact
+    /// Classic uniform recessed celadon glass slips.
+    case classic
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .artifact: "settings.appearance.weftCardStyle.artifact"
+        case .classic: "settings.appearance.weftCardStyle.classic"
+        }
+    }
+}
+
+public enum DetachedCapsulePosition: String, Codable, Sendable, CaseIterable, Identifiable {
+    case leading
+    case center
+    case trailing
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .leading: "settings.appearance.capsulePosition.leading"
+        case .center: "settings.appearance.capsulePosition.center"
+        case .trailing: "settings.appearance.capsulePosition.trailing"
+        }
+    }
+}
+
+public struct AppearancePreferences: Codable, Sendable, Equatable {
+    public var themeMode: AppearanceThemeMode
+    public var backdropStyle: WindowBackdropStyle
+    public var surfaceTranslucency: SurfaceTranslucencyLevel
+    public var density: InterfaceDensity
+    public var cornerSoftness: CornerSoftness
+    public var showsFiligree: Bool
+    public var sidebarStyle: SidebarPresentationStyle
+    public var motionRhythm: MotionRhythm
+    public var fontStyle: InterfaceFontStyle
+    public var fontScale: InterfaceFontScale
+    public var codeFontScale: CodeFontScale
+    public var appIconStyle: AppIconStyle
+    public var menuBarIconStyle: MenuBarIconStyle
+    public var menuBarShowsStatusDot: Bool
+    public var weftLayoutStyle: WeftLayoutStyle
+    public var weftCardStyle: WeftCardStyle
+    public var detachedCapsulePosition: DetachedCapsulePosition
+
+    enum CodingKeys: String, CodingKey {
+        case themeMode
+        case backdropStyle
+        case surfaceTranslucency
+        case density
+        case cornerSoftness
+        case showsFiligree
+        case sidebarStyle
+        case motionRhythm
+        case fontStyle
+        case fontScale
+        case codeFontScale
+        case appIconStyle
+        case menuBarIconStyle
+        case menuBarShowsStatusDot
+        case weftLayoutStyle
+        case weftCardStyle
+        case detachedCapsulePosition
+    }
+
+    public init(
+        themeMode: AppearanceThemeMode = .celadonLight,
+        backdropStyle: WindowBackdropStyle = .landscape,
+        surfaceTranslucency: SurfaceTranslucencyLevel = .warm,
+        density: InterfaceDensity = .standard,
+        cornerSoftness: CornerSoftness = .warm,
+        showsFiligree: Bool = true,
+        sidebarStyle: SidebarPresentationStyle = .expanded,
+        motionRhythm: MotionRhythm = .spring,
+        fontStyle: InterfaceFontStyle = .system,
+        fontScale: InterfaceFontScale = .standard,
+        codeFontScale: CodeFontScale = .standard,
+        appIconStyle: AppIconStyle = .followTheme,
+        menuBarIconStyle: MenuBarIconStyle = .monochromeTemplate,
+        menuBarShowsStatusDot: Bool = true,
+        weftLayoutStyle: WeftLayoutStyle = .catenary,
+        weftCardStyle: WeftCardStyle = .artifact,
+        detachedCapsulePosition: DetachedCapsulePosition = .center
+    ) {
+        self.themeMode = themeMode
+        self.backdropStyle = backdropStyle
+        self.surfaceTranslucency = surfaceTranslucency
+        self.density = density
+        self.cornerSoftness = cornerSoftness
+        self.showsFiligree = showsFiligree
+        self.sidebarStyle = sidebarStyle
+        self.motionRhythm = motionRhythm
+        self.fontStyle = fontStyle
+        self.fontScale = fontScale
+        self.codeFontScale = codeFontScale
+        self.appIconStyle = appIconStyle
+        self.menuBarIconStyle = menuBarIconStyle
+        self.menuBarShowsStatusDot = menuBarShowsStatusDot
+        self.weftLayoutStyle = weftLayoutStyle
+        self.weftCardStyle = weftCardStyle
+        self.detachedCapsulePosition = detachedCapsulePosition
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.themeMode = try c.decodeIfPresent(AppearanceThemeMode.self, forKey: .themeMode) ?? .celadonLight
+        self.backdropStyle = try c.decodeIfPresent(WindowBackdropStyle.self, forKey: .backdropStyle) ?? .landscape
+        self.surfaceTranslucency = try c.decodeIfPresent(SurfaceTranslucencyLevel.self, forKey: .surfaceTranslucency) ?? .warm
+        self.density = try c.decodeIfPresent(InterfaceDensity.self, forKey: .density) ?? .standard
+        self.cornerSoftness = try c.decodeIfPresent(CornerSoftness.self, forKey: .cornerSoftness) ?? .warm
+        self.showsFiligree = try c.decodeIfPresent(Bool.self, forKey: .showsFiligree) ?? true
+        self.sidebarStyle = try c.decodeIfPresent(SidebarPresentationStyle.self, forKey: .sidebarStyle) ?? .expanded
+        self.motionRhythm = try c.decodeIfPresent(MotionRhythm.self, forKey: .motionRhythm) ?? .spring
+        self.fontStyle = try c.decodeIfPresent(InterfaceFontStyle.self, forKey: .fontStyle) ?? .system
+        self.fontScale = try c.decodeIfPresent(InterfaceFontScale.self, forKey: .fontScale) ?? .standard
+        self.codeFontScale = try c.decodeIfPresent(CodeFontScale.self, forKey: .codeFontScale) ?? .standard
+        self.appIconStyle = try c.decodeIfPresent(AppIconStyle.self, forKey: .appIconStyle) ?? .followTheme
+        self.menuBarIconStyle = try c.decodeIfPresent(MenuBarIconStyle.self, forKey: .menuBarIconStyle) ?? .monochromeTemplate
+        self.menuBarShowsStatusDot = try c.decodeIfPresent(Bool.self, forKey: .menuBarShowsStatusDot) ?? true
+        self.weftLayoutStyle = try c.decodeIfPresent(WeftLayoutStyle.self, forKey: .weftLayoutStyle) ?? .catenary
+        self.weftCardStyle = try c.decodeIfPresent(WeftCardStyle.self, forKey: .weftCardStyle) ?? .artifact
+        self.detachedCapsulePosition = try c.decodeIfPresent(DetachedCapsulePosition.self, forKey: .detachedCapsulePosition) ?? .center
+    }
+
+    public static let defaults = AppearancePreferences()
+}
+
 /// Frozen ADR-009 retention and storage defaults.
 public struct UserSettings: Codable, Sendable, Equatable {
     public static let allowedRetentionDays = [1, 7, 30, 90]
@@ -351,10 +922,29 @@ public struct UserSettings: Codable, Sendable, Equatable {
     public var excludedClipboardBundleIDs: Set<String>
     /// Optional opt-in Accessibility direct paste into frontmost app (`CLP-11`, defaults strictly `false`).
     public var clipboardAutoPasteEnabled: Bool
+    public var clipboardPrefersPlainText: Bool
+    public var clipboardPreservesBrowserHTML: Bool
     /// Dormant Weave Island golden border style (`ADR-021`, `CLP-12`, defaults `.pulseOnEvent`).
-    public var islandGoldRimStyle: DormantGoldRimStyle
+    /// Mirrored bidirectionally with `island.rimStyle` so legacy mutations and Phase 2 settings stay in strict sync.
+    public var islandGoldRimStyle: DormantGoldRimStyle {
+        didSet {
+            if island.rimStyle != islandGoldRimStyle {
+                island.rimStyle = islandGoldRimStyle
+            }
+        }
+    }
     /// Whether hovering Weave Island unfurls the Golden Weft (`金纬`) top-edge suspension line (`CLP-13`).
-    public var weftHoverEnabled: Bool
+    /// Mirrored bidirectionally with `island.hoverAction` (`== .revealWeft`).
+    public var weftHoverEnabled: Bool {
+        didSet {
+            let expectedHover: IslandHoverAction = weftHoverEnabled
+                ? .revealWeft
+                : (island.hoverAction == .revealWeft ? .rimShimmerOnly : island.hoverAction)
+            if island.hoverAction != expectedHover {
+                island.hoverAction = expectedHover
+            }
+        }
+    }
     /// Optional centered hover-zoom preview over hanging Golden Weft cards (`CLP-15`).
     public var weftHoverZoomEnabled: Bool
     /// Card scale on the Golden Weft (`CLP-13`, defaults `.medium`).
@@ -364,6 +954,7 @@ public struct UserSettings: Codable, Sendable, Equatable {
     /// Per-type passive clipboard capture switches (`CLP-23`, all default `true`).
     public var captureTextEnabled: Bool
     public var captureImagesEnabled: Bool
+    public var clipboardAutoOCRImagesEnabled: Bool
     public var captureLinksEnabled: Bool
     public var captureFilesEnabled: Bool
     public var captureUniversalClipboardEnabled: Bool
@@ -376,6 +967,30 @@ public struct UserSettings: Codable, Sendable, Equatable {
     public var captureAutoHangToWeft: Bool
     /// Optional non-destructive macOS screenshot folder watcher (`CLP-24`, defaults strictly `false`).
     public var watchSystemScreenshotsEnabled: Bool
+    /// Personalization & Dual-Theme (`青玉浅色 × 玄墨深色`) preferences (`ADR-015`, `ADR-022`).
+    /// Mirrored bidirectionally on `detachedCapsulePosition` with `island.detachedPosition`.
+    public var appearance: AppearancePreferences {
+        didSet {
+            if island.detachedPosition != appearance.detachedCapsulePosition {
+                island.detachedPosition = appearance.detachedCapsulePosition
+            }
+        }
+    }
+    /// Full Weave Island 2.0 personalization preferences (`ADR-024`, lossless migration from legacy fields).
+    public var island: IslandPreferences {
+        didSet {
+            if islandGoldRimStyle != island.rimStyle {
+                islandGoldRimStyle = island.rimStyle
+            }
+            let mirroredWeftHover = island.hoverAction == .revealWeft
+            if weftHoverEnabled != mirroredWeftHover {
+                weftHoverEnabled = mirroredWeftHover
+            }
+            if appearance.detachedCapsulePosition != island.detachedPosition {
+                appearance.detachedCapsulePosition = island.detachedPosition
+            }
+        }
+    }
 
     public var capturePolicy: ClipboardCapturePolicy {
         ClipboardCapturePolicy(
@@ -397,6 +1012,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         case deskUnpinnedCleanupReminderDays
         case excludedClipboardBundleIDs
         case clipboardAutoPasteEnabled
+        case clipboardPrefersPlainText
+        case clipboardPreservesBrowserHTML
         case islandGoldRimStyle
         case weftHoverEnabled
         case weftHoverZoomEnabled
@@ -404,6 +1021,7 @@ public struct UserSettings: Codable, Sendable, Equatable {
         case deskAutoRuleSuggestionsEnabled
         case captureTextEnabled
         case captureImagesEnabled
+        case clipboardAutoOCRImagesEnabled
         case captureLinksEnabled
         case captureFilesEnabled
         case captureUniversalClipboardEnabled
@@ -412,6 +1030,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         case customSensitiveRegexPatterns
         case captureAutoHangToWeft
         case watchSystemScreenshotsEnabled
+        case appearance
+        case island
     }
 
     public init(
@@ -424,6 +1044,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         deskUnpinnedCleanupReminderDays: Int? = nil,
         excludedClipboardBundleIDs: Set<String> = UserSettings.defaultExcludedClipboardBundleIDs,
         clipboardAutoPasteEnabled: Bool = false,
+        clipboardPrefersPlainText: Bool = false,
+        clipboardPreservesBrowserHTML: Bool = false,
         islandGoldRimStyle: DormantGoldRimStyle = .pulseOnEvent,
         weftHoverEnabled: Bool = true,
         weftHoverZoomEnabled: Bool = false,
@@ -431,6 +1053,7 @@ public struct UserSettings: Codable, Sendable, Equatable {
         deskAutoRuleSuggestionsEnabled: Bool = true,
         captureTextEnabled: Bool = true,
         captureImagesEnabled: Bool = true,
+        clipboardAutoOCRImagesEnabled: Bool = true,
         captureLinksEnabled: Bool = true,
         captureFilesEnabled: Bool = true,
         captureUniversalClipboardEnabled: Bool = true,
@@ -438,7 +1061,9 @@ public struct UserSettings: Codable, Sendable, Equatable {
         sensitiveRegexFilterEnabled: Bool = true,
         customSensitiveRegexPatterns: [String] = [],
         captureAutoHangToWeft: Bool = false,
-        watchSystemScreenshotsEnabled: Bool = false
+        watchSystemScreenshotsEnabled: Bool = false,
+        appearance: AppearancePreferences = .defaults,
+        island: IslandPreferences? = nil
     ) {
         self.clipboardPersistenceEnabled = clipboardPersistenceEnabled
         self.clipboardRetentionDays = clipboardRetentionDays
@@ -449,13 +1074,22 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.deskUnpinnedCleanupReminderDays = deskUnpinnedCleanupReminderDays
         self.excludedClipboardBundleIDs = excludedClipboardBundleIDs
         self.clipboardAutoPasteEnabled = clipboardAutoPasteEnabled
-        self.islandGoldRimStyle = islandGoldRimStyle
-        self.weftHoverEnabled = weftHoverEnabled
+        self.clipboardPrefersPlainText = clipboardPrefersPlainText
+        self.clipboardPreservesBrowserHTML = clipboardPreservesBrowserHTML
+        let resolvedIsland = (island ?? IslandPreferences.migrated(
+            goldRimStyle: islandGoldRimStyle,
+            weftHoverEnabled: weftHoverEnabled,
+            detachedPosition: appearance.detachedCapsulePosition
+        )).sanitized()
+        self.island = resolvedIsland
+        self.islandGoldRimStyle = island != nil ? resolvedIsland.rimStyle : islandGoldRimStyle
+        self.weftHoverEnabled = island != nil ? (resolvedIsland.hoverAction == .revealWeft) : weftHoverEnabled
         self.weftHoverZoomEnabled = weftHoverZoomEnabled
         self.weftSize = weftSize
         self.deskAutoRuleSuggestionsEnabled = deskAutoRuleSuggestionsEnabled
         self.captureTextEnabled = captureTextEnabled
         self.captureImagesEnabled = captureImagesEnabled
+        self.clipboardAutoOCRImagesEnabled = clipboardAutoOCRImagesEnabled
         self.captureLinksEnabled = captureLinksEnabled
         self.captureFilesEnabled = captureFilesEnabled
         self.captureUniversalClipboardEnabled = captureUniversalClipboardEnabled
@@ -464,6 +1098,11 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.customSensitiveRegexPatterns = customSensitiveRegexPatterns
         self.captureAutoHangToWeft = captureAutoHangToWeft
         self.watchSystemScreenshotsEnabled = watchSystemScreenshotsEnabled
+        var syncedAppearance = appearance
+        if island != nil {
+            syncedAppearance.detachedCapsulePosition = resolvedIsland.detachedPosition
+        }
+        self.appearance = syncedAppearance
     }
 
     public init(from decoder: Decoder) throws {
@@ -480,13 +1119,16 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.excludedClipboardBundleIDs = try container.decodeIfPresent(Set<String>.self, forKey: .excludedClipboardBundleIDs)
             ?? UserSettings.defaultExcludedClipboardBundleIDs
         self.clipboardAutoPasteEnabled = try container.decodeIfPresent(Bool.self, forKey: .clipboardAutoPasteEnabled) ?? false
-        self.islandGoldRimStyle = try container.decodeIfPresent(DormantGoldRimStyle.self, forKey: .islandGoldRimStyle) ?? .pulseOnEvent
-        self.weftHoverEnabled = try container.decodeIfPresent(Bool.self, forKey: .weftHoverEnabled) ?? true
+        self.clipboardPrefersPlainText = try container.decodeIfPresent(Bool.self, forKey: .clipboardPrefersPlainText) ?? false
+        self.clipboardPreservesBrowserHTML = try container.decodeIfPresent(Bool.self, forKey: .clipboardPreservesBrowserHTML) ?? false
+        let legacyRimStyle = try container.decodeIfPresent(DormantGoldRimStyle.self, forKey: .islandGoldRimStyle) ?? .pulseOnEvent
+        let legacyWeftHover = try container.decodeIfPresent(Bool.self, forKey: .weftHoverEnabled) ?? true
         self.weftHoverZoomEnabled = try container.decodeIfPresent(Bool.self, forKey: .weftHoverZoomEnabled) ?? false
         self.weftSize = try container.decodeIfPresent(WeaveWeftSize.self, forKey: .weftSize) ?? .medium
         self.deskAutoRuleSuggestionsEnabled = try container.decodeIfPresent(Bool.self, forKey: .deskAutoRuleSuggestionsEnabled) ?? true
         self.captureTextEnabled = try container.decodeIfPresent(Bool.self, forKey: .captureTextEnabled) ?? true
         self.captureImagesEnabled = try container.decodeIfPresent(Bool.self, forKey: .captureImagesEnabled) ?? true
+        self.clipboardAutoOCRImagesEnabled = try container.decodeIfPresent(Bool.self, forKey: .clipboardAutoOCRImagesEnabled) ?? true
         self.captureLinksEnabled = try container.decodeIfPresent(Bool.self, forKey: .captureLinksEnabled) ?? true
         self.captureFilesEnabled = try container.decodeIfPresent(Bool.self, forKey: .captureFilesEnabled) ?? true
         self.captureUniversalClipboardEnabled = try container.decodeIfPresent(Bool.self, forKey: .captureUniversalClipboardEnabled) ?? true
@@ -495,6 +1137,31 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.customSensitiveRegexPatterns = try container.decodeIfPresent([String].self, forKey: .customSensitiveRegexPatterns) ?? []
         self.captureAutoHangToWeft = try container.decodeIfPresent(Bool.self, forKey: .captureAutoHangToWeft) ?? false
         self.watchSystemScreenshotsEnabled = try container.decodeIfPresent(Bool.self, forKey: .watchSystemScreenshotsEnabled) ?? false
+        var decodedAppearance = try container.decodeIfPresent(AppearancePreferences.self, forKey: .appearance) ?? .defaults
+        if let decodedIsland = try container.decodeIfPresent(IslandPreferences.self, forKey: .island)?.sanitized() {
+            self.island = decodedIsland
+            self.islandGoldRimStyle = decodedIsland.rimStyle
+            self.weftHoverEnabled = decodedIsland.hoverAction == .revealWeft
+            decodedAppearance.detachedCapsulePosition = decodedIsland.detachedPosition
+        } else {
+            self.island = IslandPreferences.migrated(
+                goldRimStyle: legacyRimStyle,
+                weftHoverEnabled: legacyWeftHover,
+                detachedPosition: decodedAppearance.detachedCapsulePosition
+            )
+            self.islandGoldRimStyle = legacyRimStyle
+            self.weftHoverEnabled = legacyWeftHover
+        }
+        self.appearance = decodedAppearance
+    }
+
+    /// Applies updated `IslandPreferences` while keeping legacy mirrored fields in strict sync.
+    public mutating func applyIslandPreferences(_ next: IslandPreferences) {
+        let clean = next.sanitized()
+        self.island = clean
+        self.islandGoldRimStyle = clean.rimStyle
+        self.weftHoverEnabled = clean.hoverAction == .revealWeft
+        self.appearance.detachedCapsulePosition = clean.detachedPosition
     }
 
     public static let defaults = UserSettings()

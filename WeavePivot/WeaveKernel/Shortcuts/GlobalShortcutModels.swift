@@ -7,10 +7,65 @@ public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hasha
     case showClipboard
     case pasteQueueNext
     case captureRegion
+    case captureRepeatLast
+    case captureFullscreen
+    case captureDelayed
+    case captureScrolling
+    case captureQuickRecord
     case openHub
     case toggleMist
 
     public var id: String { rawValue }
+
+    /// Canonical kernel owner identifier for host-owned shortcuts (ADR-022).
+    public static let kernelOwnerID = "kernel"
+
+    /// Namespaced identifier compatible with the open-ended plugin shortcut registry (ADR-022).
+    public var namespacedID: String {
+        switch self {
+        case .toggleIsland: "kernel.toggleIsland"
+        case .openHub: "kernel.openHub"
+        case .toggleMist: "kernel.toggleMist"
+        case .showClipboard: "builtin.clipboard.showHistory"
+        case .pasteQueueNext: "builtin.clipboard.pasteQueueNext"
+        case .captureRegion: "builtin.capture.region"
+        case .captureRepeatLast: "builtin.capture.repeatLast"
+        case .captureFullscreen: "builtin.capture.fullscreen"
+        case .captureDelayed: "builtin.capture.delayed"
+        case .captureScrolling: "builtin.capture.scrolling"
+        case .captureQuickRecord: "builtin.capture.quickRecord"
+        }
+    }
+
+    public var ownerPluginID: String {
+        switch self {
+        case .toggleIsland, .openHub, .toggleMist: Self.kernelOwnerID
+        case .showClipboard, .pasteQueueNext: "builtin.clipboard"
+        case .captureRegion, .captureRepeatLast, .captureFullscreen, .captureDelayed, .captureScrolling, .captureQuickRecord: "builtin.capture"
+        }
+    }
+
+    public init?(namespacedID: String) {
+        if let legacy = GlobalShortcutAction(rawValue: namespacedID) {
+            self = legacy
+            return
+        }
+        guard let match = Self.allCases.first(where: { $0.namespacedID == namespacedID }) else {
+            return nil
+        }
+        self = match
+    }
+
+    public var descriptor: PluginShortcutDescriptor {
+        PluginShortcutDescriptor(
+            id: namespacedID,
+            ownerPluginID: ownerPluginID,
+            titleKey: titleKey,
+            scope: .global,
+            defaultCombination: defaultCombination,
+            suggestedAlternative: suggestedAlternative
+        )
+    }
 
     public var titleKey: String {
         switch self {
@@ -18,6 +73,11 @@ public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hasha
         case .showClipboard: "shortcut.action.showClipboard"
         case .pasteQueueNext: "shortcut.action.pasteQueueNext"
         case .captureRegion: "shortcut.action.captureRegion"
+        case .captureRepeatLast: "shortcut.action.captureRepeatLast"
+        case .captureFullscreen: "shortcut.action.captureFullscreen"
+        case .captureDelayed: "shortcut.action.captureDelayed"
+        case .captureScrolling: "shortcut.action.captureScrolling"
+        case .captureQuickRecord: "shortcut.action.captureQuickRecord"
         case .openHub: "shortcut.action.openHub"
         case .toggleMist: "shortcut.action.toggleMist"
         }
@@ -34,6 +94,16 @@ public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hasha
             KeyCombination(keyCode: KeyCode.ansiV, modifiers: [.control, .shift])
         case .captureRegion:
             KeyCombination(keyCode: KeyCode.ansi6, modifiers: [.shift, .command])
+        case .captureRepeatLast:
+            KeyCombination(keyCode: KeyCode.ansi6, modifiers: [.option, .shift, .command])
+        case .captureFullscreen:
+            KeyCombination(keyCode: KeyCode.ansi6, modifiers: [.control, .shift, .command])
+        case .captureDelayed:
+            KeyCombination(keyCode: KeyCode.ansi7, modifiers: [.option, .shift, .command])
+        case .captureScrolling:
+            KeyCombination(keyCode: KeyCode.ansi6, modifiers: [.control, .option, .command])
+        case .captureQuickRecord:
+            KeyCombination(keyCode: KeyCode.ansi7, modifiers: [.control, .shift, .command])
         case .openHub:
             KeyCombination(keyCode: KeyCode.ansiD, modifiers: [.shift, .command])
         case .toggleMist:
@@ -46,7 +116,7 @@ public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hasha
         switch self {
         case .toggleIsland:
             KeyCombination(keyCode: KeyCode.ansiI, modifiers: [.shift, .command])
-        case .showClipboard, .pasteQueueNext, .captureRegion, .openHub, .toggleMist:
+        case .showClipboard, .pasteQueueNext, .captureRegion, .captureRepeatLast, .captureFullscreen, .captureDelayed, .captureScrolling, .captureQuickRecord, .openHub, .toggleMist:
             nil
         }
     }
@@ -222,6 +292,7 @@ public enum ShortcutConflict: Equatable, Sendable {
     case invalidNoPrimaryModifier
     case knownSystemReserved(KnownSystemConflictReason)
     case duplicateWithinApp(conflictingAction: GlobalShortcutAction)
+    case duplicateWithinPluginAction(conflictingActionID: String)
     case systemRegistrationRejected(osStatus: Int32)
 
     public var localizationKey: String {
@@ -230,11 +301,45 @@ public enum ShortcutConflict: Equatable, Sendable {
             "shortcut.conflict.noPrimaryModifier"
         case .knownSystemReserved(let reason):
             reason.localizationKey
-        case .duplicateWithinApp:
+        case .duplicateWithinApp, .duplicateWithinPluginAction:
             "shortcut.conflict.duplicate"
         case .systemRegistrationRejected:
             "shortcut.conflict.osRejected"
         }
+    }
+}
+
+public extension PluginShortcutDescriptor {
+    init(
+        id: String,
+        ownerPluginID: String,
+        titleKey: String,
+        scope: PluginShortcutScope = .global,
+        defaultCombination: KeyCombination? = nil,
+        suggestedAlternative: KeyCombination? = nil
+    ) {
+        self.init(
+            id: id,
+            ownerPluginID: ownerPluginID,
+            titleKey: titleKey,
+            scope: scope,
+            defaultKeyCode: defaultCombination?.keyCode,
+            defaultModifiersRawValue: defaultCombination?.modifiers.rawValue,
+            suggestedAlternativeKeyCode: suggestedAlternative?.keyCode,
+            suggestedAlternativeModifiersRawValue: suggestedAlternative?.modifiers.rawValue
+        )
+    }
+
+    var defaultCombination: KeyCombination? {
+        guard let keyCode = defaultKeyCode, let modsRaw = defaultModifiersRawValue else { return nil }
+        return KeyCombination(keyCode: keyCode, modifiers: ShortcutModifiers(rawValue: modsRaw))
+    }
+
+    var suggestedAlternative: KeyCombination? {
+        guard let keyCode = suggestedAlternativeKeyCode, let modsRaw = suggestedAlternativeModifiersRawValue else {
+            return nil
+        }
+        return KeyCombination(keyCode: keyCode, modifiers: ShortcutModifiers(rawValue: modsRaw))
     }
 }
 

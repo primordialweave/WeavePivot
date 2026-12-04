@@ -1,0 +1,266 @@
+import AppIntents
+import Foundation
+
+/// Main-actor bridge connecting macOS Shortcuts (`AppIntents`) to the live `ApplicationController`
+/// without introducing global mutable non-isolated state.
+@MainActor
+enum WeaveAppIntentsBridge {
+    weak static var controller: ApplicationController?
+}
+
+/// Runs a declared deep-link action on an enabled WeavePivot plugin via macOS Shortcuts.
+/// Respects Safe Mode, plugin enablement, and Mist Shield privacy boundaries identically to `weavepivot://`.
+struct RunWeavePluginActionIntent: AppIntent {
+    static let title: LocalizedStringResource = "Run WeavePivot Plugin Action"
+    static let description = IntentDescription("Invoke a registered action on an enabled WeavePivot plugin.")
+    static let openAppWhenRun: Bool = false
+
+    @Parameter(title: "Plugin ID")
+    var pluginID: String
+
+    @Parameter(title: "Action")
+    var action: String
+
+    @Parameter(title: "Payload", default: "")
+    var payload: String
+
+    init() {}
+
+    init(pluginID: String, action: String, payload: String = "") {
+        self.pluginID = pluginID
+        self.action = action
+        self.payload = payload
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        let controller = await MainActor.run { WeaveAppIntentsBridge.controller }
+        guard let controller else {
+            return .result(value: "WeavePivot is not running.")
+        }
+        let params: [String: String] = payload.isEmpty ? [:] : ["payload": payload]
+        let response = try await controller.deepLinkRouter.routePluginAction(
+            pluginID: pluginID,
+            action: action,
+            parameters: params
+        )
+        return .result(value: response.message ?? (response.succeeded ? "ok" : "failed"))
+    }
+}
+
+/// Opens the WeavePivot Hub window via macOS Shortcuts.
+struct OpenWeaveHubIntent: AppIntent {
+    static let title: LocalizedStringResource = "Open WeavePivot Hub"
+    static let description = IntentDescription("Open the main WeavePivot workspace window.")
+    static let openAppWhenRun: Bool = true
+
+    func perform() async throws -> some IntentResult {
+        await MainActor.run {
+            WeaveAppIntentsBridge.controller?.apply(.openHub)
+        }
+        return .result()
+    }
+}
+
+/// Toggles WeavePivot Mist Shield privacy veil via macOS Shortcuts.
+struct ToggleWeaveMistIntent: AppIntent {
+    static let title: LocalizedStringResource = "Toggle WeavePivot Mist Shield"
+    static let description = IntentDescription("Toggle the Celadon Mist Shield privacy veil.")
+    static let openAppWhenRun: Bool = false
+
+    func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
+        let nowEnabled = await MainActor.run { () -> Bool in
+            guard let controller = WeaveAppIntentsBridge.controller else { return false }
+            let next = !controller.clipboardStore.mistEnabled
+            controller.setMistEnabled(next)
+            return next
+        }
+        return .result(value: nowEnabled)
+    }
+}
+
+/// Dynamic entity representing a user's configured Weave Flow workflow in macOS Shortcuts (`FLOW-P1-10`).
+struct WeaveFlowEntity: AppEntity, Sendable {
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Weave Flow")
+    static let defaultQuery = WeaveFlowEntityQuery()
+
+    let id: String
+    let name: String
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(name)")
+    }
+}
+
+struct WeaveFlowEntityQuery: EntityQuery {
+    func entities(for identifiers: [String]) async throws -> [WeaveFlowEntity] {
+        let wanted = Set(identifiers)
+        return await MainActor.run {
+            guard let controller = WeaveAppIntentsBridge.controller,
+                  !controller.isSafeModeActive,
+                  controller.isPluginEnabled(FlowPlugin.pluginID),
+                  !controller.clipboardStore.mistEnabled else {
+                return []
+            }
+            return controller.workflowOrchestrator.workflows
+                .filter { wanted.contains($0.id.uuidString) }
+                .map { WeaveFlowEntity(id: $0.id.uuidString, name: $0.name) }
+        }
+    }
+
+    func suggestedEntities() async throws -> [WeaveFlowEntity] {
+        await MainActor.run {
+            guard let controller = WeaveAppIntentsBridge.controller,
+                  !controller.isSafeModeActive,
+                  controller.isPluginEnabled(FlowPlugin.pluginID),
+                  !controller.clipboardStore.mistEnabled else {
+                return []
+            }
+            return controller.workflowOrchestrator.workflows.map {
+                WeaveFlowEntity(id: $0.id.uuidString, name: $0.name)
+            }
+        }
+    }
+}
+
+/// Runs any configured WeavePivot Flow workflow via macOS Shortcuts or Spotlight (`FLOW-P1-10`).
+/// Respects Safe Mode, FlowPlugin enablement, Mist Shield privacy boundaries, and non-destructive file staging.
+struct RunWeaveFlowIntent: AppIntent {
+    static let title: LocalizedStringResource = "Run Weave Flow"
+    static let description = IntentDescription("Execute a WeavePivot Flow workflow on provided text, files, or the latest clipboard item.")
+    static let openAppWhenRun: Bool = false
+
+    @Parameter(title: "Flow")
+    var workflow: WeaveFlowEntity
+
+    @Parameter(title: "Text Input")
+    var inputText: String?
+
+    @Parameter(title: "Files")
+    var inputFiles: [IntentFile]?
+
+    init() {}
+
+    init(workflow: WeaveFlowEntity, inputText: String? = nil, inputFiles: [IntentFile]? = nil) {
+        self.workflow = workflow
+        self.inputText = inputText
+        self.inputFiles = inputFiles
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        let controller = await MainActor.run { WeaveAppIntentsBridge.controller }
+        guard let controller else {
+            return .result(value: "WeavePivot is not running.")
+        }
+
+        let guardFailure: String? = await MainActor.run {
+            if controller.isSafeModeActive { return "Safe Mode is active." }
+            if !controller.isPluginEnabled(FlowPlugin.pluginID) { return "Weave Flow is disabled." }
+            if controller.clipboardStore.mistEnabled { return "Blocked while Mist Shield is active." }
+            return nil
+        }
+        if let guardFailure {
+            return .result(value: guardFailure)
+        }
+
+        guard let workflowID = UUID(uuidString: workflow.id) else {
+            return .result(value: "Invalid workflow identifier.")
+        }
+
+        var stagedURLs: [URL] = []
+        var tempStagingDir: URL?
+        if let files = inputFiles, !files.isEmpty {
+            let dir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("weave-intent-\(UUID().uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            tempStagingDir = dir
+            for (idx, file) in files.enumerated() {
+                if let url = file.fileURL, FileManager.default.fileExists(atPath: url.path) {
+                    stagedURLs.append(url)
+                } else {
+                    let rawName = file.filename.isEmpty ? "input_\(idx + 1).dat" : (file.filename as NSString).lastPathComponent
+                    let dest = dir.appendingPathComponent(rawName)
+                    if (try? file.data.write(to: dest, options: .atomic)) != nil {
+                        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dest.path)
+                        stagedURLs.append(dest)
+                    }
+                }
+            }
+        }
+        defer {
+            if let tempStagingDir {
+                try? FileManager.default.removeItem(at: tempStagingDir)
+            }
+        }
+
+        let cleanedText = inputText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasExplicitInput = !stagedURLs.isEmpty || (cleanedText?.isEmpty == false)
+        let result = await controller.workflowOrchestrator.runWorkflowRequest(
+            id: workflowID,
+            fileURLs: stagedURLs,
+            inlineText: stagedURLs.isEmpty ? cleanedText : nil,
+            allowClipboardFallback: !hasExplicitInput
+        )
+
+        let outputValue: String = await MainActor.run {
+            guard !controller.clipboardStore.mistEnabled else {
+                return "Blocked while Mist Shield is active."
+            }
+            switch result.status {
+            case .alreadyRunning:
+                return "A workflow is already running."
+            case .workflowUnavailable:
+                return "Workflow could not be started."
+            case .cancelled:
+                return "Workflow was cancelled."
+            case .finished:
+                break
+            }
+            guard let record = result.record else {
+                return "Workflow could not be started."
+            }
+            if record.state == .succeeded {
+                if let textOutput = result.outputs.first(where: { $0.fullText?.isEmpty == false })?.fullText {
+                    return textOutput
+                }
+                return "\(record.workflowName): \(record.outputAssetIDs.count) output(s)"
+            }
+            return record.errorSummary ?? "Workflow failed."
+        }
+        return .result(value: outputValue)
+    }
+}
+
+struct WeavePivotShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: OpenWeaveHubIntent(),
+            phrases: [
+                "Open \(.applicationName)",
+                "Show \(.applicationName) Hub"
+            ],
+            shortTitle: "Open Hub",
+            systemImageName: "square.grid.2x2"
+        )
+        AppShortcut(
+            intent: ToggleWeaveMistIntent(),
+            phrases: [
+                "Toggle Mist Shield in \(.applicationName)"
+            ],
+            shortTitle: "Toggle Mist Shield",
+            systemImageName: "eye.slash"
+        )
+        AppShortcut(
+            intent: RunWeaveFlowIntent(),
+            phrases: [
+                "Run \(\.$workflow) in \(.applicationName)",
+                "Run \(.applicationName) Flow \(\.$workflow)"
+            ],
+            shortTitle: "Run Weave Flow",
+            systemImageName: "arrow.triangle.branch"
+        )
+    }
+}

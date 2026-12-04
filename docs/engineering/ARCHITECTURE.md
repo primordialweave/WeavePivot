@@ -2,7 +2,7 @@
 
 > **文档版本**：V2.1 正式定稿 · **最后更新**：2026-11-29 · **适用范围**：正式生产工程（`WeavePivot/` 与 `Tests/`）
 > **系统与编译基线**：**macOS 26.0+**（Tahoe 及以上） · **Swift 6 并发安全模式** · **SwiftUI + AppKit + Liquid Glass**
-> **工程现状说明**：根工程 `WeavePivot.xcodeproj` 已完成 M0–M8 全量工程、剪贴板/金纬（Weave Weft）24/24、青玉组件图鉴与 Brand V3 视觉升级落地（详见 [M0_NATIVE_BASELINE.md](M0_NATIVE_BASELINE.md) 与 [EXECUTION_CHECKLIST.md](EXECUTION_CHECKLIST.md)）。
+> **工程现状说明**：根工程 `WeavePivot.xcodeproj` 已完成 M0–M8 全量工程、剪贴板/金纬（Weave Weft）24/24、青玉组件图鉴与 Brand V3 视觉升级落地（详见 [M0_NATIVE_BASELINE.md](M0_NATIVE_BASELINE.md) 与 [EXECUTION_CHECKLIST.md](EXECUTION_CHECKLIST.md)）。日常 Swift 6 并发、模块单向依赖、存储/缓存非破坏性、TCC 零静默弹窗、日志脱敏与机检红线（`BKD-01..07`）见配套强制标准 [SWIFT_BACKEND_STANDARD.md](SWIFT_BACKEND_STANDARD.md)。
 
 ---
 

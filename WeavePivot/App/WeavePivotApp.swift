@@ -24,7 +24,12 @@ final class ShellAppDelegate: NSObject, NSApplicationDelegate {
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        controller.launch()
+        let safeModeRequested: Bool = {
+            if CommandLine.arguments.contains("--safe-mode") { return true }
+            if controller.automated { return false }
+            return NSEvent.modifierFlags.contains(.option)
+        }()
+        controller.launch(safeMode: safeModeRequested)
         #if DEBUG
         if CommandLine.arguments.contains("--negative-control") {
             ShellSmokeHarness.emit(["intentionalNegativeControl": true, "total": 1, "passed": 0, "failed": 1, "skipped": 0])
@@ -39,6 +44,14 @@ final class ShellAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         #endif
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            Task { @MainActor in
+                _ = await controller.handleDeepLinkURL(url)
+            }
+        }
     }
 
     private var terminationScheduled = false
@@ -65,6 +78,10 @@ final class ShellAppDelegate: NSObject, NSApplicationDelegate {
             finishTermination()
         }
         return .terminateLater
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        controller.refreshLivePermissionStates()
     }
 
     func applicationWillTerminate(_ notification: Notification) { controller.cleanUp() }

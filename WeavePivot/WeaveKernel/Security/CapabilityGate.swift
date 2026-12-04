@@ -1,6 +1,6 @@
 import Foundation
 
-/// Evaluates plugin capability declarations against per-tier policy (ADR-016).
+/// Evaluates plugin capability declarations against per-tier policy (ADR-016, ADR-022).
 ///
 /// Honest boundary (ADR-016 ruling 2026-11-24): for in-process `.builtInCore` plugins,
 /// `CapabilityGate` is engineering discipline backed by unit tests and CI checks — it is
@@ -33,6 +33,15 @@ public enum CapabilityGateDecision: Equatable, Sendable {
     case denied(Set<PluginCapability>)
 }
 
+public struct CapabilityGateDetailedEvaluation: Equatable, Sendable {
+    public let grantedRequired: Set<PluginCapability>
+    public let grantedOptional: Set<PluginCapability>
+    public let deniedRequired: Set<PluginCapability>
+    public let deniedOptional: Set<PluginCapability>
+
+    public var isAllowedToActivate: Bool { deniedRequired.isEmpty }
+}
+
 public enum CapabilityGateError: Error, Equatable, Sendable {
     case capabilityNotGranted(pluginID: String, capability: PluginCapability)
 }
@@ -45,12 +54,25 @@ public struct CapabilityGate: Sendable, Equatable {
     }
 
     public func evaluate(manifest: PluginManifest) -> CapabilityGateDecision {
-        let allowed = policy.allowedByTier[manifest.tier] ?? []
-        let disallowed = manifest.requiredCapabilities.subtracting(allowed)
-        if disallowed.isEmpty {
-            return .granted(manifest.requiredCapabilities)
+        let detailed = evaluateDetailed(manifest: manifest)
+        if detailed.isAllowedToActivate {
+            return .granted(detailed.grantedRequired)
         }
-        return .denied(disallowed)
+        return .denied(detailed.deniedRequired)
+    }
+
+    public func evaluateDetailed(manifest: PluginManifest) -> CapabilityGateDetailedEvaluation {
+        let allowed = policy.allowedByTier[manifest.tier] ?? []
+        let deniedRequired = manifest.requiredCapabilities.subtracting(allowed)
+        let grantedRequired = manifest.requiredCapabilities.intersection(allowed)
+        let deniedOptional = manifest.optionalCapabilities.subtracting(allowed)
+        let grantedOptional = manifest.optionalCapabilities.intersection(allowed)
+        return CapabilityGateDetailedEvaluation(
+            grantedRequired: grantedRequired,
+            grantedOptional: grantedOptional,
+            deniedRequired: deniedRequired,
+            deniedOptional: deniedOptional
+        )
     }
 
     public func require(_ capability: PluginCapability, in context: PluginContext) throws {

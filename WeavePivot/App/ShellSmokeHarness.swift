@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import Foundation
+import SwiftUI
 
 @MainActor
 enum ShellSmokeHarness {
@@ -99,11 +100,10 @@ enum ShellSmokeHarness {
                 && controller.menus.statusItem?.button?.image?.size == NSSize(width: 20, height: 18)
         )
         check(
-            "v01-feature-icons-bundled",
-            ["wp-icon-island-hub", "wp-icon-weave-desk", "wp-icon-quick-collect", "wp-icon-capture-to-desk"].allSatisfy { assetName in
-                guard let image = Bundle.main.image(forResource: NSImage.Name(assetName)) else { return false }
-                image.isTemplate = true
-                return image.isTemplate
+            "v01-jade-module-icons-ready",
+            [JadeIconName.weaveIsland, .desk, .saveToDesk, .capture].allSatisfy { icon in
+                JadeIconScene.forIcon(icon, progress: 0.0).hasGeometry
+                    && JadeIconScene.forIcon(icon, progress: 1.0).hasGeometry
             }
         )
         check("menu-toggle-island-item", controller.menus.item(.toggleIsland) != nil)
@@ -146,10 +146,55 @@ enum ShellSmokeHarness {
                 && toolboxSnapshot?.state == .active
                 && !controller.captureCoordinator.hasActiveOverlays
         )
+        let flowID = FlowPlugin.pluginID
+        check("plugin-menu-bar-pin-default-off",
+              controller.canPinPluginToMenuBar(flowID) && !controller.isPluginPinnedToMenuBar(flowID)
+                  && controller.menus.pinnedStatusItem(for: flowID) == nil)
+        let smokeWorkflow = controller.workflowOrchestrator.createNewWorkflow(name: "Smoke menu workflow")
+        await controller.flowPlugin.refreshMenuBarSnapshot()
+        let didPinFlow = await controller.setPluginPinnedToMenuBar(true, pluginID: flowID)
+        let pinnedItem = controller.menus.pinnedStatusItem(for: flowID)
+        let didRepeatPin = await controller.setPluginPinnedToMenuBar(true, pluginID: flowID)
+        let didRejectUnsupported = await controller.setPluginPinnedToMenuBar(true, pluginID: CapturePlugin.pluginID) == false
+        check("plugin-menu-bar-pin-creates-one-template",
+              didPinFlow && didRepeatPin && didRejectUnsupported && pinnedItem != nil
+                  && controller.menus.pinnedStatusItem(for: flowID) === pinnedItem
+                  && pinnedItem?.button?.image?.isTemplate == true)
+        let command = pinnedItem?.menu.flatMap { menu in
+            controller.menus.menuNeedsUpdate(menu)
+            return menu.items.compactMap { $0.representedObject as? PinnedPluginMenuSelection }
+                .first { $0.itemID == "flow.run.\(smokeWorkflow.id.uuidString)" }
+        }
+        controller.workflowOrchestrator.stageInlineText("  Smoke menu workflow input  ")
+        if let command {
+            await controller.executePinnedPluginMenuBarItem(command)
+        }
+        let workflowRan = controller.workflowOrchestrator.runHistory.contains {
+            $0.workflowID == smokeWorkflow.id && $0.state == .succeeded
+        }
+        check("plugin-menu-bar-runs-seeded-flow-command", workflowRan)
+        controller.setMistEnabled(true)
+        let hiddenInMist = controller.menus.pinnedStatusItem(for: flowID) == nil
+            && command?.access.isValid == false && controller.isPluginPinnedToMenuBar(flowID)
+        controller.setMistEnabled(false)
+        await controller.refreshPinnedPluginMenus()
+        let restoredAfterMist = controller.menus.pinnedStatusItem(for: flowID) != nil
+        await controller.setPluginEnabled(false, pluginID: flowID)
+        let hiddenWhileDisabled = controller.menus.pinnedStatusItem(for: flowID) == nil
+            && controller.isPluginPinnedToMenuBar(flowID)
+        await controller.setPluginEnabled(true, pluginID: flowID)
+        let restoredAfterEnable = controller.menus.pinnedStatusItem(for: flowID) != nil
+        let didUnpin = await controller.setPluginPinnedToMenuBar(false, pluginID: flowID)
+        check("plugin-menu-bar-temporary-hide-and-unpin",
+              hiddenInMist && restoredAfterMist && hiddenWhileDisabled && restoredAfterEnable && didUnpin
+                  && controller.menus.pinnedStatusItem(for: flowID) == nil)
+        controller.workflowOrchestrator.clearStagedInputs()
+        controller.workflowOrchestrator.deleteWorkflow(id: smokeWorkflow.id)
         check(
-            "v02-feature-icons-bundled",
-            WeaveFeatureIcon.allCases.allSatisfy { icon in
-                Bundle.main.image(forResource: NSImage.Name(icon.assetName)) != nil
+            "v02-jade-module-icons-ready",
+            [JadeIconName.weaveIsland, .desk, .flow, .saveToDesk, .capture, .clipboard, .presets, .checkCircle].allSatisfy { icon in
+                JadeIconScene.forIcon(icon, progress: 0.0).hasGeometry
+                    && JadeIconScene.forIcon(icon, progress: 1.0).hasGeometry
             }
         )
         await controller.applyWorkspaceProfile(.focusPresentation)
@@ -177,6 +222,21 @@ enum ShellSmokeHarness {
                 && !controller.clipboardStore.broker.isRunning
                 && reenabledSnapshot?.state == .active
                 && controller.isPluginEnabled(ClipboardPlugin.pluginID)
+        )
+        await controller.setPluginEnabled(false, pluginID: CapturePlugin.pluginID)
+        let captureDisabledShortcut = controller.islandHost.shortcutStatuses[.captureRegion]
+        let captureSettingsHidden = !controller.activePluginSettingsDescriptors.contains { $0.pluginID == CapturePlugin.pluginID }
+        let capturePermissionCleared = !controller.permissionAuditEntries.contains { $0.permission == .screenRecording }
+        await controller.setPluginEnabled(true, pluginID: CapturePlugin.pluginID)
+        let captureRestoredSettings = controller.activePluginSettingsDescriptors.contains { $0.pluginID == CapturePlugin.pluginID }
+        let captureRestoredPermission = controller.permissionAuditEntries.contains { $0.permission == .screenRecording }
+        check(
+            "plugin-disable-releases-shortcuts-and-updates-settings",
+            captureDisabledShortcut == .unassigned
+                && captureSettingsHidden
+                && capturePermissionCleared
+                && captureRestoredSettings
+                && captureRestoredPermission
         )
         check(
             "brand-about-assets-bundled",
@@ -253,6 +313,488 @@ enum ShellSmokeHarness {
                     && host.context.state == .dormant && !host.context.holdsKey
                     && host.latestResultPreview == nil && host.context.resultSummary == nil
             )
+
+            // Verify Mist Shield clears pre-existing Island search query (`MT-21`)
+            // and open Golden Weft is not dismissed by Island's drag magnet (`MT-18`).
+            host.toggleFromUserAction()
+            host.queryText = "synthetic"
+            host.setMistEnabled(true)
+            let mistClearedIslandQuery = host.mistEnabled && host.queryText.isEmpty && host.searchHits.isEmpty
+            host.setMistEnabled(false)
+            host.collapseForExternalStage()
+            check("island-mist-clears-preexisting-query", mistClearedIslandQuery)
+
+            // Verify Island retained search keeps synchronous catalog hits during the 150ms debounce (no command-only flash).
+            let previousRetainedSearch = host.onSearchRetainedAssets
+            let instantClipID = UUID().uuidString
+            let archivedClipID = UUID().uuidString
+            host.registerSearchItems([
+                IslandSearchItem(id: instantClipID, group: .clipboard, title: "Alpha Instant", body: "alpha-smoke", kindLabel: "text")
+            ])
+            host.onSearchRetainedAssets = { _, masked in
+                [
+                    IslandSearchHit(id: instantClipID, group: .clipboard, displayTitle: "Alpha Instant", detailLabel: "text", isRedacted: masked),
+                    IslandSearchHit(id: archivedClipID, group: .clipboard, displayTitle: "Alpha Archived", detailLabel: "text", isRedacted: masked)
+                ]
+            }
+            host.toggleFromUserAction()
+            host.queryText = "alpha-smoke"
+            let immediateHitPreserved = host.searchHits.first?.id == instantClipID
+            try? await Task.sleep(for: .milliseconds(220))
+            let retainedHitsMerged = host.searchHits.prefix(2).map(\.id) == [instantClipID, archivedClipID]
+            host.queryText = ""
+            host.onSearchRetainedAssets = previousRetainedSearch
+            host.collapseForExternalStage()
+            check("island-search-keeps-instant-hits-during-debounce", immediateHitPreserved && retainedHitsMerged)
+
+            let previousWeftDismiss = host.onWeftDismissRequested
+            var weftDismissRequests = 0
+            host.onWeftDismissRequested = { [weak host] in
+                weftDismissRequests += 1
+                host?.setWeftVisible(false)
+            }
+            host.setWeftVisible(true)
+            host.handleDragSignal(.approached, now: 10.0)
+            let yieldedToOpenWeft = weftDismissRequests == 0 && !host.context.isDragMagnetActive
+            host.setWeftVisible(false)
+            host.handleDragSignal(.approached, now: 11.0)
+            let activatedWhenWeftClosed = host.context.isDragMagnetActive
+            host.handleDragSignal(.retreated, now: 12.0)
+            check("island-yields-external-drag-to-open-weft", yieldedToOpenWeft && activatedWhenWeftClosed)
+
+            // Verify two-finger downward pull from dormant works directly while Golden Weft is open (no prior click).
+            weftDismissRequests = 0
+            host.setWeftVisible(true)
+            let upwardIgnored = !host.handleVerticalScrollSample(.init(isBeganOrMayBegin: true, deltaY: -12))
+                && !host.handleVerticalScrollSample(.init(isEndedOrCancelled: true))
+                && weftDismissRequests == 0
+                && host.isWeftVisible
+            let beganPull = host.handleVerticalScrollSample(.init(isBeganOrMayBegin: true, deltaY: 14))
+            let weftDismissedOnStretch = beganPull
+                && weftDismissRequests == 1
+                && !host.isWeftVisible
+                && host.isVerticalGestureActive
+                && host.motion.pullDeltaY > 0
+                && host.motion.pullWidthDelta >= 0
+            _ = host.handleVerticalScrollSample(.init(deltaY: 28))
+            _ = host.handleVerticalScrollSample(.init(isEndedOrCancelled: true))
+            let openedCompact = host.context.state == .compact
+                && host.context.holdsKey
+                && !host.isVerticalGestureActive
+                && host.motion.pullDeltaY == 0
+            _ = host.handleVerticalScrollSample(.init(isBeganOrMayBegin: true, deltaY: -18))
+            _ = host.handleVerticalScrollSample(.init(deltaY: -24))
+            _ = host.handleVerticalScrollSample(.init(isEndedOrCancelled: true))
+            let pushedClosed = host.context.state == .dormant
+
+            host.setWeftVisible(true)
+            _ = host.handleVerticalScrollSample(.init(isBeganOrMayBegin: true, deltaY: 48))
+            _ = host.handleVerticalScrollSample(.init(deltaY: 46))
+            _ = host.handleVerticalScrollSample(.init(isEndedOrCancelled: true))
+            let deepPulledExpanded = host.context.state == .expanded && !host.isWeftVisible && weftDismissRequests == 2
+            _ = host.handleEscape()
+
+            _ = host.handleVerticalScrollSample(.init(isBeganOrMayBegin: true, deltaY: 14))
+            _ = host.handleVerticalScrollSample(.init(isEndedOrCancelled: true))
+            let partialCancelled = host.context.state == .dormant
+                && !host.isVerticalGestureActive
+                && host.motion.pullDeltaY == 0
+
+            host.onWeftDismissRequested = previousWeftDismiss
+            check(
+                "island-vertical-pull-dismisses-open-weft-and-opens",
+                upwardIgnored && weftDismissedOnStretch && openedCompact && pushedClosed && deepPulledExpanded && partialCancelled
+            )
+        }
+        do {
+            // Verify Phase 2 IslandPreferences, unique quick-action icons, resolved titles, capture stealth sharingType, and live preview lock on the live controller.islandHost.
+            let liveHost = controller.islandHost
+            let quickIcons = IslandQuickActionID.allCases.map(\.jadeIcon)
+            let uniqueQuickIcons = Set(quickIcons).count == IslandQuickActionID.allCases.count
+            let quickTitlesResolved = IslandQuickActionID.allCases.allSatisfy { action in
+                let resolved = controller.text(action.titleKey)
+                return !resolved.isEmpty && resolved != action.titleKey
+            }
+            controller.applyIslandScenarioPreset(.powerCollector)
+            let powerApplied = liveHost.islandPreferences.sizePreset == .spacious
+                && liveHost.islandPreferences.clickAction == .openExpanded
+                && liveHost.islandPreferences.quickActionIDs.count == 5
+            controller.updateIslandPreferences { $0.hideInScreenCaptureAndSharing = true }
+            let captureHidden = liveHost.panelSharingType == .none
+            controller.updateIslandPreferences { $0.hideInScreenCaptureAndSharing = false }
+            let captureRestored = liveHost.panelSharingType == .readOnly
+
+            liveHost.setLivePreviewMode(.expanded)
+            let previewLockedExpanded = liveHost.livePreviewMode == .expanded
+                && liveHost.context.state == .expanded
+                && !liveHost.panelIsKey
+            liveHost.setLivePreviewMode(.dropDock)
+            let previewDropDock = liveHost.context.state == .awake && liveHost.context.isDragMagnetActive
+            liveHost.setLivePreviewMode(.sneakPeek)
+            let previewSneakPeek = liveHost.context.state == .result
+            liveHost.setLivePreviewMode(.off)
+            let previewCleanExit = liveHost.livePreviewMode == .off && liveHost.context.state == .dormant
+
+            controller.resetIslandPreferencesToDefaults()
+            let resetClean = liveHost.islandPreferences == .defaults && liveHost.surfaceStyle == .obsidianGlass
+            let phase2Passed = uniqueQuickIcons && quickTitlesResolved && powerApplied
+                && captureHidden && captureRestored && previewLockedExpanded
+                && previewDropDock && previewSneakPeek && previewCleanExit && resetClean
+            if !phase2Passed {
+                emit([
+                    "islandPhase2Diagnostics": [
+                        "uniqueQuickIcons": uniqueQuickIcons,
+                        "quickTitlesResolved": quickTitlesResolved,
+                        "powerApplied": powerApplied,
+                        "captureHidden": captureHidden,
+                        "captureRestored": captureRestored,
+                        "previewLockedExpanded": previewLockedExpanded,
+                        "previewDropDock": previewDropDock,
+                        "previewSneakPeek": previewSneakPeek,
+                        "previewCleanExit": previewCleanExit,
+                        "resetClean": resetClean
+                    ]
+                ])
+            }
+            check("island-phase2-preferences-preview-and-capture-stealth", phase2Passed)
+
+            // Verify Phase 3 GPU JadeBorderBeam activation, GlassEffectContainer satellite orb morph & tap,
+            // and WorkspaceProfile / CustomWorkspaceProfile <-> Weave Island lossless linkage + restore.
+            controller.updateIslandPreferences {
+                $0.surfaceStyle = .celadonLustre
+                $0.rimPalette = .followAccent
+            }
+            let preProfileIsland = liveHost.islandPreferences
+            await controller.applyWorkspaceProfile(.focusPresentation)
+            let focusLinked = liveHost.surfaceStyle == .pureObsidian
+                && liveHost.islandPreferences.hoverAction == .rimShimmerOnly
+                && liveHost.islandPreferences.hideInScreenCaptureAndSharing
+                && liveHost.panelSharingType == .none
+            await controller.applyWorkspaceProfile(.allRound)
+            let allRoundRestored = liveHost.islandPreferences == preProfileIsland
+                && liveHost.surfaceStyle == .celadonLustre
+                && liveHost.panelSharingType == .readOnly
+
+            let customProfile = controller.saveCurrentAsCustomWorkspaceProfile(
+                name: "Smoke Keynote",
+                islandScenario: .powerCollector,
+                hidesIslandInScreenCapture: true
+            )
+            var customLinked = false
+            if let customProfile {
+                await controller.applyCustomWorkspaceProfile(customProfile)
+                customLinked = liveHost.islandPreferences.sizePreset == .spacious
+                    && liveHost.islandPreferences.quickActionIDs.count == 5
+                    && liveHost.panelSharingType == .none
+                controller.deleteCustomWorkspaceProfile(id: customProfile.id)
+            }
+            await controller.applyWorkspaceProfile(.allRound)
+            controller.resetIslandPreferencesToDefaults()
+
+            liveHost.setActiveTaskCount(2)
+            let beamAndSatelliteActive = liveHost.showsJadeBorderBeam
+                && liveHost.activeSatelliteBadge == .activeTask(count: 2)
+                && (liveHost.activeSatelliteCanvasRect?.maxX ?? .greatestFiniteMagnitude) <= liveHost.layout.panelFrame.width - 4
+            liveHost.handleSatelliteTap()
+            let satelliteExpandedToActivity = liveHost.context.state == .expanded
+                && liveHost.context.activeCompartment == .activity
+                && liveHost.activeSatelliteCanvasRect == nil
+            _ = liveHost.handleEscape()
+            liveHost.setActiveTaskCount(0)
+            let beamClearedOnIdle = !liveHost.showsJadeBorderBeam && liveHost.activeSatelliteBadge == nil
+
+            let phase3Passed = focusLinked && allRoundRestored && customLinked
+                && beamAndSatelliteActive && satelliteExpandedToActivity && beamClearedOnIdle
+            if !phase3Passed {
+                emit([
+                    "islandPhase3Diagnostics": [
+                        "focusLinked": focusLinked,
+                        "allRoundRestored": allRoundRestored,
+                        "customLinked": customLinked,
+                        "beamAndSatelliteActive": beamAndSatelliteActive,
+                        "satelliteExpandedToActivity": satelliteExpandedToActivity,
+                        "beamClearedOnIdle": beamClearedOnIdle
+                    ]
+                ])
+            }
+            check("island-phase3-beam-satellite-and-profile-linkage", phase3Passed)
+
+            // Verify Island 3.0 Step 1: compact 0-widget default Hub, elastic Hub Bento expansion,
+            // dedicated top-wing plugin compartment, and pure Weave Desk Shelf separation + filtering.
+            let flowWidgetRegistered = liveHost.registeredIslandWidgets.contains { $0.id == "builtin.flow.quickRuns" }
+            liveHost.selectCompartment(.hub)
+            let defaultHubCompact = liveHost.activeHubWidgets.isEmpty
+                && liveHost.layout.bodyRect.height <= 148
+            let compactHubHeight = liveHost.layout.islandRect.height
+
+            controller.updateIslandPreferences { prefs in
+                prefs.widgetPlacements = [
+                    IslandWidgetPlacementConfig(
+                        widgetID: "builtin.flow.quickRuns",
+                        pluginID: FlowPlugin.pluginID,
+                        enabled: true,
+                        size: .wide2x1,
+                        showInHub: true,
+                        showAsCompartment: true
+                    )
+                ]
+            }
+            liveHost.refreshActiveIslandWidgetSnapshots()
+            try? await Task.sleep(for: .milliseconds(120))
+            let hubBentoExpanded = liveHost.activeHubWidgets.count == 1
+                && liveHost.layout.islandRect.height > compactHubHeight + 60
+                && liveHost.widgetSnapshot(widgetID: "builtin.flow.quickRuns", isCompartment: false) != nil
+
+            let pluginTabRegistered = liveHost.activePluginCompartmentDescriptors.contains { $0.id == "builtin.flow.quickRuns" }
+            liveHost.selectPluginCompartment("builtin.flow.quickRuns")
+            try? await Task.sleep(for: .milliseconds(120))
+            let pluginTabActive = liveHost.context.activePluginCompartmentID == "builtin.flow.quickRuns"
+                && liveHost.widgetSnapshot(widgetID: "builtin.flow.quickRuns", isCompartment: true) != nil
+
+            // Verify Desk-only Shelf filtering (only `.deskResident` assets appear; kind filters narrow cleanly).
+            liveHost.selectCompartment(.shelf)
+            let clipOnly = WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("clipboard-only-not-on-desk-shelf"),
+                contentFingerprint: "smoke-clip-only"
+            )
+            let deskDoc = WeaveAsset(
+                kind: .file,
+                scopes: [.deskResident],
+                payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/SmokeSpec.pdf"),
+                contentFingerprint: "smoke-desk-doc"
+            )
+            let deskLink = WeaveAsset(
+                kind: .link,
+                scopes: [.deskResident],
+                payloadLocation: .inlineText("https://example.com/weavepivot"),
+                contentFingerprint: "smoke-desk-link"
+            )
+            _ = try? await controller.clipboardStore.repository.upsert(clipOnly)
+            _ = try? await controller.deskStore.repository.upsert(deskDoc)
+            _ = try? await controller.deskStore.repository.upsert(deskLink)
+            await controller.clipboardStore.reload()
+            await controller.deskStore.reload()
+            controller.syncIslandShelf()
+            let deskOnlyNoClipboard = liveHost.recentShelfItems.allSatisfy { $0.assetScope == .deskResident }
+                && !liveHost.recentShelfItems.contains { $0.assetUUID == clipOnly.id }
+                && liveHost.recentShelfItems.contains { $0.assetUUID == deskDoc.id }
+                && liveHost.recentShelfItems.contains { $0.assetUUID == deskLink.id }
+            liveHost.setShelfKindFilter(.link)
+            let filterWorks = liveHost.filteredDeskShelfItems.count == 1
+                && liveHost.filteredDeskShelfItems.first?.assetUUID == deskLink.id
+            liveHost.setShelfKindFilter(.all)
+            await controller.deskStore.removeAssets(ids: [deskDoc.id, deskLink.id])
+            await controller.clipboardStore.clearClipboardHistory()
+            controller.syncIslandShelf()
+            _ = liveHost.handleEscape()
+            controller.resetIslandPreferencesToDefaults()
+
+            let v3Step1Passed = flowWidgetRegistered && defaultHubCompact && hubBentoExpanded
+                && pluginTabRegistered && pluginTabActive && deskOnlyNoClipboard && filterWorks
+            if !v3Step1Passed {
+                emit([
+                    "islandV3Step1Diagnostics": [
+                        "flowWidgetRegistered": flowWidgetRegistered,
+                        "defaultHubCompact": defaultHubCompact,
+                        "hubBentoExpanded": hubBentoExpanded,
+                        "pluginTabRegistered": pluginTabRegistered,
+                        "pluginTabActive": pluginTabActive,
+                        "deskOnlyNoClipboard": deskOnlyNoClipboard,
+                        "filterWorks": filterWorks
+                    ]
+                ])
+            }
+            check("island-v3-step1-elastic-bento-desk-shelf-and-plugin-compartment", v3Step1Passed)
+        }
+        // Verify Island 3.0 Step 2: QuickNotePlugin (offline local scratchpad) & CalendarPlugin (zero-TCC mock EventKit).
+        do {
+            let liveHost = controller.islandHost
+            let noteRegistered = liveHost.registeredIslandWidgets.contains(where: { $0.id == QuickNotePlugin.widgetID })
+            let calendarRegistered = liveHost.registeredIslandWidgets.contains(where: { $0.id == CalendarPlugin.widgetID })
+            let noteAddedSnap = await controller.pluginRegistry.handleIslandWidgetAction(
+                JadeDeclarativeActionEvent(
+                    pluginID: QuickNotePlugin.pluginID,
+                    surfaceID: QuickNotePlugin.widgetID,
+                    actionID: "quicknote.add",
+                    fieldValues: ["draft": .string("Smoke Quick Note Item")]
+                ),
+                widgetID: QuickNotePlugin.widgetID,
+                size: .wide2x1,
+                isCompartment: false
+            )
+            let noteItems = await controller.quickNotePlugin.currentItems()
+            let noteAddWorks = noteAddedSnap != nil && noteItems.count == 1 && noteItems[0].text == "Smoke Quick Note Item"
+
+            let unauthCalSnap = await controller.pluginRegistry.renderIslandWidget(
+                pluginID: CalendarPlugin.pluginID,
+                widgetID: CalendarPlugin.widgetID,
+                size: .wide2x1,
+                isCompartment: false
+            )
+            let unauthHasAuthorize = (try? String(data: JSONEncoder().encode(unauthCalSnap), encoding: .utf8))?.contains("calendar.authorize") == true
+
+            let now = Date()
+            if let mockCal = controller.smokeMockCalendarProvider {
+                await mockCal.setState(
+                    .notDetermined,
+                    events: [
+                        CalendarAgendaItem(
+                            id: "smoke-ev-1",
+                            title: "Design Review",
+                            startDate: now.addingTimeInterval(18 * 60),
+                            endDate: now.addingTimeInterval(48 * 60),
+                            calendarTitle: "Studio",
+                            meetingURLString: "https://meet.example.com/smoke"
+                        )
+                    ]
+                )
+            }
+            let authCalSnap = await controller.pluginRegistry.handleIslandWidgetAction(
+                JadeDeclarativeActionEvent(
+                    pluginID: CalendarPlugin.pluginID,
+                    surfaceID: CalendarPlugin.widgetID,
+                    actionID: "calendar.authorize"
+                ),
+                widgetID: CalendarPlugin.widgetID,
+                size: .wide2x1,
+                isCompartment: false
+            )
+            let authCalShowsEvent = (try? String(data: JSONEncoder().encode(authCalSnap), encoding: .utf8))?.contains("Design Review") == true
+
+            // Regression verify: changing widget size while collapsed invalidates stale Hub cache & compartment toggle updates live switcher.
+            controller.updateIslandPreferences { prefs in
+                prefs.widgetPlacements = [
+                    IslandWidgetPlacementConfig(
+                        widgetID: QuickNotePlugin.widgetID,
+                        pluginID: QuickNotePlugin.pluginID,
+                        enabled: true,
+                        size: .wide2x1,
+                        showInHub: true,
+                        showAsCompartment: false
+                    )
+                ]
+            }
+            liveHost.selectCompartment(.hub)
+            await liveHost.refreshActiveIslandWidgetSnapshotsNow()
+            let wideBefore = liveHost.widgetSnapshot(widgetID: QuickNotePlugin.widgetID, isCompartment: false)
+            _ = liveHost.handleEscape()
+            controller.updateIslandPreferences { prefs in
+                prefs.widgetPlacements[0].size = .small1x1
+                prefs.widgetPlacements[0].showAsCompartment = true
+            }
+            let invalidatedOnResize = liveHost.widgetSnapshot(widgetID: QuickNotePlugin.widgetID, isCompartment: false) == nil
+            let compartmentAddedLive = liveHost.activePluginCompartmentDescriptors.contains(where: { $0.id == QuickNotePlugin.widgetID })
+            liveHost.selectCompartment(.hub)
+            await liveHost.refreshActiveIslandWidgetSnapshotsNow()
+            let smallAfter = liveHost.widgetSnapshot(widgetID: QuickNotePlugin.widgetID, isCompartment: false)
+            let smallChangedLayout = wideBefore != nil && smallAfter != nil
+                && (try? String(data: JSONEncoder().encode(smallAfter), encoding: .utf8))?.contains("quicknote.composer") == false
+            _ = liveHost.handleEscape()
+            controller.resetIslandPreferencesToDefaults()
+
+            await controller.quickNotePlugin.seedItemsForTesting([])
+            if let mockCal = controller.smokeMockCalendarProvider {
+                await mockCal.setState(.notDetermined, events: [])
+            }
+
+            check(
+                "island-v3-step2-quicknote-and-calendar-widgets",
+                noteRegistered && calendarRegistered && noteAddWorks && unauthHasAuthorize && authCalShowsEvent
+                    && invalidatedOnResize && compartmentAddedLive && smallChangedLayout
+            )
+
+            // Verify Island 3.0 Step 3: MediaControlPlugin (public Apple Events mock), dormant live-wing arbitration (Calendar 25 > Music 18), and Mist redaction.
+            let mediaRegistered = liveHost.registeredIslandWidgets.contains(where: { $0.id == MediaControlPlugin.widgetID })
+            if let mockMedia = controller.smokeMockMediaProvider {
+                await mockMedia.configure(
+                    tracks: [
+                        MediaPlaybackSnapshot(
+                            player: .appleMusic,
+                            state: .playing,
+                            trackTitle: "Celadon Rain",
+                            artist: "Studio Jade",
+                            album: "Primordial",
+                            automationState: .authorized
+                        ),
+                        MediaPlaybackSnapshot(
+                            player: .appleMusic,
+                            state: .playing,
+                            trackTitle: "Jade Horizon",
+                            artist: "Studio Jade",
+                            album: "Primordial",
+                            automationState: .authorized
+                        )
+                    ],
+                    automationState: .authorized
+                )
+            }
+            if let mockCal = controller.smokeMockCalendarProvider {
+                await mockCal.setState(
+                    .authorized,
+                    events: [
+                        CalendarAgendaItem(
+                            id: "smoke-step3-ev",
+                            title: "Sync",
+                            startDate: Date().addingTimeInterval(15 * 60),
+                            endDate: Date().addingTimeInterval(45 * 60),
+                            calendarTitle: "Work"
+                        )
+                    ]
+                )
+            }
+            let mediaSnap = await controller.pluginRegistry.renderIslandWidget(
+                pluginID: MediaControlPlugin.pluginID,
+                widgetID: MediaControlPlugin.widgetID,
+                size: .wide2x1,
+                isCompartment: false
+            )
+            let mediaRendered = (try? String(data: JSONEncoder().encode(mediaSnap), encoding: .utf8))?.contains("Celadon Rain") == true
+            let skippedSnap = await controller.pluginRegistry.handleIslandWidgetAction(
+                JadeDeclarativeActionEvent(pluginID: MediaControlPlugin.pluginID, surfaceID: MediaControlPlugin.widgetID, actionID: "media.next"),
+                widgetID: MediaControlPlugin.widgetID,
+                size: .wide2x1,
+                isCompartment: false
+            )
+            let mediaSkipped = (try? String(data: JSONEncoder().encode(skippedSnap), encoding: .utf8))?.contains("Jade Horizon") == true
+
+            controller.updateIslandPreferences { prefs in
+                prefs.showsDormantLiveWings = true
+                prefs.widgetPlacements = [
+                    IslandWidgetPlacementConfig(widgetID: MediaControlPlugin.widgetID, pluginID: MediaControlPlugin.pluginID, enabled: true, size: .wide2x1, showInHub: true, showAsCompartment: true),
+                    IslandWidgetPlacementConfig(widgetID: CalendarPlugin.widgetID, pluginID: CalendarPlugin.pluginID, enabled: true, size: .wide2x1, showInHub: true, showAsCompartment: true)
+                ]
+            }
+            await liveHost.refreshIslandLiveWingsNow()
+            let calWonLiveWing = liveHost.activeWidgetLiveWing?.widgetID == CalendarPlugin.widgetID
+            let liveWingExpandedDormant = liveHost.hasLiveDormantWings
+                && (liveHost.layout.mode == .notchFused ? liveHost.layout.islandRect.width >= 260 : liveHost.layout.islandRect.width >= 168)
+            liveHost.handleSatelliteTap()
+            let satelliteOpenedCal = liveHost.context.state == .expanded
+                && liveHost.context.activePluginCompartmentID == CalendarPlugin.widgetID
+            _ = liveHost.handleEscape()
+            let stayedWideAfterCollapse = liveHost.hasLiveDormantWings
+                && (liveHost.layout.mode == .notchFused ? liveHost.layout.islandRect.width >= 260 : liveHost.layout.islandRect.width >= 168)
+            if let mockCal = controller.smokeMockCalendarProvider {
+                await mockCal.setState(.authorized, events: [])
+            }
+            await liveHost.refreshIslandLiveWingsNow()
+            let musicWonLiveWing = liveHost.activeWidgetLiveWing?.widgetID == MediaControlPlugin.widgetID
+            if let mockMedia = controller.smokeMockMediaProvider {
+                await mockMedia.configure(tracks: [], automationState: .notDetermined)
+            }
+            if let mockCal = controller.smokeMockCalendarProvider {
+                await mockCal.setState(.notDetermined, events: [])
+            }
+            controller.resetIslandPreferencesToDefaults()
+            await liveHost.refreshIslandLiveWingsNow()
+
+            check(
+                "island-v3-step3-media-and-live-wing-arbitration",
+                mediaRegistered && mediaRendered && mediaSkipped && calWonLiveWing
+                    && liveWingExpandedDormant && satelliteOpenedCal && stayedWideAfterCollapse && musicWonLiveWing
+            )
         }
         let shortVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
         check("v10-bundle-short-version", shortVersion == "1.0.0")
@@ -263,6 +805,9 @@ enum ShellSmokeHarness {
                 && controller.clipboardPlugin.manifest.version == "1.0.0"
                 && controller.capturePlugin.manifest.version == "1.0.0"
                 && controller.archiveConvertPlugin.manifest.version == "1.0.0"
+                && controller.quickNotePlugin.manifest.version == "1.0.0"
+                && controller.calendarPlugin.manifest.version == "1.0.0"
+                && controller.mediaControlPlugin.manifest.version == "1.0.0"
         )
         let diagnosticJSON = await controller.buildDiagnosticJSON()
         let rawHomePrefix = "/" + "Users" + "/"
@@ -270,6 +815,49 @@ enum ShellSmokeHarness {
             "v10-redacted-diagnostics-clean",
             diagnosticJSON.contains("\"appVersion\" : \"1.0.0\"") && !diagnosticJSON.contains(rawHomePrefix)
         )
+        // Verify Appearance dark-mode, bundled backdrops, app icons, menu bar icon styles & reset round-trip inside full bundle.
+        do {
+            let backdropsReady = WindowBackdropStyle.allCases.allSatisfy { style in
+                [false, true].allSatisfy { isDark in
+                    guard let name = style.assetName(isDark: isDark) else { return true }
+                    return JadeWallpaper.cachedBackdropImage(named: name) != nil
+                }
+            }
+            let iconsReady = AppIconStyle.allCases.allSatisfy { style in
+                JadeAppIconRenderer.image(for: style, isDark: false) != nil
+                    && JadeAppIconRenderer.image(for: style, isDark: true) != nil
+            }
+            let monoMenu = ShellMenuController.menuBarIconImage(style: .monochromeTemplate, statusDotColor: nil, accessibilityDescription: "WeavePivot")
+            let celadonMenu = ShellMenuController.menuBarIconImage(style: .celadonTinted, statusDotColor: nil, accessibilityDescription: "WeavePivot")
+            let dottedMenu = ShellMenuController.menuBarIconImage(
+                style: .monochromeTemplate,
+                statusDotColor: ShellMenuController.statusDotColor(showsDot: true, mistEnabled: true, clipboardPaused: false),
+                accessibilityDescription: "WeavePivot"
+            )
+            let menuBarIconsValid = monoMenu?.isTemplate == true
+                && celadonMenu?.isTemplate == false
+                && dottedMenu?.isTemplate == false
+            controller.updateAppearance { prefs in
+                prefs.themeMode = .obsidianDark
+                prefs.backdropStyle = .bamboo
+                prefs.sidebarStyle = .compactIcons
+                prefs.weftLayoutStyle = .flat
+                prefs.detachedCapsulePosition = .trailing
+                prefs.fontScale = .large
+            }
+            let darkApplied = controller.resolvedColorScheme == .dark
+                && controller.weftHost.layoutStyle == .flat
+                && controller.islandHost.detachedCapsulePosition == .trailing
+            controller.resetAppearanceToDefaults()
+            let resetClean = controller.appearancePreferences == .defaults
+                && controller.resolvedColorScheme == .light
+                && controller.weftHost.layoutStyle == .catenary
+                && controller.islandHost.detachedCapsulePosition == .center
+            check(
+                "appearance-assets-icons-menubar-and-dark-sync",
+                backdropsReady && iconsReady && menuBarIconsValid && darkApplied && resetClean && controller.clipboardStore.isMemoryOnly
+            )
+        }
         check("thumbnail-service-memory-only-in-smoke", controller.thumbnailService.mode == .memoryOnly)
         let reservedScreenshotAttempt = controller.rebindShortcut(
             KeyCombination(keyCode: KeyCode.ansi4, modifiers: [.shift, .command]),
@@ -284,6 +872,12 @@ enum ShellSmokeHarness {
         check("shortcut-conflict-protection-active", shortcutRejectedSystemConflict)
         check("launch-has-no-shell-window", NSApp.windows.filter { $0 is ShellWindow && $0.isVisible }.isEmpty)
         check("native-open-action", controller.menus.perform(.openHub))
+        check(
+            "native-menu-opens-clipboard-history",
+            controller.menus.perform(.openClipboard)
+                && controller.selectedHubTab == .clipboard
+                && controller.windows.hub?.isVisible == true
+        )
         let firstHub = controller.windows.hub
         check("hub-visible", firstHub?.isVisible == true)
         check("repeat-open-action", controller.menus.perform(.openHub))
@@ -306,6 +900,10 @@ enum ShellSmokeHarness {
         check("chinese-window-title", controller.windows.hub?.title == "织枢")
         await redraws("hub-view-follows-language", controller.windows.hub, from: englishHub)
         await redraws("settings-view-follows-language", controller.windows.settings, from: englishSettings)
+        if let outputPath = ProcessInfo.processInfo.environment["WEAVE_CLIPBOARD_SETTINGS_PROOF_DIR"] {
+            let captured = await captureClipboardSettings(controller, at: outputPath)
+            check("clipboard-settings-renders-both-languages-and-opaque-mode", captured)
+        }
         controller.apply(.closeHub)
         check("hub-close-keeps-app-running", controller.state.isRunning && controller.windows.hub?.isVisible == false)
         controller.apply(.openHub)
@@ -340,6 +938,644 @@ enum ShellSmokeHarness {
         check("capture-pin-zero-at-teardown", controller.captureCoordinator.activePinnedWindowCount == 0)
         emit(["total": passed + failed, "passed": passed, "failed": failed, "skipped": 0])
         return failed == 0
+    }
+
+    private static func captureClipboardSettings(_ controller: ApplicationController, at path: String) async -> Bool {
+        let folder = URL(fileURLWithPath: path, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let originalLanguage = controller.state.language
+            let originalAppearance = controller.appearancePreferences
+            let originalTab = controller.selectedHubTab
+            defer {
+                controller.apply(.chooseLanguage(originalLanguage))
+                controller.updateAppearance { $0 = originalAppearance }
+                controller.selectedHubTab = originalTab
+            }
+            let cases: [(ShellLanguage, Bool, SettingsDestination, AppearanceThemeMode, CGSize, String)] = [
+                (.zhHans, false, .general, .celadonLight, CGSize(width: 1120, height: 820), "settings-general-zh.png"),
+                (.zhHans, false, .appearance, .celadonLight, CGSize(width: 1180, height: 1920), "settings-appearance-zh.png"),
+                (.zhHans, false, .appearance, .obsidianDark, CGSize(width: 1180, height: 1920), "settings-appearance-dark-zh.png"),
+                (.en, false, .appearance, .obsidianDark, CGSize(width: 1180, height: 1920), "settings-appearance-dark-en.png"),
+                (.zhHans, false, .island, .celadonLight, CGSize(width: 1120, height: 1840), "settings-island-light-zh.png"),
+                (.zhHans, false, .island, .obsidianDark, CGSize(width: 1120, height: 1840), "settings-island-dark-zh.png"),
+                (.zhHans, true, .island, .obsidianDark, CGSize(width: 1120, height: 1840), "settings-island-dark-opaque-zh.png"),
+                (.en, false, .island, .obsidianDark, CGSize(width: 1120, height: 1840), "settings-island-dark-en.png"),
+                (.zhHans, false, .plugins, .celadonLight, CGSize(width: 1120, height: 860), "settings-plugins-zh.png"),
+                (.zhHans, false, .shortcuts, .celadonLight, CGSize(width: 1120, height: 860), "settings-shortcuts-zh.png"),
+                (.zhHans, false, .privacy, .celadonLight, CGSize(width: 1120, height: 920), "settings-privacy-zh.png"),
+                (.zhHans, false, .plugin(id: ClipboardPlugin.pluginID), .celadonLight, CGSize(width: 1120, height: 1520), "clipboard-settings-zh.png"),
+                (.zhHans, false, .plugin(id: ClipboardPlugin.pluginID), .obsidianDark, CGSize(width: 1120, height: 1520), "clipboard-settings-dark-zh.png"),
+                (.zhHans, false, .plugin(id: CapturePlugin.pluginID), .celadonLight, CGSize(width: 1120, height: 1800), "settings-capture-zh.png"),
+                (.zhHans, false, .plugin(id: DeskPlugin.pluginID), .celadonLight, CGSize(width: 1120, height: 820), "settings-desk-zh.png"),
+                (.zhHans, false, .plugin(id: FlowPlugin.pluginID), .celadonLight, CGSize(width: 1120, height: 1000), "settings-flow-zh.png"),
+                (.zhHans, false, .plugin(id: ArchiveConvertPlugin.pluginID), .celadonLight, CGSize(width: 1120, height: 1500), "settings-toolbox-zh.png"),
+                (.zhHans, false, .plugin(id: QuickNotePlugin.pluginID), .celadonLight, CGSize(width: 1120, height: 820), "settings-quicknote-zh.png"),
+                (.zhHans, false, .plugin(id: CalendarPlugin.pluginID), .celadonLight, CGSize(width: 1120, height: 820), "settings-calendar-zh.png"),
+                (.en, true, .plugin(id: MediaControlPlugin.pluginID), .obsidianDark, CGSize(width: 1120, height: 820), "settings-media-en-opaque.png"),
+                (.zhHans, false, .about, .obsidianDark, CGSize(width: 1120, height: 760), "settings-about-dark-zh.png"),
+                (.en, true, .privacy, .celadonLight, CGSize(width: 1120, height: 920), "settings-privacy-en-opaque.png"),
+                (.en, true, .plugin(id: ClipboardPlugin.pluginID), .celadonLight, CGSize(width: 1120, height: 1520), "clipboard-settings-en-opaque.png")
+            ]
+            for (language, reduceTransparency, destination, themeMode, frameSize, filename) in cases {
+                controller.apply(.chooseLanguage(language))
+                controller.updateAppearance { $0.themeMode = themeMode }
+                let view = NSHostingView(rootView:
+                    ShellSettingsView(
+                        controller: controller,
+                        standaloneWindow: true,
+                        initialDestination: destination
+                    )
+                    .environment(\.jadeForceOpaqueFallback, reduceTransparency)
+                )
+                view.appearance = themeMode.nsAppearance
+                view.frame = CGRect(origin: .zero, size: frameSize)
+                view.layoutSubtreeIfNeeded()
+                guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                guard let png = bitmap.representation(using: .png, properties: [:]) else { return false }
+                try png.write(to: folder.appendingPathComponent(filename), options: .atomic)
+            }
+
+            // Capture Obsidian Dark full ShellHub views (Clipboard, Desk, Flow, Toolbox)
+            // in isolated memory-only mode to verify top-right Theme Switcher and dark surfaces.
+            controller.apply(.chooseLanguage(.zhHans))
+            controller.updateAppearance { $0.themeMode = .obsidianDark }
+            let hubCases: [(ShellHubSidebarTab, String)] = [
+                (.clipboard, "hub-clipboard-dark-zh.png"),
+                (.desk, "hub-desk-dark-zh.png"),
+                (.flow, "hub-flow-dark-zh.png"),
+                (.toolbox, "hub-toolbox-dark-zh.png")
+            ]
+            for (tab, filename) in hubCases {
+                controller.selectedHubTab = tab
+                let hubView = NSHostingView(rootView: ShellHubView(controller: controller))
+                hubView.appearance = AppearanceThemeMode.obsidianDark.nsAppearance
+                hubView.frame = CGRect(origin: .zero, size: CGSize(width: 1280, height: 820))
+                hubView.layoutSubtreeIfNeeded()
+                guard let bitmap = hubView.bitmapImageRepForCachingDisplay(in: hubView.bounds) else { return false }
+                hubView.cacheDisplay(in: hubView.bounds, to: bitmap)
+                guard let png = bitmap.representation(using: .png, properties: [:]) else { return false }
+                try png.write(to: folder.appendingPathComponent(filename), options: .atomic)
+            }
+
+            // Capture Golden Weft Eight-Artifact visual QA sheets in both Celadon Light & Obsidian Dark
+            // (Row 1: all 7 sculpted traditional forms + screenshot vermilion seal; Row 2: Mist Shield cloud-silk veil).
+            let qaTempFolder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("WeavePivot-Design-Folder", isDirectory: true)
+            try? FileManager.default.createDirectory(at: qaTempFolder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: qaTempFolder) }
+
+            let sampleLandscapeThumb: NSImage = {
+                let img = NSImage(size: NSSize(width: 220, height: 140))
+                img.lockFocus()
+                NSGradient(
+                    starting: NSColor(calibratedRed: 0.84, green: 0.94, blue: 0.90, alpha: 1),
+                    ending: NSColor(calibratedRed: 0.45, green: 0.74, blue: 0.65, alpha: 1)
+                )?.draw(in: NSRect(x: 0, y: 0, width: 220, height: 140), angle: -90)
+                let hill1 = NSBezierPath()
+                hill1.move(to: NSPoint(x: 0, y: 0))
+                hill1.line(to: NSPoint(x: 0, y: 58))
+                hill1.curve(to: NSPoint(x: 135, y: 46), controlPoint1: NSPoint(x: 42, y: 92), controlPoint2: NSPoint(x: 92, y: 78))
+                hill1.curve(to: NSPoint(x: 220, y: 68), controlPoint1: NSPoint(x: 168, y: 26), controlPoint2: NSPoint(x: 194, y: 84))
+                hill1.line(to: NSPoint(x: 220, y: 0))
+                hill1.close()
+                NSColor(calibratedRed: 0.16, green: 0.44, blue: 0.36, alpha: 0.82).setFill()
+                hill1.fill()
+                let hill2 = NSBezierPath()
+                hill2.move(to: NSPoint(x: 0, y: 0))
+                hill2.line(to: NSPoint(x: 0, y: 34))
+                hill2.curve(to: NSPoint(x: 220, y: 28), controlPoint1: NSPoint(x: 80, y: 56), controlPoint2: NSPoint(x: 150, y: 12))
+                hill2.line(to: NSPoint(x: 220, y: 0))
+                hill2.close()
+                NSColor(calibratedRed: 0.09, green: 0.28, blue: 0.23, alpha: 0.92).setFill()
+                hill2.fill()
+                img.unlockFocus()
+                return img
+            }()
+
+            let sampleCaptureThumb: NSImage = {
+                let img = NSImage(size: NSSize(width: 220, height: 140))
+                img.lockFocus()
+                NSColor(calibratedRed: 0.08, green: 0.14, blue: 0.13, alpha: 1).setFill()
+                NSRect(x: 0, y: 0, width: 220, height: 140).fill()
+                NSColor(calibratedRed: 0.16, green: 0.30, blue: 0.26, alpha: 1).setFill()
+                NSBezierPath(roundedRect: NSRect(x: 14, y: 18, width: 192, height: 104), xRadius: 10, yRadius: 10).fill()
+                NSColor(calibratedRed: 0.28, green: 0.78, blue: 0.60, alpha: 0.92).setFill()
+                NSBezierPath(roundedRect: NSRect(x: 28, y: 82, width: 76, height: 22), xRadius: 6, yRadius: 6).fill()
+                NSColor.white.withAlphaComponent(0.75).setFill()
+                NSBezierPath(roundedRect: NSRect(x: 28, y: 52, width: 144, height: 12), xRadius: 4, yRadius: 4).fill()
+                NSBezierPath(roundedRect: NSRect(x: 28, y: 32, width: 108, height: 10), xRadius: 4, yRadius: 4).fill()
+                img.unlockFocus()
+                return img
+            }()
+
+            let now = Date()
+            let qaPhoto = WeaveAsset(
+                kind: .image,
+                scopes: [.clipboardHistory],
+                payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+                contentFingerprint: "qa-scroll-photo",
+                sourceBundleID: "com.apple.Preview",
+                isPinned: true,
+                createdAt: now.addingTimeInterval(-800),
+                updatedAt: now.addingTimeInterval(-800)
+            )
+            let qaCapture = WeaveAsset(
+                kind: .image,
+                scopes: [.clipboardHistory],
+                payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+                contentFingerprint: "capture-png:qa-demo",
+                sourceBundleID: "com.willxue.pw.weavepivot",
+                createdAt: now.addingTimeInterval(-700),
+                updatedAt: now.addingTimeInterval(-700)
+            )
+            let qaRichXuan = WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "rtf"),
+                plainText: "青玉流光·设计摘录\n温润青玉与液态玻璃相融，动效可打断，零静默后台。",
+                contentFingerprint: "qa-xuan-rich",
+                createdAt: now.addingTimeInterval(-600),
+                updatedAt: now.addingTimeInterval(-600)
+            )
+            let qaBambooCode = WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("func classify(_ asset: WeaveAsset) -> WeftArtifactForm {\n    return .bambooCodeSlip(languageTag: \"SWIFT\")\n}"),
+                contentFingerprint: "qa-bamboo-swift",
+                createdAt: now.addingTimeInterval(-500),
+                updatedAt: now.addingTimeInterval(-500)
+            )
+            let qaPigment = WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("#2D9E75"),
+                contentFingerprint: "qa-pigment-hex",
+                createdAt: now.addingTimeInterval(-400),
+                updatedAt: now.addingTimeInterval(-400)
+            )
+            let qaLink = WeaveAsset(
+                kind: .link,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("https://developer.apple.com/design/human-interface-guidelines"),
+                contentFingerprint: "qa-jade-link",
+                createdAt: now.addingTimeInterval(-300),
+                updatedAt: now.addingTimeInterval(-300)
+            )
+            let qaFolder = WeaveAsset(
+                kind: .file,
+                scopes: [.deskResident],
+                payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: qaTempFolder.path),
+                contentFingerprint: "qa-folder-folio",
+                createdAt: now.addingTimeInterval(-200),
+                updatedAt: now.addingTimeInterval(-200)
+            )
+            let qaArchive = WeaveAsset(
+                kind: .file,
+                scopes: [.deskResident],
+                payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/WeavePivot-v0.2.zip"),
+                contentFingerprint: "qa-archive-casket",
+                createdAt: now.addingTimeInterval(-100),
+                updatedAt: now.addingTimeInterval(-100)
+            )
+            let qaAssets = [qaPhoto, qaCapture, qaRichXuan, qaBambooCode, qaPigment, qaLink, qaFolder, qaArchive]
+            let qaThumbs: [UUID: NSImage] = [
+                qaPhoto.id: sampleLandscapeThumb,
+                qaCapture.id: sampleCaptureThumb
+            ]
+
+            for (mode, filename) in [
+                (AppearanceThemeMode.celadonLight, "weft-artifacts-light-zh.png"),
+                (AppearanceThemeMode.obsidianDark, "weft-artifacts-dark-zh.png")
+            ] {
+                let scheme: ColorScheme = mode == .obsidianDark ? .dark : .light
+                var prefs = AppearancePreferences.defaults
+                prefs.themeMode = mode
+                prefs.weftCardStyle = .artifact
+                prefs.weftLayoutStyle = .catenary
+                prefs.motionRhythm = .reduced
+
+                let revealedHost = WeaveWeftHost(localize: { controller.text($0) })
+                revealedHost.thumbnailProvider = { qaThumbs[$0] }
+                revealedHost.setAppearance(prefs, colorScheme: scheme)
+                revealedHost.setMistEnabled(false)
+                revealedHost.updateAssets(qaAssets)
+                revealedHost.reveal(openSearch: false, ignoreFullScreenCheck: true)
+
+                let mistHost = WeaveWeftHost(localize: { controller.text($0) })
+                mistHost.thumbnailProvider = { qaThumbs[$0] }
+                mistHost.setAppearance(prefs, colorScheme: scheme)
+                mistHost.setMistEnabled(true)
+                mistHost.updateAssets(qaAssets)
+                mistHost.reveal(openSearch: false, ignoreFullScreenCheck: true)
+
+                let sheet = VStack(spacing: 0) {
+                    ZStack(alignment: .top) {
+                        JadeWallpaper(backdropOverride: .landscape)
+                        WeaveWeftView(host: revealedHost)
+                    }
+                    .frame(width: 1680, height: 240)
+                    .clipped()
+
+                    ZStack(alignment: .top) {
+                        JadeWallpaper(backdropOverride: .landscape)
+                        WeaveWeftView(host: mistHost)
+                    }
+                    .frame(width: 1680, height: 240)
+                    .clipped()
+                }
+                .environment(\.colorScheme, scheme)
+                .environment(\.jadeAppearance, prefs)
+
+                let weftHosting = NSHostingView(rootView: sheet)
+                weftHosting.appearance = mode.nsAppearance
+                weftHosting.frame = CGRect(origin: .zero, size: CGSize(width: 1680, height: 480))
+                weftHosting.layoutSubtreeIfNeeded()
+                guard let bitmap = weftHosting.bitmapImageRepForCachingDisplay(in: weftHosting.bounds) else { return false }
+                weftHosting.cacheDisplay(in: weftHosting.bounds, to: bitmap)
+                guard let png = bitmap.representation(using: .png, properties: [:]) else { return false }
+                try png.write(to: folder.appendingPathComponent(filename), options: .atomic)
+            }
+
+            // Capture Phase 3 GPU JadeBorderBeam + macOS 26 GlassEffectContainer Satellite Pearl proof sheet
+            // alongside the Plugins & Profiles linkage settings view.
+            do {
+                let beamShape = NotchIslandShape(
+                    midX: 300,
+                    width: 400,
+                    height: 82,
+                    earRadius: 12,
+                    bottomRadius: 20,
+                    isNotchFused: true
+                )
+                let beamIslandRect = CGRect(x: 100, y: 0, width: 400, height: 82)
+                let beamSatRect = CGRect(x: 510, y: 42, width: 28, height: 28)
+                let optics = IslandAccentOptics.resolve(for: .imperialEmerald)
+                let phase3Sheet = VStack(spacing: 24) {
+                    ForEach([IslandSurfaceStyle.obsidianGlass, IslandSurfaceStyle.celadonLustre]) { style in
+                        ZStack(alignment: .topLeading) {
+                            JadeWallpaper(backdropOverride: .landscape)
+                            Rectangle()
+                                .fill(Color.black.opacity(0.24))
+                                .frame(height: 32)
+                            IslandObsidianSurface(
+                                shape: beamShape,
+                                bloomAmount: 0,
+                                safeAreaTop: 32,
+                                canvasHeight: 118,
+                                showSheen: true,
+                                surfaceStyle: style,
+                                translucency: .warm,
+                                showsFiligree: true,
+                                cursorSpecularX: 0.62,
+                                showDormantGoldRim: false,
+                                rimPalette: .followAccent,
+                                reduceMotion: true,
+                                reduceTransparency: false,
+                                accentColor: optics.body,
+                                accentHighlightColor: optics.crown
+                            )
+                            IslandJadeBorderBeamLayerView(
+                                shape: beamShape,
+                                isActive: true,
+                                reduceMotion: true,
+                                flat: false,
+                                accentColor: optics.body,
+                                accentHighlightColor: optics.crown
+                            )
+                            .frame(width: 600, height: 118)
+                            IslandLiquidSatelliteOverlay(
+                                islandRect: beamIslandRect,
+                                satelliteRect: beamSatRect,
+                                badge: .activeTask(count: 2),
+                                surfaceStyle: style,
+                                accentColor: optics.body,
+                                accentHighlightColor: optics.crown,
+                                reduceMotion: true,
+                                reduceTransparency: false,
+                                onTap: {}
+                            )
+                            .frame(width: 600, height: 118, alignment: .topLeading)
+                        }
+                        .frame(width: 600, height: 118)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                }
+                .padding(20)
+                .background(Color(red: 0.04, green: 0.07, blue: 0.06))
+                .environment(\.colorScheme, .dark)
+
+                let beamHosting = NSHostingView(rootView: phase3Sheet)
+                beamHosting.appearance = AppearanceThemeMode.obsidianDark.nsAppearance
+                beamHosting.frame = CGRect(origin: .zero, size: CGSize(width: 640, height: 300))
+                beamHosting.layoutSubtreeIfNeeded()
+                guard let bitmap = beamHosting.bitmapImageRepForCachingDisplay(in: beamHosting.bounds) else { return false }
+                beamHosting.cacheDisplay(in: beamHosting.bounds, to: bitmap)
+                guard let png = bitmap.representation(using: .png, properties: [:]) else { return false }
+                try png.write(to: folder.appendingPathComponent("island-phase3-beam-satellite-dark.png"), options: .atomic)
+
+                var darkPrefs = controller.appearancePreferences
+                darkPrefs.themeMode = .obsidianDark
+                controller.apply(.chooseLanguage(.zhHans))
+                let pluginsView = NSHostingView(
+                    rootView: ShellSettingsView(controller: controller, initialDestination: .plugins)
+                        .environment(\.colorScheme, .dark)
+                        .environment(\.jadeAppearance, darkPrefs)
+                        .environment(\.jadeAccentMaterial, controller.accentMaterial)
+                )
+                pluginsView.appearance = AppearanceThemeMode.obsidianDark.nsAppearance
+                pluginsView.frame = CGRect(origin: .zero, size: CGSize(width: 1080, height: 780))
+                pluginsView.layoutSubtreeIfNeeded()
+                guard let pluginsBitmap = pluginsView.bitmapImageRepForCachingDisplay(in: pluginsView.bounds) else { return false }
+                pluginsView.cacheDisplay(in: pluginsView.bounds, to: pluginsBitmap)
+                guard let pluginsPng = pluginsBitmap.representation(using: .png, properties: [:]) else { return false }
+                try pluginsPng.write(to: folder.appendingPathComponent("settings-plugins-phase3-dark-zh.png"), options: .atomic)
+
+                // Capture Island 3.0 Step 1 live proof sheet:
+                // (1) Sleek default compact Hub (0 widgets), (2) Elastic Hub Bento with FlowPlugin widget, (3) Pure Desk Shelf with filter pills.
+                let proofHost = IslandStageHost(localize: { controller.text($0) }, onOpenHub: {}, onOpenSettings: {})
+                defer { proofHost.shutDown() }
+                proofHost.updateRegisteredIslandWidgets(controller.islandHost.registeredIslandWidgets)
+                proofHost.onRenderIslandWidget = { pluginID, widgetID, size, isComp in
+                    await controller.pluginRegistry.renderIslandWidget(
+                        pluginID: pluginID,
+                        widgetID: widgetID,
+                        size: size,
+                        isCompartment: isComp
+                    )
+                }
+                proofHost.onFetchIslandLiveWingSnapshots = {
+                    let entries = await controller.pluginRegistry.activeIslandLiveWingSnapshots()
+                    return entries.map(\.snapshot)
+                }
+                proofHost.localizeForPlugin = { key, pluginID in
+                    controller.localizedPluginText(key, pluginID: pluginID)
+                }
+                proofHost.updateShelf(
+                    items: [
+                        IslandShelfItem(id: "desk-1", kind: .image, title: "UI_Spec.png", subtitle: "248 KB", assetScope: .deskResident, isPinned: true),
+                        IslandShelfItem(id: "desk-2", kind: .file, title: "Q4_Plan.pdf", subtitle: "1.4 MB", assetScope: .deskResident),
+                        IslandShelfItem(id: "desk-3", kind: .link, title: "developer.apple.com", subtitle: "URL", assetScope: .deskResident, previewText: "https://developer.apple.com")
+                    ],
+                    thumbnails: ["desk-1": sampleCaptureThumb],
+                    clipboardCount: 12,
+                    deskCount: 3
+                )
+
+                func renderIslandSnapshot(filename: String) throws {
+                    let hostView = NSHostingView(rootView: IslandStageView(host: proofHost))
+                    hostView.appearance = AppearanceThemeMode.obsidianDark.nsAppearance
+                    let size = proofHost.layout.panelFrame.size
+                    hostView.frame = CGRect(origin: .zero, size: size)
+                    hostView.layoutSubtreeIfNeeded()
+                    guard let bmp = hostView.bitmapImageRepForCachingDisplay(in: hostView.bounds),
+                          let data = bmp.representation(using: .png, properties: [:]) else { return }
+                    hostView.cacheDisplay(in: hostView.bounds, to: bmp)
+                    if let rendered = bmp.representation(using: .png, properties: [:]) {
+                        try rendered.write(to: folder.appendingPathComponent(filename), options: .atomic)
+                    } else {
+                        try data.write(to: folder.appendingPathComponent(filename), options: .atomic)
+                    }
+                }
+
+                proofHost.selectCompartment(.hub)
+                try renderIslandSnapshot(filename: "island-v3-hub-compact-dark.png")
+
+                var bentoPrefs = IslandPreferences.defaults
+                bentoPrefs.widgetPlacements = [
+                    IslandWidgetPlacementConfig(
+                        widgetID: "builtin.flow.quickRuns",
+                        pluginID: FlowPlugin.pluginID,
+                        enabled: true,
+                        size: .wide2x1,
+                        showInHub: true,
+                        showAsCompartment: true
+                    )
+                ]
+                proofHost.applyIslandPreferences(bentoPrefs)
+                await proofHost.refreshActiveIslandWidgetSnapshotsNow()
+                try renderIslandSnapshot(filename: "island-v3-hub-bento-dark.png")
+
+                proofHost.selectCompartment(.shelf)
+                try renderIslandSnapshot(filename: "island-v3-desk-shelf-dark.png")
+
+                proofHost.selectPluginCompartment("builtin.flow.quickRuns")
+                await proofHost.refreshActiveIslandWidgetSnapshotsNow()
+                try renderIslandSnapshot(filename: "island-v3-plugin-compartment-dark.png")
+
+                // Capture Island 3.0 Step 2 live proof sheets: Quick Note + Calendar Bento & Dedicated Compartments.
+                let now = Date()
+                await controller.quickNotePlugin.seedItemsForTesting([
+                    QuickNoteItem(text: "确认织岛 3.0 随手便签与日历样式", isDone: false),
+                    QuickNoteItem(text: "导出 Universal Release 安装包", isDone: false),
+                    QuickNoteItem(text: "完成 211 枚液态青玉图标验收", isDone: true)
+                ])
+                if let mockCal = controller.smokeMockCalendarProvider {
+                    await mockCal.setState(
+                        .authorized,
+                        events: [
+                            CalendarAgendaItem(
+                                id: "proof-ev-1",
+                                title: "织枢 3.0 视觉评审",
+                                startDate: now.addingTimeInterval(14 * 60),
+                                endDate: now.addingTimeInterval(44 * 60),
+                                calendarTitle: "工作",
+                                location: "玉琢会议室",
+                                meetingURLString: "https://meet.example.com/weavepivot"
+                            ),
+                            CalendarAgendaItem(
+                                id: "proof-ev-2",
+                                title: "Swift 6 性能与渲染复盘",
+                                startDate: now.addingTimeInterval(2 * 3600),
+                                endDate: now.addingTimeInterval(3 * 3600),
+                                calendarTitle: "工程"
+                            ),
+                            CalendarAgendaItem(
+                                id: "proof-ev-3",
+                                title: "周末户外徒步",
+                                startDate: now.addingTimeInterval(5 * 3600),
+                                endDate: now.addingTimeInterval(7 * 3600),
+                                calendarTitle: "生活"
+                            )
+                        ]
+                    )
+                }
+
+                var step2Prefs = IslandPreferences.defaults
+                step2Prefs.widgetPlacements = [
+                    IslandWidgetPlacementConfig(
+                        widgetID: QuickNotePlugin.widgetID,
+                        pluginID: QuickNotePlugin.pluginID,
+                        enabled: true,
+                        size: .wide2x1,
+                        showInHub: true,
+                        showAsCompartment: true
+                    ),
+                    IslandWidgetPlacementConfig(
+                        widgetID: CalendarPlugin.widgetID,
+                        pluginID: CalendarPlugin.pluginID,
+                        enabled: true,
+                        size: .wide2x1,
+                        showInHub: true,
+                        showAsCompartment: true
+                    )
+                ]
+                proofHost.applyIslandPreferences(step2Prefs)
+                proofHost.selectCompartment(.hub)
+                await proofHost.refreshActiveIslandWidgetSnapshotsNow()
+                try renderIslandSnapshot(filename: "island-v3-step2-bento-note-calendar-dark.png")
+
+                // Capture full 4 × 2 horizontal 2D iPhone-proportioned Bento (`2×2` Quick Note left + stacked `2×1` Calendar & `2×1` Flow right).
+                var full4x2Prefs = IslandPreferences.defaults
+                full4x2Prefs.widgetPlacements = [
+                    IslandWidgetPlacementConfig(
+                        widgetID: QuickNotePlugin.widgetID,
+                        pluginID: QuickNotePlugin.pluginID,
+                        enabled: true,
+                        size: .canvas2x2,
+                        showInHub: true,
+                        showAsCompartment: true
+                    ),
+                    IslandWidgetPlacementConfig(
+                        widgetID: CalendarPlugin.widgetID,
+                        pluginID: CalendarPlugin.pluginID,
+                        enabled: true,
+                        size: .wide2x1,
+                        showInHub: true,
+                        showAsCompartment: true
+                    ),
+                    IslandWidgetPlacementConfig(
+                        widgetID: "builtin.flow.quickRuns",
+                        pluginID: FlowPlugin.pluginID,
+                        enabled: true,
+                        size: .wide2x1,
+                        showInHub: true,
+                        showAsCompartment: false
+                    )
+                ]
+                proofHost.applyIslandPreferences(full4x2Prefs)
+                proofHost.selectCompartment(.hub)
+                await proofHost.refreshActiveIslandWidgetSnapshotsNow()
+                try renderIslandSnapshot(filename: "island-v3-step2-bento-4x2-full-dark.png")
+
+                proofHost.selectPluginCompartment(QuickNotePlugin.widgetID)
+                await proofHost.refreshActiveIslandWidgetSnapshotsNow()
+                try renderIslandSnapshot(filename: "island-v3-step2-quicknote-compartment-dark.png")
+
+                proofHost.selectPluginCompartment(CalendarPlugin.widgetID)
+                await proofHost.refreshActiveIslandWidgetSnapshotsNow()
+                try renderIslandSnapshot(filename: "island-v3-step2-calendar-compartment-dark.png")
+
+                // Capture Island 3.0 Step 3 proof sheets:
+                // (1) Full 4 × 2 horizontal Bento with ALL FOUR 2×1 widgets (Music + Calendar + QuickNote + Flow),
+                // (2) Dedicated MediaControlPlugin compartment (468 × 204 pt),
+                // (3) Dormant notched Island showing live Calendar 14m wing + Liquid Glass Satellite Pearl.
+                if let mockMedia = controller.smokeMockMediaProvider {
+                    await mockMedia.configure(
+                        tracks: [
+                            MediaPlaybackSnapshot(
+                                player: .appleMusic,
+                                state: .playing,
+                                trackTitle: "Celadon Rain",
+                                artist: "Primordial Ensemble",
+                                album: "Jade Resonance",
+                                automationState: .authorized
+                            )
+                        ],
+                        automationState: .authorized
+                    )
+                }
+                var fourWidePrefs = IslandPreferences.defaults
+                fourWidePrefs.showsDormantLiveWings = true
+                fourWidePrefs.widgetPlacements = [
+                    IslandWidgetPlacementConfig(widgetID: MediaControlPlugin.widgetID, pluginID: MediaControlPlugin.pluginID, enabled: true, size: .wide2x1, showInHub: true, showAsCompartment: true),
+                    IslandWidgetPlacementConfig(widgetID: CalendarPlugin.widgetID, pluginID: CalendarPlugin.pluginID, enabled: true, size: .wide2x1, showInHub: true, showAsCompartment: true),
+                    IslandWidgetPlacementConfig(widgetID: QuickNotePlugin.widgetID, pluginID: QuickNotePlugin.pluginID, enabled: true, size: .wide2x1, showInHub: true, showAsCompartment: true),
+                    IslandWidgetPlacementConfig(widgetID: "builtin.flow.quickRuns", pluginID: FlowPlugin.pluginID, enabled: true, size: .wide2x1, showInHub: true, showAsCompartment: false)
+                ]
+                proofHost.applyIslandPreferences(fourWidePrefs)
+                proofHost.selectCompartment(.hub)
+                await proofHost.refreshActiveIslandWidgetSnapshotsNow()
+                try renderIslandSnapshot(filename: "island-v3-step3-bento-media-4x2-dark.png")
+
+                proofHost.selectPluginCompartment(MediaControlPlugin.widgetID)
+                await proofHost.refreshActiveIslandWidgetSnapshotsNow()
+                try renderIslandSnapshot(filename: "island-v3-step3-media-compartment-dark.png")
+
+                _ = proofHost.handleEscape()
+                await proofHost.refreshIslandLiveWingsNow()
+                try renderIslandSnapshot(filename: "island-v3-step3-dormant-live-wing-dark.png")
+
+                if let mockMedia = controller.smokeMockMediaProvider {
+                    await mockMedia.configure(tracks: [], automationState: .notDetermined)
+                }
+
+                // Capture Settings → Weave Island with active widgets (Hub/Compartment + 1×1/2×1/1×2/2×2 pills visible & selected).
+                let previousIslandPrefs = controller.currentUserSettings.island
+                controller.updateIslandPreferences { prefs in
+                    prefs.widgetPlacements = [
+                        IslandWidgetPlacementConfig(
+                            widgetID: QuickNotePlugin.widgetID,
+                            pluginID: QuickNotePlugin.pluginID,
+                            enabled: true,
+                            size: .wide2x1,
+                            showInHub: true,
+                            showAsCompartment: true
+                        ),
+                        IslandWidgetPlacementConfig(
+                            widgetID: CalendarPlugin.widgetID,
+                            pluginID: CalendarPlugin.pluginID,
+                            enabled: true,
+                            size: .small1x1,
+                            showInHub: true,
+                            showAsCompartment: false
+                        ),
+                        IslandWidgetPlacementConfig(
+                            widgetID: "builtin.flow.quickRuns",
+                            pluginID: FlowPlugin.pluginID,
+                            enabled: true,
+                            size: .canvas2x2,
+                            showInHub: false,
+                            showAsCompartment: true
+                        )
+                    ]
+                }
+                let activeSettingsView = NSHostingView(
+                    rootView: VStack(alignment: .leading, spacing: 0) {
+                        IslandSettingsView(controller: controller)
+                    }
+                    .padding(18)
+                    .frame(width: 780, alignment: .topLeading)
+                    .background(Color(red: 0.05, green: 0.09, blue: 0.08))
+                    .environment(\.colorScheme, .dark)
+                    .environment(\.jadeAppearance, darkPrefs)
+                    .environment(\.jadeAccentMaterial, controller.accentMaterial)
+                )
+                activeSettingsView.appearance = AppearanceThemeMode.obsidianDark.nsAppearance
+                let fitHeight = max(2180, activeSettingsView.fittingSize.height)
+                activeSettingsView.frame = CGRect(origin: .zero, size: CGSize(width: 780, height: fitHeight))
+                activeSettingsView.layoutSubtreeIfNeeded()
+                if let activeBmp = activeSettingsView.bitmapImageRepForCachingDisplay(in: activeSettingsView.bounds) {
+                    activeSettingsView.cacheDisplay(in: activeSettingsView.bounds, to: activeBmp)
+                    if let activePNG = activeBmp.representation(using: .png, properties: [:]) {
+                        try activePNG.write(
+                            to: folder.appendingPathComponent("settings-island-widgets-active-dark-zh.png"),
+                            options: .atomic
+                        )
+                    }
+                }
+                controller.updateIslandPreferences { $0 = previousIslandPrefs }
+
+                await controller.quickNotePlugin.seedItemsForTesting([])
+                if let mockCal = controller.smokeMockCalendarProvider {
+                    await mockCal.setState(.notDetermined, events: [])
+                }
+            }
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// Captures offscreen PNG snapshots of every refactored Weave Island state/compartment when
