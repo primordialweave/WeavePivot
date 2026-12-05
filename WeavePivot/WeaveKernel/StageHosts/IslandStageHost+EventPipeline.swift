@@ -1,0 +1,607 @@
+import AppKit
+import Observation
+import SwiftUI
+
+/// Lightweight recent item rendered inside the expanded Weave Island Shelf compartment.
+
+@MainActor
+extension IslandStageHost {
+    // MARK: - State Dispatch & Effects
+
+    #if DEBUG
+    func debugDispatchForProof(_ event: IslandEvent) {
+        dispatch(event)
+    }
+    #endif
+
+    func dispatch(_ event: IslandEvent) {
+        if livePreviewMode != .off {
+            switch event {
+            case .outsideClicked, .keyFocusLost, .pointerEntered, .pointerLeft, .hoverWakeExpired, .completionHoldExpired:
+                return
+            default:
+                break
+            }
+        }
+
+        let previousState = context.state
+        let previousHoldsKey = context.holdsKey
+        let previousMagnet = context.isDragMagnetActive
+        let previousCompartment = context.activeCompartment
+        let previousPluginCompartment = context.activePluginCompartmentID
+        let previousResultPresentation = context.resultPresentation
+
+        var nextContext = context
+        let effects = IslandStateMachine.reduce(&nextContext, event: event)
+
+        // When entering `.expanded` from a non-expanded state (unless explicitly selecting a compartment),
+        // open the user's configured default compartment (`ADR-024`).
+        if previousState != .expanded && nextContext.state == .expanded {
+            switch event {
+            case .compartmentSelected, .pluginCompartmentSelected:
+                break
+            default:
+                nextContext.activePluginCompartmentID = nil
+                nextContext.activeCompartment = islandPreferences.defaultCompartment
+            }
+        }
+
+        // Strict Island / Weft mutual exclusion + configurable hover behavior (`ADR-021`, `ADR-024`):
+        if case .hoverWakeExpired = event,
+           previousState == .dormant,
+           nextContext.state == .awake,
+           !nextContext.isDragMagnetActive,
+           liveMonitoringEnabled {
+            if isFrontmostFullScreen && islandPreferences.fullScreenPolicy != .keepActive {
+                nextContext.state = .dormant
+                nextContext.holdsKey = false
+                context = nextContext
+                return
+            }
+            switch islandPreferences.hoverAction {
+            case .revealWeft:
+                nextContext.state = .dormant
+                nextContext.holdsKey = false
+                context = nextContext
+                guard !isWeftVisible, !isVerticalGestureActive else { return }
+                syncGoldRimAmbientState()
+                onWeftRevealRequested?(activeScreen(), false)
+                return
+            case .rimShimmerOnly:
+                nextContext.state = .dormant
+                nextContext.holdsKey = false
+                context = nextContext
+                guard !isWeftVisible, !isVerticalGestureActive else { return }
+                triggerGoldRimPulse()
+                return
+            case .peekIsland:
+                // Fall through and present slim `.awake` wing peek.
+                break
+            }
+        }
+
+        // (2) Whenever Island explicitly expands or opens its Drop Dock, dismiss Golden Weft first
+        //     so both `.statusBar + 1` panels never overlap below `safeAreaTop`.
+        if isWeftVisible && (
+            nextContext.state == .compact
+            || nextContext.state == .expanded
+            || nextContext.state == .error
+            || nextContext.isDragMagnetActive
+        ) {
+            onWeftDismissRequested?()
+        }
+
+        let isScreenChange: Bool = if case .screenConfigurationChanged = event { true } else { false }
+        let compartmentChanged = previousCompartment != nextContext.activeCompartment
+            || previousPluginCompartment != nextContext.activePluginCompartmentID
+        let resultPresChanged = previousResultPresentation != nextContext.resultPresentation
+        let needsLayout = isScreenChange
+            || previousState != nextContext.state
+            || previousMagnet != nextContext.isDragMagnetActive
+            || compartmentChanged
+            || resultPresChanged
+
+        // Commit state + layout + gesture stretch reset inside ONE SwiftUI animation transaction
+        // so the outer superellipse morph and inner blur-reveal stay 100% phase-locked (`ADR-024`).
+        if needsLayout {
+            let screen = activeScreen()
+            let nextLayout = Self.resolveLayout(
+                state: nextContext.state,
+                screen: screen,
+                isDragMagnetActive: nextContext.isDragMagnetActive,
+                hasLiveDormantWings: liveDormantWingsActive(for: nextContext),
+                hasFlowDropSlots: !pinnedDropFlows.isEmpty,
+                detachedPosition: islandPreferences.detachedPosition,
+                expandedContent: expandedContentMetrics(for: nextContext),
+                resultPresentation: nextContext.resultPresentation,
+                cornerSoftness: appearance.cornerSoftness,
+                sizePreset: islandPreferences.sizePreset,
+                detachedStyle: islandPreferences.detachedStyle
+            )
+            let animation = isScreenChange
+                ? nil
+                : transitionAnimation(
+                    from: previousState,
+                    to: nextContext.state,
+                    isSameStateResize: compartmentChanged || resultPresChanged || previousMagnet != nextContext.isDragMagnetActive
+                )
+            if let animation {
+                withAnimation(animation) {
+                    context = nextContext
+                    layout = nextLayout
+                    motion.pullDeltaY = 0
+                    motion.pullWidthDelta = 0
+                }
+            } else {
+                context = nextContext
+                layout = nextLayout
+                motion.pullDeltaY = 0
+                motion.pullWidthDelta = 0
+            }
+            applyResolvedLayoutToPanel(nextLayout, screen: screen)
+        } else {
+            context = nextContext
+        }
+
+        if context.state == .dormant {
+            if previousState != .dormant || !isVerticalGestureActive {
+                isVerticalGestureActive = false
+                verticalPullRecognizer.reset()
+                motion.resetInteractiveTransients()
+            }
+        } else if context.isDragMagnetActive {
+            isVerticalGestureActive = false
+            verticalPullRecognizer.reset()
+        }
+
+        syncPanelWindowState(previousHoldsKey: previousHoldsKey)
+
+        for effect in effects {
+            applyEffect(effect)
+        }
+
+        if previousState == .result && context.state != .result && context.state != .dormant {
+            pendingGoldRimPulse = false
+        }
+
+        if isScreenChange {
+            refreshFullScreenStateIfStale(force: true)
+            syncGoldRimAmbientState()
+        } else if previousState != context.state {
+            syncFullScreenVisibility()
+            syncGoldRimAmbientState()
+        }
+        if previousState != .expanded && context.state == .expanded {
+            refreshActiveIslandWidgetSnapshots()
+        }
+    }
+
+    func applyEffect(_ effect: IslandEffect) {
+        switch effect {
+        case .cancelPendingTimers:
+            hoverWakeTimer?.invalidate()
+            hoverWakeTimer = nil
+            completionHoldTimer?.invalidate()
+            completionHoldTimer = nil
+
+        case .scheduleHoverWake(let generation):
+            let delay = Double(islandPreferences.hoverDelayMilliseconds) / 1000.0
+            hoverWakeTimer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.dispatch(.hoverWakeExpired(generation: generation))
+                }
+            }
+            if let hoverWakeTimer {
+                RunLoop.main.add(hoverWakeTimer, forMode: .common)
+            }
+
+        case .scheduleCompletionHold(let generation):
+            // Calm Sneak Peek tag rests slightly longer (1.15 s) so users can glance or move up to act;
+            // after hovering off the expanded strip it retracts briskly in 600 ms.
+            let delay: TimeInterval = (context.resultPresentation == .sneakPeekSlim || context.resultPresentation == .inlineWings)
+                ? 1.15
+                : Double(WeaveMotion.completionHold.milliseconds) / 1000.0
+            completionHoldTimer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.dispatch(.completionHoldExpired(generation: generation))
+                }
+            }
+            if let completionHoldTimer {
+                RunLoop.main.add(completionHoldTimer, forMode: .common)
+            }
+
+        case .triggerInkBloom:
+            // Replaced legacy 60 Hz blurred Canvas mask (which fought Liquid Glass) with native
+            // fluid spring morph + `.blurReplace` focus reveal (`ADR-024`).
+            bloomAmount = 0
+
+        case .triggerJadeRipple:
+            if islandPreferences.jadeRippleEnabled && JadeRippleSpec.isEnabled(reduceMotion: reduceMotion) {
+                motion.rippleToken &+= 1
+            }
+            performHaptic(.confirmation)
+
+        case .releaseKeyboard:
+            panel?.releaseKeyboard()
+
+        case .focusSearchInput:
+            focusToken &+= 1
+        }
+    }
+
+    func syncPanelWindowState(previousHoldsKey: Bool) {
+        guard let panel else { return }
+
+        panel.activeHitCanvasRect = layout.islandRect
+        panel.satelliteHitCanvasRect = activeSatelliteCanvasRect ?? .zero
+        panel.activeHitEarRadius = context.state == .dormant
+            ? (layout.mode == .notchFused ? 1.5 : 2)
+            : layout.earRadius
+        panel.activeHitBottomPadding = context.state == .dormant
+            ? (isWeftVisible ? 0 : (layout.mode == .notchFused ? 1.5 : 2))
+            : 2
+        panel.horizontalScrollExclusionCanvasRect = (context.state == .expanded && context.activeCompartment == .shelf && queryText.isEmpty)
+            ? CGRect(
+                x: layout.islandRect.minX,
+                y: layout.bodyRect.minY + 46,
+                width: layout.islandRect.width,
+                height: max(0, layout.bodyRect.height - 46)
+            )
+            : .zero
+
+        updatePanelMousePassthrough(pointer: latestPointerLocation)
+
+        if context.holdsKey && !previousHoldsKey {
+            panel.holdsKey = true
+            panel.makeKeyAndOrderFront(nil)
+            focusToken &+= 1
+        } else if !context.holdsKey && (previousHoldsKey || panel.isKeyWindow) {
+            panel.releaseKeyboard()
+        } else if context.state != .dormant && !isWeftVisible {
+            // Ensure IslandPanel stays ordered above a dismissing WeftPanel (same `.statusBar + 1` level).
+            panel.orderFrontRegardless()
+        }
+
+        if liveMonitoringEnabled && !isOutboundDragActive && context.state.isInteractive && (context.state == .compact || context.state == .expanded) {
+            installClickOutsideMonitorIfNeeded()
+        } else {
+            removeClickOutsideMonitor()
+        }
+
+        if context.state == .dormant {
+            JadeTooltipPresenter.shared.hideImmediate()
+            queryText = ""
+            searchSession = IslandSearchSession()
+            searchHits = []
+            searchSelection = 0
+            latestResultPreview = nil
+            latestResultThumbnail = nil
+        }
+    }
+
+    func updatePanelMousePassthrough(pointer: CGPoint?) {
+        guard let panel else { return }
+        let shouldAcceptMouse: Bool
+        if !liveMonitoringEnabled {
+            // In automated smoke/unit mode there is no live pointer sampler:
+            // dormant stays mouse-transparent while any open state accepts mouse events.
+            shouldAcceptMouse = context.state != .dormant && !isWeftVisible
+        } else if context.isDragMagnetActive {
+            // While the Dual-Zone Drop Dock is open, keep mouse/drag delivery constrained to the exact
+            // Drop Dock hit rect (`dropHitScreenRect`) rather than the entire 310 pt transparent panel tail,
+            // so retreating downward past `leaveDistance` never traps `draggingExited` (`ISL-MT-14`).
+            if let pointer, !pendingDropEnd {
+                shouldAcceptMouse = layout.dropHitScreenRect.contains(pointer)
+            } else {
+                shouldAcceptMouse = true
+            }
+        } else if pendingDropEnd || isOutboundDragActive || isVerticalGestureActive {
+            shouldAcceptMouse = true
+        } else if context.state == .dormant {
+            // Accept direct clicks ONLY when the cursor is strictly inside the dormant notch / capsule silhouette:
+            // - When `isWeftVisible` on `detachedCapsule`, yield 100% to Weft (same below-menu-bar vertical band).
+            // - When `isWeftVisible` on `notchFused`, restrict strictly to the physical notch above `safeAreaTop`.
+            // - Otherwise accept clicks across the dormant silhouette with `<= 1.5 pt` rim pad so flanking menu bar
+            //   icons remain 100% click-through and right-clickable.
+            if let pointer, dragDetector.phase != .draggingFiles {
+                let inSatellite = layout.satelliteOrbScreenRect(
+                    hasBadge: activeSatelliteBadge != nil,
+                    isDragMagnetActive: false
+                )?.insetBy(dx: -3, dy: -3).contains(pointer) == true
+                shouldAcceptMouse = inSatellite || layout.containsDormantClickPoint(pointer, isWeftVisible: isWeftVisible)
+            } else {
+                shouldAcceptMouse = false
+            }
+        } else if isWeftVisible {
+            shouldAcceptMouse = false
+        } else if let pointer {
+            let inSatellite = layout.satelliteOrbScreenRect(
+                hasBadge: activeSatelliteBadge != nil,
+                isDragMagnetActive: context.isDragMagnetActive
+            )?.insetBy(dx: -3, dy: -3).contains(pointer) == true
+            shouldAcceptMouse = inSatellite || layout.containsInteractivePoint(pointer)
+        } else {
+            shouldAcceptMouse = true
+        }
+        if panel.ignoresMouseEvents == shouldAcceptMouse {
+            panel.ignoresMouseEvents = !shouldAcceptMouse
+            if !shouldAcceptMouse {
+                JadeTooltipPresenter.shared.hideImmediate()
+            }
+        }
+    }
+
+    // MARK: - Pointer & Drag Magnet Pipeline (ADR-016 / ADR-018)
+
+    func handlePointerSnapshot(_ snapshot: PointerSnapshot) {
+        latestPointerLocation = snapshot.location
+
+        if isOutboundDragActive {
+            updatePanelMousePassthrough(pointer: snapshot.location)
+            return
+        }
+
+        // Follow the cursor across connected displays in dormant state when displayPolicy == .followActivePointer.
+        if islandPreferences.displayPolicy == .followActivePointer,
+           livePreviewMode == .off,
+           context.state == .dormant,
+           !isWeftVisible,
+           !context.isDragMagnetActive,
+           !pendingDropEnd,
+           !layout.screenFrame.contains(snapshot.location),
+           let pointerScreen = NSScreen.screens.first(where: { $0.frame.contains(snapshot.location) }) {
+            let screenID = (pointerScreen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+            if screenID != currentDisplayID {
+                wasNearTopForGoldRim = false
+                recomputeLayout(for: pointerScreen, animation: nil)
+                refreshFullScreenStateIfStale(force: true, screen: pointerScreen)
+                syncGoldRimAmbientState()
+            }
+        }
+
+        let dragSignals = dragDetector.process(
+            DragSample(
+                time: snapshot.time,
+                primaryButtonDown: snapshot.primaryButtonDown,
+                pointer: snapshot.location,
+                pasteboardChangeCount: snapshot.dragPasteboardChangeCount
+            ),
+            screenFrame: layout.screenFrame,
+            horizontalRange: layout.magnetHorizontalRange,
+            hasFileURL: { [weak self] in
+                self?.dragPasteboardHasFileURL(changeCount: snapshot.dragPasteboardChangeCount) ?? false
+            }
+        )
+
+        if snapshot.primaryButtonDown && pendingDropEnd {
+            finalizeDragEnd(at: snapshot.time)
+        }
+
+        for signal in dragSignals {
+            handleDragSignal(signal, now: snapshot.time)
+        }
+
+        if !snapshot.primaryButtonDown && !pendingDropEnd {
+            droppedInCurrentPress = false
+            enteredDropInCurrentPress = false
+        }
+
+        if snapshot.primaryButtonDown {
+            pouchDismissTimer?.invalidate()
+            pouchDismissTimer = nil
+            let dragHasFiles = dragPasteboardHasFileURL(changeCount: snapshot.dragPasteboardChangeCount)
+            if islandPreferences.cursorShakePouchEnabled,
+               dragHasFiles,
+               !isWeftVisible,
+               !context.isDragMagnetActive,
+               shakeDetector.ingest(CursorShakeDetector.Sample(point: snapshot.location, timestamp: snapshot.time)) {
+                let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(snapshot.location) }) ?? activeScreen()
+                floatingPouch.present(near: snapshot.location, on: targetScreen, presentsWindow: liveMonitoringEnabled)
+                isFloatingPouchVisible = floatingPouch.isVisible
+            }
+        } else {
+            shakeDetector.reset()
+            if isFloatingPouchVisible && pouchDismissTimer == nil {
+                scheduleFloatingPouchDismiss()
+            }
+        }
+
+        // Dormant golden silk approach shimmer (`ADR-021`, `CLP-12`).
+        let nearGoldBand = (layout.screenFrame.maxY - snapshot.location.y) <= 80
+            && abs(snapshot.location.x - layout.islandScreenRect.midX) <= 180
+        if nearGoldBand && !wasNearTopForGoldRim && context.state == .dormant && !isWeftVisible {
+            triggerGoldRimPulse()
+        }
+        wasNearTopForGoldRim = nearGoldBand
+
+        // Hover wake & leave (suppressed while holding primary button down or actively stretching vertically).
+        var insideHover = context.pointerInside
+        if !snapshot.primaryButtonDown && !context.isDragMagnetActive && !isVerticalGestureActive {
+            insideHover = layout.containsInHoverZone(snapshot.location, currentlyInside: context.pointerInside)
+            if isWeftVisible && context.state == .dormant {
+                // While Golden Weft is already revealed, never re-arm `hoverWakeTimer` when brushing the notch rim;
+                // still forward `insideHover` to Weft so hovering the notch keeps Weft alive.
+                if context.pointerInside != insideHover {
+                    context.pointerInside = insideHover
+                }
+            } else if insideHover != context.pointerInside {
+                dispatch(insideHover ? .pointerEntered : .pointerLeft)
+            }
+        }
+
+        // If the cursor retreated out of both the magnet band and the Drop Dock hit rect while dragging,
+        // collapse directly before turning `ignoresMouseEvents = true` so fast downward retreats can never
+        // strand `isDropHovered == true` waiting for an AppKit `draggingExited` that won't arrive (`ISL-MT-14`).
+        if context.isDragMagnetActive,
+           !dragDetector.isNear,
+           !pendingDropEnd,
+           !layout.dropHitScreenRect.contains(snapshot.location) {
+            dispatch(.dragRetreated)
+        }
+
+        // Exact per-point mouse passthrough outside the visible island silhouette.
+        updatePanelMousePassthrough(pointer: snapshot.location)
+
+        // Interactive jade specular rim highlight (`青玉拂光`) strictly while open & hovered (0 idle cost).
+        if islandPreferences.cursorSpecularEnabled, !reduceMotion, context.state != .dormant, !isWeftVisible, layout.containsInteractivePoint(snapshot.location) {
+            let rect = layout.islandScreenRect
+            if rect.width > 1 {
+                let normalized = min(1, max(0, (snapshot.location.x - rect.minX) / rect.width))
+                if let current = motion.cursorSpecularX {
+                    if abs(current - normalized) > 0.008 {
+                        motion.cursorSpecularX = normalized
+                    }
+                } else {
+                    motion.cursorSpecularX = normalized
+                }
+            }
+        } else if motion.cursorSpecularX != nil {
+            motion.cursorSpecularX = nil
+        }
+
+        if isWeftVisible {
+            let forwardInside = (layout.mode == .detachedCapsule && context.state == .dormant) ? false : insideHover
+            onPointerSampledForWeft?(snapshot.location, forwardInside)
+        }
+
+        let nearTop = (layout.screenFrame.maxY - snapshot.location.y) <= 100
+        pointerSampler.updateActivity(
+            nearTopEdge: nearTop,
+            islandVisible: context.state != .dormant || isWeftVisible,
+            primaryButtonDown: snapshot.primaryButtonDown
+        )
+    }
+
+    func handleDragSignal(_ signal: DragMagnetSignal, now: TimeInterval) {
+        if case .approached = signal, !islandPreferences.dragMagnetEnabled {
+            return
+        }
+        if isWeftVisible && !context.isDragMagnetActive && !pendingDropEnd {
+            // While Golden Weft is already open, yield top-edge external file drops to Weft
+            // instead of activating Island's Dual-Zone Drop Dock and dismissing Weft mid-drag (`MT-18`, `CLP-15`).
+            return
+        }
+        switch signal {
+        case .approached:
+            dismissFloatingPouch()
+            let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let selfPID = getpid()
+            // Avoid switching the process to `.prohibited` while WeavePivot already has a visible
+            // regular/activating window (Hub, Settings, Annotation, Permission) open in the background (`ISL-MT-13`):
+            // WindowServer drag routing for our process's panels breaks under `.prohibited` when
+            // a regular window is visible; immediate Remedy B (`orderBack` + `yieldActivation`)
+            // handles focus restoration cleanly instead.
+            let hasVisibleStandardWindow = visibleStandardBackgroundWindows().isEmpty == false
+            if dragGuard.beginApproachedDrag(frontmostPID: frontPID, selfPID: selfPID),
+               !hasVisibleStandardWindow {
+                setPolicyProhibited(true)
+            }
+            droppedInCurrentPress = false
+            enteredDropInCurrentPress = false
+            dispatch(.dragApproached)
+            if liveMonitoringEnabled {
+                panel?.orderFrontRegardless()
+            }
+
+        case .retreated:
+            if !context.isDropHovered {
+                dispatch(.dragRetreated)
+            }
+
+        case .ended(let wasFileDrag):
+            guard wasFileDrag else { return }
+            if context.isDropHovered && !droppedInCurrentPress {
+                pendingDropEnd = true
+                dropGraceTimer?.invalidate()
+                dropGraceTimer = Timer(timeInterval: DragActivationGuard.dropGraceWindow, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.finalizeDragEnd(at: ProcessInfo.processInfo.systemUptime)
+                    }
+                }
+                if let dropGraceTimer {
+                    RunLoop.main.add(dropGraceTimer, forMode: .common)
+                }
+            } else {
+                finalizeDragEnd(at: now)
+            }
+        }
+    }
+
+    func finalizeDragEnd(at time: TimeInterval) {
+        pendingDropEnd = false
+        dropGraceTimer?.invalidate()
+        dropGraceTimer = nil
+
+        let touched = enteredDropInCurrentPress || droppedInCurrentPress
+        if !droppedInCurrentPress {
+            dispatch(.dragEnded)
+        }
+        droppedInCurrentPress = false
+        enteredDropInCurrentPress = false
+
+        if let handBackPID = dragGuard.finishDrag(at: time, touchedTarget: touched), NSApp.isActive {
+            scheduleHandBack(to: handBackPID)
+        }
+        schedulePolicyRestore()
+    }
+
+    func visibleStandardBackgroundWindows() -> [NSWindow] {
+        NSApp.windows.filter { window in
+            window.isVisible
+                && window !== panel
+                && !(window is IslandPanel)
+                && !(window is WeaveWeftPanel)
+                && !window.styleMask.contains(.nonactivatingPanel)
+        }
+    }
+
+    func immediateHandBack(to pid: pid_t) {
+        for window in visibleStandardBackgroundWindows() {
+            window.orderBack(nil)
+        }
+        if let target = NSRunningApplication(processIdentifier: pid) {
+            NSApp.yieldActivation(to: target)
+            _ = target.activate(from: NSRunningApplication.current, options: [])
+        }
+        // Keep a short fallback confirmation in case WindowServer re-activates on the next turn.
+        scheduleHandBack(to: pid)
+    }
+
+    func setPolicyProhibited(_ prohibited: Bool) {
+        guard dragGuard.policyProhibited != prohibited else { return }
+        _ = dragGuard.setPolicyProhibited(prohibited)
+        if !NSApp.setActivationPolicy(prohibited ? .prohibited : .accessory) {
+            _ = dragGuard.setPolicyProhibited(!prohibited)
+        }
+    }
+
+    func schedulePolicyRestore() {
+        guard dragGuard.policyProhibited else { return }
+        let generation = dragGuard.policyGeneration
+        policyRestoreTimer?.invalidate()
+        policyRestoreTimer = Timer(timeInterval: DragActivationGuard.policyRestoreDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.dragGuard.policyGeneration == generation else { return }
+                self.setPolicyProhibited(false)
+            }
+        }
+        if let policyRestoreTimer {
+            RunLoop.main.add(policyRestoreTimer, forMode: .common)
+        }
+    }
+
+    func scheduleHandBack(to pid: pid_t) {
+        handBackTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.05, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handBackTimer = nil
+                guard NSApp.isActive, let target = NSRunningApplication(processIdentifier: pid) else { return }
+                NSApp.yieldActivation(to: target)
+                _ = target.activate(from: NSRunningApplication.current, options: [])
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        handBackTimer = timer
+    }
+
+}

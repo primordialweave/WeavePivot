@@ -113,16 +113,30 @@ public actor SQLiteAssetRepository: AssetRepository {
     }
 
     private final class ConnectionBox: @unchecked Sendable {
-        var pointer: OpaquePointer?
+        private let lock = NSRecursiveLock()
+        private var _pointer: OpaquePointer?
+
+        var pointer: OpaquePointer? {
+            get { lock.withLock { _pointer } }
+            set { lock.withLock { _pointer = newValue } }
+        }
 
         init(pointer: OpaquePointer?) {
-            self.pointer = pointer
+            self._pointer = pointer
+        }
+
+        func withPointer<T>(_ body: (OpaquePointer?) throws -> T) rethrows -> T {
+            try lock.withLock {
+                try body(_pointer)
+            }
         }
 
         func close() {
-            if let pointer {
-                sqlite3_close_v2(pointer)
-                self.pointer = nil
+            lock.withLock {
+                if let ptr = _pointer {
+                    sqlite3_close_v2(ptr)
+                    _pointer = nil
+                }
             }
         }
 
@@ -130,6 +144,11 @@ public actor SQLiteAssetRepository: AssetRepository {
             close()
         }
     }
+
+    private static let compactionQueue = DispatchQueue(
+        label: "com.willxue.pw.weavepivot.sqlite.compaction",
+        qos: .utility
+    )
 
     public static let currentSchemaVersion: Int32 = 5
 
@@ -139,6 +158,8 @@ public actor SQLiteAssetRepository: AssetRepository {
     private var managedPublishesInFlight = 0
     private var blobReconciliation: Task<Int, Error>?
     private var clipboardBlobsPendingRemoval: [UUID: String] = [:]
+    private var isCompacting = false
+    private var compactionWaiters: [CheckedContinuation<Void, Never>] = []
 
     public struct ManagedAssetDraft: Sendable {
         public let asset: WeaveAsset
@@ -856,8 +877,8 @@ public actor SQLiteAssetRepository: AssetRepository {
         return (ids, deleted)
     }
 
-    func compactClipboardHistoryAfterRemoval() throws {
-        if case .persistent = mode { try compactClipboardHistory(on: openHandle()) }
+    func compactClipboardHistoryAfterRemoval() async throws {
+        if case .persistent = mode { try await compactClipboardHistoryAsync() }
     }
 
     private func clipboardHistoryAssets(matching filter: ClipboardHistoryRemoval) throws -> [WeaveAsset] {
@@ -947,7 +968,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         var failure: (any Error)?
         if case .persistent = mode {
             do {
-                try compactClipboardHistory(on: db)
+                try await compactClipboardHistoryAsync()
             } catch {
                 failure = error
             }
@@ -963,9 +984,44 @@ public actor SQLiteAssetRepository: AssetRepository {
         if let failure { throw failure }
     }
 
-    private func compactClipboardHistory(on db: OpaquePointer) throws {
+    /// Runs `VACUUM` + WAL truncation off Swift's cooperative thread pool on a dedicated `.utility`
+    /// serial GCD queue while serializing concurrent compaction attempts and holding `ConnectionBox`'s
+    /// lock so `close()` can never race the C handle (`P2-10`).
+    private func compactClipboardHistoryAsync() async throws {
+        while isCompacting {
+            await withCheckedContinuation { continuation in
+                compactionWaiters.append(continuation)
+            }
+        }
+        isCompacting = true
+        defer {
+            isCompacting = false
+            let waiters = compactionWaiters
+            compactionWaiters.removeAll()
+            for waiter in waiters {
+                waiter.resume()
+            }
+        }
+
+        let box = connection
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            Self.compactionQueue.async {
+                do {
+                    try box.withPointer { db in
+                        guard let db else { throw SQLiteRepositoryError.closed }
+                        try Self.compactClipboardHistoryRaw(on: db)
+                    }
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private nonisolated static func compactClipboardHistoryRaw(on db: OpaquePointer) throws {
         // Rebuild live pages after FTS compaction, then remove older WAL frames.
-        try execute("VACUUM;", on: db)
+        try executeStatic("VACUUM;", on: db)
         var logFrames: Int32 = -1
         var checkpointedFrames: Int32 = -1
         let status = sqlite3_wal_checkpoint_v2(
@@ -983,6 +1039,16 @@ public actor SQLiteAssetRepository: AssetRepository {
                 SQLITE_BUSY,
                 "Incomplete WAL truncation (\(checkpointedFrames)/\(logFrames))"
             )
+        }
+    }
+
+    private nonisolated static func executeStatic(_ sql: String, on db: OpaquePointer) throws {
+        var errmsg: UnsafeMutablePointer<CChar>?
+        let status = sqlite3_exec(db, sql, nil, nil, &errmsg)
+        if status != SQLITE_OK {
+            let msg = errmsg.map { String(cString: $0) } ?? Self.lastErrorMessage(db)
+            sqlite3_free(errmsg)
+            throw SQLiteRepositoryError.executionFailed(status, msg)
         }
     }
 

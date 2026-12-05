@@ -9,6 +9,52 @@ import WeaveKernelCore
 import WeaveServices
 #endif
 
+/// Thread-safe synchronous observer registry preventing the AsyncStream
+/// `onTermination`-before-`Task { registerObserver }` leak race (`P2-8`).
+private final class TaskSnapshotObserverBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuations: [UUID: AsyncStream<[TaskRecord]>.Continuation] = [:]
+
+    func register(id: UUID, continuation: AsyncStream<[TaskRecord]>.Continuation) {
+        lock.withLock {
+            continuations[id] = continuation
+        }
+    }
+
+    func remove(id: UUID) {
+        lock.withLock {
+            _ = continuations.removeValue(forKey: id)
+        }
+    }
+
+    func yield(_ snapshot: [TaskRecord], to id: UUID) {
+        let continuation = lock.withLock { continuations[id] }
+        continuation?.yield(snapshot)
+    }
+
+    func broadcast(_ snapshot: [TaskRecord]) {
+        let snapshotContinuations = lock.withLock { Array(continuations.values) }
+        for continuation in snapshotContinuations {
+            continuation.yield(snapshot)
+        }
+    }
+
+    var count: Int {
+        lock.withLock { continuations.count }
+    }
+
+    func finishAll() {
+        let snapshotContinuations = lock.withLock {
+            let values = Array(continuations.values)
+            continuations.removeAll()
+            return values
+        }
+        for continuation in snapshotContinuations {
+            continuation.finish()
+        }
+    }
+}
+
 /// Pure kernel execution engine managing queued, running, and completed task records.
 public actor TaskEngine: TaskExecuting {
     public typealias TaskWork = @Sendable (UUID, @escaping @Sendable (Double) async -> Void) async throws -> [UUID]
@@ -18,7 +64,7 @@ public actor TaskEngine: TaskExecuting {
     private var recordsByID: [UUID: TaskRecord] = [:]
     private var recordOrder: [UUID] = []
     private var runningHandles: [UUID: Task<Void, Never>] = [:]
-    private var continuations: [UUID: AsyncStream<[TaskRecord]>.Continuation] = [:]
+    private let observerBox = TaskSnapshotObserverBox()
 
     public init() {}
 
@@ -26,9 +72,7 @@ public actor TaskEngine: TaskExecuting {
         for handle in runningHandles.values {
             handle.cancel()
         }
-        for continuation in continuations.values {
-            continuation.finish()
-        }
+        observerBox.finishAll()
     }
 
     /// Submits a metadata-only task record in the queued state and broadcasts updates.
@@ -120,18 +164,24 @@ public actor TaskEngine: TaskExecuting {
     }
 
     /// Returns a live stream of ordered task snapshots starting with the current state.
+    /// Registration happens synchronously before returning so immediate cancellation cannot leak continuations (`P2-8`).
     public nonisolated func snapshots() -> AsyncStream<[TaskRecord]> {
-        AsyncStream { continuation in
+        let box = observerBox
+        return AsyncStream { continuation in
             let observerID = UUID()
-            Task {
-                await self.registerObserver(id: observerID, continuation: continuation)
-            }
+            box.register(id: observerID, continuation: continuation)
             continuation.onTermination = { _ in
-                Task {
-                    await self.removeObserver(id: observerID)
-                }
+                box.remove(id: observerID)
+            }
+            Task {
+                await self.deliverInitialSnapshot(to: observerID)
             }
         }
+    }
+
+    /// Returns the number of currently active snapshot observers (diagnostics & leak tests).
+    public func observerCount() -> Int {
+        observerBox.count
     }
 
     public func currentSnapshots() async -> [TaskRecord] {
@@ -150,13 +200,8 @@ public actor TaskEngine: TaskExecuting {
         await runningHandles[id]?.value
     }
 
-    private func registerObserver(id: UUID, continuation: AsyncStream<[TaskRecord]>.Continuation) {
-        continuations[id] = continuation
-        continuation.yield(orderedRecords())
-    }
-
-    private func removeObserver(id: UUID) {
-        continuations.removeValue(forKey: id)
+    private func deliverInitialSnapshot(to id: UUID) {
+        observerBox.yield(orderedRecords(), to: id)
     }
 
     private func insertRecord(_ record: TaskRecord) {
@@ -237,9 +282,6 @@ public actor TaskEngine: TaskExecuting {
     }
 
     private func broadcast() {
-        let snapshot = orderedRecords()
-        for continuation in continuations.values {
-            continuation.yield(snapshot)
-        }
+        observerBox.broadcast(orderedRecords())
     }
 }

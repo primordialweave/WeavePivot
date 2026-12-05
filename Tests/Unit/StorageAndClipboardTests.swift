@@ -3691,6 +3691,833 @@ final class StorageAndClipboardTests: XCTestCase {
         await repo.close()
     }
 
+    // MARK: - P1 Part 2 (`CLP-P1-05` .. `CLP-P1-08`)
+
+    @MainActor
+    func testPasteStack2SplitEnqueueAndFollowUpKeyPressWithZeroPermissionFallback() async throws {
+        // 1. Pure ClipboardTextSplitter behavior (CRLF, TSV, mixed English/Chinese comma, 128 cap).
+        XCTAssertEqual(
+            ClipboardTextSplitter.split("alpha\r\n\r\nbeta\ngamma\r", delimiter: .newline),
+            ["alpha", "beta", "gamma"]
+        )
+        XCTAssertEqual(
+            ClipboardTextSplitter.split("col1\tcol2\t\tcol3", delimiter: .tab),
+            ["col1", "col2", "col3"]
+        )
+        XCTAssertEqual(
+            ClipboardTextSplitter.split("青玉，玄墨, 暖金 , ", delimiter: .comma),
+            ["青玉", "玄墨", "暖金"]
+        )
+        let manyLines = (1...200).map { "row-\($0)" }.joined(separator: "\n")
+        XCTAssertEqual(ClipboardTextSplitter.split(manyLines, delimiter: .newline).count, ClipboardTextSplitter.maxSplitSegments)
+
+        // 2. Store splitAndEnqueue + Mist Shield block + Paste & Press follow-up key.
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+
+        @MainActor final class TrustFlag { var value = true }
+        let trustFlag = TrustFlag()
+        var pastedTargets: [pid_t] = []
+        var followUpEvents: [(pid_t, PasteQueueAfterKey)] = []
+        let directPaste = DirectPasteService(
+            isTrustedProvider: { trustFlag.value },
+            isFrontmostAppSelfProvider: { false },
+            settleDelayNanoseconds: 0,
+            frontmostPIDProvider: { 5050 },
+            targetedEventPoster: { pid in
+                pastedTargets.append(pid)
+                return true
+            },
+            followUpKeyPoster: { pid, key in
+                followUpEvents.append((pid, key))
+                return true
+            }
+        )
+
+        var settings = UserSettings.defaults
+        settings.clipboardAutoPasteEnabled = true
+        settings.clipboardPasteQueueAfterKey = .tab
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board, frontmostBundleIDProvider: { nil }),
+            settings: settings,
+            directPasteService: directPaste
+        )
+        XCTAssertEqual(store.pasteQueue.afterPasteKey, .tab)
+
+        guard let multiLine = await store.createSnippet(text: "Alice\nBob\nCarol", pinned: false) else {
+            XCTFail("Expected source snippet")
+            return
+        }
+
+        // Mist Shield blocks splitting.
+        store.setMistEnabled(true)
+        let blockedCount = await store.splitAndEnqueue(multiLine, delimiter: .newline)
+        XCTAssertEqual(blockedCount, 0)
+        store.setMistEnabled(false)
+
+        // Split into 3 sequential queue items.
+        let splitCount = await store.splitAndEnqueue(multiLine, delimiter: .newline)
+        XCTAssertEqual(splitCount, 3)
+        XCTAssertTrue(store.pasteQueue.isActive)
+        XCTAssertEqual(store.pasteQueue.count, 3)
+
+        // Pop #1 with Accessibility granted + afterPasteKey == .tab -> posts ⌘V then Tab.
+        let outcome1 = await store.popAndPasteNextFromQueue(yieldFocus: false)
+        XCTAssertEqual(outcome1, .pastedDirectly)
+        XCTAssertEqual(board.string(forType: .string), "Alice")
+        XCTAssertEqual(pastedTargets, [5050])
+        XCTAssertEqual(followUpEvents.count, 1)
+        XCTAssertEqual(followUpEvents[0].1, .tab)
+
+        // Switch follow-up key to .returnKey and pop #2 -> posts ⌘V then Return.
+        store.setPasteQueueAfterKey(.returnKey)
+        let outcome2 = await store.popAndPasteNextFromQueue(yieldFocus: false)
+        XCTAssertEqual(outcome2, .pastedDirectly)
+        XCTAssertEqual(board.string(forType: .string), "Bob")
+        XCTAssertEqual(followUpEvents.count, 2)
+        XCTAssertEqual(followUpEvents[1].1, .returnKey)
+
+        // Revoke Accessibility permission -> pop #3 degrades safely to copy-only with ZERO follow-up key.
+        trustFlag.value = false
+        let outcome3 = await store.popAndPasteNextFromQueue(yieldFocus: false)
+        XCTAssertEqual(outcome3, .fellBackPermissionMissing)
+        XCTAssertEqual(board.string(forType: .string), "Carol")
+        XCTAssertEqual(followUpEvents.count, 2, "Must never post follow-up key when Accessibility is absent")
+        XCTAssertTrue(store.pasteQueue.isEmpty)
+
+        // Backward-compatible UserSettings decoding defaults clipboardPasteQueueAfterKey to .none.
+        let legacyDecoded = try JSONDecoder().decode(UserSettings.self, from: Data("{}".utf8))
+        XCTAssertEqual(legacyDecoded.clipboardPasteQueueAfterKey, .none)
+        await repo.close()
+    }
+
+    @MainActor
+    func testEncryptedWeaveClipBackupRoundTripWrongPasswordTamperSymlinkMistAndSensitiveFilter() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weave-backup-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let sourceRepo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let sourceStore = ClipboardStore(
+            repository: sourceRepo,
+            broker: PasteboardBroker(board: board, frontmostBundleIDProvider: { nil }),
+            settings: UserSettings.defaults
+        )
+
+        guard let workBoard = sourceStore.createPinboard(name: "Deploy Snippets", iconName: "code", materialRaw: "celadonJade") else {
+            XCTFail("Expected pinboard")
+            return
+        }
+        guard let snippet = await sourceStore.createSnippet(text: "deploy --env={{input:Env|prod}}", pinned: true) else {
+            XCTFail("Expected snippet")
+            return
+        }
+        _ = await sourceStore.updateAssetMetadata(snippet, customAlias: "dep", tags: [])
+        _ = await sourceStore.toggleBoardMembership(snippet, boardID: workBoard.id)
+
+        // Add a managed image blob item + an unpinned sensitive token + an external file reference.
+        let pngData = try makeTinyPNGData(width: 12, height: 12)
+        let imgBlobID = UUID()
+        _ = try await sourceRepo.storeManagedBlob(id: imgBlobID, data: pngData, fileExtension: "png")
+        let imageAsset = try await sourceRepo.upsert(WeaveAsset(
+            kind: .image,
+            scopes: [.clipboardHistory],
+            payloadLocation: .managedBlob(blobID: imgBlobID, fileExtension: "png"),
+            plainText: "diagram text",
+            contentFingerprint: "img-backup-fp",
+            isPinned: true,
+            byteCount: Int64(pngData.count)
+        ))
+        _ = try await sourceRepo.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("ghp_1234567890abcdefghijklmnopqrstuvwxyz1234"),
+            plainText: "ghp_1234567890abcdefghijklmnopqrstuvwxyz1234",
+            contentFingerprint: "secret-fp",
+            isPinned: false,
+            byteCount: 44
+        ))
+        _ = try await sourceRepo.upsert(WeaveAsset(
+            kind: .file,
+            scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/Users/example/private.pdf"),
+            contentFingerprint: "ext-file-fp",
+            isPinned: true,
+            byteCount: 1024
+        ))
+        await sourceStore.reload()
+
+        let archiveURL = tempDir.appendingPathComponent("vault.weaveclip")
+
+        // Mist Shield must block export.
+        sourceStore.setMistEnabled(true)
+        do {
+            _ = try await sourceStore.exportEncryptedBackup(to: archiveURL, password: "correct-horse-battery", scope: .allHistory, iterations: 10_000)
+            XCTFail("Expected Mist Shield to block export")
+        } catch let error as ClipboardBackupError {
+            XCTAssertEqual(error, .blockedByMistShield)
+        }
+        sourceStore.setMistEnabled(false)
+
+        // Short password rejected.
+        do {
+            _ = try await sourceStore.exportEncryptedBackup(to: archiveURL, password: "123", scope: .allHistory, iterations: 10_000)
+            XCTFail("Expected weak password error")
+        } catch let error as ClipboardBackupError {
+            XCTAssertEqual(error, .weakPassword)
+        }
+
+        // Valid export succeeds, skipping external file reference.
+        let exportReport = try await sourceStore.exportEncryptedBackup(
+            to: archiveURL,
+            password: "correct-horse-battery",
+            scope: .allHistory,
+            iterations: 10_000
+        )
+        XCTAssertEqual(exportReport.exportedPinboardCount, 1)
+        XCTAssertEqual(exportReport.exportedItemCount, 3) // snippet + image + sensitive text
+        XCTAssertEqual(exportReport.skippedExternalFileCount, 1)
+
+        // Raw archive bytes must not contain plaintext snippet content.
+        let rawBytes = try Data(contentsOf: archiveURL)
+        XCTAssertNil(String(data: rawBytes, encoding: .utf8)?.range(of: "deploy --env="))
+        XCTAssertEqual(rawBytes.prefix(ClipboardBackupService.magicHeader.count), ClipboardBackupService.magicHeader)
+
+        // Wrong password fails GCM authentication.
+        do {
+            _ = try ClipboardBackupService.open(archiveData: rawBytes, password: "wrong-password")
+            XCTFail("Expected wrong password failure")
+        } catch let error as ClipboardBackupError {
+            XCTAssertEqual(error, .authenticationFailed)
+        }
+
+        // Tampering with a single byte (AAD header or ciphertext) fails GCM authentication.
+        var tampered = rawBytes
+        tampered[tampered.count - 5] ^= 0xFF
+        do {
+            _ = try ClipboardBackupService.open(archiveData: tampered, password: "correct-horse-battery")
+            XCTFail("Expected tamper authentication failure")
+        } catch let error as ClipboardBackupError {
+            XCTAssertEqual(error, .authenticationFailed)
+        }
+
+        // Symlink source rejected.
+        let symlinkURL = tempDir.appendingPathComponent("link.weaveclip")
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: archiveURL)
+        let destRepo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let destStore = ClipboardStore(
+            repository: destRepo,
+            broker: PasteboardBroker(board: board, frontmostBundleIDProvider: { nil }),
+            settings: UserSettings.defaults
+        )
+        do {
+            _ = try await destStore.importEncryptedBackup(from: symlinkURL, password: "correct-horse-battery")
+            XCTFail("Expected symlink rejection")
+        } catch let error as ClipboardBackupError {
+            XCTAssertEqual(error, .symlinkRejected)
+        }
+
+        // Pre-seed one duplicate snippet (without board membership) in destination store.
+        _ = try await destRepo.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("deploy --env={{input:Env|prod}}"),
+            plainText: "deploy --env={{input:Env|prod}}",
+            contentFingerprint: snippet.contentFingerprint,
+            isPinned: false,
+            byteCount: snippet.byteCount
+        ))
+
+        // Import into destination store: merges board, skips duplicate (merges boardIDs+pin), filters sensitive token, restores image blob!
+        let importReport = try await destStore.importEncryptedBackup(from: archiveURL, password: "correct-horse-battery")
+        XCTAssertEqual(importReport.mergedPinboardCount, 1)
+        XCTAssertEqual(importReport.importedItemCount, 1) // image restored
+        XCTAssertEqual(importReport.skippedDuplicateCount, 1) // snippet deduplicated & upgraded
+        XCTAssertEqual(importReport.skippedSensitiveCount, 1) // ghp_ secret filtered
+        XCTAssertEqual(destStore.pinboards.first?.id, workBoard.id)
+
+        let destAssets = try await destRepo.query(AssetQuery(scope: .clipboardHistory, limit: 20))
+        let restoredSnippet = destAssets.first(where: { $0.contentFingerprint == snippet.contentFingerprint })
+        XCTAssertEqual(restoredSnippet?.boardIDs, [workBoard.id])
+        XCTAssertEqual(restoredSnippet?.isPinned, true)
+
+        let restoredImage = destAssets.first(where: { $0.contentFingerprint == imageAsset.contentFingerprint })
+        if case .managedBlob(let restoredBlobID, let ext) = restoredImage?.payloadLocation {
+            let restoredBytes = try await destRepo.readManagedBlob(id: restoredBlobID, fileExtension: ext)
+            XCTAssertEqual(restoredBytes, pngData)
+        } else {
+            XCTFail("Expected restored managed image blob")
+        }
+
+        await sourceRepo.close()
+        await destRepo.close()
+    }
+
+    @MainActor
+    func testCaretQuickMenuGeometryFallbackCatalogKeyboardAndMistShield() async throws {
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 949)
+        let panelSize = ClipboardQuickMenuGeometry.defaultPanelSize
+
+        // 1. Quartz top-left caret (y=200 -> AppKit bottom ~730) places panel cleanly below caret.
+        let caretFrame = ClipboardQuickMenuGeometry.resolvedFrame(
+            caretQuartzRect: CGRect(x: 400, y: 200, width: 2, height: 20),
+            pointerAppKitPoint: CGPoint(x: 100, y: 100),
+            screenVisibleFrames: [screen],
+            primaryScreenHeight: 982,
+            panelSize: panelSize
+        )
+        XCTAssertEqual(caretFrame.minX, 400)
+        XCTAssertLessThan(caretFrame.maxY, 982 - 220)
+        XCTAssertGreaterThanOrEqual(caretFrame.minY, screen.minY + ClipboardQuickMenuGeometry.screenMargin)
+
+        // 2. Caret near bottom edge (Quartz y=900 -> AppKit bottom ~62) flips panel ABOVE caret and stays inside screen.
+        let flippedFrame = ClipboardQuickMenuGeometry.resolvedFrame(
+            caretQuartzRect: CGRect(x: 1400, y: 900, width: 2, height: 20),
+            pointerAppKitPoint: CGPoint(x: 100, y: 100),
+            screenVisibleFrames: [screen],
+            primaryScreenHeight: 982,
+            panelSize: panelSize
+        )
+        XCTAssertGreaterThan(flippedFrame.minY, 982 - 900)
+        XCTAssertLessThanOrEqual(flippedFrame.maxX, screen.maxX - ClipboardQuickMenuGeometry.screenMargin)
+
+        // 3. Zero-permission fallback (nil caret) anchors safely near mouse pointer inside screen bounds.
+        XCTAssertNil(ClipboardCaretLocator.currentCaretQuartzRect(isAccessibilityTrusted: { false }))
+        let fallbackFrame = ClipboardQuickMenuGeometry.resolvedFrame(
+            caretQuartzRect: nil,
+            pointerAppKitPoint: CGPoint(x: 20, y: 20),
+            screenVisibleFrames: [screen],
+            primaryScreenHeight: 982,
+            panelSize: panelSize
+        )
+        XCTAssertGreaterThanOrEqual(fallbackFrame.minX, screen.minX + ClipboardQuickMenuGeometry.screenMargin)
+        XCTAssertGreaterThanOrEqual(fallbackFrame.minY, screen.minY + ClipboardQuickMenuGeometry.screenMargin)
+
+        // 4. Host state machine: alias priority, Pinboard Tab cycling, Follow Frontmost App, selection & Mist Shield.
+        let boardWork = ClipboardPinboard(name: "Work", iconName: "code", materialRaw: "celadonJade", sortOrder: 0)
+        let now = Date()
+        let a1 = WeaveAsset(
+            kind: .text, scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("normal xcode log"), plainText: "normal xcode log",
+            contentFingerprint: "qm-1", sourceBundleID: "com.apple.dt.Xcode",
+            createdAt: now, updatedAt: now
+        )
+        let a2 = WeaveAsset(
+            kind: .text, scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("https://example.com/runbook"), plainText: "https://example.com/runbook",
+            contentFingerprint: "qm-2", sourceBundleID: "com.apple.Safari",
+            createdAt: now.addingTimeInterval(-30), updatedAt: now.addingTimeInterval(-30),
+            customAlias: "log", boardIDs: [boardWork.id]
+        )
+
+        let host = ClipboardQuickMenuHost(localize: { $0 })
+        host.install(liveMonitoring: false)
+        host.caretRectProvider = { nil }
+        host.setPinboards([boardWork])
+        host.updateAssets([a1, a2])
+
+        var chosen: (UUID, Bool?)?
+        host.onSelectAsset = { asset, plainOverride, _ in
+            chosen = (asset.id, plainOverride)
+            return .copiedOnly
+        }
+
+        host.reveal(pointerPointOverride: CGPoint(x: 600, y: 600))
+        XCTAssertTrue(host.isVisible)
+        XCTAssertEqual(host.visibleItems.count, 2)
+
+        // Search "log" ranks exact customAlias "log" (a2) above body match (a1).
+        host.searchQuery = "log"
+        XCTAssertEqual(host.visibleItems.map(\.id), [a2.id, a1.id])
+
+        // Cycle pinboard filters to Work board only (a2).
+        host.searchQuery = ""
+        host.cyclePinboard(reverse: false)
+        XCTAssertEqual(host.selectedBoardID, boardWork.id)
+        XCTAssertEqual(host.visibleItems.map(\.id), [a2.id])
+        host.cyclePinboard(reverse: false)
+        XCTAssertNil(host.selectedBoardID)
+
+        // Follow frontmost app narrows to Xcode (a1).
+        host.updateActiveExternalApp(bundleID: "com.apple.dt.Xcode", displayName: "Xcode")
+        host.toggleFollowFrontmostApp()
+        XCTAssertEqual(host.visibleItems.map(\.id), [a1.id])
+
+        // Mist Shield clears board/query and disables per-app filter oracle.
+        host.setMistEnabled(true)
+        XCTAssertEqual(host.visibleItems.count, 2)
+        host.setMistEnabled(false)
+        host.toggleFollowFrontmostApp() // back to all
+
+        // Select row 1 and activate with Shift override -> passes plainTextOverride = true & dismisses.
+        host.moveSelection(delta: 1)
+        XCTAssertEqual(host.selectedIndex, 1)
+        host.activateSelected(plainTextOverride: true)
+        XCTAssertFalse(host.isVisible)
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(chosen?.0, a2.id)
+        XCTAssertEqual(chosen?.1, true)
+        host.shutDown()
+    }
+
+    @MainActor
+    func testFollowFrontmostAppSQLitePushdownAndMistShieldClearing() async throws {
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board, frontmostBundleIDProvider: { nil }),
+            settings: UserSettings.defaults
+        )
+
+        let xcodePayload = ParsedPasteboardPayload(
+            kind: .text, contentType: "public.utf8-plain-text",
+            data: Data("func build() {}".utf8), searchableText: "func build() {}", plainText: "func build() {}",
+            fileExtension: "txt"
+        )
+        let safariPayload = ParsedPasteboardPayload(
+            kind: .link, contentType: "public.url",
+            data: Data("https://apple.com".utf8), searchableText: "https://apple.com", plainText: "https://apple.com",
+            fileExtension: "url"
+        )
+        guard let xcodeAsset = await store.ingest(payload: xcodePayload, sourceBundleID: "com.apple.dt.Xcode"),
+              let safariAsset = await store.ingest(payload: safariPayload, sourceBundleID: "com.apple.Safari") else {
+            XCTFail("Expected ingested assets")
+            return
+        }
+
+        // Ignore own bundle ID when tracking active external app.
+        store.updateActiveExternalApp(bundleID: Bundle.main.bundleIdentifier)
+        XCTAssertNil(store.activeExternalBundleID)
+
+        // Track Xcode -> turn on followFrontmostApp -> SQLite filters to Xcode only.
+        store.updateActiveExternalApp(bundleID: "com.apple.dt.Xcode")
+        store.followFrontmostApp = true
+        await store.reload()
+        XCTAssertEqual(store.effectiveSourceBundleID, "com.apple.dt.Xcode")
+        XCTAssertEqual(store.items.map(\.id), [xcodeAsset.id])
+
+        // Switch external frontmost app to Safari -> dynamically switches filter to Safari.
+        store.updateActiveExternalApp(bundleID: "com.apple.Safari")
+        await store.reload()
+        XCTAssertEqual(store.effectiveSourceBundleID, "com.apple.Safari")
+        XCTAssertEqual(store.items.map(\.id), [safariAsset.id])
+
+        // Enabling Mist Shield clears followFrontmostApp so zero per-app oracle leaks.
+        store.setMistEnabled(true)
+        XCTAssertFalse(store.followFrontmostApp)
+        XCTAssertNil(store.effectiveSourceBundleID)
+        await store.reload()
+        XCTAssertEqual(Set(store.items.map(\.id)), Set([xcodeAsset.id, safariAsset.id]))
+        await repo.close()
+    }
+
+    // MARK: - P2 On-Device Intelligence & Clipboard App Intents (`CLP-P2-01` .. `CLP-P2-03`)
+
+    @MainActor
+    func testOnDeviceNaturalLanguageSearchParsingSQLitePushdownAndMockModelPath() async throws {
+        let sources = [
+            ClipboardSourceAppCandidate(bundleID: "com.apple.Safari", displayName: "Safari"),
+            ClipboardSourceAppCandidate(bundleID: "com.apple.dt.Xcode", displayName: "Xcode"),
+            ClipboardSourceAppCandidate(bundleID: "com.apple.finder", displayName: "Finder")
+        ]
+
+        // 1. Bilingual deterministic natural-language parsing.
+        let zhPlan = ClipboardNaturalLanguageQueryParser.parse("昨天在 Safari 复制的链接", availableSources: sources)
+        XCTAssertEqual(zhPlan.timeWindow, .yesterday)
+        XCTAssertEqual(zhPlan.resolvedSourceBundleID, "com.apple.Safari")
+        XCTAssertEqual(zhPlan.kind, .link)
+        XCTAssertTrue(zhPlan.keywords.isEmpty)
+        XCTAssertFalse(zhPlan.usedOnDeviceModel)
+
+        let enPlan = ClipboardNaturalLanguageQueryParser.parse("today Xcode code crash", availableSources: sources)
+        XCTAssertEqual(enPlan.timeWindow, .today)
+        XCTAssertEqual(enPlan.resolvedSourceBundleID, "com.apple.dt.Xcode")
+        XCTAssertEqual(enPlan.smartGroup, .code)
+        XCTAssertTrue(enPlan.keywords.contains(where: { $0.lowercased() == "crash" }))
+
+        let colorPlan = ClipboardNaturalLanguageQueryParser.parse("本周颜色 celadon", availableSources: sources)
+        XCTAssertEqual(colorPlan.timeWindow, .thisWeek)
+        XCTAssertEqual(colorPlan.smartGroup, .color)
+        XCTAssertTrue(colorPlan.keywords.contains(where: { $0.lowercased() == "celadon" }))
+
+        // 2. End-to-end ClipboardStore `.naturalLanguage` SQLite pushdown + upper date bound (`yesterday`).
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+
+        let now = Date()
+        let startOfToday = Calendar.current.startOfDay(for: now)
+        let yesterdayNoon = startOfToday.addingTimeInterval(-12 * 3600)
+        let lastMonth = startOfToday.addingTimeInterval(-15 * 86_400)
+
+        let yesterdaySafariLink = try await repo.upsert(WeaveAsset(
+            kind: .link,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("https://swift.org/documentation"),
+            plainText: "https://swift.org/documentation",
+            contentFingerprint: "nl-yday-safari",
+            sourceBundleID: "com.apple.Safari",
+            createdAt: yesterdayNoon,
+            updatedAt: yesterdayNoon
+        ))
+        _ = try await repo.upsert(WeaveAsset(
+            kind: .link,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("https://developer.apple.com/today"),
+            plainText: "https://developer.apple.com/today",
+            contentFingerprint: "nl-today-safari",
+            sourceBundleID: "com.apple.Safari",
+            createdAt: now,
+            updatedAt: now
+        ))
+        _ = try await repo.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("func crashReport() { fatalError() }"),
+            plainText: "func crashReport() { fatalError() }",
+            contentFingerprint: "nl-old-xcode",
+            sourceBundleID: "com.apple.dt.Xcode",
+            createdAt: lastMonth,
+            updatedAt: lastMonth
+        ))
+
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board, frontmostBundleIDProvider: { nil }),
+            settings: UserSettings.defaults,
+            intelligenceService: ClipboardOnDeviceIntelligenceService.shared
+        )
+        await store.reload()
+
+        store.searchMode = .naturalLanguage
+        store.searchQuery = "昨天在 Safari 复制的链接"
+        await store.reload()
+
+        XCTAssertEqual(store.activeNLSearchPlan?.timeWindow, .yesterday)
+        XCTAssertEqual(store.activeNLSearchPlan?.resolvedSourceBundleID, "com.apple.Safari")
+        XCTAssertEqual(store.items.map(\.id), [yesterdaySafariLink.id])
+
+        // Mist Shield clears activeNLSearchPlan and blocks semantic filter oracle.
+        store.setMistEnabled(true)
+        XCTAssertNil(store.activeNLSearchPlan)
+
+        // 3. Injected mock FoundationModels provider simulates `.appleIntelligenceReady` path.
+        struct MockOnDeviceLLM: ClipboardIntelligenceProviding {
+            func currentAvailability(userEnabled: Bool) -> ClipboardIntelligenceAvailability {
+                userEnabled ? .appleIntelligenceReady : .deterministicFallback(.disabledByUser)
+            }
+            func parseNaturalLanguageQuery(
+                _ query: String,
+                availableSources: [ClipboardSourceAppCandidate],
+                userEnabled: Bool,
+                mistEnabled: Bool
+            ) async -> ClipboardNLSearchPlan {
+                guard !mistEnabled else { return ClipboardNLSearchPlan() }
+                return ClipboardNLSearchPlan(
+                    kind: .text,
+                    smartGroup: .code,
+                    sourceAppHint: "Xcode",
+                    resolvedSourceBundleID: "com.apple.dt.Xcode",
+                    timeWindow: nil,
+                    keywords: ["crashReport"],
+                    usedOnDeviceModel: userEnabled
+                )
+            }
+            func suggestMetadata(
+                for asset: WeaveAsset,
+                pinboards: [ClipboardPinboard],
+                sensitiveFilter: SensitiveContentFilter,
+                userEnabled: Bool,
+                mistEnabled: Bool
+            ) async -> ClipboardSmartSuggestion? {
+                guard !mistEnabled else { return nil }
+                return ClipboardSmartSuggestion(
+                    suggestedTags: ["swift", "debug"],
+                    suggestedBoardID: pinboards.first?.id,
+                    suggestedBoardName: pinboards.first?.name,
+                    suggestedAlias: "crash-fn",
+                    usedOnDeviceModel: userEnabled
+                )
+            }
+        }
+
+        let mockStore = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board, frontmostBundleIDProvider: { nil }),
+            settings: UserSettings.defaults,
+            intelligenceService: MockOnDeviceLLM()
+        )
+        XCTAssertEqual(mockStore.onDeviceIntelligenceAvailability, .appleIntelligenceReady)
+        mockStore.searchMode = .naturalLanguage
+        mockStore.searchQuery = "that xcode crash function"
+        await mockStore.reload()
+        XCTAssertEqual(mockStore.activeNLSearchPlan?.usedOnDeviceModel, true)
+        XCTAssertEqual(mockStore.items.count, 1)
+        XCTAssertEqual(mockStore.items.first?.contentFingerprint, "nl-old-xcode")
+        await repo.close()
+    }
+
+    @MainActor
+    func testOnDeviceSmartTagAndPinboardSuggestionMistGuardAndSensitiveRedaction() async throws {
+        let codeBoard = ClipboardPinboard(name: "代码片段", iconName: "code", materialRaw: "celadonJade", sortOrder: 0)
+        let linkBoard = ClipboardPinboard(name: "常用链接", iconName: "link", materialRaw: "blueWater", sortOrder: 1)
+        let filter = SensitiveContentFilter(isEnabled: true)
+
+        // 1. Swift code snippet -> suggests code/swift + matches "代码片段" pinboard.
+        let codeAsset = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("struct RenderEngine {\n    func drawFrame() -> Bool { true }\n}"),
+            plainText: "struct RenderEngine {\n    func drawFrame() -> Bool { true }\n}",
+            contentFingerprint: "ai-code-1"
+        )
+        let codeSuggestion = ClipboardDeterministicClassifier.suggest(
+            for: codeAsset,
+            pinboards: [codeBoard, linkBoard],
+            sensitiveFilter: filter
+        )
+        XCTAssertNotNil(codeSuggestion)
+        XCTAssertTrue(codeSuggestion?.suggestedTags.contains("code") == true)
+        XCTAssertTrue(codeSuggestion?.suggestedTags.contains("swift") == true)
+        XCTAssertEqual(codeSuggestion?.suggestedBoardID, codeBoard.id)
+
+        // 2. GitHub link -> suggests link/github/git + alias + matches "常用链接" pinboard.
+        let linkAsset = WeaveAsset(
+            kind: .link,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("https://github.com/apple/swift"),
+            plainText: "https://github.com/apple/swift",
+            contentFingerprint: "ai-link-1"
+        )
+        let linkSuggestion = ClipboardDeterministicClassifier.suggest(
+            for: linkAsset,
+            pinboards: [codeBoard, linkBoard],
+            sensitiveFilter: filter
+        )
+        XCTAssertTrue(linkSuggestion?.suggestedTags.contains("github") == true)
+        XCTAssertEqual(linkSuggestion?.suggestedBoardID, linkBoard.id)
+        XCTAssertEqual(linkSuggestion?.suggestedAlias, "github.com/swift")
+
+        // 3. Sensitive GitHub PAT token must NEVER produce suggestions.
+        let secretAsset = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("ghp_1234567890abcdefghijklmnopqrstuvwxyz1234"),
+            plainText: "ghp_1234567890abcdefghijklmnopqrstuvwxyz1234",
+            contentFingerprint: "ai-secret-1"
+        )
+        XCTAssertNil(ClipboardDeterministicClassifier.suggest(
+            for: secretAsset,
+            pinboards: [codeBoard, linkBoard],
+            sensitiveFilter: filter
+        ))
+
+        // 4. Availability honesty & Store Mist Shield guard.
+        XCTAssertEqual(
+            ClipboardOnDeviceIntelligenceService.shared.currentAvailability(userEnabled: false),
+            .deterministicFallback(.disabledByUser)
+        )
+        let legacyDecoded = try JSONDecoder().decode(UserSettings.self, from: Data("{}".utf8))
+        XCTAssertTrue(legacyDecoded.clipboardOnDeviceIntelligenceEnabled)
+
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var settings = UserSettings.defaults
+        settings.clipboardPinboards = [codeBoard, linkBoard]
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board, frontmostBundleIDProvider: { nil }),
+            settings: settings
+        )
+        let normalResult = await store.requestSmartSuggestion(for: linkAsset)
+        XCTAssertNotNil(normalResult)
+        XCTAssertEqual(store.activeSmartSuggestionAssetID, linkAsset.id)
+
+        store.setMistEnabled(true)
+        XCTAssertNil(store.activeSmartSuggestion)
+        let blockedResult = await store.requestSmartSuggestion(for: linkAsset)
+        XCTAssertNil(blockedResult)
+        await repo.close()
+    }
+
+    @MainActor
+    func testClipboardAppIntentsHonorsPinboardsNaturalLanguageSensitiveFilterAndMistShield() async throws {
+        let controller = ApplicationController(automated: true)
+        let previousController = WeaveAppIntentsBridge.controller
+        WeaveAppIntentsBridge.controller = controller
+        defer {
+            WeaveAppIntentsBridge.controller = previousController
+            controller.clipboardStore.broker.board.releaseGlobally()
+        }
+
+        // Seed a Pinboard, a safe snippet, and a sensitive token directly in repository.
+        guard let workBoard = controller.clipboardStore.createPinboard(name: "Shortcuts Vault", iconName: "bookmark", materialRaw: "celadonJade") else {
+            XCTFail("Expected pinboard")
+            return
+        }
+        let boardEntity = WeavePinboardEntity(id: workBoard.id.uuidString, name: workBoard.name)
+
+        // 1. WeavePinboardEntityQuery lists pinboards when active, hides under Mist Shield.
+        let query = WeavePinboardEntityQuery()
+        let listed = try await query.suggestedEntities()
+        XCTAssertEqual(listed.map(\.id), [workBoard.id.uuidString])
+
+        // 2. SaveClipboardSnippetIntent saves safe snippet & rejects sensitive secrets.
+        let saveSafe = SaveClipboardSnippetIntent(
+            text: "https://example.com/docs?utm_source=x&id=99",
+            alias: "docs-url",
+            pinboard: boardEntity
+        )
+        let saveSafeRes = try await saveSafe.perform()
+        XCTAssertEqual(saveSafeRes.value, true)
+
+        let saveSecret = SaveClipboardSnippetIntent(
+            text: "sk-proj-1234567890abcdefghijklmnopqrstuvwxyz12345678"
+        )
+        let saveSecretRes = try await saveSecret.perform()
+        XCTAssertEqual(saveSecretRes.value, false, "Shortcuts must never persist sensitive secrets")
+
+        // Manually inject a sensitive item as newest row to confirm GetLatest & Search strip it!
+        let future = Date().addingTimeInterval(60)
+        _ = try await controller.clipboardStore.repository.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("ghp_1234567890abcdefghijklmnopqrstuvwxyz1234"),
+            plainText: "ghp_1234567890abcdefghijklmnopqrstuvwxyz1234",
+            contentFingerprint: "intent-secret-top",
+            createdAt: future,
+            updatedAt: future
+        ))
+        await controller.clipboardStore.reload()
+
+        // 3. GetLatestClipboardIntent skips the sensitive top entry and returns the safe snippet.
+        let latest = try await GetLatestClipboardIntent().perform()
+        XCTAssertEqual(latest.value, "https://example.com/docs?utm_source=x&id=99")
+
+        // 4. SearchClipboardHistoryIntent filters by Pinboard & skips sensitive matches.
+        let searched = try await SearchClipboardHistoryIntent(query: "docs", pinboard: boardEntity, limit: 5).perform()
+        XCTAssertEqual(searched.value, ["https://example.com/docs?utm_source=x&id=99"])
+
+        // 5. CleanTrackingURLIntent cleans tracking params 100% offline.
+        let cleaned = try await CleanTrackingURLIntent(urlText: "https://example.com/docs?utm_source=x&id=99&fbclid=abc#sec").perform()
+        XCTAssertEqual(cleaned.value, "https://example.com/docs?id=99#sec")
+
+        // 6. Mist Shield hard-blocks all clipboard intents & entity queries.
+        controller.setMistEnabled(true)
+        let mistBoards = try await query.suggestedEntities()
+        XCTAssertTrue(mistBoards.isEmpty)
+        let mistLatest = try await GetLatestClipboardIntent().perform()
+        XCTAssertEqual(mistLatest.value, "")
+        let mistSearch = try await SearchClipboardHistoryIntent(query: "docs").perform()
+        XCTAssertEqual(mistSearch.value, [])
+        let mistSave = try await SaveClipboardSnippetIntent(text: "blocked under mist").perform()
+        XCTAssertEqual(mistSave.value, false)
+    }
+
+    @MainActor
+    func testMultiFileBundleRealThumbnailsMistShieldAndCacheEviction() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("WeavePivot-BundleThumb-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let cacheDir = root.appendingPathComponent("ThumbCache", isDirectory: true)
+        try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let posterURL = root.appendingPathComponent("poster.png")
+        try makeTinyPNGData(width: 96, height: 64).write(to: posterURL, options: .atomic)
+
+        let pdfURL = root.appendingPathComponent("brief.pdf")
+        try makeTinyPDFData().write(to: pdfURL, options: .atomic)
+
+        let zipURL = root.appendingPathComponent("release.zip")
+        try Data("PK\u{05}\u{06}".utf8).write(to: zipURL, options: .atomic)
+
+        XCTAssertTrue(ThumbnailService.supportsFilePathThumbnail(posterURL.path))
+        XCTAssertTrue(ThumbnailService.supportsFilePathThumbnail(pdfURL.path))
+        XCTAssertFalse(ThumbnailService.supportsFilePathThumbnail(zipURL.path))
+        XCTAssertFalse(ThumbnailService.supportsFilePathThumbnail("relative/path.png"))
+
+        // Even when the first file in a bundle is `.zip`, supportsThumbnail returns true because
+        // subsequent bundled files are previewable.
+        let mixedBundle = WeaveAsset(
+            kind: .file,
+            scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: zipURL.path),
+            contentFingerprint: "bundle-mixed-thumbs",
+            bundledFilePaths: [zipURL.path, posterURL.path, pdfURL.path]
+        )
+        XCTAssertTrue(ThumbnailService.supportsThumbnail(for: mixedBundle))
+
+        let thumbService = ThumbnailService(mode: .persistent(cacheDirectory: cacheDir), maxEntries: 32)
+        let posterThumb = await thumbService.thumbnailData(forFilePath: posterURL.path, maxPixelSize: 240)
+        let pdfThumb = await thumbService.thumbnailData(forFilePath: pdfURL.path, maxPixelSize: 240)
+        let zipThumb = await thumbService.thumbnailData(forFilePath: zipURL.path, maxPixelSize: 240)
+
+        XCTAssertNotNil(posterThumb)
+        XCTAssertNotNil(pdfThumb)
+        XCTAssertNil(zipThumb)
+        let cachedCount = await thumbService.cachedCount()
+        XCTAssertEqual(cachedCount, 2)
+
+        // Per-file bundle thumbnails stay in-memory only so transient sub-files never orphan disk PNGs.
+        let diskEntries = (try? FileManager.default.contentsOfDirectory(atPath: cacheDir.path)) ?? []
+        XCTAssertTrue(diskEntries.isEmpty, "Per-file bundle thumbnails should stay in-memory LRU only")
+
+        // Deleting the bundle evicts its sub-file thumbnails from memory cache immediately.
+        await thumbService.removeThumbnails(for: [mixedBundle])
+        let countAfterEvict = await thumbService.cachedCount()
+        XCTAssertEqual(countAfterEvict, 0)
+
+        // ClipboardStore.ensureBundleThumbnails respects Mist Shield strictly, then loads when unmasked.
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let namedBoard = NSPasteboard(name: NSPasteboard.Name("com.willxue.pw.weavepivot.test.bundlethumb.\(UUID().uuidString)"))
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: namedBoard),
+            thumbnailService: thumbService
+        )
+        store.setMistEnabled(true)
+        store.ensureBundleThumbnails(for: mixedBundle, limit: 3)
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertTrue(store.filePathThumbnails.isEmpty, "Mist Shield must block all bundle thumbnail decoding")
+
+        store.setMistEnabled(false)
+        store.ensureBundleThumbnails(for: mixedBundle, limit: 3)
+        for _ in 0..<40 {
+            if store.filePathThumbnails[posterURL.path] != nil && store.filePathThumbnails[pdfURL.path] != nil {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertNotNil(store.filePathThumbnails[posterURL.path])
+        XCTAssertNotNil(store.filePathThumbnails[pdfURL.path])
+        XCTAssertNil(store.filePathThumbnails[zipURL.path])
+    }
+
+    private func makeTinyPDFData() throws -> Data {
+        let data = NSMutableData()
+        var mediaBox = CGRect(x: 0, y: 0, width: 200, height: 260)
+        guard let consumer = CGDataConsumer(data: data as CFMutableData),
+              let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            throw XCTSkip("Unable to create PDF context")
+        }
+        ctx.beginPDFPage(nil)
+        ctx.setFillColor(CGColor(red: 0.96, green: 0.95, blue: 0.92, alpha: 1))
+        ctx.fill(mediaBox)
+        ctx.setFillColor(CGColor(red: 0.14, green: 0.48, blue: 0.38, alpha: 1))
+        ctx.fill(CGRect(x: 20, y: 200, width: 160, height: 32))
+        ctx.endPDFPage()
+        ctx.closePDF()
+        return data as Data
+    }
+
     private func makeTinyPNGData(width: Int, height: Int) throws -> Data {
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(

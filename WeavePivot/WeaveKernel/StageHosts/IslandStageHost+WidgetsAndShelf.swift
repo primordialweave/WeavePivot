@@ -1,0 +1,621 @@
+import AppKit
+import Observation
+import SwiftUI
+
+/// Lightweight recent item rendered inside the expanded Weave Island Shelf compartment.
+
+@MainActor
+extension IslandStageHost {
+    func descriptor(forWidgetID id: String) -> IslandWidgetDescriptor? {
+        registeredIslandWidgets.first { $0.id == id }
+    }
+
+    func setShelfKindFilter(_ filter: IslandShelfKindFilter) {
+        guard shelfKindFilter != filter else { return }
+        shelfKindFilter = filter
+        if context.state == .expanded && context.activePluginCompartmentID == nil && context.activeCompartment == .shelf && queryText.isEmpty {
+            recomputeLayout(
+                for: activeScreen(),
+                animation: IslandMotion.compartmentSwitch(
+                    reduceMotion: reduceMotion,
+                    rhythm: appearance.motionRhythm,
+                    style: islandPreferences.motionStyle
+                )
+            )
+        }
+    }
+
+    func updateRegisteredIslandWidgets(_ descriptors: [IslandWidgetDescriptor]) {
+        guard registeredIslandWidgets != descriptors else { return }
+        registeredIslandWidgets = descriptors
+        let validIDs = Set(descriptors.map(\.id))
+        islandWidgetSnapshots = islandWidgetSnapshots.filter { key, _ in
+            validIDs.contains(where: { key.hasPrefix($0 + "::") })
+        }
+        if let activeID = context.activePluginCompartmentID,
+           !activePluginCompartmentDescriptors.contains(where: { $0.id == activeID }) {
+            context.activePluginCompartmentID = nil
+        }
+        if context.state == .expanded {
+            recomputeLayout(
+                for: activeScreen(),
+                animation: IslandMotion.compartmentSwitch(
+                    reduceMotion: reduceMotion,
+                    rhythm: appearance.motionRhythm,
+                    style: islandPreferences.motionStyle
+                )
+            )
+            refreshActiveIslandWidgetSnapshots()
+        }
+    }
+
+    func snapshotKey(widgetID: String, isCompartment: Bool) -> String {
+        "\(widgetID)::\(isCompartment ? "compartment" : "hub")"
+    }
+
+    func widgetSnapshot(widgetID: String, isCompartment: Bool) -> JadeDeclarativeViewSnapshot? {
+        islandWidgetSnapshots[snapshotKey(widgetID: widgetID, isCompartment: isCompartment)]
+    }
+
+    func refreshActiveIslandWidgetSnapshots() {
+        Task { @MainActor [weak self] in
+            await self?.refreshActiveIslandWidgetSnapshotsNow()
+        }
+    }
+
+    func refreshActiveIslandWidgetSnapshotsNow() async {
+        guard let renderer = onRenderIslandWidget else { return }
+        if let activePluginID = context.activePluginCompartmentID,
+           let desc = descriptor(forWidgetID: activePluginID) {
+            let key = snapshotKey(widgetID: desc.id, isCompartment: true)
+            let size = islandPreferences.widgetPlacements.first(where: { $0.widgetID == desc.id })?.size ?? desc.defaultSize
+            if let snapshot = await renderer(desc.pluginID, desc.id, size, true) {
+                islandWidgetSnapshots[key] = snapshot
+            }
+            return
+        }
+        if context.activeCompartment == .hub {
+            for placement in activeHubWidgets {
+                let key = snapshotKey(widgetID: placement.widgetID, isCompartment: false)
+                if let snapshot = await renderer(placement.pluginID, placement.widgetID, placement.size, false) {
+                    islandWidgetSnapshots[key] = snapshot
+                }
+            }
+        }
+    }
+
+    func refreshIslandLiveWings() {
+        liveWingRefreshTask?.cancel()
+        liveWingRefreshTask = Task { @MainActor [weak self] in
+            await self?.refreshIslandLiveWingsNow()
+        }
+    }
+
+    /// Event-driven dormant live-wing & satellite status refresh (`ADR-025` Step 3, zero background timers).
+    func refreshIslandLiveWingsNow() async {
+        liveWingRefreshGeneration &+= 1
+        let generation = liveWingRefreshGeneration
+        let previousLive = hasLiveDormantWings
+        let previousWing = activeWidgetLiveWing
+        guard !mistEnabled,
+              islandPreferences.showsDormantLiveWings,
+              let fetcher = onFetchIslandLiveWingSnapshots else {
+            activeWidgetLiveWing = nil
+            if (previousLive != hasLiveDormantWings || previousWing != nil) && context.state == .dormant {
+                recomputeLayout(for: activeScreen(), animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion))
+            } else {
+                syncSatelliteHitRect()
+            }
+            return
+        }
+
+        let enabledWidgetIDs = Set(
+            islandPreferences.widgetPlacements
+                .filter { $0.enabled && ($0.showInHub || $0.showAsCompartment) }
+                .map(\.widgetID)
+        )
+        let snapshots = await fetcher()
+        // Drop stale or Mist-superseded results if another refresh or Mist Shield activation happened during await (`P1-10`).
+        guard !Task.isCancelled,
+              generation == liveWingRefreshGeneration,
+              !mistEnabled,
+              islandPreferences.showsDormantLiveWings else {
+            return
+        }
+        let winner = snapshots
+            .filter { enabledWidgetIDs.contains($0.widgetID) }
+            .sorted { lhs, rhs in
+                if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
+                return lhs.widgetID < rhs.widgetID
+            }
+            .first
+
+        activeWidgetLiveWing = winner
+        if (previousLive != hasLiveDormantWings || previousWing != winner) && context.state == .dormant {
+            recomputeLayout(for: activeScreen(), animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion))
+        } else {
+            syncSatelliteHitRect()
+        }
+    }
+
+    func dispatchIslandWidgetAction(
+        _ event: JadeDeclarativeActionEvent,
+        widgetID: String,
+        size: IslandWidgetSize,
+        isCompartment: Bool
+    ) {
+        guard let handler = onHandleIslandWidgetAction else { return }
+        let key = snapshotKey(widgetID: widgetID, isCompartment: isCompartment)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let updated = await handler(event, widgetID, size, isCompartment) {
+                self.islandWidgetSnapshots[key] = updated
+            }
+            await self.refreshIslandLiveWingsNow()
+        }
+    }
+
+    func selectCompartment(_ compartment: IslandCompartment) {
+        let target = availableCompartments.contains(compartment) ? compartment : islandPreferences.defaultCompartment
+        guard context.activePluginCompartmentID != nil || context.activeCompartment != target || context.state != .expanded else { return }
+        if !queryText.isEmpty {
+            queryText = ""
+            searchHits = []
+            searchSelection = 0
+        }
+        dispatch(.compartmentSelected(target))
+        if target == .hub {
+            refreshActiveIslandWidgetSnapshots()
+        }
+    }
+
+    func selectPluginCompartment(_ widgetID: String) {
+        let plugins = activePluginCompartmentDescriptors
+        guard let targetIdx = plugins.firstIndex(where: { $0.id == widgetID }) else { return }
+        guard context.activePluginCompartmentID != widgetID || context.state != .expanded else { return }
+        let direction: Int = {
+            if let currentID = context.activePluginCompartmentID,
+               let currentIdx = plugins.firstIndex(where: { $0.id == currentID }) {
+                return targetIdx >= currentIdx ? 1 : -1
+            }
+            return 1
+        }()
+        if !queryText.isEmpty {
+            queryText = ""
+            searchHits = []
+            searchSelection = 0
+        }
+        dispatch(.pluginCompartmentSelected(widgetID: widgetID, direction: direction))
+        refreshActiveIslandWidgetSnapshots()
+    }
+
+    func stepCompartment(delta: Int) {
+        guard context.state == .expanded else { return }
+        enum TabSlot: Equatable {
+            case builtIn(IslandCompartment)
+            case plugin(String)
+        }
+        let allTabs: [TabSlot] = availableCompartments.map { .builtIn($0) }
+            + activePluginCompartmentDescriptors.map { .plugin($0.id) }
+        let current: TabSlot = if let activePluginID = context.activePluginCompartmentID {
+            .plugin(activePluginID)
+        } else {
+            .builtIn(context.activeCompartment)
+        }
+        guard let currentIndex = allTabs.firstIndex(of: current) else { return }
+        let nextIndex = min(max(currentIndex + delta, 0), allTabs.count - 1)
+        guard nextIndex != currentIndex else { return }
+        performHaptic(.alignment)
+        switch allTabs[nextIndex] {
+        case .builtIn(let compartment):
+            selectCompartment(compartment)
+        case .plugin(let widgetID):
+            selectPluginCompartment(widgetID)
+        }
+    }
+
+    func collapseForExternalStage() {
+        guard context.state != .dormant else { return }
+        dispatch(.escapePressed)
+    }
+
+    func beginOutboundShelfDrag() {
+        isOutboundDragActive = true
+        shakeDetector.reset()
+        dismissFloatingPouch()
+        removeClickOutsideMonitor()
+        // Release keyboard focus without ordering out the panel so the drag session stays alive.
+        panel?.holdsKey = false
+    }
+
+    func endOutboundShelfDrag() {
+        isOutboundDragActive = false
+        _ = dragDetector.sessionEnded()
+        let pointer = NSEvent.mouseLocation
+        latestPointerLocation = pointer
+        if context.state == .expanded && !layout.containsInteractivePoint(pointer) {
+            dispatch(.outsideClicked)
+        } else {
+            syncPanelWindowState(previousHoldsKey: context.holdsKey)
+        }
+    }
+
+    func makeDraggingItem(for item: IslandShelfItem, in sourceView: NSView) -> NSDraggingItem? {
+        let pasteboardItem = NSPasteboardItem()
+        if let filePath = item.filePath, !filePath.isEmpty, FileManager.default.fileExists(atPath: filePath) {
+            let fileURL = URL(fileURLWithPath: filePath)
+            pasteboardItem.setString(fileURL.absoluteString, forType: .fileURL)
+        } else if item.kind == .image, let thumb = shelfThumbnails[item.id] {
+            if let tiff = thumb.tiffRepresentation {
+                pasteboardItem.setData(tiff, forType: .tiff)
+                if let rep = NSBitmapImageRep(data: tiff),
+                   let png = rep.representation(using: .png, properties: [:]) {
+                    pasteboardItem.setData(png, forType: .png)
+                }
+            } else {
+                pasteboardItem.setString(item.title, forType: .string)
+            }
+        } else if let preview = item.previewText, !preview.isEmpty {
+            pasteboardItem.setString(preview, forType: .string)
+            if item.kind == .link, let url = URL(string: preview.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                pasteboardItem.setString(url.absoluteString, forType: .URL)
+            }
+        } else {
+            pasteboardItem.setString(item.title, forType: .string)
+        }
+
+        let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
+        let image: NSImage
+        if let thumb = shelfThumbnails[item.id], !mistEnabled {
+            image = thumb
+        } else {
+            let snapshot = NSImage(size: NSSize(width: 96, height: 48))
+            snapshot.lockFocus()
+            NSColor(calibratedRed: 0.05, green: 0.14, blue: 0.11, alpha: 0.92).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 96, height: 48), xRadius: 10, yRadius: 10).fill()
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                .foregroundColor: NSColor.white
+            ]
+            let label = mistEnabled ? MistShieldMask.fixedPlaceholder : item.title
+            (label as NSString).draw(in: NSRect(x: 8, y: 15, width: 80, height: 18), withAttributes: attrs)
+            snapshot.unlockFocus()
+            image = snapshot
+        }
+        let frame = NSRect(x: 0, y: 0, width: min(sourceView.bounds.width, 120), height: min(sourceView.bounds.height, 64))
+        draggingItem.setDraggingFrame(frame, contents: image)
+        return draggingItem
+    }
+
+    func updateTasks(_ models: [TaskProgressDisplayModel]) {
+        let previousLive = hasLiveDormantWings
+        let previousCount = activeTaskModels.count
+        activeTaskModels = models
+        context.activeTasks = models.filter { !$0.state.isTerminal }.count
+        if previousLive != hasLiveDormantWings && context.state == .dormant {
+            recomputeLayout(for: activeScreen(), animation: IslandMotion.peek(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm))
+        } else if previousCount != models.count && context.state == .expanded && context.activeCompartment == .activity && queryText.isEmpty {
+            recomputeLayout(for: activeScreen(), animation: IslandMotion.compartmentSwitch(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm))
+        } else {
+            syncSatelliteHitRect()
+        }
+    }
+
+    func updatePasteQueue(active: Bool, count: Int, mode: PasteQueueMode) {
+        let previousLive = hasLiveDormantWings
+        pasteQueueActive = active
+        pasteQueueCount = max(0, count)
+        pasteQueueMode = mode
+        if previousLive != hasLiveDormantWings && context.state == .dormant {
+            recomputeLayout(for: activeScreen(), animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion))
+        } else {
+            syncSatelliteHitRect()
+        }
+    }
+
+    func cancelTask(id: UUID) {
+        Task { @MainActor [weak self] in
+            await self?.onCancelTask?(id)
+        }
+    }
+
+    func togglePasteQueue() {
+        onTogglePasteQueueRequested?()
+    }
+
+    func clearPasteQueue() {
+        onClearPasteQueueRequested?()
+    }
+
+    func popPasteQueueNext() {
+        triggerShortcut(.pasteQueueNext)
+    }
+
+    func togglePinShelfItem(_ item: IslandShelfItem) {
+        guard let uuid = item.assetUUID else { return }
+        Task { @MainActor [weak self] in
+            await self?.onShelfTogglePin?(uuid, item.assetScope)
+        }
+    }
+
+    func removeShelfItem(_ item: IslandShelfItem) {
+        guard let uuid = item.assetUUID else { return }
+        Task { @MainActor [weak self] in
+            await self?.onShelfRemove?(uuid, item.assetScope)
+        }
+    }
+
+    func promoteShelfItemToDesk(_ item: IslandShelfItem) {
+        guard let uuid = item.assetUUID else { return }
+        Task { @MainActor [weak self] in
+            await self?.onShelfPromoteToDesk?(uuid, item.assetScope)
+        }
+    }
+
+    func quickLookShelfItem(_ item: IslandShelfItem) {
+        guard let uuid = item.assetUUID else { return }
+        Task { @MainActor [weak self] in
+            await self?.onShelfQuickLook?(uuid, item.assetScope)
+        }
+    }
+
+    func copyLatestResult() {
+        guard let uuid = latestResultPreview?.assetUUID else { return }
+        Task { @MainActor [weak self] in
+            await self?.onShelfCopy?(uuid, .deskResident)
+        }
+    }
+
+    func togglePinLatestResult() {
+        guard let preview = latestResultPreview, let uuid = preview.assetUUID else { return }
+        latestResultPreview = IslandResultPreview(
+            assetUUID: preview.assetUUID,
+            kind: preview.kind,
+            summary: preview.summary,
+            isPinned: !preview.isPinned,
+            destination: preview.destination
+        )
+        Task { @MainActor [weak self] in
+            await self?.onShelfTogglePin?(uuid, .deskResident)
+        }
+    }
+
+    func setMistEnabled(_ enabled: Bool) {
+        guard mistEnabled != enabled else { return }
+        let previousLive = hasLiveDormantWings
+        mistEnabled = enabled
+        if enabled && !queryText.isEmpty {
+            queryText = ""
+            searchHits = []
+            searchSelection = 0
+        }
+        refreshSearchHits()
+        if enabled {
+            liveWingRefreshGeneration &+= 1
+            liveWingRefreshTask?.cancel()
+            liveWingRefreshTask = nil
+            activeWidgetLiveWing = nil
+        }
+        if previousLive != hasLiveDormantWings && context.state == .dormant {
+            recomputeLayout(for: activeScreen(), animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion))
+        } else {
+            syncSatelliteHitRect()
+        }
+        if !enabled {
+            refreshIslandLiveWings()
+        }
+    }
+
+    /// Synchronizes active task badge count orthogonally without forcing dormant/awake expansion (SIG-07).
+    func setActiveTaskCount(_ count: Int) {
+        let previousLive = hasLiveDormantWings
+        context.activeTasks = max(0, count)
+        if previousLive != hasLiveDormantWings && context.state == .dormant {
+            recomputeLayout(for: activeScreen(), animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion))
+        } else {
+            syncSatelliteHitRect()
+        }
+    }
+
+    func moveSearchSelection(delta: Int) {
+        searchSession.moveSelection(delta: delta, hitCount: searchHits.count)
+        searchSelection = searchSession.selectedIndex
+    }
+
+    func submitCurrentSearchSelection() {
+        guard !searchHits.isEmpty else { return }
+        let hit = searchHits[min(searchSelection, searchHits.count - 1)]
+        executeSearchHit(hit)
+    }
+
+    /// Deliberate user collect / screenshot arrival (`SIG-02`). Never called for passive clipboard writes.
+    func triggerDeliberateCollect(
+        summary: String,
+        sourcePoint: CGPoint?,
+        sourceScreenID: UInt32?,
+        assetUUID: UUID? = nil,
+        kind: AssetKind = .file,
+        thumbnail: NSImage? = nil,
+        isPinned: Bool = false,
+        destination: IslandDropZone = .desk
+    ) {
+        latestResultPreview = IslandResultPreview(
+            assetUUID: assetUUID,
+            kind: kind,
+            summary: summary,
+            isPinned: isPinned,
+            destination: destination
+        )
+        latestResultThumbnail = thumbnail
+        if let sourcePoint, islandPreferences.returnFlightEnabled {
+            let screenFrame = layout.screenFrame
+            let targetPoint = CGPoint(x: layout.islandScreenRect.midX, y: layout.islandScreenRect.minY + 4)
+            let optics = IslandAccentOptics.resolve(for: accentMaterial)
+            flightController.present(
+                from: sourcePoint,
+                to: targetPoint,
+                screenFrame: screenFrame,
+                sourceScreenID: sourceScreenID,
+                islandScreenID: currentDisplayID,
+                reduceMotion: reduceMotion,
+                thumbnail: mistEnabled ? nil : thumbnail,
+                kind: kind,
+                accentColor: optics.body,
+                accentHighlight: optics.crown,
+                onNearArrival: { [weak self] in
+                    self?.triggerSwallowReceptiveDip()
+                },
+                onArrived: { [weak self] in
+                    self?.triggerSwallowSettle()
+                }
+            )
+        }
+        if islandPreferences.sneakPeekStyle == .off {
+            triggerGoldRimPulse()
+            if islandPreferences.jadeRippleEnabled && JadeRippleSpec.isEnabled(reduceMotion: reduceMotion) {
+                motion.rippleToken &+= 1
+            }
+            performHaptic(.confirmation)
+            return
+        }
+        dispatch(.deliberateCollect(summary: summary))
+        if islandPreferences.sneakPeekStyle == .inlineWings && context.state == .result {
+            context.resultPresentation = .inlineWings
+            recomputeLayout(for: activeScreen(), animation: IslandMotion.peek(
+                reduceMotion: reduceMotion,
+                rhythm: appearance.motionRhythm,
+                style: islandPreferences.motionStyle
+            ))
+        }
+    }
+
+    func submitWingClaim(_ claim: IslandWingClaim) {
+        wingArbitrator.submit(claim)
+        wingResult = wingArbitrator.resolve(at: ProcessInfo.processInfo.systemUptime)
+    }
+
+    func withdrawWingClaim(id: String) {
+        wingArbitrator.withdraw(id: id)
+        wingResult = wingArbitrator.resolve(at: ProcessInfo.processInfo.systemUptime)
+    }
+
+    func withdrawWingClaims(forPluginID pluginID: String) {
+        wingArbitrator.withdrawAll(forPluginID: pluginID)
+        wingResult = wingArbitrator.resolve(at: ProcessInfo.processInfo.systemUptime)
+    }
+
+    func registerSearchItems(_ pluginItems: [IslandSearchItem]) {
+        let baseCommands = searchCatalog.filter { $0.group == .command }
+        searchCatalog = baseCommands + pluginItems
+        refreshSearchHits()
+    }
+
+    /// Registers dynamic plugin commands (e.g. V0.3 custom workflows) into `SIG-03` search catalog.
+    func registerPluginCommands(_ commands: [IslandSearchItem]) {
+        pluginCommandItems = commands
+        rebuildCommandSearchCatalog()
+        refreshSearchHits()
+    }
+
+    func updateShelf(
+        items: [IslandShelfItem],
+        thumbnails: [String: NSImage],
+        sourceIcons: [String: NSImage] = [:],
+        clipboardCount: Int,
+        deskCount: Int
+    ) {
+        let wasEmpty = recentShelfItems.isEmpty
+        let previousThumbKeys = Set(shelfThumbnails.keys)
+        recentShelfItems = Array(items.prefix(16))
+        shelfThumbnails = thumbnails
+        if Set(thumbnails.keys) != previousThumbKeys || !thumbnails.isEmpty {
+            shelfThumbnailRevision &+= 1
+        }
+        shelfSourceIcons = sourceIcons
+        clipboardTotalCount = max(0, clipboardCount)
+        deskTotalCount = max(0, deskCount)
+        if wasEmpty != recentShelfItems.isEmpty && context.state == .expanded && queryText.isEmpty
+            && context.activePluginCompartmentID == nil && context.activeCompartment == .shelf {
+            recomputeLayout(for: activeScreen(), animation: IslandMotion.compartmentSwitch(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm))
+        }
+    }
+
+    func updatePinnedDropFlows(_ slots: [IslandDropFlowSlot]) {
+        let capped = Array(slots.prefix(3))
+        guard pinnedDropFlows != capped else { return }
+        pinnedDropFlows = capped
+        if context.state == .awake && context.isDragMagnetActive {
+            recomputeLayout(for: activeScreen(), animation: nil)
+        }
+    }
+
+    func requestPasteToDesk() {
+        onPasteToDeskRequested()
+    }
+
+    func selectShelfItem(_ item: IslandShelfItem) {
+        onShelfItemClicked(item)
+    }
+
+    func transitionAnimation(
+        from previous: IslandDisplayState,
+        to next: IslandDisplayState,
+        isSameStateResize: Bool = false
+    ) -> Animation? {
+        let style = islandPreferences.motionStyle
+        if previous == next {
+            return isSameStateResize
+                ? IslandMotion.compartmentSwitch(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm, style: style)
+                : nil
+        }
+        switch next {
+        case .dormant:
+            return IslandMotion.collapse(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm, style: style)
+        case .awake, .result:
+            return IslandMotion.peek(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm, style: style)
+        case .compact, .error:
+            return IslandMotion.expand(isFullExpand: false, reduceMotion: reduceMotion, rhythm: appearance.motionRhythm, style: style)
+        case .expanded:
+            return IslandMotion.expand(isFullExpand: true, reduceMotion: reduceMotion, rhythm: appearance.motionRhythm, style: style)
+        }
+    }
+
+    func expandedContentMetrics(for targetContext: IslandContext) -> IslandExpandedContentMetrics {
+        if !queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .search(hitCount: searchHits.count)
+        }
+        if let activePluginID = targetContext.activePluginCompartmentID,
+           let desc = descriptor(forWidgetID: activePluginID) {
+            return .plugin(
+                preferredWidth: CGFloat(desc.preferredCompartmentWidth),
+                preferredHeight: CGFloat(desc.preferredCompartmentHeight)
+            )
+        }
+        switch targetContext.activeCompartment {
+        case .hub:
+            return .hubBento(hubBentoSolution)
+        case .shelf:
+            return .shelf(itemCount: filteredDeskShelfItems.count, hasFilterBar: !recentShelfItems.isEmpty)
+        case .activity:
+            return .activity(taskCount: activeTaskModels.count, hasActiveQueue: pasteQueueActive)
+        }
+    }
+
+    func executeSearchHit(_ hit: IslandSearchHit) {
+        switch hit.id {
+        case "cmd.openHub":
+            openHubFromIsland()
+        case "cmd.openSettings":
+            openSettingsFromIsland()
+        case "cmd.toggleMist":
+            let next = !mistEnabled
+            setMistEnabled(next)
+            onToggleMistRequested(next)
+        default:
+            // Hand keyboard focus back before the selected action can copy or paste.
+            dispatch(.outsideClicked)
+            onSearchHitExecuted(hit)
+        }
+    }
+
+}

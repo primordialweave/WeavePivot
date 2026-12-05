@@ -48,6 +48,7 @@ final class GlobalShortcutTests: XCTestCase {
         XCTAssertEqual(GlobalShortcutAction.toggleIsland.defaultCombination.displayString, "⌥Space")
         XCTAssertEqual(GlobalShortcutAction.toggleIsland.suggestedAlternative?.displayString, "⇧⌘I")
         XCTAssertEqual(GlobalShortcutAction.showClipboard.defaultCombination.displayString, "⇧⌘V")
+        XCTAssertEqual(GlobalShortcutAction.clipboardQuickMenu.defaultCombination.displayString, "⌥⇧V")
         XCTAssertEqual(GlobalShortcutAction.pasteQueueNext.defaultCombination.displayString, "⌃⇧V")
         XCTAssertEqual(GlobalShortcutAction.captureRegion.defaultCombination.displayString, "⇧⌘6")
         XCTAssertEqual(GlobalShortcutAction.openHub.defaultCombination.displayString, "⇧⌘D")

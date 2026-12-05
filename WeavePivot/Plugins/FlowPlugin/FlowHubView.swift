@@ -1920,11 +1920,24 @@ public struct FlowHubView: View {
     // MARK: - Drag/Drop, Import/Export & File Dialogs
 
     private func handleInputDrop(providers: [NSItemProvider]) -> Bool {
+        final class FlowDropBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var urls: [URL] = []
+            private var texts: [String] = []
+            func appendURL(_ url: URL) { lock.withLock { urls.append(url) } }
+            func appendText(_ text: String) { lock.withLock { texts.append(text) } }
+            func snapshot() -> ([URL], [String]) { lock.withLock { (urls, texts) } }
+        }
         var accepted = false
+        let group = DispatchGroup()
+        let dropBox = FlowDropBox()
+
         for provider in providers {
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                 accepted = true
+                group.enter()
                 provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    defer { group.leave() }
                     let url: URL?
                     if let data = item as? Data {
                         url = URL(dataRepresentation: data, relativeTo: nil)
@@ -1935,16 +1948,30 @@ public struct FlowHubView: View {
                     } else {
                         url = nil
                     }
-                    guard let url else { return }
-                    Task { @MainActor in
-                        orchestrator.addStagedFiles([url])
+                    if let url {
+                        dropBox.appendURL(url)
                     }
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.utf8PlainText.identifier) {
                 accepted = true
+                group.enter()
                 provider.loadObject(ofClass: NSString.self) { item, _ in
-                    guard let text = item as? String else { return }
-                    Task { @MainActor in
+                    defer { group.leave() }
+                    if let text = item as? String {
+                        dropBox.appendText(text)
+                    }
+                }
+            }
+        }
+
+        if accepted {
+            group.notify(queue: .main) {
+                let (urls, texts) = dropBox.snapshot()
+                Task { @MainActor in
+                    if !urls.isEmpty {
+                        orchestrator.addStagedFiles(urls)
+                    }
+                    for text in texts {
                         orchestrator.stageInlineText(text)
                     }
                 }

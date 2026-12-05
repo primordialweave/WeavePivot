@@ -8,7 +8,6 @@ public struct DeskHubView: View {
 
     @Bindable var store: DeskStore
     let localize: (String) -> String
-    let onToggleMist: (Bool) -> Void
     let onSendToFlow: (@MainActor (Set<UUID>) -> Void)?
     let matchingFlowsForAssets: (@MainActor ([WeaveAsset]) -> [FlowQuickRunDescriptor])?
     let onRunFlowForAssets: (@MainActor (UUID, Set<UUID>) -> Void)?
@@ -26,6 +25,7 @@ public struct DeskHubView: View {
     @State private var quickLookRequestGeneration: UInt64 = 0
     @State private var copiedAssetID: UUID?
     @State private var isStagePeeking = false
+    @State private var focusedBundleFilePath: String?
     @State private var showingBatchMenu = false
     @State private var showingBatchFlowMenu = false
     @State private var searchDebouncer = WeaveSearchDebouncer()
@@ -34,7 +34,6 @@ public struct DeskHubView: View {
     public init(
         store: DeskStore,
         localize: @escaping (String) -> String,
-        onToggleMist: @escaping (Bool) -> Void = { _ in },
         onSendToFlow: (@MainActor (Set<UUID>) -> Void)? = nil,
         matchingFlowsForAssets: (@MainActor ([WeaveAsset]) -> [FlowQuickRunDescriptor])? = nil,
         onRunFlowForAssets: (@MainActor (UUID, Set<UUID>) -> Void)? = nil,
@@ -48,7 +47,6 @@ public struct DeskHubView: View {
     ) {
         self.store = store
         self.localize = localize
-        self.onToggleMist = onToggleMist
         self.onSendToFlow = onSendToFlow
         self.matchingFlowsForAssets = matchingFlowsForAssets
         self.onRunFlowForAssets = onRunFlowForAssets
@@ -280,15 +278,6 @@ public struct DeskHubView: View {
                 withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
                     store.isSortReversed.toggle()
                 }
-            }
-
-            JadeIconButton(
-                icon: .mistVeil,
-                title: localize("island.action.mist"),
-                selected: store.mistEnabled,
-                size: 38
-            ) {
-                onToggleMist(!store.mistEnabled)
             }
         }
     }
@@ -537,14 +526,40 @@ public struct DeskHubView: View {
                     }
                 }
 
+                let isInspectorMasked = store.mistEnabled && !isStagePeeking
+
                 inspectorArtifactPreview(for: asset, model: model, height: 158, isPeeking: isStagePeeking)
                     .onHover { isStagePeeking = $0 }
-                    .task(id: asset.id) { store.ensureThumbnail(for: asset) }
+                    .task(id: "\(asset.id.uuidString)|\(isInspectorMasked)") {
+                        guard !isInspectorMasked else { return }
+                        if asset.isMultiFileBundle {
+                            store.ensureBundleThumbnails(for: asset, limit: 12)
+                        } else {
+                            store.ensureThumbnail(for: asset)
+                        }
+                    }
+
+                if !isInspectorMasked && asset.isMultiFileBundle {
+                    JadeBundleFileListView(
+                        paths: asset.allExternalFilePaths,
+                        thumbnails: store.filePathThumbnails,
+                        focusedPath: focusedBundleFilePath,
+                        moreOverflowText: { remaining in
+                            String(format: localize("clipboard.fileBundle.more"), remaining)
+                        },
+                        quickLookTitle: localize("desk.action.preview"),
+                        onToggleFocus: { path in
+                            focusedBundleFilePath = (focusedBundleFilePath == path) ? nil : path
+                        },
+                        onQuickLookIndex: { index in
+                            _ = store.previewBundleFileWithQuickLook(asset, fileIndex: index)
+                        }
+                    )
+                }
 
                 JadeSectionHeader(localize("detail.section.info"), showsRule: true)
                     .padding(.top, 2)
 
-                let isInspectorMasked = store.mistEnabled && !isStagePeeking
                 let sourceInfo = SourceAppMetadataResolver.shared.resolve(
                     bundleID: asset.sourceBundleID,
                     fallbackName: localize("desk.preview.managedCopy")
@@ -662,16 +677,28 @@ public struct DeskHubView: View {
         .jadeSurface(.shell, radius: 20)
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: inspectedAsset?.id)
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isStagePeeking)
+        .onChange(of: inspectedAsset?.id) { _, _ in
+            focusedBundleFilePath = nil
+        }
+        .onChange(of: store.mistEnabled) { _, enabled in
+            if enabled {
+                focusedBundleFilePath = nil
+            }
+        }
     }
 
     @ViewBuilder
     private func inspectorArtifactPreview(for asset: WeaveAsset, model: AssetTileModel, height: CGFloat, isPeeking: Bool) -> some View {
         let isMasked = store.mistEnabled && !isPeeking
         let rawBody = asset.defaultSearchableText.isEmpty ? model.title : asset.defaultSearchableText
+        let paths = asset.allExternalFilePaths
+        let activeFocusedPath = (!isMasked && asset.isMultiFileBundle) ? focusedBundleFilePath : nil
         JadeInspectorArtifactPreviewCard(
             asset: asset,
             height: height,
             thumbnail: isMasked ? nil : store.thumbnails[asset.id],
+            bundleThumbnails: isMasked ? [:] : store.filePathThumbnails,
+            focusedBundlePath: activeFocusedPath,
             isMasked: isMasked,
             displayTitle: model.visibleTitle(isPeeking: isPeeking),
             displayBody: isMasked ? MistShieldMask.fixedPlaceholder : rawBody,
@@ -679,7 +706,12 @@ public struct DeskHubView: View {
             missingSourceBadgeText: localize("component.asset.missingSource"),
             relocateActionTitle: localize("component.asset.relocate"),
             onRelocate: { store.presentRelocatePanel(for: asset) },
-            onOpenURL: { NSWorkspace.shared.open($0) }
+            onOpenURL: { NSWorkspace.shared.open($0) },
+            onClearFocusedBundlePath: { focusedBundleFilePath = nil },
+            onQuickLookBundlePath: { path in
+                let idx = paths.firstIndex(of: path) ?? 0
+                _ = store.previewBundleFileWithQuickLook(asset, fileIndex: idx)
+            }
         )
     }
 
@@ -1327,8 +1359,21 @@ public struct DeskHubView: View {
         let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
         guard !fileProviders.isEmpty else { return false }
 
+        // Coalesce all dropped file providers into a single batched `ingestDroppedURLs` call
+        // so dropping N files triggers 1 repository write + UI refresh instead of N (`P2-19`).
+        final class URLBatchBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var urls: [URL] = []
+            func append(_ url: URL) { lock.withLock { urls.append(url) } }
+            func snapshot() -> [URL] { lock.withLock { urls } }
+        }
+        let group = DispatchGroup()
+        let batchBox = URLBatchBox()
+
         for provider in fileProviders {
+            group.enter()
             provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                defer { group.leave() }
                 let resolvedURL: URL?
                 if let data = item as? Data {
                     resolvedURL = URL(dataRepresentation: data, relativeTo: nil)
@@ -1337,10 +1382,17 @@ public struct DeskHubView: View {
                 } else {
                     resolvedURL = nil
                 }
-                guard let resolvedURL else { return }
-                Task { @MainActor in
-                    _ = await store.ingestDroppedURLs([resolvedURL])
+                if let resolvedURL {
+                    batchBox.append(resolvedURL)
                 }
+            }
+        }
+
+        group.notify(queue: .main) {
+            let batch = batchBox.snapshot()
+            guard !batch.isEmpty else { return }
+            Task { @MainActor in
+                _ = await store.ingestDroppedURLs(batch)
             }
         }
         return true

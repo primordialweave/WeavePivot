@@ -1,0 +1,528 @@
+import AppKit
+import ApplicationServices
+import CryptoKit
+import Foundation
+import ImageIO
+import Observation
+import UniformTypeIdentifiers
+
+/// Loaded non-destructive capture studio state for editing an existing historical capture (`CAP-P0-03`, `CAP-P0-04`).
+
+@MainActor
+extension CaptureCoordinator {
+    /// Silently indexes OCR text, QR payloads, and source App name into SQLite FTS5 (`CAP-P3-02`).
+    /// Always runs on the rendered (post-redaction) image so redacted secrets never enter search history.
+    public func indexCaptureAssetInBackground(asset: WeaveAsset, renderedImage: CGImage) {
+        guard isAvailable, autoIndexCapturesInBackground, asset.kind == .image else { return }
+        backgroundIndexTasks[asset.id]?.cancel()
+        let repo = repository
+        let bundleID = asset.sourceBundleID
+        let assetID = asset.id
+        let appName = bundleID.flatMap { id -> String? in
+            let info = SourceAppMetadataResolver.shared.resolve(bundleID: id, fallbackName: "")
+            return info.displayName.isEmpty ? nil : info.displayName
+        }
+        backgroundIndexTasks[assetID] = Task(priority: .utility) { [weak self] in
+            defer {
+                Task { @MainActor [weak self] in
+                    self?.backgroundIndexTasks.removeValue(forKey: assetID)
+                }
+            }
+            let analysis = await CaptureVisionIntelligenceEngine.analyze(image: renderedImage)
+            guard !Task.isCancelled else { return }
+            let payload = CaptureSearchIndexBuilder.buildPayload(
+                from: analysis,
+                sourceBundleID: bundleID,
+                sourceAppName: appName
+            )
+            guard !payload.isEmpty else { return }
+            if let updated = try? await repo.updateImageOCRText(id: assetID, ocrText: payload),
+               !Task.isCancelled {
+                await MainActor.run { [weak self] in
+                    self?.onAssetMetadataIndexed?(updated)
+                }
+            }
+        }
+    }
+
+    /// Scans a screenshot offline for secrets, PII, and faces using shared privacy rules (`CAP-P2-01`).
+    public func smartRedactCandidates(for image: CGImage) async -> [CaptureRedactionCandidate] {
+        await CaptureSmartRedactEngine.detectCandidates(in: image, customPatterns: sensitiveRegexPatterns)
+    }
+
+    /// Runs offline Vision block OCR (cleaned via `OCRTextCleaner`), TSV table detection & QR/barcode scan (`CAP-P2-05`).
+    public func analyzeVisionIntelligence(for image: CGImage) async -> CaptureVisionAnalysisResult {
+        await CaptureVisionIntelligenceEngine.analyze(image: image)
+    }
+
+    /// Lifts the salient foreground subject onto a transparent PNG and publishes it into Weave Desk + Pasteboard (`CAP-P2-05`).
+    @discardableResult
+    public func extractForegroundSubjectToDesk(from image: CGImage, sourceBundleID: String? = nil) async -> WeaveAsset? {
+        guard isAvailable else { return nil }
+        do {
+            let cutout = try await CaptureVisionIntelligenceEngine.extractForegroundSubject(from: image)
+            let pngData = try SystemScreenCaptureBroker.encodePNG(from: cutout)
+            let region = CaptureRegion(
+                displayID: 0,
+                globalPointsRect: CGRect(x: 0, y: 0, width: CGFloat(cutout.width), height: CGFloat(cutout.height)),
+                displayLocalSourceRect: CGRect(x: 0, y: 0, width: CGFloat(cutout.width), height: CGFloat(cutout.height)),
+                pixelWidth: cutout.width,
+                pixelHeight: cutout.height,
+                backingScaleFactor: 2.0
+            )
+            let output = CaptureOutput(
+                region: region,
+                pngData: pngData,
+                cgImage: cutout,
+                format: .png,
+                sourceBundleID: sourceBundleID
+            )
+            pasteboardWriter(pngData, cutout)
+            return await collectCaptureToDesk(output, generation: captureGeneration)
+        } catch {
+            lastErrorMessage = LogRedactor.redact(error.localizedDescription)
+            return nil
+        }
+    }
+
+    /// Starts a cancellable self-timer countdown (`3/5/10 s`) before freezing the screen (`CAP-P1-02`).
+    public func beginDelayedCapture(seconds: Int? = nil) {
+        guard isAvailable else { return }
+        let duration = max(1, min(15, seconds ?? delaySeconds))
+        cancelTransientCaptureSession()
+
+        let state = permissionProvider.currentPermissionState()
+        permissionState = state
+        guard state == .granted else {
+            session.beginSelection(hasPermission: false)
+            presentPermissionExplainer(for: state)
+            return
+        }
+
+        let generation = captureGeneration
+        let model = CaptureCountdownModel(remainingSeconds: duration)
+        if presentsOverlays, NSApp != nil {
+            let panel = CaptureCountdownPanel(model: model, localize: localize) { [weak self] in
+                self?.cancelOrDismiss()
+            }
+            countdownPanel = panel
+            panel.orderFrontRegardless()
+            installEscapeMonitor()
+        }
+
+        countdownTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            for remaining in stride(from: duration, through: 1, by: -1) {
+                guard !Task.isCancelled, self.captureGeneration == generation else { return }
+                model.remainingSeconds = remaining
+                try? await Task.sleep(for: .seconds(1))
+            }
+            guard !Task.isCancelled, self.captureGeneration == generation else { return }
+            self.dismissCountdownPanel()
+            _ = self.beginInteractiveCapture()
+        }
+    }
+
+    public func recheckPermissionAndStartIfGranted() {
+        guard isAvailable else { return }
+        let state = permissionProvider.currentPermissionState()
+        permissionState = state
+        if state == .granted {
+            dismissPermissionWindow()
+            _ = beginInteractiveCapture()
+        } else {
+            presentPermissionExplainer(for: state)
+        }
+    }
+
+    public func requestPermissionPrompt() {
+        guard isAvailable else { return }
+        let granted = permissionProvider.requestPermission()
+        permissionState = granted ? .granted : .denied
+        if granted {
+            dismissPermissionWindow()
+            _ = beginInteractiveCapture()
+        } else {
+            presentPermissionExplainer(for: permissionState)
+        }
+    }
+
+    public func openPermissionSettings() {
+        guard isAvailable else { return }
+        permissionProvider.openScreenRecordingSettings()
+    }
+
+    /// Passively syncs Screen Recording permission state (e.g., when returning from System Settings)
+    /// without downgrading an explicit `.denied` banner back to `.notDetermined`.
+    public func refreshPermissionState() {
+        guard isAvailable else { return }
+        let state = permissionProvider.currentPermissionState()
+        if state == .granted {
+            permissionState = .granted
+            if isPermissionOverlayActive {
+                dismissPermissionWindow()
+            }
+            if case .permissionRequired = session.phase {
+                session.cancelOrDismiss()
+            }
+        } else if permissionState == .granted {
+            permissionState = state
+        }
+    }
+
+    /// Installs a pre-captured frozen snapshot (used both after live freeze and by deterministic unit tests).
+    public func installFrozenSnapshotForTesting(_ snapshot: CaptureFrozenSnapshot?) {
+        frozenSnapshot = snapshot
+    }
+
+    /// Completes single- or cross-display region selection against explicit display geometries
+    /// (also used by deterministic unit tests, `CAP-P0-01`, `CAP-P0-02`).
+    public func completeSelection(
+        globalRect: CGRect,
+        displays: [CaptureDisplayGeometry],
+        windowID: CGWindowID? = nil
+    ) async {
+        guard !Task.isCancelled, let task = startCapture(globalRect: globalRect, windowID: windowID, displays: displays) else { return }
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    @discardableResult
+    func startCapture(
+        globalRect: CGRect,
+        windowID: CGWindowID?,
+        displays: [CaptureDisplayGeometry]
+    ) -> Task<Void, Never>? {
+        guard isAvailable, captureTask == nil, collectionTask == nil else { return nil }
+        let activeFrozen = frozenSnapshot
+        dismissSelectionOverlays()
+        guard case .success(let plan) = CaptureSelectionGeometry.resolveCompositionPlan(
+            globalRect: globalRect,
+            displays: displays
+        ) else {
+            session.cancelOrDismiss()
+            return nil
+        }
+        lastCapturedGlobalRect = globalRect
+        session.commitSelection(plan.primaryRegion)
+        let generation = captureGeneration
+        let options = outputOptions
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.executeCapture(
+                plan: plan,
+                windowID: windowID,
+                frozenSnapshot: activeFrozen,
+                options: options,
+                generation: generation
+            )
+        }
+        captureTask = task
+        return task
+    }
+
+    func executeCapture(
+        plan: CaptureCompositionPlan,
+        windowID: CGWindowID?,
+        frozenSnapshot: CaptureFrozenSnapshot?,
+        options: CaptureOutputOptions,
+        generation: UInt64
+    ) async {
+        defer {
+            if captureGeneration == generation {
+                captureTask = nil
+            }
+        }
+        do {
+            let output: CaptureOutput
+            if let windowID,
+               let windowCapture = try? await capturer.captureWindow(
+                   windowID: windowID,
+                   backingScaleFactor: plan.targetScaleFactor,
+                   options: options
+               ) {
+                output = windowCapture
+            } else if let frozenSnapshot,
+                      frozenSnapshot.covers(plan: plan),
+                      let composed = CaptureImageCompositor.compose(
+                          plan: plan,
+                          frozenFramesByDisplayID: frozenSnapshot.framesByDisplayID
+                      ) {
+                try Task.checkCancellation()
+                let sourceBundleID = CaptureSelectionGeometry.resolveSourceBundleID(
+                    for: plan.globalPointsRect,
+                    windows: frozenSnapshot.windowHints,
+                    excludingBundleID: Bundle.main.bundleIdentifier
+                )
+                output = try SystemScreenCaptureBroker.finalizeOutput(
+                    cgImage: composed,
+                    region: plan.primaryRegion,
+                    options: options,
+                    sourceBundleID: sourceBundleID
+                )
+            } else {
+                if presentsOverlays {
+                    try await Task.sleep(for: .milliseconds(30))
+                }
+                output = try await capturer.captureComposition(plan: plan, options: options)
+            }
+
+            try Task.checkCancellation()
+            guard captureGeneration == generation else { return }
+            playShutterFeedbackIfEnabled()
+            lastOutput = output
+            lastOriginalOutput = output
+            lastAnnotationDocument = CaptureAnnotationDocument()
+
+            if effectivePostSelectionMode == .autoHangWeft {
+                let collected = await collectCaptureToDesk(output, generation: generation)
+                try Task.checkCancellation()
+                guard captureGeneration == generation else { return }
+                if collected != nil {
+                    pasteboardWriter(output.pngData, output.cgImage)
+                    session.cancelOrDismiss()
+                    return
+                }
+            }
+            session.finishCapture(output.region)
+            presentQuickAccessCard(output: output, originalOutput: output, document: CaptureAnnotationDocument())
+        } catch {
+            guard captureGeneration == generation else { return }
+            if error is CancellationError || Task.isCancelled {
+                cancelOrDismiss()
+                return
+            }
+            let state = permissionProvider.currentPermissionState()
+            permissionState = state
+            if state != .granted {
+                session.beginSelection(hasPermission: false)
+                presentPermissionExplainer(for: state)
+                return
+            }
+            let message = LogRedactor.redact(error.localizedDescription)
+            lastErrorMessage = message
+            session.failCapture(message)
+        }
+    }
+
+    // MARK: - Default 1-Step In-Place Inline Annotation Stage (`CAP-P1-03`)
+
+    internal func presentInlineAnnotationStage(
+        globalRect: CGRect,
+        windowID: CGWindowID?,
+        displays: [CaptureDisplayGeometry]
+    ) {
+        activeSelectionGeometries = displays
+        activeInlineSelectionRect = globalRect
+        activeInlineWindowID = windowID
+        lastCapturedGlobalRect = globalRect
+
+        inlineAnnotationState.reset()
+        inlineAnnotationState.isWindowCaptureEligible = (windowID != nil)
+        refreshInlineBaseSlice(for: globalRect, displays: displays)
+
+        guard presentsOverlays, NSApp != nil else { return }
+
+        if inlineCanvasPanel == nil {
+            inlineCanvasPanel = CaptureInlineCanvasOverlayPanel(state: inlineAnnotationState, localize: localize)
+        }
+        inlineCanvasPanel?.updateSelectionFrame(globalRect)
+        inlineCanvasPanel?.orderFrontRegardless()
+
+        if inlineToolbarPanel == nil {
+            inlineToolbarPanel = CaptureInlineToolbarPanel(
+                state: inlineAnnotationState,
+                localize: localize,
+                onToolChanged: { [weak self] in
+                    guard let self, let rect = self.activeInlineSelectionRect else { return }
+                    self.inlineCanvasPanel?.updateSelectionFrame(rect)
+                    self.inlineToolbarPanel?.refreshSize()
+                },
+                onCopyAndDone: { [weak self] in
+                    Task { @MainActor [weak self] in await self?.commitInlineCapture(action: .copy) }
+                },
+                onCollectToDesk: { [weak self] in
+                    Task { @MainActor [weak self] in await self?.commitInlineCapture(action: .collectToDesk) }
+                },
+                onSave: { [weak self] in
+                    Task { @MainActor [weak self] in await self?.commitInlineCapture(action: .save) }
+                },
+                onPin: { [weak self] in
+                    Task { @MainActor [weak self] in await self?.commitInlineCapture(action: .pin) }
+                },
+                onOCR: { [weak self] in
+                    Task { @MainActor [weak self] in await self?.commitInlineCapture(action: .ocr) }
+                },
+                onCancel: { [weak self] in
+                    self?.cancelOrDismiss()
+                }
+            )
+        }
+        inlineToolbarPanel?.reposition(around: globalRect)
+        inlineToolbarPanel?.orderFrontRegardless()
+    }
+
+    func handleInlineSelectionAdjusted(_ globalRect: CGRect, displays: [CaptureDisplayGeometry]) {
+        activeInlineSelectionRect = globalRect
+        activeInlineWindowID = nil
+        lastCapturedGlobalRect = globalRect
+        inlineAnnotationState.cancelCrop()
+        inlineAnnotationState.isWindowCaptureEligible = false
+        refreshInlineBaseSlice(for: globalRect, displays: displays)
+        inlineCanvasPanel?.updateSelectionFrame(globalRect)
+        inlineToolbarPanel?.reposition(around: globalRect)
+    }
+
+    func refreshInlineBaseSlice(for globalRect: CGRect, displays: [CaptureDisplayGeometry]) {
+        guard let frozen = frozenSnapshot,
+              case .success(let plan) = CaptureSelectionGeometry.resolveCompositionPlan(globalRect: globalRect, displays: displays),
+              frozen.covers(plan: plan),
+              let composed = CaptureImageCompositor.compose(
+                  plan: plan,
+                  frozenFramesByDisplayID: frozen.framesByDisplayID
+              ) else {
+            return
+        }
+        inlineAnnotationState.baseImage = composed
+        inlineAnnotationState.selectionSizeLabel = "\(composed.width) × \(composed.height) px"
+    }
+
+    internal enum InlineCommitAction {
+        case copy
+        case collectToDesk
+        case save
+        case pin
+        case ocr
+    }
+
+    internal func commitInlineCapture(action: InlineCommitAction) async {
+        guard let globalRect = activeInlineSelectionRect else { return }
+        if inlineAnnotationState.cropSession.canApply {
+            _ = inlineAnnotationState.confirmCrop()
+        } else {
+            inlineAnnotationState.cancelCrop()
+        }
+        let displays = activeSelectionGeometries.isEmpty ? currentScreenGeometries() : activeSelectionGeometries
+        let document = inlineAnnotationState.document
+        let windowID = document.isEmpty ? activeInlineWindowID : nil
+        let activeFrozen = frozenSnapshot
+        let options = outputOptions
+        let generation = captureGeneration
+
+        dismissSelectionOverlays()
+        guard case .success(let plan) = CaptureSelectionGeometry.resolveCompositionPlan(
+            globalRect: globalRect,
+            displays: displays
+        ) else {
+            session.cancelOrDismiss()
+            return
+        }
+        lastCapturedGlobalRect = globalRect
+
+        do {
+            let baseOutput: CaptureOutput
+            if let windowID,
+               let windowCapture = try? await capturer.captureWindow(
+                   windowID: windowID,
+                   backingScaleFactor: plan.targetScaleFactor,
+                   options: options
+               ) {
+                baseOutput = windowCapture
+            } else if let activeFrozen,
+                      activeFrozen.covers(plan: plan),
+                      let composed = CaptureImageCompositor.compose(
+                          plan: plan,
+                          frozenFramesByDisplayID: activeFrozen.framesByDisplayID
+                      ) {
+                let sourceBundleID = CaptureSelectionGeometry.resolveSourceBundleID(
+                    for: plan.globalPointsRect,
+                    windows: activeFrozen.windowHints,
+                    excludingBundleID: Bundle.main.bundleIdentifier
+                )
+                baseOutput = try SystemScreenCaptureBroker.finalizeOutput(
+                    cgImage: composed,
+                    region: plan.primaryRegion,
+                    options: options,
+                    sourceBundleID: sourceBundleID
+                )
+            } else {
+                baseOutput = try await capturer.captureComposition(plan: plan, options: options)
+            }
+
+            let finalOutput: CaptureOutput
+            if document.isEmpty {
+                finalOutput = baseOutput
+            } else {
+                let renderedCG = document.render(onto: baseOutput.cgImage) ?? baseOutput.cgImage
+                let updatedRegion = CaptureRegion(
+                    displayID: baseOutput.region.displayID,
+                    globalPointsRect: baseOutput.region.globalPointsRect,
+                    displayLocalSourceRect: baseOutput.region.displayLocalSourceRect,
+                    pixelWidth: renderedCG.width,
+                    pixelHeight: renderedCG.height,
+                    backingScaleFactor: baseOutput.region.backingScaleFactor
+                )
+                let encoded = try SystemScreenCaptureBroker.encodeImage(
+                    from: renderedCG,
+                    format: options.format,
+                    compressionQuality: options.compressionQuality,
+                    stripMetadata: options.stripMetadata
+                )
+                finalOutput = CaptureOutput(
+                    region: updatedRegion,
+                    pngData: encoded,
+                    cgImage: renderedCG,
+                    format: options.format,
+                    sourceBundleID: baseOutput.sourceBundleID
+                )
+            }
+
+            guard captureGeneration == generation else { return }
+            playShutterFeedbackIfEnabled()
+            lastOriginalOutput = baseOutput
+            lastOutput = finalOutput
+            lastAnnotationDocument = document
+
+            switch action {
+            case .copy:
+                pasteboardWriter(finalOutput.pngData, finalOutput.cgImage)
+                if presentsOverlays, NSApp != nil {
+                    JadeToastPresenter.shared.show(localize("clipboard.copied"), tone: .success)
+                }
+                _ = await persistCaptureAsset(finalOutput, scopes: copyCaptureScopes(), generation: generation)
+                session.cancelOrDismiss()
+            case .collectToDesk:
+                pasteboardWriter(finalOutput.pngData, finalOutput.cgImage)
+                _ = await persistCaptureAsset(finalOutput, scopes: [.captureHistory, .deskResident], generation: generation)
+                if presentsOverlays, NSApp != nil {
+                    JadeToastPresenter.shared.show(localize("island.result.collected"), tone: .success)
+                }
+                session.cancelOrDismiss()
+            case .save:
+                presentSavePanelForOutput(finalOutput, dismissingCardID: nil)
+                session.cancelOrDismiss()
+            case .pin:
+                let image = NSImage(
+                    cgImage: finalOutput.cgImage,
+                    size: NSSize(width: finalOutput.region.pixelWidth, height: finalOutput.region.pixelHeight)
+                )
+                presentPinnedWindow(image: image)
+                session.cancelOrDismiss()
+            case .ocr:
+                _ = await runOCRTask(cgImage: finalOutput.cgImage, inputAssetIDs: [], generation: lifecycleGeneration)
+                session.cancelOrDismiss()
+            }
+        } catch {
+            let message = LogRedactor.redact(error.localizedDescription)
+            lastErrorMessage = message
+            session.failCapture(message)
+            if presentsOverlays, NSApp != nil {
+                JadeToastPresenter.shared.show(message, tone: .warning)
+            }
+        }
+    }
+
+}

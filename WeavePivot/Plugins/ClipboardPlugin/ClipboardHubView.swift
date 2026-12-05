@@ -66,7 +66,6 @@ public struct ClipboardHubView: View {
 
     @Bindable var store: ClipboardStore
     let localize: (String) -> String
-    private let onToggleMist: @MainActor (Bool) -> Void
     private let onSendToFlow: (@MainActor (Set<UUID>) -> Void)?
     private let matchingFlowsForAssets: (@MainActor ([WeaveAsset]) -> [FlowQuickRunDescriptor])?
     private let onRunFlowForAssets: (@MainActor (UUID, Set<UUID>) -> Void)?
@@ -97,6 +96,7 @@ public struct ClipboardHubView: View {
     @State private var selectedAssetIDs: Set<UUID> = []
     @State private var hoveredRowID: UUID?
     @State private var isInspectorPeeking = false
+    @State private var focusedBundleFilePath: String?
     @State private var copiedAssetID: UUID?
     @State private var copiedAsPlainText = false
     @State private var transientFeedbackKey: String?
@@ -118,7 +118,6 @@ public struct ClipboardHubView: View {
 
     public init(
         store: ClipboardStore,
-        onToggleMist: (@MainActor (Bool) -> Void)? = nil,
         onSendToFlow: (@MainActor (Set<UUID>) -> Void)? = nil,
         matchingFlowsForAssets: (@MainActor ([WeaveAsset]) -> [FlowQuickRunDescriptor])? = nil,
         onRunFlowForAssets: (@MainActor (UUID, Set<UUID>) -> Void)? = nil,
@@ -126,7 +125,6 @@ public struct ClipboardHubView: View {
         localize: @escaping (String) -> String
     ) {
         self.store = store
-        self.onToggleMist = onToggleMist ?? { store.setMistEnabled($0) }
         self.onSendToFlow = onSendToFlow
         self.matchingFlowsForAssets = matchingFlowsForAssets
         self.onRunFlowForAssets = onRunFlowForAssets
@@ -151,6 +149,7 @@ public struct ClipboardHubView: View {
 
     private var hasActiveFilter: Bool {
         store.pinnedOnly || store.selectedKind != nil || store.selectedSourceBundleID != nil ||
+            store.followFrontmostApp ||
             store.selectedSmartGroup != nil || store.selectedTag != nil || store.selectedBoardID != nil ||
             !store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -211,6 +210,7 @@ public struct ClipboardHubView: View {
             isInspectorPeeking = false
             aliasDraft = selectedAsset?.customAlias ?? ""
             newTagDraft = ""
+            store.clearSmartSuggestion()
             if let selectedAsset {
                 store.ensureThumbnail(for: selectedAsset)
                 store.ensureImageMetadata(for: selectedAsset)
@@ -271,7 +271,11 @@ public struct ClipboardHubView: View {
                 sourceExclusion = nil
                 boardEditorMode = nil
                 templateFillTarget = nil
+                focusedBundleFilePath = nil
             }
+        }
+        .onChange(of: selectedAssetID) { _, _ in
+            focusedBundleFilePath = nil
         }
         .sheet(item: $previewSheetAsset) { asset in
             VStack(alignment: .leading, spacing: 14) {
@@ -562,7 +566,7 @@ public struct ClipboardHubView: View {
             .scrollIndicators(.hidden)
 
             VStack(spacing: 8) {
-                if hasActiveFilter || store.searchMode == .regex {
+                if hasActiveFilter || store.searchMode != .standard {
                     JadePill(localize("clipboard.filter.clearAll"), icon: .xmark, height: 36, fullWidth: true) {
                         store.clearFilters()
                     }
@@ -654,6 +658,14 @@ public struct ClipboardHubView: View {
         VStack(alignment: .leading, spacing: 9) {
             historyToolbar
 
+            if !store.mistEnabled,
+               store.searchMode == .naturalLanguage,
+               let plan = store.activeNLSearchPlan,
+               plan.hasStructuredFilter {
+                naturalLanguagePlanStrip(plan)
+                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -6))
+            }
+
             if store.isPaused || store.captureState.isAccessRestricted || store.isSkipNextCopyArmed {
                 captureStateBanner
                     .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -8))
@@ -732,10 +744,18 @@ public struct ClipboardHubView: View {
                 fixedWidth: 132
             )
 
-            if !store.mistEnabled, let activeBundle = store.selectedSourceBundleID {
+            if !store.mistEnabled, let activeBundle = store.effectiveSourceBundleID {
                 let info = SourceAppMetadataResolver.shared.resolve(bundleID: activeBundle, fallbackName: activeBundle)
-                JadeTagPill(title: info.displayName, emphasis: .soft) {
-                    store.selectedSourceBundleID = nil
+                JadeTagPill(
+                    title: info.displayName,
+                    icon: store.followFrontmostApp ? .sourceApp : nil,
+                    emphasis: .soft
+                ) {
+                    if store.followFrontmostApp {
+                        store.followFrontmostApp = false
+                    } else {
+                        store.selectedSourceBundleID = nil
+                    }
                 }
             }
 
@@ -775,6 +795,26 @@ public struct ClipboardHubView: View {
                     performUndo()
                 }
             }
+
+            JadeIconButton(
+                icon: .sourceApp,
+                title: localize("clipboard.filter.followFrontmost"),
+                selected: store.followFrontmostApp && !store.mistEnabled,
+                size: 38
+            ) {
+                store.followFrontmostApp.toggle()
+            }
+            .disabled(store.mistEnabled)
+
+            JadeIconButton(
+                icon: .lightbulbHint,
+                title: localize("clipboard.search.naturalLanguage"),
+                selected: store.searchMode == .naturalLanguage && !store.mistEnabled,
+                size: 38
+            ) {
+                store.searchMode = (store.searchMode == .naturalLanguage) ? .standard : .naturalLanguage
+            }
+            .disabled(store.mistEnabled)
 
             JadeIconButton(
                 icon: .regexSparkles,
@@ -818,16 +858,38 @@ public struct ClipboardHubView: View {
                     store.isSortReversed.toggle()
                 }
             }
+        }
+    }
 
-            JadeIconButton(
-                icon: .mistVeil,
-                title: localize("island.action.mist"),
-                selected: store.mistEnabled,
-                size: 38
-            ) {
-                onToggleMist(!store.mistEnabled)
+    private func naturalLanguagePlanStrip(_ plan: ClipboardNLSearchPlan) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 5) {
+                JadeIcon(name: .lightbulbHint, size: 14, style: .duoJade, active: true)
+                if let window = plan.timeWindow {
+                    JadeTagPill(title: localize(window.localizationKey), icon: .clock, emphasis: .soft)
+                }
+                if let bundle = plan.resolvedSourceBundleID {
+                    let appInfo = SourceAppMetadataResolver.shared.resolve(
+                        bundleID: bundle,
+                        fallbackName: plan.sourceAppHint ?? bundle
+                    )
+                    JadeTagPill(title: appInfo.displayName, icon: .sourceApp, emphasis: .soft)
+                }
+                if let kind = plan.kind {
+                    JadeTagPill(title: filterTitle(for: kind), emphasis: .soft)
+                }
+                if let group = plan.smartGroup {
+                    JadeTagPill(title: localize(group.localizationKey), emphasis: .soft)
+                }
+                ForEach(plan.keywords, id: \.self) { kw in
+                    JadeTagPill(title: kw, emphasis: .soft)
+                }
             }
         }
+        .scrollIndicators(.hidden)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .jadeSurface(.inset, radius: 11)
     }
 
     private var captureStateBanner: some View {
@@ -901,6 +963,15 @@ public struct ClipboardHubView: View {
                     horizontalPadding: 9
                 ) {
                     store.setPasteQueueMode(store.pasteQueue.mode == .fifo ? .lifo : .fifo)
+                }
+                JadePill(
+                    localize(store.pasteQueue.afterPasteKey.localizationKey),
+                    selected: store.pasteQueue.afterPasteKey != .none,
+                    emphasis: .soft,
+                    height: 28,
+                    horizontalPadding: 9
+                ) {
+                    store.setPasteQueueAfterKey(store.pasteQueue.afterPasteKey.nextCycle)
                 }
                 Spacer(minLength: 0)
                 JadePill(
@@ -1389,6 +1460,32 @@ public struct ClipboardHubView: View {
                         }
                     )
                 }
+                JadeMenuEntry.submenu(
+                    localize("clipboard.split.menu"),
+                    icon: .split,
+                    items: SplitCopyDelimiter.allCases.map { delimiter in
+                        JadeMenuEntry.item(
+                            localize(delimiter.localizationKey),
+                            id: "split.\(delimiter.id)",
+                            icon: .split
+                        ) {
+                            Task {
+                                let count = await store.splitAndEnqueue(asset, delimiter: delimiter)
+                                if count > 0 {
+                                    JadeToastPresenter.shared.show(
+                                        String(format: localize("clipboard.split.enqueued"), count),
+                                        tone: .success
+                                    )
+                                } else {
+                                    JadeToastPresenter.shared.show(
+                                        localize("clipboard.split.nothingToSplit"),
+                                        tone: .info
+                                    )
+                                }
+                            }
+                        }
+                    }
+                )
             }
             if asset.kind == .image, !store.mistEnabled {
                 JadeMenuEntry.item(localize("clipboard.action.extractOCR"), icon: .ocr) {
@@ -1597,7 +1694,53 @@ public struct ClipboardHubView: View {
 
     @ViewBuilder
     private func entryThumbnail(for asset: WeaveAsset, isMasked: Bool) -> some View {
-        if let thumb = store.thumbnails[asset.id] {
+        let resolvedBundleThumb: (path: String, image: NSImage)? = {
+            guard asset.isMultiFileBundle else { return nil }
+            for path in asset.allExternalFilePaths.prefix(3) {
+                if let img = store.filePathThumbnails[path] {
+                    return (path, img)
+                }
+            }
+            return nil
+        }()
+        if let bundleThumb = resolvedBundleThumb {
+            if isMasked {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(JadePalette.recessedWell)
+                    JadeIcon(name: .mistVeil, size: 22, style: .relief)
+                }
+                .frame(width: 74, height: 52)
+            } else {
+                let isVideo = WeftSlipcasePreviewTileView.isVideoPath(bundleThumb.path)
+                let isImage = WeftSlipcasePreviewTileView.isImagePath(bundleThumb.path)
+                let isDocumentCrop = !isVideo && !isImage
+                ZStack(alignment: .bottomTrailing) {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(JadePalette.recessedWell)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(JadePalette.ink.opacity(0.12), lineWidth: 0.65)
+                        }
+                        .frame(width: 68, height: 48)
+                        .offset(x: 3, y: 2)
+
+                    Image(nsImage: bundleThumb.image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 68, height: 48, alignment: isDocumentCrop ? .top : .center)
+                        .clipShape(.rect(cornerRadius: 9))
+                        .overlay {
+                            if isVideo {
+                                JadeVideoPlayBadge(diameter: 20)
+                            }
+                        }
+                        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.white.opacity(0.75), lineWidth: 0.9) }
+                        .offset(x: -3, y: -2)
+                }
+                .frame(width: 74, height: 52)
+                .accessibilityHidden(true)
+            }
+        } else if let thumb = store.thumbnails[asset.id] {
             if isMasked {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous).fill(JadePalette.recessedWell)
@@ -1669,6 +1812,14 @@ public struct ClipboardHubView: View {
 
                 inspectorPreview(for: asset, height: 152, isMasked: isMasked)
                     .onHover { isInspectorPeeking = $0 }
+                    .task(id: "\(asset.id.uuidString)|\(isMasked)") {
+                        guard !isMasked else { return }
+                        if asset.isMultiFileBundle {
+                            store.ensureBundleThumbnails(for: asset, limit: 12)
+                        } else {
+                            store.ensureThumbnail(for: asset)
+                        }
+                    }
 
                 if !isMasked {
                     inspectorContextualBar(for: asset, contextHint: contextHint)
@@ -1885,24 +2036,21 @@ public struct ClipboardHubView: View {
                 ) {
                     copyFilePaths(for: asset)
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(asset.bundledFilePaths.prefix(5).enumerated()), id: \.offset) { _, path in
-                        Text(URL(fileURLWithPath: path).lastPathComponent)
-                            .font(JadeTypography.caption)
-                            .foregroundStyle(JadePalette.secondaryInk)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                JadeBundleFileListView(
+                    paths: asset.allExternalFilePaths,
+                    thumbnails: store.filePathThumbnails,
+                    focusedPath: focusedBundleFilePath,
+                    moreOverflowText: { remaining in
+                        String(format: localize("clipboard.fileBundle.more"), remaining)
+                    },
+                    quickLookTitle: localize("desk.action.preview"),
+                    onToggleFocus: { path in
+                        focusedBundleFilePath = (focusedBundleFilePath == path) ? nil : path
+                    },
+                    onQuickLookIndex: { index in
+                        _ = store.previewBundleFileWithQuickLook(asset, fileIndex: index)
                     }
-                    if asset.bundledFilePaths.count > 5 {
-                        Text(String(format: localize("clipboard.fileBundle.more"), asset.bundledFilePaths.count - 5))
-                            .font(JadeTypography.micro)
-                            .foregroundStyle(JadePalette.muted)
-                    }
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .jadeSurface(.inset, radius: 10)
+                )
             }
 
             if let contextHint {
@@ -1963,6 +2111,59 @@ public struct ClipboardHubView: View {
                         Task { _ = await store.updateAssetMetadata(asset, customAlias: draft, tags: asset.tags) }
                     }
                 }
+                JadeIconButton(
+                    icon: .lightbulbHint,
+                    title: localize("clipboard.ai.suggest"),
+                    selected: store.activeSmartSuggestionAssetID == asset.id && store.activeSmartSuggestion != nil,
+                    size: 28,
+                    standAlone: false
+                ) {
+                    Task {
+                        let result = await store.requestSmartSuggestion(for: asset)
+                        if result == nil {
+                            JadeToastPresenter.shared.show(localize("clipboard.ai.noSuggestions"), tone: .info)
+                        }
+                    }
+                }
+                .disabled(store.isGeneratingSmartSuggestion)
+            }
+
+            if store.activeSmartSuggestionAssetID == asset.id,
+               let suggestion = store.activeSmartSuggestion,
+               !suggestion.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 5) {
+                        ForEach(suggestion.suggestedTags, id: \.self) { tag in
+                            JadePill("+#\(tag)", emphasis: .soft, height: 24, horizontalPadding: 8) {
+                                Task {
+                                    await store.addTag(tag, to: asset)
+                                    _ = await store.requestSmartSuggestion(for: asset)
+                                }
+                            }
+                        }
+                        if let boardID = suggestion.suggestedBoardID,
+                           let boardName = suggestion.suggestedBoardName {
+                            JadePill(boardName, icon: .bookmark, emphasis: .soft, height: 24, horizontalPadding: 8) {
+                                Task {
+                                    _ = await store.assignToBoard(asset, boardID: boardID)
+                                    store.clearSmartSuggestion()
+                                }
+                            }
+                        }
+                        if let suggestedAlias = suggestion.suggestedAlias,
+                           !suggestedAlias.isEmpty,
+                           (asset.customAlias?.isEmpty ?? true) {
+                            JadePill(suggestedAlias, icon: .pencil, emphasis: .soft, height: 24, horizontalPadding: 8) {
+                                aliasDraft = suggestedAlias
+                                Task {
+                                    _ = await store.updateAssetMetadata(asset, customAlias: suggestedAlias, tags: asset.tags)
+                                    store.clearSmartSuggestion()
+                                }
+                            }
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
             }
 
             HStack(spacing: 5) {
@@ -2038,15 +2239,24 @@ public struct ClipboardHubView: View {
 
     @ViewBuilder
     private func inspectorPreview(for asset: WeaveAsset, height: CGFloat, isMasked: Bool) -> some View {
+        let paths = asset.allExternalFilePaths
+        let activeFocusedPath = (!isMasked && asset.isMultiFileBundle) ? focusedBundleFilePath : nil
         JadeInspectorArtifactPreviewCard(
             asset: asset,
             height: height,
             thumbnail: isMasked ? nil : store.thumbnails[asset.id],
+            bundleThumbnails: isMasked ? [:] : store.filePathThumbnails,
+            focusedBundlePath: activeFocusedPath,
             isMasked: isMasked,
             displayTitle: asset.preferredDisplayTitle,
             displayBody: asset.defaultSearchableText.isEmpty ? asset.defaultDisplayTitle : asset.defaultSearchableText,
             fileFallbackIcon: JadeIconName.forAsset(asset),
-            onOpenURL: { NSWorkspace.shared.open($0) }
+            onOpenURL: { NSWorkspace.shared.open($0) },
+            onClearFocusedBundlePath: { focusedBundleFilePath = nil },
+            onQuickLookBundlePath: { path in
+                let idx = paths.firstIndex(of: path) ?? 0
+                _ = store.previewBundleFileWithQuickLook(asset, fileIndex: idx)
+            }
         )
     }
 

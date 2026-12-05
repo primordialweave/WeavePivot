@@ -148,7 +148,7 @@ public enum WeaveWeftUndoAction: Equatable, Sendable {
     case hiddenFromWeft(assetIDs: [UUID])
 }
 
-/// Seven sculpted traditional Eastern artifact categories suspended from the Golden Weft (`金纬八雅器物分形`),
+/// Eight sculpted traditional Eastern artifact categories suspended from the Golden Weft (`金纬器物分形`),
 /// plus Mist Shield cloud-silk veil (`云纱素屏`) which preserves outer silhouette while concealing all content.
 public enum WeftArtifactKind: String, CaseIterable, Sendable, Equatable {
     /// 宋画立轴（图片 / 截图）
@@ -161,8 +161,10 @@ public enum WeftArtifactKind: String, CaseIterable, Sendable, Equatable {
     case pigmentColorDish
     /// 削肩青玉牌（链接 / 网页）
     case jadeLinkPlaque
-    /// 线装书匣（本地文件 / 文件夹）
+    /// 线装书匣（单个本地文件 / 文件夹）
     case threadBoundFolio
+    /// 玉别书函 · 一函多册（多文件原子文件组）
+    case folioSlipcase
     /// 封缄锦匣（压缩归档包）
     case sealedArchiveCasket
 }
@@ -175,6 +177,7 @@ public enum WeftArtifactForm: Equatable, Sendable {
     case pigmentColorDish(normalizedHex: String, rgba: WeaveRGBA)
     case jadeLinkPlaque
     case threadBoundFolio(isDirectory: Bool)
+    case folioSlipcase(fileCount: Int)
     case sealedArchiveCasket(extensionLabel: String)
 
     public var kind: WeftArtifactKind {
@@ -185,6 +188,7 @@ public enum WeftArtifactForm: Equatable, Sendable {
         case .pigmentColorDish: .pigmentColorDish
         case .jadeLinkPlaque: .jadeLinkPlaque
         case .threadBoundFolio: .threadBoundFolio
+        case .folioSlipcase: .folioSlipcase
         case .sealedArchiveCasket: .sealedArchiveCasket
         }
     }
@@ -209,6 +213,9 @@ public enum WeftArtifactClassifier {
             return .jadeLinkPlaque
 
         case .file:
+            if asset.isMultiFileBundle {
+                return .folioSlipcase(fileCount: asset.bundledFilePaths.count)
+            }
             let path = resolvedFilePath(for: asset)
             let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
             if !ext.isEmpty, archiveExtensions.contains(ext) {

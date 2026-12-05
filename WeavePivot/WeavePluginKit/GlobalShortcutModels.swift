@@ -5,6 +5,7 @@ import Foundation
 public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hashable, Identifiable {
     case toggleIsland
     case showClipboard
+    case clipboardQuickMenu
     case pasteQueueNext
     case captureRegion
     case captureRepeatLast
@@ -27,6 +28,7 @@ public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hasha
         case .openHub: "kernel.openHub"
         case .toggleMist: "kernel.toggleMist"
         case .showClipboard: "builtin.clipboard.showHistory"
+        case .clipboardQuickMenu: "builtin.clipboard.quickMenu"
         case .pasteQueueNext: "builtin.clipboard.pasteQueueNext"
         case .captureRegion: "builtin.capture.region"
         case .captureRepeatLast: "builtin.capture.repeatLast"
@@ -40,7 +42,7 @@ public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hasha
     public var ownerPluginID: String {
         switch self {
         case .toggleIsland, .openHub, .toggleMist: Self.kernelOwnerID
-        case .showClipboard, .pasteQueueNext: "builtin.clipboard"
+        case .showClipboard, .clipboardQuickMenu, .pasteQueueNext: "builtin.clipboard"
         case .captureRegion, .captureRepeatLast, .captureFullscreen, .captureDelayed, .captureScrolling, .captureQuickRecord: "builtin.capture"
         }
     }
@@ -71,6 +73,7 @@ public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hasha
         switch self {
         case .toggleIsland: "shortcut.action.toggleIsland"
         case .showClipboard: "shortcut.action.showClipboard"
+        case .clipboardQuickMenu: "shortcut.action.clipboardQuickMenu"
         case .pasteQueueNext: "shortcut.action.pasteQueueNext"
         case .captureRegion: "shortcut.action.captureRegion"
         case .captureRepeatLast: "shortcut.action.captureRepeatLast"
@@ -90,6 +93,8 @@ public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hasha
             KeyCombination(keyCode: KeyCode.space, modifiers: [.option])
         case .showClipboard:
             KeyCombination(keyCode: KeyCode.ansiV, modifiers: [.shift, .command])
+        case .clipboardQuickMenu:
+            KeyCombination(keyCode: KeyCode.ansiV, modifiers: [.option, .shift])
         case .pasteQueueNext:
             KeyCombination(keyCode: KeyCode.ansiV, modifiers: [.control, .shift])
         case .captureRegion:
@@ -116,7 +121,7 @@ public enum GlobalShortcutAction: String, CaseIterable, Codable, Sendable, Hasha
         switch self {
         case .toggleIsland:
             KeyCombination(keyCode: KeyCode.ansiI, modifiers: [.shift, .command])
-        case .showClipboard, .pasteQueueNext, .captureRegion, .captureRepeatLast, .captureFullscreen, .captureDelayed, .captureScrolling, .captureQuickRecord, .openHub, .toggleMist:
+        case .showClipboard, .clipboardQuickMenu, .pasteQueueNext, .captureRegion, .captureRepeatLast, .captureFullscreen, .captureDelayed, .captureScrolling, .captureQuickRecord, .openHub, .toggleMist:
             nil
         }
     }

@@ -418,6 +418,7 @@ private struct WeftHangingCardView: View {
     private var naturalContentSize: CGSize {
         let icon = JadeIconName.forAsset(asset)
         if !host.mistEnabled,
+           !asset.isMultiFileBundle,
            (asset.kind == .image || icon == .image || icon == .video),
            let thumb = host.thumbnailProvider?(asset.id) {
             return thumb.size
@@ -437,6 +438,18 @@ private struct WeftHangingCardView: View {
         let warmGold = Color(red: 223.0 / 255.0, green: 190.0 / 255.0, blue: 122.0 / 255.0)
         let emeraldSpec = JadeMaterial.imperialEmerald.spec
         let resolvedThumb = isMasked ? nil : host.thumbnailProvider?(asset.id)
+        let resolvedBundleThumbs: [String: NSImage] = {
+            guard !isMasked, asset.isMultiFileBundle, let provider = host.filePathThumbnailProvider else {
+                return [:]
+            }
+            var map: [String: NSImage] = [:]
+            for path in asset.allExternalFilePaths.prefix(3) {
+                if let img = provider(path) {
+                    map[path] = img
+                }
+            }
+            return map
+        }()
 
         VStack(spacing: -12) {
             JadeClaspView(pinned: asset.isPinned)
@@ -452,6 +465,7 @@ private struct WeftHangingCardView: View {
                         ),
                         contentSize: contentSize,
                         thumbnail: resolvedThumb,
+                        bundleThumbnails: resolvedBundleThumbs,
                         isMasked: isMasked,
                         isSelected: isSelected,
                         isHovering: hovering,

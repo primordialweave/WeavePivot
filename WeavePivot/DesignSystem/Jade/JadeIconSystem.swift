@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 #if canImport(WeavePluginKit)
 import WeavePluginKit
 #endif
@@ -1466,7 +1467,17 @@ public final class JadeFileIconCache {
             return cached
         }
         missCount += 1
-        let icon = NSWorkspace.shared.icon(forFile: path)
+        let icon: NSImage
+        if FileManager.default.fileExists(atPath: path) {
+            icon = NSWorkspace.shared.icon(forFile: path)
+        } else {
+            let ext = URL(fileURLWithPath: path).pathExtension
+            if !ext.isEmpty, let utType = UTType(filenameExtension: ext) {
+                icon = NSWorkspace.shared.icon(for: utType)
+            } else {
+                icon = NSWorkspace.shared.icon(forFile: path)
+            }
+        }
         cache.setObject(icon, forKey: key)
         return icon
     }

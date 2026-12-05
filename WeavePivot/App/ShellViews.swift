@@ -466,7 +466,7 @@ struct ShellHubView: View {
                             .resizable()
                             .scaledToFit()
                             .frame(height: 17.5)
-                            .foregroundStyle(JadePalette.muted)
+                            .foregroundStyle(JadePalette.ink)
                     }
                 }
             }
@@ -557,7 +557,6 @@ struct ShellHubView: View {
             DeskHubView(
                 store: controller.deskStore,
                 localize: { key in controller.localizedPluginText(key) },
-                onToggleMist: { enabled in controller.setMistEnabled(enabled) },
                 onSendToFlow: controller.isPluginEnabled(FlowPlugin.pluginID)
                     ? { @MainActor ids in controller.sendSelectionToFlow(ids, from: .deskResident) }
                     : nil,
@@ -623,7 +622,6 @@ struct ShellHubView: View {
         case .clipboard:
             ClipboardHubView(
                 store: controller.clipboardStore,
-                onToggleMist: { enabled in controller.setMistEnabled(enabled) },
                 onSendToFlow: controller.isPluginEnabled(FlowPlugin.pluginID)
                     ? { @MainActor ids in controller.sendSelectionToFlow(ids, from: .clipboardHistory) }
                     : nil,

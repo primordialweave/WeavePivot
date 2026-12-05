@@ -1161,6 +1161,48 @@ public struct ClipboardAutomationRule: Identifiable, Codable, Equatable, Hashabl
     }
 }
 
+/// Optional follow-up key sent immediately after a sequential Paste Queue direct paste (`CLP-P1-05`).
+public enum PasteQueueAfterKey: String, Codable, CaseIterable, Sendable, Equatable, Identifiable {
+    case none
+    case tab
+    case returnKey
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .none: "clipboard.queue.afterKey.none"
+        case .tab: "clipboard.queue.afterKey.tab"
+        case .returnKey: "clipboard.queue.afterKey.return"
+        }
+    }
+
+    public var nextCycle: PasteQueueAfterKey {
+        switch self {
+        case .none: .tab
+        case .tab: .returnKey
+        case .returnKey: .none
+        }
+    }
+}
+
+/// Delimiter preset for splitting a multi-value text clipboard entry into sequential Paste Queue items (`CLP-P1-05`).
+public enum SplitCopyDelimiter: String, Codable, CaseIterable, Sendable, Equatable, Identifiable {
+    case newline
+    case tab
+    case comma
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .newline: "clipboard.split.newline"
+        case .tab: "clipboard.split.tab"
+        case .comma: "clipboard.split.comma"
+        }
+    }
+}
+
 /// Frozen ADR-009 retention and storage defaults (`0` = unlimited / forever for optional expanded limits).
 public struct UserSettings: Codable, Sendable, Equatable {
     /// Sentinel value meaning "forever" (for `clipboardRetentionDays`) or "unlimited" (for `clipboardMaxItems`).
@@ -1217,6 +1259,10 @@ public struct UserSettings: Codable, Sendable, Equatable {
     public var clipboardAutomationRules: [ClipboardAutomationRule]
     /// Target application bundle IDs where pasting defaults to plain text regardless of global format (`CLP-P1-04`).
     public var clipboardPlainTextBundleIDs: Set<String>
+    /// Optional follow-up key pressed after sequential Paste Queue direct paste (`CLP-P1-05`, defaults `.none`).
+    public var clipboardPasteQueueAfterKey: PasteQueueAfterKey
+    /// Master switch for 100% on-device Clipboard intelligence (`FoundationModels` + local NL fallback, `CLP-P2-02`/`03`).
+    public var clipboardOnDeviceIntelligenceEnabled: Bool
     /// Dormant Weave Island golden border style (`ADR-021`, `CLP-12`, defaults `.pulseOnEvent`).
     /// Mirrored bidirectionally with `island.rimStyle` so legacy mutations and Phase 2 settings stay in strict sync.
     public var islandGoldRimStyle: DormantGoldRimStyle {
@@ -1313,6 +1359,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         case clipboardAutomationRulesEnabled
         case clipboardAutomationRules
         case clipboardPlainTextBundleIDs
+        case clipboardPasteQueueAfterKey
+        case clipboardOnDeviceIntelligenceEnabled
         case islandGoldRimStyle
         case weftHoverEnabled
         case weftHoverZoomEnabled
@@ -1351,6 +1399,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         clipboardAutomationRulesEnabled: Bool = true,
         clipboardAutomationRules: [ClipboardAutomationRule] = [],
         clipboardPlainTextBundleIDs: Set<String> = [],
+        clipboardPasteQueueAfterKey: PasteQueueAfterKey = .none,
+        clipboardOnDeviceIntelligenceEnabled: Bool = true,
         islandGoldRimStyle: DormantGoldRimStyle = .pulseOnEvent,
         weftHoverEnabled: Bool = true,
         weftHoverZoomEnabled: Bool = false,
@@ -1387,6 +1437,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.clipboardAutomationRulesEnabled = clipboardAutomationRulesEnabled
         self.clipboardAutomationRules = clipboardAutomationRules
         self.clipboardPlainTextBundleIDs = clipboardPlainTextBundleIDs
+        self.clipboardPasteQueueAfterKey = clipboardPasteQueueAfterKey
+        self.clipboardOnDeviceIntelligenceEnabled = clipboardOnDeviceIntelligenceEnabled
         let resolvedIsland = (island ?? IslandPreferences.migrated(
             goldRimStyle: islandGoldRimStyle,
             weftHoverEnabled: weftHoverEnabled,
@@ -1438,6 +1490,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.clipboardAutomationRulesEnabled = try container.decodeIfPresent(Bool.self, forKey: .clipboardAutomationRulesEnabled) ?? true
         self.clipboardAutomationRules = try container.decodeIfPresent([ClipboardAutomationRule].self, forKey: .clipboardAutomationRules) ?? []
         self.clipboardPlainTextBundleIDs = try container.decodeIfPresent(Set<String>.self, forKey: .clipboardPlainTextBundleIDs) ?? []
+        self.clipboardPasteQueueAfterKey = try container.decodeIfPresent(PasteQueueAfterKey.self, forKey: .clipboardPasteQueueAfterKey) ?? .none
+        self.clipboardOnDeviceIntelligenceEnabled = try container.decodeIfPresent(Bool.self, forKey: .clipboardOnDeviceIntelligenceEnabled) ?? true
         let legacyRimStyle = try container.decodeIfPresent(DormantGoldRimStyle.self, forKey: .islandGoldRimStyle) ?? .pulseOnEvent
         let legacyWeftHover = try container.decodeIfPresent(Bool.self, forKey: .weftHoverEnabled) ?? true
         self.weftHoverZoomEnabled = try container.decodeIfPresent(Bool.self, forKey: .weftHoverZoomEnabled) ?? false

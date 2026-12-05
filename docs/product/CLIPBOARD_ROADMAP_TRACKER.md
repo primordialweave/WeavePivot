@@ -15,8 +15,9 @@
 | **Phase 2：织岛「金纬」悬带深度集成（借鉴 Tendedero）** | 6 | 6 | 0 | 0 | ✅ 已完成 |
 | **Phase 3：P1 效率进阶与差异化超越** | 7 | 7 | 0 | 0 | ✅ 已完成 |
 | **Phase 4：P0 缺陷与性能收口（`CLP-P0-01` ~ `CLP-P0-04`）** | 4 | 4 | 0 | 0 | ✅ 已完成 |
-| **Phase 5：P1 差异化进阶（`CLP-P1-01` ~ `CLP-P1-04`）** | 4 | 4 | 0 | 0 | ✅ 已完成 |
-| **合计** | **32** | **32** | **0** | **0** | **32 / 32（100.0%）** |
+| **Phase 5：P1 差异化进阶与收尾（`CLP-P1-01` ~ `CLP-P1-08`）** | 8 | 8 | 0 | 0 | ✅ 已完成 |
+| **Phase 6：P2 端侧智能与系统生态（`CLP-P2-01` ~ `CLP-P2-03`）** | 3 | 3 | 0 | 0 | ✅ 已完成 |
+| **合计** | **39** | **39** | **0** | **0** | **39 / 39（100.0%）** |
 
 ---
 
@@ -26,21 +27,21 @@
 
 | 维度 / 能力 | macOS 26 原生 | Maccy | Raycast | CleanClip | Paste / PastePal | Tendedero | **织枢当前** | **织枢目标（完成后）** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **轻量顶边/极速呼出浮层** | Spotlight | ✅ 轻弹窗 | ✅ 启动器 | ✅ 光标菜单 | ✅ 抽屉 | ✅ 顶边悬绳 | ✅ **悬停展开「金纬」+ `⇧⌘V` 行内检索 + 静默金线** | ✅ 悬停展开「金纬」+ `⇧⌘V` 直达搜索 |
+| **轻量顶边/极速呼出浮层** | Spotlight | ✅ 轻弹窗 | ✅ 启动器 | ✅ 光标菜单 | ✅ 抽屉 | ✅ 顶边悬绳 | ✅ **双模态：顶边「金纬」悬带（`⇧⌘V`）+ 光标跟随「轻浮窗」（`⌥⇧V`，AX 插入点零弹窗定位 + 鼠标降级）** | ✅ 顶边悬带 + 光标轻浮窗双模态 |
 | **回车直贴到前台应用** | ✅ | ✅ (辅助功能) | ✅ (辅助功能) | ✅ (辅助功能) | ✅ (辅助功能) | ❌ 仅复制 | ✅ **可选直贴（零权限默认降级）** | ✅ 可选直贴（零权限默认安全降级） |
 | **富文本保真 + 纯文本切换** | ❌ 强制纯文本 | ✅ `⌥⇧⏎` | ✅ Paste as | ✅ 格式预设 | ✅ `⇧⏎` | ✅ 保留样式 | ✅ **双轨保真 + `⇧⏎` 纯文本 + 按目标 App 自动纯文本粘贴** | ✅ 双轨存储 + `⏎` 保真 / `⇧⏎` 纯文本 + 按目标应用策略 |
 | **图片内文字本地 OCR 检索** | ❌ | ✅ | ✅ (+二维码) | ✅ | ✅ | ✅ Vision | ✅ **端侧 Vision 单次直出 OCR + 二维码/条码解码与一键复制/打开** | ✅ 端侧 Vision 自动索引 + 一键提字/扫码 |
-| **来源 App 图标与按应用筛选** | 基础 | ✅ | ✅ | ✅ 前台自动筛 | ✅ | ❌ | ✅ **真实图标 + 侧栏按来源筛选** | ✅ 真实记录 + 图标展示 + 按来源筛选 |
-| **顺序粘贴队列 (Paste Stack)** | ❌ | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ **队列模式（FIFO/LIFO + `⌃⇧V` + 主窗排序条 + 金纬序号珠 + 织岛右翼）** | ✅ 队列模式 + 队列调序 + 金纬序号珠/织岛双翼 |
+| **来源 App 图标与按应用筛选** | 基础 | ✅ | ✅ | ✅ 前台自动筛 | ✅ | ❌ | ✅ **真实图标 + 侧栏按来源筛选 + 一键「仅看当前应用」前台自动跟随（SQL 下推）** | ✅ 真实记录 + 图标展示 + 前台应用跟随 |
+| **顺序粘贴队列 (Paste Stack)** | ❌ | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ **粘贴栈 2.0（FIFO/LIFO + `⌃⇧V` + 拆分压栈 + 粘贴后自动 `Tab`/`⏎` + 排序条 + 金纬序号珠 + 织岛右翼）** | ✅ 粘贴栈 2.0 + 拆分压栈 + Paste & Press |
 | **多选批量合并复制/粘贴** | ❌ | ❌ | ❌ | ⚠️ | ✅ | ✅ 多选拖/拷 | ✅ **主窗/金纬多选合并 + Finder 多文件原子文件组（上限 256）** | ✅ 主窗与金纬均支持多选合并与多文件原子回写 |
 | **粘贴前就地编辑 / 常用片段** | ❌ | ❌ | ✅ | ⚠️ | ✅ | ✅ 长按编辑 | ✅ **20 步编辑撤销 + 删除撤销 + 动态模板片段变量（`{{date}}`/`{{clipboard}}`/`{{input:...}}`）+ 别名优先检索** | ✅ 多步编辑撤销 + 删除撤销 + 动态模板变量片段 |
 | **内置文本快捷变换** | ❌ | ❌ | ⚠️ 格式 | ⚠️ 预设 | ✅ 50+ | ❌ | ✅ **13 种离线变换（含离线追踪 URL 净化）+ 5 色值格式** | ✅ 清洗/URL 净化/大小写/编码/JSON/Markdown/色值 |
 | **智能分组 / 自定义标签 / 别名 / 收藏板** | ❌ 无置顶 | 仅置顶 | 置顶+片段 | 智能列表 | 收藏板 | 绳结左置顶 | ✅ **SQLite v5 自定义收藏板（Pinboards）+ 位掩码智能组 + `json_each` + FTS5 拼音双变体全下推 + 收藏板免清理保护** | ✅ 收藏板 + SQL 全下推智能组/标签/拼音检索 + 灵活留存 |
 | **列表直接拖出 & QuickLook** | ⚠️ | ❌ | ⚠️ | ✅ | ✅ | ✅ 全手势 | ✅ **主窗/金纬拖出 + `Space` QuickLook + 悬停放大** | ✅ `onDrag` 跨应用拖出 + `Space` 预览 + 悬停放大 |
 | **摘下置顶悬浮对照（贴屏）** | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ Hold | ✅ **青玉贴屏（图片透传/透明度 + 文本划词多窗）** | ✅ 青玉贴屏（图片可透传、文本可划词） |
-| **时间轴分段 & 模糊/高亮检索** | 基础 | ✅ 模糊/正则 | ✅ | ✅ 正则 | ✅ | 行内过滤 | ✅ **5 段轻时间轴 + 青玉高亮 + 拼音首字母/全拼 + 正则** | ✅ 时间分组 + 关键词高亮 + 拼音/正则 |
-| **隐私防护（排除/正则/脱敏）** | 仅定时清空 | ✅ 密码器 | ✅ 加密+排除 | ✅ 正则拦截 | ✅ 应用排除 | ✅ 隐私过滤 | ✅ **雾隐 + 内存 + 图形化应用排除 + 敏感正则与沙盒 + 自动焚毁** | ✅ 雾隐 + 内存零落盘 + 密码器预置 + 正则拦截 |
-| **跨模块协同（截图/暂存/批处理）** | ❌ | ❌ | 扩展 | ❌ | ❌ | 仅截图+剪贴 | ✅ **织岛金纬 × 织台 × 织流 + 剪贴板规则引擎自动触发织流/归板/打标 + 截图直挂去重** | ✅ 织岛金纬 × 织台 × 织流一体化与规则自动化闭环 |
+| **时间轴分段 & 模糊/高亮/自然语言检索** | 基础 | ✅ 模糊/正则 | ✅ | ✅ 正则 | ✅ | 行内过滤 | ✅ **5 段轻时间轴 + 青玉高亮 + 拼音/正则 + 端侧自然语言语义检索（`FoundationModels` + 本地 `NaturalLanguage` 双层离线）** | ✅ 时间分组 + 关键词高亮 + 拼音/正则/端侧自然语言检索 |
+| **隐私防护（排除/正则/脱敏/备份）** | 仅定时清空 | ✅ 密码器 | ✅ 加密+排除 | ✅ 正则拦截 | ✅ 应用排除 | ✅ 隐私过滤 | ✅ **雾隐 + 内存 + 图形化排除 + 敏感正则沙盒 + 自动焚毁 + `.weaveclip` AES-256-GCM 离线加密备份导入导出** | ✅ 雾隐 + 内存零落盘 + 密码器预置 + 加密备份迁移 |
+| **跨模块协同（截图/暂存/批处理/快捷指令）** | ❌ | ❌ | 扩展 | ❌ | ❌ | 仅截图+剪贴 | ✅ **织岛金纬 × 织台 × 织流 + 规则引擎自动化 + 端侧智能标签/归板推荐 + macOS 快捷指令 `App Intents`（雾隐/敏感词硬防护）** | ✅ 织岛 × 织台 × 织流 × 端侧智能 × 系统快捷指令闭环 |
 
 ---
 
@@ -101,7 +102,7 @@
 | `CLP-P0-03` | `[x]` | **粘贴后置顶 + 可选通用剪贴板接力同步** | 新增两项默认关闭的可选偏好：`clipboardMoveToTopOnPaste`（复制/直贴成功后刷新 `updated_at` 置顶该条）与 `clipboardAllowUniversalHandoffOnCopy`（允许非外部文件且 `≤ 2 MB` 的条目写回时不加 `.currentHostOnly`，超大二进制与本地文件 URL 仍强制本机隔离） | 设置页显式开关与策略边界通过单测 `testMoveToTopOnPasteAndUniversalHandoffPolicy` | `AssetAndFlowModels.swift`, `SQLiteAssetRepository.swift`, `ClipboardStore.swift`, `PluginSettingsHostView.swift`, `Localizable.xcstrings` |
 | `CLP-P0-04` | `[x]` | **20 步编辑撤销 + 删除撤销 + 队列排序条 + 离线二维码/条码识别** | 文本编辑撤销升为 20 步栈；新增 `≤ 10 MB` 限额删除撤销栈（工具栏统一撤销按钮 + 列表 `⌘Z`，雾隐/清空/内存模式/停服即刻清空）；粘贴队列横幅新增前移/后移/移出排序条；`AppleVisionOCRService` 单次 `VNImageRequestHandler` 并行执行 `VNRecognizeTextRequest` 与 `VNDetectBarcodesRequest`，持久化 `detectedQRPayloads` 至 SQLite/FTS5，并在主窗/检视栏/金纬右键提供一键复制与打开链接（雾隐严格隐藏） | 多步编辑撤销、Blob 完好删除恢复、雾隐即清、FIFO/LIFO 队列调序与离线二维码入库检索通过单测 | `VisionOCRService.swift`, `SQLiteAssetRepository.swift`, `ClipboardStore.swift`, `ClipboardHubView.swift`, `WeaveWeftModels.swift`, `WeaveWeftHost.swift`, `Localizable.xcstrings` |
 
-### Phase 5：P1 差异化进阶（超越商业竞品的原生闭环能力）
+### Phase 5：P1 差异化进阶与收尾（超越商业竞品的单机离线完整闭环）
 
 | ID | 状态 | 任务项 | 核心能力说明 | 验收标准 | 关联文件 / 落地记录 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
@@ -109,6 +110,18 @@
 | `CLP-P1-02` | `[x]` | **动态片段模板变量展开 + 交互填槽 + 别名优先排序** | 纯 Foundation `ClipboardSnippetTemplateEngine` 支持 `{{date}}`/`{{time}}`/`{{datetime}}`/`{{iso8601}}`/`{{uuid}}`/`{{clipboard}}`/`{{input:Label}}`/`{{input:Label\|Default}}`（未知占位符原样保留）；新建/编辑片段提供变量快捷插入条与 `{{}}` 徽章；复制/直贴自动展开，含 `{{input:...}}` 时弹出青玉实时预览填槽面板；右键支持「复制原始模板」；雾隐护盾下脱敏 `{{clipboard}}` 并禁用自动展开；`ClipboardStore` 与 `WeaveWeftCatalog` 对精确/前缀 `customAlias` 命中提权排序 | 动态变量渲染、交互填槽、雾隐脱敏与别名排序提权通过单测 `testDynamicSnippetTemplateExpansionInteractiveFieldsMistRedactionAndAliasPriority` | `AssetContextDetector.swift`, `ClipboardStore.swift`, `ClipboardHubView.swift`, `WeaveWeftModels.swift`, `WeaveWeftHost.swift`, `ApplicationController.swift` |
 | `CLP-P1-03` | `[x]` | **剪贴板 → 织流自动化规则引擎（ReDoS 保护 + 防回环）** | 新增 `ClipboardAutomationRule` / `ClipboardRuleAction`（加标签 / 归入收藏板 / 置顶 / 离线文本变换 / 触发织流）与纯引擎 `ClipboardAutomationRuleEngine`（限制 32 KB 正则输入、复用 `ClipboardAdvancedMatcher` ReDoS 防护、非法正则安全跳过、雾隐开启时严格停用）；`ClipboardStore.ingest` 仅对外来采集执行一次防自激回环；`ApplicationController` 解耦桥接织流执行（零跨插件耦合 `BKD-03 = 0`）；设置页提供总开关、规则列表与新建规则表单 | 外部采集命中执行、非法/恶意正则安全隔离、雾隐禁跑与解耦织流回调通过单测 `testClipboardAutomationRulesIngestExecutionMistGuardAndInvalidRegexSafety` | `AssetAndFlowModels.swift`, `ClipboardPhase3Engines.swift`, `ClipboardStore.swift`, `ApplicationController.swift`, `PluginSettingsHostView.swift` |
 | `CLP-P1-04` | `[x]` | **离线追踪 URL 净化变换 + 按目标 App 自动纯文本粘贴** | 新增 `TextTransformKind.cleanTrackingURL`（第 13 种离线变换，复用专属 `JadeIconName.link` 并同步暴露于 `clipboard.flow.textTransform` 织流步骤），100% 本地剥离 `utm_*`/`fbclid`/`gclid`/`spm_id_from`/`vd_source`/`si` 等追踪参数并完整保留业务查询参数与 `#fragment`；新增 `UserSettings.clipboardPlainTextBundleIDs`，在设置页支持按应用勾选目标 App，`ClipboardStore` 与 `WeaveWeftHost` 自动对命中目标应用切换为纯文本粘贴（显式 `⇧` 手势优先） | 追踪参数净化保真与目标 App 自动纯文本策略及显式覆盖通过单测 `testCleanTrackingURLTransformAndPerTargetAppPlainTextPasteOverride` 与 13 图标唯一性单测 | `AssetAndFlowModels.swift`, `AssetContextDetector.swift`, `ClipboardPlugin.swift`, `ClipboardStore.swift`, `WeaveWeftHost.swift`, `PluginSettingsHostView.swift`, `JadeDesignSystemAndIconsTests.swift` |
+| `CLP-P1-05` | `[x]` | **粘贴栈 2.0（拆分压栈 + 粘贴后自动 `Tab`/`⏎`）** | 新增 `ClipboardTextSplitter`（支持换行 `\r\n`/`\n`/`\r`、制表符 TSV、中英文逗号 `,`/`，`，去空段并封顶 128 段）、`ClipboardStore.splitAndEnqueue`（雾隐禁拆）与右键「拆分压入粘贴队列」子菜单；新增 `PasteQueueAfterKey`（`none`/`tab`/`returnKey`，默认 `none` 持久化于 `UserSettings.clipboardPasteQueueAfterKey`），主窗队列横幅提供一键轮切胶囊；`DirectPasteService` 在直贴 `⌘V` 成功后按选项延迟补发一次公开 `CGEvent` `Tab`/`Return`（无辅助功能权限零阻塞优雅降级） | 分段上限、雾隐拦截、Tab/Return 补发与无权限零补发降级通过单测 `testPasteStack2SplitEnqueueAndFollowUpKeyPressWithZeroPermissionFallback` | `AssetAndFlowModels.swift`, `ClipboardPhase3Engines.swift`, `ClipboardAssistServices.swift`, `ClipboardStore.swift`, `ClipboardHubView.swift`, `ApplicationController.swift` |
+| `CLP-P1-06` | `[x]` | **`.weaveclip` 离线加密备份导入/导出（AES-256-GCM + PBKDF2）** | 新增 100% 离线零依赖 `ClipboardBackupService`：采用 `PBKDF2-HMAC-SHA256`（200,000 次迭代 + 32 字节 CSPRNG 盐）+ `AES-256-GCM`（魔数/迭代数/盐绑定为 AAD 防篡改）；导出自动跳过外部本地文件引用、受雾隐阻断、写盘采用 `O_NOFOLLOW` 临时文件 + `0o600` + `fsync` 原子替换（绝不 `chmod` 用户父目录）；导入强制校验体积上限（64 MB）/条目上限（10,000）/软链拒接，复用 `SensitiveContentFilter` 二次清洗，按指纹去重并无损合并收藏板与置顶态；设置页提供 `JadeSheetContainer` 加密导出/导入弹窗 | 完整往返、错密码/字节篡改认证失败、软链拒接、雾隐阻断、敏感正则清洗与去重合并通过单测 `testEncryptedWeaveClipBackupRoundTripWrongPasswordTamperSymlinkMistAndSensitiveFilter` | `ClipboardBackupService.swift`, `ClipboardStore.swift`, `PluginSettingsHostView.swift`, `Localizable.xcstrings` |
+| `CLP-P1-07` | `[x]` | **光标跟随「轻浮窗」（Caret / Cursor Quick Menu，`⌥⇧V`）** | 新增全局快捷键 `.clipboardQuickMenu`（默认 `⌥⇧V`，归属 `builtin.clipboard`）；新增非抢焦 `L1 .floatingGlass` `ClipboardQuickMenuHost` / `ClipboardQuickMenuView`：已授辅助功能时通过公开 `AXUIElement` 只读解析文本插入点坐标（严格零弹窗），未授权或无插入点时自动无缝降级至鼠标指针位置并做屏边翻转/夹紧；支持即时搜索、别名优先、`↑↓`/`⏎`/`⇧⏎`/`1..8`/`⌘1..8`/`Tab` 切收藏板/`⎋` 退场、雾隐定长脱敏及与金纬/织岛互斥 | 坐标翻转夹紧、零权限降级、别名排序、收藏板轮切、键盘直选与雾隐保护通过单测 `testCaretQuickMenuGeometryFallbackCatalogKeyboardAndMistShield` 与 `GlobalShortcutTests` | `GlobalShortcutModels.swift`, `ClipboardQuickMenuHost.swift`, `ClipboardPlugin.swift`, `IslandStageHost.swift`, `PluginServiceBrokers.swift`, `ApplicationController.swift` |
+| `CLP-P1-08` | `[x]` | **一键「仅看当前应用」前台应用跟随快筛** | `ApplicationController` 监听 `NSWorkspace.didActivateApplicationNotification`（排除自身 Bundle ID）实时同步最近外部前台应用至 `ClipboardStore` 与 `ClipboardQuickMenuHost`；主窗工具栏与轻浮窗顶部提供一键 `.sourceApp` 切换开关，开启后将 `effectiveSourceBundleID` 直接下推 SQLite `AssetQuery.sourceBundleID`；开启雾隐护盾时立即清空 `followFrontmostApp` 杜绝存在性侧信道 | 前台动态切应用 SQL 下推、自身忽略与雾隐清零通过单测 `testFollowFrontmostAppSQLitePushdownAndMistShieldClearing` | `ClipboardStore.swift`, `ClipboardHubView.swift`, `ClipboardQuickMenuHost.swift`, `ApplicationController.swift` |
+
+### Phase 6：P2 端侧智能与系统生态（100% 本地离线 · 零外联）
+
+| ID | 状态 | 任务项 | 核心能力说明 | 验收标准 | 关联文件 / 落地记录 |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| `CLP-P2-01` | `[x]` | **剪贴板专用 macOS 快捷指令（`App Intents`）** | 在 `WeaveAppIntents.swift` 新增 `WeavePinboardEntity` / `WeavePinboardEntityQuery`、`GetLatestClipboardIntent`、`SearchClipboardHistoryIntent`（支持自然语言与收藏板筛选）、`SaveClipboardSnippetIntent` 与离线 `CleanTrackingURLIntent`，并在 `WeavePivotShortcuts` 注册快捷短语；全部读写 Intent 严格强制安全模式、插件启用态、雾隐护盾硬熔断与 `SensitiveContentFilter` 密钥清洗 | 安全条目读取、自然语言搜索、收藏板归档、离线链接净化、密钥拒入/跳过与雾隐全阻断通过单测 `testClipboardAppIntentsHonorsPinboardsNaturalLanguageSensitiveFilterAndMistShield` | `WeaveAppIntents.swift`, `ClipboardStore.swift` |
+| `CLP-P2-02` | `[x]` | **端侧 `FoundationModels` + 本地 `NaturalLanguage` 自然语言语义检索** | 新增 [ClipboardIntelligenceService.swift](../../WeavePivot/WeaveServices/ClipboardIntelligenceService.swift)（双层 100% 离线架构：支持 Apple Intelligence 且开启开关时使用 `@Generable` `LanguageModelSession` 结构化解析，其余 Mac 自动降级至基于 `NaturalLanguage` 的中英双语时间/来源 App/类型/智能组/关键词确定性解析器）；新增 `ClipboardSearchMode.naturalLanguage` 与工具栏切换按钮、意图标签条，并将解析结果直接下推 SQLite（支持如「昨天在 Safari 复制的链接」上下时间边界过滤） | 中英双语解析、`yesterday` 上下时间边界 SQLite 过滤、Mock 端侧模型路径与雾隐清零通过单测 `testOnDeviceNaturalLanguageSearchParsingSQLitePushdownAndMockModelPath` | `AssetAndFlowModels.swift`, `ClipboardPhase3Engines.swift`, `ClipboardIntelligenceService.swift`, `ClipboardStore.swift`, `ClipboardHubView.swift` |
+| `CLP-P2-03` | `[x]` | **端侧按需智能标签、收藏板与别名建议 + 诚实引擎状态展示** | 检视栏新增按需触发的 `.lightbulbHint` 智能推荐按钮（零后台轮询，先过 `SensitiveContentFilter` 绝不将密钥送入端侧模型，雾隐硬熔断），输出 1–3 个一键添加标签、最匹配收藏板归入胶囊与可选短别名；设置页新增「端侧离线智能」配置卡片，实时诚实展示当前引擎状态（Apple Intelligence 端侧模型就绪 vs 本地离线语义引擎及具体原因） | 代码/链接/色值分类、收藏板亲和度、密钥零建议、雾隐阻断与状态诚实性通过单测 `testOnDeviceSmartTagAndPinboardSuggestionMistGuardAndSensitiveRedaction` | `ClipboardIntelligenceService.swift`, `ClipboardStore.swift`, `ClipboardHubView.swift`, `PluginSettingsHostView.swift`, `Localizable.xcstrings` |
 
 ---
 
@@ -133,3 +146,5 @@
 | 2026-11-29 | `CLP-02/05/06/11/16/18/21/22/23` | 安全回填与结果反馈、全库检索、可见采集与权限状态、一次跳过和确认式时间／来源清理、默认粘贴格式、可选网页 HTML 与图片 OCR、三组剪贴板设置 | 245/245 XCTest、60/60 原生冒烟、双架构 Release 构建和本机签名验证通过。中英设置离屏渲染通过，真人首次授权、VoiceOver 与跨应用逐项验收未执行 | 待入库 |
 | 2026-12-04 | `CLP-P0-01` ~ `CLP-P0-04` | 完成剪贴板 P0 缺陷与性能收口：Finder 多文件原子文件组（上限 256 + 多文件回写/QuickLook）、SQLite v4 幂等迁移与 FTS5/拼音(`u`/`v`双变体)/`json_each`/智能组位掩码全下推、扩展留存上限（含 365天/永久、5000条/不限）、粘贴后置顶与可选接力同步、20 步编辑撤销与 10 MB 限额删除撤销（`⌘Z`）、粘贴队列排序条、离线 Vision OCR+二维码/条码单次并行识别与检索 | 32 条规范门禁 0 违规 + 426/426 XCTest 全绿 + Universal Release (`arm64`+`x86_64`) 0 Swift 警告且 `codesign --verify --deep --strict` 通过；隔离 `--smoke` 73/74（1 项既有无关织岛媒体/日程检查未通过，空闲 CPU `0.008%`） | 待入库 |
 | 2026-12-05 | `CLP-P1-01` ~ `CLP-P1-04` | 完成剪贴板 P1 差异化进阶（总进度 32/32）：自定义收藏板（Pinboards）与 SQLite v5 幂等迁移/防清理保护/金纬 `Tab` 快切、动态片段模板变量展开（含交互填槽实时预览/雾隐脱敏/别名检索提权）、剪贴板 → 织流自动化规则引擎（ReDoS 保护/防回环/雾隐停用/零跨插件耦合）、第 13 种离线追踪 URL 净化变换（含织流步骤暴露）与按目标 App 自动纯文本粘贴策略；补齐 30 组中英双语键 | 32 条规范门禁 0 违规 + `swift build` 五模块通过 + 437/437 XCTest 全绿（0 编译警告、0 SwiftUI 运行时警告）+ Universal Release (`arm64`+`x86_64`) 0 Swift 警告且 `codesign --verify --deep --strict` 通过；隔离 `--smoke` 73/74（1 项既有无关织岛媒体/日程检查未通过，空闲 CPU `0.0087%`） | 待入库 |
+| 2026-12-05 | `CLP-P1-05` ~ `CLP-P1-08` | 完成剪贴板 P1 全量收尾（总进度 36/36）：粘贴栈 2.0（多行/TSV/中英文逗号拆分压栈上限 128 + 可选粘贴后自动补发 `Tab`/`Return` 与零权限优雅降级）、`.weaveclip` AES-256-GCM + PBKDF2 离线加密备份导入导出（AAD 绑定/软链拒接/敏感正则清洗/去重合并收藏板）、光标跟随「轻浮窗」（`⌥⇧V`、`L1 .floatingGlass`、AX 插入点零弹窗定位 + 鼠标降级、全键盘操控与金纬/织岛互斥）及一键「仅看当前应用」前台应用跟随快筛（SQLite 下推 + 雾隐清零）；补齐 33 组中英双语键 | 32 条规范门禁 0 违规（214 个 Swift 文件）+ `swift build` 五模块通过 + 441/441 XCTest 全绿（0 Swift 编译警告、0 SwiftUI 运行时警告）+ Universal Release (`arm64`+`x86_64`) 0 Swift 警告且 `codesign --verify --deep --strict` 通过；隔离 `--smoke` 73/74（1 项既有无关织岛媒体/日程检查未通过，空闲 CPU `0.015%`） | 待入库 |
+| 2026-12-05 | `CLP-P2-01` ~ `CLP-P2-03` | 完成剪贴板 P2 端侧智能与系统生态（总进度 39/39）：补齐 macOS 快捷指令 `App Intents`（`WeavePinboardEntity` / 最新安全条目 / 自然语言检索 / 存片段 / 离线追踪 URL 净化，全链路雾隐+敏感正则防护）；落地双层 100% 离线端侧智能引擎（`FoundationModels` `@Generable` + `NaturalLanguage` 本地确定性语义解析与分类器），支持自然语言离线检索、检视栏按需智能标签/收藏板/别名推荐及设置页诚实引擎状态展示；补齐 15 组中英双语键 | 32 条规范门禁 0 违规（215 个 Swift 文件）+ `swift build` 五模块通过 + 444/444 XCTest 全绿（0 Swift 编译警告、0 SwiftUI 运行时警告）+ Universal Release (`arm64`+`x86_64`) 0 Swift 警告且 `codesign --verify --deep --strict` 通过；隔离 `--smoke` 73/74（1 项既有无关织岛媒体/日程检查未通过，空闲 CPU `0.031%`） | 待入库 |

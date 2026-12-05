@@ -3,19 +3,59 @@ import Foundation
 import WeavePluginKit
 #endif
 
-/// Typed microkernel event bus broadcasting finite `KernelEvent` cases via `AsyncStream` (`PLUGIN_ARCHITECTURE.md §9`).
-/// Zero AppKit / SwiftUI dependency; cleans up terminated observers automatically.
-public actor KernelEventBus: PluginEventSubscribing {
+/// Thread-safe synchronous observer registry preventing the AsyncStream
+/// `onTermination`-before-`Task { addObserver }` leak race (`P2-8`).
+private final class KernelEventObserverBox: @unchecked Sendable {
+    private let lock = NSLock()
     private var continuations: [UUID: AsyncStream<KernelEvent>.Continuation] = [:]
+
+    func register(id: UUID, continuation: AsyncStream<KernelEvent>.Continuation) {
+        lock.withLock {
+            continuations[id] = continuation
+        }
+    }
+
+    func remove(id: UUID) {
+        lock.withLock {
+            _ = continuations.removeValue(forKey: id)
+        }
+    }
+
+    func broadcast(_ event: KernelEvent) {
+        let snapshot = lock.withLock { Array(continuations.values) }
+        for continuation in snapshot {
+            continuation.yield(event)
+        }
+    }
+
+    var count: Int {
+        lock.withLock { continuations.count }
+    }
+
+    func finishAll() {
+        let snapshot = lock.withLock {
+            let values = Array(continuations.values)
+            continuations.removeAll()
+            return values
+        }
+        for continuation in snapshot {
+            continuation.finish()
+        }
+    }
+}
+
+/// Typed microkernel event bus broadcasting finite `KernelEvent` cases via `AsyncStream` (`PLUGIN_ARCHITECTURE.md §9`).
+/// Zero AppKit / SwiftUI dependency; registers & cleans up observers synchronously so immediate
+/// cancellation or immediate publishing can neither drop events nor leak continuations (`P2-8`).
+public actor KernelEventBus: PluginEventSubscribing {
+    private let observerBox = KernelEventObserverBox()
     private var recentEvents: [KernelEvent] = []
     private let maxRecentCount = 32
 
     public init() {}
 
     deinit {
-        for continuation in continuations.values {
-            continuation.finish()
-        }
+        observerBox.finishAll()
     }
 
     public func publish(_ event: KernelEvent) {
@@ -23,38 +63,25 @@ public actor KernelEventBus: PluginEventSubscribing {
         if recentEvents.count > maxRecentCount {
             recentEvents.removeFirst(recentEvents.count - maxRecentCount)
         }
-        for continuation in continuations.values {
-            continuation.yield(event)
-        }
+        observerBox.broadcast(event)
     }
 
     public nonisolated func events() -> AsyncStream<KernelEvent> {
-        AsyncStream { continuation in
+        let box = observerBox
+        return AsyncStream { continuation in
             let id = UUID()
-            Task {
-                await self.addObserver(id: id, continuation: continuation)
-            }
+            box.register(id: id, continuation: continuation)
             continuation.onTermination = { _ in
-                Task {
-                    await self.removeObserver(id: id)
-                }
+                box.remove(id: id)
             }
         }
     }
 
     public func observerCount() -> Int {
-        continuations.count
+        observerBox.count
     }
 
     public func recentHistory() -> [KernelEvent] {
         recentEvents
-    }
-
-    private func addObserver(id: UUID, continuation: AsyncStream<KernelEvent>.Continuation) {
-        continuations[id] = continuation
-    }
-
-    private func removeObserver(id: UUID) {
-        continuations.removeValue(forKey: id)
     }
 }

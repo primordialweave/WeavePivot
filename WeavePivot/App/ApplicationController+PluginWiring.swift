@@ -1,0 +1,641 @@
+import AppKit
+import EventKit
+import Observation
+import os
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Composition/lifecycle root connecting Shell, `PluginRegistry`, `WeaveKernel/StageHosts`, and V0.1 plugins.
+@MainActor
+extension ApplicationController {
+    func wirePluginCallbacks() {
+        clipboardStore.onViewPreferencesChanged = { [weak self] mode, reversed in
+            guard let self, !self.automated else { return }
+            _ = try? self.settingsStore.update { prefs in
+                prefs.clipboardViewModeRawValue = mode.rawValue
+                prefs.clipboardSortReversed = reversed
+            }
+        }
+        deskStore.onViewPreferencesChanged = { [weak self] mode, reversed in
+            guard let self, !self.automated else { return }
+            _ = try? self.settingsStore.update { prefs in
+                prefs.deskViewModeRawValue = mode.rawValue
+                prefs.deskSortReversed = reversed
+            }
+        }
+        clipboardStore.onPassiveCaptureChanged = { [weak self] in
+            guard let self else { return }
+            // Restarting snapshots existing files before accepting a new delivery.
+            self.screenshotWatcher.stop()
+            self.syncScreenshotWatcher(enabled: self.settingsStore.current.userSettings.watchSystemScreenshotsEnabled)
+            self.menus.updateStatusIcon()
+        }
+        islandHost.onWeftRevealRequested = { [weak self] screen, openSearch in
+            guard let self else { return }
+            self.syncWeftAssets()
+            self.weftHost.reveal(on: screen, openSearch: openSearch, ignoreFullScreenCheck: openSearch)
+        }
+        islandHost.onWeftDismissRequested = { [weak self] in
+            self?.weftHost.dismiss()
+        }
+        islandHost.onPointerSampledForWeft = { [weak self] location, insideIsland in
+            self?.weftHost.handlePointerSample(location: location, insideIslandZone: insideIsland)
+        }
+        islandHost.onFilesHungToWeft = { [weak self] urls in
+            guard let self else { return }
+            Task { @MainActor in
+                _ = await self.deskStore.ingestDroppedURLs(urls)
+                await self.clipboardStore.reload()
+                self.syncIslandShelf()
+                self.syncWeftAssets()
+                self.weftHost.triggerBreeze()
+                self.islandHost.triggerGoldRimPulse()
+            }
+        }
+        islandHost.onFilesDroppedToFlow = { [weak self] workflowID, urls in
+            self?.runFlowForDroppedFiles(workflowID: workflowID, urls: urls)
+        }
+        islandHost.onCancelTask = { [weak self] id in
+            await self?.taskEngine.cancel(id: id)
+        }
+        islandHost.onTogglePasteQueueRequested = { [weak self] in
+            self?.clipboardStore.togglePasteQueue()
+        }
+        islandHost.onClearPasteQueueRequested = { [weak self] in
+            self?.clipboardStore.clearPasteQueue()
+        }
+        islandHost.onDynamicShortcutTriggered = { [weak self] actionID in
+            Task { @MainActor [weak self] in
+                _ = try? await self?.pluginRegistry.executeShortcut(actionID: actionID)
+            }
+        }
+        islandHost.onShelfCopy = { [weak self] id, scope in
+            guard let self else { return }
+            guard let asset = await self.clipboardStore.lookupAsset(id: id, preferredScope: scope) else {
+                self.presentClipboardOutcome(.copyFailed)
+                return
+            }
+            let outcome = await self.clipboardStore.pasteOrCopy(asset, allowDirectPaste: false)
+            self.presentClipboardOutcome(outcome)
+        }
+        islandHost.onShelfTogglePin = { [weak self] id, scope in
+            guard let self, let asset = await self.clipboardStore.lookupAsset(id: id, preferredScope: scope) else { return }
+            await self.clipboardStore.togglePin(asset)
+            await self.deskStore.reload()
+            self.syncIslandShelf()
+            self.syncWeftAssets()
+        }
+        islandHost.onShelfRemove = { [weak self] id, scope in
+            guard let self, let asset = await self.clipboardStore.lookupAsset(id: id, preferredScope: scope) else { return }
+            if asset.scopes.contains(.deskResident) {
+                // `deskStore.removeAssets` triggers `deskStore.reload()` -> `onInventoryChanged` -> `clipboardStore.reload()`.
+                await self.deskStore.removeAssets(ids: [id])
+            } else {
+                await self.clipboardStore.remove(asset)
+                await self.deskStore.reload()
+            }
+            self.syncIslandShelf()
+            self.syncWeftAssets()
+        }
+        islandHost.onShelfPromoteToDesk = { [weak self] id, scope in
+            guard let self, let asset = await self.clipboardStore.lookupAsset(id: id, preferredScope: scope) else { return }
+            await self.clipboardStore.promoteToDesk(asset)
+            await self.deskStore.reload()
+            self.syncIslandShelf()
+            self.syncWeftAssets()
+        }
+        islandHost.onShelfQuickLook = { [weak self] id, scope in
+            guard let self, let asset = await self.clipboardStore.lookupAsset(id: id, preferredScope: scope) else { return }
+            _ = await self.clipboardStore.previewWithQuickLook(asset)
+        }
+        islandHost.makeShelfDragProvider = { [weak self] id in
+            guard let self, let asset = self.lookupAsset(id: id) else {
+                return NSItemProvider()
+            }
+            return self.clipboardStore.makeDragItemProvider(for: asset)
+        }
+        islandHost.onOpenIslandSettings = { [weak self] in
+            self?.openIslandSettings()
+        }
+        islandHost.onOpenToolboxRequested = { [weak self] in
+            guard let self else { return }
+            self.selectedDynamicPluginTabID = nil
+            if self.isPluginEnabled(ArchiveConvertPlugin.pluginID) {
+                self.selectedHubTab = .toolbox
+            }
+            self.apply(.openHub)
+        }
+        islandHost.onRunPrimaryFlowRequested = { [weak self] in
+            guard let self else { return }
+            self.selectedDynamicPluginTabID = nil
+            if self.isPluginEnabled(FlowPlugin.pluginID) {
+                self.selectedHubTab = .flow
+            }
+            self.apply(.openHub)
+        }
+        islandHost.onQuickUpdateIslandPreferences = { [weak self] transform in
+            self?.updateIslandPreferences(transform)
+        }
+        islandHost.onRenderIslandWidget = { [weak self] pluginID, widgetID, size, isCompartment in
+            guard let self else { return nil }
+            return await self.pluginRegistry.renderIslandWidget(
+                pluginID: pluginID,
+                widgetID: widgetID,
+                size: size,
+                isCompartment: isCompartment
+            )
+        }
+        islandHost.onHandleIslandWidgetAction = { [weak self] event, widgetID, size, isCompartment in
+            guard let self else { return nil }
+            return await self.pluginRegistry.handleIslandWidgetAction(
+                event,
+                widgetID: widgetID,
+                size: size,
+                isCompartment: isCompartment
+            )
+        }
+        islandHost.onFetchIslandLiveWingSnapshots = { [weak self] in
+            guard let self else { return [] }
+            let entries = await self.pluginRegistry.activeIslandLiveWingSnapshots()
+            return entries.map(\.snapshot)
+        }
+        islandHost.localizeForPlugin = { [weak self] key, pluginID in
+            guard let self else { return key }
+            return self.localizedPluginText(key, pluginID: pluginID)
+        }
+        jadePinManager.onHeldAssetIDsChanged = { [weak self] ids in
+            self?.weftHost.setHeldAssetIDs(ids)
+        }
+
+        weftHost.onBeforeReveal = { [weak self] in
+            self?.islandHost.collapseForExternalStage()
+            self?.quickMenuHost.dismiss()
+        }
+        quickMenuHost.onBeforeReveal = { [weak self] in
+            self?.weftHost.dismiss()
+            self?.islandHost.collapseForExternalStage()
+        }
+        quickMenuHost.onSelectAsset = { [weak self] asset, plainTextOnly, yieldFocus in
+            guard let self else { return .copyFailed }
+            let outcome = await self.clipboardStore.pasteOrCopy(
+                asset,
+                plainTextOnly: plainTextOnly,
+                yieldFocus: yieldFocus
+            )
+            self.presentClipboardOutcome(outcome)
+            return outcome
+        }
+        quickMenuHost.onOpenClipboardHub = { [weak self] in
+            self?.selectedDynamicPluginTabID = nil
+            self?.openClipboardHistory(nil)
+        }
+        quickMenuHost.onFollowFrontmostChanged = { [weak self] follow in
+            self?.clipboardStore.followFrontmostApp = follow
+        }
+        weftHost.onVisibilityChanged = { [weak self] visible in
+            self?.islandHost.setWeftVisible(visible)
+        }
+        weftHost.onCopyAsset = { [weak self] asset, plainTextOnly, yieldFocus in
+            guard let self else { return .copyFailed }
+            return await self.clipboardStore.pasteOrCopy(asset, plainTextOnly: plainTextOnly, yieldFocus: yieldFocus)
+        }
+        weftHost.onCopyAssetWithoutPaste = { [weak self] asset, plainTextOnly in
+            guard let self else { return .copyFailed }
+            return await self.clipboardStore.pasteOrCopy(asset, plainTextOnly: plainTextOnly, allowDirectPaste: false)
+        }
+        weftHost.onCopyText = { [weak self] text in
+            self?.clipboardStore.copyText(text) ?? false
+        }
+        weftHost.onCopyRawTemplate = { [weak self] asset in
+            guard let self else { return .copyFailed }
+            return await self.clipboardStore.pasteOrCopy(
+                asset,
+                plainTextOnly: true,
+                yieldFocus: false,
+                allowDirectPaste: false,
+                expandTemplate: false
+            )
+        }
+        weftHost.onToggleBoardMembership = { [weak self] asset, boardID in
+            guard let self else { return }
+            _ = await self.clipboardStore.toggleBoardMembership(asset, boardID: boardID)
+            await self.deskStore.reload()
+            self.syncWeftAssets()
+        }
+        weftHost.onTogglePin = { [weak self] asset in
+            guard let self else { return }
+            await self.clipboardStore.togglePin(asset)
+            await self.deskStore.reload()
+            self.syncWeftAssets()
+        }
+        weftHost.onPromoteToDesk = { [weak self] asset in
+            guard let self else { return }
+            await self.clipboardStore.promoteToDesk(asset)
+            await self.deskStore.reload()
+            self.syncWeftAssets()
+        }
+        weftHost.onExtractOCR = { [weak self] asset in
+            guard let self else { return nil }
+            let result = await self.clipboardStore.extractTextFromImage(asset, copyToPasteboard: true)
+            self.syncWeftAssets()
+            return result
+        }
+        weftHost.onUpdateText = { [weak self] asset, nextText in
+            guard let self else { return }
+            _ = await self.clipboardStore.updateTextAsset(asset, newText: nextText, saveAsNew: false)
+            self.syncWeftAssets()
+        }
+        weftHost.isInlineEditSourceAvailable = { [weak self] asset in
+            guard let self else { return false }
+            let repository = self.clipboardStore.repository(for: asset)
+            let scope: RetentionScope = asset.scopes.contains(.deskResident) ? .deskResident : .clipboardHistory
+            return try await repository.asset(id: asset.id, in: scope) != nil
+        }
+        weftHost.onApplyTransform = { [weak self] kind, asset in
+            guard let self else { return nil }
+            return await self.clipboardStore.applyTransform(kind, to: asset, replaceInPlace: false)
+        }
+        weftHost.pluginTransformsProvider = { [weak self] asset in
+            self?.pluginTransforms(for: asset) ?? []
+        }
+        weftHost.onApplyPluginTransform = { [weak self] pluginID, transformID, asset in
+            await self?.applyPluginTransform(pluginID: pluginID, transformID: transformID, asset: asset)
+        }
+        weftHost.matchingFlowsProvider = { [weak self] assets in
+            self?.matchingFlows(for: assets) ?? []
+        }
+        weftHost.onRunFlowForAssets = { [weak self] workflowID, assets in
+            self?.runFlowDirectly(workflowID: workflowID, assets: assets)
+        }
+        weftHost.onOpenAssetsInFlowStudio = { [weak self] assets in
+            guard let self, !assets.isEmpty else { return }
+            let scope: RetentionScope = assets.allSatisfy { $0.scopes.contains(.clipboardHistory) && !$0.scopes.contains(.deskResident) }
+                ? .clipboardHistory
+                : .deskResident
+            self.sendSelectionToFlow(Set(assets.map(\.id)), from: scope)
+        }
+        weftHost.onQuickLook = { [weak self] asset in
+            guard let self else { return }
+            if asset.scopes.contains(.deskResident) {
+                _ = await self.deskStore.previewWithQuickLook(asset)
+            } else {
+                _ = await self.clipboardStore.previewWithQuickLook(asset)
+            }
+        }
+        weftHost.onOpenInHub = { [weak self] asset in
+            guard let self else { return }
+            if asset.contentFingerprint.hasPrefix("capture-png:"),
+               self.isPluginEnabled(CapturePlugin.pluginID) {
+                self.openCaptureForLiveEditing(asset.id)
+                return
+            }
+            self.selectedHubTab = asset.scopes.contains(.clipboardHistory) ? .clipboard : .desk
+            self.apply(.openHub)
+        }
+        weftHost.onDropExternalFiles = { [weak self] urls in
+            guard let self else { return }
+            _ = await self.deskStore.ingestDroppedURLs(urls)
+            await self.clipboardStore.reload()
+            self.syncWeftAssets()
+            self.weftHost.triggerBreeze()
+        }
+        weftHost.onHoldOnScreen = { [weak self] asset in
+            guard let self else { return }
+            await self.holdAssetOnScreen(asset)
+        }
+        weftHost.makeDragProvider = { [weak self] asset in
+            guard let self else { return NSItemProvider(object: asset.defaultDisplayTitle as NSString) }
+            return self.clipboardStore.makeDragItemProvider(for: asset)
+        }
+        weftHost.thumbnailProvider = { [weak self] id in
+            guard let self else { return nil }
+            return self.clipboardStore.thumbnails[id] ?? self.deskStore.thumbnails[id]
+        }
+        weftHost.filePathThumbnailProvider = { [weak self] path in
+            guard let self else { return nil }
+            return self.clipboardStore.filePathThumbnails[path] ?? self.deskStore.filePathThumbnails[path]
+        }
+        weftHost.requestThumbnail = { [weak self] asset in
+            guard let self else { return }
+            self.requestThumbnailOnce(for: asset)
+        }
+        islandHost.onSearchRetainedAssets = { [weak self] query, masked in
+            guard let self else { return [] }
+            return await self.clipboardStore.searchIslandAssets(
+                query, masked: masked, includesClipboard: self.isPluginEnabled(ClipboardPlugin.pluginID)
+            )
+        }
+        weftHost.onSearchRetainedAssets = { [weak self] query, masked in
+            guard let self else { return [] }
+            async let desk = self.clipboardStore.searchRetainedAssets(in: .deskResident, query: query, masked: masked)
+            async let clipboard = self.isPluginEnabled(ClipboardPlugin.pluginID)
+                ? self.clipboardStore.searchRetainedAssets(in: .clipboardHistory, query: query, masked: masked) : []
+            let (deskMatches, clipboardMatches) = await (desk, clipboard)
+            var seen: Set<UUID> = []
+            return (deskMatches + clipboardMatches).filter { seen.insert($0.id).inserted }
+        }
+
+        clipboardStore.onPinboardsChanged = { [weak self] boards in
+            guard let self else { return }
+            var updated = self.settingsStore.current.userSettings
+            updated.clipboardPinboards = boards
+            self.updateClipboardSettings(updated)
+        }
+        clipboardStore.onPasteQueueAfterKeyChanged = { [weak self] key in
+            guard let self else { return }
+            var updated = self.settingsStore.current.userSettings
+            updated.clipboardPasteQueueAfterKey = key
+            self.updateClipboardSettings(updated)
+        }
+        clipboardStore.onTriggerAutomationWorkflow = { [weak self] workflowID, assetID in
+            guard let self,
+                  self.isPluginEnabled(FlowPlugin.pluginID),
+                  !self.clipboardStore.mistEnabled else { return }
+            self.runFlowDirectly(workflowID: workflowID, assetIDs: [assetID], scope: .clipboardHistory)
+        }
+        clipboardStore.onSearchCatalogUpdated = { [weak self] items in
+            self?.islandHost.registerSearchItems(items)
+            self?.syncIslandShelf()
+            self?.syncWeftAssets()
+            self?.weftHost.refreshRetainedSearch()
+        }
+        deskStore.onItemsChanged = { [weak self] in
+            self?.syncIslandShelf()
+            self?.syncWeftAssets()
+        }
+        deskStore.onThumbnailLoaded = { [weak self] assetID in
+            self?.weftHost.notifyThumbnailLoaded(assetID)
+            self?.syncIslandShelf()
+        }
+        clipboardStore.onThumbnailLoaded = { [weak self] assetID in
+            self?.weftHost.notifyThumbnailLoaded(assetID)
+            self?.syncIslandShelf()
+        }
+        deskStore.onInventoryChanged = { [weak self] in
+            Task { @MainActor in
+                await self?.clipboardStore.reload()
+            }
+        }
+        deskStore.pasteboardWriter = { [weak self] asset, blobData in
+            guard let self else { return false }
+            return self.clipboardStore.broker.writeBack(asset: asset, blobData: blobData, currentHostOnly: true)
+        }
+        clipboardStore.onWingClaimChanged = { [weak self] claim in
+            guard let self else { return }
+            if let claim {
+                self.islandHost.submitWingClaim(claim)
+            } else {
+                self.islandHost.withdrawWingClaims(forPluginID: ClipboardPlugin.pluginID)
+            }
+        }
+        clipboardStore.onQueueChanged = { [weak self] queue in
+            self?.weftHost.setQueueOrdinals(queue.ordinalByAssetID)
+            self?.islandHost.updatePasteQueue(active: queue.isActive, count: queue.count, mode: queue.mode)
+        }
+        clipboardStore.onQueueWingClaimChanged = { [weak self] claim in
+            guard let self else { return }
+            if let claim {
+                self.islandHost.submitWingClaim(claim)
+            } else {
+                self.islandHost.withdrawWingClaims(forPluginID: "builtin.clipboard.queue")
+            }
+        }
+        clipboardStore.onDeliberateCollect = { [weak self] summary in
+            guard let self else { return }
+            Task { @MainActor in
+                await self.deskStore.reload()
+            }
+            self.islandHost.triggerDeliberateCollect(summary: summary, sourcePoint: nil, sourceScreenID: nil)
+        }
+        flowRunner.clipboardInputRepository = { [weak self] in self?.clipboardStore.repository }
+        workflowOrchestrator.clipboardInputRepository = { [weak self] in self?.clipboardStore.repository }
+        workflowOrchestrator.isMistShieldActive = { [weak self] in self?.clipboardStore.mistEnabled ?? false }
+        workflowOrchestrator.captureOperatorProvider = capturePlugin.flowOperatorProvider
+        flowRunner.onWritePasteboardText = { [weak self] text in
+            if let self {
+                self.writeSuppressedTextToPasteboard(text)
+            } else {
+                CaptureCoordinator.defaultTextPasteboardWrite(text)
+            }
+        }
+        flowRunner.onAssetsProduced = { [weak self] produced in
+            guard let self else { return }
+            Task { @MainActor in
+                await self.deskStore.reload()
+            }
+            if let first = produced.first {
+                self.islandHost.triggerDeliberateCollect(
+                    summary: first.defaultDisplayTitle,
+                    sourcePoint: nil,
+                    sourceScreenID: nil,
+                    assetUUID: first.id,
+                    kind: first.kind,
+                    thumbnail: self.deskStore.thumbnails[first.id] ?? self.clipboardStore.thumbnails[first.id],
+                    isPinned: first.isPinned
+                )
+                _ = self.voiceOverAnnouncer.announce(
+                    self.clipboardStore.mistEnabled ? MistShieldMask.fixedPlaceholder : first.defaultDisplayTitle
+                )
+            }
+        }
+        workflowOrchestrator.onWritePasteboardText = { [weak self] text in
+            if let self {
+                self.writeSuppressedTextToPasteboard(text)
+            } else {
+                CaptureCoordinator.defaultTextPasteboardWrite(text)
+            }
+        }
+        workflowOrchestrator.onAssetsProduced = { [weak self] produced in
+            guard let self else { return }
+            Task { @MainActor in
+                await self.deskStore.reload()
+            }
+            if let first = produced.first {
+                self.islandHost.triggerDeliberateCollect(
+                    summary: first.defaultDisplayTitle,
+                    sourcePoint: nil,
+                    sourceScreenID: nil,
+                    assetUUID: first.id,
+                    kind: first.kind,
+                    thumbnail: self.deskStore.thumbnails[first.id] ?? self.clipboardStore.thumbnails[first.id],
+                    isPinned: first.isPinned
+                )
+                _ = self.voiceOverAnnouncer.announce(
+                    self.clipboardStore.mistEnabled ? MistShieldMask.fixedPlaceholder : first.defaultDisplayTitle
+                )
+            }
+        }
+        workflowOrchestrator.onWorkflowsChanged = { [weak self] _ in
+            guard let self else { return }
+            self.syncIslandDropFlows()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.flowPlugin.refreshMenuBarSnapshot()
+                let activeShortcuts = await self.pluginRegistry.activeShortcutDescriptors()
+                self.islandHost.syncPluginShortcuts(
+                    activeDescriptors: activeShortcuts,
+                    disabledOwnerIDs: self.disabledPluginIDs,
+                    persistedBindings: self.settingsStore.current.shortcutBindings
+                )
+                await self.syncDynamicPluginContributions()
+            }
+        }
+        archiveConvertStore.onAssetsProduced = { [weak self] produced in
+            guard let self else { return }
+            Task { @MainActor in
+                await self.deskStore.reload()
+            }
+            if let first = produced.first {
+                self.islandHost.triggerDeliberateCollect(
+                    summary: first.defaultDisplayTitle,
+                    sourcePoint: nil,
+                    sourceScreenID: nil,
+                    assetUUID: first.id,
+                    kind: first.kind,
+                    thumbnail: self.deskStore.thumbnails[first.id] ?? self.clipboardStore.thumbnails[first.id],
+                    isPinned: first.isPinned
+                )
+                _ = self.voiceOverAnnouncer.announce(
+                    self.clipboardStore.mistEnabled ? MistShieldMask.fixedPlaceholder : first.defaultDisplayTitle
+                )
+            }
+        }
+        captureCoordinator.shouldIncludeClipboardScopeOnCopy = { [weak self] in
+            guard let self else { return false }
+            return self.isPluginEnabled(ClipboardPlugin.pluginID) && !self.clipboardStore.isMemoryOnly
+        }
+        captureCoordinator.onCaptureHistoryRecorded = { [weak self] asset, output in
+            guard let self else { return }
+            let encodedData = output.pngData
+            let fallbackCG = output.cgImage
+            Task { @MainActor in
+                let downsampledCG: CGImage? = await Task.detached(priority: .userInitiated) {
+                    ThumbnailService.downsample(data: encodedData, maxPixelSize: 320)
+                }.value
+                let resolvedCG = downsampledCG ?? fallbackCG
+                let previewThumb = NSImage(
+                    cgImage: resolvedCG,
+                    size: NSSize(width: resolvedCG.width, height: resolvedCG.height)
+                )
+
+                var clipboardAssetID = asset.id
+                if self.isPluginEnabled(ClipboardPlugin.pluginID),
+                   self.clipboardStore.isMemoryOnly {
+                    if let memAsset = await self.clipboardStore.recordCapturedImageInClipboardHistory(
+                        imageData: output.pngData,
+                        fileExtension: output.format.fileExtension,
+                        pixelWidth: output.region.pixelWidth,
+                        pixelHeight: output.region.pixelHeight,
+                        sourceBundleID: output.sourceBundleID
+                    ) {
+                        clipboardAssetID = memAsset.id
+                    }
+                }
+                self.deskStore.seedThumbnail(for: asset.id, image: previewThumb)
+                if self.isPluginEnabled(ClipboardPlugin.pluginID) {
+                    self.clipboardStore.seedThumbnail(for: clipboardAssetID, image: previewThumb)
+                }
+                await self.deskStore.reload()
+                await self.clipboardStore.reload()
+                if self.deskStore.thumbnails[asset.id] == nil {
+                    self.deskStore.seedThumbnail(for: asset.id, image: previewThumb)
+                }
+                if self.isPluginEnabled(ClipboardPlugin.pluginID),
+                   self.clipboardStore.thumbnails[clipboardAssetID] == nil {
+                    self.clipboardStore.seedThumbnail(for: clipboardAssetID, image: previewThumb)
+                }
+                if self.selectedHubTab == .captures,
+                   asset.contentFingerprint.hasPrefix("capture-png:") {
+                    self.requestedCaptureSelectionID = asset.id
+                }
+            }
+        }
+        captureCoordinator.onAssetCollected = { [weak self] asset, region in
+            guard let self else { return }
+            let centerPoint = CGPoint(x: region.globalPointsRect.midX, y: region.globalPointsRect.midY)
+            Task { @MainActor in
+                var previewThumb = self.deskStore.thumbnails[asset.id] ?? self.clipboardStore.thumbnails[asset.id]
+                if previewThumb == nil,
+                   case .managedBlob(let blobID, let ext) = asset.payloadLocation,
+                   let data = try? await self.deskStore.repository.readManagedBlob(id: blobID, fileExtension: ext) {
+                    if let cg = await Task.detached(priority: .userInitiated, operation: {
+                        ThumbnailService.downsample(data: data, maxPixelSize: 320)
+                    }).value {
+                        previewThumb = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+                    } else {
+                        previewThumb = NSImage(data: data)
+                    }
+                }
+                if let previewThumb {
+                    self.deskStore.seedThumbnail(for: asset.id, image: previewThumb)
+                    if asset.scopes.contains(.clipboardHistory) {
+                        self.clipboardStore.seedThumbnail(for: asset.id, image: previewThumb)
+                    }
+                }
+                self.islandHost.triggerDeliberateCollect(
+                    summary: asset.defaultDisplayTitle,
+                    sourcePoint: centerPoint,
+                    sourceScreenID: region.displayID,
+                    assetUUID: asset.id,
+                    kind: asset.kind,
+                    thumbnail: previewThumb,
+                    isPinned: asset.isPinned
+                )
+                self.islandHost.triggerGoldRimPulse()
+                self.weftHost.triggerBreeze()
+                await self.deskStore.reload()
+                if let previewThumb, self.deskStore.thumbnails[asset.id] == nil {
+                    self.deskStore.seedThumbnail(for: asset.id, image: previewThumb)
+                }
+                if self.selectedHubTab == .captures,
+                   asset.contentFingerprint.hasPrefix("capture-png:") {
+                    self.requestedCaptureSelectionID = asset.id
+                }
+                self.syncIslandShelf()
+                self.syncWeftAssets()
+            }
+        }
+        captureCoordinator.onAssetMetadataIndexed = { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in
+                await self.deskStore.reload()
+                await self.clipboardStore.reload()
+            }
+        }
+        captureCoordinator.onAssetUpdated = { [weak self] updated in
+            guard let self else { return }
+            self.deskStore.invalidateThumbnail(for: updated.id)
+            self.clipboardStore.invalidateThumbnail(for: updated.id)
+            Task { @MainActor in
+                await self.deskStore.reload()
+                await self.clipboardStore.reload()
+                self.deskStore.ensureThumbnail(for: updated)
+                if updated.scopes.contains(.clipboardHistory) {
+                    self.clipboardStore.ensureThumbnail(for: updated)
+                }
+                self.syncIslandShelf()
+                self.syncWeftAssets()
+            }
+        }
+        captureCoordinator.onTextExtracted = { [weak self] _ in
+            guard let self else { return }
+            self.islandHost.triggerDeliberateCollect(
+                summary: self.text("capture.ocr.copied"),
+                sourcePoint: nil,
+                sourceScreenID: nil
+            )
+        }
+        captureCoordinator.onSendCapturedAssetToFlow = { [weak self] asset in
+            let scope: RetentionScope = asset.scopes.contains(.deskResident) ? .deskResident : .captureHistory
+            self?.sendSelectionToFlow([asset.id], from: scope)
+        }
+    }
+
+    func stopRunLoop() {
+        NSApp.stop(nil)
+        if let wake = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [],
+                                         timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
+            NSApp.postEvent(wake, atStart: false)
+        }
+    }
+}

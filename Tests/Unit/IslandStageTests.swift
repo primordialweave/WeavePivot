@@ -2167,7 +2167,37 @@ final class IslandStageTests: XCTestCase {
         XCTAssertEqual(WeftArtifactClassifier.classify(docFile, isDirectoryOverride: false), .threadBoundFolio(isDirectory: false))
         XCTAssertEqual(WeftArtifactClassifier.classify(docFile, isDirectoryOverride: true), .threadBoundFolio(isDirectory: true))
 
-        // 7. Archive package -> Sealed archive casket (`封缄锦匣`)
+        // 7. Multi-file Finder bundle -> Song brocade slipcase (`玉别书函 · 一函多册`)
+        // Even if the lead file is a `.zip` or `.png`, a multi-file bundle must stay `.folioSlipcase`.
+        let multiFileBundle = WeaveAsset(
+            kind: .file,
+            scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/WeavePivot-Release.zip"),
+            contentFingerprint: "file-bundle-3",
+            bundledFilePaths: [
+                "/tmp/WeavePivot-Release.zip",
+                "/tmp/WeavePivot-Design.pdf",
+                "/tmp/WeavePivot-Preview.png"
+            ]
+        )
+        XCTAssertEqual(
+            WeftArtifactClassifier.classify(multiFileBundle, isDirectoryOverride: false),
+            .folioSlipcase(fileCount: 3)
+        )
+
+        let twoFileBundle = WeaveAsset(
+            kind: .file,
+            scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/draft-a.md"),
+            contentFingerprint: "file-bundle-2",
+            bundledFilePaths: ["/tmp/draft-a.md", "/tmp/draft-b.md"]
+        )
+        XCTAssertEqual(
+            WeftArtifactClassifier.classify(twoFileBundle, isDirectoryOverride: false),
+            .folioSlipcase(fileCount: 2)
+        )
+
+        // 8. Archive package -> Sealed archive casket (`封缄锦匣`)
         let zipFile = WeaveAsset(
             kind: .file,
             scopes: [.deskResident],
@@ -2176,7 +2206,7 @@ final class IslandStageTests: XCTestCase {
         )
         XCTAssertEqual(WeftArtifactClassifier.classify(zipFile, isDirectoryOverride: false), .sealedArchiveCasket(extensionLabel: "ZIP"))
 
-        // 8. Legacy AppearancePreferences JSON without `weftCardStyle` migrates safely to `.artifact`.
+        // 9. Legacy AppearancePreferences JSON without `weftCardStyle` migrates safely to `.artifact`.
         let legacyAppearanceJSON = """
         {
           "themeMode": "celadonLight",
@@ -2186,7 +2216,7 @@ final class IslandStageTests: XCTestCase {
         let decodedAppearance = try JSONDecoder().decode(AppearancePreferences.self, from: legacyAppearanceJSON)
         XCTAssertEqual(decodedAppearance.weftCardStyle, .artifact)
 
-        // 9. Smoke-render all 7 forms + Mist Shield veil in both Celadon Light and Obsidian Dark.
+        // 10. Smoke-render all 8 sculpted forms + Mist Shield veil in both Celadon Light and Obsidian Dark.
         let renderSamples: [(WeaveAsset, WeftArtifactForm)] = [
             (capture, .scrollPainting(isScreenshot: true)),
             (richText, .xuanPaperNote(isRichText: true)),
@@ -2194,8 +2224,11 @@ final class IslandStageTests: XCTestCase {
             (hexColor, WeftArtifactClassifier.classify(hexColor)),
             (linkAsset, .jadeLinkPlaque),
             (docFile, .threadBoundFolio(isDirectory: true)),
+            (multiFileBundle, .folioSlipcase(fileCount: 3)),
+            (twoFileBundle, .folioSlipcase(fileCount: 2)),
             (zipFile, .sealedArchiveCasket(extensionLabel: "ZIP"))
         ]
+        XCTAssertEqual(Set(renderSamples.map(\.1.kind)), Set(WeftArtifactKind.allCases))
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             for masked in [false, true] {
                 for (asset, form) in renderSamples {
@@ -2276,7 +2309,23 @@ final class IslandStageTests: XCTestCase {
             .sealedArchiveCasket(extensionLabel: "ZIP")
         )
 
-        // 2. Build realistic 8-form specimens and verify rendering across Light, Dark, Opaque, and Mist Shield.
+        let multiFilePhotoBundle = WeaveAsset(
+            kind: .file,
+            scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/mountain-scroll.png"),
+            contentFingerprint: "desk-ext-bundle-3",
+            bundledFilePaths: [
+                "/tmp/mountain-scroll.png",
+                "/tmp/Architecture-Spec.pdf",
+                "/tmp/WeavePivot-v0.2.zip"
+            ]
+        )
+        XCTAssertEqual(
+            JadeInspectorArtifactPreviewCard.resolvedForm(for: multiFilePhotoBundle, hasThumbnail: true, isDirectoryOverride: false),
+            .folioSlipcase(fileCount: 3)
+        )
+
+        // 2. Build realistic specimens across all sculpted forms and verify rendering across Light, Dark, Opaque, and Mist Shield.
         let tempFolder = FileManager.default.temporaryDirectory
             .appendingPathComponent("WeavePivot-Inspector-Folder-\(UUID().uuidString.prefix(6))", isDirectory: true)
         try FileManager.default.createDirectory(at: tempFolder, withIntermediateDirectories: true)
@@ -2316,6 +2365,27 @@ final class IslandStageTests: XCTestCase {
             img.unlockFocus()
             return img
         }()
+
+        let pdfThumb: NSImage = {
+            let img = NSImage(size: NSSize(width: 210, height: 260))
+            img.lockFocus()
+            NSColor(calibratedRed: 0.99, green: 0.985, blue: 0.965, alpha: 1).setFill()
+            NSRect(x: 0, y: 0, width: 210, height: 260).fill()
+            NSColor(calibratedRed: 0.14, green: 0.46, blue: 0.38, alpha: 1).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 20, y: 212, width: 170, height: 24), xRadius: 5, yRadius: 5).fill()
+            NSColor(calibratedRed: 0.30, green: 0.36, blue: 0.34, alpha: 0.72).setFill()
+            for row in 0..<6 {
+                let w: CGFloat = row == 5 ? 105 : 164
+                NSBezierPath(roundedRect: NSRect(x: 22, y: CGFloat(182 - row * 24), width: w, height: 9), xRadius: 3, yRadius: 3).fill()
+            }
+            img.unlockFocus()
+            return img
+        }()
+
+        let sampleBundleThumbs: [String: NSImage] = [
+            "/tmp/mountain-scroll.png": landscapeThumb,
+            "/tmp/Architecture-Spec.pdf": pdfThumb
+        ]
 
         let samples: [(WeaveAsset, NSImage?)] = [
             (
@@ -2385,6 +2455,10 @@ final class IslandStageTests: XCTestCase {
                 nil
             ),
             (
+                multiFilePhotoBundle,
+                nil
+            ),
+            (
                 zipArchive,
                 nil
             )
@@ -2398,6 +2472,7 @@ final class IslandStageTests: XCTestCase {
                             asset: asset,
                             height: 158,
                             thumbnail: masked ? nil : thumb,
+                            bundleThumbnails: (masked || !asset.isMultiFileBundle) ? [:] : sampleBundleThumbs,
                             isMasked: masked,
                             missingSourceBadgeText: "源文件已移动",
                             relocateActionTitle: "重新定位",
@@ -2420,7 +2495,7 @@ final class IslandStageTests: XCTestCase {
             }
         }
 
-        // 3. Also verify missing-external-file recovery card renders cleanly.
+        // 3. Also verify missing-external-file recovery card, focused sub-file preview, and sub-file list render cleanly.
         let missingCard = JadeInspectorArtifactPreviewCard(
             asset: missingPhotoFile,
             height: 158,
@@ -2435,6 +2510,50 @@ final class IslandStageTests: XCTestCase {
         .environment(\.colorScheme, .dark)
         XCTAssertNotNil(ImageRenderer(content: missingCard).cgImage)
 
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            let focusedInspector = VStack(spacing: 10) {
+                JadeInspectorArtifactPreviewCard(
+                    asset: multiFilePhotoBundle,
+                    height: 158,
+                    thumbnail: nil,
+                    bundleThumbnails: sampleBundleThumbs,
+                    focusedBundlePath: "/tmp/Architecture-Spec.pdf",
+                    isMasked: false,
+                    onClearFocusedBundlePath: {},
+                    onQuickLookBundlePath: { _ in }
+                )
+                JadeBundleFileListView(
+                    paths: multiFilePhotoBundle.allExternalFilePaths,
+                    thumbnails: sampleBundleThumbs,
+                    focusedPath: "/tmp/Architecture-Spec.pdf",
+                    moreOverflowText: { "+\($0)" },
+                    quickLookTitle: "Quick Look",
+                    onToggleFocus: { _ in },
+                    onQuickLookIndex: { _ in }
+                )
+            }
+            .frame(width: 296)
+            .padding(12)
+            .jadeSurface(.shell, radius: 20)
+            .environment(\.colorScheme, scheme)
+            XCTAssertNotNil(ImageRenderer(content: focusedInspector).cgImage)
+
+            let weftRealPreviewSlipcase = WeftArtifactBodyView(
+                asset: multiFilePhotoBundle,
+                form: .folioSlipcase(fileCount: 3),
+                contentSize: CGSize(width: 148, height: 102),
+                thumbnail: nil,
+                bundleThumbnails: sampleBundleThumbs,
+                isMasked: false,
+                isSelected: false,
+                isHovering: false,
+                reduceTransparency: false
+            )
+            .padding(10)
+            .environment(\.colorScheme, scheme)
+            XCTAssertNotNil(ImageRenderer(content: weftRealPreviewSlipcase).cgImage)
+        }
+
         // 4. Optional high-res visual QA sheet output when TEST_RUNNER_INSPECTOR_ARTIFACT_PROOF_DIR is set.
         if let proofDir = ProcessInfo.processInfo.environment["INSPECTOR_ARTIFACT_PROOF_DIR"], !proofDir.isEmpty {
             let folder = URL(fileURLWithPath: proofDir, isDirectory: true)
@@ -2443,34 +2562,22 @@ final class IslandStageTests: XCTestCase {
                 let sheet = VStack(spacing: 16) {
                     ForEach([false, true], id: \.self) { masked in
                         VStack(spacing: 12) {
-                            HStack(spacing: 14) {
-                                ForEach(0..<4, id: \.self) { idx in
-                                    let (asset, thumb) = samples[idx]
-                                    JadeInspectorArtifactPreviewCard(
-                                        asset: asset,
-                                        height: 158,
-                                        thumbnail: masked ? nil : thumb,
-                                        isMasked: masked,
-                                        onOpenURL: { _ in }
-                                    )
-                                    .frame(width: 296)
-                                    .padding(12)
-                                    .jadeSurface(.shell, radius: 20)
-                                }
-                            }
-                            HStack(spacing: 14) {
-                                ForEach(4..<8, id: \.self) { idx in
-                                    let (asset, thumb) = samples[idx]
-                                    JadeInspectorArtifactPreviewCard(
-                                        asset: asset,
-                                        height: 158,
-                                        thumbnail: masked ? nil : thumb,
-                                        isMasked: masked,
-                                        onOpenURL: { _ in }
-                                    )
-                                    .frame(width: 296)
-                                    .padding(12)
-                                    .jadeSurface(.shell, radius: 20)
+                            ForEach([0..<3, 3..<6, 6..<samples.count], id: \.lowerBound) { rowRange in
+                                HStack(spacing: 14) {
+                                    ForEach(rowRange, id: \.self) { idx in
+                                        let (asset, thumb) = samples[idx]
+                                        JadeInspectorArtifactPreviewCard(
+                                            asset: asset,
+                                            height: 158,
+                                            thumbnail: masked ? nil : thumb,
+                                            bundleThumbnails: (masked || !asset.isMultiFileBundle) ? [:] : sampleBundleThumbs,
+                                            isMasked: masked,
+                                            onOpenURL: { _ in }
+                                        )
+                                        .frame(width: 296)
+                                        .padding(12)
+                                        .jadeSurface(.shell, radius: 20)
+                                    }
                                 }
                             }
                         }
@@ -2489,6 +2596,84 @@ final class IslandStageTests: XCTestCase {
                     hosting.cacheDisplay(in: hosting.bounds, to: rep)
                     if let png = rep.representation(using: .png, properties: [:]) {
                         try png.write(to: folder.appendingPathComponent("inspector-8-artifacts-\(tag).png"), options: .atomic)
+                    }
+                }
+
+                // Also capture dedicated slipcase comparison sheet: Weft fanned card + Inspector fanned + Inspector focused + sub-file list
+                let detailSheet = HStack(alignment: .top, spacing: 18) {
+                    VStack(spacing: 12) {
+                        JadeInspectorArtifactPreviewCard(
+                            asset: multiFilePhotoBundle,
+                            height: 158,
+                            thumbnail: nil,
+                            bundleThumbnails: sampleBundleThumbs,
+                            focusedBundlePath: nil,
+                            isMasked: false,
+                            onOpenURL: { _ in }
+                        )
+                        JadeBundleFileListView(
+                            paths: multiFilePhotoBundle.allExternalFilePaths,
+                            thumbnails: sampleBundleThumbs,
+                            focusedPath: nil,
+                            moreOverflowText: { "+\($0)" },
+                            quickLookTitle: "预览",
+                            onToggleFocus: { _ in },
+                            onQuickLookIndex: { _ in }
+                        )
+                        WeftArtifactBodyView(
+                            asset: multiFilePhotoBundle,
+                            form: .folioSlipcase(fileCount: 3),
+                            contentSize: CGSize(width: 148, height: 102),
+                            thumbnail: nil,
+                            bundleThumbnails: sampleBundleThumbs,
+                            isMasked: false,
+                            isSelected: false,
+                            isHovering: false,
+                            reduceTransparency: false
+                        )
+                    }
+                    .frame(width: 296)
+                    .padding(12)
+                    .jadeSurface(.shell, radius: 20)
+
+                    VStack(spacing: 12) {
+                        JadeInspectorArtifactPreviewCard(
+                            asset: multiFilePhotoBundle,
+                            height: 158,
+                            thumbnail: nil,
+                            bundleThumbnails: sampleBundleThumbs,
+                            focusedBundlePath: "/tmp/Architecture-Spec.pdf",
+                            isMasked: false,
+                            onClearFocusedBundlePath: {},
+                            onQuickLookBundlePath: { _ in }
+                        )
+                        JadeBundleFileListView(
+                            paths: multiFilePhotoBundle.allExternalFilePaths,
+                            thumbnails: sampleBundleThumbs,
+                            focusedPath: "/tmp/Architecture-Spec.pdf",
+                            moreOverflowText: { "+\($0)" },
+                            quickLookTitle: "预览",
+                            onToggleFocus: { _ in },
+                            onQuickLookIndex: { _ in }
+                        )
+                    }
+                    .frame(width: 296)
+                    .padding(12)
+                    .jadeSurface(.shell, radius: 20)
+                }
+                .padding(20)
+                .background(JadeWallpaper(backdropOverride: .landscape))
+                .environment(\.colorScheme, scheme)
+
+                let detailHost = NSHostingView(rootView: detailSheet)
+                detailHost.appearance = scheme == .dark ? NSAppearance(named: .darkAqua) : NSAppearance(named: .aqua)
+                let detailSize = detailHost.fittingSize
+                detailHost.frame = CGRect(origin: .zero, size: detailSize)
+                detailHost.layoutSubtreeIfNeeded()
+                if let rep = detailHost.bitmapImageRepForCachingDisplay(in: detailHost.bounds) {
+                    detailHost.cacheDisplay(in: detailHost.bounds, to: rep)
+                    if let png = rep.representation(using: .png, properties: [:]) {
+                        try png.write(to: folder.appendingPathComponent("slipcase-bundle-detail-\(tag).png"), options: .atomic)
                     }
                 }
             }

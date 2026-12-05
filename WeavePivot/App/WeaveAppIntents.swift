@@ -234,6 +234,213 @@ struct RunWeaveFlowIntent: AppIntent {
     }
 }
 
+// MARK: - Clipboard App Intents (`CLP-P2-01`)
+
+/// Dynamic entity exposing user-defined Clipboard Pinboards to macOS Shortcuts (`CLP-P2-01`).
+/// Strictly hidden under Safe Mode, disabled Clipboard plugin, or Mist Shield.
+struct WeavePinboardEntity: AppEntity, Sendable {
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Clipboard Pinboard")
+    static let defaultQuery = WeavePinboardEntityQuery()
+
+    let id: String
+    let name: String
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(name)")
+    }
+}
+
+struct WeavePinboardEntityQuery: EntityQuery {
+    func entities(for identifiers: [String]) async throws -> [WeavePinboardEntity] {
+        let wanted = Set(identifiers)
+        return await MainActor.run {
+            guard let controller = WeaveAppIntentsBridge.controller,
+                  !controller.isSafeModeActive,
+                  controller.isPluginEnabled(ClipboardPlugin.pluginID),
+                  !controller.clipboardStore.mistEnabled else {
+                return []
+            }
+            return controller.clipboardStore.pinboards
+                .filter { wanted.contains($0.id.uuidString) }
+                .map { WeavePinboardEntity(id: $0.id.uuidString, name: $0.name) }
+        }
+    }
+
+    func suggestedEntities() async throws -> [WeavePinboardEntity] {
+        await MainActor.run {
+            guard let controller = WeaveAppIntentsBridge.controller,
+                  !controller.isSafeModeActive,
+                  controller.isPluginEnabled(ClipboardPlugin.pluginID),
+                  !controller.clipboardStore.mistEnabled else {
+                return []
+            }
+            return controller.clipboardStore.pinboards.map {
+                WeavePinboardEntity(id: $0.id.uuidString, name: $0.name)
+            }
+        }
+    }
+}
+
+/// Returns the latest non-sensitive clipboard text/link/OCR entry via macOS Shortcuts (`CLP-P2-01`).
+/// Enforces Safe Mode, plugin enablement, Mist Shield hard-block, and `SensitiveContentFilter` redaction.
+struct GetLatestClipboardIntent: AppIntent {
+    static let title: LocalizedStringResource = "Get Latest Clipboard Item"
+    static let description = IntentDescription("Retrieve the latest non-sensitive text, link, or OCR entry from WeavePivot Clipboard.")
+    static let openAppWhenRun: Bool = false
+
+    @Parameter(title: "Pinboard")
+    var pinboard: WeavePinboardEntity?
+
+    init() {}
+
+    init(pinboard: WeavePinboardEntity? = nil) {
+        self.pinboard = pinboard
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        let controller = await MainActor.run { WeaveAppIntentsBridge.controller }
+        guard let controller else {
+            return .result(value: "")
+        }
+        let allowed: Bool = await MainActor.run {
+            !controller.isSafeModeActive
+                && controller.isPluginEnabled(ClipboardPlugin.pluginID)
+                && !controller.clipboardStore.mistEnabled
+        }
+        guard allowed else {
+            return .result(value: "")
+        }
+        let boardID = pinboard.flatMap { UUID(uuidString: $0.id) }
+        let value = await controller.clipboardStore.latestSafeClipboardTextForIntent(boardID: boardID) ?? ""
+        return .result(value: value)
+    }
+}
+
+/// Searches WeavePivot Clipboard History (including natural-language queries) for macOS Shortcuts (`CLP-P2-01`).
+/// Strips sensitive entries via `SensitiveContentFilter` and blocks completely under Mist Shield.
+struct SearchClipboardHistoryIntent: AppIntent {
+    static let title: LocalizedStringResource = "Search Clipboard History"
+    static let description = IntentDescription("Search local WeavePivot Clipboard history using keywords, Pinyin, or natural language.")
+    static let openAppWhenRun: Bool = false
+
+    @Parameter(title: "Query")
+    var query: String
+
+    @Parameter(title: "Pinboard")
+    var pinboard: WeavePinboardEntity?
+
+    @Parameter(title: "Limit", default: 5)
+    var limit: Int
+
+    init() {}
+
+    init(query: String, pinboard: WeavePinboardEntity? = nil, limit: Int = 5) {
+        self.query = query
+        self.pinboard = pinboard
+        self.limit = limit
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<[String]> {
+        let controller = await MainActor.run { WeaveAppIntentsBridge.controller }
+        guard let controller else {
+            return .result(value: [])
+        }
+        let allowed: Bool = await MainActor.run {
+            !controller.isSafeModeActive
+                && controller.isPluginEnabled(ClipboardPlugin.pluginID)
+                && !controller.clipboardStore.mistEnabled
+        }
+        guard allowed else {
+            return .result(value: [])
+        }
+        let boardID = pinboard.flatMap { UUID(uuidString: $0.id) }
+        let items = await controller.clipboardStore.searchSafeClipboardTextsForIntent(
+            query: query,
+            boardID: boardID,
+            limit: limit
+        )
+        return .result(value: items)
+    }
+}
+
+/// Saves a pinned clipboard snippet (optionally with alias & Pinboard) from macOS Shortcuts (`CLP-P2-01`).
+struct SaveClipboardSnippetIntent: AppIntent {
+    static let title: LocalizedStringResource = "Save Clipboard Snippet"
+    static let description = IntentDescription("Save text as a pinned snippet in WeavePivot Clipboard.")
+    static let openAppWhenRun: Bool = false
+
+    @Parameter(title: "Text")
+    var text: String
+
+    @Parameter(title: "Alias")
+    var alias: String?
+
+    @Parameter(title: "Pinboard")
+    var pinboard: WeavePinboardEntity?
+
+    init() {}
+
+    init(text: String, alias: String? = nil, pinboard: WeavePinboardEntity? = nil) {
+        self.text = text
+        self.alias = alias
+        self.pinboard = pinboard
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
+        let controller = await MainActor.run { WeaveAppIntentsBridge.controller }
+        guard let controller else {
+            return .result(value: false)
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .result(value: false)
+        }
+        let canWrite: Bool = await MainActor.run {
+            guard !controller.isSafeModeActive,
+                  controller.isPluginEnabled(ClipboardPlugin.pluginID),
+                  !controller.clipboardStore.mistEnabled else {
+                return false
+            }
+            return controller.clipboardStore.broker.sensitiveFilter.match(in: trimmed) == nil
+        }
+        guard canWrite else {
+            return .result(value: false)
+        }
+        guard let created = await controller.clipboardStore.createSnippet(text: trimmed, pinned: true) else {
+            return .result(value: false)
+        }
+        if let alias = alias?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty {
+            _ = await controller.clipboardStore.updateAssetMetadata(created, customAlias: alias, tags: created.tags)
+        }
+        if let boardID = pinboard.flatMap({ UUID(uuidString: $0.id) }) {
+            _ = await controller.clipboardStore.assignToBoard(created, boardID: boardID)
+        }
+        return .result(value: true)
+    }
+}
+
+/// Offline tracking-URL cleaner exposed to macOS Shortcuts (`CLP-P2-01`, `CLP-P1-04`).
+/// Strips `utm_*`, `fbclid`, `gclid`, `spm_id_from`, `vd_source`, `si`, etc. 100% locally.
+struct CleanTrackingURLIntent: AppIntent {
+    static let title: LocalizedStringResource = "Clean Tracking URL"
+    static let description = IntentDescription("Strip tracking parameters from a URL offline without any network requests.")
+    static let openAppWhenRun: Bool = false
+
+    @Parameter(title: "URL")
+    var urlText: String
+
+    init() {}
+
+    init(urlText: String) {
+        self.urlText = urlText
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        let cleaned = AssetContextDetector.cleanTrackingURL(urlText) ?? urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .result(value: cleaned)
+    }
+}
+
 struct WeavePivotShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -261,6 +468,30 @@ struct WeavePivotShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Run Weave Flow",
             systemImageName: "arrow.triangle.branch"
+        )
+        AppShortcut(
+            intent: GetLatestClipboardIntent(),
+            phrases: [
+                "Get latest clipboard in \(.applicationName)"
+            ],
+            shortTitle: "Latest Clipboard",
+            systemImageName: "doc.on.clipboard"
+        )
+        AppShortcut(
+            intent: SearchClipboardHistoryIntent(),
+            phrases: [
+                "Search clipboard in \(.applicationName)"
+            ],
+            shortTitle: "Search Clipboard",
+            systemImageName: "magnifyingglass"
+        )
+        AppShortcut(
+            intent: CleanTrackingURLIntent(),
+            phrases: [
+                "Clean tracking URL with \(.applicationName)"
+            ],
+            shortTitle: "Clean URL",
+            systemImageName: "link"
         )
     }
 }

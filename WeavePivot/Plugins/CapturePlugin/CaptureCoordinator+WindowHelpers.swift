@@ -1,0 +1,493 @@
+import AppKit
+import ApplicationServices
+import CryptoKit
+import Foundation
+import ImageIO
+import Observation
+import UniformTypeIdentifiers
+
+/// Loaded non-destructive capture studio state for editing an existing historical capture (`CAP-P0-03`, `CAP-P0-04`).
+
+@MainActor
+extension CaptureCoordinator {
+    // MARK: - Window Helpers
+
+    func currentScreenGeometries() -> [CaptureDisplayGeometry] {
+        NSScreen.screens.compactMap { screen in
+            guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else {
+                return nil
+            }
+            return CaptureDisplayGeometry(
+                displayID: id,
+                framePoints: screen.frame,
+                backingScaleFactor: max(1, screen.backingScaleFactor)
+            )
+        }
+    }
+
+    /// True strictly while the inline capture canvas's own borderless `NSTextView` editor is actively typing.
+    /// Prevents unrelated app windows (such as the Hub search field) from hijacking Return/Escape/⌘C during live capture.
+    var isEditingInlineCanvasText: Bool {
+        guard let canvasPanel = inlineCanvasPanel,
+              NSApp?.keyWindow === canvasPanel else {
+            return false
+        }
+        return canvasPanel.firstResponder is NSTextView
+    }
+
+    func installEscapeMonitor() {
+        if let escapeMonitor {
+            NSEvent.removeMonitor(escapeMonitor)
+        }
+        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let keyCode = event.keyCode
+            if keyCode == 53 {
+                // If an inline canvas NSTextView is actively editing, let Escape commit/exit text editing first.
+                let isEditingText = MainActor.assumeIsolated {
+                    self?.isEditingInlineCanvasText ?? false
+                }
+                if isEditingText {
+                    return event
+                }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if self.inlineAnnotationState.isCropping {
+                        self.inlineAnnotationState.cancelCrop()
+                        if let rect = self.activeInlineSelectionRect {
+                            self.inlineCanvasPanel?.updateSelectionFrame(rect)
+                        }
+                        self.inlineToolbarPanel?.refreshSize()
+                    } else {
+                        self.cancelOrDismiss()
+                    }
+                }
+                return nil
+            }
+            let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            let chars = event.charactersIgnoringModifiers?.lowercased()
+            let consumed: Bool = MainActor.assumeIsolated {
+                guard let self, let rect = self.activeInlineSelectionRect else { return false }
+                // Let active inline text annotation handle its own typing, backspace, undo, and copy.
+                if self.isEditingInlineCanvasText {
+                    return false
+                }
+                if flags == .command, chars == "z" {
+                    if self.inlineAnnotationState.document.undo() {
+                        if let id = self.inlineAnnotationState.selectedItemID,
+                           self.inlineAnnotationState.document.item(for: id) == nil {
+                            self.inlineAnnotationState.selectedItemID = nil
+                        }
+                        self.inlineCanvasPanel?.updateSelectionFrame(rect)
+                        self.inlineToolbarPanel?.refreshSize()
+                    }
+                    return true
+                }
+                if flags == [.command, .shift], chars == "z" {
+                    if self.inlineAnnotationState.document.redo() {
+                        self.inlineCanvasPanel?.updateSelectionFrame(rect)
+                        self.inlineToolbarPanel?.refreshSize()
+                    }
+                    return true
+                }
+                if flags == .command, chars == "c" {
+                    Task { @MainActor [weak self] in await self?.commitInlineCapture(action: .copy) }
+                    return true
+                }
+                if flags == .command, chars == "s" {
+                    Task { @MainActor [weak self] in await self?.commitInlineCapture(action: .save) }
+                    return true
+                }
+                if (keyCode == 51 || keyCode == 117),
+                   flags.isEmpty,
+                   let selectedID = self.inlineAnnotationState.selectedItemID,
+                   self.inlineAnnotationState.document.removeItem(id: selectedID) {
+                    self.inlineAnnotationState.selectedItemID = nil
+                    self.inlineCanvasPanel?.updateSelectionFrame(rect)
+                    self.inlineToolbarPanel?.refreshSize()
+                    return true
+                }
+                if (keyCode == 36 || keyCode == 76), flags.isEmpty {
+                    if self.inlineAnnotationState.isCropping {
+                        _ = self.inlineAnnotationState.confirmCrop()
+                        self.inlineCanvasPanel?.updateSelectionFrame(rect)
+                        self.inlineToolbarPanel?.refreshSize()
+                        return true
+                    }
+                    Task { @MainActor [weak self] in await self?.commitInlineCapture(action: .copy) }
+                    return true
+                }
+                return false
+            }
+            return consumed ? nil : event
+        }
+    }
+
+    func presentSelectionOverlays() {
+        isSelectionOverlayActive = true
+        guard presentsOverlays, NSApp != nil else { return }
+
+        // Resign any active text/search first responder in main shell windows before entering capture mode.
+        NSApp?.keyWindow?.makeFirstResponder(nil)
+        let screens = NSScreen.screens
+        let generation = captureGeneration
+        let geometries = currentScreenGeometries()
+        activeSelectionGeometries = geometries
+        installEscapeMonitor()
+
+        let showsCursor = outputOptions.showsCursor
+        let hideDesktopIcons = outputOptions.hideDesktopIcons
+        freezeTask = Task { [weak self] in
+            guard let self else { return }
+            let snapshot = try? await self.capturer.captureFrozenDisplays(
+                displays: geometries,
+                showsCursor: showsCursor,
+                hideDesktopIcons: hideDesktopIcons
+            )
+            guard !Task.isCancelled,
+                  self.captureGeneration == generation,
+                  self.isSelectionOverlayActive else {
+                return
+            }
+            self.frozenSnapshot = snapshot
+            let snapEngine = snapshot.map { CaptureVisualSnapEngine.build(from: $0) }
+            self.mountSelectionWindows(
+                screens: screens,
+                geometries: geometries,
+                snapshot: snapshot,
+                snapEngine: snapEngine,
+                generation: generation
+            )
+        }
+    }
+
+    func mountSelectionWindows(
+        screens: [NSScreen],
+        geometries: [CaptureDisplayGeometry],
+        snapshot: CaptureFrozenSnapshot?,
+        snapEngine: CaptureVisualSnapEngine?,
+        generation: UInt64
+    ) {
+        let sharedState = CaptureSelectionSharedState()
+        selectionSharedState = sharedState
+        let primaryHeight = screens.first(where: { abs($0.frame.origin.x) < 0.5 && abs($0.frame.origin.y) < 0.5 })?.frame.height
+            ?? screens.first?.frame.height ?? 900
+        let inlineMode = !isScrollingCapturePendingSelection && !isQuickRecordingPendingSelection && (effectivePostSelectionMode == .inlineAnnotate)
+
+        for screen in screens {
+            let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+            let frozenFrame = displayID.flatMap { snapshot?.framesByDisplayID[$0] }
+            let window = CaptureSelectionWindow(
+                screen: screen,
+                frozenFrame: frozenFrame,
+                sharedState: sharedState,
+                snapEngine: snapEngine,
+                primaryDisplayHeight: primaryHeight,
+                visualSnapEnabled: visualSnapEnabled,
+                magnifierEnabled: magnifierEnabled,
+                staysInPlaceForInlineAnnotation: inlineMode,
+                badgeFormatter: { ptW, ptH, pxW, pxH in "\(ptW) × \(ptH) pt · \(pxW) × \(pxH) px" },
+                onComplete: { [weak self] globalRect, windowID in
+                    guard let self, self.captureGeneration == generation, self.isSelectionOverlayActive else { return }
+                    if self.isScrollingCapturePendingSelection {
+                        self.startScrollingSession(globalRect: globalRect, displays: geometries)
+                    } else if self.isQuickRecordingPendingSelection {
+                        self.startQuickRecordingSession(globalRect: globalRect, windowID: windowID, displays: geometries)
+                    } else if self.activeInlineSelectionRect != nil {
+                        Task { @MainActor [weak self] in await self?.commitInlineCapture(action: .copy) }
+                    } else {
+                        self.startCapture(globalRect: globalRect, windowID: windowID, displays: geometries)
+                    }
+                },
+                onSelectionSettled: { [weak self] globalRect, windowID in
+                    guard let self, self.captureGeneration == generation, self.isSelectionOverlayActive else { return }
+                    self.presentInlineAnnotationStage(globalRect: globalRect, windowID: windowID, displays: geometries)
+                },
+                onSelectionAdjusted: { [weak self] globalRect in
+                    guard let self, self.captureGeneration == generation, self.isSelectionOverlayActive else { return }
+                    self.handleInlineSelectionAdjusted(globalRect, displays: geometries)
+                },
+                onCopyColorHex: { [weak self] hex in
+                    guard let self else { return }
+                    self.textPasteboardWriter(hex)
+                    self.onColorPicked?(hex)
+                },
+                onCancel: { [weak self] in
+                    self?.cancelOrDismiss()
+                }
+            )
+            selectionWindows.append(window)
+            window.orderFrontRegardless()
+        }
+        NSApp?.activate()
+        let pointer = NSEvent.mouseLocation
+        let keyTarget = selectionWindows.first(where: { $0.frame.contains(pointer) }) ?? selectionWindows.first
+        keyTarget?.makeKeyAndOrderFront(nil)
+    }
+
+    func makeQuickAccessCallbacks() -> CaptureQuickAccessCallbacks {
+        let sendToFlowHandler: (@MainActor (UUID) -> Void)?
+        if onSendCapturedAssetToFlow != nil {
+            sendToFlowHandler = { [weak self] cardID in
+                guard let self, let entry = self.quickAccessStack.entry(for: cardID) else { return }
+                self.lastOriginalOutput = entry.originalOutput
+                self.lastOutput = entry.output
+                self.lastAnnotationDocument = entry.document
+                let generation = self.captureGeneration
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if let asset = await self.collectCaptureToDesk(entry.output, generation: generation) {
+                        self.quickAccessStack.dismiss(id: cardID, callbacks: self.makeQuickAccessCallbacks())
+                        self.isPreviewOverlayActive = !self.quickAccessStack.isEmpty
+                        self.onSendCapturedAssetToFlow?(asset)
+                    }
+                }
+            }
+        } else {
+            sendToFlowHandler = nil
+        }
+
+        return CaptureQuickAccessCallbacks(
+            onCopy: { [weak self] cardID in
+                guard let self, let entry = self.quickAccessStack.entry(for: cardID) else { return }
+                self.pasteboardWriter(entry.output.pngData, entry.output.cgImage)
+                self.lastOriginalOutput = entry.originalOutput
+                self.lastOutput = entry.output
+                self.lastAnnotationDocument = entry.document
+                let generation = self.captureGeneration
+                let scopes = self.copyCaptureScopes()
+                self.quickAccessStack.dismiss(id: cardID, callbacks: self.makeQuickAccessCallbacks())
+                self.isPreviewOverlayActive = !self.quickAccessStack.isEmpty
+                Task { @MainActor [weak self] in
+                    _ = await self?.persistCaptureAsset(entry.output, scopes: scopes, generation: generation)
+                }
+            },
+            onSave: { [weak self] cardID in
+                guard let self, let entry = self.quickAccessStack.entry(for: cardID) else { return }
+                self.presentSavePanelForOutput(entry.output, dismissingCardID: cardID)
+            },
+            onAnnotate: { [weak self] cardID in
+                guard let self, let entry = self.quickAccessStack.entry(for: cardID) else { return }
+                self.editingQuickAccessCardID = cardID
+                self.lastOriginalOutput = entry.originalOutput
+                self.lastOutput = entry.output
+                self.lastAnnotationDocument = entry.document
+                self.presentAnnotationEditorForLastCapture()
+            },
+            onExtractText: { [weak self] cardID in
+                guard let self, let entry = self.quickAccessStack.entry(for: cardID) else { return }
+                self.quickAccessStack.dismiss(id: cardID, callbacks: self.makeQuickAccessCallbacks())
+                self.isPreviewOverlayActive = !self.quickAccessStack.isEmpty
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    _ = await self.runOCRTask(cgImage: entry.output.cgImage, inputAssetIDs: [], generation: self.lifecycleGeneration)
+                }
+            },
+            onPin: { [weak self] cardID in
+                guard let self, let entry = self.quickAccessStack.entry(for: cardID) else { return }
+                let img = NSImage(
+                    cgImage: entry.output.cgImage,
+                    size: NSSize(width: entry.output.region.pixelWidth, height: entry.output.region.pixelHeight)
+                )
+                self.quickAccessStack.dismiss(id: cardID, callbacks: self.makeQuickAccessCallbacks())
+                self.isPreviewOverlayActive = !self.quickAccessStack.isEmpty
+                self.presentPinnedWindow(image: img)
+            },
+            onCollectToDesk: { [weak self] cardID in
+                guard let self, let entry = self.quickAccessStack.entry(for: cardID) else { return }
+                self.lastOriginalOutput = entry.originalOutput
+                self.lastOutput = entry.output
+                self.lastAnnotationDocument = entry.document
+                let generation = self.captureGeneration
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if await self.collectCaptureToDesk(entry.output, generation: generation) != nil {
+                        self.quickAccessStack.dismiss(id: cardID, callbacks: self.makeQuickAccessCallbacks())
+                        self.isPreviewOverlayActive = !self.quickAccessStack.isEmpty
+                    }
+                }
+            },
+            onSendToFlow: sendToFlowHandler,
+            onDismiss: { [weak self] cardID in
+                guard let self else { return }
+                self.quickAccessStack.dismiss(id: cardID, callbacks: self.makeQuickAccessCallbacks())
+                self.isPreviewOverlayActive = !self.quickAccessStack.isEmpty
+            },
+            onDismissAll: { [weak self] in
+                self?.dismissPreviewPanel()
+            }
+        )
+    }
+
+    func presentQuickAccessCard(
+        output: CaptureOutput,
+        originalOutput: CaptureOutput,
+        document: CaptureAnnotationDocument
+    ) {
+        let appName = output.sourceBundleID.flatMap { id in
+            NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.localizedName
+                ?? id.split(separator: ".").last.map(String.init)
+        }
+        let filename = CaptureFilenameFormatter.format(
+            template: filenameTemplate,
+            appName: appName,
+            pixelWidth: output.region.pixelWidth,
+            pixelHeight: output.region.pixelHeight,
+            extension: output.format.fileExtension
+        )
+        let entry = CaptureQuickAccessEntry(
+            output: output,
+            originalOutput: originalOutput,
+            document: document,
+            filename: filename
+        )
+        quickAccessStack.push(entry: entry, callbacks: makeQuickAccessCallbacks())
+        isPreviewOverlayActive = !quickAccessStack.isEmpty
+    }
+
+    public func presentAnnotationEditorForLastCapture() {
+        guard let currentOutput = lastOutput else { return }
+        let baseOutput = lastOriginalOutput ?? currentOutput
+        let cardID = editingQuickAccessCardID
+        dismissAnnotationWindow()
+        isAnnotationOverlayActive = true
+        guard presentsOverlays, NSApp != nil else { return }
+
+        let editor = CaptureAnnotationWindow(
+            baseOutput: baseOutput,
+            initialDocument: lastAnnotationDocument,
+            localize: localize,
+            onCommitProject: { [weak self] updated, updatedDoc in
+                guard let self else { return }
+                self.lastAnnotationDocument = updatedDoc
+                self.lastOutput = updated
+                self.editingQuickAccessCardID = nil
+                self.dismissAnnotationWindow()
+                if let cardID, self.quickAccessStack.entry(for: cardID) != nil {
+                    self.quickAccessStack.update(
+                        id: cardID,
+                        output: updated,
+                        document: updatedDoc,
+                        callbacks: self.makeQuickAccessCallbacks()
+                    )
+                } else {
+                    self.presentQuickAccessCard(output: updated, originalOutput: baseOutput, document: updatedDoc)
+                }
+            },
+            onCancel: { [weak self] in
+                guard let self else { return }
+                self.editingQuickAccessCardID = nil
+                self.dismissAnnotationWindow()
+            }
+        )
+        annotationWindow = editor
+        editor.makeKeyAndOrderFront(nil)
+        NSApp?.activate()
+    }
+
+    func presentPermissionExplainer(for state: PermissionState) {
+        dismissPermissionWindow()
+        isPermissionOverlayActive = true
+        guard presentsOverlays, NSApp != nil else { return }
+
+        let window = CapturePermissionWindow(
+            permissionState: state,
+            localize: localize,
+            onRequestPermission: { [weak self] in
+                self?.requestPermissionPrompt()
+            },
+            onOpenSystemSettings: { [weak self] in
+                self?.openPermissionSettings()
+            },
+            onRecheck: { [weak self] in
+                self?.recheckPermissionAndStartIfGranted()
+            },
+            onDismiss: { [weak self] in
+                self?.cancelOrDismiss()
+            }
+        )
+        permissionWindow = window
+        window.makeKeyAndOrderFront(nil)
+        NSApp?.activate()
+    }
+
+    func dismissCountdownPanel() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        countdownPanel?.orderOut(nil)
+        countdownPanel?.close()
+        countdownPanel = nil
+    }
+
+    func dismissSelectionOverlays() {
+        isSelectionOverlayActive = false
+        freezeTask?.cancel()
+        freezeTask = nil
+        frozenSnapshot = nil
+        activeInlineSelectionRect = nil
+        activeInlineWindowID = nil
+        activeSelectionGeometries = []
+        inlineAnnotationState.reset()
+        inlineToolbarPanel?.orderOut(nil)
+        inlineToolbarPanel?.close()
+        inlineToolbarPanel = nil
+        inlineCanvasPanel?.orderOut(nil)
+        inlineCanvasPanel?.close()
+        inlineCanvasPanel = nil
+        selectionSharedState?.reset()
+        selectionSharedState = nil
+        if let escapeMonitor {
+            NSEvent.removeMonitor(escapeMonitor)
+            self.escapeMonitor = nil
+        }
+        for window in selectionWindows {
+            window.releaseFrozenFrame()
+            window.orderOut(nil)
+            window.close()
+        }
+        selectionWindows.removeAll()
+    }
+
+    func dismissPreviewPanel() {
+        isPreviewOverlayActive = false
+        editingQuickAccessCardID = nil
+        quickAccessStack.dismissAll()
+    }
+
+    func dismissAnnotationWindow() {
+        isAnnotationOverlayActive = false
+        annotationWindow?.suppressCancelOnClose()
+        annotationWindow?.orderOut(nil)
+        annotationWindow?.close()
+        annotationWindow = nil
+    }
+
+    func dismissPermissionWindow() {
+        isPermissionOverlayActive = false
+        permissionWindow?.suppressDismissOnClose()
+        permissionWindow?.orderOut(nil)
+        permissionWindow?.close()
+        permissionWindow = nil
+    }
+
+    public static func defaultPasteboardWrite(pngData: Data, cgImage: CGImage) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.prepareForNewContents(with: [.currentHostOnly])
+        let item = NSPasteboardItem()
+        if let png = try? SystemScreenCaptureBroker.encodePNG(from: cgImage) {
+            item.setData(png, forType: .png)
+        } else {
+            item.setData(pngData, forType: .png)
+        }
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        if let tiff = rep.tiffRepresentation {
+            item.setData(tiff, forType: .tiff)
+        }
+        pasteboard.writeObjects([item])
+    }
+
+    public static func defaultTextPasteboardWrite(_ text: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.prepareForNewContents(with: [.currentHostOnly])
+        pasteboard.setString(text, forType: .string)
+    }
+}

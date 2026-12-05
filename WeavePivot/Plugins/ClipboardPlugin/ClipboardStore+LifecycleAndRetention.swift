@@ -1,0 +1,544 @@
+import AppKit
+import Foundation
+import ImageIO
+import Observation
+
+/// Unified state store coordinating local SQLite FTS5 persistence, memory-only mode switching,
+
+@MainActor
+extension ClipboardStore {
+    // MARK: - Drag-Out & Native QuickLook (`CLP-10`)
+
+    public func makeDragItemProvider(for asset: WeaveAsset) -> NSItemProvider {
+        guard !isClearingHistory else { return NSItemProvider() }
+        return ClipboardDragProviderFactory.makeItemProvider(
+            for: asset, repository: repository(for: asset), stagingDirectory: dragStagingDirectory
+        )
+    }
+
+    @discardableResult
+    public func previewWithQuickLook(_ asset: WeaveAsset) async -> Bool {
+        guard !isClearingHistory else { return false }
+        return await quickLookController.toggle(asset: asset, repository: repository(for: asset))
+    }
+
+    /// Writes transformed text (e.g. formatted JSON or SwiftUI color snippet) through the isolated pasteboard broker.
+    @discardableResult
+    public func copyText(_ text: String) -> Bool {
+        let ephemeral = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText(text),
+            contentFingerprint: "ephemeral-copy",
+            byteCount: Int64(text.utf8.count)
+        )
+        let restrictLocal = shouldRestrictWriteToCurrentHost(for: ephemeral, plainTextOnly: true)
+        return broker.writeBack(asset: ephemeral, blobData: nil, currentHostOnly: restrictLocal)
+    }
+
+    public func togglePin(_ asset: WeaveAsset) async {
+        _ = try? await repository(for: asset).setPinned(id: asset.id, pinned: !asset.isPinned)
+        await reload()
+    }
+
+    public func promoteToDesk(_ asset: WeaveAsset, summaryTitle: String? = nil) async {
+        do {
+            guard let saved = try await saveToDesk(id: asset.id, source: repository(for: asset)) else { return }
+            await reload()
+            onDeliberateCollect?(summaryTitle ?? saved.defaultDisplayTitle)
+        } catch {
+            lastErrorSummary = LogRedactor.redact(error.localizedDescription)
+        }
+    }
+
+    func saveToDesk(id: UUID, source: SQLiteAssetRepository) async throws -> WeaveAsset? {
+        let desk = deskRepository
+        if source === desk {
+            return try await desk.promoteToDesk(id: id)
+        }
+        guard let asset = try await source.asset(id: id, in: .clipboardHistory) else { return nil }
+
+        let payloadLocation: PayloadStorageLocation
+        let blobData: Data?
+        if case .managedBlob(let blobID, let ext) = asset.payloadLocation {
+            blobData = try await source.readManagedBlob(id: blobID, fileExtension: ext)
+            payloadLocation = .managedBlob(blobID: UUID(), fileExtension: ext)
+        } else {
+            blobData = nil
+            payloadLocation = asset.payloadLocation
+        }
+        let occupied = try await desk.asset(id: id)
+        let targetID = occupied.map { $0.contentFingerprint == asset.contentFingerprint ? id : UUID() } ?? id
+        let promoted = WeaveAsset(
+            id: targetID,
+            kind: asset.kind,
+            scopes: [.deskResident],
+            payloadLocation: payloadLocation,
+            plainText: asset.plainText,
+            contentFingerprint: asset.contentFingerprint,
+            sourceBundleID: asset.sourceBundleID,
+            isPinned: asset.isPinned,
+            sourceAvailability: asset.sourceAvailability,
+            byteCount: asset.byteCount,
+            createdAt: asset.createdAt,
+            updatedAt: Date(),
+            customAlias: asset.customAlias,
+            tags: asset.tags,
+            bundledFilePaths: asset.bundledFilePaths,
+            detectedQRPayloads: asset.detectedQRPayloads,
+            boardIDs: asset.boardIDs
+        )
+        let draft = SQLiteAssetRepository.ManagedAssetDraft(
+            asset: promoted,
+            title: promoted.preferredDisplayTitle,
+            searchText: promoted.defaultSearchableText,
+            blobData: blobData
+        )
+        return try await desk.publishManagedAssets([draft]).first
+    }
+
+    public func remove(_ asset: WeaveAsset) async {
+        await removeBatch([asset.id])
+    }
+
+    var hasSavedClipboardHistoryStore: Bool {
+        guard isMemoryOnly, let stableDeskRepository else { return false }
+        if case .persistent = stableDeskRepository.mode { return true }
+        return false
+    }
+
+    func clipboardHistoryCount(matching filter: ClipboardHistoryRemoval, savedHistory: Bool = false) async -> Int? {
+        guard let source = clipboardHistoryRepository(savedHistory: savedHistory) else { return nil }
+        return try? await source.clipboardHistoryCount(matching: filter)
+    }
+
+    func retentionRemovalCount(for next: UserSettings, savedHistory: Bool = false) async -> Int? {
+        guard let source = clipboardHistoryRepository(savedHistory: savedHistory) else { return nil }
+        let count = try? await source.clipboardRetentionRemovalCount(settings: next)
+        if !savedHistory, source !== repository { return nil }
+        return count
+    }
+
+    func clipboardHistoryRepository(savedHistory: Bool) -> SQLiteAssetRepository? {
+        if !savedHistory { return repository }
+        return hasSavedClipboardHistoryStore ? stableDeskRepository : nil
+    }
+
+    func clearClipboardHistory(matching filter: ClipboardHistoryRemoval, savedHistory: Bool = false) async {
+        guard filter != .all || savedHistory else {
+            await clearClipboardHistory()
+            return
+        }
+        guard !isClearingHistory, let source = clipboardHistoryRepository(savedHistory: savedHistory) else { return }
+        isClearingHistory = true
+        historyClearFailed = false
+        defer { isClearingHistory = false }
+
+        if source === repository {
+            for harvest in passiveHarvests.values { harvest.cancel() }
+            invalidateScreenshotCapture()
+            broker.suppressCurrent()
+        }
+        do {
+            if filter == .all {
+                try await source.clearClipboardHistory()
+                let survivors = try await source.query(AssetQuery())
+                _ = await thumbnailService?.reconcileOrphanedThumbnails(keeping: survivors)
+            } else {
+                let removed = try await source.removeClipboardHistory(matching: filter)
+                if source === repository {
+                    for id in removed.affectedIDs { pasteQueue.remove(id) }
+                    textEditUndoStack.removeAll { $0.repository === source && removed.affectedIDs.contains($0.assetID) }
+                    deletedAssetUndoStack.removeAll()
+                    syncUndoFlags()
+                    publishQueueState()
+                    await purgeStagedAndThumbnails(for: removed.deletedAssets)
+                } else {
+                    await thumbnailService?.removeThumbnails(for: removed.deletedAssets)
+                }
+                if !removed.affectedIDs.isEmpty {
+                    try await source.compactClipboardHistoryAfterRemoval()
+                }
+            }
+        } catch {
+            recordHistoryClearError(error)
+        }
+        if source === repository { broker.suppressCurrent() }
+        await reload()
+    }
+
+    public func clearClipboardHistory() async {
+        guard !isClearingHistory else { return }
+        isClearingHistory = true
+        defer { isClearingHistory = false }
+        let history = repository
+        let desk = deskRepository
+        historyClearFailed = false
+        for harvest in passiveHarvests.values { harvest.cancel() }
+        invalidateScreenshotCapture()
+        broker.suppressCurrent()
+        thumbnails.removeAll()
+        filePathThumbnails.removeAll()
+        filePathThumbnailLoadsInFlight.removeAll()
+        imageMetadata.removeAll()
+        clearUndoStacks()
+        clearSmartSuggestion()
+        activeNLSearchPlan = nil
+        clearPasteQueue()
+
+        do {
+            try quickLookController.purgeStagedFiles()
+        } catch {
+            recordHistoryClearError(error)
+        }
+        do {
+            let deskAssets = try await desk.query(AssetQuery(scope: .deskResident))
+            let deskBlobs = Set(deskAssets.compactMap { $0.payloadLocation.ownedBlobID })
+            try await ClipboardDragProviderFactory.clearStagedFiles(
+                preservingBlobIDs: deskBlobs, stagingDirectory: dragStagingDirectory
+            )
+        } catch {
+            recordHistoryClearError(error)
+        }
+        do {
+            try await history.clearClipboardHistory()
+        } catch {
+            recordHistoryClearError(error)
+        }
+        if let survivors = try? await desk.query(AssetQuery()) {
+            _ = await thumbnailService?.reconcileOrphanedThumbnails(keeping: survivors)
+        }
+        broker.suppressCurrent()
+        await reload()
+    }
+
+    func recordHistoryClearError(_ error: any Error) {
+        historyClearFailed = true
+        lastErrorSummary = LogRedactor.redact(error.localizedDescription)
+    }
+
+    public func pause(duration: TimeInterval?) {
+        broker.pause(duration: duration)
+    }
+
+    public func resume() {
+        broker.resume()
+    }
+
+    public func refreshCaptureState() {
+        broker.refreshCaptureState()
+        if let countedDay = smartGroupCountsDay, !Calendar.current.isDateInToday(countedDay) {
+            Task { [weak self] in
+                await self?.reload()
+            }
+        }
+    }
+
+    @discardableResult
+    public func requestInitialSystemAccess() -> ClipboardCaptureState {
+        broker.requestInitialSystemAccess()
+    }
+
+    public func skipNextCopy() {
+        broker.skipNextCopy()
+    }
+
+    public func cancelSkippingNextCopy() {
+        broker.cancelSkippingNextCopy()
+    }
+
+    func applyExcludedClipboardApplications(_ bundleIDs: Set<String>) {
+        settings.excludedClipboardBundleIDs = bundleIDs
+        broker.excludedBundleIDs = bundleIDs
+    }
+
+    public func openSystemSettingsForClipboardAccess() {
+        if let paneURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Pasteboard"),
+           NSWorkspace.shared.open(paneURL) {
+            return
+        }
+        guard let settingsURL = NSWorkspace.shared.urlForApplication(
+            withBundleIdentifier: "com.apple.systempreferences"
+        ) else { return }
+        NSWorkspace.shared.open(settingsURL)
+    }
+
+    func syncCaptureState(_ next: ClipboardCaptureState) {
+        let wasPaused = isPaused
+        captureState = next
+        if isPaused && !wasPaused {
+            publishPausedWingClaim()
+        } else if wasPaused && !isPaused {
+            onWingClaimChanged?(nil)
+        }
+    }
+
+    /// Re-emits localized wing claims and Island search timestamps after an in-app language switch.
+    public func refreshLocalizedOutputs() {
+        if isPaused {
+            publishPausedWingClaim()
+        }
+        if pasteQueue.isActive || !pasteQueue.isEmpty {
+            publishQueueState()
+        }
+        publishSearchCatalog(clipboard: recentClipboard, desk: deskItems)
+    }
+
+    func publishPausedWingClaim() {
+        let localizedPaused = localize("clipboard.wing.paused")
+        let label = localizedPaused == "clipboard.wing.paused" ? "Paused" : localizedPaused
+        onWingClaimChanged?(
+            IslandWingClaim(
+                id: "clipboard.paused",
+                pluginID: ClipboardPlugin.pluginID,
+                side: .left,
+                priority: .ambient,
+                label: label,
+                symbolName: "pause",
+                submittedAt: ProcessInfo.processInfo.systemUptime
+            )
+        )
+    }
+
+    public func setMistEnabled(_ enabled: Bool) {
+        let changed = mistEnabled != enabled
+        mistEnabled = enabled
+        quickLookController.setMistEnabled(enabled)
+        if !enabled {
+            if changed { scheduleHistoryReload() }
+            return
+        }
+        clearUndoStacks()
+        clearSmartSuggestion()
+        activeNLSearchPlan = nil
+        let hadActiveFilter = !searchQuery.isEmpty
+            || selectedTag != nil
+            || selectedSourceBundleID != nil
+            || followFrontmostApp
+            || selectedSmartGroup != nil
+            || selectedBoardID != nil
+        if hadActiveFilter {
+            suppressFilterReload = true
+            searchQuery = ""
+            selectedTag = nil
+            selectedSourceBundleID = nil
+            followFrontmostApp = false
+            selectedSmartGroup = nil
+            selectedBoardID = nil
+            suppressFilterReload = false
+            // Drop any previously narrowed hit rows synchronously so no single-row existence
+            // oracle persists even for a single frame while `reload()` restores the masked list.
+            items = []
+            hasMoreHistory = false
+        }
+        if hadActiveFilter || changed {
+            scheduleHistoryReload()
+        }
+    }
+
+    /// Applies updated persisted `UserSettings` (retention limits, excluded apps, persistence toggle,
+    /// capture policy, sensitive regex rules, and ephemeral auto-burn).
+    public func applySettings(_ next: UserSettings) async {
+        if settings.clipboardAutoOCRImagesEnabled && !next.clipboardAutoOCRImagesEnabled {
+            cancelAutomaticOCR()
+        }
+        if settings.watchSystemScreenshotsEnabled != next.watchSystemScreenshotsEnabled
+            || settings.captureImagesEnabled != next.captureImagesEnabled
+            || settings.clipboardMaxSinglePayloadBytes != next.clipboardMaxSinglePayloadBytes
+            || settings.excludedClipboardBundleIDs != next.excludedClipboardBundleIDs
+            || settings.clipboardPersistenceEnabled != next.clipboardPersistenceEnabled {
+            invalidateScreenshotCapture()
+        }
+        settings = next
+        pasteQueue.afterPasteKey = next.clipboardPasteQueueAfterKey
+        broker.excludedBundleIDs = next.excludedClipboardBundleIDs
+        broker.capturePolicy = next.capturePolicy
+        broker.preservesBrowserHTML = next.clipboardPreservesBrowserHTML
+        broker.sensitiveFilter = SensitiveContentFilter(
+            isEnabled: next.sensitiveRegexFilterEnabled,
+            customPatterns: next.customSensitiveRegexPatterns
+        )
+        if next.clipboardPersistenceEnabled == isMemoryOnly {
+            await setMemoryOnly(!next.clipboardPersistenceEnabled)
+        }
+        if let evicted = try? await repository.enforceRetentionReturningRemoved(settings: next), !evicted.isEmpty {
+            await purgeStagedAndThumbnails(for: evicted)
+        }
+        syncEphemeralBurnTimer()
+        await reload()
+    }
+
+    func syncEphemeralBurnTimer() {
+        ephemeralBurnGeneration &+= 1
+        let generation = ephemeralBurnGeneration
+        ephemeralBurnTask?.cancel()
+        ephemeralBurnTask = nil
+        guard broker.isRunning, let minutes = settings.ephemeralBurnMinutes, minutes > 0 else {
+            return
+        }
+        let repo = self.repository
+        ephemeralBurnTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let earliest = try? await repo.earliestUnpinnedClipboardDate() else {
+                // Zero unpinned ephemeral items -> stay completely idle until the next ingest/reload.
+                if self.ephemeralBurnGeneration == generation {
+                    self.ephemeralBurnTask = nil
+                }
+                return
+            }
+            guard !Task.isCancelled,
+                  self.ephemeralBurnGeneration == generation,
+                  self.broker.isRunning,
+                  self.repository === repo,
+                  let activeMinutes = self.settings.ephemeralBurnMinutes,
+                  activeMinutes > 0 else {
+                return
+            }
+            let expirationDate = earliest.addingTimeInterval(Double(activeMinutes) * 60.0)
+            let waitSeconds = max(0.05, min(86_400.0, expirationDate.timeIntervalSinceNow + 0.1))
+            if expirationDate.timeIntervalSinceNow > 0 {
+                do {
+                    try await Task.sleep(for: .seconds(waitSeconds))
+                } catch {
+                    return
+                }
+            }
+            guard !Task.isCancelled,
+                  self.ephemeralBurnGeneration == generation,
+                  self.broker.isRunning,
+                  self.repository === repo else {
+                return
+            }
+            let evicted = (try? await repo.enforceRetentionReturningRemoved(settings: self.settings)) ?? []
+            guard !Task.isCancelled,
+                  self.ephemeralBurnGeneration == generation,
+                  self.repository === repo else {
+                return
+            }
+            if !evicted.isEmpty {
+                await self.purgeStagedAndThumbnails(for: evicted)
+                await self.reload()
+            } else {
+                // Clock skew or item was pinned/removed concurrently; clear handle and re-evaluate cleanly.
+                self.ephemeralBurnTask = nil
+                if let nextEarliest = try? await repo.earliestUnpinnedClipboardDate(),
+                   nextEarliest > earliest {
+                    self.syncEphemeralBurnTimer()
+                }
+            }
+        }
+    }
+
+    /// Exposed for unit verification of zero-idle ephemeral burn scheduling.
+    var hasScheduledEphemeralBurnTask: Bool {
+        ephemeralBurnTask != nil
+    }
+
+    public func setMemoryOnly(_ enabled: Bool) async {
+        guard enabled != isMemoryOnly else { return }
+        do {
+            let newRepo: SQLiteAssetRepository
+            if enabled {
+                newRepo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+            } else if let stableDeskRepository, case .persistent = stableDeskRepository.mode {
+                newRepo = stableDeskRepository
+            } else {
+                guard let dbURL = persistentDatabaseURL, let blobsURL = persistentBlobsURL else { return }
+                let newBlobStore = try ManagedBlobStore(mode: .persistent(rootURL: blobsURL))
+                newRepo = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: newBlobStore)
+            }
+
+            let oldRepo = repository
+            invalidateScreenshotCapture()
+            broker.suppressCurrent()
+            pendingOCRQueue.removeAll { !$0.scopes.contains(.deskResident) && !$0.scopes.contains(.captureHistory) }
+            for (key, task) in inFlightOCRTasks where key.repositoryID == ObjectIdentifier(oldRepo) {
+                task.cancel()
+            }
+            if enabled {
+                quickLookController.cleanUpStagedFiles()
+                try? await ClipboardDragProviderFactory.clearStagedFiles(
+                    stagingDirectory: dragStagingDirectory
+                )
+            }
+            repository = newRepo
+            isMemoryOnly = enabled
+            settings.clipboardPersistenceEnabled = !enabled
+            items.removeAll()
+            recentClipboard.removeAll()
+            availableSourceApps.removeAll()
+            availableTags.removeAll()
+            boardCounts.removeAll()
+            allCountsByKind.removeAll()
+            totalClipboardCount = 0
+            pinnedClipboardCount = 0
+            thumbnails.removeAll()
+            filePathThumbnails.removeAll()
+            filePathThumbnailLoadsInFlight.removeAll()
+            imageMetadata.removeAll()
+            clearUndoStacks()
+        clearSmartSuggestion()
+        activeNLSearchPlan = nil
+            clearPasteQueue()
+            onRepositoryChanged?(newRepo)
+            if oldRepo !== stableDeskRepository {
+                await oldRepo.close()
+            }
+            await reload()
+        } catch {
+            lastErrorSummary = String(describing: error)
+        }
+    }
+
+    public static func formattedByteCount(_ byteCount: Int64) -> String {
+        WeaveAssetFormatting.formattedByteCount(byteCount)
+    }
+
+    public static func relativeTimeLabel(
+        for date: Date,
+        now: Date = Date(),
+        localize: ((String) -> String)? = nil
+    ) -> String {
+        WeaveAssetFormatting.relativeTimeLabel(for: date, now: now, localize: localize)
+    }
+
+    public static func sourceAppDisplayName(forBundleID bundleID: String?, fallback: String) -> String {
+        SourceAppMetadataResolver.shared.resolve(bundleID: bundleID, fallbackName: fallback).displayName
+    }
+
+    public static func sourceAppIcon(forBundleID bundleID: String?, fallbackName: String = "") -> NSImage? {
+        SourceAppMetadataResolver.shared.resolve(bundleID: bundleID, fallbackName: fallbackName).icon
+    }
+
+    func publishSearchCatalog(clipboard: [WeaveAsset], desk: [WeaveAsset]) {
+        let now = Date()
+        // Reserve capacity for both groups even when one outnumbers the search catalog.
+        func searchCandidates(_ assets: [WeaveAsset]) -> [WeaveAsset] {
+            let loose = assets.filter { !$0.isPinned }
+            let pinned = assets.filter(\.isPinned)
+            let looseCount = min(loose.count, max(20, 40 - pinned.count))
+            return Array(pinned.prefix(40 - looseCount)) + loose.prefix(looseCount)
+        }
+        let clipboardHits = searchCandidates(clipboard).map { asset in
+            IslandSearchItem(
+                id: asset.id.uuidString,
+                group: .clipboard,
+                title: asset.defaultDisplayTitle,
+                body: asset.defaultSearchableText,
+                kindLabel: asset.kind.rawValue,
+                timeLabel: Self.relativeTimeLabel(for: asset.updatedAt, now: now, localize: localize)
+            )
+        }
+        let deskHits = searchCandidates(desk).map { asset in
+            IslandSearchItem(
+                id: asset.id.uuidString,
+                group: .desk,
+                title: asset.defaultDisplayTitle,
+                body: asset.defaultSearchableText,
+                kindLabel: asset.kind.rawValue,
+                timeLabel: Self.relativeTimeLabel(for: asset.updatedAt, now: now, localize: localize)
+            )
+        }
+        onSearchCatalogUpdated?(clipboardHits + deskHits)
+    }
+}

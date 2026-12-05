@@ -35,12 +35,19 @@ public enum PasteQueueMode: String, Codable, CaseIterable, Sendable, Equatable, 
 public struct ClipboardPasteQueue: Sendable, Equatable {
     public private(set) var isActive: Bool = false
     public var mode: PasteQueueMode = .fifo
+    public var afterPasteKey: PasteQueueAfterKey = .none
     public private(set) var queuedAssetIDs: [UUID] = []
 
-    public init(isActive: Bool = false, mode: PasteQueueMode = .fifo, queuedAssetIDs: [UUID] = []) {
+    public init(
+        isActive: Bool = false,
+        mode: PasteQueueMode = .fifo,
+        queuedAssetIDs: [UUID] = [],
+        afterPasteKey: PasteQueueAfterKey = .none
+    ) {
         self.isActive = isActive
         self.mode = mode
         self.queuedAssetIDs = queuedAssetIDs
+        self.afterPasteKey = afterPasteKey
     }
 
     public var count: Int { queuedAssetIDs.count }
@@ -147,6 +154,54 @@ public struct ClipboardPasteQueue: Sendable, Equatable {
             return String(scalar)
         }
         return "#\(ordinal)"
+    }
+}
+
+/// Pure, bounded splitter that turns multi-line, TSV, CSV, or custom-delimited clipboard text
+/// into sequential Paste Queue segments (`CLP-P1-05`).
+public enum ClipboardTextSplitter {
+    public static let maxSplitSegments = 128
+
+    public static func split(
+        _ text: String,
+        delimiter: SplitCopyDelimiter,
+        customDelimiter: String? = nil,
+        trimSegments: Bool = true,
+        limit: Int = maxSplitSegments
+    ) -> [String] {
+        guard !text.isEmpty, limit > 0 else { return [] }
+        let effectiveLimit = min(max(limit, 1), maxSplitSegments)
+
+        let rawParts: [String]
+        if let custom = customDelimiter, !custom.isEmpty {
+            rawParts = text.components(separatedBy: custom)
+        } else {
+            switch delimiter {
+            case .newline:
+                let normalized = text
+                    .replacingOccurrences(of: "\r\n", with: "\n")
+                    .replacingOccurrences(of: "\r", with: "\n")
+                rawParts = normalized.components(separatedBy: "\n")
+            case .tab:
+                rawParts = text.components(separatedBy: "\t")
+            case .comma:
+                rawParts = text
+                    .replacingOccurrences(of: "，", with: ",")
+                    .components(separatedBy: ",")
+            }
+        }
+
+        var result: [String] = []
+        result.reserveCapacity(min(rawParts.count, effectiveLimit))
+        for raw in rawParts {
+            let segment = trimSegments ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : raw
+            guard !segment.isEmpty else { continue }
+            result.append(segment)
+            if result.count >= effectiveLimit {
+                break
+            }
+        }
+        return result
     }
 }
 
@@ -360,6 +415,7 @@ public enum ClipboardTimelineGrouper {
 public enum ClipboardSearchMode: String, CaseIterable, Sendable, Equatable, Identifiable {
     case standard
     case regex
+    case naturalLanguage
 
     public var id: String { rawValue }
 }
@@ -843,7 +899,7 @@ public enum ClipboardAdvancedMatcher {
         ].filter { !$0.isEmpty }
 
         switch mode {
-        case .standard:
+        case .standard, .naturalLanguage:
             let lower = trimmed.lowercased()
             for field in candidates {
                 if field.lowercased().contains(lower) {
@@ -890,7 +946,7 @@ public enum ClipboardSearchHighlighter {
         let highlightFG = highlightForeground
 
         switch mode {
-        case .standard:
+        case .standard, .naturalLanguage:
             var highlightedAny = false
             var searchStart = source.startIndex
             while searchStart < source.endIndex,

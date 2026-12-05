@@ -187,6 +187,7 @@ public final class DeskStore: CaptureDeskBacking {
     public private(set) var mistEnabled = false
     public private(set) var lastErrorMessage: String?
     public private(set) var thumbnails: [UUID: NSImage] = [:]
+    public private(set) var filePathThumbnails: [String: NSImage] = [:]
     public private(set) var activeRuleSuggestion: FlowRuleSuggestion?
 
     @ObservationIgnored public private(set) var repository: SQLiteAssetRepository
@@ -240,21 +241,45 @@ public final class DeskStore: CaptureDeskBacking {
         self.localize = localize
     }
 
+    isolated deinit {
+        taskStreamTask?.cancel()
+        taskStreamTask = nil
+        mistReloadTask?.cancel()
+        mistReloadTask = nil
+    }
+
     private static let maxCachedThumbnails = 200
+    private static let maxCachedFilePathThumbnails = 180
+    @ObservationIgnored private var filePathThumbnailLoadsInFlight: Set<String> = []
 
     private func pruneThumbnailCache() {
-        guard !thumbnails.isEmpty else { return }
-        let liveIDs = Set(items.map(\.id)).union(captureItems.map(\.id))
-        thumbnails = thumbnails.filter { liveIDs.contains($0.key) }
-        if thumbnails.count > Self.maxCachedThumbnails {
-            var keep: Set<UUID> = []
-            for asset in items + captureItems {
-                if thumbnails[asset.id] != nil {
-                    keep.insert(asset.id)
-                    if keep.count >= Self.maxCachedThumbnails { break }
+        if !thumbnails.isEmpty {
+            let liveIDs = Set(items.map(\.id)).union(captureItems.map(\.id))
+            thumbnails = thumbnails.filter { liveIDs.contains($0.key) }
+            if thumbnails.count > Self.maxCachedThumbnails {
+                var keep: Set<UUID> = []
+                for asset in items + captureItems {
+                    if thumbnails[asset.id] != nil {
+                        keep.insert(asset.id)
+                        if keep.count >= Self.maxCachedThumbnails { break }
+                    }
                 }
+                thumbnails = thumbnails.filter { keep.contains($0.key) }
             }
-            thumbnails = thumbnails.filter { keep.contains($0.key) }
+        }
+        if !filePathThumbnails.isEmpty {
+            let livePaths = Set((items + captureItems).filter(\.isMultiFileBundle).flatMap(\.allExternalFilePaths))
+            filePathThumbnails = filePathThumbnails.filter { livePaths.contains($0.key) }
+            if filePathThumbnails.count > Self.maxCachedFilePathThumbnails {
+                var keepPaths: Set<String> = []
+                outer: for asset in (items + captureItems) where asset.isMultiFileBundle {
+                    for path in asset.allExternalFilePaths where filePathThumbnails[path] != nil {
+                        keepPaths.insert(path)
+                        if keepPaths.count >= Self.maxCachedFilePathThumbnails { break outer }
+                    }
+                }
+                filePathThumbnails = filePathThumbnails.filter { keepPaths.contains($0.key) }
+            }
         }
     }
 
@@ -274,6 +299,9 @@ public final class DeskStore: CaptureDeskBacking {
     }
 
     public func ensureThumbnail(for asset: WeaveAsset) {
+        if asset.isMultiFileBundle {
+            ensureBundleThumbnails(for: asset, limit: 3)
+        }
         guard ThumbnailService.supportsThumbnail(for: asset),
               let thumbnailService,
               thumbnails[asset.id] == nil,
@@ -295,6 +323,48 @@ public final class DeskStore: CaptureDeskBacking {
                 self.onThumbnailLoaded?(asset.id)
             }
         }
+    }
+
+    /// Asynchronously populates downsampled real content previews for individual files inside a Desk multi-file bundle.
+    public func ensureBundleThumbnails(for asset: WeaveAsset, limit: Int = 3) {
+        guard !mistEnabled,
+              asset.isMultiFileBundle,
+              let thumbnailService else {
+            return
+        }
+        let paths = Array(asset.allExternalFilePaths.prefix(max(1, limit)))
+        let repo = repository
+        for path in paths {
+            guard ThumbnailService.supportsFilePathThumbnail(path),
+                  filePathThumbnails[path] == nil,
+                  filePathThumbnailLoadsInFlight.insert(path).inserted else {
+                continue
+            }
+            Task { @MainActor [weak self] in
+                let data = await thumbnailService.thumbnailData(forFilePath: path, maxPixelSize: 240)
+                guard let self else { return }
+                self.filePathThumbnailLoadsInFlight.remove(path)
+                guard !self.mistEnabled, self.repository === repo else { return }
+                if let data, let image = NSImage(data: data) {
+                    self.filePathThumbnails[path] = image
+                    if self.filePathThumbnails.count > Self.maxCachedFilePathThumbnails {
+                        self.pruneThumbnailCache()
+                    }
+                    self.onThumbnailLoaded?(asset.id)
+                }
+            }
+        }
+    }
+
+    /// Opens macOS native `QLPreviewPanel` for a Desk multi-file bundle starting at `fileIndex`.
+    @discardableResult
+    public func previewBundleFileWithQuickLook(_ asset: WeaveAsset, fileIndex: Int) -> Bool {
+        guard !mistEnabled, asset.isMultiFileBundle else { return false }
+        return quickLookController.present(
+            filePaths: asset.allExternalFilePaths,
+            initialIndex: fileIndex,
+            assetID: asset.id
+        )
     }
 
     public var visibleTaskRecords: [TaskRecord] {

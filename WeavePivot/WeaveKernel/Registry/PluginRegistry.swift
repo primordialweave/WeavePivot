@@ -486,6 +486,42 @@ public actor PluginRegistry {
         onFailureRecordsChanged?(failureRecords)
     }
 
+    /// Lock-protected single-shot continuation gate so timeouts resume immediately even when
+    /// an uncooperative plugin ignores structured cancellation (`P2-10`).
+    private final class SingleShotThrowingGate<Value: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Value, any Error>?
+
+        init(_ continuation: CheckedContinuation<Value, any Error>) {
+            self.continuation = continuation
+        }
+
+        func resume(with result: Result<Value, any Error>) {
+            let cont: CheckedContinuation<Value, any Error>? = lock.withLock {
+                defer { continuation = nil }
+                return continuation
+            }
+            cont?.resume(with: result)
+        }
+    }
+
+    private final class SingleShotValueGate<Value: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Value, Never>?
+
+        init(_ continuation: CheckedContinuation<Value, Never>) {
+            self.continuation = continuation
+        }
+
+        func resume(returning value: Value) {
+            let cont: CheckedContinuation<Value, Never>? = lock.withLock {
+                defer { continuation = nil }
+                return continuation
+            }
+            cont?.resume(returning: value)
+        }
+    }
+
     private static func runActivationWithTimeout(
         plugin: any WeavePlugin,
         context: PluginContext,
@@ -493,16 +529,62 @@ public actor PluginRegistry {
     ) async throws {
         let timeoutNanos = UInt64(max(0.05, timeoutSeconds) * 1_000_000_000)
         let pluginID = plugin.manifest.id
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask {
-                try await plugin.activate(context: context)
+
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            let gate = SingleShotThrowingGate(continuation)
+            let activationTask = Task.detached(priority: .userInitiated) {
+                do {
+                    try await plugin.activate(context: context)
+                    gate.resume(with: .success(()))
+                } catch {
+                    gate.resume(with: .failure(error))
+                }
             }
-            group.addTask {
-                try await Task.sleep(nanoseconds: timeoutNanos)
-                throw PluginRegistryError.activationTimedOut(pluginID: pluginID, seconds: timeoutSeconds)
+            let timeoutTask = Task.detached(priority: .userInitiated) {
+                do {
+                    try await Task.sleep(nanoseconds: timeoutNanos)
+                    activationTask.cancel()
+                    gate.resume(
+                        with: .failure(
+                            PluginRegistryError.activationTimedOut(pluginID: pluginID, seconds: timeoutSeconds)
+                        )
+                    )
+                } catch {
+                    // Timeout task cancelled because activation finished first.
+                }
             }
-            defer { group.cancelAll() }
-            try await group.next()
+            Task.detached(priority: .utility) {
+                _ = await activationTask.result
+                timeoutTask.cancel()
+            }
+        }
+    }
+
+    private static func runLiveWingWithTimeout(
+        contributor: any IslandWidgetContributing,
+        widgetID: String,
+        timeoutSeconds: TimeInterval
+    ) async -> IslandWidgetLiveWingSnapshot? {
+        let timeoutNanos = UInt64(max(0.05, timeoutSeconds) * 1_000_000_000)
+        return await withCheckedContinuation { (continuation: CheckedContinuation<IslandWidgetLiveWingSnapshot?, Never>) in
+            let gate = SingleShotValueGate(continuation)
+            let workTask = Task.detached(priority: .utility) {
+                let snapshot = await contributor.islandLiveWingSnapshot(widgetID: widgetID)
+                gate.resume(returning: snapshot)
+            }
+            let timeoutTask = Task.detached(priority: .utility) {
+                do {
+                    try await Task.sleep(nanoseconds: timeoutNanos)
+                    workTask.cancel()
+                    gate.resume(returning: nil)
+                } catch {
+                    // Timeout task cancelled because widget responded first.
+                }
+            }
+            Task.detached(priority: .utility) {
+                _ = await workTask.value
+                timeoutTask.cancel()
+            }
         }
     }
 
@@ -734,17 +816,47 @@ public actor PluginRegistry {
     }
 
     /// Collects event-driven dormant live-wing / satellite status snapshots from active Island widget plugins (`ADR-025` Step 3).
-    public func activeIslandLiveWingSnapshots() async -> [(pluginID: String, snapshot: IslandWidgetLiveWingSnapshot)] {
-        var collected: [(pluginID: String, snapshot: IslandWidgetLiveWingSnapshot)] = []
+    /// Queries widgets concurrently with a bounded per-widget timeout (`P2-10`) so a slow or hung widget
+    /// never blocks other live wings or stalls the registry actor.
+    public func activeIslandLiveWingSnapshots(
+        perWidgetTimeoutSeconds: TimeInterval = 1.5
+    ) async -> [(pluginID: String, snapshot: IslandWidgetLiveWingSnapshot)] {
+        var targets: [(pluginID: String, widgetID: String, contributor: any IslandWidgetContributing)] = []
         for id in order {
             guard let entry = entries[id], entry.state.isActive,
                   let contributor = entry.plugin as? any IslandWidgetContributing else { continue }
             for desc in contributor.islandWidgets where desc.supportsDormantLiveWing {
-                if let snap = await contributor.islandLiveWingSnapshot(widgetID: desc.id) {
-                    collected.append((id, snap))
-                }
+                targets.append((id, desc.id, contributor))
             }
         }
+        guard !targets.isEmpty else { return [] }
+
+        let collected = await withTaskGroup(
+            of: (String, IslandWidgetLiveWingSnapshot)?.self,
+            returning: [(pluginID: String, snapshot: IslandWidgetLiveWingSnapshot)].self
+        ) { group in
+            for target in targets {
+                group.addTask {
+                    guard let snap = await Self.runLiveWingWithTimeout(
+                        contributor: target.contributor,
+                        widgetID: target.widgetID,
+                        timeoutSeconds: perWidgetTimeoutSeconds
+                    ) else {
+                        return nil
+                    }
+                    return (target.pluginID, snap)
+                }
+            }
+            var items: [(pluginID: String, snapshot: IslandWidgetLiveWingSnapshot)] = []
+            items.reserveCapacity(targets.count)
+            for await result in group {
+                if let result {
+                    items.append(result)
+                }
+            }
+            return items
+        }
+
         return collected.sorted { lhs, rhs in
             if lhs.snapshot.priority != rhs.snapshot.priority {
                 return lhs.snapshot.priority > rhs.snapshot.priority

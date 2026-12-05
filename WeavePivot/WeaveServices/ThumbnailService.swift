@@ -66,6 +66,16 @@ public actor ThumbnailService {
         self.maxConcurrentRenders = max(1, min(8, maxConcurrentRenders))
     }
 
+    /// Returns `true` when an external file path is eligible for visual content thumbnail generation.
+    public static func supportsFilePathThumbnail(_ path: String) -> Bool {
+        guard path.hasPrefix("/") else { return false }
+        let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+        if !ext.isEmpty, excludedFileExtensions.contains(ext) {
+            return false
+        }
+        return true
+    }
+
     /// Returns `true` when an asset is eligible for visual content thumbnail generation.
     /// Archives, bundles, and missing external references are excluded so bespoke Jade glyphs stay intact.
     public static func supportsThumbnail(for asset: WeaveAsset) -> Bool {
@@ -74,6 +84,9 @@ public actor ThumbnailService {
             return asset.sourceAvailability != .missingExternalFile
         case .file:
             guard asset.sourceAvailability != .missingExternalFile else { return false }
+            if asset.isMultiFileBundle {
+                return asset.allExternalFilePaths.prefix(8).contains(where: { Self.supportsFilePathThumbnail($0) })
+            }
             let ext = resolvedFileExtension(for: asset)
             if !ext.isEmpty, excludedFileExtensions.contains(ext) {
                 return false
@@ -245,6 +258,71 @@ public actor ThumbnailService {
         return result
     }
 
+    /// Returns cached or freshly generated PNG thumbnail bytes for a single external file path
+    /// (used to populate fanned real previews inside multi-file `folioSlipcase` cards and Inspector lists).
+    /// Strictly bounded to in-memory LRU cache (`writeToDisk: false`) so transient bundle entries never orphan disk files.
+    public func thumbnailData(
+        forFilePath path: String,
+        maxPixelSize: Int = 240
+    ) async -> Data? {
+        guard maxPixelSize > 0, Self.supportsFilePathThumbnail(path) else { return nil }
+        let key = Self.filePathCacheKey(for: path, maxPixelSize: maxPixelSize)
+        if let cached = memoryCache[key] {
+            touchLRU(key)
+            return cached
+        }
+        if failedKeys.contains(key) {
+            return nil
+        }
+        if let existingTask = inFlightTasks[key] {
+            return await existingTask.value
+        }
+
+        let generation = cacheGeneration
+        let keyEpoch = keyEpochs[key] ?? 0
+        let url = URL(fileURLWithPath: path)
+
+        let task = Task<Data?, Never> { [self] in
+            await self.acquireRenderSlot()
+            defer {
+                self.releaseRenderSlot()
+            }
+            let outcome = await Self.renderExternalURLThumbnailOffActor(
+                url: url,
+                forceImage: false,
+                maxPixelSize: maxPixelSize
+            )
+            let pngData: Data? = await Task.detached(priority: .utility) {
+                guard let cgImage = outcome.image else { return nil }
+                return Self.encodePNG(from: cgImage)
+            }.value
+            guard let pngData else {
+                self.finishFailedThumbnail(
+                    forKey: key,
+                    generation: generation,
+                    keyEpoch: keyEpoch,
+                    cacheFailure: outcome.cacheFailure
+                )
+                return nil
+            }
+            return self.commitThumbnail(
+                pngData,
+                forKey: key,
+                generation: generation,
+                keyEpoch: keyEpoch,
+                writeToDisk: false,
+                cacheDirectory: nil
+            )
+        }
+
+        inFlightTasks[key] = task
+        let result = await task.value
+        if inFlightTasks[key] == task {
+            inFlightTasks.removeValue(forKey: key)
+        }
+        return result
+    }
+
     private func acquireRenderSlot() async {
         if activeRenderCount < maxConcurrentRenders {
             activeRenderCount += 1
@@ -326,10 +404,16 @@ public actor ThumbnailService {
         pixelSizes: [Int] = ThumbnailService.standardPixelSizes
     ) {
         guard !assets.isEmpty else { return }
-        let keys = assets.flatMap { asset in
+        let assetKeys = assets.flatMap { asset in
             pixelSizes.map { Self.cacheKey(for: asset, maxPixelSize: $0) }
         }
-        let keySet = Set(keys)
+        let bundlePixelSizes = Set(pixelSizes + [240])
+        let bundleKeys = assets.filter(\.isMultiFileBundle).flatMap { asset in
+            asset.allExternalFilePaths.flatMap { path in
+                bundlePixelSizes.map { Self.filePathCacheKey(for: path, maxPixelSize: $0) }
+            }
+        }
+        let keySet = Set(assetKeys + bundleKeys)
         for key in keySet {
             keyEpochs[key, default: 0] &+= 1
             inFlightTasks.removeValue(forKey: key)?.cancel()
@@ -485,60 +569,86 @@ public actor ThumbnailService {
                 ) else {
                     return RenderOutcome(image: nil, cacheFailure: false)
                 }
-                guard case .success(let validatedURL) = PathSafetyGuard.validateIncomingFileURL(resolvedURL),
-                      FileManager.default.fileExists(atPath: validatedURL.path) else {
-                    return RenderOutcome(image: nil, cacheFailure: false)
-                }
-                let values = try? validatedURL.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .contentTypeKey, .fileSizeKey])
-                let ext = validatedURL.pathExtension.lowercased()
-                if Self.excludedFileExtensions.contains(ext) {
-                    return RenderOutcome(image: nil, cacheFailure: true)
-                }
-                if values?.isDirectory == true {
-                    let isPreviewablePackage = (values?.isPackage == true) && Self.previewablePackageExtensions.contains(ext)
-                    guard isPreviewablePackage else {
-                        return RenderOutcome(image: nil, cacheFailure: true)
-                    }
-                }
-
-                let utType = values?.contentType ?? UTType(filenameExtension: ext)
-                let isImage = asset.kind == .image || (utType?.conforms(to: .image) == true)
-                let isVideo = Self.videoExtensions.contains(ext)
-                    || (utType?.conforms(to: .movie) == true)
-                    || (utType?.conforms(to: .video) == true)
-                let isPDF = ext == "pdf" || (utType?.conforms(to: .pdf) == true)
-
-                if isImage {
-                    let fileSize = Int64(values?.fileSize ?? 0)
-                    if fileSize == 0 || fileSize <= 64 * 1024 * 1024,
-                       let direct = Self.downsample(url: validatedURL, maxPixelSize: maxPixelSize) {
-                        return RenderOutcome(image: direct, cacheFailure: false)
-                    }
-                    let qlImage = await Self.renderQuickLookThumbnail(at: validatedURL, maxPixelSize: maxPixelSize)
-                    return RenderOutcome(image: qlImage, cacheFailure: true)
-                }
-
-                if isVideo {
-                    if let frame = await Self.renderVideoThumbnail(at: validatedURL, maxPixelSize: maxPixelSize) {
-                        return RenderOutcome(image: frame, cacheFailure: false)
-                    }
-                    let qlImage = await Self.renderQuickLookThumbnail(at: validatedURL, maxPixelSize: maxPixelSize)
-                    return RenderOutcome(image: qlImage, cacheFailure: false)
-                }
-
-                if isPDF {
-                    if let document = PDFDocument(url: validatedURL),
-                       let pageImage = Self.renderPDFThumbnail(document: document, maxPixelSize: maxPixelSize) {
-                        return RenderOutcome(image: pageImage, cacheFailure: false)
-                    }
-                    let qlImage = await Self.renderQuickLookThumbnail(at: validatedURL, maxPixelSize: maxPixelSize)
-                    return RenderOutcome(image: qlImage, cacheFailure: true)
-                }
-
-                let qlImage = await Self.renderQuickLookThumbnail(at: validatedURL, maxPixelSize: maxPixelSize)
-                return RenderOutcome(image: qlImage, cacheFailure: true)
+                return await Self.renderExternalURLThumbnail(
+                    url: resolvedURL,
+                    forceImage: asset.kind == .image,
+                    maxPixelSize: maxPixelSize
+                )
             }
         }.value
+    }
+
+    private static func renderExternalURLThumbnailOffActor(
+        url: URL,
+        forceImage: Bool,
+        maxPixelSize: Int
+    ) async -> RenderOutcome {
+        await Task.detached(priority: .utility) {
+            await Self.renderExternalURLThumbnail(
+                url: url,
+                forceImage: forceImage,
+                maxPixelSize: maxPixelSize
+            )
+        }.value
+    }
+
+    private static func renderExternalURLThumbnail(
+        url: URL,
+        forceImage: Bool,
+        maxPixelSize: Int
+    ) async -> RenderOutcome {
+        guard case .success(let validatedURL) = PathSafetyGuard.validateIncomingFileURL(url),
+              FileManager.default.fileExists(atPath: validatedURL.path) else {
+            return RenderOutcome(image: nil, cacheFailure: false)
+        }
+        let values = try? validatedURL.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .contentTypeKey, .fileSizeKey])
+        let ext = validatedURL.pathExtension.lowercased()
+        if Self.excludedFileExtensions.contains(ext) {
+            return RenderOutcome(image: nil, cacheFailure: true)
+        }
+        if values?.isDirectory == true {
+            let isPreviewablePackage = (values?.isPackage == true) && Self.previewablePackageExtensions.contains(ext)
+            guard isPreviewablePackage else {
+                return RenderOutcome(image: nil, cacheFailure: true)
+            }
+        }
+
+        let utType = values?.contentType ?? UTType(filenameExtension: ext)
+        let isImage = forceImage || (utType?.conforms(to: .image) == true)
+        let isVideo = Self.videoExtensions.contains(ext)
+            || (utType?.conforms(to: .movie) == true)
+            || (utType?.conforms(to: .video) == true)
+        let isPDF = ext == "pdf" || (utType?.conforms(to: .pdf) == true)
+
+        if isImage {
+            let fileSize = Int64(values?.fileSize ?? 0)
+            if fileSize == 0 || fileSize <= 64 * 1024 * 1024,
+               let direct = Self.downsample(url: validatedURL, maxPixelSize: maxPixelSize) {
+                return RenderOutcome(image: direct, cacheFailure: false)
+            }
+            let qlImage = await Self.renderQuickLookThumbnail(at: validatedURL, maxPixelSize: maxPixelSize)
+            return RenderOutcome(image: qlImage, cacheFailure: true)
+        }
+
+        if isVideo {
+            if let frame = await Self.renderVideoThumbnail(at: validatedURL, maxPixelSize: maxPixelSize) {
+                return RenderOutcome(image: frame, cacheFailure: false)
+            }
+            let qlImage = await Self.renderQuickLookThumbnail(at: validatedURL, maxPixelSize: maxPixelSize)
+            return RenderOutcome(image: qlImage, cacheFailure: false)
+        }
+
+        if isPDF {
+            if let document = PDFDocument(url: validatedURL),
+               let pageImage = Self.renderPDFThumbnail(document: document, maxPixelSize: maxPixelSize) {
+                return RenderOutcome(image: pageImage, cacheFailure: false)
+            }
+            let qlImage = await Self.renderQuickLookThumbnail(at: validatedURL, maxPixelSize: maxPixelSize)
+            return RenderOutcome(image: qlImage, cacheFailure: true)
+        }
+
+        let qlImage = await Self.renderQuickLookThumbnail(at: validatedURL, maxPixelSize: maxPixelSize)
+        return RenderOutcome(image: qlImage, cacheFailure: true)
     }
 
     /// Renders page 1 of a PDF document directly into a bounded `CGContext` (zero AppKit UI dependency).
@@ -722,6 +832,12 @@ public actor ThumbnailService {
     private static func cacheKey(for asset: WeaveAsset, maxPixelSize: Int) -> String {
         let blobPart = asset.payloadLocation.ownedBlobID?.uuidString ?? ""
         let material = "\(asset.id.uuidString)|\(asset.contentFingerprint)|\(blobPart)|\(maxPixelSize)"
+        let digest = SHA256.hash(data: Data(material.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func filePathCacheKey(for path: String, maxPixelSize: Int) -> String {
+        let material = "filepath|\(path)|\(maxPixelSize)"
         let digest = SHA256.hash(data: Data(material.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }

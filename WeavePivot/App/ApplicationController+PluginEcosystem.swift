@@ -740,6 +740,21 @@ extension ApplicationController {
         return settingsStore.current.pluginNetworkAuthorizations[pluginID] ?? .defaultOffline
     }
 
+    /// Enqueues gateway synchronization strictly in FIFO causal order so rapid sequences like
+    /// `updatePluginNetworkAuthorization(allow)` → `revokeAllPluginNetworkAuthorizations()`
+    /// never reorder across unstructured tasks (`P2-8`).
+    private func enqueuePluginNetworkAuthSync(_ operation: @escaping @Sendable () async -> Void) {
+        let previous = pendingPluginNetworkAuthSyncTask
+        pendingPluginNetworkAuthSyncTask = Task {
+            await previous?.value
+            await operation()
+        }
+    }
+
+    func awaitPendingPluginNetworkAuthSync() async {
+        await pendingPluginNetworkAuthSyncTask?.value
+    }
+
     func updatePluginNetworkAuthorization(_ authorization: PluginNetworkAuthorization, for pluginID: String) {
         _ = try? settingsStore.update { prefs in
             if authorization == .defaultOffline {
@@ -750,7 +765,7 @@ extension ApplicationController {
         }
         pluginNetworkRevision &+= 1
         let gateway = pluginNetworkGateway
-        Task {
+        enqueuePluginNetworkAuthSync {
             await gateway.setAuthorization(authorization, for: pluginID)
         }
     }
@@ -776,7 +791,7 @@ extension ApplicationController {
         }
         pluginNetworkRevision &+= 1
         let gateway = pluginNetworkGateway
-        Task {
+        enqueuePluginNetworkAuthSync {
             await gateway.cancelAllRequests()
             await gateway.configure(authorizations: [:])
         }

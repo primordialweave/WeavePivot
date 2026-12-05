@@ -109,12 +109,14 @@ public final class DirectPasteService {
         fileprivate let id: UUID
         fileprivate let enabled: Bool
         fileprivate let yieldFocus: Bool
+        fileprivate let afterPasteKey: PasteQueueAfterKey
         public let targetPID: pid_t?
     }
 
     private let isTrustedProvider: @MainActor () -> Bool
     private let promptRequester: @MainActor () -> Bool
     private let eventPoster: @MainActor (pid_t) -> Bool
+    private let followUpKeyPoster: @MainActor (pid_t, PasteQueueAfterKey) -> Bool
     private let yieldFocusAction: @MainActor (pid_t) -> Void
     private let isFrontmostAppSelfProvider: (@MainActor () -> Bool)?
     private let frontmostPIDProvider: @MainActor () -> pid_t?
@@ -131,7 +133,8 @@ public final class DirectPasteService {
         settleDelayNanoseconds: UInt64 = 90_000_000,
         frontmostPIDProvider: (@MainActor () -> pid_t?)? = nil,
         lastExternalPIDProvider: (@MainActor () -> pid_t?)? = nil,
-        targetedEventPoster: (@MainActor (pid_t) -> Bool)? = nil
+        targetedEventPoster: (@MainActor (pid_t) -> Bool)? = nil,
+        followUpKeyPoster: (@MainActor (pid_t, PasteQueueAfterKey) -> Bool)? = nil
     ) {
         self.isTrustedProvider = isTrustedProvider ?? { AXIsProcessTrusted() }
         self.promptRequester = promptRequester ?? {
@@ -145,6 +148,7 @@ public final class DirectPasteService {
         } else {
             self.eventPoster = DirectPasteService.postCommandVEvent
         }
+        self.followUpKeyPoster = followUpKeyPoster ?? DirectPasteService.postFollowUpKeyEvent
         if let yieldFocusAction {
             self.yieldFocusAction = { _ in yieldFocusAction() }
         } else {
@@ -172,7 +176,11 @@ public final class DirectPasteService {
         }
     }
 
-    func preparePaste(enabled: Bool, yieldFocus: Bool) -> Request {
+    func preparePaste(
+        enabled: Bool,
+        yieldFocus: Bool,
+        afterPasteKey: PasteQueueAfterKey = .none
+    ) -> Request {
         let id = UUID()
         latestRequestID = id
         let currentPID = frontmostPIDProvider()
@@ -181,7 +189,7 @@ public final class DirectPasteService {
         } else {
             currentPID
         }
-        return Request(id: id, enabled: enabled, yieldFocus: yieldFocus, targetPID: target)
+        return Request(id: id, enabled: enabled, yieldFocus: yieldFocus, afterPasteKey: afterPasteKey, targetPID: target)
     }
 
     func isCurrent(_ request: Request) -> Bool {
@@ -189,9 +197,13 @@ public final class DirectPasteService {
     }
 
     @discardableResult
-    public func performPasteIfEnabled(enabled: Bool, yieldFocus: Bool) async -> DirectPasteOutcome {
+    public func performPasteIfEnabled(
+        enabled: Bool,
+        yieldFocus: Bool,
+        afterPasteKey: PasteQueueAfterKey = .none
+    ) async -> DirectPasteOutcome {
         guard enabled else { return .copiedOnly }
-        let request = preparePaste(enabled: enabled, yieldFocus: yieldFocus)
+        let request = preparePaste(enabled: enabled, yieldFocus: yieldFocus, afterPasteKey: afterPasteKey)
         let board = NSPasteboard.general
         let changeCount = board.changeCount
         return await performPaste(request, ownsPasteboard: { board.changeCount == changeCount })
@@ -223,7 +235,19 @@ public final class DirectPasteService {
         }
         guard isAccessibilityTrusted else { return .fellBackPermissionMissing }
         guard isCurrent(request), ownsPasteboard(), frontmostPIDProvider() == target else { return .copiedOnly }
-        return eventPoster(target) ? .pastedDirectly : .copiedOnly
+        guard eventPoster(target) else { return .copiedOnly }
+
+        // Optional Paste Stack 2.0 follow-up Tab / Return key (`CLP-P1-05`).
+        if request.afterPasteKey != .none {
+            let followUpDelay = min(settleDelayNanoseconds, 45_000_000)
+            if followUpDelay > 0 {
+                try? await Task.sleep(nanoseconds: followUpDelay)
+            }
+            if isAccessibilityTrusted, isCurrent(request), frontmostPIDProvider() == target {
+                _ = followUpKeyPoster(target, request.afterPasteKey)
+            }
+        }
+        return .pastedDirectly
     }
 
     private func isSelfFrontmost(_ pid: pid_t?) -> Bool {
@@ -294,6 +318,28 @@ public final class DirectPasteService {
         }
         keyDown.flags = .maskCommand
         keyUp.flags = .maskCommand
+        keyDown.postToPid(targetPID)
+        keyUp.postToPid(targetPID)
+        return true
+    }
+
+    private static func postFollowUpKeyEvent(to targetPID: pid_t, key: PasteQueueAfterKey) -> Bool {
+        let keyCode: CGKeyCode
+        switch key {
+        case .none:
+            return true
+        case .tab:
+            keyCode = CGKeyCode(kVK_Tab)
+        case .returnKey:
+            keyCode = CGKeyCode(kVK_Return)
+        }
+        guard let source = CGEventSource(stateID: .combinedSessionState),
+              let keyDown = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
+              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {
+            return false
+        }
+        keyDown.flags = []
+        keyUp.flags = []
         keyDown.postToPid(targetPID)
         keyUp.postToPid(targetPID)
         return true
@@ -753,6 +799,46 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
             if panel.dataSource !== self { panel.dataSource = self }
             if panel.delegate !== self { panel.delegate = self }
             panel.reloadData()
+        }
+        return true
+    }
+
+    /// Presents macOS native `QLPreviewPanel` for an explicit multi-file bundle starting at `initialIndex`,
+    /// letting the user flip across all remaining files in the bundle via Left/Right keys.
+    @discardableResult
+    public func present(filePaths: [String], initialIndex: Int = 0, assetID: UUID) -> Bool {
+        guard !mistEnabled else { return false }
+        previewGeneration &+= 1
+        let fm = FileManager.default
+        var validItems: [ClipboardQuickLookItem] = []
+        var mappedInitialIndex = 0
+        for (rawIdx, path) in filePaths.enumerated() {
+            guard path.hasPrefix("/") else { continue }
+            let url = URL(fileURLWithPath: path)
+            guard case .success(let safeURL) = PathSafetyGuard.validateIncomingFileURL(url),
+                  fm.fileExists(atPath: safeURL.path) else {
+                continue
+            }
+            if rawIdx == initialIndex {
+                mappedInitialIndex = validItems.count
+            }
+            validItems.append(ClipboardQuickLookItem(url: safeURL, title: safeURL.lastPathComponent, assetID: assetID))
+        }
+        guard !validItems.isEmpty, let panel = QLPreviewPanel.shared() else { return false }
+        hideMemoryPreview()
+        Self.activeController = self
+        currentItems = validItems
+        panel.dataSource = self
+        panel.delegate = self
+        panel.hidesOnDeactivate = false
+        panel.reloadData()
+        panel.currentPreviewItemIndex = min(max(0, mappedInitialIndex), validItems.count - 1)
+        if !panel.isVisible {
+            panel.makeKeyAndOrderFront(nil)
+            if panel.dataSource !== self { panel.dataSource = self }
+            if panel.delegate !== self { panel.delegate = self }
+            panel.reloadData()
+            panel.currentPreviewItemIndex = min(max(0, mappedInitialIndex), validItems.count - 1)
         }
         return true
     }

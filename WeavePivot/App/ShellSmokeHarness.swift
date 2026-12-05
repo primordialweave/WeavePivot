@@ -1177,6 +1177,19 @@ enum ShellSmokeHarness {
                 createdAt: now.addingTimeInterval(-200),
                 updatedAt: now.addingTimeInterval(-200)
             )
+            let qaMultiFileSlipcase = WeaveAsset(
+                kind: .file,
+                scopes: [.clipboardHistory],
+                payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/WeavePivot-Design.pdf"),
+                contentFingerprint: "qa-bundle-slipcase",
+                createdAt: now.addingTimeInterval(-150),
+                updatedAt: now.addingTimeInterval(-150),
+                bundledFilePaths: [
+                    "/tmp/WeavePivot-Design.pdf",
+                    "/tmp/WeavePivot-Preview.png",
+                    "/tmp/WeavePivot-v0.2.zip"
+                ]
+            )
             let qaArchive = WeaveAsset(
                 kind: .file,
                 scopes: [.deskResident],
@@ -1185,7 +1198,7 @@ enum ShellSmokeHarness {
                 createdAt: now.addingTimeInterval(-100),
                 updatedAt: now.addingTimeInterval(-100)
             )
-            let qaAssets = [qaPhoto, qaCapture, qaRichXuan, qaBambooCode, qaPigment, qaLink, qaFolder, qaArchive]
+            let qaAssets = [qaPhoto, qaCapture, qaRichXuan, qaBambooCode, qaPigment, qaLink, qaFolder, qaMultiFileSlipcase, qaArchive]
             let qaThumbs: [UUID: NSImage] = [
                 qaPhoto.id: sampleLandscapeThumb,
                 qaCapture.id: sampleCaptureThumb

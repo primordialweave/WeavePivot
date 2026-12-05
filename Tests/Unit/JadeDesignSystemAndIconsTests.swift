@@ -3553,6 +3553,87 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         }
     }
 
+    func testSidebarBrandWordmarksShareUniformInkColor() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let shellURL = repoRoot.appendingPathComponent("WeavePivot/App/ShellViews.swift")
+        let source = try String(contentsOf: shellURL, encoding: .utf8)
+
+        let fnAnchor = try XCTUnwrap(source.range(of: "private func sidebar(compact: Bool) -> some View"))
+        let afterAnchor = source[fnAnchor.upperBound...]
+        let openBrace = try XCTUnwrap(afterAnchor.firstIndex(of: "{"))
+        var depth = 0
+        var closeBrace: String.Index?
+        for idx in source[openBrace...].indices {
+            let ch = source[idx]
+            if ch == "{" { depth += 1 }
+            else if ch == "}" {
+                depth -= 1
+                if depth == 0 {
+                    closeBrace = idx
+                    break
+                }
+            }
+        }
+        let bodyEnd = try XCTUnwrap(closeBrace)
+        let sidebarBody = String(source[openBrace...bodyEnd])
+
+        XCTAssertTrue(sidebarBody.contains(#"Image("brand-weavepivot-wordmark-zh")"#))
+        XCTAssertTrue(sidebarBody.contains(#"Image("brand-weavepivot-wordmark-en")"#))
+        XCTAssertFalse(
+            sidebarBody.contains(".foregroundStyle(JadePalette.muted)"),
+            "Sidebar brand wordmarks (zh & en) must not diverge to JadePalette.muted"
+        )
+
+        let inkMatches = sidebarBody.components(separatedBy: ".foregroundStyle(JadePalette.ink)").count - 1
+        XCTAssertEqual(inkMatches, 2, "Both Chinese and English brand wordmarks in sidebar must use JadePalette.ink")
+
+        for asset in ["brand-weavepivot-wordmark-zh", "brand-weavepivot-wordmark-en"] {
+            let svgURL = repoRoot.appendingPathComponent(
+                "WeavePivot/Resources/Assets.xcassets/\(asset).imageset/\(asset).svg"
+            )
+            let svg = try String(contentsOf: svgURL, encoding: .utf8)
+            XCTAssertTrue(svg.contains("fill=\"#103e34\""))
+            XCTAssertFalse(svg.contains("fill-opacity"))
+        }
+    }
+
+    func testDeskAndClipboardHubToolbarsOmitDuplicateMistToggleButton() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let shellSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("WeavePivot/App/ShellViews.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(
+            shellSource.contains("icon: .mistVeil"),
+            "Workspace global top bar must retain the global Mist Shield button"
+        )
+
+        for relPath in [
+            "WeavePivot/Plugins/DeskPlugin/DeskHubView.swift",
+            "WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift"
+        ] {
+            let hubSource = try String(
+                contentsOf: repoRoot.appendingPathComponent(relPath),
+                encoding: .utf8
+            )
+            XCTAssertFalse(
+                hubSource.contains("icon: .mistVeil"),
+                "\(relPath) must not duplicate the global Mist Shield toggle button"
+            )
+            XCTAssertFalse(
+                hubSource.contains("onToggleMist"),
+                "\(relPath) must not retain unused onToggleMist wiring"
+            )
+        }
+    }
+
     // MARK: - Helpers
 
     private func savePNG(_ cgImage: CGImage, to url: URL) throws {

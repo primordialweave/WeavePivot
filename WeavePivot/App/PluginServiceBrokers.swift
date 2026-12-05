@@ -649,6 +649,10 @@ extension ApplicationController {
                     self.presentClipboardOutcome(outcome)
                 }
             },
+            toggleQuickMenu: { [weak self] in
+                guard let self, !self.automated else { return }
+                self.toggleClipboardQuickMenu()
+            },
             localize: makeBuiltInPluginLocalize()
         )
     }

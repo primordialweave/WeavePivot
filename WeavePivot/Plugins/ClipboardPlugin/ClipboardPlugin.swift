@@ -6,17 +6,20 @@ public struct ClipboardPluginHostActions: Sendable {
     public var openClipboardHub: @MainActor (UUID?) -> Void
     public var setMistEnabled: @MainActor (Bool) -> Void
     public var popAndPasteNextFromQueue: @MainActor () async -> Void
+    public var toggleQuickMenu: @MainActor () -> Void
     public var localize: @Sendable (String) -> String
 
     public init(
         openClipboardHub: @escaping @MainActor (UUID?) -> Void = { _ in },
         setMistEnabled: @escaping @MainActor (Bool) -> Void = { _ in },
         popAndPasteNextFromQueue: @escaping @MainActor () async -> Void = {},
+        toggleQuickMenu: @escaping @MainActor () -> Void = {},
         localize: @escaping @Sendable (String) -> String = { $0 }
     ) {
         self.openClipboardHub = openClipboardHub
         self.setMistEnabled = setMistEnabled
         self.popAndPasteNextFromQueue = popAndPasteNextFromQueue
+        self.toggleQuickMenu = toggleQuickMenu
         self.localize = localize
     }
 }
@@ -123,10 +126,16 @@ public final class ClipboardPlugin: @unchecked Sendable,
             id: "clipboard.pasteQueueNext",
             titleKey: "shortcut.action.pasteQueueNext",
             iconSystemName: "queue"
+        ),
+        QuickCommandDescriptor(
+            id: "clipboard.quickMenu",
+            titleKey: "shortcut.action.clipboardQuickMenu",
+            iconSystemName: "cursor"
         )
     ]
     public let shortcutDescriptors: [PluginShortcutDescriptor] = [
         GlobalShortcutAction.showClipboard.descriptor,
+        GlobalShortcutAction.clipboardQuickMenu.descriptor,
         GlobalShortcutAction.pasteQueueNext.descriptor
     ]
     public let deskContextActions: [DeskContextActionDescriptor] = [
@@ -315,6 +324,8 @@ public final class ClipboardPlugin: @unchecked Sendable,
             await hostActions.setMistEnabled(next)
         case "clipboard.pasteQueueNext":
             await hostActions.popAndPasteNextFromQueue()
+        case "clipboard.quickMenu":
+            await hostActions.toggleQuickMenu()
         default:
             break
         }
@@ -324,6 +335,8 @@ public final class ClipboardPlugin: @unchecked Sendable,
         switch actionID {
         case GlobalShortcutAction.showClipboard.descriptor.id, GlobalShortcutAction.showClipboard.rawValue:
             await hostActions.openClipboardHub(nil)
+        case GlobalShortcutAction.clipboardQuickMenu.descriptor.id, GlobalShortcutAction.clipboardQuickMenu.rawValue:
+            await hostActions.toggleQuickMenu()
         case GlobalShortcutAction.pasteQueueNext.descriptor.id, GlobalShortcutAction.pasteQueueNext.rawValue:
             await hostActions.popAndPasteNextFromQueue()
         default:
