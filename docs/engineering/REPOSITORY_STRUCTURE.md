@@ -1,7 +1,7 @@
-# 织枢 WeavePivot — 仓库目录结构与微内核插件边界契约 V2.2 正式定稿
+# 织枢 WeavePivot — 仓库目录结构与微内核插件边界契约 V2.3 正式定稿
 
-> **文档版本**：V2.2 正式定稿（同步 M0–M8 落地布局、Brand V3 与 `design/` 统一结构） · **最后更新**：2026-11-29 · **维护责任**：工程组  
-> **关联架构**：详见 [ARCHITECTURE.md](ARCHITECTURE.md) 与 [PLUGIN_ARCHITECTURE.md](PLUGIN_ARCHITECTURE.md)。
+> **文档版本**：V2.3 正式定稿（同步 Phase 0–6 架构收官、5 模块 `Package.swift`、8 大内置插件、`WeaveJSCWorker` 与 `docs/architecture/` 治理体系） · **最后更新**：2026-12-05 · **维护责任**：工程组
+> **关联架构**：详见 [ARCHITECTURE.md](ARCHITECTURE.md)、[PLUGIN_ARCHITECTURE.md](PLUGIN_ARCHITECTURE.md) 与 [docs/architecture/05-module-boundaries.md](../architecture/05-module-boundaries.md)。
 
 ---
 
@@ -10,74 +10,82 @@
 ```text
 WeavePivot/ (仓库根目录)
 ├── README.md                             # 项目总览、实测基线与全仓文档导航地图
-├── AGENTS.md                             # AI 协作研发强制行为契约
+├── AGENTS.md                             # AI 协作研发强制行为契约（32 条机检红线）
 ├── HANDOFF.MD                            # 跨阶段工程交接、决策演进与踩坑台账
-├── verify-m0.py                          # 原生壳层自动化基线门禁、编译、单测、签名与冒烟脚本
+├── Package.swift                         # 本地 SwiftPM 五模块编译期单向 DAG 边界清单（ADR-027）
+├── verify-m0.py                          # 原生壳层基线门禁（含 WeaveJSCWorker minos 校验、单测、签名与 3 轮冒烟）
+├── .github/workflows/
+│   └── ci.yml                            # GitHub Actions 持续集成门禁（32 条规范 + CLI 自检 + SwiftPM + 单测 + Universal Release）
 ├── scripts/
-│   └── package-release.sh                # Universal (arm64+x86_64) Hardened Release 构建/签名/公证脚本
-├── WeavePivot.xcodeproj/                 # 根原生 Xcode 工程（macOS 26.0+ / Swift 6）
-├── WeavePivot/                           # 正式生产应用源码根（118 份 Swift 源文件）
-│   ├── App/                              # 应用组合根、菜单栏、主窗、青玉组件图鉴与冒烟底座
-│   │   └── Settings/                     # 8 分区模块化设置界面与声明式插件设置渲染宿主（7 files，ADR-022）
-│   ├── WeavePluginKit/                   # 纯插件契约层（零内核/具体插件依赖：清单、协议、Asset/Flow 模型）
+│   ├── build-local-app.sh                # 本地 Universal Release 原子构建、签名校验与 LaunchServices 同步脚本
+│   ├── check-engineering-standards.py    # 32 条全栈工程标准静态门禁（JUI / BKD / MOT / TST / L10N）
+│   ├── check-jade-ui-standard.py         # 青玉 UI 组件与五层表面专项静态扫描器
+│   ├── package-release.sh                # Universal (arm64+x86_64) Hardened Release 打包、验签与 Apple 公证脚本
+│   └── weave-plugin.py                   # 零依赖插件脚手架、Ed25519 密钥/目录签名、SHA-256 核验与打包 CLI
+├── examples/
+│   └── weave-weather.weaveplugin/        # 官方示范受控联网外部插件包（ADR-026）
+├── WeavePivot.xcodeproj/                 # 根原生 Xcode 工程（macOS 26.0+ / Swift 6；3 Targets: App / Tests / JSCWorker）
+├── WeavePivot/                           # 正式生产源码根（共 227 份 Swift 源文件：App 225 + Worker 2）
+│   ├── App/                              # 应用组合根、插件服务代理、AppIntents、冒烟底座与 #if DEBUG 图鉴（28 files）
+│   │   └── Settings/                     # 独立设置壳层与模块化分区视图（通用/外观/织岛/插件/快捷键/隐私/关于，12 files）
+│   ├── WeavePluginKit/                   # L0 纯插件契约层（纯 Foundation 零 UI 依赖：清单 V2、16 贡献点、模型，12 files）
 │   ├── WeaveKernel/                      # 织枢微内核宿主（不含具体工具业务）
-│   │   ├── StageHosts/                   # 织岛舞台、金纬（Weave Weft）悬带、游离织囊、贴屏浮窗与飞线（13 files）
-│   │   ├── Registry/                     # PluginRegistry 与零开销插件启停调度
-│   │   ├── Security/                     # CapabilityGate 权限门禁、雾隐护盾与安全诊断
-│   │   ├── Shortcuts/                    # 全局热键注册（Carbon）与冲突检测
-│   │   ├── Storage/                      # 原生 libsqlite3 FTS5 索引库（v2 schema）与 POSIX O_NOFOLLOW Blob 池
-│   │   └── FlowEngine/                   # TaskEngine 异步任务引擎、预设执行、可配置编排器与规则建议（7 files）
-│   ├── WeaveServices/                    # 平台基础设施适配器（粘贴板多表示、截图、OCR、缩略图、指针、触感等，11 files）
-│   ├── DesignSystem/                     # 液态青玉视觉底座与插件统一 UI 组件库
-│   │   ├── Tokens/                       # 双外观色彩（WCAG AA）、间距、同心圆角、字阶与动效令牌（5 files）
-│   │   ├── Jade/                         # 玉材光学表面、交互控件与 122 枚代码驱动动态玉器图标体系（14 files）
-│   │   ├── Icons/                        # 30 项系统 SF Symbols 安全回退映射与 8 枚专属功能图标封装
-│   │   ├── Shaders/                      # 玉振水波与流光金线动效（含无 MetalToolchain 优雅回退）
-│   │   └── Components/                   # NotchIslandShape、Liquid Glass 容器、12 大标准组件与图鉴共享件（16 files）
-│   ├── Plugins/                          # 一切业务功能皆为物理隔离插件
-│   │   ├── DeskPlugin/                   # 织台暂存席、网格/列表双视图、批量浮岛与跨应用拖放
-│   │   ├── ClipboardPlugin/              # 剪贴板中枢、富文本双轨、OCR 搜图字、粘贴队列、智能分组与隐私拦截
-│   │   ├── CapturePlugin/                # 多屏区域截图（⇧⌘6）、液态玻璃快览条、轻量标注与权限恢复
-│   │   ├── FlowPlugin/                   # 织流预设执行（V0.2）与可配置串行工作流编排工坊（V0.3）
-│   │   └── ArchiveConvertPlugin/         # 工具箱：安全 ZIP 预览解压（纯 zlib）与非破坏图片格式转换
+│   │   ├── StageHosts/                   # 织岛 3.0 舞台、金纬 8 器物悬带、轻浮窗、游离织囊、贴屏与归巢飞线（30 files）
+│   │   ├── Registry/                     # L1 PluginRegistry、JSC/ExtensionKit 双宿主、Ed25519 目录与包校验（8 files）
+│   │   ├── Network/                      # L1 PluginNetworkGateway 受控 HTTPS 代理与 DNS IP 钉扎防重绑定（1 file）
+│   │   ├── Security/                     # L1 CapabilityGate、Keychain 密钥库、雾隐护盾与脱敏器（4 files）
+│   │   ├── Shortcuts/                    # L1 Carbon 全局热键动态注册与系统保留键冲突检测（2 files）
+│   │   ├── Storage/                      # L1 libsqlite3 FTS5 索引库（v5 schema + 离池 VACUUM 门控）与 O_NOFOLLOW Blob 池（7 files）
+│   │   ├── Utilities/                    # L1 纯 Foundation 上下文识别、模板展开与 13 种离线文本变换（2 files）
+│   │   └── FlowEngine/                   # L3 TaskEngine actor、WorkflowOrchestrator 单引擎与静态端口校验（5 files）
+│   ├── WeaveServices/                    # L2a 平台基础设施适配器（粘贴板、截图、OCR、缩略图、SafeZip、加密备份、离线智能等，20 files）
+│   ├── WeaveJSCWorker/                   # 独立 App Sandbox 进程外 JavaScriptCore 插件执行器（2 files + entitlements）
+│   ├── DesignSystem/                     # L2b 液态青玉视觉底座（Release 单一 Jade* 真源 + #if DEBUG 样板裁剪）
+│   │   ├── Jade/                         # JadePalette 四象限令牌、五层表面、核心控件与 212 枚动态玉器图标体系（15 files）
+│   │   ├── Components/                   # NotchIslandShape、岛光学特效、声明式渲染器与 #if DEBUG 样板件（18 files）
+│   │   ├── Icons/                        # 冻结的 AppKit NSMenu SF Symbols 最小兼容桥（WeaveIcons.swift，1 file）
+│   │   ├── Shaders/                      # Metal 玉振水波与流光金线着色器封装（1 file + .metal）
+│   │   └── Tokens/                       # 动效桥接与 #if DEBUG 遗留令牌兼容层（5 files）
+│   ├── Plugins/                          # 一切业务功能皆为物理隔离插件（8 大内置插件，BKD-03 = 0 跨插件耦合）
+│   │   ├── DeskPlugin/                   # 织台暂存席、网格/列表、分册目录与跨应用 NSItemProvider 拖放（3 files）
+│   │   ├── ClipboardPlugin/              # 剪贴板中枢、收藏板、粘贴栈 2.0、自动化规则、加密备份与离线智能检索（7 files）
+│   │   ├── CapturePlugin/                # 多屏区域/窗口/长图拼接/录屏采集、非破坏标注工坊与青玉贴屏（29 files）
+│   │   ├── FlowPlugin/                   # 织流三栏工坊、织方模板与统一算子编排界面（2 files）
+│   │   ├── ArchiveConvertPlugin/         # 工具箱：安全 ZIP、图片压转/抠图、文档转换与开发者离线微工具（10 files）
+│   │   ├── QuickNotePlugin/              # 织岛 3.0 离线随手便签微件与舱室（1 file）
+│   │   ├── CalendarPlugin/               # 织岛 3.0 本地 EventKit 日程微件与静默活翼倒计时（1 file）
+│   │   └── MediaControlPlugin/           # 织岛 3.0 公开 Apple Events 本地音乐播控微件与活翼（1 file）
 │   └── Resources/
-│       ├── Localizable.xcstrings         # 中英双语本地化字符串目录
-│       └── Assets.xcassets/              # Brand V3 浅瓷青玉 AppIcon、20×18pt 菜单栏模板、主标、字标、专属图标与精选空态素材
+│       ├── Localizable.xcstrings         # 中英双语 100% 对齐字符串目录（零悬空 key）
+│       ├── Info.plist                    # LSUIElement、URL Scheme 与按需系统权限透明说明
+│       └── Assets.xcassets/              # Brand V3 浅瓷青玉 AppIcon、20×18pt 菜单栏模板与精选空态素材
 ├── Tests/
-│   └── Unit/                             # 21 份非托管单元/契约测试套件（213 项测试）
+│   └── Unit/                             # 32 份单元/并发/安全/迁移/规范合规测试套件（469 项测试）
 ├── poc/                                  # 独立技术可行性实验区（严禁生产工程直接 import，留存历史证据）
-│   ├── notch-window/                     # M1a 刘海几何与状态机实验
-│   ├── clipboard/                        # M1b 命名粘贴板与安全缓存实验
-│   ├── screen-capture/                   # M1c ScreenCaptureKit 裁剪实验
-│   ├── island-fusion/                    # 织岛顶边融合与掉帧实测实验
-│   ├── drag-magnet/                      # 顶边文件拖近防抢焦实验
-│   └── jade-workspace/                   # 青玉工作台视觉探索实验
-├── design/                               # Brand V3 统一设计资产库、单一 manifest.csv 与 14 张 @2x 模块化原型库
-│   ├── README.md
-│   ├── assets/{branding,icons,patterns,textures,backgrounds}/
-│   ├── prototypes/{island,desk,clipboard,capture,settings,flow,components}/
-│   └── sources/{branding,icons,patterns,textures,prototypes}/
-├── docs/                                 # 全中文产品、设计、微内核架构、决策（ADR-001~022）、插件开发规范（PLUGIN_DEV_GUIDE.md）与测试证据库
-│   ├── decisions/
-│   ├── product/
-│   ├── design/
-│   ├── engineering/
-│   └── testing/{*.md,reports/}
-└── .agents/skills/jade-icons/            # 仓库级动态青玉图标协作技能与校验脚本
+├── design/                               # Brand V3 统一设计资产库、manifest.csv 与模块化原型库
+├── docs/                                 # 权威决策（ADR-001~027）、产品、设计、工程、架构治理与测试报告库
+│   ├── architecture/                     # Phase 0–6 架构审查、模块边界、性能/安全基线、技术债与防腐治理档案（00..14 + adr/）
+│   ├── decisions/                        # DECISIONS.md（最高架构与产品决策基准 ADR-001～027）
+│   ├── product/                          # 愿景、PRD、功能矩阵与剪贴板/截图/织流/工具箱追踪台账
+│   ├── design/                           # 液态青玉设计系统、JUI 标准、动效标准、织岛与金纬交互规格
+│   ├── engineering/                      # 系统架构、插件手册、后端/测试/多语言标准、目录契约与发布指南
+│   └── testing/                          # 手工测试计划与里程碑/实机验证证据报告
+└── .agents/skills/jade-icons/            # 仓库级动态青玉图标生成与像素居中验收技能
 ```
 
 ---
 
-## 2. 插件化模块单向依赖铁律（严防插件间私相授受）
+## 2. 编译期与静态门禁双重依赖铁律
 
-1. **`WeavePluginKit` 处于依赖最底层**：仅导入 `Foundation`、`SwiftUI`（纯视图协议）与 `UniformTypeIdentifiers`，严禁导入 `WeaveKernel` 或任何具体插件。
-2. **各 `Plugins/*` 之间 100% 物理隔离**：**严禁 `ClipboardPlugin` 直接 `import DeskPlugin` 或 `CapturePlugin`**！一切跨插件协同（例如「截图送入织台」、「选中剪贴板条目送入织流」）必须且只能通过 `PluginContext` / 宿主协调回调向 `WeaveKernel` 投递 `WeaveAsset` 或触发标准 `UTType` 动作完成！
-3. **`WeaveKernel` 不反向依赖具体业务插件**：微内核只认识 `any WeavePlugin` 及贡献点协议；仅由最顶层组合根 `App/ApplicationController` 负责在启动时将内置插件实例注册进 `PluginRegistry`。
-4. **`poc/*` 隔离红线不变**：实验验证成熟的算法须按微内核契约重构进入 `WeaveKernel`、`WeaveServices` 或对应 `Plugins/*` 目录，并补齐单元测试。
+1. **`WeavePluginKit`（L0）处于依赖最底层**：仅允许导入 `Foundation` 与 `UniformTypeIdentifiers`（`BKD-01` 严禁 `SwiftUI` / `AppKit` / `WebKit`），在 `Package.swift` 中 `dependencies: []`。
+2. **`WeaveKernelCore`（L1）纯内核无 UI 依赖**：除 `StageHosts/` 与 `FlowEngine/` 外，内核模块仅依赖 `WeavePluginKit` 与系统 `libsqlite3` / `Security` / `Network` / `CryptoKit`（`BKD-02` 严禁导入 `SwiftUI` / `AppKit`）。
+3. **各 `Plugins/*` 之间 100% 物理零耦合（`BKD-03 = 0`）**：任一内置插件严禁直接引用兄弟插件类型；一切跨插件协同（如剪贴板自动化触发织流、截图送入织台、岛上微件动作分发）必须经 `PluginContext`、`KernelEventBus` 或组合根 `ApplicationController` 协调回调完成。
+4. **`WeaveKernel` 不反向依赖具体业务插件**：微内核只识别 `any WeavePlugin` 及贡献点协议；仅由顶层组合根 `App/ApplicationController` 在启动时装配并注册插件实例。
+5. **`poc/*` 与开发样板严格隔离**：`poc/*` 严禁进入生产 Target；`App/Gallery*`、`App/DesignSystem*` 与零生产调用样板组件一律受 `#if DEBUG || WEAVE_DEV_UI` 保护，绝不编入 Release 产物（`ADR-027`）。
 
 ---
 
-## 3. PoC 晋升六步法（`ARCHITECTURE.md` 第 6 节引用）
+## 3. PoC 晋升六步法（`ARCHITECTURE.md` 引用）
 
 `poc/*` 代码进入正式工程前必须逐项满足：
 1. 具备写明设备型号、系统版本与局限的真机证据；

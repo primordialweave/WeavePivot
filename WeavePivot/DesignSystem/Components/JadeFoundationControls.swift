@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import AppKit
 import SwiftUI
 #if canImport(WeavePluginKit)
@@ -599,3 +600,4 @@ struct JadePreciseNumber: View {
         else { invalid = true }
     }
 }
+#endif

@@ -391,9 +391,11 @@ private final class LivePluginFeedbackBroker: @unchecked Sendable, PluginFeedbac
     func performHaptic(_ cue: PluginHapticCue) async {
         await MainActor.run {
             guard let controller = self.controller, !controller.automated else { return }
+            let style = controller.currentUserSettings.general.hapticFeedbackStyle
+            guard style != .off else { return }
             let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             let kind: WeaveHapticKind = (cue == .alignment) ? .alignment : .confirmation
-            self.haptics.perform(kind, reduceMotion: reduceMotion)
+            self.haptics.perform(kind, style: style, reduceMotion: reduceMotion)
         }
     }
 

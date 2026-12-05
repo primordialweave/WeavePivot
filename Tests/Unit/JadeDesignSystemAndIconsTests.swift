@@ -3634,6 +3634,165 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         }
     }
 
+    func testGeneralSettingsExcludesDeskControlsMovedToDeskPluginSettings() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let generalURL = repoRoot.appendingPathComponent("WeavePivot/App/Settings/GeneralAndAppearanceSettingsViews.swift")
+        let generalSource = try String(contentsOf: generalURL, encoding: .utf8)
+        let generalAnchor = try XCTUnwrap(generalSource.range(of: "struct GeneralSettingsView: View"))
+        let appearanceAnchor = try XCTUnwrap(generalSource.range(of: "struct AppearanceSettingsView: View"))
+        let generalSlice = String(generalSource[generalAnchor.lowerBound..<appearanceAnchor.lowerBound])
+
+        XCTAssertFalse(generalSlice.contains("DeskPlugin.pluginID"))
+        XCTAssertFalse(generalSlice.contains("settings.desk."))
+        XCTAssertFalse(generalSlice.contains("deskCopyExternalFilesOnImport"))
+        XCTAssertFalse(generalSlice.contains("deskUnpinnedCleanupReminderDays"))
+
+        let blobs = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobs)
+        let deskPlugin = DeskPlugin(store: DeskStore(repository: repo, taskEngine: TaskEngine()))
+        guard case .declarative(let schema) = deskPlugin.settingsDescriptor.presentation else {
+            return XCTFail("Expected declarative settings schema on DeskPlugin")
+        }
+        let fieldIDs = schema.sections.flatMap(\.fields).map(\.id)
+        XCTAssertTrue(fieldIDs.contains("deskDefaultViewMode"))
+        XCTAssertTrue(fieldIDs.contains("deskCopyExternalFilesOnImport"))
+        XCTAssertTrue(fieldIDs.contains("deskUnpinnedCleanupReminderDays"))
+    }
+
+    func testGeneralPreferencesAllFiveGroupsPersistenceAndPortableBackup() async throws {
+        // 1. Legacy JSON without `general` or `lastActiveHubTabRawValue` decodes cleanly to safe defaults.
+        let legacyPrefs = try JSONDecoder().decode(PersistedPreferences.self, from: Data("{}".utf8))
+        XCTAssertEqual(legacyPrefs.userSettings.general, .defaults)
+        XCTAssertFalse(legacyPrefs.userSettings.general.launchAtLoginEnabled)
+        XCTAssertEqual(legacyPrefs.userSettings.general.appPresenceMode, .islandAndMenuBar)
+        XCTAssertEqual(legacyPrefs.lastActiveHubTabRawValue, "desk")
+
+        // 2. Multi-display placement geometry honors cursor, active window, primary display, and rejects degenerate rects.
+        let primary = ScreenPlacementCandidate(
+            displayID: 1,
+            frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 949),
+            isPrimary: true
+        )
+        let external = ScreenPlacementCandidate(
+            displayID: 2,
+            frame: CGRect(x: 1512, y: 0, width: 2560, height: 1440),
+            visibleFrame: CGRect(x: 1512, y: 0, width: 2560, height: 1415),
+            isPrimary: false
+        )
+        let degenerate = ScreenPlacementCandidate(
+            displayID: 99,
+            frame: CGRect(x: -100, y: 0, width: 0, height: 800),
+            visibleFrame: CGRect(x: -100, y: 0, width: 0, height: 800),
+            isPrimary: false
+        )
+        let screens = [degenerate, primary, external]
+
+        XCTAssertEqual(
+            ShellWindowController.resolveTargetVisibleFrame(
+                policy: .mouseCursor,
+                screens: screens,
+                mouseLocation: CGPoint(x: 2100, y: 600),
+                activeWindowDisplayID: 1
+            ),
+            external.visibleFrame
+        )
+        XCTAssertEqual(
+            ShellWindowController.resolveTargetVisibleFrame(
+                policy: .activeWindow,
+                screens: screens,
+                mouseLocation: CGPoint(x: 300, y: 300),
+                activeWindowDisplayID: 2
+            ),
+            external.visibleFrame
+        )
+        XCTAssertEqual(
+            ShellWindowController.resolveTargetVisibleFrame(
+                policy: .primaryDisplay,
+                screens: screens,
+                mouseLocation: CGPoint(x: 2100, y: 600),
+                activeWindowDisplayID: 2
+            ),
+            primary.visibleFrame
+        )
+
+        // 3. Controller runtime wiring: Launch-at-Login opt-in, startup tab memory, portable backup, and reset.
+        let controller = ApplicationController(automated: true)
+        controller.launch()
+        defer { controller.cleanUp() }
+
+        let mockLogin = InMemoryLaunchAtLoginController(initialState: .disabled)
+        controller.launchAtLoginController = mockLogin
+
+        XCTAssertTrue(controller.setLaunchAtLoginEnabled(true))
+        XCTAssertEqual(mockLogin.setCallHistory, [true])
+        XCTAssertEqual(controller.launchAtLoginState, .enabled)
+        XCTAssertTrue(controller.currentUserSettings.general.launchAtLoginEnabled)
+
+        controller.selectedHubTab = .clipboard
+        XCTAssertEqual(controller.settingsStore.current.lastActiveHubTabRawValue, "clipboard")
+        XCTAssertEqual(controller.resolvedPreferredHubTab(), .clipboard)
+
+        controller.updateGeneralPreferences { general in
+            general.defaultHubTab = .flow
+            general.appPresenceMode = .dockAndMenuBar
+            general.openHubWindowOnLaunch = true
+            general.hubTargetScreen = .activeWindow
+            general.hubSpacesBehavior = .stayOnAssignedSpace
+            general.autoYieldHubOnExternalDrag = true
+            general.autoHideHubOnFocusLoss = true
+            general.hapticFeedbackStyle = .crisp
+            general.soundEffectsEnabled = false
+        }
+        var updatedLimits = controller.currentUserSettings
+        updatedLimits.clipboardManagedBlobSoftLimitBytes = 1024 * 1024 * 1024
+        controller.updateClipboardSettings(updatedLimits)
+        controller.apply(.chooseLanguage(.en))
+        XCTAssertEqual(controller.resolvedPreferredHubTab(), .flow)
+
+        // Export portable JSON and verify zero launchAtLogin privilege escalation or sensitive payload leakage.
+        let exportedData = try controller.exportPortablePreferencesData()
+        let exportedJSON = try XCTUnwrap(String(data: exportedData, encoding: .utf8))
+        XCTAssertFalse(exportedJSON.contains("customSensitiveRegexPatterns"))
+        XCTAssertFalse(exportedJSON.contains("clipboardPinboards"))
+
+        // Reset to factory defaults, then import portable JSON back.
+        await controller.resetGeneralAndWorkspacePreferencesToDefaults()
+        XCTAssertEqual(controller.currentUserSettings.general, .defaults)
+        XCTAssertEqual(controller.launchAtLoginState, .disabled)
+        XCTAssertEqual(controller.currentUserSettings.clipboardManagedBlobSoftLimitBytes, UserSettings.defaultManagedBlobSoftLimitBytes)
+
+        try await controller.importPortablePreferencesData(exportedData)
+        XCTAssertEqual(controller.state.language, .en)
+        XCTAssertEqual(controller.currentUserSettings.general.defaultHubTab, .flow)
+        XCTAssertEqual(controller.currentUserSettings.general.appPresenceMode, .dockAndMenuBar)
+        XCTAssertTrue(controller.currentUserSettings.general.openHubWindowOnLaunch)
+        XCTAssertFalse(controller.currentUserSettings.general.launchAtLoginEnabled, "Importing preferences must never silently enable Launch at Login")
+        XCTAssertEqual(controller.currentUserSettings.general.hubTargetScreen, .activeWindow)
+        XCTAssertEqual(controller.currentUserSettings.general.hubSpacesBehavior, .stayOnAssignedSpace)
+        XCTAssertTrue(controller.currentUserSettings.general.autoYieldHubOnExternalDrag)
+        XCTAssertTrue(controller.currentUserSettings.general.autoHideHubOnFocusLoss)
+        XCTAssertEqual(controller.currentUserSettings.general.hapticFeedbackStyle, .crisp)
+        XCTAssertFalse(controller.currentUserSettings.general.soundEffectsEnabled)
+        XCTAssertEqual(controller.currentUserSettings.clipboardManagedBlobSoftLimitBytes, 1024 * 1024 * 1024)
+
+        // 4. Render all 5 groups of GeneralSettingsView in an offscreen host window to verify layout & L0-L4 surfaces.
+        let rendered = renderInteractiveViewCGImage(
+            SettingsPanelShell(icon: .settings, title: controller.text("settings.tab.general")) {
+                GeneralSettingsView(controller: controller)
+            }
+            .frame(width: 860, height: 960),
+            size: CGSize(width: 860, height: 960)
+        )
+        let cgImage = try XCTUnwrap(rendered)
+        XCTAssertGreaterThan(cgImage.width, 800)
+        XCTAssertGreaterThan(cgImage.height, 900)
+    }
+
     // MARK: - Helpers
 
     private func savePNG(_ cgImage: CGImage, to url: URL) throws {

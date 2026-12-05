@@ -533,7 +533,8 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                     if privateRegex.firstMatch(in: line, range: fullRange) != nil {
                         violations.append("[BKD-05] \(relPath):\(idx + 1) Private/dynamic API probe")
                     }
-                    if smappRegex.firstMatch(in: line, range: fullRange) != nil {
+                    let smappAllowlist: Set<String> = ["WeavePivot/App/ShellWindowController.swift"]
+                    if !smappAllowlist.contains(relPath) && smappRegex.firstMatch(in: line, range: fullRange) != nil {
                         violations.append("[BKD-06] \(relPath):\(idx + 1) Unapproved SMAppService")
                     }
                     if !printAllowlist.contains(relPath) && rawPrintRegex.firstMatch(in: line, range: fullRange) != nil {

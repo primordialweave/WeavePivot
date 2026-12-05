@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import SwiftUI
 
 struct DesignSystemSettingsPage: View {
@@ -360,3 +361,4 @@ private struct JadeEditorWell: ViewModifier {
             }
     }
 }
+#endif

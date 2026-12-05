@@ -545,9 +545,9 @@ private struct CaptureScrollingHUDView: View {
         }
         .padding(12)
         .frame(width: 212, height: 332)
-        .weaveGlassSurface(
+        .nativeJadeGlass(
             in: RoundedRectangle(cornerRadius: 18, style: .continuous),
-            tinted: false,
+            tint: nil,
             interactive: true
         )
         .padding(4)

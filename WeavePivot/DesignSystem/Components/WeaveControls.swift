@@ -3,9 +3,8 @@ import SwiftUI
 import WeavePluginKit
 #endif
 
-/// Tactile press-scale button style following Emil Kowalski's craft rules and ADR-012:
-/// - Scales cleanly to `0.97` over `120 ms` `easeOut` when pressed and enabled.
-/// - Degrades to subtle opacity dim under Reduce Motion; never animates disabled controls.
+#if DEBUG || WEAVE_DEV_UI
+/// Legacy dev/gallery press-scale button style; production views use `JadePressableStyle`.
 public struct WeavePressableButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
@@ -29,55 +28,9 @@ public struct WeavePressableButtonStyle: ButtonStyle {
     }
 }
 
-/// Crisp monospaced keycap badge (`⌘F`, `⇧⌘6`, `⌘1`, `⎋`) matching `PROTO-DESK-01` / `PROTO-ISL-01`.
-public struct WeaveKeycapBadge: View {
-    public enum Tone: Sendable {
-        case standard
-        case onPrimary
-        case onDark
-        case onSolidPrimary
-    }
-
-    private let text: String
-    private let tone: Tone
-
-    public init(_ text: String, tone: Tone = .standard) {
-        self.text = text
-        self.tone = tone
-    }
-
-    public var body: some View {
-        let fg: Color = switch tone {
-        case .standard: Color.secondary
-        case .onPrimary: Color.primary.opacity(0.72)
-        case .onDark: Color.white.opacity(0.75)
-        case .onSolidPrimary: WeaveColorToken.surfaceCanvas.color
-        }
-        let bg: Color = switch tone {
-        case .standard: Color.primary.opacity(0.05)
-        case .onPrimary: Color.primary.opacity(0.08)
-        case .onDark: Color.white.opacity(0.11)
-        case .onSolidPrimary: WeaveColorToken.surfaceCanvas.color.opacity(0.13)
-        }
-        let stroke: Color = switch tone {
-        case .standard: Color.primary.opacity(0.10)
-        case .onPrimary: Color.primary.opacity(0.12)
-        case .onDark: Color.white.opacity(0.16)
-        case .onSolidPrimary: WeaveColorToken.surfaceCanvas.color.opacity(0.19)
-        }
-        Text(text)
-            .font(WeaveTypography.compactLabel.monospacedDigitFont)
-            .foregroundStyle(fg)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(bg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(stroke, lineWidth: 0.5)
-            )
-            .lineLimit(1)
-    }
-}
+/// Legacy dev/gallery alias; production views use `JadeKeycapBadge`.
+public typealias WeaveKeycapBadge = JadeKeycapBadge
+#endif
 
 /// Capsule actions sculpted in the Liquid Celadon Jade stone system (`primary` / `secondary` / `quiet` / `destructive`).
 public struct JadeButton: View {
@@ -109,7 +62,6 @@ public struct JadeButton: View {
 
     public init(
         _ title: String,
-        systemIcon: WeaveSystemIcon? = nil,
         shortcutHint: String? = nil,
         variant: Variant = .secondary,
         surfaceStyle: SurfaceStyle = .solid,
@@ -117,13 +69,33 @@ public struct JadeButton: View {
         action: @escaping @MainActor () -> Void
     ) {
         self.title = title
-        self.iconName = systemIcon?.jadeIcon
+        self.iconName = nil
         self.shortcutHint = shortcutHint
         self.variant = variant
         self.surfaceStyle = surfaceStyle
         self.isLoading = isLoading
         self.action = action
     }
+
+    #if DEBUG || WEAVE_DEV_UI
+    public init(
+        _ title: String,
+        systemIcon: WeaveSystemIcon,
+        shortcutHint: String? = nil,
+        variant: Variant = .secondary,
+        surfaceStyle: SurfaceStyle = .solid,
+        isLoading: Bool = false,
+        action: @escaping @MainActor () -> Void
+    ) {
+        self.title = title
+        self.iconName = systemIcon.jadeIcon
+        self.shortcutHint = shortcutHint
+        self.variant = variant
+        self.surfaceStyle = surfaceStyle
+        self.isLoading = isLoading
+        self.action = action
+    }
+    #endif
 
     init(
         _ title: String,
@@ -169,7 +141,7 @@ public struct JadeButton: View {
                             .fixedSize(horizontal: true, vertical: false)
                     }
                     if let shortcutHint, !shortcutHint.isEmpty {
-                        WeaveKeycapBadge(shortcutHint, tone: shortcutTone)
+                        JadeKeycapBadge(shortcutHint, tone: shortcutTone)
                     }
                 }
                 .foregroundStyle(foregroundColor)
@@ -209,7 +181,7 @@ public struct JadeButton: View {
         }
     }
 
-    private var shortcutTone: WeaveKeycapBadge.Tone {
+    private var shortcutTone: JadeKeycapBadge.Tone {
         guard variant == .primary else { return .standard }
         return surfaceStyle == .solid ? .onSolidPrimary : .onPrimary
     }
@@ -292,6 +264,7 @@ public struct StatusBadge: View {
         case missingSource
         case info
 
+        #if DEBUG || WEAVE_DEV_UI
         public var symbolName: String {
             switch self {
             case .running: WeaveSystemIcon.flowStart.preferredSymbolName
@@ -326,6 +299,7 @@ public struct StatusBadge: View {
             case .info: .stateInfo
             }
         }
+        #endif
 
         var jadeIcon: JadeIconName {
             switch self {
@@ -387,6 +361,7 @@ public struct StatusBadge: View {
     }
 }
 
+#if DEBUG || WEAVE_DEV_UI
 public struct FilterChipItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: ID
     public let title: String
@@ -474,3 +449,4 @@ public struct FilterChipBar<ID: Hashable & Sendable>: View {
         }
     }
 }
+#endif

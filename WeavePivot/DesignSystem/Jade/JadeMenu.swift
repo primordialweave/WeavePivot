@@ -503,7 +503,7 @@ struct JadeMenuSurface: View {
                     Spacer(minLength: 10)
 
                     if let shortcut, !shortcut.isEmpty {
-                        WeaveKeycapBadge(shortcut)
+                        JadeKeycapBadge(shortcut)
                             .fixedSize()
                     }
                 }

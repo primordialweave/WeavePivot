@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import AppKit
 import SwiftUI
 #if canImport(WeavePluginKit)
@@ -189,3 +190,4 @@ struct JadeAssetTagEditor: View {
         }
     }
 }
+#endif

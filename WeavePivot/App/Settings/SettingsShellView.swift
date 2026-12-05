@@ -133,7 +133,7 @@ struct ShellSettingsView: View {
 
     private var visiblePluginSettingsDescriptors: [PluginSettingsDescriptor] {
         if controller.pluginSnapshots.isEmpty {
-            return [ClipboardPlugin.pluginID, CapturePlugin.pluginID, FlowPlugin.pluginID].compactMap {
+            return [DeskPlugin.pluginID, ClipboardPlugin.pluginID, CapturePlugin.pluginID, FlowPlugin.pluginID].compactMap {
                 controller.pluginSettingsDescriptor(for: $0)
             }
         }
@@ -171,6 +171,7 @@ struct ShellSettingsView: View {
         .tint(accent.resolvedSpec(for: resolvedScheme).body)
         .environment(\.jadeAccentMaterial, accent)
         .environment(\.jadeAppearance, appearance)
+        .environment(\.jadeTypography, JadeTypographyScale(preferences: appearance))
         .environment(\.colorScheme, resolvedScheme)
         .fontDesign(appearance.fontStyle.swiftUIDesign)
         .disabled(controller.automated)
@@ -205,7 +206,10 @@ struct ShellSettingsView: View {
                 matchesSettingsSearch(title: controller.text($0.titleKey), keywords: searchKeywords(for: $0))
             }
             let pluginMatches = visiblePluginSettingsDescriptors.filter {
-                matchesSettingsSearch(title: controller.text($0.titleKey), keywords: $0.pluginID)
+                matchesSettingsSearch(
+                    title: controller.localizedPluginText($0.titleKey, pluginID: $0.pluginID),
+                    keywords: $0.pluginID
+                )
             }.map { SettingsDestination.plugin(id: $0.pluginID) }
             let footerMatches = SettingsDestination.footerDestinations(showDesignSystem: controller.showsDesignSystemSettings).filter {
                 matchesSettingsSearch(title: controller.text($0.titleKey), keywords: searchKeywords(for: $0))
@@ -252,7 +256,10 @@ struct ShellSettingsView: View {
             matchesSettingsSearch(title: controller.text($0.titleKey), keywords: searchKeywords(for: $0))
         }
         let activePluginSettings = visiblePluginSettingsDescriptors.filter {
-            matchesSettingsSearch(title: controller.text($0.titleKey), keywords: $0.pluginID)
+            matchesSettingsSearch(
+                title: controller.localizedPluginText($0.titleKey, pluginID: $0.pluginID),
+                keywords: $0.pluginID
+            )
         }
         let filteredFooter = SettingsDestination.footerDestinations(showDesignSystem: controller.showsDesignSystemSettings).filter {
             matchesSettingsSearch(title: controller.text($0.titleKey), keywords: searchKeywords(for: $0))
@@ -379,7 +386,7 @@ struct ShellSettingsView: View {
                 icon: .settings,
                 title: controller.text("settings.tab.general")
             ) {
-                GeneralSettingsView(controller: controller, onOpenPrivacy: { selectedDestination = .privacy })
+                GeneralSettingsView(controller: controller)
             }
         case .appearance:
             SettingsPanelShell(
@@ -454,7 +461,16 @@ struct ShellSettingsView: View {
                 AboutSettingsView(controller: controller)
             }
         case .designSystem:
+            #if DEBUG || WEAVE_DEV_UI
             DesignSystemSettingsPage(text: controller.text)
+            #else
+            SettingsPanelShell(
+                icon: .info,
+                title: controller.text("settings.tab.about")
+            ) {
+                AboutSettingsView(controller: controller)
+            }
+            #endif
         }
     }
 }

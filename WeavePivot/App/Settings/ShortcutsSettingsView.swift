@@ -115,7 +115,9 @@ struct ShortcutsSettingsView: View {
     private func shortcutRow(_ descriptor: PluginShortcutDescriptor) -> some View {
         let status = shortcutStatus(for: descriptor)
         let isRecording = recordingActionID == descriptor.id
-        let actionTitle = controller.text(descriptor.titleKey)
+        let actionTitle = descriptor.ownerPluginID == GlobalShortcutAction.kernelOwnerID
+            ? controller.text(descriptor.titleKey)
+            : controller.localizedPluginText(descriptor.titleKey, pluginID: descriptor.ownerPluginID)
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
@@ -134,7 +136,7 @@ struct ShortcutsSettingsView: View {
                     }
                 } else {
                     if let combination = displayCombination(for: status) {
-                        WeaveKeycapBadge(combination.displayString)
+                        JadeKeycapBadge(combination.displayString)
                         JadeIconButton(
                             icon: .xmark,
                             title: controller.text("settings.shortcuts.clearBinding"),
@@ -189,7 +191,7 @@ struct ShortcutsSettingsView: View {
             return controller.text("settings.shortcuts.group.kernel")
         }
         if let snapshot = controller.pluginSnapshots.first(where: { $0.id == ownerID }) {
-            return controller.text(snapshot.manifest.displayNameKey)
+            return controller.localizedPluginText(snapshot.manifest.displayNameKey, pluginID: snapshot.id)
         }
         switch ownerID {
         case ClipboardPlugin.pluginID: return controller.text("island.action.clipboard")

@@ -4,51 +4,9 @@ import SwiftUI
 import WeavePluginKit
 #endif
 
-/// Pure 150 ms debouncer for `WeaveSearchField` & `SIG-03` (DESIGN_SYSTEM.md section 8, item 3).
-@MainActor
-public final class WeaveSearchDebouncer {
-    public let delayNanoseconds: UInt64
-    private var pendingTask: Task<Void, Never>?
-    private var latestGeneration: UInt64 = 0
-    public private(set) var committedQuery: String = ""
-
-    public init(delayMilliseconds: UInt64 = 150) {
-        self.delayNanoseconds = delayMilliseconds * 1_000_000
-    }
-
-    deinit {
-        pendingTask?.cancel()
-    }
-
-    public func submit(_ query: String, onCommit: @escaping @MainActor (String) -> Void) {
-        pendingTask?.cancel()
-        latestGeneration &+= 1
-        let expected = latestGeneration
-        if delayNanoseconds == 0 {
-            committedQuery = query
-            onCommit(query)
-            return
-        }
-        pendingTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: self?.delayNanoseconds ?? 0)
-            guard !Task.isCancelled, let self, self.latestGeneration == expected else { return }
-            self.committedQuery = query
-            onCommit(query)
-        }
-    }
-
-    public func flushImmediately(_ query: String, onCommit: @escaping @MainActor (String) -> Void) {
-        pendingTask?.cancel()
-        latestGeneration &+= 1
-        committedQuery = query
-        onCommit(query)
-    }
-
-    public func cancel() {
-        pendingTask?.cancel()
-        latestGeneration &+= 1
-    }
-}
+#if DEBUG || WEAVE_DEV_UI
+/// Legacy dev/gallery alias; production views use `JadeSearchDebouncer`.
+public typealias WeaveSearchDebouncer = JadeSearchDebouncer
 
 /// Prototype-aligned search capsule (`PROTO-DESK-01` / `PROTO-ISL-01`).
 /// Supports both Hub light/dark mode and crisp `darkObsidian` mode inside Weave Island (avoiding foggy light glass on `#0B1714`).
@@ -193,9 +151,11 @@ public struct WeaveSearchField: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isCurrentlyFocused)
     }
 }
+#endif
 
 /// One visual treatment for the SwiftUI search editor and the toolbar's AppKit responder.
 struct JadeSearchCapsule<Editor: View>: View {
+    @Environment(\.colorSchemeContrast) private var contrast
     let hasQuery: Bool
     let focused: Bool
     let clearLabel: String
@@ -204,13 +164,15 @@ struct JadeSearchCapsule<Editor: View>: View {
     @ViewBuilder var editor: () -> Editor
 
     var body: some View {
+        let highContrast = contrast == .increased || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let focusStroke: Color = highContrast ? Color(nsColor: .keyboardFocusIndicatorColor) : JadePalette.selectionStroke
         HStack(spacing: 7) {
             JadeIcon(name: .search, size: 19, style: .duoJade)
             editor()
             if hasQuery {
                 JadeIconButton(icon: .xmark, title: clearLabel, size: 24, standAlone: false, action: clear)
             } else if let shortcut, !focused {
-                WeaveKeycapBadge(shortcut)
+                JadeKeycapBadge(shortcut)
             }
         }
         .padding(.horizontal, 11)
@@ -218,7 +180,7 @@ struct JadeSearchCapsule<Editor: View>: View {
         .jadeSurface(.inset, radius: 18)
         .overlay {
             if focused {
-                Capsule().strokeBorder(WeaveColorToken.borderJadeFocus.color, lineWidth: 1.5)
+                Capsule().strokeBorder(focusStroke, lineWidth: highContrast ? 2.2 : 1.5)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -226,15 +188,19 @@ struct JadeSearchCapsule<Editor: View>: View {
     }
 }
 
+#if DEBUG || WEAVE_DEV_UI
 public struct BatchActionItem: Identifiable, Sendable {
     public let id: String
     public let title: String
+    #if DEBUG || WEAVE_DEV_UI
     public let systemIcon: WeaveSystemIcon
+    #endif
     let jadeIcon: JadeIconName
     public let variant: JadeButton.Variant
     public let isEnabled: Bool
     public let action: @MainActor () -> Void
 
+    #if DEBUG || WEAVE_DEV_UI
     public init(
         id: String,
         title: String,
@@ -251,6 +217,7 @@ public struct BatchActionItem: Identifiable, Sendable {
         self.isEnabled = isEnabled
         self.action = action
     }
+    #endif
 
     init(
         id: String,
@@ -262,7 +229,9 @@ public struct BatchActionItem: Identifiable, Sendable {
     ) {
         self.id = id
         self.title = title
+        #if DEBUG || WEAVE_DEV_UI
         self.systemIcon = .clipboardCopy
+        #endif
         self.jadeIcon = jadeIcon
         self.variant = variant
         self.isEnabled = isEnabled
@@ -272,26 +241,37 @@ public struct BatchActionItem: Identifiable, Sendable {
 
 public struct BatchActionMenu: Sendable {
     let title: String
+    #if DEBUG || WEAVE_DEV_UI
     let systemIcon: WeaveSystemIcon
+    #endif
     let jadeIconOverride: JadeIconName?
     let choices: [BatchActionItem]
 
+    #if DEBUG || WEAVE_DEV_UI
     public init(title: String, systemIcon: WeaveSystemIcon, choices: [BatchActionItem]) {
         self.title = title
         self.systemIcon = systemIcon
         self.jadeIconOverride = nil
         self.choices = choices
     }
+    #endif
 
     init(title: String, jadeIcon: JadeIconName, choices: [BatchActionItem]) {
         self.title = title
+        #if DEBUG || WEAVE_DEV_UI
         self.systemIcon = .clipboardCopy
+        #endif
         self.jadeIconOverride = jadeIcon
         self.choices = choices
     }
 
     var resolvedJadeIcon: JadeIconName {
-        jadeIconOverride ?? systemIcon.jadeIcon
+        if let jadeIconOverride { return jadeIconOverride }
+        #if DEBUG || WEAVE_DEV_UI
+        return systemIcon.jadeIcon
+        #else
+        return .clipboard
+        #endif
     }
 }
 
@@ -431,3 +411,4 @@ public struct BatchActionBar: View {
         }
     }
 }
+#endif

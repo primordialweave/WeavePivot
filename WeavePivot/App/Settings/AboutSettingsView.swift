@@ -55,18 +55,22 @@ struct AboutSettingsView: View {
                     }
 
                 VStack(spacing: 5) {
+                    #if DEBUG || WEAVE_DEV_UI
                     Text(controller.text("settings.about.version"))
                         .onTapGesture {
                             versionTapCount += 1
                             if versionTapCount >= 5 {
                                 versionTapCount = 0
                                 controller.toggleDeveloperMode()
-                                let key = controller.showsDesignSystemSettings
+                                let key = controller.developerModeEnabled
                                     ? "settings.about.devModeEnabled"
                                     : "settings.about.devModeDisabled"
                                 JadeToastPresenter.shared.show(controller.text(key), tone: .info)
                             }
                         }
+                    #else
+                    Text(controller.text("settings.about.version"))
+                    #endif
                     Text(controller.text("settings.about.copyright"))
                     Text(controller.text("settings.about.localOnly"))
                 }

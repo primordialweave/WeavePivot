@@ -1903,7 +1903,7 @@ public struct FlowHubView: View {
                     if let err = record.errorSummary {
                         Text(err)
                             .font(JadeTypography.micro)
-                            .foregroundStyle(WeaveColorToken.stateError.color)
+                            .foregroundStyle(JadePalette.error)
                             .lineLimit(2)
                     }
                     Spacer()

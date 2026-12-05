@@ -3,6 +3,7 @@ import SwiftUI
 import WeavePluginKit
 #endif
 
+#if DEBUG || WEAVE_DEV_UI
 /// Layer 2/3 empty state canvas aligned with `PROTO-DESK-01` B:
 /// Left-aligned crisp typography in the high-contrast safe zone (`x = 8%–56%`) framed by
 /// Batch 01/02 Eastern wash art on the right + bottom-right `pattern-ruyi-cloud` accent.
@@ -13,7 +14,9 @@ public struct EmptyStateView: View {
 
     private let title: String
     private let subtitle: String
+    #if DEBUG || WEAVE_DEV_UI
     private let systemIcon: WeaveSystemIcon?
+    #endif
     private let jadeIconOverride: JadeIconName?
     private let backdropAssetName: String?
     private let actionTitle: String?
@@ -22,7 +25,26 @@ public struct EmptyStateView: View {
     public init(
         title: String,
         subtitle: String,
-        systemIcon: WeaveSystemIcon? = nil,
+        backdropAssetName: String? = nil,
+        actionTitle: String? = nil,
+        onAction: (@MainActor () -> Void)? = nil
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        #if DEBUG || WEAVE_DEV_UI
+        self.systemIcon = nil
+        #endif
+        self.jadeIconOverride = nil
+        self.backdropAssetName = backdropAssetName
+        self.actionTitle = actionTitle
+        self.onAction = onAction
+    }
+
+    #if DEBUG || WEAVE_DEV_UI
+    public init(
+        title: String,
+        subtitle: String,
+        systemIcon: WeaveSystemIcon,
         backdropAssetName: String? = nil,
         actionTitle: String? = nil,
         onAction: (@MainActor () -> Void)? = nil
@@ -35,6 +57,7 @@ public struct EmptyStateView: View {
         self.actionTitle = actionTitle
         self.onAction = onAction
     }
+    #endif
 
     init(
         title: String,
@@ -46,7 +69,9 @@ public struct EmptyStateView: View {
     ) {
         self.title = title
         self.subtitle = subtitle
+        #if DEBUG || WEAVE_DEV_UI
         self.systemIcon = nil
+        #endif
         self.jadeIconOverride = jadeIcon
         self.backdropAssetName = backdropAssetName
         self.actionTitle = actionTitle
@@ -54,7 +79,11 @@ public struct EmptyStateView: View {
     }
 
     private var resolvedJadeIcon: JadeIconName {
-        jadeIconOverride ?? systemIcon?.jadeIcon ?? .desk
+        if let jadeIconOverride { return jadeIconOverride }
+        #if DEBUG || WEAVE_DEV_UI
+        if let systemIcon { return systemIcon.jadeIcon }
+        #endif
+        return .desk
     }
 
     public var body: some View {
@@ -125,6 +154,7 @@ public struct EmptyStateView: View {
         .clipShape(shape)
     }
 }
+#endif
 
 public struct PermissionExplainerModel: Equatable, Sendable {
     public let permissionTitle: String
@@ -232,7 +262,7 @@ public struct PermissionExplainer: View {
     }
 
     private var standard: some View {
-        VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.md.rawValue)) {
+        VStack(alignment: .leading, spacing: JadeSpacing.md) {
             HStack {
                 Text(model.permissionTitle)
                     .font(JadeTypography.sectionHeader)
@@ -251,7 +281,7 @@ public struct PermissionExplainer: View {
                 .foregroundStyle(JadePalette.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
+            HStack(spacing: JadeSpacing.sm) {
                 if model.allowsDirectPrompt {
                     JadePill(requestTitle, icon: .permissionKey, emphasis: .prominent, height: 34, action: onRequestPermission)
                 } else {
@@ -260,7 +290,7 @@ public struct PermissionExplainer: View {
                 JadePill(recheckTitle, icon: .refresh, emphasis: .regular, height: 34, action: onRecheck)
             }
         }
-        .padding(CGFloat(WeaveSpacing.lg.rawValue))
+        .padding(JadeSpacing.lg)
         .jadeSurface(.card, radius: 18)
     }
 }

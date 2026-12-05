@@ -139,6 +139,7 @@ extension ApplicationController {
 
     func showFlowToast(_ message: String, isError: Bool) {
         guard !automated else { return }
+        playFeedbackSoundIfEnabled(isError ? "Basso" : "Glass")
         let visible = clipboardStore.mistEnabled ? MistShieldMask.fixedPlaceholder : message
         JadeToastPresenter.shared.show(visible, tone: isError ? .error : .success)
     }
@@ -449,8 +450,8 @@ extension ApplicationController {
             case .closeSettings: windows.closeSettings()
             case .relabel:
                 pluginLanguageBox.set(state.language)
-                if !automated {
-                    let chosen = state.language
+                let chosen = state.language
+                if settingsStore.current.language != chosen {
                     _ = try? settingsStore.update { prefs in
                         prefs.language = chosen
                     }
@@ -513,7 +514,7 @@ extension ApplicationController {
         apply(.openHub)
     }
 
-    @objc func openHub(_ sender: Any?) { apply(.openHub) }
+    @objc func openHub(_ sender: Any?) { openHubAtPreferredTab() }
     @objc func openClipboardHistory(_ sender: Any?) {
         guard isPluginEnabled(ClipboardPlugin.pluginID) else { return }
         clipboardStore.refreshCaptureState()

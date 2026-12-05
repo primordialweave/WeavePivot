@@ -82,6 +82,8 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
     /// Snapshot of the user's personalized `IslandPreferences` taken right before a Workspace Profile override
     /// so switching back to `.allRound` (or a profile without Island linkage) restores user tuning losslessly.
     public var islandPreferencesBeforeProfileOverride: IslandPreferences?
+    /// Last primary Hub module selected by the user (`ADR-027`, supports `GeneralDefaultHubTab.rememberLast`).
+    public var lastActiveHubTabRawValue: String
 
     enum CodingKeys: String, CodingKey {
         case languageRawValue
@@ -102,6 +104,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         case deskSortReversed
         case flowWorkspaceModeRawValue
         case islandPreferencesBeforeProfileOverride
+        case lastActiveHubTabRawValue
     }
 
     public init(
@@ -122,7 +125,8 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         deskViewModeRawValue: String = "list",
         deskSortReversed: Bool = false,
         flowWorkspaceModeRawValue: String = "studio",
-        islandPreferencesBeforeProfileOverride: IslandPreferences? = nil
+        islandPreferencesBeforeProfileOverride: IslandPreferences? = nil,
+        lastActiveHubTabRawValue: String = "desk"
     ) {
         self.languageRawValue = language.rawValue
         self.userSettings = Self.clamped(userSettings)
@@ -152,6 +156,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         self.deskSortReversed = deskSortReversed
         self.flowWorkspaceModeRawValue = Self.normalizedFlowWorkspaceModeRawValue(flowWorkspaceModeRawValue)
         self.islandPreferencesBeforeProfileOverride = islandPreferencesBeforeProfileOverride?.sanitized()
+        self.lastActiveHubTabRawValue = Self.normalizedHubTabRawValue(lastActiveHubTabRawValue)
     }
 
     public init(from decoder: Decoder) throws {
@@ -193,6 +198,8 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
             IslandPreferences.self,
             forKey: .islandPreferencesBeforeProfileOverride
         )?.sanitized()
+        let rawLastTab = try container.decodeIfPresent(String.self, forKey: .lastActiveHubTabRawValue) ?? "desk"
+        self.lastActiveHubTabRawValue = Self.normalizedHubTabRawValue(rawLastTab)
     }
 
     public mutating func setShortcutBinding(_ combination: KeyCombination?, forActionID actionID: String) {
@@ -222,6 +229,15 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         raw == "presets" ? "presets" : "studio"
     }
 
+    static func normalizedHubTabRawValue(_ raw: String) -> String {
+        switch raw {
+        case "desk", "clipboard", "flow", "captures", "toolbox":
+            return raw
+        default:
+            return "desk"
+        }
+    }
+
     public var language: ShellLanguage {
         get { ShellLanguage(rawValue: languageRawValue) ?? .system }
         set { languageRawValue = newValue.rawValue }
@@ -243,9 +259,100 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         if copy.clipboardMaxSinglePayloadBytes <= 0 {
             copy.clipboardMaxSinglePayloadBytes = UserSettings.defaultMaxSinglePayloadBytes
         }
+        if copy.clipboardManagedBlobSoftLimitBytes <= 0 {
+            copy.clipboardManagedBlobSoftLimitBytes = UserSettings.defaultManagedBlobSoftLimitBytes
+        }
         copy.island = copy.island.sanitized()
         return copy
     }
+
+    public func makePortableBundle() -> PortablePreferencesBundle {
+        var exportedGeneral = userSettings.general
+        exportedGeneral.launchAtLoginEnabled = false
+        return PortablePreferencesBundle(
+            schemaVersion: PortablePreferencesBundle.currentSchemaVersion,
+            languageRawValue: languageRawValue,
+            accentMaterialRawValue: accentMaterialRawValue,
+            general: exportedGeneral,
+            appearance: userSettings.appearance,
+            island: userSettings.island.sanitized(),
+            weftHoverZoomEnabled: userSettings.weftHoverZoomEnabled,
+            weftSize: userSettings.weftSize,
+            managedBlobSoftLimitBytes: userSettings.clipboardManagedBlobSoftLimitBytes,
+            shortcutBindings: shortcutBindings,
+            disabledPluginIDs: disabledPluginIDs.subtracting(["builtin.desk"]),
+            pinnedMenuBarPluginIDs: pinnedMenuBarPluginIDs,
+            activeProfileRawValue: activeProfileRawValue,
+            customWorkspaceProfiles: customWorkspaceProfiles,
+            activeCustomProfileID: activeCustomProfileID,
+            clipboardViewModeRawValue: clipboardViewModeRawValue,
+            clipboardSortReversed: clipboardSortReversed,
+            deskViewModeRawValue: deskViewModeRawValue,
+            deskSortReversed: deskSortReversed,
+            flowWorkspaceModeRawValue: flowWorkspaceModeRawValue
+        )
+    }
+
+    public mutating func applyPortableBundle(
+        _ bundle: PortablePreferencesBundle,
+        preserveLaunchAtLogin: Bool
+    ) {
+        languageRawValue = (ShellLanguage(rawValue: bundle.languageRawValue) ?? .system).rawValue
+        accentMaterialRawValue = bundle.accentMaterialRawValue
+        var importedGeneral = bundle.general
+        importedGeneral.launchAtLoginEnabled = preserveLaunchAtLogin
+        userSettings.general = importedGeneral
+        userSettings.appearance = bundle.appearance
+        userSettings.applyIslandPreferences(bundle.island)
+        userSettings.weftHoverZoomEnabled = bundle.weftHoverZoomEnabled
+        userSettings.weftSize = bundle.weftSize
+        if UserSettings.allowedManagedBlobSoftLimitBytes.contains(bundle.managedBlobSoftLimitBytes) {
+            userSettings.clipboardManagedBlobSoftLimitBytes = bundle.managedBlobSoftLimitBytes
+        }
+        userSettings = Self.clamped(userSettings)
+        clearAllShortcutBindings()
+        for (actionID, combo) in bundle.shortcutBindings {
+            setShortcutBinding(combo, forActionID: actionID)
+        }
+        disabledPluginIDs = bundle.disabledPluginIDs.subtracting(["builtin.desk"])
+        pinnedMenuBarPluginIDs = bundle.pinnedMenuBarPluginIDs
+        activeProfileRawValue = bundle.activeProfileRawValue
+        customWorkspaceProfiles = bundle.customWorkspaceProfiles
+        activeCustomProfileID = bundle.activeCustomProfileID
+        clipboardViewModeRawValue = Self.normalizedCollectionViewModeRawValue(bundle.clipboardViewModeRawValue)
+        clipboardSortReversed = bundle.clipboardSortReversed
+        deskViewModeRawValue = Self.normalizedCollectionViewModeRawValue(bundle.deskViewModeRawValue)
+        deskSortReversed = bundle.deskSortReversed
+        flowWorkspaceModeRawValue = Self.normalizedFlowWorkspaceModeRawValue(bundle.flowWorkspaceModeRawValue)
+        islandPreferencesBeforeProfileOverride = nil
+    }
+}
+
+/// Zero-PII portable configuration archive (`ADR-027`).
+/// Never contains clipboard items, screenshots, Desk files, local paths, network authorizations, or Keychain secrets.
+public struct PortablePreferencesBundle: Codable, Sendable, Equatable {
+    public static let currentSchemaVersion = 1
+
+    public var schemaVersion: Int
+    public var languageRawValue: String
+    public var accentMaterialRawValue: String
+    public var general: GeneralPreferences
+    public var appearance: AppearancePreferences
+    public var island: IslandPreferences
+    public var weftHoverZoomEnabled: Bool
+    public var weftSize: WeaveWeftSize
+    public var managedBlobSoftLimitBytes: Int64
+    public var shortcutBindings: [String: KeyCombination]
+    public var disabledPluginIDs: Set<String>
+    public var pinnedMenuBarPluginIDs: Set<String>
+    public var activeProfileRawValue: String?
+    public var customWorkspaceProfiles: [CustomWorkspaceProfile]
+    public var activeCustomProfileID: UUID?
+    public var clipboardViewModeRawValue: String
+    public var clipboardSortReversed: Bool
+    public var deskViewModeRawValue: String
+    public var deskSortReversed: Bool
+    public var flowWorkspaceModeRawValue: String
 }
 
 /// Atomic local settings repository supporting `.persistent` and zero-disk `.ephemeral` (`--smoke` / tests).

@@ -170,6 +170,7 @@ struct WeaveWeftView: View {
         .environment(\.jadeTooltipActiveAlways, true)
         .environment(\.jadeAccentMaterial, host.accentMaterial)
         .environment(\.jadeAppearance, host.appearancePreferences)
+        .environment(\.jadeTypography, JadeTypographyScale(preferences: host.appearancePreferences))
         .environment(\.colorScheme, host.resolvedColorScheme)
         .fontDesign(host.appearancePreferences.fontStyle.swiftUIDesign)
     }
@@ -207,7 +208,7 @@ struct WeaveWeftView: View {
                     .jadeTooltip(host.text("component.search.clear"), icon: .xmark)
                 }
 
-                WeaveKeycapBadge("⏎")
+                JadeKeycapBadge("⏎")
             }
             .padding(.horizontal, 14)
             .frame(width: min(showBoardSwitcher ? 360 : 440, width - (showBoardSwitcher ? 190 : 80)), height: 38)
@@ -586,7 +587,7 @@ private struct WeftHangingCardView: View {
                             .shadow(color: .black.opacity(0.24), radius: 2, y: 1)
                             .padding(6)
                     } else if let shortcutNumber, host.isSearchActive {
-                        WeaveKeycapBadge("⌘\(shortcutNumber)")
+                        JadeKeycapBadge("⌘\(shortcutNumber)")
                             .padding(6)
                     }
                 }
@@ -621,7 +622,7 @@ private struct WeftHangingCardView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(JadePalette.milky.opacity(0.94), in: Capsule())
-                        .overlay(Capsule().strokeBorder(WeaveColorToken.jadePrimary.color.opacity(0.5), lineWidth: 0.8))
+                        .overlay(Capsule().strokeBorder(JadePalette.jade.opacity(0.5), lineWidth: 0.8))
                         .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
                         .offset(y: 16)
                         .transition(.opacity.combined(with: .offset(y: -4)))

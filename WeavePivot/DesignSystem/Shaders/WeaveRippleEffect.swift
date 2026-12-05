@@ -118,8 +118,8 @@ public struct WeaveJadeRippleModifier<ClipShape: Shape>: ViewModifier, Animatabl
         progress: Double,
         safeTop: CGFloat,
         maxRadius: CGFloat,
-        accentColor: Color = WeaveColorToken.jadePrimary.color,
-        accentHighlight: Color = WeaveColorToken.jadeHover.color,
+        accentColor: Color = JadePalette.jade,
+        accentHighlight: Color = JadePalette.highlight,
         accentRGB: SIMD3<Float> = SIMD3<Float>(0.404, 0.816, 0.694),
         reduceMotion: Bool? = nil
     ) {
@@ -264,8 +264,8 @@ extension View {
         progress: Double,
         safeTop: CGFloat,
         maxRadius: CGFloat,
-        accentColor: Color = WeaveColorToken.jadePrimary.color,
-        accentHighlight: Color = WeaveColorToken.jadeHover.color,
+        accentColor: Color = JadePalette.jade,
+        accentHighlight: Color = JadePalette.highlight,
         accentRGB: SIMD3<Float> = SIMD3<Float>(0.404, 0.816, 0.694),
         reduceMotion: Bool? = nil
     ) -> some View {
@@ -291,8 +291,8 @@ extension View {
         token: UInt64,
         safeTop: CGFloat,
         maxRadius: CGFloat,
-        accentColor: Color = WeaveColorToken.jadePrimary.color,
-        accentHighlight: Color = WeaveColorToken.jadeHover.color,
+        accentColor: Color = JadePalette.jade,
+        accentHighlight: Color = JadePalette.highlight,
         accentRGB: SIMD3<Float> = SIMD3<Float>(0.404, 0.816, 0.694),
         reduceMotion: Bool? = nil
     ) -> some View {

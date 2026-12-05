@@ -206,6 +206,7 @@ struct ShellHubView: View {
         .tint(accent.resolvedSpec(for: resolvedScheme).body)
         .environment(\.jadeAccentMaterial, accent)
         .environment(\.jadeAppearance, appearance)
+        .environment(\.jadeTypography, JadeTypographyScale(preferences: appearance))
         .environment(\.colorScheme, resolvedScheme)
         .fontDesign(appearance.fontStyle.swiftUIDesign)
         .onChange(of: controller.disabledPluginIDs) { _, _ in

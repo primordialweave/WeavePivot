@@ -249,6 +249,24 @@ def validate_bundle(bundle_path: Path) -> list[str]:
     return issues
 
 
+def validate_safe_identifier(raw: str, *, require_reverse_dns: bool, field_name: str) -> str:
+    value = raw.strip()
+    if (
+        not value
+        or len(value) > 128
+        or not PLUGIN_ID_CHARS.match(value)
+        or value.startswith(".")
+        or value.endswith(".")
+        or ".." in value
+    ):
+        raise ValueError(f"invalid {field_name}: '{raw}' must contain only [A-Za-z0-9._-] without leading/trailing/double dots")
+    if require_reverse_dns:
+        parts = value.split(".")
+        if len(parts) < 3 or any(not p for p in parts):
+            raise ValueError(f"invalid {field_name}: '{raw}' must be a reverse-DNS identifier with >= 3 non-empty labels")
+    return value
+
+
 def scaffold_bundle(
     plugin_id: str,
     out_dir: Path,
@@ -256,6 +274,7 @@ def scaffold_bundle(
     with_network: bool = False,
     with_island_widget: bool = False,
 ) -> Path:
+    plugin_id = validate_safe_identifier(plugin_id, require_reverse_dns=True, field_name="plugin_id")
     short = plugin_id.split(".")[-1]
     bundle_dir = out_dir / f"{short}.weaveplugin"
     bundle_dir.mkdir(parents=True, exist_ok=True)
@@ -513,12 +532,20 @@ def pack_bundle(bundle_path: Path, output_zip: Path) -> None:
 
 
 def generate_ed25519_keypair(out_dir: Path, key_id: str, label: str) -> tuple[Path, Path]:
+    key_id = validate_safe_identifier(key_id, require_reverse_dns=False, field_name="key_id")
     out_dir.mkdir(parents=True, exist_ok=True)
     priv_pem = out_dir / f"{key_id}.private.pem"
     pub_json = out_dir / f"{key_id}.trusted-key.json"
-    with tempfile.NamedTemporaryFile(suffix=".der", delete=False) as tmp_pub:
-        tmp_pub_path = Path(tmp_pub.name)
+
+    # Pre-create private key file atomically with 0o600 before openssl writes key material.
+    priv_fd = os.open(str(priv_pem), os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
     try:
+        os.fchmod(priv_fd, 0o600)
+    finally:
+        os.close(priv_fd)
+
+    with tempfile.TemporaryDirectory(prefix="weave-keygen.") as tmp_dir:
+        tmp_pub_path = Path(tmp_dir) / "pub.der"
         subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(priv_pem)], check=True)
         os.chmod(priv_pem, 0o600)
         subprocess.run(
@@ -526,8 +553,6 @@ def generate_ed25519_keypair(out_dir: Path, key_id: str, label: str) -> tuple[Pa
             check=True,
         )
         raw_pub = tmp_pub_path.read_bytes()[-32:]
-    finally:
-        tmp_pub_path.unlink(missing_ok=True)
 
     trusted_key = {
         "id": key_id,
@@ -679,8 +704,9 @@ def run_self_test() -> int:
         ext_issues = validate_bundle(ext_bundle)
         assert not ext_issues, f"Expected valid ExtensionKit bundle, got {ext_issues}"
 
-        # 3. Ed25519 keygen + catalog-sign + catalog-verify + tamper rejection
+        # 3. Ed25519 keygen + 0600 permissions + catalog-sign + catalog-verify + tamper rejection
         priv_pem, pub_json = generate_ed25519_keypair(tmp_path / "keys", "test-key-2026", "Test Key")
+        assert (priv_pem.stat().st_mode & 0o777) == 0o600, f"Expected 0600 private key mode, got {oct(priv_pem.stat().st_mode)}"
         cat_path = tmp_path / "signed-catalog.json"
         sign_catalog("test.catalog", "Test Catalog", "test-key-2026", priv_pem, [created, ext_bundle], cat_path)
         ok, msg = verify_catalog(cat_path, pub_json)
@@ -692,6 +718,20 @@ def run_self_test() -> int:
         tampered_path.write_text(json.dumps(tampered), encoding="utf-8")
         ok_tampered, _ = verify_catalog(tampered_path, pub_json)
         assert not ok_tampered, "Tampered catalog MUST fail verification"
+
+        # 4. Path traversal / malformed identifier rejection
+        for bad_plugin_id in ["../escape", "com..bad.id", "short", "com/evil/plugin"]:
+            try:
+                scaffold_bundle(bad_plugin_id, tmp_path)
+                raise AssertionError(f"Expected ValueError for bad plugin_id '{bad_plugin_id}'")
+            except ValueError:
+                pass
+        for bad_key_id in ["../escape", "..", ".leading", "slash/key"]:
+            try:
+                generate_ed25519_keypair(tmp_path / "keys", bad_key_id, "Bad")
+                raise AssertionError(f"Expected ValueError for bad key_id '{bad_key_id}'")
+            except ValueError:
+                pass
 
         # 4. Wildcard rejection
         manifest_file = created / "manifest.json"
@@ -750,7 +790,11 @@ def main(argv: list[str] | None = None) -> int:
         return run_self_test()
 
     if args.command == "init":
-        out = scaffold_bundle(args.plugin_id, Path(args.dir), args.tier, args.network, args.island_widget)
+        try:
+            out = scaffold_bundle(args.plugin_id, Path(args.dir), args.tier, args.network, args.island_widget)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
         print(f"Created {out}")
         return 0
     if args.command == "validate":
@@ -780,7 +824,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Packed {out_zip}")
         return 0
     if args.command == "keygen":
-        priv, pub = generate_ed25519_keypair(Path(args.out_dir), args.key_id, args.label)
+        try:
+            priv, pub = generate_ed25519_keypair(Path(args.out_dir), args.key_id, args.label)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
         print(f"Private key (keep secret, 0600): {priv}")
         print(f"Trusted public key JSON:         {pub}")
         return 0

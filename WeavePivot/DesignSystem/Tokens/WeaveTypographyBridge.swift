@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import AppKit
 import SwiftUI
 #if canImport(WeavePluginKit)
@@ -62,3 +63,4 @@ extension WeaveTypography {
         return max(0, CGFloat(m.lineHeight - m.size))
     }
 }
+#endif

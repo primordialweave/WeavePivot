@@ -149,7 +149,7 @@ struct JadeTooltipBubble: View {
                             .fixedSize(horizontal: false, vertical: true)
 
                         if let shortcut = content.shortcut, !shortcut.isEmpty {
-                            WeaveKeycapBadge(shortcut)
+                            JadeKeycapBadge(shortcut)
                                 .fixedSize()
                         }
                     }

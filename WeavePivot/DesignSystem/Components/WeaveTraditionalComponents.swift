@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import SwiftUI
 #if canImport(WeavePluginKit)
 import WeavePluginKit
@@ -300,3 +301,4 @@ public struct CeladonAmbientBackdrop: View {
         .accessibilityHidden(true)
     }
 }
+#endif

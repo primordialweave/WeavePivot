@@ -165,7 +165,7 @@ struct PluginSettingsHostView: View {
             }
             Spacer(minLength: 8)
             if snapshot?.manifest.canDisable ?? true {
-                Toggle(controller.text(descriptor.titleKey), isOn: Binding(
+                Toggle(controller.localizedPluginText(descriptor.titleKey, pluginID: pluginID), isOn: Binding(
                     get: { controller.isPluginEnabled(pluginID) },
                     set: { enabled in
                         Task {
@@ -241,6 +241,10 @@ struct JadeSchemaSettingsRenderer: View {
     let footerPermissions: Set<OSPermissionKind>
     let onOpenPrivacy: () -> Void
 
+    private func pText(_ key: String) -> String {
+        controller.localizedPluginText(key, pluginID: pluginID)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             ForEach(schema.sections) { section in
@@ -252,7 +256,7 @@ struct JadeSchemaSettingsRenderer: View {
                 }
                 if !fields.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        JadeSectionHeader(controller.text(section.titleKey), showsRule: true)
+                        JadeSectionHeader(pText(section.titleKey), showsRule: true)
                         VStack(alignment: .leading, spacing: 12) {
                             ForEach(fields) { field in
                                 renderField(field)
@@ -271,7 +275,7 @@ struct JadeSchemaSettingsRenderer: View {
         switch field.control {
         case .toggle(let defaultValue):
             SettingsToggleCardRow(
-                title: controller.text(field.titleKey),
+                title: pText(field.titleKey),
                 isOn: Binding(
                     get: {
                         controller.declarativeSettingValue(for: field, pluginID: pluginID).boolValue ?? defaultValue
@@ -284,8 +288,8 @@ struct JadeSchemaSettingsRenderer: View {
         case .segmented(let options, let defaultID):
             let currentID = controller.declarativeSettingValue(for: field, pluginID: pluginID).stringValue ?? defaultID
             SettingsSegmentedRow(
-                title: controller.text(field.titleKey),
-                options: options.map { controller.text($0.titleKey) },
+                title: pText(field.titleKey),
+                options: options.map { pText($0.titleKey) },
                 selection: Binding(
                     get: { options.firstIndex(where: { $0.id == currentID }) ?? 0 },
                     set: { idx in
@@ -297,28 +301,28 @@ struct JadeSchemaSettingsRenderer: View {
         case .dropdown(let options, let defaultID):
             let currentID = controller.declarativeSettingValue(for: field, pluginID: pluginID).stringValue ?? defaultID
             SettingsDropdownRow(
-                title: controller.text(field.titleKey),
+                title: pText(field.titleKey),
                 selection: Binding(
                     get: {
                         let match = options.first(where: { $0.id == currentID }) ?? options.first
-                        return match.map { controller.text($0.titleKey) } ?? ""
+                        return match.map { pText($0.titleKey) } ?? ""
                     },
                     set: { title in
-                        guard let match = options.first(where: { controller.text($0.titleKey) == title }) else { return }
+                        guard let match = options.first(where: { pText($0.titleKey) == title }) else { return }
                         controller.setDeclarativeSettingValue(.string(match.id), for: field, pluginID: pluginID)
                     }
                 ),
-                options: options.map { controller.text($0.titleKey) }
+                options: options.map { pText($0.titleKey) }
             )
         case .text(let placeholderKey, let defaultValue, let monospaced):
             HStack(spacing: 12) {
-                Text(controller.text(field.titleKey))
+                Text(pText(field.titleKey))
                     .font(JadeTypography.label)
                     .foregroundStyle(JadePalette.ink)
                     .lineLimit(2)
                 Spacer(minLength: 12)
                 JadeTextField(
-                    placeholder: controller.text(placeholderKey),
+                    placeholder: pText(placeholderKey),
                     text: Binding(
                         get: {
                             controller.declarativeSettingValue(for: field, pluginID: pluginID).stringValue ?? defaultValue
@@ -336,13 +340,13 @@ struct JadeSchemaSettingsRenderer: View {
         case .slider(let minVal, let maxVal, let step, let unit, let defaultValue):
             let current = controller.declarativeSettingValue(for: field, pluginID: pluginID).doubleValue ?? defaultValue
             HStack(spacing: 12) {
-                Text(controller.text(field.titleKey))
+                Text(pText(field.titleKey))
                     .font(JadeTypography.label)
                     .foregroundStyle(JadePalette.ink)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 JadeSlider(
-                    label: controller.text(field.titleKey),
+                    label: pText(field.titleKey),
                     value: Binding(
                         get: {
                             controller.declarativeSettingValue(for: field, pluginID: pluginID).doubleValue ?? defaultValue
@@ -361,14 +365,14 @@ struct JadeSchemaSettingsRenderer: View {
         case .multiSelect(let options, let defaultIDs):
             let selectedSet = Set(controller.declarativeSettingValue(for: field, pluginID: pluginID).stringListValue ?? defaultIDs)
             VStack(alignment: .leading, spacing: 6) {
-                Text(controller.text(field.titleKey))
+                Text(pText(field.titleKey))
                     .font(JadeTypography.label)
                     .foregroundStyle(JadePalette.ink)
                 HStack(spacing: 6) {
                     ForEach(options) { opt in
                         let active = selectedSet.contains(opt.id)
                         JadePill(
-                            controller.text(opt.titleKey),
+                            pText(opt.titleKey),
                             selected: active,
                             height: 28,
                             horizontalPadding: 10
@@ -383,11 +387,11 @@ struct JadeSchemaSettingsRenderer: View {
         case .folderPicker(let placeholderKey):
             let path = controller.declarativeSettingValue(for: field, pluginID: pluginID).stringValue ?? ""
             HStack(spacing: 10) {
-                Text(controller.text(field.titleKey))
+                Text(pText(field.titleKey))
                     .font(JadeTypography.label)
                     .foregroundStyle(JadePalette.ink)
                 Spacer(minLength: 8)
-                Text(path.isEmpty ? controller.text(placeholderKey) : URL(fileURLWithPath: path).lastPathComponent)
+                Text(path.isEmpty ? pText(placeholderKey) : URL(fileURLWithPath: path).lastPathComponent)
                     .font(JadeTypography.caption)
                     .foregroundStyle(JadePalette.muted)
                     .lineLimit(1)
@@ -404,13 +408,13 @@ struct JadeSchemaSettingsRenderer: View {
             }
         case .templateText(let placeholderKey, let defaultValue, _):
             HStack(spacing: 12) {
-                Text(controller.text(field.titleKey))
+                Text(pText(field.titleKey))
                     .font(JadeTypography.label)
                     .foregroundStyle(JadePalette.ink)
                     .lineLimit(2)
                 Spacer(minLength: 12)
                 JadeTextField(
-                    placeholder: controller.text(placeholderKey),
+                    placeholder: pText(placeholderKey),
                     text: Binding(
                         get: {
                             controller.declarativeSettingValue(for: field, pluginID: pluginID).stringValue ?? defaultValue

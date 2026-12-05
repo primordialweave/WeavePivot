@@ -13,12 +13,15 @@ public struct IslandActionTile: View {
     @State private var isHovering = false
 
     private let title: String
+    #if DEBUG || WEAVE_DEV_UI
     private let systemIcon: WeaveSystemIcon?
+    #endif
     private let jadeIconOverride: JadeIconName?
     private let shortcutHint: String?
     private let badgeText: String?
     private let action: @MainActor () -> Void
 
+    #if DEBUG || WEAVE_DEV_UI
     public init(
         title: String,
         systemIcon: WeaveSystemIcon? = nil,
@@ -33,6 +36,7 @@ public struct IslandActionTile: View {
         self.badgeText = badgeText
         self.action = action
     }
+    #endif
 
     init(
         title: String,
@@ -42,7 +46,9 @@ public struct IslandActionTile: View {
         action: @escaping @MainActor () -> Void
     ) {
         self.title = title
+        #if DEBUG || WEAVE_DEV_UI
         self.systemIcon = nil
+        #endif
         self.jadeIconOverride = jadeIcon
         self.shortcutHint = shortcutHint
         self.badgeText = badgeText
@@ -51,7 +57,9 @@ public struct IslandActionTile: View {
 
     private var resolvedJadeIcon: JadeIconName {
         if let jadeIconOverride { return jadeIconOverride }
+        #if DEBUG || WEAVE_DEV_UI
         if let systemIcon { return systemIcon.jadeIcon }
+        #endif
         return .brand
     }
 
@@ -114,8 +122,7 @@ public struct IslandActionTile: View {
                 )
             }
         }
-        .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.96))
-        .focusEffectDisabled()
+        .buttonStyle(JadePressableStyle(scale: 0.96))
         .jadeTooltip(title, icon: resolvedJadeIcon, shortcut: shortcutHint)
         .onHover { hovering in
             if reduceMotion {

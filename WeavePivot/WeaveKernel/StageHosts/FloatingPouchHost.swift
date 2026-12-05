@@ -118,6 +118,8 @@ final class FloatingPouchHost {
 
     private(set) var isVisible = false
     private var panel: FloatingPouchPanel?
+    private(set) var currentTargetFrame: CGRect = .zero
+    private(set) var currentDisplayID: UInt32?
     private var isDropHovered = false
     private let localize: (String) -> String
     private let onFilesDropped: @MainActor ([URL], CGPoint, UInt32?) -> Void
@@ -130,17 +132,30 @@ final class FloatingPouchHost {
         self.onFilesDropped = onFilesDropped
     }
 
-    func present(near pointer: CGPoint, on screen: NSScreen?, presentsWindow: Bool = true) {
+    func present(
+        near pointer: CGPoint,
+        on screen: NSScreen?,
+        displayIDOverride: UInt32? = nil,
+        visibleFrameOverride: CGRect? = nil,
+        presentsWindow: Bool = true
+    ) {
         isVisible = true
-        guard presentsWindow, NSApp != nil else { return }
 
-        let visibleFrame = screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let visibleFrame = visibleFrameOverride
+            ?? screen?.visibleFrame
+            ?? NSScreen.main?.visibleFrame
+            ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let targetFrame = CursorShakeDetector.pouchFrame(
             near: pointer,
             visibleFrame: visibleFrame,
             size: Self.pouchDimension
         )
-        let displayID = (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+        let displayID = displayIDOverride
+            ?? (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+        currentTargetFrame = targetFrame
+        currentDisplayID = displayID
+
+        guard presentsWindow, NSApp != nil else { return }
 
         if let existing = panel {
             existing.setFrame(targetFrame, display: true)
@@ -155,20 +170,29 @@ final class FloatingPouchHost {
                 self?.isDropHovered = hovered
             },
             onFilesDropped: { [weak self] urls in
-                guard let self, !urls.isEmpty else { return false }
-                let center = CGPoint(x: targetFrame.midX, y: targetFrame.midY)
-                self.dismiss()
-                self.onFilesDropped(urls, center, displayID)
-                return true
+                self?.handleDroppedFiles(urls) ?? false
             }
         )
         panel = created
         created.orderFrontRegardless()
     }
 
+    @discardableResult
+    func handleDroppedFiles(_ urls: [URL]) -> Bool {
+        guard isVisible, !urls.isEmpty else { return false }
+        let frame = panel?.frame ?? currentTargetFrame
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        let resolvedDisplayID = currentDisplayID
+        dismiss()
+        onFilesDropped(urls, center, resolvedDisplayID)
+        return true
+    }
+
     func dismiss() {
         isVisible = false
         isDropHovered = false
+        currentTargetFrame = .zero
+        currentDisplayID = nil
         panel?.orderOut(nil)
         panel?.close()
         panel = nil
@@ -276,33 +300,33 @@ private struct FloatingPouchBadgeView: View {
                 name: .desk,
                 size: 24,
                 style: .engraved,
-                monochromeColor: WeaveColorToken.jadePrimary.color
+                monochromeColor: JadePalette.jade
             )
             .scaleEffect(isTargeted ? 1.08 : 1.0)
 
             Text(title)
-                .font(WeaveTypography.compactLabel.font.weight(.semibold))
-                .foregroundStyle(WeaveColorToken.textPrimary.color)
+                .font(JadeTypography.islandCompact.weight(.semibold))
+                .foregroundStyle(JadePalette.ink)
                 .lineLimit(1)
         }
         .frame(width: 88, height: 88)
-        .weaveGlassSurface(
+        .nativeJadeGlass(
             in: Circle(),
-            tinted: false,
+            tint: nil,
             interactive: true
         )
         .overlay(
-            Circle().fill(WeaveColorToken.jadePrimary.color.opacity(isTargeted ? 0.14 : 0))
+            Circle().fill(JadePalette.jade.opacity(isTargeted ? 0.14 : 0))
         )
         .overlay(
             Circle()
                 .strokeBorder(
-                    isTargeted ? WeaveColorToken.borderJadeFocus.color : WeaveColorToken.borderSoft.color,
+                    isTargeted ? JadePalette.selectionStroke : JadePalette.divider.opacity(0.32),
                     lineWidth: isTargeted ? 2.5 : 1.0
                 )
         )
         .shadow(
-            color: (isTargeted ? WeaveColorToken.jadePrimary.color : Color.black).opacity(isTargeted ? 0.34 : 0.18),
+            color: (isTargeted ? JadePalette.jade : Color.black).opacity(isTargeted ? 0.34 : 0.18),
             radius: isTargeted ? 14 : 8,
             y: 4
         )

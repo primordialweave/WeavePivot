@@ -1144,3 +1144,102 @@ struct JadeSkeleton: View {
             .accessibilityHidden(true)
     }
 }
+
+// MARK: - Canonical Jade Keycap Badge & Search Debouncer (`P2-22`)
+
+/// Crisp monospaced keycap badge (`⌘F`, `⇧⌘6`, `⌘1`, `⎋`) unified on `JadePalette` and `@Environment(\.jadeTypography)`.
+public struct JadeKeycapBadge: View {
+    public enum Tone: Sendable {
+        case standard
+        case onPrimary
+        case onDark
+        case onSolidPrimary
+    }
+
+    @Environment(\.jadeTypography) private var typography
+    private let text: String
+    private let tone: Tone
+
+    public init(_ text: String, tone: Tone = .standard) {
+        self.text = text
+        self.tone = tone
+    }
+
+    public var body: some View {
+        let fg: Color = switch tone {
+        case .standard: JadePalette.secondaryInk
+        case .onPrimary: JadePalette.ink.opacity(0.76)
+        case .onDark: Color.white.opacity(0.78)
+        case .onSolidPrimary: JadePalette.milky
+        }
+        let bg: Color = switch tone {
+        case .standard: JadePalette.ink.opacity(0.055)
+        case .onPrimary: JadePalette.ink.opacity(0.085)
+        case .onDark: Color.white.opacity(0.11)
+        case .onSolidPrimary: JadePalette.milky.opacity(0.14)
+        }
+        let stroke: Color = switch tone {
+        case .standard: JadePalette.ink.opacity(0.11)
+        case .onPrimary: JadePalette.ink.opacity(0.13)
+        case .onDark: Color.white.opacity(0.16)
+        case .onSolidPrimary: JadePalette.milky.opacity(0.20)
+        }
+        Text(text)
+            .font(typography.islandCompactDigits)
+            .foregroundStyle(fg)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(bg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(stroke, lineWidth: 0.5)
+            )
+            .lineLimit(1)
+    }
+}
+
+/// Pure 150 ms `@MainActor` search debouncer (`SIG-03`) in the canonical `Jade*` namespace.
+@MainActor
+public final class JadeSearchDebouncer {
+    public let delayNanoseconds: UInt64
+    private var pendingTask: Task<Void, Never>?
+    private var latestGeneration: UInt64 = 0
+    public private(set) var committedQuery: String = ""
+
+    public init(delayMilliseconds: UInt64 = 150) {
+        self.delayNanoseconds = delayMilliseconds * 1_000_000
+    }
+
+    deinit {
+        pendingTask?.cancel()
+    }
+
+    public func submit(_ query: String, onCommit: @escaping @MainActor (String) -> Void) {
+        pendingTask?.cancel()
+        latestGeneration &+= 1
+        let expected = latestGeneration
+        if delayNanoseconds == 0 {
+            committedQuery = query
+            onCommit(query)
+            return
+        }
+        pendingTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: self?.delayNanoseconds ?? 0)
+            guard !Task.isCancelled, let self, self.latestGeneration == expected else { return }
+            self.committedQuery = query
+            onCommit(query)
+        }
+    }
+
+    public func flushImmediately(_ query: String, onCommit: @escaping @MainActor (String) -> Void) {
+        pendingTask?.cancel()
+        latestGeneration &+= 1
+        committedQuery = query
+        onCommit(query)
+    }
+
+    public func cancel() {
+        pendingTask?.cancel()
+        latestGeneration &+= 1
+    }
+}

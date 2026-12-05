@@ -62,7 +62,7 @@ final class ApplicationController: NSObject {
         #if DEBUG || WEAVE_DEV_UI
         return true
         #else
-        return developerModeEnabled
+        return false
         #endif
     }
 
@@ -74,11 +74,25 @@ final class ApplicationController: NSObject {
     var accentMaterial: JadeMaterial = .imperialEmerald
     private(set) var isStorageDegraded = false
     private(set) var storageDegradedReason: String?
-    var selectedHubTab: ShellHubSidebarTab = .desk
+    var selectedHubTab: ShellHubSidebarTab = .desk {
+        didSet {
+            guard selectedHubTab != oldValue, selectedHubTab != .settings else { return }
+            let raw = selectedHubTab.rawValue
+            if settingsStore.current.lastActiveHubTabRawValue != raw {
+                _ = try? settingsStore.update { prefs in
+                    prefs.lastActiveHubTabRawValue = raw
+                }
+            }
+        }
+    }
+    var launchAtLoginState: LaunchAtLoginState = .disabled
+    var managedStorageBytes: Int64 = 0
     var requestedCaptureSelectionID: UUID?
     var requestedSettingsDestination: SettingsDestination?
     var flowWorkspaceMode: FlowWorkspaceMode = .studio
     let automated: Bool
+    @ObservationIgnored lazy var launchAtLoginController: any LaunchAtLoginControlling =
+        automated ? InMemoryLaunchAtLoginController() : SystemLaunchAtLoginController()
     @ObservationIgnored var exitCode: Int32 = 0
     @ObservationIgnored lazy var pluginRegistry = PluginRegistry()
     @ObservationIgnored let kernelEventBus = KernelEventBus()
@@ -568,6 +582,9 @@ final class ApplicationController: NSObject {
         weftHost.applySettings(savedSettings)
         quickMenuHost.setPinboards(savedSettings.clipboardPinboards)
         syncAppearanceRuntime()
+        syncGeneralRuntime()
+        refreshLaunchAtLoginState()
+        selectedHubTab = resolvedPreferredHubTab()
         syncScreenshotWatcher(enabled: savedSettings.watchSystemScreenshotsEnabled)
         let initialLanguage = settingsStore.current.language
         if initialLanguage != state.language {
@@ -585,6 +602,9 @@ final class ApplicationController: NSObject {
         if !settingsStore.current.shortcutBindings.isEmpty {
             islandHost.applyCustomShortcutBindings(settingsStore.current.shortcutBindings)
         }
+        if !automated && savedSettings.general.openHubWindowOnLaunch {
+            openHubAtPreferredTab()
+        }
         Task { @MainActor [weak self] in
             guard let self else { return }
             if !self.automated {
@@ -593,6 +613,7 @@ final class ApplicationController: NSObject {
                 try? await ClipboardDragProviderFactory.clearStagedFiles()
             }
             await self.activateCorePlugins()
+            await self.refreshManagedStorageUsageAsync()
             guard !self.automated else { return }
             try? await Task.sleep(nanoseconds: 800_000_000)
             guard !Task.isCancelled else { return }

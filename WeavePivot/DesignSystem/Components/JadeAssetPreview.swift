@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import SwiftUI
 #if canImport(WeavePluginKit)
 import WeavePluginKit
@@ -210,3 +211,4 @@ struct JadeAssetThumbnailStrip: View {
         return .handled
     }
 }
+#endif

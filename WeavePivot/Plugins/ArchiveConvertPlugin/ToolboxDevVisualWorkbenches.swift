@@ -105,23 +105,28 @@ struct ToolboxStructuredDataWorkbenchView: View {
                     .jadeSurface(.card, radius: 16, selected: isDropTargeted)
                     .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
                         ToolboxFileDialogHelpers.handleDroppedFileURLs(providers) { urls in
-                            guard let url = urls.first, let data = try? Data(contentsOf: url) else { return }
-                            let ext = url.pathExtension.lowercased()
-                            if ext == "plist" {
-                                if let converted = try? ToolboxStructuredDataService.convertPlistFileData(data, to: .json) {
-                                    store.structuredSourceFormat = .json
-                                    store.structuredInput = converted
-                                    store.structuredOutput = converted
-                                    store.structuredError = nil
+                            guard let url = urls.first else { return }
+                            Task {
+                                guard let data = await Task.detached(priority: .userInitiated, operation: {
+                                    try? Data(contentsOf: url)
+                                }).value else { return }
+                                let ext = url.pathExtension.lowercased()
+                                if ext == "plist" {
+                                    if let converted = try? ToolboxStructuredDataService.convertPlistFileData(data, to: .json) {
+                                        store.structuredSourceFormat = .json
+                                        store.structuredInput = converted
+                                        store.structuredOutput = converted
+                                        store.structuredError = nil
+                                    }
+                                } else if let str = String(data: data, encoding: .utf8) {
+                                    switch ext {
+                                    case "yaml", "yml": store.structuredSourceFormat = .yaml
+                                    case "csv": store.structuredSourceFormat = .csv
+                                    default: store.structuredSourceFormat = .json
+                                    }
+                                    store.structuredInput = str
+                                    store.runConvertStructuredData()
                                 }
-                            } else if let str = String(data: data, encoding: .utf8) {
-                                switch ext {
-                                case "yaml", "yml": store.structuredSourceFormat = .yaml
-                                case "csv": store.structuredSourceFormat = .csv
-                                default: store.structuredSourceFormat = .json
-                                }
-                                store.structuredInput = str
-                                store.runConvertStructuredData()
                             }
                         }
                     }
@@ -299,7 +304,11 @@ struct ToolboxCodecWorkbenchView: View {
                         .jadeSurface(.card, radius: 16, selected: isDropTargeted)
                         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
                             ToolboxFileDialogHelpers.handleDroppedFileURLs(providers) { urls in
-                                if let first = urls.first, let data = try? Data(contentsOf: first) {
+                                guard let first = urls.first else { return }
+                                Task {
+                                    guard let data = await Task.detached(priority: .userInitiated, operation: {
+                                        try? Data(contentsOf: first)
+                                    }).value else { return }
                                     store.codecImageDataURI = ToolboxCodecService.imageDataToDataURI(data, fileExtension: first.pathExtension)
                                     store.decodeCodecDataURI()
                                 }
@@ -939,8 +948,12 @@ struct ToolboxQRBarcodeWorkbenchView: View {
         .jadeSurface(.card, radius: 18, selected: isDropTargeted)
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             ToolboxFileDialogHelpers.handleDroppedFileURLs(providers) { urls in
-                if let first = urls.first, let data = try? Data(contentsOf: first) {
-                    Task { await store.decodeBarcodes(from: data) }
+                guard let first = urls.first else { return }
+                Task {
+                    guard let data = await Task.detached(priority: .userInitiated, operation: {
+                        try? Data(contentsOf: first)
+                    }).value else { return }
+                    await store.decodeBarcodes(from: data)
                 }
             }
         }

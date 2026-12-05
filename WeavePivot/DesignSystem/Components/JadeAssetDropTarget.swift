@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -144,3 +145,4 @@ struct JadeAssetDropTarget: View {
         }
     }
 }
+#endif

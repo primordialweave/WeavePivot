@@ -87,7 +87,7 @@ struct PrivacyPermissionsSettingsView: View {
                     JadeIcon(name: .mistVeil, size: 20, style: .relief, useSemanticMaterial: true)
                     Text(controller.text("island.action.mist"))
                         .font(JadeTypography.label)
-                    WeaveKeycapBadge(mistShortcut)
+                    JadeKeycapBadge(mistShortcut)
                     Spacer(minLength: 8)
                     Toggle(controller.text("island.action.mist"), isOn: Binding(
                         get: { controller.clipboardStore.mistEnabled },
@@ -223,7 +223,7 @@ struct PrivacyPermissionsSettingsView: View {
 
             HStack(spacing: 6) {
                 ForEach(entry.requesters) { req in
-                    let pluginName = controller.text(req.displayNameKey)
+                    let pluginName = controller.localizedPluginText(req.displayNameKey, pluginID: req.pluginID)
                     let suffix = req.isOptional ? " · \(controller.text("settings.privacy.optionalTag"))" : ""
                     JadeTagPill(
                         title: "\(pluginName)\(suffix)",

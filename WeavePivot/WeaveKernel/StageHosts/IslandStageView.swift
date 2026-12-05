@@ -191,7 +191,7 @@ struct IslandStageView: View {
             HStack(spacing: 6) {
                 JadeIcon(name: .brand, size: 13, style: .engraved, monochromeColor: optics.crown)
                 Text(host.text("app.name"))
-                    .font(WeaveTypography.compactLabel.font.weight(.medium))
+                    .font(JadeTypography.islandCompact)
                     .foregroundStyle(Color.white.opacity(0.92))
             }
             .frame(maxHeight: .infinity)
@@ -224,8 +224,7 @@ struct IslandStageView: View {
                                 .frame(width: 22, height: 22)
                                 .background(Color.white.opacity(0.08), in: Circle())
                         }
-                        .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
-                        .focusEffectDisabled()
+                        .buttonStyle(JadePressableStyle(scale: 0.94))
                         .jadeTooltip(host.text("settings.title"), icon: .settings, shortcut: "⌘,")
                         .accessibilityLabel(host.text("settings.title"))
                     }

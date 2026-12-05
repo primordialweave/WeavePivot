@@ -87,12 +87,21 @@ extension IslandStageHost {
     func refreshIslandLiveWings() {
         liveWingRefreshTask?.cancel()
         liveWingRefreshTask = Task { @MainActor [weak self] in
-            await self?.refreshIslandLiveWingsNow()
+            await self?.performIslandLiveWingsRefresh()
         }
     }
 
     /// Event-driven dormant live-wing & satellite status refresh (`ADR-025` Step 3, zero background timers).
+    /// Cancels any queued unstructured `liveWingRefreshTask` before starting so a pending task cannot wake up
+    /// during `await fetcher()` and bump `liveWingRefreshGeneration` past the direct caller's generation.
     func refreshIslandLiveWingsNow() async {
+        liveWingRefreshTask?.cancel()
+        liveWingRefreshTask = nil
+        await performIslandLiveWingsRefresh()
+    }
+
+    private func performIslandLiveWingsRefresh() async {
+        guard !Task.isCancelled else { return }
         liveWingRefreshGeneration &+= 1
         let generation = liveWingRefreshGeneration
         let previousLive = hasLiveDormantWings

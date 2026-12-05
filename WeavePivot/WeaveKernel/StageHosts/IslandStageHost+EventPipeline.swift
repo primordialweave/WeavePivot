@@ -570,7 +570,7 @@ extension IslandStageHost {
     func setPolicyProhibited(_ prohibited: Bool) {
         guard dragGuard.policyProhibited != prohibited else { return }
         _ = dragGuard.setPolicyProhibited(prohibited)
-        if !NSApp.setActivationPolicy(prohibited ? .prohibited : .accessory) {
+        if !NSApp.setActivationPolicy(prohibited ? .prohibited : restingActivationPolicy) {
             _ = dragGuard.setPolicyProhibited(!prohibited)
         }
     }

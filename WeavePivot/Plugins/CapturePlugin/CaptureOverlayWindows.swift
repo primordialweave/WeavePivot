@@ -976,7 +976,7 @@ final class CapturePermissionWindow: NSPanel, NSWindowDelegate {
         )
 
         contentView = NSHostingView(
-            rootView: VStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
+            rootView: VStack(spacing: JadeSpacing.sm) {
                 PermissionExplainer(
                     model: model,
                     statusText: localize(statusKey),
@@ -992,7 +992,7 @@ final class CapturePermissionWindow: NSPanel, NSWindowDelegate {
                     JadeButton(localize("component.action.cancel"), variant: .quiet, action: onDismiss)
                 }
             }
-            .padding(CGFloat(WeaveSpacing.md.rawValue))
+            .padding(JadeSpacing.md)
             .frame(width: size.width)
         )
     }

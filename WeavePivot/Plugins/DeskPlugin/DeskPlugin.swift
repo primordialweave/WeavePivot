@@ -93,6 +93,19 @@ public final class DeskPlugin: @unchecked Sendable,
                                 titleKey: "plugin.desk.settings.copyExternalOnImport",
                                 control: .toggle(defaultValue: false),
                                 requiresCapability: .externalFileBookmark
+                            ),
+                            PluginSettingField(
+                                id: "deskUnpinnedCleanupReminderDays",
+                                titleKey: "settings.desk.cleanupReminder",
+                                control: .dropdown(
+                                    options: [
+                                        PluginSettingOption(id: "off", titleKey: "settings.clipboard.ephemeralBurn.off"),
+                                        PluginSettingOption(id: "7", titleKey: "plugin.desk.settings.cleanup7Days"),
+                                        PluginSettingOption(id: "30", titleKey: "plugin.desk.settings.cleanup30Days"),
+                                        PluginSettingOption(id: "90", titleKey: "plugin.desk.settings.cleanup90Days")
+                                    ],
+                                    defaultOptionID: "off"
+                                )
                             )
                         ]
                     )

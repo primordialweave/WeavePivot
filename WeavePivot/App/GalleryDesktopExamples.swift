@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import SwiftUI
 
 struct GalleryFileLocationExample: View {
@@ -133,3 +134,4 @@ struct GalleryBatchBarExample: View {
         output = selection.sorted().map { text(sampleKeys[$0]) }.joined(separator: separator)
     }
 }
+#endif

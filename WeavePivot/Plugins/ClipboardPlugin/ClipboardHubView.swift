@@ -1282,7 +1282,7 @@ public struct ClipboardHubView: View {
             query: store.searchQuery,
             mode: store.searchMode,
             mistEnabled: store.mistEnabled,
-            highlightBackground: WeaveColorToken.jadePrimary.color.opacity(0.26),
+            highlightBackground: JadePalette.jade.opacity(0.26),
             highlightForeground: JadePalette.deep
         )
         let relativeTime = ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize)
@@ -1321,7 +1321,7 @@ public struct ClipboardHubView: View {
                                     .fixedSize(horizontal: true, vertical: false)
                                     .padding(.horizontal, 5.5)
                                     .padding(.vertical, 1.5)
-                                    .background(WeaveColorToken.jadePrimary.color.opacity(0.16), in: Capsule())
+                                    .background(JadePalette.jade.opacity(0.16), in: Capsule())
                             }
                             if !isRowMasked && asset.isMultiFileBundle {
                                 Text(String(format: localize("clipboard.fileBundle.count"), asset.bundledFilePaths.count))
@@ -1331,7 +1331,7 @@ public struct ClipboardHubView: View {
                                     .fixedSize(horizontal: true, vertical: false)
                                     .padding(.horizontal, 5.5)
                                     .padding(.vertical, 1.5)
-                                    .background(WeaveColorToken.jadePrimary.color.opacity(0.16), in: Capsule())
+                                    .background(JadePalette.jade.opacity(0.16), in: Capsule())
                             }
                             if !isRowMasked && asset.hasDetectedQRCodes {
                                 Text(verbatim: "QR")
@@ -1341,7 +1341,7 @@ public struct ClipboardHubView: View {
                                     .fixedSize(horizontal: true, vertical: false)
                                     .padding(.horizontal, 5.5)
                                     .padding(.vertical, 1.5)
-                                    .background(WeaveColorToken.jadePrimary.color.opacity(0.16), in: Capsule())
+                                    .background(JadePalette.jade.opacity(0.16), in: Capsule())
                             }
                             if !isRowMasked, let text = asset.readableText,
                                ClipboardSnippetTemplateEngine.hasTemplateVariables(in: text) {
@@ -1352,10 +1352,10 @@ public struct ClipboardHubView: View {
                                     .fixedSize(horizontal: true, vertical: false)
                                     .padding(.horizontal, 5.5)
                                     .padding(.vertical, 1.5)
-                                    .background(WeaveColorToken.jadePrimary.color.opacity(0.16), in: Capsule())
+                                    .background(JadePalette.jade.opacity(0.16), in: Capsule())
                             }
                             if index < 9 {
-                                WeaveKeycapBadge("⌘\(index + 1)")
+                                JadeKeycapBadge("⌘\(index + 1)")
                                     .fixedSize(horizontal: true, vertical: false)
                             }
                         }
@@ -1383,7 +1383,7 @@ public struct ClipboardHubView: View {
                                         .fixedSize(horizontal: true, vertical: false)
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 1)
-                                        .background(WeaveColorToken.jadePrimary.color.opacity(0.14), in: Capsule())
+                                        .background(JadePalette.jade.opacity(0.14), in: Capsule())
                                 }
                             }
                         }

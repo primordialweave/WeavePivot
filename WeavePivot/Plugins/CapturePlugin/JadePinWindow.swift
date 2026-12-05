@@ -845,7 +845,7 @@ private struct JadePinnedContentView: View {
                     case .image(let image):
                         JadePinLiveTextImageView(image: image, liveTextEnabled: model.isLiveTextEnabled)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(WeaveColorToken.surfaceCard.color)
+                            .background(JadePalette.milky)
 
                     case .diffComparison(let beforeImage, let afterImage, _):
                         diffComparisonCanvas(before: beforeImage, after: afterImage)
@@ -872,11 +872,11 @@ private struct JadePinnedContentView: View {
                         .background(JadePalette.milky.opacity(0.96))
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.md.value), style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: JadeRadius.md, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: CGFloat(WeaveRadius.md.value), style: .continuous)
+                    RoundedRectangle(cornerRadius: JadeRadius.md, style: .continuous)
                         .strokeBorder(
-                            WeaveColorToken.jadePrimary.color.opacity(model.isClickThrough ? 0.42 : 0.68),
+                            JadePalette.jade.opacity(model.isClickThrough ? 0.42 : 0.68),
                             style: model.isClickThrough
                                 ? StrokeStyle(lineWidth: 1.5, dash: [6, 4])
                                 : StrokeStyle(lineWidth: 1.5)
@@ -1015,7 +1015,7 @@ private struct JadePinnedContentView: View {
                                 .fill(.white.opacity(0.76))
                                 .frame(width: 4, height: h)
                             Rectangle()
-                                .fill(WeaveColorToken.jadePrimary.color)
+                                .fill(JadePalette.jade)
                                 .frame(width: 2, height: h)
                             Capsule()
                                 .fill(JadePalette.deep.opacity(0.92))
@@ -1062,7 +1062,7 @@ private struct JadePinnedContentView: View {
                 }
             }
             .frame(width: w, height: h)
-            .background(WeaveColorToken.surfaceCard.color)
+            .background(JadePalette.milky)
         }
     }
 
@@ -1081,7 +1081,7 @@ private struct JadePinnedContentView: View {
             )
             .frame(width: 24, height: 24)
             .background(
-                (active ? WeaveColorToken.jadePrimary.color : JadePalette.deep).opacity(0.84),
+                (active ? JadePalette.jade : JadePalette.deep).opacity(0.84),
                 in: Circle()
             )
             .overlay(Circle().strokeBorder(.white.opacity(0.30), lineWidth: 0.7))

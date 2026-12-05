@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import SwiftUI
 #if canImport(WeavePluginKit)
 import WeavePluginKit
@@ -144,3 +145,4 @@ struct JadeAssetImageParameters: View {
         value == 0 ? text("gallery.asset.output.original") : "\(value) px"
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import SwiftUI
 
 enum GalleryCategory: String, CaseIterable, Identifiable {
@@ -276,3 +277,4 @@ private struct GalleryScenarioPicker: View {
         if GalleryScenario.allCases.indices.contains(next) { selected = GalleryScenario.allCases[next] }
     }
 }
+#endif

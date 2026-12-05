@@ -28,7 +28,7 @@ public struct DeskHubView: View {
     @State private var focusedBundleFilePath: String?
     @State private var showingBatchMenu = false
     @State private var showingBatchFlowMenu = false
-    @State private var searchDebouncer = WeaveSearchDebouncer()
+    @State private var searchDebouncer = JadeSearchDebouncer()
     @FocusState private var isListFocused: Bool
 
     public init(

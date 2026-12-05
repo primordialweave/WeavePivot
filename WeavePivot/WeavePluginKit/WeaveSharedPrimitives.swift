@@ -200,3 +200,118 @@ public struct ImageConversionOptions: Sendable, Equatable {
         self.stripMetadata = stripMetadata
     }
 }
+
+// MARK: - General Application Preferences (ADR-027)
+
+/// Default Hub module shown when opening the main workspace window.
+public enum GeneralDefaultHubTab: String, CaseIterable, Codable, Sendable, Identifiable {
+    case rememberLast
+    case desk
+    case clipboard
+    case flow
+
+    public var id: String { rawValue }
+}
+
+/// Host application presence policy controlling Dock visibility alongside Weave Island and Menu Bar.
+public enum AppPresenceMode: String, CaseIterable, Codable, Sendable, Identifiable {
+    /// `.accessory` — hides Dock icon, resident in Weave Island and Menu Bar only.
+    case islandAndMenuBar
+    /// `.regular` — standard macOS app with Dock icon, Menu Bar, and Weave Island.
+    case dockAndMenuBar
+
+    public var id: String { rawValue }
+}
+
+/// Multi-display placement policy when summoning the main Hub window.
+public enum HubWindowTargetScreen: String, CaseIterable, Codable, Sendable, Identifiable {
+    case mouseCursor
+    case activeWindow
+    case primaryDisplay
+
+    public var id: String { rawValue }
+}
+
+/// macOS Spaces affinity policy for the main Hub window.
+public enum HubWindowSpacesBehavior: String, CaseIterable, Codable, Sendable, Identifiable {
+    case moveToActiveSpace
+    case stayOnAssignedSpace
+
+    public var id: String { rawValue }
+}
+
+/// Global trackpad haptic intensity profile across Hub, Island, and built-in plugins.
+public enum GeneralHapticStyle: String, CaseIterable, Codable, Sendable, Identifiable {
+    case off
+    case gentle
+    case crisp
+
+    public var id: String { rawValue }
+}
+
+/// Pure-Foundation General application-level preferences (`ADR-027`, zero UI imports per `BKD-01`).
+public struct GeneralPreferences: Codable, Sendable, Equatable {
+    public var defaultHubTab: GeneralDefaultHubTab
+    public var appPresenceMode: AppPresenceMode
+    public var openHubWindowOnLaunch: Bool
+    public var launchAtLoginEnabled: Bool
+    public var hubTargetScreen: HubWindowTargetScreen
+    public var hubSpacesBehavior: HubWindowSpacesBehavior
+    public var autoYieldHubOnExternalDrag: Bool
+    public var autoHideHubOnFocusLoss: Bool
+    public var hapticFeedbackStyle: GeneralHapticStyle
+    public var soundEffectsEnabled: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case defaultHubTab
+        case appPresenceMode
+        case openHubWindowOnLaunch
+        case launchAtLoginEnabled
+        case hubTargetScreen
+        case hubSpacesBehavior
+        case autoYieldHubOnExternalDrag
+        case autoHideHubOnFocusLoss
+        case hapticFeedbackStyle
+        case soundEffectsEnabled
+    }
+
+    public init(
+        defaultHubTab: GeneralDefaultHubTab = .rememberLast,
+        appPresenceMode: AppPresenceMode = .islandAndMenuBar,
+        openHubWindowOnLaunch: Bool = false,
+        launchAtLoginEnabled: Bool = false,
+        hubTargetScreen: HubWindowTargetScreen = .mouseCursor,
+        hubSpacesBehavior: HubWindowSpacesBehavior = .moveToActiveSpace,
+        autoYieldHubOnExternalDrag: Bool = false,
+        autoHideHubOnFocusLoss: Bool = false,
+        hapticFeedbackStyle: GeneralHapticStyle = .gentle,
+        soundEffectsEnabled: Bool = true
+    ) {
+        self.defaultHubTab = defaultHubTab
+        self.appPresenceMode = appPresenceMode
+        self.openHubWindowOnLaunch = openHubWindowOnLaunch
+        self.launchAtLoginEnabled = launchAtLoginEnabled
+        self.hubTargetScreen = hubTargetScreen
+        self.hubSpacesBehavior = hubSpacesBehavior
+        self.autoYieldHubOnExternalDrag = autoYieldHubOnExternalDrag
+        self.autoHideHubOnFocusLoss = autoHideHubOnFocusLoss
+        self.hapticFeedbackStyle = hapticFeedbackStyle
+        self.soundEffectsEnabled = soundEffectsEnabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.defaultHubTab = try container.decodeIfPresent(GeneralDefaultHubTab.self, forKey: .defaultHubTab) ?? .rememberLast
+        self.appPresenceMode = try container.decodeIfPresent(AppPresenceMode.self, forKey: .appPresenceMode) ?? .islandAndMenuBar
+        self.openHubWindowOnLaunch = try container.decodeIfPresent(Bool.self, forKey: .openHubWindowOnLaunch) ?? false
+        self.launchAtLoginEnabled = try container.decodeIfPresent(Bool.self, forKey: .launchAtLoginEnabled) ?? false
+        self.hubTargetScreen = try container.decodeIfPresent(HubWindowTargetScreen.self, forKey: .hubTargetScreen) ?? .mouseCursor
+        self.hubSpacesBehavior = try container.decodeIfPresent(HubWindowSpacesBehavior.self, forKey: .hubSpacesBehavior) ?? .moveToActiveSpace
+        self.autoYieldHubOnExternalDrag = try container.decodeIfPresent(Bool.self, forKey: .autoYieldHubOnExternalDrag) ?? false
+        self.autoHideHubOnFocusLoss = try container.decodeIfPresent(Bool.self, forKey: .autoHideHubOnFocusLoss) ?? false
+        self.hapticFeedbackStyle = try container.decodeIfPresent(GeneralHapticStyle.self, forKey: .hapticFeedbackStyle) ?? .gentle
+        self.soundEffectsEnabled = try container.decodeIfPresent(Bool.self, forKey: .soundEffectsEnabled) ?? true
+    }
+
+    public static let defaults = GeneralPreferences()
+}

@@ -6,26 +6,182 @@ import WeavePluginKit
 #endif
 
 /// Core design tokens for the Liquid Celadon Glass (`青玉`) & Obsidian Jade (`玄墨`) component system.
-/// Dynamically resolves Light (`青玉`) and Dark (`玄墨`) appearances via native macOS `NSColor` providers.
+/// Dynamically resolves Light (`青玉`), Dark (`玄墨`), and macOS Increase Contrast appearances via native `NSColor` providers.
 public enum JadePalette {
-    private static func adaptive(
-        light: (CGFloat, CGFloat, CGFloat),
-        dark: (CGFloat, CGFloat, CGFloat)
-    ) -> Color {
+    /// Pure sRGB color components with WCAG 2.1 relative luminance and contrast ratio calculation.
+    public struct SRGB: Sendable, Equatable {
+        public let red: CGFloat
+        public let green: CGFloat
+        public let blue: CGFloat
+
+        public init(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat) {
+            self.red = red
+            self.green = green
+            self.blue = blue
+        }
+
+        private static func linearize(_ channel: CGFloat) -> Double {
+            let c = Double(min(max(channel, 0), 1))
+            return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+
+        public var relativeLuminance: Double {
+            0.2126 * Self.linearize(red) + 0.7152 * Self.linearize(green) + 0.0722 * Self.linearize(blue)
+        }
+
+        public func contrastRatio(with other: SRGB) -> Double {
+            let l1 = max(relativeLuminance, other.relativeLuminance)
+            let l2 = min(relativeLuminance, other.relativeLuminance)
+            return (l1 + 0.05) / (l2 + 0.05)
+        }
+
+        public var nsColor: NSColor {
+            NSColor(srgbRed: red, green: green, blue: blue, alpha: 1.0)
+        }
+    }
+
+    /// Adaptive semantic token identifiers supporting deterministic Light / Dark / Increase-Contrast resolution.
+    public enum AdaptiveToken: String, CaseIterable, Sendable {
+        case ink
+        case secondaryInk
+        case muted
+        case deep
+        case highlight
+        case selectionTop
+        case selectionBottom
+        case selectionStroke
+        case selectedCardTop
+        case selectedCardBottom
+        case milky
+        case pearl
+        case celadonMist
+        case recessedWell
+        case divider
+        case linkBlue
+        case error
+    }
+
+    /// Deterministically resolves the exact sRGB tuple for a semantic `JadePalette` token across
+    /// Light (`青玉`), Dark (`玄墨`), and Increase Contrast (`增强对比度`) modes.
+    public static func resolvedSRGB(
+        for token: AdaptiveToken,
+        isDark: Bool,
+        highContrast: Bool
+    ) -> SRGB {
+        switch (token, isDark, highContrast) {
+        // Warm Ink & Text Hierarchy (WCAG AA+ standard; WCAG AAA 8.3:1–18.4:1 under Increase Contrast)
+        case (.ink, false, false): SRGB(0.110, 0.180, 0.165)
+        case (.ink, false, true): SRGB(0.039, 0.086, 0.075)
+        case (.ink, true, false): SRGB(0.918, 0.961, 0.941)
+        case (.ink, true, true): SRGB(0.973, 0.996, 0.988)
+
+        case (.secondaryInk, false, false): SRGB(0.228, 0.329, 0.310)
+        case (.secondaryInk, false, true): SRGB(0.102, 0.196, 0.176)
+        case (.secondaryInk, true, false): SRGB(0.659, 0.776, 0.737)
+        case (.secondaryInk, true, true): SRGB(0.824, 0.918, 0.886)
+
+        case (.muted, false, false): SRGB(0.333, 0.439, 0.420)
+        case (.muted, false, true): SRGB(0.180, 0.294, 0.271)
+        case (.muted, true, false): SRGB(0.510, 0.643, 0.600)
+        case (.muted, true, true): SRGB(0.686, 0.816, 0.776)
+
+        // Selected & Accent Jade Ink
+        case (.deep, false, false): SRGB(0.090, 0.416, 0.310)
+        case (.deep, false, true): SRGB(0.035, 0.310, 0.220)
+        case (.deep, true, false): SRGB(0.447, 0.890, 0.753)
+        case (.deep, true, true): SRGB(0.565, 0.957, 0.835)
+
+        case (.highlight, false, false): SRGB(0.640, 0.945, 0.785)
+        case (.highlight, false, true): SRGB(0.490, 0.880, 0.690)
+        case (.highlight, true, false): SRGB(0.357, 0.847, 0.686)
+        case (.highlight, true, true): SRGB(0.520, 0.940, 0.790)
+
+        // Soft Celadon Selection & Aura
+        case (.selectionTop, false, false): SRGB(0.855, 0.985, 0.915)
+        case (.selectionTop, false, true): SRGB(0.790, 0.955, 0.875)
+        case (.selectionTop, true, false): SRGB(0.110, 0.278, 0.227)
+        case (.selectionTop, true, true): SRGB(0.145, 0.345, 0.282)
+
+        case (.selectionBottom, false, false): SRGB(0.595, 0.895, 0.745)
+        case (.selectionBottom, false, true): SRGB(0.510, 0.845, 0.680)
+        case (.selectionBottom, true, false): SRGB(0.075, 0.204, 0.169)
+        case (.selectionBottom, true, true): SRGB(0.098, 0.267, 0.220)
+
+        case (.selectionStroke, false, false): SRGB(0.200, 0.710, 0.480)
+        case (.selectionStroke, false, true): SRGB(0.055, 0.455, 0.298)
+        case (.selectionStroke, true, false): SRGB(0.320, 0.790, 0.620)
+        case (.selectionStroke, true, true): SRGB(0.480, 0.920, 0.765)
+
+        case (.selectedCardTop, false, false): SRGB(0.925, 0.992, 0.958)
+        case (.selectedCardTop, false, true): SRGB(0.875, 0.975, 0.925)
+        case (.selectedCardTop, true, false): SRGB(0.098, 0.224, 0.188)
+        case (.selectedCardTop, true, true): SRGB(0.129, 0.290, 0.243)
+
+        case (.selectedCardBottom, false, false): SRGB(0.855, 0.968, 0.912)
+        case (.selectedCardBottom, false, true): SRGB(0.795, 0.940, 0.870)
+        case (.selectedCardBottom, true, false): SRGB(0.071, 0.169, 0.141)
+        case (.selectedCardBottom, true, true): SRGB(0.098, 0.231, 0.192)
+
+        // Warm Porcelain-Jade (Light) & Smoked Obsidian-Jade (Dark) Surfaces
+        case (.milky, false, false): SRGB(0.975, 0.998, 0.988)
+        case (.milky, false, true): SRGB(1.000, 1.000, 1.000)
+        case (.milky, true, false): SRGB(0.082, 0.149, 0.133)
+        case (.milky, true, true): SRGB(0.047, 0.090, 0.082)
+
+        case (.pearl, false, false): SRGB(0.915, 0.975, 0.952)
+        case (.pearl, false, true): SRGB(0.955, 0.985, 0.972)
+        case (.pearl, true, false): SRGB(0.063, 0.118, 0.106)
+        case (.pearl, true, true): SRGB(0.031, 0.063, 0.055)
+
+        case (.celadonMist, false, false): SRGB(0.865, 0.952, 0.918)
+        case (.celadonMist, false, true): SRGB(0.915, 0.965, 0.945)
+        case (.celadonMist, true, false): SRGB(0.043, 0.086, 0.078)
+        case (.celadonMist, true, true): SRGB(0.016, 0.039, 0.035)
+
+        case (.recessedWell, false, false): SRGB(0.840, 0.935, 0.898)
+        case (.recessedWell, false, true): SRGB(0.885, 0.945, 0.920)
+        case (.recessedWell, true, false): SRGB(0.031, 0.063, 0.055)
+        case (.recessedWell, true, true): SRGB(0.008, 0.020, 0.018)
+
+        case (.divider, false, false): SRGB(0.110, 0.460, 0.340)
+        case (.divider, false, true): SRGB(0.055, 0.355, 0.255)
+        case (.divider, true, false): SRGB(0.369, 0.788, 0.655)
+        case (.divider, true, true): SRGB(0.510, 0.894, 0.769)
+
+        case (.linkBlue, false, false): SRGB(0.085, 0.510, 0.925)
+        case (.linkBlue, false, true): SRGB(0.000, 0.345, 0.725)
+        case (.linkBlue, true, false): SRGB(0.435, 0.729, 1.000)
+        case (.linkBlue, true, true): SRGB(0.580, 0.824, 1.000)
+
+        case (.error, false, false): SRGB(0.796, 0.212, 0.165)
+        case (.error, false, true): SRGB(0.620, 0.098, 0.067)
+        case (.error, true, false): SRGB(0.957, 0.420, 0.376)
+        case (.error, true, true): SRGB(1.000, 0.565, 0.525)
+        }
+    }
+
+    private static func adaptive(_ token: AdaptiveToken) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let c = isDark ? dark : light
-            return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1.0)
+            let match = appearance.bestMatch(from: [
+                .accessibilityHighContrastDarkAqua,
+                .accessibilityHighContrastAqua,
+                .darkAqua,
+                .aqua,
+            ])
+            let isDark = (match == .darkAqua || match == .accessibilityHighContrastDarkAqua)
+            let isAppearanceHC = (match == .accessibilityHighContrastAqua || match == .accessibilityHighContrastDarkAqua)
+            let highContrast = isAppearanceHC || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            return resolvedSRGB(for: token, isDark: isDark, highContrast: highContrast).nsColor
         })
     }
 
-    // MARK: - Warm Ink & Text Hierarchy (WCAG AA+ on Both 青玉 Light & 玄墨 Dark)
+    // MARK: - Warm Ink & Text Hierarchy (WCAG AA+ on Both 青玉 Light & 玄墨 Dark, AAA under Increase Contrast)
     /// Primary headings & key content — Light `#1C2E2A` (~13.5:1), Dark `#EAF5F0` (~13.8:1).
-    public static let ink = adaptive(light: (0.110, 0.180, 0.165), dark: (0.918, 0.961, 0.941))
+    public static let ink = adaptive(.ink)
     /// Form labels, body copy & subtle controls — Light `#3A544F` (~7.8:1), Dark `#A8C6BC` (~7.6:1).
-    public static let secondaryInk = adaptive(light: (0.228, 0.329, 0.310), dark: (0.659, 0.776, 0.737))
+    public static let secondaryInk = adaptive(.secondaryInk)
     /// Subtitles, metadata, timestamps & counts — Light `#55706B` (~5.1:1), Dark `#82A499` (~5.3:1).
-    public static let muted = adaptive(light: (0.333, 0.439, 0.420), dark: (0.510, 0.643, 0.600))
+    public static let muted = adaptive(.muted)
 
     // MARK: - Luminous Cabochon Jade Gem (3D Prominent Controls)
     public static let gemTop = Color(red: 0.205, green: 0.775, blue: 0.505)
@@ -37,75 +193,145 @@ public enum JadePalette {
     // MARK: - Selected & Accent Jade Ink
     public static let jade = gemMid
     /// Refined celadon ink — Light `#176A4F` (~6.2:1), Dark `#72E3C0` (~9.5:1).
-    public static let deep = adaptive(light: (0.090, 0.416, 0.310), dark: (0.447, 0.890, 0.753))
-    public static let highlight = adaptive(light: (0.640, 0.945, 0.785), dark: (0.357, 0.847, 0.686))
+    public static let deep = adaptive(.deep)
+    public static let highlight = adaptive(.highlight)
 
     // MARK: - Soft Celadon Selection & Aura
-    public static let selectionTop = adaptive(light: (0.855, 0.985, 0.915), dark: (0.110, 0.278, 0.227))
-    public static let selectionBottom = adaptive(light: (0.595, 0.895, 0.745), dark: (0.075, 0.204, 0.169))
-    public static let selectionStroke = adaptive(light: (0.200, 0.710, 0.480), dark: (0.320, 0.790, 0.620))
-    public static let selectedCardTop = adaptive(light: (0.925, 0.992, 0.958), dark: (0.098, 0.224, 0.188))
-    public static let selectedCardBottom = adaptive(light: (0.855, 0.968, 0.912), dark: (0.071, 0.169, 0.141))
+    public static let selectionTop = adaptive(.selectionTop)
+    public static let selectionBottom = adaptive(.selectionBottom)
+    public static let selectionStroke = adaptive(.selectionStroke)
+    public static let selectedCardTop = adaptive(.selectedCardTop)
+    public static let selectedCardBottom = adaptive(.selectedCardBottom)
 
     // MARK: - Warm Porcelain-Jade (Light) & Smoked Obsidian-Jade (Dark) Surfaces
-    public static let milky = adaptive(light: (0.975, 0.998, 0.988), dark: (0.082, 0.149, 0.133))
-    public static let pearl = adaptive(light: (0.915, 0.975, 0.952), dark: (0.063, 0.118, 0.106))
-    public static let celadonMist = adaptive(light: (0.865, 0.952, 0.918), dark: (0.043, 0.086, 0.078))
-    public static let recessedWell = adaptive(light: (0.840, 0.935, 0.898), dark: (0.031, 0.063, 0.055))
-    public static let divider = adaptive(light: (0.110, 0.460, 0.340), dark: (0.369, 0.788, 0.655))
+    public static let milky = adaptive(.milky)
+    public static let pearl = adaptive(.pearl)
+    public static let celadonMist = adaptive(.celadonMist)
+    public static let recessedWell = adaptive(.recessedWell)
+    public static let divider = adaptive(.divider)
 
     // MARK: - Semantic Accents
     public static let starGold = Color(red: 0.965, green: 0.705, blue: 0.070)
-    public static let linkBlue = adaptive(light: (0.085, 0.510, 0.925), dark: (0.435, 0.729, 1.000))
+    public static let linkBlue = adaptive(.linkBlue)
+    public static let error = adaptive(.error)
     public static let zipTop = Color(red: 0.995, green: 0.835, blue: 0.365)
     public static let zipBottom = Color(red: 0.865, green: 0.495, blue: 0.055)
     public static let pdfRed = Color(red: 0.925, green: 0.255, blue: 0.175)
 }
 
-/// Comfortable desktop typography scale backed by macOS native system fonts
-/// (PingFang SC for Simplified Chinese, SF Pro for Latin/digits, SF Mono for code).
-/// Dynamically honors user `InterfaceFontScale`, `CodeFontScale`, and `.fontDesign(...)`.
-public enum JadeTypography {
-    private struct ScaleState: Sendable {
-        var uiScale: CGFloat = 1.0
-        var codeScale: CGFloat = 1.0
+/// Canonical spacing grid (`4 / 8 / 12 / 16 / 24 / 32 pt`) in the `Jade*` namespace.
+public enum JadeSpacing {
+    public static let xxs: CGFloat = 4
+    public static let xs: CGFloat = 8
+    public static let sm: CGFloat = 12
+    public static let md: CGFloat = 16
+    public static let lg: CGFloat = 24
+    public static let xl: CGFloat = 32
+}
+
+/// Canonical continuous corner radii (`8 / 12 / 16 / 24 pt`, ADR-003) in the `Jade*` namespace.
+public enum JadeRadius {
+    public static let xs: CGFloat = 8
+    public static let sm: CGFloat = 12
+    public static let md: CGFloat = 16
+    public static let lg: CGFloat = 24
+}
+
+/// Pure, `Sendable` SwiftUI `@Environment`-driven typography scale (`EnvironmentValues.jadeTypography`).
+/// Eliminates global lock reads inside SwiftUI views and triggers automatic view invalidation when
+/// `InterfaceFontScale` or `CodeFontScale` changes.
+public struct JadeTypographyScale: Sendable, Equatable {
+    public static let minScale: CGFloat = 0.82
+    public static let maxScale: CGFloat = 1.35
+
+    public var uiScale: CGFloat
+    public var codeScale: CGFloat
+
+    public init(uiScale: Double = 1.0, codeScale: Double = 1.0) {
+        self.uiScale = min(Self.maxScale, max(Self.minScale, CGFloat(uiScale)))
+        self.codeScale = min(Self.maxScale, max(Self.minScale, CGFloat(codeScale)))
     }
 
-    private static let scaleLock = OSAllocatedUnfairLock(initialState: ScaleState())
+    public init(preferences: AppearancePreferences) {
+        self.init(
+            uiScale: preferences.fontScale.multiplier,
+            codeScale: preferences.codeFontScale.multiplier
+        )
+    }
+
+    public static let standard = JadeTypographyScale()
+
+    public var brandTitle: Font { .system(size: 23 * uiScale, weight: .semibold) }
+    public var brandSubtitle: Font { .system(size: 13.5 * uiScale, weight: .medium) }
+    public var panelTitle: Font { .system(size: 21 * uiScale, weight: .semibold) }
+    public var sectionHeader: Font { .system(size: 17 * uiScale, weight: .semibold) }
+    public var navItem: Font { .system(size: 16.5 * uiScale, weight: .regular) }
+    public var navItemSelected: Font { .system(size: 16.5 * uiScale, weight: .semibold) }
+    public var cardTitle: Font { .system(size: 16.5 * uiScale, weight: .medium) }
+    public var cardTitleProminent: Font { .system(size: 18.5 * uiScale, weight: .semibold) }
+    public var body: Font { .system(size: 16.5 * uiScale, weight: .regular) }
+    public var label: Font { .system(size: 15.5 * uiScale, weight: .regular) }
+    public var control: Font { .system(size: 15.5 * uiScale, weight: .medium) }
+    public var controlCompact: Font { .system(size: 14.5 * uiScale, weight: .medium) }
+    public var caption: Font { .system(size: 14 * uiScale, weight: .regular) }
+    public var captionMedium: Font { .system(size: 14 * uiScale, weight: .medium) }
+    public var micro: Font { .system(size: 13 * uiScale, weight: .medium) }
+    /// Compact `12 pt` caption tuned for dense Weave Island notch compartments (`WEAVE_ISLAND_SPEC.md`).
+    public var islandCaption: Font { .system(size: 12 * uiScale, weight: .regular) }
+    /// Compact `11 pt` label tuned for physical notch wings and floating micro-badges (`WEAVE_ISLAND_SPEC.md`).
+    public var islandCompact: Font { .system(size: 11 * uiScale, weight: .medium) }
+    public var islandCompactDigits: Font { .system(size: 11 * uiScale, weight: .medium).monospacedDigit() }
+    public var code: Font { .system(size: 15.5 * codeScale, weight: .regular, design: .monospaced) }
+
+    /// Resolves effective point sizes for verification & layout math.
+    public func pointSize(base: CGFloat, isCode: Bool = false) -> CGFloat {
+        base * (isCode ? codeScale : uiScale)
+    }
+}
+
+/// Comfortable desktop typography scale backed by macOS native system fonts
+/// (PingFang SC for Simplified Chinese, SF Pro for Latin/digits, SF Mono for code).
+/// Prefer `@Environment(\.jadeTypography)` inside SwiftUI views for automatic invalidation;
+/// static accessors remain synchronized with `JadeAppearanceRuntime` for AppKit / non-View call sites.
+public enum JadeTypography {
+    private static let scaleLock = OSAllocatedUnfairLock(initialState: JadeTypographyScale.standard)
 
     public static func configureScales(uiScale: Double, codeScale: Double) {
-        let clampedUI = CGFloat(min(1.35, max(0.82, uiScale)))
-        let clampedCode = CGFloat(min(1.35, max(0.82, codeScale)))
-        scaleLock.withLock { state in
-            state.uiScale = clampedUI
-            state.codeScale = clampedCode
-        }
+        let updated = JadeTypographyScale(uiScale: uiScale, codeScale: codeScale)
+        scaleLock.withLock { $0 = updated }
+    }
+
+    public static var currentScale: JadeTypographyScale {
+        scaleLock.withLock { $0 }
     }
 
     public static var currentUIScale: CGFloat {
-        scaleLock.withLock(\.uiScale)
+        currentScale.uiScale
     }
 
     public static var currentCodeScale: CGFloat {
-        scaleLock.withLock(\.codeScale)
+        currentScale.codeScale
     }
 
-    public static var brandTitle: Font { .system(size: 23 * currentUIScale, weight: .semibold) }
-    public static var brandSubtitle: Font { .system(size: 13.5 * currentUIScale, weight: .medium) }
-    public static var panelTitle: Font { .system(size: 21 * currentUIScale, weight: .semibold) }
-    public static var sectionHeader: Font { .system(size: 17 * currentUIScale, weight: .semibold) }
-    public static var navItem: Font { .system(size: 16.5 * currentUIScale, weight: .regular) }
-    public static var navItemSelected: Font { .system(size: 16.5 * currentUIScale, weight: .semibold) }
-    public static var cardTitle: Font { .system(size: 16.5 * currentUIScale, weight: .medium) }
-    public static var cardTitleProminent: Font { .system(size: 18.5 * currentUIScale, weight: .semibold) }
-    public static var body: Font { .system(size: 16.5 * currentUIScale, weight: .regular) }
-    public static var label: Font { .system(size: 15.5 * currentUIScale, weight: .regular) }
-    public static var control: Font { .system(size: 15.5 * currentUIScale, weight: .medium) }
-    public static var controlCompact: Font { .system(size: 14.5 * currentUIScale, weight: .medium) }
-    public static var caption: Font { .system(size: 14 * currentUIScale, weight: .regular) }
-    public static var captionMedium: Font { .system(size: 14 * currentUIScale, weight: .medium) }
-    public static var micro: Font { .system(size: 13 * currentUIScale, weight: .medium) }
-    public static var code: Font { .system(size: 15.5 * currentCodeScale, weight: .regular, design: .monospaced) }
+    public static var brandTitle: Font { currentScale.brandTitle }
+    public static var brandSubtitle: Font { currentScale.brandSubtitle }
+    public static var panelTitle: Font { currentScale.panelTitle }
+    public static var sectionHeader: Font { currentScale.sectionHeader }
+    public static var navItem: Font { currentScale.navItem }
+    public static var navItemSelected: Font { currentScale.navItemSelected }
+    public static var cardTitle: Font { currentScale.cardTitle }
+    public static var cardTitleProminent: Font { currentScale.cardTitleProminent }
+    public static var body: Font { currentScale.body }
+    public static var label: Font { currentScale.label }
+    public static var control: Font { currentScale.control }
+    public static var controlCompact: Font { currentScale.controlCompact }
+    public static var caption: Font { currentScale.caption }
+    public static var captionMedium: Font { currentScale.captionMedium }
+    public static var micro: Font { currentScale.micro }
+    public static var islandCaption: Font { currentScale.islandCaption }
+    public static var islandCompact: Font { currentScale.islandCompact }
+    public static var islandCompactDigits: Font { currentScale.islandCompactDigits }
+    public static var code: Font { currentScale.code }
 }
 
 /// Interruptible motion curves that automatically collapse under Reduce Motion or user `MotionRhythm`.
@@ -270,9 +496,24 @@ public final class JadeAppearanceRuntime {
     }
 }
 
+private struct JadeTypographyScaleOverrideKey: EnvironmentKey {
+    static let defaultValue: JadeTypographyScale? = nil
+}
+
 extension EnvironmentValues {
     @Entry public var jadeForceOpaqueFallback = false
     @Entry public var jadeAppearance: AppearancePreferences = .defaults
+
+    /// `@Environment`-driven `JadeTypographyScale`. Automatically derives from `jadeAppearance`
+    /// unless explicitly overridden via `.environment(\.jadeTypography, ...)`.
+    public var jadeTypography: JadeTypographyScale {
+        get {
+            self[JadeTypographyScaleOverrideKey.self] ?? JadeTypographyScale(preferences: jadeAppearance)
+        }
+        set {
+            self[JadeTypographyScaleOverrideKey.self] = newValue
+        }
+    }
 }
 
 /// Renders the user-selected window backdrop (`山水意境` / `竹影留白` / `青瓷釉面` / `纯净渐变`)
@@ -420,7 +661,8 @@ public struct JadeBrandMark: View {
     }
 }
 
-/// Bridges legacy `WeaveSystemIcon` identifiers onto the 209-icon Liquid-Glass Jade system.
+#if DEBUG || WEAVE_DEV_UI
+/// Bridges legacy `WeaveSystemIcon` identifiers onto the 212-icon Liquid-Glass Jade system (Debug/Gallery compatibility only).
 extension WeaveSystemIcon {
     var jadeIcon: JadeIconName {
         switch self {
@@ -457,4 +699,5 @@ extension WeaveSystemIcon {
         }
     }
 }
+#endif
 

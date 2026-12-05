@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import AppKit
 import SwiftUI
 #if canImport(WeavePluginKit)
@@ -197,3 +198,4 @@ private struct LocalShortcutListener: NSViewRepresentable {
         }
     }
 }
+#endif

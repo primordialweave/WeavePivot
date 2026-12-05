@@ -4,6 +4,7 @@ import SwiftUI
 import WeavePluginKit
 #endif
 
+#if DEBUG || WEAVE_DEV_UI
 /// Platform side of the colour tokens.
 extension WeaveColorToken {
     /// The fixed colour for one appearance and contrast setting.
@@ -38,6 +39,7 @@ extension WeaveColorToken {
         return resolved.fill.nsColor(appearance, contrast: contrast)
     }
 }
+#endif
 
 extension WeaveRGBA {
     public var swiftUIColor: Color {

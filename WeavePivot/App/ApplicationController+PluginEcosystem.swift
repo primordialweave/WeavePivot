@@ -726,8 +726,12 @@ extension ApplicationController {
                 )
             case .haptic:
                 if !automated {
-                    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                    SystemHapticsPerformer().perform(.confirmation, reduceMotion: reduceMotion)
+                    let style = currentUserSettings.general.hapticFeedbackStyle
+                    if style != .off {
+                        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                        SystemHapticsPerformer().perform(.confirmation, style: style, reduceMotion: reduceMotion)
+                    }
+                    playFeedbackSoundIfEnabled("Tink")
                 }
             }
         }

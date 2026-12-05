@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import SwiftUI
 
 struct GalleryOverlaysView: View {
@@ -324,3 +325,4 @@ private struct GallerySystemExample: View {
         }
     }
 }
+#endif

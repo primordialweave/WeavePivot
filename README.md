@@ -6,21 +6,21 @@
 
 ---
 
-## 当前工程状态（2026-11-29）
+## 当前工程状态（2026-12-05 · Phase 0–6 架构收官）
 
-- **架构与功能落地（M0–M8 全量编码完成）**：
-  - **微内核 + 5 大物理隔离插件**：`WeavePluginKit`、`WeaveKernel`（`StageHosts` / `Registry` / `Security` / `Shortcuts` / `Storage` SQLite FTS5 v2 + POSIX `O_NOFOLLOW` Blob 池 / `FlowEngine`）、`WeaveServices` 与 `DeskPlugin` / `ClipboardPlugin` / `CapturePlugin` / `FlowPlugin` / `ArchiveConvertPlugin`。
-  - **剪贴板与织岛「金纬（Weave Weft）」24/24 全量实现**：含 ADR-021 流光金线低功耗护栏、悬带物理摆动与同心织结分界、RTF/HTML 双轨保真与纯文本切换、端侧 Vision OCR 搜图内字、12 种离线文本变换、顺序粘贴队列（`⌃⇧V`）、多窗「青玉贴屏」、智能动态分组/标签/别名、敏感正则拦截与零轮询系统截图监听（详见 [CLIPBOARD_ROADMAP_TRACKER.md](docs/product/CLIPBOARD_ROADMAP_TRACKER.md)）。
-  - **Brand V3 视觉与青玉设计系统**：品牌主标升级为 **Brand V3 四方宋瓷青玉云结 × 暖香槟金（`#DFBE7A`）菱枢**，默认 AppIcon 采用 **浅瓷青玉（Light Porcelain）**，菜单栏采用无 `<mask>` 纯闭合 `20×18 pt` C4 矢量 SVG；内置 **122 枚代码驱动动态玉器图标** 与「设置 → 设计系统 → 组件」全量交互图鉴。
-  - **权威规格与设计库**：全中文规格与决策已演进至 **ADR-001～021**；`design/` 已统一收敛为 Brand V3 规范化目录与单一 SHA-256 台账（[design/README.md](design/README.md) · [design/assets/manifest.csv](design/assets/manifest.csv) · [模块化原型库](design/prototypes/README.md)）。
-- **最新自动化验证基线（2026-11-29，Mac16,8 Apple M4 Pro · macOS `27.2.1` · Xcode `27.2`）**：
-  - **非托管单元测试**：`xcodebuild test` **213 / 213 通过**（0 失败，0 Swift 编译警告）。
-  - **原生自检冒烟**：Debug `WeavePivot --smoke` **56 / 56 通过**（空闲第 3 次采样 CPU `0.0237%`）。
-  - **Universal Release 构建**：`arm64 + x86_64`（`minos 26.0`）`BUILD SUCCEEDED`（0 警告），`codesign --verify --deep --strict` 通过（Hardened Runtime，无调试权限残留）。
-- **诚实边界与未闭环项（Not Run / 收口中）**：
-  - 2026-11-28 实机手工回归已记录待修项与部分验证项（[剪贴板实机报告](docs/testing/reports/2026-11-28/clipboard-manual/REPORT.md) 5/26 完整通过、9 项待修、11 项部分验证；[织岛验收报告](docs/testing/reports/2026-11-28/island-manual/REPORT.md)），正持续迭代修复。
-  - `DOCK-01`（窗口预览辅助）仍按 Conditional 门禁保持未接入；`EXT-01`（外部扩展宿主桥）归属 V1.x。
-  - 真实 **Developer ID 签名与 Apple 公证**、**人工 VoiceOver 朗读**、**Instruments 完整剖析** 以及 **Intel / macOS 26.0 实机矩阵验证** 当前为 **未执行（Not Run）**。
+- **架构与功能落地（M0–M8 + 专项演进 + Phase 0–6 全栈硬化完成）**：
+  - **五模块编译期 DAG 微内核 + 8 大物理隔离内置插件 + 双引擎安全扩展底座**：`Package.swift` 固化 `WeavePluginKit → WeaveKernelCore → WeaveServices → WeaveFlowEngine` 与 `WeaveDesignSystem → WeavePluginKit` 单向无环边界；内置 `DeskPlugin` / `ClipboardPlugin` / `CapturePlugin` / `FlowPlugin` / `ArchiveConvertPlugin` / `QuickNotePlugin` / `CalendarPlugin` / `MediaControlPlugin`（`BKD-03 = 0` 零跨插件耦合），配套独立 App Sandbox 子进程 `WeaveJSCWorker`、`ExtensionKit` 双向 JSON-Data XPC、受控 `PluginNetworkGateway`（连接前 DNS IP 钉扎防重绑定 + Keychain `{{secret:...}}` 注入）与 Ed25519 离线签名插件目录。
+  - **剪贴板与织岛「金纬（Weave Weft）」39/39 + 八雅器物全量实现**：涵盖自定义收藏板（SQLite `v5` schema）、动态片段模板、防回环自动化规则、粘贴栈 2.0、`.weaveclip` `AES-256-GCM` 离线加密备份、`⌥⇧V` 光标轻浮窗、端侧离线自然语言检索，以及含多文件「玉别书函（`folioSlipcase`）」在内的 8 种宋韵器物形态（详见 [CLIPBOARD_ROADMAP_TRACKER.md](docs/product/CLIPBOARD_ROADMAP_TRACKER.md)）。
+  - **Brand V3 视觉、单一 `Jade*` 真源与 Release 体积瘦身**：`JadePalette` 内置浅/深 × 标准/增强对比度四象限 WCAG AAA 色值解析，配套 **212 枚代码驱动动态玉器图标**；18 份开发图鉴/样板与遗留 `Weave*` 桥接经 `#if DEBUG || WEAVE_DEV_UI` 隔离，Universal Release 主二进制净减 **`11.22 MiB`（`-10.38%`，降至 `96.87 MiB`）**。
+  - **权威规格、治理档案与设计库**：全中文决策已演进至 **ADR-001～027**（[DECISIONS.md](docs/decisions/DECISIONS.md)），配套完整架构治理档案库（[docs/architecture/00-architecture-overview.md](docs/architecture/00-architecture-overview.md)）与 Brand V3 资产台账（[design/README.md](design/README.md)）。
+- **最新自动化验证基线（2026-12-05，Mac16,8 Apple M4 Pro · macOS `27.2.1` · Xcode `27.2`）**：
+  - **全栈工程门禁**：`python3 scripts/check-engineering-standards.py` **32 条规则 `0` 违规**；`swift build` & `swift build -c release` **5 模块 DAG `0` 警告**。
+  - **单元测试**：`xcodebuild test` **32 个套件、`469 / 469` 通过**（0 失败，0 Swift 编译警告，含 TSan 并发验证、`v1 → v5` 迁移兼容与 `1,250` 条 FTS5 压测）。
+  - **原生自检冒烟**：Debug `WeavePivot --smoke` **`74 / 74` 通过**（空闲第 3 次采样 CPU `< 0.05%`）。
+  - **Universal Release 构建验签**：`arm64 + x86_64`（`minos 26.0`）`BUILD SUCCEEDED`（主程序与 `WeaveJSCWorker` 均启用 Hardened Runtime、`WeaveJSCWorker` 启用 App Sandbox、无调试权限残留，`codesign --verify --deep --strict` 通过）。
+- **诚实边界与未闭环项（Not Run / 待维护者实机收尾）**：
+  - `DOCK-01`（窗口预览辅助）仍按 Conditional 门禁保持未接入；`EXT-01` 外部社区扩展生态归属 V1.x。
+  - 真实 **Developer ID 签名与 Apple 公证装订**、开启系统级增加对比度/降低透明度/减少动态效果与 **人工 VoiceOver 朗读走查**、**Instruments GUI 长稳剖析** 以及 **Intel / macOS 26.0 物理真机矩阵验证** 当前为 **未执行（Not Run）**。
 
 ---
 
@@ -39,7 +39,7 @@
 
 | 领域分类 | 核心权威文档 |
 |---|---|
-| **治理与决策** | [决策记录 ADR-001～021（DECISIONS.md）](docs/decisions/DECISIONS.md) · [AI 协作研发契约（AGENTS.md）](AGENTS.md) · [工程交接与踩坑台账（HANDOFF.MD）](HANDOFF.MD) |
+| **治理与决策** | [决策记录 ADR-001～027（DECISIONS.md）](docs/decisions/DECISIONS.md) · [架构治理与演进总览（docs/architecture/）](docs/architecture/00-architecture-overview.md) · [AI 协作研发契约（AGENTS.md）](AGENTS.md) · [工程交接与踩坑台账（HANDOFF.MD）](HANDOFF.MD) |
 | **产品定义与追踪** | [产品愿景与战略（PRODUCT_VISION.md）](docs/product/PRODUCT_VISION.md) · [功能矩阵与路线图（FEATURE_MATRIX.md）](docs/product/FEATURE_MATRIX.md) · [产品需求规格说明书（PRD.md）](docs/product/PRD.md) · [竞品对标基准（COMPETITIVE_BENCHMARK.md）](docs/product/COMPETITIVE_BENCHMARK.md) · [剪贴板与金纬 24 项追踪台账（CLIPBOARD_ROADMAP_TRACKER.md）](docs/product/CLIPBOARD_ROADMAP_TRACKER.md) |
 | **设计与交互规范** | [设计系统与液态青玉规范（DESIGN_SYSTEM.md）](docs/design/DESIGN_SYSTEM.md) · [青玉界面开发强制标准（JADE_UI_STANDARD.md）](docs/design/JADE_UI_STANDARD.md) · [东方美学与中国特色专有名词辞典（EASTERN_TERMINOLOGY.md）](docs/design/EASTERN_TERMINOLOGY.md) · [全局交互规范（INTERACTION_SPEC.md）](docs/design/INTERACTION_SPEC.md) · [织岛专项规格（WEAVE_ISLAND_SPEC.md）](docs/design/WEAVE_ISLAND_SPEC.md) · [金纬悬带交互方案（WEAVE_WEFT_INTERACTION_SPEC.md）](docs/design/WEAVE_WEFT_INTERACTION_SPEC.md) · [青玉组件扩展提案（COMPONENT_EXPANSION_PROPOSAL.md）](docs/design/COMPONENT_EXPANSION_PROPOSAL.md) · [视觉资产规范（ASSET_GUIDELINES.md）](docs/design/ASSET_GUIDELINES.md) · [视觉资产与原型总清单（ASSET_INVENTORY.md）](docs/design/ASSET_INVENTORY.md) |
 | **设计资产与原型** | [Brand V3 资产库总览（design/README.md）](design/README.md) · [资产 SHA-256 清单（manifest.csv）](design/assets/manifest.csv) · [模块化高保真原型导览（design/prototypes/README.md）](design/prototypes/README.md) · [交互式原型工作台（index.html）](design/prototypes/index.html) |
@@ -53,11 +53,14 @@
 > 环境要求：macOS 26.0+（或具备 macOS 26+ SDK 的 Xcode，建议开启 Swift 6 并发检查）。
 
 ```bash
-# 1. 运行全量非托管单元测试（213 项）
+# 0. 运行 32 条全栈工程规范门禁与五模块编译期 DAG 校验
+python3 scripts/check-engineering-standards.py && swift build
+
+# 1. 运行全量单元测试（32 个套件 / 469 项）
 xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug \
   -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/DerivedData test
 
-# 2. 运行 Debug 原生冒烟自检（56 项）
+# 2. 运行 Debug 原生冒烟自检（74 项）
 .build/DerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot --smoke
 
 # 3. 执行自动化门禁套件（ADR-007 基线核对 + 构建 + 单测 + 签名检查 + 3 轮冒烟 + 负向对照）

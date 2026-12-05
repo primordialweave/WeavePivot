@@ -155,6 +155,13 @@ extension ApplicationController {
         _ = pluginSettingsRevision
         let userSettings = currentUserSettings
         switch (pluginID, field.id) {
+        case (DeskPlugin.pluginID, "deskCopyExternalFilesOnImport"):
+            return .bool(userSettings.deskCopyExternalFilesOnImport)
+        case (DeskPlugin.pluginID, "deskUnpinnedCleanupReminderDays"):
+            if let days = userSettings.deskUnpinnedCleanupReminderDays {
+                return .string("\(days)")
+            }
+            return .string("off")
         case (CapturePlugin.pluginID, "captureAutoHangToWeft"):
             return .bool(userSettings.captureAutoHangToWeft)
         case (CapturePlugin.pluginID, "capturePostSelectionMode"):
@@ -197,6 +204,29 @@ extension ApplicationController {
             return
         }
         switch (pluginID, field.id) {
+        case (DeskPlugin.pluginID, "deskCopyExternalFilesOnImport"):
+            if let flag = value.boolValue {
+                try? pluginSettingsStore.setValue(value, forKey: field.id, pluginID: pluginID)
+                pluginSettingsRevision &+= 1
+                var updated = settingsStore.current.userSettings
+                updated.deskCopyExternalFilesOnImport = flag
+                updateClipboardSettings(updated)
+                Task { [weak self] in
+                    await self?.pluginRegistry.notifySettingChanged(
+                        pluginID: DeskPlugin.pluginID,
+                        key: field.id,
+                        value: value
+                    )
+                }
+            }
+        case (DeskPlugin.pluginID, "deskUnpinnedCleanupReminderDays"):
+            if let raw = value.stringValue {
+                try? pluginSettingsStore.setValue(value, forKey: field.id, pluginID: pluginID)
+                pluginSettingsRevision &+= 1
+                var updated = settingsStore.current.userSettings
+                updated.deskUnpinnedCleanupReminderDays = Int(raw)
+                updateClipboardSettings(updated)
+            }
         case (CapturePlugin.pluginID, "captureAutoHangToWeft"):
             if let flag = value.boolValue {
                 var updated = settingsStore.current.userSettings
@@ -266,7 +296,8 @@ extension ApplicationController {
         captureCoordinator.magnifierEnabled = pluginSettingsStore.value(forKey: "captureMagnifierEnabled", pluginID: pid)?.boolValue ?? true
         captureCoordinator.delaySeconds = Int(pluginSettingsStore.value(forKey: "captureDelaySeconds", pluginID: pid)?.stringValue ?? "3") ?? 3
         captureCoordinator.quickAccessAutoDismissSeconds = Int(pluginSettingsStore.value(forKey: "captureQuickAccessAutoDismiss", pluginID: pid)?.stringValue ?? "0") ?? 0
-        captureCoordinator.shutterSoundEnabled = pluginSettingsStore.value(forKey: "captureShutterSoundEnabled", pluginID: pid)?.boolValue ?? true
+        let pluginShutterSound = pluginSettingsStore.value(forKey: "captureShutterSoundEnabled", pluginID: pid)?.boolValue ?? true
+        captureCoordinator.shutterSoundEnabled = pluginShutterSound && currentUserSettings.general.soundEffectsEnabled
         captureCoordinator.filenameTemplate = pluginSettingsStore.value(forKey: "captureFilenameTemplate", pluginID: pid)?.stringValue
             ?? CaptureFilenameFormatter.defaultTemplate
 
@@ -375,6 +406,8 @@ extension ApplicationController {
         weftHost.applySettings(effective)
         quickMenuHost.setPinboards(effective.clipboardPinboards)
         syncAppearanceRuntime()
+        syncGeneralRuntime()
+        syncCaptureOutputOptions()
         syncScreenshotWatcher(enabled: effective.watchSystemScreenshotsEnabled)
         var clipboardEffective = effective
         if automated {
@@ -435,6 +468,239 @@ extension ApplicationController {
         next.weftHoverZoomEnabled = UserSettings.defaults.weftHoverZoomEnabled
         next.weftSize = UserSettings.defaults.weftSize
         updateClipboardSettings(next)
+    }
+
+    // MARK: - General Application Preferences, Launch-at-Login, Storage & Portable Backup (`ADR-027`)
+
+    func updateGeneralPreferences(_ transform: (inout GeneralPreferences) -> Void) {
+        var next = currentUserSettings
+        transform(&next.general)
+        updateClipboardSettings(next)
+    }
+
+    func resolvedPreferredHubTab() -> ShellHubSidebarTab {
+        let candidate: ShellHubSidebarTab = switch currentUserSettings.general.defaultHubTab {
+        case .desk:
+            .desk
+        case .clipboard:
+            .clipboard
+        case .flow:
+            .flow
+        case .rememberLast:
+            ShellHubSidebarTab(rawValue: settingsStore.current.lastActiveHubTabRawValue) ?? .desk
+        }
+        switch candidate {
+        case .desk:
+            return .desk
+        case .clipboard:
+            return isPluginEnabled(ClipboardPlugin.pluginID) ? .clipboard : .desk
+        case .flow:
+            return isPluginEnabled(FlowPlugin.pluginID) ? .flow : .desk
+        case .captures:
+            return isPluginEnabled(CapturePlugin.pluginID) ? .captures : .desk
+        case .toolbox:
+            return isPluginEnabled(ArchiveConvertPlugin.pluginID) ? .toolbox : .desk
+        case .settings:
+            return .desk
+        }
+    }
+
+    func openHubAtPreferredTab() {
+        if !state.hubOpen {
+            selectedDynamicPluginTabID = nil
+            selectedHubTab = resolvedPreferredHubTab()
+        }
+        apply(.openHub)
+    }
+
+    func syncGeneralRuntime() {
+        let general = currentUserSettings.general
+        windows.applyGeneralWindowPreferences(general)
+        guard !automated else { return }
+        let desiredPolicy: NSApplication.ActivationPolicy =
+            general.appPresenceMode == .dockAndMenuBar ? .regular : .accessory
+        if NSApp?.activationPolicy() != desiredPolicy {
+            let hubWasVisible = windows.hub?.isVisible == true
+            let settingsWasVisible = windows.settings?.isVisible == true
+            _ = NSApp?.setActivationPolicy(desiredPolicy)
+            if settingsWasVisible {
+                windows.settings?.orderFrontRegardless()
+            }
+            if hubWasVisible {
+                windows.hub?.orderFrontRegardless()
+            }
+        }
+    }
+
+    func refreshLaunchAtLoginState() {
+        let liveState = launchAtLoginController.currentState()
+        launchAtLoginState = liveState
+        let effectiveEnabled = liveState.isEffectivelyEnabled
+        if !automated && currentUserSettings.general.launchAtLoginEnabled != effectiveEnabled {
+            var synced = currentUserSettings
+            synced.general.launchAtLoginEnabled = effectiveEnabled
+            _ = try? settingsStore.update { prefs in
+                prefs.userSettings.general.launchAtLoginEnabled = effectiveEnabled
+            }
+            currentUserSettings = synced
+        }
+    }
+
+    @discardableResult
+    func setLaunchAtLoginEnabled(_ enabled: Bool) -> Bool {
+        do {
+            let newState = try launchAtLoginController.setEnabled(enabled)
+            launchAtLoginState = newState
+            updateGeneralPreferences { general in
+                general.launchAtLoginEnabled = newState.isEffectivelyEnabled
+            }
+            return true
+        } catch {
+            let redacted = LogRedactor.redact(String(describing: error))
+            Logger(subsystem: "com.willxue.pw.weavepivot", category: "GeneralSettings")
+                .error("Launch-at-login update failed: \(redacted, privacy: .public)")
+            refreshLaunchAtLoginState()
+            if !automated {
+                JadeToastPresenter.shared.show(text("settings.general.launchAtLogin.failed"), tone: .error)
+            }
+            return false
+        }
+    }
+
+    func openSystemLoginItemsSettings() {
+        launchAtLoginController.openSystemLoginItemsSettings()
+    }
+
+    func playFeedbackSoundIfEnabled(_ soundName: String) {
+        guard !automated, currentUserSettings.general.soundEffectsEnabled, NSApp != nil else { return }
+        NSSound(named: NSSound.Name(soundName))?.play()
+    }
+
+    func refreshManagedStorageUsageAsync() async {
+        let clipboardRepo = clipboardStore.repository
+        let deskRepo = deskStore.repository
+        let clipboardBytes = (try? await clipboardRepo.blobStore.totalManagedBytes()) ?? 0
+        let deskBytes: Int64
+        if ObjectIdentifier(clipboardRepo.blobStore) == ObjectIdentifier(deskRepo.blobStore) {
+            deskBytes = 0
+        } else {
+            deskBytes = (try? await deskRepo.blobStore.totalManagedBytes()) ?? 0
+        }
+        managedStorageBytes = max(0, clipboardBytes + deskBytes)
+    }
+
+    @discardableResult
+    func reconcileAllManagedStorageOrphans() async -> Int {
+        let clipboardRemoved = (try? await clipboardStore.repository.reconcileOrphanedBlobs()) ?? 0
+        let deskRemoved: Int
+        if ObjectIdentifier(clipboardStore.repository) == ObjectIdentifier(deskStore.repository) {
+            deskRemoved = 0
+        } else {
+            deskRemoved = (try? await deskStore.repository.reconcileOrphanedBlobs()) ?? 0
+        }
+        if !automated {
+            clipboardStore.quickLookController.cleanUpStagedFiles()
+            try? await DeskDragProviderFactory.clearStagedFiles()
+            try? await ClipboardDragProviderFactory.clearStagedFiles()
+        }
+        await refreshManagedStorageUsageAsync()
+        playFeedbackSoundIfEnabled("Tink")
+        return clipboardRemoved + deskRemoved
+    }
+
+    func exportPortablePreferencesData() throws -> Data {
+        let bundle = settingsStore.current.makePortableBundle()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(bundle)
+    }
+
+    func exportPortablePreferences(to url: URL) throws {
+        let data = try exportPortablePreferencesData()
+        try data.write(to: url, options: [.atomic])
+    }
+
+    func importPortablePreferencesData(_ data: Data) async throws {
+        let decoder = JSONDecoder()
+        let bundle = try decoder.decode(PortablePreferencesBundle.self, from: data)
+        guard bundle.schemaVersion <= PortablePreferencesBundle.currentSchemaVersion else {
+            throw CocoaError(.coderReadCorrupt)
+        }
+        let keepLaunchAtLogin = launchAtLoginController.currentState().isEffectivelyEnabled
+        let updatedPrefs = try settingsStore.update { prefs in
+            prefs.applyPortableBundle(bundle, preserveLaunchAtLogin: keepLaunchAtLogin)
+        }
+        disabledPluginIDs = updatedPrefs.disabledPluginIDs
+        pinnedMenuBarPluginIDs = updatedPrefs.pinnedMenuBarPluginIDs
+        activeWorkspaceProfile = updatedPrefs.activeProfile
+        customWorkspaceProfiles = updatedPrefs.customWorkspaceProfiles
+        activeCustomProfileID = updatedPrefs.activeCustomProfileID
+        let importedMaterial = JadeMaterial(rawValue: updatedPrefs.accentMaterialRawValue) ?? .imperialEmerald
+        setAccentMaterial(importedMaterial)
+        clipboardStore.applyPersistedViewPreferences(
+            viewMode: DeskViewMode(rawValue: updatedPrefs.clipboardViewModeRawValue) ?? .list,
+            isSortReversed: updatedPrefs.clipboardSortReversed
+        )
+        deskStore.applyPersistedViewPreferences(
+            viewMode: DeskViewMode(rawValue: updatedPrefs.deskViewModeRawValue) ?? .list,
+            isSortReversed: updatedPrefs.deskSortReversed
+        )
+        flowWorkspaceMode = FlowWorkspaceMode(rawValue: updatedPrefs.flowWorkspaceModeRawValue) ?? .studio
+        if updatedPrefs.language != state.language {
+            apply(.chooseLanguage(updatedPrefs.language))
+        }
+        updateClipboardSettings(updatedPrefs.userSettings)
+        islandHost.resetShortcutsToDefaults()
+        if !updatedPrefs.shortcutBindings.isEmpty {
+            islandHost.applyCustomShortcutBindings(updatedPrefs.shortcutBindings)
+        }
+        await reconcilePluginIntent()
+    }
+
+    func importPortablePreferences(from url: URL) async throws {
+        let data = try Data(contentsOf: url)
+        try await importPortablePreferencesData(data)
+    }
+
+    func resetGeneralAndWorkspacePreferencesToDefaults() async {
+        if launchAtLoginState.isEffectivelyEnabled {
+            _ = try? launchAtLoginController.setEnabled(false)
+        }
+        launchAtLoginState = launchAtLoginController.currentState()
+        let updatedPrefs = try? settingsStore.update { prefs in
+            prefs.language = .system
+            prefs.accentMaterialRawValue = JadeMaterial.imperialEmerald.rawValue
+            prefs.userSettings.general = .defaults
+            prefs.userSettings.appearance = .defaults
+            prefs.userSettings.applyIslandPreferences(.defaults)
+            prefs.userSettings.weftHoverZoomEnabled = UserSettings.defaults.weftHoverZoomEnabled
+            prefs.userSettings.weftSize = UserSettings.defaults.weftSize
+            prefs.userSettings.clipboardManagedBlobSoftLimitBytes = UserSettings.defaultManagedBlobSoftLimitBytes
+            prefs.clearAllShortcutBindings()
+            prefs.activeProfile = nil
+            prefs.activeCustomProfileID = nil
+            prefs.islandPreferencesBeforeProfileOverride = nil
+            prefs.lastActiveHubTabRawValue = "desk"
+        }
+        activeWorkspaceProfile = nil
+        activeCustomProfileID = nil
+        setAccentMaterial(.imperialEmerald)
+        islandHost.resetShortcutsToDefaults()
+        if state.language != .system {
+            apply(.chooseLanguage(.system))
+        }
+        if let settings = updatedPrefs?.userSettings {
+            updateClipboardSettings(settings)
+        } else {
+            var fallback = currentUserSettings
+            fallback.general = .defaults
+            fallback.appearance = .defaults
+            fallback.applyIslandPreferences(.defaults)
+            fallback.clipboardManagedBlobSoftLimitBytes = UserSettings.defaultManagedBlobSoftLimitBytes
+            updateClipboardSettings(fallback)
+        }
+        await reconcilePluginIntent()
+        playFeedbackSoundIfEnabled("Tink")
     }
 
     func syncAppearanceRuntime() {

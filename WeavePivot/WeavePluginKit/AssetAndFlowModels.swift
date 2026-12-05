@@ -1212,6 +1212,12 @@ public struct UserSettings: Codable, Sendable, Equatable {
     public static let allowedEphemeralBurnMinutes = [5, 15, 30, 60]
     public static let defaultMaxSinglePayloadBytes: Int64 = 10 * 1024 * 1024
     public static let defaultManagedBlobSoftLimitBytes: Int64 = 512 * 1024 * 1024
+    public static let allowedManagedBlobSoftLimitBytes: [Int64] = [
+        256 * 1024 * 1024,
+        512 * 1024 * 1024,
+        1024 * 1024 * 1024,
+        2048 * 1024 * 1024
+    ]
 
     /// Returns `true` when switching from `previous` to `next` makes a retention limit stricter (could evict items).
     public static func isStricterRetention(next: Int, previous: Int) -> Bool {
@@ -1330,6 +1336,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
             }
         }
     }
+    /// Application-wide General preferences (`ADR-027`).
+    public var general: GeneralPreferences
 
     public var capturePolicy: ClipboardCapturePolicy {
         ClipboardCapturePolicy(
@@ -1379,6 +1387,7 @@ public struct UserSettings: Codable, Sendable, Equatable {
         case watchSystemScreenshotsEnabled
         case appearance
         case island
+        case general
     }
 
     public init(
@@ -1418,7 +1427,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         captureAutoHangToWeft: Bool = false,
         watchSystemScreenshotsEnabled: Bool = false,
         appearance: AppearancePreferences = .defaults,
-        island: IslandPreferences? = nil
+        island: IslandPreferences? = nil,
+        general: GeneralPreferences = .defaults
     ) {
         self.clipboardPersistenceEnabled = clipboardPersistenceEnabled
         self.clipboardRetentionDays = clipboardRetentionDays
@@ -1466,6 +1476,7 @@ public struct UserSettings: Codable, Sendable, Equatable {
             syncedAppearance.detachedCapsulePosition = resolvedIsland.detachedPosition
         }
         self.appearance = syncedAppearance
+        self.general = general
     }
 
     public init(from decoder: Decoder) throws {
@@ -1524,6 +1535,7 @@ public struct UserSettings: Codable, Sendable, Equatable {
             self.weftHoverEnabled = legacyWeftHover
         }
         self.appearance = decodedAppearance
+        self.general = try container.decodeIfPresent(GeneralPreferences.self, forKey: .general) ?? .defaults
     }
 
     /// Applies updated `IslandPreferences` while keeping legacy mirrored fields in strict sync.

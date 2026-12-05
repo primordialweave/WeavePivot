@@ -62,8 +62,8 @@ public struct IslandJadeBorderBeamLayerView: NSViewRepresentable {
         isActive: Bool,
         reduceMotion: Bool,
         flat: Bool,
-        accentColor: Color = WeaveColorToken.jadePrimary.color,
-        accentHighlightColor: Color = WeaveColorToken.jadeHover.color
+        accentColor: Color = JadePalette.jade,
+        accentHighlightColor: Color = JadePalette.highlight
     ) {
         self.shape = shape
         self.isActive = isActive
@@ -371,8 +371,7 @@ public struct IslandLiquidSatelliteOverlay: View {
                     Button(action: onTap) {
                         satellitePearlBody(badge: badge, size: rect.width, flat: flat)
                     }
-                    .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.92))
-                    .focusEffectDisabled()
+                    .buttonStyle(JadePressableStyle(scale: 0.92))
                     .glassEffectID("weave.island.satelliteOrb", in: glassNamespace)
                     .transition(
                         reduceMotion

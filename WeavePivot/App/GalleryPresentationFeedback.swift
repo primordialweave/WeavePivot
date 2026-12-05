@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import SwiftUI
 
 struct GalleryFeedbackView: View {
@@ -306,3 +307,4 @@ struct GalleryPermissionExample: View {
 
     private func title(_ state: PermissionState) -> String { text("gallery.present.permission." + state.rawValue) }
 }
+#endif

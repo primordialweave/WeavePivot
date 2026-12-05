@@ -545,21 +545,34 @@ private struct JadeSurfaceModifier: ViewModifier {
 
 // MARK: - Native macOS 26 Liquid Glass + Rounded Jade Bevel
 
-struct NativeJadeGlass<Surface: InsettableShape>: ViewModifier {
+public struct NativeJadeGlass<Surface: InsettableShape>: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
 
-    let shape: Surface
-    var tint: Color = JadePalette.pearl.opacity(0.32)
-    var interactive = false
+    public let shape: Surface
+    public var tint: Color?
+    public var interactive: Bool
 
-    private var flat: Bool {
-        forceOpaqueFallback || reduceTransparency || contrast == .increased
+    public init(
+        shape: Surface,
+        tint: Color? = JadePalette.pearl.opacity(0.32),
+        interactive: Bool = false
+    ) {
+        self.shape = shape
+        self.tint = tint
+        self.interactive = interactive
     }
 
-    func body(content: Content) -> some View {
+    private var flat: Bool {
+        forceOpaqueFallback
+            || reduceTransparency
+            || contrast == .increased
+            || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    }
+
+    public func body(content: Content) -> some View {
         let isDark = colorScheme == .dark
         if flat {
             content
@@ -570,7 +583,8 @@ struct NativeJadeGlass<Surface: InsettableShape>: ViewModifier {
                         .accessibilityHidden(true)
                 }
         } else {
-            let finish = interactive ? Glass.regular.interactive() : Glass.regular
+            let base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
+            let finish = interactive ? base.interactive() : base
             content
                 .glassEffect(finish, in: shape)
                 .overlay {
@@ -584,17 +598,23 @@ struct NativeJadeGlass<Surface: InsettableShape>: ViewModifier {
 
 // MARK: - Tactile Press & Hover Button Style
 
-struct JadePressableStyle: ButtonStyle {
+public struct JadePressableStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
 
-    var scale: CGFloat = 0.972
+    public var scale: CGFloat
 
-    func makeBody(configuration: Configuration) -> some View {
+    public init(scale: CGFloat = 0.972) {
+        self.scale = scale
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        let shouldScale = configuration.isPressed && isEnabled && !reduceMotion
+        let shouldDim = configuration.isPressed && isEnabled && reduceMotion
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? scale : 1.0)
-            .brightness(configuration.isPressed ? -0.02 : 0)
-            .opacity(isEnabled ? 1.0 : 0.48)
+            .scaleEffect(shouldScale ? scale : 1.0)
+            .brightness(configuration.isPressed && isEnabled ? -0.02 : 0)
+            .opacity(isEnabled ? (shouldDim ? 0.86 : 1.0) : 0.48)
             .animation(
                 JadeMotion.resolve(
                     configuration.isPressed
@@ -604,35 +624,59 @@ struct JadePressableStyle: ButtonStyle {
                 ),
                 value: configuration.isPressed
             )
-            .focusEffectDisabled()
     }
 }
 
-// MARK: - Custom Jade Keyboard Focus Ring (Replaces System Blue NSFocusRing)
+// MARK: - Custom Jade Keyboard Focus Ring (System Focus Indicator under Increase Contrast)
 
-/// Suppresses the default macOS blue system focus halo and draws a refined
-/// Liquid Celadon Jade focus ring matching the control's exact shape.
-struct JadeFocusRingModifier<Surface: InsettableShape>: ViewModifier {
+/// Suppresses the default macOS focus halo on custom-framed inputs/controls and draws either:
+/// - Standard contrast: refined Liquid Celadon Jade focus ring matching the control's exact shape.
+/// - Increase Contrast (`contrast == .increased` or `accessibilityDisplayShouldIncreaseContrast`):
+///   crisp `2.5 pt` `NSColor.keyboardFocusIndicatorColor` border with zero diffused shadow (`P2-21`).
+public struct JadeFocusRingModifier<Surface: InsettableShape>: ViewModifier {
+    public struct ResolvedParameters: Sendable, Equatable {
+        public let usesSystemFocusIndicator: Bool
+        public let lineWidth: CGFloat
+        public let shadowRadius: CGFloat
+    }
+
+    public static func resolvedParameters(highContrast: Bool) -> ResolvedParameters {
+        ResolvedParameters(
+            usesSystemFocusIndicator: highContrast,
+            lineWidth: highContrast ? 2.5 : 1.8,
+            shadowRadius: highContrast ? 0 : 3.5
+        )
+    }
+
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    let isFocused: Bool
-    let shape: Surface
-    var outset: CGFloat = 2
+    public let isFocused: Bool
+    public let shape: Surface
+    public var outset: CGFloat = 2
 
-    func body(content: Content) -> some View {
-        let highContrast = contrast == .increased
-        let strokeColor = highContrast ? JadePalette.deep : accentMaterial.spec.body.opacity(0.90)
+    public init(isFocused: Bool, shape: Surface, outset: CGFloat = 2) {
+        self.isFocused = isFocused
+        self.shape = shape
+        self.outset = outset
+    }
+
+    public func body(content: Content) -> some View {
+        let highContrast = contrast == .increased || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let params = Self.resolvedParameters(highContrast: highContrast)
+        let strokeColor: Color = params.usesSystemFocusIndicator
+            ? Color(nsColor: .keyboardFocusIndicatorColor)
+            : accentMaterial.spec.body.opacity(0.90)
         content
             .focusEffectDisabled()
             .overlay {
                 if isFocused {
                     shape
-                        .strokeBorder(strokeColor, lineWidth: highContrast ? 2.2 : 1.8)
+                        .strokeBorder(strokeColor, lineWidth: params.lineWidth)
                         .shadow(
-                            color: highContrast ? .clear : accentMaterial.spec.body.opacity(0.28),
-                            radius: 3.5
+                            color: params.usesSystemFocusIndicator ? .clear : accentMaterial.spec.body.opacity(0.28),
+                            radius: params.shadowRadius
                         )
                         .padding(-outset)
                         .allowsHitTesting(false)
@@ -920,7 +964,7 @@ struct JadeFiligreeBorder: View {
 // MARK: - View Extensions
 
 extension View {
-    func jadeFocusRing<Surface: InsettableShape>(
+    public func jadeFocusRing<Surface: InsettableShape>(
         _ isFocused: Bool,
         in shape: Surface,
         outset: CGFloat = 2
@@ -961,9 +1005,9 @@ extension View {
         )
     }
 
-    func nativeJadeGlass<Surface: InsettableShape>(
+    public func nativeJadeGlass<Surface: InsettableShape>(
         in shape: Surface,
-        tint: Color = JadePalette.pearl.opacity(0.30),
+        tint: Color? = JadePalette.pearl.opacity(0.30),
         interactive: Bool = false
     ) -> some View {
         modifier(NativeJadeGlass(shape: shape, tint: tint, interactive: interactive))

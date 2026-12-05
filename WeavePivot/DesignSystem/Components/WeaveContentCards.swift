@@ -74,6 +74,7 @@ public struct AssetTileModel: Identifiable, Equatable, Sendable {
     }
 }
 
+#if DEBUG || WEAVE_DEV_UI
 /// Layer 2 unified asset card (`PROTO-DESK-01`):
 /// Spacious visual-first card layouts by content kind with crisp solid surfaces,
 /// vibrant `#67D0B1` selection checkmark, 1px neutral image hairlines, and hover quick actions.
@@ -733,3 +734,4 @@ public struct ClipRow: View {
     }
 
 }
+#endif

@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import AppKit
 import SwiftUI
 
@@ -1171,3 +1172,4 @@ extension Color {
         return resolved.opacity < 1 ? rgb + String(format: "%02X", byte(resolved.opacity)) : rgb
     }
 }
+#endif

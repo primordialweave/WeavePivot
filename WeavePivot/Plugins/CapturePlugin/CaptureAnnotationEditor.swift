@@ -133,7 +133,7 @@ private struct CaptureAnnotationStudioView: View {
     }
 
     var body: some View {
-        VStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
+        VStack(spacing: JadeSpacing.sm) {
             toolbar
 
             CaptureVectorAnnotationCanvas(
@@ -294,8 +294,8 @@ private struct CaptureAnnotationStudioView: View {
                 }
             }
         }
-        .padding(CGFloat(WeaveSpacing.md.rawValue))
-        .background(WeaveColorToken.surfaceCanvas.color)
+        .padding(JadeSpacing.md)
+        .background(JadePalette.pearl)
         .onChange(of: selectedItemID) { _, newID in
             guard let id = newID, let item = document.item(for: id) else { return }
             activeColorHex = item.strokeHex

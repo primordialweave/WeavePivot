@@ -275,8 +275,8 @@ public struct DormantGoldRimLayerView: NSViewRepresentable {
         flat: Bool,
         increasedContrast: Bool,
         rimPalette: IslandRimPaletteMode = .goldenWeft,
-        accentColor: Color = WeaveColorToken.jadePrimary.color,
-        accentHighlightColor: Color = WeaveColorToken.jadeHover.color
+        accentColor: Color = JadePalette.jade,
+        accentHighlightColor: Color = JadePalette.highlight
     ) {
         self.shape = shape
         self.ambientActive = ambientActive
@@ -513,8 +513,8 @@ public final class DormantGoldRimNSView: NSView {
         flat: Bool,
         increasedContrast: Bool,
         rimPalette: IslandRimPaletteMode = .goldenWeft,
-        accentColor: Color = WeaveColorToken.jadePrimary.color,
-        accentHighlightColor: Color = WeaveColorToken.jadeHover.color,
+        accentColor: Color = JadePalette.jade,
+        accentHighlightColor: Color = JadePalette.highlight,
         isInitialMount: Bool = false
     ) {
         let outset: CGFloat = shape.isNotchFused ? 1.5 : 0
@@ -781,8 +781,8 @@ public struct IslandObsidianSurface: View, Animatable {
         goldRimPulseToken: UInt64 = 0,
         reduceMotion: Bool,
         reduceTransparency: Bool,
-        accentColor: Color = WeaveColorToken.jadePrimary.color,
-        accentHighlightColor: Color = WeaveColorToken.jadeHover.color
+        accentColor: Color = JadePalette.jade,
+        accentHighlightColor: Color = JadePalette.highlight
     ) {
         self.shape = shape
         self.bloomAmount = bloomAmount
@@ -1241,8 +1241,8 @@ public struct IslandObsidianSlotBackground: View {
 
     public init(
         cornerRadius: CGFloat = 12,
-        accentColor: Color = WeaveColorToken.jadePrimary.color,
-        accentHighlight: Color = WeaveColorToken.jadeHover.color,
+        accentColor: Color = JadePalette.jade,
+        accentHighlight: Color = JadePalette.highlight,
         isHighlighted: Bool = false,
         isCapsule: Bool = false
     ) {

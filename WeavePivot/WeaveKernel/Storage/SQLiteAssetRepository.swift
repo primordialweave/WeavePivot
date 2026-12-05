@@ -246,7 +246,12 @@ public actor SQLiteAssetRepository: AssetRepository {
         return SQLiteAssetRepository(closedMemoryFallback: blobStore)
     }
 
-    public func close() {
+    public func close() async {
+        while isCompacting {
+            await withCheckedContinuation { continuation in
+                compactionWaiters.append(continuation)
+            }
+        }
         connection.close()
     }
 
@@ -274,7 +279,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         title: String,
         searchText: String
     ) async throws -> WeaveAsset {
-        let db = try openHandle()
+        let db = try await openHandle()
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
             let stored = try upsertInTransaction(asset, title: title, searchText: searchText, on: db)
@@ -314,7 +319,7 @@ public actor SQLiteAssetRepository: AssetRepository {
                 }
             }
             try Task.checkCancellation()
-            let db = try openHandle()
+            let db = try await openHandle()
             try execute("BEGIN IMMEDIATE;", on: db)
             do {
                 stored = try drafts.map {
@@ -489,8 +494,9 @@ public actor SQLiteAssetRepository: AssetRepository {
         return asset
     }
 
-    public func asset(id: UUID, in scope: RetentionScope? = nil) throws -> WeaveAsset? {
-        guard let asset = try fetchByID(id, on: openHandle()),
+    public func asset(id: UUID, in scope: RetentionScope? = nil) async throws -> WeaveAsset? {
+        let db = try await openHandle()
+        guard let asset = try fetchByID(id, on: db),
               scope.map(asset.scopes.contains) ?? true else {
             return nil
         }
@@ -498,17 +504,17 @@ public actor SQLiteAssetRepository: AssetRepository {
     }
 
     public func query(_ filter: AssetQuery) async throws -> [WeaveAsset] {
-        try query(filter, excludingPinned: false)
+        try await query(filter, excludingPinned: false)
     }
 
-    func overlayInventory(in scope: RetentionScope, limit: Int) throws -> [WeaveAsset] {
-        let loose = try query(AssetQuery(scope: scope, limit: limit), excludingPinned: true)
-        let pinned = try query(AssetQuery(scope: scope, pinnedOnly: true, limit: limit), excludingPinned: false)
+    func overlayInventory(in scope: RetentionScope, limit: Int) async throws -> [WeaveAsset] {
+        let loose = try await query(AssetQuery(scope: scope, limit: limit), excludingPinned: true)
+        let pinned = try await query(AssetQuery(scope: scope, pinnedOnly: true, limit: limit), excludingPinned: false)
         return loose + pinned
     }
 
-    private func query(_ filter: AssetQuery, excludingPinned: Bool) throws -> [WeaveAsset] {
-        let db = try openHandle()
+    private func query(_ filter: AssetQuery, excludingPinned: Bool) async throws -> [WeaveAsset] {
+        let db = try await openHandle()
         var clauses: [String] = []
         enum BindValue {
             case text(String)
@@ -637,7 +643,7 @@ public actor SQLiteAssetRepository: AssetRepository {
     /// Updates `updated_at` on an existing asset to bump it to the top of recency (`CLP-P0-03`).
     @discardableResult
     public func touchUpdatedAt(id: UUID, now: Date = Date()) async throws -> WeaveAsset? {
-        let db = try openHandle()
+        let db = try await openHandle()
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
             let stmt = try prepare("UPDATE assets SET updated_at = ? WHERE id = ?;", on: db)
@@ -655,7 +661,7 @@ public actor SQLiteAssetRepository: AssetRepository {
     }
 
     public func setPinned(id: UUID, pinned: Bool) async throws -> WeaveAsset? {
-        let db = try openHandle()
+        let db = try await openHandle()
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
             let stmt = try prepare("UPDATE assets SET is_pinned = ? WHERE id = ?;", on: db)
@@ -673,7 +679,7 @@ public actor SQLiteAssetRepository: AssetRepository {
     }
 
     public func promoteToDesk(id: UUID) async throws -> WeaveAsset? {
-        let db = try openHandle()
+        let db = try await openHandle()
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
             let deskBit = Int64(Self.scopeBit(for: .deskResident))
@@ -698,7 +704,7 @@ public actor SQLiteAssetRepository: AssetRepository {
     /// Updates only `source_availability` on an existing asset (e.g. marking missing external files cleanly).
     @discardableResult
     public func updateSourceAvailability(id: UUID, availability: SourceAvailability) async throws -> WeaveAsset? {
-        let db = try openHandle()
+        let db = try await openHandle()
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
             let stmt = try prepare(
@@ -727,7 +733,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         lastKnownPath: String,
         availability: SourceAvailability = .available
     ) async throws -> WeaveAsset? {
-        let db = try openHandle()
+        let db = try await openHandle()
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
             guard var existing = try fetchByID(id, on: db) else {
@@ -795,7 +801,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         matching shouldRemove: (WeaveAsset) -> Bool = { _ in true }
     ) async throws -> [WeaveAsset] {
         guard !ids.isEmpty else { return [] }
-        let db = try openHandle()
+        let db = try await openHandle()
         var deleted: [WeaveAsset] = []
         var deletedOriginalBlobs: [(UUID, String)] = []
 
@@ -864,14 +870,14 @@ public actor SQLiteAssetRepository: AssetRepository {
 
     func clipboardHistoryCount(matching filter: ClipboardHistoryRemoval) async throws -> Int {
         if filter == .all { return try await summaryCounts(scope: .clipboardHistory).totalCount }
-        return try clipboardHistoryAssets(matching: filter).count
+        return try await clipboardHistoryAssets(matching: filter).count
     }
 
     func removeClipboardHistory(
         matching filter: ClipboardHistoryRemoval
     ) async throws -> (affectedIDs: Set<UUID>, deletedAssets: [WeaveAsset]) {
         precondition(filter != .all, "Use full-history clearing for the all-records scope.")
-        let assets = try clipboardHistoryAssets(matching: filter)
+        let assets = try await clipboardHistoryAssets(matching: filter)
         let ids = Set(assets.map(\.id))
         let deleted = try await removeAssets(ids: ids, from: .clipboardHistory, matching: filter.includes)
         return (ids, deleted)
@@ -881,14 +887,14 @@ public actor SQLiteAssetRepository: AssetRepository {
         if case .persistent = mode { try await compactClipboardHistoryAsync() }
     }
 
-    private func clipboardHistoryAssets(matching filter: ClipboardHistoryRemoval) throws -> [WeaveAsset] {
+    private func clipboardHistoryAssets(matching filter: ClipboardHistoryRemoval) async throws -> [WeaveAsset] {
         let sourceID: String? = if case .source(let id) = filter { id } else { nil }
-        let assets = try query(AssetQuery(scope: .clipboardHistory, sourceBundleID: sourceID), excludingPinned: false)
+        let assets = try await query(AssetQuery(scope: .clipboardHistory, sourceBundleID: sourceID), excludingPinned: false)
         return assets.filter(filter.includes)
     }
 
     public func clearClipboardHistory() async throws {
-        let db = try openHandle()
+        let db = try await openHandle()
         let clipboardBit = Self.scopeBit(for: .clipboardHistory)
         let preservedMask = Self.scopeBit(for: .deskResident) | Self.scopeBit(for: .captureHistory)
         var blobsToDelete: [(UUID, String)] = []
@@ -1061,15 +1067,15 @@ public actor SQLiteAssetRepository: AssetRepository {
 
     /// Enforces ADR-009 rolling retention caps and returns removed assets so callers can purge temporary staging files.
     public func enforceRetentionReturningRemoved(settings: UserSettings, now: Date = Date()) async throws -> [WeaveAsset] {
-        let candidates = try clipboardRetentionCandidates(settings: settings, now: now)
+        let candidates = try await clipboardRetentionCandidates(settings: settings, now: now)
         return try await removeAssets(ids: Set(candidates.keys), from: .clipboardHistory) { asset in
             !asset.isPinned && asset.boardIDs.isEmpty && asset.scopes == [.clipboardHistory] && candidates[asset.id] == asset.updatedAt
         }
     }
 
     /// Returns the earliest `updatedAt` among unpinned, unboarded clipboard-history-only items, or `nil` when none exist.
-    public func earliestUnpinnedClipboardDate() throws -> Date? {
-        let db = try openHandle()
+    public func earliestUnpinnedClipboardDate() async throws -> Date? {
+        let db = try await openHandle()
         let statement = try prepare(
             """
             SELECT MIN(updated_at)
@@ -1091,11 +1097,11 @@ public actor SQLiteAssetRepository: AssetRepository {
         return Date(timeIntervalSince1970: sqlite3_column_double(statement, 0))
     }
 
-    func clipboardRetentionRemovalCount(settings: UserSettings, now: Date = Date()) throws -> Int {
-        try clipboardRetentionCandidates(settings: settings, now: now).count
+    func clipboardRetentionRemovalCount(settings: UserSettings, now: Date = Date()) async throws -> Int {
+        try await clipboardRetentionCandidates(settings: settings, now: now).count
     }
 
-    private func clipboardRetentionCandidates(settings: UserSettings, now: Date) throws -> [UUID: Date] {
+    private func clipboardRetentionCandidates(settings: UserSettings, now: Date) async throws -> [UUID: Date] {
         var cutoff: TimeInterval? = settings.clipboardRetentionDays > 0
             ? now.addingTimeInterval(-Double(settings.clipboardRetentionDays) * 86_400).timeIntervalSince1970
             : nil
@@ -1103,7 +1109,7 @@ public actor SQLiteAssetRepository: AssetRepository {
             let burnCutoff = now.addingTimeInterval(-Double(burnMinutes) * 60.0).timeIntervalSince1970
             cutoff = cutoff.map { max($0, burnCutoff) } ?? burnCutoff
         }
-        let entries = try clipboardRetentionEntries()
+        let entries = try await clipboardRetentionEntries()
         let unpinned = entries.filter { !$0.isPinned }
         var candidatesToEvict: [UUID: Date] = [:]
         if let cutoff {
@@ -1141,8 +1147,8 @@ public actor SQLiteAssetRepository: AssetRepository {
         let blobBytes: Int64
     }
 
-    private func clipboardRetentionEntries() throws -> [ClipboardRetentionEntry] {
-        let db = try openHandle()
+    private func clipboardRetentionEntries() async throws -> [ClipboardRetentionEntry] {
+        let db = try await openHandle()
         let statement = try prepare(
             """
             SELECT id, updated_at,
@@ -1177,8 +1183,8 @@ public actor SQLiteAssetRepository: AssetRepository {
     }
 
     /// Reads `PRAGMA user_version` for schema migration & diagnostic inspection (`DATA-01`).
-    public func schemaVersion() throws -> Int32 {
-        let db = try openHandle()
+    public func schemaVersion() async throws -> Int32 {
+        let db = try await openHandle()
         let stmt = try prepare("PRAGMA user_version;", on: db)
         defer { sqlite3_finalize(stmt) }
         guard sqlite3_step(stmt) == SQLITE_ROW else {
@@ -1189,7 +1195,7 @@ public actor SQLiteAssetRepository: AssetRepository {
 
     /// Aggregates top recorded source application bundle IDs for filtering (`CLP-05`).
     public func distinctSourceBundleIDs(scope: RetentionScope, limit: Int = 12) async throws -> [SourceAppCount] {
-        let db = try openHandle()
+        let db = try await openHandle()
         let sql = """
             SELECT source_bundle_id, COUNT(*) AS item_count
             FROM assets
@@ -1238,7 +1244,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         let hasQR = normalizedQR?.isEmpty == false
         guard hasOCR || hasQR else { return nil }
 
-        let db = try openHandle()
+        let db = try await openHandle()
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
             guard var existing = try fetchByID(id, on: db), existing.kind == .image else {
@@ -1297,7 +1303,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         newFingerprint: String,
         now: Date = Date()
     ) async throws -> WeaveAsset? {
-        let db = try openHandle()
+        let db = try await openHandle()
         var oldBlobToDelete: (UUID, String)?
 
         try execute("BEGIN IMMEDIATE;", on: db)
@@ -1454,7 +1460,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         customAlias: String?,
         tags: [String]
     ) async throws -> WeaveAsset? {
-        let db = try openHandle()
+        let db = try await openHandle()
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
             guard var existing = try fetchByID(id, on: db) else {
@@ -1503,7 +1509,7 @@ public actor SQLiteAssetRepository: AssetRepository {
     /// Updates Pinboard memberships for an existing asset (`CLP-P1-01`).
     @discardableResult
     public func updateBoardMembership(id: UUID, boardIDs: [UUID]) async throws -> WeaveAsset? {
-        let db = try openHandle()
+        let db = try await openHandle()
         let normalized = WeaveAsset.normalizedBoardIDs(boardIDs)
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
@@ -1523,7 +1529,7 @@ public actor SQLiteAssetRepository: AssetRepository {
 
     /// Removes references to a deleted Pinboard from all assets without deleting the assets themselves (`CLP-P1-01`).
     public func removeBoardReferences(boardID: UUID) async throws {
-        let db = try openHandle()
+        let db = try await openHandle()
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
             let selectStmt = try prepare(
@@ -1570,7 +1576,7 @@ public actor SQLiteAssetRepository: AssetRepository {
 
     /// Aggregates per-Pinboard item counts via SQL `json_each` without decoding asset payloads (`CLP-P1-01`).
     public func boardCounts(scope: RetentionScope) async throws -> [UUID: Int] {
-        let db = try openHandle()
+        let db = try await openHandle()
         let sql = """
             SELECT j.value, COUNT(*)
             FROM assets a, json_each(a.board_ids_json) j
@@ -1599,7 +1605,7 @@ public actor SQLiteAssetRepository: AssetRepository {
 
     /// Returns distinct custom tags currently attached to assets in `scope`, sorted by frequency (`CLP-20`).
     public func distinctTags(scope: RetentionScope, limit: Int = 24) async throws -> [String] {
-        let db = try openHandle()
+        let db = try await openHandle()
         let sql = "SELECT tags_json FROM assets WHERE (scopes_mask & ?) != 0 AND tags_json IS NOT NULL;"
         let stmt = try prepare(sql, on: db)
         defer { sqlite3_finalize(stmt) }
@@ -1637,7 +1643,7 @@ public actor SQLiteAssetRepository: AssetRepository {
 
     /// Aggregates per-kind and pinned counts via SQL `GROUP BY` without decoding payloads.
     public func summaryCounts(scope: RetentionScope) async throws -> AssetScopeSummary {
-        let db = try openHandle()
+        let db = try await openHandle()
         let sql = "SELECT kind, is_pinned, COUNT(*) FROM assets WHERE (scopes_mask & ?) != 0 GROUP BY kind, is_pinned;"
         let stmt = try prepare(sql, on: db)
         defer { sqlite3_finalize(stmt) }
@@ -1674,7 +1680,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         now: Date = Date(),
         calendar: Calendar = .current
     ) async throws -> AssetSmartGroupCounts {
-        let db = try openHandle()
+        let db = try await openHandle()
         let startOfToday = calendar.startOfDay(for: now).timeIntervalSince1970
         let endOfToday = (calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))
             ?? calendar.startOfDay(for: now).addingTimeInterval(86_400)).timeIntervalSince1970
@@ -1714,7 +1720,7 @@ public actor SQLiteAssetRepository: AssetRepository {
     /// Returns `true` if FTS5 index healing was performed.
     @discardableResult
     public func verifyAndHealIndex() async throws -> Bool {
-        let db = try openHandle()
+        let db = try await openHandle()
         let checkStmt = try prepare("PRAGMA quick_check(1);", on: db)
         defer { sqlite3_finalize(checkStmt) }
         if sqlite3_step(checkStmt) == SQLITE_ROW {
@@ -1773,7 +1779,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         let reconciliation = Task {
             let ownership = try await blobStore.acquireOwnershipLease()
             defer { ownership?.release() }
-            let validBlobIDs = try referencedBlobIDs()
+            let validBlobIDs = try await referencedBlobIDs()
             return try await blobStore.reconcileOrphanedBlobs(keeping: validBlobIDs)
         }
         blobReconciliation = reconciliation
@@ -1782,8 +1788,8 @@ public actor SQLiteAssetRepository: AssetRepository {
     }
 
     /// Fetches non-destructive capture project metadata for a managed image asset (`CAP-P0-03`).
-    public func fetchCaptureProject(id: UUID) throws -> CaptureProjectRecord? {
-        let db = try openHandle()
+    public func fetchCaptureProject(id: UUID) async throws -> CaptureProjectRecord? {
+        let db = try await openHandle()
         return try fetchCaptureProjectRow(id: id, on: db)
     }
 
@@ -1811,7 +1817,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         _ = try await storeManagedBlob(id: newBlobID, data: renderedBlobData, fileExtension: sanitizedExt)
 
         var supersededIntermediateBlob: (UUID, String)?
-        let db = try openHandle()
+        let db = try await openHandle()
         do {
             try execute("BEGIN IMMEDIATE;", on: db)
             do {
@@ -1883,8 +1889,8 @@ public actor SQLiteAssetRepository: AssetRepository {
         let ownership = try await blobStore.acquireOwnershipLease()
         defer { ownership?.release() }
 
-        let db = try openHandle()
-        guard let project = try fetchCaptureProjectRow(id: id, on: db) else {
+        let readDB = try await openHandle()
+        guard let project = try fetchCaptureProjectRow(id: id, on: readDB) else {
             return nil
         }
         let originalData = try await readManagedBlob(
@@ -1896,6 +1902,7 @@ public actor SQLiteAssetRepository: AssetRepository {
                 ? (project.currentBlobID, project.currentBlobExtension)
                 : nil
 
+        let db = try await openHandle()
         try execute("BEGIN IMMEDIATE;", on: db)
         do {
             let stmt = try prepare(
@@ -1964,8 +1971,8 @@ public actor SQLiteAssetRepository: AssetRepository {
     }
 
     /// Take the snapshot while holding the same directory lease as the staged publisher.
-    private func referencedBlobIDs() throws -> Set<UUID> {
-        let db = try openHandle()
+    private func referencedBlobIDs() async throws -> Set<UUID> {
+        let db = try await openHandle()
         var validBlobIDs = Set<UUID>()
         let stmt = try prepare(
             "SELECT blob_id, original_blob_id FROM assets WHERE blob_id IS NOT NULL OR original_blob_id IS NOT NULL;",
@@ -1992,7 +1999,12 @@ public actor SQLiteAssetRepository: AssetRepository {
 
     // MARK: - Private SQLite Helpers
 
-    private func openHandle() throws -> OpaquePointer {
+    private func openHandle() async throws -> OpaquePointer {
+        while isCompacting {
+            await withCheckedContinuation { continuation in
+                compactionWaiters.append(continuation)
+            }
+        }
         guard let db = connection.pointer else { throw SQLiteRepositoryError.closed }
         return db
     }

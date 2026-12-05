@@ -231,6 +231,8 @@ final class IslandStageHost {
     @ObservationIgnored var dormantLocalScrollMonitor: Any?
     @ObservationIgnored var verticalPullRecognizer = IslandVerticalPullRecognizer()
     @ObservationIgnored var isVerticalGestureActive = false
+    @ObservationIgnored var restingActivationPolicy: NSApplication.ActivationPolicy = .accessory
+    @ObservationIgnored var globalHapticStyle: GeneralHapticStyle = .gentle
 
     @ObservationIgnored let dragPasteboard = NSPasteboard(name: .drag)
     @ObservationIgnored var cachedDragChangeCount: Int?
@@ -298,8 +300,8 @@ final class IslandStageHost {
     }
 
     func performHaptic(_ kind: WeaveHapticKind) {
-        guard islandPreferences.hapticsEnabled else { return }
-        haptics.perform(kind, reduceMotion: reduceMotion)
+        guard globalHapticStyle != .off, islandPreferences.hapticsEnabled else { return }
+        haptics.perform(kind, style: globalHapticStyle, reduceMotion: reduceMotion)
     }
 
     func text(_ key: String) -> String {
@@ -372,7 +374,7 @@ final class IslandStageHost {
         }
 
         if dragGuard.policyProhibited {
-            NSApp.setActivationPolicy(.accessory)
+            NSApp.setActivationPolicy(restingActivationPolicy)
             _ = dragGuard.setPolicyProhibited(false)
         }
 
@@ -563,8 +565,10 @@ final class IslandStageHost {
         focusToken &+= 1
     }
 
-    /// Applies persisted Weave Island 2.0, Golden Weft & dormant rim preferences (`ADR-021`, `ADR-024`, `CLP-12`/`CLP-13`).
+    /// Applies persisted Weave Island 2.0, Golden Weft & dormant rim preferences (`ADR-021`, `ADR-024`, `ADR-027`).
     func applyGoldRimSettings(_ settings: UserSettings) {
+        globalHapticStyle = settings.general.hapticFeedbackStyle
+        restingActivationPolicy = settings.general.appPresenceMode == .dockAndMenuBar ? .regular : .accessory
         applyAppearanceSettings(settings.appearance)
         applyIslandPreferences(settings.island)
     }

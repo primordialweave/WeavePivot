@@ -14,19 +14,40 @@ public enum WeaveHapticKind: Sendable, Equatable {
 
 public protocol WeaveHapticsPerforming: Sendable {
     @MainActor func perform(_ kind: WeaveHapticKind, reduceMotion: Bool)
+    @MainActor func perform(_ kind: WeaveHapticKind, style: GeneralHapticStyle, reduceMotion: Bool)
 }
 
-/// Platform haptics broker (ADR-016 / ADR-018).
-/// Silently degrades when Reduce Motion is active or on Macs without a Force Touch trackpad.
+public extension WeaveHapticsPerforming {
+    @MainActor func perform(_ kind: WeaveHapticKind, style: GeneralHapticStyle, reduceMotion: Bool) {
+        guard style != .off else { return }
+        perform(kind, reduceMotion: reduceMotion)
+    }
+}
+
+/// Platform haptics broker (ADR-016 / ADR-018 / ADR-027).
+/// Silently degrades when Reduce Motion is active, when global haptics are off, or on Macs without a Force Touch trackpad.
 public struct SystemHapticsPerformer: WeaveHapticsPerforming {
     public init() {}
 
     @MainActor
     public func perform(_ kind: WeaveHapticKind, reduceMotion: Bool) {
-        guard !reduceMotion else { return }
-        let pattern: NSHapticFeedbackManager.FeedbackPattern = switch kind {
-        case .alignment: .alignment
-        case .confirmation: .generic
+        perform(kind, style: .gentle, reduceMotion: reduceMotion)
+    }
+
+    @MainActor
+    public func perform(_ kind: WeaveHapticKind, style: GeneralHapticStyle, reduceMotion: Bool) {
+        guard !reduceMotion, style != .off else { return }
+        let pattern: NSHapticFeedbackManager.FeedbackPattern = switch (style, kind) {
+        case (.off, _):
+            .alignment
+        case (.gentle, .alignment):
+            .alignment
+        case (.gentle, .confirmation):
+            .generic
+        case (.crisp, .alignment):
+            .levelChange
+        case (.crisp, .confirmation):
+            .generic
         }
         NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
     }

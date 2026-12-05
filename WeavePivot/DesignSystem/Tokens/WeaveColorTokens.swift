@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import Foundation
 #if canImport(WeavePluginKit)
 import WeavePluginKit
@@ -91,3 +92,4 @@ public enum WeaveColorToken: String, CaseIterable, Sendable {
         return (.jadeGlassTint, nil)
     }
 }
+#endif

@@ -1,6 +1,6 @@
 # 织枢 WeavePivot — 架构与产品决策记录（ADR）V2.0 正式定稿
 
-> **文档版本**：V2.3 正式定稿（ADR-001～026） · **最后更新**：2026-12-04 · **维护方**：Primordial Weave（原初织界）
+> **文档版本**：V2.5 正式定稿（ADR-001～028） · **最后更新**：2026-12-05 · **维护方**：Primordial Weave（原初织界）
 > **定位**：本文件是织枢（WeavePivot）产品方向、设计边界与核心工程决策的最高书面依据（仅次于 macOS 平台安全、用户隐私与公开 API 物理边界）。任何影响版本范围、系统兼容、隐私保留、交互语义或视觉令牌的变更，必须先在此新增或修订 ADR，再同步至下游规格文档。
 
 ---
@@ -445,3 +445,37 @@
   - **阶段 1（已落地 · 2026-12-04）**：`WeavePluginKit` 网络与密钥契约、`PluginSecretStore`（Keychain）、`PluginNetworkGateway`（反 SSRF + 重定向校验 + 模板注入 + 审计）、`WeaveJSCWorker` 宿主代发 `weave.fetch`、`PluginSettingsHostView` 逐插件网络授权卡片与 `.secret` 控件、全量离线单测与文档更新；
   - **阶段 2（已落地 · 2026-12-04）**：`ExtensionKitHostPlugin` 对称反向宿主机网络/密钥代理（`ExtensionKitHostCallbackRequest`）、隐私中心「插件联网授权总览 + 一键全部撤权」、`examples/weave-weather.weaveplugin` 官方示范联网插件（Open-Meteo + 可选本机/自定义端点 + `.secret` Keychain 注入 + 织岛微件/主窗/织流步骤）、`scripts/weave-plugin.py` 零依赖脚手架/校验/打包 CLI，以及 `WeaveJSCWorker` 独立 OS 级 App Sandbox 权限清单（无 `network.client`）；
   - **阶段 3（已落地 · 2026-12-04）**：完成 `ExtensionKit` 双向真实 `NSXPCConnection` 协议（`WeaveExtensionRemoteXPCProtocol` + `WeaveExtensionHostCallbackXPCProtocol`，纯 `Data` JSON 信封杜绝任意 ObjC 对象反序列化，接入 `AppExtensionProcess.makeXPCConnection()` 并经 `NSXPCListener.anonymous()` 实测双向网络/密钥代理与崩溃隔离）、基于 Apple `CryptoKit` 的 **Ed25519 离线签名插件目录（`PluginCatalogVerifier` / `PluginCatalogStore`）** 与 **递归防软链 `SHA-256` 完整性核验（`PluginBundleDigest`）**、`ExternalPluginManager` 篡改包硬拦截、设置 → 插件 → 发现页离线目录导入/公钥管理，以及 `scripts/weave-plugin.py` 扩展（`hash`、`keygen`、`catalog-sign`、`catalog-verify`、`--tier extensionKit` `.appex` 脚手架）。
+
+---
+
+### ADR-027 — 全栈架构硬化、五模块编译期 DAG、并发与安全纵深防御及青玉单一真源 Release 瘦身定稿
+- **日期**：2026-12-05（维护者批准 Phase 0–6 首席架构师重构收官）
+- **状态**：已批准（Accepted · 演进 ADR-003 / ADR-007 / ADR-016 / ADR-020 / ADR-022 / ADR-026）
+- **背景**：随着功能规模扩展至 8 大内置插件、织岛 3.0、双引擎外部插件运行时与全量青玉组件库，全仓只读架构审计识别出五类系统性工程债：① 单一 Xcode 应用 Target 缺乏编译期单向模块边界约束，且 `WeavePivotTests` 曾漏编 24 份壳层与宿主源码；② `ExtensionKit` 回调鉴权、`PluginNetworkGateway` DNS 重绑定防御、`WeaveJSCWorker` IPC 行缓冲与插件 CLI 私钥权限尚需纵深加固；③ `withThrowingTaskGroup` 激活超时会被不协作任务阻塞、`AsyncStream` 异步注册存在早发事件与泄漏窗口、SQLite 离池 `VACUUM` 存在 Swift `actor` 重入事务冲突，且存在 9 份 `1,800–5,753 LOC` 超长文件；④ `Jade*` 与历史遗留 `Weave*` 双轨令牌并存，18 份开发图鉴与样板视图随 Release 正式包一并编译膨胀；⑤ 增强对比度四象限 WCAG 校验、独立按钮键盘焦点环与外部插件独立多语言解析存在缺口。
+- **决策**：
+  1. **本地 SwiftPM 五模块编译期单向 DAG（`Package.swift`）**：在不引入任何第三方依赖的前提下，将核心层固化为编译期严格单向无环图 `WeavePluginKit (L0) → WeaveKernelCore (L1) → WeaveServices (L2a) → WeaveFlowEngine (L3)` 与 `WeaveDesignSystem (L2b) → WeavePluginKit`，配合 `BKD-03 = 0` 跨插件零耦合机检与 `WeavePivotTests` 全量非 `@main` 源码纳入编译（`224` 生产文件 + `32` 测试套件）。
+  2. **插件运行时与网络/存储纵深安全硬化**：`ExtensionKit` 双向 XPC 回调绑定一次性会话令牌与真实 `pluginID`；`PluginNetworkGateway` 引入连接前 DNS 解析 IP 钉扎拨号器（`PinnedEndpointDialer` / `LiveNWConnectionPinnedDialer`）消除 TOCTOU DNS 重绑定窗口，并以 FIFO 队列串行化网络撤权同步；`WeaveJSCWorker` 强制单帧 IPC 上限并消除 `CODE_SIGN_INJECT_BASE_ENTITLEMENTS` 污染；`scripts/weave-plugin.py` 拦截路径穿越并以 `0o600` 原子预建私钥。
+  3. **结构化并发、离池压缩互斥与超长模块拆解**：`KernelEventBus` 与 `TaskEngine` 改为 `AsyncStream` 构造期同步注册/移除观察者；`PluginRegistry` 以锁保护 `SingleShotGate` 隔离不协作超时插件与慢速活翼微件；`SQLiteAssetRepository`（`v5` schema）将 `VACUUM` + `SQLITE_CHECKPOINT_TRUNCATE` 迁至独立 `.utility` 串行队列，并通过 `openHandle()` / `close()` 异步门控 `isCompacting` 根除 `actor` 重入事务冲突；`IslandStageHost` 消除异步 `liveWingRefreshTask` 与直接 `refreshIslandLiveWingsNow()` 的代次抢占竞态；将 9 份超长源码拆解为 50 份职责单一的高内聚文件（单文件 `≤ 827 LOC`）。
+  4. **青玉设计系统唯一真源、无障碍四象限与 Release 瘦身**：`JadePalette` 成为 Release 唯一色彩令牌源，内置浅/深 × 标准/增强对比度四象限确定性 sRGB 解析（增强对比度下 `ink ≥ 16:1`、`secondaryInk`/`deep`/`muted ≥ 7:1`、`divider ≥ 3:1`）；引入零锁争用的 `@Environment(\.jadeTypography)`，修复独立控件原生焦点可见性与增强对比度 `2.5 pt` 系统焦点环；将全部 18 份开发图鉴/样板视图及遗留 `Weave*` 令牌与 SF Symbol 兼容桥接纳入 `#if DEBUG || WEAVE_DEV_UI` 条件裁剪，Universal Release 主二进制实测净减 **`11.22 MiB`（`-10.38%`）**。
+  5. **持续架构防腐治理**：落地 `.github/workflows/ci.yml`、`scripts/check-engineering-standards.py`（32 条全栈静态门禁）与 `docs/architecture/` 架构治理档案库，所有可机检规则一律编译期或 CI 强制拦截。
+- **验证依据**：32 条静态工程门禁 `0` 违规、`swift build` Debug/Release 5 模块 DAG 零警告、`xcodebuild test` 全量单测（含 TSan 并发验证、`v1 → v5` SQLite 迁移兼容与 `1,200+` 条 FTS5 压测）、Debug `--smoke` `74 / 74` 全绿与 `scripts/package-release.sh` Universal Hardened Release 打包验签（详见 `docs/architecture/12-acceptance-criteria.md` 与 `HANDOFF.MD`）。
+
+---
+
+### ADR-028 — 通用应用级五维设置体系与用户显式可选开机自启（`SMAppService.mainApp`）
+- **日期**：2026-12-05（维护者拍板批准）
+- **状态**：已批准（Accepted · 演进 ADR-006 / ADR-009 / ADR-016 / ADR-022）
+- **背景**：在将「织台」专属设置收口回 `DeskPlugin` 独立设置页后，「设置 → 通用（General）」需确立清晰的第一性原理边界：仅承载跨模块的宿主应用级运行形态、多屏与空间窗口调度、全局感官反馈以及纯离线本地存储配额与偏好配置迁移，同时需要支持效率工具用户高频诉求的可选「开机自动启动」。
+- **决策**：
+  1. **通用页五维职责边界（演进 ADR-022）**：
+     - **语言与区域**：界面语言（跟随系统 / 简体中文 / English）；
+     - **启动与驻留形态**：主窗口默认启动页（记住上次停留页 / 织台 / 剪贴板 / 织流）、应用驻留形态（仅织岛与菜单栏 `.accessory` / 标准 Dock 与菜单栏 `.regular`）、启动时打开主窗口开关、开机自动启动开关；
+     - **窗口与多屏调度**：唤起主窗口所在屏幕（跟随鼠标所在屏幕 / 跟随活跃应用屏幕 / 固定主显示器）、桌面空间（Spaces）策略（跟随当前活跃空间 / 固定在打开时的桌面）、拖出素材时主窗口自动避让开关、失去焦点自动收起主窗口开关；
+     - **全局感官反馈**：触控板触觉反馈档位（关闭 / 温润轻触 / 清脆确认，尊重系统「减少动态效果」）、操作提示轻音效开关；
+     - **本地存储配额与偏好备份**：受管缓存软上限（`256 MB / 512 MB / 1 GB / 2 GB`）、实时受管空间占用条与孤立缓存清理、不含任何隐私素材与密钥的纯偏好 JSON 导出/导入及恢复出厂默认设置。
+  2. **严格受控的可选开机自启（`SMAppService.mainApp`）**：
+     - 默认严格关闭（`false`），严禁安装任何独立后台守护进程（`LaunchDaemon` / `LaunchAgent` plist 或辅助常驻进程）；
+     - 仅在用户在「设置 → 通用」中显式拨动开关时，通过 macOS 13+ 公开 API `ServiceManagement.SMAppService.mainApp.register()` / `unregister()` 注册或注销主应用登录项，并在需要系统设置批准（`.requiresApproval`）时提供一键跳转系统登录项设置入口；
+     - 通过 `LaunchAtLoginControlling` 协议隔离：自动化 `--smoke` 与单元测试注入纯内存替身，绝不触碰宿主机登录项；静态门禁 `BKD-06` 仅白名单放行 `WeavePivot/App/ShellWindowController.swift` 一处受审实现，其余全仓继续拦截未授权 `SMAppService` 调用。
+  3. **零隐私泄露的纯偏好包迁移**：
+     - 偏好导出包（`.json`）仅序列化语言、主题外观、织岛布局、通用运行偏好、快捷键映射与工作区画像，强制剥离剪贴板历史、贴板内容、织台素材、本地文件路径与插件 Keychain 密钥。

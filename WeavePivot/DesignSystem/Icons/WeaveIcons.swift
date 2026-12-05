@@ -188,6 +188,7 @@ public enum WeaveIcons {
         )
     }
 
+    #if DEBUG || WEAVE_DEV_UI
     public static func system(
         _ preferred: String,
         fallback: String,
@@ -213,4 +214,5 @@ public enum WeaveIcons {
             accessibilityDescription: accessibilityDescription
         )
     }
+    #endif
 }

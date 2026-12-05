@@ -4,6 +4,7 @@ import WeavePluginKit
 /// Spacing, corner radius, typography and motion tokens of DESIGN_SYSTEM.md sections 4, 5 and 7,
 /// as pure values in points and milliseconds.
 
+#if DEBUG || WEAVE_DEV_UI
 public enum WeaveSpacing: Double, CaseIterable, Sendable {
     case xxs = 4, xs = 8, sm = 12, md = 16, lg = 24, xl = 32
 }
@@ -50,6 +51,7 @@ public enum WeaveTypography: String, CaseIterable, Sendable {
         }
     }
 }
+#endif
 
 /// ADR-012 & DESIGN_SYSTEM.md section 7 (collapse Reduce Motion locked to 80 ms linear fade on 2026-11-25).
 /// `reducedMotionMilliseconds` is the opacity transition duration under Reduce Motion (no size bounce).

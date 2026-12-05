@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import SwiftUI
 
 /// The Jade namespace exposes named constants to its callers. These lists reference the same
@@ -337,3 +338,4 @@ struct DesignSystemTokensView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 }
+#endif

@@ -1,128 +1,120 @@
-# 织枢 WeavePivot — 系统技术架构设计说明书 V2.0 正式定稿
+# 织枢 WeavePivot — 系统技术架构设计说明书 V2.2 正式定稿
 
-> **文档版本**：V2.1 正式定稿 · **最后更新**：2026-11-29 · **适用范围**：正式生产工程（`WeavePivot/` 与 `Tests/`）
-> **系统与编译基线**：**macOS 26.0+**（Tahoe 及以上） · **Swift 6 并发安全模式** · **SwiftUI + AppKit + Liquid Glass**
-> **工程现状说明**：根工程 `WeavePivot.xcodeproj` 已完成 M0–M8 全量工程、剪贴板/金纬（Weave Weft）24/24、青玉组件图鉴与 Brand V3 视觉升级落地（详见 [M0_NATIVE_BASELINE.md](M0_NATIVE_BASELINE.md) 与 [EXECUTION_CHECKLIST.md](EXECUTION_CHECKLIST.md)）。日常 Swift 6 并发、模块单向依赖、存储/缓存非破坏性、TCC 零静默弹窗、日志脱敏与机检红线（`BKD-01..07`）见配套强制标准 [SWIFT_BACKEND_STANDARD.md](SWIFT_BACKEND_STANDARD.md)。
+> **文档版本**：V2.2 正式定稿 · **最后更新**：2026-12-05 · **适用范围**：正式生产工程（`WeavePivot/`、`Package.swift` 与 `Tests/`）
+> **系统与编译基线**：**macOS 26.0+**（Tahoe 及以上） · **Swift 6 严格并发安全模式** · **SwiftUI + AppKit + Liquid Glass**
+> **工程现状说明**：根工程 `WeavePivot.xcodeproj` 与本地编译期边界清单 `Package.swift` 已完成 M0–M8 全量工程、剪贴板/金纬 39/39（含 P0–P2）、织岛 3.0、织流 V2、双引擎安全外部扩展底座及 **Phase 0–6 全栈架构硬化收官**（`ADR-001～027`）。日常 Swift 6 并发、模块单向依赖、存储非破坏性、TCC 零静默弹窗、日志脱敏与 32 条机检红线见 [SWIFT_BACKEND_STANDARD.md](SWIFT_BACKEND_STANDARD.md) 与 [docs/architecture/00-architecture-overview.md](../architecture/00-architecture-overview.md)。
 
 ---
 
 ## 1. 架构目标与五大核心原则
 
-1. **纯净分层与单向依赖**：UI 视图层严禁直接执行 `NSPasteboard` 轮询、磁盘文件 I/O、`ScreenCaptureKit` 权限请求或数据库事务；一切有副作用的平台操作必须封装在基础设施协议背后。
-2. **Swift 6 编译期并发安全**：领域模型全面遵循 `Sendable`；可变仓储与底层服务采用 `actor` 隔离；所有窗口协调器、视图模型与动效驱动标注 `@MainActor`；全面采用 `async/await`、`AsyncStream` 与 `@Observable`，摒弃早期概念图提及的旧式全局无类型 `Combine` 事件总线。
-3. **纯函数式可测状态机**：织岛状态流转（`IslandStateMachine`）、壳层状态（`ShellState`）、截图会话（`CaptureSession`）与剪贴板准入策略均设计为零 UI 依赖的纯值类型结构，无需启动窗口即可完成确定性单元测试。
-4. **macOS 26+ 原生光学直通**：直接使用 `GlassEffectContainer`、`glassEffect(_:in:)`、`glassEffectID` 与 AppKit `NSGlassEffectView` 构建悬浮导航层，同时内置「降低透明度」与「减少动态效果」降级分支。
-5. **非破坏性数据边界**：严格区分「受管自有二进制缓存（Owned Blob）」与「外部用户文件引用（External Reference）」，底层存储拒绝符号链接穿越与静默覆盖。
+1. **纯净分层与编译期单向依赖**：通过 `Package.swift` 五模块无环图（`WeavePluginKit → WeaveKernelCore → WeaveServices → WeaveFlowEngine` 与 `WeaveDesignSystem → WeavePluginKit`）加 `BKD-01..07` 静态门禁双重锁定边界；UI 视图层严禁直接执行 `NSPasteboard` 轮询、同步磁盘 I/O、`ScreenCaptureKit` 索权或 SQLite 事务。
+2. **Swift 6 编译期并发安全与故障隔离**：领域模型全面遵循 `Sendable`；可变仓储与底层服务采用 `actor` 或显式 `NSLock` 隔离；所有窗口宿主、协调器与动效驱动标注 `@MainActor` 并配备 `isolated deinit` 生命周期清理；插件激活与活翼查询采用 `SingleShotGate` 超时隔离，防止不协作插件拖垮宿主。
+3. **纯函数式可测状态机**：织岛状态与弹性几何（`IslandStateMachine` / `IslandLayoutEngine` / `IslandBentoGridSolver`）、壳层状态（`ShellState`）、截图会话（`CaptureSession`）与剪贴板准入策略均为零 UI 依赖纯值类型，无需启动真实窗口即可完成确定性单元测试。
+4. **macOS 26+ 原生光学直通与单一真源令牌**：悬浮层直接使用 `GlassEffectContainer`、`glassEffect(_:in:)`、`glassEffectID` 与 `NSGlassEffectView`（统一收口于 `DesignSystem/`，`JUI-13`）；色彩、字阶与焦点环统一收敛至 `JadePalette`（含浅/深 × 标准/增强对比度四象限 WCAG AAA 校验）与 `@Environment(\.jadeTypography)`，开发样板与遗留 `Weave*` 桥接经 `#if DEBUG || WEAVE_DEV_UI` 在 Release 中剥离。
+5. **非破坏性数据边界与纵深安全**：严格区分「受管自有二进制缓存（Owned Blob）」与「外部用户文件引用（External Reference）」，底层存储强制目录 FD + `O_NOFOLLOW` + `0o600`/`0o700` 原子替换；外部插件默认零联网，出站请求一律经宿主 `PluginNetworkGateway`（HTTPS + 反 SSRF + 连接前 DNS IP 钉扎 + Keychain `{{secret:...}}` 注入）统一代理。
 
 ---
 
-## 2. 四层清洁架构拓扑
+## 2. 微内核清洁架构与编译期五模块 DAG
 
-> **2026-11-24 裁决（ADR-016 裁决补充）**：目录结构采用微内核加插件，物理路径以 [REPOSITORY_STRUCTURE.md](REPOSITORY_STRUCTURE.md) 第 1 节为准。下图的四层说明的是依赖方向，图中标注已换成实际目录。
+> **权威目录契约**：物理路径以 [REPOSITORY_STRUCTURE.md](REPOSITORY_STRUCTURE.md) 第 1 节为唯一基准（`227` 份生产 Swift 源文件 = 主应用 `225` 份 + 独立沙盒进程 `WeaveJSCWorker` `2` 份）。
 
 ```mermaid
 flowchart TB
-    subgraph UI["表现与窗口层 (Presentation & Window Hosting · @MainActor)"]
-        APP["App 组合根 (WeavePivotApp / MenuBar / Hub NavigationSplitView)"]
-        ISL["WeaveKernel/StageHosts 织岛舞台 (NSPanel + NotchRestingShape + Liquid Glass)"]
-        DESK["Plugins/DeskPlugin (网格/列表 + 悬浮胶囊栏 + BatchActionBar)"]
-        CLIP["Plugins/ClipboardPlugin (悬浮快取面板 + 历史视图)"]
-        CAP["Plugins/CapturePlugin (区域框选遮罩 + 液态玻璃预览条)"]
-        FLOW["WeaveKernel/FlowEngine (V0.2 预设工作流 / V0.3 可配置编排)"]
-        DS["DesignSystem (液态青玉令牌 / 12 大原生组件 / WeaveIcons)"]
+    subgraph APP_ROOT["应用组合根与插件层 (@MainActor · BKD-03 = 0 跨插件零耦合)"]
+        APP["App/ + App/Settings/ (ApplicationController 组合根 / 8 分区设置 / AppIntents)"]
+        STAGE["WeaveKernel/StageHosts/ (织岛 3.0 / 金纬 8 器物 / 轻浮窗 / 游离织囊 / 贴屏 / 飞线)"]
+        PLUGINS["Plugins/* 8 大物理隔离内置插件\n(Desk / Clipboard / Capture / Flow / ArchiveConvert / QuickNote / Calendar / MediaControl)"]
+        WORKERS["进程外扩展隔离层\n(WeaveJSCWorker App Sandbox 子进程 + ExtensionKit 双向 JSON-Data XPC)"]
     end
-    subgraph APP_LAYER["应用编排层 (WeaveKernel)"]
-        SM["纯状态机 (IslandStateMachine / CaptureSession)"]
-        UC["用例协调器 (CollectClip / CaptureRegion / DeskExport)"]
-        TE["内部异步任务引擎 (TaskEngine actor · TASK-01)"]
+
+    subgraph SPM_DAG["Package.swift 编译期单向 5 模块 DAG (Swift 6 Strict Concurrency)"]
+        DS["L2b · WeaveDesignSystem\n(JadePalette 四象限令牌 / 212 动态玉器图标 / 5 层表面)"]
+        FLOW_ENG["L3 · WeaveFlowEngine\n(TaskEngine actor / WorkflowOrchestrator / 统一算子校验)"]
+        SERVICES["L2a · WeaveServices\n(Pasteboard / ScreenCaptureKit / Vision OCR / ImageIO / SafeZip / 离线智能 / 加密备份)"]
+        KERNEL["L1 · WeaveKernelCore (零 UI 导入)\n(SQLite v5 FTS5 + ManagedBlobStore / PluginRegistry / CapabilityGate / PluginNetworkGateway / Shortcuts)"]
+        PKIT["L0 · WeavePluginKit (纯 Foundation · 零 UI 导入)\n(WeaveAsset / PluginManifest V2 / 16 大贡献点契约 / IslandPreferences / 声明式 UI 节点)"]
     end
-    subgraph DOMAIN["纯领域核心层 (WeavePluginKit · 零 AppKit/SwiftUI 依赖 · Sendable)"]
-        ENT["核心实体 (Asset / TaskRecord / UserSettings / PermissionState)"]
-        PROTO["领域接口 (AssetRepository / ClipboardObserving / ScreenCapturing)"]
-    end
-    subgraph INFRA["基础设施适配层 (WeaveKernel/Storage 与平台适配器 · Actor 隔离)"]
-        DB["本地索引数据库 (SQLite FTS5 · ADR-020)"]
-        BLOB["UUID 受管二进制与缩略图缓存池 (POSIX O_NOFOLLOW)"]
-        PB["粘贴板适配器 (自适应观察 + 多表示容错回退)"]
-        SCK["截图与识别适配器 (ScreenCaptureKit + Vision OCR)"]
-    end
-    UI --> APP_LAYER
-    UI --> DS
-    APP_LAYER --> DOMAIN
-    INFRA -.->|"实现协议"| PROTO
-    APP -->|"依赖注入装配"| INFRA
+
+    APP --> STAGE
+    APP --> PLUGINS
+    APP --> DS
+    APP --> FLOW_ENG
+    STAGE --> DS
+    STAGE --> KERNEL
+    PLUGINS --> DS
+    PLUGINS --> FLOW_ENG
+    PLUGINS --> SERVICES
+    KERNEL -.->|"IPC / XPC 宿主代理"| WORKERS
+    DS --> PKIT
+    FLOW_ENG --> SERVICES
+    FLOW_ENG --> KERNEL
+    FLOW_ENG --> PKIT
+    SERVICES --> KERNEL
+    SERVICES --> PKIT
+    KERNEL --> PKIT
 ```
 
 ---
 
 ## 3. 核心领域模型与协议契约（`WeavePluginKit`）
 
-### 3.1 统一素材实体（`Asset`）
+### 3.1 统一素材实体（`WeaveAsset`）
 - `id: UUID`：全局稳定唯一标识（重复复制命中去重时保持原 ID 不变）。
-- `kind: AssetKind`：`.text` / `.image` / `.file` / `.link`。
-- `scopes: Set<RetentionScope>`：标识该素材属于 `.clipboardHistory`（受 30 天 / 500 条滚动淘汰约束）、`.deskResident`（手动暂存常驻）或两者兼有。
+- `kind: AssetKind`：`.text` / `.image` / `.file` / `.link`（支持单文件与多文件原子组 `isMultiFileBundle`）。
+- `scopes: Set<RetentionScope>`：`.clipboardHistory`（30 天 / 500 条滚动淘汰，置顶与归属收藏板项豁免）、`.deskResident`（织台常驻）或双域共享。
 - `payloadLocation: PayloadStorageLocation`：
-  - `.inlineText(String)`：轻量文本直接入库索引；
-  - `.managedBlob(blobID: UUID, fileExtension: String)`：存于自有受管缓存池，删除记录时事务同步清除；
-  - `.externalReference(bookmarkData: Data, lastKnownPath: String)`：指向外部用户原文件，删除织枢记录时**绝不触碰原文件**。
-- `contentFingerprint: String`：规范化类型与载荷的 SHA-256 摘要，用于幂等去重与完整性校验。
-- `sourceBundleID: String?`：仅在启发式可判定时记录，未知时为 `nil`，绝不伪造归属。
-- `isPinned: Bool` 与 `sourceAvailability: SourceAvailability`（`.available` / `.missingExternalFile`）。
+  - `.inlineText(String)`：轻量文本直接入库并写入 FTS5 索引；
+  - `.managedBlob(blobID: UUID, fileExtension: String)`：存于自有 `ManagedBlobs/`，删除记录时事务同步回收；
+  - `.externalReference(bookmarkData: Data, lastKnownPath: String)`（及多文件引用数组）：指向用户外部原件，**任何删除、淘汰或一键清空操作绝不触碰外部原文件（`ADR-009`）**。
+- `contentFingerprint: String`：规范化类型与载荷 SHA-256 摘要；辅以 `smartGroup`、`pinyinIndex` 与 `boardIDs`（SQLite `v5` schema）。
+- `sourceBundleID: String?` 与 `sourceAvailability: SourceAvailability`（未知来源保持 `nil`，绝不伪造）。
 
-### 3.2 异步任务与偏好设置契约
-- **`TaskRecord`**：包含 `id`、`kind`、`inputAssetIDs`、`state`（`queued`/`running`/`succeeded`/`failed`/`cancelled`）、`progress: Double?`、`isCancellable`、`outputAssetIDs` 与用户可读错误摘要。**任务生命周期与织岛可视状态完全独立**。
-- **`UserSettings`（固化 ADR-009 默认值）**：剪贴板默认开启本地持久化（`30 天` / `500 条` / 单条 `≤ 10 MB` / 二进制池软上限 `512 MB`），支持一键切换「仅内存模式」；外部文件拖入织台默认保存引用；全局热键默认配置无冲突组合（`⌥Space` / `⇧⌘V` / `⇧⌘6` / `⇧⌘D`）。
+### 3.2 插件三元契约与任务模型
+- **`WeavePlugin` & 16 大贡献点（`ADR-016` / `ADR-022` / `ADR-025` / `ADR-026`）**：涵盖 `ShortcutContributing`、`SettingsContributing`（声明式 Schema + 内置原生视图双轨）、`IslandWidgetContributing`（`4×2` Bento 微件 + 独立舱 + 静默活翼）、`FlowStepExecuting`、`ToolboxToolContributing`、`AssetTransformContributing`、`ContextSuggestionContributing`、`WorkspaceSearchContributing`、`ClipboardPolicyContributing`、`DiagnosticContributing` 与 `DeepLinkContributing`。
+- **`TaskRecord`**：与织岛六态完全正交解耦（`ADR-012`），`Esc` 收起面板绝不中断后台任务，完成通知绝不抢占前台焦点。
 
 ---
 
-## 4. 核心基础设施协议与并发安全策略
+## 4. 存储、并发与安全纵深护栏
 
-### 4.1 标准服务接口定义
-```swift
-public protocol AssetRepository: Sendable {
-    func upsert(_ asset: Asset) async throws -> Asset
-    func query(_ filter: AssetQuery) async throws -> [Asset]
-    func remove(ids: Set<UUID>) async throws         // 同步清除自有缓存，绝不删除外部原文件
-    func clearClipboardHistory() async throws        // 原子清空未转入织台的剪贴板记录及 Blob
-    func reconcileOrphanedBlobs() async throws -> Int
-}
-
-public protocol ClipboardObserving: Sendable {
-    func start() async
-    func pause(duration: TimeInterval?) async        // 暂停前立即停止正文读取并记录状态
-    func resume() async                              // 重置 changeCount 基准，防止回溯补采
-    func stop() async
-}
-
-public protocol TaskExecuting: Sendable {
-    func submit(_ request: TaskSubmission) async -> UUID
-    func cancel(id: UUID) async
-    func snapshots() -> AsyncStream<[TaskRecord]>
-}
-```
-
-### 4.2 并发、存储与安全护栏
-1. **零主线程阻塞**：`NSPasteboard` 大载荷字节提取、`ImageIO` 缩略图下采样、`SCScreenshotManager` 异步截图、`Vision` 文本识别与磁盘写入一律在独立 `actor` 或结构化并发后台任务中执行；主线程仅接收轻量不可变视图状态。
-2. **双层本地持久化架构**：
-   - **结构化索引层**：采用系统原生 **SQLite（`libsqlite3` 配 FTS5 中英文全文索引，ADR-020 锁定）** 存储元数据，存放于 `~/Library/Application Support/WeavePivot/Database/`；开启「仅内存模式」时切换为纯内存 `:memory:` 数据库实例。
-   - **UUID 受管二进制池**：截图 PNG、剪贴图片与富文本原始流以 `<UUID>.<ext>` 存入 `ManagedBlobs/`；继承 M1b 已验证的目录文件描述符（Directory FD）+ `O_NOFOLLOW` + 原子重命名（Atomic Rename）防护机制，杜绝符号链接劫持与半写入损坏。
-3. **跨应用文件引用**：外部拖入文件默认生成 Bookmark 数据与类型元数据，读取预览时校验可访问性；失联时返回 `.missingExternalFile` 状态供界面引导重定位。
+1. **SQLite `v5` FTS5 + 离池压缩互斥（`SQLiteAssetRepository`）**：
+   - 采用系统内置 `libsqlite3`（WAL + 外键 + FTS5 + `v1 → v2 → v3 → v4 → v5` 幂等迁移；仅内存模式切换为 `:memory:`）；
+   - `compactClipboardHistoryAsync()` 在独立 `.utility` 串行队列执行 `VACUUM;` 与 `sqlite3_wal_checkpoint_v2(..., SQLITE_CHECKPOINT_TRUNCATE)`，所有数据库入口统一经 `try await openHandle()` 等待 `isCompacting == false`，在释放 Swift 协作线程池的同时彻底杜绝 `actor` 重入事务冲突；
+   - 初始化或迁移异常时平滑回退内存仓储并置 `isStorageDegraded = true`，保护磁盘原库不被覆盖。
+2. **POSIX 防穿越受管存储（`ManagedBlobStore` / `POSIXAtomicFileStore`）**：
+   - 应用私有目录强制目录 FD + `O_NOFOLLOW` + `fstat` 硬链接计数校验 + `0o600`/`0o700` 临时文件原子 `rename`；
+   - 用户自选导出路径（如 `.weaveclip` 加密备份、ZIP 解压）独立校验 `lstat` 拒绝软链且绝不篡改用户父目录权限。
+3. **双引擎外部插件隔离与受控网络代理（`ADR-026` / `ADR-027`）**：
+   - **`WeaveJSCWorker`**：独立可执行文件，启用 Hardened Runtime 与 OS `com.apple.security.app-sandbox`（无网络、无文件读写 entitlement），仅经单帧限长标准流 JSON IPC 与宿主通信；
+   - **`ExtensionKitHostPlugin`**：基于 `AppExtensionProcess` 与纯 `Data` JSON 信封双向 `NSXPCConnection`，绑定一次性会话令牌与真实 `pluginID` 校验回调权限；
+   - **`PluginNetworkGateway` & `PluginSecretStore`**：全仓唯一允许调用网络栈的受审网关（`BKD-04`），默认关闭，逐插件逐域名手动放行，强制 HTTPS、反私网/链路本地/IPv4-mapped IPv6 SSRF、连接前 DNS IP 钉扎、302 逐跳复检、雾隐联动熔断，并由宿主从 Keychain 注入 `{{secret:<key>}}` 请求头；
+   - **`PluginCatalogVerifier` & `PluginBundleDigest`**：基于 `CryptoKit` Ed25519 验签后解码（Verify-Before-Decode）与防软链递归 SHA-256 包摘要核验。
 
 ---
 
 ## 5. 五大核心业务端到端数据流
 
-1. **剪贴板采集流**：`AdaptivePasteboardObserver` 感知 `changeCount` 变化 → 检查未暂停 → 检查敏感标记（`Concealed`/`Transient`）与排除应用 → **按优先级遍历多表示并跳过空/坏表示回退读取有效数据** → 计算 SHA-256 指纹 → `AssetRepository.upsert`（执行 30 天 / 500 条 / 512 MB 配额裁剪）→ 推送 `@Observable` 快照刷新 UI（零焦点抢占）。
-2. **区域截图流**：用户按 `⇧⌘6` 或点击入口 → `CGPreflightScreenCaptureAccess()` 检查授权（未授权则打开引导面板）→ 展示单屏/当前屏框选器 → AppKit 点坐标转换为 `SCDisplay` 顶部原点点坐标与像素宽高 → `SCScreenshotManager.captureImage` → 呈现液态玻璃预览条 → 用户选择复制（`currentHostOnly`）/ 另存为 / 收入织台。
-3. **织台拖入与拖出流**：外部拖入 → 校验 `UTType` → 记录文件引用或写入受管缓存 → 后台生成高清缩略图 → 展示 `AssetTile`；向外拖出 → 构造 `NSItemProvider` 按目标兼容类型异步供应数据流或文件 URL。
-4. **原子清空与启动自愈流**：用户确认「清空历史」→ 数据库事务移除目标记录并收集关联 `blobID` → 安全删除对应 UUID 二进制与缩略图 → 重置粘贴板 `changeCount` 防止重复采集当前剪贴项；应用每次冷启动后台异步扫描并对账清理无主孤儿缓存。
-5. **织流执行流（V0.2+）**：选中预设工作流 → `TaskEngine` 按步骤顺序调度子处理器（采集 → OCR/转换 → 清洗 → 剪贴板/目录输出）→ 每步检查 `Task.isCancelled` → 输出结果记录。
+1. **剪贴板与金纬流**：`AdaptivePasteboardObserver` 感知变更 → 暂停/敏感类型/排除应用/雾隐门禁 → 多表示容错回退提取（含 RTF/HTML 双轨与多文件组）→ 指纹去重与 SQLite `v5` 入库 → 触发离线 Vision OCR 与防回环自动化规则 → 同步刷新剪贴板中枢、「金纬（Weave Weft）」八雅器物悬带与 `⌥⇧V` 光标轻浮窗。
+2. **区域/长图/录屏采集流**：`⇧⌘6` 或入口触发 → 被动检查 `CGPreflightScreenCaptureAccess()` → 多屏逻辑点选区转像素裁剪 → `SCScreenshotManager` / 滚动拼接 / `SCStream` 录制 → 液态玻璃快览条、非破坏标注工坊、「青玉贴屏」或经「归岛飞线」落入织台。
+3. **织台暂存与书函分册流**：拖入或游离织囊收集 → 按策略保存外部 Bookmark 引用或受管副本 → 异步限流生成内存/磁盘缩略图（含多文件组「玉别书函」前 3 册扇形微缩画片与索引级 Quick Look）→ 原生 `NSItemProvider` 跨应用无损拖出。
+4. **统一织流编排流（`ADR-023`）**：显式输入源（织台/剪贴板/金纬右键/织岛 Drop-to-Flow/快捷键/`AppIntents`）→ `WorkflowValidator` 端口 `UTType` 校验 → `WorkflowOrchestrator` 串行调度流式 `PluginFlowItem`（大载荷溢出至 `0o700` 受管临时文件并自动回收）→ 输出落盘/写板与 `0o600` 脱敏轨迹记录。
+5. **原子清空与启动自愈流**：显式 SQLite 事务移除目标记录并汇总无引用 UUID Blob → 安全清理受管 Blob 与缩略图（外部用户原件零触碰）→ 重置粘贴板 `changeCount` 基线；冷启动后台异步执行孤儿 Blob 对账与过期留存裁剪。
 
 ---
 
-## 6. M0 ～ M8 落地演进状态总览
+## 6. M0 ～ Phase 6 落地演进与最新验证基线（2026-12-05）
 
-- **M0 → M2（基线与液态青玉底座）**：部署目标已升至 `26.0`、Swift 6 严格并发零警告、正式 Bundle ID `com.willxue.pw.weavepivot`、`@Observable` 响应式架构、`DesignSystem/{Tokens,Jade,Icons,Shaders,Components}/`（含 WCAG AA 双外观色板、12 大原生 Liquid Glass 组件、122 枚代码驱动动态玉器图标与 Brand V3 浅瓷青玉 AppIcon / `20×18 pt` C4 菜单栏模板），并落地 `WeavePluginKit/`、`PluginRegistry`、`CapabilityGate`、`GlobalShortcutManager` 与织岛舞台 `WeaveKernel/StageHosts/`。
-- **M3 → M5（V0.1 核心闭环）**：落地原生 `libsqlite3` + FTS5（`v2` schema，支持 `:memory:` 仅内存模式）与 POSIX `O_NOFOLLOW` `ManagedBlobStore`、`PasteboardBroker` 多表示容错回退、`Plugins/{ClipboardPlugin,CapturePlugin,DeskPlugin}/`、`TaskEngine`、异步缩略图、离线 Vision OCR、青玉贴屏（`JadePinnedWindow` / `JadePinOverlayManager`）、游离织囊（`FloatingPouchHost`）与轻量截图标注。
-- **M6 → M8（V0.2～V1.0 能力与 Hardened Release）**：落地 `Plugins/FlowPlugin/`（预设与可配置串行编排器 `WorkflowOrchestrator` + `FlowRuleSuggestor`）、`Plugins/ArchiveConvertPlugin/`（纯 `zlib` 安全 ZIP 解压与 `ImageIO` 非破坏转换）、`1,200+` 条索引自愈调优、脱敏诊断导出与 Universal Hardened Release 打包脚手架（`scripts/package-release.sh`）。
-- **2026-11-27～29 深度演进**：完成剪贴板与织岛「金纬（Weave Weft）」24/24 全量功能（含 ADR-021 流光金线低功耗护栏、顺序粘贴队列、智能分组/标签/别名、敏感正则拦截与零轮询系统截图监听）、青玉组件图鉴验收及 Brand V3 品牌资产升级；最新自动化验证通过 **213/213** 单元测试与 **56/56** `--smoke`，实机手工回归与 Apple 公证仍在收口中（详见 [EXECUTION_CHECKLIST.md](EXECUTION_CHECKLIST.md)）。
+- **M0 → M8 & 专项路线收官**：完成 macOS 26.0+ Swift 6 壳层、Brand V3 品牌资产、`212` 枚动态青玉图标、剪贴板 P0–P2 全量 `39/39`（收藏板、模板变量、自动化规则、`.weaveclip` `AES-256-GCM` 离线加密备份、光标轻浮窗、端侧离线自然语言检索）、截图工坊 `22/22`、工具箱 `21/21`、织流 V2 单引擎工坊、织岛 3.0（Bento 微件 + 独立舱 + `QuickNote` / `Calendar` / `MediaControl`）及 `ADR-026` 受控插件联网与 Ed25519 离线签名目录。
+- **Phase 0 ～ Phase 6 全栈架构重构收官（`ADR-027`）**：
+  - 建立 `Package.swift` 五模块编译期单向 DAG 与 `.github/workflows/ci.yml` 持续集成门禁；
+  - 消除全部已确认 P0/P1/P2 安全与并发隐患（DNS 重绑定钉扎、XPC 会话令牌、不协作任务 `SingleShotGate`、SQLite 离池 `VACUUM` 重入门控、活翼刷新代次竞态），将 9 份超长源码拆解为 50 份高内聚模块；
+  - 完成 `Jade*` 唯一真源收敛与 `#if DEBUG || WEAVE_DEV_UI` Release 裁剪，Universal Release 主二进制自 `108.09 MiB` 降至 **`96.87 MiB`（净减 `-11.22 MiB` / `-10.38%`）**。
+- **实测自动化质量基线（`Mac16,8` Apple M4 Pro · macOS `27.2.1` · Xcode `27.2`）**：
+  - 全栈静态工程门禁：`python3 scripts/check-engineering-standards.py` **32 条规则 `0` 违规**（`BKD-03 = 0`）；
+  - SwiftPM 五模块编译：`swift build` & `swift build -c release` **0 错误、0 警告**；
+  - 单元测试：`xcodebuild test` **`32` 个测试套件、`469 / 469` 全部通过**（含 TSan 并发检测、`v1 → v5` SQLite 迁移兼容与 `1,250` 条 FTS5 性能基线）；
+  - 原生冒烟自检：Debug `WeavePivot --smoke` **`74 / 74` 全部通过**（空闲第 3 次采样 CPU `< 0.05%`）；
+  - Universal Release 打包验签：`scripts/package-release.sh`（`arm64 + x86_64`，`minos 26.0`，主程序 + `WeaveJSCWorker` 双二进制 Hardened Runtime 与沙盒权限核验通过）。
+- **诚实未执行边界（Not Run）**：真实 Apple Developer ID 证书公证装订（需维护者本机钥匙串凭据）、开启系统级增加对比度/降低透明度/减少动态效果/VoiceOver 的人工逐屏走查、Instruments GUI 长稳剖析，以及 `macOS 26.0` 最低基线与 Intel `x86_64` 物理真机运行（详见 [docs/architecture/12-acceptance-criteria.md](../architecture/12-acceptance-criteria.md)）。

@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import SwiftUI
 
 /// Shared equal-height specimen card used across Design System catalog views.
@@ -157,3 +158,4 @@ struct GalleryHintsView: View {
         if validate(pattern) != nil { focusRequest += 1 } else { savedPattern = pattern }
     }
 }
+#endif

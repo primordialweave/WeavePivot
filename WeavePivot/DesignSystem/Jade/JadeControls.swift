@@ -19,8 +19,10 @@ struct JadePill: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.jadeTypography) private var typography
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
+    @FocusState private var isFocused: Bool
 
     private let title: String
     private let icon: JadeIconName?
@@ -66,7 +68,7 @@ struct JadePill: View {
             let compactSize = max(11.5, min(13.5, height * 0.46))
             return .system(size: compactSize, weight: isSelected ? .semibold : .medium)
         }
-        return isSelected ? .system(size: 15.5, weight: .semibold) : JadeTypography.control
+        return isSelected ? .system(size: 15.5 * typography.uiScale, weight: .semibold) : typography.control
     }
 
     private var iconSize: CGFloat {
@@ -100,6 +102,8 @@ struct JadePill: View {
             .environment(\.jadeIconHovered, isHovered)
         }
         .buttonStyle(JadePressableStyle())
+        .focused($isFocused)
+        .jadeFocusRing(isFocused, in: Capsule(), outset: 2)
         .onHover { isHovered = $0 }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
         .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: emphasis)
@@ -716,6 +720,7 @@ struct JadeSwitchToggleStyle: ToggleStyle {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
+    @FocusState private var isFocused: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         let flat = forceOpaqueFallback || reduceTransparency || contrast == .increased
@@ -768,7 +773,8 @@ struct JadeSwitchToggleStyle: ToggleStyle {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .focusEffectDisabled()
+        .focused($isFocused)
+        .jadeFocusRing(isFocused, in: Capsule(), outset: 2)
         .accessibilityLabel { _ in configuration.label }
         .accessibilityValue(configuration.isOn ? "开启" : "关闭")
     }
@@ -778,6 +784,7 @@ struct JadeCheckboxToggleStyle: ToggleStyle {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @FocusState private var isFocused: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         Button {
@@ -818,7 +825,8 @@ struct JadeCheckboxToggleStyle: ToggleStyle {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .focusEffectDisabled()
+        .focused($isFocused)
+        .jadeFocusRing(isFocused, in: RoundedRectangle(cornerRadius: 8, style: .continuous), outset: 2)
         .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
     }
 }
@@ -985,6 +993,7 @@ struct JadeTextField: View {
     var autoFocusOnAppear: Bool = false
     var onSubmit: (() -> Void)? = nil
 
+    @Environment(\.jadeTypography) private var typography
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -1001,7 +1010,7 @@ struct JadeTextField: View {
                         .textFieldStyle(.plain)
                         .focusEffectDisabled()
                         .focused($isFocused)
-                        .font(monospaced ? JadeTypography.code : JadeTypography.controlCompact)
+                        .font(monospaced ? typography.code : typography.controlCompact)
                         .foregroundStyle(JadePalette.ink)
                         .onSubmit { onSubmit?() }
                 } else {
@@ -1009,7 +1018,7 @@ struct JadeTextField: View {
                         .textFieldStyle(.plain)
                         .focusEffectDisabled()
                         .focused($isFocused)
-                        .font(monospaced ? JadeTypography.code : JadeTypography.controlCompact)
+                        .font(monospaced ? typography.code : typography.controlCompact)
                         .foregroundStyle(JadePalette.ink)
                         .onSubmit { onSubmit?() }
                 }
@@ -1018,7 +1027,7 @@ struct JadeTextField: View {
                     .textFieldStyle(.plain)
                     .focusEffectDisabled()
                     .focused($isFocused)
-                    .font(monospaced ? JadeTypography.code : JadeTypography.controlCompact)
+                    .font(monospaced ? typography.code : typography.controlCompact)
                     .foregroundStyle(JadePalette.ink)
                     .onSubmit { onSubmit?() }
             } else {
@@ -1026,7 +1035,7 @@ struct JadeTextField: View {
                     .textFieldStyle(.plain)
                     .focusEffectDisabled()
                     .focused($isFocused)
-                    .font(monospaced ? JadeTypography.code : JadeTypography.controlCompact)
+                    .font(monospaced ? typography.code : typography.controlCompact)
                     .foregroundStyle(JadePalette.ink)
                     .onSubmit { onSubmit?() }
             }
@@ -1065,6 +1074,7 @@ struct JadeTextArea: View {
     var minHeight: CGFloat = 140
     var radius: CGFloat = 12
 
+    @Environment(\.jadeTypography) private var typography
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -1072,7 +1082,7 @@ struct JadeTextArea: View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
         TextEditor(text: $text)
-            .font(monospaced ? JadeTypography.code : JadeTypography.body)
+            .font(monospaced ? typography.code : typography.body)
             .foregroundStyle(JadePalette.ink)
             .scrollContentBackground(.hidden)
             .focusEffectDisabled()

@@ -15,6 +15,10 @@ private final class UnconstrainedOverlayWindow: NSWindow {
 @MainActor
 final class ReturnFlightController {
     private var liveWindows: [NSWindow] = []
+    private var scheduledTasks: [ObjectIdentifier: [Task<Void, Never>]] = [:]
+
+    var activeWindowCount: Int { liveWindows.count }
+    var activeScheduledTaskCount: Int { scheduledTasks.values.reduce(0) { $0 + $1.count } }
 
     func present(
         from sourcePoint: CGPoint,
@@ -25,8 +29,8 @@ final class ReturnFlightController {
         reduceMotion: Bool,
         thumbnail: NSImage? = nil,
         kind: AssetKind = .file,
-        accentColor: Color = WeaveColorToken.jadePrimary.color,
-        accentHighlight: Color = WeaveColorToken.jadeHover.color,
+        accentColor: Color = JadePalette.jade,
+        accentHighlight: Color = JadePalette.highlight,
         onNearArrival: (@MainActor () -> Void)? = nil,
         onArrived: (@MainActor () -> Void)? = nil
     ) {
@@ -60,11 +64,11 @@ final class ReturnFlightController {
 
         var didSignalArrival = false
         let finish: @MainActor () -> Void = { [weak self, weak window] in
+            guard let self, let window, self.liveWindows.contains(where: { $0 === window }) else { return }
             if !didSignalArrival {
                 didSignalArrival = true
                 onArrived?()
             }
-            guard let self, let window else { return }
             self.closeWindow(window)
         }
 
@@ -86,28 +90,45 @@ final class ReturnFlightController {
         window.orderFrontRegardless()
         liveWindows.append(window)
 
+        let windowKey = ObjectIdentifier(window)
+        var tasksForWindow: [Task<Void, Never>] = []
+
         if let onNearArrival {
             let leadDelayMs = max(60, Int((ReturnFlightSpec.duration - 0.055) * 1000))
-            Task { @MainActor [weak self, weak window] in
+            let nearTask = Task { @MainActor [weak self, weak window] in
                 try? await Task.sleep(for: .milliseconds(leadDelayMs), tolerance: .milliseconds(4))
-                guard let self, let window, self.liveWindows.contains(where: { $0 === window }) else { return }
+                guard !Task.isCancelled,
+                      let self,
+                      let window,
+                      self.liveWindows.contains(where: { $0 === window }) else { return }
                 onNearArrival()
             }
+            tasksForWindow.append(nearTask)
         }
 
         // Hard safety deadline below the 400 ms ADR-019 ceiling.
-        Task { @MainActor [weak self, weak window] in
+        let deadlineTask = Task { @MainActor [weak self, weak window] in
             try? await Task.sleep(for: .seconds(0.36), tolerance: .milliseconds(5))
-            guard let self, let window else { return }
+            guard !Task.isCancelled,
+                  let self,
+                  let window,
+                  self.liveWindows.contains(where: { $0 === window }) else { return }
             if !didSignalArrival {
                 didSignalArrival = true
                 onArrived?()
             }
             self.closeWindow(window)
         }
+        tasksForWindow.append(deadlineTask)
+        scheduledTasks[windowKey] = tasksForWindow
     }
 
     func dismissAll() {
+        let tasks = scheduledTasks.values.flatMap { $0 }
+        scheduledTasks.removeAll()
+        for task in tasks {
+            task.cancel()
+        }
         let windows = liveWindows
         liveWindows.removeAll()
         for window in windows {
@@ -117,6 +138,12 @@ final class ReturnFlightController {
     }
 
     private func closeWindow(_ window: NSWindow) {
+        let key = ObjectIdentifier(window)
+        if let tasks = scheduledTasks.removeValue(forKey: key) {
+            for task in tasks {
+                task.cancel()
+            }
+        }
         guard liveWindows.contains(where: { $0 === window }) else { return }
         window.orderOut(nil)
         window.contentView = nil

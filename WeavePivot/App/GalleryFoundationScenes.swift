@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import Foundation
 import SwiftUI
 
@@ -61,3 +62,4 @@ struct GalleryFoundationSceneView: View {
         else { saved = true }
     }
 }
+#endif

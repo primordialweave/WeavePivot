@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import SwiftUI
 
 struct GalleryFoundationNavigation: View {
@@ -245,3 +246,4 @@ struct GalleryFoundationNavigation: View {
         }
     }
 }
+#endif

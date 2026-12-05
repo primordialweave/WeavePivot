@@ -434,9 +434,9 @@ private struct CaptureInlineToolbarView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .weaveGlassSurface(
+        .nativeJadeGlass(
             in: RoundedRectangle(cornerRadius: 15, style: .continuous),
-            tinted: false,
+            tint: nil,
             interactive: true
         )
         .shadow(color: JadePalette.deep.opacity(0.18), radius: 8, y: 3)
@@ -791,9 +791,9 @@ private struct CaptureInlineToolbarView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
-        .weaveGlassSurface(
+        .nativeJadeGlass(
             in: RoundedRectangle(cornerRadius: 12, style: .continuous),
-            tinted: false,
+            tint: nil,
             interactive: true
         )
         .shadow(color: JadePalette.deep.opacity(0.16), radius: 7, y: 2)
@@ -897,9 +897,9 @@ private struct CaptureCountdownView: View {
                 .keyboardShortcut(.cancelAction)
         }
         .frame(width: 160, height: 160)
-        .weaveGlassSurface(
+        .nativeJadeGlass(
             in: RoundedRectangle(cornerRadius: 28, style: .continuous),
-            tinted: false,
+            tint: nil,
             interactive: true
         )
         .padding(6)

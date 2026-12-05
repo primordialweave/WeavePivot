@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -245,3 +246,4 @@ private struct GalleryAnnotationCanvas: View {
         tool.jadeIcon
     }
 }
+#endif

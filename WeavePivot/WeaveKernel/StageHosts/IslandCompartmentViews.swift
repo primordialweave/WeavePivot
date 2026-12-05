@@ -80,7 +80,7 @@ struct IslandWingHeaderView: View {
                 JadeIcon(name: .checkCircle, size: 12, style: .engraved, monochromeColor: optics.crown)
                 if host.context.resultPresentation == .expandedActionStrip || host.context.resultPresentation == .inlineWings {
                     Text(host.text(destKey))
-                        .font(WeaveTypography.compactLabel.font.weight(.semibold))
+                        .font(JadeTypography.islandCompact.weight(.semibold))
                         .foregroundStyle(Color.white.opacity(0.94))
                         .lineLimit(1)
                 }
@@ -89,7 +89,7 @@ struct IslandWingHeaderView: View {
             HStack(spacing: 5) {
                 JadeIcon(name: .desk, size: 12, style: .engraved, monochromeColor: optics.crown)
                 Text(host.text("island.drop.deskZone"))
-                    .font(WeaveTypography.compactLabel.font.weight(.semibold))
+                    .font(JadeTypography.islandCompact.weight(.semibold))
                     .foregroundStyle(Color.white.opacity(host.context.hoveredDropZone == .desk ? 0.96 : 0.72))
                     .lineLimit(1)
             }
@@ -102,7 +102,7 @@ struct IslandWingHeaderView: View {
                     monochromeColor: optics.crown
                 )
                 Text(claim.label)
-                    .font(WeaveTypography.compactLabel.font)
+                    .font(JadeTypography.islandCompact)
                     .foregroundStyle(Color.white.opacity(0.92))
                     .lineLimit(1)
             }
@@ -110,7 +110,7 @@ struct IslandWingHeaderView: View {
             HStack(spacing: 5) {
                 JadeIcon(name: .errorCircle, size: 12, style: .engraved, monochromeColor: JadeMaterial.cinnabarRed.spec.crown)
                 Text(host.text("app.name"))
-                    .font(WeaveTypography.compactLabel.font.weight(.semibold))
+                    .font(JadeTypography.islandCompact.weight(.semibold))
                     .foregroundStyle(Color.white.opacity(0.94))
                     .lineLimit(1)
             }
@@ -119,7 +119,7 @@ struct IslandWingHeaderView: View {
                 JadeIcon(name: .brand, size: 13, style: .engraved, monochromeColor: optics.crown)
                 if state == .compact {
                     Text(host.text("app.name"))
-                        .font(WeaveTypography.compactLabel.font.weight(.semibold))
+                        .font(JadeTypography.islandCompact.weight(.semibold))
                         .foregroundStyle(Color.white.opacity(0.92))
                         .lineLimit(1)
                 }
@@ -159,7 +159,7 @@ struct IslandWingHeaderView: View {
         } else if state == .awake && host.context.isDragMagnetActive {
             HStack(spacing: 5) {
                 Text(host.text("island.drop.weftZone"))
-                    .font(WeaveTypography.compactLabel.font.weight(.semibold))
+                    .font(JadeTypography.islandCompact.weight(.semibold))
                     .foregroundStyle(
                         host.context.hoveredDropZone == .weft
                             ? Color(red: 245.0 / 255.0, green: 214.0 / 255.0, blue: 146.0 / 255.0)
@@ -181,7 +181,7 @@ struct IslandWingHeaderView: View {
                     ? MistShieldMask.fixedPlaceholder
                     : (host.context.resultSummary ?? host.text("island.result.collected"))
                 Text(summary)
-                    .font(WeaveTypography.compactLabel.font.weight(.medium))
+                    .font(JadeTypography.islandCompact.weight(.medium))
                     .foregroundStyle(optics.crown)
                     .lineLimit(1)
             } else {
@@ -209,7 +209,7 @@ struct IslandWingHeaderView: View {
                         .background(optics.body.opacity(0.22), in: Capsule())
                         .overlay(Capsule().strokeBorder(optics.crown.opacity(0.35), lineWidth: 0.6))
                     }
-                    .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
+                    .buttonStyle(JadePressableStyle(scale: 0.94))
                     .focusEffectDisabled()
                     .jadeTooltip(host.text("island.compartment.activity"), icon: .activityPulse)
                     .accessibilityLabel("\(host.text("island.compartment.activity")), \(host.context.activeTasks)")
@@ -223,7 +223,7 @@ struct IslandWingHeaderView: View {
                             .frame(width: 20, height: 20)
                             .background(Color.white.opacity(0.08), in: Circle())
                     }
-                    .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
+                    .buttonStyle(JadePressableStyle(scale: 0.94))
                     .focusEffectDisabled()
                     .jadeTooltip(host.text("island.compartment.hub"), icon: .expand)
                     .accessibilityLabel(host.text("island.compartment.hub"))
@@ -250,7 +250,7 @@ struct IslandWingHeaderView: View {
                         )
                     )
                 }
-                .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
+                .buttonStyle(JadePressableStyle(scale: 0.94))
                 .focusEffectDisabled()
                 .jadeTooltip(host.text("island.action.mist"), icon: .mistVeil, shortcut: host.shortcutHint(for: .toggleMist))
                 .accessibilityLabel(host.text("island.action.mist"))
@@ -263,7 +263,7 @@ struct IslandWingHeaderView: View {
                             .frame(width: 20, height: 20)
                             .background(Color.white.opacity(0.08), in: Circle())
                     }
-                    .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
+                    .buttonStyle(JadePressableStyle(scale: 0.94))
                     .focusEffectDisabled()
                     .jadeTooltip(host.text("settings.title"), icon: .settings, shortcut: "⌘,")
                     .accessibilityLabel(host.text("settings.title"))
@@ -272,7 +272,7 @@ struct IslandWingHeaderView: View {
         } else if let claim = host.wingResult.activeRight, state != .error {
             HStack(spacing: 5) {
                 Text(claim.label)
-                    .font(WeaveTypography.compactLabel.monospacedDigitFont)
+                    .font(JadeTypography.islandCompactDigits)
                     .foregroundStyle(Color.white.opacity(0.88))
                     .lineLimit(1)
                 JadeIcon(
@@ -405,7 +405,7 @@ struct IslandCompartmentSwitcher: View {
                 }
             }
         }
-        .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
+        .buttonStyle(JadePressableStyle(scale: 0.94))
         .focusEffectDisabled()
         .jadeTooltip(title, icon: icon)
         .accessibilityLabel(title)
@@ -470,7 +470,7 @@ struct IslandCompactSearchBarView: View {
                             .frame(width: 17, height: 17)
                             .background(Color.white.opacity(0.10), in: Circle())
                     }
-                    .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.92))
+                    .buttonStyle(JadePressableStyle(scale: 0.92))
                     .focusEffectDisabled()
                     .accessibilityLabel(host.text("component.search.clear"))
                 }
@@ -543,7 +543,7 @@ struct IslandCompactSearchBarView: View {
                 )
             )
         }
-        .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
+        .buttonStyle(JadePressableStyle(scale: 0.94))
         .focusEffectDisabled()
         .jadeTooltip(title, icon: icon, shortcut: shortcut)
         .accessibilityLabel(title)
@@ -638,7 +638,7 @@ struct IslandDropDockView: View {
             .scaleEffect(isActive && !reduceMotion ? 1.08 : 1.0)
 
             Text(title)
-                .font(WeaveTypography.compactLabel.font.weight(.semibold))
+                .font(JadeTypography.islandCompact.weight(.semibold))
                 .foregroundStyle(Color.white.opacity(isActive ? 0.98 : 0.72))
                 .lineLimit(1)
         }
@@ -983,7 +983,7 @@ struct IslandPluginCompartmentView: View {
                     }
                 } else {
                     Text(host.text("island.widget.loading"))
-                        .font(WeaveTypography.compactLabel.font)
+                        .font(JadeTypography.islandCompact)
                         .foregroundStyle(Color.white.opacity(0.56))
                         .frame(maxWidth: .infinity, minHeight: 72)
                 }
@@ -1259,7 +1259,7 @@ struct IslandObsidianDeclarativeView: View {
                             )
                     )
                 }
-                .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.96))
+                .buttonStyle(JadePressableStyle(scale: 0.96))
                 .focusEffectDisabled()
                 .accessibilityLabel(accessibilityLabel)
                 .fixedSize(horizontal: compactButtonWidth, vertical: false)
@@ -1367,7 +1367,7 @@ struct IslandCompactDropHint: View {
         HStack(spacing: 8) {
             JadeIcon(name: .saveToDesk, size: 13, style: .engraved, monochromeColor: optics.crown)
             Text(host.text("island.drop.prompt"))
-                .font(WeaveTypography.compactLabel.font)
+                .font(JadeTypography.islandCompact)
                 .foregroundStyle(Color.white.opacity(0.66))
         }
         .frame(maxWidth: .infinity, minHeight: 46)
@@ -1412,7 +1412,7 @@ struct IslandShelfCompartmentView: View {
                                     in: Capsule(style: .continuous)
                                 )
                         }
-                        .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.95))
+                        .buttonStyle(JadePressableStyle(scale: 0.95))
                         .focusEffectDisabled()
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
@@ -1432,7 +1432,7 @@ struct IslandShelfCompartmentView: View {
                 HStack(spacing: 7) {
                     JadeIcon(name: .desk, size: 13, style: .engraved, monochromeColor: Color.white.opacity(0.52))
                     Text(host.text("island.shelf.filteredEmpty"))
-                        .font(WeaveTypography.compactLabel.font)
+                        .font(JadeTypography.islandCompact)
                         .foregroundStyle(Color.white.opacity(0.62))
                 }
                 .frame(maxWidth: .infinity, minHeight: 58)
@@ -1653,7 +1653,7 @@ struct IslandActivityCompartmentView: View {
                 HStack(spacing: 8) {
                     JadeIcon(name: .checkCircle, size: 14, style: .engraved, monochromeColor: optics.crown.opacity(0.84))
                     Text(host.text("island.activity.idle"))
-                        .font(WeaveTypography.compactLabel.font)
+                        .font(JadeTypography.islandCompact)
                         .foregroundStyle(Color.white.opacity(0.58))
                     Spacer()
                 }
@@ -1697,7 +1697,7 @@ struct IslandActivityCompartmentView: View {
 
             HStack(spacing: 6) {
                 Text(host.text("clipboard.queue.title"))
-                    .font(WeaveTypography.compactLabel.font.weight(.semibold))
+                    .font(JadeTypography.islandCompact.weight(.semibold))
                     .foregroundStyle(Color.white.opacity(0.94))
                 Text("\(host.pasteQueueCount)")
                     .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
@@ -1724,7 +1724,7 @@ struct IslandActivityCompartmentView: View {
                             in: Capsule()
                         )
                 }
-                .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.95))
+                .buttonStyle(JadePressableStyle(scale: 0.95))
                 .focusEffectDisabled()
             }
 
@@ -1740,7 +1740,7 @@ struct IslandActivityCompartmentView: View {
                 .frame(width: 23, height: 23)
                 .background(Color.white.opacity(0.10), in: Circle())
             }
-            .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
+            .buttonStyle(JadePressableStyle(scale: 0.94))
             .focusEffectDisabled()
             .jadeTooltip(host.text("clipboard.queue.toggle"), icon: host.pasteQueueActive ? .pause : .play)
             .accessibilityLabel(host.text("clipboard.queue.toggle"))
@@ -1767,7 +1767,7 @@ struct IslandActivityCompartmentView: View {
                     monochromeColor: task.state == .failed ? JadeMaterial.cinnabarRed.spec.crown : optics.crown
                 )
                 Text(task.title)
-                    .font(WeaveTypography.compactLabel.font.weight(.medium))
+                    .font(JadeTypography.islandCompact.weight(.medium))
                     .foregroundStyle(Color.white.opacity(0.94))
                     .lineLimit(1)
 
@@ -1788,7 +1788,7 @@ struct IslandActivityCompartmentView: View {
                             .frame(width: 18, height: 18)
                             .background(Color.white.opacity(0.10), in: Circle())
                     }
-                    .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.92))
+                    .buttonStyle(JadePressableStyle(scale: 0.92))
                     .focusEffectDisabled()
                     .jadeTooltip(host.text("island.task.cancel"), icon: .stop)
                     .accessibilityLabel(host.text("island.task.cancel"))
@@ -1837,7 +1837,7 @@ struct IslandSearchResultsView: View {
             HStack(spacing: 7) {
                 JadeIcon(name: .search, size: 13, style: .engraved, monochromeColor: Color.white.opacity(0.45))
                 Text(host.text("island.search.noMatches"))
-                    .font(WeaveTypography.caption.font)
+                    .font(JadeTypography.islandCaption)
                     .foregroundStyle(Color.white.opacity(0.62))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1874,18 +1874,18 @@ struct IslandSearchResultsView: View {
                     monochromeColor: selected ? optics.crown : Color.white.opacity(0.68)
                 )
                 Text(hit.isRedacted ? "\(hit.displayTitle) · \(MistShieldMask.fixedPlaceholder)" : hit.displayTitle)
-                    .font(WeaveTypography.caption.font.weight(selected ? .medium : .regular))
+                    .font(JadeTypography.islandCaption.weight(selected ? .medium : .regular))
                     .foregroundStyle(Color.white.opacity(0.95))
                     .lineLimit(1)
                 Spacer()
                 if !hit.detailLabel.isEmpty {
                     Text(hit.detailLabel)
-                        .font(WeaveTypography.compactLabel.monospacedDigitFont)
+                        .font(JadeTypography.islandCompactDigits)
                         .foregroundStyle(Color.white.opacity(0.54))
                         .lineLimit(1)
                 }
                 if selected {
-                    WeaveKeycapBadge("⏎", tone: .onDark)
+                    JadeKeycapBadge("⏎", tone: .onDark)
                         .accessibilityHidden(true)
                 }
             }
@@ -1900,7 +1900,7 @@ struct IslandSearchResultsView: View {
                 )
             }
         }
-        .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.98))
+        .buttonStyle(JadePressableStyle(scale: 0.98))
         .focusEffectDisabled()
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -1962,7 +1962,7 @@ struct IslandResultBodyView: View {
             }
 
             Text(summary)
-                .font(WeaveTypography.compactLabel.font.weight(.medium))
+                .font(JadeTypography.islandCompact.weight(.medium))
                 .foregroundStyle(Color.white.opacity(0.94))
                 .lineLimit(1)
 
@@ -1992,7 +1992,7 @@ struct IslandResultBodyView: View {
                         .frame(width: 24, height: 24)
                         .background(Color.white.opacity(0.10), in: Circle())
                     }
-                    .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
+                    .buttonStyle(JadePressableStyle(scale: 0.94))
                     .focusEffectDisabled()
                     .jadeTooltip(host.text("capture.action.copy"), icon: .copy)
                     .accessibilityLabel(host.text("capture.action.copy"))
@@ -2009,7 +2009,7 @@ struct IslandResultBodyView: View {
                         .frame(width: 24, height: 24)
                         .background(Color.white.opacity(0.10), in: Circle())
                     }
-                    .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.94))
+                    .buttonStyle(JadePressableStyle(scale: 0.94))
                     .focusEffectDisabled()
                     .jadeTooltip(
                         host.text(preview?.isPinned == true ? "island.shelf.unpin" : "island.shelf.pin"),
@@ -2039,7 +2039,7 @@ struct IslandResultOpenButton: View {
             host.openHubFromIsland()
         } label: {
             Text(host.text("island.result.open"))
-                .font(WeaveTypography.compactLabel.font.weight(.semibold))
+                .font(JadeTypography.islandCompact.weight(.semibold))
                 .foregroundStyle(optics.buttonForeground)
                 .padding(.horizontal, 11)
                 .frame(height: 23)
@@ -2048,7 +2048,7 @@ struct IslandResultOpenButton: View {
                     in: Capsule()
                 )
         }
-        .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.96))
+        .buttonStyle(JadePressableStyle(scale: 0.96))
         .focusEffectDisabled()
     }
 }
@@ -2060,7 +2060,7 @@ struct IslandErrorBodyView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(host.context.errorMessage ?? "")
-                .font(WeaveTypography.caption.font)
+                .font(JadeTypography.islandCaption)
                 .foregroundStyle(Color.white.opacity(0.92))
                 .lineLimit(2)
 
@@ -2070,7 +2070,7 @@ struct IslandErrorBodyView: View {
                     host.openSettingsFromIsland()
                 } label: {
                     Text(host.text("component.permission.openSettings"))
-                        .font(WeaveTypography.compactLabel.font.weight(.semibold))
+                        .font(JadeTypography.islandCompact.weight(.semibold))
                         .foregroundStyle(optics.buttonForeground)
                         .padding(.horizontal, 12)
                         .frame(height: 26)
@@ -2079,21 +2079,21 @@ struct IslandErrorBodyView: View {
                             in: Capsule()
                         )
                 }
-                .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.96))
+                .buttonStyle(JadePressableStyle(scale: 0.96))
                 .focusEffectDisabled()
 
                 Button {
                     host.handleEscape()
                 } label: {
                     Text(host.text("component.action.cancel"))
-                        .font(WeaveTypography.compactLabel.font.weight(.medium))
+                        .font(JadeTypography.islandCompact.weight(.medium))
                         .foregroundStyle(Color.white.opacity(0.86))
                         .padding(.horizontal, 12)
                         .frame(height: 26)
                         .background(Color.white.opacity(0.10), in: Capsule())
                         .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
                 }
-                .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.96))
+                .buttonStyle(JadePressableStyle(scale: 0.96))
                 .focusEffectDisabled()
             }
         }

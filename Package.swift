@@ -65,6 +65,9 @@ let package = Package(
             path: "WeavePivot/DesignSystem",
             exclude: [
                 "Shaders/WeaveIslandShaders.metal",
+            ],
+            swiftSettings: [
+                .define("DEBUG", .when(configuration: .debug)),
             ]
         ),
     ]

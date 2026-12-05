@@ -47,6 +47,12 @@ BKD04_NETWORK_ALLOWLIST: set[str] = {
     "WeavePivot/WeaveKernel/Network/PluginNetworkBroker.swift",
 }
 
+BKD06_SMAPP_ALLOWLIST: set[str] = {
+    # ADR-028: User-explicit opt-in main-app Launch at Login via public SMAppService.mainApp
+    # (zero background daemons/agents; isolated behind LaunchAtLoginControlling for tests/smoke).
+    "WeavePivot/App/ShellWindowController.swift",
+}
+
 BKD07_PRINT_ALLOWLIST: set[str] = {
     # #if DEBUG --smoke machine-readable JSON output harness
     "WeavePivot/App/ShellSmokeHarness.swift",
@@ -128,8 +134,8 @@ def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violatio
         if private_rx.search(code):
             violations.append(Violation("BKD-05", rel_path, idx, stripped, "Private API / dynamic class/symbol probing forbidden."))
 
-        if smapp_rx.search(code):
-            violations.append(Violation("BKD-06", rel_path, idx, stripped, "Unapproved launch-at-login / SMAppService forbidden without ADR."))
+        if rel_path not in BKD06_SMAPP_ALLOWLIST and smapp_rx.search(code):
+            violations.append(Violation("BKD-06", rel_path, idx, stripped, "Unapproved launch-at-login / SMAppService forbidden without ADR (only ShellWindowController.swift allowed per ADR-027)."))
 
         if rel_path not in BKD07_PRINT_ALLOWLIST and raw_print_rx.search(code):
             violations.append(Violation("BKD-07", rel_path, idx, stripped, "Use os.Logger + LogRedactor.redact(...) instead of print/debugPrint/NSLog."))

@@ -61,6 +61,8 @@ public struct ImageConversionService: Sendable {
         if let maxDim = options.maxPixelDimension, maxDim > 0,
            max(orientedCGImage.width, orientedCGImage.height) > maxDim {
             targetCGImage = try Self.downscale(orientedCGImage, maxDimension: maxDim, format: options.format)
+        } else if options.format == .jpeg, Self.hasAlphaChannel(orientedCGImage) {
+            targetCGImage = try Self.compositeOntoOpaqueWhite(orientedCGImage)
         } else {
             targetCGImage = orientedCGImage
         }
@@ -220,6 +222,36 @@ public struct ImageConversionService: Sendable {
         ctx.concatenate(transform)
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: srcW, height: srcH))
         return ctx.makeImage() ?? image
+    }
+
+    private static func hasAlphaChannel(_ image: CGImage) -> Bool {
+        switch image.alphaInfo {
+        case .first, .last, .premultipliedFirst, .premultipliedLast, .alphaOnly:
+            return true
+        case .none, .noneSkipFirst, .noneSkipLast:
+            return false
+        @unknown default:
+            return true
+        }
+    }
+
+    private static func compositeOntoOpaqueWhite(_ image: CGImage) throws -> CGImage {
+        let width = max(1, image.width)
+        let height = max(1, image.height)
+        guard let ctx = make8BitContext(
+            width: width,
+            height: height,
+            image: image,
+            opaqueWhiteBackground: true
+        ) else {
+            throw ImageConversionError.encodingFailed
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let flattened = ctx.makeImage() else {
+            throw ImageConversionError.encodingFailed
+        }
+        return flattened
     }
 
     private static func downscale(

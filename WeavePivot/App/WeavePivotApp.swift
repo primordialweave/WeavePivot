@@ -54,6 +54,14 @@ final class ShellAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !controller.automated else { return false }
+        if !flag {
+            controller.openHubAtPreferredTab()
+        }
+        return true
+    }
+
     private var terminationScheduled = false
     private var terminationReplied = false
 
@@ -82,6 +90,9 @@ final class ShellAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         controller.refreshLivePermissionStates()
+        if !controller.automated {
+            controller.refreshLaunchAtLoginState()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) { controller.cleanUp() }

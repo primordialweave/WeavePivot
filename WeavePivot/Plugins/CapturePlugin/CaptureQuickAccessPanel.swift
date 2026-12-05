@@ -390,9 +390,9 @@ private struct CaptureQuickAccessCardView: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .weaveGlassSurface(
+                    .nativeJadeGlass(
                         in: Capsule(),
-                        tinted: false,
+                        tint: nil,
                         interactive: true
                     )
                     .padding(.bottom, 11)
@@ -402,9 +402,9 @@ private struct CaptureQuickAccessCardView: View {
             }
         }
         .frame(width: CaptureQuickAccessStackManager.cardSize.width, height: CaptureQuickAccessStackManager.cardSize.height)
-        .weaveGlassSurface(
+        .nativeJadeGlass(
             in: RoundedRectangle(cornerRadius: 16, style: .continuous),
-            tinted: false,
+            tint: nil,
             interactive: true
         )
         .scaleEffect(appeared ? 1.0 : 0.94)

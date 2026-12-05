@@ -395,7 +395,7 @@ struct IslandSettingsView: View {
                             .jadeSurface(.inset, radius: 10, selected: isSelected)
                             .opacity(canToggle || isSelected ? 1.0 : 0.48)
                         }
-                        .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.97))
+                        .buttonStyle(JadePressableStyle(scale: 0.97))
                         .disabled(!canToggle && !isSelected)
                         .jadeHoverTrigger()
                         .accessibilityLabel(controller.text(action.titleKey))
@@ -515,7 +515,7 @@ struct IslandSettingsView: View {
                     )
                     .frame(width: 16, height: 16)
                 }
-                .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.9))
+                .buttonStyle(JadePressableStyle(scale: 0.9))
                 .accessibilityLabel(controller.text("settings.island.quickAction.moveLeft"))
             }
 
@@ -537,7 +537,7 @@ struct IslandSettingsView: View {
                     )
                     .frame(width: 16, height: 16)
                 }
-                .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.9))
+                .buttonStyle(JadePressableStyle(scale: 0.9))
                 .accessibilityLabel(controller.text("settings.island.quickAction.moveRight"))
             }
         }
@@ -1035,7 +1035,7 @@ private struct IslandPersonaPreviewCard: View {
             .frame(maxWidth: .infinity)
             .jadeSurface(.inset, radius: 13, selected: selected)
         }
-        .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.98))
+        .buttonStyle(JadePressableStyle(scale: 0.98))
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

@@ -1,3 +1,4 @@
+#if DEBUG || WEAVE_DEV_UI
 import SwiftUI
 
 enum GalleryFoundationGroup: String, CaseIterable, Identifiable {
@@ -263,3 +264,4 @@ private struct GalleryFoundationActions: View {
         JadeButton(t("remove"), variant: .destructive) { count = max(0, count - 1); feedback = "items" }.disabled(count == 0 || busy)
     }
 }
+#endif
