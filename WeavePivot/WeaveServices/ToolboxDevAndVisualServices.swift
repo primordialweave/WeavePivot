@@ -821,7 +821,7 @@ public enum ToolboxStructuredDataService {
             } else {
                 str = String(describing: value!)
             }
-            if str.contains(",") || str.contains("\"") || str.contains("\n") || str.contains("\r") {
+            if str.utf8.contains(where: { $0 == 0x2C || $0 == 0x22 || $0 == 0x0A || $0 == 0x0D }) {
                 return "\"\(str.replacingOccurrences(of: "\"", with: "\"\""))\""
             }
             return str

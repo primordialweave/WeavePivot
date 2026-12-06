@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreGraphics
+import CoreText
 import CryptoKit
 import Darwin
 import Foundation
@@ -235,7 +236,8 @@ public actor ThumbnailService {
                 return nil
             }
 
-            let cacheDir: URL? = if repoMode != .memoryOnly, case .persistent(let dir) = serviceMode {
+            let cacheDir: URL? = if outcome.allowsDiskCache, repoMode != .memoryOnly,
+                                  case .persistent(let dir) = serviceMode {
                 dir
             } else {
                 nil
@@ -502,6 +504,13 @@ public actor ThumbnailService {
     private struct RenderOutcome: Sendable {
         let image: CGImage?
         let cacheFailure: Bool
+        let allowsDiskCache: Bool
+
+        init(image: CGImage?, cacheFailure: Bool, allowsDiskCache: Bool = true) {
+            self.image = image
+            self.cacheFailure = cacheFailure
+            self.allowsDiskCache = allowsDiskCache
+        }
     }
 
     private static func renderThumbnailCGImageOffActor(
@@ -522,9 +531,6 @@ public actor ThumbnailService {
                 let utType = UTType(filenameExtension: normalizedExt)
                 let isImage = asset.kind == .image || (utType?.conforms(to: .image) == true)
                 let isPDF = normalizedExt == "pdf" || (utType?.conforms(to: .pdf) == true)
-                let isVideo = Self.videoExtensions.contains(normalizedExt)
-                    || (utType?.conforms(to: .movie) == true)
-                    || (utType?.conforms(to: .video) == true)
 
                 if isImage {
                     guard let data = try? await repository.readManagedBlob(id: blobID, fileExtension: ext),
@@ -552,15 +558,11 @@ public actor ThumbnailService {
                 guard let blobURL = await repository.managedBlobURL(id: blobID, fileExtension: ext) else {
                     return RenderOutcome(image: nil, cacheFailure: false)
                 }
-                if isVideo {
-                    if let frame = await Self.renderVideoThumbnail(at: blobURL, maxPixelSize: maxPixelSize) {
-                        return RenderOutcome(image: frame, cacheFailure: false)
-                    }
-                    let qlImage = await Self.renderQuickLookThumbnail(at: blobURL, maxPixelSize: maxPixelSize)
-                    return RenderOutcome(image: qlImage, cacheFailure: false)
-                }
-                let qlImage = await Self.renderQuickLookThumbnail(at: blobURL, maxPixelSize: maxPixelSize)
-                return RenderOutcome(image: qlImage, cacheFailure: true)
+                return await Self.renderExternalURLThumbnail(
+                    url: blobURL,
+                    forceImage: false,
+                    maxPixelSize: maxPixelSize
+                )
 
             case .externalReference(let bookmarkData, let lastKnownPath):
                 guard let resolvedURL = ExternalAssetHelpers.resolveExternalURL(
@@ -601,7 +603,9 @@ public actor ThumbnailService {
               FileManager.default.fileExists(atPath: validatedURL.path) else {
             return RenderOutcome(image: nil, cacheFailure: false)
         }
-        let values = try? validatedURL.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .contentTypeKey, .fileSizeKey])
+        let values = try? validatedURL.resourceValues(forKeys: [
+            .isDirectoryKey, .isRegularFileKey, .isPackageKey, .contentTypeKey, .fileSizeKey
+        ])
         let ext = validatedURL.pathExtension.lowercased()
         if Self.excludedFileExtensions.contains(ext) {
             return RenderOutcome(image: nil, cacheFailure: true)
@@ -630,6 +634,20 @@ public actor ThumbnailService {
             return RenderOutcome(image: qlImage, cacheFailure: true)
         }
 
+        let isAmbiguousTransport = Self.hasAmbiguousTransportExtension(ext)
+        let isTransportStream = isAmbiguousTransport && SourceFileReader.isMPEGTransportStream(at: validatedURL)
+        let sourceLanguage = values?.isRegularFile == true && !isTransportStream
+            ? SourceCodeLanguage.infer(fromPath: validatedURL.path)
+            : nil
+        if let sourceLanguage, sourceLanguage != .html,
+           let sourceThumbnail = Self.renderSourceThumbnail(at: validatedURL, maxPixelSize: maxPixelSize) {
+            return RenderOutcome(image: sourceThumbnail, cacheFailure: false, allowsDiskCache: false)
+        }
+
+        // Quick Look also treats these extensions as video. Only ask for a video frame after checking the bytes.
+        if isAmbiguousTransport && !isTransportStream {
+            return RenderOutcome(image: nil, cacheFailure: false)
+        }
         if isVideo {
             if let frame = await Self.renderVideoThumbnail(at: validatedURL, maxPixelSize: maxPixelSize) {
                 return RenderOutcome(image: frame, cacheFailure: false)
@@ -648,7 +666,52 @@ public actor ThumbnailService {
         }
 
         let qlImage = await Self.renderQuickLookThumbnail(at: validatedURL, maxPixelSize: maxPixelSize)
+        if qlImage == nil, sourceLanguage == .html,
+           let sourceThumbnail = Self.renderSourceThumbnail(at: validatedURL, maxPixelSize: maxPixelSize) {
+            return RenderOutcome(image: sourceThumbnail, cacheFailure: false, allowsDiskCache: false)
+        }
+        if sourceLanguage != nil {
+            return RenderOutcome(image: qlImage, cacheFailure: false, allowsDiskCache: false)
+        }
         return RenderOutcome(image: qlImage, cacheFailure: true)
+    }
+
+    /// Draws a bounded source excerpt locally. Keep markup as literal text.
+    private static func renderSourceThumbnail(at url: URL, maxPixelSize: Int) -> CGImage? {
+        guard maxPixelSize > 0, !Task.isCancelled,
+              let source = SourceFileReader.readUTF8(at: url, byteLimit: 8_192, allowPrefix: true) else { return nil }
+        let lines = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .drop(while: { $0.allSatisfy(\.isWhitespace) })
+            .prefix(9)
+        guard !lines.isEmpty, let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+
+        let width = min(maxPixelSize, 640)
+        let height = max(1, Int(Double(width) * 0.70))
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else { return nil }
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        let inset = bounds.width * 0.055
+        let fontSize = bounds.width * 0.053
+        context.setFillColor(red: 0.98, green: 0.99, blue: 0.985, alpha: 1)
+        context.fill(bounds)
+        context.clip(to: bounds.insetBy(dx: inset, dy: inset * 0.63))
+        context.textMatrix = .identity
+
+        let attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("Menlo" as CFString, fontSize, nil),
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(
+                red: 0.12, green: 0.23, blue: 0.21, alpha: 1
+            )
+        ]
+        for (index, sourceLine) in lines.enumerated() {
+            let text = String(sourceLine.prefix(128)).replacingOccurrences(of: "\t", with: "    ")
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+            context.textPosition = CGPoint(x: inset, y: bounds.height - inset - fontSize * (1 + 1.17 * CGFloat(index)))
+            CTLineDraw(line, context)
+        }
+        return context.makeImage()
     }
 
     /// Renders page 1 of a PDF document directly into a bounded `CGContext` (zero AppKit UI dependency).
@@ -831,14 +894,30 @@ public actor ThumbnailService {
 
     private static func cacheKey(for asset: WeaveAsset, maxPixelSize: Int) -> String {
         let blobPart = asset.payloadLocation.ownedBlobID?.uuidString ?? ""
-        let material = "\(asset.id.uuidString)|\(asset.contentFingerprint)|\(blobPart)|\(maxPixelSize)"
+        let sourcePath: String
+        switch asset.payloadLocation {
+        case let .externalReference(_, path): sourcePath = path
+        case .managedBlob: sourcePath = "/file.\(resolvedFileExtension(for: asset))"
+        case .inlineText: sourcePath = ""
+        }
+        let variant = asset.kind == .file ? sourceCacheVariant(path: sourcePath) : ""
+        let material = "\(asset.id.uuidString)|\(asset.contentFingerprint)|\(blobPart)|\(maxPixelSize)\(variant)"
         let digest = SHA256.hash(data: Data(material.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
     private static func filePathCacheKey(for path: String, maxPixelSize: Int) -> String {
-        let material = "filepath|\(path)|\(maxPixelSize)"
+        let material = "filepath|\(path)|\(maxPixelSize)\(sourceCacheVariant(path: path))"
         let digest = SHA256.hash(data: Data(material.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func sourceCacheVariant(path: String) -> String {
+        guard let language = SourceCodeLanguage.infer(fromPath: path), language != .html else { return "" }
+        return "|source-v1"
+    }
+
+    private static func hasAmbiguousTransportExtension(_ ext: String) -> Bool {
+        ext == "ts" || ext == "mts"
     }
 }

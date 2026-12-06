@@ -1230,6 +1230,10 @@ public final class SystemScreenshotWatcher {
 
     public init() {}
 
+    isolated deinit {
+        stop()
+    }
+
     /// Reads the user's configured macOS screenshot directory without writing or modifying system defaults.
     public static func resolveSystemScreenshotDirectory() -> URL {
         if let custom = UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location"),

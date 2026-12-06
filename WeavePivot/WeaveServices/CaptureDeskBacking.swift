@@ -21,12 +21,17 @@ public protocol CaptureDeskBacking: AnyObject {
     func removeCaptures(ids: Set<UUID>) async
     func reload() async
     @discardableResult
+    func previewWithQuickLook(_ asset: WeaveAsset) async -> Bool
+    @discardableResult
     func copyToPasteboard(_ asset: WeaveAsset, board: NSPasteboard) async -> Bool
     @discardableResult
     func promoteCaptureToDesk(_ asset: WeaveAsset) async -> WeaveAsset?
 }
 
 public extension CaptureDeskBacking {
+    @discardableResult
+    func previewWithQuickLook(_ asset: WeaveAsset) async -> Bool { false }
+
     @discardableResult
     func copyToPasteboard(_ asset: WeaveAsset) async -> Bool {
         await copyToPasteboard(asset, board: .general)

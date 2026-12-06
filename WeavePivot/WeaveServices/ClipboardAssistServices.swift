@@ -256,7 +256,7 @@ public final class DirectPasteService {
 
     private static func yieldFocus(to targetPID: pid_t) {
         guard let target = NSRunningApplication(processIdentifier: targetPID), !target.isTerminated else { return }
-        NSApp.hide(nil)
+        NSApp?.hide(nil)
         target.activate()
     }
 
@@ -391,6 +391,38 @@ public enum ClipboardDragProviderFactory {
         )
     }
 
+    public static func stageReadOnlyManagedFileSync(
+        _ data: Data,
+        id: UUID,
+        fileExtension: String,
+        directory: URL? = nil
+    ) -> URL? {
+        try? ClipboardDragStaging.stageSync(
+            data,
+            id: id,
+            fileExtension: fileExtension,
+            directory: directory ?? clipboardStagingDirectory,
+            fileMode: mode_t(0o400)
+        )
+    }
+
+    public static func stageReadOnlyManagedFile(
+        _ data: Data,
+        id: UUID,
+        fileExtension: String,
+        directory: URL? = nil,
+        generation: UInt64
+    ) async -> URL? {
+        try? await ClipboardDragStaging.shared.stage(
+            data,
+            id: id,
+            fileExtension: fileExtension,
+            directory: directory ?? clipboardStagingDirectory,
+            generation: generation,
+            fileMode: mode_t(0o400)
+        )
+    }
+
     static func stagingGeneration(for directory: URL) -> UInt64 {
         ClipboardDragStaging.generation(for: directory)
     }
@@ -509,28 +541,52 @@ private actor ClipboardDragStaging {
         id: UUID,
         fileExtension: String,
         directory: URL,
-        generation: UInt64
+        generation: UInt64,
+        fileMode: mode_t = mode_t(0o600)
     ) throws -> URL {
+        try Task.checkCancellation()
         guard generation == Self.generation(for: directory) else { throw CancellationError() }
+        return try Self.stageSync(
+            data,
+            id: id,
+            fileExtension: fileExtension,
+            directory: directory,
+            fileMode: fileMode,
+            expectedGeneration: generation
+        )
+    }
+
+    static func stageSync(
+        _ data: Data,
+        id: UUID,
+        fileExtension: String,
+        directory: URL,
+        fileMode: mode_t = mode_t(0o600),
+        expectedGeneration: UInt64? = nil
+    ) throws -> URL {
+        if let expectedGeneration {
+            try Task.checkCancellation()
+            guard expectedGeneration == generation(for: directory) else { throw CancellationError() }
+        }
         try FileManager.default.createDirectory(
             at: directory,
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        guard let directoryFD = try Self.openOwnedDirectory(directory) else {
+        guard let directoryFD = try openOwnedDirectory(directory) else {
             throw ManagedBlobStoreError.invalidRoot
         }
         defer { close(directoryFD) }
         let name = ManagedBlobStore.blobFilename(id: id, fileExtension: fileExtension)
         var info = stat()
         if fstatat(directoryFD, name, &info, AT_SYMLINK_NOFOLLOW) == 0 {
-            guard Self.isOwnedRegularFile(info) else { throw ManagedBlobStoreError.unsafeFile }
+            guard isOwnedRegularFile(info) else { throw ManagedBlobStoreError.unsafeFile }
         } else if errno != ENOENT {
             throw ManagedBlobStoreError.posix(errno)
         }
 
         let pending = "\(UUID().uuidString).pending"
-        let fd = openat(directoryFD, pending, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+        let fd = openat(directoryFD, pending, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, fileMode)
         guard fd >= 0 else { throw ManagedBlobStoreError.posix(errno) }
         defer {
             close(fd)
@@ -545,6 +601,10 @@ private actor ClipboardDragStaging {
                 guard count > 0 else { throw ManagedBlobStoreError.posix(count == 0 ? EIO : errno) }
                 offset += count
             }
+        }
+        _ = fchmod(fd, fileMode)
+        if expectedGeneration != nil {
+            try Task.checkCancellation()
         }
         guard renameat(directoryFD, pending, directoryFD, name) == 0 else {
             throw ManagedBlobStoreError.posix(errno)
@@ -711,6 +771,20 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
     ) {
         self.stagingDirectory = stagingDirectory
         super.init()
+    }
+
+    isolated deinit {
+        if Self.activeController === self {
+            Self.activeController = nil
+        }
+        if QLPreviewPanel.sharedPreviewPanelExists(), let sharedPanel = QLPreviewPanel.shared() {
+            endControl(for: sharedPanel)
+        }
+        cleanUpStagedFiles()
+        memoryPanel?.dismissPreview = nil
+        memoryPanel?.contentView = nil
+        memoryPanel?.orderOut(nil)
+        memoryPanel = nil
     }
 
     func setMistEnabled(_ enabled: Bool) {

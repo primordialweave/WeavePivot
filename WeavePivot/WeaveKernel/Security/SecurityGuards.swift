@@ -58,12 +58,35 @@ public enum PathSafetyGuard {
 
 /// Publishes one complete file or directory without replacing an existing destination entry.
 public enum NonOverwritingExport {
+    typealias RenameExclusiveHandler = @Sendable (Int32, UnsafePointer<CChar>, Int32, UnsafePointer<CChar>) -> Int32
+
     @discardableResult
     public static func publish(
         in directory: URL,
         stem: String,
         fileExtension: String,
         suffixSeparator: String,
+        stage: (URL) throws -> Void
+    ) throws -> URL {
+        try publish(
+            in: directory,
+            stem: stem,
+            fileExtension: fileExtension,
+            suffixSeparator: suffixSeparator,
+            renameExclusive: { fromFD, fromName, toFD, toName in
+                renameatx_np(fromFD, fromName, toFD, toName, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
+            },
+            stage: stage
+        )
+    }
+
+    @discardableResult
+    static func publish(
+        in directory: URL,
+        stem: String,
+        fileExtension: String,
+        suffixSeparator: String,
+        renameExclusive: RenameExclusiveHandler,
         stage: (URL) throws -> Void
     ) throws -> URL {
         guard directory.isFileURL else { throw PathSafetyError.notFileURL }
@@ -75,34 +98,252 @@ public enum NonOverwritingExport {
         }
 
         try Task.checkCancellation()
-        let directoryFD = try openDirectory(directory)
+        // Resolve symlinks in the user-chosen parent directory without modifying directory permissions,
+        // while keeping O_DIRECTORY | O_NOFOLLOW on the resolved path so it cannot swap mid-operation.
+        let resolvedDirectory = directory.resolvingSymlinksInPath().standardizedFileURL
+        let directoryFD = try openDirectory(resolvedDirectory)
         defer { close(directoryFD) }
 
         let fileManager = FileManager.default
-        let stagingDirectory = try fileManager.url(
+        let stagingDirectory: URL
+        if let replacement = try? fileManager.url(
             for: .itemReplacementDirectory,
             in: .userDomainMask,
-            appropriateFor: directory,
+            appropriateFor: resolvedDirectory,
             create: true
-        )
+        ) {
+            stagingDirectory = replacement
+        } else {
+            let fallback = fileManager.temporaryDirectory.appendingPathComponent(
+                "WeavePivot-Export-\(UUID().uuidString)",
+                isDirectory: true
+            )
+            try fileManager.createDirectory(at: fallback, withIntermediateDirectories: true)
+            stagingDirectory = fallback
+        }
         defer { try? fileManager.removeItem(at: stagingDirectory) }
-        let stagingFD = try openDirectory(stagingDirectory)
+
+        let resolvedStaging = stagingDirectory.resolvingSymlinksInPath().standardizedFileURL
+        let stagingFD = try openDirectory(resolvedStaging)
         defer { close(stagingFD) }
         let stagedName = "payload"
-        try stage(stagingDirectory.appendingPathComponent(stagedName))
+        try stage(resolvedStaging.appendingPathComponent(stagedName))
 
         var name = originalName
         var index = 2
         while true {
             try Task.checkCancellation()
-            if renameatx_np(stagingFD, stagedName, directoryFD, name, UInt32(RENAME_EXCL)) == 0 {
+            let status = renameExclusive(stagingFD, stagedName, directoryFD, name)
+            if status == 0 {
                 return directory.appendingPathComponent(name)
             }
-            let status = errno
-            guard status == EEXIST else { throw posixError(status) }
-            name = "\(stem)\(suffixSeparator)\(index)\(extensionSuffix)"
-            index += 1
+            if status == EEXIST {
+                name = "\(stem)\(suffixSeparator)\(index)\(extensionSuffix)"
+                index += 1
+                continue
+            }
+            if status == ENOTSUP || status == EOPNOTSUPP || status == EXDEV {
+                let publishedName = try publishFallback(
+                    stagedName: stagedName,
+                    from: stagingFD,
+                    to: directoryFD,
+                    stem: stem,
+                    extensionSuffix: extensionSuffix,
+                    suffixSeparator: suffixSeparator,
+                    startingIndex: index - 1
+                )
+                return directory.appendingPathComponent(publishedName)
+            }
+            throw posixError(status)
         }
+    }
+
+    private static func publishFallback(
+        stagedName: String,
+        from stagingFD: Int32,
+        to directoryFD: Int32,
+        stem: String,
+        extensionSuffix: String,
+        suffixSeparator: String,
+        startingIndex: Int
+    ) throws -> String {
+        var stagedInfo = stat()
+        guard fstatat(stagingFD, stagedName, &stagedInfo, AT_SYMLINK_NOFOLLOW) == 0 else {
+            throw posixError(errno)
+        }
+
+        let mode = stagedInfo.st_mode & S_IFMT
+        var index = max(1, startingIndex)
+        while true {
+            try Task.checkCancellation()
+            let candidate = index == 1
+                ? (stem + extensionSuffix)
+                : "\(stem)\(suffixSeparator)\(index)\(extensionSuffix)"
+            if mode == S_IFREG {
+                let dstFD = openat(
+                    directoryFD,
+                    candidate,
+                    O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                    0o644
+                )
+                if dstFD < 0 {
+                    let status = errno
+                    guard status == EEXIST else { throw posixError(status) }
+                    index += 1
+                    continue
+                }
+                do {
+                    try copyRegularFile(fromDirFD: stagingFD, name: stagedName, toFD: dstFD)
+                    close(dstFD)
+                    return candidate
+                } catch {
+                    close(dstFD)
+                    unlinkat(directoryFD, candidate, 0)
+                    throw error
+                }
+            } else if mode == S_IFDIR {
+                if mkdirat(directoryFD, candidate, 0o700) != 0 {
+                    let status = errno
+                    guard status == EEXIST else { throw posixError(status) }
+                    index += 1
+                    continue
+                }
+                do {
+                    try copyDirectoryContents(fromParentFD: stagingFD, sourceName: stagedName, toParentFD: directoryFD, destName: candidate)
+                    return candidate
+                } catch {
+                    removeDirectoryTree(in: directoryFD, name: candidate)
+                    throw error
+                }
+            } else {
+                throw POSIXError(.EINVAL)
+            }
+        }
+    }
+
+    private static func copyRegularFile(fromDirFD stagingFD: Int32, name: String, toFD dstFD: Int32) throws {
+        let srcFD = openat(stagingFD, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard srcFD >= 0 else { throw posixError(errno) }
+        defer { close(srcFD) }
+
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        while true {
+            try Task.checkCancellation()
+            let readCount = buffer.withUnsafeMutableBytes { ptr -> Int in
+                guard let base = ptr.baseAddress else { return -1 }
+                while true {
+                    let n = read(srcFD, base, ptr.count)
+                    if n < 0 && errno == EINTR { continue }
+                    return n
+                }
+            }
+            if readCount == 0 { break }
+            guard readCount > 0 else { throw posixError(errno) }
+
+            var writtenTotal = 0
+            while writtenTotal < readCount {
+                try Task.checkCancellation()
+                let wrote = buffer.withUnsafeBytes { ptr -> Int in
+                    guard let base = ptr.baseAddress else { return -1 }
+                    while true {
+                        let n = write(dstFD, base.advanced(by: writtenTotal), readCount - writtenTotal)
+                        if n < 0 && errno == EINTR { continue }
+                        return n
+                    }
+                }
+                guard wrote > 0 else { throw posixError(errno != 0 ? errno : EIO) }
+                writtenTotal += wrote
+            }
+        }
+    }
+
+    private static func copyDirectoryContents(
+        fromParentFD srcParentFD: Int32,
+        sourceName: String,
+        toParentFD dstParentFD: Int32,
+        destName: String
+    ) throws {
+        let srcFD = openat(srcParentFD, sourceName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard srcFD >= 0 else { throw posixError(errno) }
+        let dupFD = dup(srcFD)
+        guard dupFD >= 0, let dir = fdopendir(dupFD) else {
+            let status = errno
+            if dupFD >= 0 { close(dupFD) }
+            close(srcFD)
+            throw posixError(status)
+        }
+        defer {
+            closedir(dir)
+            close(srcFD)
+        }
+
+        let dstFD = openat(dstParentFD, destName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard dstFD >= 0 else { throw posixError(errno) }
+        defer { close(dstFD) }
+
+        while let entryPtr = readdir(dir) {
+            try Task.checkCancellation()
+            var entry = entryPtr.pointee
+            let entryName = withUnsafePointer(to: &entry.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) {
+                    String(cString: $0)
+                }
+            }
+            if entryName == "." || entryName == ".." { continue }
+
+            var info = stat()
+            guard fstatat(srcFD, entryName, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+                throw posixError(errno)
+            }
+            let type = info.st_mode & S_IFMT
+            if type == S_IFDIR {
+                guard mkdirat(dstFD, entryName, 0o700) == 0 else { throw posixError(errno) }
+                try copyDirectoryContents(fromParentFD: srcFD, sourceName: entryName, toParentFD: dstFD, destName: entryName)
+            } else if type == S_IFREG {
+                let childFD = openat(dstFD, entryName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
+                guard childFD >= 0 else { throw posixError(errno) }
+                do {
+                    try copyRegularFile(fromDirFD: srcFD, name: entryName, toFD: childFD)
+                    close(childFD)
+                } catch {
+                    close(childFD)
+                    unlinkat(dstFD, entryName, 0)
+                    throw error
+                }
+            } else {
+                throw POSIXError(.EINVAL)
+            }
+        }
+    }
+
+    private static func removeDirectoryTree(in parentFD: Int32, name: String) {
+        let dirFD = openat(parentFD, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if dirFD >= 0 {
+            let dupFD = dup(dirFD)
+            if dupFD >= 0, let dir = fdopendir(dupFD) {
+                while let entryPtr = readdir(dir) {
+                    var entry = entryPtr.pointee
+                    let entryName = withUnsafePointer(to: &entry.d_name) {
+                        $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) {
+                            String(cString: $0)
+                        }
+                    }
+                    if entryName == "." || entryName == ".." { continue }
+                    var info = stat()
+                    if fstatat(dirFD, entryName, &info, AT_SYMLINK_NOFOLLOW) == 0,
+                       (info.st_mode & S_IFMT) == S_IFDIR {
+                        removeDirectoryTree(in: dirFD, name: entryName)
+                    } else {
+                        unlinkat(dirFD, entryName, 0)
+                    }
+                }
+                closedir(dir)
+            } else if dupFD >= 0 {
+                close(dupFD)
+            }
+            close(dirFD)
+        }
+        unlinkat(parentFD, name, AT_REMOVEDIR)
     }
 
     private static func openDirectory(_ url: URL) throws -> Int32 {

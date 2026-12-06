@@ -1,5 +1,7 @@
+import Darwin
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 #if canImport(WeavePluginKit)
 import WeavePluginKit
 #endif
@@ -148,14 +150,31 @@ public enum AssetContextDetector {
             return .prettyJSON(formatted: formatted)
         }
 
-        if let url = URL(string: trimmed),
-           let scheme = url.scheme?.lowercased(),
-           (scheme == "http" || scheme == "https"),
-           url.host != nil {
+        if let url = allowedExternalWebURL(from: trimmed) {
             return .webURL(url)
         }
 
         return nil
+    }
+
+    public static func isAllowedExternalWebURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host,
+              !host.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    public static func allowedExternalWebURL(from raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              isAllowedExternalWebURL(url) else {
+            return nil
+        }
+        return url
     }
 
     // MARK: - Rich Color Formatting (`CLP-07`)
@@ -448,7 +467,160 @@ public enum AssetContextDetector {
     }
 }
 
-// MARK: - Pure-Foundation Smart Group Bitmask & Pinyin Search Index (`CLP-P0-02`)
+// MARK: - Source File Recognition
+
+/// Shared, metadata-only language lookup for code grouping and native previews.
+public enum SourceCodeLanguage: String, CaseIterable, Sendable {
+    case swift = "SWIFT"
+    case typescript = "TS"
+    case tsx = "TSX"
+    case javascript = "JS"
+    case jsx = "JSX"
+    case python = "PY"
+    case java = "JAVA"
+    case kotlin = "KOTLIN"
+    case c = "C"
+    case cpp = "C++"
+    case objectiveC = "OBJC"
+    case csharp = "C#"
+    case go = "GO"
+    case rust = "RUST"
+    case ruby = "RUBY"
+    case php = "PHP"
+    case shell = "SH"
+    case powershell = "PS"
+    case sql = "SQL"
+    case dart = "DART"
+    case lua = "LUA"
+    case r = "R"
+    case scala = "SCALA"
+    case groovy = "GROOVY"
+    case perl = "PERL"
+    case elixir = "ELIXIR"
+    case erlang = "ERLANG"
+    case fsharp = "F#"
+    case visualBasic = "VB"
+    case haskell = "HASKELL"
+    case ocaml = "OCAML"
+    case clojure = "CLOJURE"
+    case lisp = "LISP"
+    case julia = "JULIA"
+    case zig = "ZIG"
+    case assembly = "ASM"
+    case fortran = "FORTRAN"
+    case solidity = "SOLIDITY"
+    case html = "HTML"
+    case xml = "XML"
+    case css = "CSS"
+    case vue = "VUE"
+    case svelte = "SVELTE"
+    case json = "JSON"
+    case yaml = "YAML"
+    case toml = "TOML"
+    case graphql = "GRAPHQL"
+    case protobuf = "PROTO"
+    case make = "MAKE"
+    case cmake = "CMAKE"
+    case dockerfile = "DOCKER"
+    case starlark = "STARLARK"
+    case terraform = "HCL"
+    case nix = "NIX"
+    case other = "CODE"
+
+    public var tag: String { rawValue }
+
+    public static func infer(for asset: WeaveAsset) -> Self? {
+        guard asset.kind == .file, !asset.isMultiFileBundle,
+              case let .externalReference(_, path) = asset.payloadLocation else { return nil }
+        return infer(fromPath: path)
+    }
+
+    public static func infer(fromPath path: String) -> Self? {
+        guard path.hasPrefix("/"), !path.hasSuffix("/") else { return nil }
+        let filename = (path as NSString).lastPathComponent.lowercased()
+        switch filename {
+        case ".bashrc", ".bash_profile", ".profile", ".zshrc", ".zprofile", ".zshenv": return .shell
+        case "makefile", "gnumakefile": return .make
+        case "cmakelists.txt": return .cmake
+        case "dockerfile", "containerfile": return .dockerfile
+        case "gemfile", "rakefile", "podfile", "fastfile", "brewfile", "vagrantfile": return .ruby
+        case "jenkinsfile": return .groovy
+        case "build.bazel", "workspace.bazel", "module.bazel": return .starlark
+        default: break
+        }
+        let ext = (filename as NSString).pathExtension
+        guard !ext.isEmpty else { return nil }
+        if let language = infer(fromExtension: ext) { return language }
+        return UTType(filenameExtension: ext)?.conforms(to: .sourceCode) == true ? .other : nil
+    }
+
+    public static func infer(fromTag tag: String) -> Self? {
+        let normalized = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Self(rawValue: normalized.uppercased()) ?? infer(fromExtension: normalized.lowercased())
+    }
+
+    private static func infer(fromExtension ext: String) -> Self? {
+        switch ext {
+        case "swift": .swift
+        case "ts", "mts", "cts", "typescript": .typescript
+        case "tsx": .tsx
+        case "js", "mjs", "cjs", "javascript": .javascript
+        case "jsx": .jsx
+        case "py", "pyi", "pyw", "python": .python
+        case "java": .java
+        case "kt", "kts", "kotlin": .kotlin
+        case "c", "h": .c
+        case "cc", "cpp", "cxx", "c++", "hh", "hpp", "hxx", "ipp", "inl", "ixx", "cppm": .cpp
+        case "m", "mm", "objc", "objective-c": .objectiveC
+        case "cs", "csx", "csharp": .csharp
+        case "go": .go
+        case "rs", "rust": .rust
+        case "rb", "rake", "gemspec", "ruby": .ruby
+        case "php", "phtml": .php
+        case "sh", "bash", "zsh", "ksh", "fish", "csh", "tcsh", "shell": .shell
+        case "ps1", "psm1", "psd1", "powershell": .powershell
+        case "sql", "psql", "plsql": .sql
+        case "dart": .dart
+        case "lua", "luau": .lua
+        case "r", "rscript": .r
+        case "scala", "sc", "sbt": .scala
+        case "groovy", "gvy", "gradle": .groovy
+        case "pl", "pm", "t", "perl": .perl
+        case "ex", "exs", "elixir": .elixir
+        case "erl", "hrl", "escript", "erlang": .erlang
+        case "fs", "fsi", "fsx", "fsharp": .fsharp
+        case "vb", "vbs", "bas", "visualbasic": .visualBasic
+        case "hs", "lhs", "haskell": .haskell
+        case "ml", "mli", "ocaml": .ocaml
+        case "clj", "cljs", "cljc", "edn", "clojure": .clojure
+        case "lisp", "lsp", "el", "scm", "ss", "rkt": .lisp
+        case "jl", "julia": .julia
+        case "zig": .zig
+        case "s", "asm", "nasm": .assembly
+        case "f", "for", "f90", "f95", "f03", "f08", "fortran": .fortran
+        case "sol", "solidity": .solidity
+        case "html", "htm", "xhtml": .html
+        case "xml", "xsd", "xsl", "xslt", "xaml": .xml
+        case "css", "scss", "sass", "less": .css
+        case "vue": .vue
+        case "svelte": .svelte
+        case "json", "jsonc", "json5", "jsonl", "ndjson": .json
+        case "yaml", "yml": .yaml
+        case "toml": .toml
+        case "graphql", "gql", "graphqls": .graphql
+        case "proto": .protobuf
+        case "mk", "mak": .make
+        case "cmake": .cmake
+        case "dockerfile", "containerfile": .dockerfile
+        case "bzl", "bazel", "star": .starlark
+        case "tf", "tfvars", "hcl": .terraform
+        case "nix": .nix
+        default: nil
+        }
+    }
+}
+
+// MARK: - Smart Group Bitmask & Pinyin Search Index (`CLP-P0-02`)
 
 /// Stable bitmask persisted in SQLite `assets.smart_group_mask` for O(1) aggregate counts & SQL-pushed filtering.
 /// (`Today` is time-relative and evaluated directly in SQL against `updated_at >= startOfToday`.)
@@ -460,6 +632,10 @@ public enum AssetSmartGroupMask {
 
     private static let emailRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#
+    )
+
+    private static let htmlSourceRegex = try? NSRegularExpression(
+        pattern: #"(?is)^(?:<!--(?:(?!-->).)*-->\s*)*+(?:<!doctype\s+html(?=\s|>)|<html(?:\s|>)|<(body|head|title|div|span|p|a|h[1-6]|section|article|main|nav|header|footer|form|button|table|ul|ol|li|pre|code|script|style|template)(?:\s[^>]*)?>.*?</\1\s*>)"#
     )
 
     public static func containsEmail(in text: String) -> Bool {
@@ -491,11 +667,21 @@ public enum AssetSmartGroupMask {
         return false
     }
 
+    static func looksLikeHTMLSource(_ text: String) -> Bool {
+        let content = text.drop(while: \.isWhitespace)
+        guard content.first == "<", let htmlSourceRegex else { return false }
+        let sample = String(content.prefix(16_384))
+        return htmlSourceRegex.firstMatch(in: sample, range: NSRange(sample.startIndex..., in: sample)) != nil
+    }
+
     /// Computes the persisted content-based smart group bitmask for any `WeaveAsset` in a single pass.
     public static func compute(for asset: WeaveAsset) -> Int {
         var mask = 0
         if asset.kind == .link {
             mask |= link
+        }
+        if SourceCodeLanguage.infer(for: asset) != nil {
+            mask |= code
         }
         guard let text = asset.readableText, !text.isEmpty else {
             return mask
@@ -511,7 +697,7 @@ public enum AssetSmartGroupMask {
         if containsEmail(in: text) {
             mask |= email
         }
-        if asset.kind == .text, looksLikeCode(text) {
+        if asset.kind == .text, looksLikeHTMLSource(text) || looksLikeCode(text) {
             mask |= code
         }
         return mask
@@ -805,6 +991,65 @@ public enum ClipboardSnippetTemplateEngine {
             guard !label.isEmpty else { return nil }
             let defaultVal = parts.count > 1 ? String(parts[1]) : ""
             return .input(SnippetTemplateField(label: label, defaultValue: defaultVal))
+        }
+    }
+}
+
+public enum SourceFileReader {
+    /// Reads a local regular file without following an unresolved final symlink or blocking on a replaced FIFO.
+    public static func readUTF8(at url: URL, byteLimit: Int, allowPrefix: Bool = false) -> String? {
+        guard byteLimit > 0, byteLimit < Int.max,
+              let data = readBytes(at: url, upTo: byteLimit + 1) else { return nil }
+        if data.count <= byteLimit {
+            guard !data.contains(0) else { return nil }
+            return String(data: data, encoding: .utf8)
+        }
+        guard allowPrefix else { return nil }
+        let prefix = data.prefix(byteLimit)
+        guard !prefix.contains(0) else { return nil }
+        // The preview limit can land in the middle of a UTF-8 scalar.
+        for trailingBytes in 0..<min(4, prefix.count) {
+            if let text = String(data: prefix.dropLast(trailingBytes), encoding: .utf8) {
+                return text
+            }
+        }
+        return nil
+    }
+
+    public static func isMPEGTransportStream(at url: URL) -> Bool {
+        guard let sample = readBytes(at: url, upTo: 832) else { return false }
+        // MPEG-TS and formats that add 4 bytes of timing or 16 bytes of error correction.
+        for (offset, packetLength) in [(0, 188), (4, 192), (0, 192), (0, 204)] {
+            guard sample.count >= offset + 3 * packetLength + 4 else { continue }
+            if (0..<4).allSatisfy({ index in
+                let start = offset + index * packetLength
+                return sample[start] == 0x47 && sample[start + 3] & 0x30 != 0
+            }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func readBytes(at url: URL, upTo byteCount: Int) -> Data? {
+        guard case .success(let localURL) = PathSafetyGuard.validateIncomingFileURL(url, rejectSymlinks: true) else {
+            return nil
+        }
+        let fd = localURL.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else { return -1 }
+            return open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard fd >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+
+        var metadata = stat()
+        guard fstat(fd, &metadata) == 0,
+              (metadata.st_mode & S_IFMT) == S_IFREG else { return nil }
+        do {
+            return try handle.read(upToCount: byteCount) ?? Data()
+        } catch {
+            return nil
         }
     }
 }

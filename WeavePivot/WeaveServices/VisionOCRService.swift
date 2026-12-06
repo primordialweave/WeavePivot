@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreML
 import Foundation
 import os
 import Vision
@@ -40,8 +41,11 @@ public protocol ImageVisionAnalyzing: TextRecognizing {}
 
 extension TextRecognizing {
     public func analyzeImage(_ image: CGImage, languages: [String]) async throws -> ImageVisionAnalysis {
-        let text = try? await recognizeText(in: image, languages: languages)
-        return ImageVisionAnalysis(ocrText: text, barcodes: [])
+        do {
+            return ImageVisionAnalysis(ocrText: try await recognizeText(in: image, languages: languages))
+        } catch VisionOCRError.emptyRecognitionResult {
+            return ImageVisionAnalysis(ocrText: nil)
+        }
     }
 }
 
@@ -66,11 +70,7 @@ public struct AppleVisionOCRService: ImageVisionAnalyzing {
 
         Task.detached(priority: .utility) {
             guard let probe = Self.makeWarmUpImage() else { return }
-            let request = VNRecognizeTextRequest()
-            request.revision = VNRecognizeTextRequestRevision3
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = true
-            request.recognitionLanguages = languages
+            let request = Self.makeTextRequest(languages: languages)
             let handler = VNImageRequestHandler(cgImage: probe, options: [:])
             _ = try? handler.perform([request])
         }
@@ -81,74 +81,95 @@ public struct AppleVisionOCRService: ImageVisionAnalyzing {
         languages: [String] = ["zh-Hans", "zh-Hant", "en-US"]
     ) async throws -> String {
         try Task.checkCancellation()
-        return try await Task.detached(priority: .userInitiated) {
+        let task = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
             let workingImage = Self.downscaleIfNeeded(image, maxDimension: Self.maxOCRPixelDimension)
-            let request = VNRecognizeTextRequest()
-            request.revision = VNRecognizeTextRequestRevision3
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = true
-            request.recognitionLanguages = languages
-
-            let handler = VNImageRequestHandler(cgImage: workingImage, options: [:])
-            try handler.perform([request])
             try Task.checkCancellation()
-
-            let lines = (request.results ?? []).compactMap { observation in
-                observation.topCandidates(1).first?.string
-            }
-            let joined = lines
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-                .joined(separator: "\n")
+            let joined = try Self.recognizedText(in: workingImage, languages: languages)
+            try Task.checkCancellation()
             guard !joined.isEmpty else {
                 throw VisionOCRError.emptyRecognitionResult
             }
             return joined
-        }.value
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
-    /// Runs OCR and QR/barcode recognition in a single Vision handler pass (zero extra bitmap decode, 100% offline).
+    /// Both requests use the same decoded bitmap. Run them independently so a failed scan
+    /// cannot discard successful OCR and a failed OCR request cannot look like a blank image.
     public func analyzeImage(
         _ image: CGImage,
         languages: [String] = ["zh-Hans", "zh-Hant", "en-US"]
     ) async throws -> ImageVisionAnalysis {
         try Task.checkCancellation()
-        return try await Task.detached(priority: .userInitiated) {
+        let task = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
             let workingImage = Self.downscaleIfNeeded(image, maxDimension: Self.maxOCRPixelDimension)
-            let textRequest = VNRecognizeTextRequest()
-            textRequest.revision = VNRecognizeTextRequestRevision3
-            textRequest.recognitionLevel = .accurate
-            textRequest.usesLanguageCorrection = true
-            textRequest.recognitionLanguages = languages
-
-            let barcodeRequest = VNDetectBarcodesRequest()
-            let handler = VNImageRequestHandler(cgImage: workingImage, options: [:])
-            try? handler.perform([textRequest, barcodeRequest])
+            let text = Result { try Self.recognizedText(in: workingImage, languages: languages) }
             try Task.checkCancellation()
 
-            let lines = (textRequest.results ?? []).compactMap { observation in
-                observation.topCandidates(1).first?.string
+            let barcodeRequest = VNDetectBarcodesRequest()
+            let barcodeScan = Result {
+                try VNImageRequestHandler(cgImage: workingImage, options: [:]).perform([barcodeRequest])
             }
-            let joinedText = lines
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-                .joined(separator: "\n")
-
-            let barcodes = (barcodeRequest.results ?? []).compactMap { observation -> String? in
-                guard let payload = observation.payloadStringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
-                      !payload.isEmpty else {
-                    return nil
+            try Task.checkCancellation()
+            let barcodes = (barcodeRequest.results ?? []).compactMap(\.payloadStringValue)
+            switch text {
+            case .success(let recognized):
+                if recognized.isEmpty && barcodes.isEmpty {
+                    try barcodeScan.get()
                 }
-                return payload
+                return ImageVisionAnalysis(ocrText: recognized, barcodes: barcodes)
+            case .failure(let error):
+                guard !barcodes.isEmpty else { throw error }
+                return ImageVisionAnalysis(ocrText: nil, barcodes: barcodes)
             }
+        }
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    }
 
-            return ImageVisionAnalysis(
-                ocrText: joinedText.isEmpty ? nil : joinedText,
-                barcodes: barcodes
-            )
-        }.value
+    private static func recognizedText(in image: CGImage, languages: [String]) throws -> String {
+        let request = makeTextRequest(languages: languages)
+        do {
+            try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        } catch {
+            try Task.checkCancellation()
+            let retry = makeTextRequest(languages: languages)
+            try setCPUDevices(for: retry)
+            try VNImageRequestHandler(cgImage: image, options: [:]).perform([retry])
+            return joinedText(from: retry)
+        }
+        return joinedText(from: request)
+    }
+
+    private static func makeTextRequest(languages: [String]) -> VNRecognizeTextRequest {
+        let request = VNRecognizeTextRequest()
+        request.revision = VNRecognizeTextRequestRevision3
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.recognitionLanguages = languages
+        return request
+    }
+
+    private static func setCPUDevices(for request: VNRecognizeTextRequest) throws {
+        for (stage, devices) in try request.supportedComputeStageDevices {
+            let cpu = devices.first { device in
+                if case .cpu = device { return true }
+                return false
+            }
+            if let cpu { request.setComputeDevice(cpu, for: stage) }
+        }
+    }
+
+    private static func joinedText(from request: VNRecognizeTextRequest) -> String {
+        (request.results ?? [])
+            .compactMap { $0.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
     }
 
     private static func downscaleIfNeeded(_ image: CGImage, maxDimension: Int) -> CGImage {

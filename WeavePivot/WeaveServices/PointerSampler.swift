@@ -15,9 +15,12 @@ public enum PointerSamplingPolicy {
     public static func interval(
         nearTopEdge: Bool,
         islandVisible: Bool,
-        primaryButtonDown: Bool
+        primaryButtonDown: Bool,
+        dragChangedDuringPress: Bool = false
     ) -> TimeInterval {
-        (nearTopEdge || islandVisible || primaryButtonDown) ? activeInterval : idleInterval
+        (nearTopEdge || islandVisible || (primaryButtonDown && dragChangedDuringPress))
+            ? activeInterval
+            : idleInterval
     }
 }
 
@@ -54,6 +57,8 @@ public final class PointerSampler {
     private var nearTopEdge = false
     private var islandVisible = false
     private var lastPrimaryButtonDown = false
+    private var pressBaselineDragChangeCount: Int?
+    private var dragChangedDuringPress = false
     private var onSample: (@MainActor (PointerSnapshot) -> Void)?
     private var workspaceObservers: [NSObjectProtocol] = []
 
@@ -98,15 +103,41 @@ public final class PointerSampler {
         rescheduleIfNeeded()
     }
 
-    public func updateActivity(nearTopEdge: Bool, islandVisible: Bool, primaryButtonDown: Bool) {
+    public func notePrimaryMouseDown(dragPasteboardChangeCount: Int? = nil) {
+        lastPrimaryButtonDown = true
+        let count = dragPasteboardChangeCount ?? dragPasteboard.changeCount
+        if pressBaselineDragChangeCount == nil {
+            pressBaselineDragChangeCount = count
+            dragChangedDuringPress = false
+        } else if count != pressBaselineDragChangeCount {
+            dragChangedDuringPress = true
+        }
+        rescheduleIfNeeded()
+    }
+
+    public func updateActivity(
+        nearTopEdge: Bool,
+        islandVisible: Bool,
+        primaryButtonDown: Bool,
+        dragChangedDuringPress: Bool? = nil
+    ) {
         self.nearTopEdge = nearTopEdge
         self.islandVisible = islandVisible
         self.lastPrimaryButtonDown = primaryButtonDown
+        if !primaryButtonDown {
+            self.pressBaselineDragChangeCount = nil
+            self.dragChangedDuringPress = false
+        } else if let dragChangedDuringPress {
+            self.dragChangedDuringPress = dragChangedDuringPress
+        }
         rescheduleIfNeeded()
     }
 
     public func stop() {
         isStarted = false
+        pressBaselineDragChangeCount = nil
+        dragChangedDuringPress = false
+        lastPrimaryButtonDown = false
         timer?.invalidate()
         timer = nil
         currentInterval = 0
@@ -134,7 +165,8 @@ public final class PointerSampler {
         let wanted = PointerSamplingPolicy.interval(
             nearTopEdge: nearTopEdge,
             islandVisible: islandVisible,
-            primaryButtonDown: lastPrimaryButtonDown
+            primaryButtonDown: lastPrimaryButtonDown,
+            dragChangedDuringPress: dragChangedDuringPress
         )
         guard wanted != currentInterval else { return }
 
@@ -152,12 +184,26 @@ public final class PointerSampler {
 
     private func emitSample() {
         let down = (NSEvent.pressedMouseButtons & 1) != 0
+        let dragCount = dragPasteboard.changeCount
+        if down {
+            if let baseline = pressBaselineDragChangeCount {
+                if dragCount != baseline {
+                    dragChangedDuringPress = true
+                }
+            } else {
+                pressBaselineDragChangeCount = dragCount
+                dragChangedDuringPress = false
+            }
+        } else {
+            pressBaselineDragChangeCount = nil
+            dragChangedDuringPress = false
+        }
         lastPrimaryButtonDown = down
         let snapshot = PointerSnapshot(
             time: ProcessInfo.processInfo.systemUptime,
             location: NSEvent.mouseLocation,
             primaryButtonDown: down,
-            dragPasteboardChangeCount: dragPasteboard.changeCount
+            dragPasteboardChangeCount: dragCount
         )
         onSample?(snapshot)
         rescheduleIfNeeded()

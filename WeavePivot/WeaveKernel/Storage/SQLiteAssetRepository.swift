@@ -150,7 +150,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         qos: .utility
     )
 
-    public static let currentSchemaVersion: Int32 = 5
+    public static let currentSchemaVersion: Int32 = 7
 
     public nonisolated let mode: Mode
     public nonisolated let blobStore: ManagedBlobStore
@@ -2142,8 +2142,79 @@ public actor SQLiteAssetRepository: AssetRepository {
                 try execStatic("ALTER TABLE assets ADD COLUMN board_ids_json TEXT;", on: db)
             }
         }
-        if version < currentSchemaVersion {
+        if (4..<7).contains(version) {
+            try backfillCodeGroup(on: db, includeHTMLText: version < 6)
+        } else if version < currentSchemaVersion {
             try execStatic("PRAGMA user_version = \(currentSchemaVersion);", on: db)
+        }
+    }
+
+    // v6 added HTML text and initial source file matching. v7 extends the source file registry.
+    private static func backfillCodeGroup(on db: OpaquePointer, includeHTMLText: Bool) throws {
+        let codeBit = AssetSmartGroupMask.code
+        let textCandidate = includeHTMLText
+            ? "OR (kind = 'text' AND storage_kind IN ('inline', 'blob') AND inline_text IS NOT NULL)"
+            : ""
+        try execStatic("BEGIN IMMEDIATE;", on: db)
+        do {
+            var candidates: OpaquePointer?
+            let selectSQL = """
+                SELECT id, kind, inline_text, last_known_path, bundled_file_paths_json
+                FROM assets
+                WHERE (smart_group_mask & \(codeBit)) = 0
+                  AND ((kind = 'file' AND storage_kind = 'external')
+                       \(textCandidate));
+                """
+            let selectResult = sqlite3_prepare_v2(db, selectSQL, -1, &candidates, nil)
+            guard selectResult == SQLITE_OK, let candidates else {
+                throw SQLiteRepositoryError.prepareFailed(selectResult, lastErrorMessage(db))
+            }
+            defer { sqlite3_finalize(candidates) }
+
+            var matchedIDs: [String] = []
+            var result = sqlite3_step(candidates)
+            while result == SQLITE_ROW {
+                if let id = columnText(at: 0, in: candidates) {
+                    let matches: Bool
+                    if columnText(at: 1, in: candidates) == AssetKind.file.rawValue {
+                        let paths = WeaveAsset.normalizedOrderedPaths(decodeStringListJSON(columnText(at: 4, in: candidates)))
+                        let path = columnText(at: 3, in: candidates) ?? ""
+                        matches = paths.count <= 1 && SourceCodeLanguage.infer(fromPath: path) != nil
+                    } else {
+                        matches = AssetSmartGroupMask.looksLikeHTMLSource(columnText(at: 2, in: candidates) ?? "")
+                    }
+                    if matches { matchedIDs.append(id) }
+                }
+                result = sqlite3_step(candidates)
+            }
+            guard result == SQLITE_DONE else {
+                throw SQLiteRepositoryError.executionFailed(result, lastErrorMessage(db))
+            }
+
+            var update: OpaquePointer?
+            let updateSQL = "UPDATE assets SET smart_group_mask = smart_group_mask | \(codeBit) WHERE id = ?;"
+            let updateResult = sqlite3_prepare_v2(db, updateSQL, -1, &update, nil)
+            guard updateResult == SQLITE_OK, let update else {
+                throw SQLiteRepositoryError.prepareFailed(updateResult, lastErrorMessage(db))
+            }
+            defer { sqlite3_finalize(update) }
+            for id in matchedIDs {
+                sqlite3_reset(update)
+                let bindResult = id.withCString { sqlite3_bind_text(update, 1, $0, -1, sqliteTransientDestructor) }
+                guard bindResult == SQLITE_OK else {
+                    throw SQLiteRepositoryError.executionFailed(bindResult, lastErrorMessage(db))
+                }
+                let step = sqlite3_step(update)
+                guard step == SQLITE_DONE else {
+                    throw SQLiteRepositoryError.executionFailed(step, lastErrorMessage(db))
+                }
+            }
+
+            try execStatic("PRAGMA user_version = 7;", on: db)
+            try execStatic("COMMIT;", on: db)
+        } catch {
+            try? execStatic("ROLLBACK;", on: db)
+            throw error
         }
     }
 

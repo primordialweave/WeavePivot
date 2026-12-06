@@ -45,17 +45,20 @@ public struct CaptureFrozenSnapshot: Sendable {
     public let displays: [CaptureDisplayGeometry]
     public let framesByDisplayID: [CGDirectDisplayID: CGImage]
     public let windowHints: [CaptureWindowHint]
+    public let includesOwnWindows: Bool
     public let capturedAt: Date
 
     public init(
         displays: [CaptureDisplayGeometry],
         framesByDisplayID: [CGDirectDisplayID: CGImage],
         windowHints: [CaptureWindowHint] = [],
-        capturedAt: Date = Date()
+        capturedAt: Date = Date(),
+        includesOwnWindows: Bool = false
     ) {
         self.displays = displays
         self.framesByDisplayID = framesByDisplayID
         self.windowHints = windowHints
+        self.includesOwnWindows = includesOwnWindows
         self.capturedAt = capturedAt
     }
 
@@ -124,23 +127,45 @@ public protocol ScreenCapturePermissionProviding: Sendable {
 /// Protocol abstracting region, frozen-frame, independent window, and multi-display capture over ScreenCaptureKit or test doubles.
 public protocol ScreenRegionCapturing: Sendable {
     func capture(region: CaptureRegion) async throws -> CaptureOutput
+    func capture(region: CaptureRegion, includingOwnWindowIDs: Set<CGWindowID>) async throws -> CaptureOutput
     func captureFrozenDisplays(
         displays: [CaptureDisplayGeometry],
         showsCursor: Bool,
         hideDesktopIcons: Bool
     ) async throws -> CaptureFrozenSnapshot?
+    func captureFrozenDisplays(
+        displays: [CaptureDisplayGeometry],
+        showsCursor: Bool,
+        hideDesktopIcons: Bool,
+        includingOwnWindowIDs: Set<CGWindowID>
+    ) async throws -> CaptureFrozenSnapshot?
     func captureComposition(
         plan: CaptureCompositionPlan,
         options: CaptureOutputOptions
+    ) async throws -> CaptureOutput
+    func captureComposition(
+        plan: CaptureCompositionPlan,
+        options: CaptureOutputOptions,
+        includingOwnWindowIDs: Set<CGWindowID>
     ) async throws -> CaptureOutput
     func captureWindow(
         windowID: CGWindowID,
         backingScaleFactor: CGFloat,
         options: CaptureOutputOptions
     ) async throws -> CaptureOutput
+    func captureWindow(
+        windowID: CGWindowID,
+        backingScaleFactor: CGFloat,
+        options: CaptureOutputOptions,
+        includingOwnWindowIDs: Set<CGWindowID>
+    ) async throws -> CaptureOutput
 }
 
 public extension ScreenRegionCapturing {
+    func capture(region: CaptureRegion, includingOwnWindowIDs: Set<CGWindowID>) async throws -> CaptureOutput {
+        try await capture(region: region)
+    }
+
     func captureFrozenDisplays(
         displays: [CaptureDisplayGeometry],
         showsCursor: Bool
@@ -156,12 +181,42 @@ public extension ScreenRegionCapturing {
         nil
     }
 
+    func captureFrozenDisplays(
+        displays: [CaptureDisplayGeometry],
+        showsCursor: Bool,
+        hideDesktopIcons: Bool,
+        includingOwnWindowIDs: Set<CGWindowID>
+    ) async throws -> CaptureFrozenSnapshot? {
+        try await captureFrozenDisplays(
+            displays: displays,
+            showsCursor: showsCursor,
+            hideDesktopIcons: hideDesktopIcons
+        )
+    }
+
     func captureWindow(
         windowID: CGWindowID,
         backingScaleFactor: CGFloat,
         options: CaptureOutputOptions
     ) async throws -> CaptureOutput {
         throw CaptureBrokerError.windowNotFound(windowID)
+    }
+
+    func captureWindow(
+        windowID: CGWindowID,
+        backingScaleFactor: CGFloat,
+        options: CaptureOutputOptions,
+        includingOwnWindowIDs: Set<CGWindowID>
+    ) async throws -> CaptureOutput {
+        try await captureWindow(windowID: windowID, backingScaleFactor: backingScaleFactor, options: options)
+    }
+
+    func captureComposition(
+        plan: CaptureCompositionPlan,
+        options: CaptureOutputOptions,
+        includingOwnWindowIDs: Set<CGWindowID>
+    ) async throws -> CaptureOutput {
+        try await captureComposition(plan: plan, options: options)
     }
 
     func captureComposition(
@@ -235,14 +290,18 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
     public init() {}
 
     public func capture(region: CaptureRegion) async throws -> CaptureOutput {
+        try await capture(region: region, includingOwnWindowIDs: [])
+    }
+
+    public func capture(region: CaptureRegion, includingOwnWindowIDs: Set<CGWindowID>) async throws -> CaptureOutput {
         let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = shareable.displays.first(where: { $0.displayID == region.displayID }) else {
             throw CaptureBrokerError.displayNotFound(region.displayID)
         }
 
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        let excludedOwnWindows = shareable.windows.filter { $0.owningApplication?.processID == ownPID }
-        let filter = SCContentFilter(display: display, excludingWindows: excludedOwnWindows)
+        let filter = Self.displayFilter(
+            display, from: shareable, hideDesktopIcons: false, includingOwnWindowIDs: includingOwnWindowIDs
+        )
         let config = SCStreamConfiguration()
         config.sourceRect = region.displayLocalSourceRect
         config.width = region.pixelWidth
@@ -252,17 +311,16 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
 
         let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         let pngData = try Self.encodePNG(from: cgImage)
-        let hints = Self.snapshotOnScreenWindowHints(displays: [
-            CaptureDisplayGeometry(
-                displayID: region.displayID,
-                framePoints: CGRect(origin: .zero, size: CGSize(width: CGFloat(display.width), height: CGFloat(display.height))),
-                backingScaleFactor: region.backingScaleFactor
-            )
-        ])
+        let hints = Self.snapshotOnScreenWindowHints(
+            displays: shareable.displays.map {
+                CaptureDisplayGeometry(displayID: $0.displayID, framePoints: $0.frame, backingScaleFactor: 1)
+            },
+            includingOwnWindowIDs: includingOwnWindowIDs
+        )
         let sourceBundleID = CaptureSelectionGeometry.resolveSourceBundleID(
             for: region.globalPointsRect,
             windows: hints,
-            excludingBundleID: Bundle.main.bundleIdentifier
+            excludingBundleID: includingOwnWindowIDs.isEmpty ? Bundle.main.bundleIdentifier : nil
         )
         return CaptureOutput(
             region: region,
@@ -273,15 +331,30 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
         )
     }
 
-    /// Filters out own app windows and (optionally) Finder desktop icon windows without modifying Finder preferences (`CAP-P1-02`).
-    private static func excludedWindows(
+    static func excludesOwnWindow(
+        windowID: CGWindowID,
+        ownerPID: pid_t?,
+        currentPID: pid_t,
+        includingOwnWindowIDs: Set<CGWindowID>
+    ) -> Bool {
+        ownerPID == currentPID && !includingOwnWindowIDs.contains(windowID)
+    }
+
+    /// Excludes the process so transient panels stay out even if they appear after the window list is taken.
+    /// ScreenCaptureKit adds an excepted window from an excluded app and removes one from an included app.
+    private static func displayFilterExceptions(
         from shareable: SCShareableContent,
-        hideDesktopIcons: Bool
-    ) -> [SCWindow] {
+        hideDesktopIcons: Bool,
+        includingOwnWindowIDs: Set<CGWindowID>
+    ) -> (applications: [SCRunningApplication], windows: [SCWindow]) {
         let ownPID = ProcessInfo.processInfo.processIdentifier
-        return shareable.windows.filter { win in
-            if win.owningApplication?.processID == ownPID {
-                return true
+        let applications = shareable.applications.filter { $0.processID == ownPID }
+        let windows = shareable.windows.filter { win in
+            if let ownerPID = win.owningApplication?.processID, ownerPID == ownPID {
+                return !excludesOwnWindow(
+                    windowID: win.windowID, ownerPID: ownerPID,
+                    currentPID: ownPID, includingOwnWindowIDs: includingOwnWindowIDs
+                )
             }
             if hideDesktopIcons,
                win.owningApplication?.bundleIdentifier == "com.apple.finder",
@@ -294,6 +367,21 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
             }
             return false
         }
+        return (applications, windows)
+    }
+
+    static func displayFilter(
+        _ display: SCDisplay,
+        from shareable: SCShareableContent,
+        hideDesktopIcons: Bool,
+        includingOwnWindowIDs: Set<CGWindowID>
+    ) -> SCContentFilter {
+        let exclusions = displayFilterExceptions(
+            from: shareable, hideDesktopIcons: hideDesktopIcons, includingOwnWindowIDs: includingOwnWindowIDs
+        )
+        return SCContentFilter(
+            display: display, excludingApplications: exclusions.applications, exceptingWindows: exclusions.windows
+        )
     }
 
     /// Concurrently freezes all displays before any selection overlay appears (`CAP-P0-01`, `CAP-P1-02`).
@@ -302,19 +390,35 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
         showsCursor: Bool = false,
         hideDesktopIcons: Bool = false
     ) async throws -> CaptureFrozenSnapshot? {
+        try await captureFrozenDisplays(
+            displays: displays, showsCursor: showsCursor,
+            hideDesktopIcons: hideDesktopIcons, includingOwnWindowIDs: []
+        )
+    }
+
+    public func captureFrozenDisplays(
+        displays: [CaptureDisplayGeometry],
+        showsCursor: Bool,
+        hideDesktopIcons: Bool,
+        includingOwnWindowIDs: Set<CGWindowID>
+    ) async throws -> CaptureFrozenSnapshot? {
         guard !displays.isEmpty else { return nil }
         try Task.checkCancellation()
 
-        let windowHints = Self.snapshotOnScreenWindowHints(displays: displays)
+        let windowHints = Self.snapshotOnScreenWindowHints(displays: displays, includingOwnWindowIDs: includingOwnWindowIDs)
         let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         try Task.checkCancellation()
 
-        let excluded = Self.excludedWindows(from: shareable, hideDesktopIcons: hideDesktopIcons)
+        let exclusions = Self.displayFilterExceptions(
+            from: shareable, hideDesktopIcons: hideDesktopIcons, includingOwnWindowIDs: includingOwnWindowIDs
+        )
         let displayByID = Dictionary(uniqueKeysWithValues: shareable.displays.map { ($0.displayID, $0) })
 
         let requests: [(CGDirectDisplayID, ScreenCaptureTaskRequest)] = displays.compactMap { geometry in
             guard let scDisplay = displayByID[geometry.displayID] else { return nil }
-            let filter = SCContentFilter(display: scDisplay, excludingWindows: excluded)
+            let filter = SCContentFilter(
+                display: scDisplay, excludingApplications: exclusions.applications, exceptingWindows: exclusions.windows
+            )
             let config = SCStreamConfiguration()
             config.sourceRect = CGRect(origin: .zero, size: geometry.framePoints.size)
             config.width = max(1, Int((geometry.framePoints.width * geometry.backingScaleFactor).rounded()))
@@ -347,7 +451,21 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
         return CaptureFrozenSnapshot(
             displays: displays,
             framesByDisplayID: frames,
-            windowHints: windowHints
+            windowHints: windowHints,
+            includesOwnWindows: !includingOwnWindowIDs.isEmpty
+        )
+    }
+
+    /// Converts a Quartz global rectangle (top-left origin, Y downward) to AppKit global coordinates (bottom-left origin, Y upward).
+    public static func appKitGlobalRect(
+        fromQuartzRect quartzRect: CGRect,
+        primaryDisplayHeight: CGFloat
+    ) -> CGRect {
+        CGRect(
+            x: quartzRect.minX,
+            y: primaryDisplayHeight - quartzRect.maxY,
+            width: quartzRect.width,
+            height: quartzRect.height
         )
     }
 
@@ -357,30 +475,63 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
         backingScaleFactor: CGFloat,
         options: CaptureOutputOptions
     ) async throws -> CaptureOutput {
+        try await captureWindow(
+            windowID: windowID,
+            backingScaleFactor: backingScaleFactor,
+            options: options,
+            includingOwnWindowIDs: []
+        )
+    }
+
+    /// Captures a single desktop-independent window while enforcing own-window inclusion rules and AppKit global coordinates.
+    public func captureWindow(
+        windowID: CGWindowID,
+        backingScaleFactor: CGFloat,
+        options: CaptureOutputOptions,
+        includingOwnWindowIDs: Set<CGWindowID>
+    ) async throws -> CaptureOutput {
         try Task.checkCancellation()
         let shareable = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         try Task.checkCancellation()
-        guard let scWindow = shareable.windows.first(where: { $0.windowID == windowID }) else {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        guard let scWindow = shareable.windows.first(where: {
+            $0.windowID == windowID
+                && !Self.excludesOwnWindow(
+                    windowID: $0.windowID,
+                    ownerPID: $0.owningApplication?.processID,
+                    currentPID: ownPID,
+                    includingOwnWindowIDs: includingOwnWindowIDs
+                )
+        }) else {
             throw CaptureBrokerError.windowNotFound(windowID)
         }
         let scale = max(1.0, backingScaleFactor)
         let filter = SCContentFilter(desktopIndependentWindow: scWindow)
         let config = SCStreamConfiguration()
-        let frame = scWindow.frame
-        config.width = max(1, Int((frame.width * scale).rounded()))
-        config.height = max(1, Int((frame.height * scale).rounded()))
+        let quartzFrame = scWindow.frame
+        config.width = max(1, Int((quartzFrame.width * scale).rounded()))
+        config.height = max(1, Int((quartzFrame.height * scale).rounded()))
         config.scalesToFit = false
         config.showsCursor = options.showsCursor
         config.ignoreShadowsSingleWindow = false
         config.shouldBeOpaque = false
 
         let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        let displayID = shareable.displays.first(where: { $0.frame.intersects(frame) })?.displayID
-            ?? CGMainDisplayID()
+        let mainDisplayID = CGMainDisplayID()
+        let primaryHeight = shareable.displays.first(where: { $0.displayID == mainDisplayID })?.frame.height
+            ?? shareable.displays.first(where: { abs($0.frame.origin.x) < 0.5 && abs($0.frame.origin.y) < 0.5 })?.frame.height
+            ?? shareable.displays.first?.frame.height
+            ?? quartzFrame.maxY
+        let globalAppKitRect = Self.appKitGlobalRect(
+            fromQuartzRect: quartzFrame,
+            primaryDisplayHeight: primaryHeight
+        )
+        let displayID = shareable.displays.first(where: { $0.frame.intersects(quartzFrame) })?.displayID
+            ?? mainDisplayID
         let region = CaptureRegion(
             displayID: displayID,
-            globalPointsRect: frame,
-            displayLocalSourceRect: CGRect(origin: .zero, size: frame.size),
+            globalPointsRect: globalAppKitRect,
+            displayLocalSourceRect: CGRect(origin: .zero, size: quartzFrame.size),
             pixelWidth: cgImage.width,
             pixelHeight: cgImage.height,
             backingScaleFactor: scale
@@ -397,6 +548,14 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
         plan: CaptureCompositionPlan,
         options: CaptureOutputOptions
     ) async throws -> CaptureOutput {
+        try await captureComposition(plan: plan, options: options, includingOwnWindowIDs: [])
+    }
+
+    public func captureComposition(
+        plan: CaptureCompositionPlan,
+        options: CaptureOutputOptions,
+        includingOwnWindowIDs: Set<CGWindowID>
+    ) async throws -> CaptureOutput {
         try Task.checkCancellation()
         let displays = plan.slices.map {
             CaptureDisplayGeometry(
@@ -405,11 +564,13 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
                 backingScaleFactor: $0.backingScaleFactor
             )
         }
-        let windowHints = Self.snapshotOnScreenWindowHints(displays: displays)
+        let windowHints = Self.snapshotOnScreenWindowHints(displays: displays, includingOwnWindowIDs: includingOwnWindowIDs)
         let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         try Task.checkCancellation()
 
-        let excludedOwnWindows = Self.excludedWindows(from: shareable, hideDesktopIcons: options.hideDesktopIcons)
+        let exclusions = Self.displayFilterExceptions(
+            from: shareable, hideDesktopIcons: options.hideDesktopIcons, includingOwnWindowIDs: includingOwnWindowIDs
+        )
         let displayByID = Dictionary(uniqueKeysWithValues: shareable.displays.map { ($0.displayID, $0) })
 
         var requests: [(Int, CaptureCompositionSlice, ScreenCaptureTaskRequest)] = []
@@ -418,7 +579,9 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
             guard let scDisplay = displayByID[slice.displayID] else {
                 throw CaptureBrokerError.displayNotFound(slice.displayID)
             }
-            let filter = SCContentFilter(display: scDisplay, excludingWindows: excludedOwnWindows)
+            let filter = SCContentFilter(
+                display: scDisplay, excludingApplications: exclusions.applications, exceptingWindows: exclusions.windows
+            )
             let config = SCStreamConfiguration()
             config.sourceRect = slice.displayLocalSourceRect
             config.width = slice.sourcePixelWidth
@@ -456,7 +619,7 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
         let sourceBundleID = CaptureSelectionGeometry.resolveSourceBundleID(
             for: plan.globalPointsRect,
             windows: windowHints,
-            excludingBundleID: Bundle.main.bundleIdentifier
+            excludingBundleID: includingOwnWindowIDs.isEmpty ? Bundle.main.bundleIdentifier : nil
         )
 
         return try Self.finalizeOutput(
@@ -552,7 +715,10 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
     }
 
     /// Collects front-to-back on-screen window hints in AppKit global point coordinates (zero extra TCC prompt).
-    public static func snapshotOnScreenWindowHints(displays: [CaptureDisplayGeometry]) -> [CaptureWindowHint] {
+    public static func snapshotOnScreenWindowHints(
+        displays: [CaptureDisplayGeometry],
+        includingOwnWindowIDs: Set<CGWindowID> = []
+    ) -> [CaptureWindowHint] {
         guard let primaryMaxY = primaryDisplayQuartzHeight(from: displays),
               let rawList = CGWindowListCopyWindowInfo(
                 [.optionOnScreenOnly, .excludeDesktopElements],
@@ -561,6 +727,7 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
             return []
         }
 
+        let ownPID = ProcessInfo.processInfo.processIdentifier
         var bundleCache: [pid_t: String] = [:]
         var hints: [CaptureWindowHint] = []
         hints.reserveCapacity(rawList.count)
@@ -579,6 +746,9 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
 
             let windowID = (entry[kCGWindowNumber as String] as? NSNumber)?.uint32Value ?? 0
             let pid = pid_t((entry[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? 0)
+            guard !excludesOwnWindow(
+                windowID: windowID, ownerPID: pid, currentPID: ownPID, includingOwnWindowIDs: includingOwnWindowIDs
+            ) else { continue }
             let ownerName = entry[kCGWindowOwnerName as String] as? String
             let bundleID: String?
             if let cached = bundleCache[pid] {
@@ -590,13 +760,7 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
             }
 
             // Convert Quartz global coordinates (top-left of primary display, Y down) -> AppKit global (bottom-left of primary, Y up).
-            let appKitY = primaryMaxY - quartzRect.maxY
-            let appKitRect = CGRect(
-                x: quartzRect.minX,
-                y: appKitY,
-                width: quartzRect.width,
-                height: quartzRect.height
-            )
+            let appKitRect = appKitGlobalRect(fromQuartzRect: quartzRect, primaryDisplayHeight: primaryMaxY)
             hints.append(
                 CaptureWindowHint(
                     windowID: windowID,

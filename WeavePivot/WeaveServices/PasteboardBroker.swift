@@ -518,7 +518,11 @@ public struct PasteboardBackoffPolicy: Sendable, Equatable {
 @MainActor
 public final class PasteboardBroker {
     public let board: NSPasteboard
-    public let maxPayloadBytes: Int
+    public var maxPayloadBytes: Int {
+        didSet {
+            if maxPayloadBytes < 1 { maxPayloadBytes = 1 }
+        }
+    }
     public private(set) var isRunning = false
     public private(set) var isPaused = false
     public private(set) var captureState: ClipboardCaptureState = .inactive
@@ -567,11 +571,27 @@ public final class PasteboardBroker {
         }
     ) {
         self.board = board
-        self.maxPayloadBytes = maxPayloadBytes
+        self.maxPayloadBytes = max(1, maxPayloadBytes)
         self.lastChangeCount = board.changeCount
         self.backoff = PasteboardBackoffPolicy(minimum: minimumInterval, maximum: maximumInterval)
         self.frontmostBundleIDProvider = frontmostBundleIDProvider
         self.accessBehaviorProvider = accessBehaviorProvider ?? { board.accessBehavior }
+    }
+
+    isolated deinit {
+        onCapture = nil
+        onCaptureStateChanged = nil
+        onSkipNextCopyChanged = nil
+        onCaptureInvalidated = nil
+        stopPollingTask()
+        cancelContinuityRetry()
+        pauseExpiryTask?.cancel()
+        pauseExpiryTask = nil
+        let wnc = NSWorkspace.shared.notificationCenter
+        for observer in workspaceObservers {
+            wnc.removeObserver(observer)
+        }
+        workspaceObservers.removeAll()
     }
 
     public func start(onCapture: @escaping @MainActor ([ParsedPasteboardPayload], String?) -> Void) {
@@ -759,6 +779,28 @@ public final class PasteboardBroker {
         _ = backoff.update(changed: true)
     }
 
+    /// Applies recording rules to known app-written text without reading the system pasteboard.
+    func payloadForWrittenText(_ text: String, sourceBundleID: String?, byteLimit: Int64) -> ParsedPasteboardPayload? {
+        refreshCaptureState()
+        if captureState == .skippingNextCopy {
+            cancelSkippingNextCopy()
+            return nil
+        }
+        guard captureState == .recording,
+              sourceBundleID.map({ !excludedBundleIDs.contains($0) }) ?? true,
+              capturePolicy.allows(kind: .text), !text.isEmpty,
+              text.utf8.count <= byteLimit,
+              !sensitiveFilter.shouldIgnore(text) else { return nil }
+        return ParsedPasteboardPayload(
+            kind: .text,
+            contentType: "public.utf8-plain-text",
+            data: Data(text.utf8),
+            searchableText: text,
+            plainText: text,
+            fileExtension: "txt"
+        )
+    }
+
     /// Single deterministic poll step exposed cleanly for unit/integration tests.
     @discardableResult
     public func pollOnce() -> [PasteboardParseOutcome] {
@@ -905,15 +947,87 @@ public final class PasteboardBroker {
         asset: WeaveAsset,
         blobData: Data?,
         plainTextOnly: Bool = false,
-        currentHostOnly: Bool = true
+        currentHostOnly: Bool = true,
+        managedFileURL: URL? = nil
     ) -> Bool {
         (try? writeValidatedAsset(
             asset,
             blobData: blobData,
             plainTextOnly: plainTextOnly,
             currentHostOnly: currentHostOnly,
+            managedFileURL: managedFileURL,
             canWrite: { true }
         )) != nil
+    }
+
+    struct PreparedImagePayload: Sendable {
+        let nativeTypeIdentifier: String
+        let pngFallbackData: Data?
+    }
+
+    nonisolated static func prepareImagePayload(_ blobData: Data) -> PreparedImagePayload? {
+        guard !blobData.isEmpty,
+              let source = CGImageSourceCreateWithData(blobData as CFData, nil),
+              CGImageSourceGetCount(source) > 0,
+              CGImageSourceGetStatus(source) == .statusComplete,
+              let contentType = CGImageSourceGetType(source),
+              let imageType = UTType(contentType as String),
+              imageType.conforms(to: .image) else {
+            return nil
+        }
+        let nativeTypeIdentifier = imageType.identifier
+        let needsPNGFallback = nativeTypeIdentifier != NSPasteboard.PasteboardType.png.rawValue
+            && nativeTypeIdentifier != NSPasteboard.PasteboardType.tiff.rawValue
+        let pngFallbackData = needsPNGFallback ? transcodeToPNGData(blobData) : nil
+        return PreparedImagePayload(nativeTypeIdentifier: nativeTypeIdentifier, pngFallbackData: pngFallbackData)
+    }
+
+    static func prepareImagePayloadAsync(_ blobData: Data) async -> PreparedImagePayload? {
+        let worker = Task.detached(priority: .userInitiated) {
+            prepareImagePayload(blobData)
+        }
+        return await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
+    func writeValidatedAssetAsync(
+        _ asset: WeaveAsset,
+        blobData: Data?,
+        plainTextOnly: Bool,
+        currentHostOnly: Bool,
+        managedFileURL: URL? = nil,
+        canWrite: @MainActor () -> Bool
+    ) async throws(WriteFailure) -> Int {
+        guard canWrite() else { throw .cancelled }
+        var prebuiltImagePayload: PreparedImagePayload?
+        if case .managedBlob = asset.payloadLocation,
+           !plainTextOnly,
+           asset.kind == .image,
+           let blobData {
+            guard let prepared = await Self.prepareImagePayloadAsync(blobData) else {
+                throw .unusablePayload
+            }
+            prebuiltImagePayload = prepared
+            guard !Task.isCancelled, canWrite() else { throw .cancelled }
+        }
+        let items = try prepareWriteItems(
+            for: asset,
+            blobData: blobData,
+            plainTextOnly: plainTextOnly,
+            managedFileURL: managedFileURL,
+            prebuiltImagePayload: prebuiltImagePayload
+        )
+        guard canWrite() else { throw .cancelled }
+
+        let options: NSPasteboard.ContentsOptions = currentHostOnly ? [.currentHostOnly] : []
+        board.prepareForNewContents(with: options)
+        let wrote = board.writeObjects(items)
+        suppressCurrent()
+        guard wrote else { throw .unusablePayload }
+        return board.changeCount
     }
 
     func writeValidatedAsset(
@@ -921,10 +1035,16 @@ public final class PasteboardBroker {
         blobData: Data?,
         plainTextOnly: Bool,
         currentHostOnly: Bool,
+        managedFileURL: URL? = nil,
         canWrite: @MainActor () -> Bool
     ) throws(WriteFailure) -> Int {
         guard canWrite() else { throw .cancelled }
-        let items = try prepareWriteItems(for: asset, blobData: blobData, plainTextOnly: plainTextOnly)
+        let items = try prepareWriteItems(
+            for: asset,
+            blobData: blobData,
+            plainTextOnly: plainTextOnly,
+            managedFileURL: managedFileURL
+        )
         guard canWrite() else { throw .cancelled }
 
         let options: NSPasteboard.ContentsOptions = currentHostOnly ? [.currentHostOnly] : []
@@ -936,10 +1056,12 @@ public final class PasteboardBroker {
     }
 
     /// Validates all pasteboard items before acquiring the board, supporting both single items and multi-file bundles (`CLP-P0-01`).
-    private func prepareWriteItems(
+    func prepareWriteItems(
         for asset: WeaveAsset,
         blobData: Data?,
-        plainTextOnly: Bool
+        plainTextOnly: Bool,
+        managedFileURL: URL? = nil,
+        prebuiltImagePayload: PreparedImagePayload? = nil
     ) throws(WriteFailure) -> [NSPasteboardItem] {
         if asset.isMultiFileBundle {
             let fm = FileManager.default
@@ -969,14 +1091,22 @@ public final class PasteboardBroker {
             }
             return bundleItems
         }
-        return [try prepareWriteItem(for: asset, blobData: blobData, plainTextOnly: plainTextOnly)]
+        return [try prepareWriteItem(
+            for: asset,
+            blobData: blobData,
+            plainTextOnly: plainTextOnly,
+            managedFileURL: managedFileURL,
+            prebuiltImagePayload: prebuiltImagePayload
+        )]
     }
 
     /// Validates the complete item before acquiring the board, including representation setters.
     private func prepareWriteItem(
         for asset: WeaveAsset,
         blobData: Data?,
-        plainTextOnly: Bool
+        plainTextOnly: Bool,
+        managedFileURL: URL? = nil,
+        prebuiltImagePayload: PreparedImagePayload? = nil
     ) throws(WriteFailure) -> NSPasteboardItem {
         let item = NSPasteboardItem()
         switch asset.payloadLocation {
@@ -1011,20 +1141,33 @@ public final class PasteboardBroker {
                 return item
             }
             if asset.kind == .image {
-                guard let blobData, !blobData.isEmpty,
-                      let source = CGImageSourceCreateWithData(blobData as CFData, nil),
-                      CGImageSourceGetCount(source) > 0,
-                      CGImageSourceGetStatus(source) == .statusComplete,
-                      let contentType = CGImageSourceGetType(source),
-                      let imageType = UTType(contentType as String),
-                      imageType.conforms(to: .image) else {
+                guard let blobData,
+                      let prepared = prebuiltImagePayload ?? Self.prepareImagePayload(blobData) else {
                     throw .unusablePayload
                 }
-                let nativeType = NSPasteboard.PasteboardType(imageType.identifier)
+                let nativeType = NSPasteboard.PasteboardType(prepared.nativeTypeIdentifier)
                 guard item.setData(blobData, forType: nativeType) else { throw .unusablePayload }
-                if nativeType != .png && nativeType != .tiff,
-                   let pngFallback = Self.transcodeToPNGData(blobData) {
+                if let pngFallback = prepared.pngFallbackData {
                     guard item.setData(pngFallback, forType: .png) else { throw .unusablePayload }
+                }
+                return item
+            }
+
+            if asset.kind == .file {
+                guard let blobData, !blobData.isEmpty else { throw .unusablePayload }
+                if let managedFileURL, managedFileURL.isFileURL {
+                    var info = stat()
+                    if lstat(managedFileURL.path, &info) == 0,
+                       (info.st_mode & S_IFMT) == S_IFREG,
+                       info.st_uid == getuid() {
+                        guard item.setString(managedFileURL.absoluteString, forType: .fileURL) else {
+                            throw .unusablePayload
+                        }
+                    }
+                }
+                let type = UTType(filenameExtension: ext) ?? .data
+                guard item.setData(blobData, forType: NSPasteboard.PasteboardType(type.identifier)) else {
+                    throw .unusablePayload
                 }
                 return item
             }
@@ -1039,11 +1182,6 @@ public final class PasteboardBroker {
             }
             if let plain {
                 guard item.setString(plain, forType: .string) else { throw .unusablePayload }
-            } else if asset.kind == .file, let blobData, !blobData.isEmpty {
-                let type = UTType(filenameExtension: ext) ?? .data
-                guard item.setData(blobData, forType: NSPasteboard.PasteboardType(type.identifier)) else {
-                    throw .unusablePayload
-                }
             }
             guard !item.types.isEmpty else { throw .unusablePayload }
         }
@@ -1077,7 +1215,7 @@ public final class PasteboardBroker {
         }
     }
 
-    private static func transcodeToPNGData(_ data: Data) -> Data? {
+    private nonisolated static func transcodeToPNGData(_ data: Data) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let rawImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return nil
