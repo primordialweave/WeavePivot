@@ -24,14 +24,17 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Run 32-Rule Engineering Standards Gate
+      - name: Run Unified Engineering Standards Gate
         run: python3 scripts/check-engineering-standards.py
+
+      - name: Run Engineering Standards Negative Self-Test
+        run: python3 scripts/check-engineering-standards.py --self-test
 
       - name: Run Plugin CLI Self-Test
         run: python3 scripts/weave-plugin.py --self-test
 
   macos-build-and-test:
-    name: macOS 26+ Native Build & Unit Tests
+    name: macOS 26+ Native Build, Smoke & Release Gate
     runs-on: macos-26
     needs: standards-and-tooling
     steps:
@@ -44,21 +47,33 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Verify Local SwiftPM 5-Module DAG Boundaries
-        run: swift build
-
-      - name: Run Unit Test Suite
+      - name: Verify Local SwiftPM 5-Module DAG Boundaries (Debug & Release, 0 Warnings)
         run: |
-          xcodebuild \
-            -project WeavePivot.xcodeproj \
-            -scheme WeavePivot \
-            -configuration Debug \
-            -destination 'platform=macOS,arch=arm64' \
-            -derivedDataPath .build/ci/TestDerivedData \
-            test
+          set -euo pipefail
+          mkdir -p .build/ci
+          swift build 2>&1 | tee .build/ci/spm-debug.log
+          swift build -c release 2>&1 | tee .build/ci/spm-release.log
+          if grep -E '\.swift:[0-9]+:[0-9]+: warning:' .build/ci/spm-debug.log .build/ci/spm-release.log; then
+            echo "Error: Swift compiler warnings detected in SwiftPM 5-module DAG build" >&2
+            exit 1
+          fi
 
-      - name: Verify Universal Release Build & Entitlements
+      - name: Run Native Baseline, Unit Tests, Entitlements & Smoke Gate
+        run: |
+          python3 scripts/verify-app.py \
+            --smoke-trials 1 \
+            --evidence-dir .build/ci/verify-app-evidence
+
+      - name: Verify Universal Release Build & Sandboxed Worker Entitlements
         run: |
           DERIVED_DATA="$PWD/.build/ci/ReleaseDerivedData" \
           CREATE_ZIP=0 \
           bash scripts/package-release.sh
+
+      - name: Upload Sanitized Verification Evidence on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weavepivot-verify-evidence
+          path: .build/ci/verify-app-evidence
+          if-no-files-found: ignore

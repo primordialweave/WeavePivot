@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import SQLite3
@@ -232,5 +233,47 @@ final class M8V10ReleaseReadinessTests: XCTestCase {
         XCTAssertTrue(json.contains("\"schemaVersion\" : 1"))
         XCTAssertFalse(json.contains(syntheticUserPrefix))
         XCTAssertTrue(json.contains(LogRedactor.redactedHomeToken))
+    }
+
+    @MainActor
+    func testAboutDiagnosticsCopyUsesBundleVersionAndSuppressesSelfCapture() async throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundleURL = root.appendingPathComponent("TestApp.app", isDirectory: true)
+        let contents = bundleURL.appendingPathComponent("Contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let plist = try PropertyListSerialization.data(
+            fromPropertyList: [
+                "CFBundleIdentifier": "com.example.weavepivot.about-test",
+                "CFBundleShortVersionString": "2.3.4",
+                "CFBundleVersion": "567",
+                "LSMinimumSystemVersion": "26.1"
+            ],
+            format: .xml,
+            options: 0
+        )
+        try plist.write(to: contents.appendingPathComponent("Info.plist"))
+        let appBuildInfo = AppBuildInfo(bundle: try XCTUnwrap(Bundle(url: bundleURL)))
+        XCTAssertEqual(appBuildInfo.version, "2.3.4")
+        XCTAssertEqual(appBuildInfo.buildNumber, "567")
+        XCTAssertEqual(appBuildInfo.minimumSystemVersion, "26.1")
+
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = ApplicationController(automated: true, appBuildInfo: appBuildInfo)
+        controller.clipboardStore = try ClipboardStore.makeDefault(
+            memoryOnly: true,
+            allowPersistentUpgrade: false,
+            board: board
+        )
+
+        await controller.copyRedactedDiagnostics()
+
+        let copied = try XCTUnwrap(board.string(forType: .string))
+        let snapshot = try JSONDecoder().decode(DiagnosticSnapshot.self, from: Data(copied.utf8))
+        XCTAssertEqual(snapshot.appVersion, "2.3.4")
+        XCTAssertEqual(snapshot.storageMode, "memoryOnly")
+        XCTAssertTrue(controller.clipboardStore.broker.pollOnce().isEmpty)
+        XCTAssertFalse(controller.isCopyingDiagnostics)
     }
 }

@@ -63,10 +63,13 @@ xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug
 # 2. 运行 Debug 原生冒烟自检（74 项）
 .build/DerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot --smoke
 
-# 3. 执行自动化门禁套件（ADR-007 基线核对 + 构建 + 单测 + 签名检查 + 3 轮冒烟 + 负向对照）
-python3 verify-m0.py
+# 3. 执行全栈应用门禁套件（ADR-007 基线核对 + 构建 + 0 警告检查 + 单测 + 签名/沙盒检查 + 3 轮冒烟 + 负向对照）
+python3 scripts/verify-app.py
 
-# 4. 构建 Universal (arm64 + x86_64) Hardened Release 包（可选 CREATE_ZIP=1 生成 .zip 与 .sha256）
+# 4. 一键分层本地验证（--quick 秒级静态/SwiftPM | --full 含单测与冒烟 | --release 含双架构打包验签）
+bash scripts/verify-all.sh --full
+
+# 5. 构建 Universal (arm64 + x86_64) Hardened Release 包（可选 CREATE_ZIP=1 生成 .zip 与 .sha256）
 CREATE_ZIP=1 ./scripts/package-release.sh
 ```
 

@@ -891,30 +891,152 @@ final class M5HardeningAndSecurityTests: XCTestCase {
 
     // MARK: - Phase 2 Architecture, Performance, Memory Bounds & Reliability Regressions
 
-    func testPhase2CapturePTSAdjusterShiftsTimelineAcrossPauseAndResume() {
-        var adjuster = CaptureRecordingPTSAdjuster()
-        let t0 = CMTime(seconds: 10.0, preferredTimescale: 600)
-        let t1 = CMTime(seconds: 10.5, preferredTimescale: 600)
-        let tPauseStart = CMTime(seconds: 11.0, preferredTimescale: 600)
-        let tPauseMid = CMTime(seconds: 13.0, preferredTimescale: 600)
-        let tResume = CMTime(seconds: 15.0, preferredTimescale: 600)
-        let tAfter = CMTime(seconds: 15.5, preferredTimescale: 600)
+    @MainActor
+    func testLiveCaptureBorderFollowsRegionAndPassesThroughInput() {
+        _ = NSApplication.shared
+        let display = CGRect(x: -1440, y: -200, width: 1440, height: 900)
+        let selection = CGRect(x: -1200, y: 140, width: 210, height: 310)
+        let region = CaptureRegion(
+            displayID: 1,
+            globalPointsRect: selection,
+            displayLocalSourceRect: CGRect(x: 240, y: 250, width: 210, height: 310),
+            pixelWidth: 420,
+            pixelHeight: 620,
+            backingScaleFactor: 2
+        )
+        let layout = CaptureActiveRegionBorderPanel.Layout(region: selection, displayFrame: display)
+        XCTAssertEqual(layout.frame, selection.insetBy(dx: -4, dy: -4))
+        let stroke = layout.strokeRect.offsetBy(dx: layout.frame.minX, dy: layout.frame.minY)
+        XCTAssertEqual(stroke, selection.insetBy(dx: -2, dy: -2))
 
-        XCTAssertEqual(adjuster.nextVideoPTS(for: t0)?.seconds ?? -1, 10.0, accuracy: 0.001)
-        XCTAssertEqual(adjuster.nextVideoPTS(for: t1)?.seconds ?? -1, 10.5, accuracy: 0.001)
+        let panel = CaptureActiveRegionBorderPanel(region: region, displayFrame: display, isRecording: true)
+        XCTAssertEqual(panel.frame, layout.frame)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertFalse(panel.canBecomeKey)
+        XCTAssertFalse(panel.canBecomeMain)
+        XCTAssertFalse(panel.hidesOnDeactivate)
 
-        adjuster.setPaused(true)
-        XCTAssertNil(adjuster.nextVideoPTS(for: tPauseStart))
-        XCTAssertNil(adjuster.nextVideoPTS(for: tPauseMid))
-        XCTAssertNil(adjuster.adjustedAudioPTS(for: tPauseMid))
+        let fullDisplay = CaptureActiveRegionBorderPanel.Layout(region: display, displayFrame: display)
+        XCTAssertEqual(fullDisplay.frame, display)
+        XCTAssertEqual(fullDisplay.strokeRect, CGRect(origin: CGPoint(x: 2, y: 2), size: CGSize(width: 1436, height: 896)))
+    }
 
-        adjuster.setPaused(false)
-        // 4.0s elapsed between tPauseStart (11.0) and tResume (15.0) -> adjusted timeline stays continuous at 11.0s!
-        XCTAssertEqual(adjuster.nextVideoPTS(for: tResume)?.seconds ?? -1, 11.0, accuracy: 0.001)
-        XCTAssertEqual(adjuster.adjustedAudioPTS(for: tAfter)?.seconds ?? -1, 11.5, accuracy: 0.001)
-        XCTAssertEqual(adjuster.nextVideoPTS(for: tAfter)?.seconds ?? -1, 11.5, accuracy: 0.001)
-        // Non-monotonic timestamp is dropped cleanly.
-        XCTAssertNil(adjuster.nextVideoPTS(for: tResume))
+    /// Component-level first-click admission check. Passing a synthetic mouse event to the
+    /// hosting view does not claim that WindowServer dispatched a physical click or copied pixels.
+    @MainActor
+    func testQuickAccessCardAndCloseAllPanelsAcceptFirstMouseWhileInactive() throws {
+        _ = NSApplication.shared
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 16, height: 24, bitsPerComponent: 8, bytesPerRow: 16 * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.6, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 16, height: 24))
+        let image = try XCTUnwrap(context.makeImage())
+        let bounds = CGRect(x: 0, y: 0, width: 16, height: 24)
+        let output = CaptureOutput(
+            region: CaptureRegion(
+                displayID: 1, globalPointsRect: bounds, displayLocalSourceRect: bounds,
+                pixelWidth: image.width, pixelHeight: image.height, backingScaleFactor: 1
+            ),
+            pngData: try SystemScreenCaptureBroker.encodePNG(from: image),
+            cgImage: image
+        )
+        let callbacks = CaptureQuickAccessCallbacks(
+            onCopy: { _ in }, onSave: { _ in }, onAnnotate: { _ in },
+            onExtractText: { _ in }, onPin: { _ in }, onCollectToDesk: { _ in },
+            onDismiss: { _ in }, onDismissAll: {}
+        )
+        let card = CaptureQuickAccessCardPanel(
+            entry: CaptureQuickAccessEntry(output: output, filename: "first-click-fixture.png"),
+            localize: { $0 }, callbacks: callbacks, onHoverChanged: { _ in }
+        )
+        let closeAll = CaptureQuickAccessCloseAllPanel(localize: { $0 }, onDismissAll: {})
+        defer {
+            card.orderOut(nil)
+            closeAll.orderOut(nil)
+        }
+
+        for panel in [card as NSPanel, closeAll] {
+            XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
+            XCTAssertFalse(panel.isKeyWindow)
+            XCTAssertFalse(panel.isReleasedWhenClosed)
+            let host = try XCTUnwrap(panel.contentView)
+            host.layoutSubtreeIfNeeded()
+            let event = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: CGPoint(x: host.bounds.midX, y: host.bounds.midY),
+                modifierFlags: [], timestamp: 1, windowNumber: panel.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+            XCTAssertTrue(host.acceptsFirstMouse(for: event), "Inactive Quick Access controls must admit the initial click")
+            XCTAssertTrue(host.acceptsFirstMouse(for: nil))
+            XCTAssertTrue(host.window === panel)
+        }
+        XCTAssertTrue(card.canBecomeKey)
+        XCTAssertFalse(closeAll.canBecomeKey)
+    }
+
+    func testRecordingOverlaysRemainVisibleAfterPauseWithoutExtendingDisplayedDuration() throws {
+        var clock = CaptureRecordingClock(startUptime: 100)
+        let frameClock = clock
+        let oldKey = CaptureRecordingKeystrokeBadge(label: "⌘C", timestamp: clock.overlayElapsed(at: 100.8))
+        clock.setPaused(true, at: 101)
+        XCTAssertEqual(clock.activeElapsed(at: 106), 1, accuracy: 0.001)
+        clock.setPaused(false, at: 106)
+
+        let eventTime = clock.overlayElapsed(at: 106.1)
+        let frameTime = frameClock.overlayElapsed(at: 106.2)
+        let key = CaptureRecordingKeystrokeBadge(label: "⌘V", timestamp: eventTime)
+        let ripple = CaptureRecordingClickRipple(normalizedPoint: CGPoint(x: 0.5, y: 0.5), timestamp: eventTime)
+        XCTAssertEqual(clock.activeElapsed(at: 106.2), 1.2, accuracy: 0.001)
+        XCTAssertEqual(oldKey.opacity(at: frameTime), 0)
+        XCTAssertGreaterThan(key.opacity(at: frameTime), 0)
+        XCTAssertGreaterThan(ripple.opacity(at: frameTime), 0)
+
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 320, height: 240, bitsPerComponent: 8, bytesPerRow: 320 * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(CGColor(gray: 0.2, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 320, height: 240))
+        let frame = try XCTUnwrap(context.makeImage())
+        let fresh = CaptureRecordingOverlayCompositor.composite(
+            frame: frame, at: frameTime, ripples: [ripple], keystroke: key
+        )
+        let originalBytes = try XCTUnwrap(frame.dataProvider?.data) as Data
+        let composedBytes = try XCTUnwrap(fresh.dataProvider?.data) as Data
+        XCTAssertNotEqual(composedBytes, originalBytes)
+
+        let expired = CaptureRecordingOverlayCompositor.composite(
+            frame: frame, at: frameClock.overlayElapsed(at: 107.6), ripples: [ripple], keystroke: key
+        )
+        XCTAssertEqual(try XCTUnwrap(expired.dataProvider?.data) as Data, originalBytes)
+        clock.setPaused(true, at: 108)
+        clock.setPaused(false, at: 110)
+        XCTAssertEqual(clock.activeElapsed(at: 110.5), 3.5, accuracy: 0.001)
+        XCTAssertEqual(clock.overlayElapsed(at: 110.5), frameClock.overlayElapsed(at: 110.5))
+    }
+
+    func testPhase2CaptureClockAndHostAnchorShiftTimelineAcrossPauseAndResume() {
+        let hostNow = CMTime(seconds: 500.0, preferredTimescale: 60_000)
+        let origin = CaptureQuickRecorderPipeline.anchorSourcePTSOrigin(
+            startUptime: 100.0,
+            nowUptime: 100.08,
+            hostClockTime: hostNow
+        )
+        XCTAssertEqual(origin.seconds, 499.92, accuracy: 0.001)
+
+        var clock = CaptureRecordingClock(startUptime: 100.0)
+        XCTAssertEqual(clock.activeElapsed(at: 110.5), 10.5, accuracy: 0.001)
+        clock.setPaused(true, at: 111.0)
+        XCTAssertEqual(clock.activeElapsed(at: 113.0), 11.0, accuracy: 0.001)
+        XCTAssertEqual(clock.pausedElapsed(at: 113.0), 2.0, accuracy: 0.001)
+        clock.setPaused(false, at: 115.0)
+        XCTAssertEqual(clock.activeElapsed(at: 115.0), 11.0, accuracy: 0.001)
+        XCTAssertEqual(clock.activeElapsed(at: 115.5), 11.5, accuracy: 0.001)
+        XCTAssertEqual(clock.pausedElapsed(at: 115.5), 4.0, accuracy: 0.001)
     }
 
     func testPhase2CaptureScrollStitcherAccumulatesStripsLazilyWithBoundedPreview() throws {

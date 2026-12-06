@@ -1,5 +1,7 @@
+import AppKit
 import CoreGraphics
 import Foundation
+import ImageIO
 import SwiftUI
 import XCTest
 
@@ -1830,9 +1832,7 @@ final class IslandStageTests: XCTestCase {
         host.install(liveMonitoring: true)
         defer { host.shutDown() }
 
-        guard let panel = NSApp.windows.first(where: { String(describing: type(of: $0)).contains("WeaveWeftPanel") }) else {
-            return XCTFail("Expected WeaveWeftPanel to be created")
-        }
+        let panel = try XCTUnwrap(host.panel)
         // Simulate passive click-through state when pointer is outside cards, then activate search via shortcut.
         panel.ignoresMouseEvents = true
         host.toggleSearchMode()
@@ -1981,6 +1981,50 @@ final class IslandStageTests: XCTestCase {
             weftPanel.onKeyFocusLost?()
         }
         XCTAssertTrue(weftHost.isRevealed)
+    }
+
+    @MainActor
+    func testWeftSharingPreservesSourceWindowAndUsesOriginalFile() throws {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weft-share-\(UUID().uuidString).txt")
+        try Data("Synthetic share fixture".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let host = WeaveWeftHost(haptics: SilentTestHaptics())
+        host.reveal(openSearch: true, ignoreFullScreenCheck: true)
+        host.install(liveMonitoring: true)
+        defer { host.shutDown() }
+        let panel = try XCTUnwrap(host.panel)
+        panel.setFrame(CGRect(x: -9000, y: -9000, width: 1440, height: 256), display: false)
+        let asset = WeaveAsset(
+            kind: .file,
+            scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: file.path),
+            contentFingerprint: "weft-share-file"
+        )
+        host.thumbnailProvider = { _ in NSImage(size: NSSize(width: 16, height: 16)) }
+        XCTAssertEqual(host.sharingItems(for: asset) as? [URL], [file])
+
+        host.sharingSession = WeaveWeftSharingSession(items: [file]) { _ in }
+        let outside = CGPoint(x: panel.frame.midX, y: panel.frame.minY - 100)
+        host.handlePointerSample(location: outside, insideIslandZone: false)
+        XCTAssertNil(host.hoverLeaveTimer)
+        host.dismissIfClickedOutside(at: outside)
+        panel.onKeyFocusLost?()
+        XCTAssertTrue(host.isRevealed)
+        XCTAssertNotNil(host.sharingSession)
+        host.handleEscape()
+        XCTAssertNil(host.sharingSession)
+        XCTAssertTrue(host.isRevealed)
+
+        host.sharingSession = WeaveWeftSharingSession(items: [file]) { _ in }
+        host.setMistEnabled(true)
+        XCTAssertNil(host.sharingSession)
+        XCTAssertTrue(host.sharingItems(for: asset).isEmpty)
+        host.setMistEnabled(false)
+        try FileManager.default.removeItem(at: file)
+        XCTAssertTrue(host.sharingItems(for: asset).isEmpty)
+        host.dismissIfClickedOutside(at: outside)
+        XCTAssertFalse(host.isRevealed)
     }
 
     @MainActor
@@ -2260,6 +2304,150 @@ final class IslandStageTests: XCTestCase {
     }
 
     @MainActor
+    func testWeftTextPreviewDoesNotUseFilenameFiligree() throws {
+        let path = "/Users/Fixture/Projects/RELEASE-NOTES.md"
+        let notes = [
+            WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText(path),
+                       contentFingerprint: "weft-path-text"),
+            WeaveAsset(kind: .text, scopes: [.clipboardHistory],
+                       payloadLocation: .inlineText("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>"),
+                       contentFingerprint: "weft-html-text"),
+            WeaveAsset(kind: .text, scopes: [.clipboardHistory],
+                       payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "rtf"),
+                       plainText: "First line of copied rich text\nSecond line",
+                       contentFingerprint: "weft-rich-text", customAlias: "Text snippet")
+        ]
+        let file = WeaveAsset(
+            kind: .file, scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: path),
+            contentFingerprint: "weft-path-file"
+        )
+
+        func pixels(for asset: WeaveAsset, filigree: Bool) throws -> Data {
+            var appearance = AppearancePreferences.defaults
+            appearance.showsFiligree = filigree
+            let view = WeftArtifactBodyView(
+                asset: asset, form: WeftArtifactClassifier.classify(asset, isDirectoryOverride: false),
+                contentSize: CGSize(width: 148, height: 102), thumbnail: nil,
+                isMasked: false, isSelected: false, isHovering: false, reduceTransparency: false
+            )
+            .environment(\.jadeAppearance, appearance)
+            .environment(\.colorScheme, .light)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.cgImage)
+            let stride = image.width * 4
+            let bitmap = try XCTUnwrap(CGContext(
+                data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: stride,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            bitmap.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return Data(bytes: try XCTUnwrap(bitmap.data), count: stride * image.height)
+        }
+
+        func changedChannelCount(_ lhs: Data, _ rhs: Data) -> Int {
+            XCTAssertEqual(lhs.count, rhs.count)
+            return zip(lhs, rhs).reduce(into: 0) { count, pair in
+                if abs(Int(pair.0) - Int(pair.1)) > 12 { count += 1 }
+            }
+        }
+
+        for note in notes {
+            guard case .xuanPaperNote = WeftArtifactClassifier.classify(note) else {
+                return XCTFail("Expected a text preview for \(note.contentFingerprint)")
+            }
+            let withFiligree = try pixels(for: note, filigree: true)
+            let withoutFiligree = try pixels(for: note, filigree: false)
+            XCTAssertEqual(changedChannelCount(withFiligree, withoutFiligree), 0, note.contentFingerprint)
+        }
+        let fileWithFiligree = try pixels(for: file, filigree: true)
+        let fileWithoutFiligree = try pixels(for: file, filigree: false)
+        XCTAssertGreaterThan(changedChannelCount(fileWithFiligree, fileWithoutFiligree), 0, "The filename plaque retains its border motif")
+
+        if let path = ProcessInfo.processInfo.environment["WEFT_TEXT_PREVIEW_PROOF_DIR"] {
+            let folder = URL(fileURLWithPath: path, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for style in [WeftCardStyle.artifact, .classic] {
+                let host = WeaveWeftHost()
+                var appearance = AppearancePreferences.defaults
+                appearance.weftCardStyle = style
+                appearance.motionRhythm = .reduced
+                host.setAppearance(appearance, colorScheme: .light)
+                host.updateAssets(notes + [file])
+                host.reveal(ignoreFullScreenCheck: true)
+
+                let renderer = ImageRenderer(content: WeaveWeftView(host: host).frame(width: 860, height: 220))
+                renderer.scale = 2
+                let image = try XCTUnwrap(renderer.cgImage)
+                let data = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+                try data.write(to: folder.appendingPathComponent("weft-text-\(style.rawValue).png"), options: .atomic)
+            }
+        }
+    }
+
+    @MainActor
+    func testCodeFileUsesBambooAndFallbackFolioSpineStaysAtLeadingEdge() throws {
+        let source = WeaveAsset(
+            kind: .file, scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/Fixture/sync.ts"),
+            contentFingerprint: "source-bamboo-ts"
+        )
+        let document = WeaveAsset(
+            kind: .file, scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/Fixture/x.txt"),
+            contentFingerprint: "folio-short-fallback-title"
+        )
+        let fileForm = WeftArtifactForm.threadBoundFolio(isDirectory: false)
+        XCTAssertEqual(WeftArtifactClassifier.classify(source), .bambooCodeSlip(languageTag: "TS"))
+        XCTAssertEqual(JadeInspectorArtifactPreviewCard.resolvedForm(for: source, hasThumbnail: false), .bambooCodeSlip(languageTag: "TS"))
+        XCTAssertEqual(WeftArtifactClassifier.classify(source, isDirectoryOverride: true), .threadBoundFolio(isDirectory: true))
+        XCTAssertEqual(WeftArtifactClassifier.classify(document), fileForm)
+
+        func verifySpine(_ image: CGImage, label: String) throws {
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            let edgeColors = try (12..<(bitmap.pixelsHigh - 12)).map { row in
+                try XCTUnwrap(bitmap.colorAt(x: 5, y: row)?.usingColorSpace(.deviceRGB)).greenComponent
+            }
+            let darkest = try XCTUnwrap(edgeColors.min())
+            let brightest = try XCTUnwrap(edgeColors.max())
+            XCTAssertGreaterThan(brightest - darkest, 0.26, "\(label) should have stitches at the leading edge")
+        }
+
+        func card(_ asset: WeaveAsset, form: WeftArtifactForm, theme: ColorScheme) -> some View {
+            WeftArtifactBodyView(
+                asset: asset, form: form, contentSize: CGSize(width: 148, height: 102),
+                thumbnail: nil, isMasked: false, isSelected: false, isHovering: false,
+                reduceTransparency: false
+            )
+            .environment(\.colorScheme, theme)
+        }
+
+        for theme in [ColorScheme.light, .dark] {
+            let folio = try XCTUnwrap(ImageRenderer(content: card(document, form: fileForm, theme: theme)).cgImage)
+            try verifySpine(folio, label: "Hanging folio \(theme)")
+
+            let inspector = JadeInspectorArtifactPreviewCard(asset: document, height: 160, thumbnail: nil, isMasked: false)
+                .frame(width: 260)
+                .environment(\.colorScheme, theme)
+            let inspectorImage = try XCTUnwrap(ImageRenderer(content: inspector).cgImage)
+            try verifySpine(inspectorImage, label: "Inspector folio \(theme)")
+
+            if let output = ProcessInfo.processInfo.environment["WEFT_SOURCE_PROOF_DIR"] {
+                let directory = URL(fileURLWithPath: output, isDirectory: true)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let bamboo = try XCTUnwrap(ImageRenderer(
+                    content: card(source, form: .bambooCodeSlip(languageTag: "TS"), theme: theme)
+                ).cgImage)
+                let samples = [("folio-card", folio), ("folio-inspector", inspectorImage), ("bamboo-card", bamboo)]
+                for (name, image) in samples {
+                    let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+                    try png.write(to: directory.appendingPathComponent("\(name)-\(theme).png"), options: .atomic)
+                }
+            }
+        }
+    }
+
+    @MainActor
     func testInspectorArtifactPreviewCardAllEightFormsDualThemeAndMistShield() throws {
         _ = NSApplication.shared
 
@@ -2484,10 +2672,9 @@ final class IslandStageTests: XCTestCase {
                         .environment(\.colorScheme, scheme)
                         .environment(\.jadeForceOpaqueFallback, opaque)
 
-                        let renderer = ImageRenderer(content: card)
-                        renderer.scale = 1.0
+                        let rendered = renderInteractivePillCGImage(card)
                         XCTAssertNotNil(
-                            renderer.cgImage,
+                            rendered,
                             "Inspector card failed render for \(asset.contentFingerprint) scheme=\(scheme) opaque=\(opaque) masked=\(masked)"
                         )
                     }
@@ -2508,7 +2695,7 @@ final class IslandStageTests: XCTestCase {
         .frame(width: 296)
         .padding(8)
         .environment(\.colorScheme, .dark)
-        XCTAssertNotNil(ImageRenderer(content: missingCard).cgImage)
+        XCTAssertNotNil(renderInteractivePillCGImage(missingCard))
 
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             let focusedInspector = VStack(spacing: 10) {
@@ -2536,7 +2723,7 @@ final class IslandStageTests: XCTestCase {
             .padding(12)
             .jadeSurface(.shell, radius: 20)
             .environment(\.colorScheme, scheme)
-            XCTAssertNotNil(ImageRenderer(content: focusedInspector).cgImage)
+            XCTAssertNotNil(renderInteractivePillCGImage(focusedInspector))
 
             let weftRealPreviewSlipcase = WeftArtifactBodyView(
                 asset: multiFilePhotoBundle,
@@ -3681,6 +3868,53 @@ final class IslandStageTests: XCTestCase {
     }
 
     @MainActor
+    private func renderInteractivePillCGImage<V: View>(
+        _ content: V,
+        size explicitSize: CGSize? = nil
+    ) -> CGImage? {
+        _ = NSApplication.shared
+        let host = NSHostingView(
+            rootView: content
+                .transaction {
+                    $0.animation = nil
+                    $0.disablesAnimations = true
+                }
+        )
+        let fitting = host.fittingSize
+        let size = explicitSize ?? CGSize(width: max(1, ceil(fitting.width)), height: max(1, ceil(fitting.height)))
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.orderOut(nil) }
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: max(1, Int(size.width.rounded())),
+            pixelsHigh: max(1, Int(size.height.rounded())),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            return nil
+        }
+        rep.size = size
+        host.cacheDisplay(in: host.bounds, to: rep)
+        return rep.cgImage
+    }
+
+    @MainActor
     func testIsland3WidgetSizeAndCompartmentReconfigUpdatesSnapshotsAndJadePillSelection() async throws {
         // 1. Regression guard: JadePill(selected: true, emphasis: .soft) MUST render prominently (never silently overwritten by `.soft`).
         let selectedPill = JadePill("2×1", icon: .check, selected: true, emphasis: .soft, height: 26, horizontalPadding: 9)
@@ -3689,8 +3923,8 @@ final class IslandStageTests: XCTestCase {
         let unselectedPill = JadePill("2×1", icon: .check, selected: false, emphasis: .soft, height: 26, horizontalPadding: 9)
             .padding(6)
             .environment(\.colorScheme, .dark)
-        let selImg = try XCTUnwrap(ImageRenderer(content: selectedPill).cgImage)
-        let unselImg = try XCTUnwrap(ImageRenderer(content: unselectedPill).cgImage)
+        let selImg = try XCTUnwrap(renderInteractivePillCGImage(selectedPill, size: CGSize(width: 84, height: 42)))
+        let unselImg = try XCTUnwrap(renderInteractivePillCGImage(unselectedPill, size: CGSize(width: 84, height: 42)))
         let selData = try XCTUnwrap(selImg.dataProvider?.data as Data?)
         let unselData = try XCTUnwrap(unselImg.dataProvider?.data as Data?)
         XCTAssertNotEqual(selData, unselData, "Selected JadePill must visually differ from unselected soft JadePill")
@@ -4109,5 +4343,293 @@ final class IslandStageTests: XCTestCase {
         XCTAssertLessThanOrEqual(extWing.priority, 19)
 
         await registry.deactivateAll()
+    }
+
+    @MainActor
+    func testPointerSamplingPolicyStaysIdleOnPlainMouseDownAndDormantScrollMonitorsDetach() async throws {
+        // 1. Plain mouse down without drag pasteboard change stays at 8Hz idle; drag change elevates to 60Hz.
+        XCTAssertEqual(
+            PointerSamplingPolicy.interval(
+                nearTopEdge: false,
+                islandVisible: false,
+                primaryButtonDown: true,
+                dragChangedDuringPress: false
+            ),
+            PointerSamplingPolicy.idleInterval
+        )
+        XCTAssertEqual(
+            PointerSamplingPolicy.interval(
+                nearTopEdge: false,
+                islandVisible: false,
+                primaryButtonDown: true,
+                dragChangedDuringPress: true
+            ),
+            PointerSamplingPolicy.activeInterval
+        )
+
+        // 2. Dormant scroll monitors do not stay attached away from top edge, and stale .drag pasteboard
+        //    never activates floating pouch on a plain left-mouse press + shake.
+        let dragBoard = NSPasteboard.withUniqueName()
+        defer { dragBoard.releaseGlobally() }
+        dragBoard.clearContents()
+        dragBoard.setString("file:///tmp/stale-file.txt", forType: .fileURL)
+
+        let host = IslandStageHost(
+            haptics: SilentTestHaptics(),
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {},
+            dragPasteboard: dragBoard
+        )
+        var prefs = IslandPreferences.defaults
+        prefs.cursorShakePouchEnabled = true
+        host.applyIslandPreferences(prefs)
+        host.liveMonitoringEnabled = true
+        host.installDormantClickMonitorIfNeeded()
+        defer { host.shutDown() }
+
+        let screenFrame = host.layout.screenFrame
+        let midX = screenFrame.midX
+        let awayY = max(screenFrame.minY + 10, screenFrame.maxY - 240)
+        let topY = screenFrame.maxY - 20
+
+        // Away from top edge: dormant scroll monitors stay detached.
+        host.handlePointerSnapshot(PointerSnapshot(
+            time: 1.0,
+            location: CGPoint(x: midX - 200, y: awayY),
+            primaryButtonDown: false,
+            dragPasteboardChangeCount: dragBoard.changeCount
+        ))
+        XCTAssertFalse(host.hasActiveDormantScrollMonitors)
+
+        // Plain mouse down + shake with pre-existing (stale) drag pasteboard count must NOT open pouch.
+        let staleCount = dragBoard.changeCount
+        for step in 0..<8 {
+            let x = step % 2 == 0 ? midX - 90 : midX + 90
+            host.handlePointerSnapshot(PointerSnapshot(
+                time: 2.0 + Double(step) * 0.04,
+                location: CGPoint(x: x, y: awayY),
+                primaryButtonDown: true,
+                dragPasteboardChangeCount: staleCount
+            ))
+        }
+        XCTAssertFalse(host.isFloatingPouchVisible, "Stale .drag pasteboard without changeCount bump must not trigger pouch")
+        XCTAssertFalse(host.isActiveExternalFileDrag)
+
+        // Moving near top edge attaches dormant scroll monitors; retreating detaches them cleanly.
+        host.handlePointerSnapshot(PointerSnapshot(
+            time: 3.0,
+            location: CGPoint(x: midX, y: topY),
+            primaryButtonDown: false,
+            dragPasteboardChangeCount: staleCount
+        ))
+        XCTAssertTrue(host.hasActiveDormantScrollMonitors)
+
+        host.handlePointerSnapshot(PointerSnapshot(
+            time: 3.2,
+            location: CGPoint(x: midX - 200, y: awayY),
+            primaryButtonDown: false,
+            dragPasteboardChangeCount: staleCount
+        ))
+        XCTAssertFalse(host.hasActiveDormantScrollMonitors)
+    }
+
+    @MainActor
+    func testWeftShareDismissRestoresOwnershipStagesManagedMediaAndMistMenuAndMultiDrag() async throws {
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("weavepivot-weftshare-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        // 1. makeSharingItems stages full file URL in persistent mode and stays memory-safe in memoryOnly mode.
+        let persistentRepo = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: directory.appendingPathComponent("clip.sqlite")),
+            blobStore: ManagedBlobStore(mode: .persistent(rootURL: directory.appendingPathComponent("blobs", isDirectory: true)))
+        )
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let store = ClipboardStore(
+            repository: persistentRepo,
+            broker: PasteboardBroker(board: board)
+        )
+        let persistentStagingDir = store.dragStagingDirectory
+        defer { try? FileManager.default.removeItem(at: persistentStagingDir) }
+        let mp4Bytes = Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6D, 0x70, 0x34, 0x32])
+        let mp4Published = try await persistentRepo.publishManagedAssets([
+            .init(
+                asset: WeaveAsset(
+                    kind: .file,
+                    scopes: [.clipboardHistory],
+                    payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "mp4"),
+                    contentFingerprint: "share-mp4",
+                    byteCount: Int64(mp4Bytes.count)
+                ),
+                title: "recording.mp4",
+                searchText: "recording.mp4",
+                blobData: mp4Bytes
+            )
+        ])
+        let mp4Asset = try XCTUnwrap(mp4Published.first)
+
+        let sharedPersistent = await store.makeSharingItems(for: mp4Asset)
+        let sharedURL = try XCTUnwrap(sharedPersistent.first as? URL)
+        XCTAssertEqual(try Data(contentsOf: sharedURL), mp4Bytes)
+
+        store.setMistEnabled(true)
+        let maskedShare = await store.makeSharingItems(for: mp4Asset)
+        XCTAssertTrue(maskedShare.isEmpty)
+        store.setMistEnabled(false)
+        await persistentRepo.close()
+
+        // Memory-only mode must NOT stage files onto disk for managed image or mp4.
+        let memRepo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let memStore = ClipboardStore(repository: memRepo, broker: PasteboardBroker(board: board))
+        let memStagingDir = memStore.dragStagingDirectory
+        defer { try? FileManager.default.removeItem(at: memStagingDir) }
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil, width: 20, height: 16, bitsPerComponent: 8, bytesPerRow: 20 * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let cgImg = try XCTUnwrap(ctx.makeImage())
+        let pngOut = NSMutableData()
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithData(pngOut, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, cgImg, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        let memPublished = try await memRepo.publishManagedAssets([
+            .init(
+                asset: WeaveAsset(
+                    kind: .image,
+                    scopes: [.clipboardHistory],
+                    payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+                    contentFingerprint: "mem-share-png",
+                    byteCount: Int64(pngOut.length)
+                ),
+                title: "mem.png",
+                searchText: "mem.png",
+                blobData: pngOut as Data
+            )
+        ])
+        let memImgAsset = try XCTUnwrap(memPublished.first)
+        let memItems = await memStore.makeSharingItems(for: memImgAsset)
+        XCTAssertTrue(memItems.first is NSImage)
+        XCTAssertTrue((try? FileManager.default.contentsOfDirectory(atPath: memStagingDir.path))?.isEmpty ?? true)
+        await memRepo.close()
+
+        // 2. Mist Shield hides copyPath and share from WeaveWeft card context menu.
+        let host = WeaveWeftHost(haptics: SilentTestHaptics())
+        host.reveal(openSearch: false, ignoreFullScreenCheck: true)
+        host.install(liveMonitoring: true)
+        defer { host.shutDown() }
+
+        let externalAsset = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/doc.txt"),
+            contentFingerprint: "ctx-ext"
+        )
+        host.setMistEnabled(true)
+        let mistMenuIDs = host.contextMenuEntries(for: externalAsset).map(\.id)
+        XCTAssertFalse(mistMenuIDs.contains(where: { $0.contains("weft.action.copyPath") || $0.contains("weft.action.share") }))
+        host.setMistEnabled(false)
+        let normalMenuIDs = host.contextMenuEntries(for: externalAsset).map(\.id)
+        XCTAssertTrue(normalMenuIDs.contains(where: { $0.contains("weft.action.copyPath") }))
+        XCTAssertTrue(normalMenuIDs.contains(where: { $0.contains("weft.action.share") }))
+
+        // 3. Multi-selection outbound drag skips missing item instead of aborting entire batch.
+        let existingAsset = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("valid item"),
+            contentFingerprint: "multi-valid"
+        )
+        let missingAsset = WeaveAsset(
+            kind: .file,
+            scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/does-not-exist-\(UUID().uuidString).txt"),
+            contentFingerprint: "multi-missing"
+        )
+        host.prepareDragItems = { asset in
+            if asset.id == missingAsset.id { return [] }
+            let item = NSPasteboardItem()
+            item.setString("valid item", forType: .string)
+            return [item]
+        }
+        let dropHost = try XCTUnwrap(host.dropHostView)
+        let batchItems = await dropHost.prepareDragItems?([missingAsset, existingAsset]) ?? []
+        XCTAssertEqual(batchItems.count, 1)
+
+        // 4. WeaveWeftSharingSession dismissal restores keyboard ownership & pointer state.
+        let panel = try XCTUnwrap(host.panel)
+        panel.holdsKey = true
+        host.sharingSession = WeaveWeftSharingSession(items: ["hello"]) { [weak host] session in
+            guard let host, host.sharingSession === session else { return }
+            host.sharingSession = nil
+            host.syncPanelKeyboardOwnership()
+            if host.isRevealed {
+                host.handlePointerSample(location: NSEvent.mouseLocation, insideIslandZone: false)
+            }
+        }
+        host.sharingSession?.sharingServicePicker(NSSharingServicePicker(items: ["hello"]), didChoose: nil)
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertNil(host.sharingSession)
+        XCTAssertFalse(panel.holdsKey)
+    }
+
+    @MainActor
+    func testShellWindowControllerDragYieldMonitorsFollowHubVisibilityAndCheckEventWindow() throws {
+        let controller = ApplicationController(automated: true)
+        controller.currentUserSettings.general.autoYieldHubOnExternalDrag = true
+        controller.windows.allowsMonitorsWhenAutomated = true
+        defer { controller.windows.shutDown() }
+
+        // Hub closed initially -> zero monitors attached.
+        controller.windows.applyGeneralWindowPreferences(controller.currentUserSettings.general)
+        XCTAssertFalse(controller.windows.hasActiveDragYieldMonitors)
+
+        // Show Hub -> monitors attach.
+        controller.windows.showHub(activate: false)
+        let hub = try XCTUnwrap(controller.windows.hub)
+        XCTAssertTrue(hub.isVisible)
+        XCTAssertTrue(controller.windows.hasActiveDragYieldMonitors)
+
+        // Left-mouse-down targeting a different window (Settings/other) must NOT yield Hub even inside Hub frame.
+        let foreignWindow = NSWindow(
+            contentRect: hub.frame,
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        foreignWindow.isReleasedWhenClosed = false
+        defer { foreignWindow.orderOut(nil) }
+
+        let foreignMouseDown = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: CGPoint(x: hub.frame.midX, y: hub.frame.midY),
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: foreignWindow.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        ))
+        controller.windows.handleDragMonitorEvent(foreignMouseDown)
+        let dragOutside = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDragged,
+            location: CGPoint(x: hub.frame.maxX + 100, y: hub.frame.midY),
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: foreignWindow.windowNumber,
+            context: nil,
+            eventNumber: 2,
+            clickCount: 1,
+            pressure: 1
+        ))
+        controller.windows.handleDragMonitorEvent(dragOutside)
+        XCTAssertFalse(controller.windows.isHubYieldedForExternalDrag)
+
+        // Close Hub -> monitors tear down immediately.
+        controller.windows.closeHub()
+        XCTAssertFalse(controller.windows.hasActiveDragYieldMonitors)
     }
 }

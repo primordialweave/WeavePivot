@@ -2991,3 +2991,271 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
   - Universal Release 打包验签 `DERIVED_DATA="$PWD/.build/phase6/ReleaseDerivedData" CREATE_ZIP=1 ZIP_PATH="$PWD/.build/phase6/WeavePivot-Local.zip" bash scripts/package-release.sh` → **`** BUILD SUCCEEDED **`**：`WeavePivot` Universal 主二进制 `102,331,504` B（`97.59 MiB`，较 `c742d52` 净减 `-10.50 MiB` / `-9.71%`）、`WeaveJSCWorker` Universal 二进制 `256,928` B（`250.9 KiB`）、`WeavePivot-Local.zip` `35,752,392` B（`34.10 MiB`），`codesign` 磁盘与解压双校验通过；临时 `.build/phase6/` 已清理。
 - **未执行（Not Run）**：Apple Developer ID 正式签名 + Notarization 公证 + Gatekeeper `spctl` 在线核验（环境无发布证书）、系统级开启「增加对比度 / 降低透明度 / 减少动态效果 / VoiceOver」的人工屏幕感官走查、`macOS 26.0` 基线系统与 Intel `x86_64` 物理真机运行、支持 Apple Intelligence 资格机型的 `SystemLanguageModel.default` 实机推理采样。全部工作树改动保持**未提交（Uncommitted）**等待维护者审阅。
 - **回滚**：工作树包含 Phase 5、`ADR-028` 与 Phase 6 的未提交改动，**严禁整仓 `git checkout -- .`**；如需单独回退 Phase 6，删除 `Tests/Unit/Phase6AcceptanceAndCompatibilityTests.swift` 与 `docs/architecture/` 目录，并对 `IslandStageHost+WidgetsAndShelf.swift`、6 份 `DesignSystem/` 兼容裁剪文件、`PluginContractsAndSettingsTests.swift`、`WeavePivot.xcodeproj/project.pbxproj` 及同步文档按 `git diff` 逐文件还原（无 SQLite schema 变更，零用户数据副作用）。
+
+### 2026-12-05 · 移除「关于」页品牌区背景
+
+- 设置窗的 `JadeWallpaper`、内容栏的 `SettingsPanelShell`、关于页品牌区的 `.card` 与 `bg-celadon-empty` 是独立层。排查页内底板时先检查局部背景与材质修饰器。此次从 `AboutSettingsView.swift` 移除后两层，品牌信息由设置主栏承载。
+- `CORE-01` / `TC-CORE-01`（设置入口、窗口复用、双语重绘）。仅删 SwiftUI 装饰层，零新增 API、权限与数据读写。MacBook Pro `Mac16,8`（Apple M4 Pro）运行 macOS 27.2.1（26B131）与 Xcode 27.2（27B52）。`python3 scripts/check-engineering-standards.py` 通过 32 条规则，`xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/about-background/DerivedData -resultBundlePath .build/about-background/tests.xcresult -parallel-testing-enabled NO test` 通过 470/470，包含内置规范测试。共享青玉控件的运行时日志有三条 `FocusState` 警告。
+- 独立 Debug `--smoke` 配合 `WEAVE_CLIPBOARD_SETTINGS_PROOF_DIR` 通过 75/75。检查 `.build/about-background/proof/settings-about-dark-zh.png`，确认卡框与额外的图像底纹消失。该用例只渲染深色中文的「关于」页。浅色、英文「关于」、系统级降低透明度、提高对比度、减少动态效果及 VoiceOver 实屏走查均未执行（Not Run，`TC-A11Y-02`）。
+- 撤销背景改动可执行 `git restore -- WeavePivot/App/Settings/AboutSettingsView.swift`，前提是该文件只有本轮改动。
+
+### 2026-12-05 · 重构「关于」页版本、诊断与隐私入口
+
+- `CORE-01` / `TC-CORE-01`、`A11Y-01` / `TC-A11Y-02`、`DATA-01` / `TC-SEC-01/02`。品牌区改为紧凑横排，版本文本可选中。通过公开 `Bundle` API 读取版本、构建号和最低系统版本，并与诊断摘要共享版本来源。设置内通过现有 `SettingsDestination` 跳转至「权限与隐私」，遵循 ADR-026 默认本地处理的措辞。
+- 诊断操作使用 `JadeBusyAction` 和控制器单次执行保护。保留脱敏 JSON 的结构与原有 `NSPasteboard` 自采集抑制策略，按写入结果调用 `JadeToastPresenter` 和 `VoiceOverAnnouncer`。无新增 TCC 权限，操作仅在主动点击时生成本地摘要并写入剪贴板。
+- MacBook Pro `Mac16,8`（Apple M4 Pro），macOS 27.2.1（26B131），Xcode 27.2（27B52）。`python3 scripts/check-engineering-standards.py` 通过 32 条规则。Debug `xcodebuild test` 全量 471/471，通过新增的私有剪贴板用例及内置规范测试。恢复原有搜索关键词后，最后一次编译及相关套件复跑 17/17。全量结果有三条共享控件的 `FocusState` 运行时警告。独立 Debug `--smoke` 配合 `WEAVE_CLIPBOARD_SETTINGS_PROOF_DIR` 通过 75/75。
+- 原生离屏走查覆盖浅色中文、深色中文、最小窗口英文模拟降低透明度。自动化设置视图禁用交互，截图中按钮颜色包含禁用态。系统级降低透明度、增强对比度、减少动态效果、VoiceOver 朗读、版本号连点与隐私按钮实屏点按均未执行（Not Run）。截图和构建日志见 `.build/about-refactor/`。
+- 本轮的回滚补丁以移除背景后的工作树为基准。在仓库根目录执行 `git apply -R .build/about-refactor/refactor.patch` 可回到重构前。
+
+### 2026-12-05 · 金纬向下拖拽闪退与文件附件兼容
+
+- **需求与用例**：`CLP-15` / `MT-18` 金纬跨应用拖出，覆盖 `TC-DESK-02` 所要求的接收格式和外部原件保护约束。本轮验证 `MT-18` 的拖出方向。
+- **故障证据**：11 月 29 日、12 月 4 日和 12 月 5 日三份崩溃报告一致，系统仍在追踪拖拽时，源进程的 SwiftUI `PasteboardUtility.loadFileSystemItem` 在 `NSItemProvider` 回调中把空 URL 强制桥接，触发 `EXC_BREAKPOINT/SIGTRAP`。用隔离库中的合成 PNG 从旧 `.build/WeavePivot.app` 向下拖往离线 WebKit 接收窗，产生同栈崩溃 `WeavePivot-2026-12-05-155853.ips`，接收窗无进入或落下事件。
+- **本轮踩坑**：在 `NSItemProvider` 里用 `registerFileRepresentation` 注册 `public.file-url` 时，`loadFileRepresentation` 的测试可读到文件内容，但 `loadDataRepresentation(public.file-url)` 实际返回文件内容字节，接收方无法解析为文件地址。跨应用测试应在接收进程读出文件并核验原始内容。旧 `.onDrag` 固定 0.6 秒解除面板保活，不能表示系统会话的结束。排查长拖时要观察松手前后和拒收后的下一次拖拽。
+- **变更文件**：`WeaveWeftView.swift` 移除 SwiftUI 拖源。`WeaveWeftPanels.swift`、`WeaveWeftHost.swift`、`WeaveWeftHost+CardActions.swift` 和 `WeaveWeftHost+PointerAndMonitors.swift` 处理拖拽准备、AppKit 系统会话、面板保活及结束恢复。`IslandStageHost.swift`、`IslandStageHost+EventPipeline.swift` 和 `ApplicationController+PluginWiring.swift` 接线，暂停织岛在金纬拖出期间的外部拖入判定。`ClipboardStore+LifecycleAndRetention.swift`、`PasteboardBroker.swift`、`ClipboardAssistServices.swift` 构造、校验和暂存负载。`M5CompleteV01Tests.swift` 覆盖真实文件 URL、原始字节、文件组、缺失文件、取消、雾隐、清空和仅内存模式。
+- **公开 API 与数据处理**：用 `NSView.beginDraggingSession`、`NSDraggingSource` 和 `NSPasteboardItem` 提供 `.copy`，无新增 TCC 权限。持久化受管图片同时提供原始字节和指向既有受管暂存区的文件 URL。外部文件传原路径，多文件组逐项交付有效路径。仅内存图片提供原始图片数据，雾隐阻止开始导出，暂存仍随既有删除和清理逻辑回收。
+- **构建与测试**：Mac16,8、Apple M4 Pro、macOS 27.2.1（26B131）、Xcode 27.2（27B52）。`python3 scripts/check-engineering-standards.py` 通过 32 条规则。`xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO test` 通过 473/473，原有 `Phase4ConcurrencyAndLifecycleTests.swift` 仍有两条多余 `await` 诊断。隔离 Debug `--smoke` 通过 74/74。`DERIVED_DATA="$PWD/.build/golden-weft-drag-fix/ReleaseDerivedData" bash scripts/package-release.sh` 通过 Universal Release 构建和 `codesign` 校验。日志位于 `.build/golden-weft-drag-fix/evidence/`。
+- **回滚**：从仓库根目录运行 `git apply -R .build/golden-weft-drag-fix/evidence/drag-fix.patch` 回退本轮代码和测试，命令已通过 `--check`。试用包独立于 `.build/WeavePivot.app`。
+- **桌面回归**：使用独立 `CFFIXED_USER_HOME`、合成 PNG 和 TXT，以及独立接收进程重放鼠标拖拽。最终 Release 向下拖出 PNG 时在起拖附近停留 1.25 秒，随后投放成功。PNG 6,363 字节和外部 TXT 42 字节的 SHA-256 均与夹具一致，接收方记录 `.copy`，应用进程存活。最终 Debug 的离线 WKWebView 收到两项 `DataTransfer.files`，拖回金纬无投放，下一次向下拖出仍成功。复验期间未出现新版崩溃报告。ChatGPT 输入框、Finder 拖入、实体键盘 Esc、VoiceOver、系统降低透明度及 macOS 26.0 / Intel 实机均未执行。模拟 Esc 尝试仍完成投放，取消结论仅覆盖落在无效目标。
+
+### 2026-12-05 · 金纬右键共享面板闪退场
+
+- **需求**为 `CLP-15`，见 `WEAVE_WEFT_INTERACTION_SPEC.md` 第 4 节右键系统分享。旧包在隔离资料库中的 TXT 原件上实测复现。原生共享面板显示约 0.15 秒后，金纬触发鼠标离开计时开始收带，两个窗口相继消失，前台应用未切换。手动方案 `MT-17` 涵盖金纬卡片手势，本次另补共享面板的开关回归。
+- [WeaveWeftHost+CardActions.swift](WeavePivot/WeaveKernel/StageHosts/WeaveWeftHost+CardActions.swift) 与 [WeaveWeftPanels.swift](WeavePivot/WeaveKernel/StageHosts/WeaveWeftPanels.swift) 使用公开 `NSSharingServicePicker` 及其委托保存分享会话。卡片有缓存缩略图时，外部文件仍以有效的原始文件 URL 交给系统。[WeaveWeftHost.swift](WeavePivot/WeaveKernel/StageHosts/WeaveWeftHost.swift) 与 [WeaveWeftHost+PointerAndMonitors.swift](WeavePivot/WeaveKernel/StageHosts/WeaveWeftHost+PointerAndMonitors.swift) 在会话有效时保持锚点面板可见，系统取消或选择服务后解除保活。主动收起、雾隐或宿主退出时关闭 picker。新增权限为零，打开 picker 不修改文件。
+- **踩坑**。右键菜单关闭会立刻解除原先保活，原生分享面板的锚点仍是金纬。保活应持续到原生 picker 回调。实测 `NSMenu.performActionForItem` 空菜单触发系统共享项并未显示 picker，且不会回调，不可用它模拟原生菜单跟踪。既有窗口测试须直接取当前 host 的 `panel`，否则 `NSApp.windows.first` 可能匹配前一用例已退场的面板。
+- **实际验收**。Mac16,8、Apple M4 Pro、macOS 27.2.1（26B131）、Xcode 27.2。`python3 scripts/check-engineering-standards.py` 32 条规则通过。`xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO test` 通过 474/474。`bash scripts/build-local-app.sh` 生成已验签的 `.build/WeavePivot.app` Universal Release。最终 Release 在隔离配置下打开原生分享面板，移入和移出面板均保持可见，点外成功取消，随后可重新打开。合成 Esc 未能验证被动悬停模式的系统键盘取消。搜索模式桌面操作、实际 AirDrop 或其他服务发送、VoiceOver、降低透明度及 macOS 26.0 / Intel 实机未执行。日志与窗口采样位于 `.build/golden-weft-share-fix/evidence/`。
+- **回滚**。执行 `git apply -R .build/golden-weft-share-fix/evidence/share-fix.patch` 回退本次共享修复代码和测试，再按需执行 `bash scripts/build-local-app.sh` 重建本地包。
+
+### 2026-12-05 · 剪贴板 OCR 重试与结果反馈
+
+- **需求**为 `CLP-06`，对应 `MT-06` 与 `TC-CLIP-01/02` 的搜图中文字和手动复制。右栏「复制已识别文字」表示当前图片已保存 OCR 文本。自动识别针对新采集图片，失败或空结果不会改成该文案。
+- **踩坑**。原版合并执行文字和条码请求，用 `try?` 吞掉 Vision 运行错误，手动提取对空结果也没有反馈。同一进程连续识别曾出现 `TextRecognition.CRImageReaderError:1`，用户示例原图在成功请求中读出 25 行。系统冷启动和偶发运行错误需分别判断。
+- **代码**。[`VisionOCRService.swift`](WeavePivot/WeaveServices/VisionOCRService.swift) 在同一位图上独立执行文字、条码请求，文字失败后用公开 Vision compute-device API 指定可用 CPU 设备重试。[`ClipboardStore+OCRAndQueue.swift`](WeavePivot/Plugins/ClipboardPlugin/ClipboardStore+OCRAndQueue.swift)、`ClipboardStore.swift` 和 `ClipboardStore+LifecycleAndRetention.swift` 保留按来源库合并请求及复用已保存结果，并按不同结果返回状态。[`ClipboardHubView.swift`](WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift) 和 `Localizable.xcstrings` 补齐中英操作状态，原生提示区分复制成功、无文字、识别失败和写板失败。雾隐阻止手动读取和复制，现有 SQLite 留存及索引结构继续使用。无新增权限或联网。
+- **验证**。Mac16,8、Apple M4 Pro、macOS 27.2.1（26B131）、Xcode 27.2。32 条工程规则通过。Debug `xcodebuild test` 475/475，通过 `StorageAndClipboardTests.swift` 新增的识别失败、空结果、手动重试、已识别缓存和雾隐回归。独立编译生产 OCR 服务，使用两张上传图交替识别各两次，同一张图连续结果一致，原图 25 行，当前截图 74 行。注入首个请求异常后，公开 CPU 重试 4/4。原系统异常在后续独立探针未再次复现。 `bash scripts/build-local-app.sh` 将已验签的 Universal Release 安装到 `.build/WeavePivot.app`，原运行进程仍需正常退出再打开。实际主窗按钮点击及通用剪贴板复制、系统级 VoiceOver 和降低透明度、macOS 26.0 与 Intel 实机均未执行。
+- **回滚**。从仓库根目录运行 `git apply -R .build/clipboard-ocr-fix/evidence/ocr-fix.patch` 回退本次代码和测试，再按需重跑本地打包脚本。验证日志位于 `.build/clipboard-ocr-fix/evidence/`。
+
+### 2026-12-05 · 织台与剪贴板共用素材窗口和图片编辑
+
+- 关联 `DESK-01 / CLP-10 / CAP-02` 与 `TC-DESK-02 / TC-CAP-04` 的素材预览和截图标注能力。两页详情的「新窗口打开」接入独立的原生可调整大小窗口。眼睛按钮及空格仍通过共享 Quick Look 服务，保留仅内存模式的预览处理。两个入口分别按各自来源库和留存作用域读取素材，覆盖同 UUID 在不同库中的场景。
+- `AssetWindowController.swift` 接入 `ApplicationController` 和 `ShellViews.swift`。非图片复用原详情预览卡。图片用 ImageIO 按原件方向读取像素。超过 4800 万像素或解码失败时显示素材预览卡。雾隐关闭并释放窗口，切换剪贴板存储模式关闭剪贴板来源窗口，删除后按来源库复核关闭。
+- `AssetImageEditorView.swift` 复用截图的裁剪、旋转、箭头、矩形、画笔、荧光笔、文字、马赛克及撤销重做。`AssetImageViewport.swift` 的 AppKit `NSScrollView` 提供捏合和 Control＋滚轮缩放。VisionKit 实况文本在系统支持时按需分析应用编辑后的图片，原生选区与画布同坐标，支持拖选和复制。另存采用现有非覆盖式 PNG 导出，原件及已有文件继续保留。无新增权限、联网或留存配置。
+- 32 条工程规则通过。Debug `xcodebuild test` 478/478，在同 UUID 的独立库中验证两个原生窗口和雾隐清理，验证裁剪、旋转、遮盖像素与导出文件保护。AppKit 离屏验证 Control＋滚轮双向缩放、VisionKit 图中文字坐标及选区。实体触控板捏合、手工拖选和保存对话框操作未执行。Apple M4 Pro、macOS 27.2.1、Xcode 27.2 上通过 `bash scripts/build-local-app.sh` 构建并验签 Universal Release 至 `.build/WeavePivot.app`。
+
+### 2026-12-05 · 图片窗口实况文本选区复制
+
+- 关联 `DESK-01 / CLP-10 / CAP-02` 与 `TC-CAP-04` 的图片文字复制。旧版 AppKit 探针确认 VisionKit 已有选区，第一响应者是没有 Copy 动作的窗口，应用主菜单也没有接收 `⌘C` 的条目。验收须比较剪贴板实际文本。
+- `AssetImageViewport.swift` 的素材窗口用公开 AppKit `performKeyEquivalent` 接收 `⌘C`，从 VisionKit `selectedText` 取得当前选区。`AssetImageEditorView.swift` 和 `AssetWindowController.swift` 将复制交给现有写板服务，成功后提示并通过现有无障碍通道播报。无选区或退出文字模式时将事件交还给 AppKit，雾隐入口阻止写板。无新增权限或联网。
+- Apple M4 Pro、macOS 27.2.1（26B131）、Xcode 27.2。离屏 AppKit 用合成图片产生实际 VisionKit 选区，以 `NSApplication.sendEvent` 分发键盘事件，确认独立剪贴板收到精确的选中文字，无选区及退出文字模式时保留原板内容。32 条工程规则和 478 项 XCTest 通过。已重新构建并验签 Universal Release 至 `.build/WeavePivot.app`。实体鼠标拖选、物理键盘复制、通用剪贴板跨应用粘贴、VoiceOver 与系统降低透明度未执行。
+- `git apply -R .build/asset-window-text-copy-proof/copy-fix.patch` 可回滚本切片的三处代码变更，再按需重建。验证日志位于 `.build/asset-window-text-copy-proof/`。
+
+### 2026-12-05 · 图片选字复制同时收入剪贴板历史
+
+- 关联 `CLP-06 / CLIP-02 / CAP-02` 与 `MT-06 / TC-CLIP-03 / TC-CLIP-04`。原先素材窗口选中文字以及剪贴板 OCR 的复制会写入系统剪贴板并抑制轮询自采集，因此缺少独立文字条目。自动识别只索引图片，主动复制才产生文字历史。
+- `AssetWindowController.swift`、`ClipboardStore+OCRAndQueue.swift`、`ClipboardStore+LifecycleAndRetention.swift`、`ClipboardStore.swift` 与 `PasteboardBroker.swift` 接入已知文字的历史入库。图片窗口的写板保持仅本机。抑制自采集仍生效，历史写入复用来源、文本类型、系统访问、暂停、跳过、载荷大小、敏感过滤、去重和留存规则。OCR 产生的历史条目不触发自动化规则。无新增权限、联网或数据库格式变更。
+- 审计同时核对外部剪贴捕获、直接粘贴与队列、截图工具栏、织流和插件写板、当前列表筛选。快速连续复制会覆盖中间剪贴板快照，来源取轮询时的前台应用。后台 OCR、截图工具栏提取文字、诊断复制和普通织流写板沿用各自语义。历史入库与当前列表可见性分别核对。
+- Apple M4 Pro、macOS 27.2.1（26B131）、Xcode 27.2。32 条工程规则通过，479 项 XCTest 通过。新增 `StorageAndClipboardTests.swift` 用独立剪贴板验证实际写板、历史入库、去重、暂停、跳过、类型及来源过滤、大小、敏感规则、系统拒绝与雾隐。Universal Release 已通过 `bash scripts/build-local-app.sh` 和签名验证。用户实际系统剪贴板、VisionKit 原生右键复制、VoiceOver 与系统降低透明度未执行。
+- 从仓库根目录运行 `git apply -R .build/ocr-clipboard-history/evidence/ocr-history.patch` 回退本切片。测试与构建日志位于同目录。
+
+### 2026-12-05 · 素材窗口统一青玉外观、截图工具栏和宋画立轴
+
+- 关联 `CORE-01 / DESK-01 / CLP-10 / CAP-02` 与 `TC-CORE-01 / TC-CAP-04`。素材窗口通过 `ShellWindowController.swift` 的共享全尺寸透明标题栏配置与主窗口统一。`AssetWindowController.swift` 负责青玉标题、窗口拖移、外层玉壳和显示器可见范围约束，采用公开 AppKit 与 SwiftUI `WindowDragGesture`。系统仍负责关闭、最小化和缩放按钮。
+- `CaptureHubView.swift` 提供共享的顶栏、15 项标注工具与样式条，`AssetImageEditorView.swift` 复用其布局，并接入翻转、两向折叠裁切、吸管、标尺和缩放档位。窄窗支持横向滚动工具，实况文本和另存副本通过原有流程工作。
+- `AssetImageViewport.swift` 与 `WeaveWeftInspectorArtifactViews.swift` 共用立轴绫裱与轴首，并区分画芯与装裱边界。装裱随缩放平移，文字选区与画芯同坐标。OCR 和另存输出读取画芯数据。无新增权限、网络访问或存储格式。
+- Apple M4 Pro、macOS 27.2.1（26B131）、Xcode 27.2。32 条工程规则通过，Debug `xcodebuild test` 480/480。离屏 AppKit 已检查窗口外观、缩放、明暗两套装裱、VisionKit 选区和 `⌘C` 私有剪贴板原文。Universal Release 构建和验签通过，位于 `.build/WeavePivot.app`。实体触控板、逐项工具手动操作、VoiceOver 和系统降低透明度切换未执行。为通过整仓编译，同步修正了工作区「关于」页的三个旧符号引用。
+- 从仓库根目录执行 `git apply -R .build/asset-window-style/evidence/style.patch` 回退素材窗口样式、共享工具栏与对应测试，再按需重建。验证日志和离屏渲染在 `.build/asset-window-style/evidence/`、`.build/asset-window-song-mount-proof/`。
+
+### 2026-12-05 · 「设置 → 关于」温润青玉四段式重构（`ADR-010` / `ADR-022`）
+
+- 将原先居窄列（`maxWidth: 424`）留白过空的 [AboutSettingsView.swift](WeavePivot/App/Settings/AboutSettingsView.swift) 重构为满宽四段式青玉层次布局：① 如意云纹底衬青玉铭牌主卡（`L4 .inset` 玉座应用图标、中英自适应字标 + 朱砂印章、版本构建铭牌含 `#if DEBUG || WEAVE_DEV_UI` 5 连击开发者模式开关、实时雾隐/离线态势标签）；② 织岛 · 织台 · 织流与插件三枢实时态势联卡（展示当前织岛形态、驻留/剪贴计数、启用插件/织流计数，并直达对应设置页）；③ `2×3` 运行环境与引擎规格面板（实时 macOS 版本与芯片架构、Swift 6 原生栈、SQLite WAL/内存态与受管缓存占用、驻留形态、玉质主色与安全基线）；④ 诊断与本地治理动作栏（复制脱敏诊断摘要、访达查看本地数据目录、隐私与权限审计、快捷键）。
+- **踩坑记录**：[ShellMenuController.swift](WeavePivot/App/ShellMenuController.swift) `relabel()` 原先写 `NSApp.mainMenu = main`（隐式解包），在 `xctest` 纯单测环境尚未首次触发 `NSApplication.shared` 时调用 `controller.setMistEnabled(_:)` 会触发 `NSApp == nil` 崩溃，已改为安全可选链 `NSApp?.mainMenu = main`。
+- 验证：`python3 scripts/check-engineering-standards.py`（32 条规则 `0` 违规）、`swift build`、`xcodebuild test`（`testAboutSettingsRedesignedCardsAndNavigationCallbacks` + `M8V10ReleaseReadinessTests` `6/6` 通过）与 `bash scripts/build-local-app.sh` Universal Release 打包验签全绿。
+
+### 2026-12-05 · 素材窗口标题居中
+
+- 关联 `CORE-01 / TC-CORE-01`。在 `AssetWindowController.swift` 用对称边距将素材图标和文件名整体对齐到窗口水平中心。为左上角系统按钮留出空间，长文件名沿用中部截断。主窗口和设置窗的透明标题栏、`JadeWallpaper` 与玉壳组件早已有之，上一轮将它们接入素材窗口并加入专用标题行。
+- Mac16,8、Apple M4 Pro、macOS 27.2.1（26B131）、Xcode 27.2（27B52）。32 条工程规范、480 项 Debug XCTest、Universal Release 双架构及签名校验均通过。已离屏核对标题位置，截图位于 `.build/asset-window-centered-title/evidence/titlebar.png`。未执行真实桌面拖窗、系统级 VoiceOver 或降低透明度切换。没有新增 API、权限、网络访问或数据读写。
+- 回滚时在标题行恢复左侧 `90` pt、右侧 `JadeSpacing.md` 的边距，并在外层 frame 恢复 `.leading` 对齐，再按需打包。
+
+### 2026-12-05 · 多文件素材窗口预览与翻页
+
+- 文件组在独立窗口复用玉别书函造型，放大三张扇形缩略图，收窄居中文件名牌。悬停抬起当前缩略图，减少动态效果开启时保留视觉高亮。点击缩略图在该窗口内显示文件大预览，保留前后切换与返回总览。翻页遍历完整文件组，首尾停止。
+- `AssetBundlePreview.swift` 实现书函布局，`AssetWindowController.swift` 管理选中索引、按需缩略图及嵌入式预览生命周期。`AssetImageViewport.swift` 在文件组窗口接入方向键和精确横滑，横滑惯性不会重复翻页。复用公开 QuickLookUI `QLPreviewView` 和现有内存缩略图服务。无新增权限或数据格式，原件只读。
+- Apple M4 Pro、macOS 27.2.1、Xcode 27.2。32 条工程规则和 481 项 Debug XCTest 通过。补跑窗口测试以合成鼠标事件点击缩略图、前后按钮与总览按钮，并验证实际嵌入预览的文件 URL。离屏 AppKit 事件验证横滑阈值与惯性。实体触控板、Magic Mouse、VoiceOver 和系统级降低透明度切换未执行。Universal Release 已打包并验签。总览、大预览与日志见 `.build/asset-bundle-window/evidence/`。
+- 在仓库根目录使用 `git apply -R .build/asset-bundle-window/evidence/bundle-window.patch` 回退本次代码和测试，再按需重建试用包。
+
+### 2026-12-05 · 关于页版权与整区悬停
+
+- 关联 `ADR-022`、`CORE-01 / TC-CORE-01` 与 `A11Y-01 / TC-A11Y-02`。`AboutSettingsView.swift` 在诊断操作区后居中显示双语版权，品牌区显示最低 macOS 要求。`Localizable.xcstrings` 去掉本机处理标签的句末标点。三张卡、六个规格项和复制诊断按钮通过 SwiftUI `onHover`、`contentShape` 与既有 `jadeIconHovered` 驱动青玉图标。没有新增系统权限、网络请求或数据写入。
+- 在 Mac16,8、Apple M4 Pro、macOS 27.2.1（26B131）、Xcode 27.2（27B52）上运行 `python3 scripts/check-engineering-standards.py` 和 `xcodebuild build-for-testing`、`xcodebuild test-without-building`。32 条工程规则通过，482 项 XCTest 通过（0 失败，0 跳过），包含本地化回归、既有减少动态效果路径及私有剪贴板诊断复制。XCTest 采用独立 bundle，`ShellL10n` 的 `Bundle.main` 在该进程只回显 key。文案断言改读源码目录中的字符串目录，并核对实际构建的两份 `.strings`。
+- 隔离 Debug 实例从原生侧栏进入关于页。用 Accessibility 和 `CGEvent` 将指针移到卡片指标、规格值与按钮文字，用 ScreenCaptureKit 比对图标帧。10 处均触发并在离开后复位，区域外对照无变化。证据位于 `.build/about-hover/desktop/`。物理键鼠、VoiceOver 与系统级辅助显示开关未执行。
+- `bash scripts/build-local-app.sh` 构建并验签 `arm64` / `x86_64` 本地 Release，已更新 `.build/WeavePivot.app`。旧进程的映射仍为替换前的可执行文件，退出后重新打开试用包即可试用。从仓库根目录执行 `git apply -R .build/about-hover/about-hover.patch` 回退本轮源码与测试，再按需重建。
+- 通过 LaunchServices 运行 Debug `--smoke`，带离屏导出 `75/75`，常规执行 `74/74`。两次全应用第 3 个空转样本分别为 `0.242%` 和 `1.233%`，高于 `TC-PERF-01` 的 `0.1%` 门槛。英文 `820×540` 降低透明度模拟样张右侧有裁切，页脚位于滚动区域下方。原生桌面中文版按 `1380×840` 窗口核对完整显示。
+
+### 2026-12-05 · 文件组单项预览铺满窗口
+
+- 关联 `DESK-01 / CLP-10 / CAP-02` 与 `TC-DESK-01 / TC-CAP-04`。点开文件后显示单项工作区，左侧放上一项，右侧放下一项及返回总览。书函、缩略图和文件名牌只在总览显示，单项文件名放在窗口标题。
+- `AssetBundlePreview.swift` 负责内容区域和侧边按钮。`AssetWindowController.swift` 按文件类型显示现有图片编辑器或原生嵌入预览，并按 URL 暂存本窗口的图片标注。`AssetImageEditorView.swift` 接受编辑文档绑定。切换图片时保留已经完成的标注，关闭窗口后释放内存，只有用户另存副本才写文件。沿用 ImageIO、QuickLookUI 和 AppKit，无新增权限、联网和数据格式。
+- **踩坑**。异步解码任务挂在只产生空子视图的 SwiftUI `Group` 时，图片切换后任务可能未运行。保留稳定的布局容器，图片文件验证需等到真实编辑画布出现。
+- Apple M4 Pro、macOS 27.2.1、Xcode 27.2。32 条工程规则、定向 AppKit 窗口测试和 482 项 Debug XCTest 通过。离屏验证包括 TXT 区域高度、PNG 编辑器、方向键、侧边按钮和返回总览。实体手势、VoiceOver、系统降低透明度和其他文件格式的手动操作未执行。Universal Release 已打包并验签。截图与日志位于 `.build/asset-bundle-detail/evidence/`。
+- 在仓库根目录执行 `git apply -R .build/asset-bundle-detail/evidence/bundle-detail.patch` 回退本切片，再按需重建。
+
+### 2026-12-05 · 关于页双语标语与 GitHub 项目入口
+
+- 关联 `ADR-022`、`CORE-01 / TC-CORE-01`、`A11Y-01 / TC-A11Y-02`、`JUI-15`。`AboutSettingsView.swift` 和 `Localizable.xcstrings` 更新双语标语，在原本机处理标签位置显示 `github.com/primordialweave/WeavePivot`。通过公开 SwiftUI `OpenURLAction` 将固定的 HTTPS 项目地址交给系统默认浏览器，用户点击前无 URL 打开操作。没有新增权限、后台联网或用户数据传递。`DECISIONS.md` 同步入口变更。
+- `JadeIconSystem.swift`、`JadeIconPathsContent.swift` 与生成的图鉴目录新增 `github`。原生 Canvas 用青玉圆璧承托猫形剪影，尾部随悬停摆动并复位。图鉴验收 213 枚，17 项专用测试通过，0 Swift 编译警告，四张证明图见 `.build/about-github/icon-proof/`。新增摆动图标时，须更新图鉴 Inspector 单测对 `.oscillate` 分类的显式枚举。
+- 在 Mac16,8、Apple M4 Pro、macOS 27.2.1（26B131）、Xcode 27.2 上，32 条工程门禁、482 项既有 XCTest 与 1 项新增 URL XCTest 全部通过。`--smoke` 74/74，第三次空转采样为 `0.022%`。在隔离 Debug 实例的 1380×840 和 1020×620 主窗核对两种语言的文字、完整项目地址、离开后复位，证据见 `.build/about-github/desktop/`。英文窄窗先受诊断操作栏最小宽度影响而裁切，已改为窄窗分两行显示并复测。部分运行规格值在最小窗口仍使用单行省略。宿主测试通过无障碍按钮激活捕获 `OpenURLAction` 参数，浏览器实际页面加载、系统减少动态效果、降低透明度和 VoiceOver 未执行。
+- `bash scripts/build-local-app.sh` 已更新并验签 `.build/WeavePivot.app`（`arm64` / `x86_64`）。从仓库根目录执行 `git apply -R .build/about-github/about-github.patch` 回退本轮源码、文案、图鉴、测试与 ADR，再按需重建。
+
+### 2026-12-05 · GitHub 按钮缩短为组织与仓库名
+
+- 关联 `ADR-022`、`CORE-01 / TC-CORE-01`。关于页按钮显示 `primordialweave/WeavePivot`，点击仍通过系统 `OpenURLAction` 打开完整的 HTTPS 地址。无新增权限或数据读写。
+- Mac16,8、Apple M4 Pro、macOS 27.2.1。32 条工程门禁和 2 项针对性 XCTest 通过，覆盖显示名称、打开的 URL 与仓库规范。独立原生中文版窗口核对了可见文字和辅助功能名称。浏览器实际加载和系统辅助显示开关未执行。
+- `bash scripts/build-local-app.sh` 已更新并验签 `arm64` / `x86_64` 试用包。回滚用 `git apply -R .build/about-github-label/label.patch`，再按需重建。
+
+### 2026-12-05 · 素材标题统一复用宋式青玉嵌丝边饰
+
+- 关联 `DESK-01 / CLP-10 / CLP-14` 与 `TC-DESK-01`。在 `JadeSurfaces.swift` 新增共用题签组件，将现有短高度题签接入宋式青玉嵌丝边饰。紧凑题签使用按空间缩放的盘长织结，跟随现有纹样开关、主题、降低透明度和高对比处理。复用公开 SwiftUI `Canvas`、`Path` 与辅助显示环境值，无新增权限、联网或数据写入。
+- `AssetBundlePreview.swift`、`AssetWindowController.swift` 接入独立窗口题签。`WeaveWeftArtifactViews.swift`、`WeaveWeftArtifactSecondaryCards.swift`、`WeaveWeftView.swift`、`WeaveWeftPanels.swift` 接入金纬挂卡及悬停预览。`WeaveWeftInspectorArtifactViews.swift` 与 `WeaveWeftInspectorSecondaryCards.swift` 接入织台、剪贴板检视栏。保留文件组计数、文件名中部截断及雾隐路径。
+- **踩坑**。现有边饰会跳过小于常规画布高度的内嵌表面。在短题签上直接使用通用内嵌样式只会看到外圈，需要走同一边饰绘制的紧凑布局。
+- Apple M4 Pro、macOS 27.2.1（26B131）、Xcode 27.2（27B52）。`python3 scripts/check-engineering-standards.py` 32 条规则通过，`xcodebuild test` 全量 483/483。已核对浅色、深色、雾隐离屏样张，`bash scripts/build-local-app.sh` 构建和签名校验通过，更新至 `.build/WeavePivot.app`。实体桌面悬停、VoiceOver 朗读和系统级降低透明度切换未执行。样张及日志位于 `.build/asset-title-plaque/evidence/`。
+- 在仓库根目录执行 `git apply -R .build/asset-title-plaque/evidence/title-plaque.patch` 回退本次源码，再按需重建。
+
+### 2026-12-05 · 青玉纹样仅用于原有素材标题
+
+- 按维护者修正将 `DESK-01 / CLP-10 / CLP-14` 的题签样式限定在原有标题位置，对应 `TC-DESK-01`。恢复 `WeaveWeftArtifactViews.swift` 的金纬宋画立轴和代码竹简布局。`WeaveWeftView.swift` 恢复经典缩略图只给文件显示标题的条件。`WeaveWeftPanels.swift` 移除悬停大图额外题签。`WeaveWeftInspectorArtifactViews.swift` 恢复图片、文字和代码预览的完整区域。原有文件、文件组、归档等标题继续使用青玉嵌丝样式。
+- Mac16,8、Apple M4 Pro、macOS 27.2.1（26B131）、Xcode 27.2。运行 `python3 scripts/check-engineering-standards.py`，32 条规则通过。`xcodebuild test` 全量 483/483，金纬与检视栏八形态通过，核对浅色、深色与雾隐的离屏样张。`bash scripts/build-local-app.sh` 构建并验签 `arm64` 和 `x86_64` 本地 Release。仅恢复 SwiftUI 布局，无新增 API、权限、网络访问或素材数据写入。真实桌面悬停、VoiceOver 与系统级降低透明度切换未执行。
+- 验证图和日志在 `.build/asset-title-plaque-restore/evidence/`。需要恢复到本次调整前的源码时，可从仓库根目录执行 `git apply -R .build/asset-title-plaque-restore/evidence/restore.patch` 再重新打包。
+
+### 2026-12-05 · 金纬文本首行恢复正文样式
+
+- 关联 `CLP-14 / CLP-15`。金纬宣纸花笺和经典文字卡片从正文首行生成加粗摘要，用户自定义别名优先。上一轮把该摘要当成独立文件标题并套用了青玉题签，复制路径和 HTML 字符串也因此出现边框。对照题签上线前的快照，逐行恢复 `WeaveWeftArtifactViews.swift` 和 `WeaveWeftView.swift` 的文字预览，并在 `WeaveWeftPanels.swift` 的文字悬停预览中恢复原来的文字样式。原有文件、文件组、链接和色值题签沿用现有样式。
+- `IslandStageTests.swift` 新增针对性离屏测试，覆盖路径字符串、HTML 正文、带别名的富文本与同一路径对应的真实文件引用类型。比较去除行填充并统一 RGBA 后的渲染像素，验证纹样开关只影响文件名牌。已目视检查器物与经典两份金纬离屏样张。实体鼠标悬停、VoiceOver 及系统级降低透明度切换未执行。
+- Apple M4 Pro、macOS 27.2.1、Xcode 27.2。32 条工程规则及 487 项 Debug XCTest 通过。`bash scripts/build-local-app.sh` 打包并验签 Universal Release 至 `.build/WeavePivot.app`。复用 SwiftUI `Text` 与既有内容逻辑，零新增权限、网络访问或素材数据写入。
+- 日志、两份样张和回滚补丁位于 `.build/weft-text-preview-restore/evidence/`。在仓库根目录使用 `git apply -R .build/weft-text-preview-restore/evidence/restore.patch` 回退本切片，再按需重建。
+
+### 2026-12-05 · 截图工作台画布边界与手势缩放
+
+- 关联 `CAP-02 / CAP-P0-04 / TC-CAP-04`。`CaptureHubView.swift` 将编辑、装裱预览和加载期缩略图接入 `AssetImageViewport.swift` 的原生 `NSScrollView`，在画布圆角内裁切显示。截图页的 `100%` 对应适合画布，缩放档位以此为基准。标注与变换后的图像共用文档坐标，缩放状态与图像存储独立。`CaptureAnnotationCanvasView.swift` 将 Control＋滚轮交给缩放，并允许精确滚动手势平移。鼠标滚轮继续调节已选画笔的大小，精确滚动设备用 Option＋滚动调节画笔。
+- Mac16,8、Apple M4 Pro、macOS 27.2.1（26B131）、Xcode 27.2（27B52）。`python3 scripts/check-engineering-standards.py` 通过 32 条规则，`xcodebuild build-for-testing` 与 `xcodebuild test-without-building` 通过 486 项。`TaskCaptureDeskTests.swift` 新增 3 项回归，覆盖长图尺寸与适配、放大后平移、双向 Control 滚轮与画笔事件分流。构建报告有 3 条来自未修改测试文件的 Swift 警告。Universal Release 通过 `bash scripts/build-local-app.sh`、签名和架构校验。
+- 在隔离原生窗口以 960×4800 合成长图验证 200% 时画布边界、纵向平移及 Control＋滚轮 200%→323%→200%，选中画笔后同样触发缩放。两版应用和最小 SwiftUI 拖拽对照均未收到合成描画手势，画笔落笔未通过该方法验证。实体双指捏合、绘制标注、VoiceOver、系统减少动态效果及降低透明度未执行。复用公开的 `NSScrollView`、`NSClipView` 和 `NSEvent`，无需新增权限或数据写入。
+- 证据与日志在 `.build/capture-zoom/`。执行 `git apply -R .build/capture-zoom/capture-zoom.patch` 可回退本轮改动，再按需重建。
+
+### 2026-12-05 · 最近截图卡片点击与画布滚动条
+
+- 关联 `CAP-02 / CAP-P0-04 / TC-CAP-04`。`CaptureHubView.swift` 限制历史卡片的圆角点击边界，让缩略图、选中标记和描边只负责显示。纵长缩略图此前把首卡的辅助功能范围从可见的 `119 pt` 高扩至 `968 pt`，合成鼠标点按失败而 AXPress 仍能选中。`AssetImageViewport.swift` 通过公开 `NSScrollView` 平台属性仅关闭截图画布的两条系统滚动条。无新增系统权限、联网或素材写入。
+- Mac16,8、Apple M4 Pro、macOS 27.2.1（26B131）、Xcode 27.2（27B52）。运行 `python3 scripts/check-engineering-standards.py`、`xcodebuild build-for-testing` 与 `xcodebuild test-without-building`，32 条规则、487 项测试通过。`TaskCaptureDeskTests.swift` 的长图视口测试同时断言双轴滚动条隐藏及平移可用。Universal Release 通过 `bash scripts/build-local-app.sh`、双架构与签名校验。
+- 用两张独立合成长图验证，同一位置普通左击在修复前的 475% 缩放状态未选中首卡，修复后成功。签名版在 929% 下验证画布无 AXScrollBar，滚轮平移改变画面且倍率不变，随后点首卡切回 100%。VoiceOver、系统减少动态效果和降低透明度未执行。实机自动化证据位于 `.build/capture-first-tile/desktop/`。
+- 执行 `git apply -R .build/capture-rail-click/capture-rail-click.patch` 可回退本轮源码和测试，再按需重建。
+
+### 2026-12-05 · 独立素材窗口直接预览单文件正文
+
+- 关联 `DESK-01 / CLP-10` 与 `TC-DESK-01`。从织台或剪贴板点「新窗口打开」时，单个外部文件进入内容区。常见文档沿用窗口内 `QLPreviewView`，UTF-8 源码使用可滚动、可选择的原生只读 `NSTextView`。文件名保留在原有青玉标题栏。源文件不可访问时使用既有中英文提示。
+- **踩坑**。独立窗口曾将右侧检视栏的线装书匣卡片拉伸至近满窗，导致书脊占满高度、文件名重复、正文缺失。macOS 也可能把 `.go` 报告为动态 UTI，单靠 `.sourceCode` 会漏掉 Go 文件。`AssetWindowController.swift` 复用书函单项的内嵌预览，显式识别 `.go`。文件读取在后台执行，源码预览上限 512 KiB。超出上限或无法按 UTF-8 解码时走原生 Quick Look，其预览能力取决于系统支持。原件只读，无新增权限、网络调用或素材写入。
+- `JadeDesignSystemAndIconsTests.swift` 加入实际 AppKit 窗口回归，验证剪贴板 `.go` 源码与缩进、只读选择、织台 `.txt` 内嵌预览、缺失原件与原始字节。两套 Go 样张与缺失提示均已目视核对。XCTest 宿主以本地化 key 显示缺失提示，Release 包的中英文资源已单独校验。VoiceOver、系统级降低透明度和增加对比度、物理鼠标选择均未执行。
+- Mac16,8、Apple M4 Pro、macOS 27.2.1（26B131）、Xcode 27.2（27B52）。`python3 scripts/check-engineering-standards.py` 通过 32 条规则，Debug `xcodebuild test` 全量 488/488。`bash scripts/build-local-app.sh` 更新 `.build/WeavePivot.app`，签名与 `arm64`、`x86_64` 架构均已核验。
+- 日志与样张位于 `.build/asset-single-file-preview/evidence/`。从仓库根目录执行 `git apply -R .build/asset-single-file-preview/evidence/single-file-preview.patch` 回退本切片，再按需重建。
+
+### 2026-12-05 · 代码智能分组识别 HTML 源码与外部文件
+
+- 关联 `CLP-20 / CLP-P0-02` 与 `MT-12`。`AssetContextDetector.swift` 为智能分组增加 HTML 文档开头与常见成对标签识别，并通过存储的路径后缀识别单个 `.html`、`.htm`、`.xhtml`、`.go` 文件及系统类型明确标记为源码的文件。HTML 判断检查开头最多 16,384 字符。网页富文本仍依据可读文字，文件保持原有「文件」类型。
+- **踩坑**。金纬文字卡片也使用原来的代码关键词启发式。把 HTML 规则直接并入 `looksLikeCode` 会将原本的文字卡片改成竹简。HTML 新规则在分组位掩码计算中单独调用。Go 在部分 macOS 上只映射到动态 UTI，需要显式识别后缀。
+- `SQLiteAssetRepository.swift` 在 v4/v5 到 v6 升级时用一个 SQLite 写事务补填缺失的「代码」位并提交版本号。v1–v3 由原有的 v4 回填使用当前规则。没有新增列或数据保留策略。外部原件无需打开，分组计算使用已存的路径和文字，不涉及联网、额外权限、全文索引重写或素材载荷写入。列表与计数继续使用现有 SQLite 索引查询。
+- `StorageAndClipboardTests.swift` 验证 HTML 源码、HTML 片段、HTML 文件、Go 文件、网页富文本、普通文字、PDF 和颜色，并用隔离的 v5 夹具验证回填后的列表、计数、文件类型与全文索引。`Phase6AcceptanceAndCompatibilityTests.swift` 保留 v1 到当前版本的兼容性测试。Mac16,8、Apple M4 Pro、macOS 27.2.1（26B131）、Xcode 27.2（27B52）。`python3 scripts/check-engineering-standards.py` 通过 32 条规则，`xcodebuild test` 通过 489 项。界面样式未改动，实际个人历史、手动侧栏点击、VoiceOver 及系统降低透明度未执行。
+- 测试日志与回滚补丁位于 `.build/clipboard-code-groups/evidence/`。从仓库根目录执行 `git apply -R .build/clipboard-code-groups/evidence/code-group.patch` 回退本轮源码，再按需重建。已回填的数据库仍兼容旧版表结构，源码回退会保留已有的派生分组位。
+- `bash scripts/build-local-app.sh` 构建并更新 `.build/WeavePivot.app`。`codesign --verify --deep --strict` 和 `arm64`、`x86_64` 架构校验通过，最终构建日志为 `build-local-final.log`。
+
+### 2026-12-05 · 源码文件统一归类与立体青竹简牍预览
+
+- 关联 `CLP-10 / CLP-14 / CLP-20 / CLP-P0-02 / DESK-01`，覆盖 `MT-12 / TC-DESK-01` 的分组和预览。识别规则涵盖 TypeScript、JavaScript、Python、Swift、Go、Rust、Java、Kotlin、C 系列等主流语言，以及常见标记、配置和项目文件。SQLite v7 使用历史路径补填代码分组位。迁移不打开外部文件，类型仍为「文件」，原有载荷保持只读。
+- `AssetContextDetector.swift` 集中管理语言判定和本地有界读取，`SQLiteAssetRepository.swift` 更新分组索引，`ThumbnailService.swift` 对 .ts/.mts 先检查 MPEG 封包。macOS 可把 TypeScript .ts 报告为 MPEG 视频，且部分主流源码后缀没有系统源码 UTI。历史智能分组按后缀判定，真正 MPEG 视频在预览时按文件内容分流。
+- `WeaveWeftModels.swift`、`WeaveWeftArtifactViews.swift`、`WeaveWeftArtifactSecondaryCards.swift`、`WeaveWeftInspectorArtifactViews.swift`、`WeaveWeftInspectorSecondaryCards.swift`、`WeaveWeftView.swift`、`WeaveWeftPanels.swift` 接入源码分类与竹简。线装函套的书脊曾随窄内容横排被居中。本轮将书脊锚定在左边缘，封面内容在剩余区域居中。挂卡和检视栏沿用雾隐并异步读取有上限的摘录。
+- `AssetWindowController.swift`、`SourceSyntaxHighlighter.swift` 和 Xcode 工程接入原生竹简窗口。正文用 AppKit `NSTextView` 只读显示、滚动和选择。后台词法着色覆盖关键字、字符串、数字、注释与标记。文件原生高亮视图仍限制为 512 KiB 内可解码 UTF-8，其他文件可交给 Quick Look。无新增依赖、TCC 权限或联网。
+- Mac16,8、Apple M4 Pro、macOS 27.2.1（26B131）、Xcode 27.2（27B52）。32 条工程规则、SwiftPM 构建与 490 项 XCTest 通过。三组回归位于 `IslandStageTests.swift`、`JadeDesignSystemAndIconsTests.swift` 和 `StorageAndClipboardTests.swift`。已检查深浅两套原生窗口截图、书脊像素、TS 真实正文及着色属性、文件组切换和 v5/v6 历史回填。未执行个人剪贴板历史、实体金纬悬停、系统级降低透明度切换与 VoiceOver 朗读。
+- `bash scripts/build-local-app.sh` 已更新 `.build/WeavePivot.app`，`arm64`、`x86_64` 与深度签名校验通过。证据位于 `.build/source-bamboo/evidence/`。在仓库根目录用 `git apply -R .build/source-bamboo/evidence/source-bamboo.patch` 回退本轮源码并按需重建。已写入的派生分组位随历史保留。
+
+### 2026-12-05 · 剪贴板列表与网格生成源码缩略图
+
+- 关联 `CLP-10 / CLP-14 / DESK-01` 与 `TC-DESK-01`。上一轮修正了 TypeScript 的视频误判，但 `ThumbnailService.swift` 在 MPEG 检测失败时直接返回，Go 等文件交给 Quick Look 时也可能只得到通用图标。剪贴板列表和网格通过同一个缩略图服务加载。
+- 源码识别复用 `SourceCodeLanguage`。以 Core Text、Core Graphics 在后台绘制最多 8 KiB 读取范围内的前九行，通过现有有界内存缓存提供给单文件和分册视图。源码缩略图只存内存，原件只读。HTML 优先取 Quick Look 页面缩略图，取不到时绘制字面源码。含 MPEG 封包的 .ts/.mts 仍走视频帧路径。`WeaveWeftArtifactShapes.swift` 对这两个歧义后缀省略仅由扩展名推断的播放标记。无新增系统权限、联网路径或数据格式。
+- `JadeDesignSystemAndIconsTests.swift` 从空缓存打开剪贴板列表和网格，核对 .ts 和 .go 各自的真实预览。`StorageAndClipboardTests.swift` 另测 TSX、Python、Java、Rust、Kotlin、Swift、CSS、Dockerfile、HTML、空白源码，并核对持久化仓储下源预览不落盘、原件字节完整。已有 PNG、PDF、ZIP 与雾隐分册回归通过。未手动操作个人历史、验证真实 MPEG 文件或切换系统 VoiceOver 与降低透明度。
+- Apple M4 Pro、macOS 27.2.1、Xcode 27.2。32 条工程规则、SwiftPM 构建和 `xcodebuild test` 的 494 项测试通过。XCTest 宿主截图使用本地化 key 代替应用资源中的译文。`bash scripts/build-local-app.sh` 生成并验签 `arm64` 与 `x86_64` 的本地试用包。样张和日志位于 `.build/source-thumbnails/evidence/`。
+- 从仓库根目录执行 `git apply -R .build/source-thumbnails/evidence/source-thumbnails.patch` 可回退本轮代码和测试，再按需重建。
+
+### 2026-12-05 · 织枢自身截图与实时采集选区
+
+- 关联 `CAP-01 / CAP-P0-01 / CAP-P2-03 / CAP-P3-04` 及 `TC-CAP-01 / TC-CAP-03`。截图插件新增「截图包含织枢窗口」，默认关闭，按窗口 ID 允许主窗口、设置和素材窗口参与静态截图、窗口吸附与来源识别。ScreenCaptureKit 按进程排除织枢，按窗口 ID 加回明确允许的窗口。采集浮层继续在过滤范围里。参考 [OBS](https://obsproject.com/kb/video-feedback-effect-troubleshooting)、[PixPin 长截图](https://pixpin.cn/docs/screenshot/long-screenshot) 与 [PixPin 录屏](https://pixpin.cn/docs/screenshot/screen-recording)。
+- 长截图和录屏在框选前临时收起主窗口、设置和素材窗口，实时选择面板保持非激活窗口行为。确认后用静态、可穿透的独立 `NSPanel` 保留框线，长截图绿色，录屏红色。边框、HUD 与窗口恢复通过结束、取消和启动失败路径清理。录屏启动代次使过期任务无法重开旧流。采用公开 AppKit 和 ScreenCaptureKit API，无新增权限、联网或数据留存逻辑。
+- Apple M4 Pro（Mac16,8）、macOS 27.2.1（26B131）、Xcode 27.2。32 条工程规范、494 项 XCTest 通过，含截图开关、允许的窗口识别与选区边框的负坐标和点击穿透。修正已有测试局部化闭包的 Sendable 标注以恢复全量编译，另外三处已有测试编译警告仍可见。`bash scripts/build-local-app.sh` 打包验签更新 `.build/WeavePivot.app`，双架构。
+- 签名包在隔离桌面中实走区域截图、长截图和录屏。确认两种实时采集的边框和 HUD 持续可见，主窗口从框选前到采集结束保持收起并在结束后恢复。长截图测试的底层窗口继续收到五次滚轮事件，可完成拼接。录屏输出为 3.178 秒、988×612 的 MP4，抽取五帧均为合成目标，无采集边框和工具条。实机外接屏与系统级辅助显示开关未执行。证据位于 `.build/capture-live-overlay/desktop/`。
+- 从仓库根目录执行 `git apply -R .build/capture-experience/capture-experience.patch` 可回退本轮源码和测试，再按需重建。
+- 在同一签名版本用两个隔离配置做静态截图开关对照。两次均先把织枢主窗口置于同一合成窗口前方，再按 `⇧⌘6` 并通过「收入织台」写入测试仓储。关闭时输出合成窗口画面，开启时输出织枢截图页。样张见 `.build/capture-live-overlay/desktop/raised-false/captured-output.png` 与 `raised-true/captured-output.png`。
+
+### 2026-12-06 · 接续长截图与录屏的窗口策略、快捷键回显和默认去向
+
+- **需求与范围**：接续聊天 `01a245e7-4737-7d00-9aab-b8508059a61d` 最后一轮未完成请求，关联 `CAP-01 / CAP-P0-01 / CAP-P2-03 / CAP-P3-04`、`TC-CAP-01 / TC-CAP-03 / TC-CAP-04`。开启「截图包含织枢窗口」后，长截图与录屏不再收起主窗口，并在实时采集中允许相应窗口 ID；关闭时沿用隐藏及结束恢复。录屏工具条完整显示 MP4/GIF。录制中修改按键、点击回显开关立即同步监听器，暂停后新事件仍能合成到输出。
+- **结果去向与命名**：长截图和录屏默认进入截图历史及已启用的剪贴板历史，不自动增加织台驻留 scope；「收入织台」仍为显式操作。新静态截图、长截图和录屏都保存导出命名模板生成的 `customAlias`。仅内存剪贴板使用独立 Blob，清空不影响截图历史。截图页可列出 MP4，并通过原生 Quick Look 预览。
+- **变更文件**：`CaptureCoordinator.swift`、`CaptureCoordinator+WindowHelpers.swift`、`CaptureCoordinator+ProjectsAndScrolling.swift`、`CaptureQuickRecorderEngine.swift`、`CaptureHubView.swift`、`ApplicationController+PluginWiring.swift`、`ClipboardStore.swift`、`DeskStore.swift`、`CaptureBroker.swift`、`CaptureDeskBacking.swift`、`PasteboardBroker.swift`，以及 `TaskCaptureDeskTests.swift`、`M5HardeningAndSecurityTests.swift`。完整相对路径见 `.build/live-capture-finish/changed-files.txt`；其他会话已有改动保持原样。
+- **踩坑与修复**：
+  1. 原聊天的 494 项测试记录未覆盖最后加入的完成路径测试；接续后首先发现 `DeskStore` 测试构造器缺 `taskEngine`，必须以当前文件重新编译，不能直接沿用旧绿灯。
+  2. 帧合成用原始运行时间、输入事件却扣除暂停时间，会使恢复后气泡和涟漪立即过期。`CaptureRecordingClock` 将帧、事件与清理统一到单调时间；HUD 和视频 PTS 单独扣除暂停。五秒暂停及真实像素合成回归覆盖此问题。
+  3. 受管文件字节若碰巧能按 UTF-8 解码，旧复制分支会写成纯文本、丢失 `public.mpeg-4`。先按 `.file` 语义提供原始 UTI 字节，再处理文本。保留 ASCII/NUL 夹具作为负向对照，没有通过替换测试数据规避错误。
+- **构建与测试**：Mac16,8、Apple M4 Pro、24 GiB、macOS 27.2.1（26B131）、Xcode 27.2（27B52）。`python3 scripts/check-engineering-standards.py` → 32 条、264 个 Swift 文件及双语资源，0 违规。`xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/about-hover/TestDerivedData -parallel-testing-enabled NO -resultBundlePath .build/live-capture-finish/final-tests.xcresult test CODE_SIGNING_ALLOWED=NO` → **499/499，0 失败，0 跳过，82.714 秒**。最终调用无 Swift 编译警告；共享青玉控件仍有 3 条 FocusState 运行时告警，测试宿主另有 Contacts/CoreUI 系统诊断。此前一轮 499 项出现 2 处 MP4 字节断言失败，修复后全量通过，日志均保留。
+- **试用包**：`bash scripts/build-local-app.sh` → Universal Release（arm64/x86_64，WEAVE_DEV_UI=1）构建、Apple Development 签名与 Hardened Runtime / 深度签名校验通过，最终构建无编译警告。原子更新 `.build/WeavePivot.app`，主二进制 SHA-256 为 `71b862129aea82a390bc20f472e851abd8fa3e8491d49e37221334479b946944`。构建日志 `.build/live-capture-finish/verified-release.log`。不强制终止用户已有进程，试用需退出后重开。
+- **公开 API、权限与数据边界**：使用既有 ScreenCaptureKit、AppKit `NSPanel` / `NSEvent` / `NSPasteboard`、AVFoundation、ImageIO、QuickLookUI；无新增依赖、网络访问或静默索权。屏幕采集仍需系统屏幕录制权限；跨应用按键回显仍需已有辅助功能授权，并在安全输入期间抑制按键。图像、视频和测试夹具均留本地，外部原件不修改。MP4 复制提供原始媒体类型字节，不能据此宣称 Finder/聊天附件粘贴兼容。
+- **回滚**：仓库根目录执行 `git apply -R .build/live-capture-finish/live-capture-finish.patch` 可回退本轮完整源码和测试，再重建试用包；反向补丁已通过 `--check`，不回退其他任务的改动，不改写用户数据库。
+
+
+### 2026-12-06 · 当前工作树全量自动化测试（506 XCTest + 185 PoC）
+
+- **目标与快照**：应维护者要求验证当前工作树，不修业务代码。HEAD `c07186e333282615805ace171aa3fd8bdf52c9d7` / `codex/poc-notch-window`，含已有未提交工作；开工与测试结束的 1324 文件 SHA-256 完全一致。报告 `docs/testing/reports/2026-12-06/full-suite-031630/REPORT.md`，完整本地证据 `.build/full-tests-20261206-031630/`。
+- **实际结果**：32 条工程规范（264 个 Swift 文件及双语资源）0 违规；规范检查器自测、工程 plist、插件 CLI 自测、213 图标目录一致性、五模块 SwiftPM Debug 编译均通过。主 XCTest **506/506**（32 类、0 失败、0 跳过、0 预期失败，执行 86.451s；含构建 202.403s）；六个 PoC **185/185**，合计 **691 个不同测试用例**。Debug 原生冒烟 **74/74 × 3**；负向控制 exit 1 符合预期。Universal Release 校验通过（arm64/x86_64、最低系统、签名、Hardened Runtime、worker 沙盒），未覆盖现有试用 app。
+- **警告与边界**：测试代码 `StorageAndClipboardTests.swift:1358` 有 1 条 Sendable 捕获后修改警告；xcresult 有 3 条 FocusState 运行时告警（`JadeControls.swift:105/776`）。Debug/Release 应用构建各有 1 条已签名 helper 跳过 strip 的构建警告，最终 Release 验签通过。测试通过不等于零警告，也不能据此认定已证实生产竞态或无害系统噪声。CoreUI/Contacts/linkd 系统诊断保留本地。
+- **新踩坑**：
+  1. `verify-m0.py` 移到 `scripts/verify-app.py` 后，`ROOT = Path(__file__).resolve().parent` 错指向 `scripts/`，SOURCES/SHA 清单也仍引用旧文件名。该聚合入口本轮仅做静态核对，未执行、未修复；全量验证应使用报告中的独立命令，不能将入口路径缺陷归为业务回归。
+  2. SwiftPM 可能按 testTarget 分别启动 XCTest。clipboard 的 19 + 18 + 24 合计 61，不能取日志最后一行的 Executed 24 作为整包总数；主 XCTest 以 xcresult、PoC 以逐 Test Case 与各 target 小计交叉核对。
+- **环境与安全**：Mac16,8 / Apple M4 Pro / 24 GiB / macOS 27.2.1（26B131）/ Xcode 27.2（27B52）；没有源码/API/权限/依赖/数据策略变更。自动化使用隔离仓储、命名粘贴板及合成数据。
+- **未执行**：真人桌面、真实权限生命周期、个人历史、跨第三方应用粘贴/拖放、物理多屏/刘海、系统级 VoiceOver/辅助显示切换、macOS 26.0 / Intel 真机、TSan/ASan、Developer ID 公证与 Release 性能验收。Debug 九个 CPU/RSS 样本不能升级为发布性能结论。
+- **回滚**：`git apply -R .build/full-tests-20261206-031630/report-only.patch` 仅移除本次新增报告和此段交接；不触碰已有未提交修改。
+
+
+### 2026-12-06 · 剪贴板顶部类型筛选移除「链接」
+
+- **需求与变更**：按维护者要求，关联 `CLIP-01 / CLP-20` 与现有 `TC-CLIP-01/02` 回归。`ClipboardHubView.swift` 的共享 `kindRows` 只保留文本、图片、文件，左上类型行和工具栏下拉同步移除链接；智能分组中的「链接」继续保留。`docs/product/PRD.md` 4.2 同步调整，本轮只修改上述两文件及本段交接。
+- **踩坑边界**：类型入口与内容智能分组不是同一层。历史中仍可能有 `.link` 素材，不应删除 `AssetKind.link`、详情类型标题、本地化、图标或数据库逻辑；`selectedKind` 仅临时内存状态，无需迁移。
+- **实际测试**：32 条工程规则（264 个 Swift 文件及双语资源）0 违规；既有原生生产视图渲染测试 1/1，全量 XCTest 506/506（0 失败、0 跳过、0 预期失败，87.064s）。已目视原生测试样张，上方三类型行与智能链接分组完整。复用现有智能组查询和计数回归，没有修改测试。冷编译仍有 1 条既有测试 Sendable 警告，全量 xcresult 仍有 3 条 FocusState 运行时告警，不宣称零告警。
+- **构建与实机环境**：Mac16,8 / Apple M4 Pro / 24 GiB / macOS 27.2.1（26B131）/ Xcode 27.2（27B52）。`bash scripts/build-local-app.sh` 已更新 `.build/WeavePivot.app`，arm64/x86_64、Hardened Runtime 及安装后深度签名验证通过。主二进制 SHA-256 `50d32707c7e00ffabba53a8cee69cb46fbb6bfe50c2f399ded0d143834b0c408`。既有进程未强退，需退出后重开。
+- **API、权限、性能与数据**：仅减少一个既有 SwiftUI/Jade 筛选入口；无新增公开/私有 API、权限、依赖、网络、后台活动、数据格式或留存变更，不修改用户素材原件。
+- **证据及未执行**：精确命令、日志、xcresult 与结构化报告位于 `.build/clipboard-remove-link-20261206-041138/`；截图 `visual/prod-hub-clipboard.png` 使用既有测试的本地化 key，不能冒充中英文实包文字验收。真人操作、个人真实历史、系统 VoiceOver/辅助显示及真实权限生命周期、多屏、公证与发布性能未执行。
+- **回滚**：`git apply -R .build/clipboard-remove-link-20261206-041138/clipboard-remove-link.patch` 仅还原本轮三个文件的变更，再按需重建。
+
+
+### 2026-12-06 · 迁移 `verify-m0.py` → `scripts/verify-app.py` 并补齐 35 条静态门禁与分层验证脚本
+
+- **需求与变更**：关联 `ADR-007 / ADR-008 / ADR-026` 与全栈工程门禁。① 将根目录 `verify-m0.py` 迁移重命名为 `scripts/verify-app.py`，修正 `ROOT` / `SOURCES` / SHA 清单路径，新增 `--smoke-trials` / `--skip-tests` 参数、Debug 应用与单测编译日志 **0 Swift 警告硬门禁**，以及内嵌 `WeaveJSCWorker` 的签名与 `com.apple.security.app-sandbox` 强校验；② 升级 `scripts/check-engineering-standards.py`（32 → 35 条活跃规则）：复用完整 Swift 词法器消除块注释/多行原始字符串误报，新增 `PRJ-01`（`project.pbxproj` 三 target 源码相位双向同步检查）、`PRJ-02`（严禁打包第三方字体文件）、`SEC-01`（拦截真实本机 `/Users/<user>` 路径与内嵌私钥/API Token），并支持非阻断 `--audit-l10n` 死词条巡检；③ 对齐 `scripts/build-local-app.sh` 与 `scripts/package-release.sh`（双二进制架构/`minos 26.0`/Hardened Runtime/`WeaveJSCWorker` 沙盒 + 0 Swift 警告拦截）；④ 升级 `.github/workflows/ci.yml`（补上静态门禁 `--self-test`、SwiftPM 0 警告、`verify-app.py` 冒烟与失败证据上传）；⑤ 新增统一分层入口 `scripts/verify-all.sh`（`--quick` / `--full` / `--release` / `--icons`）与本地钩子脚本 `scripts/install-git-hooks.sh`；⑥ 顺手消除 `Tests/Unit/StorageAndClipboardTests.swift` 的 Sendable 局部捕获与嵌套 `async` 效应标记警告，实现全仓 **0 Swift 编译警告**。
+- **新踩坑**：
+  1. 解析 `project.pbxproj` 校验 target 成员同步（`PRJ-01`）时，对象 ID 并非全为 24 位十六进制（手工生成的 ID 可能为任意字母数字串，且 `{isa = ...` 与换行 `{ isa = ...` 混排），正则须兼容任意 `[A-Za-z0-9_]+` 标识符与跨行空白。
+  2. `SEC-01` 密钥/PEM 扫描需区分生产路径与敏感信息过滤器单测夹具：`WeavePivot/`、`scripts/`、`.github/` 零容忍任何 PEM 头与 Token；`Tests/` 允许单行无 Base64 载荷体的合成头与含 `EXAMPLE`/`1234567890` 标记的假 Token，但仍拦截真实多行 Base64 私钥块。
+  3. Xcode 27.2（Swift 6）下，`@MainActor` 测试方法内的局部 `async` 辅助函数需显式标 `@MainActor` 并以 `_ = await harvest.result` 等待 `Task<Void, Never>`，否则触发 `#UnnecessaryEffectMarker` 警告；`@MainActor` 闭包捕获可变测试状态应封装为 `@MainActor final class` 盒子。
+- **实际验证**：Mac16,8 / Apple M4 Pro / macOS 27.2.1（26B131）/ Xcode 27.2（27B52）。执行 `bash scripts/verify-all.sh --full --smoke-trials 1` 与 `bash scripts/install-git-hooks.sh && .git/hooks/pre-commit`：35 条静态规则（264 个 Swift 文件 + `project.pbxproj` + `Localizable.xcstrings`）`0` 违规，负向自测与插件 CLI 自测全绿；SwiftPM 5 模块 `0` 警告；`verify-app.py` 全量通过（XCTest **506/506**、`swiftWarningsCount: 0`、主包与 `WeaveJSCWorker` 沙盒权限通过、`--smoke` **74/74**、`--negative-control` exit 1）。本轮未重跑耗时的 Universal Release 全量打包（`build-local-app.sh` / `package-release.sh` 已过 `bash -n` 语法校验，未执行记为 **Not Run**）。
+- **回滚**：执行 `git mv scripts/verify-app.py verify-m0.py` 并检出本轮修改的脚本/文档文件、删除 `scripts/verify-all.sh` 与 `scripts/install-git-hooks.sh`（若已安装钩子可执行 `bash scripts/install-git-hooks.sh --remove`）。
+
+
+### 2026-12-06 · 截图与录屏完成默认双历史及复制链路收口
+
+- **需求与变更**：续接原聊天最后授权，所有截图、长图、MP4/GIF、裁剪与对比 GIF 默认复制并进入截图和剪贴板历史；明确收入织台额外加 Desk 归属。长截图卡片与关闭全部面板接收首次点击，复制失败保留结果供重试；媒体通知与实际写板分离，避免重复写板。关联 `CAP-01/02`、`CLIP-01/02`、`DATA-01`，报告 `docs/testing/reports/2026-12-06/capture-completion/REPORT.md`。
+- **完成归档竞态**：结果保存使用独立插件生命周期，并捕获原图、渲染图、标注与仓储快照；下一次框选只取消采集任务，不再丢掉已完成保存或混入新图标注。停用取消待执行发布并抑制迟到通知；已提交数据库事务不反向删除。剪贴板仅内存模式仍只保存内存剪贴板副本，截图历史独立保留。
+- **实际验证**：最终全量 XCTest **516/516**（0 失败、0 跳过、0 预期失败；截图 70 项与应用生产接线测试在内），35 条规范 0 违规，检查器/插件 CLI 自测及 SwiftPM 五模块编译通过；Debug 原生冒烟 **74/74 × 3**、负向控制 exit 1 符合预期。XCTest、Debug App、Universal Release 都 0 Swift 编译警告；保留 3 条既有 FocusState 运行时告警及 Release 已签名 helper 跳过 strip 提示。三轮第三次空闲 CPU 为 0.01081% / 0.04841% / 0.00570%，不能代替 Release 性能验收。
+- **本地交付**：`bash scripts/build-local-app.sh` 已原子更新 `.build/WeavePivot.app`，arm64/x86_64、minos 26.0、Hardened Runtime、worker 沙盒及安装后深度验签通过，本机 Apple Development 签名。旧 PID 92988 未强退，试用需退出后重开。源码与证据 `.build/capture-completion-resume-20261206/`；原任务初始快照 `.build/capture-completion-20261206-102325/`。
+- **测试隔离踩坑**：默认行为从“仅预览”改为“完成即复制”后，旧测试未注入 writer 也会走系统剪贴板。首轮 69 项中的两条旧测试可能写入过合成图片；未读取/恢复未知旧内容。随后补全所有 `CaptureCoordinator` 测试构造的隔离 writer，最终全量使用命名板或空写入器。不得声称整个首轮从未触碰真实剪贴板。旧存储失败测试也不能继续断言全库 0 字节，应对比操作前后字节不增加并核对已有历史完好。
+- **环境与未执行**：Mac16,8 / M4 Pro / 24 GB / macOS 27.2.1（26B131）/ Xcode 27.2（27B52）。公开 API、无新增权限/依赖/联网，外部原件不修改。物理桌面首次点击、第三方 GIF/MP4 粘贴、真实 TCC、VoiceOver/辅助显示开关、macOS 26/Intel 真机、TSan/ASan、Release 能耗与公证均 Not Run。原聊天六 PoC 185/185 的 116 文件哈希未变，本续跑复用证据而未重跑。
+- **回滚**：`git apply -R .build/capture-completion-resume-20261206/capture-completion.patch` 后按需 `bash scripts/build-local-app.sh`；补丁相对原任务快照生成，保留先前已有修改，反向检查通过。没有提交、推送或发布。
+
+---
+
+### 2026-12-06 · 阶段 1 整改（Wave 1 & Wave 2）关键踩坑沉淀
+
+- **非 `View` 样式不可持有 `@FocusState`（`ToggleStyle`）**：SwiftUI 会在无激活焦点作用域的渲染期产生 `FocusState` 运行时警告（尤其在未挂载真实窗口的 `ImageRenderer` 下）；必须将交互主体下沉到私有 `View`（`SwitchBody` / `CheckboxBody`），并在单测中改用离屏 `NSWindow` + `NSHostingView` 承载交互/焦点视图而非 `ImageRenderer`。
+- **`.drag` 粘贴板在系统拖拽结束后永不清空（`HANDOFF.MD:220` 回归）**：`NSPasteboard(name: .drag)` 在一次 Finder 拖拽完成后会持续保留旧 `changeCount` 与旧条目。不得在摇晃感知、悬浮条或金纬触发链中用 `.drag` 粘贴板存在性或探针缓存替代实时拖拽信号；统一以 `IslandDragDetector.phase == .draggingFiles` 为唯一真源（`IslandStageHost.isActiveExternalFileDrag` 注入 `WeaveWeftHost`），并在主按压无 `.drag` `changeCount` 变化时将指针采样维持在 `8Hz` 闲置档位。
+- **`String.contains("\r")` 对 CRLF（`\r\n`）失效（`HANDOFF.MD:2753` 复发）**：Swift 将 `\r\n` 视为单个 `Character` 扩展字素簇，导致 `string.contains("\r")` 或 `Character` 级遍历漏判 Windows/CSV 行尾。凡涉及行尾分隔、CSV/文本标准化与控制字符剔除，一律改用 `.utf8` 字节扫描（显式匹配 `0x0D` / `0x0A`）。
+- **`SourceSyntaxHighlighter` 正则回溯 O(N²) CPU DoS 与主线程同步文本重建**：`\\[\s\S]` 跨行转义与未闭合引号/标签正则在长代码或恶意转义引号输入（16KB+）上触发 O(N²) 回溯阻塞并无视取消；须改用单趟 UTF-16 状态机扫描器（每 `4,096` 个 UTF-16 码元轮询 `Task.isCancelled`），并在后台可取消任务中预构建带 `NSMaxRange <= length` 越界守卫的 `NSAttributedString`，主线程仅做单次 `NSTextStorage.setAttributedString(...)` 替换。
+- **全仓生产代码禁用裸 `NSApp.` 隐式解包**：在 `xctest` 无完整 UI 宿主生命周期初始化阶段或后台调度边界，`NSApp` 为隐式解包可选值（`NSApplication!`），裸写 `NSApp.` 会直接触发空指针崩溃；所有生产代码统一使用安全可选链 `NSApp?.`。

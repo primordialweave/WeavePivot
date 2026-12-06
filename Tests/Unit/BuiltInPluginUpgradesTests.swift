@@ -147,6 +147,148 @@ final class BuiltInPluginUpgradesTests: XCTestCase {
         return (cg, data)
     }
 
+    @MainActor
+    func testApplicationCaptureCallbacksCopyOnceAndRefreshIndependentHistories() async throws {
+        _ = NSApplication.shared
+        let captureRepository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let clipboardRepository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard(name: .init("com.weavepivot.test.app-capture-completion.\(UUID().uuidString)"))
+        let controller = ApplicationController(automated: true)
+        controller.clipboardStore = ClipboardStore(
+            repository: clipboardRepository,
+            broker: PasteboardBroker(board: board),
+            settings: UserSettings(),
+            deskRepository: captureRepository,
+            thumbnailService: ThumbnailService(mode: .memoryOnly),
+            autoOCRImages: false
+        )
+        controller.wirePluginCallbacks()
+        let coordinator = controller.captureCoordinator
+        coordinator.autoIndexCapturesInBackground = false
+        defer {
+            coordinator.shutDown()
+            controller.clipboardStore.stopMonitoring()
+            board.releaseGlobally()
+        }
+
+        // Exercise the production image result writer and production callback, without
+        // launching the app or replacing its history-refresh callback with a test double.
+        let image = Self.makeTestPNGImage(width: 64, height: 48)
+        let rect = CGRect(x: 0, y: 0, width: 64, height: 48)
+        let output = CaptureOutput(
+            region: CaptureRegion(
+                displayID: 1, globalPointsRect: rect, displayLocalSourceRect: rect,
+                pixelWidth: 64, pixelHeight: 48, backingScaleFactor: 1
+            ),
+            pngData: image.pngData,
+            cgImage: image.cgImage
+        )
+        coordinator.lastOutput = output
+        coordinator.lastOriginalOutput = output
+        coordinator.copyLastCapture()
+        let afterImageCopy = board.changeCount
+        XCTAssertEqual(board.data(forType: .png), image.pngData)
+        for _ in 0..<100 {
+            if controller.deskStore.captureItems.count == 1, controller.clipboardStore.items.count == 1 { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(board.changeCount, afterImageCopy, "History refresh must not write the image a second time")
+        XCTAssertEqual(controller.deskStore.captureItems.count, 1)
+        XCTAssertEqual(controller.clipboardStore.items.count, 1)
+        XCTAssertEqual(controller.deskStore.captureItems.first?.scopes, [.captureHistory])
+        XCTAssertEqual(controller.clipboardStore.items.first?.scopes, [.clipboardHistory])
+
+        // Wrap, then invoke, the actual App wiring so duplicate publication or a writer
+        // left inside the notification callback cannot hide behind hand-built callbacks.
+        let liveWriter = try XCTUnwrap(coordinator.recordingPasteboardWriter)
+        let liveNotification = try XCTUnwrap(coordinator.onRecordingHistoryRecorded)
+        var writeCount = 0
+        var notificationCount = 0
+        var afterMediaCopy: Int?
+        coordinator.recordingPasteboardWriter = { asset, data in
+            writeCount += 1
+            let succeeded = liveWriter(asset, data)
+            afterMediaCopy = board.changeCount
+            return succeeded
+        }
+        coordinator.onRecordingHistoryRecorded = { asset, result in
+            notificationCount += 1
+            liveNotification(asset, result)
+        }
+        let gif = try XCTUnwrap(CaptureDiffCurtainEngine.encodeAnimatedGIF(
+            frames: [(image: image.cgImage, delaySeconds: 0.1), (image: image.cgImage, delaySeconds: 0.1)]
+        ))
+        let posterPNG = try XCTUnwrap(SystemScreenCaptureBroker.encodePNG(from: image.cgImage))
+        let result = CaptureRecordingResult(
+            format: .gif, data: gif, pixelWidth: 64, pixelHeight: 48,
+            durationSeconds: 0.2, frameCount: 2, previewImageData: posterPNG
+        )
+        let published = await coordinator.publishFinishedRecording(
+            result, sourceBundleID: "org.example.AppCapture", lifecycleGeneration: coordinator.lifecycleGeneration
+        )
+        let recording = try XCTUnwrap(published)
+        for _ in 0..<100 {
+            if controller.deskStore.captureItems.count == 2, controller.clipboardStore.items.count == 2 { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(writeCount, 1)
+        XCTAssertEqual(notificationCount, 1)
+        XCTAssertEqual(board.changeCount, afterMediaCopy)
+        XCTAssertEqual(board.data(forType: .init(UTType.gif.identifier)), gif)
+        XCTAssertEqual(recording.scopes, [.captureHistory])
+        XCTAssertEqual(controller.deskStore.captureItems.count, 2)
+        XCTAssertEqual(controller.clipboardStore.items.count, 2)
+        XCTAssertTrue(controller.deskStore.items.isEmpty, "Default completion must not add Desk ownership")
+        let diskClipboard = try await captureRepository.query(AssetQuery(scope: .clipboardHistory))
+        XCTAssertTrue(diskClipboard.isEmpty, "Memory-only clipboard ownership stays in its independent repository")
+
+        // Verify memory-only recording thumbnail seeding uses the merged clipboard asset ID rather than the capture ID.
+        let existingClipboardID = UUID()
+        let sharedFingerprint = "capture-rec-gif-remap-\(UUID().uuidString)"
+        let existingClipboardSeed = WeaveAsset(
+            id: existingClipboardID,
+            kind: .image,
+            scopes: [.clipboardHistory],
+            payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "gif"),
+            contentFingerprint: sharedFingerprint,
+            sourceBundleID: "org.example.AppCapture",
+            byteCount: Int64(gif.count),
+            customAlias: "Existing.gif"
+        )
+        _ = try await clipboardRepository.publishManagedAssets([
+            .init(asset: existingClipboardSeed, title: "Existing.gif", searchText: "Existing gif", blobData: gif)
+        ])
+        XCTAssertNil(controller.clipboardStore.thumbnails[existingClipboardID])
+        let remappedCapture = WeaveAsset(
+            id: UUID(),
+            kind: .image,
+            scopes: [.captureHistory],
+            payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "gif"),
+            contentFingerprint: sharedFingerprint,
+            sourceBundleID: "org.example.AppCapture",
+            byteCount: Int64(gif.count),
+            customAlias: "Remapped.gif"
+        )
+        liveNotification(remappedCapture, result)
+        for _ in 0..<100 {
+            if controller.clipboardStore.thumbnails[existingClipboardID] != nil { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertNotNil(controller.clipboardStore.thumbnails[existingClipboardID])
+        XCTAssertNil(controller.clipboardStore.thumbnails[remappedCapture.id])
+
+        await controller.clipboardStore.clearClipboardHistory()
+        let survivingCaptures = try await captureRepository.query(AssetQuery(scope: .captureHistory))
+        XCTAssertEqual(survivingCaptures.count, 2)
+        guard case .managedBlob(let blobID, let ext) = recording.payloadLocation else {
+            return XCTFail("Recording must own its original media payload")
+        }
+        let survivingGIF = try await captureRepository.readManagedBlob(id: blobID, fileExtension: ext)
+        XCTAssertEqual(survivingGIF, gif)
+        await clipboardRepository.close()
+        await captureRepository.close()
+    }
+
     // MARK: 1. DeskPlugin
 
     @MainActor
@@ -396,6 +538,43 @@ final class BuiltInPluginUpgradesTests: XCTestCase {
 
     // MARK: 3. CapturePlugin
 
+    func testStillCaptureKeepsOnlyExplicitOwnWindowIDsForSnapAndAttribution() throws {
+        let ownBundle = try XCTUnwrap(Bundle.main.bundleIdentifier)
+        let otherBundle = "org.example.Editor"
+        let rect = CGRect(x: 20, y: 35, width: 360, height: 240)
+        let candidates: [(pid_t, CaptureWindowHint)] = [
+            (10, CaptureWindowHint(windowID: 401, ownerBundleID: ownBundle, frameGlobalPoints: rect)),
+            (10, CaptureWindowHint(windowID: 402, ownerBundleID: ownBundle, frameGlobalPoints: rect)),
+            (20, CaptureWindowHint(windowID: 403, ownerBundleID: otherBundle, frameGlobalPoints: rect))
+        ]
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+
+        func snapshot(includingOwnWindowIDs: Set<CGWindowID>) -> CaptureFrozenSnapshot {
+            let hints = candidates.compactMap { pid, hint in
+                SystemScreenCaptureBroker.excludesOwnWindow(
+                    windowID: hint.windowID, ownerPID: pid, currentPID: 10,
+                    includingOwnWindowIDs: includingOwnWindowIDs
+                ) ? nil : hint
+            }
+            return CaptureFrozenSnapshot(
+                displays: [], framesByDisplayID: [:], windowHints: hints,
+                includesOwnWindows: !includingOwnWindowIDs.isEmpty
+            )
+        }
+
+        let defaultSnapshot = snapshot(includingOwnWindowIDs: [])
+        XCTAssertEqual(defaultSnapshot.windowHints.map(\.windowID), [403])
+        XCTAssertEqual(CaptureVisualSnapEngine.build(from: defaultSnapshot).hoveredWindow(at: center)?.windowID, 403)
+
+        let optInSnapshot = snapshot(includingOwnWindowIDs: [402])
+        XCTAssertEqual(optInSnapshot.windowHints.map(\.windowID), [402, 403])
+        XCTAssertEqual(CaptureVisualSnapEngine.build(from: optInSnapshot).hoveredWindow(at: center)?.windowID, 402)
+        XCTAssertEqual(CaptureSelectionGeometry.resolveSourceBundleID(
+            for: rect, windows: optInSnapshot.windowHints,
+            excludingBundleID: optInSnapshot.includesOwnWindows ? nil : ownBundle
+        ), ownBundle)
+    }
+
     @MainActor
     func testCapturePluginFullEcosystemContracts() async throws {
         let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
@@ -446,6 +625,22 @@ final class BuiltInPluginUpgradesTests: XCTestCase {
         XCTAssertEqual(coordinator.delaySeconds, 10)
         XCTAssertEqual(coordinator.postSelectionMode, .quickAccess)
         XCTAssertTrue(coordinator.outputOptions.showsCursor)
+        XCTAssertFalse(coordinator.includesOwnWindowsInScreenshots)
+        await registry.notifySettingChanged(
+            pluginID: CapturePlugin.pluginID, key: "captureIncludesOwnWindows", value: .bool(true)
+        )
+        XCTAssertTrue(coordinator.includesOwnWindowsInScreenshots)
+        await registry.notifySettingChanged(
+            pluginID: CapturePlugin.pluginID, key: "captureIncludesOwnWindows", value: .bool(false)
+        )
+        XCTAssertFalse(coordinator.includesOwnWindowsInScreenshots)
+        await registry.notifySettingChanged(
+            pluginID: CapturePlugin.pluginID, key: "captureIncludesOwnWindows", value: .bool(true)
+        )
+        await registry.notifySettingChanged(
+            pluginID: CapturePlugin.pluginID, key: "captureIncludesOwnWindows", value: nil
+        )
+        XCTAssertFalse(coordinator.includesOwnWindowsInScreenshots)
 
         // FlowStepExecuting: stitchImages & exportPDF
         let sample = Self.makeTestPNGImage(width: 20, height: 12)

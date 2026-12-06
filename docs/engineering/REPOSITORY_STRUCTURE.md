@@ -13,14 +13,16 @@ WeavePivot/ (仓库根目录)
 ├── AGENTS.md                             # AI 协作研发强制行为契约（32 条机检红线）
 ├── HANDOFF.MD                            # 跨阶段工程交接、决策演进与踩坑台账
 ├── Package.swift                         # 本地 SwiftPM 五模块编译期单向 DAG 边界清单（ADR-027）
-├── verify-m0.py                          # 原生壳层基线门禁（含 WeaveJSCWorker minos 校验、单测、签名与 3 轮冒烟）
 ├── .github/workflows/
-│   └── ci.yml                            # GitHub Actions 持续集成门禁（32 条规范 + CLI 自检 + SwiftPM + 单测 + Universal Release）
+│   └── ci.yml                            # GitHub Actions 持续集成门禁（35 条规范与自测 + SwiftPM 0 警告 + 单测/冒烟 + Universal Release）
 ├── scripts/
-│   ├── build-local-app.sh                # 本地 Universal Release 原子构建、签名校验与 LaunchServices 同步脚本
-│   ├── check-engineering-standards.py    # 32 条全栈工程标准静态门禁（JUI / BKD / MOT / TST / L10N）
+│   ├── build-local-app.sh                # 本地 Universal Release 原子构建、双二进制签名/沙盒校验与 LaunchServices 同步脚本
+│   ├── check-engineering-standards.py    # 35 条全栈工程标准静态门禁（JUI / BKD / MOT / TST / L10N / PRJ / SEC + 词条巡检）
 │   ├── check-jade-ui-standard.py         # 青玉 UI 组件与五层表面专项静态扫描器
-│   ├── package-release.sh                # Universal (arm64+x86_64) Hardened Release 打包、验签与 Apple 公证脚本
+│   ├── install-git-hooks.sh              # 可选本地 Git pre-commit 静态门禁钩子安装/卸载脚本
+│   ├── package-release.sh                # Universal (arm64+x86_64) Hardened Release 打包、0 警告验签与 Apple 公证脚本
+│   ├── verify-all.sh                     # 统一分层本地验证总入口（--quick / --full / --release / --icons）
+│   ├── verify-app.py                     # 原生应用门禁套件（ADR-007 基线、0 警告、隔离单测、Worker 沙盒签名与冒烟/负向对照）
 │   └── weave-plugin.py                   # 零依赖插件脚手架、Ed25519 密钥/目录签名、SHA-256 核验与打包 CLI
 ├── examples/
 │   └── weave-weather.weaveplugin/        # 官方示范受控联网外部插件包（ADR-026）

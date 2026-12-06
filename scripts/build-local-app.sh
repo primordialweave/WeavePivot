@@ -150,6 +150,8 @@ if [[ "$WEAVE_DEV_UI" == "1" ]]; then
 fi
 
 echo "[1/5] Building Universal Release (arm64 + x86_64, WEAVE_DEV_UI=$WEAVE_DEV_UI)..."
+BUILD_LOG="$TEMP_DD/xcodebuild-release.log"
+set +e
 xcodebuild \
   -project "$ROOT_DIR/WeavePivot.xcodeproj" \
   -scheme WeavePivot \
@@ -159,7 +161,18 @@ xcodebuild \
   ONLY_ACTIVE_ARCH=NO \
   CODE_SIGNING_ALLOWED=YES \
   OTHER_SWIFT_FLAGS="$SWIFT_FLAGS" \
-  build
+  build 2>&1 | tee "$BUILD_LOG"
+BUILD_STATUS=${PIPESTATUS[0]}
+set -e
+if [[ "$BUILD_STATUS" -ne 0 ]]; then
+  exit "$BUILD_STATUS"
+fi
+SWIFT_WARNINGS="$(grep -E '\.swift:[0-9]+:[0-9]+: warning:' "$BUILD_LOG" || true)"
+if [[ -n "$SWIFT_WARNINGS" && "${ALLOW_SWIFT_WARNINGS:-0}" != "1" ]]; then
+  echo "Error: Swift compiler warnings detected in Release build:" >&2
+  echo "$SWIFT_WARNINGS" >&2
+  exit 1
+fi
 
 BUILT_APP="$TEMP_DD/Build/Products/Release/WeavePivot.app"
 BUILT_DSYM="$TEMP_DD/Build/Products/Release/WeavePivot.app.dSYM"
@@ -194,17 +207,51 @@ else
   codesign --force --options runtime "$TIMESTAMP_FLAG" --sign "$SIGN_ID" "$BUILT_APP"
 fi
 
-echo "[3/5] Verifying architectures, Hardened Runtime, signature & Designated Requirement..."
+echo "[3/5] Verifying architectures, minos 26.0, Hardened Runtime, Worker sandbox & Designated Requirement..."
 APP_BINARY="$BUILT_APP/Contents/MacOS/WeavePivot"
-ARCHS_FOUND="$(lipo -archs "$APP_BINARY")"
-if [[ " $ARCHS_FOUND " != *" arm64 "* || " $ARCHS_FOUND " != *" x86_64 "* ]]; then
-  echo "Error: expected arm64 and x86_64 slices, found: $ARCHS_FOUND" >&2
+WORKER_BINARY="$BUILT_APP/Contents/MacOS/WeaveJSCWorker"
+if [[ ! -f "$WORKER_BINARY" ]]; then
+  echo "Error: missing embedded helper binary at $WORKER_BINARY" >&2
   exit 1
 fi
+for binary in "$APP_BINARY" "$WORKER_BINARY"; do
+  ARCHS_FOUND="$(lipo -archs "$binary")"
+  if [[ " $ARCHS_FOUND " != *" arm64 "* || " $ARCHS_FOUND " != *" x86_64 "* ]]; then
+    echo "Error: expected arm64 and x86_64 slices for $(basename "$binary"), found: $ARCHS_FOUND" >&2
+    exit 1
+  fi
+  for arch in arm64 x86_64; do
+    minos="$(xcrun vtool -arch "$arch" -show-build "$binary" | awk '$1 == "minos" { print $2 }')"
+    if [[ "$minos" != "26.0" ]]; then
+      echo "Error: unexpected minimum macOS version $minos for $(basename "$binary") ($arch)" >&2
+      exit 1
+    fi
+  done
+done
 codesign --verify --deep --strict --verbose=2 "$BUILT_APP"
 CODESIGN_INFO="$(codesign -dvvv --requirements - "$BUILT_APP" 2>&1)"
-if ! grep -qE "flags=0x1000[02]\([^)]*runtime" <<< "$CODESIGN_INFO"; then
+if ! grep -qE 'flags=0x[0-9a-fA-F]+\(([^)]*,)?runtime(,[^)]*)?\)' <<< "$CODESIGN_INFO"; then
   echo "Error: Hardened Runtime flag not enabled on signed bundle" >&2
+  exit 1
+fi
+APP_ENTS="$(codesign -d --entitlements - --xml "$BUILT_APP" 2>/dev/null || true)"
+if grep -q "com.apple.security.get-task-allow" <<< "$APP_ENTS"; then
+  echo "Error: Release bundle unexpectedly contains get-task-allow entitlement" >&2
+  exit 1
+fi
+WORKER_INFO="$(codesign -dv --verbose=4 "$WORKER_BINARY" 2>&1)"
+if ! grep -qE 'flags=0x[0-9a-fA-F]+\(([^)]*,)?runtime(,[^)]*)?\)' <<< "$WORKER_INFO"; then
+  echo "Error: WeaveJSCWorker does not enable Hardened Runtime" >&2
+  exit 1
+fi
+WORKER_ENTS_SIGNED="$(codesign -d --entitlements - --xml "$WORKER_BINARY" 2>/dev/null || true)"
+WORKER_SANDBOX="$(plutil -extract 'com\.apple\.security\.app-sandbox' raw -o - - <<< "$WORKER_ENTS_SIGNED" 2>/dev/null || true)"
+if [[ "$WORKER_SANDBOX" != "true" ]]; then
+  echo "Error: WeaveJSCWorker com.apple.security.app-sandbox entitlement must be true (got: ${WORKER_SANDBOX:-missing})" >&2
+  exit 1
+fi
+if grep -q "com.apple.security.get-task-allow" <<< "$WORKER_ENTS_SIGNED"; then
+  echo "Error: WeaveJSCWorker unexpectedly contains get-task-allow entitlement" >&2
   exit 1
 fi
 if [[ "$SIGN_ID" != "-" ]]; then

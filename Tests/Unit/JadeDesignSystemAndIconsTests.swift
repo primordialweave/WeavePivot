@@ -1,15 +1,16 @@
 import AppKit
+import Darwin
 import QuickLookUI
 import SwiftUI
 import XCTest
 
 @MainActor
 final class JadeDesignSystemAndIconsTests: XCTestCase {
-    // MARK: - 1. Complete 212-Icon Geometry, Centering, Keyframes & Atlas Verification
+    // MARK: - 1. Complete 213-Icon Geometry, Centering, Keyframes & Atlas Verification
 
     func testJadeIconSystemCoversAllCatalogIconsWithCenteredGeometryKeyframesAndAtlas() throws {
-        XCTAssertEqual(JadeIconName.allCases.count, 212)
-        XCTAssertEqual(Set(JadeIconName.allCases.map(\.rawValue)).count, 212)
+        XCTAssertEqual(JadeIconName.allCases.count, 213)
+        XCTAssertEqual(Set(JadeIconName.allCases.map(\.rawValue)).count, 213)
 
         let realTimeKeyframes: [CGFloat] = [0.0, 0.10, 0.20, 0.35, 0.50, 0.70, 0.85, 1.0]
         let halfSpan: CGFloat = 14.5 // Matches JadeIconRenderer.logicalSpan / 2 (29.0 / 2)
@@ -279,7 +280,7 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         XCTAssertTrue(motionFilter.isActive)
         XCTAssertTrue(motionFilter.hasStructuredFilter)
         let oscillating = JadeIconName.allCases.filter { motionFilter.matches($0, localizedTitle: catalogText("designSystem.icon.\($0.rawValue)")) }
-        XCTAssertEqual(Set(oscillating), Set([.bell, .tag, .broom, .warning, .errorCircle, .locationPin]))
+        XCTAssertEqual(Set(oscillating), Set([.bell, .tag, .broom, .warning, .errorCircle, .locationPin, .github]))
         XCTAssertFalse(motionFilter.matchesAuxiliary(key: "designSystem.brand.AppIcon", identifier: "AppIcon", localizedTitle: "应用图标"))
 
         let populatedEmerald = JadeIconFilter.populatedStones(accentMaterial: .imperialEmerald)
@@ -1485,15 +1486,18 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         let offSwitch = Toggle("", isOn: .constant(false))
             .toggleStyle(.jadeSwitch)
             .labelsHidden()
-        let switchRenderer = ImageRenderer(
-            content: offSwitch
-                .padding(8)
-                .background(Color.black)
-                .environment(\.colorScheme, .dark)
-                .environment(\.jadeForceOpaqueFallback, true)
+        let switchCG = try XCTUnwrap(
+            renderInteractiveViewCGImage(
+                offSwitch
+                    .padding(8)
+                    .frame(width: 62, height: 42)
+                    .background(Color.black)
+                    .environment(\.colorScheme, .dark)
+                    .environment(\.jadeForceOpaqueFallback, true),
+                size: CGSize(width: 62, height: 42),
+                scale: 1
+            )
         )
-        switchRenderer.scale = 1
-        let switchCG = try XCTUnwrap(switchRenderer.cgImage)
         // Sample the right half of the OFF switch track (away from the left-side thumb)
         let trackPx = try XCTUnwrap(
             CapturePrecisionInstrumentEngine.sampleRGBA(in: switchCG, normalizedPoint: CGPoint(x: 0.68, y: 0.5))
@@ -1586,6 +1590,546 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
             await repository.close()
             throw error
         }
+    }
+
+    func testDeskAndClipboardOpenWindowActionsRouteTheSelectedAsset() async throws {
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let asset = WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident, .clipboardHistory],
+            payloadLocation: .inlineText("Independent asset window fixture"),
+            contentFingerprint: "asset-window-route-fixture"
+        )
+        try await repository.upsert(asset)
+
+        let desk = DeskStore(repository: repository, taskEngine: TaskEngine())
+        let clipboard = ClipboardStore(repository: repository, broker: PasteboardBroker(board: board))
+        await desk.reload()
+        await clipboard.reload()
+        desk.selection.selectSingle(asset.id)
+        QLPreviewPanel.shared()?.orderOut(nil)
+
+        var openedDeskID: UUID?
+        var openedClipboardID: UUID?
+        let deskWindow = makeHostWindow(
+            content: DeskHubView(store: desk, localize: { $0 }, onOpenAssetWindow: { openedDeskID = $0.id }),
+            size: NSSize(width: 1220, height: 820)
+        )
+        defer { deskWindow.orderOut(nil) }
+        let clipboardWindow = makeHostWindow(
+            content: ClipboardHubView(store: clipboard, onOpenAssetWindow: { openedClipboardID = $0.id }, localize: { $0 }),
+            size: NSSize(width: 1220, height: 820)
+        )
+        defer { clipboardWindow.orderOut(nil) }
+
+        for window in [deskWindow, clipboardWindow] {
+            let host = try XCTUnwrap(window.contentView)
+            let button = try XCTUnwrap(elements(in: host).first {
+                ($0.accessibilityLabel?() ?? $0.accessibilityTitle?()) == "detail.action.openWindow"
+            })
+            _ = button.accessibilityPerformPress?()
+            XCTAssertNil(window.attachedSheet)
+        }
+        XCTAssertEqual(openedDeskID, asset.id)
+        XCTAssertEqual(openedClipboardID, asset.id)
+        XCTAssertFalse(QLPreviewPanel.shared()?.isVisible == true)
+    }
+
+    func testClipboardListAndGridLoadSourceFileThumbnails() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = [
+            (name: "sync.ts", source: """
+            export const ready = true;
+            export async function sync() {
+                return "TypeScript fixture";
+            }
+            """),
+            (name: "bootstrap.go", source: """
+            package main
+
+            import "fmt"
+            func main() {
+                fmt.Println("Go fixture")
+            }
+            """)
+        ]
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let assets = try files.map { fixture in
+            let url = directory.appendingPathComponent(fixture.name)
+            try fixture.source.write(to: url, atomically: true, encoding: .utf8)
+            return WeaveAsset(
+                kind: .file,
+                scopes: [.clipboardHistory],
+                payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: url.path),
+                contentFingerprint: fixture.name,
+                byteCount: Int64(fixture.source.utf8.count)
+            )
+        }
+        for asset in assets {
+            _ = try await repository.upsert(asset)
+        }
+
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let localize: @MainActor @Sendable (String) -> String = { ShellL10n.text($0, language: .zhHans) }
+        for mode in [CollectionViewMode.list, .grid] {
+            // Each presentation must request both rows from an empty thumbnail cache.
+            let store = ClipboardStore(
+                repository: repository,
+                broker: PasteboardBroker(board: board),
+                thumbnailService: ThumbnailService(mode: .memoryOnly),
+                localize: localize
+            )
+            store.viewMode = mode
+            await store.reload()
+            XCTAssertEqual(Set(store.items.map(\.id)), Set(assets.map(\.id)))
+            XCTAssertTrue(store.thumbnails.isEmpty)
+
+            let window = makeHostWindow(
+                content: ZStack {
+                    JadeWallpaper()
+                    ClipboardHubView(store: store, localize: localize).padding(12)
+                }
+                .environment(\.colorScheme, .light)
+                .transaction { $0.disablesAnimations = true },
+                size: NSSize(width: 1240, height: 690)
+            )
+            defer { window.orderOut(nil) }
+            let host = try XCTUnwrap(window.contentView)
+            for _ in 0..<120 {
+                if assets.allSatisfy({ store.thumbnails[$0.id] != nil }) { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+
+            let renderedThumbnails = try assets.map { asset in
+                let thumbnail = try XCTUnwrap(
+                    store.thumbnails[asset.id],
+                    "Missing \(asset.preferredDisplayTitle) thumbnail in \(mode)"
+                )
+                let bitmap = try XCTUnwrap(thumbnail.representations.first as? NSBitmapImageRep)
+                XCTAssertGreaterThan(bitmap.pixelsWide, 64)
+                XCTAssertEqual(Double(bitmap.pixelsHigh) / Double(bitmap.pixelsWide), 0.70, accuracy: 0.02)
+                return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            }
+            XCTAssertNotEqual(renderedThumbnails[0], renderedThumbnails[1], "Distinct source files must produce distinct previews")
+
+            if let path = ProcessInfo.processInfo.environment["JADE_RENDER_PROOF_DIR"], !path.isEmpty {
+                let outputDirectory = URL(fileURLWithPath: path, isDirectory: true)
+                try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+                try await Task.sleep(for: .milliseconds(100))
+                host.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let suffix = mode == .list ? "list" : "grid"
+                try savePNG(try XCTUnwrap(bitmap.cgImage), to: outputDirectory.appendingPathComponent("clipboard-source-\(suffix).png"))
+            }
+        }
+    }
+
+    func testSingleExternalFileWindowShowsSourceOrEmbeddedPreview() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sourceURL = directory.appendingPathComponent("sync.ts")
+        let documentURL = directory.appendingPathComponent("Project notes.txt")
+        let missingURL = directory.appendingPathComponent("Moved file.go")
+        let source = """
+        import { readFile } from "node:fs/promises";
+
+        interface Snapshot {
+        \tpath: string;
+        \tbytes: number;
+        }
+
+        // 仅用于本地的预览样例
+        export async function sync(path: string): Promise<Snapshot> {
+        \tconst data = await readFile(path);
+        \treturn { path, bytes: data.length };
+        }
+
+        const DEFAULT_PATH = "snapshot.json";
+
+        """
+        let document = "Synthetic document for Quick Look.\n"
+        try source.write(to: sourceURL, atomically: true, encoding: .utf8)
+        try document.write(to: documentURL, atomically: true, encoding: .utf8)
+
+        let clipboardRepository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let deskRepository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = ApplicationController(automated: true)
+        controller.currentUserSettings.appearance.themeMode = .celadonLight
+        controller.clipboardStore = ClipboardStore(repository: clipboardRepository, broker: PasteboardBroker(board: board))
+        controller.deskStore = DeskStore(repository: deskRepository, taskEngine: controller.taskEngine)
+        defer { controller.assetWindows.closeAll() }
+
+        func fileAsset(_ url: URL, scope: RetentionScope) -> WeaveAsset {
+            WeaveAsset(
+                kind: .file,
+                scopes: [scope],
+                payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: url.path),
+                contentFingerprint: url.lastPathComponent,
+                customAlias: url.lastPathComponent
+            )
+        }
+
+        func waitFor<T>(_ value: () -> T?, file: StaticString = #filePath, line: UInt = #line) async throws -> T {
+            for _ in 0..<100 {
+                if let result = value() { return result }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return try XCTUnwrap(value(), file: file, line: line)
+        }
+
+        func window(for url: URL) -> AssetImageWindow? {
+            NSApp.windows.first {
+                $0 is AssetImageWindow && $0.isVisible && $0.title == url.lastPathComponent
+            } as? AssetImageWindow
+        }
+
+        func firstSubview<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+            if let match = view as? T { return match }
+            return view.subviews.lazy.compactMap { firstSubview(type, in: $0) }.first
+        }
+
+        func capture(_ window: NSWindow, filename: String) throws {
+            guard let path = ProcessInfo.processInfo.environment["JADE_RENDER_PROOF_DIR"], !path.isEmpty else { return }
+            let output = URL(fileURLWithPath: path, isDirectory: true)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+            let frame = try XCTUnwrap(window.contentView?.superview)
+            frame.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            let bitmap = try XCTUnwrap(frame.bitmapImageRepForCachingDisplay(in: frame.bounds))
+            frame.cacheDisplay(in: frame.bounds, to: bitmap)
+            try savePNG(try XCTUnwrap(bitmap.cgImage), to: output.appendingPathComponent(filename))
+        }
+
+        let sourceAsset = fileAsset(sourceURL, scope: .clipboardHistory)
+        try await clipboardRepository.upsert(sourceAsset)
+        controller.openClipboardAssetWindow(sourceAsset)
+        let sourceWindow = try await waitFor { window(for: sourceURL) }
+        let sourceHost = try XCTUnwrap(sourceWindow.contentView)
+        let textView = try await waitFor { firstSubview(NSTextView.self, in: sourceHost) }
+        XCTAssertEqual(textView.string, source)
+        XCTAssertFalse(textView.isEditable)
+        XCTAssertTrue(textView.isSelectable)
+        let font = try XCTUnwrap(textView.font)
+        let narrow = NSAttributedString(string: "iiii", attributes: [.font: font]).size().width
+        let wide = NSAttributedString(string: "WWWW", attributes: [.font: font]).size().width
+        XCTAssertEqual(narrow, wide, accuracy: 0.1)
+        sourceHost.layoutSubtreeIfNeeded()
+        let sourceScrollView = try XCTUnwrap(textView.enclosingScrollView)
+        XCTAssertGreaterThan(sourceScrollView.bounds.height, sourceHost.bounds.height * 0.75)
+        XCTAssertNil(firstSubview(QLPreviewView.self, in: sourceHost))
+        let storage = try XCTUnwrap(textView.textStorage)
+        func color(of token: String) throws -> NSColor {
+            let range = (source as NSString).range(of: token)
+            return try XCTUnwrap(storage.attribute(.foregroundColor, at: range.location, effectiveRange: nil) as? NSColor)
+        }
+        let keyword = try color(of: "interface")
+        let comment = try color(of: "// 仅用于本地的预览样例")
+        let literal = try color(of: "\"snapshot.json\"")
+        XCTAssertNotEqual(keyword, comment)
+        XCTAssertNotEqual(keyword, literal)
+        XCTAssertNotEqual(comment, literal)
+
+        if ProcessInfo.processInfo.environment["JADE_RENDER_PROOF_DIR"] != nil {
+            sourceWindow.appearance = NSAppearance(named: .aqua)
+            try capture(sourceWindow, filename: "source-bamboo-typescript-light.png")
+            controller.currentUserSettings.appearance.themeMode = .obsidianDark
+            sourceWindow.appearance = NSAppearance(named: .darkAqua)
+            try await Task.sleep(for: .milliseconds(100))
+            try capture(sourceWindow, filename: "source-bamboo-typescript-dark.png")
+        }
+
+        let documentAsset = fileAsset(documentURL, scope: .deskResident)
+        try await deskRepository.upsert(documentAsset)
+        controller.openDeskAssetWindow(documentAsset)
+        let documentWindow = try await waitFor { window(for: documentURL) }
+        let documentHost = try XCTUnwrap(documentWindow.contentView)
+        let preview = try await waitFor { firstSubview(QLPreviewView.self, in: documentHost) }
+        XCTAssertEqual(preview.previewItem?.previewItemURL.resolvingSymlinksInPath(), documentURL.resolvingSymlinksInPath())
+        documentHost.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(preview.bounds.height, documentHost.bounds.height * 0.8)
+
+        let missingAsset = fileAsset(missingURL, scope: .clipboardHistory)
+        try await clipboardRepository.upsert(missingAsset)
+        controller.openClipboardAssetWindow(missingAsset)
+        let missingWindow = try await waitFor { window(for: missingURL) }
+        let missingHost = try XCTUnwrap(missingWindow.contentView)
+        if ProcessInfo.processInfo.environment["JADE_RENDER_PROOF_DIR"] != nil {
+            try await Task.sleep(for: .milliseconds(200))
+            try capture(missingWindow, filename: "single-file-unavailable.png")
+        }
+        XCTAssertNil(firstSubview(QLPreviewView.self, in: missingHost))
+        XCTAssertNil(firstSubview(NSTextView.self, in: missingHost))
+        XCTAssertEqual(try Data(contentsOf: sourceURL), Data(source.utf8))
+        XCTAssertEqual(try Data(contentsOf: documentURL), Data(document.utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missingURL.path))
+    }
+
+    func testMultiFileAssetWindowPreviewsAndNavigatesInPlace() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let names = ["First document.txt", "Second image.png", "Third source.ts", "Fourth document.txt"]
+        let urls = names.map { directory.appendingPathComponent($0) }
+        for url in urls where url.pathExtension == "txt" {
+            try "Synthetic bundle preview fixture".write(to: url, atomically: true, encoding: .utf8)
+        }
+        let bundleSource = "export const label: string = \"Fixture\";\n"
+        try bundleSource.write(to: urls[2], atomically: true, encoding: .utf8)
+        let imageContext = try XCTUnwrap(CGContext(
+            data: nil, width: 180, height: 120, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        imageContext.setFillColor(red: 0.2, green: 0.5, blue: 0.4, alpha: 1)
+        imageContext.fill(CGRect(x: 0, y: 0, width: 180, height: 120))
+        try savePNG(try XCTUnwrap(imageContext.makeImage()), to: urls[1])
+
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = ApplicationController(automated: true)
+        controller.clipboardStore = ClipboardStore(repository: repository, broker: PasteboardBroker(board: board))
+        defer { controller.assetWindows.closeAll() }
+        let title = "Bundle " + UUID().uuidString
+        let asset = WeaveAsset(
+            kind: .file,
+            scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: urls[0].path),
+            contentFingerprint: title,
+            customAlias: title,
+            bundledFilePaths: urls.map(\.path)
+        )
+        try await repository.upsert(asset)
+        controller.openClipboardAssetWindow(asset)
+
+        var visibleWindow: AssetImageWindow?
+        for _ in 0..<100 {
+            visibleWindow = NSApp.windows.first { $0.title == title && $0.isVisible } as? AssetImageWindow
+            if visibleWindow != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let window = try XCTUnwrap(visibleWindow)
+        let host = try XCTUnwrap(window.contentView)
+        func click(x: CGFloat, y: CGFloat) throws {
+            let point = CGPoint(x: x, y: window.frame.height - y)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+                ))
+                window.sendEvent(event)
+            }
+        }
+
+        func capture(_ name: String) throws {
+            guard let path = ProcessInfo.processInfo.environment["JADE_RENDER_PROOF_DIR"],
+                  let view = host.superview else { return }
+            view.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            let rect = view.bounds
+            let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: rect))
+            view.cacheDisplay(in: rect, to: image)
+            try savePNG(try XCTUnwrap(image.cgImage), to: URL(fileURLWithPath: path).appendingPathComponent(name))
+        }
+
+        func preview(in view: NSView) -> QLPreviewView? {
+            if let preview = view as? QLPreviewView { return preview }
+            return view.subviews.lazy.compactMap(preview(in:)).first
+        }
+
+        func expectPreview(_ expected: URL?) async throws {
+            for _ in 0..<100 {
+                if preview(in: host)?.previewItem?.previewItemURL == expected { return }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertEqual(preview(in: host)?.previewItem?.previewItemURL, expected)
+        }
+
+        func imageEditorViewport(in view: NSView) -> NSScrollView? {
+            if let scrollView = view as? NSScrollView, scrollView is any AssetImageTextSelectionCopying {
+                return scrollView
+            }
+            return view.subviews.lazy.compactMap(imageEditorViewport(in:)).first
+        }
+
+        func sourceText(in view: NSView) -> NSTextView? {
+            if let textView = view as? NSTextView, textView.accessibilityIdentifier() == "asset.source.text" {
+                return textView
+            }
+            return view.subviews.lazy.compactMap(sourceText(in:)).first
+        }
+
+        func expectSource() async throws {
+            for _ in 0..<100 {
+                if sourceText(in: host)?.string == bundleSource { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertEqual(sourceText(in: host)?.string, bundleSource)
+            XCTAssertNil(preview(in: host))
+        }
+
+        func sendArrow(_ key: UInt16, character: String) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: character,
+                charactersIgnoringModifiers: character, isARepeat: false, keyCode: key
+            ))
+            window.sendEvent(event)
+        }
+
+        try await expectPreview(nil)
+        try await Task.sleep(for: .milliseconds(200))
+        try capture("bundle-overview.png")
+        try click(x: window.frame.midX - window.frame.minX, y: window.frame.height / 2)
+        try await expectPreview(urls[0])
+        host.layoutSubtreeIfNeeded()
+        let documentPreview = try XCTUnwrap(preview(in: host))
+        let previewFrame = documentPreview.convert(documentPreview.bounds, to: nil)
+        XCTAssertGreaterThan(previewFrame.height, window.frame.height * 0.8)
+        XCTAssertLessThan(previewFrame.minY, 32)
+        try capture("bundle-detail.png")
+
+        try sendArrow(124, character: "\u{F703}")
+        for _ in 0..<100 {
+            if imageEditorViewport(in: host) != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertNotNil(imageEditorViewport(in: host))
+        try await expectPreview(nil)
+        try capture("bundle-image-detail.png")
+
+        try sendArrow(124, character: "\u{F703}")
+        try await expectSource()
+        try capture("bundle-source-detail.png")
+        try sendArrow(124, character: "\u{F703}")
+        try await expectPreview(urls[3])
+        try sendArrow(124, character: "\u{F703}")
+        try await expectPreview(urls[3])
+        try sendArrow(123, character: "\u{F702}")
+        try await expectSource()
+
+        let detailControlsY = window.frame.height - previewFrame.midY
+        try click(x: window.frame.width - 40, y: detailControlsY)
+        try await expectPreview(urls[3])
+        try click(x: 40, y: detailControlsY)
+        try await expectSource()
+        try click(x: window.frame.width - 40, y: detailControlsY + 44)
+        try await expectPreview(nil)
+        for _ in 0..<100 {
+            if sourceText(in: host) == nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertNil(sourceText(in: host))
+        XCTAssertFalse(QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared()?.isVisible == true)
+    }
+
+    func testNativeAssetWindowsReadTheirOwnRepositoriesAndCloseForMist() async throws {
+        _ = NSApplication.shared
+        let deskRepository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let clipboardRepository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = ApplicationController(automated: true)
+        controller.clipboardStore = ClipboardStore(repository: clipboardRepository, broker: PasteboardBroker(board: board))
+        controller.deskStore = DeskStore(repository: deskRepository, taskEngine: controller.taskEngine)
+        defer { controller.assetWindows.closeAll() }
+
+        let id = UUID()
+        let deskTitle = "Desk image " + id.uuidString
+        let clipboardTitle = "Clipboard image " + id.uuidString
+
+        func makeAsset(scope: RetentionScope, title: String, width: Int) throws -> SQLiteAssetRepository.ManagedAssetDraft {
+            let context = try XCTUnwrap(CGContext(
+                data: nil,
+                width: width,
+                height: 464,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.setFillColor(red: 0.25, green: 0.50, blue: 0.75, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: width, height: 464))
+            context.setFillColor(red: 0.73, green: 0.86, blue: 0.77, alpha: 1)
+            context.fillEllipse(in: CGRect(x: 60, y: 180, width: 240, height: 240))
+            context.setFillColor(red: 0.21, green: 0.40, blue: 0.37, alpha: 1)
+            context.fillEllipse(in: CGRect(x: 190, y: -200, width: 720, height: 432))
+            let image = try XCTUnwrap(context.makeImage())
+            let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+            let asset = WeaveAsset(
+                id: id,
+                kind: .image,
+                scopes: [scope],
+                payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+                contentFingerprint: title,
+                byteCount: Int64(png.count),
+                customAlias: title
+            )
+            return .init(asset: asset, title: title, searchText: title, blobData: png)
+        }
+
+        let deskDraft = try makeAsset(scope: .deskResident, title: deskTitle, width: 736)
+        let clipboardDraft = try makeAsset(scope: .clipboardHistory, title: clipboardTitle, width: 660)
+        _ = try await deskRepository.publishManagedAssets([deskDraft])
+        _ = try await clipboardRepository.publishManagedAssets([clipboardDraft])
+        let deskImage = await AssetWindowController.loadImage(for: deskDraft.asset, repository: deskRepository)
+        let clipboardImage = await AssetWindowController.loadImage(for: clipboardDraft.asset, repository: clipboardRepository)
+        XCTAssertEqual(deskImage?.pixels.width, 736)
+        XCTAssertEqual(clipboardImage?.pixels.width, 660)
+
+        controller.openDeskAssetWindow(deskDraft.asset)
+        controller.openClipboardAssetWindow(clipboardDraft.asset)
+
+        var deskWindow: NSWindow?
+        var clipboardWindow: NSWindow?
+        for _ in 0..<100 {
+            deskWindow = NSApp.windows.first { $0.isVisible && $0.title == deskTitle }
+            clipboardWindow = NSApp.windows.first { $0.isVisible && $0.title == clipboardTitle }
+            if deskWindow != nil && clipboardWindow != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let visibleDesk = try XCTUnwrap(deskWindow)
+        let visibleClipboard = try XCTUnwrap(clipboardWindow)
+        XCTAssertFalse(visibleDesk === visibleClipboard)
+        XCTAssertNotNil(visibleDesk.contentView)
+        XCTAssertNotNil(visibleClipboard.contentView)
+        XCTAssertNil(visibleDesk.sheetParent)
+        XCTAssertNil(visibleClipboard.sheetParent)
+        for window in [visibleDesk, visibleClipboard] {
+            XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
+            XCTAssertTrue(window.titlebarAppearsTransparent)
+            XCTAssertEqual(window.titleVisibility, .hidden)
+            XCTAssertEqual(window.toolbarStyle, .unified)
+            XCTAssertFalse(try XCTUnwrap(window.standardWindowButton(.closeButton)).isHidden)
+        }
+
+        if let path = ProcessInfo.processInfo.environment["JADE_RENDER_PROOF_DIR"], !path.isEmpty {
+            let directory = URL(fileURLWithPath: path, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            if let frame = visibleDesk.contentView?.superview,
+               let bitmap = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) {
+                frame.layoutSubtreeIfNeeded()
+                visibleDesk.displayIfNeeded()
+                frame.cacheDisplay(in: frame.bounds, to: bitmap)
+                try savePNG(try XCTUnwrap(bitmap.cgImage), to: directory.appendingPathComponent("asset-image-window.png"))
+            }
+        }
+        controller.setMistEnabled(true)
+        XCTAssertFalse(visibleDesk.isVisible)
+        XCTAssertFalse(visibleClipboard.isVisible)
+        XCTAssertNil(visibleDesk.contentView)
+        XCTAssertNil(visibleClipboard.contentView)
     }
 
     func testProductionJadeHubViewsRenderAndExposeControlsInLiveWindow() async throws {
@@ -3793,6 +4337,224 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         XCTAssertGreaterThan(cgImage.height, 900)
     }
 
+    func testAboutSettingsRedesignedCardsAndNavigationCallbacks() async throws {
+        let controller = ApplicationController(automated: true)
+        defer { controller.cleanUp() }
+
+        controller.apply(.chooseLanguage(.zhHans))
+        controller.revealApplicationDataDirectoryInFinder() // No-op in automated mode
+
+        var openedPrivacy = false
+        var openedIsland = false
+        var openedDesk = false
+        var openedPlugins = false
+        var openedShortcuts = false
+
+        let lightImage = try XCTUnwrap(
+            renderInteractiveViewCGImage(
+                SettingsPanelShell(icon: .info, title: controller.text("settings.tab.about")) {
+                    AboutSettingsView(
+                        controller: controller,
+                        onOpenPrivacy: { openedPrivacy = true },
+                        onOpenIsland: { openedIsland = true },
+                        onOpenDeskSettings: { openedDesk = true },
+                        onOpenPlugins: { openedPlugins = true },
+                        onOpenShortcuts: { openedShortcuts = true }
+                    )
+                }
+                .environment(\.colorScheme, .light)
+                .frame(width: 820, height: 760),
+                size: CGSize(width: 820, height: 760)
+            )
+        )
+        XCTAssertGreaterThan(lightImage.width, 800)
+        XCTAssertGreaterThan(lightImage.height, 700)
+
+        controller.apply(.chooseLanguage(.en))
+        controller.setMistEnabled(true)
+
+        let darkImage = try XCTUnwrap(
+            renderInteractiveViewCGImage(
+                SettingsPanelShell(icon: .info, title: controller.text("settings.tab.about")) {
+                    AboutSettingsView(
+                        controller: controller,
+                        onOpenPrivacy: { openedPrivacy = true },
+                        onOpenIsland: { openedIsland = true },
+                        onOpenDeskSettings: { openedDesk = true },
+                        onOpenPlugins: { openedPlugins = true },
+                        onOpenShortcuts: { openedShortcuts = true }
+                    )
+                }
+                .environment(\.colorScheme, .dark)
+                .frame(width: 820, height: 760),
+                size: CGSize(width: 820, height: 760)
+            )
+        )
+        XCTAssertGreaterThan(darkImage.width, 800)
+        XCTAssertGreaterThan(darkImage.height, 700)
+        XCTAssertFalse(openedPrivacy || openedIsland || openedDesk || openedPlugins || openedShortcuts)
+
+        let interactiveWindow = makeHostWindow(
+            content: AboutSettingsView(
+                controller: controller,
+                onOpenPrivacy: { openedPrivacy = true },
+                onOpenIsland: { openedIsland = true },
+                onOpenDeskSettings: { openedDesk = true },
+                onOpenPlugins: { openedPlugins = true },
+                onOpenShortcuts: { openedShortcuts = true }
+            ),
+            size: NSSize(width: 820, height: 760)
+        )
+        defer { interactiveWindow.orderOut(nil) }
+        let rootView = try XCTUnwrap(interactiveWindow.contentView)
+        let allElements = elements(in: rootView)
+        func pressElement(identifier: String) throws {
+            let match = try XCTUnwrap(
+                allElements.first(where: { $0.accessibilityIdentifier?() == identifier }),
+                "Missing AboutSettingsView element with identifier \(identifier)"
+            )
+            if match.accessibilityPerformPress?() == true {
+                return
+            }
+            if let childButton = elements(in: match).first(where: { $0.accessibilityPerformPress?() == true }) {
+                XCTAssertEqual(childButton.accessibilityPerformPress?(), true)
+                return
+            }
+            XCTFail("Element \(identifier) could not perform press")
+        }
+
+        try pressElement(identifier: "settings.about.triad.island")
+        try pressElement(identifier: "settings.about.triad.desk")
+        try pressElement(identifier: "settings.about.triad.flow")
+        try pressElement(identifier: "settings.about.openPrivacy")
+        try pressElement(identifier: "settings.about.openShortcuts")
+        XCTAssertTrue(openedIsland)
+        XCTAssertTrue(openedDesk)
+        XCTAssertTrue(openedPlugins)
+        XCTAssertTrue(openedPrivacy)
+        XCTAssertTrue(openedShortcuts)
+    }
+
+    func testJadeSwitchAndCheckboxFocusStateAndLocalizedAccessibilityValues() throws {
+        let hostView = VStack(spacing: 12) {
+            Toggle("Switch", isOn: .constant(true))
+                .toggleStyle(.jadeSwitch)
+            Toggle("Checkbox", isOn: .constant(true))
+                .toggleStyle(.jadeCheckbox)
+        }
+        .padding(16)
+        let window = makeHostWindow(content: hostView, size: NSSize(width: 320, height: 140))
+        defer { window.orderOut(nil) }
+        XCTAssertNotNil(window.contentView)
+
+        let catalogURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("WeavePivot/Resources/Localizable.xcstrings")
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: catalogURL)) as? [String: Any])
+        let strings = try XCTUnwrap(root["strings"] as? [String: [String: Any]])
+        let onLocs = strings["a11y.switch.on"]?["localizations"] as? [String: [String: [String: String]]]
+        let offLocs = strings["a11y.switch.off"]?["localizations"] as? [String: [String: [String: String]]]
+        XCTAssertEqual(onLocs?["en"]?["stringUnit"]?["value"], "On")
+        XCTAssertEqual(onLocs?["zh-Hans"]?["stringUnit"]?["value"], "开启")
+        XCTAssertEqual(offLocs?["en"]?["stringUnit"]?["value"], "Off")
+        XCTAssertEqual(offLocs?["zh-Hans"]?["stringUnit"]?["value"], "关闭")
+
+        let tempBundleRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weave-l10n-switch-\(UUID().uuidString).bundle", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempBundleRoot) }
+        let enLproj = tempBundleRoot.appendingPathComponent("en.lproj", isDirectory: true)
+        let zhLproj = tempBundleRoot.appendingPathComponent("zh-Hans.lproj", isDirectory: true)
+        try FileManager.default.createDirectory(at: enLproj, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: zhLproj, withIntermediateDirectories: true)
+        try "\"a11y.switch.on\" = \"On\";\n\"a11y.switch.off\" = \"Off\";\n".write(
+            to: enLproj.appendingPathComponent("Localizable.strings"), atomically: true, encoding: .utf8
+        )
+        try "\"a11y.switch.on\" = \"开启\";\n\"a11y.switch.off\" = \"关闭\";\n".write(
+            to: zhLproj.appendingPathComponent("Localizable.strings"), atomically: true, encoding: .utf8
+        )
+        let testBundle = try XCTUnwrap(Bundle(url: tempBundleRoot))
+
+        XCTAssertEqual(JadeSwitchToggleStyle.localizedAccessibilityValue(isOn: true, language: .en, bundle: testBundle), "On")
+        XCTAssertEqual(JadeSwitchToggleStyle.localizedAccessibilityValue(isOn: false, language: .en, bundle: testBundle), "Off")
+        XCTAssertEqual(JadeSwitchToggleStyle.localizedAccessibilityValue(isOn: true, language: .zhHans, bundle: testBundle), "开启")
+        XCTAssertEqual(JadeSwitchToggleStyle.localizedAccessibilityValue(isOn: false, language: .zhHans, bundle: testBundle), "关闭")
+        XCTAssertEqual(
+            JadeSwitchToggleStyle.localizedAccessibilityValue(isOn: true, language: .system, locale: Locale(identifier: "zh_CN"), bundle: testBundle),
+            "开启"
+        )
+        XCTAssertEqual(
+            JadeSwitchToggleStyle.localizedAccessibilityValue(isOn: false, language: .system, locale: Locale(identifier: "en_US"), bundle: testBundle),
+            "Off"
+        )
+    }
+
+    func testBuiltInPluginIDsSingleSourceOfTruthIncludesAllEightBuiltIns() async throws {
+        XCTAssertEqual(ApplicationController.builtInPluginIDs.count, 8)
+        XCTAssertEqual(Set(ApplicationController.builtInPluginIDs).count, 8)
+        XCTAssertTrue(ApplicationController.builtInPluginIDs.contains(MediaControlPlugin.pluginID))
+        XCTAssertEqual(ApplicationController.builtInOptionalPluginIDs.count, 7)
+        XCTAssertFalse(ApplicationController.builtInOptionalPluginIDs.contains(DeskPlugin.pluginID))
+        XCTAssertTrue(ApplicationController.builtInOptionalPluginIDs.contains(MediaControlPlugin.pluginID))
+
+        let controller = ApplicationController(automated: true)
+        controller.launch()
+        defer { controller.cleanUp() }
+        for _ in 0..<100 {
+            await controller.refreshPluginRegistryState()
+            if controller.pluginSnapshots.count == 8 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        let registeredIDs = Set(controller.pluginSnapshots.map(\.id))
+        XCTAssertEqual(registeredIDs, Set(ApplicationController.builtInPluginIDs))
+        XCTAssertEqual(
+            ApplicationController.builtInPluginIDs.filter { controller.isPluginEnabled($0) }.count,
+            controller.pluginSnapshots.filter { controller.isPluginEnabled($0.id) }.count
+        )
+    }
+
+    func testAboutCopyrightAndSloganInBothLanguages() throws {
+        let catalogURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("WeavePivot/Resources/Localizable.xcstrings")
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: catalogURL)) as? [String: Any])
+        let strings = try XCTUnwrap(root["strings"] as? [String: [String: Any]])
+        let copyright = strings["settings.about.copyright"]?["localizations"] as? [String: [String: [String: String]]]
+        let tagline = strings["settings.about.tagline"]?["localizations"] as? [String: [String: [String: String]]]
+
+        XCTAssertEqual(copyright?["zh-Hans"]?["stringUnit"]?["value"], "© 2026 原初织界")
+        XCTAssertEqual(copyright?["en"]?["stringUnit"]?["value"], "© 2026 Primordial Weave")
+        XCTAssertEqual(tagline?["zh-Hans"]?["stringUnit"]?["value"], "以织为枢，万事有序")
+        XCTAssertEqual(tagline?["en"]?["stringUnit"]?["value"], "Weave your work into harmony.")
+    }
+
+    func testAboutGitHubButtonOpensProjectURL() throws {
+        let controller = ApplicationController(automated: true)
+        defer { controller.cleanUp() }
+        var openedURLs: [URL] = []
+        let window = makeHostWindow(
+            content: AboutSettingsView(controller: controller, onOpenPrivacy: {})
+                .environment(\.openURL, OpenURLAction { url in
+                    openedURLs.append(url)
+                    return .handled
+                }),
+            size: NSSize(width: 820, height: 760)
+        )
+        defer { window.orderOut(nil) }
+
+        let button = try XCTUnwrap(elements(in: try XCTUnwrap(window.contentView)).first {
+            $0.accessibilityIdentifier?() == "settings.about.projectLink"
+        })
+        XCTAssertEqual(button.accessibilityLabel?() ?? button.accessibilityTitle?(), "primordialweave/WeavePivot")
+        XCTAssertTrue(openedURLs.isEmpty)
+        XCTAssertEqual(button.accessibilityPerformPress?(), true)
+        XCTAssertEqual(openedURLs.map(\.absoluteString), ["https://github.com/primordialweave/WeavePivot"])
+    }
+
     // MARK: - Helpers
 
     private func savePNG(_ cgImage: CGImage, to url: URL) throws {
@@ -3875,6 +4637,233 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
     private func elements(in parent: AnyObject) -> [AnyObject] {
         let children = (parent.accessibilityChildren?() ?? []).map { $0 as AnyObject }
         return children + children.flatMap { elements(in: $0) }
+    }
+
+    func testSourceSyntaxHighlighterLinearTimeOnAdversarialEscapedQuotesAndCancellation() async throws {
+        // 1. 16 KiB+ adversarial unclosed escaped-quote payload (previously O(N^2) / ~700ms).
+        let payload = "let s = \"" + String(repeating: "\\\"", count: 8_192) + "\nlet ok = true\n"
+        let start = CFAbsoluteTimeGetCurrent()
+        let tokens = SourceSyntaxHighlighter.tokens(in: payload, language: .typescript)
+        let elapsed = CFAbsoluteTimeGetCurrent() - start
+        XCTAssertLessThan(elapsed, 0.5, "Adversarial escaped-quote highlighting must stay linear O(N), took \(elapsed)s")
+        XCTAssertTrue(tokens.contains {
+            $0.kind == .keyword && (payload as NSString).substring(with: $0.range) == "let"
+        })
+
+        // 2. Unclosed backtick & malformed HTML tag must complete in linear time as well.
+        let unclosedBacktick = "const raw = `" + String(repeating: "\\`", count: 8_192)
+        let backtickStart = CFAbsoluteTimeGetCurrent()
+        _ = SourceSyntaxHighlighter.tokens(in: unclosedBacktick, language: .javascript)
+        XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - backtickStart, 0.5)
+
+        let unclosedHTML = String(repeating: "<div data-a=\"x", count: 2_048)
+        let htmlStart = CFAbsoluteTimeGetCurrent()
+        _ = SourceSyntaxHighlighter.tokens(in: unclosedHTML, language: .html)
+        XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - htmlStart, 0.5)
+
+        // 3. Cooperative task cancellation inside large source (> 4,096 UTF-16 code units).
+        let largeSource = String(repeating: "const value = 42;\n", count: 1_024)
+        let cancelledTask = Task { () -> [SourceSyntaxHighlighter.Token] in
+            try? await Task.sleep(for: .milliseconds(10))
+            return SourceSyntaxHighlighter.tokens(in: largeSource, language: .javascript)
+        }
+        cancelledTask.cancel()
+        let cancelledTokens = await cancelledTask.value
+        XCTAssertTrue(cancelledTokens.isEmpty)
+
+        // 4. Out-of-bounds token ranges are safely ignored by buildAttributedString.
+        let built = SourceSyntaxHighlighter.buildAttributedString(
+            text: "let x = 1",
+            tokens: [
+                SourceSyntaxHighlighter.Token(range: NSRange(location: 0, length: 3), kind: .keyword),
+                SourceSyntaxHighlighter.Token(range: NSRange(location: 50, length: 10), kind: .string)
+            ],
+            fontSize: 13,
+            isDark: false,
+            highContrast: true
+        )
+        XCTAssertEqual(built.string, "let x = 1")
+    }
+
+    func testAssetWindowRevalidateCancelsOldRepoOpeningPreservesLatestBreaksCycleAndLRU() async throws {
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("weavepivot-assetwin-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        // 1. decodeExternalImage / loadImage(at:) rejects FIFO and directory URLs cleanly.
+        let fifoURL = directory.appendingPathComponent("image-pipe.png")
+        XCTAssertEqual(mkfifo(fifoURL.path, 0o600), 0)
+        let fifoLoaded = await AssetWindowController.loadImage(at: fifoURL)
+        XCTAssertNil(fifoLoaded)
+        let dirURL = directory.appendingPathComponent("fake.png", isDirectory: true)
+        try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        let dirLoaded = await AssetWindowController.loadImage(at: dirURL)
+        XCTAssertNil(dirLoaded)
+
+        // 2. WeakApplicationControllerBox breaks AssetWindowContent <-> ApplicationController retain cycle.
+        let retained = autoreleasepool { () -> (content: AssetWindowContent, box: WeakApplicationControllerBox) in
+            let ephemeralController = ApplicationController(automated: true)
+            let box = WeakApplicationControllerBox(ephemeralController)
+            let cycleAsset = WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("weak cycle"),
+                contentFingerprint: "weak-cycle"
+            )
+            let content = AssetWindowContent(
+                asset: cycleAsset,
+                image: nil,
+                fileURL: nil,
+                bundle: nil,
+                scope: .clipboardHistory,
+                thumbnailService: ephemeralController.thumbnailService,
+                controllerBox: box
+            )
+            XCTAssertTrue(box.value === ephemeralController)
+            return (content, box)
+        }
+        withExtendedLifetime(retained.content) {
+            XCTAssertNil(retained.box.value, "AssetWindowContent must not strongly retain ApplicationController")
+        }
+
+        // 3. BoundedAnnotationDocumentCache enforces 16-entry LRU eviction.
+        var cache = BoundedAnnotationDocumentCache()
+        XCTAssertEqual(BoundedAnnotationDocumentCache.defaultLimit, 16)
+        let urls = (0..<17).map { directory.appendingPathComponent("img-\($0).png") }
+        var sampleDoc = CaptureAnnotationDocument()
+        sampleDoc.rotateClockwise90()
+        for idx in 0..<16 {
+            cache.set(sampleDoc, for: urls[idx])
+        }
+        XCTAssertEqual(cache.count, 16)
+        cache.touch(urls[0])
+        cache.set(sampleDoc, for: urls[16])
+        XCTAssertEqual(cache.count, 16)
+        XCTAssertNotNil(cache.document(for: urls[0]), "Most recently touched entry should stay cached")
+        XCTAssertNil(cache.document(for: urls[1]), "Least recently used entry should be evicted")
+
+        // 4. revalidate cancels stale-repo opening tasks even when windows dictionary is still empty.
+        let repoA = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let repoB = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let controller = ApplicationController(automated: true)
+        controller.clipboardStore = ClipboardStore(repository: repoA, broker: PasteboardBroker(board: board))
+        defer { controller.assetWindows.closeAll() }
+
+        let titleA = "StaleRepoWindow-\(UUID().uuidString)"
+        let assetA = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("from repo A"),
+            contentFingerprint: titleA,
+            customAlias: titleA
+        )
+        try await repoA.upsert(assetA)
+        controller.assetWindows.show(assetA, scope: .clipboardHistory, repository: repoA, controller: controller)
+        controller.clipboardStore = ClipboardStore(repository: repoB, broker: PasteboardBroker(board: board))
+        controller.assetWindows.revalidate(scope: .clipboardHistory, repository: repoB)
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertFalse(
+            (NSApp?.windows ?? []).contains { $0 is AssetImageWindow && $0.isVisible && $0.title == titleA },
+            "Stale repository opening task must be cancelled on revalidate"
+        )
+        await repoA.close()
+        await repoB.close()
+    }
+
+    func testAssetBundleNavigationOverviewMoveAndQLPreviewEventPassThrough() throws {
+        // 1. Overview navigation moves overview slice without jumping into detail selection.
+        let paths = (0..<5).map { "/tmp/bundle-\($0).txt" }
+        let nav = AssetBundleNavigation(paths: paths)
+        XCTAssertNil(nav.selection)
+        XCTAssertEqual(nav.visibleIndices, 0..<3)
+        XCTAssertFalse(nav.canMovePrevious)
+        XCTAssertTrue(nav.canMoveNext)
+
+        nav.move(by: 1)
+        XCTAssertNil(nav.selection)
+        XCTAssertEqual(nav.visibleIndices, 1..<4)
+        XCTAssertTrue(nav.canMovePrevious)
+        XCTAssertTrue(nav.canMoveNext)
+
+        nav.move(by: 1)
+        XCTAssertNil(nav.selection)
+        XCTAssertEqual(nav.visibleIndices, 2..<5)
+        XCTAssertFalse(nav.canMoveNext)
+
+        nav.select(3)
+        XCTAssertEqual(nav.selection, 3)
+        nav.move(by: -1)
+        XCTAssertEqual(nav.selection, 2)
+        nav.showOverview()
+        XCTAssertNil(nav.selection)
+
+        // 2. AssetImageWindow does not hijack arrow keys or horizontal scroll from QLPreviewView.
+        let window = AssetImageWindow(
+            contentRect: CGRect(x: -9000, y: -9000, width: 320, height: 240),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.orderOut(nil) }
+
+        var navigatedSteps: [Int] = []
+        window.onBundleNavigate = { navigatedSteps.append($0) }
+
+        let qlView = try XCTUnwrap(QLPreviewView(frame: CGRect(x: 0, y: 0, width: 320, height: 240), style: .normal))
+        qlView.shouldCloseWithWindow = false
+        defer { qlView.close() }
+        window.contentView = qlView
+        window.makeFirstResponder(qlView)
+
+        let rightArrow = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: "\u{F703}",
+            charactersIgnoringModifiers: "\u{F703}",
+            isARepeat: false,
+            keyCode: 124
+        ))
+        window.sendEvent(rightArrow)
+        XCTAssertTrue(navigatedSteps.isEmpty, "QLPreviewView focused responder must retain arrow keys")
+
+        let screenHeight = NSScreen.screens.first?.frame.height ?? 900
+        let qlGlobalPoint = CGPoint(x: 160, y: screenHeight - 120)
+
+        let scrollBegan = try XCTUnwrap(CGEvent(
+            scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: -24, wheel3: 0
+        ))
+        scrollBegan.location = qlGlobalPoint
+        scrollBegan.setIntegerValueField(.scrollWheelEventScrollPhase, value: 1) // .began
+        window.sendEvent(try XCTUnwrap(NSEvent(cgEvent: scrollBegan)))
+
+        let scrollChanged = try XCTUnwrap(CGEvent(
+            scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: -60, wheel3: 0
+        ))
+        scrollChanged.location = qlGlobalPoint
+        scrollChanged.setIntegerValueField(.scrollWheelEventScrollPhase, value: 2) // .changed
+        window.sendEvent(try XCTUnwrap(NSEvent(cgEvent: scrollChanged)))
+        XCTAssertTrue(navigatedSteps.isEmpty, "Horizontal scroll over QLPreviewView must not trigger bundle swipe")
+
+        // When focus is outside QLPreviewView on regular contentView, arrow key navigates.
+        let plainContent = NSView(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+        window.contentView = plainContent
+        window.makeFirstResponder(window)
+        window.sendEvent(rightArrow)
+        XCTAssertEqual(navigatedSteps, [1])
+
+        // 3. AssetViewportZoomModel tracks zoom percentage cleanly in isolation.
+        let zoomModel = AssetViewportZoomModel()
+        XCTAssertEqual(zoomModel.percent, 100)
+        zoomModel.percent = 150
+        XCTAssertEqual(zoomModel.percent, 150)
     }
 }
 

@@ -1,6 +1,9 @@
 import AppKit
+import Darwin
 import Foundation
+import ImageIO
 import SQLite3
+import UniformTypeIdentifiers
 import XCTest
 
 final class StorageAndClipboardTests: XCTestCase {
@@ -927,6 +930,7 @@ final class StorageAndClipboardTests: XCTestCase {
         let savedHTML = try XCTUnwrap(ingestedHTML)
         XCTAssertEqual(savedHTML.richTextFormatLabel, "HTML")
         XCTAssertEqual(savedHTML.defaultDisplayTitle, "金纬标题")
+        XCTAssertFalse(ClipboardSmartGroupClassifier.matches(savedHTML, group: .code))
 
         let htmlSearchHits = try await store.repository.query(
             AssetQuery(scope: .clipboardHistory, searchText: "金纬标题")
@@ -1301,6 +1305,138 @@ final class StorageAndClipboardTests: XCTestCase {
         let totalCalls = await countingOCR.calls
         XCTAssertEqual(totalCalls, 1)
         XCTAssertEqual(board.string(forType: .string), "Coalesced OCR 4280")
+    }
+
+    @MainActor
+    func testRecognizedTextCopyWritesClipboardAndRecordsOnceWhenAllowed() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        @MainActor final class AccessBox {
+            var value: NSPasteboard.AccessBehavior = .alwaysAllow
+        }
+        let access = AccessBox()
+        let broker = PasteboardBroker(board: board, accessBehaviorProvider: { access.value })
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let store = ClipboardStore(repository: repository, broker: broker)
+        let source = "com.example.weavepivot.ocr-fixture"
+        store.startMonitoring()
+        defer { store.stopMonitoring() }
+
+        @MainActor func drainHistoryWrites() async {
+            let pending = Array(store.passiveHarvests.values)
+            for harvest in pending {
+                _ = await harvest.result
+            }
+        }
+
+        XCTAssertTrue(store.copyRecognizedText("Recognized line", sourceBundleID: source))
+        XCTAssertEqual(board.string(forType: .string), "Recognized line")
+        XCTAssertTrue(broker.pollOnce().isEmpty, "The recording must come from the known write, without recapture.")
+        await drainHistoryWrites()
+
+        XCTAssertTrue(store.copyRecognizedText("Recognized line", sourceBundleID: source))
+        await drainHistoryWrites()
+        var entries = try await repository.query(AssetQuery(scope: .clipboardHistory))
+        XCTAssertEqual(entries.map(\.readableText), ["Recognized line"])
+        XCTAssertEqual(entries.first?.sourceBundleID, source)
+
+        broker.pause()
+        XCTAssertTrue(store.copyRecognizedText("Copied while paused", sourceBundleID: source))
+        XCTAssertEqual(board.string(forType: .string), "Copied while paused")
+        broker.resume()
+
+        broker.skipNextCopy()
+        XCTAssertTrue(store.copyRecognizedText("One skipped copy", sourceBundleID: source))
+        XCTAssertFalse(broker.isSkipNextCopyArmed)
+
+        broker.excludedBundleIDs = [source]
+        XCTAssertTrue(store.copyRecognizedText("From excluded application", sourceBundleID: source))
+        broker.excludedBundleIDs = []
+
+        broker.capturePolicy = ClipboardCapturePolicy(captureText: false)
+        XCTAssertTrue(store.copyRecognizedText("Text capture disabled", sourceBundleID: source))
+        broker.capturePolicy = .allowAll
+
+        broker.sensitiveFilter = SensitiveContentFilter(isEnabled: true, customPatterns: ["sensitive-ocr-fixture"])
+        XCTAssertTrue(store.copyRecognizedText("sensitive-ocr-fixture", sourceBundleID: source))
+
+        store.settings.clipboardMaxSinglePayloadBytes = 8
+        XCTAssertTrue(store.copyRecognizedText("Size limit exceeded", sourceBundleID: source))
+        store.settings.clipboardMaxSinglePayloadBytes = UserSettings.defaultMaxSinglePayloadBytes
+
+        access.value = .alwaysDeny
+        XCTAssertTrue(store.copyRecognizedText("Clipboard reading denied", sourceBundleID: source))
+        XCTAssertEqual(board.string(forType: .string), "Clipboard reading denied")
+
+        store.setMistEnabled(true)
+        XCTAssertFalse(store.copyRecognizedText("Mist-blocked copy", sourceBundleID: source))
+        await drainHistoryWrites()
+        entries = try await repository.query(AssetQuery(scope: .clipboardHistory))
+        XCTAssertEqual(entries.map(\.readableText), ["Recognized line"])
+        XCTAssertEqual(board.string(forType: .string), "Clipboard reading denied")
+    }
+
+    @MainActor
+    func testClipboardImageOCRCopyDistinguishesFailureAndEmptyResultsAndReusesIndexedText() async throws {
+        actor SequencedOCR: TextRecognizing {
+            enum RecognitionFailure: Error { case unavailable }
+
+            private(set) var calls = 0
+
+            func recognizeText(in image: CGImage, languages: [String]) async throws -> String {
+                throw RecognitionFailure.unavailable
+            }
+
+            func analyzeImage(_ image: CGImage, languages: [String]) async throws -> ImageVisionAnalysis {
+                calls += 1
+                switch calls {
+                case 1: throw RecognitionFailure.unavailable
+                case 2: return ImageVisionAnalysis(ocrText: nil)
+                default: return ImageVisionAnalysis(ocrText: "离线 OCR Fixture")
+                }
+            }
+        }
+
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let ocr = SequencedOCR()
+        let store = try ClipboardStore.makeDefault(memoryOnly: true, board: board, ocrService: ocr)
+        let payload = ParsedPasteboardPayload(
+            kind: .image,
+            contentType: "public.png",
+            data: try makeTinyPNGData(width: 12, height: 8),
+            searchableText: "image png",
+            fileExtension: "png"
+        )
+        let ingested = await store.ingest(payload: payload, sourceBundleID: "com.apple.Preview")
+        let image = try XCTUnwrap(ingested)
+        XCTAssertNil(image.ocrText)
+        XCTAssertTrue(store.copyText("Existing clipboard fixture"))
+
+        let failed = await store.copyImageText(image)
+        XCTAssertEqual(failed, .recognitionFailed)
+        XCTAssertEqual(board.string(forType: .string), "Existing clipboard fixture")
+
+        let empty = await store.copyImageText(image)
+        XCTAssertEqual(empty, .noText)
+        XCTAssertEqual(board.string(forType: .string), "Existing clipboard fixture")
+
+        let copied = await store.copyImageText(image)
+        XCTAssertEqual(copied, .copiedText)
+        XCTAssertEqual(board.string(forType: .string), "离线 OCR Fixture")
+
+        XCTAssertTrue(store.copyText("Second clipboard fixture"))
+        let copiedFromIndex = await store.copyImageText(image)
+        XCTAssertEqual(copiedFromIndex, .copiedText)
+        XCTAssertEqual(board.string(forType: .string), "离线 OCR Fixture")
+
+        XCTAssertTrue(store.copyText("Private clipboard fixture"))
+        store.setMistEnabled(true)
+        let concealed = await store.copyImageText(image)
+        XCTAssertEqual(concealed, .unavailable)
+        XCTAssertEqual(board.string(forType: .string), "Private clipboard fixture")
+        let calls = await ocr.calls
+        XCTAssertEqual(calls, 3)
     }
 
     func testRichColorFormatsTextStatsImageMetadataAndTextTransforms() throws {
@@ -2918,6 +3054,99 @@ final class StorageAndClipboardTests: XCTestCase {
         await repo.close()
     }
 
+    func testSQLiteLegacyCodeGroupBackfillFindsHTMLAndMainstreamSourceFiles() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let dbURL = directory.appendingPathComponent("code-groups.sqlite")
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+
+        func textAsset(_ body: String, fingerprint: String) -> WeaveAsset {
+            WeaveAsset(
+                kind: .text, scopes: [.clipboardHistory],
+                payloadLocation: .inlineText(body), contentFingerprint: fingerprint
+            )
+        }
+
+        func fileAsset(_ filename: String, bundledFilePaths: [String] = []) -> WeaveAsset {
+            WeaveAsset(
+                kind: .file, scopes: [.clipboardHistory],
+                payloadLocation: .externalReference(
+                    bookmarkData: Data(), lastKnownPath: directory.appendingPathComponent(filename).path
+                ),
+                contentFingerprint: filename,
+                bundledFilePaths: bundledFilePaths
+            )
+        }
+
+        let go = fileAsset("bootstrap.GO")
+        let htmlFile = fileAsset("Retro Walkman.html")
+        let sourceFiles = [
+            "sync.ts", "App.tsx", "menu.jsx", "main.cjs", "setup.py", "app.swift", "Main.java", "App.kt",
+            "core.h", "core.cpp", "bridge.mm", "App.cs", "main.rs", "config.rb", "index.php", "run.zsh",
+            "tool.ps1", "migrate.sql", "page.dart", "theme.lua", "analysis.R", "Main.scala",
+            "build.gradle", "setup.pl", "server.ex", "server.erl", "program.fs", "main.jl", "index.vue",
+            "app.svelte", "styles.scss", "settings.yaml", "Cargo.toml", "Dockerfile", "Makefile"
+        ].map { fileAsset($0) }
+        let htmlPage = textAsset("<!DOCTYPE html>\n<html lang=\"en\"><body>Demo</body></html>", fingerprint: "page-source")
+        let htmlFragment = textAsset("<div>剪贴板样例</div>", fingerprint: "fragment-source")
+        let note = textAsset("See Retro Walkman.html in the assets folder.", fingerprint: "mention")
+        let pdf = fileAsset("Readme.pdf")
+        let video = fileAsset("Screen recording.m2ts")
+        let sourceBundle = fileAsset("bundle.ts", bundledFilePaths: [
+            directory.appendingPathComponent("bundle.ts").path,
+            directory.appendingPathComponent("bundle.js").path
+        ])
+        let color = textAsset("#2E7D6B", fingerprint: "color")
+        let fileCodeIDs = Set(([go, htmlFile] + sourceFiles).map(\.id))
+        let codeIDs = fileCodeIDs.union([htmlPage.id, htmlFragment.id])
+        XCTAssertEqual(SourceCodeLanguage.infer(for: sourceFiles[0]), .typescript)
+        XCTAssertEqual(SourceCodeLanguage.infer(for: sourceFiles[1])?.tag, "TSX")
+
+        func assertCodeGroup(_ repo: SQLiteAssetRepository) async throws {
+            let hits = try await repo.query(AssetQuery(scope: .clipboardHistory, smartGroupBit: AssetSmartGroupMask.code))
+            XCTAssertEqual(Set(hits.map(\.id)), codeIDs)
+            XCTAssertEqual(Set(hits.filter { $0.kind == .file }.map(\.id)), fileCodeIDs)
+            let counts = try await repo.smartGroupCounts(scope: .clipboardHistory)
+            XCTAssertEqual(counts.code, codeIDs.count)
+            XCTAssertEqual(counts.color, 1)
+            let fileHits = try await repo.query(AssetQuery(
+                scope: .clipboardHistory, kind: .file, smartGroupBit: AssetSmartGroupMask.code
+            ))
+            XCTAssertEqual(Set(fileHits.map(\.id)), fileCodeIDs)
+            let indexedHits = try await repo.query(AssetQuery(scope: .clipboardHistory, searchText: "fragment"))
+            XCTAssertEqual(indexedHits.map(\.id), [htmlFragment.id])
+        }
+
+        let initial = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: blobStore)
+        for sample in sourceFiles + [go, htmlFile, htmlPage, htmlFragment, note, pdf, video, sourceBundle, color] {
+            _ = try await initial.upsert(
+                sample, title: sample.preferredDisplayTitle, searchText: sample.contentFingerprint
+            )
+        }
+        try await assertCodeGroup(initial)
+        await initial.close()
+
+        for legacyVersion in [5, 6] {
+            do {
+                var rawDB: OpaquePointer?
+                XCTAssertEqual(sqlite3_open(dbURL.path, &rawDB), SQLITE_OK)
+                defer { XCTAssertEqual(sqlite3_close(rawDB), SQLITE_OK) }
+                let clearPredicate = legacyVersion == 6 ? "WHERE kind = 'file'" : ""
+                let legacySQL = """
+                UPDATE assets SET smart_group_mask = smart_group_mask & ~\(AssetSmartGroupMask.code) \(clearPredicate);
+                PRAGMA user_version = \(legacyVersion);
+                """
+                XCTAssertEqual(sqlite3_exec(rawDB, legacySQL, nil, nil, nil), SQLITE_OK)
+            }
+
+            let migrated = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: blobStore)
+            let version = try await migrated.schemaVersion()
+            XCTAssertEqual(version, 7)
+            try await assertCodeGroup(migrated)
+            await migrated.close()
+        }
+    }
+
     func testSQLiteV3ToV4MigrationAndSQLPushdownSearchSmartGroupsAndTags() async throws {
         let directory = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -4422,6 +4651,106 @@ final class StorageAndClipboardTests: XCTestCase {
         XCTAssertEqual(mistSave.value, false)
     }
 
+    func testSourceFileThumbnailsRenderContentWithoutWritingSourceToDiskCache() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cacheDirectory = directory.appendingPathComponent("thumbnails", isDirectory: true)
+        try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+        let service = ThumbnailService(mode: .persistent(cacheDirectory: cacheDirectory))
+        let repository = try SQLiteAssetRepository(
+            mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly)
+        )
+        let persistentRepository = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: directory.appendingPathComponent("fixtures.sqlite3")),
+            blobStore: ManagedBlobStore(mode: .memoryOnly)
+        )
+
+        let samples = [
+            ("sync.ts", "export const itemCount: number = 42\nconsole.log(itemCount)"),
+            ("main.go", "package main\n\nfunc count() int { return 42 }"),
+            ("view.tsx", "export const View = () => <p>Source preview</p>"),
+            ("main.py", "def count():\n    return 42"),
+            ("Main.java", "class Main { static int count() { return 42; } }"),
+            ("main.rs", "fn main() { let count = 42; }"),
+            ("App.kt", "fun count(): Int = 42"),
+            ("Main.swift", "let count: Int = 42"),
+            ("app.css", "main { color: #356558; }"),
+            ("Dockerfile", "FROM alpine\nWORKDIR /app")
+        ]
+        let pixelLimit = 240
+        func pixels(_ png: Data?, for name: String) throws -> Data {
+            let encoded = try XCTUnwrap(png, "Expected a source thumbnail for \(name)")
+            let image = try XCTUnwrap(NSBitmapImageRep(data: encoded)?.cgImage, name)
+            XCTAssertGreaterThan(image.width, 32, name)
+            XCTAssertGreaterThan(image.height, 32, name)
+            XCTAssertLessThanOrEqual(max(image.width, image.height), pixelLimit, name)
+            let context = try XCTUnwrap(CGContext(
+                data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let buffer = try XCTUnwrap(context.data)
+            let decoded = Data(bytes: buffer, count: context.bytesPerRow * context.height)
+            let firstPixel = decoded.prefix(4)
+            XCTAssertTrue(
+                stride(from: 4, to: decoded.count, by: 4).contains {
+                    !decoded[$0..<($0 + 4)].elementsEqual(firstPixel)
+                },
+                "Expected nonblank thumbnail pixels for \(name)"
+            )
+            return decoded
+        }
+
+        var typeScriptPixels: Data?
+        for (name, source) in samples {
+            let file = directory.appendingPathComponent(name)
+            try Data(source.utf8).write(to: file)
+            let pathThumb = await service.thumbnailData(forFilePath: file.path, maxPixelSize: pixelLimit)
+            let pathPixels = try pixels(pathThumb, for: name)
+            if name == "sync.ts" { typeScriptPixels = pathPixels }
+
+            let asset = WeaveAsset(
+                kind: .file, scopes: [.clipboardHistory],
+                payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: file.path),
+                contentFingerprint: "source-thumbnail-\(name)"
+            )
+            let repo = name == "sync.ts" ? persistentRepository : repository
+            let assetThumb = await service.thumbnailData(for: asset, repository: repo, maxPixelSize: pixelLimit)
+            XCTAssertEqual(try pixels(assetThumb, for: name), pathPixels, name)
+            XCTAssertEqual(try Data(contentsOf: file), Data(source.utf8), name)
+        }
+
+        // The same filename with different source should change rendered pixels.
+        let alternate = directory.appendingPathComponent("other", isDirectory: true)
+        try FileManager.default.createDirectory(at: alternate, withIntermediateDirectories: true)
+        let alternateFile = alternate.appendingPathComponent("sync.ts")
+        try Data("export type Result = {\n  done: boolean\n  message: string\n}".utf8).write(to: alternateFile)
+        let alternateThumb = await service.thumbnailData(forFilePath: alternateFile.path, maxPixelSize: pixelLimit)
+        XCTAssertNotEqual(try XCTUnwrap(typeScriptPixels), try pixels(alternateThumb, for: alternateFile.lastPathComponent))
+
+        let html = directory.appendingPathComponent("preview.html")
+        try Data("<!doctype html><html><body style=\"background:#086c43\"><h1>Preview</h1></body></html>".utf8).write(to: html)
+        let htmlThumbnail = await service.thumbnailData(forFilePath: html.path, maxPixelSize: pixelLimit)
+        XCTAssertNotNil(NSBitmapImageRep(data: try XCTUnwrap(htmlThumbnail))?.cgImage)
+        let htmlAsset = WeaveAsset(
+            kind: .file,
+            scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: html.path),
+            contentFingerprint: "source-thumbnail-html"
+        )
+        let htmlAssetThumb = await service.thumbnailData(for: htmlAsset, repository: persistentRepository, maxPixelSize: pixelLimit)
+        XCTAssertNotNil(NSBitmapImageRep(data: try XCTUnwrap(htmlAssetThumb))?.cgImage)
+
+        let blank = directory.appendingPathComponent("empty.ts")
+        try Data("  \n".utf8).write(to: blank)
+        let blankThumbnail = await service.thumbnailData(forFilePath: blank.path, maxPixelSize: pixelLimit)
+        XCTAssertNil(blankThumbnail)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: cacheDirectory.path).isEmpty)
+        await persistentRepository.close()
+        await repository.close()
+    }
+
     @MainActor
     func testMultiFileBundleRealThumbnailsMistShieldAndCacheEviction() async throws {
         let root = FileManager.default.temporaryDirectory
@@ -4538,5 +4867,413 @@ final class StorageAndClipboardTests: XCTestCase {
         CGImageDestinationAddImage(dest, cgImage, nil)
         XCTAssertTrue(CGImageDestinationFinalize(dest))
         return out as Data
+    }
+
+    func testSQLiteV4ToV7MigrationBackfillsHTMLAndSourceCodeSmartGroups() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let dbURL = directory.appendingPathComponent("legacy-v4.sqlite")
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &rawDB), SQLITE_OK)
+        let v4DDL = """
+        CREATE TABLE assets (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            scopes_mask INTEGER NOT NULL,
+            storage_kind TEXT NOT NULL,
+            inline_text TEXT,
+            blob_id TEXT,
+            blob_ext TEXT,
+            bookmark_data BLOB,
+            last_known_path TEXT,
+            title TEXT NOT NULL,
+            search_text TEXT NOT NULL,
+            content_fingerprint TEXT NOT NULL UNIQUE,
+            source_bundle_id TEXT,
+            is_pinned INTEGER NOT NULL,
+            source_availability TEXT NOT NULL,
+            byte_count INTEGER NOT NULL,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            custom_alias TEXT,
+            tags_json TEXT,
+            capture_project_json TEXT,
+            original_blob_id TEXT,
+            original_blob_ext TEXT,
+            bundled_file_paths_json TEXT,
+            qr_payloads_json TEXT,
+            smart_group_mask INTEGER NOT NULL DEFAULT 0,
+            pinyin_search TEXT
+        );
+        CREATE VIRTUAL TABLE assets_fts USING fts5(asset_id UNINDEXED, title, search_text, tokenize = 'unicode61');
+        CREATE INDEX IF NOT EXISTS idx_assets_scope_smart ON assets(scopes_mask, smart_group_mask, updated_at DESC);
+        PRAGMA user_version = 4;
+        """
+        XCTAssertEqual(sqlite3_exec(rawDB, v4DDL, nil, nil, nil), SQLITE_OK)
+
+        let nowTs = Date().timeIntervalSince1970
+        let htmlID = UUID().uuidString
+        let goID = UUID().uuidString
+        let tsID = UUID().uuidString
+        let proseID = UUID().uuidString
+        let seedRows = """
+        INSERT INTO assets (id, kind, scopes_mask, storage_kind, inline_text, last_known_path, title, search_text, content_fingerprint, is_pinned, source_availability, byte_count, created_at, updated_at, smart_group_mask) VALUES
+        ('\(htmlID)', 'text', 1, 'inline', '<!doctype html><html><body><main>WeavePivot</main></body></html>', NULL, 'index.html', 'WeavePivot HTML', 'v4-html', 0, 'available', 64, \(nowTs), \(nowTs), 0),
+        ('\(goID)', 'file', 1, 'external', NULL, '/tmp/fixture/main.go', 'main.go', '/tmp/fixture/main.go', 'v4-go', 0, 'available', 120, \(nowTs), \(nowTs), 0),
+        ('\(tsID)', 'file', 1, 'external', NULL, '/tmp/fixture/app.ts', 'app.ts', '/tmp/fixture/app.ts', 'v4-ts', 0, 'available', 140, \(nowTs), \(nowTs), 0),
+        ('\(proseID)', 'text', 1, 'inline', 'Ordinary desktop note without markup or code', NULL, 'note', 'Ordinary desktop note', 'v4-prose', 0, 'available', 44, \(nowTs), \(nowTs), 0);
+        INSERT INTO assets_fts (asset_id, title, search_text) VALUES
+        ('\(htmlID)', 'index.html', 'WeavePivot HTML'),
+        ('\(goID)', 'main.go', '/tmp/fixture/main.go'),
+        ('\(tsID)', 'app.ts', '/tmp/fixture/app.ts'),
+        ('\(proseID)', 'note', 'Ordinary desktop note');
+        """
+        XCTAssertEqual(sqlite3_exec(rawDB, seedRows, nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_close(rawDB), SQLITE_OK)
+
+        let repo = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: blobStore)
+        let version = try await repo.schemaVersion()
+        XCTAssertEqual(version, 7)
+
+        let counts = try await repo.smartGroupCounts(scope: .clipboardHistory)
+        XCTAssertEqual(counts.code, 3)
+
+        let codeHits = try await repo.query(AssetQuery(scope: .clipboardHistory, smartGroupBit: AssetSmartGroupMask.code))
+        XCTAssertEqual(Set(codeHits.map { $0.id.uuidString }), [htmlID, goID, tsID])
+
+        let ftsHits = try await repo.query(AssetQuery(scope: .clipboardHistory, searchText: "WeavePivot"))
+        XCTAssertEqual(ftsHits.map { $0.id.uuidString }, [htmlID])
+
+        let boardID = UUID()
+        let updatedGo = try await repo.updateBoardMembership(id: try XCTUnwrap(UUID(uuidString: goID)), boardIDs: [boardID])
+        XCTAssertEqual(updatedGo?.boardIDs, [boardID])
+        await repo.close()
+    }
+
+    func testSourceFileReaderRejectsFIFOSymlinkAndInvalidShortPrefixUTF8() throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let fifoURL = directory.appendingPathComponent("pipe.ts")
+        XCTAssertEqual(mkfifo(fifoURL.path, 0o600), 0)
+        XCTAssertNil(SourceFileReader.readUTF8(at: fifoURL, byteLimit: 64, allowPrefix: true))
+
+        let realFile = directory.appendingPathComponent("real.swift")
+        try Data("let ok = 1".utf8).write(to: realFile)
+        let symlinkURL = directory.appendingPathComponent("link.swift")
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: realFile)
+        XCTAssertNil(SourceFileReader.readUTF8(at: symlinkURL, byteLimit: 64, allowPrefix: true))
+
+        let invalidUTF8 = directory.appendingPathComponent("bad.ts")
+        try Data([0xFF, 0xFE, 0xFD, 0xFC]).write(to: invalidUTF8)
+        XCTAssertNil(SourceFileReader.readUTF8(at: invalidUTF8, byteLimit: 1, allowPrefix: true))
+        XCTAssertNil(SourceFileReader.readUTF8(at: invalidUTF8, byteLimit: 2, allowPrefix: true))
+        XCTAssertNil(SourceFileReader.readUTF8(at: invalidUTF8, byteLimit: 3, allowPrefix: true))
+
+        let mixedUTF8 = directory.appendingPathComponent("prefix.ts")
+        try Data([0x61, 0xE4, 0xB8, 0xAD, 0x62]).write(to: mixedUTF8) // "a中b"
+        XCTAssertEqual(SourceFileReader.readUTF8(at: mixedUTF8, byteLimit: 3, allowPrefix: true), "a")
+    }
+
+    @MainActor
+    func testMistShieldBlocksDeskAndClipboardDragItemProvidersAndBackgroundThumbnailLoads() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let thumbCache = directory.appendingPathComponent("thumb-cache", isDirectory: true)
+        let service = ThumbnailService(mode: .persistent(cacheDirectory: thumbCache))
+
+        let deskRepo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let clipRepo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+
+        let deskStore = DeskStore(repository: deskRepo, taskEngine: TaskEngine(), thumbnailService: service)
+        let clipStore = ClipboardStore(repository: clipRepo, broker: PasteboardBroker(board: board), thumbnailService: service)
+
+        let pngData = try makeTinyPNGData(width: 48, height: 32)
+        let deskDraft = SQLiteAssetRepository.ManagedAssetDraft(
+            asset: WeaveAsset(
+                kind: .image,
+                scopes: [.deskResident],
+                payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+                contentFingerprint: "mist-desk-png",
+                byteCount: Int64(pngData.count)
+            ),
+            title: "desk.png",
+            searchText: "desk.png",
+            blobData: pngData
+        )
+        let clipDraft = SQLiteAssetRepository.ManagedAssetDraft(
+            asset: WeaveAsset(
+                kind: .image,
+                scopes: [.clipboardHistory],
+                payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+                contentFingerprint: "mist-clip-png",
+                byteCount: Int64(pngData.count)
+            ),
+            title: "clip.png",
+            searchText: "clip.png",
+            blobData: pngData
+        )
+        let publishedDesk = try await deskRepo.publishManagedAssets([deskDraft])
+        let savedDesk = try XCTUnwrap(publishedDesk.first)
+        let publishedClip = try await clipRepo.publishManagedAssets([clipDraft])
+        let savedClip = try XCTUnwrap(publishedClip.first)
+
+        deskStore.setMistEnabled(true)
+        clipStore.setMistEnabled(true)
+
+        XCTAssertTrue(deskStore.dragItemProvider(for: savedDesk).registeredTypeIdentifiers.isEmpty)
+        XCTAssertTrue(clipStore.makeDragItemProvider(for: savedClip).registeredTypeIdentifiers.isEmpty)
+
+        deskStore.ensureThumbnail(for: savedDesk)
+        clipStore.ensureThumbnail(for: savedClip)
+        clipStore.ensureImageMetadata(for: savedClip)
+        try await Task.sleep(for: .milliseconds(80))
+
+        XCTAssertNil(deskStore.thumbnails[savedDesk.id])
+        XCTAssertNil(clipStore.thumbnails[savedClip.id])
+        XCTAssertNil(clipStore.imageMetadata[savedClip.id])
+        XCTAssertTrue((try? FileManager.default.contentsOfDirectory(atPath: thumbCache.path))?.isEmpty ?? true)
+
+        deskStore.setMistEnabled(false)
+        clipStore.setMistEnabled(false)
+        XCTAssertFalse(deskStore.dragItemProvider(for: savedDesk).registeredTypeIdentifiers.isEmpty)
+        XCTAssertFalse(clipStore.makeDragItemProvider(for: savedClip).registeredTypeIdentifiers.isEmpty)
+
+        await deskRepo.close()
+        await clipRepo.close()
+    }
+
+    @MainActor
+    func testNativeDragRevalidationFailureCleansStagedFile() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let dbURL = directory.appendingPathComponent("drag.sqlite")
+        let blobsDir = directory.appendingPathComponent("blobs", isDirectory: true)
+        let repo = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: dbURL),
+            blobStore: ManagedBlobStore(mode: .persistent(rootURL: blobsDir))
+        )
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board)
+        )
+        let stagingDir = store.dragStagingDirectory
+        defer { try? FileManager.default.removeItem(at: stagingDir) }
+        let pngData = try makeTinyPNGData(width: 24, height: 24)
+        let blobID = UUID()
+        let draft = SQLiteAssetRepository.ManagedAssetDraft(
+            asset: WeaveAsset(
+                kind: .image,
+                scopes: [.clipboardHistory],
+                payloadLocation: .managedBlob(blobID: blobID, fileExtension: "png"),
+                contentFingerprint: "drag-clean-\(blobID.uuidString)",
+                byteCount: Int64(pngData.count)
+            ),
+            title: "drag.png",
+            searchText: "drag.png",
+            blobData: pngData
+        )
+        let publishedDrag = try await repo.publishManagedAssets([draft])
+        let saved = try XCTUnwrap(publishedDrag.first)
+
+        let items = await store.makeNativeDragItems(for: saved) {
+            // Confirm staging wrote the file, then delete the asset before revalidation completes.
+            let staged = (try? FileManager.default.contentsOfDirectory(atPath: stagingDir.path)) ?? []
+            XCTAssertFalse(staged.isEmpty)
+            try? await repo.remove(ids: [saved.id])
+        }
+        XCTAssertTrue(items.isEmpty)
+        let remaining = (try? FileManager.default.contentsOfDirectory(atPath: stagingDir.path)) ?? []
+        XCTAssertTrue(remaining.isEmpty, "Failed drag revalidation must remove staged file from \(stagingDir.path)")
+        await repo.close()
+    }
+
+    @MainActor
+    func testClearClipboardHistoryCancelsQueuedAndInFlightOCRAndPreventsRaceWriteback() async throws {
+        actor GatedOCR: TextRecognizing {
+            private var startContinuation: CheckedContinuation<Void, Never>?
+            private var started = false
+            private(set) var callCount = 0
+
+            func waitUntilStarted() async {
+                if started { return }
+                await withCheckedContinuation { continuation in
+                    startContinuation = continuation
+                }
+            }
+
+            func recognizeText(in image: CGImage, languages: [String]) async throws -> String {
+                callCount += 1
+                started = true
+                startContinuation?.resume()
+                startContinuation = nil
+                while !Task.isCancelled {
+                    try await Task.sleep(for: .milliseconds(25))
+                }
+                throw CancellationError()
+            }
+        }
+
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+
+        let ocr = GatedOCR()
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        var settings = UserSettings.defaults
+        settings.clipboardAutoOCRImagesEnabled = true
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board),
+            settings: settings,
+            ocrService: ocr,
+            autoOCRImages: true
+        )
+
+        let pngData = try makeTinyPNGData(width: 32, height: 32)
+        let firstDraft = SQLiteAssetRepository.ManagedAssetDraft(
+            asset: WeaveAsset(
+                kind: .image,
+                scopes: [.clipboardHistory],
+                payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+                contentFingerprint: "ocr-race-1",
+                byteCount: Int64(pngData.count)
+            ),
+            title: "first.png",
+            searchText: "first.png",
+            blobData: pngData
+        )
+        let secondDraft = SQLiteAssetRepository.ManagedAssetDraft(
+            asset: WeaveAsset(
+                kind: .image,
+                scopes: [.clipboardHistory],
+                payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+                contentFingerprint: "ocr-race-2",
+                byteCount: Int64(pngData.count)
+            ),
+            title: "second.png",
+            searchText: "second.png",
+            blobData: pngData
+        )
+        let firstPublished = try await repo.publishManagedAssets([firstDraft])
+        let first = try XCTUnwrap(firstPublished.first)
+        let secondPublished = try await repo.publishManagedAssets([secondDraft])
+        let second = try XCTUnwrap(secondPublished.first)
+
+        store.enqueueBackgroundOCR(for: first)
+        store.enqueueBackgroundOCR(for: second)
+        await ocr.waitUntilStarted()
+
+        await store.clearClipboardHistory()
+        try await Task.sleep(for: .milliseconds(80))
+
+        let calls = await ocr.callCount
+        XCTAssertEqual(calls, 1, "Queued second OCR asset must be cancelled when clearing clipboard history")
+        XCTAssertTrue(store.pendingOCRQueue.isEmpty)
+        XCTAssertTrue(store.inFlightOCRTasks.isEmpty)
+        let remaining = try await repo.query(AssetQuery(scope: .clipboardHistory))
+        XCTAssertTrue(remaining.isEmpty)
+        await repo.close()
+    }
+
+    @MainActor
+    func testOCRExifOrientationOffMainThreadAndVisionCancelAndHotPayloadLimitAndAsyncPNG() async throws {
+        // 1. EXIF-rotated JPEG is decoded off main thread with transform applied.
+        actor CaptureDimensionsOCR: TextRecognizing {
+            private(set) var decodedSize: CGSize?
+            func recognizeText(in image: CGImage, languages: [String]) async throws -> String {
+                decodedSize = CGSize(width: image.width, height: image.height)
+                return "EXIF OK"
+            }
+        }
+
+        let wideImage = try XCTUnwrap(CGContext(
+            data: nil, width: 80, height: 24, bitsPerComponent: 8, bytesPerRow: 80 * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )?.makeImage())
+        let jpegData = NSMutableData()
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithData(jpegData, UTType.jpeg.identifier as CFString, 1, nil))
+        // EXIF orientation 6 = 90° clockwise -> decoded width=24, height=80.
+        CGImageDestinationAddImage(dest, wideImage, [kCGImagePropertyOrientation: 6] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let ocr = CaptureDimensionsOCR()
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let store = ClipboardStore(repository: repo, broker: PasteboardBroker(board: board), ocrService: ocr)
+        let publishedJPEG = try await repo.publishManagedAssets([
+            .init(
+                asset: WeaveAsset(
+                    kind: .image,
+                    scopes: [.clipboardHistory],
+                    payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "jpg"),
+                    contentFingerprint: "exif-ocr-jpg",
+                    byteCount: Int64(jpegData.length)
+                ),
+                title: "rotated.jpg",
+                searchText: "rotated.jpg",
+                blobData: jpegData as Data
+            )
+        ])
+        let jpegAsset = try XCTUnwrap(publishedJPEG.first)
+
+        let recognized = await store.extractTextFromImage(jpegAsset, copyToPasteboard: false)
+        XCTAssertEqual(recognized, "EXIF OK")
+        let size = await ocr.decodedSize
+        XCTAssertEqual(size, CGSize(width: 24, height: 80))
+
+        // 2. Async writeBack transcodes JPEG to PNG fallback off main thread.
+        let wrote = try await store.writeBack(jpegAsset, plainTextOnly: false, canWrite: { true })
+        XCTAssertGreaterThan(wrote, 0)
+        XCTAssertNotNil(board.data(forType: .png))
+
+        // 3. Hot-updating clipboardMaxSinglePayloadBytes updates PasteboardBroker.maxPayloadBytes immediately.
+        var updatedSettings = UserSettings.defaults
+        updatedSettings.clipboardPersistenceEnabled = false
+        updatedSettings.clipboardMaxSinglePayloadBytes = 256
+        await store.applySettings(updatedSettings)
+        XCTAssertEqual(store.broker.maxPayloadBytes, 256)
+
+        board.clearContents()
+        board.setString(String(repeating: "A", count: 512), forType: .string)
+        let outcomes = store.broker.pollOnce()
+        XCTAssertTrue(outcomes.contains(where: {
+            if case .rejected(.tooLarge) = $0 { return true }
+            return false
+        }))
+
+        // 4. AppleVisionOCRService.recognizeText propagates task cancellation cleanly.
+        let vision = AppleVisionOCRService()
+        let cancelledTask = Task {
+            try await Task.sleep(for: .milliseconds(20))
+            return try await vision.recognizeText(in: wideImage, languages: ["en-US"])
+        }
+        cancelledTask.cancel()
+        do {
+            _ = try await cancelledTask.value
+            XCTFail("Expected CancellationError when task is cancelled")
+        } catch is CancellationError {
+            // Expected cancellation path.
+        }
+        await repo.close()
+    }
+
+    func testAllowedExternalWebURLWhitelistRejectsNonHTTPAndHostlessSchemes() {
+        XCTAssertNotNil(AssetContextDetector.allowedExternalWebURL(from: "https://primordialweave.dev/path"))
+        XCTAssertNotNil(AssetContextDetector.allowedExternalWebURL(from: "HTTP://example.com"))
+        XCTAssertNil(AssetContextDetector.allowedExternalWebURL(from: "file:///etc/passwd"))
+        XCTAssertNil(AssetContextDetector.allowedExternalWebURL(from: "javascript:alert(1)"))
+        XCTAssertNil(AssetContextDetector.allowedExternalWebURL(from: "smb://fileserver.local/share"))
+        XCTAssertNil(AssetContextDetector.allowedExternalWebURL(from: "ssh://host.example"))
+        XCTAssertNil(AssetContextDetector.allowedExternalWebURL(from: "http:///nohost"))
     }
 }

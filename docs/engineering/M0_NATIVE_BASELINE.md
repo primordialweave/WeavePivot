@@ -25,9 +25,9 @@ xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug
 # 2. 手动启动应用壳层体验菜单栏与双语切换
 open .build/m0/AppDerivedData/Build/Products/Debug/WeavePivot.app
 
-# 3. 执行完整自动化验证：基线门禁（部署目标、语言模式、Bundle ID）+ 构建 + 非托管单元测试 + 签名权限检查 + 3 轮冒烟
-#    （会启动应用 4 次并短暂显示壳层窗口）
-python3 verify-m0.py
+# 3. 执行完整自动化验证：基线门禁（部署目标、语言模式、Bundle ID）+ 0 警告构建 + 非托管单元测试 + 签名/沙盒检查 + 3 轮冒烟
+#    （会启动应用 4 次并短暂显示壳层窗口；原根目录 verify-m0.py 已迁入并升级为 scripts/verify-app.py）
+python3 scripts/verify-app.py
 ```
 
 ---
@@ -36,7 +36,7 @@ python3 verify-m0.py
 
 1. **窗口与菜单行为**：启动后仅在系统菜单栏生成图标，不主动弹窗抢焦；点击菜单打开主窗口或设置窗口时自动复用同一实例；关闭窗口仅隐藏界面并保持菜单栏常驻，执行「退出（`⌘Q`）」则干净销毁所有可见壳层窗口、移除状态栏项并终止进程。
 2. **多语言即时生效**：设置窗口支持切换「跟随系统 / English / 简体中文」，菜单栏与窗口标题无需重启即刻刷新（M0 阶段仅保存在进程内存中，M3 起接入正式偏好持久化）。
-3. **测试产物严格隔离**：Xcode 在构建测试包时可能注入测试专用权限（Testing Entitlements）；`verify-m0.py` 将普通应用构建于 `AppDerivedData`、非托管单元测试构建于独立的 `TestDerivedData`，并对普通应用执行严格的 `codesign --xml` 权限白名单校验，杜绝将测试包当作正式开发包验收。
+3. **测试产物严格隔离**：Xcode 在构建测试包时可能注入测试专用权限（Testing Entitlements）；`scripts/verify-app.py`（原 `verify-m0.py`）将普通应用构建于 `AppDerivedData`、非托管单元测试构建于独立的 `TestDerivedData`，并对普通应用与 `WeaveJSCWorker` 执行严格的 `codesign --xml` 权限白名单校验，杜绝将测试包当作正式开发包验收。
 4. **负向对照防误判**：自动化冒烟在 Debug 模式下注入原生 Selector 校验，并专门运行 `--negative-control` 确保当断言失败时进程必然返回退出码 `1`，防止 `NSApplication.terminate` 吞掉错误码造成假通过。
 5. **ADR-007 基线门禁（2026-11-25 起）**：脚本不再手写部署目标，而是从工程读出 Debug 与 Release 两套配置下两个目标的 `MACOSX_DEPLOYMENT_TARGET` 与 `SWIFT_VERSION`，再核对产物内每个 Mach-O 的 `minos` 和编译日志里实际传给编译器的 `-swift-version`，结果写入证据目录的 `adr-007-baseline.json`。任何一处不是 `26.0` / Swift 6 即以退出码 `1` 结束。增量构建时日志里没有编译参数，最后一项只能证伪。同日起门禁也核对 Bundle ID：工程设置、产物 `Info.plist` 与应用运行时自报的三处都要等于期望值。
 6. **视图更新检查（2026-11-25 起）**：冒烟在切换语言前后让两个窗口的 SwiftUI 内容各把自己画进位图并比较字节，确认视图跟着状态重画。它不截屏、不涉及权限；只证明重画，不证明画的是哪几个字。

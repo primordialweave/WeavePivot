@@ -114,7 +114,7 @@ final class Phase6AcceptanceAndCompatibilityTests: XCTestCase {
 
     // MARK: - 2. SQLite v1 -> v5 On-Disk Schema Migration & External File Safety
 
-    func testSQLiteLegacyV1SchemaMigratesLosslesslyToCurrentV5AndProtectsExternalFiles() async throws {
+    func testSQLiteLegacyV1SchemaMigratesLosslesslyAndProtectsExternalFiles() async throws {
         let dir = try makeTempDirectory(label: "sqlite-v1-migration")
         defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -197,7 +197,6 @@ final class Phase6AcceptanceAndCompatibilityTests: XCTestCase {
 
         let migratedVersion = try await repo.schemaVersion()
         XCTAssertEqual(migratedVersion, SQLiteAssetRepository.currentSchemaVersion)
-        XCTAssertEqual(migratedVersion, 5)
 
         let migratedText = try await repo.asset(id: legacyTextID, in: .clipboardHistory)
         XCTAssertNotNil(migratedText)

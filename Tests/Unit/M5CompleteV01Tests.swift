@@ -165,6 +165,105 @@ final class M5CompleteV01Tests: XCTestCase {
     }
 
     @MainActor
+    func testGoldenWeftNativeDragContainsImageBytesAndReadableFileURL() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: directory.appendingPathComponent("library.sqlite")),
+            blobStore: ManagedBlobStore(mode: .persistent(rootURL: directory.appendingPathComponent("blobs")))
+        )
+        let board = NSPasteboard(name: .init("weavepivot.unit.drag.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let store = ClipboardStore(
+            repository: repository,
+            broker: PasteboardBroker(board: board),
+            quickLookController: ClipboardQuickLookController(stagingDirectory: directory.appendingPathComponent("quicklook"))
+        )
+        defer { try? FileManager.default.removeItem(at: store.dragStagingDirectory) }
+        let png = try XCTUnwrap(NSBitmapImageRep(cgImage: makeTestImage()).representation(using: .png, properties: [:]))
+        let asset = WeaveAsset(
+            kind: .image, scopes: [.clipboardHistory],
+            payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+            contentFingerprint: "golden-weft-drag-fixture"
+        )
+        _ = try await repository.publishManagedAssets([
+            .init(asset: asset, title: "Synthetic image", searchText: "Fixture", blobData: png)
+        ])
+
+        let items = await store.makeNativeDragItems(for: asset)
+        let item = try XCTUnwrap(items.first)
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(item.data(forType: .png), png)
+        let urlString = try XCTUnwrap(item.string(forType: .fileURL))
+        let url = try XCTUnwrap(URL(string: urlString))
+        XCTAssertTrue(url.isFileURL)
+        XCTAssertEqual(try Data(contentsOf: url), png)
+        XCTAssertEqual(url.pathExtension, "png")
+        XCTAssertEqual(url.deletingLastPathComponent().path, store.dragStagingDirectory.path)
+
+        XCTAssertTrue(board.writeObjects(items))
+        let readURLs = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        XCTAssertEqual(readURLs, [url])
+
+        let cancelled = Task { @MainActor in await store.makeNativeDragItems(for: asset).isEmpty }
+        cancelled.cancel()
+        let cancelledWithoutItems = await cancelled.value
+        XCTAssertTrue(cancelledWithoutItems)
+
+        store.setMistEnabled(true)
+        let privateItems = await store.makeNativeDragItems(for: asset)
+        XCTAssertTrue(privateItems.isEmpty)
+        store.setMistEnabled(false)
+        await store.clearClipboardHistory()
+        let staleItems = await store.makeNativeDragItems(for: asset)
+        XCTAssertTrue(staleItems.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @MainActor
+    func testGoldenWeftNativeDragPreservesExternalFilesAndRepresentsEachBundleMember() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard(name: .init("weavepivot.unit.drag.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let store = ClipboardStore(
+            repository: repository,
+            broker: PasteboardBroker(board: board),
+            quickLookController: ClipboardQuickLookController(stagingDirectory: directory.appendingPathComponent("quicklook"))
+        )
+        let fixtureData = Data("Synthetic file content".utf8)
+        let first = directory.appendingPathComponent("first file.txt")
+        let second = directory.appendingPathComponent("second file.txt")
+        let missing = directory.appendingPathComponent("missing file.txt")
+        try fixtureData.write(to: first)
+        try fixtureData.write(to: second)
+        let bundle = WeaveAsset(
+            kind: .file, scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: first.path),
+            contentFingerprint: "golden-weft-external-bundle",
+            bundledFilePaths: [first.path, missing.path, second.path]
+        )
+        let missingFile = WeaveAsset(
+            kind: .file, scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: missing.path),
+            contentFingerprint: "golden-weft-missing-external-file"
+        )
+        _ = try await repository.upsert(bundle)
+        _ = try await repository.upsert(missingFile)
+
+        let items = await store.makeNativeDragItems(for: bundle)
+        XCTAssertEqual(items.map { $0.string(forType: .fileURL) }, [first.absoluteString, second.absoluteString])
+        let missingItems = await store.makeNativeDragItems(for: missingFile)
+        XCTAssertTrue(missingItems.isEmpty)
+
+        await store.clearClipboardHistory()
+        XCTAssertEqual(try Data(contentsOf: first), fixtureData)
+        XCTAssertEqual(try Data(contentsOf: second), fixtureData)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.dragStagingDirectory.path))
+    }
+
+    @MainActor
     func testMemoryOnlyClipboardPreviewAndDragKeepSessionPayloadsInMemory() async throws {
         let directory = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -212,6 +311,16 @@ final class M5CompleteV01Tests: XCTestCase {
         }
         XCTAssertEqual(bytes, png)
         XCTAssertFalse(FileManager.default.fileExists(atPath: staging.path))
+
+        let board = NSPasteboard(name: .init("weavepivot.unit.drag.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let store = ClipboardStore(repository: repository, broker: PasteboardBroker(board: board))
+        _ = try await repository.upsert(photo)
+        let nativeItems = await store.makeNativeDragItems(for: photo)
+        XCTAssertEqual(nativeItems.count, 1)
+        XCTAssertEqual(nativeItems.first?.data(forType: .png), png)
+        XCTAssertNil(nativeItems.first?.string(forType: .fileURL))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.dragStagingDirectory.path))
     }
 
     @MainActor

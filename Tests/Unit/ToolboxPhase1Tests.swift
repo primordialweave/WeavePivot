@@ -211,6 +211,19 @@ final class ToolboxPhase1Tests: XCTestCase {
         XCTAssertEqual(try ToolboxStructuredDataService.unescapeStringLiteral(escaped), "line1\n\"quoted\"")
     }
 
+    func testStructuredDataJSONToCSVEscapesCRLFCells() throws {
+        let crlfInput = #"[{"id":"1","note":"alpha\r\nbeta"},{"id":"2","note":"plain"}]"#
+        let csv = try ToolboxStructuredDataService.convert(crlfInput, from: .json, to: .csv)
+        XCTAssertTrue(csv.contains("\"alpha\r\nbeta\""), "Cell containing CRLF must be CSV-quoted")
+
+        let roundTrippedJSON = try ToolboxStructuredDataService.convert(csv, from: .csv, to: .json)
+        let decoded = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(roundTrippedJSON.utf8)) as? [[String: Any]]
+        )
+        XCTAssertEqual(decoded.count, 2)
+        XCTAssertEqual(decoded.first?["note"] as? String, "alpha\r\nbeta")
+    }
+
     // MARK: - TBX-P1-08: Universal Codec & Image <-> Data URI
 
     func testUniversalCodecAllAlgorithmsAndImageDataURIRoundTrip() throws {

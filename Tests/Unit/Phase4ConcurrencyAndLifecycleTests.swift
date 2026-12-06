@@ -26,7 +26,7 @@ final class Phase4ConcurrencyAndLifecycleTests: XCTestCase {
             }
             for _ in 0..<250 {
                 group.addTask {
-                    let stream = await bus.events()
+                    let stream = bus.events()
                     let consumer = Task {
                         for await _ in stream {
                             break
@@ -64,7 +64,7 @@ final class Phase4ConcurrencyAndLifecycleTests: XCTestCase {
             }
             for _ in 0..<250 {
                 group.addTask {
-                    let stream = await engine.snapshots()
+                    let stream = engine.snapshots()
                     let consumer = Task {
                         for await _ in stream {
                             break
@@ -370,7 +370,8 @@ final class Phase4ConcurrencyAndLifecycleTests: XCTestCase {
                 repository: repo,
                 taskEngine: taskEngine,
                 permissionProvider: noOp,
-                capturer: noOp
+                capturer: noOp,
+                pasteboardWriter: { _, _ in }
             )
             return CapturePlugin(coordinator: coord)
         }

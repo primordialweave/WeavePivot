@@ -326,7 +326,7 @@
        4. **快捷键**：内核与所有已启用插件动态注册的快捷键统一管理表，按归属（内核 / 各插件）分组，支持内联录键、跨插件冲突检测、macOS 系统保留键防冲突、单条清空与恢复默认。
        5. **权限与隐私**：动态汇总所有已启用插件依赖的 **macOS 系统权限**（剪贴板读取、辅助功能、屏幕录制、文件夹访问书签，纯被动状态查询零静默弹窗）与 **`CapabilityGate` 插件能力审计矩阵**；集中承载全局「雾隐护盾（Mist Shield）」、本地离线声明与受管缓存清理；对「剪贴板排除应用与敏感正则」提供**只读摘要行 + 一键跳转至剪贴板设置**（避免两处重复表单）。
      - **插件设置（侧栏中部独立动态区）**：仅自动呈现 **「已启用 且 声明了配置项」** 的插件（初期自动挂载 `剪贴板`、`区域截图`、`织流`；无配置项的插件如当前 `工具箱` 不占空位）；停用正在浏览的插件时自动回退至「插件」总览页。未来插件数量超出侧栏舒适阈值（> 8）时保留置顶与「插件」页搜索直达。
-     - **信息与开发（侧栏底部固定）**：**关于**（品牌徽章、版本、本地离线声明、脱敏诊断 JSON 复制）；**设计系统**严格以 `#if DEBUG` 隔离，Release 正式包绝不暴露。
+     - **信息与开发（侧栏底部固定）**：**关于**（品牌徽章、版本、用户主动点击后通过默认浏览器打开的 GitHub 项目链接、脱敏诊断 JSON 复制）；**设计系统**严格以 `#if DEBUG` 隔离，Release 正式包绝不暴露。
   2. **插件三元注册契约（`WeavePluginKit` V2）**：
      - **元数据升级（`PluginManifest` V2）**：补齐 `summaryKey`、`iconName`、`author`、`category`、`license`、`minMacOSVersion`、`activationEvents`（声明先行、按需激活）与 `trustLevel`（`.builtInCore` / `.notarizedExtension` / `.localDeveloper`），向后兼容既有 JSON 编解码。
      - **快捷键注册契约（`ShortcutContributing`）**：将封闭枚举 `GlobalShortcutAction` 泛化为带命名空间的 `ShortcutActionID`（如 `kernel.toggleIsland`、`builtin.clipboard.showHistory`、`builtin.capture.region`）与 `ShortcutDescriptor`（含 `scope`、`defaultCombination?`）。第三方插件默认热键必须为 `nil` 或经冲突降级，严禁静默抢占已有键位；插件停用时 `GlobalShortcutManager` **自动反注册释放系统热键**；`SettingsStore` 自动平滑迁移旧版 `customShortcuts` 键名。

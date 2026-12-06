@@ -23,6 +23,9 @@ else
 fi
 
 echo "[1/4] Building Release Universal Binary (arm64 + x86_64, macOS 26.0+)..."
+mkdir -p "$DERIVED_DATA"
+BUILD_LOG="$DERIVED_DATA/package-release-build.log"
+set +e
 xcodebuild \
   -project "$ROOT_DIR/WeavePivot.xcodeproj" \
   -scheme WeavePivot \
@@ -31,7 +34,18 @@ xcodebuild \
   ARCHS="arm64 x86_64" \
   ONLY_ACTIVE_ARCH=NO \
   CODE_SIGNING_ALLOWED=YES \
-  build
+  build 2>&1 | tee "$BUILD_LOG"
+BUILD_STATUS=${PIPESTATUS[0]}
+set -e
+if [[ "$BUILD_STATUS" -ne 0 ]]; then
+  exit "$BUILD_STATUS"
+fi
+SWIFT_WARNINGS="$(grep -E '\.swift:[0-9]+:[0-9]+: warning:' "$BUILD_LOG" || true)"
+if [[ -n "$SWIFT_WARNINGS" && "${ALLOW_SWIFT_WARNINGS:-0}" != "1" ]]; then
+  echo "Error: Swift compiler warnings detected in Release build:" >&2
+  echo "$SWIFT_WARNINGS" >&2
+  exit 1
+fi
 
 echo "[2/4] Verifying Universal architectures, Version, Hardened Runtime & minimum OS..."
 APP_BINARY="$APP_PATH/Contents/MacOS/WeavePivot"
@@ -86,7 +100,7 @@ fi
 
 codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 CODESIGN_INFO="$(codesign -dv --verbose=4 "$APP_PATH" 2>&1)"
-if ! grep -qE "flags=0x1000[02]\([^)]*runtime" <<< "$CODESIGN_INFO"; then
+if ! grep -qE 'flags=0x[0-9a-fA-F]+\(([^)]*,)?runtime(,[^)]*)?\)' <<< "$CODESIGN_INFO"; then
   echo "Error: Release bundle does not enable Hardened Runtime" >&2
   exit 1
 fi
@@ -103,13 +117,14 @@ if grep -q "com.apple.security.get-task-allow" <<< "$RELEASE_ENTS"; then
 fi
 
 WORKER_CODESIGN_INFO="$(codesign -dv --verbose=4 "$WORKER_BINARY" 2>&1)"
-if ! grep -qE "flags=0x1000[02]\([^)]*runtime" <<< "$WORKER_CODESIGN_INFO"; then
+if ! grep -qE 'flags=0x[0-9a-fA-F]+\(([^)]*,)?runtime(,[^)]*)?\)' <<< "$WORKER_CODESIGN_INFO"; then
   echo "Error: WeaveJSCWorker does not enable Hardened Runtime" >&2
   exit 1
 fi
 WORKER_RELEASE_ENTS="$(codesign -d --entitlements - --xml "$WORKER_BINARY" 2>/dev/null)"
-if ! grep -q "com.apple.security.app-sandbox" <<< "$WORKER_RELEASE_ENTS"; then
-  echo "Error: WeaveJSCWorker is missing required com.apple.security.app-sandbox entitlement" >&2
+WORKER_SANDBOX="$(plutil -extract 'com\.apple\.security\.app-sandbox' raw -o - - <<< "$WORKER_RELEASE_ENTS" 2>/dev/null || true)"
+if [[ "$WORKER_SANDBOX" != "true" ]]; then
+  echo "Error: WeaveJSCWorker com.apple.security.app-sandbox entitlement must be true (got: ${WORKER_SANDBOX:-missing})" >&2
   exit 1
 fi
 if grep -q "com.apple.security.get-task-allow" <<< "$WORKER_RELEASE_ENTS"; then
