@@ -39,21 +39,23 @@ struct ShellHubView: View {
     @State private var showingPluginSearchPopover = false
 
     private var primaryTabs: [ShellHubSidebarTab] {
+        let pluginState = controller.pluginState
         var tabs: [ShellHubSidebarTab] = [.desk]
-        if controller.isPluginEnabled(FlowPlugin.pluginID) { tabs.append(.flow) }
-        if controller.isPluginEnabled(ClipboardPlugin.pluginID) { tabs.append(.clipboard) }
-        if controller.isPluginEnabled(CapturePlugin.pluginID) { tabs.append(.captures) }
-        if controller.isPluginEnabled(ArchiveConvertPlugin.pluginID) { tabs.append(.toolbox) }
+        if pluginState.isPluginEnabled(FlowPlugin.pluginID) { tabs.append(.flow) }
+        if pluginState.isPluginEnabled(ClipboardPlugin.pluginID) { tabs.append(.clipboard) }
+        if pluginState.isPluginEnabled(CapturePlugin.pluginID) { tabs.append(.captures) }
+        if pluginState.isPluginEnabled(ArchiveConvertPlugin.pluginID) { tabs.append(.toolbox) }
         return tabs
     }
 
     private var activeTab: ShellHubSidebarTab {
-        if controller.selectedHubTab == .settings { return .settings }
-        return primaryTabs.contains(controller.selectedHubTab) ? controller.selectedHubTab : .desk
+        let tab = controller.appearanceState.selectedHubTab
+        if tab == .settings { return .settings }
+        return primaryTabs.contains(tab) ? tab : .desk
     }
 
     private var activeSearchBinding: Binding<String> {
-        if controller.selectedDynamicPluginTabID != nil {
+        if controller.appearanceState.selectedDynamicPluginTabID != nil {
             return Binding(
                 get: { dynamicPluginSearchQuery },
                 set: { newValue in
@@ -95,7 +97,7 @@ struct ShellHubView: View {
     }
 
     private var activeSearchPrompt: String {
-        if controller.selectedDynamicPluginTabID != nil {
+        if controller.appearanceState.selectedDynamicPluginTabID != nil {
             return controller.text("nav.search.placeholder")
         }
         switch activeTab {
@@ -109,12 +111,15 @@ struct ShellHubView: View {
     }
 
     var body: some View {
-        let _ = controller.state.language
-        let accent = controller.accentMaterial
-        let appearance = controller.appearancePreferences
+        let appearanceState = controller.appearanceState
+        let pluginState = controller.pluginState
+        let runtimeState = controller.runtimeState
+        let _ = appearanceState.language
+        let accent = appearanceState.accentMaterial
+        let appearance = appearanceState.appearancePreferences
         let isCompactSidebar = appearance.sidebarStyle == .compactIcons
         let sidebarWidth = isCompactSidebar ? JadeLayout.compactSidebarWidth : JadeLayout.sidebarWidth
-        let resolvedScheme = controller.resolvedColorScheme
+        let resolvedScheme = appearanceState.resolvedColorScheme
         let disableMotion = reduceMotion || controller.automated
 
         ZStack(alignment: .leading) {
@@ -139,20 +144,20 @@ struct ShellHubView: View {
                     .padding(.top, 42)
                 VStack(spacing: 8) {
                     workspaceTopBar(accent: accent, colorScheme: resolvedScheme)
-                    if controller.isSafeModeActive {
+                    if pluginState.isSafeModeActive {
                         JadeActionBanner(
                             tone: .warning,
-                            message: controller.text("safemode.banner.notice")
+                            message: appearanceState.text("safemode.banner.notice")
                         )
                     }
-                    if controller.isStorageDegraded {
+                    if runtimeState.isStorageDegraded {
                         JadeActionBanner(
                             tone: .warning,
-                            message: controller.text("storage.fallback.memoryOnlyNotice")
+                            message: appearanceState.text("storage.fallback.memoryOnlyNotice")
                         )
                     }
                     ZStack {
-                        if let dynamicPluginID = controller.selectedDynamicPluginTabID {
+                        if let dynamicPluginID = appearanceState.selectedDynamicPluginTabID {
                             DynamicPluginHubPane(
                                 controller: controller,
                                 pluginID: dynamicPluginID,
@@ -171,7 +176,7 @@ struct ShellHubView: View {
                     )
                     .animation(
                         JadeMotion.resolve(JadeMotion.page, reduceMotion: disableMotion),
-                        value: controller.selectedDynamicPluginTabID
+                        value: appearanceState.selectedDynamicPluginTabID
                     )
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -185,15 +190,15 @@ struct ShellHubView: View {
         )
         .background {
             HStack {
-                Button(controller.text("nav.search.placeholder")) {
+                Button(appearanceState.text("nav.search.placeholder")) {
                     searchFocusRequest += 1
                 }
                 .keyboardShortcut("f", modifiers: .command)
-                Button(controller.text("nav.search.placeholder")) {
+                Button(appearanceState.text("nav.search.placeholder")) {
                     searchFocusRequest += 1
                 }
                 .keyboardShortcut("k", modifiers: .command)
-                Button(controller.text("settings.title")) {
+                Button(appearanceState.text("settings.title")) {
                     controller.apply(.openSettings)
                 }
                 .keyboardShortcut(",", modifiers: .command)
@@ -207,18 +212,18 @@ struct ShellHubView: View {
         .environment(\.jadeAccentMaterial, accent)
         .environment(\.jadeAppearance, appearance)
         .environment(\.jadeTypography, JadeTypographyScale(preferences: appearance))
-        .environment(\.jadeLanguage, controller.state.language)
+        .environment(\.jadeLanguage, appearanceState.language)
         .environment(\.colorScheme, resolvedScheme)
         .fontDesign(appearance.fontStyle.swiftUIDesign)
-        .onChange(of: controller.disabledPluginIDs) { _, _ in
-            if controller.selectedHubTab != .settings && !primaryTabs.contains(controller.selectedHubTab) {
-                controller.selectedHubTab = .desk
+        .onChange(of: pluginState.disabledPluginIDs) { _, _ in
+            if appearanceState.selectedHubTab != .settings && !primaryTabs.contains(appearanceState.selectedHubTab) {
+                appearanceState.selectedHubTab = .desk
             }
         }
         .onChange(of: activeTab) { _, _ in
             searchResignFocusRequest += 1
         }
-        .onChange(of: controller.selectedDynamicPluginTabID) { _, _ in
+        .onChange(of: appearanceState.selectedDynamicPluginTabID) { _, _ in
             searchResignFocusRequest += 1
         }
         .disabled(controller.automated)
@@ -261,7 +266,7 @@ struct ShellHubView: View {
                             .padding(.top, 4)
 
                         ForEach(WorkspaceProfile.allCases) { profile in
-                            let selected = controller.activeWorkspaceProfile == profile && controller.activeCustomProfileID == nil
+                            let selected = controller.pluginState.activeWorkspaceProfile == profile && controller.pluginState.activeCustomProfileID == nil
                             JadeSelectableRow(
                                 controller.text(profile.localizationKey),
                                 selected: selected,
@@ -285,11 +290,11 @@ struct ShellHubView: View {
                             }
                         }
 
-                        if !controller.customWorkspaceProfiles.isEmpty {
+                        if !controller.pluginState.customWorkspaceProfiles.isEmpty {
                             JadeDivider(opacity: 0.22)
                                 .padding(.vertical, 3)
-                            ForEach(controller.customWorkspaceProfiles) { custom in
-                                let selected = controller.activeCustomProfileID == custom.id
+                            ForEach(controller.pluginState.customWorkspaceProfiles) { custom in
+                                let selected = controller.pluginState.activeCustomProfileID == custom.id
                                 JadeSelectableRow(
                                     custom.name,
                                     selected: selected,
@@ -337,7 +342,7 @@ struct ShellHubView: View {
                             .padding(.top, 4)
 
                         ForEach(AppearanceThemeMode.allCases) { mode in
-                            let selected = controller.appearancePreferences.themeMode == mode
+                            let selected = controller.appearanceState.appearancePreferences.themeMode == mode
                             let title: String = switch mode {
                             case .celadonLight: controller.text("settings.appearance.theme.celadonLight")
                             case .obsidianDark: controller.text("settings.appearance.theme.obsidianDark")
@@ -399,7 +404,7 @@ struct ShellHubView: View {
                 resignFocusRequest: searchResignFocusRequest
             )
             .frame(width: 268, height: 36)
-            .onChange(of: controller.workspacePluginSearchResults) { _, results in
+            .onChange(of: controller.pluginState.workspacePluginSearchResults) { _, results in
                 showingPluginSearchPopover = !results.isEmpty && !activeSearchBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
             .jadePopover(isPresented: $showingPluginSearchPopover, edge: .bottom) {
@@ -410,7 +415,7 @@ struct ShellHubView: View {
                         .padding(.horizontal, 8)
                         .padding(.top, 4)
 
-                    ForEach(controller.workspacePluginSearchResults.prefix(8)) { hit in
+                    ForEach(controller.pluginState.workspacePluginSearchResults.prefix(8)) { hit in
                         JadeSelectableRow(
                             hit.title,
                             selected: false,
@@ -481,11 +486,11 @@ struct ShellHubView: View {
                 sidebarNavButton(tab, compact: compact)
             }
 
-            if !controller.activeDeclarativeHubTabs.isEmpty {
+            if !controller.pluginState.activeDeclarativeHubTabs.isEmpty {
                 JadeDivider(opacity: 0.22)
                     .padding(.vertical, 3)
                     .padding(.horizontal, 4)
-                ForEach(controller.activeDeclarativeHubTabs, id: \.pluginID) { entry in
+                ForEach(controller.pluginState.activeDeclarativeHubTabs, id: \.pluginID) { entry in
                     dynamicPluginSidebarButton(pluginID: entry.pluginID, descriptor: entry.descriptor, compact: compact)
                 }
             }
@@ -503,7 +508,7 @@ struct ShellHubView: View {
     }
 
     private func dynamicPluginSidebarButton(pluginID: String, descriptor: HubSidebarDescriptor, compact: Bool) -> some View {
-        let selected = controller.selectedDynamicPluginTabID == pluginID
+        let selected = controller.appearanceState.selectedDynamicPluginTabID == pluginID
         let title = controller.localizedPluginText(descriptor.titleKey, pluginID: pluginID)
         let icon = JadeIconName.resolve(descriptor.iconName, fallback: .plugins)
         return ShellSidebarNavItem(
@@ -515,14 +520,14 @@ struct ShellHubView: View {
             selectionNamespace: sidebarSelectionNamespace
         ) {
             withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion || controller.automated)) {
-                controller.selectedDynamicPluginTabID = pluginID
+                controller.appearanceState.selectedDynamicPluginTabID = pluginID
             }
         }
         .accessibilityIdentifier("page-plugin-\(pluginID)")
     }
 
     private func sidebarNavButton(_ tab: ShellHubSidebarTab, compact: Bool) -> some View {
-        let selected = controller.selectedDynamicPluginTabID == nil && activeTab == tab
+        let selected = controller.appearanceState.selectedDynamicPluginTabID == nil && activeTab == tab
         let title = tabTitle(for: tab)
 
         return ShellSidebarNavItem(
@@ -534,8 +539,8 @@ struct ShellHubView: View {
             selectionNamespace: sidebarSelectionNamespace
         ) {
             withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion || controller.automated)) {
-                controller.selectedDynamicPluginTabID = nil
-                controller.selectedHubTab = tab
+                controller.appearanceState.selectedDynamicPluginTabID = nil
+                controller.appearanceState.selectedHubTab = tab
             }
         }
         .accessibilityIdentifier("page-\(tab.rawValue)")
@@ -584,7 +589,7 @@ struct ShellHubView: View {
                 onExecutePluginContextAction: { @MainActor pluginID, actionID, assets in
                     controller.executeDeskPluginContextAction(pluginID: pluginID, actionID: actionID, assets: assets)
                 },
-                pluginSuggestions: controller.deskPluginSuggestions,
+                pluginSuggestions: controller.pluginState.deskPluginSuggestions,
                 onExecutePluginSuggestion: { @MainActor suggestion in
                     controller.executePluginContextSuggestion(suggestion)
                 }
@@ -598,7 +603,7 @@ struct ShellHubView: View {
                 onWorkspaceModeChanged: { mode in
                     controller.setFlowWorkspaceMode(mode)
                 },
-                activePluginIDs: Set(controller.pluginSnapshots.filter(\.state.isActive).map(\.id)),
+                activePluginIDs: Set(controller.pluginState.pluginSnapshots.filter(\.state.isActive).map(\.id)),
                 localize: { key in controller.localizedPluginText(key) },
                 onCopyText: { text in
                     controller.writeSuppressedTextToPasteboard(text)
@@ -668,8 +673,8 @@ struct ShellHubView: View {
                 onTrimLastRecording: { range in
                     await controller.captureCoordinator.trimLastRecording(range: range)
                 },
-                requestedSelectionID: controller.requestedCaptureSelectionID,
-                onClearRequestedSelection: { controller.requestedCaptureSelectionID = nil },
+                requestedSelectionID: controller.appearanceState.requestedCaptureSelectionID,
+                onClearRequestedSelection: { controller.appearanceState.requestedCaptureSelectionID = nil },
                 onExtractText: { asset in
                     Task { @MainActor in
                         _ = await controller.captureCoordinator.extractText(from: asset)
@@ -729,14 +734,14 @@ struct ShellHubView: View {
                 searchQuery: toolboxSearchQuery,
                 bridge: controller.makeToolboxHostBridge(),
                 localize: { key in controller.localizedPluginText(key) },
-                pluginTools: controller.activeToolboxTools,
+                pluginTools: controller.pluginState.activeToolboxTools,
                 renderPluginTool: { @MainActor pluginID, toolID, values in
                     await controller.renderToolboxPluginTool(pluginID: pluginID, toolID: toolID, fieldValues: values)
                 },
                 onPluginToolAction: { @MainActor event in
                     await controller.handleToolboxPluginAction(event)
                 },
-                pluginSuggestions: controller.toolboxPluginSuggestions,
+                pluginSuggestions: controller.pluginState.toolboxPluginSuggestions,
                 onExecutePluginSuggestion: { @MainActor suggestion in
                     controller.executePluginContextSuggestion(suggestion)
                 }

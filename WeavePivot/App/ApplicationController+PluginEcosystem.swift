@@ -21,7 +21,7 @@ extension ApplicationController {
 
     /// Resolves a localization key using the plugin's isolated `PluginLocalizer` table first, falling back to host strings.
     func localizedPluginText(_ key: String, pluginID: String? = nil) -> String {
-        let langCode: String = switch state.language {
+        let langCode: String = switch appearanceState.language {
         case .zhHans: "zh-Hans"
         case .en: "en"
         case .system:
@@ -251,8 +251,7 @@ extension ApplicationController {
     // MARK: - Desk, Toolbox, Weft, Search, MenuBar & Declarative Hub Dispatch
 
     func deskContextActions(for asset: WeaveAsset) -> [(pluginID: String, descriptor: DeskContextActionDescriptor)] {
-        let type = asset.kind.primaryUTType
-        return activeDeskContextCache.filter { $0.descriptor.supports(type) }
+        pluginState.deskContextActions(for: asset)
     }
 
     func executeDeskPluginContextAction(pluginID: String, actionID: String, assets: [WeaveAsset]) {
@@ -274,7 +273,7 @@ extension ApplicationController {
     }
 
     func pluginTransforms(for asset: WeaveAsset) -> [PluginAssetTransformDescriptor] {
-        activeAssetTransformCache.filter { $0.matches(kind: asset.kind) }
+        pluginState.pluginTransforms(for: asset)
     }
 
     func applyPluginTransform(pluginID: String, transformID: String, asset: WeaveAsset) async -> String? {
@@ -378,14 +377,11 @@ extension ApplicationController {
     // MARK: - Plugin menu bar pins
 
     func canPinPluginToMenuBar(_ pluginID: String) -> Bool {
-        guard !isSafeModeActive, isPluginEnabled(pluginID), !uninstallingPluginIDs.contains(pluginID) else { return false }
-        return pluginSnapshots.contains {
-            $0.id == pluginID && $0.supportsMenuBarPin && !$0.state.isQuarantined
-        }
+        pluginState.canPinPluginToMenuBar(pluginID)
     }
 
     func isPluginPinnedToMenuBar(_ pluginID: String) -> Bool {
-        pinnedMenuBarPluginIDs.contains(pluginID)
+        pluginState.isPluginPinnedToMenuBar(pluginID)
     }
 
     @discardableResult
@@ -919,20 +915,6 @@ extension ApplicationController {
     }
 
     func pluginSettingsDescriptor(for snapshot: PluginSnapshot) -> PluginSettingsDescriptor? {
-        let pluginID = snapshot.id
-        guard isPluginEnabled(pluginID) else { return nil }
-        guard snapshot.state != .disabled, !snapshot.state.isQuarantined,
-              !isSafeModeActive || !snapshot.manifest.canDisable else { return nil }
-        if let descriptor = snapshot.settingsDescriptor, descriptor.pluginID == pluginID { return descriptor }
-        guard snapshot.supportsMenuBarPin
-                || isPluginPinnedToMenuBar(pluginID)
-                || snapshot.manifest.declaresNetworkCapability else { return nil }
-        return PluginSettingsDescriptor(
-            pluginID: pluginID,
-            titleKey: snapshot.manifest.displayNameKey,
-            iconName: snapshot.manifest.iconName ?? "plugins",
-            order: 90,
-            presentation: .declarative(PluginSettingsSchema(sections: []))
-        )
+        pluginState.pluginSettingsDescriptor(for: snapshot)
     }
 }

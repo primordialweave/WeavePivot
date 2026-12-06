@@ -15,11 +15,12 @@ struct PrivacyPermissionsSettingsView: View {
     @State private var capabilityAuditExpanded = false
 
     private var auditEntries: [OSPermissionAuditEntry] {
-        if !controller.permissionAuditEntries.isEmpty {
-            return controller.permissionAuditEntries
+        let pluginState = controller.pluginState
+        if !pluginState.permissionAuditEntries.isEmpty {
+            return pluginState.permissionAuditEntries
         }
         var fallback: [OSPermissionAuditEntry] = []
-        if controller.isPluginEnabled(BuiltInPluginID.clipboard) {
+        if pluginState.isPluginEnabled(BuiltInPluginID.clipboard) {
             fallback.append(OSPermissionAuditEntry(
                 permission: .pasteboardRead,
                 requesters: [
@@ -45,7 +46,7 @@ struct PrivacyPermissionsSettingsView: View {
                 ]
             ))
         }
-        if controller.isPluginEnabled(BuiltInPluginID.capture) {
+        if pluginState.isPluginEnabled(BuiltInPluginID.capture) {
             fallback.append(OSPermissionAuditEntry(
                 permission: .screenRecording,
                 requesters: [
@@ -97,7 +98,7 @@ struct PrivacyPermissionsSettingsView: View {
                     .labelsHidden()
                 }
 
-                if controller.isPluginEnabled(BuiltInPluginID.clipboard) {
+                if controller.pluginState.isPluginEnabled(BuiltInPluginID.clipboard) {
                     JadeDivider(opacity: 0.22)
                     HStack(spacing: 10) {
                         JadeIcon(name: .clipboard, size: 18, style: .duoJade, useSemanticMaterial: true)
@@ -122,14 +123,14 @@ struct PrivacyPermissionsSettingsView: View {
                     }
                 }
 
-                if !controller.activeClipboardPolicies.isEmpty {
+                if !controller.pluginState.activeClipboardPolicies.isEmpty {
                     JadeDivider(opacity: 0.22)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(controller.text("settings.privacy.pluginPolicyContributors"))
                             .font(JadeTypography.captionMedium)
                             .foregroundStyle(JadePalette.secondaryInk)
                         HStack(spacing: 6) {
-                            ForEach(controller.activeClipboardPolicies) { policy in
+                            ForEach(controller.pluginState.activeClipboardPolicies) { policy in
                                 JadeTagPill(
                                     title: controller.localizedPluginText(policy.ruleSetTitleKey, pluginID: policy.pluginID),
                                     icon: .shield,
@@ -303,7 +304,7 @@ struct PrivacyPermissionsSettingsView: View {
     }
 
     private var capabilityAuditSection: some View {
-        let activePlugins = controller.pluginSnapshots.filter(\.state.isActive)
+        let activePlugins = controller.pluginState.pluginSnapshots.filter(\.state.isActive)
         return JadeFoundationDisclosure(
             title: controller.text("settings.privacy.capabilityAuditSection"),
             icon: .permissionKey,
@@ -386,12 +387,13 @@ struct PrivacyPermissionsSettingsView: View {
                     actionTitle: nil
                 )
             }
+            let autoPaste = controller.runtimeState.clipboardAutoPasteEnabled
             return PermissionStatusUI(
-                label: controller.text(controller.currentUserSettings.clipboardAutoPasteEnabled
+                label: controller.text(autoPaste
                     ? "settings.privacy.status.missing"
                     : "settings.privacy.status.onDemand"),
-                icon: controller.currentUserSettings.clipboardAutoPasteEnabled ? .warning : .info,
-                material: controller.currentUserSettings.clipboardAutoPasteEnabled ? .amberHoney : .celadonJade,
+                icon: autoPaste ? .warning : .info,
+                material: autoPaste ? .amberHoney : .celadonJade,
                 actionTitle: controller.text("settings.clipboard.grantAccessibility")
             )
         case .screenRecording:

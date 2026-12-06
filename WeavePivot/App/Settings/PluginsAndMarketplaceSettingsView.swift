@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 /// and reserved offline-first Discover Marketplace section (`ADR-016`, `ADR-022`).
 struct PluginsAndMarketplaceSettingsView: View {
     let controller: ApplicationController
+    let pluginState: PluginEcosystemState
+    let appearanceState: ShellAppearanceState
     let onOpenPluginSettings: (String) -> Void
 
     @State private var selectedSegment: Int = 0
@@ -19,15 +21,27 @@ struct PluginsAndMarketplaceSettingsView: View {
     @State private var newCustomProfileName: String = ""
     @State private var newCustomProfileIslandScenario: IslandScenarioPreset? = nil
 
+    init(
+        controller: ApplicationController,
+        pluginState: PluginEcosystemState? = nil,
+        appearanceState: ShellAppearanceState? = nil,
+        onOpenPluginSettings: @escaping (String) -> Void
+    ) {
+        self.controller = controller
+        self.pluginState = pluginState ?? controller.pluginState
+        self.appearanceState = appearanceState ?? controller.appearanceState
+        self.onOpenPluginSettings = onOpenPluginSettings
+    }
+
     var body: some View {
         SettingsPanelShell(
             icon: .plugins,
-            title: controller.text("settings.tab.plugins"),
+            title: appearanceState.text("settings.tab.plugins"),
             headerTrailing: {
                 JadeSegmentedControl(
                     titles: [
-                        controller.text("settings.plugins.segment.installed"),
-                        controller.text("settings.plugins.segment.marketplace")
+                        appearanceState.text("settings.plugins.segment.installed"),
+                        appearanceState.text("settings.plugins.segment.marketplace")
                     ],
                     selection: $selectedSegment,
                     style: .celadon,
@@ -47,34 +61,34 @@ struct PluginsAndMarketplaceSettingsView: View {
 
     private var installedPluginsView: some View {
         let profileTitle: String = {
-            if let customID = controller.activeCustomProfileID,
-               let custom = controller.customWorkspaceProfiles.first(where: { $0.id == customID }) {
+            if let customID = pluginState.activeCustomProfileID,
+               let custom = pluginState.customWorkspaceProfiles.first(where: { $0.id == customID }) {
                 return custom.name
             }
-            return controller.activeWorkspaceProfile.map { controller.text($0.localizationKey) }
-                ?? controller.text("profile.custom")
+            return pluginState.activeWorkspaceProfile.map { appearanceState.text($0.localizationKey) }
+                ?? appearanceState.text("profile.custom")
         }()
-        let profileOptions = WorkspaceProfile.allCases.map { controller.text($0.localizationKey) }
-            + controller.customWorkspaceProfiles.map(\.name)
+        let profileOptions = WorkspaceProfile.allCases.map { appearanceState.text($0.localizationKey) }
+            + pluginState.customWorkspaceProfiles.map(\.name)
         let snapshots = effectiveSnapshots
 
         return VStack(alignment: .leading, spacing: 14) {
-            if controller.isSafeModeActive {
+            if pluginState.isSafeModeActive {
                 JadeActionBanner(
                     tone: .warning,
-                    message: controller.text("safemode.banner.notice")
+                    message: appearanceState.text("safemode.banner.notice")
                 )
             }
 
             VStack(alignment: .leading, spacing: 10) {
                 SettingsDropdownRow(
-                    title: controller.text("settings.plugins.profilesSection"),
+                    title: appearanceState.text("settings.plugins.profilesSection"),
                     selection: Binding(
                         get: { profileTitle },
                         set: { title in
-                            if let match = WorkspaceProfile.allCases.first(where: { controller.text($0.localizationKey) == title }) {
+                            if let match = WorkspaceProfile.allCases.first(where: { appearanceState.text($0.localizationKey) == title }) {
                                 Task { await controller.applyWorkspaceProfile(match) }
-                            } else if let custom = controller.customWorkspaceProfiles.first(where: { $0.name == title }) {
+                            } else if let custom = pluginState.customWorkspaceProfiles.first(where: { $0.name == title }) {
                                 Task { await controller.applyCustomWorkspaceProfile(custom) }
                             }
                         }
@@ -84,33 +98,33 @@ struct PluginsAndMarketplaceSettingsView: View {
                 )
 
                 let activeLinkedScenario: IslandScenarioPreset? = {
-                    if let customID = controller.activeCustomProfileID,
-                       let custom = controller.customWorkspaceProfiles.first(where: { $0.id == customID }) {
+                    if let customID = pluginState.activeCustomProfileID,
+                       let custom = pluginState.customWorkspaceProfiles.first(where: { $0.id == customID }) {
                         return custom.islandScenario
                     }
-                    return controller.activeWorkspaceProfile?.linkedIslandScenario
+                    return pluginState.activeWorkspaceProfile?.linkedIslandScenario
                 }()
                 let activeHidesCapture: Bool = {
-                    if let customID = controller.activeCustomProfileID,
-                       let custom = controller.customWorkspaceProfiles.first(where: { $0.id == customID }) {
+                    if let customID = pluginState.activeCustomProfileID,
+                       let custom = pluginState.customWorkspaceProfiles.first(where: { $0.id == customID }) {
                         return custom.hidesIslandInScreenCapture == true
                     }
-                    return controller.activeWorkspaceProfile?.hidesIslandInScreenCapture == true
+                    return pluginState.activeWorkspaceProfile?.hidesIslandInScreenCapture == true
                 }()
 
                 if activeLinkedScenario != nil || activeHidesCapture {
                     HStack(spacing: 6) {
                         if let scenario = activeLinkedScenario {
                             JadeTagPill(
-                                title: "\(controller.text("settings.tab.island")) · \(islandScenarioLabel(scenario))",
+                                title: "\(appearanceState.text("settings.tab.island")) · \(islandScenarioLabel(scenario))",
                                 icon: .weaveIsland,
-                                material: controller.accentMaterial,
+                                material: appearanceState.accentMaterial,
                                 emphasis: .soft
                             )
                         }
                         if activeHidesCapture {
                             JadeTagPill(
-                                title: controller.text("settings.plugins.profile.captureStealthBadge"),
+                                title: appearanceState.text("settings.plugins.profile.captureStealthBadge"),
                                 icon: .mistVeil,
                                 material: .amberHoney,
                                 emphasis: .soft
@@ -122,14 +136,14 @@ struct PluginsAndMarketplaceSettingsView: View {
 
                 HStack(spacing: 8) {
                     JadeTextField(
-                        placeholder: controller.text("settings.plugins.customProfile.placeholder"),
+                        placeholder: appearanceState.text("settings.plugins.customProfile.placeholder"),
                         text: $newCustomProfileName,
                         height: 32
                     )
                     .frame(maxWidth: 190)
 
                     JadeDropdown(
-                        label: controller.text("settings.tab.island"),
+                        label: appearanceState.text("settings.tab.island"),
                         value: Binding(
                             get: { islandScenarioOptionLabel(newCustomProfileIslandScenario) },
                             set: { selected in
@@ -146,14 +160,14 @@ struct PluginsAndMarketplaceSettingsView: View {
                     )
 
                     JadePill(
-                        controller.text("settings.plugins.customProfile.save"),
+                        appearanceState.text("settings.plugins.customProfile.save"),
                         icon: .save,
                         emphasis: .soft,
                         height: 32,
                         horizontalPadding: 11
                     ) {
                         let stealthOverride: Bool? = newCustomProfileIslandScenario == .minimalFocus
-                            ? controller.currentUserSettings.island.hideInScreenCaptureAndSharing
+                            ? appearanceState.islandPreferences.hideInScreenCaptureAndSharing
                             : nil
                         if controller.saveCurrentAsCustomWorkspaceProfile(
                             name: newCustomProfileName,
@@ -166,10 +180,10 @@ struct PluginsAndMarketplaceSettingsView: View {
                     }
                     .disabled(newCustomProfileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                    if let activeCustomID = controller.activeCustomProfileID {
+                    if let activeCustomID = pluginState.activeCustomProfileID {
                         JadeIconButton(
                             icon: .trash,
-                            title: controller.text("settings.plugins.customProfile.delete"),
+                            title: appearanceState.text("settings.plugins.customProfile.delete"),
                             size: .small
                         ) {
                             controller.deleteCustomWorkspaceProfile(id: activeCustomID)
@@ -201,9 +215,9 @@ struct PluginsAndMarketplaceSettingsView: View {
     private func pluginRow(_ snapshot: PluginSnapshot) -> some View {
         let manifest = snapshot.manifest
         let icon = manifest.iconName.map { JadeIconName.resolve($0, fallback: .plugins) } ?? .plugins
-        let isEnabled = controller.isPluginEnabled(manifest.id) && !snapshot.state.isQuarantined
-        let hasSettings = controller.pluginSettingsDescriptor(for: snapshot) != nil
-        let isExternalInstalled = controller.installedExternalPlugins.contains { $0.pluginID == manifest.id }
+        let isEnabled = pluginState.isPluginEnabled(manifest.id) && !snapshot.state.isQuarantined
+        let hasSettings = pluginState.pluginSettingsDescriptor(for: snapshot) != nil
+        let isExternalInstalled = pluginState.isExternalPluginInstalled(manifest.id)
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
@@ -617,9 +631,9 @@ struct PluginsAndMarketplaceSettingsView: View {
 
             // Trusted Ed25519 Catalog Signing Keys (Offline)
             VStack(alignment: .leading, spacing: 10) {
-                JadeSectionHeader(controller.text("settings.plugins.catalog.trustedKeysSection"), showsRule: true)
+                JadeSectionHeader(appearanceState.text("settings.plugins.catalog.trustedKeysSection"), showsRule: true)
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(controller.trustedCatalogKeys) { key in
+                    ForEach(pluginState.trustedCatalogKeys) { key in
                         HStack(spacing: 8) {
                             JadeIcon(name: .permissionKey, size: 14, style: .duoJade, active: true)
                             Text(verbatim: key.id)
@@ -693,10 +707,10 @@ struct PluginsAndMarketplaceSettingsView: View {
             }
 
             // Verified Offline Signed Catalogs
-            if !controller.verifiedPluginCatalogs.isEmpty {
+            if !pluginState.verifiedPluginCatalogs.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    JadeSectionHeader(controller.text("settings.plugins.catalog.verifiedSection"), showsRule: true)
-                    ForEach(controller.verifiedPluginCatalogs) { catalog in
+                    JadeSectionHeader(appearanceState.text("settings.plugins.catalog.verifiedSection"), showsRule: true)
+                    ForEach(pluginState.verifiedPluginCatalogs) { catalog in
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 8) {
                                 JadeIcon(name: .shield, size: 16, style: .duoJade, active: true)
@@ -844,6 +858,9 @@ struct PluginsAndMarketplaceSettingsView: View {
     }
 
     private var effectiveSnapshots: [PluginSnapshot] {
-        controller.effectivePluginSnapshots
+        if !pluginState.pluginSnapshots.isEmpty {
+            return pluginState.pluginSnapshots
+        }
+        return controller.effectivePluginSnapshots
     }
 }

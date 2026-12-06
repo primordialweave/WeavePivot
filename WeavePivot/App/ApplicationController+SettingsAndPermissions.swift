@@ -9,8 +9,7 @@ import UniformTypeIdentifiers
 @MainActor
 extension ApplicationController {
     func isPluginEnabled(_ pluginID: String) -> Bool {
-        if pluginID == DeskPlugin.pluginID { return true }
-        return !disabledPluginIDs.contains(pluginID)
+        pluginState.isPluginEnabled(pluginID)
     }
 
     func setPluginEnabled(_ enabled: Bool, pluginID: String) async {
@@ -755,15 +754,8 @@ extension ApplicationController {
         menus.updateStatusIcon()
     }
 
-    static func detectSystemDarkMode() -> Bool {
-        if let style = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") {
-            return style.caseInsensitiveCompare("dark") == .orderedSame
-        }
-        if NSApp?.appearance == nil,
-           let match = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) {
-            return match == .darkAqua
-        }
-        return false
+    static func detectSystemDarkMode(defaults: UserDefaults? = nil) -> Bool {
+        ShellAppearanceState.detectSystemDarkMode(defaults: defaults)
     }
 
     func startObservingSystemTheme() {

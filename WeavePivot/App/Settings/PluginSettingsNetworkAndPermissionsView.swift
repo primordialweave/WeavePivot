@@ -254,7 +254,7 @@ struct PluginNetworkAccessSection: View {
             .jadeSurface(.card, radius: 16)
         }
         .accessibilityIdentifier("settings.plugin.network.section")
-        .task(id: "\(pluginID).\(controller.pluginNetworkRevision)") {
+        .task(id: "\(pluginID).\(controller.pluginState.pluginNetworkRevision)") {
             auditEntries = await controller.pluginNetworkAuditEntries(for: pluginID)
         }
     }

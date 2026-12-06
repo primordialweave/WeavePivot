@@ -25,19 +25,25 @@ struct ApplicationStorageConfiguration {
     var initialClipboardPersistenceOverride: Bool?
     var openHooks: SQLiteAssetRepository.OpenHooks?
     var pasteboard: NSPasteboard?
+    var settingsStore: SettingsStore?
+    var pluginSettingsStore: PluginSettingsStore?
 
     init(
         persistentURLs: (database: URL, blobs: URL)? = nil,
         enablePersistentBootstrapInAutomatedMode: Bool = false,
         initialClipboardPersistenceOverride: Bool? = nil,
         openHooks: SQLiteAssetRepository.OpenHooks? = nil,
-        pasteboard: NSPasteboard? = nil
+        pasteboard: NSPasteboard? = nil,
+        settingsStore: SettingsStore? = nil,
+        pluginSettingsStore: PluginSettingsStore? = nil
     ) {
         self.persistentURLs = persistentURLs
         self.enablePersistentBootstrapInAutomatedMode = enablePersistentBootstrapInAutomatedMode
         self.initialClipboardPersistenceOverride = initialClipboardPersistenceOverride
         self.openHooks = openHooks
         self.pasteboard = pasteboard
+        self.settingsStore = settingsStore
+        self.pluginSettingsStore = pluginSettingsStore
     }
 }
 
@@ -45,54 +51,195 @@ struct ApplicationStorageConfiguration {
 @MainActor
 @Observable
 final class ApplicationController: NSObject {
-    /// The only property the SwiftUI shell views observe for shell lifecycle & language.
-    var state = ShellState()
-    var disabledPluginIDs: Set<String> = []
-    var pluginSnapshots: [PluginSnapshot] = []
-    var activePluginSettingsDescriptors: [PluginSettingsDescriptor] = []
-    var permissionAuditEntries: [OSPermissionAuditEntry] = []
-    var currentUserSettings: UserSettings = .defaults
-    var pluginSettingsRevision: UInt64 = 0
-    var pluginNetworkRevision: UInt64 = 0
-    var pluginSecretRevision: UInt64 = 0
-    var developerModeEnabled: Bool = false
-    var systemIsDark: Bool = false
-    var activeWorkspaceProfile: WorkspaceProfile?
-    var isSafeModeActive: Bool = false
-    var customWorkspaceProfiles: [CustomWorkspaceProfile] = []
-    var activeCustomProfileID: UUID?
-    var installedExternalPlugins: [InstalledExternalPluginRecord] = []
-    var verifiedPluginCatalogs: [VerifiedPluginCatalog] = []
-    var trustedCatalogKeys: [PluginCatalogTrustedKey] = []
-    var activeDeclarativeHubTabs: [(pluginID: String, descriptor: HubSidebarDescriptor)] = []
-    var activeToolboxTools: [PluginToolboxToolDescriptor] = []
-    var activeMenuBarItems: [PluginMenuBarItemDescriptor] = []
-    var pinnedMenuBarPluginIDs: Set<String> = []
-    var pinnedPluginMenus: [PinnedPluginMenu] = []
-    var uninstallingPluginIDs: Set<String> = []
+    @ObservationIgnored let appearanceState = ShellAppearanceState()
+    @ObservationIgnored let pluginState = PluginEcosystemState()
+    @ObservationIgnored let runtimeState = ShellRuntimeState()
+
+    /// Core shell lifecycle state; language updates mirror onto `appearanceState`.
+    var state = ShellState() {
+        didSet {
+            appearanceState.syncLanguage(state.language)
+        }
+    }
+    var currentUserSettings: UserSettings = .defaults {
+        didSet {
+            appearanceState.sync(from: currentUserSettings)
+            runtimeState.sync(from: currentUserSettings)
+        }
+    }
+    var flowWorkspaceMode: FlowWorkspaceMode = .studio
+
+    // MARK: - Domain-Sliced Forwarding Accessors (`Stage 3 Wave 1B`)
+
+    var disabledPluginIDs: Set<String> {
+        get { pluginState.disabledPluginIDs }
+        set { pluginState.disabledPluginIDs = newValue }
+    }
+    var pluginSnapshots: [PluginSnapshot] {
+        get { pluginState.pluginSnapshots }
+        set { pluginState.pluginSnapshots = newValue }
+    }
+    var activePluginSettingsDescriptors: [PluginSettingsDescriptor] {
+        get { pluginState.activePluginSettingsDescriptors }
+        set { pluginState.activePluginSettingsDescriptors = newValue }
+    }
+    var permissionAuditEntries: [OSPermissionAuditEntry] {
+        get { pluginState.permissionAuditEntries }
+        set { pluginState.permissionAuditEntries = newValue }
+    }
+    var pluginSettingsRevision: UInt64 {
+        get { pluginState.pluginSettingsRevision }
+        set { pluginState.pluginSettingsRevision = newValue }
+    }
+    var pluginNetworkRevision: UInt64 {
+        get { pluginState.pluginNetworkRevision }
+        set { pluginState.pluginNetworkRevision = newValue }
+    }
+    var pluginSecretRevision: UInt64 {
+        get { pluginState.pluginSecretRevision }
+        set { pluginState.pluginSecretRevision = newValue }
+    }
+    var activeWorkspaceProfile: WorkspaceProfile? {
+        get { pluginState.activeWorkspaceProfile }
+        set { pluginState.activeWorkspaceProfile = newValue }
+    }
+    var isSafeModeActive: Bool {
+        get { pluginState.isSafeModeActive }
+        set { pluginState.isSafeModeActive = newValue }
+    }
+    var customWorkspaceProfiles: [CustomWorkspaceProfile] {
+        get { pluginState.customWorkspaceProfiles }
+        set { pluginState.customWorkspaceProfiles = newValue }
+    }
+    var activeCustomProfileID: UUID? {
+        get { pluginState.activeCustomProfileID }
+        set { pluginState.activeCustomProfileID = newValue }
+    }
+    var installedExternalPlugins: [InstalledExternalPluginRecord] {
+        get { pluginState.installedExternalPlugins }
+        set { pluginState.installedExternalPlugins = newValue }
+    }
+    var verifiedPluginCatalogs: [VerifiedPluginCatalog] {
+        get { pluginState.verifiedPluginCatalogs }
+        set { pluginState.verifiedPluginCatalogs = newValue }
+    }
+    var trustedCatalogKeys: [PluginCatalogTrustedKey] {
+        get { pluginState.trustedCatalogKeys }
+        set { pluginState.trustedCatalogKeys = newValue }
+    }
+    var activeDeclarativeHubTabs: [(pluginID: String, descriptor: HubSidebarDescriptor)] {
+        get { pluginState.activeDeclarativeHubTabs }
+        set { pluginState.activeDeclarativeHubTabs = newValue }
+    }
+    var activeToolboxTools: [PluginToolboxToolDescriptor] {
+        get { pluginState.activeToolboxTools }
+        set { pluginState.activeToolboxTools = newValue }
+    }
+    var activeMenuBarItems: [PluginMenuBarItemDescriptor] {
+        get { pluginState.activeMenuBarItems }
+        set { pluginState.activeMenuBarItems = newValue }
+    }
+    var pinnedMenuBarPluginIDs: Set<String> {
+        get { pluginState.pinnedMenuBarPluginIDs }
+        set { pluginState.pinnedMenuBarPluginIDs = newValue }
+    }
+    var pinnedPluginMenus: [PinnedPluginMenu] {
+        get { pluginState.pinnedPluginMenus }
+        set { pluginState.pinnedPluginMenus = newValue }
+    }
+    var uninstallingPluginIDs: Set<String> {
+        get { pluginState.uninstallingPluginIDs }
+        set { pluginState.uninstallingPluginIDs = newValue }
+    }
+    var activeClipboardPolicies: [PluginClipboardPolicyContribution] {
+        get { pluginState.activeClipboardPolicies }
+        set { pluginState.activeClipboardPolicies = newValue }
+    }
+    var deskPluginSuggestions: [PluginContextSuggestion] {
+        get { pluginState.deskPluginSuggestions }
+        set { pluginState.deskPluginSuggestions = newValue }
+    }
+    var toolboxPluginSuggestions: [PluginContextSuggestion] {
+        get { pluginState.toolboxPluginSuggestions }
+        set { pluginState.toolboxPluginSuggestions = newValue }
+    }
+    var workspacePluginSearchResults: [PluginSearchResult] {
+        get { pluginState.workspacePluginSearchResults }
+        set { pluginState.workspacePluginSearchResults = newValue }
+    }
+    var activeDeskContextCache: [(pluginID: String, descriptor: DeskContextActionDescriptor)] {
+        get { pluginState.activeDeskContextCache }
+        set { pluginState.activeDeskContextCache = newValue }
+    }
+    var activeAssetTransformCache: [PluginAssetTransformDescriptor] {
+        get { pluginState.activeAssetTransformCache }
+        set { pluginState.activeAssetTransformCache = newValue }
+    }
+
+    var systemIsDark: Bool {
+        get { appearanceState.systemIsDark }
+        set { appearanceState.systemIsDark = newValue }
+    }
+    var accentMaterial: JadeMaterial {
+        get { appearanceState.accentMaterial }
+        set { appearanceState.accentMaterial = newValue }
+    }
+    var selectedHubTab: ShellHubSidebarTab {
+        get { appearanceState.selectedHubTab }
+        set { appearanceState.selectedHubTab = newValue }
+    }
+    var selectedDynamicPluginTabID: String? {
+        get { appearanceState.selectedDynamicPluginTabID }
+        set { appearanceState.selectedDynamicPluginTabID = newValue }
+    }
+    var requestedCaptureSelectionID: UUID? {
+        get { appearanceState.requestedCaptureSelectionID }
+        set { appearanceState.requestedCaptureSelectionID = newValue }
+    }
+    var requestedSettingsDestination: SettingsDestination? {
+        get { appearanceState.requestedSettingsDestination }
+        set { appearanceState.requestedSettingsDestination = newValue }
+    }
+
+    var developerModeEnabled: Bool {
+        get { runtimeState.developerModeEnabled }
+        set { runtimeState.developerModeEnabled = newValue }
+    }
+    var isStorageDegraded: Bool {
+        get { runtimeState.isStorageDegraded }
+        set { runtimeState.isStorageDegraded = newValue }
+    }
+    var storageDegradedReason: String? {
+        get { runtimeState.storageDegradedReason }
+        set { runtimeState.storageDegradedReason = newValue }
+    }
+    var launchAtLoginState: LaunchAtLoginState {
+        get { runtimeState.launchAtLoginState }
+        set { runtimeState.launchAtLoginState = newValue }
+    }
+    var managedStorageBytes: Int64 {
+        get { runtimeState.managedStorageBytes }
+        set { runtimeState.managedStorageBytes = newValue }
+    }
+    private(set) var isCopyingDiagnostics: Bool {
+        get { runtimeState.isCopyingDiagnostics }
+        set { runtimeState.isCopyingDiagnostics = newValue }
+    }
+
     @ObservationIgnored var pinnedMenuRefreshGeneration: UInt64 = 0
     @ObservationIgnored var pluginEcosystemConfiguration: Task<Void, Never>?
-    var activeClipboardPolicies: [PluginClipboardPolicyContribution] = []
-    var deskPluginSuggestions: [PluginContextSuggestion] = []
-    var toolboxPluginSuggestions: [PluginContextSuggestion] = []
-    var workspacePluginSearchResults: [PluginSearchResult] = []
     @ObservationIgnored var workspacePluginSearchQuery = ""
     @ObservationIgnored var workspacePluginSearchGeneration: UInt64 = 0
-    var activeDeskContextCache: [(pluginID: String, descriptor: DeskContextActionDescriptor)] = []
-    var activeAssetTransformCache: [PluginAssetTransformDescriptor] = []
-    var selectedDynamicPluginTabID: String?
 
     var appearancePreferences: AppearancePreferences {
-        currentUserSettings.appearance
+        appearanceState.appearancePreferences
     }
 
     var resolvedColorScheme: ColorScheme {
-        appearancePreferences.themeMode.resolvedColorScheme(
-            systemScheme: systemIsDark ? .dark : .light
-        )
+        appearanceState.resolvedColorScheme
     }
 
-    static let developerModeDefaultsKey = "WeavePivot.DeveloperMode"
+    static let developerModeDefaultsKey = SettingsStore.legacyDeveloperModeDefaultsKey
 
     var showsDesignSystemSettings: Bool {
         #if DEBUG || WEAVE_DEV_UI
@@ -103,31 +250,12 @@ final class ApplicationController: NSObject {
     }
 
     func toggleDeveloperMode() {
-        guard !automated else { return }
-        developerModeEnabled.toggle()
-        UserDefaults.standard.set(developerModeEnabled, forKey: Self.developerModeDefaultsKey)
+        guard !automated || storageConfiguration?.settingsStore != nil else { return }
+        let next = !runtimeState.developerModeEnabled
+        runtimeState.developerModeEnabled = next
+        _ = try? settingsStore.setDeveloperModeEnabled(next)
     }
-    var accentMaterial: JadeMaterial = .imperialEmerald
-    var isStorageDegraded = false
-    var storageDegradedReason: String?
-    var selectedHubTab: ShellHubSidebarTab = .desk {
-        didSet {
-            guard selectedHubTab != oldValue, selectedHubTab != .settings else { return }
-            let raw = selectedHubTab.rawValue
-            if settingsStore.current.lastActiveHubTabRawValue != raw {
-                _ = try? settingsStore.update { prefs in
-                    prefs.lastActiveHubTabRawValue = raw
-                }
-            }
-        }
-    }
-    var launchAtLoginState: LaunchAtLoginState = .disabled
-    var managedStorageBytes: Int64 = 0
-    var requestedCaptureSelectionID: UUID?
-    var requestedSettingsDestination: SettingsDestination?
-    var flowWorkspaceMode: FlowWorkspaceMode = .studio
     let appBuildInfo: AppBuildInfo
-    private(set) var isCopyingDiagnostics = false
     let automated: Bool
     let storageConfiguration: ApplicationStorageConfiguration?
 
@@ -183,12 +311,22 @@ final class ApplicationController: NSObject {
     @ObservationIgnored lazy var thumbnailService = ThumbnailService(
         mode: automated ? .memoryOnly : .persistent(cacheDirectory: ThumbnailService.defaultCacheDirectory())
     )
-    @ObservationIgnored lazy var settingsStore = SettingsStore(
-        mode: automated ? .ephemeral : .persistent(fileURL: SettingsStore.defaultFileURL())
-    )
-    @ObservationIgnored lazy var pluginSettingsStore = PluginSettingsStore(
-        mode: automated ? .ephemeral : .persistent(directoryURL: PluginSettingsStore.defaultDirectoryURL())
-    )
+    @ObservationIgnored lazy var settingsStore: SettingsStore = {
+        if let injected = storageConfiguration?.settingsStore {
+            return injected
+        }
+        return automated
+            ? SettingsStore(mode: .ephemeral)
+            : SettingsStore.makeProductionPersistent()
+    }()
+    @ObservationIgnored lazy var pluginSettingsStore: PluginSettingsStore = {
+        if let injected = storageConfiguration?.pluginSettingsStore {
+            return injected
+        }
+        return automated
+            ? PluginSettingsStore(mode: .ephemeral)
+            : PluginSettingsStore.makeProductionPersistent()
+    }()
     @ObservationIgnored lazy var windows = ShellWindowController(controller: self)
     @ObservationIgnored lazy var menus = ShellMenuController(controller: self)
 
@@ -349,7 +487,8 @@ final class ApplicationController: NSObject {
     @ObservationIgnored lazy var archiveConvertStore = ArchiveConvertStore(
         repository: clipboardStore.deskRepository,
         taskEngine: taskEngine,
-        persistsFavorites: !automated
+        persistsFavorites: !automated || storageConfiguration?.pluginSettingsStore != nil,
+        pluginSettingsStore: pluginSettingsStore
     )
 
     func makeToolboxHostBridge() -> ToolboxHostBridge {
@@ -588,6 +727,15 @@ final class ApplicationController: NSObject {
         self.appBuildInfo = appBuildInfo
         self.storageConfiguration = storageConfiguration
         super.init()
+        appearanceState.onHubTabChanged = { [weak self] tab in
+            guard let self, tab != .settings else { return }
+            let raw = tab.rawValue
+            if self.settingsStore.current.lastActiveHubTabRawValue != raw {
+                _ = try? self.settingsStore.update { prefs in
+                    prefs.lastActiveHubTabRawValue = raw
+                }
+            }
+        }
     }
 
     isolated deinit {
@@ -626,7 +774,7 @@ final class ApplicationController: NSObject {
         }
     }
 
-    func text(_ key: String) -> String { ShellL10n.text(key, language: state.language) }
+    func text(_ key: String) -> String { appearanceState.text(key) }
 
     func presentClipboardOutcome(_ outcome: DirectPasteOutcome) {
         let failureKey = outcome.failureMessageKey
@@ -654,7 +802,9 @@ final class ApplicationController: NSObject {
 
     func launch(safeMode: Bool = false) {
         configurePluginEcosystem(safeMode: safeMode)
-        developerModeEnabled = automated ? false : UserDefaults.standard.bool(forKey: Self.developerModeDefaultsKey)
+        developerModeEnabled = (automated && storageConfiguration?.settingsStore == nil)
+            ? false
+            : settingsStore.current.developerModeEnabled
         disabledPluginIDs = settingsStore.current.disabledPluginIDs
         activeWorkspaceProfile = settingsStore.current.activeProfile
         accentMaterial = JadeMaterial(rawValue: settingsStore.current.accentMaterialRawValue) ?? .imperialEmerald

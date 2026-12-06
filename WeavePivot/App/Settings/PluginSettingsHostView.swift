@@ -10,7 +10,7 @@ struct PluginSettingsHostView: View {
     let onPluginDisabled: () -> Void
 
     private var snapshot: PluginSnapshot? {
-        controller.pluginSnapshots.first(where: { $0.id == pluginID })
+        controller.pluginState.pluginSnapshots.first(where: { $0.id == pluginID })
     }
 
     var body: some View {
@@ -118,7 +118,7 @@ struct PluginSettingsHostView: View {
             Spacer(minLength: 8)
             if snapshot?.manifest.canDisable ?? true {
                 Toggle(controller.localizedPluginText(descriptor.titleKey, pluginID: pluginID), isOn: Binding(
-                    get: { controller.isPluginEnabled(pluginID) },
+                    get: { controller.pluginState.isPluginEnabled(pluginID) },
                     set: { enabled in
                         Task {
                             await controller.setPluginEnabled(enabled, pluginID: pluginID)
@@ -141,10 +141,11 @@ struct PluginMenuBarPinRow: View {
     @State private var isSaving = false
 
     var body: some View {
+        let pluginState = controller.pluginState
         let title = controller.text("settings.plugins.pinToMenuBar")
-        let isPinned = controller.isPluginPinnedToMenuBar(pluginID)
-        let canPin = controller.canPinPluginToMenuBar(pluginID)
-        let supportsPinning = controller.pluginSnapshots.contains {
+        let isPinned = pluginState.isPluginPinnedToMenuBar(pluginID)
+        let canPin = pluginState.canPinPluginToMenuBar(pluginID)
+        let supportsPinning = pluginState.pluginSnapshots.contains {
             $0.id == pluginID && $0.supportsMenuBarPin
         }
 
@@ -153,7 +154,7 @@ struct PluginMenuBarPinRow: View {
                 SettingsToggleCardRow(
                     title: title,
                     isOn: Binding(
-                        get: { controller.isPluginPinnedToMenuBar(pluginID) },
+                        get: { pluginState.isPluginPinnedToMenuBar(pluginID) },
                         set: { pinned in
                             guard !isSaving else { return }
                             isSaving = true
@@ -458,7 +459,7 @@ struct SettingsSecretFieldRow: View {
             }
         }
         .accessibilityIdentifier("settings.plugin.secret.\(field.id)")
-        .task(id: "\(pluginID).\(field.id).\(controller.pluginSecretRevision)") {
+        .task(id: "\(pluginID).\(field.id).\(controller.pluginState.pluginSecretRevision)") {
             hasStoredSecret = await controller.hasPluginSecret(forKey: field.id, pluginID: pluginID)
         }
     }

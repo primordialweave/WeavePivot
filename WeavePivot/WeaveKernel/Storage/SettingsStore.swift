@@ -84,6 +84,8 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
     public var islandPreferencesBeforeProfileOverride: IslandPreferences?
     /// Last primary Hub module selected by the user (`ADR-027`, supports `GeneralDefaultHubTab.rememberLast`).
     public var lastActiveHubTabRawValue: String
+    /// Developer mode toggle for exposing Design System inspection surfaces (`Stage 3 Wave 1B`).
+    public var developerModeEnabled: Bool
 
     enum CodingKeys: String, CodingKey {
         case languageRawValue
@@ -105,6 +107,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         case flowWorkspaceModeRawValue
         case islandPreferencesBeforeProfileOverride
         case lastActiveHubTabRawValue
+        case developerModeEnabled
     }
 
     public init(
@@ -126,7 +129,8 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         deskSortReversed: Bool = false,
         flowWorkspaceModeRawValue: String = "studio",
         islandPreferencesBeforeProfileOverride: IslandPreferences? = nil,
-        lastActiveHubTabRawValue: String = "desk"
+        lastActiveHubTabRawValue: String = "desk",
+        developerModeEnabled: Bool = false
     ) {
         self.languageRawValue = language.rawValue
         self.userSettings = Self.clamped(userSettings)
@@ -157,6 +161,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         self.flowWorkspaceModeRawValue = Self.normalizedFlowWorkspaceModeRawValue(flowWorkspaceModeRawValue)
         self.islandPreferencesBeforeProfileOverride = islandPreferencesBeforeProfileOverride?.sanitized()
         self.lastActiveHubTabRawValue = Self.normalizedHubTabRawValue(lastActiveHubTabRawValue)
+        self.developerModeEnabled = developerModeEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -200,6 +205,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         )?.sanitized()
         let rawLastTab = try container.decodeIfPresent(String.self, forKey: .lastActiveHubTabRawValue) ?? "desk"
         self.lastActiveHubTabRawValue = Self.normalizedHubTabRawValue(rawLastTab)
+        self.developerModeEnabled = try container.decodeIfPresent(Bool.self, forKey: .developerModeEnabled) ?? false
     }
 
     public mutating func setShortcutBinding(_ combination: KeyCombination?, forActionID actionID: String) {
@@ -363,6 +369,8 @@ public final class SettingsStore: @unchecked Sendable {
         case ephemeral
     }
 
+    public static let legacyDeveloperModeDefaultsKey = "WeavePivot.DeveloperMode"
+
     public let mode: Mode
     private let stateLock = NSRecursiveLock()
     private var _current: PersistedPreferences
@@ -378,12 +386,35 @@ public final class SettingsStore: @unchecked Sendable {
     public var recoveredCorruptBackupURL: URL? { _recoveredCorruptBackupURL }
     public var loadFailureDescription: String? { _loadFailureDescription }
 
-    public init(mode: Mode) {
+    public init(mode: Mode, legacyDefaults: UserDefaults? = nil) {
         self.mode = mode
-        let loaded = Self.load(mode: mode)
+        let loaded = Self.load(mode: mode, legacyDefaults: legacyDefaults)
         self._current = loaded.preferences
         self._recoveredCorruptBackupURL = loaded.corruptBackupURL
         self._loadFailureDescription = loaded.loadFailure
+    }
+
+    public static func makeProductionPersistent(
+        fileURL: URL = defaultFileURL(),
+        legacyDefaults: UserDefaults? = .standard
+    ) -> SettingsStore {
+        SettingsStore(mode: .persistent(fileURL: fileURL), legacyDefaults: legacyDefaults)
+    }
+
+    /// Reads macOS global `AppleInterfaceStyle` without scattering raw `UserDefaults.standard` calls.
+    /// Pass an isolated `UserDefaults` suite in tests for deterministic behavior.
+    public static func systemInterfaceStyle(defaults: UserDefaults? = nil) -> String? {
+        if let defaults {
+            return defaults.string(forKey: "AppleInterfaceStyle")
+        }
+        return UserDefaults().persistentDomain(forName: UserDefaults.globalDomain)?["AppleInterfaceStyle"] as? String
+    }
+
+    @discardableResult
+    public func setDeveloperModeEnabled(_ enabled: Bool) throws -> PersistedPreferences {
+        try update { prefs in
+            prefs.developerModeEnabled = enabled
+        }
     }
 
     public static func defaultFileURL() -> URL {
@@ -449,15 +480,43 @@ public final class SettingsStore: @unchecked Sendable {
         return _current
     }
 
-    private static func load(mode: Mode) -> (preferences: PersistedPreferences, corruptBackupURL: URL?, loadFailure: String?) {
+    private static func applyingLegacyDefaults(
+        to preferences: PersistedPreferences,
+        legacyDefaults: UserDefaults?,
+        hasExplicitDeveloperMode: Bool
+    ) -> PersistedPreferences {
+        guard !hasExplicitDeveloperMode,
+              let legacyDefaults,
+              legacyDefaults.object(forKey: Self.legacyDeveloperModeDefaultsKey) != nil else {
+            return preferences
+        }
+        var migrated = preferences
+        migrated.developerModeEnabled = legacyDefaults.bool(forKey: Self.legacyDeveloperModeDefaultsKey)
+        return migrated
+    }
+
+    private static func load(
+        mode: Mode,
+        legacyDefaults: UserDefaults?
+    ) -> (preferences: PersistedPreferences, corruptBackupURL: URL?, loadFailure: String?) {
         guard case .persistent(let fileURL) = mode else {
-            return (PersistedPreferences(), nil, nil)
+            let defaults = applyingLegacyDefaults(
+                to: PersistedPreferences(),
+                legacyDefaults: legacyDefaults,
+                hasExplicitDeveloperMode: false
+            )
+            return (defaults, nil, nil)
         }
         let data: Data
         do {
             data = try POSIXAtomicFileStore.readRegularFile(at: fileURL, maxBytes: 1_048_576)
         } catch POSIXAtomicFileStoreError.fileNotFound {
-            return (PersistedPreferences(), nil, nil)
+            let defaults = applyingLegacyDefaults(
+                to: PersistedPreferences(),
+                legacyDefaults: legacyDefaults,
+                hasExplicitDeveloperMode: false
+            )
+            return (defaults, nil, nil)
         } catch POSIXAtomicFileStoreError.symlinkOrNonRegularFile {
             return (PersistedPreferences(), nil, "settings path is not a regular file")
         } catch POSIXAtomicFileStoreError.fileTooLarge {
@@ -471,6 +530,13 @@ public final class SettingsStore: @unchecked Sendable {
         do {
             var decoded = try JSONDecoder().decode(PersistedPreferences.self, from: data)
             decoded.userSettings = PersistedPreferences.clamped(decoded.userSettings)
+            let rawObject = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let hasExplicitDevMode = rawObject?["developerModeEnabled"] != nil
+            decoded = applyingLegacyDefaults(
+                to: decoded,
+                legacyDefaults: legacyDefaults,
+                hasExplicitDeveloperMode: hasExplicitDevMode
+            )
             return (decoded, nil, nil)
         } catch {
             let backupURL = POSIXAtomicFileStore.preserveCorruptBackup(at: fileURL)
@@ -498,6 +564,7 @@ public final class PluginSettingsStore: @unchecked Sendable {
     }
 
     public let mode: Mode
+    private let legacyDefaults: UserDefaults?
     private let lock = NSLock()
     /// Serializes complete per-store read-modify-write operations, including the atomic file replacement.
     private let mutationLock = NSRecursiveLock()
@@ -505,8 +572,16 @@ public final class PluginSettingsStore: @unchecked Sendable {
     private var changeContinuations: [String: [UUID: AsyncStream<PluginSettingChange>.Continuation]] = [:]
     private var externalChangeHandler: (@Sendable (PluginSettingChange) -> Void)?
 
-    public init(mode: Mode) {
+    public init(mode: Mode, legacyDefaults: UserDefaults? = nil) {
         self.mode = mode
+        self.legacyDefaults = legacyDefaults
+    }
+
+    public static func makeProductionPersistent(
+        directoryURL: URL = defaultDirectoryURL(),
+        legacyDefaults: UserDefaults? = .standard
+    ) -> PluginSettingsStore {
+        PluginSettingsStore(mode: .persistent(directoryURL: directoryURL), legacyDefaults: legacyDefaults)
     }
 
     deinit {
@@ -582,6 +657,35 @@ public final class PluginSettingsStore: @unchecked Sendable {
 
     public func value(forKey key: String, pluginID: String) -> PluginSettingValue? {
         record(for: pluginID).values[key]
+    }
+
+    /// Reads a string-list plugin setting, transparently migrating from an optional legacy `UserDefaults`
+    /// key on first access only when the plugin setting key has never been stored in `PluginSettingsStore`.
+    public func stringList(
+        forKey key: String,
+        pluginID: String,
+        legacyDefaultsKey: String? = nil
+    ) -> [String]? {
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
+
+        if let stored = value(forKey: key, pluginID: pluginID)?.stringListValue {
+            return stored
+        }
+        guard let legacyDefaultsKey,
+              let legacy = legacyDefaults?.stringArray(forKey: legacyDefaultsKey) else {
+            return nil
+        }
+        _ = try? updateValue(.stringList(legacy), forKey: key, pluginID: pluginID, schemaVersion: 1)
+        return legacy
+    }
+
+    public func setStringList(
+        _ values: [String],
+        forKey key: String,
+        pluginID: String
+    ) throws {
+        try setValue(.stringList(values), forKey: key, pluginID: pluginID)
     }
 
     public func setValue(

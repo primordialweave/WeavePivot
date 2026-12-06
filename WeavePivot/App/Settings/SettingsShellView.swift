@@ -87,7 +87,7 @@ struct ShellSettingsView: View {
         if let initialDestination {
             _selectedDestination = State(initialValue: initialDestination)
         } else if startsOnClipboard {
-            let clipboardEnabled = controller.isPluginEnabled(BuiltInPluginID.clipboard)
+            let clipboardEnabled = controller.pluginState.isPluginEnabled(BuiltInPluginID.clipboard)
             _selectedDestination = State(
                 initialValue: clipboardEnabled ? .plugin(id: BuiltInPluginID.clipboard) : .plugins
             )
@@ -132,12 +132,13 @@ struct ShellSettingsView: View {
     }
 
     private var visiblePluginSettingsDescriptors: [PluginSettingsDescriptor] {
-        if controller.pluginSnapshots.isEmpty {
+        let snapshots = controller.pluginState.pluginSnapshots
+        if snapshots.isEmpty {
             return [BuiltInPluginID.desk, BuiltInPluginID.clipboard, BuiltInPluginID.capture, BuiltInPluginID.flow].compactMap {
                 controller.pluginSettingsDescriptor(for: $0)
             }
         }
-        return controller.pluginSnapshots.compactMap { controller.pluginSettingsDescriptor(for: $0) }
+        return snapshots.compactMap { controller.pluginState.pluginSettingsDescriptor(for: $0) }
             .sorted { lhs, rhs in
                 if lhs.order != rhs.order { return lhs.order < rhs.order }
                 return lhs.pluginID < rhs.pluginID
@@ -145,10 +146,12 @@ struct ShellSettingsView: View {
     }
 
     var body: some View {
-        let _ = controller.state.language
-        let accent = controller.accentMaterial
-        let appearance = controller.appearancePreferences
-        let resolvedScheme = controller.resolvedColorScheme
+        let appearanceState = controller.appearanceState
+        let runtimeState = controller.runtimeState
+        let _ = appearanceState.language
+        let accent = appearanceState.accentMaterial
+        let appearance = appearanceState.appearancePreferences
+        let resolvedScheme = appearanceState.resolvedColorScheme
 
         Group {
             if standaloneWindow {
@@ -156,7 +159,7 @@ struct ShellSettingsView: View {
                     JadeWallpaper()
                         .ignoresSafeArea()
                     VStack(spacing: 8) {
-                        if controller.isStorageDegraded {
+                        if runtimeState.isStorageDegraded {
                             storageDegradedBanner
                         }
                         settingsColumns
@@ -172,23 +175,23 @@ struct ShellSettingsView: View {
         .environment(\.jadeAccentMaterial, accent)
         .environment(\.jadeAppearance, appearance)
         .environment(\.jadeTypography, JadeTypographyScale(preferences: appearance))
-        .environment(\.jadeLanguage, controller.state.language)
+        .environment(\.jadeLanguage, appearanceState.language)
         .environment(\.colorScheme, resolvedScheme)
         .fontDesign(appearance.fontStyle.swiftUIDesign)
         .disabled(controller.automated)
         .task {
-            if controller.pluginSnapshots.isEmpty {
+            if controller.pluginState.pluginSnapshots.isEmpty {
                 await controller.refreshPluginRegistryState()
             }
-            if let requested = controller.requestedSettingsDestination {
+            if let requested = appearanceState.requestedSettingsDestination {
                 selectedDestination = requested
-                controller.requestedSettingsDestination = nil
+                appearanceState.requestedSettingsDestination = nil
             }
         }
-        .onChange(of: controller.requestedSettingsDestination) { _, requested in
+        .onChange(of: appearanceState.requestedSettingsDestination) { _, requested in
             if let requested {
                 selectedDestination = requested
-                controller.requestedSettingsDestination = nil
+                appearanceState.requestedSettingsDestination = nil
             }
         }
         .onChange(of: visiblePluginSettingsDescriptors.map(\.pluginID)) { _, activeIDs in
@@ -238,7 +241,10 @@ struct ShellSettingsView: View {
                 contentColumn
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if showsAppearancePreview {
-                    AppearancePreviewColumn(controller: controller)
+                    AppearancePreviewColumn(
+                        controller: controller,
+                        appearanceState: controller.appearanceState
+                    )
                         .frame(width: geometry.size.width * JadeLayout.trailingColumnRatio)
                         .transition(disableMotion ? .identity : .opacity.combined(with: .move(edge: .trailing)))
                 }
@@ -396,6 +402,7 @@ struct ShellSettingsView: View {
             ) {
                 AppearanceSettingsView(
                     controller: controller,
+                    appearanceState: controller.appearanceState,
                     onOpenIslandSettings: { selectedDestination = .island }
                 )
             }
@@ -409,6 +416,8 @@ struct ShellSettingsView: View {
         case .plugins:
             PluginsAndMarketplaceSettingsView(
                 controller: controller,
+                pluginState: controller.pluginState,
+                appearanceState: controller.appearanceState,
                 onOpenPluginSettings: { pluginID in
                     selectedDestination = .plugin(id: pluginID)
                 }

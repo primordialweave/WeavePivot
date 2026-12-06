@@ -18,8 +18,9 @@ struct IslandSettingsView: View {
     ]
 
     var body: some View {
-        let prefs = controller.currentUserSettings.island
-        let density = controller.appearancePreferences.density
+        let appearanceState = controller.appearanceState
+        let prefs = appearanceState.islandPreferences
+        let density = appearanceState.appearancePreferences.density
         let previewMode = controller.islandHost.livePreviewMode
 
         return VStack(alignment: .leading, spacing: density.sectionSpacing) {
@@ -79,9 +80,9 @@ struct IslandSettingsView: View {
 
                     if previewMode != .off {
                         JadeTagPill(
-                            title: controller.text("settings.island.preview.lockedBadge"),
+                            title: appearanceState.text("settings.island.preview.lockedBadge"),
                             icon: .weaveIsland,
-                            material: controller.accentMaterial,
+                            material: appearanceState.accentMaterial,
                             emphasis: .soft
                         )
                     }
@@ -91,7 +92,7 @@ struct IslandSettingsView: View {
             .jadeSurface(.card, radius: 16)
 
             // MARK: 2. Persona & Visual Geometry
-            JadeSectionHeader(controller.text("settings.island.persona.section"), showsRule: true)
+            JadeSectionHeader(appearanceState.text("settings.island.persona.section"), showsRule: true)
             VStack(alignment: .leading, spacing: density.rowSpacing + 2) {
                 HStack(spacing: 10) {
                     ForEach(IslandSurfaceStyle.allCases) { style in
@@ -99,10 +100,10 @@ struct IslandSettingsView: View {
                             style: style,
                             title: surfaceStyleLabel(style),
                             selected: prefs.surfaceStyle == style,
-                            accentMaterial: controller.accentMaterial,
+                            accentMaterial: appearanceState.accentMaterial,
                             rimPalette: prefs.rimPalette,
-                            translucency: controller.appearancePreferences.surfaceTranslucency,
-                            showsFiligree: controller.appearancePreferences.showsFiligree,
+                            translucency: appearanceState.appearancePreferences.surfaceTranslucency,
+                            showsFiligree: appearanceState.appearancePreferences.showsFiligree,
                             reduceMotion: reduceMotion,
                             reduceTransparency: reduceTransparency
                         ) {
@@ -587,7 +588,7 @@ struct IslandSettingsView: View {
                 Spacer(minLength: 8)
                 JadeTagPill(
                     title: capacityLabel,
-                    material: hubSolution.overflowWidgetIDs.isEmpty ? controller.accentMaterial : .amberHoney,
+                    material: hubSolution.overflowWidgetIDs.isEmpty ? controller.appearanceState.accentMaterial : .amberHoney,
                     emphasis: .soft
                 )
             }

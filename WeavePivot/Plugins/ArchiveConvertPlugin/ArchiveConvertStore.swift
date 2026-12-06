@@ -124,6 +124,8 @@ public enum ToolboxOCRLanguagePreset: String, CaseIterable, Codable, Sendable, I
 @Observable
 public final class ArchiveConvertStore {
     static let favoritesDefaultsKey = "WeavePivot.Toolbox.FavoriteToolIDs"
+    static let favoritesSettingKey = "toolboxFavoriteToolIDs"
+    static let favoritesPluginID = BuiltInPluginID.archiveConvert
 
     // MARK: - Style B Navigation & Favorites (`TBX-P1-00`)
     public var activeTool: ToolboxToolID? = nil
@@ -292,6 +294,7 @@ public final class ArchiveConvertStore {
     @ObservationIgnored public let imageConverter: ImageConversionService
     @ObservationIgnored public var onAssetsProduced: @MainActor ([WeaveAsset]) -> Void
     @ObservationIgnored let persistsFavorites: Bool
+    @ObservationIgnored let pluginSettingsStore: PluginSettingsStore?
     @ObservationIgnored var taskStreamTask: Task<Void, Never>?
     @ObservationIgnored var inspectionTask: Task<Void, Never>?
     @ObservationIgnored var pdfLoadTask: Task<Void, Never>?
@@ -304,6 +307,7 @@ public final class ArchiveConvertStore {
         zipService: SafeZipArchiveService = SafeZipArchiveService(),
         imageConverter: ImageConversionService = ImageConversionService(),
         persistsFavorites: Bool = false,
+        pluginSettingsStore: PluginSettingsStore? = nil,
         onAssetsProduced: @escaping @MainActor ([WeaveAsset]) -> Void = { _ in }
     ) {
         self.repository = repository
@@ -311,9 +315,14 @@ public final class ArchiveConvertStore {
         self.zipService = zipService
         self.imageConverter = imageConverter
         self.persistsFavorites = persistsFavorites
+        self.pluginSettingsStore = pluginSettingsStore
         self.onAssetsProduced = onAssetsProduced
         if persistsFavorites,
-           let saved = UserDefaults.standard.stringArray(forKey: Self.favoritesDefaultsKey) {
+           let saved = pluginSettingsStore?.stringList(
+               forKey: Self.favoritesSettingKey,
+               pluginID: Self.favoritesPluginID,
+               legacyDefaultsKey: Self.favoritesDefaultsKey
+           ) {
             self.favoriteTools = Set(saved.compactMap(ToolboxToolID.init(rawValue:)))
         }
     }
@@ -377,7 +386,11 @@ public final class ArchiveConvertStore {
             favoriteTools.insert(tool)
         }
         if persistsFavorites {
-            UserDefaults.standard.set(favoriteTools.map(\.rawValue).sorted(), forKey: Self.favoritesDefaultsKey)
+            try? pluginSettingsStore?.setStringList(
+                favoriteTools.map(\.rawValue).sorted(),
+                forKey: Self.favoritesSettingKey,
+                pluginID: Self.favoritesPluginID
+            )
         }
     }
 

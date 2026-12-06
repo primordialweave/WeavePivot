@@ -14,24 +14,25 @@ struct GeneralSettingsView: View {
     private static let storageLimitOptionsBytes = UserSettings.allowedManagedBlobSoftLimitBytes
 
     var body: some View {
-        let currentSettings = controller.currentUserSettings
-        let general = currentSettings.general
-        let density = currentSettings.appearance.density
-        let softLimitBytes = Self.normalizedSoftLimit(currentSettings.clipboardManagedBlobSoftLimitBytes)
+        let appearanceState = controller.appearanceState
+        let runtimeState = controller.runtimeState
+        let general = runtimeState.generalPreferences
+        let density = appearanceState.appearancePreferences.density
+        let softLimitBytes = Self.normalizedSoftLimit(runtimeState.clipboardManagedBlobSoftLimitBytes)
 
         return VStack(alignment: .leading, spacing: density.sectionSpacing) {
             // MARK: 1. Language & Region
-            JadeSectionHeader(controller.text("settings.general.language.section"), showsRule: true)
+            JadeSectionHeader(appearanceState.text("settings.general.language.section"), showsRule: true)
             VStack(spacing: 12) {
                 SettingsDropdownRow(
-                    title: controller.text("settings.language"),
+                    title: appearanceState.text("settings.language"),
                     selection: Binding(
-                        get: { languageDisplayName(controller.state.language) },
+                        get: { languageDisplayName(appearanceState.language) },
                         set: { selected in
                             controller.apply(.chooseLanguage(languageFromDisplayName(selected)))
                         }
                     ),
-                    options: [controller.text("language.system"), "简体中文", "English"]
+                    options: [appearanceState.text("language.system"), "简体中文", "English"]
                 )
             }
             .padding(density.cardPadding)
@@ -83,16 +84,16 @@ struct GeneralSettingsView: View {
                 JadeDivider()
 
                 SettingsToggleCardRow(
-                    title: controller.text("settings.general.startup.launchAtLogin"),
+                    title: appearanceState.text("settings.general.startup.launchAtLogin"),
                     isOn: Binding(
-                        get: { controller.launchAtLoginState.isEffectivelyEnabled || general.launchAtLoginEnabled },
+                        get: { runtimeState.launchAtLoginState.isEffectivelyEnabled || general.launchAtLoginEnabled },
                         set: { enabled in
                             _ = controller.setLaunchAtLoginEnabled(enabled)
                         }
                     )
                 )
 
-                if controller.launchAtLoginState == .requiresApproval {
+                if runtimeState.launchAtLoginState == .requiresApproval {
                     HStack(spacing: 10) {
                         JadeTagPill(
                             title: controller.text("settings.general.launchAtLogin.requiresApproval"),
@@ -221,7 +222,7 @@ struct GeneralSettingsView: View {
                     controlMaxWidth: 280
                 )
 
-                storageUsageBar(usedBytes: controller.managedStorageBytes, limitBytes: softLimitBytes)
+                storageUsageBar(usedBytes: runtimeState.managedStorageBytes, limitBytes: softLimitBytes)
 
                 JadeDivider()
 
@@ -432,6 +433,7 @@ struct GeneralSettingsView: View {
 /// layout craft, typography, app & menu bar icons, and Weave Island / Golden Weft styling (`ADR-021`, `ADR-022`).
 struct AppearanceSettingsView: View {
     let controller: ApplicationController
+    let appearanceState: ShellAppearanceState
     var onOpenIslandSettings: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
@@ -439,15 +441,25 @@ struct AppearanceSettingsView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
+    init(
+        controller: ApplicationController,
+        appearanceState: ShellAppearanceState? = nil,
+        onOpenIslandSettings: (() -> Void)? = nil
+    ) {
+        self.controller = controller
+        self.appearanceState = appearanceState ?? controller.appearanceState
+        self.onOpenIslandSettings = onOpenIslandSettings
+    }
+
     var body: some View {
-        let currentSettings = controller.currentUserSettings
-        let appearance = currentSettings.appearance
+        let appearance = appearanceState.appearancePreferences
         let density = appearance.density
+        let accent = appearanceState.accentMaterial
         let hasActiveA11yOverrides = reduceMotion || reduceTransparency || colorSchemeContrast == .increased
 
         return VStack(alignment: .leading, spacing: density.sectionSpacing) {
             // MARK: 1. Theme & Atmosphere
-            JadeSectionHeader(controller.text("settings.appearance.themeSection"), showsRule: true)
+            JadeSectionHeader(appearanceState.text("settings.appearance.themeSection"), showsRule: true)
             VStack(alignment: .leading, spacing: density.rowSpacing + 2) {
                 HStack(spacing: 10) {
                     ForEach(AppearanceThemeMode.allCases) { mode in
@@ -455,7 +467,7 @@ struct AppearanceSettingsView: View {
                             mode: mode,
                             title: themeModeLabel(mode),
                             selected: appearance.themeMode == mode,
-                            accent: controller.accentMaterial,
+                            accent: accent,
                             backdrop: appearance.backdropStyle
                         ) {
                             controller.updateAppearance { $0.themeMode = mode }
@@ -467,21 +479,21 @@ struct AppearanceSettingsView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
-                        Text(controller.text("settings.appearance.accent"))
+                        Text(appearanceState.text("settings.appearance.accent"))
                             .font(JadeTypography.label)
                             .foregroundStyle(JadePalette.ink)
                         Spacer(minLength: 4)
                         JadeTagPill(
-                            title: controller.text("jade.material.\(controller.accentMaterial.rawValue)"),
-                            material: controller.accentMaterial
+                            title: appearanceState.text("jade.material.\(accent.rawValue)"),
+                            material: accent
                         )
                     }
                     HStack(spacing: 9) {
                         ForEach(JadeMaterial.accentChoices) { stone in
                             JadeColorSwatch(
                                 material: stone,
-                                selected: controller.accentMaterial == stone,
-                                tooltipLabel: controller.text("jade.material.\(stone.rawValue)")
+                                selected: accent == stone,
+                                tooltipLabel: appearanceState.text("jade.material.\(stone.rawValue)")
                             ) {
                                 controller.setAccentMaterial(stone)
                             }
@@ -714,9 +726,9 @@ struct AppearanceSettingsView: View {
                 }
 
                 SettingsToggleCardRow(
-                    title: controller.text("settings.weft.hoverReveal"),
+                    title: appearanceState.text("settings.weft.hoverReveal"),
                     isOn: Binding(
-                        get: { currentSettings.weftHoverEnabled },
+                        get: { appearanceState.weftHoverEnabled },
                         set: { enabled in
                             controller.updateIslandPreferences { $0.hoverAction = enabled ? .revealWeft : .peekIsland }
                         }
@@ -724,9 +736,9 @@ struct AppearanceSettingsView: View {
                 )
 
                 SettingsToggleCardRow(
-                    title: controller.text("settings.weft.hoverZoom"),
+                    title: appearanceState.text("settings.weft.hoverZoom"),
                     isOn: Binding(
-                        get: { currentSettings.weftHoverZoomEnabled },
+                        get: { appearanceState.weftHoverZoomEnabled },
                         set: { enabled in
                             var updated = controller.currentUserSettings
                             updated.weftHoverZoomEnabled = enabled
@@ -736,10 +748,10 @@ struct AppearanceSettingsView: View {
                 )
 
                 SettingsSegmentedRow(
-                    title: controller.text("settings.weft.size"),
+                    title: appearanceState.text("settings.weft.size"),
                     options: WeaveWeftSize.allCases.map(weftSizeDisplayName),
                     selection: Binding(
-                        get: { WeaveWeftSize.allCases.firstIndex(of: currentSettings.weftSize) ?? 1 },
+                        get: { WeaveWeftSize.allCases.firstIndex(of: appearanceState.weftSize) ?? 1 },
                         set: { idx in
                             guard WeaveWeftSize.allCases.indices.contains(idx) else { return }
                             var updated = controller.currentUserSettings
@@ -1158,17 +1170,25 @@ private struct AppIconStyleCard: View {
 /// typography, icon, menu bar, island, and Golden Weft preferences in real time.
 struct AppearancePreviewColumn: View {
     let controller: ApplicationController
+    let appearanceState: ShellAppearanceState
     @Environment(\.colorScheme) private var colorScheme
 
+    init(
+        controller: ApplicationController,
+        appearanceState: ShellAppearanceState? = nil
+    ) {
+        self.controller = controller
+        self.appearanceState = appearanceState ?? controller.appearanceState
+    }
+
     var body: some View {
-        let accent = controller.accentMaterial
-        let currentSettings = controller.currentUserSettings
-        let appearance = currentSettings.appearance
+        let accent = appearanceState.accentMaterial
+        let appearance = appearanceState.appearancePreferences
         let isDark = colorScheme == .dark
-        let goldRimActive = currentSettings.islandGoldRimStyle != .hidden
+        let goldRimActive = appearanceState.islandGoldRimStyle != .hidden
 
         return VStack(alignment: .leading, spacing: 12) {
-            JadeSectionHeader(controller.text("settings.appearance.preview"), showsRule: true)
+            JadeSectionHeader(appearanceState.text("settings.appearance.preview"), showsRule: true)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
@@ -1202,7 +1222,7 @@ struct AppearancePreviewColumn: View {
         .jadeSurface(.shell, radius: 21)
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(controller.text("settings.appearance.preview"))
+        .accessibilityLabel(appearanceState.text("settings.appearance.preview"))
     }
 
     private func windowAndIslandPreview(
@@ -1475,15 +1495,15 @@ struct AppearancePreviewColumn: View {
         appearance: AppearancePreferences
     ) -> some View {
         let themeName: String = switch appearance.themeMode {
-        case .celadonLight: controller.text("settings.appearance.theme.celadonLight")
-        case .obsidianDark: controller.text("settings.appearance.theme.obsidianDark")
-        case .system: controller.text("settings.appearance.theme.system")
+        case .celadonLight: appearanceState.text("settings.appearance.theme.celadonLight")
+        case .obsidianDark: appearanceState.text("settings.appearance.theme.obsidianDark")
+        case .system: appearanceState.text("settings.appearance.theme.system")
         }
         let backdropName: String = switch appearance.backdropStyle {
-        case .landscape: controller.text("settings.appearance.backdrop.landscape")
-        case .bamboo: controller.text("settings.appearance.backdrop.bamboo")
-        case .celadonGlaze: controller.text("settings.appearance.backdrop.glaze")
-        case .pureGradient: controller.text("settings.appearance.backdrop.gradient")
+        case .landscape: appearanceState.text("settings.appearance.backdrop.landscape")
+        case .bamboo: appearanceState.text("settings.appearance.backdrop.bamboo")
+        case .celadonGlaze: appearanceState.text("settings.appearance.backdrop.glaze")
+        case .pureGradient: appearanceState.text("settings.appearance.backdrop.gradient")
         }
 
         return VStack(alignment: .leading, spacing: appearance.density == .compact ? 6 : 8) {
@@ -1502,7 +1522,7 @@ struct AppearancePreviewColumn: View {
 
             HStack(spacing: 6) {
                 JadeTagPill(
-                    title: controller.text("jade.material.\(accent.rawValue)"),
+                    title: appearanceState.text("jade.material.\(accent.rawValue)"),
                     material: accent
                 )
                 .fixedSize(horizontal: true, vertical: false)
@@ -1526,7 +1546,7 @@ struct AppearancePreviewColumn: View {
         let menuImage = ShellMenuController.menuBarIconImage(
             style: appearance.menuBarIconStyle,
             statusDotColor: dotColor,
-            accessibilityDescription: controller.text("app.name")
+            accessibilityDescription: appearanceState.text("app.name")
         )
 
         return HStack(spacing: 10) {
@@ -1541,7 +1561,7 @@ struct AppearancePreviewColumn: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(controller.text("settings.appearance.preview.iconAndBar"))
+                Text(appearanceState.text("settings.appearance.preview.iconAndBar"))
                     .font(JadeTypography.captionMedium)
                     .foregroundStyle(JadePalette.ink)
                     .lineLimit(1)

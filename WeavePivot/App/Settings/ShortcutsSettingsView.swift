@@ -62,7 +62,7 @@ struct ShortcutsSettingsView: View {
                 }
             }
 
-            if !controller.disabledPluginIDs.isEmpty {
+            if !controller.pluginState.disabledPluginIDs.isEmpty {
                 HStack(spacing: 8) {
                     JadeTagPill(
                         title: controller.text("settings.shortcuts.disabledPluginsReleased"),
@@ -190,7 +190,7 @@ struct ShortcutsSettingsView: View {
         if ownerID == GlobalShortcutAction.kernelOwnerID {
             return controller.text("settings.shortcuts.group.kernel")
         }
-        if let snapshot = controller.pluginSnapshots.first(where: { $0.id == ownerID }) {
+        if let snapshot = controller.pluginState.pluginSnapshots.first(where: { $0.id == ownerID }) {
             return controller.localizedPluginText(snapshot.manifest.displayNameKey, pluginID: snapshot.id)
         }
         switch ownerID {
@@ -205,7 +205,7 @@ struct ShortcutsSettingsView: View {
 
     private func ownerIcon(for ownerID: String) -> JadeIconName {
         if ownerID == GlobalShortcutAction.kernelOwnerID { return .brand }
-        if let snapshot = controller.pluginSnapshots.first(where: { $0.id == ownerID }),
+        if let snapshot = controller.pluginState.pluginSnapshots.first(where: { $0.id == ownerID }),
            let iconName = snapshot.manifest.iconName {
             return JadeIconName.resolve(iconName, fallback: .plugins)
         }

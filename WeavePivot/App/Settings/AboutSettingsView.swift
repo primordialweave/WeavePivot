@@ -53,7 +53,7 @@ struct AboutSettingsView: View {
     // MARK: - 1. Brand & Edition Jade Plaque
 
     private func heroPlaque(cardPadding: CGFloat) -> some View {
-        let spec = controller.accentMaterial.resolvedSpec(for: colorScheme)
+        let spec = controller.appearanceState.accentMaterial.resolvedSpec(for: colorScheme)
         let showsAtmosphere = !reduceTransparency && colorSchemeContrast != .increased
 
         return ViewThatFits(in: .horizontal) {
@@ -100,12 +100,13 @@ struct AboutSettingsView: View {
     }
 
     private var brandIdentity: some View {
-        let spec = controller.accentMaterial.resolvedSpec(for: colorScheme)
+        let appearanceState = controller.appearanceState
+        let spec = appearanceState.accentMaterial.resolvedSpec(for: colorScheme)
 
         return HStack(alignment: .center, spacing: 18) {
             ZStack {
                 if let icon = JadeAppIconRenderer.image(
-                    for: controller.appearancePreferences.appIconStyle,
+                    for: appearanceState.appearancePreferences.appIconStyle,
                     isDark: colorScheme == .dark
                 ) {
                     Image(nsImage: icon)
@@ -189,7 +190,7 @@ struct AboutSettingsView: View {
     private func versionBadge(_ label: String) -> some View {
         let badge = HStack(spacing: 6) {
             Circle()
-                .fill(controller.accentMaterial.resolvedSpec(for: colorScheme).body)
+                .fill(controller.appearanceState.accentMaterial.resolvedSpec(for: colorScheme).body)
                 .frame(width: 6.5, height: 6.5)
                 .accessibilityHidden(true)
 
@@ -297,8 +298,8 @@ struct AboutSettingsView: View {
             specCell(
                 icon: .jadeMaterial,
                 label: controller.text("settings.appearance.accent"),
-                value: controller.text("jade.material.\(controller.accentMaterial.rawValue)"),
-                swatchColor: controller.accentMaterial.resolvedSpec(for: colorScheme).body
+                value: controller.text("jade.material.\(controller.appearanceState.accentMaterial.rawValue)"),
+                swatchColor: controller.appearanceState.accentMaterial.resolvedSpec(for: colorScheme).body
             )
 
             specCell(
@@ -374,7 +375,7 @@ struct AboutSettingsView: View {
             JadeBusyAction(
                 title: controller.text("settings.about.copyDiagnostics"),
                 icon: .copy,
-                isBusy: controller.isCopyingDiagnostics
+                isBusy: controller.runtimeState.isCopyingDiagnostics
             ) {
                 Task { await controller.copyRedactedDiagnostics() }
             }
@@ -420,7 +421,7 @@ struct AboutSettingsView: View {
     // MARK: - Derived Values
 
     private var wordmarkAssetName: String {
-        let usesChinese: Bool = switch controller.state.language {
+        let usesChinese: Bool = switch controller.appearanceState.language {
         case .en: false
         case .zhHans: true
         case .system: Bundle.main.preferredLocalizations.first?.hasPrefix("zh") ?? false
@@ -438,11 +439,12 @@ struct AboutSettingsView: View {
     }
 
     private var activePluginCount: Int {
-        let snapshots = controller.pluginSnapshots
+        let pluginState = controller.pluginState
+        let snapshots = pluginState.pluginSnapshots
         if snapshots.isEmpty {
-            return ApplicationController.builtInPluginIDs.filter { controller.isPluginEnabled($0) }.count
+            return ApplicationController.builtInPluginIDs.filter { pluginState.isPluginEnabled($0) }.count
         }
-        return snapshots.filter { controller.isPluginEnabled($0.id) }.count
+        return snapshots.filter { pluginState.isPluginEnabled($0.id) }.count
     }
 
     private var hostSystemSummary: String {
@@ -460,20 +462,21 @@ struct AboutSettingsView: View {
     }
 
     private var storageSummary: String {
+        let runtimeState = controller.runtimeState
         let modeText: String
-        if controller.isStorageDegraded {
+        if runtimeState.isStorageDegraded {
             modeText = controller.text("settings.about.spec.storageDegraded")
-        } else if controller.currentUserSettings.clipboardPersistenceEnabled {
+        } else if runtimeState.clipboardPersistenceEnabled {
             modeText = controller.text("settings.about.spec.storagePersistent")
         } else {
             modeText = controller.text("settings.about.spec.storageMemoryOnly")
         }
-        let usedText = WeaveAssetFormatting.formattedByteCount(controller.managedStorageBytes)
+        let usedText = WeaveAssetFormatting.formattedByteCount(runtimeState.managedStorageBytes)
         return "\(modeText) · \(usedText)"
     }
 
     private var presenceModeSummary: String {
-        switch controller.currentUserSettings.general.appPresenceMode {
+        switch controller.runtimeState.generalPreferences.appPresenceMode {
         case .islandAndMenuBar:
             controller.text("settings.general.startup.presenceMode.islandOnly")
         case .dockAndMenuBar:
@@ -482,7 +485,7 @@ struct AboutSettingsView: View {
     }
 
     private var securitySummary: String {
-        if controller.isSafeModeActive {
+        if controller.pluginState.isSafeModeActive {
             return controller.text("settings.about.spec.safeMode")
         }
         return controller.text("settings.about.spec.zeroTelemetry")
@@ -495,7 +498,7 @@ struct AboutSettingsView: View {
             guard versionTapCount == 5 else { return }
             versionTapCount = 0
             controller.toggleDeveloperMode()
-            let key = controller.developerModeEnabled
+            let key = controller.runtimeState.developerModeEnabled
                 ? "settings.about.devModeEnabled"
                 : "settings.about.devModeDisabled"
             JadeToastPresenter.shared.show(controller.text(key), tone: .info)

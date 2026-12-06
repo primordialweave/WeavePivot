@@ -287,7 +287,8 @@ struct AssetWindowContent: View {
 
     var body: some View {
         if let controller = controllerBox.value {
-            let _ = controller.state.language
+            let appearanceState = controller.appearanceState
+            let _ = appearanceState.language
             VStack(spacing: JadeSpacing.xs) {
                 titlebar
                 workspace(controller: controller)
@@ -298,10 +299,10 @@ struct AssetWindowContent: View {
             .ignoresSafeArea(.container, edges: .top)
             .background { JadeWallpaper().ignoresSafeArea() }
             .foregroundStyle(JadePalette.ink)
-            .environment(\.jadeAccentMaterial, controller.accentMaterial)
-            .environment(\.jadeAppearance, controller.appearancePreferences)
-            .environment(\.jadeLanguage, controller.state.language)
-            .environment(\.colorScheme, controller.resolvedColorScheme)
+            .environment(\.jadeAccentMaterial, appearanceState.accentMaterial)
+            .environment(\.jadeAppearance, appearanceState.appearancePreferences)
+            .environment(\.jadeLanguage, appearanceState.language)
+            .environment(\.colorScheme, appearanceState.resolvedColorScheme)
         }
     }
 
