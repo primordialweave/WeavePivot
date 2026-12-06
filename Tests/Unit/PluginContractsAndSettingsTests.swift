@@ -671,8 +671,11 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             options: [.dotMatchesLineSeparators]
         )
         let scalarOrUTF8SuffixRegex = try NSRegularExpression(pattern: #"\.(?:unicodeScalars|utf8)\s*$"#)
-        let trailingIdentRegex = try NSRegularExpression(pattern: #"([A-Za-z_][A-Za-z0-9_]*)\s*$"#)
-        let scalarOrUTF8TokenRegex = try NSRegularExpression(pattern: #"\.(?:unicodeScalars|utf8)\b"#)
+        let trailingIdentRegex = try NSRegularExpression(pattern: #"(?<!\.)\b([A-Za-z_][A-Za-z0-9_]*)\s*$"#)
+        let funcBoundaryRegex = try NSRegularExpression(pattern: #"\b(?:func|init|subscript)\b[^;{}\u0001]*$"#)
+        let ifWhileHeaderRegex = try NSRegularExpression(pattern: #"^\s*(?:if|while)\b"#)
+        let trailingElseWhereRegex = try NSRegularExpression(pattern: #"\s+\b(?:else|where)\b.*$"#)
+        let strictScalarViewRHSRegex = try NSRegularExpression(pattern: #"^(?:\s*:\s*[^=]+)?\s*=\s*.+?\.(?:unicodeScalars|utf8)\s*$"#)
         let asyncCanvasRegex = try NSRegularExpression(pattern: #"rendersAsynchronously\s*:\s*true"#)
         let timelineRegex = try NSRegularExpression(pattern: #"\bTimelineView\s*\("#)
         let timerRegex = try NSRegularExpression(pattern: #"\bTimer\.(?:scheduledTimer|publish)\b"#)
@@ -820,14 +823,77 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                   let idRange = Range(idMatch.range(at: 1), in: prefix) else {
                 return false
             }
-            let ident = NSRegularExpression.escapedPattern(for: String(prefix[idRange]))
-            guard let declRegex = try? NSRegularExpression(pattern: #"\b(?:let|var)\s+\#(ident)\b([^\n;]*)"#),
-                  let lastDecl = declRegex.matches(in: prefix, range: fullRange).last,
-                  let rhsRange = Range(lastDecl.range(at: 1), in: prefix) else {
+            if prefix[..<idRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(".") {
                 return false
             }
-            let rhs = String(prefix[rhsRange])
-            return scalarOrUTF8TokenRegex.firstMatch(in: rhs, range: NSRange(location: 0, length: (rhs as NSString).length)) != nil
+
+            var scopes: [(text: String, isFuncBoundary: Bool)] = [("", false)]
+            for ch in prefix {
+                if ch == "{" {
+                    let parentText = scopes[scopes.count - 1].text
+                    let nsParent = parentText as NSString
+                    let isFuncBoundary = funcBoundaryRegex.firstMatch(
+                        in: parentText,
+                        range: NSRange(location: 0, length: nsParent.length)
+                    ) != nil
+                    let lastSepIndex: String.Index? = [
+                        parentText.lastIndex(of: "\n"),
+                        parentText.lastIndex(of: ";"),
+                        parentText.lastIndex(of: "\u{0001}"),
+                    ].compactMap { $0 }.max()
+                    let splitIndex = lastSepIndex.map { parentText.index(after: $0) } ?? parentText.startIndex
+                    let headerTail = String(parentText[splitIndex...])
+                    let nsHeader = headerTail as NSString
+                    if ifWhileHeaderRegex.firstMatch(
+                        in: headerTail,
+                        range: NSRange(location: 0, length: nsHeader.length)
+                    ) != nil {
+                        scopes[scopes.count - 1].text = String(parentText[..<splitIndex])
+                        scopes.append((headerTail, false))
+                    } else {
+                        scopes.append(("", isFuncBoundary))
+                    }
+                } else if ch == "}" {
+                    if scopes.count > 1 {
+                        _ = scopes.popLast()
+                    }
+                    scopes[scopes.count - 1].text.append("\u{0001}")
+                } else {
+                    scopes[scopes.count - 1].text.append(ch)
+                }
+            }
+
+            let ident = NSRegularExpression.escapedPattern(for: String(prefix[idRange]))
+            guard let declRegex = try? NSRegularExpression(pattern: #"\b(?:let|var)\s+\#(ident)\b([^;\n,]*)"#) else {
+                return false
+            }
+            for scope in scopes.reversed() {
+                let nsScope = scope.text as NSString
+                if let lastDecl = declRegex.matches(
+                    in: scope.text,
+                    range: NSRange(location: 0, length: nsScope.length)
+                ).last,
+                   let rhsRange = Range(lastDecl.range(at: 1), in: scope.text) {
+                    var rhs = String(scope.text[rhsRange])
+                    let nsRHS = rhs as NSString
+                    if let clauseMatch = trailingElseWhereRegex.firstMatch(
+                        in: rhs,
+                        range: NSRange(location: 0, length: nsRHS.length)
+                    ),
+                       let clauseRange = Range(clauseMatch.range, in: rhs) {
+                        rhs.removeSubrange(clauseRange)
+                    }
+                    let nsCleaned = rhs as NSString
+                    return strictScalarViewRHSRegex.firstMatch(
+                        in: rhs,
+                        range: NSRange(location: 0, length: nsCleaned.length)
+                    ) != nil
+                }
+                if scope.isFuncBoundary {
+                    break
+                }
+            }
+            return false
         }
 
         for fileURL in prodFiles {
@@ -1305,18 +1371,8 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                     violations.append("[TST-01] \(relPath):\(lineNo) Tests must not touch the shared general pasteboard")
                 }
 
-                for im in winInitRegex.matches(in: line, range: fullRange) {
-                    let varName = nsLine.substring(with: im.range(at: 1))
-                    let clsName = nsLine.substring(with: im.range(at: 2))
-                    scopes.last?.vars[varName] = WindowTrack(kind: clsName)
-                }
-                for rm in releasedFalseRegex.matches(in: line, range: fullRange) {
-                    let varName = nsLine.substring(with: rm.range(at: 1))
-                    findTrack(varName)?.safe = true
-                }
-
                 let deferBracePositions = Set(deferOpenRegex.matches(in: line, range: fullRange).map { $0.range.location + $0.range.length - 1 })
-                enum LineEventKind { case deferOpen, openBrace, closeBrace, winClose(String) }
+                enum LineEventKind { case deferOpen, openBrace, closeBrace, winInit(String, String), releasedFalse(String), winClose(String) }
                 var events: [(pos: Int, kind: LineEventKind)] = []
                 for pos in 0..<nsLine.length {
                     let u = nsLine.character(at: pos)
@@ -1326,6 +1382,14 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                         events.append((pos, .closeBrace))
                     }
                 }
+                for im in winInitRegex.matches(in: line, range: fullRange) {
+                    let varName = nsLine.substring(with: im.range(at: 1))
+                    let clsName = nsLine.substring(with: im.range(at: 2))
+                    events.append((im.range.location, .winInit(varName, clsName)))
+                }
+                for rm in releasedFalseRegex.matches(in: line, range: fullRange) {
+                    events.append((rm.range.location, .releasedFalse(nsLine.substring(with: rm.range(at: 1)))))
+                }
                 for cm in winCloseRegex.matches(in: line, range: fullRange) {
                     events.append((cm.range.location, .winClose(nsLine.substring(with: cm.range(at: 1)))))
                 }
@@ -1333,6 +1397,10 @@ final class PluginContractsAndSettingsTests: XCTestCase {
 
                 for ev in events {
                     switch ev.kind {
+                    case .winInit(let varName, let clsName):
+                        scopes.last?.vars[varName] = WindowTrack(kind: clsName)
+                    case .releasedFalse(let varName):
+                        findTrack(varName)?.safe = true
                     case .deferOpen:
                         scopes.append(BraceScope(isDefer: true))
                     case .openBrace:

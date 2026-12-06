@@ -184,11 +184,38 @@ public final class ClipboardStore {
     @ObservationIgnored var isAwaitingPersistentBootstrap: Bool = false
     @ObservationIgnored var pendingBootstrapClipboardClears: [PendingBootstrapClipboardClear] = []
     @ObservationIgnored var clipboardClearGeneration: UInt64 = 0
+    @ObservationIgnored var bootstrapClearTrackingDepth: Int = 0
+    @ObservationIgnored var trackedPostAttachBootstrapClears: [BootstrapClipboardClearEvent] = []
     @ObservationIgnored var activeStorageSwitchTask: Task<Void, Never>?
 
-    enum PendingBootstrapClipboardClear {
+    enum PendingBootstrapClipboardClear: Sendable, Equatable {
         case all(clearedAt: Date)
         case filtered(ClipboardHistoryRemoval, clearedAt: Date)
+
+        /// Returns `true` iff this clear removes `.clipboardHistory` from `asset`.
+        /// - `.all(clearedAt:)`: removes all clipboard items timestamped at or before `clearedAt`.
+        /// - `.filtered(filter, clearedAt:)`: removes only clipboard items matching `filter` at or before `clearedAt`.
+        func excludesClipboardAsset(_ asset: WeaveAsset) -> Bool {
+            guard asset.updatedAt <= clearedAt else { return false }
+            switch self {
+            case .all:
+                return true
+            case .filtered(let filter, _):
+                return filter.includes(asset)
+            }
+        }
+
+        var clearedAt: Date {
+            switch self {
+            case .all(let date), .filtered(_, let date):
+                return date
+            }
+        }
+    }
+
+    struct BootstrapClipboardClearEvent: Sendable, Equatable {
+        let generation: UInt64
+        let clear: PendingBootstrapClipboardClear
     }
     @ObservationIgnored var storageOpenHooks: SQLiteAssetRepository.OpenHooks? = nil
     @ObservationIgnored var onStorageDegraded: (@MainActor (String) -> Void)?

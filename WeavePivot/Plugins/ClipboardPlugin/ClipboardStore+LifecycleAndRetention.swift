@@ -260,14 +260,11 @@ extension ClipboardStore {
         defer { endRepositoryWrite(writeToken) }
 
         if source === repository {
+            let clearedAt = Date()
             clipboardClearGeneration &+= 1
-            if isAwaitingPersistentBootstrap && !isMemoryOnly {
-                if filter == .all {
-                    pendingBootstrapClipboardClears = [.all(clearedAt: Date())]
-                } else {
-                    pendingBootstrapClipboardClears.append(.filtered(filter, clearedAt: Date()))
-                }
-            }
+            recordBootstrapClearEvent(
+                filter == .all ? .all(clearedAt: clearedAt) : .filtered(filter, clearedAt: clearedAt)
+            )
             for harvest in passiveHarvests.values { harvest.cancel() }
             invalidateScreenshotCapture()
             broker.suppressCurrent()
@@ -310,10 +307,9 @@ extension ClipboardStore {
         let desk = deskRepository
         let writeToken = beginRepositoryWrite(on: history)
         defer { endRepositoryWrite(writeToken) }
+        let clearedAt = Date()
         clipboardClearGeneration &+= 1
-        if isAwaitingPersistentBootstrap && !isMemoryOnly {
-            pendingBootstrapClipboardClears = [.all(clearedAt: Date())]
-        }
+        recordBootstrapClearEvent(.all(clearedAt: clearedAt))
         historyClearFailed = false
         for harvest in passiveHarvests.values { harvest.cancel() }
         cancelOCR(in: history, matchingIDs: nil)
@@ -357,6 +353,37 @@ extension ClipboardStore {
     func popNextPendingBootstrapClear() -> PendingBootstrapClipboardClear? {
         guard !pendingBootstrapClipboardClears.isEmpty else { return nil }
         return pendingBootstrapClipboardClears.removeFirst()
+    }
+
+    func beginBootstrapClearTracking() {
+        bootstrapClearTrackingDepth += 1
+    }
+
+    func endBootstrapClearTracking() {
+        bootstrapClearTrackingDepth = max(0, bootstrapClearTrackingDepth - 1)
+        if bootstrapClearTrackingDepth == 0 {
+            trackedPostAttachBootstrapClears.removeAll()
+        }
+    }
+
+    func postAttachBootstrapClears(afterGeneration generation: UInt64) -> [PendingBootstrapClipboardClear] {
+        trackedPostAttachBootstrapClears
+            .filter { $0.generation > generation }
+            .map(\.clear)
+    }
+
+    private func recordBootstrapClearEvent(_ event: PendingBootstrapClipboardClear) {
+        if isAwaitingPersistentBootstrap && !isMemoryOnly {
+            if case .all = event {
+                pendingBootstrapClipboardClears = [event]
+            } else {
+                pendingBootstrapClipboardClears.append(event)
+            }
+        } else if bootstrapClearTrackingDepth > 0 && !isMemoryOnly {
+            trackedPostAttachBootstrapClears.append(
+                BootstrapClipboardClearEvent(generation: clipboardClearGeneration, clear: event)
+            )
+        }
     }
 
     func recordHistoryClearError(_ error: any Error) {
@@ -642,6 +669,7 @@ extension ClipboardStore {
         let redacted = LogRedactor.redact(reason)
         isAwaitingPersistentBootstrap = false
         pendingBootstrapClipboardClears.removeAll()
+        trackedPostAttachBootstrapClears.removeAll()
         isMemoryOnly = true
         targetMemoryOnly = true
         settings.clipboardPersistenceEnabled = false

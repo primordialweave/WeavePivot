@@ -404,6 +404,8 @@ extension ApplicationController {
 
         let oldDeskRepo = clipboardStore.deskRepository
         let oldClipRepo = clipboardStore.repository
+        clipboardStore.beginBootstrapClearTracking()
+        defer { clipboardStore.endBootstrapClearTracking() }
         let clearGenAtAttach = clipboardStore.clipboardClearGeneration
         let wantsPersistentClipboard = !clipboardStore.targetMemoryOnly
             && currentUserSettings.clipboardPersistenceEnabled
@@ -477,11 +479,71 @@ extension ApplicationController {
             }
         }
 
-        func effectiveScopesToMigrate() -> Set<RetentionScope>? {
-            let clearedAfterAttach = clipboardStore.clipboardClearGeneration != clearGenAtAttach
-            return (wantsPersistentClipboard && !clearedAfterAttach)
-                ? nil
-                : [.deskResident, .captureHistory]
+        let baseExportScopes: Set<RetentionScope>? = wantsPersistentClipboard
+            ? nil
+            : [.deskResident, .captureHistory]
+
+        func applyPostAttachClipboardClears(
+            _ records: [SQLiteAssetRepository.MigrationRecord]
+        ) -> [SQLiteAssetRepository.MigrationRecord] {
+            let clears = clipboardStore.postAttachBootstrapClears(afterGeneration: clearGenAtAttach)
+            guard wantsPersistentClipboard, !clears.isEmpty else { return records }
+            return records.compactMap { record in
+                var asset = record.asset
+                if asset.scopes.contains(.clipboardHistory),
+                   clears.contains(where: { $0.excludesClipboardAsset(asset) }) {
+                    asset.scopes.remove(.clipboardHistory)
+                }
+                guard !asset.scopes.isEmpty else { return nil }
+                if asset.scopes == record.asset.scopes {
+                    return record
+                }
+                return SQLiteAssetRepository.MigrationRecord(
+                    asset: asset,
+                    title: record.title,
+                    searchText: record.searchText,
+                    blobData: record.blobData,
+                    originalBlobData: record.originalBlobData,
+                    originalBlobExtension: record.originalBlobExtension,
+                    captureProjectJSON: record.captureProjectJSON
+                )
+            }
+        }
+
+        func reconcileConcurrentClipboardClears(
+            for mergedBatch: [SQLiteAssetRepository.MigrationRecord],
+            afterGeneration generationBeforeMerge: UInt64
+        ) async {
+            let concurrentClears = clipboardStore.postAttachBootstrapClears(afterGeneration: generationBeforeMerge)
+            guard wantsPersistentClipboard, !concurrentClears.isEmpty else { return }
+            let candidateRecords = mergedBatch.filter { record in
+                record.asset.scopes.contains(.clipboardHistory)
+                    && concurrentClears.contains(where: { $0.excludesClipboardAsset(record.asset) })
+            }
+            guard !candidateRecords.isEmpty else { return }
+            await WeaveBoundaryDiagnostics.runAsync(
+                domain: .sqlite,
+                operation: "bootstrap.reconcileConcurrentClear"
+            ) {
+                var staleIDs: Set<UUID> = []
+                for candidate in candidateRecords {
+                    let liveByID = try await persistentRepo.asset(id: candidate.asset.id)
+                    let live: WeaveAsset?
+                    if let liveByID {
+                        live = liveByID
+                    } else {
+                        live = try await persistentRepo.asset(contentFingerprint: candidate.asset.contentFingerprint)
+                    }
+                    if let live,
+                       live.scopes.contains(.clipboardHistory),
+                       concurrentClears.contains(where: { $0.excludesClipboardAsset(live) }) {
+                        staleIDs.insert(live.id)
+                    }
+                }
+                if !staleIDs.isEmpty {
+                    _ = try await persistentRepo.remove(ids: staleIDs, from: .clipboardHistory)
+                }
+            }
         }
 
         if oldDeskRepo !== persistentRepo {
@@ -489,14 +551,17 @@ extension ApplicationController {
             var hasUnresolvedMigrationFailure = false
 
             do {
-                let firstPass = try await oldDeskRepo.exportMigrationRecords(
-                    matchingScopes: effectiveScopesToMigrate()
+                let genBeforePass1 = clipboardStore.clipboardClearGeneration
+                let rawFirstPass = try await oldDeskRepo.exportMigrationRecords(
+                    matchingScopes: baseExportScopes
                 )
+                let firstPass = applyPostAttachClipboardClears(rawFirstPass)
                 if !firstPass.isEmpty {
                     _ = try await persistentRepo.mergeMigrationRecords(firstPass)
                     for record in firstPass {
                         mergedVersions[record.asset.id] = MigrationRecordVersion(record)
                     }
+                    await reconcileConcurrentClipboardClears(for: firstPass, afterGeneration: genBeforePass1)
                 }
             } catch {
                 hasUnresolvedMigrationFailure = true
@@ -511,9 +576,11 @@ extension ApplicationController {
             await oldDeskRepo.drainInFlightWrites()
 
             do {
-                let latestRecords = try await oldDeskRepo.exportMigrationRecords(
-                    matchingScopes: effectiveScopesToMigrate()
+                let genBeforePass2 = clipboardStore.clipboardClearGeneration
+                let rawLatestRecords = try await oldDeskRepo.exportMigrationRecords(
+                    matchingScopes: baseExportScopes
                 )
+                let latestRecords = applyPostAttachClipboardClears(rawLatestRecords)
                 let secondPass = latestRecords.filter { record in
                     mergedVersions[record.asset.id] != MigrationRecordVersion(record)
                 }
@@ -526,6 +593,7 @@ extension ApplicationController {
                     for record in secondPass {
                         mergedVersions[record.asset.id] = MigrationRecordVersion(record)
                     }
+                    await reconcileConcurrentClipboardClears(for: secondPass, afterGeneration: genBeforePass2)
                 }
                 hasUnresolvedMigrationFailure = false
             } catch {
@@ -546,18 +614,19 @@ extension ApplicationController {
 
         if wantsPersistentClipboard && oldClipRepo !== oldDeskRepo && oldClipRepo !== persistentRepo {
             var clipFailed = false
-            if clipboardStore.clipboardClearGeneration == clearGenAtAttach {
-                do {
-                    let clipRecords = try await oldClipRepo.exportMigrationRecords(matchingScopes: nil)
-                    if !clipRecords.isEmpty {
-                        _ = try await persistentRepo.mergeMigrationRecords(clipRecords)
-                    }
-                } catch {
-                    clipFailed = true
-                    let redacted = LogRedactor.redact(String(describing: error))
-                    Logger(subsystem: "com.willxue.pw.weavepivot", category: "Storage")
-                        .error("Early detached clipboard merge failed: \(redacted, privacy: .public)")
+            do {
+                let genBeforeClipMerge = clipboardStore.clipboardClearGeneration
+                let rawClipRecords = try await oldClipRepo.exportMigrationRecords(matchingScopes: nil)
+                let clipRecords = applyPostAttachClipboardClears(rawClipRecords)
+                if !clipRecords.isEmpty {
+                    _ = try await persistentRepo.mergeMigrationRecords(clipRecords)
+                    await reconcileConcurrentClipboardClears(for: clipRecords, afterGeneration: genBeforeClipMerge)
                 }
+            } catch {
+                clipFailed = true
+                let redacted = LogRedactor.redact(String(describing: error))
+                Logger(subsystem: "com.willxue.pw.weavepivot", category: "Storage")
+                    .error("Early detached clipboard merge failed: \(redacted, privacy: .public)")
             }
             if oldClipRepo !== clipboardStore.repository {
                 if clipFailed {

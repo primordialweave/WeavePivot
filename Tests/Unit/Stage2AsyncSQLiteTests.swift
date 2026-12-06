@@ -1692,4 +1692,212 @@ final class Stage2AsyncSQLiteTests: XCTestCase {
             XCTAssertEqual(themeHits.read(), 1, "isolated deinit must remove systemThemeObserver without cleanUp()")
         }
     }
+
+    /// `[P2-New-3]` Cold-start conditional `.unpinned` clear (both pre-attach and in the post-attach
+    /// microsecond window before early-record merge) removes unpinned entries while preserving pinned
+    /// clipboard items and Desk items; full `.all` clear in the same window still wipes all pre-clear history.
+    func testColdStartConditionalUnpinnedClearPreservesPinnedWhileFullClearWipesAll() async throws {
+        // Part A: Pre-attach `.unpinned` clear during cold-start bootstrap.
+        do {
+            let root = try makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let dbURL = root.appendingPathComponent("Database/weavepivot.sqlite")
+            let blobsURL = root.appendingPathComponent("ManagedBlobs", isDirectory: true)
+
+            let seedBlobStore = try ManagedBlobStore(mode: .persistent(rootURL: blobsURL))
+            let seedRepo = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: seedBlobStore)
+            _ = try await seedRepo.upsert(WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("pre-disk-pinned"),
+                contentFingerprint: "p2new3-pre-disk-pinned-\(UUID().uuidString)",
+                isPinned: true
+            ))
+            _ = try await seedRepo.upsert(WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("pre-disk-unpinned"),
+                contentFingerprint: "p2new3-pre-disk-unpinned-\(UUID().uuidString)",
+                isPinned: false
+            ))
+            let keptDiskDesk = try await seedRepo.upsert(WeaveAsset(
+                kind: .text,
+                scopes: [.deskResident],
+                payloadLocation: .inlineText("pre-disk-desk"),
+                contentFingerprint: "p2new3-pre-disk-desk-\(UUID().uuidString)"
+            ))
+            await seedRepo.close()
+
+            let gate = StageGateController(blocking: [.beforeOpen])
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            let controller = ApplicationController(
+                automated: true,
+                storageConfiguration: ApplicationStorageConfiguration(
+                    persistentURLs: (dbURL, blobsURL),
+                    enablePersistentBootstrapInAutomatedMode: true,
+                    initialClipboardPersistenceOverride: true,
+                    openHooks: SQLiteAssetRepository.OpenHooks(onStageGate: { stage in
+                        try await gate.awaitGateIfNeeded(stage: stage)
+                    }),
+                    pasteboard: board
+                )
+            )
+            controller.launch()
+            defer { controller.cleanUp() }
+
+            await gate.waitUntilEntered(count: 1)
+            _ = await controller.clipboardStore.createSnippet(text: "pre-early-pinned", pinned: true)
+            _ = await controller.clipboardStore.createSnippet(text: "pre-early-unpinned", pinned: false)
+            await controller.clipboardStore.clearClipboardHistory(matching: .unpinned)
+
+            await gate.disarmAllAndRelease()
+            await controller.waitUntilStorageReady()
+
+            let clipItems = try await controller.clipboardStore.repository.query(AssetQuery(scope: .clipboardHistory))
+            XCTAssertEqual(Set(clipItems.compactMap(\.readableText)), ["pre-disk-pinned", "pre-early-pinned"])
+            let deskItems = try await controller.deskStore.repository.query(AssetQuery(scope: .deskResident))
+            XCTAssertTrue(deskItems.contains { $0.id == keptDiskDesk.id })
+            await closeControllerRepositories(controller)
+        }
+
+        // Part B: Post-attach microsecond-window `.unpinned` clear before early-record merge.
+        do {
+            let root = try makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let dbURL = root.appendingPathComponent("Database/weavepivot.sqlite")
+            let blobsURL = root.appendingPathComponent("ManagedBlobs", isDirectory: true)
+
+            let seedBlobStore = try ManagedBlobStore(mode: .persistent(rootURL: blobsURL))
+            let seedRepo = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: seedBlobStore)
+            _ = try await seedRepo.upsert(WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("post-disk-pinned"),
+                contentFingerprint: "p2new3-post-disk-pinned-\(UUID().uuidString)",
+                isPinned: true
+            ))
+            _ = try await seedRepo.upsert(WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("post-disk-unpinned"),
+                contentFingerprint: "p2new3-post-disk-unpinned-\(UUID().uuidString)",
+                isPinned: false
+            ))
+            await seedRepo.close()
+
+            let gate = StageGateController(blocking: [.beforeOpen])
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            let controller = ApplicationController(
+                automated: true,
+                storageConfiguration: ApplicationStorageConfiguration(
+                    persistentURLs: (dbURL, blobsURL),
+                    enablePersistentBootstrapInAutomatedMode: true,
+                    initialClipboardPersistenceOverride: true,
+                    openHooks: SQLiteAssetRepository.OpenHooks(onStageGate: { stage in
+                        try await gate.awaitGateIfNeeded(stage: stage)
+                    }),
+                    pasteboard: board
+                )
+            )
+            controller.launch()
+            defer { controller.cleanUp() }
+
+            await gate.waitUntilEntered(count: 1)
+            let oldDeskRepo = controller.clipboardStore.deskRepository
+            let earlyPinned = await controller.clipboardStore.createSnippet(text: "post-early-pinned", pinned: true)
+            XCTAssertNotNil(earlyPinned)
+            let earlyUnpinned = await controller.clipboardStore.createSnippet(text: "post-early-unpinned", pinned: false)
+            XCTAssertNotNil(earlyUnpinned)
+            let earlyDesk = try await oldDeskRepo.upsert(WeaveAsset(
+                kind: .text,
+                scopes: [.deskResident],
+                payloadLocation: .inlineText("post-early-desk"),
+                contentFingerprint: "p2new3-post-early-desk-\(UUID().uuidString)"
+            ))
+
+            // Hold bootstrap cleanly after attachPersistentDeskRepository and before exportMigrationRecords.
+            let holdToken = controller.clipboardStore.beginRepositoryWrite(on: oldDeskRepo)
+            await waitForClipboardRepositorySwap(on: controller.clipboardStore) {
+                Task { await gate.disarmAllAndRelease() }
+            }
+
+            await controller.clipboardStore.clearClipboardHistory(matching: .unpinned)
+            controller.clipboardStore.endRepositoryWrite(holdToken)
+            await controller.waitUntilStorageReady()
+
+            let clipItems = try await controller.clipboardStore.repository.query(AssetQuery(scope: .clipboardHistory))
+            XCTAssertEqual(Set(clipItems.compactMap(\.readableText)), ["post-disk-pinned", "post-early-pinned"])
+            let deskItems = try await controller.deskStore.repository.query(AssetQuery(scope: .deskResident))
+            XCTAssertTrue(deskItems.contains { $0.id == earlyDesk.id })
+            await closeControllerRepositories(controller)
+        }
+
+        // Part C: Post-attach microsecond-window full `.all` clear still wipes all pre-clear history
+        // (including pinned entries) while preserving Desk items and post-clear copies.
+        do {
+            let root = try makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let dbURL = root.appendingPathComponent("Database/weavepivot.sqlite")
+            let blobsURL = root.appendingPathComponent("ManagedBlobs", isDirectory: true)
+
+            let seedBlobStore = try ManagedBlobStore(mode: .persistent(rootURL: blobsURL))
+            let seedRepo = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: seedBlobStore)
+            _ = try await seedRepo.upsert(WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("full-disk-pinned"),
+                contentFingerprint: "p2new3-full-disk-pinned-\(UUID().uuidString)",
+                isPinned: true
+            ))
+            await seedRepo.close()
+
+            let gate = StageGateController(blocking: [.beforeOpen])
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            let controller = ApplicationController(
+                automated: true,
+                storageConfiguration: ApplicationStorageConfiguration(
+                    persistentURLs: (dbURL, blobsURL),
+                    enablePersistentBootstrapInAutomatedMode: true,
+                    initialClipboardPersistenceOverride: true,
+                    openHooks: SQLiteAssetRepository.OpenHooks(onStageGate: { stage in
+                        try await gate.awaitGateIfNeeded(stage: stage)
+                    }),
+                    pasteboard: board
+                )
+            )
+            controller.launch()
+            defer { controller.cleanUp() }
+
+            await gate.waitUntilEntered(count: 1)
+            let oldDeskRepo = controller.clipboardStore.deskRepository
+            _ = await controller.clipboardStore.createSnippet(text: "full-early-pinned", pinned: true)
+            _ = await controller.clipboardStore.createSnippet(text: "full-early-unpinned", pinned: false)
+            let earlyDesk = try await oldDeskRepo.upsert(WeaveAsset(
+                kind: .text,
+                scopes: [.deskResident],
+                payloadLocation: .inlineText("full-early-desk"),
+                contentFingerprint: "p2new3-full-early-desk-\(UUID().uuidString)"
+            ))
+
+            let holdToken = controller.clipboardStore.beginRepositoryWrite(on: oldDeskRepo)
+            await waitForClipboardRepositorySwap(on: controller.clipboardStore) {
+                Task { await gate.disarmAllAndRelease() }
+            }
+
+            await controller.clipboardStore.clearClipboardHistory()
+            let postClearCopy = await controller.clipboardStore.createSnippet(text: "full-post-clear-copy", pinned: false)
+            XCTAssertNotNil(postClearCopy)
+            controller.clipboardStore.endRepositoryWrite(holdToken)
+            await controller.waitUntilStorageReady()
+
+            let clipItems = try await controller.clipboardStore.repository.query(AssetQuery(scope: .clipboardHistory))
+            XCTAssertEqual(Set(clipItems.compactMap(\.readableText)), ["full-post-clear-copy"])
+            let deskItems = try await controller.deskStore.repository.query(AssetQuery(scope: .deskResident))
+            XCTAssertTrue(deskItems.contains { $0.id == earlyDesk.id })
+            await closeControllerRepositories(controller)
+        }
+    }
 }

@@ -369,19 +369,45 @@ def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violatio
         )
 
     # BKD-11: Whole-file scan for multiline `.contains("\n")` / `.contains(where:)` / `.contains { ... }`
-    # while exempting `.utf8` / `.unicodeScalars` receivers and local scalar-view aliases.
+    # while exempting `.utf8` / `.unicodeScalars` receivers and same-scope scalar-view aliases.
     def _is_scalar_or_utf8_receiver(prefix: str) -> bool:
         if re.search(r"\.(?:unicodeScalars|utf8)\s*$", prefix):
             return True
-        ident_m = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*$", prefix)
+        ident_m = re.search(r"(?<!\.)\b([A-Za-z_][A-Za-z0-9_]*)\s*$", prefix)
         if not ident_m:
             return False
-        ident = re.escape(ident_m.group(1))
-        decl_matches = list(re.finditer(rf"\b(?:let|var)\s+{ident}\b([^\n;]*)", prefix))
-        if not decl_matches:
+        if prefix[: ident_m.start()].rstrip().endswith("."):
             return False
-        last_decl_rhs = decl_matches[-1].group(1)
-        return bool(re.search(r"\.(?:unicodeScalars|utf8)\b", last_decl_rhs))
+        ident = re.escape(ident_m.group(1))
+        scopes: list[tuple[list[str], bool]] = [([], False)]
+        for ch in prefix:
+            if ch == "{":
+                parent_text = "".join(scopes[-1][0])
+                is_func_boundary = bool(re.search(r"\b(?:func|init|subscript)\b[^;{}\x01]*$", parent_text))
+                last_sep = max(parent_text.rfind("\n"), parent_text.rfind(";"), parent_text.rfind("\x01"))
+                header_tail = parent_text[last_sep + 1 :]
+                if re.match(r"^\s*(?:if|while)\b", header_tail):
+                    scopes[-1] = ([parent_text[: last_sep + 1]], scopes[-1][1])
+                    scopes.append(([header_tail], False))
+                else:
+                    scopes.append(([], is_func_boundary))
+            elif ch == "}":
+                if len(scopes) > 1:
+                    scopes.pop()
+                scopes[-1][0].append("\x01")
+            else:
+                scopes[-1][0].append(ch)
+        decl_rx = re.compile(rf"\b(?:let|var)\s+{ident}\b([^;\n,]*)")
+        rhs_view_rx = re.compile(r"^(?:\s*:\s*[^=]+)?\s*=\s*.+?\.(?:unicodeScalars|utf8)\s*$")
+        for chunks, is_func_boundary in reversed(scopes):
+            scope_text = "".join(chunks)
+            decl_matches = list(decl_rx.finditer(scope_text))
+            if decl_matches:
+                last_rhs = re.sub(r"\s+\b(?:else|where)\b.*$", "", decl_matches[-1].group(1))
+                return bool(rhs_view_rx.match(last_rhs))
+            if is_func_boundary:
+                break
+        return False
 
     if code_text.strip():
         seen_bkd11_offsets: set[int] = set()
@@ -818,33 +844,36 @@ def check_test_source(rel_path: str, source: str) -> list[Violation]:
         if general_pb_rx.search(call_code):
             violations.append(Violation("TST-01", rel_path, idx, snippet, "Tests must use isolated named NSPasteboard, never NSPasteboard.general."))
 
-        for im in win_init_rx.finditer(call_code):
-            var_name, cls_name = im.group(1), im.group(2)
-            vars_map = scopes[-1]["vars"]
-            assert isinstance(vars_map, dict)
-            vars_map[var_name] = {"kind": cls_name, "safe": False}
-
-        for rm in released_false_rx.finditer(call_code):
-            entry = find_var(rm.group(1))
-            if entry is not None:
-                entry["safe"] = True
-
-        # Process braces and .close() calls in left-to-right lexical order on this line
-        # so single-line `defer { window.close() }` accurately sees `is_defer = True`,
+        # Process braces, win_init, released_false, and .close() calls in left-to-right lexical order
+        # on this line so same-line `w.close(); w.isReleasedWhenClosed = false` is caught accurately,
+        # single-line `defer { window.close() }` sees `is_defer = True`,
         # and inner `if cond { defer { w.close() } }` flushes when the `if` scope exits.
         defer_brace_positions = {m.end() - 1 for m in defer_open_rx.finditer(call_code)}
-        events: list[tuple[int, str, str]] = []
+        events: list[tuple[int, str, object]] = []
         for pos, ch in enumerate(call_code):
             if ch == "{":
                 events.append((pos, "defer_open" if pos in defer_brace_positions else "open", ""))
             elif ch == "}":
                 events.append((pos, "close_brace", ""))
+        for im in win_init_rx.finditer(call_code):
+            events.append((im.start(), "win_init", (im.group(1), im.group(2))))
+        for rm in released_false_rx.finditer(call_code):
+            events.append((rm.start(), "released_false", rm.group(1)))
         for cm in win_close_rx.finditer(call_code):
             events.append((cm.start(), "win_close", cm.group(1)))
         events.sort(key=lambda item: item[0])
 
         for _, ev_kind, payload in events:
-            if ev_kind == "defer_open":
+            if ev_kind == "win_init":
+                var_name, cls_name = payload  # type: ignore[misc]
+                vars_map = scopes[-1]["vars"]
+                assert isinstance(vars_map, dict)
+                vars_map[str(var_name)] = {"kind": str(cls_name), "safe": False}
+            elif ev_kind == "released_false":
+                entry = find_var(str(payload))
+                if entry is not None:
+                    entry["safe"] = True
+            elif ev_kind == "defer_open":
                 scopes.append({"vars": {}, "is_defer": True, "deferred_closes": []})
             elif ev_kind == "open":
                 scopes.append({"vars": {}, "is_defer": False, "deferred_closes": []})
@@ -852,14 +881,15 @@ def check_test_source(rel_path: str, source: str) -> list[Violation]:
                 if len(scopes) > 1:
                     flush_scope(scopes.pop())
             elif ev_kind == "win_close":
-                entry = find_var(payload)
+                var_name = str(payload)
+                entry = find_var(var_name)
                 if entry is not None:
                     first_defer_idx = next((i for i, sc in enumerate(scopes) if bool(sc["is_defer"])), None)
                     if first_defer_idx is not None:
                         parent_sc = scopes[max(0, first_defer_idx - 1)]
                         dcloses = parent_sc["deferred_closes"]
                         assert isinstance(dcloses, list)
-                        dcloses.append((entry, payload, idx, snippet))
+                        dcloses.append((entry, var_name, idx, snippet))
                     elif not entry["safe"]:
                         violations.append(
                             Violation(
@@ -867,7 +897,7 @@ def check_test_source(rel_path: str, source: str) -> list[Violation]:
                                 rel_path,
                                 idx,
                                 snippet,
-                                f"Calling {payload}.close() on raw {entry['kind']} without isReleasedWhenClosed = false triggers ARC double-free crash.",
+                                f"Calling {var_name}.close() on raw {entry['kind']} without isReleasedWhenClosed = false triggers ARC double-free crash.",
                             )
                         )
 
@@ -1905,6 +1935,10 @@ def run_self_test() -> int:
                 var body: some View { EmptyView() }
             }
         }
+        func validSameScopeScalarAlias(raw: String) -> Bool {
+            let scalars = raw.unicodeScalars
+            return scalars.contains("\\n")
+        }
         """,
     )
     if clean_backend:
@@ -1930,6 +1964,29 @@ def run_self_test() -> int:
             "\\n"
         )
         _ = "a\\r\\nb".contains(where: { $0 == "\\n" })
+        func badMemberAccess(obj: AnyObject, raw: String) -> Bool {
+            let scalars = raw.unicodeScalars
+            _ = scalars
+            return obj.scalars.contains("\\n")
+        }
+        func badNonViewSuffix(raw: String) -> Bool {
+            let s = raw.utf8.description
+            return s.contains("\\n")
+        }
+        func siblingScalarProducer(raw: String) {
+            let bytes = raw.utf8
+            _ = bytes
+        }
+        func siblingScalarConsumer(bytes: String) -> Bool {
+            return bytes.contains("\\n")
+        }
+        func innerBlockLeak(bytes: String, raw: String) -> Bool {
+            if true {
+                let bytes = raw.utf8
+                _ = bytes
+            }
+            return bytes.contains("\\n")
+        }
         struct BadFocusStyle<T: View>: ButtonStyle where T: View {
             @FocusState private var badFocus: Bool
             func makeBody(configuration: Configuration) -> some View { EmptyView() }
@@ -1951,9 +2008,9 @@ def run_self_test() -> int:
     if (
         len([v for v in bad_app_hits if v.rule == "BKD-09"]) != 3
         or len([v for v in bad_app_hits if v.rule == "BKD-10"]) != 3
-        or len([v for v in bad_app_hits if v.rule == "BKD-11"]) != 3
+        or len([v for v in bad_app_hits if v.rule == "BKD-11"]) != 7
     ):
-        print(f"SELF-TEST FAILED: expected 3 BKD-09, 3 BKD-10, 3 BKD-11 hits, got {bad_app_hits}", file=sys.stderr)
+        print(f"SELF-TEST FAILED: expected 3 BKD-09, 3 BKD-10, 7 BKD-11 hits, got {bad_app_hits}", file=sys.stderr)
         return 1
 
     # Verify BKD-06 hint accurately references ADR-028 (blindspot 5)
@@ -1962,7 +2019,8 @@ def run_self_test() -> int:
         print(f"SELF-TEST FAILED: BKD-06 hint must cite ADR-028: {bkd06_hits}", file=sys.stderr)
         return 1
 
-    # Verify TST-02 across >60 lines, inner if-defer premature close, optional chaining `w?.close()`, plus safe positive cases
+    # Verify TST-02 across >60 lines, inner if-defer premature close, optional chaining `w?.close()`,
+    # same-line close before isReleasedWhenClosed = false, plus safe positive cases
     filler = "\n".join(f"    let line{k} = {k}" for k in range(65))
     test_hits = check_test_source(
         "Tests/Unit/BadTests.swift",
@@ -1981,6 +2039,8 @@ def run_self_test() -> int:
             innerW.isReleasedWhenClosed = false
             let optW: NSWindow? = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
             optW?.close()
+            let sameLineBad = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+            sameLineBad.close(); sameLineBad.isReleasedWhenClosed = false
         }}
         func testGoodLongSpan() {{
             let safeWin = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
@@ -1993,12 +2053,14 @@ def run_self_test() -> int:
             let safeOpt: NSPanel? = NSPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
             safeOpt?.isReleasedWhenClosed = false
             defer {{ safeOpt?.close() }}
+            let sameLineSafe = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+            sameLineSafe.isReleasedWhenClosed = false; sameLineSafe.close()
         }}
         """,
     )
     tst02_hits = [v for v in test_hits if v.rule == "TST-02"]
-    if len(tst02_hits) != 4:
-        print(f"SELF-TEST FAILED: expected 4 TST-02 hits (long-span NSWindow + deferred NSPanel + inner if-defer + optional close), got {tst02_hits}", file=sys.stderr)
+    if len(tst02_hits) != 5:
+        print(f"SELF-TEST FAILED: expected 5 TST-02 hits (long-span NSWindow + deferred NSPanel + inner if-defer + optional close + same-line bad close), got {tst02_hits}", file=sys.stderr)
         return 1
     hits.extend(test_hits)
 

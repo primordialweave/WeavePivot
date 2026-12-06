@@ -3317,3 +3317,26 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
   - 本返修严守零阶段 3 越界：未拆 Top-6 巨型单体、未切 `ApplicationController` 状态域、未批量重构全仓 `try?`、未触及 `TD-06` 或全仓文档版本号刷新，零新增第三方依赖或联网。
   - **Not Run 声明**：与阶段 2 一致，未执行 `CREATE_ZIP=1` 产线签名、Developer ID 公证、`scripts/package-release.sh` 全量通用二进制实跑、物理多屏/刘海真机目视、真实 macOS TCC 权限弹窗、跨第三方应用粘贴/实拖、系统级 VoiceOver / 降低透明度开关、macOS 26.0 / Intel 实机及 Release 长稳能耗压测。
 - **回滚**：在仓库根目录执行 `git reset --soft 81cdfda` 即可无损撤回本轮阶段 2 复审返修的 2 笔追加提交并回到 `81cdfda`（外部用户文件与 `/tmp/weavepivot-pre-m1-backup/` 零触碰）。
+
+---
+
+### 2026-12-07 · 阶段 3 最终收口（Top-6 单体与状态域拆解、8 域 try? 清零、TD-06 链接与文档真源对齐）
+
+- **5 笔原子提交拓扑与历史保护（`a4607dc..HEAD`，未 `git push`，严禁重写 `c07186e..a4607dc` 共 14 笔旧提交）**：
+  1. **Commit 1（`8636cb0`，Wave 1A）**：将 Top-6 生产巨型单体（`15,476 LOC`）拆解为 **25 个**内聚文件（`15,588 LOC` / 最大 `886 LOC`；当前 `HEAD` 实测 `15,798 LOC` / 最大 `892 LOC`，全 ≤ `1,000 LOC`），保留 `SQLiteAssetRepository.ConnectionBox.deinit` 与 `@FocusState` 在主声明文件，保持 `public` API 与 `BKD-08` 零越界。
+  2. **Commit 2（`aa0f7f5`，Wave 1B）**：将 `ApplicationController` 37 个跨域 `@Observable` 属性按领域拆为 `ShellAppearanceState`、`PluginEcosystemState`、`ShellRuntimeState`（零 `Plugins/*` 依赖，保留主控制器转发兼容与 `isolated deinit`），全量将 `WeavePivot.DeveloperMode`、`WeavePivot.Toolbox.FavoriteToolIDs` 与系统深色检测收敛入 `SettingsStore` / `PluginSettingsStore`（目标文件 `UserDefaults.standard` = `0`），新增 `Stage3StateAndDefaultsTests.swift`（7/7 通过）。
+  3. **Commit 3（`ab2a2ea`，Wave 2）**：落地 `WeaveBoundaryDiagnostics`（7 诊断域 + `CancellationError` 永久静默 + `suppressNotFound` 按需静默 + `OSAllocatedUnfairLock` 观察注册表）并强化 `LogRedactor.redactBoundarySummary`（文件路径、Query/Token、PEM、弯引号/英文缩写保护）；将 XPC / JSC / SQLite / 设置 / 工作流 / 外部插件 / 缩略图 8 大核心边界 17 份文件的 **`209` 处静默 `try?` 全部归零（`209 → 0`）**；新增 `Stage3BoundaryDiagnosticsTests.swift`（7/7 通过）。
+  4. **Commit 4（`d076600`，Wave 3）**：解决 `TD-06`——通过 `XCLocalSwiftPackageReference`（`.`）将 `Package.swift` 全部 6 个本地 SwiftPM Library Product 正式链入 `WeavePivot` 与 `WeavePivotTests`（`PBXFrameworksBuildPhase`），移除 264 条重复构建条目；`WeavePivotTests` `SwiftCompile` 从 `581` 降至 `524`（`builtin-SwiftPerFileCompile` `420`），开启 Debug `ENABLE_TESTABILITY = YES`（Release 保持 `NO`），`WeaveJSCWorker` 严格保持 0 SwiftPM 依赖 App Sandbox（`251K` Universal），`PRJ-01` 门禁与 `scripts/verify-app.py` 同步强化；纯 Universal Release 与 Release `+WEAVE_DEV_UI` 双态 `0` Swift 警告通过。
+  5. **Commit 5（Wave 4，本收口提交）**：清零 Gate 2 观察项 `P2-New-1..3`（① `BKD-11` 收紧成员访问/非视图后缀/花括号与函数作用域，Python `--self-test` 覆盖全部 4 个对抗反例且与 `PluginContractsAndSettingsTests` 内联镜像同步；② `TST-02` 同行 `win_init`/`released_false`/`win_close` 按列号排序，准确拦截 `w.close(); w.isReleasedWhenClosed = false`；③ `ApplicationController+FlowAndStageSync` 与 `ClipboardStore` 区分冷启动按条件清空与全清，避免跳过已钉选条目，新增 `Stage2AsyncSQLiteTests.testColdStartConditionalUnpinnedClearPreservesPinnedWhileFullClearWipesAll`），并按源码实测值统一对齐 `JadeIconSystem.swift`（`213` 图标）、`README.md`、`AGENTS.md`、`docs/architecture/{00,01,03,05,11}` 与本 `HANDOFF.MD`。
+- **阶段 3 关键踩坑沉淀**：
+  1. **`ENABLE_TESTABILITY` 与最小 `public` 边界隔离**：`WeavePivotTests` 对 SwiftPM 模块执行 `@testable import` 须在 `Debug` 设置 `ENABLE_TESTABILITY = YES`（`Release` 保留 `NO`）；跨目标生产调用的类型/构造器/EnvironmentKey 须最小化暴露 `public`（并完整保留默认参数）而将纯测试辅助保留 `internal`。
+  2. **`WEAVE_DEV_UI` 穿透 SwiftPM 与 `WeaveDesignSystem`**：`WeaveDesignSystem` 中 6 份画廊支撑控件采用 `#if DEBUG || WEAVE_DEV_UI`，Release 验证 `-DWEAVE_DEV_UI` 须通过 `OTHER_SWIFT_FLAGS='$(inherited) -DWEAVE_DEV_UI'` 统一向本地 SwiftPM Package Product 透传。
+  3. **Swift 6 `@autoclosure` `??` 禁含 `await` 与 `#isolation` 传递**：在 `await WeaveBoundaryDiagnostics.runAsync` 异步闭包内对两步 `try await` 结果使用 `??` 会触发 `'async' call in an autoclosure that does not support concurrency`，须改写为显式 `if/else` 分支；`runAsync` 通过 `isolation: isolated (any Actor)? = #isolation` 继承调用方隔离域避免跨执行器切换。
+  4. **`LogRedactor` 弯引号文件名脱敏勿伤英文缩写**：macOS Foundation 错误描述常含弯引号（`“secret.png”` / `couldn’t`），需用前后非字母数字 lookaround 精确区分成对引号边界与英文缩略撇号。
+  5. **`BKD-11` 同作用域收紧与 `TST-02` 同行顺序**：单纯全前缀正则查找 `let x = ...utf8` 会被同文件其他函数同名变量或 `obj.scalars` / `.utf8.description` 绕过；同理 `TST-02` 整行提前扫描 `isReleasedWhenClosed = false` 会漏放 `w.close(); w.isReleasedWhenClosed = false`。静态门禁必须在 Python 与 Swift 测试镜像双端采用真实括号/函数栈与同行事件列排序。
+  6. **冷启动挂载微秒窗口的 `clearClipboardHistory` 细分**：仅用单一 `clipboardClearGeneration != clearGenAtAttach` 会在挂载前后微秒窗口内一刀切丢弃全部早期 `.clipboardHistory` 记录（连带跳过新钉选条目）；必须记录带时间戳的 `.all` / `.filtered` 事件并在早库导出过滤及合并后对账中按 `ClipboardHistoryRemoval.includes(_:)` 精确剔除。
+- **收口实测基线（Mac16,8 · Apple M4 Pro · 24 GB · macOS 27.2.1 26B131 · Xcode 27.2 27B52 · Swift 6.4.2）**：
+  - 全仓 Swift 源码 **`295` 份**（生产 `259` = SwiftPM 6 模块 `132` + Xcode `App/` `47` / `StageHosts/` `27` / `Plugins/` `51` + `WeaveJSCWorker` `2`；单测 `36` 套件共 **`587`** 项）、`40` 条工程规范 `--self-test` & 全仓扫描 `0` 违规、`213` 枚青玉图标 SSOT `sync_jade_catalog.py --check` 一致、`swift build && swift build -c release` 6 模块 `0` 错误 `0` 警告。
+  - Commit 5 落地后在干净 `HEAD` 上执行 `a4607dc..HEAD` 5 笔 `git archive` 逐笔独立编译验证及全套 5 项最终验收门禁（含非增量 `bash scripts/verify-all.sh --full --smoke-trials 1`、`587/587` XCTest、`74/74` 冒烟），完整原始命令、退出码与耗时对比见阶段 3 终版整合交付报告。
+- **Not Run 声明**：本阶段未执行 Developer ID 产线正式签名、Apple Notarization 公证、`spctl` 在线验签、系统级开启增加对比度 / 降低透明度 / 减少动态效果 / VoiceOver 的真机视觉交互走查、物理多屏/刘海真机手工压测、跨第三方应用粘贴/拖拽、`macOS 26.0` 基线系统及 Intel `x86_64` 物理机运行。
+- **回滚**：在仓库根目录执行 `git reset --soft d076600` 仅撤回 Commit 5 收口提交；执行 `git reset --soft a4607dc` 即可一次性无损撤回阶段 3 全部 5 笔本地未推送提交并回到阶段 2 终版基线 `a4607dc`（`c07186e..a4607dc`、外部用户文件与 `/tmp/weavepivot-pre-m1-backup/` 零触碰）。

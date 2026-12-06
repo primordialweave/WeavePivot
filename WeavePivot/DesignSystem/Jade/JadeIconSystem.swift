@@ -75,7 +75,7 @@ public enum JadeIconMotionKind: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Complete semantic catalog of 211 custom animated Liquid-Glass Jade icons with traditional Chinese motifs.
+/// Complete semantic catalog of 213 custom animated Liquid-Glass Jade icons with traditional Chinese motifs.
 public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     // MARK: - Core Navigation & Workspace Modules (15)
     case brand
@@ -94,7 +94,7 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case quickNote
     case calendar
 
-    // MARK: - Window Toolbar & Common Actions (57)
+    // MARK: - Window Toolbar & Common Actions (58)
     case bell
     case help
     case profile
@@ -154,7 +154,7 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case clearRecent
     case clearUnpinned
 
-    // MARK: - Content Types, Files & Smart Groups (43)
+    // MARK: - Content Types, Files & Smart Groups (42)
     case text
     case image
     case video
@@ -198,7 +198,7 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case fileFont
     case fileDatabase
 
-    // MARK: - Flow, Toolbox & Settings Modules (80)
+    // MARK: - Flow, Toolbox & Settings Modules (82)
     case ocr
     case textClean
     case textReplace
