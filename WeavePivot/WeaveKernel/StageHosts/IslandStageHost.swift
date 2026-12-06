@@ -117,6 +117,7 @@ final class IslandStageHost {
     var clipboardTotalCount: Int = 0
     var deskTotalCount: Int = 0
     var accentMaterial: JadeMaterial = .imperialEmerald
+    var language: ShellLanguage = .system
     var activeTaskModels: [TaskProgressDisplayModel] = []
     var pasteQueueActive: Bool = false
     var pasteQueueCount: Int = 0
@@ -196,7 +197,6 @@ final class IslandStageHost {
     @ObservationIgnored var onShelfPromoteToDesk: (@MainActor (UUID, RetentionScope?) async -> Void)?
     @ObservationIgnored var onShelfQuickLook: (@MainActor (UUID, RetentionScope?) async -> Void)?
     @ObservationIgnored var onShelfCopy: (@MainActor (UUID, RetentionScope?) async -> Void)?
-    @ObservationIgnored var makeShelfDragProvider: (@MainActor (UUID) -> NSItemProvider)?
     @ObservationIgnored var onOpenIslandSettings: (@MainActor () -> Void)?
     @ObservationIgnored var onOpenToolboxRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onRunPrimaryFlowRequested: (@MainActor () -> Void)?

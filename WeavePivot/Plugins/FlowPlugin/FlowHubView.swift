@@ -1245,6 +1245,7 @@ public struct FlowHubView: View {
     }
 
     private func makeDragItemProvider(for item: WorkflowOutputPreviewItem) -> NSItemProvider {
+        guard !orchestrator.isMistShieldActive() else { return NSItemProvider() }
         if let raw = item.rawData {
             let utType = UTType(filenameExtension: item.fileExtension) ?? .data
             let filename = item.title

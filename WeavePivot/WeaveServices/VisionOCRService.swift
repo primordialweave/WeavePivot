@@ -56,7 +56,15 @@ public struct AppleVisionOCRService: ImageVisionAnalyzing {
     private static let warmUpState = OSAllocatedUnfairLock(initialState: false)
     private static let maxOCRPixelDimension = 2400
 
-    public init() {}
+    private let performRecognition: @Sendable (CGImage, [String]) throws -> String
+
+    public init() {
+        self.performRecognition = Self.recognizedText(in:languages:)
+    }
+
+    init(performRecognition: @escaping @Sendable (CGImage, [String]) throws -> String) {
+        self.performRecognition = performRecognition
+    }
 
     /// Runs a single tiny synthetic Vision pass at `.utility` priority so macOS populates
     /// `com.apple.e5rt.e5bundlecache` once on startup rather than stalling the user's first image OCR (`MT-06`).
@@ -81,11 +89,12 @@ public struct AppleVisionOCRService: ImageVisionAnalyzing {
         languages: [String] = ["zh-Hans", "zh-Hant", "en-US"]
     ) async throws -> String {
         try Task.checkCancellation()
+        let perform = performRecognition
         let task = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
             let workingImage = Self.downscaleIfNeeded(image, maxDimension: Self.maxOCRPixelDimension)
             try Task.checkCancellation()
-            let joined = try Self.recognizedText(in: workingImage, languages: languages)
+            let joined = try perform(workingImage, languages)
             try Task.checkCancellation()
             guard !joined.isEmpty else {
                 throw VisionOCRError.emptyRecognitionResult

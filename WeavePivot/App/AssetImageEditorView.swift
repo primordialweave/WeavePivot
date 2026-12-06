@@ -99,7 +99,7 @@ struct AssetImageEditorView: View {
     @State private var precisionMode: PrecisionMode?
     @State private var rulerMeasurement: CapturePixelRulerMeasurement?
     @State private var cropSession = CaptureCropSessionState()
-    @State private var transformedImage: CGImage?
+    @State private var transformedBase: CapturePretransformedBaseImage?
     @State private var textImage: CGImage?
     @State private var selectsText = false
     @State private var fitRequest = 0
@@ -131,12 +131,14 @@ struct AssetImageEditorView: View {
         }
         .task(id: TransformTaskKey(baseImageID: ObjectIdentifier(image), transform: document.transform)) {
             if document.transform.isIdentity {
-                transformedImage = nil
+                transformedBase = nil
                 fitRequest += 1
                 return
             }
             let snapshot = document
             let source = image
+            let baseID = ObjectIdentifier(source)
+            let targetTransform = snapshot.transform
             let worker = Task.detached(priority: .userInitiated) {
                 snapshot.transformedBaseImage(from: source)
             }
@@ -146,7 +148,11 @@ struct AssetImageEditorView: View {
                 worker.cancel()
             }
             guard !Task.isCancelled else { return }
-            transformedImage = rendered
+            transformedBase = CapturePretransformedBaseImage(
+                baseImageID: baseID,
+                transform: targetTransform,
+                image: rendered
+            )
             fitRequest += 1
         }
         .onChange(of: selectedItemID) { _, id in
@@ -178,10 +184,19 @@ struct AssetImageEditorView: View {
         }
     }
 
+    private var matchingTransformedImage: CGImage? {
+        guard let transformedBase,
+              transformedBase.baseImageID == ObjectIdentifier(image),
+              transformedBase.transform == document.transform else {
+            return nil
+        }
+        return transformedBase.image
+    }
+
     private var canvasContentToken: AssetViewportContentToken {
         AssetViewportContentToken(CanvasContentState(
             baseImageID: ObjectIdentifier(image),
-            transformedImageID: transformedImage.map(ObjectIdentifier.init),
+            transformedImageID: matchingTransformedImage.map(ObjectIdentifier.init),
             document: document,
             activeTool: activeTool,
             selectedItemID: selectedItemID,
@@ -201,7 +216,7 @@ struct AssetImageEditorView: View {
 
     private var viewport: some View {
         AssetImageViewport(
-            image: (selectsText ? textImage : nil) ?? transformedImage ?? image,
+            image: (selectsText ? textImage : nil) ?? matchingTransformedImage ?? image,
             textSelectionEnabled: selectsText && textImage != nil,
             fitRequest: fitRequest,
             zoomRequest: zoomRequest,
@@ -224,7 +239,8 @@ struct AssetImageEditorView: View {
         }
         return CaptureVectorAnnotationCanvas(
             baseImage: image,
-            pretransformedBaseImage: transformedImage,
+            pretransformedBaseImage: transformedBase,
+            awaitsExternalPretransformedBase: true,
             document: $document,
             activeTool: $activeTool,
             selectedItemID: $selectedItemID,
@@ -433,7 +449,7 @@ struct AssetImageEditorView: View {
     }
 
     private func inspectPixel(at point: CGPoint) {
-        let currentImage = transformedImage ?? image
+        let currentImage = matchingTransformedImage ?? document.transformedBaseImage(from: image)
         switch precisionMode {
         case .eyedropper:
             guard let color = CapturePrecisionInstrumentEngine.sampleRGBA(

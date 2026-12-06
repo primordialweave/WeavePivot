@@ -412,7 +412,8 @@ public enum ToolboxTimestampCronService {
 
     public static func looksLikeCronExpression(_ raw: String) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains("\n") else { return false }
+        guard !trimmed.isEmpty,
+              !trimmed.utf8.contains(where: { $0 == 0x0A || $0 == 0x0D }) else { return false }
         if ["@hourly", "@daily", "@weekly", "@monthly", "@yearly"].contains(trimmed.lowercased()) {
             return true
         }

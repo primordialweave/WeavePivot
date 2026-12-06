@@ -61,6 +61,7 @@ struct IslandStageView: View {
         .fontDesign(host.appearance.fontStyle.swiftUIDesign)
         .environment(\.jadeTooltipActiveAlways, true)
         .environment(\.jadeAccentMaterial, host.accentMaterial)
+        .environment(\.jadeLanguage, host.language)
         .preferredColorScheme(.dark)
     }
 

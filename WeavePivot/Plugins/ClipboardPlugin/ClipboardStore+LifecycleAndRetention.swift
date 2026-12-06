@@ -428,6 +428,11 @@ extension ClipboardStore {
             if changed { scheduleHistoryReload() }
             return
         }
+        let stagingDir = dragStagingDirectory
+        ClipboardDragProviderFactory.invalidateStaging(for: stagingDir)
+        Task {
+            try? await ClipboardDragProviderFactory.clearStagedFiles(stagingDirectory: stagingDir)
+        }
         clearUndoStacks()
         clearSmartSuggestion()
         activeNLSearchPlan = nil

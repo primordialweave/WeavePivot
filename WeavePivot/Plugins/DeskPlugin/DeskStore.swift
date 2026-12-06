@@ -196,7 +196,8 @@ public final class DeskStore: CaptureDeskBacking {
     @ObservationIgnored public let quickLookController: ClipboardQuickLookController
     @ObservationIgnored public var copyExternalFilesOnImport: Bool = false
     @ObservationIgnored public var autoRuleSuggestionsEnabled: Bool = true
-    @ObservationIgnored public var pasteboardWriter: (@MainActor (WeaveAsset, Data?) -> Bool)?
+    @ObservationIgnored public var dragStagingDirectory: URL = DeskDragProviderFactory.defaultStagingDirectory
+    @ObservationIgnored public var pasteboardWriter: (@MainActor (WeaveAsset, Data?) async -> Bool)?
     @ObservationIgnored public var onItemsChanged: (@MainActor () -> Void)?
     @ObservationIgnored public var onThumbnailLoaded: (@MainActor (UUID) -> Void)?
     @ObservationIgnored var onInventoryChanged: (@MainActor () -> Void)?
@@ -538,10 +539,16 @@ public final class DeskStore: CaptureDeskBacking {
             blobData = try? await repository.readManagedBlob(id: blobID, fileExtension: ext)
         }
         if let pasteboardWriter, board === NSPasteboard.general {
-            return pasteboardWriter(asset, blobData)
+            return await pasteboardWriter(asset, blobData)
         }
         let tempBroker = PasteboardBroker(board: board)
-        return tempBroker.writeBack(asset: asset, blobData: blobData, currentHostOnly: true)
+        return (try? await tempBroker.writeValidatedAssetAsync(
+            asset,
+            blobData: blobData,
+            plainTextOnly: false,
+            currentHostOnly: true,
+            canWrite: { !Task.isCancelled }
+        )) != nil
     }
 
     /// Reads the current system pasteboard on explicit user click (`⌘V`) and collects into Weave Desk.
@@ -626,6 +633,11 @@ public final class DeskStore: CaptureDeskBacking {
         mistEnabled = enabled
         quickLookController.setMistEnabled(enabled)
         guard enabled else { return }
+        let stagingDir = dragStagingDirectory
+        ClipboardDragProviderFactory.invalidateStaging(for: stagingDir)
+        Task {
+            try? await DeskDragProviderFactory.clearStagedFiles(stagingDirectory: stagingDir)
+        }
         let hadSearch = !searchText.isEmpty
         if hadSearch {
             searchText = ""
@@ -861,7 +873,7 @@ public final class DeskStore: CaptureDeskBacking {
         }
         quickLookController.purgeStagedFiles(matchingIDs: stagedIDs)
         if !removedBlobIDs.isEmpty {
-            try? await DeskDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs)
+            try? await DeskDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs, stagingDirectory: dragStagingDirectory)
             try? await ClipboardDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs)
         }
         if !deletedAssets.isEmpty {
@@ -917,7 +929,7 @@ public final class DeskStore: CaptureDeskBacking {
         }
         quickLookController.purgeStagedFiles(matchingIDs: stagedIDs)
         if !removedBlobIDs.isEmpty {
-            try? await DeskDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs)
+            try? await DeskDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs, stagingDirectory: dragStagingDirectory)
             try? await ClipboardDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs)
         }
         if !deletedAssets.isEmpty {
@@ -929,7 +941,11 @@ public final class DeskStore: CaptureDeskBacking {
 
     public func dragItemProvider(for asset: WeaveAsset) -> NSItemProvider {
         guard !mistEnabled else { return NSItemProvider() }
-        return DeskDragProviderFactory.makeItemProvider(for: asset, repository: repository)
+        return DeskDragProviderFactory.makeItemProvider(
+            for: asset,
+            repository: repository,
+            stagingDirectory: dragStagingDirectory
+        )
     }
 
     @discardableResult

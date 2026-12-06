@@ -123,11 +123,14 @@ private struct CaptureAnnotationStudioView: View {
     }
 
     private var activeCropPixelSummary: String {
-        let transformed = document.transformedBaseImage(from: baseOutput.cgImage)
+        let size = document.transform.transformedPixelSize(
+            width: baseOutput.cgImage.width,
+            height: baseOutput.cgImage.height
+        )
         let pxRect = CaptureCropGeometry.pixelRect(
             for: cropSession.draftRect,
-            inImageWidth: transformed.width,
-            height: transformed.height
+            inImageWidth: size.width,
+            height: size.height
         )
         return "\(Int(pxRect.width.rounded())) × \(Int(pxRect.height.rounded())) px"
     }

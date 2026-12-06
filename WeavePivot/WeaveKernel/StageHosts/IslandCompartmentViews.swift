@@ -1586,7 +1586,7 @@ struct IslandShelfCompartmentView: View {
         .overlay {
             IslandShelfDragOverlay(
                 accessibilityTitle: displayTitle,
-                makeDraggingItem: { view in host.makeDraggingItem(for: item, in: view) },
+                makeDraggingItem: { view in host.mistEnabled ? nil : host.makeDraggingItem(for: item, in: view) },
                 onTap: { onCopyShelfItem(item) },
                 onBeginDrag: { host.beginOutboundShelfDrag() },
                 onEndDrag: { host.endOutboundShelfDrag() }

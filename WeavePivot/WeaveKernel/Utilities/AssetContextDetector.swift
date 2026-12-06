@@ -661,7 +661,7 @@ public enum AssetSmartGroupMask {
         }
         let hasBraces = trimmed.contains("{") && trimmed.contains("}")
         let hasParensAndSemi = trimmed.contains("(") && trimmed.contains(")") && (trimmed.contains(";") || trimmed.contains(":"))
-        if hits >= 1 && (hasBraces || hasParensAndSemi || trimmed.contains("\n")) {
+        if hits >= 1 && (hasBraces || hasParensAndSemi || trimmed.utf8.contains(where: { $0 == 0x0A || $0 == 0x0D })) {
             return true
         }
         return false
@@ -997,6 +997,9 @@ public enum ClipboardSnippetTemplateEngine {
 
 public enum SourceFileReader {
     /// Reads a local regular file without following an unresolved final symlink or blocking on a replaced FIFO.
+    /// External reference callers (`ThumbnailService`, `AssetWindowController`, `WeftSourceExcerptView`) first resolve
+    /// and canonicalize safe user-selected targets via `PathSafetyGuard.validateIncomingFileURL(_:)`, then pass the
+    /// resolved URL here so `rejectSymlinks: true`, `O_NOFOLLOW`, and `fstat(S_IFREG)` block TOCTOU swaps at open time.
     public static func readUTF8(at url: URL, byteLimit: Int, allowPrefix: Bool = false) -> String? {
         guard byteLimit > 0, byteLimit < Int.max,
               let data = readBytes(at: url, upTo: byteLimit + 1) else { return nil }

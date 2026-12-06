@@ -350,29 +350,37 @@ public final class DirectPasteService {
 
 /// Builds non-destructive `NSItemProvider` instances for dragging clipboard items directly into external apps.
 public enum ClipboardDragProviderFactory {
-    static var clipboardStagingDirectory: URL {
+    public static var clipboardStagingDirectory: URL {
         URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("WeavePivot-ClipboardDrag", isDirectory: true)
     }
 
-    static var deskStagingDirectory: URL {
+    public static var deskStagingDirectory: URL {
         URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("WeavePivot-DeskDrag", isDirectory: true)
     }
 
-    static func clearStagedFiles(preservingBlobIDs: Set<UUID> = [], stagingDirectory: URL? = nil) async throws {
+    public static func clearStagedFiles(preservingBlobIDs: Set<UUID> = [], stagingDirectory: URL? = nil) async throws {
         try await ClipboardDragStaging.shared.clear(
             directory: stagingDirectory ?? clipboardStagingDirectory,
             preservingBlobIDs: preservingBlobIDs
         )
     }
 
-    static func clearStagedFiles(removingBlobIDs: Set<UUID>, stagingDirectory: URL? = nil) async throws {
+    public static func clearStagedFiles(removingBlobIDs: Set<UUID>, stagingDirectory: URL? = nil) async throws {
         guard !removingBlobIDs.isEmpty else { return }
         try await ClipboardDragStaging.shared.remove(
             blobIDs: removingBlobIDs,
             directory: stagingDirectory ?? clipboardStagingDirectory
         )
+    }
+
+    public static func invalidateStaging(for directory: URL? = nil) {
+        ClipboardDragStaging.invalidateGeneration(for: directory ?? clipboardStagingDirectory)
+    }
+
+    public static func stagingGeneration(for directory: URL? = nil) -> UInt64 {
+        ClipboardDragStaging.generation(for: directory ?? clipboardStagingDirectory)
     }
 
     static func stageManagedFile(
@@ -421,10 +429,6 @@ public enum ClipboardDragProviderFactory {
             generation: generation,
             fileMode: mode_t(0o400)
         )
-    }
-
-    static func stagingGeneration(for directory: URL) -> UInt64 {
-        ClipboardDragStaging.generation(for: directory)
     }
 
     public static func makeItemProvider(
@@ -534,6 +538,10 @@ private actor ClipboardDragStaging {
 
     static func generation(for directory: URL) -> UInt64 {
         generations.withLock { $0[directory.standardizedFileURL.path] ?? 0 }
+    }
+
+    static func invalidateGeneration(for directory: URL) {
+        generations.withLock { $0[directory.standardizedFileURL.path, default: 0] &+= 1 }
     }
 
     func stage(

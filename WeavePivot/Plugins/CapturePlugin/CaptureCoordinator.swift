@@ -90,6 +90,7 @@ public final class CaptureCoordinator {
     @ObservationIgnored var ownScreenshotWindowIDs: @MainActor () -> Set<CGWindowID> = { [] }
     @ObservationIgnored var suspendWindowsForLiveCapture: (@MainActor () -> (@MainActor () -> Void))?
     @ObservationIgnored var restoreWindowsAfterLiveCapture: (@MainActor () -> Void)?
+    @ObservationIgnored public var isMistShieldActive: @MainActor () -> Bool = { false }
     /// Custom sensitive regex patterns shared with Privacy settings for Jade Smart Redact (`CAP-P2-01`).
     @ObservationIgnored public var sensitiveRegexPatterns: [String] = []
 
@@ -106,6 +107,7 @@ public final class CaptureCoordinator {
     @ObservationIgnored var recordingStartupTask: Task<Void, Never>?
     @ObservationIgnored var recordingHUDPanel: CaptureRecordingHUDPanel?
     @ObservationIgnored var activeCaptureBorderPanel: CaptureActiveRegionBorderPanel?
+    @ObservationIgnored var recordingResultGeneration: UInt64 = 0
     public internal(set) var lastRecordingResult: CaptureRecordingResult?
     @ObservationIgnored var activeScrollingStitcher: CaptureScrollStitcher?
     @ObservationIgnored var activeScrollingRegion: CaptureRegion?
@@ -421,6 +423,7 @@ public final class CaptureCoordinator {
         activeRecorderSession = nil
         let generation = captureGeneration
         let completionGeneration = lifecycleGeneration
+        let resultGeneration = recordingResultGeneration
         let sourceBundleID = activeRecordingSourceBundleID
         activeRecordingSourceBundleID = nil
         defer {
@@ -431,7 +434,10 @@ public final class CaptureCoordinator {
             return nil
         }
         guard isAvailable, lifecycleGeneration == completionGeneration, !Task.isCancelled else { return nil }
-        lastRecordingResult = result
+        guard storeLastRecordingResultIfAllowed(result, expectedResultGeneration: resultGeneration) else {
+            if captureGeneration == generation { session.cancelOrDismiss() }
+            return nil
+        }
         let stored = await publishFinishedRecording(
             result,
             sourceBundleID: sourceBundleID,
@@ -456,7 +462,22 @@ public final class CaptureCoordinator {
     }
 
     public func clearLastRecordingResult() {
+        recordingResultGeneration &+= 1
         lastRecordingResult = nil
+    }
+
+    @discardableResult
+    func storeLastRecordingResultIfAllowed(
+        _ result: CaptureRecordingResult,
+        expectedResultGeneration: UInt64
+    ) -> Bool {
+        guard isAvailable,
+              recordingResultGeneration == expectedResultGeneration,
+              !isMistShieldActive() else {
+            return false
+        }
+        lastRecordingResult = result
+        return true
     }
 
     func publishFinishedRecording(
@@ -506,8 +527,9 @@ public final class CaptureCoordinator {
     /// Trims the most recent Quick Recording (GIF or MP4) to `[startFraction...endFraction]` and publishes the trimmed clip to Desk (`CAP-P3-04`).
     @discardableResult
     public func trimLastRecording(range: CaptureRecordingTrimRange) async -> WeaveAsset? {
-        guard isAvailable, let latest = lastRecordingResult else { return nil }
+        guard isAvailable, !isMistShieldActive(), let latest = lastRecordingResult else { return nil }
         let generation = lifecycleGeneration
+        let resultGeneration = recordingResultGeneration
         let trimmedData: Data?
         switch latest.format {
         case .gif:
@@ -541,7 +563,11 @@ public final class CaptureCoordinator {
                 return nil
             }
         }
-        guard isAvailable, lifecycleGeneration == generation, !Task.isCancelled,
+        guard isAvailable,
+              lifecycleGeneration == generation,
+              recordingResultGeneration == resultGeneration,
+              !isMistShieldActive(),
+              !Task.isCancelled,
               let trimmedData, !trimmedData.isEmpty else { return nil }
         let updatedResult = CaptureRecordingResult(
             format: latest.format,
@@ -552,7 +578,9 @@ public final class CaptureCoordinator {
             frameCount: latest.frameCount,
             previewImageData: latest.previewImageData
         )
-        lastRecordingResult = updatedResult
+        guard storeLastRecordingResultIfAllowed(updatedResult, expectedResultGeneration: resultGeneration) else {
+            return nil
+        }
         return await publishRecordingOrAnimationBlob(
             data: trimmedData,
             fileExtension: latest.format.fileExtension,

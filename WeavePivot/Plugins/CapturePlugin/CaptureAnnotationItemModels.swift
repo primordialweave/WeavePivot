@@ -87,6 +87,60 @@ public struct CaptureCanvasTransform: Codable, Sendable, Equatable {
     public static func sanitizedCropRect(_ rect: CGRect) -> CGRect {
         CaptureCropGeometry.sanitized(rect)
     }
+
+    /// Pure algebraic output pixel dimensions matching `CaptureAnnotationDocument.applyTransform(_:to:)`
+    /// without allocating or rasterizing any `CGImage`.
+    public func transformedPixelSize(width: Int, height: Int) -> (width: Int, height: Int) {
+        guard width > 0, height > 0 else { return (max(0, width), max(0, height)) }
+        guard !isIdentity else { return (width, height) }
+        var currentWidth = width
+        var currentHeight = height
+
+        if let crop = cropRectNormalized {
+            let pxRect = CaptureCropGeometry.pixelRect(
+                for: crop,
+                inImageWidth: currentWidth,
+                height: currentHeight
+            )
+            if pxRect.width >= 4, pxRect.height >= 4 {
+                let cropW = Int(pxRect.width.rounded())
+                let cropH = Int(pxRect.height.rounded())
+                if cropW >= 1, cropH >= 1 {
+                    currentWidth = cropW
+                    currentHeight = cropH
+                }
+            }
+        }
+
+        for cut in foldCuts {
+            switch cut.axis {
+            case .horizontal:
+                let cutStart = max(2, min(currentHeight - 4, Int((cut.startFraction * CGFloat(currentHeight)).rounded())))
+                let cutEnd = max(cutStart + 2, min(currentHeight - 2, Int((cut.endFraction * CGFloat(currentHeight)).rounded())))
+                let topH = cutStart
+                let bottomH = currentHeight - cutEnd
+                let outH = topH + bottomH
+                if topH >= 2, bottomH >= 2, outH >= 4 {
+                    currentHeight = outH
+                }
+            case .vertical:
+                let cutStart = max(2, min(currentWidth - 4, Int((cut.startFraction * CGFloat(currentWidth)).rounded())))
+                let cutEnd = max(cutStart + 2, min(currentWidth - 2, Int((cut.endFraction * CGFloat(currentWidth)).rounded())))
+                let leftW = cutStart
+                let rightW = currentWidth - cutEnd
+                let outW = leftW + rightW
+                if leftW >= 2, rightW >= 2, outW >= 4 {
+                    currentWidth = outW
+                }
+            }
+        }
+
+        let turns = ((quarterTurns % 4) + 4) % 4
+        if turns == 1 || turns == 3 {
+            swap(&currentWidth, &currentHeight)
+        }
+        return (currentWidth, currentHeight)
+    }
 }
 
 /// Normalized (`0...1` in top-left image coordinates) annotation item so rendering is resolution-independent

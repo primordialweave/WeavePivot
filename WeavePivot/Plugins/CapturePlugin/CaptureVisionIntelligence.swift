@@ -68,10 +68,7 @@ public struct CaptureDetectedBarcode: Identifiable, Equatable, Sendable {
                 }
             }
         }
-        if let url = URL(string: trimmed),
-           let scheme = url.scheme?.lowercased(),
-           (scheme == "http" || scheme == "https"),
-           url.host != nil {
+        if let url = AssetContextDetector.allowedExternalWebURL(from: trimmed) {
             return .webURL(url)
         }
         return .plainText

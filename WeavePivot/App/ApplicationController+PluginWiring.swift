@@ -139,12 +139,6 @@ extension ApplicationController {
             guard let self, let asset = await self.clipboardStore.lookupAsset(id: id, preferredScope: scope) else { return }
             _ = await self.clipboardStore.previewWithQuickLook(asset)
         }
-        islandHost.makeShelfDragProvider = { [weak self] id in
-            guard let self, let asset = self.lookupAsset(id: id) else {
-                return NSItemProvider()
-            }
-            return self.clipboardStore.makeDragItemProvider(for: asset)
-        }
         islandHost.onOpenIslandSettings = { [weak self] in
             self?.openIslandSettings()
         }
@@ -422,7 +416,13 @@ extension ApplicationController {
         }
         deskStore.pasteboardWriter = { [weak self] asset, blobData in
             guard let self else { return false }
-            return self.clipboardStore.broker.writeBack(asset: asset, blobData: blobData, currentHostOnly: true)
+            return (try? await self.clipboardStore.broker.writeValidatedAssetAsync(
+                asset,
+                blobData: blobData,
+                plainTextOnly: false,
+                currentHostOnly: true,
+                canWrite: { [weak self] in self != nil && !Task.isCancelled }
+            )) != nil
         }
         clipboardStore.onWingClaimChanged = { [weak self] claim in
             guard let self else { return }
@@ -546,6 +546,9 @@ extension ApplicationController {
         }
         captureCoordinator.ownScreenshotWindowIDs = {
             Set(Self.visibleCaptureContentWindows.map { CGWindowID($0.windowNumber) })
+        }
+        captureCoordinator.isMistShieldActive = { [weak self] in
+            self?.clipboardStore.mistEnabled ?? false
         }
         captureCoordinator.suspendWindowsForLiveCapture = { [weak self] in
             let visible = Self.visibleCaptureContentWindows

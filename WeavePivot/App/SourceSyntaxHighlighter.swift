@@ -120,6 +120,40 @@ enum SourceSyntaxHighlighter {
             // 2. Strings (single-pass O(N), zero backtracking on unclosed quotes)
             switch profile.lexing {
             case .swift:
+                if u == 0x23 {
+                    var hashEnd = i + 1
+                    while hashEnd < count && units[hashEnd] == 0x23 { hashEnd += 1 }
+                    let hashCount = hashEnd - i
+                    if hashEnd < count && units[hashEnd] == 0x22 {
+                        if hashEnd + 2 < count && units[hashEnd + 1] == 0x22 && units[hashEnd + 2] == 0x22 {
+                            let end = scanSwiftMultilineRawString(
+                                from: hashEnd + 3,
+                                hashCount: hashCount,
+                                in: units,
+                                shouldAbort: shouldAbort
+                            )
+                            if end < 0 { return [] }
+                            tokens.append(Token(range: NSRange(location: i, length: end - i), kind: .string))
+                            i = end
+                            continue
+                        }
+                        let (end, closed) = scanSwiftSingleLineRawString(
+                            from: hashEnd + 1,
+                            hashCount: hashCount,
+                            in: units,
+                            shouldAbort: shouldAbort
+                        )
+                        if end < 0 { return [] }
+                        if closed {
+                            let kind: Kind = (profile.hasKeys && follows(end, in: units, with: 58)) ? .attribute : .string
+                            tokens.append(Token(range: NSRange(location: i, length: end - i), kind: kind))
+                        }
+                        i = end
+                        continue
+                    }
+                    i = hashEnd
+                    continue
+                }
                 if u == 0x22 {
                     if i + 2 < count && units[i + 1] == 0x22 && units[i + 2] == 0x22 {
                         let end = scanMultilineTripleQuote(from: i + 3, quote: 0x22, in: units, shouldAbort: shouldAbort)
@@ -167,7 +201,12 @@ enum SourceSyntaxHighlighter {
                 }
             case .slash, .hash:
                 if u == 0x60 {
-                    let (end, closed) = scanBacktickString(from: i + 1, in: units, shouldAbort: shouldAbort)
+                    let (end, closed) = scanBacktickString(
+                        from: i + 1,
+                        in: units,
+                        allowEscape: profile.backtickSupportsEscape,
+                        shouldAbort: shouldAbort
+                    )
                     if end < 0 { return [] }
                     if closed {
                         let kind: Kind = (profile.hasKeys && follows(end, in: units, with: 58)) ? .attribute : .string
@@ -211,6 +250,7 @@ enum SourceSyntaxHighlighter {
 
             // 4. Identifiers / Keywords / Types / Functions / Attributes
             if let (_, firstStep) = wordScalar(at: i, in: units, allowContinuation: false) {
+                let blockedBefore = isWordBoundaryBlockedBefore(i, in: units)
                 let start = i
                 i += firstStep
                 while i < count {
@@ -218,6 +258,7 @@ enum SourceSyntaxHighlighter {
                     guard let (_, step) = wordScalar(at: i, in: units, allowContinuation: true) else { break }
                     i += step
                 }
+                guard !blockedBefore else { continue }
                 let range = NSRange(location: start, length: i - start)
                 let word = String(decoding: units[start..<i], as: UTF16.self)
                 let normalized = profile.ignoreCase ? word.lowercased() : word
@@ -249,7 +290,17 @@ enum SourceSyntaxHighlighter {
         let count = units.count
         let u = units[i]
         switch lexing {
-        case .slash, .swift:
+        case .swift:
+            guard u == 0x2F, i + 1 < count else { return nil }
+            let next = units[i + 1]
+            if next == 0x2A {
+                return scanNestedBlockComment(from: i + 2, in: units, shouldAbort: shouldAbort)
+            }
+            if next == 0x2F {
+                return scanToLineEnd(from: i + 2, in: units, shouldAbort: shouldAbort)
+            }
+            return nil
+        case .slash:
             guard u == 0x2F, i + 1 < count else { return nil }
             let next = units[i + 1]
             if next == 0x2A {
@@ -331,6 +382,33 @@ enum SourceSyntaxHighlighter {
         return count
     }
 
+    private static func scanNestedBlockComment(
+        from start: Int,
+        in units: [UInt16],
+        shouldAbort: (Int) -> Bool
+    ) -> Int {
+        var j = start
+        let count = units.count
+        var depth = 1
+        while j < count {
+            if shouldAbort(j) { return -1 }
+            let u = units[j]
+            if u == 0x2F, j + 1 < count, units[j + 1] == 0x2A {
+                depth += 1
+                j += 2
+                continue
+            }
+            if u == 0x2A, j + 1 < count, units[j + 1] == 0x2F {
+                depth -= 1
+                j += 2
+                if depth == 0 { return j }
+                continue
+            }
+            j += 1
+        }
+        return count
+    }
+
     private static func scanSingleLineString(
         from start: Int,
         quote: UInt16,
@@ -406,8 +484,18 @@ enum SourceSyntaxHighlighter {
         return (count, false)
     }
 
-    private static func scanBacktickString(
+    private static func countConsecutiveHashes(at index: Int, in units: [UInt16], upTo limit: Int) -> Int {
+        var matched = 0
+        let maxOffset = min(limit, units.count - index)
+        while matched < maxOffset && units[index + matched] == 0x23 {
+            matched += 1
+        }
+        return matched
+    }
+
+    private static func scanSwiftSingleLineRawString(
         from start: Int,
+        hashCount: Int,
         in units: [UInt16],
         shouldAbort: (Int) -> Bool
     ) -> (end: Int, closed: Bool) {
@@ -416,7 +504,82 @@ enum SourceSyntaxHighlighter {
         while j < count {
             if shouldAbort(j) { return (-1, false) }
             let u = units[j]
+            if u == 0x0D || u == 0x0A {
+                return (j, false)
+            }
             if u == 0x5C {
+                let matched = countConsecutiveHashes(at: j + 1, in: units, upTo: hashCount)
+                let afterHashes = j + 1 + matched
+                if matched == hashCount {
+                    if afterHashes < count && units[afterHashes] != 0x0D && units[afterHashes] != 0x0A {
+                        j = afterHashes + 1
+                    } else {
+                        j = afterHashes
+                    }
+                } else {
+                    j = afterHashes
+                }
+                continue
+            }
+            if u == 0x22 {
+                let matched = countConsecutiveHashes(at: j + 1, in: units, upTo: hashCount)
+                if matched == hashCount {
+                    return (j + 1 + hashCount, true)
+                }
+                j += 1 + matched
+                continue
+            }
+            j += 1
+        }
+        return (count, false)
+    }
+
+    private static func scanSwiftMultilineRawString(
+        from start: Int,
+        hashCount: Int,
+        in units: [UInt16],
+        shouldAbort: (Int) -> Bool
+    ) -> Int {
+        var j = start
+        let count = units.count
+        while j < count {
+            if shouldAbort(j) { return -1 }
+            let u = units[j]
+            if u == 0x5C {
+                let matched = countConsecutiveHashes(at: j + 1, in: units, upTo: hashCount)
+                let afterHashes = j + 1 + matched
+                if matched == hashCount {
+                    j = (afterHashes < count) ? (afterHashes + 1) : afterHashes
+                } else {
+                    j = afterHashes
+                }
+                continue
+            }
+            if u == 0x22 && j + 2 < count && units[j + 1] == 0x22 && units[j + 2] == 0x22 {
+                let matched = countConsecutiveHashes(at: j + 3, in: units, upTo: hashCount)
+                if matched == hashCount {
+                    return j + 3 + hashCount
+                }
+                j += 3 + matched
+                continue
+            }
+            j += 1
+        }
+        return count
+    }
+
+    private static func scanBacktickString(
+        from start: Int,
+        in units: [UInt16],
+        allowEscape: Bool,
+        shouldAbort: (Int) -> Bool
+    ) -> (end: Int, closed: Bool) {
+        var j = start
+        let count = units.count
+        while j < count {
+            if shouldAbort(j) { return (-1, false) }
+            let u = units[j]
+            if allowEscape && u == 0x5C {
                 j += (j + 1 < count) ? 2 : 1
                 continue
             }
@@ -601,12 +764,20 @@ enum SourceSyntaxHighlighter {
         let keywords: Set<String>
         let ignoreCase: Bool
         let hasKeys: Bool
+        let backtickSupportsEscape: Bool
 
-        init(_ lexing: Lexing, _ words: String = "", ignoreCase: Bool = false, hasKeys: Bool = false) {
+        init(
+            _ lexing: Lexing,
+            _ words: String = "",
+            ignoreCase: Bool = false,
+            hasKeys: Bool = false,
+            backtickSupportsEscape: Bool = true
+        ) {
             self.lexing = lexing
             self.keywords = Set(words.split(separator: " ").map(String.init))
             self.ignoreCase = ignoreCase
             self.hasKeys = hasKeys
+            self.backtickSupportsEscape = backtickSupportsEscape
         }
     }
 
@@ -627,7 +798,7 @@ enum SourceSyntaxHighlighter {
             .typescript: ts, .tsx: ts,
             .javascript: js, .jsx: js,
             .python: Profile(.python, "and as assert async await break case class continue def del elif else except finally for from global if import in is lambda match nonlocal not or pass raise return try while with yield"),
-            .go: Profile(.slash, "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var"),
+            .go: Profile(.slash, "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var", backtickSupportsEscape: false),
             .rust: Profile(.slash, "as async await break const continue crate dyn else enum extern fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait type unsafe use where while"),
             .java: Profile(.slash, commonFlow + " abstract assert boolean byte char class double enum extends final finally float implements import instanceof int interface long native new package private protected public record sealed short static super synchronized this throws transient void volatile"),
             .kotlin: Profile(.slash, commonFlow + " actual as class companion data enum expect fun in infix inline interface internal is lateinit object open out override package private protected public reified sealed suspend typealias val var when where"),

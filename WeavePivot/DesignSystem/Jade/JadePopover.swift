@@ -209,6 +209,7 @@ final class JadePopoverPresenter {
         from anchorView: NSView,
         preferredEdge: JadePopoverEdge,
         accentMaterial: JadeMaterial,
+        language: ShellLanguage = JadeAppearanceRuntime.shared.language,
         content: Content,
         onDismiss: @escaping @MainActor () -> Void
     ) {
@@ -224,6 +225,7 @@ final class JadePopoverPresenter {
                     .environment(\.jadeAccentMaterial, accentMaterial)
                     .environment(\.jadeAppearance, JadeAppearanceRuntime.shared.preferences)
                     .environment(\.colorScheme, JadeAppearanceRuntime.shared.resolvedColorScheme)
+                    .environment(\.jadeLanguage, language)
                     .fontDesign(JadeAppearanceRuntime.shared.preferences.fontStyle.swiftUIDesign)
             )
         }
@@ -494,9 +496,11 @@ private struct JadePopoverModifier<PopoverContent: View>: ViewModifier {
     @ViewBuilder let popoverContent: () -> PopoverContent
 
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.jadeLanguage) private var jadeLanguage
     @State private var token = UUID()
 
     func body(content: Content) -> some View {
+        let resolvedLanguage = jadeLanguage == .system ? JadeAppearanceRuntime.shared.language : jadeLanguage
         content
             .background {
                 if isPresented {
@@ -507,6 +511,7 @@ private struct JadePopoverModifier<PopoverContent: View>: ViewModifier {
                             from: anchorView,
                             preferredEdge: edge,
                             accentMaterial: accentMaterial,
+                            language: resolvedLanguage,
                             content: popoverContent()
                         ) {
                             if isPresented {

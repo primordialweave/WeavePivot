@@ -250,6 +250,7 @@ extension IslandStageHost {
     }
 
     func makeDraggingItem(for item: IslandShelfItem, in sourceView: NSView) -> NSDraggingItem? {
+        guard !mistEnabled else { return nil }
         let pasteboardItem = NSPasteboardItem()
         if let filePath = item.filePath, !filePath.isEmpty, FileManager.default.fileExists(atPath: filePath) {
             let fileURL = URL(fileURLWithPath: filePath)
@@ -275,7 +276,7 @@ extension IslandStageHost {
 
         let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
         let image: NSImage
-        if let thumb = shelfThumbnails[item.id], !mistEnabled {
+        if let thumb = shelfThumbnails[item.id] {
             image = thumb
         } else {
             let snapshot = NSImage(size: NSSize(width: 96, height: 48))
@@ -286,8 +287,7 @@ extension IslandStageHost {
                 .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
                 .foregroundColor: NSColor.white
             ]
-            let label = mistEnabled ? MistShieldMask.fixedPlaceholder : item.title
-            (label as NSString).draw(in: NSRect(x: 8, y: 15, width: 80, height: 18), withAttributes: attrs)
+            (item.title as NSString).draw(in: NSRect(x: 8, y: 15, width: 80, height: 18), withAttributes: attrs)
             snapshot.unlockFocus()
             image = snapshot
         }

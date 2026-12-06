@@ -478,8 +478,13 @@ public final class JadeAppearanceRuntime {
     public static let shared = JadeAppearanceRuntime()
     public var preferences: AppearancePreferences = .defaults
     public var resolvedColorScheme: ColorScheme = .light
+    public var language: ShellLanguage = .system
 
     private init() {}
+
+    public func syncLanguage(_ language: ShellLanguage) {
+        self.language = language
+    }
 
     public func sync(preferences: AppearancePreferences, systemIsDark: Bool) {
         self.preferences = preferences

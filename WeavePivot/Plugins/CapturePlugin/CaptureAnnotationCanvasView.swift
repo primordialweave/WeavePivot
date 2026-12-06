@@ -79,11 +79,18 @@ final class CaptureCanvasScrollWheelController {
     }
 }
 
+struct CapturePretransformedBaseImage: Sendable {
+    let baseImageID: ObjectIdentifier
+    let transform: CaptureCanvasTransform
+    let image: CGImage
+}
+
 /// Interactive 120Hz non-destructive vector annotation canvas shared between `CaptureHubView`,
 /// `CaptureAnnotationWindow`, and the in-place freeze-frame overlay (`CAP-P0-03`, `CAP-P0-04`, `CAP-P1-03`, `CAP-P1-04`, `CAP-P1-05`).
 struct CaptureVectorAnnotationCanvas: View {
     let baseImage: CGImage
-    var pretransformedBaseImage: CGImage? = nil
+    var pretransformedBaseImage: CapturePretransformedBaseImage? = nil
+    var awaitsExternalPretransformedBase: Bool = false
     @Binding var document: CaptureAnnotationDocument
     /// `nil` means Select / Move / Resize mode; non-nil draws a new annotation of that tool.
     @Binding var activeTool: CaptureAnnotationTool?
@@ -153,8 +160,17 @@ struct CaptureVectorAnnotationCanvas: View {
     @State var inlineEditingTextDraft: String = ""
     @State var inlineEditingUndoSnapshot: [CaptureAnnotationItem]?
 
+    private var matchingPretransformedImage: CGImage? {
+        guard let pretransformedBaseImage,
+              pretransformedBaseImage.baseImageID == ObjectIdentifier(baseImage),
+              pretransformedBaseImage.transform == document.transform else {
+            return nil
+        }
+        return pretransformedBaseImage.image
+    }
+
     var effectiveBackdrop: CGImage {
-        mosaicBackdrop ?? pretransformedBaseImage ?? baseImage
+        mosaicBackdrop ?? matchingPretransformedImage ?? baseImage
     }
 
     var isActivePaintingBrush: Bool {
@@ -383,7 +399,7 @@ struct CaptureVectorAnnotationCanvas: View {
         .onChange(of: document.compositeImages) { _, _ in syncBackdropIfNeeded(force: false) }
         .onChange(of: document.transform) { _, _ in syncBackdropIfNeeded(force: false) }
         .onChange(of: ObjectIdentifier(baseImage)) { _, _ in syncBackdropIfNeeded(force: true) }
-        .onChange(of: pretransformedBaseImage.map(ObjectIdentifier.init)) { _, _ in syncBackdropIfNeeded(force: false) }
+        .onChange(of: pretransformedBaseImage.map { ObjectIdentifier($0.image) }) { _, _ in syncBackdropIfNeeded(force: false) }
         .onChange(of: shouldHideSystemCursorOnImage) { _, shouldHide in
             if !shouldHide {
                 CapturePenCursorGuard.update(hideSystemArrow: false)
@@ -444,7 +460,8 @@ struct CaptureVectorAnnotationCanvas: View {
 
     func syncBackdropIfNeeded(force: Bool) {
         let baseID = ObjectIdentifier(baseImage)
-        let pretransformedID = pretransformedBaseImage.map(ObjectIdentifier.init)
+        let matchingPretransformed = matchingPretransformedImage
+        let pretransformedID = matchingPretransformed.map(ObjectIdentifier.init)
         let signature = document.mosaicSignature
         let composites = document.compositeImages
         let transform = document.transform
@@ -473,6 +490,10 @@ struct CaptureVectorAnnotationCanvas: View {
         liveErasePatchImage = nil
         liveErasePatchNormalizedRect = .zero
 
+        if !transform.isIdentity && matchingPretransformed == nil && (awaitsExternalPretransformedBase || pretransformedBaseImage != nil) {
+            return
+        }
+
         if signature.isEmpty && composites.isEmpty {
             if transform.isIdentity {
                 mosaicBackdrop = baseImage
@@ -481,7 +502,7 @@ struct CaptureVectorAnnotationCanvas: View {
                 }
                 return
             }
-            if let pretransformed = pretransformedBaseImage {
+            if let pretransformed = matchingPretransformed {
                 mosaicBackdrop = pretransformed
                 if let tool = activeTool, tool.supportsBrushSmear, redactBrushShape == .brush {
                     prepareLiveRedactionCacheIfNeeded(for: tool)
@@ -492,7 +513,7 @@ struct CaptureVectorAnnotationCanvas: View {
 
         let snapshot = document
         let source = baseImage
-        let pretransformed = pretransformedBaseImage
+        let pretransformed = matchingPretransformed
         backdropRenderTask = Task { @MainActor in
             let worker = Task.detached(priority: .userInitiated) {
                 if let pretransformed {

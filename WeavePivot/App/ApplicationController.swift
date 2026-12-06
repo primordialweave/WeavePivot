@@ -141,6 +141,7 @@ final class ApplicationController: NSObject {
     @ObservationIgnored var pendingPluginNetworkAuthSyncTask: Task<Void, Never>?
     @ObservationIgnored var hasCleanedUpSync = false
     @ObservationIgnored var asyncCleanupTask: Task<Void, Never>?
+    @ObservationIgnored var mistDragCleanupTask: Task<Void, Never>?
     @ObservationIgnored let taskEngine = TaskEngine()
     @ObservationIgnored lazy var thumbnailService = ThumbnailService(
         mode: automated ? .memoryOnly : .persistent(cacheDirectory: ThumbnailService.defaultCacheDirectory())
@@ -631,6 +632,8 @@ final class ApplicationController: NSObject {
             _ = state.apply(.chooseLanguage(initialLanguage))
         }
         pluginLanguageBox.set(state.language)
+        JadeAppearanceRuntime.shared.syncLanguage(state.language)
+        islandHost.language = state.language
         menus.install()
         wirePluginCallbacks()
         startObservingExternalFrontmostApp()

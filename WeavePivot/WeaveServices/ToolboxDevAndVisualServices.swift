@@ -522,7 +522,8 @@ public enum ToolboxStructuredDataService {
         let needsQuote = reserved.contains(lower)
             || Double(text) != nil
             || text.hasPrefix(" ") || text.hasSuffix(" ")
-            || text.contains("\n") || text.contains(":") || text.contains("#")
+            || text.utf8.contains(where: { $0 == 0x0A || $0 == 0x0D })
+            || text.contains(":") || text.contains("#")
             || text.contains("\"") || text.contains("'")
             || text.hasPrefix("-") || text.hasPrefix("[") || text.hasPrefix("{")
             || text.hasPrefix("*") || text.hasPrefix("&") || text.hasPrefix("!")
@@ -741,15 +742,15 @@ public enum ToolboxStructuredDataService {
     private static func parseCSVRows(_ raw: String) -> [[String]] {
         var rows: [[String]] = []
         var currentRow: [String] = []
-        var field = ""
+        var field = String.UnicodeScalarView()
         var inQuotes = false
-        let chars = Array(raw)
+        let scalars = Array(raw.unicodeScalars)
         var i = 0
-        while i < chars.count {
-            let ch = chars[i]
+        while i < scalars.count {
+            let scalar = scalars[i]
             if inQuotes {
-                if ch == "\"" {
-                    if i + 1 < chars.count && chars[i + 1] == "\"" {
+                if scalar == "\"" {
+                    if i + 1 < scalars.count && scalars[i + 1] == "\"" {
                         field.append("\"")
                         i += 2
                         continue
@@ -757,28 +758,28 @@ public enum ToolboxStructuredDataService {
                         inQuotes = false
                     }
                 } else {
-                    field.append(ch)
+                    field.append(scalar)
                 }
             } else {
-                if ch == "\"" {
+                if scalar == "\"" {
                     inQuotes = true
-                } else if ch == "," {
-                    currentRow.append(field)
-                    field = ""
-                } else if ch == "\r" || ch == "\n" {
-                    if ch == "\r" && i + 1 < chars.count && chars[i + 1] == "\n" { i += 1 }
-                    currentRow.append(field)
+                } else if scalar == "," {
+                    currentRow.append(String(field))
+                    field.removeAll(keepingCapacity: true)
+                } else if scalar == "\r" || scalar == "\n" {
+                    if scalar == "\r" && i + 1 < scalars.count && scalars[i + 1] == "\n" { i += 1 }
+                    currentRow.append(String(field))
                     rows.append(currentRow)
                     currentRow = []
-                    field = ""
+                    field.removeAll(keepingCapacity: true)
                 } else {
-                    field.append(ch)
+                    field.append(scalar)
                 }
             }
             i += 1
         }
         if !field.isEmpty || !currentRow.isEmpty {
-            currentRow.append(field)
+            currentRow.append(String(field))
             rows.append(currentRow)
         }
         return rows
@@ -1605,10 +1606,7 @@ public struct ToolboxDecodedBarcode: Identifiable, Equatable, Sendable {
             let ssid = trimmed[range.upperBound...].prefix(while: { $0 != ";" })
             if !ssid.isEmpty { return .wifi(ssid: String(ssid)) }
         }
-        if let url = URL(string: trimmed),
-           let scheme = url.scheme?.lowercased(),
-           (scheme == "http" || scheme == "https"),
-           url.host != nil {
+        if let url = AssetContextDetector.allowedExternalWebURL(from: trimmed) {
             return .webURL(url)
         }
         return .plainText

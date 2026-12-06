@@ -116,8 +116,8 @@ final class CaptureInlineAnnotationState {
             selectedItemID = nil
         }
         if applied, let baseImage {
-            let transformed = document.transformedBaseImage(from: baseImage)
-            selectionSizeLabel = "\(transformed.width) × \(transformed.height) px"
+            let size = document.transform.transformedPixelSize(width: baseImage.width, height: baseImage.height)
+            selectionSizeLabel = "\(size.width) × \(size.height) px"
         }
         return applied
     }
@@ -403,11 +403,11 @@ private struct CaptureInlineToolbarView: View {
 
     private var activeCropPixelSummary: String {
         guard let base = state.baseImage else { return state.selectionSizeLabel }
-        let transformed = state.document.transformedBaseImage(from: base)
+        let size = state.document.transform.transformedPixelSize(width: base.width, height: base.height)
         let pxRect = CaptureCropGeometry.pixelRect(
             for: state.cropSession.draftRect,
-            inImageWidth: transformed.width,
-            height: transformed.height
+            inImageWidth: size.width,
+            height: size.height
         )
         return "\(Int(pxRect.width.rounded())) × \(Int(pxRect.height.rounded())) px"
     }

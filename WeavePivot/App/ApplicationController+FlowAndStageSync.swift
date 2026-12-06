@@ -424,6 +424,25 @@ extension ApplicationController {
             assetWindows.closeAll()
             workflowOrchestrator.clearSensitiveSessionPreviews()
             captureCoordinator.clearLastRecordingResult()
+
+            var stagingDirs: [URL] = [clipboardStore.dragStagingDirectory, deskStore.dragStagingDirectory]
+            if !automated {
+                stagingDirs.append(contentsOf: [
+                    ClipboardDragProviderFactory.clipboardStagingDirectory,
+                    ClipboardDragProviderFactory.deskStagingDirectory
+                ])
+            }
+            var seenPaths: Set<String> = []
+            let uniqueDirs = stagingDirs.filter { seenPaths.insert($0.standardizedFileURL.path).inserted }
+            for dir in uniqueDirs {
+                ClipboardDragProviderFactory.invalidateStaging(for: dir)
+            }
+            mistDragCleanupTask?.cancel()
+            mistDragCleanupTask = Task {
+                for dir in uniqueDirs {
+                    try? await ClipboardDragProviderFactory.clearStagedFiles(stagingDirectory: dir)
+                }
+            }
         }
         syncIslandDropFlows()
         menus.updateStatusIcon()
@@ -451,6 +470,8 @@ extension ApplicationController {
             case .closeSettings: windows.closeSettings()
             case .relabel:
                 pluginLanguageBox.set(state.language)
+                JadeAppearanceRuntime.shared.syncLanguage(state.language)
+                islandHost.language = state.language
                 let chosen = state.language
                 if settingsStore.current.language != chosen {
                     _ = try? settingsStore.update { prefs in
@@ -617,6 +638,8 @@ extension ApplicationController {
         hasCleanedUpSync = true
         taskStreamObserver?.cancel()
         taskStreamObserver = nil
+        mistDragCleanupTask?.cancel()
+        mistDragCleanupTask = nil
         if let activeAppObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(activeAppObserver)
             self.activeAppObserver = nil

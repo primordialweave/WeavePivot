@@ -8,6 +8,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DERIVED_DATA="${DERIVED_DATA:-$ROOT_DIR/.build/m0/ReleaseDerivedData}"
 APP_PATH="$DERIVED_DATA/Build/Products/Release/WeavePivot.app"
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+INCREMENTAL="${INCREMENTAL:-0}"
 DISTRIBUTION="${DISTRIBUTION:-0}"
 if [[ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]]; then
   DISTRIBUTION=1
@@ -23,6 +25,18 @@ else
 fi
 
 echo "[1/4] Building Release Universal Binary (arm64 + x86_64, macOS 26.0+)..."
+if [[ "$INCREMENTAL" == "1" ]]; then
+  echo "Note: INCREMENTAL=1 enabled; reusing DerivedData (full Swift compiler warning audit skipped for unchanged files)." >&2
+  BUILD_ACTIONS=(build)
+else
+  if [[ -d "$APP_PATH" && -x "$LSREGISTER" ]]; then
+    "$LSREGISTER" -u "$APP_PATH" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "$DERIVED_DATA" && "$DERIVED_DATA" != "/" && "$DERIVED_DATA" != "$ROOT_DIR" ]]; then
+    rm -rf -- "$DERIVED_DATA"
+  fi
+  BUILD_ACTIONS=(clean build)
+fi
 mkdir -p "$DERIVED_DATA"
 BUILD_LOG="$DERIVED_DATA/package-release-build.log"
 set +e
@@ -34,7 +48,7 @@ xcodebuild \
   ARCHS="arm64 x86_64" \
   ONLY_ACTIVE_ARCH=NO \
   CODE_SIGNING_ALLOWED=YES \
-  build 2>&1 | tee "$BUILD_LOG"
+  "${BUILD_ACTIONS[@]}" 2>&1 | tee "$BUILD_LOG"
 BUILD_STATUS=${PIPESTATUS[0]}
 set -e
 if [[ "$BUILD_STATUS" -ne 0 ]]; then

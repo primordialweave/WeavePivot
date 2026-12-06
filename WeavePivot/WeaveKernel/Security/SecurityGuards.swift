@@ -202,7 +202,7 @@ public enum NonOverwritingExport {
                     throw error
                 }
             } else if mode == S_IFDIR {
-                if mkdirat(directoryFD, candidate, 0o700) != 0 {
+                if mkdirat(directoryFD, candidate, 0o755) != 0 {
                     let status = errno
                     guard status == EEXIST else { throw posixError(status) }
                     index += 1
@@ -229,29 +229,37 @@ public enum NonOverwritingExport {
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
             try Task.checkCancellation()
-            let readCount = buffer.withUnsafeMutableBytes { ptr -> Int in
-                guard let base = ptr.baseAddress else { return -1 }
+            let (readCount, readErrno) = buffer.withUnsafeMutableBytes { ptr -> (Int, Int32) in
+                guard let base = ptr.baseAddress else { return (-1, EINVAL) }
                 while true {
                     let n = read(srcFD, base, ptr.count)
-                    if n < 0 && errno == EINTR { continue }
-                    return n
+                    if n < 0 {
+                        let status = errno
+                        if status == EINTR { continue }
+                        return (-1, status)
+                    }
+                    return (n, 0)
                 }
             }
             if readCount == 0 { break }
-            guard readCount > 0 else { throw posixError(errno) }
+            guard readCount > 0 else { throw posixError(readErrno) }
 
             var writtenTotal = 0
             while writtenTotal < readCount {
                 try Task.checkCancellation()
-                let wrote = buffer.withUnsafeBytes { ptr -> Int in
-                    guard let base = ptr.baseAddress else { return -1 }
+                let (wrote, writeErrno) = buffer.withUnsafeBytes { ptr -> (Int, Int32) in
+                    guard let base = ptr.baseAddress else { return (-1, EINVAL) }
                     while true {
                         let n = write(dstFD, base.advanced(by: writtenTotal), readCount - writtenTotal)
-                        if n < 0 && errno == EINTR { continue }
-                        return n
+                        if n < 0 {
+                            let status = errno
+                            if status == EINTR { continue }
+                            return (-1, status)
+                        }
+                        return (n, 0)
                     }
                 }
-                guard wrote > 0 else { throw posixError(errno != 0 ? errno : EIO) }
+                guard wrote > 0 else { throw posixError(writeErrno != 0 ? writeErrno : EIO) }
                 writtenTotal += wrote
             }
         }
@@ -297,7 +305,7 @@ public enum NonOverwritingExport {
             }
             let type = info.st_mode & S_IFMT
             if type == S_IFDIR {
-                guard mkdirat(dstFD, entryName, 0o700) == 0 else { throw posixError(errno) }
+                guard mkdirat(dstFD, entryName, 0o755) == 0 else { throw posixError(errno) }
                 try copyDirectoryContents(fromParentFD: srcFD, sourceName: entryName, toParentFD: dstFD, destName: entryName)
             } else if type == S_IFREG {
                 let childFD = openat(dstFD, entryName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)

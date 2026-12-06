@@ -34,11 +34,9 @@ extension WeaveWeftHost {
         guard !mistEnabled else { return }
         switch asset.kind {
         case .link:
-            if let raw = asset.readableText?.trimmingCharacters(in: .whitespacesAndNewlines),
-               let url = URL(string: raw),
-               let scheme = url.scheme?.lowercased(),
-               scheme == "http" || scheme == "https" {
-                NSWorkspace.shared.open(url)
+            if let raw = asset.readableText,
+               let url = AssetContextDetector.allowedExternalWebURL(from: raw) {
+                openExternalURL(url)
                 dismiss()
                 return
             }

@@ -494,7 +494,7 @@ extension CaptureCoordinator {
         cancelTransientCaptureSession()
         lastOutput = nil
         lastOriginalOutput = nil
-        lastRecordingResult = nil
+        clearLastRecordingResult()
         lastAnnotationDocument = CaptureAnnotationDocument()
         lastErrorMessage = nil
         dismissPreviewPanel()
@@ -515,7 +515,7 @@ extension CaptureCoordinator {
         completedCaptureTasks.removeAll()
         collectionTask?.cancel()
         cancelOrDismiss()
-        lastRecordingResult = nil
+        clearLastRecordingResult()
         closeAllPinnedWindows()
         let tasks = ocrTaskIDs
         ocrTaskIDs.removeAll()

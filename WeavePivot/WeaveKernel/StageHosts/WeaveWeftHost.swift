@@ -128,6 +128,7 @@ public final class WeaveWeftHost {
     @ObservationIgnored public var requestThumbnail: (@MainActor (WeaveAsset) -> Void)?
     @ObservationIgnored public var onVisibilityChanged: (@MainActor (Bool) -> Void)?
     @ObservationIgnored public var onBeforeReveal: (@MainActor () -> Void)?
+    @ObservationIgnored var openExternalURL: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
 
     public init(
         localize: @escaping (String) -> String = { $0 },

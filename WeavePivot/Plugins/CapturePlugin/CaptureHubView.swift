@@ -86,7 +86,7 @@ public struct CaptureHubView: View {
     @State private var zoomModel = AssetViewportZoomModel()
     @State private var fitRequest = 0
     @State private var zoomRequest: AssetImageZoomRequest?
-    @State private var transformedCanvasImage: CGImage?
+    @State private var transformedCanvasBase: CapturePretransformedBaseImage?
     @State private var framedCanvasImage: CGImage?
     @State private var copiedAssetID: UUID?
     @State private var pendingRemovalIDs: Set<UUID>?
@@ -255,6 +255,7 @@ public struct CaptureHubView: View {
         .foregroundStyle(JadePalette.ink)
         .onChange(of: selectedCapture?.id, initial: true) { _, id in
             selectedCaptureID = id
+            transformedCanvasBase = nil
             framedCanvasImage = nil
             resetCanvasZoom()
             if let asset = selectedCapture {
@@ -268,11 +269,13 @@ public struct CaptureHubView: View {
             guard let project = loadedProject,
                   project.assetID == selectedCapture?.id,
                   !workingDocument.transform.isIdentity else {
-                transformedCanvasImage = nil
+                transformedCanvasBase = nil
                 return
             }
             let snapshot = workingDocument
             let source = project.originalImage
+            let baseID = ObjectIdentifier(source)
+            let targetTransform = snapshot.transform
             let worker = Task.detached(priority: .userInitiated) {
                 snapshot.transformedBaseImage(from: source)
             }
@@ -282,7 +285,11 @@ public struct CaptureHubView: View {
                 worker.cancel()
             }
             guard !Task.isCancelled else { return }
-            transformedCanvasImage = rendered
+            transformedCanvasBase = CapturePretransformedBaseImage(
+                baseImageID: baseID,
+                transform: targetTransform,
+                image: rendered
+            )
         }
         .onChange(of: selectedAnnotationID) { _, newID in
             guard let id = newID, let item = workingDocument.item(for: id) else { return }
@@ -845,11 +852,14 @@ struct CaptureStudioStyleStrip: View {
         let content = HStack(spacing: 10) {
             if cropSession.isActive {
                 if let baseImage {
-                    let previewImg = workingDocument.transformedBaseImage(from: baseImage)
+                    let previewSize = workingDocument.transform.transformedPixelSize(
+                        width: baseImage.width,
+                        height: baseImage.height
+                    )
                     let px = CaptureCropGeometry.pixelRect(
                         for: cropSession.draftRect,
-                        inImageWidth: previewImg.width,
-                        height: previewImg.height
+                        inImageWidth: previewSize.width,
+                        height: previewSize.height
                     )
                     Text("\(Int(px.width)) × \(Int(px.height)) px")
                         .font(JadeTypography.caption.monospacedDigit())
@@ -1121,7 +1131,7 @@ extension CaptureHubView {
                         let framedImage = framedPreview == nil ? nil : framedCanvasImage
                         let token = canvasContentToken(for: project, framedImage: framedImage)
                         captureViewport(
-                            image: framedImage ?? transformedCanvasImage ?? project.originalImage,
+                            image: framedImage ?? matchingTransformedImage(for: project) ?? project.originalImage,
                             contentToken: token
                         ) {
                             if let framedImage {
@@ -1243,6 +1253,19 @@ extension CaptureHubView {
         )
     }
 
+    private func matchingTransformedImage(for project: CaptureLoadedProject) -> CGImage? {
+        matchingTransformedImage(forBaseImage: project.originalImage)
+    }
+
+    private func matchingTransformedImage(forBaseImage baseImage: CGImage) -> CGImage? {
+        guard let transformedCanvasBase,
+              transformedCanvasBase.baseImageID == ObjectIdentifier(baseImage),
+              transformedCanvasBase.transform == workingDocument.transform else {
+            return nil
+        }
+        return transformedCanvasBase.image
+    }
+
     private func canvasContentToken(for project: CaptureLoadedProject, framedImage: CGImage?) -> AssetViewportContentToken {
         if let framedImage {
             return AssetViewportContentToken(ObjectIdentifier(framedImage))
@@ -1250,7 +1273,7 @@ extension CaptureHubView {
         return AssetViewportContentToken(CaptureCanvasContentState(
             assetID: project.assetID,
             baseImageID: ObjectIdentifier(project.originalImage),
-            transformedImageID: transformedCanvasImage.map(ObjectIdentifier.init),
+            transformedImageID: matchingTransformedImage(for: project).map(ObjectIdentifier.init),
             document: workingDocument,
             activeTool: activeTool,
             selectedAnnotationID: selectedAnnotationID,
@@ -1294,7 +1317,8 @@ extension CaptureHubView {
     private func annotationCanvas(for project: CaptureLoadedProject) -> some View {
         CaptureVectorAnnotationCanvas(
             baseImage: project.originalImage,
-            pretransformedBaseImage: transformedCanvasImage,
+            pretransformedBaseImage: transformedCanvasBase,
+            awaitsExternalPretransformedBase: true,
             document: $workingDocument,
             activeTool: $activeTool,
             selectedItemID: $selectedAnnotationID,
@@ -1986,6 +2010,7 @@ extension CaptureHubView {
     private func resetProjectState() {
         loadGeneration &+= 1
         loadedProject = nil
+        transformedCanvasBase = nil
         workingDocument = CaptureAnnotationDocument()
         savedDocument = CaptureAnnotationDocument()
         selectedAnnotationID = nil
@@ -2006,7 +2031,7 @@ extension CaptureHubView {
     // MARK: - Phase 2 Helper Actions
 
     private func handlePrecisionInspect(at normalizedPoint: CGPoint, baseImage: CGImage) {
-        let effective = workingDocument.transformedBaseImage(from: baseImage)
+        let effective = matchingTransformedImage(forBaseImage: baseImage) ?? workingDocument.transformedBaseImage(from: baseImage)
         switch precisionMode {
         case .eyedropper:
             let preferDarkest = NSEvent.modifierFlags.contains(.shift)
@@ -2062,7 +2087,7 @@ extension CaptureHubView {
 
     private func runSmartRedactScan(on image: CGImage) {
         isScanningRedact = true
-        let target = workingDocument.transformedBaseImage(from: image)
+        let target = matchingTransformedImage(forBaseImage: image) ?? workingDocument.transformedBaseImage(from: image)
         Task { @MainActor in
             let results: [CaptureRedactionCandidate]
             if let onSmartRedactScan {
@@ -2174,7 +2199,7 @@ extension CaptureHubView {
     private func runForegroundCutout(from image: CGImage, sourceBundleID: String?) {
         guard let onForegroundCutout else { return }
         isExtractingForeground = true
-        let target = workingDocument.transformedBaseImage(from: image)
+        let target = matchingTransformedImage(forBaseImage: image) ?? workingDocument.transformedBaseImage(from: image)
         Task { @MainActor in
             let created = await onForegroundCutout(target, sourceBundleID)
             isExtractingForeground = false

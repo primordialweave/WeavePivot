@@ -615,14 +615,17 @@ struct WeftSourceExcerptView<Content: View>: View {
                 guard loaded?.0 != request else { return }
                 let byteLimit = limit
                 let preview = await Task.detached(priority: .utility) { () -> WeftSourcePreview in
-                    guard let url = ExternalAssetHelpers.resolveExternalURL(
+                    guard let rawURL = ExternalAssetHelpers.resolveExternalURL(
                         bookmarkData: request.bookmark, lastKnownPath: request.path
-                    ) else { return .source(nil) }
+                    ),
+                    case .success(let resolvedURL) = PathSafetyGuard.validateIncomingFileURL(rawURL) else {
+                        return .source(nil)
+                    }
                     let ext = (request.path as NSString).pathExtension.lowercased()
-                    if ["ts", "mts"].contains(ext), SourceFileReader.isMPEGTransportStream(at: url) {
+                    if ["ts", "mts"].contains(ext), SourceFileReader.isMPEGTransportStream(at: resolvedURL) {
                         return .media
                     }
-                    return .source(SourceFileReader.readUTF8(at: url, byteLimit: byteLimit, allowPrefix: true))
+                    return .source(SourceFileReader.readUTF8(at: resolvedURL, byteLimit: byteLimit, allowPrefix: true))
                 }.value
                 guard !Task.isCancelled else { return }
                 loaded = (request, preview)

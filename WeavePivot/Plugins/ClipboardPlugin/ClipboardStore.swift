@@ -253,6 +253,7 @@ public final class ClipboardStore {
         self.localize = localize
         self.isMemoryOnly = (repository.mode == .memoryOnly)
         self.pasteQueue.afterPasteKey = settings.clipboardPasteQueueAfterKey
+        self.broker.maxPayloadBytes = max(1, Int(settings.clipboardMaxSinglePayloadBytes))
         self.broker.excludedBundleIDs = settings.excludedClipboardBundleIDs
         self.broker.capturePolicy = settings.capturePolicy
         self.broker.preservesBrowserHTML = settings.clipboardPreservesBrowserHTML
