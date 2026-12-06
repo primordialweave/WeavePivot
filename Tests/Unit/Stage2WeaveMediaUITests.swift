@@ -148,6 +148,41 @@ final class Stage2WeaveMediaUITests: XCTestCase {
         let reloadedExport = try XCTUnwrap(reloadedExportCandidate)
         XCTAssertEqual(reloadedExport.pixels.width, 240)
         XCTAssertEqual(reloadedExport.pixels.height, 160)
+
+        // [D1-P2-2] End-to-end `openDeskAssetWindow` / `AssetWindowController.show` while `CapturePlugin` is disabled.
+        let deskBlobID = UUID()
+        let deskAsset = WeaveAsset(
+            kind: .image,
+            scopes: [.deskResident],
+            payloadLocation: .managedBlob(blobID: deskBlobID, fileExtension: "png"),
+            contentFingerprint: "s2w1-e2e-desk-win-\(deskBlobID.uuidString)",
+            byteCount: Int64(pngData.count)
+        )
+        _ = try await controller.deskStore.repository.publishManagedAssets([
+            SQLiteAssetRepository.ManagedAssetDraft(
+                asset: deskAsset,
+                title: "Standalone Desk Window",
+                searchText: "Standalone Desk Window",
+                blobData: pngData
+            )
+        ])
+        controller.openDeskAssetWindow(deskAsset)
+        await controller.assetWindows.awaitPendingOpens()
+        let activeWin = controller.assetWindows.activeWindow(
+            for: deskAsset.id,
+            scope: .deskResident,
+            repository: controller.deskStore.repository
+        )
+        let presentedWindow = try XCTUnwrap(activeWin, "openDeskAssetWindow must open AssetImageWindow when CapturePlugin is disabled")
+        XCTAssertFalse(presentedWindow.isReleasedWhenClosed)
+        XCTAssertTrue(controller.assetWindows.isActiveWindow(presentedWindow))
+        controller.assetWindows.closeAll()
+        XCTAssertNil(controller.assetWindows.activeWindow(
+            for: deskAsset.id,
+            scope: .deskResident,
+            repository: controller.deskStore.repository
+        ))
+
         XCTAssertFalse(controller.isPluginEnabled(BuiltInPluginID.capture))
         XCTAssertFalse(controller.capturePlugin.isActivated)
         await controller.cleanUpAsync()
@@ -306,5 +341,22 @@ final class Stage2WeaveMediaUITests: XCTestCase {
         var recognizer = IslandSwipeCompartmentRecognizer()
         _ = recognizer.process(.init(isBeganOrMayBegin: true))
         XCTAssertEqual(recognizer.process(.init(deltaX: 40, deltaY: 0, isDirectionInverted: false)), .switchCompartment(1))
+    }
+
+    // MARK: - 4. [D1-P2-1] Complete 8 Built-in Plugin Snapshots Before Registry Activation
+
+    func testPreLaunchPluginSnapshotsIncludeAllEightBuiltInPlugins() async {
+        let controller = ApplicationController(automated: true)
+        defer { controller.cleanUp() }
+
+        let ids = controller.effectivePluginSnapshots.map(\.id)
+        XCTAssertEqual(ids.count, 8)
+        XCTAssertEqual(Set(ids).count, 8)
+        XCTAssertEqual(ids, ApplicationController.builtInPluginIDs)
+        XCTAssertTrue(ids.contains(BuiltInPluginID.quickNote))
+        XCTAssertTrue(ids.contains(BuiltInPluginID.calendar))
+        XCTAssertTrue(ids.contains(BuiltInPluginID.mediaControl))
+
+        await controller.cleanUpAsync()
     }
 }
