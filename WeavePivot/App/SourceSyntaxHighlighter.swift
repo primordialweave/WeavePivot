@@ -555,12 +555,21 @@ enum SourceSyntaxHighlighter {
                 }
                 continue
             }
-            if u == 0x22 && j + 2 < count && units[j + 1] == 0x22 && units[j + 2] == 0x22 {
-                let matched = countConsecutiveHashes(at: j + 3, in: units, upTo: hashCount)
-                if matched == hashCount {
-                    return j + 3 + hashCount
+            if u == 0x22 {
+                var quoteEnd = j + 1
+                while quoteEnd < count && units[quoteEnd] == 0x22 {
+                    if shouldAbort(quoteEnd) { return -1 }
+                    quoteEnd += 1
                 }
-                j += 3 + matched
+                if quoteEnd - j >= 3 {
+                    let matched = countConsecutiveHashes(at: quoteEnd, in: units, upTo: hashCount)
+                    if matched == hashCount {
+                        return quoteEnd + hashCount
+                    }
+                    j = quoteEnd + matched
+                    continue
+                }
+                j = quoteEnd
                 continue
             }
             j += 1

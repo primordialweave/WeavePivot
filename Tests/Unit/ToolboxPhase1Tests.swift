@@ -393,6 +393,17 @@ final class ToolboxPhase1Tests: XCTestCase {
         XCTAssertNil(mistRec)
     }
 
+    func testClipboardContextRecommenderRejectsEmptyHostAndNonWebURLs() {
+        XCTAssertNil(ToolboxContextRecommender.recommend(clipboardText: "https://:8080", mistEnabled: false))
+        XCTAssertNil(ToolboxContextRecommender.recommend(clipboardText: "https://", mistEnabled: false))
+        XCTAssertNil(ToolboxContextRecommender.recommend(clipboardText: "http:///nohost", mistEnabled: false))
+        XCTAssertNil(ToolboxContextRecommender.recommend(clipboardText: "file:///etc/hosts", mistEnabled: false))
+        XCTAssertNil(ToolboxContextRecommender.recommend(clipboardText: "javascript:alert(1)", mistEnabled: false))
+
+        let valid = ToolboxContextRecommender.recommend(clipboardText: "https://primordialweave.dev/path", mistEnabled: false)
+        XCTAssertEqual(valid?.toolID, .qrBarcode)
+    }
+
     @MainActor
     func testToolboxStyleBOverviewAndWorkbenchesRenderLightDarkAndOpaque() async throws {
         _ = NSApplication.shared

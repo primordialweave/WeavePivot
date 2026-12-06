@@ -245,10 +245,7 @@ public enum ToolboxContextRecommender {
         }
 
         if raw.count <= 2048,
-           let url = URL(string: raw),
-           let scheme = url.scheme?.lowercased(),
-           (scheme == "http" || scheme == "https"),
-           url.host != nil {
+           AssetContextDetector.allowedExternalWebURL(from: raw) != nil {
             return ToolboxClipboardSuggestion(toolID: .qrBarcode, reasonKey: "toolbox.suggest.urlQR", textPayload: raw)
         }
 

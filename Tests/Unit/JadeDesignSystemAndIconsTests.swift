@@ -4892,6 +4892,32 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         XCTAssertTrue(malformedTokens.isEmpty)
     }
 
+    func testSourceSyntaxHighlighterMultilineRawStringConsecutiveQuotesBoundary() {
+        let cases: [(source: String, expectedString: String, expectedKeyword: String)] = [
+            ("#\"\"\"\n\"\"\"\"# let after = 1", "#\"\"\"\n\"\"\"\"#", "let"),
+            ("#\"\"\"\n\"\"\"\"\"# return", "#\"\"\"\n\"\"\"\"\"#", "return"),
+            ("##\"\"\"\n\"\"\"\"#\"\"\"## func f()", "##\"\"\"\n\"\"\"\"#\"\"\"##", "func"),
+            ("#\"\"\"\n\\#\"\"\"\"\"# var x = 0", "#\"\"\"\n\\#\"\"\"\"\"#", "var")
+        ]
+
+        for testCase in cases {
+            let nsSource = testCase.source as NSString
+            let tokens = SourceSyntaxHighlighter.tokens(in: testCase.source, language: .swift)
+            let stringTokens = tokens
+                .filter { $0.kind == .string }
+                .map { nsSource.substring(with: $0.range) }
+            XCTAssertEqual(stringTokens, [testCase.expectedString], "Source: \(testCase.source)")
+
+            let keywordTokens = tokens
+                .filter { $0.kind == .keyword }
+                .map { nsSource.substring(with: $0.range) }
+            XCTAssertTrue(
+                keywordTokens.contains(testCase.expectedKeyword),
+                "Expected keyword '\(testCase.expectedKeyword)' after closing raw string in: \(testCase.source)"
+            )
+        }
+    }
+
     func testJadeLanguagePropagatesThroughAppearanceRuntimeAndIslandHost() {
         let originalRuntimeLang = JadeAppearanceRuntime.shared.language
         defer { JadeAppearanceRuntime.shared.syncLanguage(originalRuntimeLang) }
