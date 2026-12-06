@@ -167,7 +167,7 @@ final class JadeToastPresenter {
         dismissTask?.cancel()
         currentItem = item
 
-        let targetWindow = explicitWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+        let targetWindow = explicitWindow ?? NSApp?.keyWindow ?? NSApp?.mainWindow
         let screen = targetWindow?.screen ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let hostFrame = targetWindow?.frame ?? visibleFrame

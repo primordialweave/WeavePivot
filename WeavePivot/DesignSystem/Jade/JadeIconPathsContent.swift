@@ -996,6 +996,49 @@ extension JadeIconScene {
                 .stroke(stem, width: 2.5, role: .whiteMark)
             ])
 
+        case .github:
+            // 玉璧灵猫 · An Octocat silhouette on a jade bi-disc, with a tail that flicks at the tip.
+            let center = (g.center.x, g.center.y, CGFloat(11.4))
+            let disc = g.circle(center.0, center.1, center.2)
+            let bevel = g.frontPiece(leftCircle: center, rightCircle: center, chordY: 20.5, cornerRadius: 1.5)
+            let flick = g.dampedWave(t, cycles: 2.0)
+            let tail = Path { p in
+                p.move(to: CGPoint(x: 14.5, y: 17.4))
+                p.addCurve(
+                    to: CGPoint(x: 8.1 + 1.1 * flick, y: 16.2 - 5.2 * flick),
+                    control1: CGPoint(x: 8.7, y: 20.6),
+                    control2: CGPoint(x: 11.7, y: 16.3 - 3.5 * flick)
+                )
+            }
+            let cat = Path { p in
+                p.move(to: CGPoint(x: 14.2, y: 15.2))
+                p.addCurve(
+                    to: CGPoint(x: 10.6, y: 9.0),
+                    control1: CGPoint(x: 9.5, y: 14.8),
+                    control2: CGPoint(x: 8.9, y: 11.8)
+                )
+                p.addQuadCurve(to: CGPoint(x: 11.1, y: 5.6), control: CGPoint(x: 10.2, y: 7.3))
+                p.addQuadCurve(to: CGPoint(x: 13.7, y: 7.0), control: CGPoint(x: 12.2, y: 5.7))
+                p.addQuadCurve(to: CGPoint(x: 18.3, y: 7.0), control: CGPoint(x: 16.0, y: 6.5))
+                p.addQuadCurve(to: CGPoint(x: 21.0, y: 5.6), control: CGPoint(x: 19.8, y: 5.7))
+                p.addQuadCurve(to: CGPoint(x: 21.4, y: 9.0), control: CGPoint(x: 21.8, y: 7.5))
+                p.addCurve(
+                    to: CGPoint(x: 17.9, y: 15.2),
+                    control1: CGPoint(x: 23.2, y: 11.8),
+                    control2: CGPoint(x: 22.6, y: 14.8)
+                )
+                p.addQuadCurve(to: CGPoint(x: 18.4, y: 18.7), control: CGPoint(x: 18.8, y: 16.3))
+                p.addQuadCurve(to: CGPoint(x: 13.7, y: 18.7), control: CGPoint(x: 16.0, y: 20.3))
+                p.addQuadCurve(to: CGPoint(x: 14.2, y: 15.2), control: CGPoint(x: 13.3, y: 16.3))
+                p.closeSubpath()
+            }
+            return JadeIconScene(layers: [
+                .backJade(disc),
+                .frontGlass(bevel),
+                .stroke(tail, width: 1.9, role: .whiteMark),
+                .fill(cat, role: .whiteMark)
+            ])
+
         case .globe:
             // 浑仪玉球 · Blue-water jade celestial sphere whose meridian refracts from whiteMark to deepMark across frontGlass
             let disc = g.circle(15.5, 12.5, 11.4)

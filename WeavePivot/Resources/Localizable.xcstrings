@@ -115,6 +115,40 @@
         }
       }
     },
+    "a11y.switch.off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
+          }
+        }
+      }
+    },
+    "a11y.switch.on": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启"
+          }
+        }
+      }
+    },
     "a11y.workflow.delete": {
       "localizations": {
         "en": {
@@ -159,6 +193,134 @@
           "stringUnit": {
             "state": "translated",
             "value": "退出织枢"
+          }
+        }
+      }
+    },
+    "asset.bundle.next": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next File"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一个文件"
+          }
+        }
+      }
+    },
+    "asset.bundle.overview": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File Group Overview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件组总览"
+          }
+        }
+      }
+    },
+    "asset.bundle.previous": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous File"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上一个文件"
+          }
+        }
+      }
+    },
+    "asset.image.copySuffix": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "副本"
+          }
+        }
+      }
+    },
+    "asset.image.fit": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fit Image"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "适合窗口"
+          }
+        }
+      }
+    },
+    "asset.image.saveCopy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save a Copy…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另存副本…"
+          }
+        }
+      }
+    },
+    "asset.image.saveFailed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save the image"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保存图片"
+          }
+        }
+      }
+    },
+    "asset.image.savedCopy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image copy saved"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保存图片副本"
           }
         }
       }
@@ -864,6 +1026,23 @@
         }
       }
     },
+    "capture.copy.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not copy. Please try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制失败，请重试。"
+          }
+        }
+      }
+    },
     "capture.crop.apply": {
       "extractionState": "manual",
       "localizations": {
@@ -938,13 +1117,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Diff GIF saved to Desk"
+            "value": "Diff GIF saved to Captures"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "前后对比 GIF 已存至织台"
+            "value": "前后对比 GIF 已存至截图历史"
           }
         }
       }
@@ -4785,6 +4964,22 @@
         }
       }
     },
+    "clipboard.ocr.copiedBarcode": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Barcode content copied"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制条码内容"
+          }
+        }
+      }
+    },
     "clipboard.ocr.copyRecognized": {
       "localizations": {
         "en": {
@@ -4797,6 +4992,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "复制已识别文字"
+          }
+        }
+      }
+    },
+    "clipboard.ocr.failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't recognize text. Try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文字识别失败，请重试"
+          }
+        }
+      }
+    },
+    "clipboard.ocr.noText": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No text found in this image"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未识别到图中文字"
           }
         }
       }
@@ -8906,6 +9133,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "模糊"
+          }
+        }
+      }
+    },
+    "designSystem.icon.github": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub"
           }
         }
       }
@@ -21828,23 +22072,6 @@
         }
       }
     },
-    "plugin.desk.settings.cleanup7Days": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "7 Days"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "7 天"
-          }
-        }
-      }
-    },
     "plugin.desk.settings.cleanup30Days": {
       "extractionState": "manual",
       "localizations": {
@@ -21858,6 +22085,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "30 天"
+          }
+        }
+      }
+    },
+    "plugin.desk.settings.cleanup7Days": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7 Days"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7 天"
           }
         }
       }
@@ -23490,13 +23734,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Primordial Weave · Native macOS 26+"
+            "value": "© 2026 Primordial Weave"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "原初织界 Primordial Weave · 原生 macOS 26+"
+            "value": "© 2026 原初织界"
           }
         }
       }
@@ -23549,18 +23793,407 @@
         }
       }
     },
-    "settings.about.localOnly": {
+    "settings.about.diagnosticsCopyFailed": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "100% Local Offline · Zero Cloud"
+            "value": "Couldn’t copy diagnostics"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "100% 本地离线 · 零云端上传"
+            "value": "未能复制脱敏诊断摘要"
+          }
+        }
+      }
+    },
+    "settings.about.openGitHub": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open GitHub Project"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 GitHub 项目"
+          }
+        }
+      }
+    },
+    "settings.about.posture.mistActive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mist Shield Active"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雾隐护盾运行中"
+          }
+        }
+      }
+    },
+    "settings.about.revealDataDir": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reveal Data Folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看数据目录"
+          }
+        }
+      }
+    },
+    "settings.about.section.runtime": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Runtime & Engine"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行环境与引擎规格"
+          }
+        }
+      }
+    },
+    "settings.about.section.support": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnostics & Local Governance"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "诊断与本地治理"
+          }
+        }
+      }
+    },
+    "settings.about.spec.presence": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Presence Mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "驻留形态"
+          }
+        }
+      }
+    },
+    "settings.about.spec.safeMode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safe Mode Active"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安全模式已启用"
+          }
+        }
+      }
+    },
+    "settings.about.spec.security": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Privacy Guardrails"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐私防线"
+          }
+        }
+      }
+    },
+    "settings.about.spec.stack": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native Stack"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原生基座"
+          }
+        }
+      }
+    },
+    "settings.about.spec.stackValue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swift 6 · SwiftUI + AppKit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swift 6 · SwiftUI + AppKit"
+          }
+        }
+      }
+    },
+    "settings.about.spec.storage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Storage Engine"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "存储引擎"
+          }
+        }
+      }
+    },
+    "settings.about.spec.storageDegraded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Degraded Memory"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "降级内存态"
+          }
+        }
+      }
+    },
+    "settings.about.spec.storageMemoryOnly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory Only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅内存模式"
+          }
+        }
+      }
+    },
+    "settings.about.spec.storagePersistent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SQLite WAL"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SQLite WAL"
+          }
+        }
+      }
+    },
+    "settings.about.spec.system": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System & Arch"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统与架构"
+          }
+        }
+      }
+    },
+    "settings.about.spec.zeroTelemetry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zero Telemetry · Non-Destructive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "零遥测 · 原文件保护"
+          }
+        }
+      }
+    },
+    "settings.about.systemRequirement": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requires macOS %@ or later"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要 macOS %@ 或更新版本"
+          }
+        }
+      }
+    },
+    "settings.about.tagline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weave your work into harmony."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以织为枢，万事有序"
+          }
+        }
+      }
+    },
+    "settings.about.triad.deskMetric": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d Desk · %2$d Clips"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "驻留 %1$d · 剪贴 %2$d"
+          }
+        }
+      }
+    },
+    "settings.about.triad.flowAndPlugins": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flow & Plugins"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "织流与插件"
+          }
+        }
+      }
+    },
+    "settings.about.triad.flowMetric": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d Active · %2$d Flows"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d 启用 · %2$d 织流"
+          }
+        }
+      }
+    },
+    "settings.about.triad.islandAdaptive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notch Adaptive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "物理刘海自适应"
+          }
+        }
+      }
+    },
+    "settings.about.triad.islandDetached": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detached Capsule"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顶部悬浮胶囊"
           }
         }
       }
@@ -23570,13 +24203,29 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Version 1.0.0 (macOS 26.0+)"
+            "value": "Version %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "版本 1.0.0（macOS 26.0+ 正式版）"
+            "value": "版本 %@"
+          }
+        }
+      }
+    },
+    "settings.about.versionWithBuild": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version %1$@ (Build %2$@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "版本 %1$@（构建 %2$@）"
           }
         }
       }
@@ -25051,6 +25700,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "纯净桌面（隐藏桌面图标）"
+          }
+        }
+      }
+    },
+    "settings.capture.includesOwnWindows": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include WeavePivot windows in screenshots"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "截图包含织枢窗口"
           }
         }
       }

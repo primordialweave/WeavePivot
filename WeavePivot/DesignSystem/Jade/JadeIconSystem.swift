@@ -259,6 +259,7 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case cloudSync
     case shield
     case info
+    case github
     case warning
     case errorCircle
     case permissionKey
@@ -342,7 +343,7 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
              .rotateClockwise, .flipHorizontal, .flipVertical, .foldCutHorizontal, .foldCutVertical,
              .pixelRuler, .scrollCapture, .subjectCutout, .imageStitch, .qrCode, .textRedact, .minifyCode:
             return .tools
-        case .sliders, .layoutSplit, .cloudSync, .shield, .info, .warning, .errorCircle, .permissionKey,
+        case .sliders, .layoutSplit, .cloudSync, .shield, .info, .github, .warning, .errorCircle, .permissionKey,
              .accessibility, .reduceMotion, .highContrast, .jadeMaterial, .activityPulse, .returnFlight,
              .globe, .sunHorizon, .bookmark, .componentBlock, .designTokens, .iconAtlas,
              .lightbulbHint, .feedbackWave, .overlayLayers, .scenarioStage, .formLab:
@@ -357,7 +358,7 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     /// Canonical motion grammar classification for every icon in the catalog.
     var motionKind: JadeIconMotionKind {
         switch self {
-        case .bell, .tag, .broom, .warning, .errorCircle, .locationPin:
+        case .bell, .tag, .broom, .warning, .errorCircle, .locationPin, .github:
             return .oscillate
         case .more, .feedbackWave, .palette, .eye, .help, .info, .base64, .mosaic,
              .activityPulse, .jwtToken, .videoToGif, .screenRecord, .clickRipple:
@@ -578,6 +579,7 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .cloudSync: "同步"
         case .shield: "隐私"
         case .info: "信息"
+        case .github: "GitHub"
         case .warning: "警告"
         case .errorCircle: "错误"
         case .permissionKey: "系统授权"
@@ -788,6 +790,7 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .cloudSync: "祥云流转 · 悬停云升"
         case .shield: "玉盾护符 · 悬停落印"
         case .info: "玉璧铭文 · 悬停浮珠"
+        case .github: "玉璧灵猫 · 悬停曳尾"
         case .warning: "悬钟玉警 · 悬停微震"
         case .errorCircle: "朱砂止印 · 悬停微颤"
         case .permissionKey: "玉钥启权 · 悬停转钥"

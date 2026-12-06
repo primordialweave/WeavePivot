@@ -400,7 +400,7 @@ struct JadeFoundationEditor: View {
     @Environment(\.isEnabled) private var enabled
 
     static var hasMarkedText: Bool {
-        (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() ?? false
+        (NSApp?.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() ?? false
     }
 
     var body: some View {

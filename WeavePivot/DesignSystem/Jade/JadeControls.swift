@@ -715,119 +715,166 @@ struct JadeSlider: View {
 // MARK: - Custom 3D Jade Switch & Checkbox Toggle Styles
 
 struct JadeSwitchToggleStyle: ToggleStyle {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
-    @FocusState private var isFocused: Bool
-
     func makeBody(configuration: Configuration) -> some View {
-        let flat = forceOpaqueFallback || reduceTransparency || contrast == .increased
-        let isDark = colorScheme == .dark
-        Button {
-            withAnimation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion)) {
-                configuration.isOn.toggle()
+        SwitchBody(configuration: configuration)
+    }
+
+    static func localizedAccessibilityValue(
+        isOn: Bool,
+        language: ShellLanguage,
+        locale: Locale = .current,
+        bundle: Bundle = .main
+    ) -> String {
+        let key = isOn ? "a11y.switch.on" : "a11y.switch.off"
+        let code: String? = switch language {
+        case .en: "en"
+        case .zhHans: "zh-Hans"
+        case .system:
+            if let lang = locale.language.languageCode?.identifier.lowercased() {
+                lang.hasPrefix("zh") ? "zh-Hans" : (lang.hasPrefix("en") ? "en" : nil)
+            } else {
+                nil
             }
-        } label: {
-            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                if configuration.isOn {
-                    JadeGemSurface(shape: Capsule())
+        }
+        let selectedBundle = code
+            .flatMap { bundle.path(forResource: $0, ofType: "lproj") }
+            .flatMap(Bundle.init(path:)) ?? bundle
+        return NSLocalizedString(key, bundle: selectedBundle, comment: "Jade switch accessibility state")
+    }
+
+    private struct SwitchBody: View {
+        let configuration: Configuration
+
+        @Environment(\.colorScheme) private var colorScheme
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+        @Environment(\.colorSchemeContrast) private var contrast
+        @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
+        @Environment(\.jadeLanguage) private var jadeLanguage
+        @Environment(\.locale) private var locale
+        @FocusState private var isFocused: Bool
+
+        var body: some View {
+            let flat = forceOpaqueFallback || reduceTransparency || contrast == .increased
+            let isDark = colorScheme == .dark
+            Button {
+                withAnimation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion)) {
+                    configuration.isOn.toggle()
+                }
+            } label: {
+                ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                    if configuration.isOn {
+                        JadeGemSurface(shape: Capsule())
+                            .frame(width: 46, height: 26)
+                    } else {
+                        let offTrackGradient = LinearGradient(
+                            colors: flat
+                                ? (isDark
+                                    ? [JadePalette.recessedWell, JadePalette.celadonMist]
+                                    : [JadePalette.celadonMist, JadePalette.pearl])
+                                : [JadePalette.recessedWell.opacity(0.95), JadePalette.milky.opacity(0.88)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        Group {
+                            if flat {
+                                Capsule().fill(offTrackGradient)
+                            } else {
+                                Capsule().fill(
+                                    offTrackGradient
+                                        .shadow(.inner(color: JadePalette.deep.opacity(0.18), radius: 2.6, x: 0, y: 1.8))
+                                        .shadow(.inner(color: .white.opacity(isDark ? 0.14 : 0.80), radius: 1.5, x: 0, y: -1.2))
+                                )
+                            }
+                        }
                         .frame(width: 46, height: 26)
-                } else {
-                    let offTrackGradient = LinearGradient(
-                        colors: flat
-                            ? (isDark
-                                ? [JadePalette.recessedWell, JadePalette.celadonMist]
-                                : [JadePalette.celadonMist, JadePalette.pearl])
-                            : [JadePalette.recessedWell.opacity(0.95), JadePalette.milky.opacity(0.88)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    Group {
-                        if flat {
-                            Capsule().fill(offTrackGradient)
-                        } else {
-                            Capsule().fill(
-                                offTrackGradient
-                                    .shadow(.inner(color: JadePalette.deep.opacity(0.18), radius: 2.6, x: 0, y: 1.8))
-                                    .shadow(.inner(color: .white.opacity(isDark ? 0.14 : 0.80), radius: 1.5, x: 0, y: -1.2))
-                            )
+                        .overlay {
+                            Capsule().strokeBorder(JadePalette.deep.opacity(flat ? 0.45 : 0.22), lineWidth: 0.9)
                         }
                     }
-                    .frame(width: 46, height: 26)
-                    .overlay {
-                        Capsule().strokeBorder(JadePalette.deep.opacity(flat ? 0.45 : 0.22), lineWidth: 0.9)
-                    }
-                }
 
-                // Plump 3D mutton-fat white jade pearl knob
-                JadeStoneSurface(
-                    shape: Circle(),
-                    material: .muttonFatWhite,
-                    elevation: 0.80
-                )
-                .frame(width: 21, height: 21)
-                .padding(.horizontal, 2.5)
+                    // Plump 3D mutton-fat white jade pearl knob
+                    JadeStoneSurface(
+                        shape: Circle(),
+                        material: .muttonFatWhite,
+                        elevation: 0.80
+                    )
+                    .frame(width: 21, height: 21)
+                    .padding(.horizontal, 2.5)
+                }
+                .contentShape(Capsule())
             }
-            .contentShape(Capsule())
+            .buttonStyle(.plain)
+            .focused($isFocused)
+            .jadeFocusRing(isFocused, in: Capsule(), outset: 2)
+            .accessibilityLabel { _ in configuration.label }
+            .accessibilityValue(
+                JadeSwitchToggleStyle.localizedAccessibilityValue(
+                    isOn: configuration.isOn,
+                    language: jadeLanguage,
+                    locale: locale
+                )
+            )
         }
-        .buttonStyle(.plain)
-        .focused($isFocused)
-        .jadeFocusRing(isFocused, in: Capsule(), outset: 2)
-        .accessibilityLabel { _ in configuration.label }
-        .accessibilityValue(configuration.isOn ? "开启" : "关闭")
     }
 }
 
 struct JadeCheckboxToggleStyle: ToggleStyle {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.jadeAccentMaterial) private var accentMaterial
-    @FocusState private var isFocused: Bool
-
     func makeBody(configuration: Configuration) -> some View {
-        Button {
-            withAnimation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion)) {
-                configuration.isOn.toggle()
-            }
-        } label: {
-            HStack(spacing: 8) {
-                ZStack {
-                    if configuration.isOn {
-                        JadeGemSurface(shape: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-                    } else {
-                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                            .fill(
-                                JadePalette.milky
-                                    .shadow(.inner(color: JadePalette.deep.opacity(0.18), radius: 2, x: 0, y: 1.5))
-                            )
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                                    .strokeBorder(JadePalette.deep.opacity(0.32), lineWidth: 1)
-                            }
-                    }
-                    JadeIcon(
-                        name: .check,
-                        size: 15,
-                        style: .engraved,
-                        monochromeColor: accentMaterial.resolvedSpec(for: colorScheme).foreground,
-                        strokeScale: 1.15
-                    )
-                        .scaleEffect(configuration.isOn ? 1 : (reduceMotion ? 1 : 0.58))
-                        .opacity(configuration.isOn ? 1 : 0)
-                }
-                .frame(width: 22, height: 22)
+        CheckboxBody(configuration: configuration)
+    }
 
-                configuration.label
-                    .foregroundStyle(JadePalette.ink)
+    private struct CheckboxBody: View {
+        let configuration: Configuration
+
+        @Environment(\.colorScheme) private var colorScheme
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.jadeAccentMaterial) private var accentMaterial
+        @FocusState private var isFocused: Bool
+
+        var body: some View {
+            Button {
+                withAnimation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion)) {
+                    configuration.isOn.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    ZStack {
+                        if configuration.isOn {
+                            JadeGemSurface(shape: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                        } else {
+                            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                .fill(
+                                    JadePalette.milky
+                                        .shadow(.inner(color: JadePalette.deep.opacity(0.18), radius: 2, x: 0, y: 1.5))
+                                )
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                        .strokeBorder(JadePalette.deep.opacity(0.32), lineWidth: 1)
+                                }
+                        }
+                        JadeIcon(
+                            name: .check,
+                            size: 15,
+                            style: .engraved,
+                            monochromeColor: accentMaterial.resolvedSpec(for: colorScheme).foreground,
+                            strokeScale: 1.15
+                        )
+                            .scaleEffect(configuration.isOn ? 1 : (reduceMotion ? 1 : 0.58))
+                            .opacity(configuration.isOn ? 1 : 0)
+                    }
+                    .frame(width: 22, height: 22)
+
+                    configuration.label
+                        .foregroundStyle(JadePalette.ink)
+                }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .focused($isFocused)
+            .jadeFocusRing(isFocused, in: RoundedRectangle(cornerRadius: 8, style: .continuous), outset: 2)
+            .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
         }
-        .buttonStyle(.plain)
-        .focused($isFocused)
-        .jadeFocusRing(isFocused, in: RoundedRectangle(cornerRadius: 8, style: .continuous), outset: 2)
-        .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
     }
 }
 
@@ -1212,7 +1259,7 @@ struct JadeCanvasInlineTextEditor: NSViewRepresentable {
                 return false
             }
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-                let flags = NSApp.currentEvent?.modifierFlags ?? []
+                let flags = NSApp?.currentEvent?.modifierFlags ?? []
                 if flags.contains(.shift) || flags.contains(.option) {
                     textView.insertNewlineIgnoringFieldEditor(nil)
                     return true

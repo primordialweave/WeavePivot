@@ -704,6 +704,7 @@ struct JadeFiligreeBorder: View {
     var selected: Bool = false
     var hovered: Bool = false
     var skipTopLeftCornerFlourish: Bool = false
+    var isTitlePlaque: Bool = false
 
     private var flat: Bool {
         forceOpaqueFallback || reduceTransparency || contrast == .increased
@@ -721,23 +722,28 @@ struct JadeFiligreeBorder: View {
         let isHovered = hovered
         let skipTopLeft = skipTopLeftCornerFlourish
         let isFlat = flat
+        let compactPlaque = isTitlePlaque
 
         Canvas { ctx, size in
             let w = size.width
             let h = size.height
 
             // Compact inset wells (`JadeTextField`, `JadeSegmentedControl`, `JadeIconGroup`) stay crisp without filigree.
-            if activeTier == .inset {
+            if compactPlaque {
+                guard w >= 34, h >= 18 else { return }
+            } else if activeTier == .inset {
                 guard w >= 150, h >= 104 else { return }
             } else {
                 guard w >= 68, h >= 44 else { return }
             }
 
-            let inset: CGFloat = switch activeTier {
-            case .floatingGlass: min(w, h) >= 56 ? 4.5 : 3.0
-            case .shell: 4.0
-            case .card: 3.2
-            case .inset: 3.5
+            let inset: CGFloat = if compactPlaque { 2.5 } else {
+                switch activeTier {
+                case .floatingGlass: min(w, h) >= 56 ? 4.5 : 3.0
+                case .shell: 4.0
+                case .card: 3.2
+                case .inset: 3.5
+                }
             }
             let innerRect = CGRect(x: inset, y: inset, width: w - inset * 2, height: h - inset * 2)
             guard innerRect.width > 16, innerRect.height > 16 else { return }
@@ -745,7 +751,7 @@ struct JadeFiligreeBorder: View {
 
             // Reduce Transparency / Increased Contrast: quiet crisp inner hairline on outer structural tiers only.
             if isFlat {
-                if activeTier == .floatingGlass || activeTier == .shell {
+                if compactPlaque || activeTier == .floatingGlass || activeTier == .shell {
                     let framePath = Path(roundedRect: innerRect, cornerRadius: innerR, style: .continuous)
                     ctx.stroke(framePath, with: .color(deepInk.opacity(0.24)), style: StrokeStyle(lineWidth: 0.85))
                 }
@@ -753,17 +759,21 @@ struct JadeFiligreeBorder: View {
             }
 
             let emphasisBoost: Double = isSelected ? 1.45 : (isHovered ? 1.20 : 1.0)
-            let edgeOpacity: Double = switch activeTier {
-            case .floatingGlass: 0.28
-            case .shell: 0.22
-            case .card: min(0.38, 0.19 * emphasisBoost)
-            case .inset: 0.16
+            let edgeOpacity: Double = if compactPlaque { 0.42 } else {
+                switch activeTier {
+                case .floatingGlass: 0.28
+                case .shell: 0.22
+                case .card: min(0.38, 0.19 * emphasisBoost)
+                case .inset: 0.16
+                }
             }
-            let midOpacity: Double = switch activeTier {
-            case .floatingGlass: 0.09
-            case .shell: 0.07
-            case .card: min(0.16, 0.065 * emphasisBoost)
-            case .inset: 0.05
+            let midOpacity: Double = if compactPlaque { 0.20 } else {
+                switch activeTier {
+                case .floatingGlass: 0.09
+                case .shell: 0.07
+                case .card: min(0.16, 0.065 * emphasisBoost)
+                case .inset: 0.05
+                }
             }
             let lineWidth: CGFloat = switch activeTier {
             case .floatingGlass: 0.80
@@ -854,21 +864,25 @@ struct JadeFiligreeBorder: View {
             }
 
             // 3. Top-center & Bottom-center Endless-Weave Finials (`盘长织结印`)
-            let showHorizontalKnots: Bool = switch activeTier {
-            case .floatingGlass: w >= 124 && h >= 44
-            case .shell: w >= 156 && h >= 116
-            case .card: w >= 184 && h >= 104
-            case .inset: false
+            let showHorizontalKnots: Bool = if compactPlaque { w >= 58 } else {
+                switch activeTier {
+                case .floatingGlass: w >= 124 && h >= 44
+                case .shell: w >= 156 && h >= 116
+                case .card: w >= 184 && h >= 104
+                case .inset: false
+                }
             }
 
             if showHorizontalKnots {
-                let knotHalfW: CGFloat = activeTier == .card ? 8.8 : 10.5
-                let knotHalfH: CGFloat = activeTier == .card ? 2.3 : 2.8
-                let knotOpacity: Double = switch activeTier {
-                case .floatingGlass: 0.44
-                case .shell: 0.34
-                case .card: min(0.46, 0.30 * emphasisBoost)
-                case .inset: 0.0
+                let knotHalfW: CGFloat = compactPlaque ? 5.8 : (activeTier == .card ? 8.8 : 10.5)
+                let knotHalfH: CGFloat = compactPlaque ? 1.65 : (activeTier == .card ? 2.3 : 2.8)
+                let knotOpacity: Double = if compactPlaque { 0.63 } else {
+                    switch activeTier {
+                    case .floatingGlass: 0.44
+                    case .shell: 0.34
+                    case .card: min(0.46, 0.30 * emphasisBoost)
+                    case .inset: 0.0
+                    }
                 }
                 let wingStart = knotHalfW + 9.0
                 let wingEnd = min(w * 0.24, knotHalfW + 21.0)
@@ -895,7 +909,7 @@ struct JadeFiligreeBorder: View {
                     ctx.fill(core, with: .color(midJade.opacity(knotOpacity * 1.15)))
 
                     let beadOffset = knotHalfW + 4.8
-                    let beadR: CGFloat = activeTier == .card ? 1.0 : 1.18
+                    let beadR: CGFloat = compactPlaque ? 0.8 : (activeTier == .card ? 1.0 : 1.18)
                     for dir in [-1.0, 1.0] {
                         let bx = mx + CGFloat(dir) * beadOffset
                         ctx.fill(
@@ -958,6 +972,48 @@ struct JadeFiligreeBorder: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// The same title treatment for asset windows, inspectors and hanging cards.
+struct JadeAssetTitlePlaque: View {
+    enum Size {
+        case compact
+        case standard
+    }
+
+    @Environment(\.jadeAppearance) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeTypography) private var typography
+
+    let title: String
+    var size: Size = .standard
+    var maxWidth: CGFloat? = nil
+
+    var body: some View {
+        let radius: CGFloat = size == .compact ? 7 : 9
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        Text(title)
+            .font((size == .compact ? typography.micro : typography.control).weight(.semibold))
+            .foregroundStyle(JadePalette.ink)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .padding(.horizontal, size == .compact ? 9 : 14)
+            .padding(.vertical, size == .compact ? 3 : 6)
+            .frame(maxWidth: maxWidth)
+            .background {
+                shape.fill(JadePalette.pearl)
+            }
+            .overlay {
+                ZStack {
+                    shape.strokeBorder(JadePalette.secondaryInk.opacity(colorScheme == .dark ? 0.48 : 0.32), lineWidth: 0.8)
+                    if appearance.showsFiligree {
+                        JadeFiligreeBorder(tier: .inset, radius: radius, isTitlePlaque: true)
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
     }
 }
 

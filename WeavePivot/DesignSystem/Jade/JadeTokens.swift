@@ -503,6 +503,7 @@ private struct JadeTypographyScaleOverrideKey: EnvironmentKey {
 extension EnvironmentValues {
     @Entry public var jadeForceOpaqueFallback = false
     @Entry public var jadeAppearance: AppearancePreferences = .defaults
+    @Entry public var jadeLanguage: ShellLanguage = .system
 
     /// `@Environment`-driven `JadeTypographyScale`. Automatically derives from `jadeAppearance`
     /// unless explicitly overridden via `.environment(\.jadeTypography, ...)`.
