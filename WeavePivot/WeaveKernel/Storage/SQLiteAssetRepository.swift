@@ -417,7 +417,11 @@ public actor SQLiteAssetRepository: AssetRepository {
     public static func makeMemoryFallback(
         blobStore: ManagedBlobStore = ManagedBlobStore(memoryOnlyWithMaxPayloadBytes: Int(UserSettings.defaultManagedBlobSoftLimitBytes))
     ) -> SQLiteAssetRepository {
-        if let repo = try? SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore) {
+        if let repo = WeaveBoundaryDiagnostics.run(
+            domain: .sqlite,
+            operation: "repository.openMemoryFallback",
+            { try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore) }
+        ) {
             return repo
         }
         return SQLiteAssetRepository(closedMemoryFallback: blobStore)
@@ -515,6 +519,12 @@ public actor SQLiteAssetRepository: AssetRepository {
         sqlite3_free(errMsg)
         if rc != SQLITE_OK {
             throw SQLiteRepositoryError.executionFailed(rc, msg)
+        }
+    }
+
+    func rollbackTransaction(on db: OpaquePointer, operation: String) {
+        WeaveBoundaryDiagnostics.run(domain: .sqlite, operation: operation) {
+            try execute("ROLLBACK;", on: db)
         }
     }
 

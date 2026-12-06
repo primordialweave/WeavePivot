@@ -4,6 +4,9 @@ import Observation
 import os
 import SwiftUI
 import UniformTypeIdentifiers
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 
 /// Composition/lifecycle root connecting Shell, `PluginRegistry`, `WeaveKernel/StageHosts`, and V0.1 plugins.
 @MainActor
@@ -23,10 +26,12 @@ extension ApplicationController {
         activeWorkspaceProfile = nil
         activeCustomProfileID = nil
         let updatedDisabled = disabledPluginIDs
-        _ = try? settingsStore.update { prefs in
-            prefs.disabledPluginIDs = updatedDisabled
-            prefs.activeProfile = nil
-            prefs.activeCustomProfileID = nil
+        WeaveBoundaryDiagnostics.run(domain: .settings, operation: "plugin.persistDisabledState") {
+            try settingsStore.update { prefs in
+                prefs.disabledPluginIDs = updatedDisabled
+                prefs.activeProfile = nil
+                prefs.activeCustomProfileID = nil
+            }
         }
         await reconcilePluginIntent(additionalID: pluginID)
     }
@@ -35,10 +40,12 @@ extension ApplicationController {
         activeWorkspaceProfile = profile
         activeCustomProfileID = nil
         disabledPluginIDs = profile.disabledPluginIDs
-        _ = try? settingsStore.update { prefs in
-            prefs.activeProfile = profile
-            prefs.activeCustomProfileID = nil
-            prefs.disabledPluginIDs = profile.disabledPluginIDs
+        WeaveBoundaryDiagnostics.run(domain: .settings, operation: "profile.persistWorkspaceProfile") {
+            try settingsStore.update { prefs in
+                prefs.activeProfile = profile
+                prefs.activeCustomProfileID = nil
+                prefs.disabledPluginIDs = profile.disabledPluginIDs
+            }
         }
         applyIslandLinkageForProfile(
             scenario: profile.linkedIslandScenario,
@@ -60,8 +67,10 @@ extension ApplicationController {
             guard let saved = settingsStore.current.islandPreferencesBeforeProfileOverride else { return }
             var next = currentUserSettings
             next.applyIslandPreferences(saved)
-            _ = try? settingsStore.update { prefs in
-                prefs.islandPreferencesBeforeProfileOverride = nil
+            WeaveBoundaryDiagnostics.run(domain: .settings, operation: "profile.clearIslandLinkageSnapshot") {
+                try settingsStore.update { prefs in
+                    prefs.islandPreferencesBeforeProfileOverride = nil
+                }
             }
             updateClipboardSettings(next)
             return
@@ -69,8 +78,10 @@ extension ApplicationController {
 
         let baseline = settingsStore.current.islandPreferencesBeforeProfileOverride ?? currentUserSettings.island
         if settingsStore.current.islandPreferencesBeforeProfileOverride == nil {
-            _ = try? settingsStore.update { prefs in
-                prefs.islandPreferencesBeforeProfileOverride = baseline
+            WeaveBoundaryDiagnostics.run(domain: .settings, operation: "profile.snapshotIslandLinkage") {
+                try settingsStore.update { prefs in
+                    prefs.islandPreferencesBeforeProfileOverride = baseline
+                }
             }
         }
         var targetIsland = baseline
@@ -103,7 +114,9 @@ extension ApplicationController {
             // Any newer intent reconciles the full desired set, including unapplied changes from this run.
             guard pluginIntentGeneration == generation else { return }
             let shouldEnable = !disabledPluginIDs.contains(id)
-            try? await pluginRegistry.setEnabled(shouldEnable, id: id)
+            await WeaveBoundaryDiagnostics.runAsync(domain: .settings, operation: "plugin.reconcileEnabledState") {
+                try await pluginRegistry.setEnabled(shouldEnable, id: id)
+            }
         }
         guard pluginIntentGeneration == generation else { return }
         await refreshPluginRegistryState()
@@ -198,7 +211,9 @@ extension ApplicationController {
         switch (pluginID, field.id) {
         case (DeskPlugin.pluginID, "deskCopyExternalFilesOnImport"):
             if let flag = value.boolValue {
-                try? pluginSettingsStore.setValue(value, forKey: field.id, pluginID: pluginID)
+                WeaveBoundaryDiagnostics.run(domain: .settings, operation: "pluginSetting.saveDeskCopyExternalFiles") {
+                    try pluginSettingsStore.setValue(value, forKey: field.id, pluginID: pluginID)
+                }
                 pluginSettingsRevision &+= 1
                 var updated = settingsStore.current.userSettings
                 updated.deskCopyExternalFilesOnImport = flag
@@ -213,7 +228,9 @@ extension ApplicationController {
             }
         case (DeskPlugin.pluginID, "deskUnpinnedCleanupReminderDays"):
             if let raw = value.stringValue {
-                try? pluginSettingsStore.setValue(value, forKey: field.id, pluginID: pluginID)
+                WeaveBoundaryDiagnostics.run(domain: .settings, operation: "pluginSetting.saveDeskCleanupReminderDays") {
+                    try pluginSettingsStore.setValue(value, forKey: field.id, pluginID: pluginID)
+                }
                 pluginSettingsRevision &+= 1
                 var updated = settingsStore.current.userSettings
                 updated.deskUnpinnedCleanupReminderDays = Int(raw)
@@ -226,7 +243,9 @@ extension ApplicationController {
                 updateClipboardSettings(updated)
             }
         case (CapturePlugin.pluginID, "capturePostSelectionMode"):
-            try? pluginSettingsStore.setValue(value, forKey: field.id, pluginID: pluginID)
+            WeaveBoundaryDiagnostics.run(domain: .settings, operation: "pluginSetting.saveCapturePostSelectionMode") {
+                try pluginSettingsStore.setValue(value, forKey: field.id, pluginID: pluginID)
+            }
             pluginSettingsRevision &+= 1
             if let mode = value.stringValue {
                 var updated = settingsStore.current.userSettings
@@ -254,7 +273,9 @@ extension ApplicationController {
                 }
             }
         default:
-            try? pluginSettingsStore.setValue(value, forKey: field.id, pluginID: pluginID)
+            WeaveBoundaryDiagnostics.run(domain: .settings, operation: "pluginSetting.saveDeclarativeValue") {
+                try pluginSettingsStore.setValue(value, forKey: field.id, pluginID: pluginID)
+            }
             pluginSettingsRevision &+= 1
             if pluginID == CapturePlugin.pluginID {
                 syncCaptureOutputOptions()
@@ -351,7 +372,11 @@ extension ApplicationController {
     func requestCalendarPermission() async -> Bool {
         guard !automated else { return false }
         let store = EKEventStore()
-        let granted = (try? await store.requestFullAccessToEvents()) ?? false
+        let granted = await WeaveBoundaryDiagnostics.runAsync(
+            domain: .settings,
+            operation: "permissions.requestCalendarAccess",
+            { try await store.requestFullAccessToEvents() }
+        ) ?? false
         await islandHost.refreshActiveIslandWidgetSnapshotsNow()
         await islandHost.refreshIslandLiveWingsNow()
         return granted
@@ -387,8 +412,10 @@ extension ApplicationController {
 
 
     func updateClipboardSettings(_ next: UserSettings) {
-        let updated = try? settingsStore.update { prefs in
-            prefs.userSettings = next
+        let updated = WeaveBoundaryDiagnostics.run(domain: .settings, operation: "settings.updateClipboardSettings") {
+            try settingsStore.update { prefs in
+                prefs.userSettings = next
+            }
         }
         let effective = updated?.userSettings ?? next
         if currentUserSettings.clipboardPersistenceEnabled != effective.clipboardPersistenceEnabled {
@@ -456,8 +483,10 @@ extension ApplicationController {
 
     func updateIslandPreferences(_ transform: (inout IslandPreferences) -> Void) {
         if settingsStore.current.islandPreferencesBeforeProfileOverride != nil {
-            _ = try? settingsStore.update { prefs in
-                prefs.islandPreferencesBeforeProfileOverride = nil
+            WeaveBoundaryDiagnostics.run(domain: .settings, operation: "settings.clearIslandProfileOverride") {
+                try settingsStore.update { prefs in
+                    prefs.islandPreferencesBeforeProfileOverride = nil
+                }
             }
         }
         var next = currentUserSettings
@@ -475,8 +504,10 @@ extension ApplicationController {
 
     func resetIslandPreferencesToDefaults() {
         if settingsStore.current.islandPreferencesBeforeProfileOverride != nil {
-            _ = try? settingsStore.update { prefs in
-                prefs.islandPreferencesBeforeProfileOverride = nil
+            WeaveBoundaryDiagnostics.run(domain: .settings, operation: "settings.clearIslandProfileOverrideOnReset") {
+                try settingsStore.update { prefs in
+                    prefs.islandPreferencesBeforeProfileOverride = nil
+                }
             }
         }
         var next = currentUserSettings
@@ -563,8 +594,10 @@ extension ApplicationController {
         if !automated && currentUserSettings.general.launchAtLoginEnabled != effectiveEnabled {
             var synced = currentUserSettings
             synced.general.launchAtLoginEnabled = effectiveEnabled
-            _ = try? settingsStore.update { prefs in
-                prefs.userSettings.general.launchAtLoginEnabled = effectiveEnabled
+            WeaveBoundaryDiagnostics.run(domain: .settings, operation: "general.syncLaunchAtLoginState") {
+                try settingsStore.update { prefs in
+                    prefs.userSettings.general.launchAtLoginEnabled = effectiveEnabled
+                }
             }
             currentUserSettings = synced
         }
@@ -598,11 +631,13 @@ extension ApplicationController {
     func revealApplicationDataDirectoryInFinder() {
         guard !automated else { return }
         let directoryURL = SettingsStore.defaultFileURL().deletingLastPathComponent()
-        try? FileManager.default.createDirectory(
-            at: directoryURL,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700]
-        )
+        WeaveBoundaryDiagnostics.run(domain: .settings, operation: "general.createAppDataDirectory") {
+            try FileManager.default.createDirectory(
+                at: directoryURL,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+        }
         NSWorkspace.shared.activateFileViewerSelecting([directoryURL])
     }
 
@@ -614,29 +649,57 @@ extension ApplicationController {
     func refreshManagedStorageUsageAsync() async {
         let clipboardRepo = clipboardStore.repository
         let deskRepo = deskStore.repository
-        let clipboardBytes = (try? await clipboardRepo.blobStore.totalManagedBytes()) ?? 0
+        let clipboardBytes = await WeaveBoundaryDiagnostics.runAsync(
+            domain: .settings,
+            operation: "storage.measureClipboardManagedBytes",
+            suppressNotFound: true,
+            { try await clipboardRepo.blobStore.totalManagedBytes() }
+        ) ?? 0
         let deskBytes: Int64
         if ObjectIdentifier(clipboardRepo.blobStore) == ObjectIdentifier(deskRepo.blobStore) {
             deskBytes = 0
         } else {
-            deskBytes = (try? await deskRepo.blobStore.totalManagedBytes()) ?? 0
+            deskBytes = await WeaveBoundaryDiagnostics.runAsync(
+                domain: .settings,
+                operation: "storage.measureDeskManagedBytes",
+                suppressNotFound: true,
+                { try await deskRepo.blobStore.totalManagedBytes() }
+            ) ?? 0
         }
         managedStorageBytes = max(0, clipboardBytes + deskBytes)
     }
 
     @discardableResult
     func reconcileAllManagedStorageOrphans() async -> Int {
-        let clipboardRemoved = (try? await clipboardStore.repository.reconcileOrphanedBlobs()) ?? 0
+        let clipboardRemoved = await WeaveBoundaryDiagnostics.runAsync(
+            domain: .settings,
+            operation: "storage.reconcileClipboardOrphans",
+            { try await clipboardStore.repository.reconcileOrphanedBlobs() }
+        ) ?? 0
         let deskRemoved: Int
         if ObjectIdentifier(clipboardStore.repository) == ObjectIdentifier(deskStore.repository) {
             deskRemoved = 0
         } else {
-            deskRemoved = (try? await deskStore.repository.reconcileOrphanedBlobs()) ?? 0
+            deskRemoved = await WeaveBoundaryDiagnostics.runAsync(
+                domain: .settings,
+                operation: "storage.reconcileDeskOrphans",
+                { try await deskStore.repository.reconcileOrphanedBlobs() }
+            ) ?? 0
         }
         if !automated {
             clipboardStore.quickLookController.cleanUpStagedFiles()
-            try? await DeskDragProviderFactory.clearStagedFiles()
-            try? await ClipboardDragProviderFactory.clearStagedFiles()
+            await WeaveBoundaryDiagnostics.runAsync(
+                domain: .settings,
+                operation: "storage.clearDeskDragStaging",
+                suppressNotFound: true,
+                { try await DeskDragProviderFactory.clearStagedFiles() }
+            )
+            await WeaveBoundaryDiagnostics.runAsync(
+                domain: .settings,
+                operation: "storage.clearClipboardDragStaging",
+                suppressNotFound: true,
+                { try await ClipboardDragProviderFactory.clearStagedFiles() }
+            )
         }
         await refreshManagedStorageUsageAsync()
         playFeedbackSoundIfEnabled("Tink")
@@ -699,23 +762,27 @@ extension ApplicationController {
 
     func resetGeneralAndWorkspacePreferencesToDefaults() async {
         if launchAtLoginState.isEffectivelyEnabled {
-            _ = try? launchAtLoginController.setEnabled(false)
+            WeaveBoundaryDiagnostics.run(domain: .settings, operation: "general.disableLaunchAtLoginOnReset") {
+                try launchAtLoginController.setEnabled(false)
+            }
         }
         launchAtLoginState = launchAtLoginController.currentState()
-        let updatedPrefs = try? settingsStore.update { prefs in
-            prefs.language = .system
-            prefs.accentMaterialRawValue = JadeMaterial.imperialEmerald.rawValue
-            prefs.userSettings.general = .defaults
-            prefs.userSettings.appearance = .defaults
-            prefs.userSettings.applyIslandPreferences(.defaults)
-            prefs.userSettings.weftHoverZoomEnabled = UserSettings.defaults.weftHoverZoomEnabled
-            prefs.userSettings.weftSize = UserSettings.defaults.weftSize
-            prefs.userSettings.clipboardManagedBlobSoftLimitBytes = UserSettings.defaultManagedBlobSoftLimitBytes
-            prefs.clearAllShortcutBindings()
-            prefs.activeProfile = nil
-            prefs.activeCustomProfileID = nil
-            prefs.islandPreferencesBeforeProfileOverride = nil
-            prefs.lastActiveHubTabRawValue = "desk"
+        let updatedPrefs = WeaveBoundaryDiagnostics.run(domain: .settings, operation: "general.resetAllPreferences") {
+            try settingsStore.update { prefs in
+                prefs.language = .system
+                prefs.accentMaterialRawValue = JadeMaterial.imperialEmerald.rawValue
+                prefs.userSettings.general = .defaults
+                prefs.userSettings.appearance = .defaults
+                prefs.userSettings.applyIslandPreferences(.defaults)
+                prefs.userSettings.weftHoverZoomEnabled = UserSettings.defaults.weftHoverZoomEnabled
+                prefs.userSettings.weftSize = UserSettings.defaults.weftSize
+                prefs.userSettings.clipboardManagedBlobSoftLimitBytes = UserSettings.defaultManagedBlobSoftLimitBytes
+                prefs.clearAllShortcutBindings()
+                prefs.activeProfile = nil
+                prefs.activeCustomProfileID = nil
+                prefs.islandPreferencesBeforeProfileOverride = nil
+                prefs.lastActiveHubTabRawValue = "desk"
+            }
         }
         activeWorkspaceProfile = nil
         activeCustomProfileID = nil
@@ -807,12 +874,16 @@ extension ApplicationController {
     func rebindShortcut(_ combination: KeyCombination?, forActionID actionID: String) -> ShortcutBindingStatus {
         let status = islandHost.rebindShortcut(combination, forActionID: actionID)
         if case .registered(let registeredCombo) = status {
-            _ = try? settingsStore.update { prefs in
-                prefs.setShortcutBinding(registeredCombo, forActionID: actionID)
+            WeaveBoundaryDiagnostics.run(domain: .settings, operation: "shortcuts.persistBinding") {
+                try settingsStore.update { prefs in
+                    prefs.setShortcutBinding(registeredCombo, forActionID: actionID)
+                }
             }
         } else if status == .unassigned {
-            _ = try? settingsStore.update { prefs in
-                prefs.setShortcutBinding(nil, forActionID: actionID)
+            WeaveBoundaryDiagnostics.run(domain: .settings, operation: "shortcuts.clearBinding") {
+                try settingsStore.update { prefs in
+                    prefs.setShortcutBinding(nil, forActionID: actionID)
+                }
             }
         }
         return status
@@ -820,8 +891,10 @@ extension ApplicationController {
 
     func resetShortcuts() {
         islandHost.resetShortcutsToDefaults()
-        _ = try? settingsStore.update { prefs in
-            prefs.clearAllShortcutBindings()
+        WeaveBoundaryDiagnostics.run(domain: .settings, operation: "shortcuts.resetAllBindings") {
+            try settingsStore.update { prefs in
+                prefs.clearAllShortcutBindings()
+            }
         }
     }
 

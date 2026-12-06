@@ -152,7 +152,7 @@ extension SQLiteAssetRepository {
             try execStatic("PRAGMA user_version = \(currentSchemaVersion);", on: db)
             try execStatic("COMMIT;", on: db)
         } catch {
-            try? execStatic("ROLLBACK;", on: db)
+            Self.rollbackStaticTransaction(on: db, operation: "migrateSchema.rollback")
             throw error
         }
     }
@@ -338,6 +338,12 @@ extension SQLiteAssetRepository {
                     throw SQLiteRepositoryError.executionFailed(sqlite3_errcode(db), lastErrorMessage(db))
                 }
             }
+        }
+    }
+
+    private static func rollbackStaticTransaction(on db: OpaquePointer, operation: String) {
+        WeaveBoundaryDiagnostics.run(domain: .sqlite, operation: operation) {
+            try execStatic("ROLLBACK;", on: db)
         }
     }
 

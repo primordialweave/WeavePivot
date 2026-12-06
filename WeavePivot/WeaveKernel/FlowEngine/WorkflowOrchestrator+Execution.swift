@@ -222,33 +222,51 @@ extension WorkflowOrchestrator {
             // 3. Explicit asset IDs OR configured InputSourceMode (NEVER silent 500-item full Desk sweep!)
             let resolvedInputs: [AssetPayloadReader.Input]
             if let requested {
-                resolvedInputs = (try? await AssetPayloadReader.workflowInputs(
-                    selection: requested,
-                    kind: singleRequiredKind,
-                    limit: 500,
-                    desk: repository,
-                    clipboard: clipboardInputRepository?(),
-                    scopes: scopes
-                )) ?? []
+                resolvedInputs = await WeaveBoundaryDiagnostics.runAsync(
+                    domain: .workflow,
+                    operation: "execution.resolveRequestedAssets",
+                    {
+                        try await AssetPayloadReader.workflowInputs(
+                            selection: requested,
+                            kind: singleRequiredKind,
+                            limit: 500,
+                            desk: repository,
+                            clipboard: clipboardInputRepository?(),
+                            scopes: scopes
+                        )
+                    }
+                ) ?? []
             } else if loadedItems.isEmpty {
                 switch workflow.inputSourceMode {
                 case .explicitOrSelected:
                     if allowClipboardFallback, !isMistShieldActive(), let clipRepo = clipboardInputRepository?() {
-                        let clips = (try? await clipRepo.query(AssetQuery(scope: .clipboardHistory, kind: singleRequiredKind, limit: 1))) ?? []
+                        let clips = await WeaveBoundaryDiagnostics.runAsync(
+                            domain: .workflow,
+                            operation: "execution.queryFallbackClipboard",
+                            { try await clipRepo.query(AssetQuery(scope: .clipboardHistory, kind: singleRequiredKind, limit: 1)) }
+                        ) ?? []
                         resolvedInputs = clips.map { AssetPayloadReader.Input(asset: $0, repository: clipRepo, scope: .clipboardHistory) }
                     } else {
                         resolvedInputs = []
                     }
                 case .latestClipboard:
                     if !isMistShieldActive(), let clipRepo = clipboardInputRepository?() {
-                        let clips = (try? await clipRepo.query(AssetQuery(scope: .clipboardHistory, kind: singleRequiredKind, limit: 1))) ?? []
+                        let clips = await WeaveBoundaryDiagnostics.runAsync(
+                            domain: .workflow,
+                            operation: "execution.queryLatestClipboard",
+                            { try await clipRepo.query(AssetQuery(scope: .clipboardHistory, kind: singleRequiredKind, limit: 1)) }
+                        ) ?? []
                         resolvedInputs = clips.map { AssetPayloadReader.Input(asset: $0, repository: clipRepo, scope: .clipboardHistory) }
                     } else {
                         resolvedInputs = []
                     }
                 case .recentDesk(let limit):
                     let clamped = max(1, min(100, limit))
-                    let deskItems = (try? await repository.query(AssetQuery(scope: .deskResident, kind: singleRequiredKind, limit: clamped))) ?? []
+                    let deskItems = await WeaveBoundaryDiagnostics.runAsync(
+                        domain: .workflow,
+                        operation: "execution.queryRecentDesk",
+                        { try await repository.query(AssetQuery(scope: .deskResident, kind: singleRequiredKind, limit: clamped)) }
+                    ) ?? []
                     resolvedInputs = deskItems.map { AssetPayloadReader.Input(asset: $0, repository: repository, scope: .deskResident) }
                 }
             } else {
@@ -361,7 +379,11 @@ extension WorkflowOrchestrator {
             let clonedItems = await Task.detached(priority: .userInitiated) {
                 checkpoint.itemsBeforeFailedStep.map { item -> WorkflowPipelineItem in
                     guard let srcURL = item.fileURL, FileManager.default.fileExists(atPath: srcURL.path),
-                          let data = try? Data(contentsOf: srcURL, options: .mappedIfSafe) else {
+                          let data = WeaveBoundaryDiagnostics.run(
+                            domain: .workflow,
+                            operation: "retry.readCheckpointSpillFile",
+                            { try Data(contentsOf: srcURL, options: .mappedIfSafe) }
+                          ) else {
                         return item
                     }
                     let spilled = isolatedTempManager.spillIfLarge(data, fileExtension: item.fileExtension)
@@ -550,7 +572,13 @@ extension WorkflowOrchestrator {
             } catch {
                 if workflow.failurePolicy == .abortAndDiscardIntermediate {
                     for url in publishedExportURLs {
-                        try? FileManager.default.removeItem(at: url)
+                        WeaveBoundaryDiagnostics.run(
+                            domain: .workflow,
+                            operation: "execution.rollbackPublishedExport",
+                            suppressNotFound: true
+                        ) {
+                            try FileManager.default.removeItem(at: url)
+                        }
                     }
                 }
                 throw error

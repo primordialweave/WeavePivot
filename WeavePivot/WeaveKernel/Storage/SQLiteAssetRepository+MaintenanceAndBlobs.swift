@@ -60,7 +60,7 @@ extension SQLiteAssetRepository {
                 }
                 try execute("COMMIT;", on: db)
             } catch {
-                try? execute("ROLLBACK;", on: db)
+                rollbackTransaction(on: db, operation: "deleteAssets.rollback")
                 throw error
             }
 
@@ -191,7 +191,7 @@ extension SQLiteAssetRepository {
                 try execute("INSERT INTO assets_fts(assets_fts) VALUES('optimize');", on: db)
                 try execute("COMMIT;", on: db)
             } catch {
-                try? execute("ROLLBACK;", on: db)
+                rollbackTransaction(on: db, operation: "clearClipboardHistory.rollback")
                 throw error
             }
 
@@ -456,7 +456,7 @@ extension SQLiteAssetRepository {
                 try execute("COMMIT;", on: db)
                 return true
             } catch {
-                try? execute("ROLLBACK;", on: db)
+                rollbackTransaction(on: db, operation: "rebuildFTS.rollback")
                 throw error
             }
         }

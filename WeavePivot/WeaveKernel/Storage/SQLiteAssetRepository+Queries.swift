@@ -591,7 +591,11 @@ extension SQLiteAssetRepository {
 
     static func encodeStringListJSON(_ values: [String]) -> String? {
         guard !values.isEmpty,
-              let data = try? JSONEncoder().encode(values),
+              let data = WeaveBoundaryDiagnostics.run(
+                domain: .sqlite,
+                operation: "queries.encodeStringListJSON",
+                { try JSONEncoder().encode(values) }
+              ),
               let json = String(data: data, encoding: .utf8) else {
             return nil
         }
@@ -600,7 +604,11 @@ extension SQLiteAssetRepository {
 
     static func decodeStringListJSON(_ raw: String?) -> [String] {
         guard let raw, let data = raw.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([String].self, from: data) else {
+              let decoded = WeaveBoundaryDiagnostics.run(
+                domain: .sqlite,
+                operation: "queries.decodeStringListJSON",
+                { try JSONDecoder().decode([String].self, from: data) }
+              ) else {
             return []
         }
         return decoded
@@ -609,7 +617,11 @@ extension SQLiteAssetRepository {
     static func encodeTagsJSON(_ tags: [String]) -> String? {
         let cleaned = WeaveAsset.normalizedTags(tags)
         guard !cleaned.isEmpty,
-              let data = try? JSONEncoder().encode(cleaned),
+              let data = WeaveBoundaryDiagnostics.run(
+                domain: .sqlite,
+                operation: "queries.encodeTagsJSON",
+                { try JSONEncoder().encode(cleaned) }
+              ),
               let json = String(data: data, encoding: .utf8) else {
             return nil
         }
@@ -618,7 +630,11 @@ extension SQLiteAssetRepository {
 
     static func decodeTagsJSON(_ raw: String?) -> [String] {
         guard let raw, let data = raw.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([String].self, from: data) else {
+              let decoded = WeaveBoundaryDiagnostics.run(
+                domain: .sqlite,
+                operation: "queries.decodeTagsJSON",
+                { try JSONDecoder().decode([String].self, from: data) }
+              ) else {
             return []
         }
         return WeaveAsset.normalizedTags(decoded)

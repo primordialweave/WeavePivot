@@ -21,7 +21,7 @@ extension SQLiteAssetRepository {
                 try execute("COMMIT;", on: db)
                 return updated
             } catch {
-                try? execute("ROLLBACK;", on: db)
+                rollbackTransaction(on: db, operation: "touchUpdatedAt.rollback")
                 throw error
             }
         }
@@ -41,7 +41,7 @@ extension SQLiteAssetRepository {
                 try execute("COMMIT;", on: db)
                 return updated
             } catch {
-                try? execute("ROLLBACK;", on: db)
+                rollbackTransaction(on: db, operation: "setPinned.rollback")
                 throw error
             }
         }
@@ -66,7 +66,7 @@ extension SQLiteAssetRepository {
                 try execute("COMMIT;", on: db)
                 return updated
             } catch {
-                try? execute("ROLLBACK;", on: db)
+                rollbackTransaction(on: db, operation: "promoteToDesk.rollback")
                 throw error
             }
         }
@@ -92,7 +92,7 @@ extension SQLiteAssetRepository {
                 try execute("COMMIT;", on: db)
                 return updated
             } catch {
-                try? execute("ROLLBACK;", on: db)
+                rollbackTransaction(on: db, operation: "updateSourceAvailability.rollback")
                 throw error
             }
         }
@@ -155,7 +155,7 @@ extension SQLiteAssetRepository {
                 try execute("COMMIT;", on: db)
                 return updated
             } catch {
-                try? execute("ROLLBACK;", on: db)
+                rollbackTransaction(on: db, operation: "updateExternalReference.rollback")
                 throw error
             }
         }
@@ -227,7 +227,7 @@ extension SQLiteAssetRepository {
                 try execute("COMMIT;", on: db)
                 return updated
             } catch {
-                try? execute("ROLLBACK;", on: db)
+                rollbackTransaction(on: db, operation: "updateImageVisionIntelligence.rollback")
                 throw error
             }
         }
@@ -387,7 +387,7 @@ extension SQLiteAssetRepository {
                 }
                 return reloaded
             } catch {
-                try? execute("ROLLBACK;", on: db)
+                rollbackTransaction(on: db, operation: "updateTextContent.rollback")
                 throw error
             }
         }
@@ -442,7 +442,7 @@ extension SQLiteAssetRepository {
                 try execute("COMMIT;", on: db)
                 return reloaded
             } catch {
-                try? execute("ROLLBACK;", on: db)
+                rollbackTransaction(on: db, operation: "updateMetadata.rollback")
                 throw error
             }
         }
@@ -465,7 +465,7 @@ extension SQLiteAssetRepository {
                 try execute("COMMIT;", on: db)
                 return updated
             } catch {
-                try? execute("ROLLBACK;", on: db)
+                rollbackTransaction(on: db, operation: "updateBoardMembership.rollback")
                 throw error
             }
         }
@@ -514,7 +514,7 @@ extension SQLiteAssetRepository {
                 }
                 try execute("COMMIT;", on: db)
             } catch {
-                try? execute("ROLLBACK;", on: db)
+                rollbackTransaction(on: db, operation: "removeBoardReferences.rollback")
                 throw error
             }
         }
@@ -590,11 +590,17 @@ extension SQLiteAssetRepository {
                     let updated = try fetchByID(id, on: db)
                     try execute("COMMIT;", on: db)
                     if let (oldID, oldExt) = supersededIntermediateBlob {
-                        try? await blobStore.deleteBlob(id: oldID, fileExtension: oldExt)
+                        await WeaveBoundaryDiagnostics.runAsync(
+                            domain: .sqlite,
+                            operation: "saveCaptureProjectEdit.deleteSupersededBlob",
+                            suppressNotFound: true
+                        ) {
+                            try await blobStore.deleteBlob(id: oldID, fileExtension: oldExt)
+                        }
                     }
                     return updated
                 } catch {
-                    try? execute("ROLLBACK;", on: db)
+                    rollbackTransaction(on: db, operation: "saveCaptureProjectEdit.rollback")
                     throw error
                 }
             } catch {
@@ -658,11 +664,17 @@ extension SQLiteAssetRepository {
                 let updated = try fetchByID(id, on: db)
                 try execute("COMMIT;", on: db)
                 if let (oldID, oldExt) = intermediateToDelete {
-                    try? await blobStore.deleteBlob(id: oldID, fileExtension: oldExt)
+                    await WeaveBoundaryDiagnostics.runAsync(
+                        domain: .sqlite,
+                        operation: "revertCaptureProject.deleteIntermediateBlob",
+                        suppressNotFound: true
+                    ) {
+                        try await blobStore.deleteBlob(id: oldID, fileExtension: oldExt)
+                    }
                 }
                 return updated
             } catch {
-                try? execute("ROLLBACK;", on: db)
+                rollbackTransaction(on: db, operation: "revertCaptureProject.rollback")
                 throw error
             }
         }

@@ -182,20 +182,39 @@ public struct ExtensionKitBundleInspection: Codable, Sendable, Equatable {
 public enum ExtensionKitBundleInspector {
     public static func inspect(bundleURL: URL) throws -> ExtensionKitBundleInspection {
         let fm = FileManager.default
-        let contents = (try? fm.contentsOfDirectory(atPath: bundleURL.path)) ?? []
+        let contents = WeaveBoundaryDiagnostics.run(
+            domain: .xpc,
+            operation: "inspector.listBundleDirectory",
+            suppressNotFound: true
+        ) {
+            try fm.contentsOfDirectory(atPath: bundleURL.path)
+        } ?? []
         guard let appexName = contents.first(where: { $0.hasSuffix(".appex") }) else {
             throw ExtensionKitHostError.missingAppexBundle
         }
         let appexURL = bundleURL.appendingPathComponent(appexName, isDirectory: true)
-        if (try? appexURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+        if WeaveBoundaryDiagnostics.runOptional(
+            domain: .xpc,
+            operation: "inspector.checkAppexSymlink",
+            suppressNotFound: true,
+            { try appexURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink }
+        ) == true {
             throw ExtensionKitHostError.invalidBundle([.symlinkRejected(appexName)])
         }
 
         let infoPlistURL = appexURL
             .appendingPathComponent("Contents", isDirectory: true)
             .appendingPathComponent("Info.plist", isDirectory: false)
-        guard let data = try? Data(contentsOf: infoPlistURL),
-              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+        guard let data = WeaveBoundaryDiagnostics.run(
+            domain: .xpc,
+            operation: "inspector.readAppexInfoPlist",
+            { try Data(contentsOf: infoPlistURL) }
+        ),
+              let plist = WeaveBoundaryDiagnostics.runOptional(
+                domain: .xpc,
+                operation: "inspector.parseAppexInfoPlist",
+                { try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] }
+              ) else {
             throw ExtensionKitHostError.invalidAppexInfoPlist(appexName)
         }
 
@@ -300,6 +319,7 @@ public enum ExtensionKitDiscoveryService {
                     )
                 }
         } catch {
+            WeaveBoundaryDiagnostics.record(error, domain: .xpc, operation: "discovery.monitorExtensions")
             return []
         }
         #else
@@ -351,8 +371,16 @@ public actor LiveExtensionKitProcessTransport: ExtensionKitTransport {
         }
 
         #if canImport(ExtensionFoundation)
-        if let point = try? AppExtensionPoint(identifier: ExtensionKitHostConfig.extensionPointStaticIdentifier),
-           let monitor = try? await AppExtensionPoint.Monitor(appExtensionPoint: point),
+        if let point = WeaveBoundaryDiagnostics.run(
+            domain: .xpc,
+            operation: "transport.openExtensionPoint",
+            { try AppExtensionPoint(identifier: ExtensionKitHostConfig.extensionPointStaticIdentifier) }
+        ),
+           let monitor = await WeaveBoundaryDiagnostics.runAsync(
+            domain: .xpc,
+            operation: "transport.startExtensionMonitor",
+            { try await AppExtensionPoint.Monitor(appExtensionPoint: point) }
+           ),
            let matchedIdentity = monitor.identities.first(where: {
                $0.bundleIdentifier == bundleIdentifier &&
                (extensionPointID.isEmpty || $0.extensionPointIdentifier == extensionPointID)
@@ -407,7 +435,9 @@ public actor LiveExtensionKitProcessTransport: ExtensionKitTransport {
         case .activate, .deactivate:
             return ExtensionKitResponseEnvelope(requestID: request.requestID, succeeded: true)
         case .diagnosticMetrics:
-            let metrics = try? JSONEncoder().encode(["transport": "extensionKit-skeleton", "bundleID": bundleIdentifier])
+            let metrics = WeaveBoundaryDiagnostics.run(domain: .xpc, operation: "transport.encodeSkeletonMetrics") {
+                try JSONEncoder().encode(["transport": "extensionKit-skeleton", "bundleID": bundleIdentifier])
+            }
             return ExtensionKitResponseEnvelope(requestID: request.requestID, succeeded: true, payloadJSON: metrics)
         default:
             return ExtensionKitResponseEnvelope(
@@ -498,7 +528,11 @@ public actor LiveExtensionKitProcessTransport: ExtensionKitTransport {
                         return
                     }
                     guard let responseData,
-                          let decoded = try? JSONDecoder().decode(ExtensionKitResponseEnvelope.self, from: responseData) else {
+                          let decoded = WeaveBoundaryDiagnostics.run(
+                            domain: .xpc,
+                            operation: "transport.decodeResponseEnvelope",
+                            { try JSONDecoder().decode(ExtensionKitResponseEnvelope.self, from: responseData) }
+                          ) else {
                         gate.finish(.failure(ExtensionKitHostError.invalidResponsePayload))
                         return
                     }
@@ -534,7 +568,11 @@ private final class ExtensionKitHostCallbackXPCBridge: NSObject, WeaveExtensionH
             reply(nil, "host_callback_unavailable")
             return
         }
-        guard let request = try? JSONDecoder().decode(ExtensionKitHostCallbackRequest.self, from: callbackData) else {
+        guard let request = WeaveBoundaryDiagnostics.run(
+            domain: .xpc,
+            operation: "callback.decodeRequest",
+            { try JSONDecoder().decode(ExtensionKitHostCallbackRequest.self, from: callbackData) }
+        ) else {
             reply(nil, "invalid_callback_payload")
             return
         }
@@ -637,11 +675,20 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
         guard report.isValid, let manifest = report.manifest, manifest.tier == .extensionKit else {
             throw ExtensionKitHostError.invalidBundle(report.issues)
         }
-        let inspection = try? ExtensionKitBundleInspector.inspect(bundleURL: bundleURL)
+        let inspection = WeaveBoundaryDiagnostics.run(domain: .xpc, operation: "load.inspectBundle") {
+            try ExtensionKitBundleInspector.inspect(bundleURL: bundleURL)
+        }
         let contribURL = bundleURL.appendingPathComponent("contributions.json", isDirectory: false)
-        let contributions = (try? Data(contentsOf: contribURL))
-            .flatMap { try? JSONDecoder().decode(ExternalPluginContributionsManifest.self, from: $0) }
-            ?? ExternalPluginContributionsManifest()
+        let contributions = WeaveBoundaryDiagnostics.run(
+            domain: .xpc,
+            operation: "load.readContributions",
+            suppressNotFound: true,
+            { try Data(contentsOf: contribURL) }
+        ).flatMap { data in
+            WeaveBoundaryDiagnostics.run(domain: .xpc, operation: "load.decodeContributions") {
+                try JSONDecoder().decode(ExternalPluginContributionsManifest.self, from: data)
+            }
+        } ?? ExternalPluginContributionsManifest()
         let catalog = PluginStringCatalog.load(
             from: bundleURL.appendingPathComponent("Localizable.xcstrings", isDirectory: false)
         )
@@ -723,7 +770,9 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
 
     public func deactivate() async {
         if processState == .running {
-            _ = try? await sendEnvelope(command: .deactivate, targetID: manifest.id, payload: nil, isUserInitiated: false)
+            await WeaveBoundaryDiagnostics.runAsync(domain: .xpc, operation: "host.sendDeactivate") {
+                try await sendEnvelope(command: .deactivate, targetID: manifest.id, payload: nil, isUserInitiated: false)
+            }
         }
         await transport.invalidateProcess()
         await transport.setHostCallbackHandler(nil)
@@ -764,13 +813,13 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
         switch request.kind {
         case .isNetworkEnabled:
             let enabled = await context.services?.network?.isNetworkEnabled() ?? false
-            let data = try? JSONEncoder().encode(enabled)
+            let data = encodeXPCJSON(enabled, operation: "callback.encodeIsNetworkEnabled")
             return ExtensionKitHostCallbackResponse(requestID: request.requestID, succeeded: true, payloadJSON: data)
 
         case .hasSecret:
             struct SecretKeyRequest: Decodable { let key: String }
             guard let payload = request.payloadJSON,
-                  let decoded = try? JSONDecoder().decode(SecretKeyRequest.self, from: payload) else {
+                  let decoded = decodeXPCJSON(SecretKeyRequest.self, from: payload, operation: "callback.decodeSecretKeyRequest") else {
                 return ExtensionKitHostCallbackResponse(
                     requestID: request.requestID,
                     succeeded: false,
@@ -779,7 +828,7 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
                 )
             }
             let exists = await context.services?.secrets?.hasSecret(forKey: decoded.key) ?? false
-            let data = try? JSONEncoder().encode(exists)
+            let data = encodeXPCJSON(exists, operation: "callback.encodeHasSecret")
             return ExtensionKitHostCallbackResponse(requestID: request.requestID, succeeded: true, payloadJSON: data)
 
         case .networkFetch:
@@ -792,7 +841,7 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
                 )
             }
             guard let payload = request.payloadJSON,
-                  let decodedRequest = try? JSONDecoder().decode(PluginHTTPRequest.self, from: payload) else {
+                  let decodedRequest = decodeXPCJSON(PluginHTTPRequest.self, from: payload, operation: "callback.decodeNetworkRequest") else {
                 return ExtensionKitHostCallbackResponse(
                     requestID: request.requestID,
                     succeeded: false,
@@ -893,11 +942,23 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
         return try await transport.send(req)
     }
 
+    private func encodeXPCJSON<T: Encodable>(_ value: T, operation: String) -> Data? {
+        WeaveBoundaryDiagnostics.run(domain: .xpc, operation: operation) {
+            try JSONEncoder().encode(value)
+        }
+    }
+
+    private func decodeXPCJSON<T: Decodable>(_ type: T.Type, from data: Data, operation: String) -> T? {
+        WeaveBoundaryDiagnostics.run(domain: .xpc, operation: operation) {
+            try JSONDecoder().decode(type, from: data)
+        }
+    }
+
     public func handleIslandDrop(urls: [URL], typeIdentifiers: [String]) async throws -> String? {
         let body = try JSONEncoder().encode(["files": urls.map(\.lastPathComponent), "types": typeIdentifiers])
         let res = try await sendEnvelope(command: .executeCommand, targetID: "islandDrop", payload: body, isUserInitiated: true)
         guard res.succeeded, let data = res.payloadJSON else { return nil }
-        return try? JSONDecoder().decode(String.self, from: data)
+        return decodeXPCJSON(String.self, from: data, operation: "host.decodeIslandDropResult")
     }
 
     public func renderHubView(
@@ -905,11 +966,16 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot {
         struct QueryPayload: Codable { let searchQuery: String; let fieldValues: [String: PluginSettingValue] }
-        let payload = try? JSONEncoder().encode(QueryPayload(searchQuery: searchQuery, fieldValues: fieldValues))
-        if let res = try? await sendEnvelope(command: .renderHubView, payload: payload, isUserInitiated: false),
+        let payload = encodeXPCJSON(
+            QueryPayload(searchQuery: searchQuery, fieldValues: fieldValues),
+            operation: "host.encodeRenderHubView"
+        )
+        if let res = await WeaveBoundaryDiagnostics.runAsync(domain: .xpc, operation: "host.sendRenderHubView", {
+            try await sendEnvelope(command: .renderHubView, payload: payload, isUserInitiated: false)
+        }),
            res.succeeded,
            let data = res.payloadJSON,
-           let decoded = try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data) {
+           let decoded = decodeXPCJSON(JadeDeclarativeViewSnapshot.self, from: data, operation: "host.decodeRenderHubView") {
             return decoded
         }
         return JadeDeclarativeViewSnapshot(
@@ -920,10 +986,12 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
     }
 
     public func handleHubAction(_ event: JadeDeclarativeActionEvent) async -> JadeDeclarativeViewSnapshot? {
-        let payload = try? JSONEncoder().encode(event)
-        guard let res = try? await sendEnvelope(command: .handleHubAction, targetID: event.actionID, payload: payload, isUserInitiated: true),
+        let payload = encodeXPCJSON(event, operation: "host.encodeHubAction")
+        guard let res = await WeaveBoundaryDiagnostics.runAsync(domain: .xpc, operation: "host.sendHubAction", {
+            try await sendEnvelope(command: .handleHubAction, targetID: event.actionID, payload: payload, isUserInitiated: true)
+        }),
               res.succeeded, let data = res.payloadJSON else { return nil }
-        return try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data)
+        return decodeXPCJSON(JadeDeclarativeViewSnapshot.self, from: data, operation: "host.decodeHubAction")
     }
 
     public func executeDeskContextAction(actionID: String, assets: [WeaveAsset]) async throws {
@@ -1011,24 +1079,30 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
 
     public func searchWorkspace(query: String, mistEnabled: Bool) async -> [PluginSearchResult] {
         guard declaredContributionPoints.contains(.workspaceSearch), !mistEnabled else { return [] }
-        let payload = try? JSONEncoder().encode(query)
-        guard let res = try? await sendEnvelope(command: .searchWorkspace, payload: payload, isUserInitiated: false),
+        let payload = encodeXPCJSON(query, operation: "host.encodeSearchWorkspace")
+        guard let res = await WeaveBoundaryDiagnostics.runAsync(domain: .xpc, operation: "host.sendSearchWorkspace", {
+            try await sendEnvelope(command: .searchWorkspace, payload: payload, isUserInitiated: false)
+        }),
               res.succeeded, let data = res.payloadJSON else { return [] }
-        return (try? JSONDecoder().decode([PluginSearchResult].self, from: data)) ?? []
+        return decodeXPCJSON([PluginSearchResult].self, from: data, operation: "host.decodeSearchWorkspace") ?? []
     }
 
     public func openSearchResult(_ result: PluginSearchResult) async {
-        _ = try? await sendEnvelope(command: .executeCommand, targetID: result.id, isUserInitiated: true)
+        await WeaveBoundaryDiagnostics.runAsync(domain: .xpc, operation: "host.sendOpenSearchResult") {
+            try await sendEnvelope(command: .executeCommand, targetID: result.id, isUserInitiated: true)
+        }
     }
 
     public func renderToolboxTool(
         toolID: String,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot {
-        let payload = try? JSONEncoder().encode(fieldValues)
-        if let res = try? await sendEnvelope(command: .renderToolboxTool, targetID: toolID, payload: payload),
+        let payload = encodeXPCJSON(fieldValues, operation: "host.encodeRenderToolboxTool")
+        if let res = await WeaveBoundaryDiagnostics.runAsync(domain: .xpc, operation: "host.sendRenderToolboxTool", {
+            try await sendEnvelope(command: .renderToolboxTool, targetID: toolID, payload: payload)
+        }),
            res.succeeded, let data = res.payloadJSON,
-           let decoded = try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data) {
+           let decoded = decodeXPCJSON(JadeDeclarativeViewSnapshot.self, from: data, operation: "host.decodeRenderToolboxTool") {
             return decoded
         }
         let toolIcon = contributions.toolboxTools
@@ -1046,10 +1120,12 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
     }
 
     public func handleToolboxAction(_ event: JadeDeclarativeActionEvent) async -> JadeDeclarativeViewSnapshot? {
-        let payload = try? JSONEncoder().encode(event)
-        guard let res = try? await sendEnvelope(command: .handleToolboxAction, targetID: event.actionID, payload: payload, isUserInitiated: true),
+        let payload = encodeXPCJSON(event, operation: "host.encodeToolboxAction")
+        guard let res = await WeaveBoundaryDiagnostics.runAsync(domain: .xpc, operation: "host.sendToolboxAction", {
+            try await sendEnvelope(command: .handleToolboxAction, targetID: event.actionID, payload: payload, isUserInitiated: true)
+        }),
               res.succeeded, let data = res.payloadJSON else { return nil }
-        return try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data)
+        return decodeXPCJSON(JadeDeclarativeViewSnapshot.self, from: data, operation: "host.decodeToolboxAction")
     }
 
     public func renderIslandWidget(
@@ -1064,12 +1140,15 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
             let isCompartment: Bool
             let fieldValues: [String: PluginSettingValue]
         }
-        let payload = try? JSONEncoder().encode(
-            RenderRequest(widgetID: widgetID, size: size, isCompartment: isCompartment, fieldValues: fieldValues)
+        let payload = encodeXPCJSON(
+            RenderRequest(widgetID: widgetID, size: size, isCompartment: isCompartment, fieldValues: fieldValues),
+            operation: "host.encodeRenderIslandWidget"
         )
-        if let res = try? await sendEnvelope(command: .renderIslandWidget, targetID: widgetID, payload: payload, isUserInitiated: false),
+        if let res = await WeaveBoundaryDiagnostics.runAsync(domain: .xpc, operation: "host.sendRenderIslandWidget", {
+            try await sendEnvelope(command: .renderIslandWidget, targetID: widgetID, payload: payload, isUserInitiated: false)
+        }),
            res.succeeded, let data = res.payloadJSON,
-           let decoded = try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data) {
+           let decoded = decodeXPCJSON(JadeDeclarativeViewSnapshot.self, from: data, operation: "host.decodeRenderIslandWidget") {
             return decoded
         }
         let desc = islandWidgets.first { $0.id == widgetID }
@@ -1094,19 +1173,24 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
             let size: IslandWidgetSize
             let isCompartment: Bool
         }
-        let payload = try? JSONEncoder().encode(
-            ActionRequest(event: event, widgetID: widgetID, size: size, isCompartment: isCompartment)
+        let payload = encodeXPCJSON(
+            ActionRequest(event: event, widgetID: widgetID, size: size, isCompartment: isCompartment),
+            operation: "host.encodeIslandWidgetAction"
         )
-        guard let res = try? await sendEnvelope(command: .handleIslandWidgetAction, targetID: widgetID, payload: payload, isUserInitiated: true),
+        guard let res = await WeaveBoundaryDiagnostics.runAsync(domain: .xpc, operation: "host.sendIslandWidgetAction", {
+            try await sendEnvelope(command: .handleIslandWidgetAction, targetID: widgetID, payload: payload, isUserInitiated: true)
+        }),
               res.succeeded, let data = res.payloadJSON else { return nil }
-        return try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data)
+        return decodeXPCJSON(JadeDeclarativeViewSnapshot.self, from: data, operation: "host.decodeIslandWidgetAction")
     }
 
     public func islandLiveWingSnapshot(widgetID: String) async -> IslandWidgetLiveWingSnapshot? {
         guard let desc = islandWidgets.first(where: { $0.id == widgetID && $0.supportsDormantLiveWing }),
-              let res = try? await sendEnvelope(command: .islandLiveWingSnapshot, targetID: widgetID, payload: nil, isUserInitiated: false),
+              let res = await WeaveBoundaryDiagnostics.runAsync(domain: .xpc, operation: "host.sendIslandLiveWingSnapshot", {
+                  try await sendEnvelope(command: .islandLiveWingSnapshot, targetID: widgetID, payload: nil, isUserInitiated: false)
+              }),
               res.succeeded, let data = res.payloadJSON,
-              let decoded = try? JSONDecoder().decode(IslandWidgetLiveWingSnapshot.self, from: data) else {
+              let decoded = decodeXPCJSON(IslandWidgetLiveWingSnapshot.self, from: data, operation: "host.decodeIslandLiveWingSnapshot") else {
             return nil
         }
         return IslandWidgetLiveWingSnapshot(
@@ -1123,7 +1207,7 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
         let payload = try JSONEncoder().encode(asset.readableText ?? "")
         let res = try await sendEnvelope(command: .applyAssetTransform, targetID: transformID, payload: payload, isUserInitiated: true)
         guard res.succeeded, let data = res.payloadJSON,
-              let text = try? JSONDecoder().decode(String.self, from: data) else {
+              let text = decodeXPCJSON(String.self, from: data, operation: "host.decodeAssetTransformResult") else {
             throw ExtensionKitHostError.remoteError(res.errorMessage ?? "transform_failed")
         }
         return .text(text)
@@ -1138,9 +1222,11 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
 
     public func diagnosticMetrics() async -> [String: String] {
         var metrics = ["processState": processState.rawValue, "interruptions": "\(interruptionCount)"]
-        if let res = try? await sendEnvelope(command: .diagnosticMetrics, isUserInitiated: false),
+        if let res = await WeaveBoundaryDiagnostics.runAsync(domain: .xpc, operation: "host.sendDiagnosticMetrics", {
+            try await sendEnvelope(command: .diagnosticMetrics, isUserInitiated: false)
+        }),
            res.succeeded, let data = res.payloadJSON,
-           let remote = try? JSONDecoder().decode([String: String].self, from: data) {
+           let remote = decodeXPCJSON([String: String].self, from: data, operation: "host.decodeDiagnosticMetrics") {
             for (k, v) in remote { metrics[k] = v }
         }
         return metrics
@@ -1153,7 +1239,7 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
             throw ExtensionKitHostError.remoteError(res.errorMessage ?? "deeplink_failed")
         }
         if let data = res.payloadJSON,
-           let decoded = try? JSONDecoder().decode(PluginDeepLinkResponse.self, from: data) {
+           let decoded = decodeXPCJSON(PluginDeepLinkResponse.self, from: data, operation: "host.decodeDeepLinkResponse") {
             return decoded
         }
         return PluginDeepLinkResponse(succeeded: true)

@@ -253,7 +253,11 @@ public final class WorkflowOrchestrator {
     @discardableResult
     public func stageLatestClipboardItem() async -> Bool {
         guard !isMistShieldActive(), let clipRepo = clipboardInputRepository?() else { return false }
-        guard let latest = (try? await clipRepo.query(AssetQuery(scope: .clipboardHistory, limit: 1)))?.first else {
+        guard let latest = await WeaveBoundaryDiagnostics.runAsync(
+            domain: .workflow,
+            operation: "stage.queryLatestClipboard",
+            { try await clipRepo.query(AssetQuery(scope: .clipboardHistory, limit: 1)) }
+        )?.first else {
             return false
         }
         var next = stagedAssetIDs
@@ -291,20 +295,30 @@ public final class WorkflowOrchestrator {
             }
 
             if !assetIDs.isEmpty {
-                let resolved = (try? await AssetPayloadReader.workflowInputs(
-                    selection: assetIDs,
-                    kind: nil,
-                    limit: 100,
-                    desk: deskRepo,
-                    clipboard: clipRepo,
-                    scopes: scopes
-                )) ?? []
+                let resolved = await WeaveBoundaryDiagnostics.runAsync(
+                    domain: .workflow,
+                    operation: "preview.resolveAssetInputs",
+                    {
+                        try await AssetPayloadReader.workflowInputs(
+                            selection: assetIDs,
+                            kind: nil,
+                            limit: 100,
+                            desk: deskRepo,
+                            clipboard: clipRepo,
+                            scopes: scopes
+                        )
+                    }
+                ) ?? []
                 for input in resolved {
                     if Task.isCancelled { return built }
                     let asset = input.asset
                     var thumbData: Data? = nil
                     if asset.kind == .image, !mist,
-                       let (raw, _) = try? await AssetPayloadReader.readData(for: asset, repository: input.repository) {
+                       let (raw, _) = await WeaveBoundaryDiagnostics.runAsync(
+                        domain: .workflow,
+                        operation: "preview.readAssetImageData",
+                        { try await AssetPayloadReader.readData(for: asset, repository: input.repository) }
+                       ) {
                         thumbData = Self.makeCompactThumbnailPNG(from: raw, maxEdge: 96)
                     }
                     let snippet: String? = mist ? nil : asset.readableText.map { String($0.prefix(80)) }
@@ -322,7 +336,12 @@ public final class WorkflowOrchestrator {
 
             for url in files {
                 if Task.isCancelled { return built }
-                let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+                let values = WeaveBoundaryDiagnostics.run(
+                    domain: .workflow,
+                    operation: "preview.statStagedFile",
+                    suppressNotFound: true,
+                    { try url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey]) }
+                )
                 let size = values?.fileSize ?? 0
                 let ut = values?.contentType ?? UTType(filenameExtension: url.pathExtension)
                 let kind: AssetKind = (ut?.conforms(to: .image) == true) ? .image : .file
@@ -370,6 +389,8 @@ public final class WorkflowOrchestrator {
     }
 
     func persistState() {
-        try? store.save(PersistedWorkflowState(workflows: workflows, runHistory: runHistory))
+        WeaveBoundaryDiagnostics.run(domain: .workflow, operation: "persistence.saveWorkflows") {
+            try store.save(PersistedWorkflowState(workflows: workflows, runHistory: runHistory))
+        }
     }
 }

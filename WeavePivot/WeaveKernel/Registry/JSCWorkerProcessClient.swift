@@ -138,9 +138,16 @@ actor JSCWorkerProcessClient {
                 _ = Darwin.kill(pid, SIGKILL)
             }
         }
-        try? inputHandle?.close()
-        try? outputHandle?.close()
-        try? stderrHandle?.close()
+        Self.closeHandle(inputHandle, operation: "worker.deinitCloseStdin")
+        Self.closeHandle(outputHandle, operation: "worker.deinitCloseStdout")
+        Self.closeHandle(stderrHandle, operation: "worker.deinitCloseStderr")
+    }
+
+    private static func closeHandle(_ handle: FileHandle?, operation: String) {
+        guard let handle else { return }
+        WeaveBoundaryDiagnostics.run(domain: .jsc, operation: operation) {
+            try handle.close()
+        }
     }
 
     func recentStderrDiagnostic() -> String {
@@ -220,18 +227,18 @@ actor JSCWorkerProcessClient {
         do {
             try worker.run()
         } catch {
-            try? inputPipe.fileHandleForReading.close()
-            try? inputPipe.fileHandleForWriting.close()
-            try? outputPipe.fileHandleForReading.close()
-            try? outputPipe.fileHandleForWriting.close()
-            try? stderrPipe.fileHandleForReading.close()
-            try? stderrPipe.fileHandleForWriting.close()
+            Self.closeHandle(inputPipe.fileHandleForReading, operation: "worker.launchCleanupStdinRead")
+            Self.closeHandle(inputPipe.fileHandleForWriting, operation: "worker.launchCleanupStdinWrite")
+            Self.closeHandle(outputPipe.fileHandleForReading, operation: "worker.launchCleanupStdoutRead")
+            Self.closeHandle(outputPipe.fileHandleForWriting, operation: "worker.launchCleanupStdoutWrite")
+            Self.closeHandle(stderrPipe.fileHandleForReading, operation: "worker.launchCleanupStderrRead")
+            Self.closeHandle(stderrPipe.fileHandleForWriting, operation: "worker.launchCleanupStderrWrite")
             throw JSCWorkerProcessError.launchFailed(error.localizedDescription)
         }
 
-        try? inputPipe.fileHandleForReading.close()
-        try? outputPipe.fileHandleForWriting.close()
-        try? stderrPipe.fileHandleForWriting.close()
+        Self.closeHandle(inputPipe.fileHandleForReading, operation: "worker.parentCloseStdinRead")
+        Self.closeHandle(outputPipe.fileHandleForWriting, operation: "worker.parentCloseStdoutWrite")
+        Self.closeHandle(stderrPipe.fileHandleForWriting, operation: "worker.parentCloseStderrWrite")
 
         process = worker
         inputHandle = inputPipe.fileHandleForWriting
@@ -275,7 +282,11 @@ actor JSCWorkerProcessClient {
         while let boundary = outputBuffer.range(of: newline) {
             let line = outputBuffer.subdata(in: outputBuffer.startIndex..<boundary.lowerBound)
             outputBuffer.removeSubrange(outputBuffer.startIndex..<boundary.upperBound)
-            guard let message = try? JSONDecoder().decode(JSCWorkerWireMessage.self, from: line) else { continue }
+            guard let message = WeaveBoundaryDiagnostics.run(
+                domain: .jsc,
+                operation: "worker.decodeWireMessage",
+                { try JSONDecoder().decode(JSCWorkerWireMessage.self, from: line) }
+            ) else { continue }
 
             if let hostCall = message.hostCall, let callID = message.callID {
                 guard activeHostCalls < Self.maxConcurrentHostCalls else {
@@ -332,9 +343,15 @@ actor JSCWorkerProcessClient {
             payload["success"] = false
             payload["error"] = error.localizedDescription
         }
-        guard var encoded = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else { return }
+        guard var encoded = WeaveBoundaryDiagnostics.run(
+            domain: .jsc,
+            operation: "worker.encodeHostReply",
+            { try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) }
+        ) else { return }
         encoded.append(0x0A)
-        try? inputHandle.write(contentsOf: encoded)
+        WeaveBoundaryDiagnostics.run(domain: .jsc, operation: "worker.writeHostReply") {
+            try inputHandle.write(contentsOf: encoded)
+        }
     }
 
     private func workerClosedOutput() {
@@ -366,9 +383,9 @@ actor JSCWorkerProcessClient {
                 _ = Darwin.kill(pid, SIGKILL)
             }
         }
-        try? inputHandle?.close()
-        try? outputHandle?.close()
-        try? stderrHandle?.close()
+        Self.closeHandle(inputHandle, operation: "worker.terminateCloseStdin")
+        Self.closeHandle(outputHandle, operation: "worker.terminateCloseStdout")
+        Self.closeHandle(stderrHandle, operation: "worker.terminateCloseStderr")
         process = nil
         inputHandle = nil
         outputHandle = nil

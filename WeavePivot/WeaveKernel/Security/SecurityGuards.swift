@@ -368,25 +368,126 @@ public enum NonOverwritingExport {
     }
 }
 
-/// Redacts local user home paths and oversized raw payloads from diagnostic strings (`TC-SEC-01/02`).
+/// Redacts local user home paths, URL credentials/queries, secrets, and oversized raw payloads from diagnostic strings (`TC-SEC-01/02`).
 public enum LogRedactor {
     public static let redactedHomeToken = "<REDACTED_HOME>"
+    public static let redactedPathToken = "<REDACTED_PATH>"
+    public static let redactedQueryToken = "<REDACTED_QUERY>"
+    public static let redactedSecretToken = "<REDACTED_SECRET>"
+    public static let redactedEmailToken = "<REDACTED_EMAIL>"
+    public static let redactedFileToken = "<REDACTED_FILE>"
     public static let maxDiagnosticLength = 160
 
-    public static func redact(_ raw: String) -> String {
-        var sanitized = raw
-        if let regex = try? NSRegularExpression(pattern: #"/Users/[^/\s\)\]"']+"#, options: []) {
-            let range = NSRange(sanitized.startIndex..<sanitized.endIndex, in: sanitized)
-            sanitized = regex.stringByReplacingMatches(in: sanitized, options: [], range: range, withTemplate: redactedHomeToken)
+    private static func compileRegex(_ pattern: String, options: NSRegularExpression.Options = []) -> NSRegularExpression? {
+        do {
+            return try NSRegularExpression(pattern: pattern, options: options)
+        } catch {
+            assertionFailure("Invalid LogRedactor regex pattern: \(error)")
+            return nil
         }
-        sanitized = sanitized
+    }
+
+    private static let quotedFileHomeRegex = compileRegex(#"(["'“‘])file://(?:/private)?/Users/[^"'”’]+(["'”’])"#)
+    private static let quotedFileURLRegex = compileRegex(#"(["'“‘])file://[^"'”’]+(["'”’])"#)
+    private static let fileHomeRegex = compileRegex(#"file://(?:/private)?/Users/[^\s\)\]"'<>”’]+"#)
+    private static let fileURLRegex = compileRegex(#"file://[^\s\)\]"'<>”’]+"#)
+
+    private static let quotedHomeRegex = compileRegex(#"(["'“‘])(?:/private)?/Users/[^"'”’]+(["'”’])"#)
+    private static let quotedSystemPathRegex = compileRegex(#"(["'“‘])/(?:private/(?:var|tmp)|var|tmp|Volumes|Library|Applications)/[^"'”’]+(["'”’])"#)
+
+    private static let urlUserInfoRegex = compileRegex(#"([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@"'<>]+@"#)
+    private static let urlQueryRegex = compileRegex(#"([A-Za-z][A-Za-z0-9+.-]*://[^\s\?#"'<>]+)\?[^\s#"'<>]+(?:#[^\s"'<>]*)?"#)
+    private static let urlFragmentRegex = compileRegex(#"([A-Za-z][A-Za-z0-9+.-]*://[^\s\?#"'<>]+)#[^\s"'<>]+"#)
+    private static let standaloneQueryRegex = compileRegex(#"\?[A-Za-z0-9_%.-]+=[^\s"'<>]+"#)
+
+    private static let unquotedHomeRegex = compileRegex(#"(?:/private)?/Users/[^\s\)\]"'<>”’]+"#)
+    private static let tildeHomeRegex = compileRegex(#"(?<![A-Za-z0-9])~/[^\s\)\]"'<>”’]+"#)
+    private static let unquotedSystemPathRegex = compileRegex(#"/(?:private/(?:var|tmp)|var|tmp|Volumes|Library|Applications)/[^\s\)\]"'<>”’]+"#)
+    private static let multiSegmentPosixPathRegex = compileRegex(#"(?<![A-Za-z0-9:/])/(?:[A-Za-z0-9._+-]+/)+[A-Za-z0-9._+-]*"#)
+
+    private static let pemBoundaryRegex = compileRegex(#"-----(?:BEGIN|END) [A-Z0-9 ]+-----"#)
+    private static let bearerTokenRegex = compileRegex(#"\bBearer\s+[A-Za-z0-9._~+/=-]{6,}"#, options: [.caseInsensitive])
+    private static let keyValueSecretRegex = compileRegex(
+        #"\b(authorization|token|access_token|refresh_token|api[_-]?key|secret|password|passwd|pwd|cookie|session[_-]?id)\s*[:=]\s*[^\s,;\"'<>]+"#,
+        options: [.caseInsensitive]
+    )
+    private static let knownSecretTokenRegex = compileRegex(
+        #"\b(?:sk-[A-Za-z0-9_-]{6,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{16,}|xox[baprs]-[A-Za-z0-9-]{8,}|eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]*)?)\b"#
+    )
+    private static let emailRegex = compileRegex(#"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#)
+
+    private static let doubleQuotedPayloadRegex = compileRegex(#""[^"]+""#)
+    private static let curlyDoubleQuotedPayloadRegex = compileRegex(#"“[^”]+”"#)
+    private static let singleQuotedPayloadRegex = compileRegex(#"(?<![A-Za-z0-9])'[^']+'(?![A-Za-z0-9])"#)
+    private static let curlySingleQuotedPayloadRegex = compileRegex(#"(?<![A-Za-z0-9])‘[^’]+’(?![A-Za-z0-9])"#)
+    private static let backtickPayloadRegex = compileRegex(#"`[^`]+`"#)
+    private static let bareFilenameRegex = compileRegex(
+        #"\b[A-Za-z0-9_.-]+\.(?:pdf|png|jpe?g|heic|webp|gif|tiff?|bmp|svg|mp4|mov|mkv|avi|m4a|mp3|wav|txt|md|rtf|docx?|xlsx?|pptx?|csv|json|xml|ya?ml|zip|tar|gz|7z|rar|dmg|pkg|key|pages|numbers|sqlite3?|db|pem|p12|env|appex|weaveplugin|weaveflow)\b"#,
+        options: [.caseInsensitive]
+    )
+    private static let cardNumberRegex = compileRegex(#"\b\d{4}[-\s]?\d{4}[-\s]?\d{4}[-\s]?\d{4}\b"#)
+
+    private static func replace(_ regex: NSRegularExpression?, in text: String, with template: String) -> String {
+        guard let regex, !text.isEmpty else { return text }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: template)
+    }
+
+    private static func truncate(_ text: String) -> String {
+        if text.count > maxDiagnosticLength {
+            return String(text.prefix(maxDiagnosticLength)) + "…"
+        }
+        return text
+    }
+
+    public static func redactUnbounded(_ raw: String) -> String {
+        var sanitized = raw
             .replacingOccurrences(of: "\r", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\t", with: " ")
 
-        if sanitized.count > maxDiagnosticLength {
-            return String(sanitized.prefix(maxDiagnosticLength)) + "…"
-        }
-        return sanitized
+        sanitized = replace(quotedFileHomeRegex, in: sanitized, with: "$1\(redactedHomeToken)$2")
+        sanitized = replace(quotedFileURLRegex, in: sanitized, with: "$1\(redactedPathToken)$2")
+        sanitized = replace(fileHomeRegex, in: sanitized, with: redactedHomeToken)
+        sanitized = replace(fileURLRegex, in: sanitized, with: redactedPathToken)
+
+        sanitized = replace(quotedHomeRegex, in: sanitized, with: "$1\(redactedHomeToken)$2")
+        sanitized = replace(quotedSystemPathRegex, in: sanitized, with: "$1\(redactedPathToken)$2")
+
+        sanitized = replace(urlUserInfoRegex, in: sanitized, with: "$1<REDACTED_CRED>@")
+        sanitized = replace(urlQueryRegex, in: sanitized, with: "$1?\(redactedQueryToken)")
+        sanitized = replace(urlFragmentRegex, in: sanitized, with: "$1#<REDACTED_FRAGMENT>")
+        sanitized = replace(standaloneQueryRegex, in: sanitized, with: "?\(redactedQueryToken)")
+
+        sanitized = replace(unquotedHomeRegex, in: sanitized, with: redactedHomeToken)
+        sanitized = replace(tildeHomeRegex, in: sanitized, with: redactedHomeToken)
+        sanitized = replace(unquotedSystemPathRegex, in: sanitized, with: redactedPathToken)
+        sanitized = replace(multiSegmentPosixPathRegex, in: sanitized, with: redactedPathToken)
+
+        sanitized = replace(pemBoundaryRegex, in: sanitized, with: "<REDACTED_KEY>")
+        sanitized = replace(bearerTokenRegex, in: sanitized, with: "Bearer \(redactedSecretToken)")
+        sanitized = replace(keyValueSecretRegex, in: sanitized, with: "$1=\(redactedSecretToken)")
+        sanitized = replace(knownSecretTokenRegex, in: sanitized, with: redactedSecretToken)
+        sanitized = replace(emailRegex, in: sanitized, with: redactedEmailToken)
+
+        return sanitized.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func redact(_ raw: String) -> String {
+        truncate(redactUnbounded(raw))
+    }
+
+    /// Extra-strict sanitization for boundary diagnostic summaries: removes quoted payloads,
+    /// curly-quoted Foundation filenames (while preserving English contractions), bare filenames, and card-like numbers.
+    public static func redactBoundarySummary(_ raw: String) -> String {
+        var sanitized = redactUnbounded(raw)
+        sanitized = replace(doubleQuotedPayloadRegex, in: sanitized, with: "\"<REDACTED>\"")
+        sanitized = replace(curlyDoubleQuotedPayloadRegex, in: sanitized, with: "“<REDACTED>”")
+        sanitized = replace(singleQuotedPayloadRegex, in: sanitized, with: "'<REDACTED>'")
+        sanitized = replace(curlySingleQuotedPayloadRegex, in: sanitized, with: "‘<REDACTED>’")
+        sanitized = replace(backtickPayloadRegex, in: sanitized, with: "`<REDACTED>`")
+        sanitized = replace(bareFilenameRegex, in: sanitized, with: redactedFileToken)
+        sanitized = replace(cardNumberRegex, in: sanitized, with: "<REDACTED_NUMBER>")
+        return truncate(sanitized.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 }

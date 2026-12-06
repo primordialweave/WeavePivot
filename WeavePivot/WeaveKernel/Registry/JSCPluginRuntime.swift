@@ -56,7 +56,9 @@ private actor JSCScriptSandboxActor {
 
     func deactivate() async {
         if let worker {
-            _ = try? await worker.request(command: "stop", payload: Data("{}".utf8), timeoutSeconds: 1)
+            await WeaveBoundaryDiagnostics.runAsync(domain: .jsc, operation: "runtime.stopWorker") {
+                try await worker.request(command: "stop", payload: Data("{}".utf8), timeoutSeconds: 1)
+            }
             await worker.terminate()
         }
         self.worker = nil
@@ -73,11 +75,18 @@ private actor JSCScriptSandboxActor {
         }
         guard let worker else { return }
         let rawValue: Any = value.flatMap(Self.jsFriendlyValue) ?? NSNull()
-        let valueJSON = (try? Self.jsonString(rawValue)) ?? "null"
-        guard let payload = try? Self.jsonData(["key": key, "valueJSON": valueJSON]) else { return }
+        let valueJSON = WeaveBoundaryDiagnostics.run(domain: .jsc, operation: "runtime.encodeSettingValue") {
+            try Self.jsonString(rawValue)
+        } ?? "null"
+        guard let payload = WeaveBoundaryDiagnostics.run(
+            domain: .jsc,
+            operation: "runtime.encodeSettingPayload",
+            { try Self.jsonData(["key": key, "valueJSON": valueJSON]) }
+        ) else { return }
         do {
             _ = try await worker.request(command: "settingChanged", payload: payload, timeoutSeconds: 2)
         } catch {
+            WeaveBoundaryDiagnostics.record(error, domain: .jsc, operation: "runtime.notifySettingChanged")
             await worker.terminate()
             self.worker = nil
         }
@@ -224,7 +233,11 @@ private actor JSCScriptSandboxActor {
         let args: [String: Any]
         if let payloadJSON,
            let data = payloadJSON.data(using: .utf8),
-           let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+           let parsed = WeaveBoundaryDiagnostics.runOptional(
+            domain: .jsc,
+            operation: "hostCall.decodeArguments",
+            { try JSONSerialization.jsonObject(with: data) as? [String: Any] }
+           ) {
             args = parsed
         } else {
             args = [:]
@@ -274,7 +287,11 @@ private actor JSCScriptSandboxActor {
                     "finalHost": response.finalHost,
                     "durationMs": response.durationMs
                 ]
-                if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+                if let data = WeaveBoundaryDiagnostics.run(
+                    domain: .jsc,
+                    operation: "hostCall.encodeFetchResponse",
+                    { try JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) }
+                ),
                    let text = String(data: data, encoding: .utf8) {
                     return .success(text)
                 }
@@ -292,7 +309,11 @@ private actor JSCScriptSandboxActor {
 
     private static func encodeFetchError(code: String, message: String) -> String {
         let obj: [String: Any] = ["ok": false, "code": code, "error": message]
-        if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+        if let data = WeaveBoundaryDiagnostics.run(
+            domain: .jsc,
+            operation: "hostCall.encodeFetchError",
+            { try JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) }
+        ),
            let text = String(data: data, encoding: .utf8) {
             return text
         }
@@ -347,10 +368,18 @@ private actor JSCScriptSandboxActor {
         case "settingSet":
             guard let key = event.key else { return }
             let value = pluginSettingValue(from: event.valueJSON)
-            Task { try? await services?.settings?.setValue(value, forKey: key) }
+            Task {
+                await WeaveBoundaryDiagnostics.runAsync(domain: .jsc, operation: "event.setSetting") {
+                    try await services?.settings?.setValue(value, forKey: key)
+                }
+            }
         case "storageWrite":
             guard let path = event.path else { return }
-            Task { try? await services?.dataDirectory?.writeFile(Data((event.text ?? "").utf8), relativePath: path) }
+            Task {
+                await WeaveBoundaryDiagnostics.runAsync(domain: .jsc, operation: "event.writeStorageFile") {
+                    try await services?.dataDirectory?.writeFile(Data((event.text ?? "").utf8), relativePath: path)
+                }
+            }
         default:
             break
         }
@@ -359,7 +388,11 @@ private actor JSCScriptSandboxActor {
     private static func pluginSettingValue(from json: String?) -> PluginSettingValue? {
         guard let json,
               let data = json.data(using: .utf8),
-              let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { return nil }
+              let value = WeaveBoundaryDiagnostics.run(
+                domain: .jsc,
+                operation: "event.decodeSettingValue",
+                { try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) }
+              ) else { return nil }
         if value is NSNull { return nil }
         if let string = value as? String { return .string(string) }
         if let strings = value as? [String] { return .stringList(strings) }
@@ -516,12 +549,18 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
         await sandbox.updateCachedSetting(key: key, value: value)
     }
 
+    private func decodeJSON<T: Decodable>(_ type: T.Type, from data: Data, operation: String) -> T? {
+        WeaveBoundaryDiagnostics.run(domain: .jsc, operation: operation) {
+            try JSONDecoder().decode(type, from: data)
+        }
+    }
+
     public func handleIslandDrop(urls: [URL], typeIdentifiers: [String]) async throws -> String? {
         let names = urls.map(\.lastPathComponent)
         guard let data = try await sandbox.callJSON(method: "handleIslandDrop", arguments: [names, typeIdentifiers], userInitiated: true) else {
             return nil
         }
-        return try? JSONDecoder().decode(String.self, from: data)
+        return decodeJSON(String.self, from: data, operation: "runtime.decodeIslandDropResult")
     }
 
     public func renderHubView(
@@ -529,8 +568,10 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot {
         let encodedFields = Self.jsonObject(for: fieldValues)
-        if let data = try? await sandbox.callJSON(method: "renderHubView", arguments: [searchQuery, encodedFields], userInitiated: false),
-           let decoded = try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data) {
+        if let data = await WeaveBoundaryDiagnostics.runAsyncOptional(domain: .jsc, operation: "runtime.callRenderHubView", {
+            try await sandbox.callJSON(method: "renderHubView", arguments: [searchQuery, encodedFields], userInitiated: false)
+        }),
+           let decoded = decodeJSON(JadeDeclarativeViewSnapshot.self, from: data, operation: "runtime.decodeRenderHubView") {
             return decoded
         }
         return JadeDeclarativeViewSnapshot(
@@ -542,10 +583,12 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
 
     public func handleHubAction(_ event: JadeDeclarativeActionEvent) async -> JadeDeclarativeViewSnapshot? {
         let encoded = Self.jsonObject(for: event.fieldValues)
-        guard let data = try? await sandbox.callJSON(method: "handleHubAction", arguments: [event.actionID, encoded], userInitiated: true) else {
+        guard let data = await WeaveBoundaryDiagnostics.runAsyncOptional(domain: .jsc, operation: "runtime.callHubAction", {
+            try await sandbox.callJSON(method: "handleHubAction", arguments: [event.actionID, encoded], userInitiated: true)
+        }) else {
             return nil
         }
-        return try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data)
+        return decodeJSON(JadeDeclarativeViewSnapshot.self, from: data, operation: "runtime.decodeHubAction")
     }
 
     public func renderIslandWidget(
@@ -555,12 +598,18 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot {
         let encodedFields = Self.jsonObject(for: fieldValues)
-        if let data = try? await sandbox.callJSON(
-            method: "renderIslandWidget",
-            arguments: [widgetID, size.rawValue, isCompartment, encodedFields],
-            userInitiated: false
+        if let data = await WeaveBoundaryDiagnostics.runAsyncOptional(
+            domain: .jsc,
+            operation: "runtime.callRenderIslandWidget",
+            {
+                try await sandbox.callJSON(
+                    method: "renderIslandWidget",
+                    arguments: [widgetID, size.rawValue, isCompartment, encodedFields],
+                    userInitiated: false
+                )
+            }
         ),
-           let decoded = try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data) {
+           let decoded = decodeJSON(JadeDeclarativeViewSnapshot.self, from: data, operation: "runtime.decodeRenderIslandWidget") {
             return decoded
         }
         let desc = islandWidgets.first { $0.id == widgetID }
@@ -580,20 +629,30 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
         isCompartment: Bool
     ) async -> JadeDeclarativeViewSnapshot? {
         let encodedFields = Self.jsonObject(for: event.fieldValues)
-        guard let data = try? await sandbox.callJSON(
-            method: "handleIslandWidgetAction",
-            arguments: [event.actionID, widgetID, size.rawValue, isCompartment, encodedFields],
-            userInitiated: true
+        guard let data = await WeaveBoundaryDiagnostics.runAsyncOptional(
+            domain: .jsc,
+            operation: "runtime.callIslandWidgetAction",
+            {
+                try await sandbox.callJSON(
+                    method: "handleIslandWidgetAction",
+                    arguments: [event.actionID, widgetID, size.rawValue, isCompartment, encodedFields],
+                    userInitiated: true
+                )
+            }
         ) else {
             return nil
         }
-        return try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data)
+        return decodeJSON(JadeDeclarativeViewSnapshot.self, from: data, operation: "runtime.decodeIslandWidgetAction")
     }
 
     public func islandLiveWingSnapshot(widgetID: String) async -> IslandWidgetLiveWingSnapshot? {
         guard let desc = islandWidgets.first(where: { $0.id == widgetID && $0.supportsDormantLiveWing }),
-              let data = try? await sandbox.callJSON(method: "islandLiveWingSnapshot", arguments: [widgetID], userInitiated: false),
-              let decoded = try? JSONDecoder().decode(IslandWidgetLiveWingSnapshot.self, from: data) else {
+              let data = await WeaveBoundaryDiagnostics.runAsyncOptional(
+                domain: .jsc,
+                operation: "runtime.callIslandLiveWingSnapshot",
+                { try await sandbox.callJSON(method: "islandLiveWingSnapshot", arguments: [widgetID], userInitiated: false) }
+              ),
+              let decoded = decodeJSON(IslandWidgetLiveWingSnapshot.self, from: data, operation: "runtime.decodeIslandLiveWingSnapshot") else {
             return nil
         }
         return IslandWidgetLiveWingSnapshot(
@@ -619,7 +678,9 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
         parameters: [String: PluginSettingValue]
     ) async throws -> [PluginFlowItem] {
         let inputPayload = inputs.map { item -> [String: Any] in
-            let itemData = (try? item.readPayloadData()) ?? item.data
+            let itemData = WeaveBoundaryDiagnostics.run(domain: .jsc, operation: "runtime.readFlowInputPayload") {
+                try item.readPayloadData()
+            } ?? item.data
             return [
                 "kind": item.kind.rawValue,
                 "text": item.text ?? String(decoding: itemData, as: UTF8.self),
@@ -660,14 +721,20 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
 
     public func searchWorkspace(query: String, mistEnabled: Bool) async -> [PluginSearchResult] {
         guard declaredContributionPoints.contains(.workspaceSearch), !mistEnabled else { return [] }
-        guard let data = try? await sandbox.callJSON(method: "searchWorkspace", arguments: [query], userInitiated: false) else {
+        guard let data = await WeaveBoundaryDiagnostics.runAsyncOptional(
+            domain: .jsc,
+            operation: "runtime.callSearchWorkspace",
+            { try await sandbox.callJSON(method: "searchWorkspace", arguments: [query], userInitiated: false) }
+        ) else {
             return []
         }
-        return (try? JSONDecoder().decode([PluginSearchResult].self, from: data)) ?? []
+        return decodeJSON([PluginSearchResult].self, from: data, operation: "runtime.decodeSearchWorkspace") ?? []
     }
 
     public func openSearchResult(_ result: PluginSearchResult) async {
-        try? await sandbox.callVoid(method: "openSearchResult", arguments: [result.id], userInitiated: true)
+        await WeaveBoundaryDiagnostics.runAsync(domain: .jsc, operation: "runtime.openSearchResult") {
+            try await sandbox.callVoid(method: "openSearchResult", arguments: [result.id], userInitiated: true)
+        }
     }
 
     public func renderToolboxTool(
@@ -675,8 +742,12 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot {
         let encoded = Self.jsonObject(for: fieldValues)
-        if let data = try? await sandbox.callJSON(method: "renderToolboxTool", arguments: [toolID, encoded], userInitiated: false),
-           let decoded = try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data) {
+        if let data = await WeaveBoundaryDiagnostics.runAsyncOptional(
+            domain: .jsc,
+            operation: "runtime.callRenderToolboxTool",
+            { try await sandbox.callJSON(method: "renderToolboxTool", arguments: [toolID, encoded], userInitiated: false) }
+        ),
+           let decoded = decodeJSON(JadeDeclarativeViewSnapshot.self, from: data, operation: "runtime.decodeRenderToolboxTool") {
             return decoded
         }
         let toolIcon = contributions.toolboxTools
@@ -695,20 +766,26 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
 
     public func handleToolboxAction(_ event: JadeDeclarativeActionEvent) async -> JadeDeclarativeViewSnapshot? {
         let encoded = Self.jsonObject(for: event.fieldValues)
-        guard let data = try? await sandbox.callJSON(
-            method: "handleToolboxAction",
-            arguments: [event.surfaceID, event.actionID, encoded],
-            userInitiated: true
+        guard let data = await WeaveBoundaryDiagnostics.runAsyncOptional(
+            domain: .jsc,
+            operation: "runtime.callToolboxAction",
+            {
+                try await sandbox.callJSON(
+                    method: "handleToolboxAction",
+                    arguments: [event.surfaceID, event.actionID, encoded],
+                    userInitiated: true
+                )
+            }
         ) else {
             return nil
         }
-        return try? JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: data)
+        return decodeJSON(JadeDeclarativeViewSnapshot.self, from: data, operation: "runtime.decodeToolboxAction")
     }
 
     public func applyAssetTransform(transformID: String, asset: WeaveAsset) async throws -> PluginAssetTransformOutput {
         let text = asset.readableText ?? ""
         guard let data = try await sandbox.callJSON(method: "applyAssetTransform", arguments: [transformID, text], userInitiated: true),
-              let transformed = try? JSONDecoder().decode(String.self, from: data) else {
+              let transformed = decodeJSON(String.self, from: data, operation: "runtime.decodeAssetTransformResult") else {
             throw JSCPluginRuntimeError.invalidReturnPayload("applyAssetTransform")
         }
         return .text(transformed)
@@ -730,10 +807,14 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
 
     public func diagnosticMetrics() async -> [String: String] {
         guard declaredContributionPoints.contains(.diagnostic),
-              let data = try? await sandbox.callJSON(method: "diagnosticMetrics", userInitiated: false) else {
+              let data = await WeaveBoundaryDiagnostics.runAsyncOptional(
+                domain: .jsc,
+                operation: "runtime.callDiagnosticMetrics",
+                { try await sandbox.callJSON(method: "diagnosticMetrics", userInitiated: false) }
+              ) else {
             return [:]
         }
-        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+        return decodeJSON([String: String].self, from: data, operation: "runtime.decodeDiagnosticMetrics") ?? [:]
     }
 
     public func handleDeepLink(_ request: PluginDeepLinkRequest) async throws -> PluginDeepLinkResponse {
@@ -744,22 +825,45 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
         ) else {
             return PluginDeepLinkResponse(succeeded: true, message: nil)
         }
-        if let decoded = try? JSONDecoder().decode(PluginDeepLinkResponse.self, from: data) {
-            return decoded
+        let decoder = JSONDecoder()
+        do {
+            return try decoder.decode(PluginDeepLinkResponse.self, from: data)
+        } catch {
+            do {
+                let msg = try decoder.decode(String.self, from: data)
+                return PluginDeepLinkResponse(succeeded: true, message: msg)
+            } catch let stringDecodeError {
+                WeaveBoundaryDiagnostics.record(
+                    stringDecodeError,
+                    domain: .jsc,
+                    operation: "runtime.handleDeepLink.decodeResponse"
+                )
+                return PluginDeepLinkResponse(succeeded: true, message: nil)
+            }
         }
-        if let msg = try? JSONDecoder().decode(String.self, from: data) {
-            return PluginDeepLinkResponse(succeeded: true, message: msg)
-        }
-        return PluginDeepLinkResponse(succeeded: true, message: nil)
     }
 
     private static func loadContributionsManifest(from bundleURL: URL) -> ExternalPluginContributionsManifest {
         let url = bundleURL.appendingPathComponent("contributions.json", isDirectory: false)
-        guard let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .fileSizeKey]),
+        guard let values = WeaveBoundaryDiagnostics.run(
+            domain: .jsc,
+            operation: "runtime.statContributions",
+            suppressNotFound: true,
+            { try url.resourceValues(forKeys: [.isSymbolicLinkKey, .fileSizeKey]) }
+        ),
               values.isSymbolicLink != true,
               (values.fileSize ?? 0) <= 256 * 1024,
-              let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode(ExternalPluginContributionsManifest.self, from: data) else {
+              let data = WeaveBoundaryDiagnostics.run(
+                domain: .jsc,
+                operation: "runtime.readContributions",
+                suppressNotFound: true,
+                { try Data(contentsOf: url) }
+              ),
+              let decoded = WeaveBoundaryDiagnostics.run(
+                domain: .jsc,
+                operation: "runtime.decodeContributions",
+                { try JSONDecoder().decode(ExternalPluginContributionsManifest.self, from: data) }
+              ) else {
             return ExternalPluginContributionsManifest()
         }
         return decoded

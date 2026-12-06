@@ -445,7 +445,10 @@ extension WorkflowOrchestrator {
             if copyTextToPasteboard {
                 let texts = items.compactMap { item -> String? in
                     guard item.kind == .text else { return nil }
-                    return item.text ?? (try? String(decoding: item.readData(), as: UTF8.self))
+                    if let inline = item.text { return inline }
+                    return WeaveBoundaryDiagnostics.run(domain: .workflow, operation: "step.readTextOutput") {
+                        try String(decoding: item.readData(), as: UTF8.self)
+                    }
                 }.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                 if !texts.isEmpty {
                     copiedText = texts.joined(separator: "\n\n")
@@ -510,7 +513,13 @@ extension WorkflowOrchestrator {
             return publishedURLs
         } catch {
             for url in publishedURLs {
-                try? FileManager.default.removeItem(at: url)
+                WeaveBoundaryDiagnostics.run(
+                    domain: .workflow,
+                    operation: "export.rollbackPublishedFile",
+                    suppressNotFound: true
+                ) {
+                    try FileManager.default.removeItem(at: url)
+                }
             }
             throw error
         }
@@ -625,7 +634,11 @@ extension WorkflowOrchestrator {
             let bytes = item.byteCount
             let inlineRawData: Data?
             if bytes <= maxOutputPreviewItemRawBytes && bytes <= remainingRawBudget,
-               let loaded = try? item.readData() {
+               let loaded = WeaveBoundaryDiagnostics.run(
+                domain: .workflow,
+                operation: "preview.readOutputInlineData",
+                { try item.readData() }
+               ) {
                 inlineRawData = loaded
                 remainingRawBudget = max(0, remainingRawBudget - loaded.count)
             } else {
@@ -637,7 +650,12 @@ extension WorkflowOrchestrator {
                     thumb = ThumbnailService.encodePNG(from: cg)
                 } else if let inlineRawData {
                     thumb = makeCompactThumbnailPNG(from: inlineRawData, maxEdge: 180)
-                } else if bytes <= 32 * 1024 * 1024, let transient = try? item.readData() {
+                } else if bytes <= 32 * 1024 * 1024,
+                          let transient = WeaveBoundaryDiagnostics.run(
+                            domain: .workflow,
+                            operation: "preview.readOutputImageData",
+                            { try item.readData() }
+                          ) {
                     thumb = makeCompactThumbnailPNG(from: transient, maxEdge: 180)
                 }
             }

@@ -200,8 +200,19 @@ public actor ThumbnailService {
             if repoMode != .memoryOnly, case .persistent(let cacheDir) = serviceMode {
                 let diskURL = cacheDir.appendingPathComponent("\(key).png")
                 let diskData: Data? = await Task.detached(priority: .utility) {
-                    guard let data = try? Data(contentsOf: diskURL), !data.isEmpty else { return nil }
-                    try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: diskURL.path)
+                    guard let data = WeaveBoundaryDiagnostics.run(
+                        domain: .thumbnail,
+                        operation: "diskCache.read",
+                        suppressNotFound: true,
+                        { try Data(contentsOf: diskURL) }
+                    ), !data.isEmpty else { return nil }
+                    WeaveBoundaryDiagnostics.run(
+                        domain: .thumbnail,
+                        operation: "diskCache.touchMTime",
+                        suppressNotFound: true
+                    ) {
+                        try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: diskURL.path)
+                    }
                     return data
                 }.value
                 if let diskData {
@@ -457,10 +468,17 @@ public actor ThumbnailService {
         failedKeys = failedKeys.intersection(validKeys)
 
         guard case .persistent(let cacheDir) = mode,
-              let entries = try? FileManager.default.contentsOfDirectory(
-                  at: cacheDir,
-                  includingPropertiesForKeys: nil,
-                  options: [.skipsSubdirectoryDescendants]
+              let entries = WeaveBoundaryDiagnostics.run(
+                domain: .thumbnail,
+                operation: "diskCache.listForReconcile",
+                suppressNotFound: true,
+                {
+                    try FileManager.default.contentsOfDirectory(
+                        at: cacheDir,
+                        includingPropertiesForKeys: nil,
+                        options: [.skipsSubdirectoryDescendants]
+                    )
+                }
               ) else {
             return 0
         }
@@ -479,10 +497,17 @@ public actor ThumbnailService {
     public func purgeAllThumbnails() {
         clearMemoryCache()
         guard case .persistent(let cacheDir) = mode,
-              let entries = try? FileManager.default.contentsOfDirectory(
-                  at: cacheDir,
-                  includingPropertiesForKeys: nil,
-                  options: [.skipsSubdirectoryDescendants]
+              let entries = WeaveBoundaryDiagnostics.run(
+                domain: .thumbnail,
+                operation: "diskCache.listForPurge",
+                suppressNotFound: true,
+                {
+                    try FileManager.default.contentsOfDirectory(
+                        at: cacheDir,
+                        includingPropertiesForKeys: nil,
+                        options: [.skipsSubdirectoryDescendants]
+                    )
+                }
               ) else {
             return
         }
@@ -498,7 +523,12 @@ public actor ThumbnailService {
               (info.st_mode & S_IFMT) == S_IFREG else {
             return false
         }
-        return (try? FileManager.default.removeItem(at: url)) != nil
+        return WeaveBoundaryDiagnostics.run(
+            domain: .thumbnail,
+            operation: "diskCache.removeFile",
+            suppressNotFound: true,
+            { try FileManager.default.removeItem(at: url) }
+        ) != nil
     }
 
     private struct RenderOutcome: Sendable {
@@ -533,7 +563,11 @@ public actor ThumbnailService {
                 let isPDF = normalizedExt == "pdf" || (utType?.conforms(to: .pdf) == true)
 
                 if isImage {
-                    guard let data = try? await repository.readManagedBlob(id: blobID, fileExtension: ext),
+                    guard let data = await WeaveBoundaryDiagnostics.runAsync(
+                        domain: .thumbnail,
+                        operation: "render.readManagedImageBlob",
+                        { try await repository.readManagedBlob(id: blobID, fileExtension: ext) }
+                    ),
                           !data.isEmpty else {
                         return RenderOutcome(image: nil, cacheFailure: false)
                     }
@@ -543,7 +577,11 @@ public actor ThumbnailService {
                     )
                 }
                 if isPDF {
-                    guard let data = try? await repository.readManagedBlob(id: blobID, fileExtension: ext),
+                    guard let data = await WeaveBoundaryDiagnostics.runAsync(
+                        domain: .thumbnail,
+                        operation: "render.readManagedPDFBlob",
+                        { try await repository.readManagedBlob(id: blobID, fileExtension: ext) }
+                    ),
                           !data.isEmpty else {
                         return RenderOutcome(image: nil, cacheFailure: false)
                     }
@@ -603,9 +641,16 @@ public actor ThumbnailService {
               FileManager.default.fileExists(atPath: validatedURL.path) else {
             return RenderOutcome(image: nil, cacheFailure: false)
         }
-        let values = try? validatedURL.resourceValues(forKeys: [
-            .isDirectoryKey, .isRegularFileKey, .isPackageKey, .contentTypeKey, .fileSizeKey
-        ])
+        let values = WeaveBoundaryDiagnostics.run(
+            domain: .thumbnail,
+            operation: "render.externalResourceValues",
+            suppressNotFound: true,
+            {
+                try validatedURL.resourceValues(forKeys: [
+                    .isDirectoryKey, .isRegularFileKey, .isPackageKey, .contentTypeKey, .fileSizeKey
+                ])
+            }
+        )
         let ext = validatedURL.pathExtension.lowercased()
         if Self.excludedFileExtensions.contains(ext) {
             return RenderOutcome(image: nil, cacheFailure: true)
@@ -758,9 +803,17 @@ public actor ThumbnailService {
 
         var startTime: CMTime = .zero
         var durationSeconds: Double = 0
-        if let tracks = try? await asset.loadTracks(withMediaType: .video),
+        if let tracks = await WeaveBoundaryDiagnostics.runAsync(
+            domain: .thumbnail,
+            operation: "video.loadTracks",
+            { try await asset.loadTracks(withMediaType: .video) }
+        ),
            let videoTrack = tracks.first,
-           let range = try? await videoTrack.load(.timeRange) {
+           let range = await WeaveBoundaryDiagnostics.runAsync(
+            domain: .thumbnail,
+            operation: "video.loadTrackTimeRange",
+            { try await videoTrack.load(.timeRange) }
+           ) {
             if range.start.isNumeric, range.start.seconds.isFinite, range.start.seconds >= 0 {
                 startTime = range.start
             }
@@ -769,7 +822,11 @@ public actor ThumbnailService {
             }
         }
         if durationSeconds <= 0,
-           let assetDuration = try? await asset.load(.duration),
+           let assetDuration = await WeaveBoundaryDiagnostics.runAsync(
+            domain: .thumbnail,
+            operation: "video.loadDuration",
+            { try await asset.load(.duration) }
+           ),
            assetDuration.isNumeric, assetDuration.seconds.isFinite, assetDuration.seconds > 0 {
             durationSeconds = assetDuration.seconds
         }
@@ -786,10 +843,17 @@ public actor ThumbnailService {
             candidateTimes.append(.zero)
         }
 
+        var lastFrameError: (any Error)?
         for time in candidateTimes {
-            if let result = try? await generator.image(at: time) {
+            do {
+                let result = try await generator.image(at: time)
                 return result.image
+            } catch {
+                lastFrameError = error
             }
+        }
+        if let lastFrameError {
+            WeaveBoundaryDiagnostics.record(lastFrameError, domain: .thumbnail, operation: "video.generateFrame")
         }
         return nil
     }
@@ -805,7 +869,15 @@ public actor ThumbnailService {
             representationTypes: .thumbnail
         )
         return await withCheckedContinuation { continuation in
-            QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { representation, _ in
+            QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { representation, error in
+                if representation == nil, let error {
+                    WeaveBoundaryDiagnostics.record(
+                        error,
+                        domain: .thumbnail,
+                        operation: "quickLook.generateRepresentation",
+                        suppressNotFound: true
+                    )
+                }
                 guard let representation,
                       representation.type == .thumbnail || representation.type == .lowQualityThumbnail else {
                     continuation.resume(returning: nil)
@@ -838,22 +910,35 @@ public actor ThumbnailService {
     }
 
     private static func writeDiskCacheOffActor(_ data: Data, key: String, directory: URL) {
-        try? FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700]
-        )
+        WeaveBoundaryDiagnostics.run(domain: .thumbnail, operation: "diskCache.createDirectory") {
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+        }
         let target = directory.appendingPathComponent("\(key).png")
-        try? data.write(to: target, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+        WeaveBoundaryDiagnostics.run(domain: .thumbnail, operation: "diskCache.writeFile") {
+            try data.write(to: target, options: .atomic)
+        }
+        WeaveBoundaryDiagnostics.run(domain: .thumbnail, operation: "diskCache.setPermissions", suppressNotFound: true) {
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+        }
     }
 
     @discardableResult
     private static func enforceDiskCacheLimit(in directory: URL, maxBytes: Int64, maxFiles: Int) -> Int {
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
-            options: [.skipsSubdirectoryDescendants]
+        guard let entries = WeaveBoundaryDiagnostics.run(
+            domain: .thumbnail,
+            operation: "diskCache.listForEviction",
+            suppressNotFound: true,
+            {
+                try FileManager.default.contentsOfDirectory(
+                    at: directory,
+                    includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+                    options: [.skipsSubdirectoryDescendants]
+                )
+            }
         ) else {
             return 0
         }
@@ -867,7 +952,12 @@ public actor ThumbnailService {
         var items: [DiskEntry] = []
         var totalBytes: Int64 = 0
         for url in entries where url.pathExtension.lowercased() == "png" {
-            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            let values = WeaveBoundaryDiagnostics.run(
+                domain: .thumbnail,
+                operation: "diskCache.entryResourceValues",
+                suppressNotFound: true,
+                { try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) }
+            )
             let size = Int64(values?.fileSize ?? 0)
             let mtime = values?.contentModificationDate ?? .distantPast
             items.append(DiskEntry(url: url, size: size, mtime: mtime))

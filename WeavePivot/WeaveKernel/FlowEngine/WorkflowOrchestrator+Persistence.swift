@@ -80,12 +80,19 @@ public final class WorkflowPersistenceStore: @unchecked Sendable {
 
     private static func load(mode: Mode) -> PersistedWorkflowState {
         guard case .persistent(let fileURL) = mode,
-              let data = try? POSIXAtomicFileStore.readRegularFile(at: fileURL, maxBytes: 4 * 1024 * 1024) else {
+              let data = WeaveBoundaryDiagnostics.run(
+                domain: .workflow,
+                operation: "persistence.readWorkflowsFile",
+                suppressNotFound: true,
+                { try POSIXAtomicFileStore.readRegularFile(at: fileURL, maxBytes: 4 * 1024 * 1024) }
+              ) else {
             return PersistedWorkflowState()
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode(PersistedWorkflowState.self, from: data)) ?? PersistedWorkflowState()
+        return WeaveBoundaryDiagnostics.run(domain: .workflow, operation: "persistence.decodeWorkflows") {
+            try decoder.decode(PersistedWorkflowState.self, from: data)
+        } ?? PersistedWorkflowState()
     }
 }
 

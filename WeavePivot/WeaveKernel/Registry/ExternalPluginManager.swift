@@ -139,15 +139,32 @@ public actor ExternalPluginManager {
         let existingSnapshot = await registry.snapshot(id: manifest.id)
         let diff = PluginCapabilityDiff.compute(previous: existingSnapshot?.manifest, incoming: manifest)
         let appexInspection: ExtensionKitBundleInspection? = manifest.tier == .extensionKit
-            ? (try? ExtensionKitBundleInspector.inspect(bundleURL: bundleURL))
+            ? WeaveBoundaryDiagnostics.run(
+                domain: .plugin,
+                operation: "review.inspectExtensionKitBundle",
+                { try ExtensionKitBundleInspector.inspect(bundleURL: bundleURL) }
+              )
             : nil
         let catalogMatch: PluginBundleCatalogMatch?
         let digest: String?
         if let catalogStore {
-            catalogMatch = try? await catalogStore.matchBundle(at: bundleURL, pluginID: manifest.id, version: manifest.version)
-            digest = catalogMatch?.digestSHA256 ?? (try? PluginBundleDigest.computeSHA256(bundleURL: bundleURL))
+            catalogMatch = await WeaveBoundaryDiagnostics.runAsync(
+                domain: .plugin,
+                operation: "review.matchCatalog",
+                suppressNotFound: true,
+                { try await catalogStore.matchBundle(at: bundleURL, pluginID: manifest.id, version: manifest.version) }
+            )
+            digest = catalogMatch?.digestSHA256 ?? WeaveBoundaryDiagnostics.run(
+                domain: .plugin,
+                operation: "review.computeBundleDigest",
+                { try PluginBundleDigest.computeSHA256(bundleURL: bundleURL) }
+            )
         } else {
-            digest = try? PluginBundleDigest.computeSHA256(bundleURL: bundleURL)
+            digest = WeaveBoundaryDiagnostics.run(
+                domain: .plugin,
+                operation: "review.computeBundleDigest",
+                { try PluginBundleDigest.computeSHA256(bundleURL: bundleURL) }
+            )
             catalogMatch = digest.map { .unlisted(digest: $0) }
         }
         return ExternalPluginInstallReview(
@@ -194,7 +211,9 @@ public actor ExternalPluginManager {
         )
         defer {
             if let stagingParent = staged.stagingParent {
-                try? FileManager.default.removeItem(at: stagingParent)
+                WeaveBoundaryDiagnostics.run(domain: .plugin, operation: "install.cleanupStaging", suppressNotFound: true) {
+                    try FileManager.default.removeItem(at: stagingParent)
+                }
             }
         }
 
@@ -203,19 +222,29 @@ public actor ExternalPluginManager {
         defer {
             if let backupURL {
                 if succeeded {
-                    try? FileManager.default.removeItem(at: backupURL)
+                    WeaveBoundaryDiagnostics.run(domain: .plugin, operation: "install.cleanupBackup", suppressNotFound: true) {
+                        try FileManager.default.removeItem(at: backupURL)
+                    }
                 } else {
-                    try? FileManager.default.removeItem(at: targetURL)
-                    try? FileManager.default.moveItem(at: backupURL, to: targetURL)
+                    WeaveBoundaryDiagnostics.run(domain: .plugin, operation: "install.rollbackRemoveTarget", suppressNotFound: true) {
+                        try FileManager.default.removeItem(at: targetURL)
+                    }
+                    WeaveBoundaryDiagnostics.run(domain: .plugin, operation: "install.rollbackRestoreBackup") {
+                        try FileManager.default.moveItem(at: backupURL, to: targetURL)
+                    }
                 }
             } else if !succeeded, case .persistent = mode {
-                try? FileManager.default.removeItem(at: targetURL)
+                WeaveBoundaryDiagnostics.run(domain: .plugin, operation: "install.rollbackRemovePartialTarget", suppressNotFound: true) {
+                    try FileManager.default.removeItem(at: targetURL)
+                }
             }
         }
 
         let plugin = try await instantiatePlugin(at: targetURL, manifest: manifest)
         if previous != nil {
-            try? await registry.unregister(id: manifest.id)
+            await WeaveBoundaryDiagnostics.runAsync(domain: .plugin, operation: "install.unregisterPrevious") {
+                try await registry.unregister(id: manifest.id)
+            }
         }
 
         let disabled = manifest.canDisable && disabledPluginIDs.contains(manifest.id)
@@ -288,7 +317,9 @@ public actor ExternalPluginManager {
                 )
                 if !disabled, !activateLaunchOnly || manifest.activationEvents.contains(.onLaunch),
                    await !registry.isSafeModeActive {
-                    try? await registry.activate(id: manifest.id)
+                    await WeaveBoundaryDiagnostics.runAsync(domain: .plugin, operation: "loadPersisted.activatePlugin") {
+                        try await registry.activate(id: manifest.id)
+                    }
                 }
             } catch {
                 errors[manifest.id] = String(describing: error)
@@ -357,7 +388,11 @@ public actor ExternalPluginManager {
         case .ephemeral:
             // Even in ephemeral mode, re-verify digest if computed so source tampering between review and load fails.
             if let expectedDigest {
-                let currentDigest = try? PluginBundleDigest.computeSHA256(bundleURL: sourceURL)
+                let currentDigest = WeaveBoundaryDiagnostics.run(
+                    domain: .plugin,
+                    operation: "stage.recomputeEphemeralDigest",
+                    { try PluginBundleDigest.computeSHA256(bundleURL: sourceURL) }
+                )
                 if currentDigest != expectedDigest {
                     throw ExternalPluginInstallError.catalogIntegrityMismatch(
                         expected: expectedDigest,
@@ -401,17 +436,27 @@ public actor ExternalPluginManager {
                 allowedCapabilitiesByTier: allowed
             )
             guard stagedReport.isValid, let stagedManifest = stagedReport.manifest else {
-                try? fm.removeItem(at: stagingParent)
+                WeaveBoundaryDiagnostics.run(domain: .plugin, operation: "stage.cleanupInvalidStaging", suppressNotFound: true) {
+                    try fm.removeItem(at: stagingParent)
+                }
                 throw ExternalPluginInstallError.validationFailed(stagedReport.issues)
             }
             guard stagedManifest == expectedManifest else {
-                try? fm.removeItem(at: stagingParent)
+                WeaveBoundaryDiagnostics.run(domain: .plugin, operation: "stage.cleanupManifestChanged", suppressNotFound: true) {
+                    try fm.removeItem(at: stagingParent)
+                }
                 throw ExternalPluginInstallError.loadFailed("manifest_changed_since_review")
             }
             if let expectedDigest {
-                let stagedDigest = try? PluginBundleDigest.computeSHA256(bundleURL: stagedBundleURL)
+                let stagedDigest = WeaveBoundaryDiagnostics.run(
+                    domain: .plugin,
+                    operation: "stage.computeStagedDigest",
+                    { try PluginBundleDigest.computeSHA256(bundleURL: stagedBundleURL) }
+                )
                 guard stagedDigest == expectedDigest else {
-                    try? fm.removeItem(at: stagingParent)
+                    WeaveBoundaryDiagnostics.run(domain: .plugin, operation: "stage.cleanupDigestMismatch", suppressNotFound: true) {
+                        try fm.removeItem(at: stagingParent)
+                    }
                     throw ExternalPluginInstallError.catalogIntegrityMismatch(
                         expected: expectedDigest,
                         actual: stagedDigest ?? "unreadable"
@@ -451,7 +496,9 @@ public actor ExternalPluginManager {
                     try fm.moveItem(at: stagedBundleURL, to: destination)
                 } catch {
                     if let backupURL {
-                        try? fm.moveItem(at: backupURL, to: destination)
+                        WeaveBoundaryDiagnostics.run(domain: .plugin, operation: "promote.rollbackRestoreBackup") {
+                            try fm.moveItem(at: backupURL, to: destination)
+                        }
                     }
                     throw error
                 }
@@ -508,7 +555,11 @@ public actor ExternalPluginManager {
         let maxBytes = 256 * 1024
         guard fstat(iconFD, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
               info.st_nlink == 1, info.st_size > 0, info.st_size <= maxBytes,
-              let data = try? file.read(upToCount: maxBytes + 1), data.count <= maxBytes,
+              let data = WeaveBoundaryDiagnostics.runOptional(
+                domain: .plugin,
+                operation: "menuBarIcon.readTemplatePDF",
+                { try file.read(upToCount: maxBytes + 1) }
+              ), data.count <= maxBytes,
               data.starts(with: "%PDF-".utf8) else { return nil }
         return data
     }

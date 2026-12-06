@@ -24,7 +24,7 @@ extension SQLiteAssetRepository {
                 try execute("COMMIT;", on: db)
                 return stored
             } catch {
-                try? execute("ROLLBACK;", on: db)
+                rollbackTransaction(on: db, operation: "upsert.rollback")
                 throw error
             }
         }
@@ -67,7 +67,7 @@ extension SQLiteAssetRepository {
                     }
                     try execute("COMMIT;", on: db)
                 } catch {
-                    try? execute("ROLLBACK;", on: db)
+                    rollbackTransaction(on: db, operation: "publishManagedAssets.rollback")
                     throw error
                 }
             } catch {
@@ -148,13 +148,21 @@ extension SQLiteAssetRepository {
             var originalBlobData: Data? = nil
             var originalBlobExt = row.originalBlobExtension
             if case .managedBlob(let blobID, let ext) = row.asset.payloadLocation {
-                guard let loaded = try? await blobStore.readBlob(id: blobID, fileExtension: ext) else {
+                guard let loaded = await WeaveBoundaryDiagnostics.runAsync(
+                    domain: .sqlite,
+                    operation: "exportMigration.readBlob",
+                    { try await blobStore.readBlob(id: blobID, fileExtension: ext) }
+                ) else {
                     continue
                 }
                 blobData = loaded
                 if let origID = row.originalBlobID, origID != blobID {
                     let resolvedOrigExt = ManagedBlobStore.sanitizeExtension(row.originalBlobExtension ?? ext)
-                    if let origLoaded = try? await blobStore.readBlob(id: origID, fileExtension: resolvedOrigExt) {
+                    if let origLoaded = await WeaveBoundaryDiagnostics.runAsync(
+                        domain: .sqlite,
+                        operation: "exportMigration.readOriginalBlob",
+                        { try await blobStore.readBlob(id: origID, fileExtension: resolvedOrigExt) }
+                    ) {
                         originalBlobData = origLoaded
                         originalBlobExt = resolvedOrigExt
                     }
@@ -427,7 +435,7 @@ extension SQLiteAssetRepository {
                     }
                     try execute("COMMIT;", on: db)
                 } catch {
-                    try? execute("ROLLBACK;", on: db)
+                    rollbackTransaction(on: db, operation: "mergeMigrationRecords.rollback")
                     throw error
                 }
             } catch {

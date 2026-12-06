@@ -297,13 +297,19 @@ final class FlowTempArtifactManager: Sendable {
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             return (Data(), url)
         } catch {
+            WeaveBoundaryDiagnostics.record(error, domain: .workflow, operation: "tempArtifacts.spillLargePayload")
             return (data, nil)
         }
     }
 
     func containsTrustedSpillFile(_ url: URL) -> Bool {
         guard url.isFileURL else { return false }
-        if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+        if WeaveBoundaryDiagnostics.runOptional(
+            domain: .workflow,
+            operation: "tempArtifacts.checkSymlink",
+            suppressNotFound: true,
+            { try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink }
+        ) == true {
             return false
         }
         let canonicalRoot = runDirectory.resolvingSymlinksInPath().standardizedFileURL.path
@@ -313,7 +319,9 @@ final class FlowTempArtifactManager: Sendable {
     }
 
     func cleanup() {
-        try? FileManager.default.removeItem(at: runDirectory)
+        WeaveBoundaryDiagnostics.run(domain: .workflow, operation: "tempArtifacts.cleanupRunDirectory", suppressNotFound: true) {
+            try FileManager.default.removeItem(at: runDirectory)
+        }
     }
 }
 
@@ -347,7 +355,12 @@ struct WorkflowPipelineItem: Sendable {
     var byteCount: Int {
         if !data.isEmpty { return data.count }
         if let fileURL,
-           let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) {
+           let size = WeaveBoundaryDiagnostics.runOptional(
+            domain: .workflow,
+            operation: "pipelineItem.statFileSize",
+            suppressNotFound: true,
+            { try fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize }
+           ) {
             return max(0, size)
         }
         return text?.utf8.count ?? 0
