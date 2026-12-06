@@ -387,45 +387,145 @@ public enum LogRedactor {
         }
     }
 
-    private static let quotedFileHomeRegex = compileRegex(#"(["'“‘])file://(?:/private)?/Users/[^"'”’]+(["'”’])"#)
-    private static let quotedFileURLRegex = compileRegex(#"(["'“‘])file://[^"'”’]+(["'”’])"#)
-    private static let fileHomeRegex = compileRegex(#"file://(?:/private)?/Users/[^\s\)\]"'<>”’]+"#)
-    private static let fileURLRegex = compileRegex(#"file://[^\s\)\]"'<>”’]+"#)
+    private static let fileExtensionPattern =
+        #"(?i:pdf|png|jpe?g|heic|webp|gif|tiff?|bmp|svg|mp4|mov|mkv|avi|m4a|mp3|wav|txt|md|rtf|docx?|xlsx?|pptx?|csv|json|xml|ya?ml|zip|tar|gz|7z|rar|dmg|pkg|key|pages|numbers|sqlite3?|db|pem|p12|env|appex|weaveplugin|weaveflow)"#
+    private static let pathTokenPattern =
+        #"(?:(?:[^\s/\\"'<>“”‘’()\[\]{}:;,?!.]|\.(?=[^\s/\\"'<>“”‘’()\[\]{}:;,?!.])|(?<=[\p{L}\p{N}])['’](?=[\p{L}]))+)"#
+    private static let nonFileTokenPattern =
+        "(?:(?!\(pathTokenPattern)\\.\(fileExtensionPattern)(?![\\p{L}\\p{N}_-]))\(pathTokenPattern))"
+    private static let spacedDirSegmentPattern =
+        "(?:(?:\(nonFileTokenPattern) ){0,5}\(pathTokenPattern)/)"
+    private static let titleOrCJKContinuationPattern =
+        "(?: [\\p{Lu}\\p{Lo}][^\\s/\\\\\"'<>“”‘’()\\[\\]{}:;,?!.]*)"
+    private static let spacedFinalSegmentPattern =
+        "(?:(?:\(nonFileTokenPattern) ){0,6}\(pathTokenPattern)\\.\(fileExtensionPattern)(?![\\p{L}\\p{N}_-])|\(nonFileTokenPattern)\(titleOrCJKContinuationPattern){0,3}|\(pathTokenPattern))"
+    private static let spacedPathTailPattern =
+        "(?:\(spacedDirSegmentPattern)*\(spacedFinalSegmentPattern)|\(spacedDirSegmentPattern)+)"
 
-    private static let quotedHomeRegex = compileRegex(#"(["'“‘])(?:/private)?/Users/[^"'”’]+(["'”’])"#)
-    private static let quotedSystemPathRegex = compileRegex(#"(["'“‘])/(?:private/(?:var|tmp)|var|tmp|Volumes|Library|Applications)/[^"'”’]+(["'”’])"#)
+    private static let pemFullBlockRegex = compileRegex(
+        #"-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----"#
+    )
+    private static let pemTruncatedBlockRegex = compileRegex(
+        #"-----BEGIN [A-Z0-9 ]+-----(?:[ \t]*\r?\n(?:[A-Za-z0-9-]+:[ \t]*[^\r\n]+\r?\n)*)?(?:[ \t]*\r?\n[ \t]*|[ \t]+)[A-Za-z0-9+/=]{16,}(?:(?:[ \t]*\r?\n[ \t]*(?:[A-Za-z0-9+/=]{4,}|[A-Za-z0-9+/]*={1,2})(?=[ \t]*(?:\r?\n|$)))|(?:[ \t]+[A-Za-z0-9+/=]{16,}))*"#
+    )
+    private static let pemBoundaryRegex = compileRegex(#"-----(?:BEGIN|END) [A-Z0-9 ]+-----"#)
+
+    private static let quotedFileHomeRegex = compileRegex(#"(["“])(?i:file://)(?:/private)?/Users/[^"”]+(["”])"#)
+    private static let quotedFileURLRegex = compileRegex(#"(["“])(?i:file://)[^"”]+(["”])"#)
+    private static let fileHomeRegex = compileRegex("(?i:file://)(?:/private)?/Users/\(spacedPathTailPattern)")
+    private static let fileURLRegex = compileRegex("(?i:file://)/?\(spacedPathTailPattern)")
+
+    private static let quotedHomeRegex = compileRegex(#"(["“])(?:/private)?/Users/[^"”]+(["”])"#)
+    private static let quotedSystemPathRegex = compileRegex(#"(["“])/(?:private/(?:var|tmp)|var|tmp|Volumes|Library|Applications)/[^"”]+(["”])"#)
 
     private static let urlUserInfoRegex = compileRegex(#"([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@"'<>]+@"#)
     private static let urlQueryRegex = compileRegex(#"([A-Za-z][A-Za-z0-9+.-]*://[^\s\?#"'<>]+)\?[^\s#"'<>]+(?:#[^\s"'<>]*)?"#)
     private static let urlFragmentRegex = compileRegex(#"([A-Za-z][A-Za-z0-9+.-]*://[^\s\?#"'<>]+)#[^\s"'<>]+"#)
     private static let standaloneQueryRegex = compileRegex(#"\?[A-Za-z0-9_%.-]+=[^\s"'<>]+"#)
 
-    private static let unquotedHomeRegex = compileRegex(#"(?:/private)?/Users/[^\s\)\]"'<>”’]+"#)
-    private static let tildeHomeRegex = compileRegex(#"(?<![A-Za-z0-9])~/[^\s\)\]"'<>”’]+"#)
-    private static let unquotedSystemPathRegex = compileRegex(#"/(?:private/(?:var|tmp)|var|tmp|Volumes|Library|Applications)/[^\s\)\]"'<>”’]+"#)
-    private static let multiSegmentPosixPathRegex = compileRegex(#"(?<![A-Za-z0-9:/])/(?:[A-Za-z0-9._+-]+/)+[A-Za-z0-9._+-]*"#)
+    private static let unquotedHomeRegex = compileRegex("(?:/private)?/Users/\(spacedPathTailPattern)")
+    private static let tildeHomeRegex = compileRegex("(?<![\\p{L}\\p{N}])~/\(spacedPathTailPattern)")
+    private static let unquotedSystemPathRegex = compileRegex("/(?:private/(?:var|tmp)|var|tmp|Volumes|Library|Applications)/\(spacedPathTailPattern)")
+    private static let multiSegmentPosixPathRegex = compileRegex("(?<![\\p{L}\\p{N}:/])/\(spacedDirSegmentPattern)+\(spacedFinalSegmentPattern)?")
+    private static let relativeMultiSegmentPathRegex = compileRegex(
+        "(?<![:/\\p{L}\\p{N}_.-])(?!\\d+/\\d+/\\d+(?![/\\p{L}\\p{N}]))(?:(?:\(pathTokenPattern)/){2,}\(pathTokenPattern)?|(?:\(pathTokenPattern)/)+(?:\(nonFileTokenPattern) ){0,4}\(pathTokenPattern)\\.\(fileExtensionPattern)(?![\\p{L}\\p{N}_-]))"
+    )
 
-    private static let pemBoundaryRegex = compileRegex(#"-----(?:BEGIN|END) [A-Z0-9 ]+-----"#)
     private static let bearerTokenRegex = compileRegex(#"\bBearer\s+[A-Za-z0-9._~+/=-]{6,}"#, options: [.caseInsensitive])
     private static let keyValueSecretRegex = compileRegex(
         #"\b(authorization|token|access_token|refresh_token|api[_-]?key|secret|password|passwd|pwd|cookie|session[_-]?id)\s*[:=]\s*[^\s,;\"'<>]+"#,
         options: [.caseInsensitive]
     )
     private static let knownSecretTokenRegex = compileRegex(
-        #"\b(?:sk-[A-Za-z0-9_-]{6,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{16,}|xox[baprs]-[A-Za-z0-9-]{8,}|eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]*)?)\b"#
+        #"\b(?:sk-[A-Za-z0-9_-]{6,}|(?:sk|pk|rk|whsec)_(?:live|test)_[A-Za-z0-9_-]{6,}|whsec_[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|glpat-[A-Za-z0-9_-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{16,}|xox[baprs]-[A-Za-z0-9-]{8,}|eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]*)?)\b"#
     )
     private static let emailRegex = compileRegex(#"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#)
 
-    private static let doubleQuotedPayloadRegex = compileRegex(#""[^"]+""#)
-    private static let curlyDoubleQuotedPayloadRegex = compileRegex(#"“[^”]+”"#)
-    private static let singleQuotedPayloadRegex = compileRegex(#"(?<![A-Za-z0-9])'[^']+'(?![A-Za-z0-9])"#)
-    private static let curlySingleQuotedPayloadRegex = compileRegex(#"(?<![A-Za-z0-9])‘[^’]+’(?![A-Za-z0-9])"#)
-    private static let backtickPayloadRegex = compileRegex(#"`[^`]+`"#)
-    private static let bareFilenameRegex = compileRegex(
-        #"\b[A-Za-z0-9_.-]+\.(?:pdf|png|jpe?g|heic|webp|gif|tiff?|bmp|svg|mp4|mov|mkv|avi|m4a|mp3|wav|txt|md|rtf|docx?|xlsx?|pptx?|csv|json|xml|ya?ml|zip|tar|gz|7z|rar|dmg|pkg|key|pages|numbers|sqlite3?|db|pem|p12|env|appex|weaveplugin|weaveflow)\b"#,
-        options: [.caseInsensitive]
+    private static let singleQuotedFilenameRegex = compileRegex(
+        "(?<![\\p{L}\\p{N}])'(?:[^'\\r\\n]|(?<=[\\p{L}\\p{N}])'(?=[\\p{L}]))+\\.\(fileExtensionPattern)'(?![\\p{L}\\p{N}])"
     )
+    private static let curlySingleQuotedFilenameRegex = compileRegex(
+        "(?<![\\p{L}\\p{N}])‘(?:[^’\\r\\n]|(?<=[\\p{L}\\p{N}])’(?=[\\p{L}]))+\\.\(fileExtensionPattern)’(?![\\p{L}\\p{N}])"
+    )
+    private static let doubleQuotedFilenameRegex = compileRegex(
+        "\"[^\"\\r\\n]+\\.\(fileExtensionPattern)\""
+    )
+    private static let bareFilenameRegex = compileRegex(
+        "(?<![\\p{L}\\p{N}_./-])(?:[\\p{L}\\p{N}_.-]+\\.\(fileExtensionPattern)|\\.env)(?![\\p{L}\\p{N}_-])"
+    )
+
+    private static let doubleQuotedPayloadRegex = compileRegex(#""[^"]+""#)
+    private static let singleQuotedPayloadRegex = compileRegex(#"(?<![\p{L}\p{N}])'(?:[^'\r\n]|(?<=[\p{L}\p{N}])'(?=[\p{L}]))+'(?![\p{L}\p{N}])"#)
+    private static let curlySingleQuotedPayloadRegex = compileRegex(#"(?<![\p{L}\p{N}])‘(?:[^’\r\n]|(?<=[\p{L}\p{N}])’(?=[\p{L}]))+’(?![\p{L}\p{N}])"#)
+    private static let backtickPayloadRegex = compileRegex(#"`[^`]+`"#)
     private static let cardNumberRegex = compileRegex(#"\b\d{4}[-\s]?\d{4}[-\s]?\d{4}[-\s]?\d{4}\b"#)
+
+    private static let preservedCurlyRedactionTokens: Set<String> = [
+        redactedHomeToken,
+        redactedPathToken,
+        redactedQueryToken,
+        redactedSecretToken,
+        redactedEmailToken,
+        redactedFileToken,
+        "<REDACTED>",
+        "<REDACTED_KEY>",
+        "<REDACTED_NUMBER>",
+    ]
+
+    private static func redactBalancedCurlyDoubleQuotes(in text: String) -> String {
+        guard text.contains("“") else { return text }
+        let chars = Array(text)
+        let count = chars.count
+        var output = ""
+        output.reserveCapacity(text.count)
+        var i = 0
+        while i < count {
+            if chars[i] == "“" {
+                var depth = 1
+                var j = i + 1
+                while j < count && depth > 0 {
+                    if chars[j] == "“" {
+                        depth += 1
+                    } else if chars[j] == "”" {
+                        if depth == 1, j + 1 < count {
+                            let next = chars[j + 1]
+                            let isClauseBoundary = next.isWhitespace || ",.;:!?)]}>'\"".contains(next)
+                            if !isClauseBoundary {
+                                var k = j + 1
+                                var foundLaterClose = false
+                                while k < count {
+                                    if chars[k] == "“" { break }
+                                    if chars[k] == "”" {
+                                        foundLaterClose = true
+                                        break
+                                    }
+                                    k += 1
+                                }
+                                if foundLaterClose {
+                                    j += 1
+                                    continue
+                                }
+                            }
+                        }
+                        depth -= 1
+                    }
+                    j += 1
+                }
+                let innerEnd = depth == 0 ? max(i + 1, j - 1) : j
+                let inner = String(chars[(i + 1)..<innerEnd])
+                if depth == 0, preservedCurlyRedactionTokens.contains(inner) {
+                    output.append("“\(inner)”")
+                } else {
+                    output.append("“<REDACTED>”")
+                }
+                i = j
+            } else {
+                output.append(chars[i])
+                i += 1
+            }
+        }
+        return output
+    }
 
     private static func replace(_ regex: NSRegularExpression?, in text: String, with template: String) -> String {
         guard let regex, !text.isEmpty else { return text }
@@ -442,6 +542,11 @@ public enum LogRedactor {
 
     public static func redactUnbounded(_ raw: String) -> String {
         var sanitized = raw
+        sanitized = replace(pemFullBlockRegex, in: sanitized, with: "<REDACTED_KEY>")
+        sanitized = replace(pemTruncatedBlockRegex, in: sanitized, with: "<REDACTED_KEY>")
+        sanitized = replace(pemBoundaryRegex, in: sanitized, with: "<REDACTED_KEY>")
+
+        sanitized = sanitized
             .replacingOccurrences(of: "\r", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
             .replacingOccurrences(of: "\t", with: " ")
@@ -463,12 +568,18 @@ public enum LogRedactor {
         sanitized = replace(tildeHomeRegex, in: sanitized, with: redactedHomeToken)
         sanitized = replace(unquotedSystemPathRegex, in: sanitized, with: redactedPathToken)
         sanitized = replace(multiSegmentPosixPathRegex, in: sanitized, with: redactedPathToken)
+        sanitized = replace(relativeMultiSegmentPathRegex, in: sanitized, with: redactedPathToken)
 
-        sanitized = replace(pemBoundaryRegex, in: sanitized, with: "<REDACTED_KEY>")
         sanitized = replace(bearerTokenRegex, in: sanitized, with: "Bearer \(redactedSecretToken)")
         sanitized = replace(keyValueSecretRegex, in: sanitized, with: "$1=\(redactedSecretToken)")
         sanitized = replace(knownSecretTokenRegex, in: sanitized, with: redactedSecretToken)
         sanitized = replace(emailRegex, in: sanitized, with: redactedEmailToken)
+
+        sanitized = redactBalancedCurlyDoubleQuotes(in: sanitized)
+        sanitized = replace(singleQuotedFilenameRegex, in: sanitized, with: "'\(redactedFileToken)'")
+        sanitized = replace(curlySingleQuotedFilenameRegex, in: sanitized, with: "‘\(redactedFileToken)’")
+        sanitized = replace(doubleQuotedFilenameRegex, in: sanitized, with: "\"\(redactedFileToken)\"")
+        sanitized = replace(bareFilenameRegex, in: sanitized, with: redactedFileToken)
 
         return sanitized.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -482,11 +593,9 @@ public enum LogRedactor {
     public static func redactBoundarySummary(_ raw: String) -> String {
         var sanitized = redactUnbounded(raw)
         sanitized = replace(doubleQuotedPayloadRegex, in: sanitized, with: "\"<REDACTED>\"")
-        sanitized = replace(curlyDoubleQuotedPayloadRegex, in: sanitized, with: "“<REDACTED>”")
         sanitized = replace(singleQuotedPayloadRegex, in: sanitized, with: "'<REDACTED>'")
         sanitized = replace(curlySingleQuotedPayloadRegex, in: sanitized, with: "‘<REDACTED>’")
         sanitized = replace(backtickPayloadRegex, in: sanitized, with: "`<REDACTED>`")
-        sanitized = replace(bareFilenameRegex, in: sanitized, with: redactedFileToken)
         sanitized = replace(cardNumberRegex, in: sanitized, with: "<REDACTED_NUMBER>")
         return truncate(sanitized.trimmingCharacters(in: .whitespacesAndNewlines))
     }

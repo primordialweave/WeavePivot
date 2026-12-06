@@ -389,12 +389,14 @@ public final class ArchiveConvertStore {
         } else {
             favoriteTools.insert(tool)
         }
-        if persistsFavorites {
-            try? pluginSettingsStore?.setStringList(
-                favoriteTools.map(\.rawValue).sorted(),
-                forKey: Self.favoritesSettingKey,
-                pluginID: Self.favoritesPluginID
-            )
+        if persistsFavorites, let pluginSettingsStore {
+            WeaveBoundaryDiagnostics.run(domain: .settings, operation: "toolbox.persistFavorites") {
+                try pluginSettingsStore.setStringList(
+                    favoriteTools.map(\.rawValue).sorted(),
+                    forKey: Self.favoritesSettingKey,
+                    pluginID: Self.favoritesPluginID
+                )
+            }
         }
     }
 

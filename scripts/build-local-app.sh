@@ -173,6 +173,16 @@ if [[ -n "$SWIFT_WARNINGS" && "${ALLOW_SWIFT_WARNINGS:-0}" != "1" ]]; then
   echo "$SWIFT_WARNINGS" >&2
   exit 1
 fi
+SWIFT_VERSION_FLAGS="$(grep -oE -- '-swift-version [^[:space:]]+' "$BUILD_LOG" | sort -u || true)"
+if [[ -z "$SWIFT_VERSION_FLAGS" ]] || ! grep -qx -- '-swift-version 6' <<< "$SWIFT_VERSION_FLAGS"; then
+  echo "Error: Release build log missing required '-swift-version 6' Swift 6 compiler invocation." >&2
+  exit 1
+fi
+NON_SWIFT6_FLAGS="$(grep -vx -- '-swift-version 6' <<< "$SWIFT_VERSION_FLAGS" || true)"
+if [[ -n "$NON_SWIFT6_FLAGS" ]]; then
+  echo "Error: Release build log contains non-Swift-6 language mode flag(s): $NON_SWIFT6_FLAGS" >&2
+  exit 1
+fi
 
 BUILT_APP="$TEMP_DD/Build/Products/Release/WeavePivot.app"
 BUILT_DSYM="$TEMP_DD/Build/Products/Release/WeavePivot.app.dSYM"

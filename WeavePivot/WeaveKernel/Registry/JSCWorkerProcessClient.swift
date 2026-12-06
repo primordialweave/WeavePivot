@@ -65,7 +65,7 @@ private struct JSCWorkerWireMessage: Decodable {
     }
 }
 
-private enum JSCWorkerProcessError: Error, LocalizedError {
+enum JSCWorkerProcessError: Error, LocalizedError, Sendable {
     case executableUnavailable(String)
     case launchFailed(String)
     case requestTimedOut(String, TimeInterval)

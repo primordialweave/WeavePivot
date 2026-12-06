@@ -843,12 +843,26 @@ public actor ThumbnailService {
             candidateTimes.append(.zero)
         }
 
+        return await extractFirstVideoFrame(candidateTimes: candidateTimes) { time in
+            try await generator.image(at: time).image
+        }
+    }
+
+    static func extractFirstVideoFrame(
+        candidateTimes: [CMTime],
+        imageAt: (CMTime) async throws -> CGImage
+    ) async -> CGImage? {
         var lastFrameError: (any Error)?
         for time in candidateTimes {
+            if Task.isCancelled {
+                return nil
+            }
             do {
-                let result = try await generator.image(at: time)
-                return result.image
+                return try await imageAt(time)
             } catch {
+                if error is CancellationError || Task.isCancelled {
+                    return nil
+                }
                 lastFrameError = error
             }
         }

@@ -372,10 +372,12 @@ public final class SettingsStore: @unchecked Sendable {
     public static let legacyDeveloperModeDefaultsKey = "WeavePivot.DeveloperMode"
 
     public let mode: Mode
+    private let legacyDefaults: UserDefaults?
     private let stateLock = NSRecursiveLock()
     private var _current: PersistedPreferences
     private let _recoveredCorruptBackupURL: URL?
     private let _loadFailureDescription: String?
+    private var pendingLegacyDeveloperModeCleanup = false
 
     public var current: PersistedPreferences {
         stateLock.lock()
@@ -388,10 +390,25 @@ public final class SettingsStore: @unchecked Sendable {
 
     public init(mode: Mode, legacyDefaults: UserDefaults? = nil) {
         self.mode = mode
+        self.legacyDefaults = legacyDefaults
         let loaded = Self.load(mode: mode, legacyDefaults: legacyDefaults)
         self._current = loaded.preferences
         self._recoveredCorruptBackupURL = loaded.corruptBackupURL
         self._loadFailureDescription = loaded.loadFailure
+        if loaded.migratedLegacyDeveloperMode, case .persistent = mode {
+            let persisted = WeaveBoundaryDiagnostics.run(
+                domain: .settings,
+                operation: "settings.persistLegacyDeveloperModeMigration"
+            ) {
+                try persist(loaded.preferences)
+                return true
+            } ?? false
+            if persisted {
+                legacyDefaults?.removeObject(forKey: Self.legacyDeveloperModeDefaultsKey)
+            } else {
+                self.pendingLegacyDeveloperModeCleanup = true
+            }
+        }
     }
 
     public static func makeProductionPersistent(
@@ -437,6 +454,10 @@ public final class SettingsStore: @unchecked Sendable {
         sanitized.flowWorkspaceModeRawValue = PersistedPreferences.normalizedFlowWorkspaceModeRawValue(preferences.flowWorkspaceModeRawValue)
         try persist(sanitized)
         _current = sanitized
+        if pendingLegacyDeveloperModeCleanup {
+            pendingLegacyDeveloperModeCleanup = false
+            legacyDefaults?.removeObject(forKey: Self.legacyDeveloperModeDefaultsKey)
+        }
     }
 
     /// Publish the new preference only after the status item can be restored on the next launch.
@@ -454,6 +475,10 @@ public final class SettingsStore: @unchecked Sendable {
         }
         try persist(next)
         _current = next
+        if pendingLegacyDeveloperModeCleanup {
+            pendingLegacyDeveloperModeCleanup = false
+            legacyDefaults?.removeObject(forKey: Self.legacyDeveloperModeDefaultsKey)
+        }
         return next
     }
 
@@ -484,63 +509,68 @@ public final class SettingsStore: @unchecked Sendable {
         to preferences: PersistedPreferences,
         legacyDefaults: UserDefaults?,
         hasExplicitDeveloperMode: Bool
-    ) -> PersistedPreferences {
+    ) -> (preferences: PersistedPreferences, didMigrate: Bool) {
         guard !hasExplicitDeveloperMode,
               let legacyDefaults,
               legacyDefaults.object(forKey: Self.legacyDeveloperModeDefaultsKey) != nil else {
-            return preferences
+            return (preferences, false)
         }
         var migrated = preferences
         migrated.developerModeEnabled = legacyDefaults.bool(forKey: Self.legacyDeveloperModeDefaultsKey)
-        return migrated
+        return (migrated, true)
     }
 
     private static func load(
         mode: Mode,
         legacyDefaults: UserDefaults?
-    ) -> (preferences: PersistedPreferences, corruptBackupURL: URL?, loadFailure: String?) {
+    ) -> (preferences: PersistedPreferences, corruptBackupURL: URL?, loadFailure: String?, migratedLegacyDeveloperMode: Bool) {
         guard case .persistent(let fileURL) = mode else {
-            let defaults = applyingLegacyDefaults(
+            let migrated = applyingLegacyDefaults(
                 to: PersistedPreferences(),
                 legacyDefaults: legacyDefaults,
                 hasExplicitDeveloperMode: false
             )
-            return (defaults, nil, nil)
+            return (migrated.preferences, nil, nil, migrated.didMigrate)
         }
         let data: Data
         do {
             data = try POSIXAtomicFileStore.readRegularFile(at: fileURL, maxBytes: 1_048_576)
         } catch POSIXAtomicFileStoreError.fileNotFound {
-            let defaults = applyingLegacyDefaults(
+            let migrated = applyingLegacyDefaults(
                 to: PersistedPreferences(),
                 legacyDefaults: legacyDefaults,
                 hasExplicitDeveloperMode: false
             )
-            return (defaults, nil, nil)
+            return (migrated.preferences, nil, nil, migrated.didMigrate)
         } catch POSIXAtomicFileStoreError.symlinkOrNonRegularFile {
-            return (PersistedPreferences(), nil, "settings path is not a regular file")
+            return (PersistedPreferences(), nil, "settings path is not a regular file", false)
         } catch POSIXAtomicFileStoreError.fileTooLarge {
-            return (PersistedPreferences(), nil, "settings file exceeds 1 MiB safety limit")
+            return (PersistedPreferences(), nil, "settings file exceeds 1 MiB safety limit", false)
         } catch POSIXAtomicFileStoreError.posix(let err) {
-            return (PersistedPreferences(), nil, "POSIX errno \(err) reading settings file")
+            return (PersistedPreferences(), nil, "POSIX errno \(err) reading settings file", false)
         } catch {
-            return (PersistedPreferences(), nil, "failed reading settings file")
+            return (PersistedPreferences(), nil, "failed reading settings file", false)
         }
 
         do {
             var decoded = try JSONDecoder().decode(PersistedPreferences.self, from: data)
             decoded.userSettings = PersistedPreferences.clamped(decoded.userSettings)
-            let rawObject = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let rawObject = WeaveBoundaryDiagnostics.run(
+                domain: .settings,
+                operation: "settings.inspectRawJSONForLegacyMigration"
+            ) {
+                try JSONSerialization.jsonObject(with: data)
+            } as? [String: Any]
             let hasExplicitDevMode = rawObject?["developerModeEnabled"] != nil
-            decoded = applyingLegacyDefaults(
+            let migrated = applyingLegacyDefaults(
                 to: decoded,
                 legacyDefaults: legacyDefaults,
                 hasExplicitDeveloperMode: hasExplicitDevMode
             )
-            return (decoded, nil, nil)
+            return (migrated.preferences, nil, nil, migrated.didMigrate)
         } catch {
             let backupURL = POSIXAtomicFileStore.preserveCorruptBackup(at: fileURL)
-            return (PersistedPreferences(), backupURL, "corrupt JSON settings backed up")
+            return (PersistedPreferences(), backupURL, "corrupt JSON settings backed up", false)
         }
     }
 }
@@ -647,10 +677,19 @@ public final class PluginSettingsStore: @unchecked Sendable {
         guard let url = fileURL(for: pluginID) else {
             return Record()
         }
-        guard let data = try? POSIXAtomicFileStore.readRegularFile(at: url, maxBytes: 262_144) else {
+        guard let data = WeaveBoundaryDiagnostics.run(
+            domain: .settings,
+            operation: "pluginSettings.readRecord",
+            suppressNotFound: true,
+            { try POSIXAtomicFileStore.readRegularFile(at: url, maxBytes: 262_144) }
+        ) else {
             return Record()
         }
-        let decoded = (try? JSONDecoder().decode(Record.self, from: data)) ?? Record()
+        let decoded = WeaveBoundaryDiagnostics.run(
+            domain: .settings,
+            operation: "pluginSettings.decodeRecord",
+            { try JSONDecoder().decode(Record.self, from: data) }
+        ) ?? Record()
         lock.withLock { cache[pluginID] = decoded }
         return decoded
     }
@@ -676,7 +715,16 @@ public final class PluginSettingsStore: @unchecked Sendable {
               let legacy = legacyDefaults?.stringArray(forKey: legacyDefaultsKey) else {
             return nil
         }
-        _ = try? updateValue(.stringList(legacy), forKey: key, pluginID: pluginID, schemaVersion: 1)
+        let migrated = WeaveBoundaryDiagnostics.run(
+            domain: .settings,
+            operation: "pluginSettings.migrateLegacyStringList"
+        ) {
+            _ = try updateValue(.stringList(legacy), forKey: key, pluginID: pluginID, schemaVersion: 1)
+            return true
+        } ?? false
+        if migrated, case .persistent = mode {
+            legacyDefaults?.removeObject(forKey: legacyDefaultsKey)
+        }
         return legacy
     }
 

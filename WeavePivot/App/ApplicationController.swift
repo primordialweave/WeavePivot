@@ -259,7 +259,9 @@ final class ApplicationController: NSObject {
         guard !automated || storageConfiguration?.settingsStore != nil else { return }
         let next = !runtimeState.developerModeEnabled
         runtimeState.developerModeEnabled = next
-        _ = try? settingsStore.setDeveloperModeEnabled(next)
+        WeaveBoundaryDiagnostics.run(domain: .settings, operation: "settings.toggleDeveloperMode") {
+            _ = try settingsStore.setDeveloperModeEnabled(next)
+        }
     }
     let appBuildInfo: AppBuildInfo
     let automated: Bool
@@ -737,8 +739,10 @@ final class ApplicationController: NSObject {
             guard let self, tab != .settings else { return }
             let raw = tab.rawValue
             if self.settingsStore.current.lastActiveHubTabRawValue != raw {
-                _ = try? self.settingsStore.update { prefs in
-                    prefs.lastActiveHubTabRawValue = raw
+                WeaveBoundaryDiagnostics.run(domain: .settings, operation: "settings.persistActiveHubTab") {
+                    _ = try self.settingsStore.update { prefs in
+                        prefs.lastActiveHubTabRawValue = raw
+                    }
                 }
             }
         }
@@ -817,9 +821,9 @@ final class ApplicationController: NSObject {
         islandHost.setAccentMaterial(accentMaterial)
         weftHost.setAccentMaterial(accentMaterial)
         quickMenuHost.setAccentMaterial(accentMaterial)
-        if let backupURL = settingsStore.recoveredCorruptBackupURL {
+        if settingsStore.recoveredCorruptBackupURL != nil {
             Logger(subsystem: "com.willxue.pw.weavepivot", category: "Storage")
-                .warning("Settings file was corrupt and preserved at \(LogRedactor.redact(backupURL.path), privacy: .public)")
+                .warning("Settings file was corrupt and preserved as a managed backup")
         }
         let savedPrefs = settingsStore.current
         pinnedMenuBarPluginIDs = savedPrefs.pinnedMenuBarPluginIDs

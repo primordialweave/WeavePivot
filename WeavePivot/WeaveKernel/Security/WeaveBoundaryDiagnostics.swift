@@ -1,6 +1,9 @@
 import Darwin
 import Foundation
 import os
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Low-cardinality boundary domains for structured, privacy-redacted failure diagnostics (`ADR-006`, Stage 3 Wave 2).
 public enum WeaveBoundaryDomain: String, Sendable, Equatable, CaseIterable {
@@ -43,8 +46,8 @@ public struct WeaveBoundaryDiagnosticEvent: Sendable, Equatable {
     }
 }
 
-/// Thread-safe, privacy-first boundary observability helper backed by `os.Logger` and `LogRedactor`.
-/// Never records raw clipboard payloads, filenames, local paths, URL queries, or credentials.
+/// Thread-safe, deterministic zero-privacy boundary observability helper backed by `os.Logger`.
+/// Never records `error.localizedDescription`, raw clipboard payloads, filenames, local paths, URL queries, or credentials.
 public enum WeaveBoundaryDiagnostics {
     public typealias Observer = @Sendable (WeaveBoundaryDiagnosticEvent) -> Void
 
@@ -119,14 +122,133 @@ public enum WeaveBoundaryDiagnostics {
         return false
     }
 
-    /// Produces a strictly redacted, length-bounded summary from `error.localizedDescription`.
+    private static func safeErrorDomain(_ domain: String) -> String {
+        guard !domain.isEmpty, domain.count <= 96 else { return "opaque" }
+        let isSafe = domain.unicodeScalars.allSatisfy { scalar in
+            scalar.isASCII && (
+                (scalar.value >= 0x30 && scalar.value <= 0x39) ||
+                (scalar.value >= 0x41 && scalar.value <= 0x5A) ||
+                (scalar.value >= 0x61 && scalar.value <= 0x7A) ||
+                scalar == "." || scalar == "_" || scalar == "-" || scalar == ":"
+            )
+        }
+        return isSafe ? domain : "opaque"
+    }
+
+    /// Produces a deterministic, zero-privacy structured identifier without reading `error.localizedDescription`
+    /// or any free-text associated value payloads.
     public static func sanitizeErrorSummary(_ error: any Error) -> String {
-        let summary = LogRedactor.redactBoundarySummary(error.localizedDescription)
-        if !summary.isEmpty {
-            return summary
+        if let workerError = error as? JSCWorkerProcessError {
+            switch workerError {
+            case .executableUnavailable:
+                return "JSCWorkerProcessError.executableUnavailable"
+            case .launchFailed:
+                return "JSCWorkerProcessError.launchFailed"
+            case .requestTimedOut:
+                return "JSCWorkerProcessError.requestTimedOut"
+            case .workerExited:
+                return "JSCWorkerProcessError.workerExited"
+            case .workerError:
+                return "JSCWorkerProcessError.workerError"
+            }
+        }
+        if let catalogError = error as? PluginCatalogError {
+            switch catalogError {
+            case .malformedDocument:
+                return "PluginCatalogError.malformedDocument"
+            case .untrustedSigningKey:
+                return "PluginCatalogError.untrustedSigningKey"
+            case .invalidPublicKey:
+                return "PluginCatalogError.invalidPublicKey"
+            case .invalidSignature:
+                return "PluginCatalogError.invalidSignature"
+            case .unsupportedSchemaVersion:
+                return "PluginCatalogError.unsupportedSchemaVersion"
+            case .symlinkRejected:
+                return "PluginCatalogError.symlinkRejected"
+            case .unreadableBundle:
+                return "PluginCatalogError.unreadableBundle"
+            }
+        }
+        if let jscRuntimeError = error as? JSCPluginRuntimeError {
+            switch jscRuntimeError {
+            case .invalidBundle:
+                return "JSCPluginRuntimeError.invalidBundle"
+            case .scriptUnreadable:
+                return "JSCPluginRuntimeError.scriptUnreadable"
+            case .scriptTooLarge:
+                return "JSCPluginRuntimeError.scriptTooLarge"
+            case .vmUnavailable:
+                return "JSCPluginRuntimeError.vmUnavailable"
+            case .jsException:
+                return "JSCPluginRuntimeError.jsException"
+            case .invalidReturnPayload:
+                return "JSCPluginRuntimeError.invalidReturnPayload"
+            case .pluginInactive:
+                return "JSCPluginRuntimeError.pluginInactive"
+            case .executionTimedOut:
+                return "JSCPluginRuntimeError.executionTimedOut"
+            }
+        }
+        if let atomicError = error as? POSIXAtomicFileStoreError {
+            switch atomicError {
+            case .fileNotFound:
+                return "POSIXAtomicFileStoreError.fileNotFound"
+            case .symlinkOrNonRegularFile:
+                return "POSIXAtomicFileStoreError.symlinkOrNonRegularFile"
+            case .directoryOwnershipMismatch:
+                return "POSIXAtomicFileStoreError.directoryOwnershipMismatch"
+            case .fileTooLarge:
+                return "POSIXAtomicFileStoreError.fileTooLarge"
+            case .posix(let code):
+                return "POSIXAtomicFileStoreError.posix#\(code)"
+            }
+        }
+        if let blobError = error as? ManagedBlobStoreError {
+            switch blobError {
+            case .invalidRoot:
+                return "ManagedBlobStoreError.invalidRoot"
+            case .notOwned:
+                return "ManagedBlobStoreError.notOwned"
+            case .unsafeFile:
+                return "ManagedBlobStoreError.unsafeFile"
+            case .sizeLimitExceeded:
+                return "ManagedBlobStoreError.sizeLimitExceeded"
+            case .missingBlob:
+                return "ManagedBlobStoreError.missingBlob"
+            case .corruptBlob:
+                return "ManagedBlobStoreError.corruptBlob"
+            case .posix(let code):
+                return "ManagedBlobStoreError.posix#\(code)"
+            }
+        }
+        if let decodingError = error as? DecodingError {
+            switch decodingError {
+            case .typeMismatch:
+                return "DecodingError.typeMismatch"
+            case .valueNotFound:
+                return "DecodingError.valueNotFound"
+            case .keyNotFound:
+                return "DecodingError.keyNotFound"
+            case .dataCorrupted:
+                return "DecodingError.dataCorrupted"
+            @unknown default:
+                return "DecodingError.unknown"
+            }
+        }
+        if let encodingError = error as? EncodingError {
+            switch encodingError {
+            case .invalidValue:
+                return "EncodingError.invalidValue"
+            @unknown default:
+                return "EncodingError.unknown"
+            }
+        }
+        if isCancellation(error) {
+            return "Swift.CancellationError"
         }
         let nsError = error as NSError
-        return "\(nsError.domain)#\(nsError.code)"
+        return "\(safeErrorDomain(nsError.domain))#\(nsError.code)"
     }
 
     /// Records a boundary error unless suppressed by cancellation or `suppressNotFound`.
@@ -141,11 +263,12 @@ public enum WeaveBoundaryDiagnostics {
             return nil
         }
         let nsError = error as NSError
+        let safeDomain = safeErrorDomain(nsError.domain)
         let event = WeaveBoundaryDiagnosticEvent(
             domain: domain,
             operation: operation,
             errorType: String(reflecting: type(of: error)),
-            errorDomain: nsError.domain,
+            errorDomain: safeDomain,
             errorCode: nsError.code,
             redactedSummary: sanitizeErrorSummary(error)
         )
