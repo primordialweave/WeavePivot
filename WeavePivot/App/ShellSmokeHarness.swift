@@ -129,6 +129,7 @@ enum ShellSmokeHarness {
                 && !controller.islandHost.panelIsKey
         )
         await controller.activateCorePlugins()
+        await controller.waitUntilStorageReady()
         let deskSnapshot = await controller.pluginRegistry.snapshot(id: DeskPlugin.pluginID)
         let flowSnapshot = await controller.pluginRegistry.snapshot(id: FlowPlugin.pluginID)
         let clipboardSnapshot = await controller.pluginRegistry.snapshot(id: ClipboardPlugin.pluginID)
@@ -895,6 +896,7 @@ enum ShellSmokeHarness {
                 && controller.weftHost.layoutStyle == .flat
                 && controller.islandHost.detachedCapsulePosition == .trailing
             controller.resetAppearanceToDefaults()
+            await controller.waitUntilStorageReady()
             let resetClean = controller.appearancePreferences == .defaults
                 && controller.resolvedColorScheme == .light
                 && controller.weftHost.layoutStyle == .catenary

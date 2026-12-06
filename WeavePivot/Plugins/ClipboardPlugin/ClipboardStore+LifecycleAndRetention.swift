@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import ImageIO
 import Observation
+import os
 import UniformTypeIdentifiers
 
 /// Unified state store coordinating local SQLite FTS5 persistence, memory-only mode switching,
@@ -484,12 +485,15 @@ extension ClipboardStore {
             isEnabled: next.sensitiveRegexFilterEnabled,
             customPatterns: next.customSensitiveRegexPatterns
         )
-        if next.clipboardPersistenceEnabled == isMemoryOnly {
-            await setMemoryOnly(!next.clipboardPersistenceEnabled)
+        let desiredMemoryOnly = !next.clipboardPersistenceEnabled
+        if desiredMemoryOnly != targetMemoryOnly || desiredMemoryOnly != isMemoryOnly || activeStorageSwitchTask != nil {
+            await setMemoryOnly(desiredMemoryOnly)
         }
+        guard targetMemoryOnly == desiredMemoryOnly else { return }
         if let evicted = try? await repository.enforceRetentionReturningRemoved(settings: next), !evicted.isEmpty {
             await purgeStagedAndThumbnails(for: evicted)
         }
+        guard targetMemoryOnly == desiredMemoryOnly else { return }
         syncEphemeralBurnTimer()
         await reload()
     }
@@ -560,8 +564,100 @@ extension ClipboardStore {
         ephemeralBurnTask != nil
     }
 
+    func attachPersistentDeskRepository(_ persistentRepo: SQLiteAssetRepository, useForClipboard: Bool) {
+        stableDeskRepository = persistentRepo
+        isAwaitingPersistentBootstrap = false
+        if useForClipboard {
+            repository = persistentRepo
+            isMemoryOnly = false
+            targetMemoryOnly = false
+            settings.clipboardPersistenceEnabled = true
+        } else {
+            if repository === persistentRepo {
+                let maxBytes = max(1, Int(UserSettings.defaultManagedBlobSoftLimitBytes))
+                repository = SQLiteAssetRepository.makeMemoryFallback(
+                    blobStore: ManagedBlobStore(memoryOnlyWithMaxPayloadBytes: maxBytes)
+                )
+            }
+            isMemoryOnly = true
+            targetMemoryOnly = true
+            settings.clipboardPersistenceEnabled = false
+        }
+    }
+
+    func degradeToMemoryOnly(reason: String) {
+        let redacted = LogRedactor.redact(reason)
+        isAwaitingPersistentBootstrap = false
+        isMemoryOnly = true
+        targetMemoryOnly = true
+        settings.clipboardPersistenceEnabled = false
+        lastErrorSummary = redacted
+        if repository.mode != .memoryOnly {
+            let maxBytes = max(1, Int(UserSettings.defaultManagedBlobSoftLimitBytes))
+            repository = SQLiteAssetRepository.makeMemoryFallback(
+                blobStore: ManagedBlobStore(memoryOnlyWithMaxPayloadBytes: maxBytes)
+            )
+        }
+    }
+
     public func setMemoryOnly(_ enabled: Bool) async {
-        guard enabled != isMemoryOnly else { return }
+        let task = scheduleStorageModeSwitch(memoryOnly: enabled)
+        await task.value
+    }
+
+    @discardableResult
+    func scheduleStorageModeSwitch(memoryOnly enabled: Bool) -> Task<Void, Never> {
+        let currentlyMatchesMode = (enabled == isMemoryOnly)
+            && (enabled ? repository.mode == .memoryOnly : repository.mode != .memoryOnly)
+        let matchesBootstrapState = isAwaitingPersistentBootstrap
+            && enabled == isMemoryOnly
+            && (enabled || stableDeskRepository == nil || repository === stableDeskRepository)
+        if activeStorageSwitchTask == nil && enabled == targetMemoryOnly && (currentlyMatchesMode || matchesBootstrapState) {
+            return Task { @MainActor in }
+        }
+        if let existing = activeStorageSwitchTask, targetMemoryOnly == enabled {
+            return existing
+        }
+        storageSwitchGeneration &+= 1
+        let generation = storageSwitchGeneration
+        targetMemoryOnly = enabled
+        activeStorageSwitchTask?.cancel()
+
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.storageSwitchGeneration == generation {
+                    self.activeStorageSwitchTask = nil
+                }
+            }
+            await self.performStorageModeSwitch(memoryOnly: enabled, generation: generation)
+        }
+        activeStorageSwitchTask = task
+        return task
+    }
+
+    private func performStorageModeSwitch(memoryOnly enabled: Bool, generation: UInt64) async {
+        guard !Task.isCancelled, storageSwitchGeneration == generation else { return }
+        if !enabled && isAwaitingPersistentBootstrap {
+            isMemoryOnly = false
+            settings.clipboardPersistenceEnabled = true
+            if let stableDeskRepository, repository !== stableDeskRepository {
+                let previous = repository
+                repository = stableDeskRepository
+                clearVolatileClipboardState()
+                onRepositoryChanged?(stableDeskRepository)
+                await previous.close()
+                if !Task.isCancelled, storageSwitchGeneration == generation {
+                    await reload()
+                }
+            }
+            return
+        }
+        if enabled == isMemoryOnly && (enabled ? repository.mode == .memoryOnly : repository.mode != .memoryOnly) {
+            settings.clipboardPersistenceEnabled = !enabled
+            return
+        }
+
         do {
             let newRepo: SQLiteAssetRepository
             if enabled {
@@ -570,8 +666,20 @@ extension ClipboardStore {
                 newRepo = stableDeskRepository
             } else {
                 guard let dbURL = persistentDatabaseURL, let blobsURL = persistentBlobsURL else { return }
-                let newBlobStore = try ManagedBlobStore(mode: .persistent(rootURL: blobsURL))
-                newRepo = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: newBlobStore)
+                let newBlobStore = try await ManagedBlobStore.openAsync(mode: .persistent(rootURL: blobsURL))
+                try Task.checkCancellation()
+                newRepo = try await SQLiteAssetRepository.openAsync(
+                    mode: .persistent(databaseURL: dbURL),
+                    blobStore: newBlobStore,
+                    hooks: storageOpenHooks
+                )
+            }
+
+            guard !Task.isCancelled, storageSwitchGeneration == generation else {
+                if newRepo !== stableDeskRepository {
+                    await newRepo.close()
+                }
+                return
             }
 
             let oldRepo = repository
@@ -583,37 +691,53 @@ extension ClipboardStore {
             }
             if enabled {
                 quickLookController.cleanUpStagedFiles()
-                try? await ClipboardDragProviderFactory.clearStagedFiles(
-                    stagingDirectory: dragStagingDirectory
-                )
             }
             repository = newRepo
             isMemoryOnly = enabled
             settings.clipboardPersistenceEnabled = !enabled
-            items.removeAll()
-            recentClipboard.removeAll()
-            availableSourceApps.removeAll()
-            availableTags.removeAll()
-            boardCounts.removeAll()
-            allCountsByKind.removeAll()
-            totalClipboardCount = 0
-            pinnedClipboardCount = 0
-            thumbnails.removeAll()
-            filePathThumbnails.removeAll()
-            filePathThumbnailLoadsInFlight.removeAll()
-            imageMetadata.removeAll()
-            clearUndoStacks()
-        clearSmartSuggestion()
-        activeNLSearchPlan = nil
-            clearPasteQueue()
+            clearVolatileClipboardState()
             onRepositoryChanged?(newRepo)
-            if oldRepo !== stableDeskRepository {
+
+            if enabled {
+                try? await ClipboardDragProviderFactory.clearStagedFiles(
+                    stagingDirectory: dragStagingDirectory
+                )
+            }
+            if oldRepo !== stableDeskRepository && oldRepo !== newRepo {
                 await oldRepo.close()
             }
+            guard !Task.isCancelled, storageSwitchGeneration == generation else { return }
             await reload()
+        } catch is CancellationError {
+            return
         } catch {
-            lastErrorSummary = String(describing: error)
+            guard storageSwitchGeneration == generation else { return }
+            let redacted = LogRedactor.redact(String(describing: error))
+            Logger(subsystem: "com.willxue.pw.weavepivot", category: "Storage")
+                .error("Async storage mode switch failed; degrading to memory-only mode: \(redacted, privacy: .public)")
+            degradeToMemoryOnly(reason: redacted)
+            onStorageDegraded?(redacted)
+            await reload()
         }
+    }
+
+    private func clearVolatileClipboardState() {
+        items.removeAll()
+        recentClipboard.removeAll()
+        availableSourceApps.removeAll()
+        availableTags.removeAll()
+        boardCounts.removeAll()
+        allCountsByKind.removeAll()
+        totalClipboardCount = 0
+        pinnedClipboardCount = 0
+        thumbnails.removeAll()
+        filePathThumbnails.removeAll()
+        filePathThumbnailLoadsInFlight.removeAll()
+        imageMetadata.removeAll()
+        clearUndoStacks()
+        clearSmartSuggestion()
+        activeNLSearchPlan = nil
+        clearPasteQueue()
     }
 
     public static func formattedByteCount(_ byteCount: Int64) -> String {

@@ -19,6 +19,28 @@ struct AppBuildInfo {
     }
 }
 
+struct ApplicationStorageConfiguration {
+    var persistentURLs: (database: URL, blobs: URL)?
+    var enablePersistentBootstrapInAutomatedMode: Bool
+    var initialClipboardPersistenceOverride: Bool?
+    var openHooks: SQLiteAssetRepository.OpenHooks?
+    var pasteboard: NSPasteboard?
+
+    init(
+        persistentURLs: (database: URL, blobs: URL)? = nil,
+        enablePersistentBootstrapInAutomatedMode: Bool = false,
+        initialClipboardPersistenceOverride: Bool? = nil,
+        openHooks: SQLiteAssetRepository.OpenHooks? = nil,
+        pasteboard: NSPasteboard? = nil
+    ) {
+        self.persistentURLs = persistentURLs
+        self.enablePersistentBootstrapInAutomatedMode = enablePersistentBootstrapInAutomatedMode
+        self.initialClipboardPersistenceOverride = initialClipboardPersistenceOverride
+        self.openHooks = openHooks
+        self.pasteboard = pasteboard
+    }
+}
+
 /// Composition/lifecycle root connecting Shell, `PluginRegistry`, `WeaveKernel/StageHosts`, and V0.1 plugins.
 @MainActor
 @Observable
@@ -86,8 +108,8 @@ final class ApplicationController: NSObject {
         UserDefaults.standard.set(developerModeEnabled, forKey: Self.developerModeDefaultsKey)
     }
     var accentMaterial: JadeMaterial = .imperialEmerald
-    private(set) var isStorageDegraded = false
-    private(set) var storageDegradedReason: String?
+    var isStorageDegraded = false
+    var storageDegradedReason: String?
     var selectedHubTab: ShellHubSidebarTab = .desk {
         didSet {
             guard selectedHubTab != oldValue, selectedHubTab != .settings else { return }
@@ -107,6 +129,15 @@ final class ApplicationController: NSObject {
     let appBuildInfo: AppBuildInfo
     private(set) var isCopyingDiagnostics = false
     let automated: Bool
+    let storageConfiguration: ApplicationStorageConfiguration?
+
+    var allowsPersistentStorage: Bool {
+        !automated || storageConfiguration?.enablePersistentBootstrapInAutomatedMode == true
+    }
+
+    var resolvedPersistentStorageURLs: (database: URL, blobs: URL) {
+        storageConfiguration?.persistentURLs ?? ClipboardStore.defaultStorageURLs()
+    }
     @ObservationIgnored lazy var launchAtLoginController: any LaunchAtLoginControlling =
         automated ? InMemoryLaunchAtLoginController() : SystemLaunchAtLoginController()
     @ObservationIgnored var exitCode: Int32 = 0
@@ -142,6 +173,11 @@ final class ApplicationController: NSObject {
     @ObservationIgnored var hasCleanedUpSync = false
     @ObservationIgnored var asyncCleanupTask: Task<Void, Never>?
     @ObservationIgnored var mistDragCleanupTask: Task<Void, Never>?
+    @ObservationIgnored var storageBootstrapGeneration: UInt64 = 0
+    @ObservationIgnored var storageBootstrapTask: Task<Void, Never>?
+    @ObservationIgnored var settingsApplyGeneration: UInt64 = 0
+    @ObservationIgnored var settingsApplyTask: Task<Void, Never>?
+    @ObservationIgnored var startupTask: Task<Void, Never>?
     @ObservationIgnored let taskEngine = TaskEngine()
     @ObservationIgnored lazy var thumbnailService = ThumbnailService(
         mode: automated ? .memoryOnly : .persistent(cacheDirectory: ThumbnailService.defaultCacheDirectory())
@@ -156,62 +192,48 @@ final class ApplicationController: NSObject {
     @ObservationIgnored lazy var menus = ShellMenuController(controller: self)
 
     @ObservationIgnored lazy var clipboardStore: ClipboardStore = {
-        do {
-            let savedSettings = settingsStore.current.userSettings
-            let localizer: @MainActor (String) -> String = { [weak self] key in self?.text(key) ?? key }
-            if automated {
-                let isolatedBoard = NSPasteboard(
+        let savedSettings = settingsStore.current.userSettings
+        let localizer: @MainActor (String) -> String = { [weak self] key in self?.text(key) ?? key }
+        let board = storageConfiguration?.pasteboard ?? (
+            automated
+                ? NSPasteboard(
                     name: NSPasteboard.Name("com.willxue.pw.weavepivot.smoke.\(ProcessInfo.processInfo.processIdentifier)")
                 )
-                return try ClipboardStore.makeDefault(
-                    memoryOnly: true,
-                    allowPersistentUpgrade: false,
-                    board: isolatedBoard,
-                    settings: savedSettings,
-                    thumbnailService: thumbnailService,
-                    autoOCRImages: false,
-                    localize: localizer
-                )
-            }
-            let directPaste = DirectPasteService(lastExternalPIDProvider: { [weak self] in
-                guard let target = self?.lastExternalApplication, !target.isTerminated else { return nil }
-                return target.processIdentifier
-            })
-            return try ClipboardStore.makeDefault(
-                memoryOnly: !savedSettings.clipboardPersistenceEnabled,
-                board: .general,
+                : .general
+        )
+        if !allowsPersistentStorage {
+            return ClipboardStore.makeBootstrap(
+                wantsPersistentClipboard: false,
+                allowPersistentUpgrade: false,
+                persistentDatabaseURL: nil,
+                persistentBlobsURL: nil,
+                board: board,
                 settings: savedSettings,
-                deskRepository: try ClipboardStore.makePersistentDeskRepository(),
                 thumbnailService: thumbnailService,
-                autoOCRImages: true,
-                directPasteService: directPaste,
+                autoOCRImages: false,
                 localize: localizer
             )
-        } catch {
-            let redacted = LogRedactor.redact(String(describing: error))
-            Logger(subsystem: "com.willxue.pw.weavepivot", category: "Storage")
-                .error("Persistent storage initialization failed; falling back to memory-only mode: \(redacted, privacy: .public)")
-            self.isStorageDegraded = true
-            self.storageDegradedReason = redacted
-            let fallbackBoard: NSPasteboard = automated
-                ? NSPasteboard(
-                    name: NSPasteboard.Name("com.willxue.pw.weavepivot.fallback.\(ProcessInfo.processInfo.processIdentifier)")
-                )
-                : .general
-            let directPaste = DirectPasteService(lastExternalPIDProvider: { [weak self] in
-                guard let target = self?.lastExternalApplication, !target.isTerminated else { return nil }
-                return target.processIdentifier
-            })
-            return ClipboardStore.makeMemoryFallback(
-                board: fallbackBoard,
-                settings: settingsStore.current.userSettings,
-                thumbnailService: thumbnailService,
-                autoOCRImages: !automated,
-                directPasteService: directPaste,
-                degradedReason: redacted,
-                localize: { [weak self] key in self?.text(key) ?? key }
-            )
         }
+        let wantsPersistentClipboard = storageConfiguration?.initialClipboardPersistenceOverride
+            ?? savedSettings.clipboardPersistenceEnabled
+        let urls = resolvedPersistentStorageURLs
+        let directPaste = DirectPasteService(lastExternalPIDProvider: { [weak self] in
+            guard let target = self?.lastExternalApplication, !target.isTerminated else { return nil }
+            return target.processIdentifier
+        })
+        return ClipboardStore.makeBootstrap(
+            wantsPersistentClipboard: wantsPersistentClipboard,
+            allowPersistentUpgrade: true,
+            persistentDatabaseURL: urls.database,
+            persistentBlobsURL: urls.blobs,
+            board: board,
+            settings: savedSettings,
+            thumbnailService: thumbnailService,
+            autoOCRImages: !automated,
+            directPasteService: directPaste,
+            openHooks: storageConfiguration?.openHooks,
+            localize: localizer
+        )
     }()
 
     @ObservationIgnored lazy var deskStore = DeskStore(
@@ -556,10 +578,45 @@ final class ApplicationController: NSObject {
         )
     }
 
-    init(automated: Bool, appBuildInfo: AppBuildInfo = AppBuildInfo()) {
+    init(
+        automated: Bool,
+        appBuildInfo: AppBuildInfo = AppBuildInfo(),
+        storageConfiguration: ApplicationStorageConfiguration? = nil
+    ) {
         self.automated = automated
         self.appBuildInfo = appBuildInfo
+        self.storageConfiguration = storageConfiguration
         super.init()
+    }
+
+    isolated deinit {
+        storageBootstrapTask?.cancel()
+        settingsApplyTask?.cancel()
+        startupTask?.cancel()
+        taskStreamObserver?.cancel()
+        mistDragCleanupTask?.cancel()
+        pluginEcosystemConfiguration?.cancel()
+        pendingPluginNetworkAuthSyncTask?.cancel()
+    }
+
+    /// Deterministically awaits completion of any in-flight cold-start persistent SQLite open/migration
+    /// and any pending storage-mode transitions without polling or `Task.sleep`.
+    public func waitUntilStorageReady() async {
+        while true {
+            if let bootstrap = storageBootstrapTask {
+                await bootstrap.value
+                continue
+            }
+            if let settingsTask = settingsApplyTask {
+                await settingsTask.value
+                continue
+            }
+            if clipboardStore.hasPendingStorageOperation {
+                await clipboardStore.waitUntilStorageReady()
+                continue
+            }
+            break
+        }
     }
 
     func text(_ key: String) -> String { ShellL10n.text(key, language: state.language) }
@@ -603,7 +660,10 @@ final class ApplicationController: NSObject {
         }
         let savedPrefs = settingsStore.current
         pinnedMenuBarPluginIDs = savedPrefs.pinnedMenuBarPluginIDs
-        let savedSettings = savedPrefs.userSettings
+        var savedSettings = savedPrefs.userSettings
+        if let persistenceOverride = storageConfiguration?.initialClipboardPersistenceOverride {
+            savedSettings.clipboardPersistenceEnabled = persistenceOverride
+        }
         currentUserSettings = savedSettings
         systemIsDark = automated ? false : Self.detectSystemDarkMode()
         clipboardStore.applyPersistedViewPreferences(
@@ -648,7 +708,9 @@ final class ApplicationController: NSObject {
         if !automated && savedSettings.general.openHubWindowOnLaunch {
             openHubAtPreferredTab()
         }
-        Task { @MainActor [weak self] in
+        startAsyncStorageBootstrapIfNeeded()
+        startupTask?.cancel()
+        startupTask = Task { @MainActor [weak self] in
             guard let self else { return }
             if !self.automated {
                 self.clipboardStore.quickLookController.cleanUpStagedFiles()

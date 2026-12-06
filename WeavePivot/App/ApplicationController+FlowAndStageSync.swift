@@ -330,7 +330,141 @@ extension ApplicationController {
         }
     }
 
+    func startAsyncStorageBootstrapIfNeeded() {
+        guard allowsPersistentStorage else { return }
+        storageBootstrapGeneration &+= 1
+        let generation = storageBootstrapGeneration
+        storageBootstrapTask?.cancel()
+
+        let urls = resolvedPersistentStorageURLs
+        let hooks = storageConfiguration?.openHooks
+        let maxBlobBytes = max(1, Int(UserSettings.defaultManagedBlobSoftLimitBytes))
+
+        storageBootstrapTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.storageBootstrapGeneration == generation {
+                    self.storageBootstrapTask = nil
+                }
+            }
+            do {
+                let blobStore = try await ManagedBlobStore.openAsync(
+                    mode: .persistent(rootURL: urls.blobs),
+                    maxPayloadBytes: maxBlobBytes
+                )
+                try Task.checkCancellation()
+                guard self.storageBootstrapGeneration == generation else { return }
+
+                let persistentRepo = try await SQLiteAssetRepository.openAsync(
+                    mode: .persistent(databaseURL: urls.database),
+                    blobStore: blobStore,
+                    hooks: hooks
+                )
+                guard !Task.isCancelled, self.storageBootstrapGeneration == generation else {
+                    await persistentRepo.close()
+                    return
+                }
+                await self.commitPersistentBootstrap(persistentRepo, generation: generation)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, self.storageBootstrapGeneration == generation else { return }
+                await self.handleStorageBootstrapFailure(error)
+            }
+        }
+    }
+
+    private func commitPersistentBootstrap(_ persistentRepo: SQLiteAssetRepository, generation: UInt64) async {
+        guard !Task.isCancelled, storageBootstrapGeneration == generation else {
+            await persistentRepo.close()
+            return
+        }
+
+        let oldDeskRepo = clipboardStore.deskRepository
+        let wantsPersistentClipboard = !clipboardStore.targetMemoryOnly
+            && currentUserSettings.clipboardPersistenceEnabled
+            && allowsPersistentStorage
+
+        clipboardStore.attachPersistentDeskRepository(persistentRepo, useForClipboard: wantsPersistentClipboard)
+        deskStore.swapRepositoryWithoutReload(persistentRepo)
+        captureCoordinator.replaceRepository(persistentRepo)
+        flowRunner.replaceRepository(persistentRepo)
+        workflowOrchestrator.replaceRepository(persistentRepo)
+        archiveConvertStore.replaceRepository(persistentRepo)
+        isStorageDegraded = false
+        storageDegradedReason = nil
+
+        await clipboardStore.awaitInFlightWrites(on: oldDeskRepo)
+        await deskStore.awaitInFlightWrites(on: oldDeskRepo)
+        await captureCoordinator.awaitInFlightCompletedCaptures()
+
+        if oldDeskRepo !== persistentRepo {
+            let scopesToMigrate: Set<RetentionScope>? = wantsPersistentClipboard
+                ? nil
+                : [.deskResident, .captureHistory]
+            let firstPass = (try? await oldDeskRepo.exportMigrationRecords(matchingScopes: scopesToMigrate)) ?? []
+            let migratedIDs = Set(firstPass.map(\.asset.id))
+            if !firstPass.isEmpty {
+                do {
+                    _ = try await persistentRepo.mergeMigrationRecords(firstPass)
+                } catch {
+                    let redacted = LogRedactor.redact(String(describing: error))
+                    Logger(subsystem: "com.willxue.pw.weavepivot", category: "Storage")
+                        .error("Early startup event merge failed: \(redacted, privacy: .public)")
+                }
+            }
+            let secondPass = ((try? await oldDeskRepo.exportMigrationRecords(matchingScopes: scopesToMigrate)) ?? [])
+                .filter { !migratedIDs.contains($0.asset.id) }
+            if !secondPass.isEmpty {
+                _ = try? await persistentRepo.mergeMigrationRecords(secondPass)
+            }
+            if oldDeskRepo !== clipboardStore.repository {
+                await oldDeskRepo.close()
+            }
+        }
+
+        if wantsPersistentClipboard {
+            let evicted = (try? await persistentRepo.enforceRetentionReturningRemoved(settings: currentUserSettings)) ?? []
+            if !evicted.isEmpty {
+                await clipboardStore.purgeStagedAndThumbnails(for: evicted)
+            }
+        }
+
+        guard !Task.isCancelled, storageBootstrapGeneration == generation else { return }
+
+        clipboardStore.onRepositoryChanged?(clipboardStore.repository)
+        await deskStore.reload()
+        guard !Task.isCancelled, storageBootstrapGeneration == generation else { return }
+        await clipboardStore.reload()
+        guard !Task.isCancelled, storageBootstrapGeneration == generation else { return }
+
+        syncIslandShelf()
+        syncWeftAssets()
+        assetWindows.revalidate(scope: .clipboardHistory, repository: clipboardStore.repository)
+        assetWindows.revalidate(scope: .deskResident, repository: deskStore.repository)
+        assetWindows.revalidate(scope: .captureHistory, repository: deskStore.repository)
+        await refreshManagedStorageUsageAsync()
+    }
+
+    private func handleStorageBootstrapFailure(_ error: any Error) async {
+        let redacted = LogRedactor.redact(String(describing: error))
+        Logger(subsystem: "com.willxue.pw.weavepivot", category: "Storage")
+            .error("Persistent storage initialization failed; falling back to memory-only mode: \(redacted, privacy: .public)")
+        isStorageDegraded = true
+        storageDegradedReason = redacted
+        currentUserSettings.clipboardPersistenceEnabled = false
+        clipboardStore.degradeToMemoryOnly(reason: redacted)
+        await deskStore.reload()
+        await clipboardStore.reload()
+        syncIslandShelf()
+        syncWeftAssets()
+        assetWindows.revalidate(scope: .clipboardHistory, repository: clipboardStore.repository)
+        assetWindows.revalidate(scope: .deskResident, repository: deskStore.repository)
+        assetWindows.revalidate(scope: .captureHistory, repository: deskStore.repository)
+    }
+
     func performStartupSelfHeal() async {
+        await waitUntilStorageReady()
         let clipRepo = clipboardStore.repository
         let deskRepo = clipboardStore.deskRepository
         _ = try? await deskRepo.verifyAndHealIndex()
@@ -636,6 +770,14 @@ extension ApplicationController {
     func performSynchronousCleanup() {
         guard !hasCleanedUpSync else { return }
         hasCleanedUpSync = true
+        storageBootstrapGeneration &+= 1
+        storageBootstrapTask?.cancel()
+        storageBootstrapTask = nil
+        settingsApplyGeneration &+= 1
+        settingsApplyTask?.cancel()
+        settingsApplyTask = nil
+        startupTask?.cancel()
+        startupTask = nil
         taskStreamObserver?.cancel()
         taskStreamObserver = nil
         mistDragCleanupTask?.cancel()
@@ -649,6 +791,7 @@ extension ApplicationController {
             self.systemThemeObserver = nil
         }
         captureCoordinator.shutDown()
+        clipboardStore.cancelPendingStorageSwitches()
         clipboardStore.stopMonitoring()
         clipboardStore.quickLookController.cleanUpStagedFiles()
         deskStore.stopObservingTasks()

@@ -37,6 +37,12 @@ extension ApplicationController {
     }
 
     func wirePluginCallbacks() {
+        clipboardStore.onStorageDegraded = { [weak self] reason in
+            guard let self else { return }
+            self.isStorageDegraded = true
+            self.storageDegradedReason = reason
+            self.currentUserSettings.clipboardPersistenceEnabled = false
+        }
         clipboardStore.onViewPreferencesChanged = { [weak self] mode, reversed in
             guard let self, !self.automated else { return }
             _ = try? self.settingsStore.update { prefs in

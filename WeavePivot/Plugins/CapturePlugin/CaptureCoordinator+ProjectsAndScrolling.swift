@@ -504,6 +504,13 @@ extension CaptureCoordinator {
         self.repository = repository
     }
 
+    func awaitInFlightCompletedCaptures() async {
+        let pending = Array(completedCaptureTasks.values)
+        for task in pending {
+            _ = await task.value
+        }
+    }
+
     public func shutDown() {
         isAvailable = false
         for entry in backgroundIndexTasks.values {

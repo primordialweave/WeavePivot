@@ -466,20 +466,24 @@ extension ClipboardStore {
         }
 
         let requestID = UUID()
-        let repository = self.repository
-        let maximumBytes = min(settings.clipboardMaxSinglePayloadBytes, Int64(repository.blobStore.maxPayloadBytes))
+        let initialMaximumBytes = min(settings.clipboardMaxSinglePayloadBytes, Int64(repository.blobStore.maxPayloadBytes))
         let task = Task { @MainActor [weak self] () -> WeaveAsset? in
-            guard let data = await SystemScreenshotWatcher.readScreenshot(at: url, maximumBytes: maximumBytes),
+            guard let data = await SystemScreenshotWatcher.readScreenshot(at: url, maximumBytes: initialMaximumBytes),
                   !Task.isCancelled,
                   let self,
                   self.screenshotCaptureTicket() == ticket else { return nil }
 
+            let activeRepository = self.repository
+            guard Int64(data.count) <= min(self.settings.clipboardMaxSinglePayloadBytes, Int64(activeRepository.blobStore.maxPayloadBytes)) else {
+                return nil
+            }
             let ext = url.pathExtension.lowercased()
             let digest = ManagedBlobStore.sha256Hex(of: data)
+            let scopes: Set<RetentionScope> = self.isMemoryOnly ? [.clipboardHistory] : [.deskResident, .clipboardHistory]
             let draft = SQLiteAssetRepository.ManagedAssetDraft(
                 asset: WeaveAsset(
                     kind: .image,
-                    scopes: repository.mode == .memoryOnly ? [.clipboardHistory] : [.deskResident, .clipboardHistory],
+                    scopes: scopes,
                     payloadLocation: .managedBlob(blobID: UUID(), fileExtension: ext),
                     contentFingerprint: "capture-png:\(digest)",
                     sourceBundleID: Self.systemScreenshotBundleID,
@@ -490,7 +494,12 @@ extension ClipboardStore {
                 blobData: data
             )
             do {
-                let saved = try await repository.publishManagedAssets([draft]).first
+                let saved: WeaveAsset?
+                do {
+                    let writeToken = self.beginRepositoryWrite(on: activeRepository)
+                    defer { self.endRepositoryWrite(writeToken) }
+                    saved = try await activeRepository.publishManagedAssets([draft]).first
+                }
                 guard let saved, !Task.isCancelled, self.screenshotCaptureTicket() == ticket else { return nil }
                 await self.reload()
                 if self.autoOCRImages && saved.ocrText == nil && !Task.isCancelled {

@@ -283,13 +283,21 @@ extension ClipboardStore {
             updatedAt: now
         )
         do {
-            let saved = try await repository.upsert(
-                asset,
-                title: asset.defaultDisplayTitle,
-                searchText: asset.defaultSearchableText
-            )
-            if pinned && !saved.isPinned {
-                _ = try? await repository.setPinned(id: saved.id, pinned: true)
+            let targetRepo = repository
+            let saved: WeaveAsset
+            do {
+                let writeToken = beginRepositoryWrite(on: targetRepo)
+                defer { endRepositoryWrite(writeToken) }
+                let upserted = try await targetRepo.upsert(
+                    asset,
+                    title: asset.defaultDisplayTitle,
+                    searchText: asset.defaultSearchableText
+                )
+                if pinned && !upserted.isPinned {
+                    saved = (try? await targetRepo.setPinned(id: upserted.id, pinned: true)) ?? upserted
+                } else {
+                    saved = upserted
+                }
             }
             await reload()
             return items.first { $0.id == saved.id } ?? saved

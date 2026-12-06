@@ -173,7 +173,15 @@ public final class ClipboardStore {
     @ObservationIgnored public let ocrService: (any TextRecognizing)?
     @ObservationIgnored public let intelligenceService: any ClipboardIntelligenceProviding
     @ObservationIgnored public let autoOCRImages: Bool
-    @ObservationIgnored let stableDeskRepository: SQLiteAssetRepository?
+    @ObservationIgnored var stableDeskRepository: SQLiteAssetRepository?
+    @ObservationIgnored var storageSwitchGeneration: UInt64 = 0
+    @ObservationIgnored var targetMemoryOnly: Bool
+    @ObservationIgnored var isAwaitingPersistentBootstrap: Bool = false
+    @ObservationIgnored var activeStorageSwitchTask: Task<Void, Never>?
+    @ObservationIgnored var storageOpenHooks: SQLiteAssetRepository.OpenHooks? = nil
+    @ObservationIgnored var onStorageDegraded: (@MainActor (String) -> Void)?
+    @ObservationIgnored var activeRepositoryWrites: [ObjectIdentifier: Int] = [:]
+    @ObservationIgnored var repositoryWriteDrainWaiters: [ObjectIdentifier: [CheckedContinuation<Void, Never>]] = [:]
     @ObservationIgnored let dragStagingDirectory: URL
     @ObservationIgnored let localize: @MainActor (String) -> String
     @ObservationIgnored var thumbnailLoadsInFlight: Set<StoredAssetKey> = []
@@ -252,6 +260,7 @@ public final class ClipboardStore {
         self.quickLookController = quickLookController
         self.localize = localize
         self.isMemoryOnly = (repository.mode == .memoryOnly)
+        self.targetMemoryOnly = (repository.mode == .memoryOnly)
         self.pasteQueue.afterPasteKey = settings.clipboardPasteQueueAfterKey
         self.broker.maxPayloadBytes = max(1, Int(settings.clipboardMaxSinglePayloadBytes))
         self.broker.excludedBundleIDs = settings.excludedClipboardBundleIDs
@@ -278,6 +287,8 @@ public final class ClipboardStore {
     }
 
     isolated deinit {
+        activeStorageSwitchTask?.cancel()
+        activeStorageSwitchTask = nil
         broker.onCaptureStateChanged = nil
         broker.onSkipNextCopyChanged = nil
         broker.onCaptureInvalidated = nil
@@ -289,6 +300,82 @@ public final class ClipboardStore {
         for harvest in passiveHarvests.values { harvest.cancel() }
         for task in screenshotTasks.values { task.cancel() }
         screenshotTasks.removeAll()
+    }
+
+    /// Creates an in-memory bootstrap store synchronously without opening any persistent SQLite file
+    /// or `ManagedBlobStore` directory on `@MainActor` (`Q-P1-11`).
+    static func makeBootstrap(
+        wantsPersistentClipboard: Bool,
+        allowPersistentUpgrade: Bool,
+        persistentDatabaseURL: URL?,
+        persistentBlobsURL: URL?,
+        board: NSPasteboard = .general,
+        settings: UserSettings = .defaults,
+        thumbnailService: ThumbnailService? = nil,
+        ocrService: (any TextRecognizing)? = AppleVisionOCRService(),
+        autoOCRImages: Bool = false,
+        directPasteService: DirectPasteService = DirectPasteService(),
+        quickLookController: ClipboardQuickLookController = .shared,
+        openHooks: SQLiteAssetRepository.OpenHooks? = nil,
+        localize: @escaping @MainActor (String) -> String = { $0 }
+    ) -> ClipboardStore {
+        let maxBytes = max(1, Int(UserSettings.defaultManagedBlobSoftLimitBytes))
+        let bootstrapDeskRepo = SQLiteAssetRepository.makeMemoryFallback(
+            blobStore: ManagedBlobStore(memoryOnlyWithMaxPayloadBytes: maxBytes)
+        )
+        let broker = PasteboardBroker(
+            board: board,
+            maxPayloadBytes: max(1, Int(settings.clipboardMaxSinglePayloadBytes))
+        )
+        broker.excludedBundleIDs = settings.excludedClipboardBundleIDs
+
+        var effectiveSettings = settings
+        if !allowPersistentUpgrade {
+            effectiveSettings.clipboardPersistenceEnabled = false
+            return ClipboardStore(
+                repository: bootstrapDeskRepo,
+                broker: broker,
+                settings: effectiveSettings,
+                deskRepository: bootstrapDeskRepo,
+                persistentDatabaseURL: nil,
+                persistentBlobsURL: nil,
+                thumbnailService: thumbnailService,
+                ocrService: ocrService,
+                autoOCRImages: autoOCRImages,
+                directPasteService: directPasteService,
+                quickLookController: quickLookController,
+                localize: localize
+            )
+        }
+
+        let clipRepo: SQLiteAssetRepository
+        if wantsPersistentClipboard {
+            clipRepo = bootstrapDeskRepo
+        } else {
+            clipRepo = SQLiteAssetRepository.makeMemoryFallback(
+                blobStore: ManagedBlobStore(memoryOnlyWithMaxPayloadBytes: maxBytes)
+            )
+        }
+        effectiveSettings.clipboardPersistenceEnabled = wantsPersistentClipboard
+        let store = ClipboardStore(
+            repository: clipRepo,
+            broker: broker,
+            settings: effectiveSettings,
+            deskRepository: bootstrapDeskRepo,
+            persistentDatabaseURL: persistentDatabaseURL,
+            persistentBlobsURL: persistentBlobsURL,
+            thumbnailService: thumbnailService,
+            ocrService: ocrService,
+            autoOCRImages: autoOCRImages,
+            directPasteService: directPasteService,
+            quickLookController: quickLookController,
+            localize: localize
+        )
+        store.isMemoryOnly = !wantsPersistentClipboard
+        store.targetMemoryOnly = !wantsPersistentClipboard
+        store.isAwaitingPersistentBootstrap = true
+        store.storageOpenHooks = openHooks
+        return store
     }
 
     public static func makeDefault(
@@ -523,7 +610,17 @@ public final class ClipboardStore {
             searchText: "\(title) screenshot capture \(ext)",
             blobData: imageData
         )
-        guard let saved = try? await repository.publishManagedAssets([draft]).first else { return nil }
+        let targetRepo = repository
+        let writeToken = beginRepositoryWrite(on: targetRepo)
+        let saved: WeaveAsset?
+        do {
+            saved = try await targetRepo.publishManagedAssets([draft]).first
+        } catch {
+            endRepositoryWrite(writeToken)
+            return nil
+        }
+        endRepositoryWrite(writeToken)
+        guard let saved else { return nil }
         await reload()
         return saved
     }
@@ -536,7 +633,10 @@ public final class ClipboardStore {
         item.scopes = [.clipboardHistory]
         item.payloadLocation = .managedBlob(blobID: UUID(), fileExtension: ext)
         let title = recording.preferredDisplayTitle
-        return try? await repository.publishManagedAssets([
+        let targetRepo = repository
+        let writeToken = beginRepositoryWrite(on: targetRepo)
+        defer { endRepositoryWrite(writeToken) }
+        return try? await targetRepo.publishManagedAssets([
             .init(asset: item, title: title, searchText: title, blobData: data)
         ]).first
     }
@@ -668,6 +768,7 @@ public final class ClipboardStore {
     }
 
     public func stopMonitoring() {
+        cancelPendingStorageSwitches()
         broker.stop()
         for harvest in passiveHarvests.values { harvest.cancel() }
         ephemeralBurnGeneration &+= 1
@@ -749,24 +850,30 @@ public final class ClipboardStore {
                 searchText: asset.defaultSearchableText,
                 blobData: blobData
             )
-            guard let saved = try await repository.publishManagedAssets([draft]).first,
-                  self.repository === repository else { return nil }
-            let evicted = try await repository.enforceRetentionReturningRemoved(settings: settings, now: now)
-            if !evicted.isEmpty {
-                await purgeStagedAndThumbnails(for: evicted)
-            }
-            guard self.repository === repository else { return nil }
-            if pasteQueue.isActive {
-                pasteQueue.recordCapturedIfActive(saved.id)
-                publishQueueState()
-            }
-            var finalAsset = saved
-            if evaluateAutomationRules,
-               settings.clipboardAutomationRulesEnabled,
-               !settings.clipboardAutomationRules.isEmpty,
-               !mistEnabled,
-               !isApplyingAutomationRule {
-                finalAsset = await applyAutomationRules(to: saved, in: repository)
+            let finalAsset: WeaveAsset
+            do {
+                let writeToken = beginRepositoryWrite(on: repository)
+                defer { endRepositoryWrite(writeToken) }
+                guard let saved = try await repository.publishManagedAssets([draft]).first,
+                      self.repository === repository else { return nil }
+                let evicted = try await repository.enforceRetentionReturningRemoved(settings: settings, now: now)
+                if !evicted.isEmpty {
+                    await purgeStagedAndThumbnails(for: evicted)
+                }
+                guard self.repository === repository else { return nil }
+                if pasteQueue.isActive {
+                    pasteQueue.recordCapturedIfActive(saved.id)
+                    publishQueueState()
+                }
+                if evaluateAutomationRules,
+                   settings.clipboardAutomationRulesEnabled,
+                   !settings.clipboardAutomationRules.isEmpty,
+                   !mistEnabled,
+                   !isApplyingAutomationRule {
+                    finalAsset = await applyAutomationRules(to: saved, in: repository)
+                } else {
+                    finalAsset = saved
+                }
             }
             await reload()
             if autoOCRImages && finalAsset.kind == .image && finalAsset.ocrText == nil && finalAsset.detectedQRPayloads.isEmpty {
@@ -782,6 +889,8 @@ public final class ClipboardStore {
     public func collectDroppedFiles(_ urls: [URL]) async {
         guard !urls.isEmpty else { return }
         let fm = FileManager.default
+        let targetRepo = deskRepository
+        let writeToken = beginRepositoryWrite(on: targetRepo)
         for url in urls where url.isFileURL {
             guard case .success(let validatedURL) = PathSafetyGuard.validateIncomingFileURL(url) else {
                 continue
@@ -809,13 +918,61 @@ public final class ClipboardStore {
                 createdAt: now,
                 updatedAt: now
             )
-            _ = try? await deskRepository.upsert(
+            _ = try? await targetRepo.upsert(
                 asset,
                 title: standardized.lastPathComponent,
                 searchText: path
             )
         }
+        endRepositoryWrite(writeToken)
         await reload()
+    }
+
+    @discardableResult
+    func beginRepositoryWrite(on repository: SQLiteAssetRepository) -> ObjectIdentifier {
+        let key = ObjectIdentifier(repository)
+        activeRepositoryWrites[key, default: 0] += 1
+        return key
+    }
+
+    func endRepositoryWrite(_ key: ObjectIdentifier) {
+        let remaining = (activeRepositoryWrites[key] ?? 1) - 1
+        if remaining <= 0 {
+            activeRepositoryWrites.removeValue(forKey: key)
+            if let waiters = repositoryWriteDrainWaiters.removeValue(forKey: key) {
+                for waiter in waiters {
+                    waiter.resume()
+                }
+            }
+        } else {
+            activeRepositoryWrites[key] = remaining
+        }
+    }
+
+    func awaitInFlightWrites(on repository: SQLiteAssetRepository) async {
+        let key = ObjectIdentifier(repository)
+        while (activeRepositoryWrites[key] ?? 0) > 0 {
+            await withCheckedContinuation { continuation in
+                repositoryWriteDrainWaiters[key, default: []].append(continuation)
+            }
+        }
+    }
+
+    var hasPendingStorageOperation: Bool {
+        activeStorageSwitchTask != nil
+    }
+
+    /// Deterministically awaits completion of any in-flight storage-mode switch.
+    public func waitUntilStorageReady() async {
+        while let task = activeStorageSwitchTask {
+            await task.value
+        }
+    }
+
+    func cancelPendingStorageSwitches() {
+        storageSwitchGeneration &+= 1
+        activeStorageSwitchTask?.cancel()
+        activeStorageSwitchTask = nil
     }
 
 }

@@ -103,6 +103,8 @@ public enum SQLiteRepositoryError: Error, Equatable, Sendable {
 
 private let sqliteTransientDestructor = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
+public typealias StorageMode = SQLiteAssetRepository.Mode
+
 /// Native macOS `libsqlite3` + FTS5 local storage repository (ADR-020).
 /// Supports `.persistent` (WAL + Foreign Keys) and zero-disk `.memoryOnly` (`:memory:`),
 /// while coordinating with `ManagedBlobStore` and never touching external user files.
@@ -111,6 +113,8 @@ public actor SQLiteAssetRepository: AssetRepository {
         case persistent(databaseURL: URL)
         case memoryOnly
     }
+
+    public typealias StorageMode = Mode
 
     private final class ConnectionBox: @unchecked Sendable {
         private let lock = NSRecursiveLock()
@@ -175,10 +179,154 @@ public actor SQLiteAssetRepository: AssetRepository {
         }
     }
 
+    public struct MigrationRecord: Sendable {
+        public let asset: WeaveAsset
+        public let title: String
+        public let searchText: String
+        public let blobData: Data?
+        public let originalBlobData: Data?
+        public let originalBlobExtension: String?
+        public let captureProjectJSON: String?
+
+        public init(
+            asset: WeaveAsset,
+            title: String,
+            searchText: String,
+            blobData: Data?,
+            originalBlobData: Data? = nil,
+            originalBlobExtension: String? = nil,
+            captureProjectJSON: String? = nil
+        ) {
+            self.asset = asset
+            self.title = title
+            self.searchText = searchText
+            self.blobData = blobData
+            self.originalBlobData = originalBlobData
+            self.originalBlobExtension = originalBlobExtension
+            self.captureProjectJSON = captureProjectJSON
+        }
+    }
+
+    enum OpenStage: Sendable, Equatable {
+        case beforeOpen
+        case afterOpenBeforeSchema
+        case beforeMigrate
+        case afterMigrate
+    }
+
+    struct OpenHooks: Sendable {
+        /// Synchronous hook invoked directly on the `.utility` worker thread (safe for `Thread.isMainThread` assertions).
+        var onWorkerStage: (@Sendable (OpenStage) -> Void)?
+        /// Optional async gate awaited between stages inside the detached task for deterministic cancellation/race tests.
+        var onStageGate: (@Sendable (OpenStage) async throws -> Void)?
+
+        init(
+            onWorkerStage: (@Sendable (OpenStage) -> Void)? = nil,
+            onStageGate: (@Sendable (OpenStage) async throws -> Void)? = nil
+        ) {
+            self.onWorkerStage = onWorkerStage
+            self.onStageGate = onStageGate
+        }
+    }
+
+    /// Synchronous repository initializer intended for unit tests and lightweight `.memoryOnly` stores.
+    /// Production persistent cold-start open and storage-mode switches must use `openAsync(mode:blobStore:)`.
     public init(mode: Mode, blobStore: ManagedBlobStore) throws {
         self.mode = mode
         self.blobStore = blobStore
+        let handleBox = try Self.openRawConnection(mode: mode)
+        do {
+            try Self.configureAndCreateSchema(on: handleBox, persistent: mode != .memoryOnly)
+            try Self.migrateSchemaChecked(on: handleBox)
+        } catch {
+            handleBox.close()
+            throw error
+        }
+        self.connection = handleBox
+    }
 
+    private init(mode: Mode, blobStore: ManagedBlobStore, connection: ConnectionBox) {
+        self.mode = mode
+        self.blobStore = blobStore
+        self.connection = connection
+    }
+
+    private init(closedMemoryFallback blobStore: ManagedBlobStore) {
+        self.mode = .memoryOnly
+        self.blobStore = blobStore
+        self.connection = ConnectionBox(pointer: nil)
+    }
+
+    /// Asynchronously opens SQLite, runs WAL recovery, creates schema, and applies pending migrations (v1..v7)
+    /// inside a `.utility` detached task off `@MainActor`. Cancelling the caller safely closes the SQLite handle
+    /// and throws `CancellationError` without leaking file descriptors or WAL locks (`Q-P1-11`).
+    public static func openAsync(
+        mode: StorageMode,
+        blobStore: ManagedBlobStore
+    ) async throws -> SQLiteAssetRepository {
+        try await openAsync(mode: mode, blobStore: blobStore, hooks: nil)
+    }
+
+    static func openAsync(
+        mode: StorageMode,
+        blobStore: ManagedBlobStore,
+        hooks: OpenHooks?
+    ) async throws -> SQLiteAssetRepository {
+        try Task.checkCancellation()
+        let worker = Task.detached(priority: .utility) { () throws -> SQLiteAssetRepository in
+            try Task.checkCancellation()
+            hooks?.onWorkerStage?(.beforeOpen)
+            if let gate = hooks?.onStageGate {
+                try await gate(.beforeOpen)
+            }
+            try Task.checkCancellation()
+
+            let handleBox = try Self.openRawConnection(mode: mode)
+            do {
+                try Task.checkCancellation()
+                hooks?.onWorkerStage?(.afterOpenBeforeSchema)
+                if let gate = hooks?.onStageGate {
+                    try await gate(.afterOpenBeforeSchema)
+                }
+                try Task.checkCancellation()
+
+                try Self.configureAndCreateSchema(on: handleBox, persistent: mode != .memoryOnly)
+                try Task.checkCancellation()
+
+                hooks?.onWorkerStage?(.beforeMigrate)
+                if let gate = hooks?.onStageGate {
+                    try await gate(.beforeMigrate)
+                }
+                try Task.checkCancellation()
+
+                try Self.migrateSchemaChecked(on: handleBox)
+                try Task.checkCancellation()
+
+                hooks?.onWorkerStage?(.afterMigrate)
+                if let gate = hooks?.onStageGate {
+                    try await gate(.afterMigrate)
+                }
+                try Task.checkCancellation()
+
+                return SQLiteAssetRepository(mode: mode, blobStore: blobStore, connection: handleBox)
+            } catch {
+                handleBox.close()
+                throw error
+            }
+        }
+        let repository = try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        if Task.isCancelled {
+            await repository.close()
+            throw CancellationError()
+        }
+        return repository
+    }
+
+    private nonisolated static func openRawConnection(mode: Mode) throws -> ConnectionBox {
         var handle: OpaquePointer?
         let path: String
         switch mode {
@@ -217,22 +365,22 @@ public actor SQLiteAssetRepository: AssetRepository {
             if let handle { sqlite3_close_v2(handle) }
             throw SQLiteRepositoryError.openFailed(status, msg)
         }
-
-        do {
-            try Self.configurePragmas(on: handle, persistent: mode != .memoryOnly)
-            try Self.createSchema(on: handle)
-            try Self.migrateSchemaIfNeeded(on: handle)
-        } catch {
-            sqlite3_close_v2(handle)
-            throw error
-        }
-        self.connection = ConnectionBox(pointer: handle)
+        return ConnectionBox(pointer: handle)
     }
 
-    private init(closedMemoryFallback blobStore: ManagedBlobStore) {
-        self.mode = .memoryOnly
-        self.blobStore = blobStore
-        self.connection = ConnectionBox(pointer: nil)
+    private nonisolated static func configureAndCreateSchema(on box: ConnectionBox, persistent: Bool) throws {
+        try box.withPointer { db in
+            guard let db else { throw SQLiteRepositoryError.closed }
+            try Self.configurePragmas(on: db, persistent: persistent)
+            try Self.createSchema(on: db)
+        }
+    }
+
+    private nonisolated static func migrateSchemaChecked(on box: ConnectionBox) throws {
+        try box.withPointer { db in
+            guard let db else { throw SQLiteRepositoryError.closed }
+            try Self.migrateSchemaIfNeeded(on: db)
+        }
     }
 
     /// Creates an in-memory repository without force-unwrapping; if SQLite `:memory:` open fails under extreme
@@ -341,6 +489,242 @@ public actor SQLiteAssetRepository: AssetRepository {
         }
         await discardStagedBlobs(stagedBlobs)
         return stored
+    }
+
+    /// Exports rows matching `scopes` (or all rows if `scopes == nil`) along with owned managed blob payloads.
+    /// External file references are preserved purely by bookmark/path metadata and never opened or mutated.
+    public func exportMigrationRecords(matchingScopes scopes: Set<RetentionScope>? = nil) async throws -> [MigrationRecord] {
+        struct RawRow {
+            let asset: WeaveAsset
+            let title: String
+            let searchText: String
+            let captureProjectJSON: String?
+            let originalBlobID: UUID?
+            let originalBlobExtension: String?
+        }
+
+        let db = try await openHandle()
+        let sql = """
+            SELECT id, kind, scopes_mask, storage_kind, inline_text, blob_id, blob_ext,
+                   bookmark_data, last_known_path, content_fingerprint, source_bundle_id,
+                   is_pinned, source_availability, byte_count, created_at, updated_at,
+                   custom_alias, tags_json, bundled_file_paths_json, qr_payloads_json, board_ids_json,
+                   title, search_text, capture_project_json, original_blob_id, original_blob_ext
+            FROM assets
+            ORDER BY created_at ASC, updated_at ASC, id ASC;
+            """
+        var rows: [RawRow] = []
+        do {
+            let stmt = try prepare(sql, on: db)
+            defer { sqlite3_finalize(stmt) }
+            while true {
+                let rc = sqlite3_step(stmt)
+                if rc == SQLITE_ROW {
+                    var asset = try Self.decodeAsset(from: stmt)
+                    if let scopes {
+                        let filtered = asset.scopes.intersection(scopes)
+                        guard !filtered.isEmpty else { continue }
+                        asset.scopes = filtered
+                    }
+                    let title = Self.columnText(at: 21, in: stmt) ?? asset.defaultDisplayTitle
+                    let searchText = Self.columnText(at: 22, in: stmt) ?? asset.defaultSearchableText
+                    let projectJSON = Self.columnText(at: 23, in: stmt)
+                    let origBlobID = Self.columnText(at: 24, in: stmt).flatMap(UUID.init(uuidString:))
+                    let origBlobExt = Self.columnText(at: 25, in: stmt)
+                    rows.append(RawRow(
+                        asset: asset,
+                        title: title,
+                        searchText: searchText,
+                        captureProjectJSON: projectJSON,
+                        originalBlobID: origBlobID,
+                        originalBlobExtension: origBlobExt
+                    ))
+                } else if rc == SQLITE_DONE {
+                    break
+                } else {
+                    throw SQLiteRepositoryError.executionFailed(rc, Self.lastErrorMessage(db))
+                }
+            }
+        }
+
+        var records: [MigrationRecord] = []
+        records.reserveCapacity(rows.count)
+        for row in rows {
+            try Task.checkCancellation()
+            var blobData: Data? = nil
+            var originalBlobData: Data? = nil
+            var originalBlobExt = row.originalBlobExtension
+            if case .managedBlob(let blobID, let ext) = row.asset.payloadLocation {
+                guard let loaded = try? await blobStore.readBlob(id: blobID, fileExtension: ext) else {
+                    continue
+                }
+                blobData = loaded
+                if let origID = row.originalBlobID, origID != blobID {
+                    let resolvedOrigExt = ManagedBlobStore.sanitizeExtension(row.originalBlobExtension ?? ext)
+                    if let origLoaded = try? await blobStore.readBlob(id: origID, fileExtension: resolvedOrigExt) {
+                        originalBlobData = origLoaded
+                        originalBlobExt = resolvedOrigExt
+                    }
+                }
+            }
+            records.append(MigrationRecord(
+                asset: row.asset,
+                title: row.title,
+                searchText: row.searchText,
+                blobData: blobData,
+                originalBlobData: originalBlobData,
+                originalBlobExtension: originalBlobExt,
+                captureProjectJSON: row.captureProjectJSON
+            ))
+        }
+        return records
+    }
+
+    /// Atomically merges early in-memory records into this repository with fingerprint deduplication,
+    /// scope unioning, and owned managed blob migration without ever touching external user files.
+    @discardableResult
+    public func mergeMigrationRecords(_ records: [MigrationRecord]) async throws -> Int {
+        guard !records.isEmpty else { return 0 }
+        managedPublishesInFlight += 1
+        defer { managedPublishesInFlight -= 1 }
+        if let blobReconciliation {
+            _ = try await blobReconciliation.value
+        }
+        let hasManagedBlobs = records.contains { record in
+            record.asset.payloadLocation.ownedBlobID != nil || record.originalBlobData != nil
+        }
+        let ownership = hasManagedBlobs ? try await blobStore.acquireOwnershipLease() : nil
+        defer { ownership?.release() }
+
+        struct PreparedMerge {
+            let asset: WeaveAsset
+            let title: String
+            let searchText: String
+            let newPrimaryBlob: (id: UUID, ext: String)?
+            let newOriginalBlob: (id: UUID, ext: String)?
+            let captureProjectJSON: String?
+        }
+
+        var stagedBlobs: [UUID: String] = [:]
+        var prepared: [PreparedMerge] = []
+        prepared.reserveCapacity(records.count)
+        var mergedCount = 0
+
+        do {
+            for record in records {
+                try Task.checkCancellation()
+                var asset = record.asset
+                var primaryBlob: (id: UUID, ext: String)? = nil
+                var originalBlob: (id: UUID, ext: String)? = nil
+
+                if case .managedBlob(_, let ext) = asset.payloadLocation {
+                    guard let bytes = record.blobData else {
+                        throw SQLiteRepositoryError.corruptRecord("Missing managed payload during migration")
+                    }
+                    let sanitizedExt = ManagedBlobStore.sanitizeExtension(ext)
+                    let newBlobID = UUID()
+                    _ = try await storeManagedBlob(id: newBlobID, data: bytes, fileExtension: sanitizedExt)
+                    stagedBlobs[newBlobID] = sanitizedExt
+                    asset.payloadLocation = .managedBlob(blobID: newBlobID, fileExtension: sanitizedExt)
+                    primaryBlob = (newBlobID, sanitizedExt)
+                }
+
+                if let origBytes = record.originalBlobData {
+                    let fallbackExt: String = {
+                        if case .managedBlob(_, let ext) = asset.payloadLocation { return ext }
+                        return "png"
+                    }()
+                    let origExt = ManagedBlobStore.sanitizeExtension(record.originalBlobExtension ?? fallbackExt)
+                    let newOrigID = UUID()
+                    _ = try await storeManagedBlob(id: newOrigID, data: origBytes, fileExtension: origExt)
+                    stagedBlobs[newOrigID] = origExt
+                    originalBlob = (newOrigID, origExt)
+                }
+
+                prepared.append(PreparedMerge(
+                    asset: asset,
+                    title: record.title,
+                    searchText: record.searchText,
+                    newPrimaryBlob: primaryBlob,
+                    newOriginalBlob: originalBlob,
+                    captureProjectJSON: record.captureProjectJSON
+                ))
+            }
+
+            try Task.checkCancellation()
+            let db = try await openHandle()
+            try execute("BEGIN IMMEDIATE;", on: db)
+            do {
+                for item in prepared {
+                    let stored = try upsertInTransaction(
+                        item.asset,
+                        title: item.title,
+                        searchText: item.searchText,
+                        on: db
+                    )
+                    mergedCount += 1
+
+                    if let primary = item.newPrimaryBlob,
+                       stored.payloadLocation.ownedBlobID == primary.id {
+                        stagedBlobs.removeValue(forKey: primary.id)
+                    }
+
+                    if item.captureProjectJSON != nil || item.newOriginalBlob != nil {
+                        let existingProject = try fetchCaptureProjectRow(id: stored.id, on: db)
+                        let shouldAttachProject = existingProject == nil || !(existingProject?.hasNonDestructiveEdits ?? false)
+                        if shouldAttachProject {
+                            let existingHasOriginalColumn: Bool = try {
+                                let checkStmt = try prepare("SELECT original_blob_id FROM assets WHERE id = ? LIMIT 1;", on: db)
+                                defer { sqlite3_finalize(checkStmt) }
+                                bindText(stored.id.uuidString, at: 1, in: checkStmt)
+                                if sqlite3_step(checkStmt) == SQLITE_ROW {
+                                    return Self.columnText(at: 0, in: checkStmt) != nil
+                                }
+                                return false
+                            }()
+                            let resolvedOrigID: UUID? = existingHasOriginalColumn
+                                ? nil
+                                : (item.newOriginalBlob?.id ?? stored.payloadLocation.ownedBlobID)
+                            let resolvedOrigExt: String? = existingHasOriginalColumn
+                                ? nil
+                                : (item.newOriginalBlob?.ext ?? {
+                                    if case .managedBlob(_, let ext) = stored.payloadLocation { return ext }
+                                    return nil
+                                }())
+                            let stmt = try prepare(
+                                """
+                                UPDATE assets
+                                SET original_blob_id = COALESCE(original_blob_id, ?),
+                                    original_blob_ext = COALESCE(original_blob_ext, ?),
+                                    capture_project_json = COALESCE(capture_project_json, ?)
+                                WHERE id = ?;
+                                """,
+                                on: db
+                            )
+                            defer { sqlite3_finalize(stmt) }
+                            bindOptionalText(resolvedOrigID?.uuidString, at: 1, in: stmt)
+                            bindOptionalText(resolvedOrigExt, at: 2, in: stmt)
+                            bindOptionalText(item.captureProjectJSON, at: 3, in: stmt)
+                            bindText(stored.id.uuidString, at: 4, in: stmt)
+                            try stepDone(stmt, on: db)
+                            if let newOrig = item.newOriginalBlob, resolvedOrigID == newOrig.id {
+                                stagedBlobs.removeValue(forKey: newOrig.id)
+                            }
+                        }
+                    }
+                }
+                try execute("COMMIT;", on: db)
+            } catch {
+                try? execute("ROLLBACK;", on: db)
+                throw error
+            }
+        } catch {
+            await discardStagedBlobs(stagedBlobs)
+            throw error
+        }
+
+        await discardStagedBlobs(stagedBlobs)
+        return mergedCount
     }
 
     private func discardStagedBlobs(_ blobs: [UUID: String]) async {
@@ -2080,16 +2464,16 @@ public actor SQLiteAssetRepository: AssetRepository {
     }
 
     private static func migrateSchemaIfNeeded(on db: OpaquePointer) throws {
-        let stmt = try {
+        let version: Int32 = try {
             var s: OpaquePointer?
             let rc = sqlite3_prepare_v2(db, "PRAGMA user_version;", -1, &s, nil)
             guard rc == SQLITE_OK, let s else {
                 throw SQLiteRepositoryError.prepareFailed(rc, lastErrorMessage(db))
             }
-            return s
+            defer { sqlite3_finalize(s) }
+            return sqlite3_step(s) == SQLITE_ROW ? Int32(sqlite3_column_int(s, 0)) : 0
         }()
-        defer { sqlite3_finalize(stmt) }
-        let version: Int32 = sqlite3_step(stmt) == SQLITE_ROW ? Int32(sqlite3_column_int(stmt, 0)) : 0
+        try Task.checkCancellation()
         if version < 2 {
             // Smooth v1 -> v2 migration (`CLP-20`): add custom_alias and tags_json if missing.
             let existingColumns = try tableColumnNames("assets", on: db)
@@ -2174,6 +2558,7 @@ public actor SQLiteAssetRepository: AssetRepository {
             var matchedIDs: [String] = []
             var result = sqlite3_step(candidates)
             while result == SQLITE_ROW {
+                try Task.checkCancellation()
                 if let id = columnText(at: 0, in: candidates) {
                     let matches: Bool
                     if columnText(at: 1, in: candidates) == AssetKind.file.rawValue {
@@ -2199,6 +2584,7 @@ public actor SQLiteAssetRepository: AssetRepository {
             }
             defer { sqlite3_finalize(update) }
             for id in matchedIDs {
+                try Task.checkCancellation()
                 sqlite3_reset(update)
                 let bindResult = id.withCString { sqlite3_bind_text(update, 1, $0, -1, sqliteTransientDestructor) }
                 guard bindResult == SQLITE_OK else {
@@ -2242,6 +2628,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         }
         var updates: [RowUpdate] = []
         while true {
+            try Task.checkCancellation()
             let step = sqlite3_step(selectStmt)
             if step == SQLITE_ROW {
                 let asset = try decodeAsset(from: selectStmt)
@@ -2294,6 +2681,7 @@ public actor SQLiteAssetRepository: AssetRepository {
             defer { sqlite3_finalize(insFTS) }
 
             for row in updates {
+                try Task.checkCancellation()
                 sqlite3_reset(updateStmt)
                 sqlite3_clear_bindings(updateStmt)
                 sqlite3_bind_int64(updateStmt, 1, Int64(row.smartMask))

@@ -63,6 +63,24 @@ public actor ManagedBlobStore {
         self.maxPayloadBytes = max(1, maxPayloadBytes)
     }
 
+    /// Asynchronously opens a `ManagedBlobStore` off the caller's actor (such as `@MainActor`)
+    /// inside a `.utility` detached task with cooperative cancellation propagation.
+    public static func openAsync(
+        mode: Mode,
+        maxPayloadBytes: Int = Int(UserSettings.defaultManagedBlobSoftLimitBytes)
+    ) async throws -> ManagedBlobStore {
+        try Task.checkCancellation()
+        let worker = Task.detached(priority: .utility) { () throws -> ManagedBlobStore in
+            try Task.checkCancellation()
+            return try ManagedBlobStore(mode: mode, maxPayloadBytes: maxPayloadBytes)
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
     deinit {
         if directoryFD >= 0 {
             Darwin.close(directoryFD)

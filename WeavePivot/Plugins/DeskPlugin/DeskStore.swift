@@ -216,6 +216,38 @@ public final class DeskStore: CaptureDeskBacking {
     @ObservationIgnored private var reloadGeneration: UInt64 = 0
     @ObservationIgnored private var mistReloadTask: Task<Void, Never>?
     @ObservationIgnored private var pendingInventorySync = false
+    @ObservationIgnored private var activeRepositoryWrites: [ObjectIdentifier: Int] = [:]
+    @ObservationIgnored private var repositoryWriteDrainWaiters: [ObjectIdentifier: [CheckedContinuation<Void, Never>]] = [:]
+
+    @discardableResult
+    func beginRepositoryWrite(on repository: SQLiteAssetRepository) -> ObjectIdentifier {
+        let key = ObjectIdentifier(repository)
+        activeRepositoryWrites[key, default: 0] += 1
+        return key
+    }
+
+    func endRepositoryWrite(_ key: ObjectIdentifier) {
+        let remaining = (activeRepositoryWrites[key] ?? 1) - 1
+        if remaining <= 0 {
+            activeRepositoryWrites.removeValue(forKey: key)
+            if let waiters = repositoryWriteDrainWaiters.removeValue(forKey: key) {
+                for waiter in waiters {
+                    waiter.resume()
+                }
+            }
+        } else {
+            activeRepositoryWrites[key] = remaining
+        }
+    }
+
+    func awaitInFlightWrites(on repository: SQLiteAssetRepository) async {
+        let key = ObjectIdentifier(repository)
+        while (activeRepositoryWrites[key] ?? 0) > 0 {
+            await withCheckedContinuation { continuation in
+                repositoryWriteDrainWaiters[key, default: []].append(continuation)
+            }
+        }
+    }
 
     private struct ExternalURLCacheEntry {
         let fingerprint: String
@@ -557,7 +589,6 @@ public final class DeskStore: CaptureDeskBacking {
         guard let pasteboardItems = board.pasteboardItems, !pasteboardItems.isEmpty else {
             return []
         }
-        let repository = self.repository
         var added: [WeaveAsset] = []
         let now = Date()
         for item in pasteboardItems.prefix(8) {
@@ -594,7 +625,11 @@ public final class DeskStore: CaptureDeskBacking {
                 searchText: parsed.searchableText,
                 blobData: blobData
             )
-            if let saved = try? await repository.publishManagedAssets([draft]).first {
+            let targetRepo = self.repository
+            let writeToken = beginRepositoryWrite(on: targetRepo)
+            let saved = try? await targetRepo.publishManagedAssets([draft]).first
+            endRepositoryWrite(writeToken)
+            if let saved {
                 added.append(saved)
             }
         }
@@ -625,7 +660,14 @@ public final class DeskStore: CaptureDeskBacking {
     public func replaceRepository(_ repository: SQLiteAssetRepository) async {
         captureItems = []
         self.repository = repository
+        externalURLCache.removeAll(keepingCapacity: false)
         await reload()
+    }
+
+    func swapRepositoryWithoutReload(_ repository: SQLiteAssetRepository) {
+        captureItems = []
+        self.repository = repository
+        externalURLCache.removeAll(keepingCapacity: false)
     }
 
     public func setMistEnabled(_ enabled: Bool) {
@@ -748,7 +790,11 @@ public final class DeskStore: CaptureDeskBacking {
                         searchText: standardized.path,
                         blobData: data
                     )
-                    if let saved = try? await repository.publishManagedAssets([draft]).first {
+                    let targetRepo = self.repository
+                    let writeToken = beginRepositoryWrite(on: targetRepo)
+                    let saved = try? await targetRepo.publishManagedAssets([draft]).first
+                    endRepositoryWrite(writeToken)
+                    if let saved {
                         added.append(saved)
                         continue
                     }
@@ -770,7 +816,10 @@ public final class DeskStore: CaptureDeskBacking {
             )
 
             do {
-                let stored = try await repository.upsert(
+                let targetRepo = self.repository
+                let writeToken = beginRepositoryWrite(on: targetRepo)
+                defer { endRepositoryWrite(writeToken) }
+                let stored = try await targetRepo.upsert(
                     asset,
                     title: standardized.lastPathComponent,
                     searchText: standardized.path

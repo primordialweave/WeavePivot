@@ -408,14 +408,36 @@ extension ApplicationController {
         syncCaptureOutputOptions()
         syncScreenshotWatcher(enabled: effective.watchSystemScreenshotsEnabled)
         var clipboardEffective = effective
-        if automated {
+        if !allowsPersistentStorage {
             clipboardEffective.clipboardPersistenceEnabled = false
         }
-        Task { @MainActor [weak self] in
+        settingsApplyGeneration &+= 1
+        let generation = settingsApplyGeneration
+        settingsApplyTask?.cancel()
+        settingsApplyTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.clipboardStore.applySettings(clipboardEffective)
+            defer {
+                if self.settingsApplyGeneration == generation {
+                    self.settingsApplyTask = nil
+                }
+            }
+            if clipboardEffective.clipboardPersistenceEnabled, let bootstrap = self.storageBootstrapTask {
+                await self.clipboardStore.applySettings(clipboardEffective)
+                guard !Task.isCancelled, self.settingsApplyGeneration == generation else { return }
+                await bootstrap.value
+                guard !Task.isCancelled, self.settingsApplyGeneration == generation else { return }
+                if !self.isStorageDegraded {
+                    await self.clipboardStore.applySettings(clipboardEffective)
+                }
+            } else {
+                await self.clipboardStore.applySettings(clipboardEffective)
+            }
+            guard !Task.isCancelled, self.settingsApplyGeneration == generation else { return }
             self.assetWindows.revalidate(scope: .clipboardHistory, repository: self.clipboardStore.repository)
             self.syncClipboardPluginPolicies()
+            self.syncIslandShelf()
+            self.syncWeftAssets()
+            await self.refreshManagedStorageUsageAsync()
         }
     }
 
