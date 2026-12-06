@@ -916,7 +916,7 @@ enum ShellSmokeHarness {
             shortcutRejectedSystemConflict = false
         }
         check("shortcut-conflict-protection-active", shortcutRejectedSystemConflict)
-        check("launch-has-no-shell-window", NSApp.windows.filter { $0 is ShellWindow && $0.isVisible }.isEmpty)
+        check("launch-has-no-shell-window", (NSApp?.windows ?? []).filter { $0 is ShellWindow && $0.isVisible }.isEmpty)
         check("native-open-action", controller.menus.perform(.openHub))
         check(
             "native-menu-opens-clipboard-history",
@@ -928,7 +928,7 @@ enum ShellSmokeHarness {
         check("hub-visible", firstHub?.isVisible == true)
         check("repeat-open-action", controller.menus.perform(.openHub))
         check("hub-window-reused", controller.windows.hub === firstHub)
-        check("single-hub-window", NSApp.windows.filter { ($0 as? ShellWindow)?.kind == .hub && $0.isVisible }.count == 1)
+        check("single-hub-window", (NSApp?.windows ?? []).filter { ($0 as? ShellWindow)?.kind == .hub && $0.isVisible }.count == 1)
         check("native-settings-action", controller.menus.perform(.settings))
         let firstSettings = controller.windows.settings
         check("settings-visible", firstSettings?.isVisible == true)
@@ -968,10 +968,10 @@ enum ShellSmokeHarness {
         check("native-quit-action", controller.menus.perform(.quit))
         check("quit-state-stopped", !controller.state.isRunning)
         check("quit-removed-status", controller.menus.statusItem == nil)
-        check("quit-no-visible-shell-window", NSApp.windows.filter { $0 is ShellWindow && $0.isVisible }.isEmpty)
+        check("quit-no-visible-shell-window", (NSApp?.windows ?? []).filter { $0 is ShellWindow && $0.isVisible }.isEmpty)
         check(
             "quit-torn-down-island",
-            !controller.islandHost.isInstalled && !NSApp.windows.contains { $0 is IslandPanel && $0.isVisible }
+            !controller.islandHost.isInstalled && !(NSApp?.windows ?? []).contains { $0 is IslandPanel && $0.isVisible }
         )
         await controller.deactivatePluginsForTeardown()
         let remainingActive = await controller.pluginRegistry.snapshots().filter(\.state.isActive)
@@ -1019,7 +1019,9 @@ enum ShellSmokeHarness {
                 (.zhHans, false, .plugin(id: QuickNotePlugin.pluginID), .celadonLight, CGSize(width: 1120, height: 820), "settings-quicknote-zh.png"),
                 (.zhHans, false, .plugin(id: CalendarPlugin.pluginID), .celadonLight, CGSize(width: 1120, height: 820), "settings-calendar-zh.png"),
                 (.en, true, .plugin(id: MediaControlPlugin.pluginID), .obsidianDark, CGSize(width: 1120, height: 820), "settings-media-en-opaque.png"),
+                (.zhHans, false, .about, .celadonLight, CGSize(width: 1120, height: 700), "settings-about-light-zh.png"),
                 (.zhHans, false, .about, .obsidianDark, CGSize(width: 1120, height: 760), "settings-about-dark-zh.png"),
+                (.en, true, .about, .celadonLight, CGSize(width: 820, height: 540), "settings-about-light-opaque-en.png"),
                 (.en, true, .privacy, .celadonLight, CGSize(width: 1120, height: 920), "settings-privacy-en-opaque.png"),
                 (.en, true, .plugin(id: ClipboardPlugin.pluginID), .celadonLight, CGSize(width: 1120, height: 1520), "clipboard-settings-en-opaque.png")
             ]
@@ -1643,7 +1645,7 @@ enum ShellSmokeHarness {
         let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
         try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
 
-        guard let islandWindow = NSApp.windows.first(where: { $0 is IslandPanel }) else { return }
+        guard let islandWindow = (NSApp?.windows ?? []).first(where: { $0 is IslandPanel }) else { return }
 
         let sampleThumb: NSImage = {
             let img = NSImage(size: NSSize(width: 120, height: 80))

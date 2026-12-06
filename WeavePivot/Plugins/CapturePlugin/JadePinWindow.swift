@@ -793,7 +793,7 @@ private final class JadePinLiveTextContainerView: NSView {
         analysisTask?.cancel()
         let img = currentImage
         analysisTask = Task { @MainActor [weak self] in
-            let analyzer = ImageAnalyzer()
+            let analyzer = SharedLiveTextAnalyzer.shared
             let config = ImageAnalyzer.Configuration([.text, .machineReadableCode])
             if let analysis = try? await analyzer.analyze(img, orientation: .up, configuration: config),
                !Task.isCancelled {

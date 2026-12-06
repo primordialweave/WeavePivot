@@ -15,7 +15,7 @@ extension JadeInspectorArtifactPreviewCard {
             : Color(red: 0.22, green: 0.56, blue: 0.70).opacity(0.40)
 
         let raw = (asset.readableText ?? displayBody).trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsedURL = URL(string: raw)
+        let parsedURL = AssetContextDetector.allowedExternalWebURL(from: raw)
         let domain = parsedURL?.host ?? displayTitle
 
         return shape
@@ -48,24 +48,22 @@ extension JadeInspectorArtifactPreviewCard {
 
                         VStack(spacing: 7) {
                             Spacer(minLength: 17)
-                            if let parsedURL, let onOpenURL {
-                                JadePill(domain, icon: .openExternal, emphasis: .soft, material: .blueWater, height: 28, horizontalPadding: 10) {
+                            if let parsedURL, AssetContextDetector.isAllowedExternalWebURL(parsedURL), let onOpenURL {
+                                Button {
+                                    guard AssetContextDetector.isAllowedExternalWebURL(parsedURL) else { return }
                                     onOpenURL(parsedURL)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        JadeAssetTitlePlaque(title: domain, size: .compact, maxWidth: 250)
+                                        JadeIcon(name: .openExternal, size: 14, style: .relief, material: .blueWater)
+                                            .accessibilityHidden(true)
+                                    }
+                                    .frame(minHeight: 28)
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
                             } else {
-                                HStack(spacing: 5) {
-                                    JadeIcon(name: .link, size: 14, style: .relief, material: .blueWater)
-                                    Text(domain)
-                                        .font(JadeTypography.cardTitle.weight(.semibold))
-                                        .foregroundStyle(isDark ? Color(red: 0.88, green: 0.96, blue: 0.99) : Color(red: 0.08, green: 0.27, blue: 0.38))
-                                        .lineLimit(1)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 3.5)
-                                .background(
-                                    Capsule()
-                                        .fill(isDark ? Color.black.opacity(0.24) : Color.white.opacity(0.65))
-                                )
+                                JadeAssetTitlePlaque(title: domain, size: .compact, maxWidth: 250)
                             }
 
                             ScrollView {
@@ -114,7 +112,7 @@ extension JadeInspectorArtifactPreviewCard {
 
     // MARK: 6. 流云弧耳 · 线装古籍函套（本地文件 / 文件夹）
 
-    func threadBoundFolioInspector(isDirectory: Bool) -> some View {
+    func threadBoundFolioInspector(isDirectory: Bool, isTransportStream: Bool = false) -> some View {
         let shape = WeftTabbedFolioShape(hasIndexTab: isDirectory)
         let coverColors: [Color] = isDark
             ? [Color(red: 0.105, green: 0.185, blue: 0.168), Color(red: 0.068, green: 0.125, blue: 0.115)]
@@ -187,7 +185,7 @@ extension JadeInspectorArtifactPreviewCard {
                                         .frame(maxHeight: max(48, height * 0.44))
                                         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                                         .overlay {
-                                            if JadeIconName.forAsset(asset) == .video {
+                                            if isTransportStream || JadeIconName.forAsset(asset) == .video {
                                                 JadeVideoPlayBadge(diameter: 28)
                                             }
                                         }
@@ -206,32 +204,14 @@ extension JadeInspectorArtifactPreviewCard {
                                         .frame(width: 42, height: 42)
                                 }
 
-                                Text(displayTitle)
-                                    .font(JadeTypography.control.weight(.semibold))
-                                    .foregroundStyle(JadePalette.ink)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.center)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .frame(maxWidth: .infinity)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                            .fill(isDark ? Color(red: 0.06, green: 0.12, blue: 0.11).opacity(0.86) : Color(red: 0.995, green: 0.986, blue: 0.960))
-                                    )
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                            .strokeBorder(rimColor.opacity(0.65), lineWidth: 0.75)
-                                    }
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                            .strokeBorder(rimColor.opacity(0.28), lineWidth: 0.45)
-                                            .padding(2)
-                                    }
+                                JadeAssetTitlePlaque(title: displayTitle, size: .compact, maxWidth: 250)
                             }
                             Spacer(minLength: 6)
                         }
                         .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .clipShape(shape)
                 }
             }
@@ -433,12 +413,7 @@ extension JadeInspectorArtifactPreviewCard {
                                         }
 
                                         HStack(spacing: 6) {
-                                            Text(leadTitle)
-                                                .font(JadeTypography.control.weight(.semibold))
-                                                .foregroundStyle(JadePalette.ink)
-                                                .lineLimit(1)
-                                                .truncationMode(.middle)
-                                            Spacer(minLength: 4)
+                                            JadeAssetTitlePlaque(title: leadTitle, size: .compact, maxWidth: 250)
                                             let countBadge = Text("×\(badgeCount)")
                                                 .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                                                 .foregroundStyle(
@@ -477,22 +452,6 @@ extension JadeInspectorArtifactPreviewCard {
                                                 countBadge
                                             }
                                         }
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 5)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                                .fill(isDark ? Color(red: 0.055, green: 0.115, blue: 0.108).opacity(0.88) : Color(red: 0.996, green: 0.988, blue: 0.962))
-                                        )
-                                        .overlay {
-                                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                                .strokeBorder(rimColor.opacity(0.65), lineWidth: 0.75)
-                                        }
-                                        .overlay {
-                                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                                .strokeBorder(rimColor.opacity(0.26), lineWidth: 0.45)
-                                                .padding(2)
-                                        }
-
                                         Spacer(minLength: 6)
                                     }
                                     .padding(.leading, 12)
@@ -631,20 +590,7 @@ extension JadeInspectorArtifactPreviewCard {
                                 }
                                 .frame(height: sealSide * 1.25)
 
-                                Text(displayTitle)
-                                    .font(JadeTypography.control.weight(.semibold))
-                                    .foregroundStyle(isDark ? Color(red: 0.96, green: 0.92, blue: 0.83) : Color(red: 0.26, green: 0.18, blue: 0.07))
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 3.5)
-                                    .background(
-                                        Capsule()
-                                            .fill(isDark ? Color.black.opacity(0.45) : Color.white.opacity(0.86))
-                                    )
-                                    .overlay {
-                                        Capsule()
-                                            .strokeBorder(rimColor.opacity(0.45), lineWidth: 0.65)
-                                    }
+                                JadeAssetTitlePlaque(title: displayTitle, size: .compact, maxWidth: 250)
                             }
                             Spacer(minLength: 6)
                         }

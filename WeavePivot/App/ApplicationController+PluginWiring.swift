@@ -5,9 +5,37 @@ import os
 import SwiftUI
 import UniformTypeIdentifiers
 
+@MainActor
+private struct WeakWindowRef {
+    weak var window: NSWindow?
+}
+
 /// Composition/lifecycle root connecting Shell, `PluginRegistry`, `WeaveKernel/StageHosts`, and V0.1 plugins.
 @MainActor
 extension ApplicationController {
+    private static var visibleCaptureContentWindows: [NSWindow] {
+        (NSApp?.orderedWindows ?? []).filter { window in
+            window.isVisible && !window.isMiniaturized && window.windowNumber > 0
+                && (window is ShellWindow || window is AssetImageWindow)
+        }
+    }
+
+    func canRestoreSuspendedCaptureWindow(_ window: NSWindow) -> Bool {
+        guard state.isRunning, !window.isVisible, !window.isMiniaturized else { return false }
+        if let shellWindow = window as? ShellWindow {
+            switch shellWindow.kind {
+            case .hub:
+                return windows.hub === shellWindow && state.hubOpen && shellWindow.contentViewController != nil
+            case .settings:
+                return windows.settings === shellWindow && state.settingsOpen && shellWindow.contentViewController != nil
+            }
+        }
+        if window is AssetImageWindow {
+            return !clipboardStore.mistEnabled && assetWindows.isActiveWindow(window)
+        }
+        return false
+    }
+
     func wirePluginCallbacks() {
         clipboardStore.onViewPreferencesChanged = { [weak self] mode, reversed in
             guard let self, !self.automated else { return }
@@ -40,6 +68,9 @@ extension ApplicationController {
         }
         islandHost.onPointerSampledForWeft = { [weak self] location, insideIsland in
             self?.weftHost.handlePointerSample(location: location, insideIslandZone: insideIsland)
+        }
+        islandHost.isWeftOutboundDragActive = { [weak self] in
+            self?.weftHost.isDraggingCard == true
         }
         islandHost.onFilesHungToWeft = { [weak self] urls in
             guard let self else { return }
@@ -303,9 +334,16 @@ extension ApplicationController {
             guard let self else { return }
             await self.holdAssetOnScreen(asset)
         }
-        weftHost.makeDragProvider = { [weak self] asset in
-            guard let self else { return NSItemProvider(object: asset.defaultDisplayTitle as NSString) }
-            return self.clipboardStore.makeDragItemProvider(for: asset)
+        weftHost.prepareDragItems = { [weak self] asset in
+            guard let self else { return [] }
+            return await self.clipboardStore.makeNativeDragItems(for: asset)
+        }
+        weftHost.resolveManagedShareItems = { [weak self] asset in
+            guard let self else { return [] }
+            return await self.clipboardStore.makeSharingItems(for: asset)
+        }
+        weftHost.externalFileDragProbe = { [weak self] in
+            self?.islandHost.isActiveExternalFileDrag ?? false
         }
         weftHost.thumbnailProvider = { [weak self] id in
             guard let self else { return nil }
@@ -354,12 +392,18 @@ extension ApplicationController {
             self.runFlowDirectly(workflowID: workflowID, assetIDs: [assetID], scope: .clipboardHistory)
         }
         clipboardStore.onSearchCatalogUpdated = { [weak self] items in
+            if let self {
+                self.assetWindows.revalidate(scope: .clipboardHistory, repository: self.clipboardStore.repository)
+            }
             self?.islandHost.registerSearchItems(items)
             self?.syncIslandShelf()
             self?.syncWeftAssets()
             self?.weftHost.refreshRetainedSearch()
         }
         deskStore.onItemsChanged = { [weak self] in
+            if let self {
+                self.assetWindows.revalidate(scope: .deskResident, repository: self.deskStore.repository)
+            }
             self?.syncIslandShelf()
             self?.syncWeftAssets()
         }
@@ -500,6 +544,29 @@ extension ApplicationController {
                 )
             }
         }
+        captureCoordinator.ownScreenshotWindowIDs = {
+            Set(Self.visibleCaptureContentWindows.map { CGWindowID($0.windowNumber) })
+        }
+        captureCoordinator.suspendWindowsForLiveCapture = { [weak self] in
+            let visible = Self.visibleCaptureContentWindows
+            let captured = visible.map { WeakWindowRef(window: $0) }
+            let keyRef = WeakWindowRef(window: visible.first { $0.isKeyWindow })
+            for window in visible { window.orderOut(nil) }
+            return { [weak self] in
+                guard let self else { return }
+                let keyWindow = keyRef.window
+                for ref in captured.reversed() {
+                    guard let window = ref.window,
+                          self.canRestoreSuspendedCaptureWindow(window) else { continue }
+                    if NSApp?.isActive == true {
+                        if window === keyWindow { window.makeKeyAndOrderFront(nil) }
+                        else { window.orderFront(nil) }
+                    } else {
+                        window.orderBack(nil)
+                    }
+                }
+            }
+        }
         captureCoordinator.shouldIncludeClipboardScopeOnCopy = { [weak self] in
             guard let self else { return false }
             return self.isPluginEnabled(ClipboardPlugin.pluginID) && !self.clipboardStore.isMemoryOnly
@@ -526,7 +593,8 @@ extension ApplicationController {
                         fileExtension: output.format.fileExtension,
                         pixelWidth: output.region.pixelWidth,
                         pixelHeight: output.region.pixelHeight,
-                        sourceBundleID: output.sourceBundleID
+                        sourceBundleID: output.sourceBundleID,
+                        filename: asset.customAlias
                     ) {
                         clipboardAssetID = memAsset.id
                     }
@@ -546,6 +614,58 @@ extension ApplicationController {
                 }
                 if self.selectedHubTab == .captures,
                    asset.contentFingerprint.hasPrefix("capture-png:") {
+                    self.requestedCaptureSelectionID = asset.id
+                }
+            }
+        }
+        captureCoordinator.recordingPasteboardWriter = { [weak self] asset, data in
+            guard let self else { return false }
+            var managedFileURL: URL?
+            if !self.clipboardStore.isMemoryOnly,
+               !self.clipboardStore.mistEnabled,
+               asset.kind == .file,
+               case .managedBlob(let blobID, let ext) = asset.payloadLocation,
+               case .persistent = self.deskStore.repository.mode {
+                managedFileURL = ClipboardDragProviderFactory.stageReadOnlyManagedFileSync(
+                    data,
+                    id: blobID,
+                    fileExtension: ext
+                )
+            }
+            return self.clipboardStore.broker.writeBack(
+                asset: asset,
+                blobData: data,
+                managedFileURL: managedFileURL
+            )
+        }
+        captureCoordinator.onRecordingHistoryRecorded = { [weak self] asset, result in
+            guard let self else { return }
+            Task { @MainActor in
+                var clipboardAssetID = asset.id
+                if self.isPluginEnabled(ClipboardPlugin.pluginID), self.clipboardStore.isMemoryOnly,
+                   let memAsset = await self.clipboardStore.recordCapturedRecordingInMemory(asset, data: result.data) {
+                    clipboardAssetID = memAsset.id
+                }
+                if let data = result.previewImageData, let thumbnail = NSImage(data: data) {
+                    self.deskStore.seedThumbnail(for: asset.id, image: thumbnail)
+                    if self.isPluginEnabled(ClipboardPlugin.pluginID) {
+                        self.clipboardStore.seedThumbnail(for: clipboardAssetID, image: thumbnail)
+                    }
+                }
+                await self.deskStore.reload()
+                if self.isPluginEnabled(ClipboardPlugin.pluginID) {
+                    await self.clipboardStore.reload()
+                }
+                if let data = result.previewImageData, let thumbnail = NSImage(data: data) {
+                    if self.deskStore.thumbnails[asset.id] == nil {
+                        self.deskStore.seedThumbnail(for: asset.id, image: thumbnail)
+                    }
+                    if self.isPluginEnabled(ClipboardPlugin.pluginID),
+                       self.clipboardStore.thumbnails[clipboardAssetID] == nil {
+                        self.clipboardStore.seedThumbnail(for: clipboardAssetID, image: thumbnail)
+                    }
+                }
+                if self.selectedHubTab == .captures {
                     self.requestedCaptureSelectionID = asset.id
                 }
             }
@@ -632,10 +752,10 @@ extension ApplicationController {
     }
 
     func stopRunLoop() {
-        NSApp.stop(nil)
+        NSApp?.stop(nil)
         if let wake = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [],
                                          timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
-            NSApp.postEvent(wake, atStart: false)
+            NSApp?.postEvent(wake, atStart: false)
         }
     }
 }

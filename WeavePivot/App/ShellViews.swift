@@ -207,6 +207,7 @@ struct ShellHubView: View {
         .environment(\.jadeAccentMaterial, accent)
         .environment(\.jadeAppearance, appearance)
         .environment(\.jadeTypography, JadeTypographyScale(preferences: appearance))
+        .environment(\.jadeLanguage, controller.state.language)
         .environment(\.colorScheme, resolvedScheme)
         .fontDesign(appearance.fontStyle.swiftUIDesign)
         .onChange(of: controller.disabledPluginIDs) { _, _ in
@@ -576,6 +577,7 @@ struct ShellHubView: View {
                 onStartCapture: controller.isPluginEnabled(CapturePlugin.pluginID)
                     ? { @MainActor in controller.captureRegion(nil) }
                     : nil,
+                onOpenAssetWindow: { controller.openDeskAssetWindow($0) },
                 pluginContextActions: { @MainActor asset in
                     controller.deskContextActions(for: asset)
                 },
@@ -632,7 +634,8 @@ struct ShellHubView: View {
                 onRunFlowForAssets: controller.isPluginEnabled(FlowPlugin.pluginID)
                     ? { @MainActor workflowID, ids in controller.runFlowDirectly(workflowID: workflowID, assetIDs: ids, scope: .clipboardHistory) }
                     : nil,
-                onExcludeSource: { bundleID in controller.excludeClipboardSource(bundleID) }
+                onExcludeSource: { bundleID in controller.excludeClipboardSource(bundleID) },
+                onOpenAssetWindow: { controller.openClipboardAssetWindow($0) }
             ) { key in
                 controller.text(key)
             }

@@ -42,7 +42,14 @@ struct WeftArtifactBodyView: View {
             case let .xuanPaperNote(isRichText):
                 xuanPaperNoteCard(isRichText: isRichText, activeSpec: activeSpec)
             case let .bambooCodeSlip(languageTag):
-                bambooCodeSlipCard(languageTag: languageTag, activeSpec: activeSpec)
+                WeftSourceExcerptView(asset: asset, limit: 4_096, isMasked: isMasked) { preview in
+                    switch preview {
+                    case .media:
+                        threadBoundFolioCard(isDirectory: false, activeSpec: activeSpec, isTransportStream: true)
+                    case .source(let excerpt):
+                        bambooCodeSlipCard(languageTag: languageTag, activeSpec: activeSpec, excerpt: excerpt)
+                    }
+                }
             case let .pigmentColorDish(normalizedHex, rgba):
                 pigmentColorDishCard(normalizedHex: normalizedHex, rgba: rgba, activeSpec: activeSpec)
             case .jadeLinkPlaque:
@@ -293,95 +300,55 @@ struct WeftArtifactBodyView: View {
 
     // MARK: 3. 立体青竹简牍（代码 / JSON / 技术片段）
 
-    func bambooCodeSlipCard(languageTag: String, activeSpec: JadeMaterial.OpticalSpec) -> some View {
+    func bambooCodeSlipCard(languageTag: String, activeSpec: JadeMaterial.OpticalSpec, excerpt: String?) -> some View {
         let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-        let slatHighlight = isDark ? Color(red: 0.125, green: 0.215, blue: 0.188) : Color(red: 0.945, green: 0.974, blue: 0.955)
-        let slatShadow = isDark ? Color(red: 0.068, green: 0.132, blue: 0.116) : Color(red: 0.855, green: 0.918, blue: 0.884)
-        let grooveColor = isDark ? Color.black.opacity(0.42) : Color(red: 0.15, green: 0.38, blue: 0.30).opacity(0.16)
-        let cordGold = isDark ? warmGold.opacity(0.70) : Color(red: 0.62, green: 0.48, blue: 0.22).opacity(0.55)
-        let raw = (asset.readableText ?? asset.defaultDisplayTitle).trimmingCharacters(in: .whitespacesAndNewlines)
+        let foreground = isDark ? Color(red: 0.86, green: 0.96, blue: 0.92) : Color(red: 0.10, green: 0.24, blue: 0.20)
+        let cordGold = WeftBambooBacking.cordColor(isDark: isDark)
+        let well = RoundedRectangle(cornerRadius: 5.5, style: .continuous)
 
         return ZStack {
-            // 5 convexly shaded vertical bamboo slats (`五片立体青竹简`)
-            HStack(spacing: 0) {
-                ForEach(0..<5, id: \.self) { idx in
-                    LinearGradient(
-                        colors: [slatShadow, slatHighlight, slatHighlight, slatShadow],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    if idx < 4 {
-                        Rectangle().fill(grooveColor).frame(width: 0.8)
-                    }
-                }
-            }
-            .clipShape(shape)
+            WeftBambooBacking(reduceTransparency: reduceTransparency, showsCords: !isMasked)
 
             if isMasked {
                 cloudSilkMistInterior
-                    .clipShape(shape)
             } else {
-                ZStack(alignment: .topLeading) {
-                    // Twin woven silk `韦编` cords with horizontal tie-knots over each slat seam
-                    VStack(spacing: 0) {
-                        weibianCord(color: cordGold)
-                            .padding(.top, 10)
-                        Spacer(minLength: 0)
-                        weibianCord(color: cordGold)
-                            .padding(.bottom, 10)
-                    }
-                    .allowsHitTesting(false)
+                HStack(alignment: .top, spacing: 6) {
+                    Capsule()
+                        .fill(activeSpec.body.opacity(isDark ? 0.88 : 0.78))
+                        .frame(width: 2.2)
+                        .padding(.vertical, 2)
 
-                    // Subtle recessed ink-glass code well so monospace syntax stays razor-crisp
-                    HStack(alignment: .top, spacing: 6) {
-                        Capsule()
-                            .fill(activeSpec.body.opacity(isDark ? 0.88 : 0.78))
-                            .frame(width: 2.2)
-                            .padding(.vertical, 2)
-
-                        Text(raw)
-                            .font(.system(size: 9.4, weight: .medium, design: .monospaced))
-                            .foregroundStyle(isDark ? Color(red: 0.86, green: 0.96, blue: 0.92) : Color(red: 0.10, green: 0.24, blue: 0.20))
-                            .lineLimit(4)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                            .fill(isDark ? Color.black.opacity(0.30) : Color.white.opacity(0.58))
-                    )
-                    .padding(.horizontal, 9)
-                    .padding(.top, 18)
-                    .padding(.bottom, 17)
-
-                    // Engraved bamboo corner seal tag (`SWIFT` / `JSON` / `SQL` / `{}`)
-                    VStack {
-                        Spacer()
-                        HStack {
-                            Spacer()
-                            Text(languageTag)
-                                .font(.system(size: 8.0, weight: .bold, design: .monospaced))
-                                .foregroundStyle(isDark ? brightGold : Color(red: 0.14, green: 0.36, blue: 0.28))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1.5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                        .fill(isDark ? Color(red: 0.06, green: 0.12, blue: 0.11).opacity(0.92) : Color(red: 0.98, green: 0.99, blue: 0.98).opacity(0.94))
-                                )
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                        .strokeBorder(cordGold.opacity(0.75), lineWidth: 0.65)
-                                }
-                                .padding(.trailing, 10)
-                                .padding(.bottom, 14)
+                    VStack(alignment: .leading, spacing: 3) {
+                        if asset.kind == .file {
+                            Text(asset.preferredDisplayTitle)
+                                .font(.system(size: 10, weight: .semibold))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        if let excerpt, !excerpt.isEmpty {
+                            Text(excerpt)
+                                .font(.system(size: 9.4, weight: .medium, design: .monospaced))
+                                .lineLimit(4)
                         }
                     }
-                    .allowsHitTesting(false)
+                    .foregroundStyle(foreground)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
-                .clipShape(shape)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(well.fill(WeftBambooBacking.wellColor(isDark: isDark, opaque: reduceTransparency)))
+                .clipShape(well)
+                .padding(.horizontal, 9)
+                .padding(.top, 18)
+                .padding(.bottom, 17)
+                .overlay(alignment: .bottomTrailing) {
+                    WeftBambooLanguageSeal(tag: languageTag)
+                        .padding(.trailing, 10)
+                        .padding(.bottom, 14)
+                }
             }
         }
+        .clipShape(shape)
         .overlay {
             shape.strokeBorder(
                 isSelected
@@ -395,22 +362,6 @@ struct WeftArtifactBodyView: View {
             )
         }
         .frame(width: frameSize.width, height: frameSize.height)
-    }
-
-    func weibianCord(color: Color) -> some View {
-        ZStack {
-            Rectangle().fill(color.opacity(0.65)).frame(height: 1.2)
-            HStack(spacing: 0) {
-                ForEach(0..<5, id: \.self) { idx in
-                    Spacer(minLength: 0)
-                    if idx < 4 {
-                        RoundedRectangle(cornerRadius: 1, style: .continuous)
-                            .fill(color)
-                            .frame(width: 4.5, height: 2.6)
-                    }
-                }
-            }
-        }
     }
 
     // MARK: 4. 宋瓷丹青颜料碟（色值 HEX / RGB / OKLCH）
@@ -505,27 +456,7 @@ struct WeftArtifactBodyView: View {
                                     }
                             }
 
-                            // Silk pigment specimen label (`丹青色签`)
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(pigmentColor)
-                                    .frame(width: 6.5, height: 6.5)
-                                    .overlay(Circle().strokeBorder(Color.black.opacity(0.18), lineWidth: 0.5))
-                                Text(normalizedHex)
-                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(JadePalette.ink)
-                                    .lineLimit(1)
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3)
-                            .background(
-                                Capsule()
-                                    .fill(isDark ? Color.black.opacity(0.32) : Color.white.opacity(0.85))
-                            )
-                            .overlay {
-                                Capsule()
-                                    .strokeBorder(warmGold.opacity(isDark ? 0.35 : 0.32), lineWidth: 0.65)
-                            }
+                            JadeAssetTitlePlaque(title: normalizedHex, size: .compact)
                             Spacer(minLength: 4)
                         }
                         .padding(.horizontal, 8)
@@ -550,4 +481,151 @@ struct WeftArtifactBodyView: View {
             .frame(width: frameSize.width, height: frameSize.height)
     }
 
+}
+
+/// Slats and woven edges shared by the card, inspector, and independent source window.
+struct WeftBambooBacking: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    let reduceTransparency: Bool
+    var slatCount = 5
+    var showsCords = true
+
+    var body: some View {
+        let isDark = colorScheme == .dark
+        let highlight = isDark ? Color(red: 0.125, green: 0.215, blue: 0.188) : Color(red: 0.945, green: 0.974, blue: 0.955)
+        let shadow = isDark ? Color(red: 0.068, green: 0.132, blue: 0.116) : Color(red: 0.855, green: 0.918, blue: 0.884)
+        let groove = isDark ? Color(red: 0.045, green: 0.076, blue: 0.068) : Color(red: 0.72, green: 0.83, blue: 0.78)
+        HStack(spacing: 0) {
+            ForEach(0..<slatCount, id: \.self) { index in
+                if reduceTransparency {
+                    index.isMultiple(of: 2) ? highlight : shadow
+                } else {
+                    LinearGradient(
+                        colors: [shadow, highlight, highlight, shadow],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                }
+                if index < slatCount - 1 {
+                    Rectangle().fill(groove).frame(width: 0.8)
+                }
+            }
+        }
+        .overlay {
+            if showsCords {
+                let gold = Self.cordColor(isDark: isDark)
+                VStack(spacing: 0) {
+                    cord(gold)
+                    Spacer(minLength: 0)
+                    cord(gold)
+                }
+                .padding(.vertical, 9)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    static func cordColor(isDark: Bool) -> Color {
+        isDark ? Color(red: 0.59, green: 0.49, blue: 0.30) : Color(red: 0.69, green: 0.59, blue: 0.37)
+    }
+
+    static func wellColor(isDark: Bool, opaque: Bool) -> Color {
+        if opaque {
+            return isDark ? Color(red: 0.058, green: 0.098, blue: 0.087) : Color(red: 0.97, green: 0.985, blue: 0.975)
+        }
+        return isDark ? Color.black.opacity(0.32) : Color.white.opacity(0.64)
+    }
+
+    private func cord(_ color: Color) -> some View {
+        ZStack {
+            Rectangle().fill(color.opacity(0.72)).frame(height: 1.2)
+            HStack(spacing: 0) {
+                ForEach(0..<slatCount, id: \.self) { index in
+                    Spacer(minLength: 0)
+                    if index < slatCount - 1 {
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(color)
+                            .frame(width: 4.5, height: 2.6)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct WeftBambooLanguageSeal: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    let tag: String
+    var fontSize: CGFloat = 8
+
+    var body: some View {
+        let isDark = colorScheme == .dark
+        let shape = RoundedRectangle(cornerRadius: 3.5)
+        Text(tag)
+            .font(.system(size: fontSize, weight: .bold, design: .monospaced))
+            .foregroundStyle(isDark ? Color(red: 0.96, green: 0.85, blue: 0.62) : Color(red: 0.14, green: 0.36, blue: 0.28))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(shape.fill(isDark ? Color(red: 0.06, green: 0.12, blue: 0.11) : Color(red: 0.98, green: 0.99, blue: 0.98)))
+            .overlay { shape.strokeBorder(WeftBambooBacking.cordColor(isDark: isDark), lineWidth: 0.65) }
+            .allowsHitTesting(false)
+    }
+}
+
+/// Loads only a small local prefix for visible source cards. The request keys the view state,
+/// so a reused inspector cannot briefly show the previous file's text.
+enum WeftSourcePreview: Sendable {
+    case source(String?)
+    case media
+}
+
+private struct WeftSourceExcerptRequest: Equatable, Sendable {
+    let bookmark: Data
+    let path: String
+    let updatedAt: Date
+}
+
+struct WeftSourceExcerptView<Content: View>: View {
+    let asset: WeaveAsset
+    let limit: Int
+    let isMasked: Bool
+    @ViewBuilder let content: (WeftSourcePreview) -> Content
+
+    @State private var loaded: (WeftSourceExcerptRequest, WeftSourcePreview)?
+
+    private var request: WeftSourceExcerptRequest? {
+        guard !isMasked, asset.kind == .file, asset.sourceAvailability != .missingExternalFile,
+              case let .externalReference(bookmark, path) = asset.payloadLocation,
+              path.hasPrefix("/") else { return nil }
+        return WeftSourceExcerptRequest(bookmark: bookmark, path: path, updatedAt: asset.updatedAt)
+    }
+
+    var body: some View {
+        let request = request
+        let preview = request != nil && request == loaded?.0 ? loaded?.1 : nil
+        content(preview ?? .source(isMasked ? nil : asset.readableText))
+            .task(id: request) {
+                guard let request else {
+                    loaded = nil
+                    return
+                }
+                guard loaded?.0 != request else { return }
+                let byteLimit = limit
+                let preview = await Task.detached(priority: .utility) { () -> WeftSourcePreview in
+                    guard let url = ExternalAssetHelpers.resolveExternalURL(
+                        bookmarkData: request.bookmark, lastKnownPath: request.path
+                    ) else { return .source(nil) }
+                    let ext = (request.path as NSString).pathExtension.lowercased()
+                    if ["ts", "mts"].contains(ext), SourceFileReader.isMPEGTransportStream(at: url) {
+                        return .media
+                    }
+                    return .source(SourceFileReader.readUTF8(at: url, byteLimit: byteLimit, allowPrefix: true))
+                }.value
+                guard !Task.isCancelled else { return }
+                loaded = (request, preview)
+            }
+    }
 }

@@ -59,10 +59,7 @@ extension WeftArtifactBodyView {
                                     style: .relief,
                                     material: .blueWater
                                 )
-                                Text(domain)
-                                    .font(.system(size: 11.2, weight: .semibold))
-                                    .foregroundStyle(isDark ? Color(red: 0.88, green: 0.96, blue: 0.99) : Color(red: 0.08, green: 0.27, blue: 0.38))
-                                    .lineLimit(1)
+                                JadeAssetTitlePlaque(title: domain, size: .compact)
                             }
                             if !path.isEmpty && path != "/" {
                                 Text(path)
@@ -110,7 +107,7 @@ extension WeftArtifactBodyView {
 
     // MARK: 6. 流云弧耳 · 线装古籍函套（本地文件 / 文件夹）
 
-    func threadBoundFolioCard(isDirectory: Bool, activeSpec: JadeMaterial.OpticalSpec) -> some View {
+    func threadBoundFolioCard(isDirectory: Bool, activeSpec: JadeMaterial.OpticalSpec, isTransportStream: Bool = false) -> some View {
         let shape = WeftTabbedFolioShape(hasIndexTab: isDirectory)
         let coverColors: [Color] = isDark
             ? [Color(red: 0.105, green: 0.185, blue: 0.168), Color(red: 0.068, green: 0.125, blue: 0.115)]
@@ -164,10 +161,10 @@ extension WeftArtifactBodyView {
                         }
                         .frame(width: spineWidth)
 
-                        // Right cover + visual thumbnail preview or Song double-framed ivory title slip (`宋版双框题签`)
+                        // Right cover + visual thumbnail preview and shared title plaque
                         if !isDirectory, let thumbnail {
                             let icon = JadeIconName.forAsset(asset)
-                            let isVideo = icon == .video
+                            let isVideo = isTransportStream || icon == .video
                             let isDocumentCrop = !isVideo && icon != .image
 
                             VStack(spacing: 4) {
@@ -190,22 +187,7 @@ extension WeftArtifactBodyView {
                                             .strokeBorder(rimColor.opacity(0.55), lineWidth: 0.7)
                                     }
 
-                                Text(asset.preferredDisplayTitle)
-                                    .font(.system(size: 9.8, weight: .semibold))
-                                    .foregroundStyle(JadePalette.ink)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2.5)
-                                    .frame(maxWidth: .infinity)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                            .fill(isDark ? Color(red: 0.06, green: 0.12, blue: 0.11).opacity(0.86) : Color(red: 0.995, green: 0.986, blue: 0.960))
-                                    )
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                            .strokeBorder(rimColor.opacity(0.65), lineWidth: 0.65)
-                                    }
+                                JadeAssetTitlePlaque(title: asset.preferredDisplayTitle, size: .compact)
                             }
                             .padding(.top, 14)
                             .padding(.bottom, 6)
@@ -222,32 +204,14 @@ extension WeftArtifactBodyView {
                                         .frame(width: 28, height: 28)
                                 }
 
-                                Text(asset.preferredDisplayTitle)
-                                    .font(.system(size: 10.2, weight: .semibold))
-                                    .foregroundStyle(JadePalette.ink)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.center)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3.8)
-                                    .frame(maxWidth: .infinity)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                            .fill(isDark ? Color(red: 0.06, green: 0.12, blue: 0.11).opacity(0.86) : Color(red: 0.995, green: 0.986, blue: 0.960))
-                                    )
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                            .strokeBorder(rimColor.opacity(0.65), lineWidth: 0.75)
-                                    }
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                            .strokeBorder(rimColor.opacity(0.28), lineWidth: 0.45)
-                                            .padding(2)
-                                    }
+                                JadeAssetTitlePlaque(title: asset.preferredDisplayTitle, size: .compact)
                                 Spacer(minLength: 5)
                             }
                             .padding(.horizontal, 9)
+                            .frame(maxWidth: .infinity)
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .clipShape(shape)
                 }
             }
@@ -395,14 +359,10 @@ extension WeftArtifactBodyView {
                                     }
                                     .frame(height: hasAnyRealPreview ? 36 : 29)
 
-                                    // Song double-framed ivory title slip + compact ×N jade count seal (`题签 + 玉数印`)
+                                    // Keep the file count beside the title plaque.
                                     HStack(spacing: 4) {
-                                        Text(leadTitle)
-                                            .font(.system(size: 9.8, weight: .semibold))
-                                            .foregroundStyle(JadePalette.ink)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                        Spacer(minLength: 2)
+                                        JadeAssetTitlePlaque(title: leadTitle, size: .compact)
+                                            .layoutPriority(1)
                                         Text("×\(badgeCount)")
                                             .font(.system(size: 9.2, weight: .bold, design: .monospaced))
                                             .foregroundStyle(
@@ -432,16 +392,6 @@ extension WeftArtifactBodyView {
                                                     )
                                             }
                                             .fixedSize(horizontal: true, vertical: false)
-                                    }
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 3)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                            .fill(isDark ? Color(red: 0.055, green: 0.115, blue: 0.108).opacity(0.88) : Color(red: 0.996, green: 0.988, blue: 0.962))
-                                    )
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                            .strokeBorder(rimColor.opacity(0.65), lineWidth: 0.7)
                                     }
 
                                     Spacer(minLength: 5)
@@ -578,20 +528,7 @@ extension WeftArtifactBodyView {
                             }
                             .frame(height: 33)
 
-                            Text(asset.preferredDisplayTitle)
-                                .font(.system(size: 10.0, weight: .semibold))
-                                .foregroundStyle(isDark ? Color(red: 0.96, green: 0.92, blue: 0.83) : Color(red: 0.26, green: 0.18, blue: 0.07))
-                                .lineLimit(1)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 2.5)
-                                .background(
-                                    Capsule()
-                                        .fill(isDark ? Color.black.opacity(0.45) : Color.white.opacity(0.85))
-                                )
-                                .overlay {
-                                    Capsule()
-                                        .strokeBorder(rimColor.opacity(0.45), lineWidth: 0.6)
-                                }
+                            JadeAssetTitlePlaque(title: asset.preferredDisplayTitle, size: .compact)
                             Spacer(minLength: 5)
                         }
                         .padding(.horizontal, 10)

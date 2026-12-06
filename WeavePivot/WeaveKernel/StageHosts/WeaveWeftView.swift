@@ -419,6 +419,7 @@ private struct WeftHangingCardView: View {
     private var naturalContentSize: CGSize {
         let icon = JadeIconName.forAsset(asset)
         if !host.mistEnabled,
+           SourceCodeLanguage.infer(for: asset) == nil,
            !asset.isMultiFileBundle,
            (asset.kind == .image || icon == .image || icon == .video),
            let thumb = host.thumbnailProvider?(asset.id) {
@@ -650,13 +651,6 @@ private struct WeftHangingCardView: View {
                 .onHover { inside in
                     host.setCardHovering(asset, hovering: inside)
                 }
-                .onDrag {
-                    host.setDragging(true)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                        host.setDragging(false)
-                    }
-                    return host.makeDragProvider?(asset) ?? NSItemProvider(object: asset.defaultDisplayTitle as NSString)
-                }
                 .jadeContextMenu { host.contextMenuEntries(for: asset) }
         }
         .rotationEffect(.degrees(host.reduceMotion ? 0 : swing), anchor: .top)
@@ -685,10 +679,45 @@ private struct WeftHangingCardView: View {
                 }
                 .padding(8)
             }
+        } else if SourceCodeLanguage.infer(for: asset) != nil {
+            WeftSourceExcerptView(asset: asset, limit: 4_096, isMasked: false) { preview in
+                switch preview {
+                case .media:
+                    classicThumbnailContent(isTransportStream: true)
+                case .source(let excerpt):
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(asset.preferredDisplayTitle)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if let excerpt, !excerpt.isEmpty {
+                            Text(excerpt)
+                                .font(.system(size: 10, design: .monospaced))
+                                .lineLimit(4)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(9)
+                    .foregroundStyle(JadePalette.ink)
+                }
+            }
         } else if (asset.kind == .image || asset.kind == .file),
-                  let thumb = host.thumbnailProvider?(asset.id) {
+                  host.thumbnailProvider?(asset.id) != nil {
+            classicThumbnailContent()
+        } else if asset.kind == .link {
+            linkSlipContent
+        } else if asset.kind == .file {
+            filePlaqueContent
+        } else {
+            noteSlipContent
+        }
+    }
+
+    @ViewBuilder
+    private func classicThumbnailContent(isTransportStream: Bool = false) -> some View {
+        if let thumb = host.thumbnailProvider?(asset.id) {
             let icon = JadeIconName.forAsset(asset)
-            let isVideo = icon == .video
+            let isVideo = isTransportStream || icon == .video
             let isDocumentCrop = asset.kind == .file && !isVideo && icon != .image
             ZStack(alignment: .bottom) {
                 Image(nsImage: thumb)
@@ -706,29 +735,16 @@ private struct WeftHangingCardView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if asset.kind == .file {
-                    Text(asset.preferredDisplayTitle)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(
-                            LinearGradient(
-                                colors: [Color.black.opacity(0), Color.black.opacity(0.68)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
+                    JadeAssetTitlePlaque(
+                        title: asset.preferredDisplayTitle,
+                        size: .compact,
+                        maxWidth: max(20, contentSize.width - 14)
+                    )
+                    .padding(.bottom, 4)
                 }
             }
-        } else if asset.kind == .link {
-            linkSlipContent
-        } else if asset.kind == .file {
-            filePlaqueContent
         } else {
-            noteSlipContent
+            filePlaqueContent
         }
     }
 
@@ -777,10 +793,7 @@ private struct WeftHangingCardView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 JadeGlyph(.link, size: 22)
-                Text(domain)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(JadePalette.ink)
-                    .lineLimit(1)
+                JadeAssetTitlePlaque(title: domain, size: .compact)
             }
             if !path.isEmpty && path != "/" {
                 Text(path)
@@ -806,11 +819,7 @@ private struct WeftHangingCardView: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: 34, height: 34)
-            Text(asset.preferredDisplayTitle)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(JadePalette.ink)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
+            JadeAssetTitlePlaque(title: asset.preferredDisplayTitle, size: .compact)
         }
         .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

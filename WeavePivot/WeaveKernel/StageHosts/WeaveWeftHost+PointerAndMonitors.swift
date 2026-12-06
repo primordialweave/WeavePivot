@@ -11,6 +11,11 @@ extension WeaveWeftHost {
 
     public func handlePointerSample(location: CGPoint, insideIslandZone: Bool) {
         guard isRevealed, liveMonitoring, let panel else { return }
+        if isDraggingCard {
+            panel.ignoresMouseEvents = dropHostView?.hasActiveDragSession == true
+            return
+        }
+        if sharingSession != nil { return }
         if isQuickLookPanelVisible {
             hoverLeaveTimer?.invalidate()
             hoverLeaveTimer = nil
@@ -20,7 +25,7 @@ extension WeaveWeftHost {
             panel.ignoresMouseEvents = !(overCard || overSearch)
             return
         }
-        if isInlineEditorVisible || isContextMenuOpen || JadeMenuPresenter.shared.isVisible || isDraggingCard {
+        if isInlineEditorVisible || isContextMenuOpen || JadeMenuPresenter.shared.isVisible {
             panel.ignoresMouseEvents = false
             hoverLeaveTimer?.invalidate()
             hoverLeaveTimer = nil
@@ -396,6 +401,8 @@ extension WeaveWeftHost {
 
     func dismissIfClickedOutside(at screenPoint: CGPoint) {
         guard isRevealed,
+              !isDraggingCard,
+              sharingSession == nil,
               !isContextMenuOpen,
               !JadeMenuPresenter.shared.isVisible,
               !isInlineEditorVisible,

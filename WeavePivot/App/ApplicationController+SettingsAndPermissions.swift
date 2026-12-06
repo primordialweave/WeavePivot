@@ -91,14 +91,7 @@ extension ApplicationController {
         pluginIntentGeneration &+= 1
         let generation = pluginIntentGeneration
         syncScreenshotWatcher(enabled: settingsStore.current.userSettings.watchSystemScreenshotsEnabled)
-        var optionalIDs = [
-            ClipboardPlugin.pluginID,
-            CapturePlugin.pluginID,
-            FlowPlugin.pluginID,
-            ArchiveConvertPlugin.pluginID,
-            QuickNotePlugin.pluginID,
-            CalendarPlugin.pluginID
-        ]
+        var optionalIDs = Self.builtInOptionalPluginIDs
         let registeredSnapshots = await pluginRegistry.snapshots()
         for snap in registeredSnapshots where snap.manifest.canDisable && !optionalIDs.contains(snap.id) {
             optionalIDs.append(snap.id)
@@ -288,6 +281,8 @@ extension ApplicationController {
         let convertSRGB = pluginSettingsStore.value(forKey: "captureConvertToSRGB", pluginID: pid)?.boolValue ?? false
         let showsCursor = pluginSettingsStore.value(forKey: "captureShowsCursor", pluginID: pid)?.boolValue ?? false
         let hideDesktopIcons = pluginSettingsStore.value(forKey: "captureHideDesktopIcons", pluginID: pid)?.boolValue ?? false
+        captureCoordinator.includesOwnWindowsInScreenshots =
+            pluginSettingsStore.value(forKey: "captureIncludesOwnWindows", pluginID: pid)?.boolValue ?? false
 
         let modeRaw = pluginSettingsStore.value(forKey: "capturePostSelectionMode", pluginID: pid)?.stringValue
             ?? (currentUserSettings.captureAutoHangToWeft ? "autoHangWeft" : "inlineAnnotate")
@@ -397,6 +392,9 @@ extension ApplicationController {
             prefs.userSettings = next
         }
         let effective = updated?.userSettings ?? next
+        if currentUserSettings.clipboardPersistenceEnabled != effective.clipboardPersistenceEnabled {
+            assetWindows.closeAll(scope: .clipboardHistory)
+        }
         currentUserSettings = effective
         deskStore.copyExternalFilesOnImport = effective.deskCopyExternalFilesOnImport
         deskStore.setAutoRuleSuggestionsEnabled(effective.deskAutoRuleSuggestionsEnabled)
@@ -416,6 +414,7 @@ extension ApplicationController {
         Task { @MainActor [weak self] in
             guard let self else { return }
             await self.clipboardStore.applySettings(clipboardEffective)
+            self.assetWindows.revalidate(scope: .clipboardHistory, repository: self.clipboardStore.repository)
             self.syncClipboardPluginPolicies()
         }
     }
@@ -569,6 +568,17 @@ extension ApplicationController {
 
     func openSystemLoginItemsSettings() {
         launchAtLoginController.openSystemLoginItemsSettings()
+    }
+
+    func revealApplicationDataDirectoryInFinder() {
+        guard !automated else { return }
+        let directoryURL = SettingsStore.defaultFileURL().deletingLastPathComponent()
+        try? FileManager.default.createDirectory(
+            at: directoryURL,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        NSWorkspace.shared.activateFileViewerSelecting([directoryURL])
     }
 
     func playFeedbackSoundIfEnabled(_ soundName: String) {

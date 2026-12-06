@@ -218,6 +218,9 @@ public enum WeftArtifactClassifier {
             }
             let path = resolvedFilePath(for: asset)
             let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+            if isDirectoryOverride != true, let language = SourceCodeLanguage.infer(for: asset) {
+                return .bambooCodeSlip(languageTag: language.tag)
+            }
             if !ext.isEmpty, archiveExtensions.contains(ext) {
                 return .sealedArchiveCasket(extensionLabel: ext.uppercased())
             }

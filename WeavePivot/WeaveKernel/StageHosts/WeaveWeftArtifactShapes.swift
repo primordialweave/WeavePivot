@@ -518,8 +518,10 @@ struct WeftJadeClaspPinView: View {
 /// Displays downsampled real content previews (photo, PDF page 1, video poster, QuickLook doc) when available,
 /// and gracefully falls back to the real macOS filetype icon on a matching Xuan-paper/obsidian mat card.
 struct WeftSlipcasePreviewTileView: View {
+    // The file group stores only thumbnail pixels and a path. TypeScript and MPEG
+    // share .ts and .mts, so require an unambiguous extension for a play badge here.
     private static let videoExtensions: Set<String> = [
-        "mp4", "mov", "m4v", "mkv", "avi", "webm", "ts", "mts", "m2ts", "flv", "wmv", "ogv", "3gp"
+        "mp4", "mov", "m4v", "mkv", "avi", "webm", "m2ts", "flv", "wmv", "ogv", "3gp"
     ]
     private static let imageExtensions: Set<String> = [
         "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp", "avif", "svg"

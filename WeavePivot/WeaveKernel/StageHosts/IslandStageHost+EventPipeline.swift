@@ -174,6 +174,7 @@ extension IslandStageHost {
         if previousState != .expanded && context.state == .expanded {
             refreshActiveIslandWidgetSnapshots()
         }
+        syncDormantScrollMonitors()
     }
 
     func applyEffect(_ effect: IslandEffect) {
@@ -340,6 +341,10 @@ extension IslandStageHost {
             updatePanelMousePassthrough(pointer: snapshot.location)
             return
         }
+        if isWeftOutboundDragActive?() == true {
+            onPointerSampledForWeft?(snapshot.location, false)
+            return
+        }
 
         // Follow the cursor across connected displays in dormant state when displayPolicy == .followActivePointer.
         if islandPreferences.displayPolicy == .followActivePointer,
@@ -389,7 +394,7 @@ extension IslandStageHost {
         if snapshot.primaryButtonDown {
             pouchDismissTimer?.invalidate()
             pouchDismissTimer = nil
-            let dragHasFiles = dragPasteboardHasFileURL(changeCount: snapshot.dragPasteboardChangeCount)
+            let dragHasFiles = dragDetector.phase == .draggingFiles
             if islandPreferences.cursorShakePouchEnabled,
                dragHasFiles,
                !isWeftVisible,
@@ -468,8 +473,10 @@ extension IslandStageHost {
         pointerSampler.updateActivity(
             nearTopEdge: nearTop,
             islandVisible: context.state != .dormant || isWeftVisible,
-            primaryButtonDown: snapshot.primaryButtonDown
+            primaryButtonDown: snapshot.primaryButtonDown,
+            dragChangedDuringPress: dragDetector.phase == .draggingFiles || context.isDragMagnetActive
         )
+        syncDormantScrollMonitors()
     }
 
     func handleDragSignal(_ signal: DragMagnetSignal, now: TimeInterval) {
@@ -539,14 +546,14 @@ extension IslandStageHost {
         droppedInCurrentPress = false
         enteredDropInCurrentPress = false
 
-        if let handBackPID = dragGuard.finishDrag(at: time, touchedTarget: touched), NSApp.isActive {
+        if let handBackPID = dragGuard.finishDrag(at: time, touchedTarget: touched), NSApp?.isActive == true {
             scheduleHandBack(to: handBackPID)
         }
         schedulePolicyRestore()
     }
 
     func visibleStandardBackgroundWindows() -> [NSWindow] {
-        NSApp.windows.filter { window in
+        (NSApp?.windows ?? []).filter { window in
             window.isVisible
                 && window !== panel
                 && !(window is IslandPanel)
@@ -560,7 +567,7 @@ extension IslandStageHost {
             window.orderBack(nil)
         }
         if let target = NSRunningApplication(processIdentifier: pid) {
-            NSApp.yieldActivation(to: target)
+            NSApp?.yieldActivation(to: target)
             _ = target.activate(from: NSRunningApplication.current, options: [])
         }
         // Keep a short fallback confirmation in case WindowServer re-activates on the next turn.
@@ -570,7 +577,7 @@ extension IslandStageHost {
     func setPolicyProhibited(_ prohibited: Bool) {
         guard dragGuard.policyProhibited != prohibited else { return }
         _ = dragGuard.setPolicyProhibited(prohibited)
-        if !NSApp.setActivationPolicy(prohibited ? .prohibited : restingActivationPolicy) {
+        if NSApp?.setActivationPolicy(prohibited ? .prohibited : restingActivationPolicy) != true {
             _ = dragGuard.setPolicyProhibited(!prohibited)
         }
     }
@@ -595,8 +602,8 @@ extension IslandStageHost {
         let timer = Timer(timeInterval: 0.05, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.handBackTimer = nil
-                guard NSApp.isActive, let target = NSRunningApplication(processIdentifier: pid) else { return }
-                NSApp.yieldActivation(to: target)
+                guard NSApp?.isActive == true, let target = NSRunningApplication(processIdentifier: pid) else { return }
+                NSApp?.yieldActivation(to: target)
                 _ = target.activate(from: NSRunningApplication.current, options: [])
             }
         }

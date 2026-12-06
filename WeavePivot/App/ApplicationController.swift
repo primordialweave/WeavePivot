@@ -1,9 +1,23 @@
 import AppKit
 import EventKit
+import ImageIO
 import Observation
 import os
 import SwiftUI
 import UniformTypeIdentifiers
+
+struct AppBuildInfo {
+    let version: String?
+    let buildNumber: String?
+    let minimumSystemVersion: String?
+
+    init(bundle: Bundle = .main) {
+        let info = bundle.infoDictionary
+        version = info?["CFBundleShortVersionString"] as? String
+        buildNumber = info?["CFBundleVersion"] as? String
+        minimumSystemVersion = info?["LSMinimumSystemVersion"] as? String
+    }
+}
 
 /// Composition/lifecycle root connecting Shell, `PluginRegistry`, `WeaveKernel/StageHosts`, and V0.1 plugins.
 @MainActor
@@ -90,12 +104,15 @@ final class ApplicationController: NSObject {
     var requestedCaptureSelectionID: UUID?
     var requestedSettingsDestination: SettingsDestination?
     var flowWorkspaceMode: FlowWorkspaceMode = .studio
+    let appBuildInfo: AppBuildInfo
+    private(set) var isCopyingDiagnostics = false
     let automated: Bool
     @ObservationIgnored lazy var launchAtLoginController: any LaunchAtLoginControlling =
         automated ? InMemoryLaunchAtLoginController() : SystemLaunchAtLoginController()
     @ObservationIgnored var exitCode: Int32 = 0
     @ObservationIgnored lazy var pluginRegistry = PluginRegistry()
     @ObservationIgnored let kernelEventBus = KernelEventBus()
+    @ObservationIgnored let assetWindows = AssetWindowController()
     @ObservationIgnored let pluginLocalizer = PluginLocalizer()
     @ObservationIgnored lazy var pluginDataStore = PluginDataStore(
         mode: automated ? .ephemeral : .persistent(rootDirectoryURL: PluginDataStore.defaultRootDirectoryURL())
@@ -204,12 +221,9 @@ final class ApplicationController: NSObject {
     )
 
     @ObservationIgnored lazy var captureCoordinator: CaptureCoordinator = {
-        let imageWriter: @MainActor (Data, CGImage) -> Void = { [weak self] pngData, cgImage in
-            guard let self else {
-                CaptureCoordinator.defaultPasteboardWrite(pngData: pngData, cgImage: cgImage)
-                return
-            }
-            self.writeSuppressedImageToPasteboard(pngData: pngData, cgImage: cgImage)
+        let imageWriter: @MainActor (Data, CGImage) -> Bool = { [weak self] pngData, cgImage in
+            guard let self else { return false }
+            return self.writeSuppressedImageToPasteboard(pngData: pngData, cgImage: cgImage)
         }
         let textWriter: @MainActor (String) -> Void = { [weak self] text in
             guard let self else {
@@ -225,7 +239,7 @@ final class ApplicationController: NSObject {
                 taskEngine: taskEngine,
                 permissionProvider: noOp,
                 capturer: noOp,
-                pasteboardWriter: imageWriter,
+                pasteboardResultWriter: imageWriter,
                 textPasteboardWriter: textWriter,
                 localize: { [weak self] key in self?.text(key) ?? key }
             )
@@ -235,42 +249,48 @@ final class ApplicationController: NSObject {
             taskEngine: taskEngine,
             permissionProvider: SystemScreenCapturePermissionProvider(),
             capturer: SystemScreenCaptureBroker(),
-            pasteboardWriter: imageWriter,
+            pasteboardResultWriter: imageWriter,
             textPasteboardWriter: textWriter,
             localize: { [weak self] key in self?.text(key) ?? key }
         )
     }()
 
     /// Writes plain text to the active pasteboard while suppressing immediate self-recollection (`CR-09`).
-    func writeSuppressedTextToPasteboard(_ text: String, currentHostOnly: Bool = true) {
+    @discardableResult
+    func writeSuppressedTextToPasteboard(_ text: String, currentHostOnly: Bool = true) -> Bool {
         let broker = clipboardStore.broker
         let options: NSPasteboard.ContentsOptions = currentHostOnly ? [.currentHostOnly] : []
         broker.board.prepareForNewContents(with: options)
-        _ = broker.board.setString(text, forType: .string)
+        let succeeded = broker.board.setString(text, forType: .string)
         broker.suppressCurrent()
+        return succeeded
     }
 
     /// Writes a PNG/TIFF image to the active pasteboard while suppressing immediate self-recollection (`CR-09`).
-    func writeSuppressedImageToPasteboard(pngData: Data, cgImage: CGImage, currentHostOnly: Bool = true) {
+    @discardableResult
+    func writeSuppressedImageToPasteboard(pngData: Data, cgImage: CGImage, currentHostOnly: Bool = true) -> Bool {
         let broker = clipboardStore.broker
         let options: NSPasteboard.ContentsOptions = currentHostOnly ? [.currentHostOnly] : []
-        broker.board.prepareForNewContents(with: options)
         let item = NSPasteboardItem()
-        let isPNG = pngData.count >= 8
-            && pngData[0] == 0x89 && pngData[1] == 0x50 && pngData[2] == 0x4E && pngData[3] == 0x47
+        let isPNG = pngData.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+            && CGImageSourceCreateWithData(pngData as CFData, nil).map {
+                CGImageSourceGetStatus($0) == .statusComplete
+                    && CGImageSourceGetCount($0) > 0
+            } == true
         if isPNG {
             item.setData(pngData, forType: .png)
         } else if let encodedPNG = try? SystemScreenCaptureBroker.encodePNG(from: cgImage) {
             item.setData(encodedPNG, forType: .png)
-        } else {
-            item.setData(pngData, forType: .png)
         }
         let rep = NSBitmapImageRep(cgImage: cgImage)
         if let tiff = rep.tiffRepresentation {
             item.setData(tiff, forType: .tiff)
         }
-        _ = broker.board.writeObjects([item])
+        guard !item.types.isEmpty else { return false }
+        broker.board.prepareForNewContents(with: options)
+        let succeeded = broker.board.writeObjects([item])
         broker.suppressCurrent()
+        return succeeded
     }
 
     @ObservationIgnored let pluginLanguageBox = PluginLanguageBox()
@@ -535,15 +555,35 @@ final class ApplicationController: NSObject {
         )
     }
 
-    init(automated: Bool) { self.automated = automated; super.init() }
+    init(automated: Bool, appBuildInfo: AppBuildInfo = AppBuildInfo()) {
+        self.automated = automated
+        self.appBuildInfo = appBuildInfo
+        super.init()
+    }
 
     func text(_ key: String) -> String { ShellL10n.text(key, language: state.language) }
 
     func presentClipboardOutcome(_ outcome: DirectPasteOutcome) {
         let failureKey = outcome.failureMessageKey
-        guard !automated, let key = failureKey ?? outcome.successMessageKey() else { return }
-        let message = text(key)
-        JadeToastPresenter.shared.show(message, tone: failureKey == nil ? .success : .error)
+        guard let key = failureKey ?? outcome.successMessageKey() else { return }
+        presentCopyFeedback(text(key), succeeded: failureKey == nil)
+    }
+
+    func copyRedactedDiagnostics() async {
+        guard !isCopyingDiagnostics else { return }
+        isCopyingDiagnostics = true
+        defer { isCopyingDiagnostics = false }
+
+        let json = await buildDiagnosticJSON()
+        guard !Task.isCancelled else { return }
+        let succeeded = writeSuppressedTextToPasteboard(json)
+        let message = succeeded ? text("settings.about.diagnosticsCopied") : text("settings.about.diagnosticsCopyFailed")
+        presentCopyFeedback(message, succeeded: succeeded)
+    }
+
+    private func presentCopyFeedback(_ message: String, succeeded: Bool) {
+        guard !automated else { return }
+        JadeToastPresenter.shared.show(message, tone: succeeded ? .success : .error)
         _ = voiceOverAnnouncer.announce(message)
     }
 

@@ -77,6 +77,8 @@ public final class WeaveWeftHost {
     @ObservationIgnored var keyMonitor: Any?
     @ObservationIgnored var appHideObserver: NSObjectProtocol?
     @ObservationIgnored var isContextMenuOpen = false
+    @ObservationIgnored var sharingSession: WeaveWeftSharingSession?
+    @ObservationIgnored var sharePreparationTask: Task<Void, Never>?
     @ObservationIgnored var isDraggingCard = false
     @ObservationIgnored var isExternalDropHovered = false
     @ObservationIgnored var retainsKeyForPendingUndo = false
@@ -87,27 +89,7 @@ public final class WeaveWeftHost {
     @ObservationIgnored var retainedSearchTask: Task<Void, Never>?
     @ObservationIgnored var retainedSearchResults: [WeaveAsset] = []
     @ObservationIgnored var retainedSearchQuery: String?
-    @MainActor
-    enum DragPasteboardProbeCache {
-        private static let dragPasteboard = NSPasteboard(name: .drag)
-        private static var lastChangeCount: Int?
-        private static var lastHasFileURL = false
-
-        static func hasFileURL() -> Bool {
-            let count = dragPasteboard.changeCount
-            if lastChangeCount == count {
-                return lastHasFileURL
-            }
-            let hasFile = dragPasteboard.types?.contains(.fileURL) == true
-            lastChangeCount = count
-            lastHasFileURL = hasFile
-            return hasFile
-        }
-    }
-
-    @ObservationIgnored var externalFileDragProbe: @MainActor () -> Bool = {
-        (NSEvent.pressedMouseButtons & 1) != 0 && DragPasteboardProbeCache.hasFileURL()
-    }
+    @ObservationIgnored var externalFileDragProbe: @MainActor () -> Bool = { false }
 
     var isExternalFileDragActive: Bool {
         !isDraggingCard && (isExternalDropHovered || externalFileDragProbe())
@@ -139,7 +121,8 @@ public final class WeaveWeftHost {
     @ObservationIgnored public var onOpenInHub: (@MainActor (WeaveAsset) -> Void)?
     @ObservationIgnored public var onDropExternalFiles: (@MainActor ([URL]) async -> Void)?
     @ObservationIgnored public var onHoldOnScreen: (@MainActor (WeaveAsset) async -> Void)?
-    @ObservationIgnored public var makeDragProvider: (@MainActor (WeaveAsset) -> NSItemProvider)?
+    @ObservationIgnored var prepareDragItems: (@MainActor (WeaveAsset) async -> [NSPasteboardItem])?
+    @ObservationIgnored var resolveManagedShareItems: (@MainActor (WeaveAsset) async -> [Any])?
     @ObservationIgnored public var thumbnailProvider: (@MainActor (UUID) -> NSImage?)?
     @ObservationIgnored public var filePathThumbnailProvider: (@MainActor (String) -> NSImage?)?
     @ObservationIgnored public var requestThumbnail: (@MainActor (WeaveAsset) -> Void)?
@@ -175,6 +158,23 @@ public final class WeaveWeftHost {
                 await self.onDropExternalFiles?(urls)
             }
         }
+        hostView.outboundDragAt = { [weak self] point in
+            self?.outboundDrag(at: point)
+        }
+        hostView.prepareDragItems = { [weak self] assets in
+            guard let self, let prepareDragItems = self.prepareDragItems else { return [] }
+            var items: [NSPasteboardItem] = []
+            for asset in assets {
+                guard !Task.isCancelled, self.isRevealed, !self.mistEnabled else { return [] }
+                let representations = await prepareDragItems(asset)
+                guard !representations.isEmpty else { continue }
+                items.append(contentsOf: representations)
+            }
+            return items
+        }
+        hostView.onOutboundDragChanged = { [weak self] dragging in
+            self?.setDragging(dragging)
+        }
         let created = WeaveWeftPanel(contentView: hostView)
         created.onScroll = { [weak self] event in
             self?.handleScrollWheel(event)
@@ -191,8 +191,10 @@ public final class WeaveWeftHost {
         created.onKeyFocusLost = { [weak self] in
             guard let self,
                   self.isSearchActive,
+                  !self.isDraggingCard,
                   !self.isInlineEditorVisible,
                   !self.isContextMenuOpen,
+                  self.sharingSession == nil,
                   !self.isQuickLookPanelVisible,
                   !JadeMenuPresenter.shared.isVisible,
                   !self.isExternalFileDragActive else { return }
@@ -220,6 +222,9 @@ public final class WeaveWeftHost {
     }
 
     public func shutDown() {
+        closeSharingPicker()
+        dropHostView?.cancelDragPreparation()
+        isDraggingCard = false
         cancelTimers()
         removeMonitors()
         if let appHideObserver {
@@ -289,6 +294,8 @@ public final class WeaveWeftHost {
         guard mistEnabled != enabled else { return }
         let willHideEditor = enabled && isInlineEditorVisible
         if enabled {
+            closeSharingPicker()
+            dropHostView?.cancelDragPreparation()
             dismissZoomPreview()
         } else {
             verifyDraftSource()
@@ -447,6 +454,9 @@ public final class WeaveWeftHost {
 
     public func dismiss() {
         guard isRevealed else { return }
+        closeSharingPicker()
+        dropHostView?.cancelDragPreparation()
+        guard !isDraggingCard else { return }
         cancelTimers()
         copiedIDs.removeAll()
         copiedFeedbackByID.removeAll()
@@ -511,6 +521,13 @@ public final class WeaveWeftHost {
     }
 
     public func handleEscape() {
+        if sharingSession != nil || sharePreparationTask != nil {
+            closeSharingPicker()
+            syncPanelKeyboardOwnership()
+            return
+        }
+        if dropHostView?.cancelDragPreparation() == true { return }
+        guard !isDraggingCard else { return }
         if isInlineEditorVisible {
             cancelInlineEdit()
             return

@@ -346,7 +346,6 @@ extension ApplicationController {
 
     func buildDiagnosticJSON() async -> String {
         let repo = clipboardStore.repository
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
         let schema = (try? await repo.schemaVersion()) ?? SQLiteAssetRepository.currentSchemaVersion
         let clipSummary = try? await repo.summaryCounts(scope: .clipboardHistory)
         let deskSummary = try? await clipboardStore.deskRepository.summaryCounts(scope: .deskResident)
@@ -356,7 +355,7 @@ extension ApplicationController {
         let quarantinedIDs = await pluginRegistry.quarantinedPluginIDs()
         let pluginMetrics = await pluginRegistry.collectDiagnosticMetrics()
         let snapshot = DiagnosticSnapshot(
-            appVersion: version,
+            appVersion: appBuildInfo.version ?? "unknown",
             osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
             storageMode: repo.mode == .memoryOnly ? "memoryOnly" : "persistent",
             isStorageDegraded: isStorageDegraded,
@@ -422,7 +421,9 @@ extension ApplicationController {
             }
         }
         if enabled {
+            assetWindows.closeAll()
             workflowOrchestrator.clearSensitiveSessionPreviews()
+            captureCoordinator.clearLastRecordingResult()
         }
         syncIslandDropFlows()
         menus.updateStatusIcon()
@@ -471,7 +472,7 @@ extension ApplicationController {
                 if automated {
                     cleanUp()
                 } else {
-                    NSApp.terminate(nil)
+                    NSApp?.terminate(nil)
                 }
             }
         }
@@ -634,6 +635,7 @@ extension ApplicationController {
         weftHost.shutDown()
         quickMenuHost.shutDown()
         jadePinManager.dismissAll()
+        assetWindows.closeAll()
         islandHost.shutDown()
         windows.shutDown()
         menus.uninstall()

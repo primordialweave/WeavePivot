@@ -319,27 +319,74 @@ extension WeaveWeftHost {
     }
 
     public func shareAsset(_ asset: WeaveAsset) {
-        guard !mistEnabled else { return }
-        guard let panel, let contentView = panel.contentView else { return }
-        var shareItems: [Any] = []
-        if let text = asset.readableText {
-            shareItems.append(text)
-        } else if asset.isMultiFileBundle {
-            let fm = FileManager.default
-            shareItems.append(contentsOf: asset.allExternalFilePaths.compactMap { path in
-                fm.fileExists(atPath: path) ? URL(fileURLWithPath: path) : nil
-            })
-        } else if let thumb = thumbnailProvider?(asset.id) {
-            shareItems.append(thumb)
-        } else if case .externalReference(let bookmark, let lastPath) = asset.payloadLocation,
-                  let url = ClipboardDragProviderFactory.resolveExternalURL(bookmarkData: bookmark, lastKnownPath: lastPath) {
-            shareItems.append(url)
+        guard isRevealed, !mistEnabled, let panel, panel.isVisible, let contentView = panel.contentView else { return }
+        if case .managedBlob = asset.payloadLocation,
+           asset.kind == .image || asset.kind == .file,
+           let resolveManagedShareItems {
+            closeSharingPicker()
+            sharePreparationTask = Task { @MainActor [weak self] in
+                let items = await resolveManagedShareItems(asset)
+                guard let self,
+                      !Task.isCancelled,
+                      self.isRevealed,
+                      !self.mistEnabled,
+                      let currentPanel = self.panel,
+                      currentPanel.isVisible,
+                      let currentContentView = currentPanel.contentView else { return }
+                self.sharePreparationTask = nil
+                guard !items.isEmpty else { return }
+                self.presentSharingPicker(items: items, in: currentContentView)
+            }
+            return
         }
-        guard !shareItems.isEmpty else { return }
-        // Anchor near horizontal center lower edge so AirDrop sheet opens comfortably on screen.
-        let anchorRect = NSRect(x: contentView.bounds.midX - 10, y: 12, width: 20, height: 20)
-        let picker = NSSharingServicePicker(items: shareItems)
-        picker.show(relativeTo: anchorRect, of: contentView, preferredEdge: .minY)
+        let items = sharingItems(for: asset)
+        guard !items.isEmpty else { return }
+        presentSharingPicker(items: items, in: contentView)
+    }
+
+    private func presentSharingPicker(items: [Any], in contentView: NSView) {
+        closeSharingPicker()
+        hoverLeaveTimer?.invalidate()
+        hoverLeaveTimer = nil
+        dismissZoomPreview()
+
+        let session = WeaveWeftSharingSession(items: items) { [weak self] session in
+            guard let self, self.sharingSession === session else { return }
+            self.sharingSession = nil
+            self.syncPanelKeyboardOwnership()
+            if self.isRevealed {
+                self.handlePointerSample(location: NSEvent.mouseLocation, insideIslandZone: false)
+            }
+        }
+        sharingSession = session
+        let anchor = NSRect(x: contentView.bounds.midX - 10, y: 12, width: 20, height: 20)
+        session.show(relativeTo: anchor, of: contentView)
+    }
+
+    func closeSharingPicker() {
+        sharePreparationTask?.cancel()
+        sharePreparationTask = nil
+        let session = sharingSession
+        sharingSession = nil
+        session?.close()
+    }
+
+    func sharingItems(for asset: WeaveAsset) -> [Any] {
+        guard !mistEnabled else { return [] }
+        if asset.isMultiFileBundle {
+            return asset.allExternalFilePaths.compactMap { path in
+                guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) else { return nil }
+                return URL(fileURLWithPath: path)
+            }
+        }
+        if case .externalReference(let bookmark, let lastPath) = asset.payloadLocation {
+            guard let url = ClipboardDragProviderFactory.resolveExternalURL(bookmarkData: bookmark, lastKnownPath: lastPath),
+                  url.isFileURL, FileManager.default.fileExists(atPath: url.path) else { return [] }
+            return [url]
+        }
+        if let text = asset.readableText { return [text] }
+        if let thumbnail = thumbnailProvider?(asset.id) { return [thumbnail] }
+        return []
     }
 
     public func submitSearchMatch(plainTextOnly: Bool) {
@@ -380,6 +427,7 @@ extension WeaveWeftHost {
     }
 
     public func setCardHovering(_ asset: WeaveAsset, hovering: Bool) {
+        guard !isDraggingCard, sharingSession == nil else { return }
         if hovering {
             if hoveredAssetID != asset.id {
                 hoveredAssetID = asset.id
@@ -404,9 +452,34 @@ extension WeaveWeftHost {
         }
     }
 
-    public func setDragging(_ dragging: Bool) {
+    func outboundDrag(at windowPoint: CGPoint) -> WeaveWeftDropHostView.OutboundDrag? {
+        guard isRevealed, !mistEnabled, !isInlineEditorVisible, !isContextMenuOpen, let panel else { return nil }
+        let point = CGPoint(x: windowPoint.x, y: panel.frame.height - windowPoint.y)
+        guard let hit = resolvedCardHit(atWindowPoint: point),
+              let asset = displayedItems.first(where: { $0.id == hit.key }),
+              !heldAssetIDs.contains(asset.id) else { return nil }
+        let assets = selectedIDs.contains(asset.id)
+            ? displayedItems.filter { selectedIDs.contains($0.id) && !heldAssetIDs.contains($0.id) }
+            : [asset]
+        return .init(assets: assets, thumbnail: thumbnailProvider?(asset.id))
+    }
+
+    func setDragging(_ dragging: Bool) {
         isDraggingCard = dragging
-        if dragging { dismissZoomPreview() }
+        if dragging {
+            hoverLeaveTimer?.invalidate()
+            hoverLeaveTimer = nil
+            dismissZoomPreview()
+        } else if isRevealed, let panel {
+            let pointer = NSEvent.mouseLocation
+            let windowPoint = panel.convertPoint(fromScreen: pointer)
+            let point = CGPoint(x: windowPoint.x, y: panel.frame.height - windowPoint.y)
+            if resolvedCardHit(atWindowPoint: point) == nil {
+                hoveredAssetID = nil
+            }
+            syncPanelKeyboardOwnership()
+            handlePointerSample(location: pointer, insideIslandZone: false)
+        }
     }
 
     public func setContextMenuOpen(_ open: Bool) {
@@ -421,7 +494,7 @@ extension WeaveWeftHost {
     /// Never re-acquires key while a copy/Auto-Paste settle window is in flight (`activeCopyCount > 0`).
     func syncPanelKeyboardOwnership() {
         guard let panel else { return }
-        if activeCopyCount > 0 || isQuickLookPanelVisible {
+        if activeCopyCount > 0 || isQuickLookPanelVisible || isDraggingCard || sharingSession != nil {
             return
         }
         let wantsKey = isRevealed && (
@@ -655,13 +728,15 @@ extension WeaveWeftHost {
         JadeMenuEntry.item(text("capture.action.collect"), icon: .saveToDesk) { [weak self] in
             Task { await self?.onPromoteToDesk?(asset) }
         }
-        if case .externalReference = asset.payloadLocation {
-            JadeMenuEntry.item(text("weft.action.copyPath"), icon: .copyPath) { [weak self] in
-                self?.copyPath(for: asset)
+        if !mistEnabled {
+            if case .externalReference = asset.payloadLocation {
+                JadeMenuEntry.item(text("weft.action.copyPath"), icon: .copyPath) { [weak self] in
+                    self?.copyPath(for: asset)
+                }
             }
-        }
-        JadeMenuEntry.item(text("weft.action.share"), icon: .export) { [weak self] in
-            self?.shareAsset(asset)
+            JadeMenuEntry.item(text("weft.action.share"), icon: .export) { [weak self] in
+                self?.shareAsset(asset)
+            }
         }
         JadeMenuEntry.divider(id: "weft.ctx.2.\(asset.id)")
         JadeMenuEntry.item(text("weft.action.takedown"), icon: .xmark, role: .destructive) { [weak self] in

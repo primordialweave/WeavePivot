@@ -60,7 +60,7 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
         let main = NSMenu()
         let application = NSMenuItem(title: name, action: nil, keyEquivalent: "")
         application.submenu = makeMenu(); main.addItem(application)
-        NSApp.mainMenu = main
+        NSApp?.mainMenu = main
         syncPinnedPluginStatusItems()
     }
 
@@ -439,7 +439,7 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
     /// Native target/action route used by smoke; physical menu clicks are separate.
     func perform(_ action: ShellMenuAction) -> Bool {
         guard let item = item(action), let selector = item.action else { return false }
-        return NSApp.sendAction(selector, to: item.target, from: item)
+        return NSApp?.sendAction(selector, to: item.target, from: item) ?? false
     }
 
     func uninstall() {

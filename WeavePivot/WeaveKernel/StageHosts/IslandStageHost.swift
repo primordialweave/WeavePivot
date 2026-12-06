@@ -134,6 +134,10 @@ final class IslandStageHost {
     var weftHoverEnabled = true
     var isOutboundDragActive = false
     var pinnedDropFlows: [IslandDropFlowSlot] = []
+    var isActiveExternalFileDrag: Bool { dragDetector.phase == .draggingFiles }
+    var hasActiveDormantScrollMonitors: Bool {
+        dormantScrollMonitor != nil || dormantLocalScrollMonitor != nil
+    }
 
     var usesGPUGoldRim: Bool { liveMonitoringEnabled }
 
@@ -180,6 +184,7 @@ final class IslandStageHost {
     @ObservationIgnored var onWeftRevealRequested: (@MainActor (NSScreen?, Bool) -> Void)?
     @ObservationIgnored var onWeftDismissRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onPointerSampledForWeft: (@MainActor (CGPoint, Bool) -> Void)?
+    @ObservationIgnored var isWeftOutboundDragActive: (@MainActor () -> Bool)?
     @ObservationIgnored var onFilesHungToWeft: (@MainActor ([URL]) -> Void)?
     @ObservationIgnored var onFilesDroppedToFlow: (@MainActor (UUID, [URL]) -> Void)?
     @ObservationIgnored var onCancelTask: (@MainActor (UUID) async -> Void)?
@@ -234,7 +239,7 @@ final class IslandStageHost {
     @ObservationIgnored var restingActivationPolicy: NSApplication.ActivationPolicy = .accessory
     @ObservationIgnored var globalHapticStyle: GeneralHapticStyle = .gentle
 
-    @ObservationIgnored let dragPasteboard = NSPasteboard(name: .drag)
+    @ObservationIgnored let dragPasteboard: NSPasteboard
     @ObservationIgnored var cachedDragChangeCount: Int?
     @ObservationIgnored var cachedDragHasFileURL = false
 
@@ -269,7 +274,8 @@ final class IslandStageHost {
         onSearchHitExecuted: @escaping @MainActor (IslandSearchHit) -> Void = { _ in },
         onToggleMistRequested: @escaping @MainActor (Bool) -> Void = { _ in },
         onPasteToDeskRequested: @escaping @MainActor () -> Void = {},
-        onShelfItemClicked: @escaping @MainActor (IslandShelfItem) -> Void = { _ in }
+        onShelfItemClicked: @escaping @MainActor (IslandShelfItem) -> Void = { _ in },
+        dragPasteboard: NSPasteboard = NSPasteboard(name: .drag)
     ) {
         self.haptics = haptics
         self.localize = localize
@@ -281,6 +287,7 @@ final class IslandStageHost {
         self.onToggleMistRequested = onToggleMistRequested
         self.onPasteToDeskRequested = onPasteToDeskRequested
         self.onShelfItemClicked = onShelfItemClicked
+        self.dragPasteboard = dragPasteboard
         self.layout = Self.resolveLayout(state: .dormant, screen: NSScreen.main ?? NSScreen.screens.first)
         refreshAccessibilityFlags()
         rebuildCommandSearchCatalog()
@@ -374,7 +381,7 @@ final class IslandStageHost {
         }
 
         if dragGuard.policyProhibited {
-            NSApp.setActivationPolicy(restingActivationPolicy)
+            _ = NSApp?.setActivationPolicy(restingActivationPolicy)
             _ = dragGuard.setPolicyProhibited(false)
         }
 

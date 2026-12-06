@@ -105,7 +105,14 @@ struct JadeInspectorArtifactPreviewCard: View {
             case let .xuanPaperNote(isRichText):
                 xuanPaperNoteInspector(isRichText: isRichText)
             case let .bambooCodeSlip(languageTag):
-                bambooCodeSlipInspector(languageTag: languageTag, activeSpec: activeSpec)
+                WeftSourceExcerptView(asset: asset, limit: 16_384, isMasked: isMasked) { preview in
+                    switch preview {
+                    case .media:
+                        threadBoundFolioInspector(isDirectory: false, isTransportStream: true)
+                    case .source(let excerpt):
+                        bambooCodeSlipInspector(languageTag: languageTag, activeSpec: activeSpec, excerpt: excerpt)
+                    }
+                }
             case let .pigmentColorDish(normalizedHex, rgba):
                 pigmentColorDishInspector(normalizedHex: normalizedHex, rgba: rgba)
             case .jadeLinkPlaque:
@@ -131,9 +138,7 @@ struct JadeInspectorArtifactPreviewCard: View {
     // MARK: 1. 宋画立轴（图片 / 截图）
 
     func scrollPaintingInspector(isScreenshot: Bool) -> some View {
-        let silkColors: [Color] = isDark
-            ? [Color(red: 0.13, green: 0.21, blue: 0.18), Color(red: 0.085, green: 0.145, blue: 0.128)]
-            : [Color(red: 0.975, green: 0.962, blue: 0.928), Color(red: 0.925, green: 0.908, blue: 0.865)]
+        let silkColors = WeftSongScrollPalette.silk(isDark: isDark)
         let mattingColor = isDark
             ? Color(red: 0.068, green: 0.118, blue: 0.108)
             : Color(red: 0.945, green: 0.935, blue: 0.905)
@@ -190,39 +195,11 @@ struct JadeInspectorArtifactPreviewCard: View {
 
             // Full-width sleek turned rosewood/ink-jade rollers + stepped antique-gold finials
             VStack(spacing: 0) {
-                inspectorScrollDowel
+                WeftSongScrollDowel(isDark: isDark)
                 Spacer(minLength: 0)
-                inspectorScrollDowel
+                WeftSongScrollDowel(isDark: isDark)
             }
         }
-    }
-
-    var inspectorScrollDowel: some View {
-        let rodColors: [Color] = isDark
-            ? [Color(red: 0.28, green: 0.36, blue: 0.33), Color(red: 0.13, green: 0.20, blue: 0.18), Color(red: 0.06, green: 0.10, blue: 0.09)]
-            : [Color(red: 0.42, green: 0.33, blue: 0.27), Color(red: 0.26, green: 0.19, blue: 0.15), Color(red: 0.14, green: 0.10, blue: 0.08)]
-
-        return HStack(spacing: 0) {
-            Capsule()
-                .fill(LinearGradient(colors: [brightGold, warmGold, deepGold], startPoint: .top, endPoint: .bottom))
-                .frame(width: 6.0, height: 6.4)
-            Rectangle()
-                .fill(LinearGradient(colors: [brightGold, deepGold], startPoint: .top, endPoint: .bottom))
-                .frame(width: 1.6, height: 5.4)
-            Rectangle()
-                .fill(LinearGradient(colors: rodColors, startPoint: .top, endPoint: .bottom))
-                .frame(maxWidth: .infinity)
-                .frame(height: 4.8)
-            Rectangle()
-                .fill(LinearGradient(colors: [brightGold, deepGold], startPoint: .top, endPoint: .bottom))
-                .frame(width: 1.6, height: 5.4)
-            Capsule()
-                .fill(LinearGradient(colors: [brightGold, warmGold, deepGold], startPoint: .top, endPoint: .bottom))
-                .frame(width: 6.0, height: 6.4)
-        }
-        .frame(height: 6.4)
-        .shadow(color: .black.opacity(0.26), radius: 1.5, y: 0.8)
-        .allowsHitTesting(false)
     }
 
     // MARK: 2. 宋版宣纸花笺 / 磁青笺（文本 / 富文本）
@@ -338,100 +315,70 @@ struct JadeInspectorArtifactPreviewCard: View {
 
     // MARK: 3. 立体青竹简牍（代码 / JSON / 技术片段）
 
-    func bambooCodeSlipInspector(languageTag: String, activeSpec: JadeMaterial.OpticalSpec) -> some View {
+    func bambooCodeSlipInspector(languageTag: String, activeSpec: JadeMaterial.OpticalSpec, excerpt: String?) -> some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        let slatHighlight = isDark ? Color(red: 0.125, green: 0.215, blue: 0.188) : Color(red: 0.945, green: 0.974, blue: 0.955)
-        let slatShadow = isDark ? Color(red: 0.068, green: 0.132, blue: 0.116) : Color(red: 0.855, green: 0.918, blue: 0.884)
-        let grooveColor = isDark ? Color.black.opacity(0.42) : Color(red: 0.15, green: 0.38, blue: 0.30).opacity(0.16)
-        let cordGold = isDark ? warmGold.opacity(0.70) : Color(red: 0.62, green: 0.48, blue: 0.22).opacity(0.55)
-        let slatCount = height > 200 ? 9 : 7
+        let well = RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+        let cordGold = WeftBambooBacking.cordColor(isDark: isDark)
 
         return ZStack {
-            HStack(spacing: 0) {
-                ForEach(0..<slatCount, id: \.self) { idx in
-                    LinearGradient(
-                        colors: [slatShadow, slatHighlight, slatHighlight, slatShadow],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    if idx < slatCount - 1 {
-                        Rectangle().fill(grooveColor).frame(width: 0.8)
-                    }
-                }
-            }
-            .clipShape(shape)
+            WeftBambooBacking(
+                reduceTransparency: reduceTransparency, slatCount: height > 200 ? 9 : 7, showsCords: !isMasked
+            )
 
             if isMasked {
                 cloudSilkMistInterior
-                    .clipShape(shape)
-            } else {
-                ZStack(alignment: .topLeading) {
-                    VStack(spacing: 0) {
-                        inspectorWeibianCord(color: cordGold, slatCount: slatCount)
-                            .padding(.top, 9)
-                        Spacer(minLength: 0)
-                        inspectorWeibianCord(color: cordGold, slatCount: slatCount)
-                            .padding(.bottom, 9)
+            } else if isMissingExternalFile, let missingSourceBadgeText {
+                VStack(spacing: 8) {
+                    StatusBadge(kind: .missingSource, text: missingSourceBadgeText)
+                    if let relocateActionTitle, let onRelocate {
+                        JadePill(relocateActionTitle, icon: .locateFile, selected: true, height: 32, action: onRelocate)
                     }
-                    .allowsHitTesting(false)
-
-                    // Recessed scrollable & selectable monospace code well
-                    HStack(alignment: .top, spacing: 7) {
-                        Capsule()
-                            .fill(activeSpec.body.opacity(isDark ? 0.88 : 0.78))
-                            .frame(width: 2.4)
-                            .padding(.vertical, 6)
-
-                        ScrollView {
-                            Text(displayBody)
-                                .font(JadeTypography.code)
-                                .foregroundStyle(isDark ? Color(red: 0.88, green: 0.96, blue: 0.92) : Color(red: 0.10, green: 0.24, blue: 0.20))
-                                .textSelection(.enabled)
-                                .lineSpacing(3.5)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.top, 6)
-                                .padding(.bottom, 22)
-                                .padding(.trailing, 4)
-                        }
-                        .scrollIndicators(.hidden)
-                    }
-                    .padding(.leading, 8)
-                    .padding(.trailing, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                            .fill(isDark ? Color.black.opacity(0.32) : Color.white.opacity(0.64))
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 16)
-
-                    // Engraved bamboo language seal tag (`SWIFT` / `JSON` / `SQL` / `{}`)
-                    VStack {
-                        Spacer()
-                        HStack {
-                            Spacer()
-                            Text(languageTag)
-                                .font(.system(size: 8.8, weight: .bold, design: .monospaced))
-                                .foregroundStyle(isDark ? brightGold : Color(red: 0.14, green: 0.36, blue: 0.28))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .fill(isDark ? Color(red: 0.06, green: 0.12, blue: 0.11).opacity(0.94) : Color(red: 0.98, green: 0.99, blue: 0.98).opacity(0.95))
-                                )
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .strokeBorder(cordGold.opacity(0.75), lineWidth: 0.65)
-                                }
-                                .padding(.trailing, 13)
-                                .padding(.bottom, 13)
-                        }
-                    }
-                    .allowsHitTesting(false)
                 }
-                .clipShape(shape)
+            } else {
+                HStack(alignment: .top, spacing: 7) {
+                    Capsule()
+                        .fill(activeSpec.body.opacity(isDark ? 0.88 : 0.78))
+                        .frame(width: 2.4)
+                        .padding(.vertical, 6)
+
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 5) {
+                            if asset.kind == .file {
+                                Text(displayTitle)
+                                    .font(JadeTypography.caption)
+                                    .fontWeight(.semibold)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            if let excerpt, !excerpt.isEmpty {
+                                Text(asset.kind == .file ? excerpt : displayBody)
+                                    .font(JadeTypography.code)
+                                    .textSelection(.enabled)
+                                    .lineSpacing(3.5)
+                            }
+                        }
+                        .foregroundStyle(JadePalette.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 6)
+                        .padding(.bottom, 22)
+                        .padding(.trailing, 4)
+                    }
+                    .scrollIndicators(.hidden)
+                }
+                .padding(.leading, 8)
+                .padding(.trailing, 6)
+                .background(well.fill(WeftBambooBacking.wellColor(isDark: isDark, opaque: reduceTransparency)))
+                .clipShape(well)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 16)
+                .overlay(alignment: .bottomTrailing) {
+                    WeftBambooLanguageSeal(tag: languageTag, fontSize: 8.8)
+                        .padding(.trailing, 13)
+                        .padding(.bottom, 13)
+                }
             }
         }
+        .clipShape(shape)
         .overlay {
             shape.strokeBorder(
                 LinearGradient(
@@ -441,22 +388,6 @@ struct JadeInspectorArtifactPreviewCard: View {
                 ),
                 lineWidth: 0.95
             )
-        }
-    }
-
-    func inspectorWeibianCord(color: Color, slatCount: Int) -> some View {
-        ZStack {
-            Rectangle().fill(color.opacity(0.65)).frame(height: 1.2)
-            HStack(spacing: 0) {
-                ForEach(0..<slatCount, id: \.self) { idx in
-                    Spacer(minLength: 0)
-                    if idx < slatCount - 1 {
-                        RoundedRectangle(cornerRadius: 1, style: .continuous)
-                            .fill(color)
-                            .frame(width: 4.8, height: 2.8)
-                    }
-                }
-            }
         }
     }
 
@@ -549,27 +480,8 @@ struct JadeInspectorArtifactPreviewCard: View {
                             }
 
                             VStack(spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Circle()
-                                        .fill(pigmentColor)
-                                        .frame(width: 7.5, height: 7.5)
-                                        .overlay(Circle().strokeBorder(Color.black.opacity(0.18), lineWidth: 0.5))
-                                    Text(normalizedHex)
-                                        .font(JadeTypography.code.weight(.semibold))
-                                        .foregroundStyle(JadePalette.ink)
-                                        .textSelection(.enabled)
-                                        .lineLimit(1)
-                                }
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 3.5)
-                                .background(
-                                    Capsule()
-                                        .fill(isDark ? Color.black.opacity(0.32) : Color.white.opacity(0.86))
-                                )
-                                .overlay {
-                                    Capsule()
-                                        .strokeBorder(warmGold.opacity(isDark ? 0.35 : 0.32), lineWidth: 0.7)
-                                }
+                                JadeAssetTitlePlaque(title: normalizedHex, size: .compact, maxWidth: 250)
+                                    .textSelection(.enabled)
 
                                 if showsSecondaryRaw {
                                     Text(rawTrimmed)
@@ -600,4 +512,63 @@ struct JadeInspectorArtifactPreviewCard: View {
             }
     }
 
+}
+
+
+enum WeftSongScrollPalette {
+    static let warmGold = Color(red: 214.0 / 255.0, green: 174.0 / 255.0, blue: 102.0 / 255.0)
+    static let brightGold = Color(red: 244.0 / 255.0, green: 218.0 / 255.0, blue: 158.0 / 255.0)
+    static let deepGold = Color(red: 138.0 / 255.0, green: 102.0 / 255.0, blue: 42.0 / 255.0)
+
+    static func silk(isDark: Bool) -> [Color] {
+        isDark
+            ? [Color(red: 0.13, green: 0.21, blue: 0.18), Color(red: 0.085, green: 0.145, blue: 0.128)]
+            : [Color(red: 0.975, green: 0.962, blue: 0.928), Color(red: 0.925, green: 0.908, blue: 0.865)]
+    }
+}
+
+struct WeftSongScrollDowel: View {
+    let isDark: Bool
+    var scale: CGFloat = 1
+
+    var body: some View {
+        let rodColors: [Color] = isDark
+            ? [Color(red: 0.28, green: 0.36, blue: 0.33), Color(red: 0.13, green: 0.20, blue: 0.18), Color(red: 0.06, green: 0.10, blue: 0.09)]
+            : [Color(red: 0.42, green: 0.33, blue: 0.27), Color(red: 0.26, green: 0.19, blue: 0.15), Color(red: 0.14, green: 0.10, blue: 0.08)]
+
+        HStack(spacing: 0) {
+            finial
+            collar
+            Rectangle()
+                .fill(LinearGradient(colors: rodColors, startPoint: .top, endPoint: .bottom))
+                .frame(maxWidth: .infinity)
+                .frame(height: 4.8 * scale)
+            collar
+            finial
+        }
+        .frame(height: 6.4 * scale)
+        .shadow(color: .black.opacity(0.26), radius: 1.5 * scale, y: 0.8 * scale)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var finial: some View {
+        Capsule()
+            .fill(LinearGradient(
+                colors: [WeftSongScrollPalette.brightGold, WeftSongScrollPalette.warmGold, WeftSongScrollPalette.deepGold],
+                startPoint: .top,
+                endPoint: .bottom
+            ))
+            .frame(width: 6 * scale, height: 6.4 * scale)
+    }
+
+    private var collar: some View {
+        Rectangle()
+            .fill(LinearGradient(
+                colors: [WeftSongScrollPalette.brightGold, WeftSongScrollPalette.deepGold],
+                startPoint: .top,
+                endPoint: .bottom
+            ))
+            .frame(width: 1.6 * scale, height: 5.4 * scale)
+    }
 }

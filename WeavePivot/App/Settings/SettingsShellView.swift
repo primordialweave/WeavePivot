@@ -172,6 +172,7 @@ struct ShellSettingsView: View {
         .environment(\.jadeAccentMaterial, accent)
         .environment(\.jadeAppearance, appearance)
         .environment(\.jadeTypography, JadeTypographyScale(preferences: appearance))
+        .environment(\.jadeLanguage, controller.state.language)
         .environment(\.colorScheme, resolvedScheme)
         .fontDesign(appearance.fontStyle.swiftUIDesign)
         .disabled(controller.automated)
@@ -454,23 +455,32 @@ struct ShellSettingsView: View {
                 onPluginDisabled: { selectedDestination = .plugins }
             )
         case .about:
-            SettingsPanelShell(
-                icon: .info,
-                title: controller.text("settings.tab.about")
-            ) {
-                AboutSettingsView(controller: controller)
-            }
+            aboutPanel
         case .designSystem:
             #if DEBUG || WEAVE_DEV_UI
             DesignSystemSettingsPage(text: controller.text)
             #else
-            SettingsPanelShell(
-                icon: .info,
-                title: controller.text("settings.tab.about")
-            ) {
-                AboutSettingsView(controller: controller)
-            }
+            aboutPanel
             #endif
+        }
+    }
+
+    private var aboutPanel: some View {
+        SettingsPanelShell(icon: .info, title: controller.text("settings.tab.about")) {
+            AboutSettingsView(
+                controller: controller,
+                onOpenPrivacy: { selectedDestination = .privacy },
+                onOpenIsland: { selectedDestination = .island },
+                onOpenDeskSettings: {
+                    if controller.pluginSettingsDescriptor(for: DeskPlugin.pluginID) != nil {
+                        selectedDestination = .plugin(id: DeskPlugin.pluginID)
+                    } else {
+                        selectedDestination = .plugins
+                    }
+                },
+                onOpenPlugins: { selectedDestination = .plugins },
+                onOpenShortcuts: { selectedDestination = .shortcuts }
+            )
         }
     }
 }

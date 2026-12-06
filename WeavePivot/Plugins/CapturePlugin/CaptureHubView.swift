@@ -5,9 +5,44 @@ import Translation
 import UniformTypeIdentifiers
 
 /// Precision developer/designer inspection modes inside the Capture Studio (`CAP-P2-06`).
-private enum CapturePrecisionToolMode: Equatable {
+private enum CapturePrecisionToolMode: Equatable, Sendable {
     case eyedropper
     case pixelRuler
+}
+
+private struct CaptureTransformTaskKey: Equatable, Sendable {
+    let assetID: UUID?
+    let imageID: ObjectIdentifier?
+    let transform: CaptureCanvasTransform
+}
+
+private struct CaptureCanvasContentState: Equatable, Sendable {
+    let assetID: UUID
+    let baseImageID: ObjectIdentifier
+    let transformedImageID: ObjectIdentifier?
+    let document: CaptureAnnotationDocument
+    let activeTool: CaptureAnnotationTool?
+    let selectedAnnotationID: UUID?
+    let activeColorHex: UInt32
+    let activeLineWidthScale: CGFloat
+    let activeArrowStyle: CaptureArrowStyle
+    let activeFillStyle: CaptureShapeFillStyle
+    let activeHandDrawn: Bool
+    let activeRedactBrushShape: CaptureRedactBrushShape
+    let textAnnotationInput: String
+    let foldCutAxis: CaptureFoldAxis?
+    let cropSession: CaptureCropSessionState
+    let precisionMode: CapturePrecisionToolMode?
+    let activeRulerMeasurement: CapturePixelRulerMeasurement?
+}
+
+private struct CaptureFramedPreview: Equatable {
+    let image: CGImage
+    let document: CaptureAnnotationDocument
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.image === rhs.image && lhs.document == rhs.document
+    }
 }
 
 /// Captures studio and history hub using the unified 3-column Jade layout (`leading recent captures rail / center studio canvas + bottom horizontal annotation dock / trailing inspector`).
@@ -48,7 +83,11 @@ public struct CaptureHubView: View {
 
     @State private var activeTool: CaptureAnnotationTool? = nil
     @State private var selectedCaptureID: UUID?
-    @State private var zoomPercent = 100
+    @State private var zoomModel = AssetViewportZoomModel()
+    @State private var fitRequest = 0
+    @State private var zoomRequest: AssetImageZoomRequest?
+    @State private var transformedCanvasImage: CGImage?
+    @State private var framedCanvasImage: CGImage?
     @State private var copiedAssetID: UUID?
     @State private var pendingRemovalIDs: Set<UUID>?
 
@@ -100,28 +139,6 @@ public struct CaptureHubView: View {
     @State private var isExportingDiffGIF = false
     @State private var isTrimmingRecording = false
 
-    private let palette: [UInt32] = [0xD94F3D, 0x67D0B1, 0xE6A23C, 0xFFFFFF]
-
-    private var annotationTools: [(tool: CaptureAnnotationTool?, icon: JadeIconName, titleKey: String)] {
-        [
-            (nil, .cursor, "capture.tool.select"),
-            (.rectangle, CaptureAnnotationTool.rectangle.jadeIcon, "capture.tool.rectangle"),
-            (.ellipse, CaptureAnnotationTool.ellipse.jadeIcon, "capture.tool.ellipse"),
-            (.arrow, CaptureAnnotationTool.arrow.jadeIcon, "capture.tool.arrow"),
-            (.line, CaptureAnnotationTool.line.jadeIcon, "capture.tool.line"),
-            (.brush, CaptureAnnotationTool.brush.jadeIcon, "capture.tool.brush"),
-            (.highlighter, CaptureAnnotationTool.highlighter.jadeIcon, "capture.tool.highlighter"),
-            (.stepCounter, CaptureAnnotationTool.stepCounter.jadeIcon, "capture.tool.stepCounter"),
-            (.mosaic, CaptureAnnotationTool.mosaic.jadeIcon, "capture.tool.mosaic"),
-            (.blur, CaptureAnnotationTool.blur.jadeIcon, "capture.tool.blur"),
-            (.solidRedact, CaptureAnnotationTool.solidRedact.jadeIcon, "capture.tool.solidRedact"),
-            (.seamlessErase, CaptureAnnotationTool.seamlessErase.jadeIcon, "capture.tool.seamlessErase"),
-            (.spotlight, CaptureAnnotationTool.spotlight.jadeIcon, "capture.tool.spotlight"),
-            (.magnifier, CaptureAnnotationTool.magnifier.jadeIcon, "capture.tool.magnifier"),
-            (.text, CaptureAnnotationTool.text.jadeIcon, "capture.tool.text")
-        ]
-    }
-
     private var filteredCaptures: [WeaveAsset] {
         CaptureHistorySearchFilter.filter(
             deskStore.captureItems,
@@ -140,16 +157,20 @@ public struct CaptureHubView: View {
             ?? deskStore.captureItems.first
     }
 
+    private func isRecording(_ asset: WeaveAsset) -> Bool {
+        asset.contentFingerprint.hasPrefix("capture-rec-")
+    }
+
+    private var isSelectedCaptureRecording: Bool {
+        selectedCapture.map(isRecording) ?? false
+    }
+
     private var hasUnsavedChanges: Bool {
         loadedProject != nil && workingDocument != savedDocument
     }
 
     private var hasAnyEdits: Bool {
         (loadedProject?.hasSavedEdits == true) || !workingDocument.isEmpty
-    }
-
-    private var selectedAnnotation: CaptureAnnotationItem? {
-        selectedAnnotationID.flatMap { workingDocument.item(for: $0) }
     }
 
     public init(
@@ -234,12 +255,34 @@ public struct CaptureHubView: View {
         .foregroundStyle(JadePalette.ink)
         .onChange(of: selectedCapture?.id, initial: true) { _, id in
             selectedCaptureID = id
+            framedCanvasImage = nil
+            resetCanvasZoom()
             if let asset = selectedCapture {
                 deskStore.ensureThumbnail(for: asset)
                 loadProjectForAsset(asset)
             } else {
                 resetProjectState()
             }
+        }
+        .task(id: transformTaskKey) {
+            guard let project = loadedProject,
+                  project.assetID == selectedCapture?.id,
+                  !workingDocument.transform.isIdentity else {
+                transformedCanvasImage = nil
+                return
+            }
+            let snapshot = workingDocument
+            let source = project.originalImage
+            let worker = Task.detached(priority: .userInitiated) {
+                snapshot.transformedBaseImage(from: source)
+            }
+            let rendered = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled else { return }
+            transformedCanvasImage = rendered
         }
         .onChange(of: selectedAnnotationID) { _, newID in
             guard let id = newID, let item = workingDocument.item(for: id) else { return }
@@ -420,15 +463,6 @@ public struct CaptureHubView: View {
         .jadeSurface(.shell, radius: 21)
     }
 
-    private func arrowStyleTitle(_ style: CaptureArrowStyle) -> String {
-        switch style {
-        case .classic: localize("capture.arrow.classic")
-        case .filled: localize("capture.arrow.filled")
-        case .curved: localize("capture.arrow.curved")
-        case .doubleHeaded: localize("capture.arrow.double")
-        }
-    }
-
     // MARK: - Center Canvas & Bottom Horizontal Annotation Studio (`.infinity`)
 
     private var showsBottomStyleBar: Bool {
@@ -473,29 +507,15 @@ public struct CaptureHubView: View {
         HStack(spacing: 6) {
             canvasHistoryControls
 
-            JadeDropdown(
+            AssetZoomPercentDropdown(
                 label: localize("capture.sidebar.title"),
-                value: Binding(
-                    get: { "\(zoomPercent)%" },
-                    set: { next in
-                        let parsed = Int(next.replacingOccurrences(of: "%", with: "")) ?? 100
-                        withAnimation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion)) {
-                            zoomPercent = parsed
-                        }
-                    }
-                ),
-                options: ["50%", "75%", "100%", "125%", "150%", "200%"],
-                height: 32,
-                radius: 16,
-                fontSize: 13.5,
-                horizontalPadding: 9,
-                fixedWidth: 84
-            )
+                zoomModel: zoomModel
+            ) { percent in
+                requestCanvasZoom(percent)
+            }
 
             JadeIconButton(icon: .actualSize, title: "100%", size: 32) {
-                withAnimation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion)) {
-                    zoomPercent = 100
-                }
+                resetCanvasZoom()
             }
 
             if let asset = selectedCapture,
@@ -620,7 +640,7 @@ public struct CaptureHubView: View {
 
     @ViewBuilder
     private var canvasExportControls: some View {
-        if let asset = selectedCapture, !deskStore.mistEnabled {
+        if let asset = selectedCapture, !deskStore.mistEnabled, !isRecording(asset) {
             HStack(spacing: 6) {
                 if hasUnsavedChanges {
                     JadeIconButton(
@@ -648,44 +668,184 @@ public struct CaptureHubView: View {
     }
 
     private var canvasTopBar: some View {
+        CaptureStudioTopBar(
+            showsTransforms: selectedCapture != nil && !isSelectedCaptureRecording && !deskStore.mistEnabled,
+            zoom: {
+                if !isSelectedCaptureRecording { canvasZoomControls }
+            },
+            transforms: { canvasTransformAndPrecisionControls },
+            export: { canvasExportControls }
+        )
+    }
+
+    private var bottomAnnotationDock: some View {
+        CaptureStudioAnnotationDock(
+            activeTool: activeTool,
+            selectsTool: !cropSession.isActive && precisionMode == nil && foldCutAxis == nil,
+            localize: localize,
+            onSelectTool: { tool in
+                cropSession.cancel()
+                previewFramedOutput = false
+                precisionMode = nil
+                foldCutAxis = nil
+                if tool != nil {
+                    selectedAnnotationID = nil
+                }
+                activeTool = tool
+            }
+        ) {
+            if showsBottomStyleBar {
+                CaptureStudioStyleStrip(
+                    workingDocument: $workingDocument,
+                    cropSession: $cropSession,
+                    selectedAnnotationID: selectedAnnotationID,
+                    activeTool: activeTool,
+                    activeColorHex: $activeColorHex,
+                    activeLineWidthScale: $activeLineWidthScale,
+                    activeArrowStyle: $activeArrowStyle,
+                    activeFillStyle: $activeFillStyle,
+                    activeHandDrawn: $activeHandDrawn,
+                    activeRedactBrushShape: $activeRedactBrushShape,
+                    baseImage: loadedProject?.originalImage,
+                    localize: localize,
+                    deleteSelectedAnnotation: deleteSelectedAnnotation
+                )
+            }
+        }
+    }
+
+}
+
+struct CaptureStudioTopBar<Zoom: View, Transforms: View, Export: View>: View {
+    var showsTransforms = true
+    @ViewBuilder let zoom: () -> Zoom
+    @ViewBuilder let transforms: () -> Transforms
+    @ViewBuilder let export: () -> Export
+
+    var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                canvasZoomControls
+                zoom()
                 Spacer(minLength: 6)
-                if selectedCapture != nil && !deskStore.mistEnabled {
-                    canvasTransformAndPrecisionControls
+                if showsTransforms {
+                    transforms()
                 }
                 Spacer(minLength: 6)
-                canvasExportControls
+                export()
             }
 
             VStack(spacing: 6) {
                 HStack(spacing: 8) {
-                    canvasZoomControls
+                    zoom()
                     Spacer(minLength: 4)
-                    canvasExportControls
+                    export()
                 }
-                if selectedCapture != nil && !deskStore.mistEnabled {
+                if showsTransforms {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        canvasTransformAndPrecisionControls
+                        transforms()
                     }
                 }
             }
         }
     }
+}
 
-    private var annotationContextualStyleStrip: some View {
+struct CaptureStudioAnnotationDock<Style: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let activeTool: CaptureAnnotationTool?
+    let selectsTool: Bool
+    let localize: (String) -> String
+    let onSelectTool: (CaptureAnnotationTool?) -> Void
+    @ViewBuilder let style: () -> Style
+
+    private var annotationTools: [(tool: CaptureAnnotationTool?, icon: JadeIconName, titleKey: String)] {
+        [
+            (nil, .cursor, "capture.tool.select"),
+            (.rectangle, CaptureAnnotationTool.rectangle.jadeIcon, "capture.tool.rectangle"),
+            (.ellipse, CaptureAnnotationTool.ellipse.jadeIcon, "capture.tool.ellipse"),
+            (.arrow, CaptureAnnotationTool.arrow.jadeIcon, "capture.tool.arrow"),
+            (.line, CaptureAnnotationTool.line.jadeIcon, "capture.tool.line"),
+            (.brush, CaptureAnnotationTool.brush.jadeIcon, "capture.tool.brush"),
+            (.highlighter, CaptureAnnotationTool.highlighter.jadeIcon, "capture.tool.highlighter"),
+            (.stepCounter, CaptureAnnotationTool.stepCounter.jadeIcon, "capture.tool.stepCounter"),
+            (.mosaic, CaptureAnnotationTool.mosaic.jadeIcon, "capture.tool.mosaic"),
+            (.blur, CaptureAnnotationTool.blur.jadeIcon, "capture.tool.blur"),
+            (.solidRedact, CaptureAnnotationTool.solidRedact.jadeIcon, "capture.tool.solidRedact"),
+            (.seamlessErase, CaptureAnnotationTool.seamlessErase.jadeIcon, "capture.tool.seamlessErase"),
+            (.spotlight, CaptureAnnotationTool.spotlight.jadeIcon, "capture.tool.spotlight"),
+            (.magnifier, CaptureAnnotationTool.magnifier.jadeIcon, "capture.tool.magnifier"),
+            (.text, CaptureAnnotationTool.text.jadeIcon, "capture.tool.text")
+        ]
+    }
+
+    var body: some View {
+        let toolRow = HStack(spacing: 3) {
+            ForEach(annotationTools.indices, id: \.self) { index in
+                let entry = annotationTools[index]
+                JadeIconButton(
+                    icon: entry.icon,
+                    title: localize(entry.titleKey),
+                    selected: selectsTool && activeTool == entry.tool,
+                    size: 30,
+                    standAlone: false
+                ) {
+                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                        onSelectTool(entry.tool)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .jadeSurface(.inset, radius: 15)
+
+        return VStack(spacing: 6) {
+            style()
+
+            ViewThatFits(in: .horizontal) {
+                toolRow
+                ScrollView(.horizontal, showsIndicators: false) {
+                    toolRow
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+struct CaptureStudioStyleStrip: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @Binding var workingDocument: CaptureAnnotationDocument
+    @Binding var cropSession: CaptureCropSessionState
+    let selectedAnnotationID: UUID?
+    let activeTool: CaptureAnnotationTool?
+    @Binding var activeColorHex: UInt32
+    @Binding var activeLineWidthScale: CGFloat
+    @Binding var activeArrowStyle: CaptureArrowStyle
+    @Binding var activeFillStyle: CaptureShapeFillStyle
+    @Binding var activeHandDrawn: Bool
+    @Binding var activeRedactBrushShape: CaptureRedactBrushShape
+    let baseImage: CGImage?
+    let localize: (String) -> String
+    let deleteSelectedAnnotation: () -> Void
+
+    private let palette: [UInt32] = [0xD94F3D, 0x67D0B1, 0xE6A23C, 0xFFFFFF]
+
+    private var selectedAnnotation: CaptureAnnotationItem? {
+        selectedAnnotationID.flatMap { workingDocument.item(for: $0) }
+    }
+
+    var body: some View {
         let effectiveTool = activeTool ?? selectedAnnotation?.tool
         let isRedactionTool = effectiveTool == .mosaic || effectiveTool == .blur
         let isCircularBrushPicker = isRedactionTool || effectiveTool == .seamlessErase
 
         let content = HStack(spacing: 10) {
             if cropSession.isActive {
-                if let project = loadedProject,
-                   let previewImg = CaptureAnnotationDocument.applyTransform(
-                       workingDocument.transform,
-                       to: project.originalImage
-                   ) {
+                if let baseImage {
+                    let previewImg = workingDocument.transformedBaseImage(from: baseImage)
                     let px = CaptureCropGeometry.pixelRect(
                         for: cropSession.draftRect,
                         inImageWidth: previewImg.width,
@@ -909,50 +1069,35 @@ public struct CaptureHubView: View {
         }
     }
 
-    private var bottomAnnotationDock: some View {
-        let toolRow = HStack(spacing: 3) {
-            ForEach(annotationTools.indices, id: \.self) { index in
-                let entry = annotationTools[index]
-                let isSelected = !cropSession.isActive && precisionMode == nil && foldCutAxis == nil && activeTool == entry.tool
-                JadeIconButton(
-                    icon: entry.icon,
-                    title: localize(entry.titleKey),
-                    selected: isSelected,
-                    size: 30,
-                    standAlone: false
-                ) {
-                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
-                        cropSession.cancel()
-                        previewFramedOutput = false
-                        precisionMode = nil
-                        foldCutAxis = nil
-                        if entry.tool != nil {
-                            selectedAnnotationID = nil
-                        }
-                        activeTool = entry.tool
-                    }
-                }
-            }
+    private func arrowStyleTitle(_ style: CaptureArrowStyle) -> String {
+        switch style {
+        case .classic: localize("capture.arrow.classic")
+        case .filled: localize("capture.arrow.filled")
+        case .curved: localize("capture.arrow.curved")
+        case .doubleHeaded: localize("capture.arrow.double")
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 5)
-        .jadeSurface(.inset, radius: 15)
-
-        return VStack(spacing: 6) {
-            if showsBottomStyleBar {
-                annotationContextualStyleStrip
-            }
-
-            ViewThatFits(in: .horizontal) {
-                toolRow
-                ScrollView(.horizontal, showsIndicators: false) {
-                    toolRow
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
     }
 
+    private func swatchMaterial(for hex: UInt32) -> JadeMaterial {
+        switch hex {
+        case 0x67D0B1: .imperialEmerald
+        case 0xD94F3D: .cinnabarRed
+        case 0xE6A23C: .amberHoney
+        default: .muttonFatWhite
+        }
+    }
+
+    private func swatchLabel(for hex: UInt32) -> String {
+        switch hex {
+        case 0x67D0B1: localize("gallery.asset.color.jade")
+        case 0xD94F3D: localize("gallery.asset.color.red")
+        case 0xE6A23C: localize("gallery.asset.color.amber")
+        default: localize("gallery.asset.color.white")
+        }
+    }
+}
+
+extension CaptureHubView {
     private var canvasColumn: some View {
         VStack(spacing: 9) {
             canvasTopBar
@@ -970,72 +1115,32 @@ public struct CaptureHubView: View {
                                 .font(JadeTypography.label)
                                 .foregroundStyle(JadePalette.muted)
                         }
+                    } else if isRecording(asset) {
+                        recordingPreview(for: asset)
                     } else if let project = loadedProject, project.assetID == asset.id {
-                        if previewFramedOutput,
-                           workingDocument.galleryFrame?.isEnabled == true,
-                           let framedCG = workingDocument.render(onto: project.originalImage) {
-                            GeometryReader { proxy in
-                                let scale = CGFloat(zoomPercent) / 100.0
-                                Image(decorative: framedCG, scale: 1.0)
+                        let framedImage = framedPreview == nil ? nil : framedCanvasImage
+                        let token = canvasContentToken(for: project, framedImage: framedImage)
+                        captureViewport(
+                            image: framedImage ?? transformedCanvasImage ?? project.originalImage,
+                            contentToken: token
+                        ) {
+                            if let framedImage {
+                                Image(decorative: framedImage, scale: 1)
                                     .resizable()
-                                    .scaledToFit()
-                                    .frame(
-                                        maxWidth: max(140, (proxy.size.width - 28) * scale),
-                                        maxHeight: max(140, (proxy.size.height - 28) * scale)
-                                    )
-                                    .clipShape(.rect(cornerRadius: 12))
-                                    .shadow(color: JadePalette.deep.opacity(0.16), radius: 12, y: 5)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            } else {
+                                annotationCanvas(for: project)
                             }
-                            .jadeContextMenu { captureContextMenuEntries(for: asset) }
-                        } else {
-                            CaptureVectorAnnotationCanvas(
-                                baseImage: project.originalImage,
-                                document: $workingDocument,
-                                activeTool: $activeTool,
-                                selectedItemID: $selectedAnnotationID,
-                                activeColorHex: activeColorHex,
-                                activeLineWidthScale: activeLineWidthScale,
-                                activeArrowStyle: activeArrowStyle,
-                                activeFillStyle: activeFillStyle,
-                                activeHandDrawn: activeHandDrawn,
-                                redactBrushShape: activeRedactBrushShape,
-                                defaultText: textAnnotationInput,
-                                zoomScale: CGFloat(zoomPercent) / 100.0,
-                                foldCutAxis: foldCutAxis,
-                                isCropping: cropSession.isActive,
-                                cropDraftRect: $cropSession.draftRect,
-                                onInspectNormalizedPoint: precisionMode != nil
-                                    ? { normPt in handlePrecisionInspect(at: normPt, baseImage: project.originalImage) }
-                                    : nil,
-                                isEyedropperActive: precisionMode == .eyedropper,
-                                activeRulerMeasurement: activeRulerMeasurement,
-                                onAdjustBrushScale: { delta in
-                                    activeLineWidthScale = min(3.0, max(0.5, activeLineWidthScale + delta))
-                                },
-                                localize: localize
-                            )
-                            .jadeContextMenu { captureContextMenuEntries(for: asset) }
                         }
-                    } else if let thumb = deskStore.thumbnails[asset.id] {
-                        GeometryReader { proxy in
-                            let scale = CGFloat(zoomPercent) / 100.0
-                            Image(nsImage: thumb)
+                        .id(asset.id)
+                        .jadeContextMenu { captureContextMenuEntries(for: asset) }
+                    } else if let thumb = deskStore.thumbnails[asset.id],
+                              let image = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                        captureViewport(image: image, contentToken: AssetViewportContentToken(ObjectIdentifier(image))) {
+                            Image(decorative: image, scale: 1)
                                 .resizable()
-                                .scaledToFit()
-                                .frame(
-                                    maxWidth: max(120, (proxy.size.width - 36) * scale),
-                                    maxHeight: max(120, (proxy.size.height - 32) * scale)
-                                )
-                                .clipShape(.rect(cornerRadius: 12))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(.white.opacity(0.72), lineWidth: 1)
-                                }
-                                .shadow(color: JadePalette.deep.opacity(0.14), radius: 10, y: 4)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .onDrag { deskStore.dragItemProvider(for: asset) }
                         }
-                        .onDrag { deskStore.dragItemProvider(for: asset) }
+                        .id(asset.id)
                         .jadeContextMenu { captureContextMenuEntries(for: asset) }
                     } else {
                         ZStack {
@@ -1074,16 +1179,168 @@ public struct CaptureHubView: View {
                         .padding(.horizontal, 12)
                 }
             }
+            .clipShape(.rect(cornerRadius: 18))
             .jadeSurface(.inset, radius: 18)
-            .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: zoomPercent)
+            .task(id: framedPreview) {
+                guard let preview = framedPreview else {
+                    framedCanvasImage = nil
+                    return
+                }
+                let rendered = await Task.detached(priority: .userInitiated) {
+                    preview.document.render(onto: preview.image)
+                }.value
+                guard !Task.isCancelled else { return }
+                framedCanvasImage = rendered
+            }
             .animation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion), value: selectedCapture?.id)
 
-            bottomAnnotationDock
+            if !isSelectedCaptureRecording { bottomAnnotationDock }
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 9)
         .frame(maxHeight: .infinity)
         .jadeSurface(.shell, radius: 21)
+    }
+
+    private func recordingPreview(for asset: WeaveAsset) -> some View {
+        Button {
+            openRecordingPreview(asset)
+        } label: {
+            ZStack {
+                if let poster = deskStore.thumbnails[asset.id] {
+                    Image(nsImage: poster)
+                        .resizable()
+                        .scaledToFit()
+                        .clipShape(.rect(cornerRadius: 12))
+                }
+                JadeGlyph(.play, size: 48)
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(JadePressableStyle(scale: 0.98))
+        .jadeHoverTrigger()
+        .jadeContextMenu { captureContextMenuEntries(for: asset) }
+        .onAppear { deskStore.ensureThumbnail(for: asset) }
+        .accessibilityLabel(localize("desk.action.preview"))
+        .accessibilityIdentifier("capture.studio.recordingPreview")
+    }
+
+    private func openRecordingPreview(_ asset: WeaveAsset) {
+        guard !deskStore.mistEnabled else { return }
+        Task { @MainActor in
+            _ = await deskStore.previewWithQuickLook(asset)
+        }
+    }
+
+    private var transformTaskKey: CaptureTransformTaskKey {
+        let activeProject = (loadedProject?.assetID == selectedCapture?.id) ? loadedProject : nil
+        return CaptureTransformTaskKey(
+            assetID: activeProject?.assetID,
+            imageID: activeProject.map { ObjectIdentifier($0.originalImage) },
+            transform: workingDocument.transform
+        )
+    }
+
+    private func canvasContentToken(for project: CaptureLoadedProject, framedImage: CGImage?) -> AssetViewportContentToken {
+        if let framedImage {
+            return AssetViewportContentToken(ObjectIdentifier(framedImage))
+        }
+        return AssetViewportContentToken(CaptureCanvasContentState(
+            assetID: project.assetID,
+            baseImageID: ObjectIdentifier(project.originalImage),
+            transformedImageID: transformedCanvasImage.map(ObjectIdentifier.init),
+            document: workingDocument,
+            activeTool: activeTool,
+            selectedAnnotationID: selectedAnnotationID,
+            activeColorHex: activeColorHex,
+            activeLineWidthScale: activeLineWidthScale,
+            activeArrowStyle: activeArrowStyle,
+            activeFillStyle: activeFillStyle,
+            activeHandDrawn: activeHandDrawn,
+            activeRedactBrushShape: activeRedactBrushShape,
+            textAnnotationInput: textAnnotationInput,
+            foldCutAxis: foldCutAxis,
+            cropSession: cropSession,
+            precisionMode: precisionMode,
+            activeRulerMeasurement: activeRulerMeasurement
+        ))
+    }
+
+    private func captureViewport<Content: View>(
+        image: CGImage,
+        contentToken: AssetViewportContentToken? = nil,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        AssetImageViewport(
+            image: image,
+            textSelectionEnabled: false,
+            fitRequest: fitRequest,
+            zoomRequest: zoomRequest,
+            contentToken: contentToken,
+            onMagnificationChanged: { scale in
+                zoomModel.percent = Int((scale * 100).rounded())
+            },
+            zoomRelativeToFit: true,
+            showsMounting: false,
+            showsScrollers: false,
+            onCopyText: { _ in },
+            editingContent: content
+        )
+        .accessibilityIdentifier("capture.studio.viewport")
+    }
+
+    private func annotationCanvas(for project: CaptureLoadedProject) -> some View {
+        CaptureVectorAnnotationCanvas(
+            baseImage: project.originalImage,
+            pretransformedBaseImage: transformedCanvasImage,
+            document: $workingDocument,
+            activeTool: $activeTool,
+            selectedItemID: $selectedAnnotationID,
+            activeColorHex: activeColorHex,
+            activeLineWidthScale: activeLineWidthScale,
+            activeArrowStyle: activeArrowStyle,
+            activeFillStyle: activeFillStyle,
+            activeHandDrawn: activeHandDrawn,
+            redactBrushShape: activeRedactBrushShape,
+            defaultText: textAnnotationInput,
+            zoomScale: 1,
+            usesImageSizedViewport: true,
+            foldCutAxis: foldCutAxis,
+            isCropping: cropSession.isActive,
+            cropDraftRect: $cropSession.draftRect,
+            onInspectNormalizedPoint: precisionMode != nil
+                ? { point in handlePrecisionInspect(at: point, baseImage: project.originalImage) }
+                : nil,
+            isEyedropperActive: precisionMode == .eyedropper,
+            activeRulerMeasurement: activeRulerMeasurement,
+            onAdjustBrushScale: { delta in
+                activeLineWidthScale = min(3.0, max(0.5, activeLineWidthScale + delta))
+            },
+            localize: localize
+        )
+    }
+
+    private func requestCanvasZoom(_ percent: Int) {
+        if percent == 100 {
+            resetCanvasZoom()
+        } else {
+            zoomRequest = AssetImageZoomRequest(scale: CGFloat(percent) / 100, revision: (zoomRequest?.revision ?? 0) + 1)
+        }
+    }
+
+    private func resetCanvasZoom() {
+        zoomRequest = nil
+        fitRequest += 1
+        zoomModel.percent = 100
+    }
+
+    private var framedPreview: CaptureFramedPreview? {
+        guard previewFramedOutput, !deskStore.mistEnabled,
+              workingDocument.galleryFrame?.isEnabled == true,
+              let project = loadedProject, project.assetID == selectedCapture?.id else { return nil }
+        return CaptureFramedPreview(image: project.originalImage, document: workingDocument)
     }
 
     // MARK: - Trailing Inspector (`26.4%`)
@@ -1108,6 +1365,9 @@ public struct CaptureHubView: View {
                         )
                         let dimensionLabel: String = {
                             if mist { return MistShieldMask.fixedPlaceholder }
+                            if isRecording(asset), case .managedBlob(_, let ext) = asset.payloadLocation {
+                                return ext.uppercased()
+                            }
                             if let project = loadedProject, project.assetID == asset.id {
                                 return "\(project.originalImage.width) × \(project.originalImage.height) · \(project.currentFormat.displayName)"
                             }
@@ -1145,7 +1405,7 @@ public struct CaptureHubView: View {
                             )
                         }
 
-                        if !mist && !workingDocument.isEmpty {
+                        if !mist && !isRecording(asset) && !workingDocument.isEmpty {
                             HStack(spacing: 6) {
                                 JadeTagPill(
                                     title: String(format: localize("capture.studio.layerCount"), workingDocument.items.count),
@@ -1206,22 +1466,24 @@ public struct CaptureHubView: View {
                         collectCaptureToDesk(asset)
                     }
 
-                    JadeCaptionAction(
-                        icon: .pinOnScreen,
-                        title: localize("capture.action.pin"),
-                        height: 42,
-                        showsTitle: false
-                    ) {
-                        commitThenRun(for: asset) { updated in onPinAsset(updated) }
-                    }
+                    if !isRecording(asset) {
+                        JadeCaptionAction(
+                            icon: .pinOnScreen,
+                            title: localize("capture.action.pin"),
+                            height: 42,
+                            showsTitle: false
+                        ) {
+                            commitThenRun(for: asset) { updated in onPinAsset(updated) }
+                        }
 
-                    JadeCaptionAction(
-                        icon: .ocr,
-                        title: localize("capture.action.ocr"),
-                        height: 42,
-                        showsTitle: false
-                    ) {
-                        commitThenRun(for: asset) { updated in onExtractText(updated) }
+                        JadeCaptionAction(
+                            icon: .ocr,
+                            title: localize("capture.action.ocr"),
+                            height: 42,
+                            showsTitle: false
+                        ) {
+                            commitThenRun(for: asset) { updated in onExtractText(updated) }
+                        }
                     }
 
                     if let onSendToFlow {
@@ -1629,14 +1891,20 @@ public struct CaptureHubView: View {
         JadeMenuEntry.item(localize("capture.action.collect"), icon: .saveToDesk) {
             collectCaptureToDesk(asset)
         }
-        JadeMenuEntry.item(localize("capture.action.save"), icon: .export) {
-            exportCurrentCapture(for: asset)
-        }
-        JadeMenuEntry.item(localize("capture.action.pin"), icon: .pinOnScreen) {
-            commitThenRun(for: asset) { onPinAsset($0) }
-        }
-        JadeMenuEntry.item(localize("capture.action.ocr"), icon: .ocr) {
-            commitThenRun(for: asset) { onExtractText($0) }
+        if isRecording(asset) {
+            JadeMenuEntry.item(localize("desk.action.preview"), icon: .play) {
+                openRecordingPreview(asset)
+            }
+        } else {
+            JadeMenuEntry.item(localize("capture.action.save"), icon: .export) {
+                exportCurrentCapture(for: asset)
+            }
+            JadeMenuEntry.item(localize("capture.action.pin"), icon: .pinOnScreen) {
+                commitThenRun(for: asset) { onPinAsset($0) }
+            }
+            JadeMenuEntry.item(localize("capture.action.ocr"), icon: .ocr) {
+                commitThenRun(for: asset) { onExtractText($0) }
+            }
         }
         if let onSendToFlow {
             let matchingFlows = deskStore.mistEnabled ? [] : (matchingFlowsForAsset?(asset) ?? [])
@@ -1688,7 +1956,8 @@ public struct CaptureHubView: View {
         selectedAnnotationID = nil
         cropSession.cancel()
         textAnnotationInput = ""
-        guard let onLoadProject else {
+        isLoadingProject = false
+        guard !isRecording(asset), let onLoadProject else {
             loadedProject = nil
             workingDocument = CaptureAnnotationDocument()
             savedDocument = CaptureAnnotationDocument()
@@ -2287,23 +2556,7 @@ public struct CaptureHubView: View {
         }
     }
 
-    private func swatchMaterial(for hex: UInt32) -> JadeMaterial {
-        switch hex {
-        case 0x67D0B1: .imperialEmerald
-        case 0xD94F3D: .cinnabarRed
-        case 0xE6A23C: .amberHoney
-        default: .muttonFatWhite
-        }
-    }
 
-    private func swatchLabel(for hex: UInt32) -> String {
-        switch hex {
-        case 0x67D0B1: localize("gallery.asset.color.jade")
-        case 0xD94F3D: localize("gallery.asset.color.red")
-        case 0xE6A23C: localize("gallery.asset.color.amber")
-        default: localize("gallery.asset.color.white")
-        }
-    }
 }
 
 private struct CaptureHistoryRailTile: View {
@@ -2329,6 +2582,7 @@ private struct CaptureHistoryRailTile: View {
                                 Image(nsImage: thumb)
                                     .resizable()
                                     .scaledToFill()
+                                    .allowsHitTesting(false)
                             }
                     } else {
                         ZStack {
@@ -2344,6 +2598,7 @@ private struct CaptureHistoryRailTile: View {
                     if isSelected {
                         JadeCheckBadge(selected: true, size: 19)
                             .padding(5)
+                            .allowsHitTesting(false)
                             .transition(JadeMotion.scaleRevealTransition(reduceMotion: reduceMotion, scale: 0.72))
                     }
                 }
@@ -2353,6 +2608,7 @@ private struct CaptureHistoryRailTile: View {
                             isSelected ? JadePalette.gemMid.opacity(0.85) : .white.opacity(0.65),
                             lineWidth: isSelected ? 1.5 : 0.8
                         )
+                        .allowsHitTesting(false)
                 }
 
                 HStack(spacing: 4) {
@@ -2382,8 +2638,10 @@ private struct CaptureHistoryRailTile: View {
                 if isHovered && !isSelected {
                     RoundedRectangle(cornerRadius: 13, style: .continuous)
                         .strokeBorder(JadePalette.gemMid.opacity(0.45), lineWidth: 1.1)
+                        .allowsHitTesting(false)
                 }
             }
+            .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
             .scaleEffect(isHovered && !reduceMotion ? 1.015 : 1.0)
         }
         .buttonStyle(JadePressableStyle(scale: 0.98))

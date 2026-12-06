@@ -5,6 +5,20 @@ import UniformTypeIdentifiers
 // MARK: - Unified Plugin Ecosystem Coordination (`ADR-016`, `ADR-022`)
 
 extension ApplicationController {
+    /// Canonical single source of truth for all 8 built-in WeavePivot plugins.
+    static let builtInPluginIDs: [String] = [
+        DeskPlugin.pluginID,
+        ClipboardPlugin.pluginID,
+        CapturePlugin.pluginID,
+        FlowPlugin.pluginID,
+        ArchiveConvertPlugin.pluginID,
+        QuickNotePlugin.pluginID,
+        CalendarPlugin.pluginID,
+        MediaControlPlugin.pluginID
+    ]
+
+    static let builtInOptionalPluginIDs: [String] = builtInPluginIDs.filter { $0 != DeskPlugin.pluginID }
+
     /// Resolves a localization key using the plugin's isolated `PluginLocalizer` table first, falling back to host strings.
     func localizedPluginText(_ key: String, pluginID: String? = nil) -> String {
         let langCode: String = switch state.language {
@@ -219,16 +233,7 @@ extension ApplicationController {
             })
         }
         let pluginCmds = await pluginRegistry.activeQuickCommandsWithOwner()
-        let builtInIDs: Set<String> = [
-            DeskPlugin.pluginID,
-            ClipboardPlugin.pluginID,
-            CapturePlugin.pluginID,
-            FlowPlugin.pluginID,
-            ArchiveConvertPlugin.pluginID,
-            QuickNotePlugin.pluginID,
-            CalendarPlugin.pluginID,
-            MediaControlPlugin.pluginID
-        ]
+        let builtInIDs = Set(Self.builtInPluginIDs)
         for (pid, cmd) in pluginCmds where !builtInIDs.contains(pid) {
             items.append(
                 IslandSearchItem(

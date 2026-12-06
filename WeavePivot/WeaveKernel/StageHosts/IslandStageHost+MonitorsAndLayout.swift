@@ -18,7 +18,9 @@ extension IslandStageHost {
             dormantClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
                 MainActor.assumeIsolated {
                     guard let self, self.liveMonitoringEnabled else { return }
-                    self.dragDetector.noteMouseDown(pasteboardChangeCount: self.dragPasteboard.changeCount)
+                    let dragCount = self.dragPasteboard.changeCount
+                    self.dragDetector.noteMouseDown(pasteboardChangeCount: dragCount)
+                    self.pointerSampler.notePrimaryMouseDown(dragPasteboardChangeCount: dragCount)
                     guard self.isDormantOrAwakeClickEligible,
                           !JadeMenuPresenter.shared.isVisible,
                           !JadePopoverPresenter.shared.isVisible,
@@ -44,7 +46,9 @@ extension IslandStageHost {
             // WeavePivot's own regular windows (`ShellWindow`) below the menu bar.
             dormantLocalClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
                 guard let self, self.liveMonitoringEnabled else { return event }
-                self.dragDetector.noteMouseDown(pasteboardChangeCount: self.dragPasteboard.changeCount)
+                let dragCount = self.dragPasteboard.changeCount
+                self.dragDetector.noteMouseDown(pasteboardChangeCount: dragCount)
+                self.pointerSampler.notePrimaryMouseDown(dragPasteboardChangeCount: dragCount)
                 guard event.window !== self.panel,
                       self.isDormantOrAwakeClickEligible,
                       !JadeMenuPresenter.shared.isVisible,
@@ -69,29 +73,63 @@ extension IslandStageHost {
                 return event
             }
         }
-        if dormantScrollMonitor == nil {
-            // Zero-TCC fallback scroll observer for dormant notch / bottom-rim / detached-capsule two-finger
-            // pull-down when WindowServer delivers `.scrollWheel` outside `IslandPanel` (for example, when the
-            // user parks the visible cursor tip on the notch bottom rim after hover-revealing Golden Weft, or
-            // before WindowServer commits `ignoresMouseEvents = false`). Never sees events delivered to our own
-            // `IslandPanel` or `WeaveWeftPanel`.
-            dormantScrollMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
-                MainActor.assumeIsolated {
-                    _ = self?.handleFallbackDormantScroll(event)
+        syncDormantScrollMonitors()
+    }
+
+    var shouldMonitorDormantScroll: Bool {
+        guard liveMonitoringEnabled else { return false }
+        if isVerticalGestureActive { return true }
+        let isCollapsed = context.state == .dormant || context.state == .awake
+        guard isCollapsed else { return false }
+        if context.pointerInside || isWeftVisible { return true }
+        guard let pointer = latestPointerLocation else { return false }
+        let nearTopEdge = (layout.screenFrame.maxY - pointer.y) <= 100
+        return nearTopEdge || layout.containsDormantVerticalPullPoint(
+            pointer,
+            currentlyInsideHover: context.pointerInside,
+            isWeftVisible: isWeftVisible
+        )
+    }
+
+    func syncDormantScrollMonitors() {
+        if shouldMonitorDormantScroll {
+            if dormantScrollMonitor == nil {
+                // Zero-TCC fallback scroll observer for dormant notch / bottom-rim / detached-capsule two-finger
+                // pull-down when WindowServer delivers `.scrollWheel` outside `IslandPanel` (for example, when the
+                // user parks the visible cursor tip on the notch bottom rim after hover-revealing Golden Weft, or
+                // before WindowServer commits `ignoresMouseEvents = false`). Never sees events delivered to our own
+                // `IslandPanel` or `WeaveWeftPanel`.
+                dormantScrollMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
+                    MainActor.assumeIsolated {
+                        _ = self?.handleFallbackDormantScroll(event)
+                    }
                 }
             }
+            if dormantLocalScrollMonitor == nil {
+                // Complementary local observer when WeavePivot is active and a dormant notch pull lands on the menu
+                // bar (`event.window == nil`) or top edge outside `IslandPanel`. Never intercepts `WeaveWeftPanel`
+                // card scrolling or `IslandPanel` itself (handled directly in `IslandPanel.sendEvent`).
+                dormantLocalScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
+                    guard let self else { return event }
+                    guard event.window !== self.panel, !(event.window is WeaveWeftPanel) else {
+                        return event
+                    }
+                    return self.handleFallbackDormantScroll(event) ? nil : event
+                }
+            }
+        } else {
+            removeDormantScrollMonitors()
         }
-        if dormantLocalScrollMonitor == nil {
-            // Complementary local observer when WeavePivot is active and a dormant notch pull lands on the menu
-            // bar (`event.window == nil`) or top edge outside `IslandPanel`. Never intercepts `WeaveWeftPanel`
-            // card scrolling or `IslandPanel` itself (handled directly in `IslandPanel.sendEvent`).
-            dormantLocalScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
-                guard let self else { return event }
-                guard event.window !== self.panel, !(event.window is WeaveWeftPanel) else {
-                    return event
-                }
-                return self.handleFallbackDormantScroll(event) ? nil : event
-            }
+    }
+
+    private func removeDormantScrollMonitors() {
+        if let dormantScrollMonitor {
+            NSEvent.removeMonitor(dormantScrollMonitor)
+            self.dormantScrollMonitor = nil
+        }
+        if let dormantLocalScrollMonitor {
+            NSEvent.removeMonitor(dormantLocalScrollMonitor)
+            self.dormantLocalScrollMonitor = nil
         }
     }
 
@@ -146,14 +184,7 @@ extension IslandStageHost {
             NSEvent.removeMonitor(dormantLocalClickMonitor)
             self.dormantLocalClickMonitor = nil
         }
-        if let dormantScrollMonitor {
-            NSEvent.removeMonitor(dormantScrollMonitor)
-            self.dormantScrollMonitor = nil
-        }
-        if let dormantLocalScrollMonitor {
-            NSEvent.removeMonitor(dormantLocalScrollMonitor)
-            self.dormantLocalScrollMonitor = nil
-        }
+        removeDormantScrollMonitors()
     }
 
     func installClickOutsideMonitorIfNeeded() {

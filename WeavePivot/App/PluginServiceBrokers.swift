@@ -351,8 +351,7 @@ private final class LivePluginPasteboardBroker: @unchecked Sendable, PluginPaste
         }
         return await MainActor.run {
             guard let controller = self.controller else { return false }
-            controller.writeSuppressedImageToPasteboard(pngData: pngData, cgImage: cgImage, currentHostOnly: currentHostOnly)
-            return true
+            return controller.writeSuppressedImageToPasteboard(pngData: pngData, cgImage: cgImage, currentHostOnly: currentHostOnly)
         }
     }
 }

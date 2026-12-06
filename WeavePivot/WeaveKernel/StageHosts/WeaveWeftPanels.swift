@@ -2,6 +2,7 @@ import AppKit
 import Observation
 import QuickLookUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Offscreen 1×1 invisible non-activating panel used as a key-window sink so visible non-activating
 /// panels (`WeaveWeftPanel` / `IslandPanel`) can cleanly relinquish `NSApp.keyWindow` without ever
@@ -45,8 +46,8 @@ final class NonActivatingKeyReleaseSink {
         guard !isReleasing, panel.isKeyWindow else { return }
         isReleasing = true
         defer { isReleasing = false }
-        if NSApp.isActive,
-           let mainWindow = NSApp.mainWindow,
+        if NSApp?.isActive == true,
+           let mainWindow = NSApp?.mainWindow,
            mainWindow !== panel,
            mainWindow.isVisible,
            mainWindow.isOnActiveSpace,
@@ -113,6 +114,7 @@ final class WeaveWeftPanel: NSPanel {
                 return
             }
         }
+        (contentView as? WeaveWeftDropHostView)?.trackOutboundDrag(event)
         super.sendEvent(event)
     }
 
@@ -190,10 +192,22 @@ final class WeaveWeftFirstMouseHostingView<Content: View>: NSHostingView<Content
 
 /// Drop-accepting root NSView hosting `WeaveWeftView` so Finder files can be dropped onto the Golden Weft (`CLP-15`).
 @MainActor
-final class WeaveWeftDropHostView: NSView {
+final class WeaveWeftDropHostView: NSView, NSDraggingSource {
+    struct OutboundDrag {
+        let assets: [WeaveAsset]
+        let thumbnail: NSImage?
+    }
+
     private let hostingView: WeaveWeftFirstMouseHostingView<AnyView>
     var onFilesDropped: (([URL]) -> Void)?
     var onDragHoverChanged: ((Bool) -> Void)?
+    var outboundDragAt: ((CGPoint) -> OutboundDrag?)?
+    var prepareDragItems: (([WeaveAsset]) async -> [NSPasteboardItem])?
+    var onOutboundDragChanged: ((Bool) -> Void)?
+    private var dragPress: (location: CGPoint, drag: OutboundDrag)?
+    private var lastDraggedEvent: NSEvent?
+    private var dragPreparation: Task<Void, Never>?
+    private(set) var hasActiveDragSession = false
 
     init(rootView: AnyView) {
         self.hostingView = WeaveWeftFirstMouseHostingView(rootView: rootView)
@@ -215,8 +229,120 @@ final class WeaveWeftDropHostView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+    required init?(coder: NSCoder) { nil }
+
+    isolated deinit {
+        dragPreparation?.cancel()
+        dragPreparation = nil
+        dragPress = nil
+        lastDraggedEvent = nil
+        hasActiveDragSession = false
+        onFilesDropped = nil
+        onDragHoverChanged = nil
+        outboundDragAt = nil
+        prepareDragItems = nil
+        onOutboundDragChanged = nil
+    }
+
+    func trackOutboundDrag(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            guard !hasActiveDragSession else { return }
+            cancelDragPreparation()
+            guard !event.modifierFlags.contains(.control),
+                  let drag = outboundDragAt?(event.locationInWindow) else { return }
+            dragPress = (event.locationInWindow, drag)
+        case .leftMouseDragged:
+            guard !hasActiveDragSession else { return }
+            if dragPreparation != nil {
+                lastDraggedEvent = event
+                return
+            }
+            guard let press = dragPress,
+                  let prepareDragItems else { return }
+            let point = event.locationInWindow
+            guard hypot(point.x - press.location.x, point.y - press.location.y) >= 12 else { return }
+            dragPress = nil
+            lastDraggedEvent = event
+            dragPreparation = Task { [weak self] in
+                let items = await prepareDragItems(press.drag.assets)
+                guard !Task.isCancelled else { return }
+                self?.startOutboundDrag(items, drag: press.drag)
+            }
+            onOutboundDragChanged?(true)
+        case .leftMouseUp:
+            cancelDragPreparation()
+        default:
+            break
+        }
+    }
+
+    @discardableResult
+    func cancelDragPreparation() -> Bool {
+        dragPress = nil
+        lastDraggedEvent = nil
+        guard let dragPreparation else { return false }
+        dragPreparation.cancel()
+        self.dragPreparation = nil
+        onOutboundDragChanged?(false)
+        return true
+    }
+
+    private func startOutboundDrag(_ pasteboardItems: [NSPasteboardItem], drag: OutboundDrag) {
+        let event = lastDraggedEvent
+        lastDraggedEvent = nil
+        dragPreparation = nil
+        guard let event, let window, window.isVisible, (NSEvent.pressedMouseButtons & 1) != 0,
+              !pasteboardItems.isEmpty else {
+            onOutboundDragChanged?(false)
+            return
+        }
+
+        let pointer = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        let frame = NSRect(x: pointer.x - 24, y: pointer.y - 24, width: 48, height: 48)
+        let items = pasteboardItems.enumerated().map { index, pasteboardItem in
+            let dragItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
+            let type = pasteboardItem.types.lazy.compactMap { UTType($0.rawValue) }.first {
+                $0.conforms(to: .image)
+            }
+            let fileType = pasteboardItem.string(forType: .fileURL).flatMap(URL.init(string:)).flatMap {
+                UTType(filenameExtension: $0.pathExtension)
+            }
+            let image = (index == 0 ? drag.thumbnail : nil)
+                ?? NSWorkspace.shared.icon(for: fileType ?? type ?? .item)
+            dragItem.setDraggingFrame(frame, contents: image)
+            return dragItem
+        }
+
+        hasActiveDragSession = true
+        let session = beginDraggingSession(with: items, event: event, source: self)
+        session.draggingFormation = .stack
+    }
+
+    nonisolated func draggingSession(
+        _ session: NSDraggingSession,
+        sourceOperationMaskFor context: NSDraggingContext
+    ) -> NSDragOperation {
+        .copy
+    }
+
+    nonisolated func draggingSession(
+        _ session: NSDraggingSession,
+        endedAt screenPoint: NSPoint,
+        operation: NSDragOperation
+    ) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                self.hasActiveDragSession = false
+                self.onOutboundDragChanged?(false)
+            }
+        } else {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.hasActiveDragSession = false
+                self.onOutboundDragChanged?(false)
+            }
+        }
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
@@ -260,6 +386,43 @@ final class WeaveWeftDropHostView: NSView {
         }
         onFilesDropped?(urls)
         return true
+    }
+}
+
+@MainActor
+final class WeaveWeftSharingSession: NSObject, NSSharingServicePickerDelegate {
+    private let picker: NSSharingServicePicker
+    private let onDismiss: (WeaveWeftSharingSession) -> Void
+
+    init(items: [Any], onDismiss: @escaping (WeaveWeftSharingSession) -> Void) {
+        self.picker = NSSharingServicePicker(items: items)
+        self.onDismiss = onDismiss
+        super.init()
+        picker.delegate = self
+    }
+
+    isolated deinit {
+        picker.delegate = nil
+        picker.close()
+    }
+
+    func show(relativeTo anchor: NSRect, of view: NSView) {
+        picker.show(relativeTo: anchor, of: view, preferredEdge: .minY)
+    }
+
+    func close() {
+        picker.delegate = nil
+        picker.close()
+    }
+
+    nonisolated func sharingServicePicker(
+        _ sharingServicePicker: NSSharingServicePicker,
+        didChoose service: NSSharingService?
+    ) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.onDismiss(self)
+        }
     }
 }
 
@@ -338,15 +501,13 @@ struct WeaveWeftZoomPreviewView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .jadeSurface(.inset, radius: 9)
 
-                            Text(URL(fileURLWithPath: path).lastPathComponent)
-                                .font(JadeTypography.micro)
-                                .foregroundStyle(JadePalette.secondaryInk)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                            JadeAssetTitlePlaque(title: URL(fileURLWithPath: path).lastPathComponent, size: .compact)
                         }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            } else if case .bambooCodeSlip = WeftArtifactClassifier.classify(asset) {
+                JadeInspectorArtifactPreviewCard(asset: asset, height: 296, thumbnail: thumbnail, isMasked: false)
             } else if let thumbnail {
                 ZStack {
                     Image(nsImage: thumbnail)
@@ -361,10 +522,14 @@ struct WeaveWeftZoomPreviewView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .jadeSurface(.inset, radius: 12)
             } else {
-                Text(asset.preferredDisplayTitle)
-                    .font(JadeTypography.cardTitleProminent)
-                    .foregroundStyle(JadePalette.ink)
-                    .lineLimit(1)
+                if asset.kind == .text {
+                    Text(asset.preferredDisplayTitle)
+                        .font(JadeTypography.cardTitleProminent)
+                        .foregroundStyle(JadePalette.ink)
+                        .lineLimit(1)
+                } else {
+                    JadeAssetTitlePlaque(title: asset.preferredDisplayTitle, size: .standard, maxWidth: 300)
+                }
                 ScrollView {
                     Text(asset.readableText ?? asset.defaultSearchableText)
                         .font(JadeTypography.code)

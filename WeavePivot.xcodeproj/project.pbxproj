@@ -6,6 +6,16 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		ACE300000000000000000005 /* SourceSyntaxHighlighter.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = ACE100000000000000000005 /* SourceSyntaxHighlighter.swift */; };
+		ACE200000000000000000005 /* SourceSyntaxHighlighter.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACE100000000000000000005 /* SourceSyntaxHighlighter.swift */; };
+		ACE300000000000000000004 /* AssetBundlePreview.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = ACE100000000000000000004 /* AssetBundlePreview.swift */; };
+		ACE200000000000000000004 /* AssetBundlePreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACE100000000000000000004 /* AssetBundlePreview.swift */; };
+		ACE300000000000000000003 /* AssetImageViewport.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = ACE100000000000000000003 /* AssetImageViewport.swift */; };
+		ACE300000000000000000002 /* AssetImageEditorView.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = ACE100000000000000000002 /* AssetImageEditorView.swift */; };
+		ACE300000000000000000001 /* AssetWindowController.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = ACE100000000000000000001 /* AssetWindowController.swift */; };
+		ACE200000000000000000003 /* AssetImageViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACE100000000000000000003 /* AssetImageViewport.swift */; };
+		ACE200000000000000000002 /* AssetImageEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACE100000000000000000002 /* AssetImageEditorView.swift */; };
+		ACE200000000000000000001 /* AssetWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACE100000000000000000001 /* AssetWindowController.swift */; };
 		B00000000000000000000001 /* WeavePivotApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000001 /* WeavePivotApp.swift */; };
 		B00000000000000000000002 /* ApplicationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000002 /* ApplicationController.swift */; };
 		B40000000000000000000003 /* ApplicationController+PluginWiring.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000000000000000000003 /* ApplicationController+PluginWiring.swift */; };
@@ -499,6 +509,11 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		ACE100000000000000000005 /* SourceSyntaxHighlighter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceSyntaxHighlighter.swift; sourceTree = "<group>"; };
+		ACE100000000000000000004 /* AssetBundlePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssetBundlePreview.swift; sourceTree = "<group>"; };
+		ACE100000000000000000003 /* AssetImageViewport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssetImageViewport.swift; sourceTree = "<group>"; };
+		ACE100000000000000000002 /* AssetImageEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssetImageEditorView.swift; sourceTree = "<group>"; };
+		ACE100000000000000000001 /* AssetWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssetWindowController.swift; sourceTree = "<group>"; };
 		F00000000000000000000001 /* WeavePivotApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeavePivotApp.swift; sourceTree = "<group>"; };
 		F00000000000000000000002 /* ApplicationController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplicationController.swift; sourceTree = "<group>"; };
 		F40000000000000000000003 /* ApplicationController+PluginWiring.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ApplicationController+PluginWiring.swift"; sourceTree = "<group>"; };
@@ -799,6 +814,10 @@
 				F0900000000000000000000E /* ApplicationController+PluginEcosystem.swift */,
 				F0900000000000000000000F /* WeaveAppIntents.swift */,
 				F00000000000000000000003 /* ShellWindowController.swift */,
+				ACE100000000000000000002 /* AssetImageEditorView.swift */,
+				ACE100000000000000000001 /* AssetWindowController.swift */,
+				ACE100000000000000000005 /* SourceSyntaxHighlighter.swift */,
+				ACE100000000000000000004 /* AssetBundlePreview.swift */,
 				F00000000000000000000004 /* ShellMenuController.swift */,
 				F00000000000000000000005 /* ShellViews.swift */,
 				A02200000000000000000000 /* Settings */,
@@ -840,7 +859,7 @@
 		A02700000000000000000001 /* WeaveJSCWorker */ = {isa = PBXGroup; children = (F02700000000000000000002 /* WorkerExecutable.swift */, F02700000000000000000003 /* main.swift */, F02800000000000000000005 /* WeaveJSCWorker.entitlements */); path = WeaveJSCWorker; sourceTree = "<group>"; };
 		A0000000000000000000000E /* Security */ = {isa = PBXGroup; children = (F00000000000000000000018 /* CapabilityGate.swift */, F00000000000000000000048 /* SecurityGuards.swift */, F00000000000000000000061 /* DiagnosticReportBuilder.swift */, F02900000000000000000002 /* PluginCatalogVerifier.swift */); path = Security; sourceTree = "<group>"; };
 		A0000000000000000000000F /* Shortcuts */ = {isa = PBXGroup; children = (F0000000000000000000001B /* GlobalShortcutManager.swift */, F0000000000000000000001C /* CarbonGlobalShortcutRegistrar.swift */); path = Shortcuts; sourceTree = "<group>"; };
-		A00000000000000000000043 /* StageHosts */ = {isa = PBXGroup; children = (F00000000000000000000028 /* IslandGeometry.swift */, F00000000000000000000029 /* IslandStateMachine.swift */, F0000000000000000000002A /* IslandDragMagnet.swift */, F0000000000000000000002B /* IslandSignatureModels.swift */, F0000000000000000000002C /* IslandWingArbitrator.swift */, F00000000000000000000032 /* IslandPanel.swift */, F00000000000000000000033 /* ReturnFlightOverlay.swift */, F00000000000000000000034 /* IslandStageView.swift */, F0A000000000000000000001 /* IslandMotionTransientState.swift */, F0A000000000000000000002 /* IslandCompartmentViews.swift */, F00000000000000000000035 /* IslandStageHost.swift */, F4000000000000000000000C /* IslandStageHost+MonitorsAndLayout.swift */, F4000000000000000000000B /* IslandStageHost+SearchAndPhysics.swift */, F4000000000000000000000A /* IslandStageHost+EventPipeline.swift */, F40000000000000000000009 /* IslandStageHost+WidgetsAndShelf.swift */, F40000000000000000000008 /* IslandStageHost+PreviewAndAmbient.swift */, F00000000000000000000050 /* FloatingPouchHost.swift */, F00000000000000000000071 /* WeaveWeftModels.swift */, F00000000000000000000072 /* WeaveWeftHost.swift */, F4000000000000000000000F /* WeaveWeftHost+CardActions.swift */, F4000000000000000000000E /* WeaveWeftHost+PointerAndMonitors.swift */, F4000000000000000000000D /* WeaveWeftPanels.swift */, F00000000000000000000073 /* WeaveWeftView.swift */, F000000000000000000000F1 /* WeaveWeftArtifactViews.swift */, F40000000000000000000013 /* WeaveWeftInspectorSecondaryCards.swift */, F40000000000000000000012 /* WeaveWeftInspectorArtifactViews.swift */, F40000000000000000000011 /* WeaveWeftArtifactSecondaryCards.swift */, F40000000000000000000010 /* WeaveWeftArtifactShapes.swift */, F0C100000000000000000002 /* ClipboardQuickMenuHost.swift */, F0900000000000000000000B /* ExtensionKitStagePresenter.swift */); path = StageHosts; sourceTree = "<group>"; };
+		A00000000000000000000043 /* StageHosts */ = {isa = PBXGroup; children = (F00000000000000000000028 /* IslandGeometry.swift */, F00000000000000000000029 /* IslandStateMachine.swift */, F0000000000000000000002A /* IslandDragMagnet.swift */, F0000000000000000000002B /* IslandSignatureModels.swift */, F0000000000000000000002C /* IslandWingArbitrator.swift */, F00000000000000000000032 /* IslandPanel.swift */, F00000000000000000000033 /* ReturnFlightOverlay.swift */, F00000000000000000000034 /* IslandStageView.swift */, F0A000000000000000000001 /* IslandMotionTransientState.swift */, F0A000000000000000000002 /* IslandCompartmentViews.swift */, F00000000000000000000035 /* IslandStageHost.swift */, F4000000000000000000000C /* IslandStageHost+MonitorsAndLayout.swift */, F4000000000000000000000B /* IslandStageHost+SearchAndPhysics.swift */, F4000000000000000000000A /* IslandStageHost+EventPipeline.swift */, F40000000000000000000009 /* IslandStageHost+WidgetsAndShelf.swift */, F40000000000000000000008 /* IslandStageHost+PreviewAndAmbient.swift */, F00000000000000000000050 /* FloatingPouchHost.swift */, F00000000000000000000071 /* WeaveWeftModels.swift */, F00000000000000000000072 /* WeaveWeftHost.swift */, F4000000000000000000000F /* WeaveWeftHost+CardActions.swift */, F4000000000000000000000E /* WeaveWeftHost+PointerAndMonitors.swift */, F4000000000000000000000D /* WeaveWeftPanels.swift */, ACE100000000000000000003 /* AssetImageViewport.swift */, F00000000000000000000073 /* WeaveWeftView.swift */, F000000000000000000000F1 /* WeaveWeftArtifactViews.swift */, F40000000000000000000013 /* WeaveWeftInspectorSecondaryCards.swift */, F40000000000000000000012 /* WeaveWeftInspectorArtifactViews.swift */, F40000000000000000000011 /* WeaveWeftArtifactSecondaryCards.swift */, F40000000000000000000010 /* WeaveWeftArtifactShapes.swift */, F0C100000000000000000002 /* ClipboardQuickMenuHost.swift */, F0900000000000000000000B /* ExtensionKitStagePresenter.swift */); path = StageHosts; sourceTree = "<group>"; };
 		A00000000000000000000044 /* Storage */ = {isa = PBXGroup; children = (F00000000000000000000037 /* ManagedBlobStore.swift */, F00000000000000000000038 /* SQLiteAssetRepository.swift */, F00000000000000000000047 /* SettingsStore.swift */, F0900000000000000000000A /* PluginDataStore.swift */, F02800000000000000000002 /* PluginSecretStore.swift */, F03000000000000000000002 /* ExternalAssetHelpers.swift */, F03000000000000000000003 /* POSIXAtomicFileStore.swift */); path = Storage; sourceTree = "<group>"; };
 		A00000000000000000000047 /* FlowEngine */ = {isa = PBXGroup; children = (F0000000000000000000003E /* TaskEngine.swift */, F00000000000000000000056 /* FlowPresetRunner.swift */, F0000000000000000000005C /* WorkflowModels.swift */, F0000000000000000000005D /* WorkflowOrchestrator.swift */, F0000000000000000000005E /* FlowRuleSuggestor.swift */); path = FlowEngine; sourceTree = "<group>"; };
 		A00000000000000000000045 /* Plugins */ = {isa = PBXGroup; children = (A00000000000000000000046 /* ClipboardPlugin */, A00000000000000000000048 /* CapturePlugin */, A00000000000000000000049 /* DeskPlugin */, A0000000000000000000004A /* FlowPlugin */, A0000000000000000000004B /* ArchiveConvertPlugin */, A02600000000000000000001 /* QuickNotePlugin */, A02600000000000000000002 /* CalendarPlugin */, A02600000000000000000003 /* MediaControlPlugin */); path = Plugins; sourceTree = "<group>"; };
@@ -959,6 +978,11 @@
 				B0900000000000000000000E /* ApplicationController+PluginEcosystem.swift in Sources */,
 				B0900000000000000000000F /* WeaveAppIntents.swift in Sources */,
 				B00000000000000000000003 /* ShellWindowController.swift in Sources */,
+				ACE200000000000000000003 /* AssetImageViewport.swift in Sources */,
+				ACE200000000000000000002 /* AssetImageEditorView.swift in Sources */,
+				ACE200000000000000000001 /* AssetWindowController.swift in Sources */,
+				ACE200000000000000000005 /* SourceSyntaxHighlighter.swift in Sources */,
+				ACE200000000000000000004 /* AssetBundlePreview.swift in Sources */,
 				B00000000000000000000004 /* ShellMenuController.swift in Sources */,
 				B00000000000000000000005 /* ShellViews.swift in Sources */,
 				B02200000000000000000001 /* SettingsShellView.swift in Sources */,
@@ -1420,6 +1444,11 @@
 				B03000000000000000000022 /* ShellSmokeHarness.swift in Test Sources */,
 				B03000000000000000000023 /* ShellViews.swift in Test Sources */,
 				B03000000000000000000024 /* ShellWindowController.swift in Test Sources */,
+				ACE300000000000000000003 /* AssetImageViewport.swift in Test Sources */,
+				ACE300000000000000000002 /* AssetImageEditorView.swift in Test Sources */,
+				ACE300000000000000000001 /* AssetWindowController.swift in Test Sources */,
+				ACE300000000000000000005 /* SourceSyntaxHighlighter.swift in Test Sources */,
+				ACE300000000000000000004 /* AssetBundlePreview.swift in Test Sources */,
 				B03000000000000000000025 /* ShortcutsSettingsView.swift in Test Sources */,
 				B03000000000000000000026 /* WeaveAppIntents.swift in Test Sources */,
 			);

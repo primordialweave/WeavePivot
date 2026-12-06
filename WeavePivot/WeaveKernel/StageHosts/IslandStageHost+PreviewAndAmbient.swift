@@ -373,6 +373,7 @@ extension IslandStageHost {
             updatePanelMousePassthrough(pointer: latestPointerLocation)
         }
         syncGoldRimAmbientState()
+        syncDormantScrollMonitors()
     }
 
     /// Plays a one-shot 1.2s GPU-composited shimmering silk sweep along the dormant gold rim (`ADR-021`, `CLP-12`).

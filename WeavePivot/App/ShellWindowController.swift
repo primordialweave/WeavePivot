@@ -95,6 +95,19 @@ struct ScreenPlacementCandidate: Equatable, Sendable {
 }
 
 @MainActor
+extension NSWindow {
+    func applyJadeTitlebar(toolbarIdentifier: NSToolbar.Identifier? = nil) {
+        styleMask.insert(.fullSizeContentView)
+        if let toolbarIdentifier {
+            toolbar = NSToolbar(identifier: toolbarIdentifier)
+            toolbarStyle = .unified
+        }
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+    }
+}
+
+@MainActor
 final class ShellWindow: NSWindow {
     enum Kind: Equatable { case hub, settings }
     let kind: Kind
@@ -144,10 +157,37 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
     private let dragPasteboard = NSPasteboard(name: .drag)
     private var dragBaselineChangeCount: Int?
     private(set) var isHubYieldedForExternalDrag = false
+    var allowsMonitorsWhenAutomated = false
+
+    var hasActiveDragYieldMonitors: Bool {
+        localDragMonitor != nil || globalDragMonitor != nil
+    }
+
+    var hasActiveFocusLossObserver: Bool {
+        appDidResignActiveObserver != nil
+    }
+
+    private var shouldAttachWindowMonitors: Bool {
+        guard let controller else { return false }
+        return !controller.automated || allowsMonitorsWhenAutomated
+    }
 
     init(controller: ApplicationController) {
         self.controller = controller
         super.init()
+    }
+
+    isolated deinit {
+        tearDownFocusAndDragMonitors()
+        let windowsToClose = [hub, settings].compactMap { $0 }
+        hub = nil
+        settings = nil
+        for window in windowsToClose {
+            window.delegate = nil
+            window.contentViewController = nil
+            window.contentView = nil
+            window.close()
+        }
     }
 
     static func resolveTargetVisibleFrame(
@@ -193,10 +233,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
             // Attach an empty unified NSToolbar (0 items) so macOS 26 positions the traffic lights
             // at the modern inset (19, 19) concentrically inside the floatingGlass sidebar rail,
             // while keeping the top bar 100% custom Jade controls with zero system toolbar chrome.
-            window.toolbar = NSToolbar(identifier: "WeavePivotHubTitlebar")
-            window.toolbarStyle = .unified
-            window.titleVisibility = .hidden
-            window.titlebarAppearsTransparent = true
+            window.applyJadeTitlebar(toolbarIdentifier: "WeavePivotHubTitlebar")
             let hosting = NSHostingController(rootView: ShellHubView(controller: controller))
             hosting.sizingOptions = []
             window.contentViewController = hosting
@@ -224,6 +261,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         restoreHubFromDragYieldIfNeeded()
         relabel()
         show(hub, activate: activate)
+        syncWindowMonitors(general: general)
         if activate {
             hub?.makeFirstResponder(nil)
         }
@@ -235,8 +273,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
             let settingsFrame = frame(width: 1120, height: 700, on: targetVisibleArea(for: controller.currentUserSettings.general.hubTargetScreen))
             let window = ShellWindow(kind: .settings, frame: settingsFrame)
             window.contentMinSize = NSSize(width: min(820, settingsFrame.width), height: min(540, settingsFrame.height))
-            window.titleVisibility = .hidden
-            window.titlebarAppearsTransparent = true
+            window.applyJadeTitlebar()
             let hosting = NSHostingController(rootView: ShellSettingsView(controller: controller, standaloneWindow: true))
             hosting.sizingOptions = []
             window.contentViewController = hosting
@@ -258,12 +295,19 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
                 hub.collectionBehavior = []
             }
         }
-        guard let controller, !controller.automated else {
+        syncWindowMonitors(general: general)
+    }
+
+    private func syncWindowMonitors(general: GeneralPreferences) {
+        guard shouldAttachWindowMonitors else {
             tearDownFocusAndDragMonitors()
             return
         }
-        syncFocusLossObserver(enabled: general.autoHideHubOnFocusLoss)
-        syncExternalDragYieldMonitors(enabled: general.autoYieldHubOnExternalDrag)
+        let hubVisible = hub?.isVisible == true
+        syncFocusLossObserver(enabled: general.autoHideHubOnFocusLoss && hubVisible)
+        syncExternalDragYieldMonitors(
+            enabled: general.autoYieldHubOnExternalDrag && (hubVisible || isHubYieldedForExternalDrag)
+        )
     }
 
     private func show(_ window: NSWindow?, activate: Bool) {
@@ -376,11 +420,13 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func handleDragMonitorEvent(_ event: NSEvent) {
-        guard let controller, !controller.automated else { return }
+    func handleDragMonitorEvent(_ event: NSEvent) {
+        guard shouldAttachWindowMonitors, let controller else { return }
         switch event.type {
         case .leftMouseDown:
-            if let hub, hub.isVisible, hub.frame.contains(NSEvent.mouseLocation) {
+            if let hub, hub.isVisible,
+               event.window === hub,
+               hub.frame.contains(NSEvent.mouseLocation) {
                 dragBaselineChangeCount = dragPasteboard.changeCount
             } else {
                 dragBaselineChangeCount = nil
@@ -447,11 +493,17 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
     func closeHub() {
         restoreHubFromDragYieldIfNeeded()
         hub?.close()
+        if let general = controller?.currentUserSettings.general {
+            syncWindowMonitors(general: general)
+        }
     }
     func closeSettings() { settings?.close() }
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? ShellWindow else { return }
         controller?.apply(window.kind == .hub ? .hubDidClose : .settingsDidClose)
+        if window.kind == .hub, let general = controller?.currentUserSettings.general {
+            syncWindowMonitors(general: general)
+        }
     }
     func shutDown() {
         tearDownFocusAndDragMonitors()
