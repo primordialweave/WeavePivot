@@ -483,6 +483,41 @@ final class ToolboxPhase1Tests: XCTestCase {
         XCTAssertNil(store.activeTool)
     }
 
+    func testStructuredDataCRLFCSVParsingYAMLQuotingCronRejectionAndBarcodeEmptyHost() throws {
+        // 1. RFC 4180 CRLF, CR, LF, quoted CRLF, and escaped double quotes in CSV -> JSON.
+        let csv = "a,b\r\n1,2\r\n\"line1\r\nline2\",\"say \"\"hi\"\"\"\r\n3,4\r5,6\n"
+        let jsonOut = try ToolboxStructuredDataService.convert(csv, from: .csv, to: .json)
+        let rows = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(jsonOut.utf8)) as? [[String: Any]]
+        )
+        XCTAssertEqual(rows.count, 4)
+        XCTAssertEqual(rows[0]["a"] as? String, "1")
+        XCTAssertEqual(rows[0]["b"] as? String, "2")
+        XCTAssertEqual(rows[1]["a"] as? String, "line1\r\nline2")
+        XCTAssertEqual(rows[1]["b"] as? String, "say \"hi\"")
+        XCTAssertEqual(rows[2]["a"] as? String, "3")
+        XCTAssertEqual(rows[2]["b"] as? String, "4")
+        XCTAssertEqual(rows[3]["a"] as? String, "5")
+        XCTAssertEqual(rows[3]["b"] as? String, "6")
+
+        // 2. JSON -> YAML quotes strings containing CRLF/CR cleanly.
+        let yamlOut = try ToolboxStructuredDataService.convert("{\"msg\":\"a\\r\\nb\"}", from: .json, to: .yaml)
+        XCTAssertTrue(yamlOut.contains("msg: \"a\\r\\nb\""), "Unexpected YAML output: \(yamlOut)")
+
+        // 3. Cron expression detector rejects CRLF and CR line breaks.
+        XCTAssertFalse(ToolboxTimestampCronService.looksLikeCronExpression("* *\r\n* * *"))
+        XCTAssertFalse(ToolboxTimestampCronService.looksLikeCronExpression("* *\r* * *"))
+        XCTAssertTrue(ToolboxTimestampCronService.looksLikeCronExpression("*/5 * * * *"))
+
+        // 4. ToolboxDecodedBarcode rejects empty-host URLs.
+        XCTAssertEqual(ToolboxDecodedBarcode.classify("https://:8080"), .plainText)
+        XCTAssertEqual(ToolboxDecodedBarcode.classify("https://"), .plainText)
+        XCTAssertEqual(
+            ToolboxDecodedBarcode.classify("https://primordialweave.dev"),
+            .webURL(URL(string: "https://primordialweave.dev")!)
+        )
+    }
+
     private func saveProofPNG(_ image: CGImage, dir: String, name: String) throws {
         let dirURL = URL(fileURLWithPath: dir, isDirectory: true)
         try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)

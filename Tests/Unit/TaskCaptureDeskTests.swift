@@ -4935,13 +4935,19 @@ final class TaskCaptureDeskTests: XCTestCase {
     }
 
     func testRenderMosaicBackdropOntoTransformedMatchesFullRender() throws {
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let ctx = try XCTUnwrap(CGContext(
             data: nil, width: 48, height: 32, bitsPerComponent: 8, bytesPerRow: 48 * 4,
             space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
         ctx.setFillColor(red: 0.15, green: 0.45, blue: 0.38, alpha: 1)
-        ctx.fill(CGRect(x: 0, y: 0, width: 48, height: 32))
+        ctx.fill(CGRect(x: 0, y: 0, width: 24, height: 16))
+        ctx.setFillColor(red: 0.85, green: 0.25, blue: 0.18, alpha: 1)
+        ctx.fill(CGRect(x: 24, y: 0, width: 24, height: 16))
+        ctx.setFillColor(red: 0.20, green: 0.32, blue: 0.82, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 16, width: 24, height: 16))
+        ctx.setFillColor(red: 0.92, green: 0.80, blue: 0.22, alpha: 1)
+        ctx.fill(CGRect(x: 24, y: 16, width: 24, height: 16))
         let base = try XCTUnwrap(ctx.makeImage())
 
         var doc = CaptureAnnotationDocument()
@@ -4957,5 +4963,152 @@ final class TaskCaptureDeskTests: XCTestCase {
         let fromBase = try XCTUnwrap(doc.renderMosaicBackdrop(onto: base))
         XCTAssertEqual(fromPretransformed.width, fromBase.width)
         XCTAssertEqual(fromPretransformed.height, fromBase.height)
+
+        func rgbaBytes(of image: CGImage) throws -> [UInt8] {
+            var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            let ok = bytes.withUnsafeMutableBytes { ptr -> Bool in
+                guard let basePtr = ptr.baseAddress,
+                      let checkCtx = CGContext(
+                          data: basePtr,
+                          width: image.width,
+                          height: image.height,
+                          bitsPerComponent: 8,
+                          bytesPerRow: image.width * 4,
+                          space: colorSpace,
+                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                      ) else { return false }
+                checkCtx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                return true
+            }
+            XCTAssertTrue(ok)
+            return bytes
+        }
+
+        let preBytes = try rgbaBytes(of: fromPretransformed)
+        let fullBytes = try rgbaBytes(of: fromBase)
+        let plainTransformedBytes = try rgbaBytes(of: transformed)
+        XCTAssertEqual(preBytes, fullBytes, "Mosaic backdrop from pretransformed image must match full render pixel-for-pixel")
+        XCTAssertNotEqual(preBytes, plainTransformedBytes, "Mosaic effect must visibly alter transformed backdrop pixels")
+    }
+
+    func testCaptureCanvasTransformPixelSizeMatchesRenderedImageAndHandles48MP() throws {
+        let base = makeSolidCGImage(width: 120, height: 80, r: 0.3, g: 0.6, b: 0.5)
+        let variants: [CaptureCanvasTransform] = [
+            CaptureCanvasTransform(),
+            CaptureCanvasTransform(quarterTurns: 1),
+            CaptureCanvasTransform(quarterTurns: 2),
+            CaptureCanvasTransform(quarterTurns: 3),
+            CaptureCanvasTransform(flipHorizontal: true, flipVertical: false),
+            CaptureCanvasTransform(quarterTurns: 1, flipHorizontal: true, flipVertical: true),
+            CaptureCanvasTransform(cropRectNormalized: CGRect(x: 0.125, y: 0.25, width: 0.5, height: 0.6)),
+            CaptureCanvasTransform(
+                foldCuts: [CaptureFoldCut(axis: .horizontal, startFraction: 0.3, endFraction: 0.5)],
+                quarterTurns: 1
+            ),
+            CaptureCanvasTransform(
+                cropRectNormalized: CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.75),
+                foldCuts: [
+                    CaptureFoldCut(axis: .vertical, startFraction: 0.25, endFraction: 0.45),
+                    CaptureFoldCut(axis: .horizontal, startFraction: 0.4, endFraction: 0.6)
+                ],
+                quarterTurns: 3,
+                flipHorizontal: true
+            )
+        ]
+
+        for variant in variants {
+            let rendered = try XCTUnwrap(CaptureAnnotationDocument.applyTransform(variant, to: base))
+            let algebraic = variant.transformedPixelSize(width: base.width, height: base.height)
+            XCTAssertEqual(algebraic.width, rendered.width)
+            XCTAssertEqual(algebraic.height, rendered.height)
+        }
+
+        // Tiny boundary image where fold cut cannot shrink below minimum dimensions stays safe and matches applyTransform.
+        let tiny = makeSolidCGImage(width: 4, height: 4, r: 0.2, g: 0.2, b: 0.2)
+        let tinyFold = CaptureCanvasTransform(
+            foldCuts: [CaptureFoldCut(axis: .horizontal, startFraction: 0.25, endFraction: 0.75)],
+            quarterTurns: 1
+        )
+        let tinyRendered = try XCTUnwrap(CaptureAnnotationDocument.applyTransform(tinyFold, to: tiny))
+        let tinyAlg = tinyFold.transformedPixelSize(width: 4, height: 4)
+        XCTAssertEqual(tinyAlg.width, tinyRendered.width)
+        XCTAssertEqual(tinyAlg.height, tinyRendered.height)
+        let zeroAlg = CaptureCanvasTransform(quarterTurns: 1).transformedPixelSize(width: 0, height: 0)
+        XCTAssertEqual(zeroAlg.width, 0)
+        XCTAssertEqual(zeroAlg.height, 0)
+
+        // 48MP algebraic pixel dimensions (8000x6000) without rasterizing any CGImage.
+        let rotated48MP = CaptureCanvasTransform(
+            cropRectNormalized: CGRect(x: 0.25, y: 0.0, width: 0.5, height: 0.5),
+            quarterTurns: 1
+        ).transformedPixelSize(width: 8000, height: 6000)
+        XCTAssertEqual(rotated48MP.width, 3000)
+        XCTAssertEqual(rotated48MP.height, 4000)
+    }
+
+    func testCaptureDetectedBarcodeRejectsEmptyHostURLs() {
+        XCTAssertEqual(CaptureDetectedBarcode.classify(payload: "https://:8080"), .plainText)
+        XCTAssertEqual(CaptureDetectedBarcode.classify(payload: "https://"), .plainText)
+        XCTAssertEqual(CaptureDetectedBarcode.classify(payload: "http:///etc/passwd"), .plainText)
+        XCTAssertEqual(CaptureDetectedBarcode.classify(payload: "javascript:alert(1)"), .plainText)
+        XCTAssertEqual(
+            CaptureDetectedBarcode.classify(payload: "https://primordialweave.dev/docs"),
+            .webURL(URL(string: "https://primordialweave.dev/docs")!)
+        )
+    }
+
+    @MainActor
+    func testCaptureCoordinatorMistAndClearBlockInFlightRecordingResultWriteback() async throws {
+        @MainActor
+        final class MistBox {
+            var enabled = false
+        }
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let mistBox = MistBox()
+        let coordinator = CaptureCoordinator(
+            repository: repository,
+            permissionProvider: StubCapturePermissionProvider(state: .granted),
+            capturer: StubRegionCapturer(),
+            pasteboardWriter: { _, _ in },
+            presentsOverlays: false
+        )
+        coordinator.isMistShieldActive = { mistBox.enabled }
+        defer { coordinator.shutDown() }
+
+        let image = makeSolidCGImage(width: 32, height: 24, r: 0.1, g: 0.5, b: 0.4)
+        let gifData = try XCTUnwrap(CaptureDiffCurtainEngine.encodeAnimatedGIF(
+            frames: (0..<4).map { _ in (image: image, delaySeconds: 0.1) }
+        ))
+        let result = CaptureRecordingResult(
+            format: .gif,
+            data: gifData,
+            pixelWidth: 32,
+            pixelHeight: 24,
+            durationSeconds: 0.4,
+            frameCount: 4
+        )
+
+        // 1. Stale generation after clearLastRecordingResult() blocks delayed writeback.
+        let initialGen = coordinator.recordingResultGeneration
+        coordinator.clearLastRecordingResult()
+        XCTAssertEqual(coordinator.recordingResultGeneration, initialGen &+ 1)
+        XCTAssertFalse(coordinator.storeLastRecordingResultIfAllowed(result, expectedResultGeneration: initialGen))
+        XCTAssertNil(coordinator.lastRecordingResult)
+
+        // 2. Mist shield active blocks both storeLastRecordingResultIfAllowed and trimLastRecording.
+        let freshGen = coordinator.recordingResultGeneration
+        XCTAssertTrue(coordinator.storeLastRecordingResultIfAllowed(result, expectedResultGeneration: freshGen))
+        XCTAssertNotNil(coordinator.lastRecordingResult)
+
+        mistBox.enabled = true
+        let blockedTrim = await coordinator.trimLastRecording(
+            range: CaptureRecordingTrimRange(startFraction: 0.25, endFraction: 0.75)
+        )
+        XCTAssertNil(blockedTrim)
+        coordinator.clearLastRecordingResult()
+        let mistGen = coordinator.recordingResultGeneration
+        XCTAssertFalse(coordinator.storeLastRecordingResultIfAllowed(result, expectedResultGeneration: mistGen))
+        XCTAssertNil(coordinator.lastRecordingResult)
+        await repository.close()
     }
 }

@@ -4865,6 +4865,46 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         zoomModel.percent = 150
         XCTAssertEqual(zoomModel.percent, 150)
     }
+
+    func testSourceSyntaxHighlighterNestedSwiftCommentsRawStringsGoBackticksAndDigitBoundary() {
+        // 1. Swift nested block comments & raw strings (#"..."#, #"""..."""#).
+        let swiftNested = "/* outer /* inner */ still comment */ let x = 1"
+        let nestedTokens = SourceSyntaxHighlighter.tokens(in: swiftNested, language: .swift)
+        XCTAssertEqual(nestedTokens.first?.kind, .comment)
+        XCTAssertEqual((swiftNested as NSString).substring(with: nestedTokens[0].range), "/* outer /* inner */ still comment */")
+        XCTAssertTrue(nestedTokens.contains { $0.kind == .keyword && (swiftNested as NSString).substring(with: $0.range) == "let" })
+
+        let swiftRaw = "let s = #\"a\\\"b\\#\"c\"# + #\"\"\"\n\"quoted\"\n\"\"\"#"
+        let rawTokens = SourceSyntaxHighlighter.tokens(in: swiftRaw, language: .swift)
+        let rawStrings = rawTokens.filter { $0.kind == .string }.map { (swiftRaw as NSString).substring(with: $0.range) }
+        XCTAssertEqual(rawStrings, ["#\"a\\\"b\\#\"c\"#", "#\"\"\"\n\"quoted\"\n\"\"\"#"])
+
+        // 2. Go backtick raw literal does not treat `\` as an escape.
+        let goCode = "var p = `C:\\` return"
+        let goTokens = SourceSyntaxHighlighter.tokens(in: goCode, language: .go)
+        XCTAssertTrue(goTokens.contains { $0.kind == .string && (goCode as NSString).substring(with: $0.range) == "`C:\\`" })
+        XCTAssertTrue(goTokens.contains { $0.kind == .keyword && (goCode as NSString).substring(with: $0.range) == "return" })
+
+        // 3. Digit immediately preceding identifier (`123return`) must not highlight `return` or `123`.
+        let malformed = "123return"
+        let malformedTokens = SourceSyntaxHighlighter.tokens(in: malformed, language: .swift)
+        XCTAssertTrue(malformedTokens.isEmpty)
+    }
+
+    func testJadeLanguagePropagatesThroughAppearanceRuntimeAndIslandHost() {
+        let originalRuntimeLang = JadeAppearanceRuntime.shared.language
+        defer { JadeAppearanceRuntime.shared.syncLanguage(originalRuntimeLang) }
+
+        let controller = ApplicationController(automated: true)
+        defer { controller.cleanUp() }
+        controller.apply(.chooseLanguage(.en))
+        XCTAssertEqual(JadeAppearanceRuntime.shared.language, .en)
+        XCTAssertEqual(controller.islandHost.language, .en)
+
+        controller.apply(.chooseLanguage(.zhHans))
+        XCTAssertEqual(JadeAppearanceRuntime.shared.language, .zhHans)
+        XCTAssertEqual(controller.islandHost.language, .zhHans)
+    }
 }
 
 // MARK: - Verification Showcase Views (Icon Atlas, Motion Storyboard & Surface Matrix)

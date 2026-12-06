@@ -2376,9 +2376,11 @@ final class IslandStageTests: XCTestCase {
                 host.updateAssets(notes + [file])
                 host.reveal(ignoreFullScreenCheck: true)
 
-                let renderer = ImageRenderer(content: WeaveWeftView(host: host).frame(width: 860, height: 220))
-                renderer.scale = 2
-                let image = try XCTUnwrap(renderer.cgImage)
+                let image = try XCTUnwrap(renderInteractivePillCGImage(
+                    WeaveWeftView(host: host).frame(width: 860, height: 220),
+                    size: CGSize(width: 860, height: 220),
+                    scale: 2
+                ))
                 let data = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
                 try data.write(to: folder.appendingPathComponent("weft-text-\(style.rawValue).png"), options: .atomic)
             }
@@ -3870,7 +3872,8 @@ final class IslandStageTests: XCTestCase {
     @MainActor
     private func renderInteractivePillCGImage<V: View>(
         _ content: V,
-        size explicitSize: CGSize? = nil
+        size explicitSize: CGSize? = nil,
+        scale: CGFloat = 1
     ) -> CGImage? {
         _ = NSApplication.shared
         let host = NSHostingView(
@@ -3895,10 +3898,11 @@ final class IslandStageTests: XCTestCase {
         host.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
 
+        let effectiveScale = max(1, scale)
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
-            pixelsWide: max(1, Int(size.width.rounded())),
-            pixelsHigh: max(1, Int(size.height.rounded())),
+            pixelsWide: max(1, Int((size.width * effectiveScale).rounded())),
+            pixelsHigh: max(1, Int((size.height * effectiveScale).rounded())),
             bitsPerSample: 8,
             samplesPerPixel: 4,
             hasAlpha: true,
@@ -4631,5 +4635,153 @@ final class IslandStageTests: XCTestCase {
         // Close Hub -> monitors tear down immediately.
         controller.windows.closeHub()
         XCTAssertFalse(controller.windows.hasActiveDragYieldMonitors)
+    }
+
+    @MainActor
+    func testIslandShelfMakeDraggingItemBlockedWhenMistEnabled() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weavepivot-shelf-mist-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let tempFile = dir.appendingPathComponent("secret.txt")
+        try Data("confidential".utf8).write(to: tempFile)
+
+        let dragBoard = NSPasteboard.withUniqueName()
+        defer { dragBoard.releaseGlobally() }
+        let host = IslandStageHost(
+            haptics: SilentTestHaptics(),
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {},
+            dragPasteboard: dragBoard
+        )
+        defer { host.shutDown() }
+
+        let thumbImg = NSImage(size: NSSize(width: 16, height: 16))
+        thumbImg.lockFocus()
+        NSColor.systemTeal.setFill()
+        NSBezierPath(rect: NSRect(x: 0, y: 0, width: 16, height: 16)).fill()
+        thumbImg.unlockFocus()
+
+        let fileItem = IslandShelfItem(
+            id: "shelf-file",
+            kind: .file,
+            title: "secret.txt",
+            subtitle: "12 B",
+            filePath: tempFile.path
+        )
+        let imageItem = IslandShelfItem(
+            id: "shelf-image",
+            kind: .image,
+            title: "snap.png",
+            subtitle: "16x16"
+        )
+        let linkItem = IslandShelfItem(
+            id: "shelf-link",
+            kind: .link,
+            title: "Internal Portal",
+            subtitle: "https",
+            previewText: "https://primordialweave.dev/internal"
+        )
+        let textItem = IslandShelfItem(
+            id: "shelf-text",
+            kind: .text,
+            title: "Secret Note",
+            subtitle: "Text",
+            previewText: "Top secret payload"
+        )
+        host.shelfThumbnails[imageItem.id] = thumbImg
+
+        let sourceView = NSView(frame: NSRect(x: 0, y: 0, width: 120, height: 120))
+        XCTAssertNotNil(host.makeDraggingItem(for: fileItem, in: sourceView))
+        XCTAssertNotNil(host.makeDraggingItem(for: imageItem, in: sourceView))
+        XCTAssertNotNil(host.makeDraggingItem(for: linkItem, in: sourceView))
+        XCTAssertNotNil(host.makeDraggingItem(for: textItem, in: sourceView))
+
+        host.setMistEnabled(true)
+        XCTAssertNil(host.makeDraggingItem(for: fileItem, in: sourceView))
+        XCTAssertNil(host.makeDraggingItem(for: imageItem, in: sourceView))
+        XCTAssertNil(host.makeDraggingItem(for: linkItem, in: sourceView))
+        XCTAssertNil(host.makeDraggingItem(for: textItem, in: sourceView))
+    }
+
+    @MainActor
+    func testWeaveWeftDoubleClickLinkEnforcesNonEmptyHostWhitelist() {
+        let host = WeaveWeftHost()
+        defer { host.shutDown() }
+
+        var openedURLs: [URL] = []
+        var openedInHubIDs: [UUID] = []
+        host.openExternalURL = { openedURLs.append($0) }
+        host.onOpenInHub = { openedInHubIDs.append($0.id) }
+
+        let invalidPayloads = [
+            "https://",
+            "http:///etc/passwd",
+            "https://:8080",
+            "file:///etc/passwd",
+            "javascript:alert(1)"
+        ]
+        for (idx, payload) in invalidPayloads.enumerated() {
+            let badAsset = WeaveAsset(
+                kind: .link,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText(payload),
+                contentFingerprint: "bad-link-\(idx)"
+            )
+            host.handleCardDoubleClick(badAsset)
+            XCTAssertTrue(openedURLs.isEmpty, "Hostless or disallowed URL '\(payload)' must not open externally")
+            XCTAssertEqual(openedInHubIDs.last, badAsset.id)
+        }
+
+        let validAsset = WeaveAsset(
+            kind: .link,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("  https://primordialweave.dev/path  "),
+            contentFingerprint: "good-link"
+        )
+        host.handleCardDoubleClick(validAsset)
+        XCTAssertEqual(openedURLs, [URL(string: "https://primordialweave.dev/path")!])
+        XCTAssertEqual(openedInHubIDs.count, invalidPayloads.count)
+    }
+
+    func testSourceSymlinkResolutionUnifiedAcrossWeftThumbnailAndWindowPolicy() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weavepivot-symlink-policy-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let targetSwift = dir.appendingPathComponent("target.swift")
+        let swiftContent = "struct SymlinkPreview { let value = 42 }\n"
+        try Data(swiftContent.utf8).write(to: targetSwift)
+        let swiftSymlink = dir.appendingPathComponent("current.swift")
+        try FileManager.default.createSymbolicLink(at: swiftSymlink, withDestinationURL: targetSwift)
+
+        // Direct SourceFileReader rejects unresolved symlinks (TOCTOU protection),
+        // while PathSafetyGuard.validateIncomingFileURL resolves final symlinks consistently across Weft/Thumbnail/AssetWindow.
+        XCTAssertNil(SourceFileReader.readUTF8(at: swiftSymlink, byteLimit: 4096, allowPrefix: true))
+        guard case .success(let resolvedSwift) = PathSafetyGuard.validateIncomingFileURL(swiftSymlink) else {
+            return XCTFail("Expected PathSafetyGuard to resolve safe external symlink")
+        }
+        XCTAssertEqual(resolvedSwift.path, targetSwift.resolvingSymlinksInPath().path)
+        XCTAssertEqual(SourceFileReader.readUTF8(at: resolvedSwift, byteLimit: 4096, allowPrefix: true), swiftContent)
+
+        var tsData = Data(count: 4 * 188)
+        for packetIndex in 0..<4 {
+            let offset = packetIndex * 188
+            tsData[offset] = 0x47
+            tsData[offset + 3] = 0x10
+        }
+        let targetTS = dir.appendingPathComponent("video.ts")
+        try tsData.write(to: targetTS)
+        let tsSymlink = dir.appendingPathComponent("stream.ts")
+        try FileManager.default.createSymbolicLink(at: tsSymlink, withDestinationURL: targetTS)
+
+        XCTAssertFalse(SourceFileReader.isMPEGTransportStream(at: tsSymlink))
+        guard case .success(let resolvedTS) = PathSafetyGuard.validateIncomingFileURL(tsSymlink) else {
+            return XCTFail("Expected PathSafetyGuard to resolve safe TS symlink")
+        }
+        XCTAssertTrue(SourceFileReader.isMPEGTransportStream(at: resolvedTS))
     }
 }

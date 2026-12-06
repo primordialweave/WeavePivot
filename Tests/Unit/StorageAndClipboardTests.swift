@@ -5251,18 +5251,52 @@ final class StorageAndClipboardTests: XCTestCase {
             return false
         }))
 
-        // 4. AppleVisionOCRService.recognizeText propagates task cancellation cleanly.
+        // 4. AppleVisionOCRService.recognizeText propagates task cancellation cleanly (both pre-cancelled entry and runtime cancellation).
         let vision = AppleVisionOCRService()
-        let cancelledTask = Task {
-            try await Task.sleep(for: .milliseconds(20))
+        let (gateStream, gateContinuation) = AsyncStream.makeStream(of: Void.self)
+        let preCancelledTask = Task { () -> String in
+            for await _ in gateStream { break }
+            XCTAssertTrue(Task.isCancelled)
             return try await vision.recognizeText(in: wideImage, languages: ["en-US"])
         }
-        cancelledTask.cancel()
+        preCancelledTask.cancel()
+        gateContinuation.finish()
         do {
-            _ = try await cancelledTask.value
-            XCTFail("Expected CancellationError when task is cancelled")
+            _ = try await preCancelledTask.value
+            XCTFail("Expected CancellationError when entering recognizeText already cancelled")
         } catch is CancellationError {
-            // Expected cancellation path.
+            // Expected cancellation path thrown directly inside AppleVisionOCRService.recognizeText.
+        }
+
+        final class FlagBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            func setTrue() { lock.withLock { value = true } }
+            func get() -> Bool { lock.withLock { value } }
+        }
+        let childSawCancel = FlagBox()
+        let enterSemaphore = DispatchSemaphore(value: 0)
+        let (enteredStream, enteredContinuation) = AsyncStream.makeStream(of: Void.self)
+        let hookVision = AppleVisionOCRService { _, _ in
+            enteredContinuation.yield()
+            enteredContinuation.finish()
+            _ = enterSemaphore.wait(timeout: .now() + 5)
+            if Task.isCancelled {
+                childSawCancel.setTrue()
+            }
+            throw CancellationError()
+        }
+        let runtimeCancelTask = Task {
+            try await hookVision.recognizeText(in: wideImage, languages: ["en-US"])
+        }
+        for await _ in enteredStream { break }
+        runtimeCancelTask.cancel()
+        enterSemaphore.signal()
+        do {
+            _ = try await runtimeCancelTask.value
+            XCTFail("Expected CancellationError on runtime cancellation of AppleVisionOCRService.recognizeText")
+        } catch is CancellationError {
+            XCTAssertTrue(childSawCancel.get(), "withTaskCancellationHandler must propagate cancel into detached OCR task")
         }
         await repo.close()
     }
@@ -5275,5 +5309,197 @@ final class StorageAndClipboardTests: XCTestCase {
         XCTAssertNil(AssetContextDetector.allowedExternalWebURL(from: "smb://fileserver.local/share"))
         XCTAssertNil(AssetContextDetector.allowedExternalWebURL(from: "ssh://host.example"))
         XCTAssertNil(AssetContextDetector.allowedExternalWebURL(from: "http:///nohost"))
+        XCTAssertNil(AssetContextDetector.allowedExternalWebURL(from: "https://:8080"))
+        XCTAssertNil(AssetContextDetector.allowedExternalWebURL(from: "https://"))
+        XCTAssertTrue(AssetSmartGroupMask.looksLikeCode("let x = 1\r\nx"))
+    }
+
+    @MainActor
+    func testDeskStoreCopyToPasteboardTranscodesNonPNGAsyncAndAwaitsAsyncWriter() async throws {
+        let wideImage = try XCTUnwrap(CGContext(
+            data: nil, width: 32, height: 24, bitsPerComponent: 8, bytesPerRow: 32 * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )?.makeImage())
+        let jpegData = NSMutableData()
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithData(jpegData, UTType.jpeg.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, wideImage, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let deskStore = DeskStore(repository: repo, taskEngine: TaskEngine())
+        let published = try await repo.publishManagedAssets([
+            .init(
+                asset: WeaveAsset(
+                    kind: .image,
+                    scopes: [.deskResident],
+                    payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "jpg"),
+                    contentFingerprint: "desk-async-jpeg",
+                    byteCount: Int64(jpegData.length)
+                ),
+                title: "desk.jpg",
+                searchText: "desk.jpg",
+                blobData: jpegData as Data
+            )
+        ])
+        let jpegAsset = try XCTUnwrap(published.first)
+
+        // 1. Isolated board path awaits writeValidatedAssetAsync and produces PNG fallback off main thread.
+        let isolatedBoard = NSPasteboard.withUniqueName()
+        defer { isolatedBoard.releaseGlobally() }
+        let wroteIsolated = await deskStore.copyToPasteboard(jpegAsset, board: isolatedBoard)
+        XCTAssertTrue(wroteIsolated)
+        XCTAssertNotNil(isolatedBoard.data(forType: .png))
+        XCTAssertNotNil(isolatedBoard.data(forType: NSPasteboard.PasteboardType(UTType.jpeg.identifier)))
+
+        // 2. Default board delegates to async pasteboardWriter and awaits suspension cleanly.
+        var asyncCompleted = false
+        deskStore.pasteboardWriter = { asset, blobData in
+            await Task.yield()
+            asyncCompleted = (asset.id == jpegAsset.id && blobData == (jpegData as Data))
+            return asyncCompleted
+        }
+        let wroteWriter = await deskStore.copyToPasteboard(jpegAsset)
+        XCTAssertTrue(wroteWriter)
+        XCTAssertTrue(asyncCompleted)
+        await repo.close()
+    }
+
+    @MainActor
+    func testSetMistEnabledClearsDragStagingDirectoriesAndInvalidatesProviders() async throws {
+        let controller = ApplicationController(automated: true)
+        defer { controller.cleanUp() }
+
+        let tempRoot = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+        let clipStageDir = controller.clipboardStore.dragStagingDirectory
+        defer { try? FileManager.default.removeItem(at: clipStageDir) }
+        let deskStageDir = tempRoot.appendingPathComponent("desk-drag", isDirectory: true)
+        controller.deskStore.dragStagingDirectory = deskStageDir
+
+        let clipFile = ClipboardDragProviderFactory.stageReadOnlyManagedFileSync(
+            Data("clip".utf8), id: UUID(), fileExtension: "txt", directory: clipStageDir
+        )
+        let deskFile = ClipboardDragProviderFactory.stageReadOnlyManagedFileSync(
+            Data("desk".utf8), id: UUID(), fileExtension: "txt", directory: deskStageDir
+        )
+        XCTAssertNotNil(clipFile)
+        XCTAssertNotNil(deskFile)
+        let clipGenBefore = ClipboardDragProviderFactory.stagingGeneration(for: clipStageDir)
+        let deskGenBefore = ClipboardDragProviderFactory.stagingGeneration(for: deskStageDir)
+
+        controller.setMistEnabled(true)
+        XCTAssertGreaterThan(ClipboardDragProviderFactory.stagingGeneration(for: clipStageDir), clipGenBefore)
+        XCTAssertGreaterThan(ClipboardDragProviderFactory.stagingGeneration(for: deskStageDir), deskGenBefore)
+
+        await controller.mistDragCleanupTask?.value
+        let clipRemaining = try FileManager.default.contentsOfDirectory(atPath: clipStageDir.path)
+        let deskRemaining = try FileManager.default.contentsOfDirectory(atPath: deskStageDir.path)
+        XCTAssertTrue(clipRemaining.isEmpty)
+        XCTAssertTrue(deskRemaining.isEmpty)
+    }
+
+    @MainActor
+    func testClipboardStoreInitSyncsBrokerMaxPayloadBytes() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        var settings = UserSettings.defaults
+        settings.clipboardMaxSinglePayloadBytes = 512
+        let store = ClipboardStore(repository: repo, broker: PasteboardBroker(board: board), settings: settings)
+        XCTAssertEqual(store.broker.maxPayloadBytes, 512)
+        await repo.close()
+    }
+
+    @MainActor
+    func testClearClipboardHistoryMatchingFilterCancelsMatchingOCRAndKeepsNonMatching() async throws {
+        actor GatedMatchingOCR: TextRecognizing {
+            private var startContinuation: CheckedContinuation<Void, Never>?
+            private var started = false
+            private(set) var completedWriteAttempt = false
+
+            func waitUntilStarted() async {
+                if started { return }
+                await withCheckedContinuation { continuation in
+                    startContinuation = continuation
+                }
+            }
+
+            func recognizeText(in image: CGImage, languages: [String]) async throws -> String {
+                started = true
+                startContinuation?.resume()
+                startContinuation = nil
+                do {
+                    while !Task.isCancelled {
+                        try await Task.sleep(for: .milliseconds(25))
+                    }
+                    completedWriteAttempt = Task.isCancelled
+                    throw CancellationError()
+                } catch {
+                    completedWriteAttempt = Task.isCancelled || error is CancellationError
+                    throw error
+                }
+            }
+        }
+
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let ocr = GatedMatchingOCR()
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        var settings = UserSettings.defaults
+        settings.clipboardAutoOCRImagesEnabled = true
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board),
+            settings: settings,
+            ocrService: ocr,
+            autoOCRImages: true
+        )
+
+        let pngData = try makeTinyPNGData(width: 24, height: 24)
+        let publishedRemove = try await repo.publishManagedAssets([
+            .init(
+                asset: WeaveAsset(
+                    kind: .image,
+                    scopes: [.clipboardHistory],
+                    payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+                    contentFingerprint: "ocr-filter-remove",
+                    sourceBundleID: "com.test.remove",
+                    byteCount: Int64(pngData.count)
+                ),
+                title: "remove.png",
+                searchText: "remove.png",
+                blobData: pngData
+            )
+        ])
+        let removeAsset = try XCTUnwrap(publishedRemove.first)
+        let publishedKeep = try await repo.publishManagedAssets([
+            .init(
+                asset: WeaveAsset(
+                    kind: .image,
+                    scopes: [.clipboardHistory],
+                    payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+                    contentFingerprint: "ocr-filter-keep",
+                    sourceBundleID: "com.test.keep",
+                    byteCount: Int64(pngData.count)
+                ),
+                title: "keep.png",
+                searchText: "keep.png",
+                blobData: pngData
+            )
+        ])
+        let keepAsset = try XCTUnwrap(publishedKeep.first)
+
+        store.enqueueBackgroundOCR(for: removeAsset)
+        await ocr.waitUntilStarted()
+        await store.clearClipboardHistory(matching: .source("com.test.remove"))
+        try await Task.sleep(for: .milliseconds(60))
+
+        let remaining = try await repo.query(AssetQuery(scope: .clipboardHistory))
+        XCTAssertEqual(remaining.map(\.id), [keepAsset.id])
+        let fetchedRemoved = try await repo.asset(id: removeAsset.id, in: .clipboardHistory)
+        XCTAssertNil(fetchedRemoved)
+        let sawCancel = await ocr.completedWriteAttempt
+        XCTAssertTrue(sawCancel)
+        await repo.close()
     }
 }
