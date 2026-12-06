@@ -5,7 +5,7 @@ import WeavePluginKit
 #endif
 
 /// Optical rendering styles for the WeavePivot Liquid-Glass Jade Dynamic Icon System (`液态玉器动态图标系统`).
-enum JadeIconStyle: String, CaseIterable, Sendable {
+public enum JadeIconStyle: String, CaseIterable, Sendable {
     /// Full sculpted 3-layer Liquid-Glass Jade artifact: back jade stone, ivory content,
     /// translucent liquid-glass jade front flap, outside outlines, subsurface caustic glow, and cast shadow.
     case relief
@@ -17,7 +17,7 @@ enum JadeIconStyle: String, CaseIterable, Sendable {
 }
 
 /// Canonical 7-pattern motion grammar for the WeavePivot Liquid-Glass Jade Dynamic Icon System.
-enum JadeIconMotionKind: String, CaseIterable, Identifiable, Sendable {
+public enum JadeIconMotionKind: String, CaseIterable, Identifiable, Sendable {
     /// Hinged lid, corner peel, or fanned card opening (`启合展卷`).
     case unfold
     /// Axial rotation, celestial dial, or mechanical turn (`旋枢转璧`).
@@ -33,15 +33,15 @@ enum JadeIconMotionKind: String, CaseIterable, Identifiable, Sendable {
     /// Real-time pulse, blink, or multi-element staggered ripple returning cleanly to rest (`珠涌涟漪`).
     case ripple
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var localizationKey: String { "designSystem.motionKind.\(rawValue)" }
+    public var localizationKey: String { "designSystem.motionKind.\(rawValue)" }
 
-    var localizedTitle: String {
+    public var localizedTitle: String {
         NSLocalizedString(localizationKey, bundle: .main, comment: "Jade icon motion grammar")
     }
 
-    var zhTitle: String {
+    public var zhTitle: String {
         switch self {
         case .unfold: "启合展卷"
         case .revolve: "旋枢转璧"
@@ -53,7 +53,7 @@ enum JadeIconMotionKind: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var enTitle: String {
+    public var enTitle: String {
         switch self {
         case .unfold: "Unfold"
         case .revolve: "Revolve"
@@ -67,7 +67,7 @@ enum JadeIconMotionKind: String, CaseIterable, Identifiable, Sendable {
 
     /// Whether the icon performs a cyclic oscillation/ripple mid-flight (`u ∈ (0, 1)`)
     /// and returns cleanly to its rest silhouette at `t = 1.0`.
-    var returnsToRestAtEnd: Bool {
+    public var returnsToRestAtEnd: Bool {
         switch self {
         case .oscillate, .ripple: true
         case .unfold, .revolve, .translate, .converge, .sweep: false
@@ -76,7 +76,7 @@ enum JadeIconMotionKind: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// Complete semantic catalog of 211 custom animated Liquid-Glass Jade icons with traditional Chinese motifs.
-enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
+public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     // MARK: - Core Navigation & Workspace Modules (15)
     case brand
     case weaveIsland
@@ -300,9 +300,9 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case galleryFrame
     case sticker
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    enum Category: String, CaseIterable, Identifiable, Sendable {
+    public enum Category: String, CaseIterable, Identifiable, Sendable {
         case modules = "核心模块"
         case actions = "高频操作"
         case content = "内容与文件"
@@ -310,10 +310,10 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case settings = "系统与设置"
         case editor = "标注工具"
 
-        var id: String { rawValue }
+        public var id: String { rawValue }
     }
 
-    var category: Category {
+    public var category: Category {
         switch self {
         case .brand, .weaveIsland, .desk, .flow, .clipboard, .capture, .files, .toolbox, .settings,
              .plugins, .designSystem, .workspaceProfiles, .mistVeil, .quickNote, .calendar:
@@ -356,7 +356,7 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// Canonical motion grammar classification for every icon in the catalog.
-    var motionKind: JadeIconMotionKind {
+    public var motionKind: JadeIconMotionKind {
         switch self {
         case .bell, .tag, .broom, .warning, .errorCircle, .locationPin, .github:
             return .oscillate
@@ -402,7 +402,7 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var displayName: String {
+    public var displayName: String {
         switch self {
         case .brand: "织枢"
         case .weaveIsland: "织岛"
@@ -621,7 +621,7 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// Traditional Chinese jade artifact metaphor & hover motion summary.
-    var artifactMotif: String {
+    public var artifactMotif: String {
         switch self {
         case .brand: "四方青玉云结 · 悬停旋枢"
         case .weaveIsland: "玄墨玉屏灵岛 · 悬停展岛"
@@ -833,7 +833,7 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
 
     /// Semantic jade stone material naturally associated with this icon, or `nil` to follow
     /// the workspace's active `jadeAccentMaterial`.
-    var semanticMaterial: JadeMaterial? {
+    public var semanticMaterial: JadeMaterial? {
         switch self {
         case .link, .image, .video, .cloudSync, .desktop, .globe, .eyedropper, .download,
              .mail, .locateFile, .iconAtlas, .fileWord, .fileHTML, .fileImage, .fileVideo,
@@ -864,7 +864,7 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
 
     /// Resolves either a canonical `JadeIconName.rawValue` or a legacy SF Symbol name,
     /// returning `fallback` only when unknown.
-    static func resolve(_ identifier: String, fallback: JadeIconName = .plugins) -> JadeIconName {
+    public static func resolve(_ identifier: String, fallback: JadeIconName = .plugins) -> JadeIconName {
         if let direct = JadeIconName(rawValue: identifier) {
             return direct
         }
@@ -873,7 +873,7 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
 
     /// Maps legacy SF Symbol names to `JadeIconName`,
     /// returning `nil` when unrecognized so callers and tests can detect unmapped identifiers.
-    static func fromLegacySymbolOptional(_ symbol: String) -> JadeIconName? {
+    public static func fromLegacySymbolOptional(_ symbol: String) -> JadeIconName? {
         switch symbol {
         case "infinity": .brand
         case "square.3.layers.3d": .desk
@@ -988,13 +988,13 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// Maps legacy SF Symbol names (or canonical `JadeIconName` raw values) to the Liquid-Glass Jade Dynamic Icon catalog.
-    static func fromLegacySymbol(_ symbol: String) -> JadeIconName {
+    public static func fromLegacySymbol(_ symbol: String) -> JadeIconName {
         resolve(symbol, fallback: .desk)
     }
 
     /// Resolves a common file extension (with or without leading dot) to a dedicated
     /// Liquid-Glass Jade file-format icon, falling back to `.document` for unknown extensions.
-    static func forFileExtension(_ rawExtension: String) -> JadeIconName {
+    public static func forFileExtension(_ rawExtension: String) -> JadeIconName {
         let ext = rawExtension
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "."))
@@ -1036,14 +1036,14 @@ enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// Resolves a filename or path to its dedicated file-format Jade icon.
-    static func forFileName(_ nameOrPath: String) -> JadeIconName {
+    public static func forFileName(_ nameOrPath: String) -> JadeIconName {
         let ext = URL(fileURLWithPath: nameOrPath).pathExtension
         guard !ext.isEmpty else { return .document }
         return forFileExtension(ext)
     }
 
     /// Resolves a `WeaveAsset` to the most specific Liquid-Glass Jade icon (format-aware for files).
-    static func forAsset(_ asset: WeaveAsset) -> JadeIconName {
+    public static func forAsset(_ asset: WeaveAsset) -> JadeIconName {
         switch asset.kind {
         case .text:
             return .text
@@ -1094,7 +1094,7 @@ private struct JadeHoverTriggerModifier: ViewModifier {
 
 extension View {
     /// Broadcasts hover state to any descendant `JadeIcon` or `JadeGlyph` from an interactive parent container.
-    func jadeHoverTrigger() -> some View {
+    public func jadeHoverTrigger() -> some View {
         modifier(JadeHoverTriggerModifier())
     }
 }
@@ -1104,7 +1104,7 @@ extension View {
 /// Native SwiftUI animated icon view rendering any `JadeIconName` through the 3-layer
 /// Liquid-Glass × Jade engine with a 460 ms `cubic-bezier(0.22, 1, 0.36, 1)` motion curve,
 /// smooth hover-out retreat (zero backwards rewind on cyclic icons), and tactile active/pulse feedback.
-struct JadeIcon: View {
+public struct JadeIcon: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -1124,17 +1124,17 @@ struct JadeIcon: View {
     @State private var pulseCount = 0
     @State private var animationResetToken = 0
 
-    let name: JadeIconName
-    var size: CGFloat = 18
-    var style: JadeIconStyle = .duoJade
-    var material: JadeMaterial? = nil
-    var useSemanticMaterial: Bool = false
-    var monochromeColor: Color? = nil
-    var strokeScale: CGFloat = 1.0
-    var active: Bool = false
-    var pulse: Int = 0
+    public let name: JadeIconName
+    public var size: CGFloat = 18
+    public var style: JadeIconStyle = .duoJade
+    public var material: JadeMaterial? = nil
+    public var useSemanticMaterial: Bool = false
+    public var monochromeColor: Color? = nil
+    public var strokeScale: CGFloat = 1.0
+    public var active: Bool = false
+    public var pulse: Int = 0
 
-    init(
+    public init(
         name: JadeIconName,
         size: CGFloat = 18,
         style: JadeIconStyle = .duoJade,
@@ -1266,7 +1266,7 @@ struct JadeIcon: View {
         cycleCount += 1
     }
 
-    var body: some View {
+    public var body: some View {
         JadeAnimatableScalar(value: CGFloat(pulseCount)) { interpolatedPulse in
             JadeAnimatableScalar(value: targetActiveGlow) { interpolatedActiveGlow in
                 JadeAnimatedIconCanvas(

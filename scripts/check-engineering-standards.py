@@ -124,8 +124,13 @@ def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violatio
         rel_path.startswith("WeavePivot/App/")
         or rel_path.startswith("WeavePivot/Plugins/")
         or rel_path.startswith("WeavePivot/WeaveKernel/")
+        or rel_path.startswith("WeavePivot/WeaveMediaUI/")
     )
-    is_app_or_plugin = rel_path.startswith("WeavePivot/App/") or rel_path.startswith("WeavePivot/Plugins/")
+    is_app_or_plugin = (
+        rel_path.startswith("WeavePivot/App/")
+        or rel_path.startswith("WeavePivot/Plugins/")
+        or rel_path.startswith("WeavePivot/WeaveMediaUI/")
+    )
 
     ui_import_rx = re.compile(r"^\s*import\s+(SwiftUI|AppKit|Cocoa|WebKit)\b")
     network_rx = re.compile(r"\b(URLSession|NWConnection|NWBrowser|CFHTTP|URLConnection)\b")

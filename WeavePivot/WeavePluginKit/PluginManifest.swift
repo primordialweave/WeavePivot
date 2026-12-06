@@ -1,5 +1,19 @@
 import Foundation
 
+/// Canonical stable identifiers for WeavePivot's 8 built-in plugins (`ADR-016`, `ADR-022`).
+/// Declared in `WeavePluginKit` so `App/` views, Settings, Menus, and Intents can gate on
+/// plugin IDs without importing or referencing concrete `Plugins/*` types.
+public enum BuiltInPluginID {
+    public static let desk = "builtin.desk"
+    public static let clipboard = "builtin.clipboard"
+    public static let capture = "builtin.capture"
+    public static let flow = "builtin.flow"
+    public static let archiveConvert = "builtin.archiveConvert"
+    public static let quickNote = "builtin.quicknote"
+    public static let calendar = "builtin.calendar"
+    public static let mediaControl = "builtin.media"
+}
+
 /// Execution tier for a WeavePivot plugin (ADR-016, ADR-022, PLUGIN_ARCHITECTURE.md section 3).
 public enum PluginTier: String, Codable, Sendable, CaseIterable {
     case builtInCore

@@ -102,6 +102,20 @@ public struct IslandSearchHit: Sendable, Equatable, Identifiable {
     public let displayTitle: String
     public let detailLabel: String
     public let isRedacted: Bool
+
+    public init(
+        id: String,
+        group: IslandSearchGroup,
+        displayTitle: String,
+        detailLabel: String,
+        isRedacted: Bool
+    ) {
+        self.id = id
+        self.group = group
+        self.displayTitle = displayTitle
+        self.detailLabel = detailLabel
+        self.isRedacted = isRedacted
+    }
 }
 
 public enum IslandSearchEngine {

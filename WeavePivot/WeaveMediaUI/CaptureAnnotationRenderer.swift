@@ -91,7 +91,7 @@ extension CaptureAnnotationDocument {
     }
 
     /// A copy or text analysis must use the visible edits, including redaction and cropping.
-    func renderEditedImage(onto baseImage: CGImage) -> CGImage? {
+    public func renderEditedImage(onto baseImage: CGImage) -> CGImage? {
         guard let transformed = Self.applyTransform(transform, to: baseImage, requireCompleteTransform: true) else {
             return nil
         }

@@ -37,7 +37,7 @@ public final class ArchiveConvertPlugin: @unchecked Sendable,
     DeepLinkContributing,
     DiagnosticContributing
 {
-    public static let pluginID = "builtin.archiveConvert"
+    public static let pluginID = BuiltInPluginID.archiveConvert
 
     public let manifest: PluginManifest
     public let sidebarItem = HubSidebarDescriptor(

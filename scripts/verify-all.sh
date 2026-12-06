@@ -4,7 +4,7 @@ set -euo pipefail
 # WeavePivot Unified Tiered Verification Runner.
 #
 # Tiers:
-#   --quick    (default) Static engineering standards + negative self-tests + Plugin CLI self-test + SwiftPM 5-module DAG build (0 warnings).
+#   --quick    (default) Static engineering standards + negative self-tests + Plugin CLI self-test + SwiftPM 6-module DAG build (0 warnings).
 #   --full     --quick + isolated Debug build, full XCTest suite, codesign/entitlements, --smoke & --negative-control (scripts/verify-app.py).
 #   --release  --full + Universal (arm64 + x86_64) Hardened Release & WeaveJSCWorker sandbox verification (scripts/package-release.sh).
 #
@@ -63,7 +63,7 @@ python3 "$ROOT_DIR/scripts/check-engineering-standards.py"
 python3 "$ROOT_DIR/scripts/check-engineering-standards.py" --self-test
 python3 "$ROOT_DIR/scripts/weave-plugin.py" --self-test
 
-echo "==> [Stage 2] SwiftPM 5-Module Architectural DAG Clean Debug & Release (0 Swift Warnings)..."
+echo "==> [Stage 2] SwiftPM 6-Module Architectural DAG Clean Debug & Release (0 Swift Warnings)..."
 SPM_SCRATCH="$ROOT_DIR/.build/verify-all/spm-scratch"
 rm -rf "$SPM_SCRATCH"
 SPM_LOG="$ROOT_DIR/.build/verify-all/spm-debug.log"

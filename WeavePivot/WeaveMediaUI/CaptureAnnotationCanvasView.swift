@@ -6,6 +6,9 @@ import Foundation
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
+#if canImport(WeaveDesignSystem)
+import WeaveDesignSystem
+#endif
 
 
 enum CaptureCanvasDragInteraction: Equatable {
@@ -79,53 +82,121 @@ final class CaptureCanvasScrollWheelController {
     }
 }
 
-struct CapturePretransformedBaseImage: Sendable {
-    let baseImageID: ObjectIdentifier
-    let transform: CaptureCanvasTransform
-    let image: CGImage
+public struct CapturePretransformedBaseImage: Sendable, Equatable {
+    public let baseImageID: ObjectIdentifier
+    public let transform: CaptureCanvasTransform
+    public let image: CGImage
+
+    public init(baseImageID: ObjectIdentifier, transform: CaptureCanvasTransform, image: CGImage) {
+        self.baseImageID = baseImageID
+        self.transform = transform
+        self.image = image
+    }
+
+    public static func == (lhs: CapturePretransformedBaseImage, rhs: CapturePretransformedBaseImage) -> Bool {
+        lhs.baseImageID == rhs.baseImageID
+            && lhs.transform == rhs.transform
+            && ObjectIdentifier(lhs.image) == ObjectIdentifier(rhs.image)
+    }
 }
 
 /// Interactive 120Hz non-destructive vector annotation canvas shared between `CaptureHubView`,
 /// `CaptureAnnotationWindow`, and the in-place freeze-frame overlay (`CAP-P0-03`, `CAP-P0-04`, `CAP-P1-03`, `CAP-P1-04`, `CAP-P1-05`).
-struct CaptureVectorAnnotationCanvas: View {
-    let baseImage: CGImage
-    var pretransformedBaseImage: CapturePretransformedBaseImage? = nil
-    var awaitsExternalPretransformedBase: Bool = false
-    @Binding var document: CaptureAnnotationDocument
+public struct CaptureVectorAnnotationCanvas: View {
+    public let baseImage: CGImage
+    public var pretransformedBaseImage: CapturePretransformedBaseImage? = nil
+    public var awaitsExternalPretransformedBase: Bool = false
+    @Binding public var document: CaptureAnnotationDocument
     /// `nil` means Select / Move / Resize mode; non-nil draws a new annotation of that tool.
-    @Binding var activeTool: CaptureAnnotationTool?
-    @Binding var selectedItemID: UUID?
-    let activeColorHex: UInt32
-    let activeLineWidthScale: CGFloat
-    var activeArrowStyle: CaptureArrowStyle = .classic
-    var activeFillStyle: CaptureShapeFillStyle = .stroke
-    var activeHandDrawn: Bool = false
+    @Binding public var activeTool: CaptureAnnotationTool?
+    @Binding public var selectedItemID: UUID?
+    public let activeColorHex: UInt32
+    public let activeLineWidthScale: CGFloat
+    public var activeArrowStyle: CaptureArrowStyle = .classic
+    public var activeFillStyle: CaptureShapeFillStyle = .stroke
+    public var activeHandDrawn: Bool = false
     /// Circular brush smear (default) vs rectangular marquee for `.mosaic` & `.blur`.
-    var redactBrushShape: CaptureRedactBrushShape = .brush
-    let defaultText: String
-    let zoomScale: CGFloat
+    public var redactBrushShape: CaptureRedactBrushShape = .brush
+    public let defaultText: String
+    public let zoomScale: CGFloat
     /// When `true`, maps `0...1` directly to the container bounds without outer chrome (used for in-place freeze-frame annotation).
-    var fitsDirectlyToBounds: Bool = false
+    public var fitsDirectlyToBounds: Bool = false
     /// The containing scroll view already sizes the canvas to the transformed image.
-    var usesImageSizedViewport: Bool = false
+    public var usesImageSizedViewport: Bool = false
     /// When `true`, dragging draws a non-destructive Fold Cut band along `foldCutAxis` instead of an annotation.
-    var foldCutAxis: CaptureFoldAxis? = nil
-    var foldCutSeamStyle: CaptureFoldSeamStyle = .jadeWave
+    public var foldCutAxis: CaptureFoldAxis? = nil
+    public var foldCutSeamStyle: CaptureFoldSeamStyle = .jadeWave
     /// When `true`, displays interactive 8-handle crop overlay and intercepts canvas drags for cropping (`CAP-P1-05`).
-    var isCropping: Bool = false
+    public var isCropping: Bool = false
     /// Live normalized (`0...1`) draft crop rectangle bound from the hosting toolbar/editor.
-    var cropDraftRect: Binding<CGRect>? = nil
+    public var cropDraftRect: Binding<CGRect>? = nil
     /// Optional precision-instrument click interceptor (`CAP-P2-06`: Eyedropper / 4-Way Pixel Ruler).
-    var onInspectNormalizedPoint: ((CGPoint) -> Void)? = nil
+    public var onInspectNormalizedPoint: ((CGPoint) -> Void)? = nil
     /// When `true`, renders the slanted Eyedropper pipette cursor with live sampled color preview (`CAP-P2-06`).
-    var isEyedropperActive: Bool = false
+    public var isEyedropperActive: Bool = false
     /// Optional live 4-way pixel ruler measurement overlay (`CAP-P2-06`).
-    var activeRulerMeasurement: CapturePixelRulerMeasurement? = nil
+    public var activeRulerMeasurement: CapturePixelRulerMeasurement? = nil
     /// Optional scroll-wheel brush diameter adjuster for studio canvas hosts (`CaptureHubView`).
-    var onAdjustBrushScale: ((CGFloat) -> Void)? = nil
+    public var onAdjustBrushScale: ((CGFloat) -> Void)? = nil
     /// Optional hook fired when in-place canvas text editing activates (lets floating NSPanel become key immediately for typing).
-    var onBeginInlineTextEditing: (@MainActor () -> Void)? = nil
-    let localize: (String) -> String
+    public var onBeginInlineTextEditing: (@MainActor () -> Void)? = nil
+    public let localize: (String) -> String
+
+    public init(
+        baseImage: CGImage,
+        pretransformedBaseImage: CapturePretransformedBaseImage? = nil,
+        awaitsExternalPretransformedBase: Bool = false,
+        document: Binding<CaptureAnnotationDocument>,
+        activeTool: Binding<CaptureAnnotationTool?>,
+        selectedItemID: Binding<UUID?>,
+        activeColorHex: UInt32,
+        activeLineWidthScale: CGFloat,
+        activeArrowStyle: CaptureArrowStyle = .classic,
+        activeFillStyle: CaptureShapeFillStyle = .stroke,
+        activeHandDrawn: Bool = false,
+        redactBrushShape: CaptureRedactBrushShape = .brush,
+        defaultText: String,
+        zoomScale: CGFloat,
+        fitsDirectlyToBounds: Bool = false,
+        usesImageSizedViewport: Bool = false,
+        foldCutAxis: CaptureFoldAxis? = nil,
+        foldCutSeamStyle: CaptureFoldSeamStyle = .jadeWave,
+        isCropping: Bool = false,
+        cropDraftRect: Binding<CGRect>? = nil,
+        onInspectNormalizedPoint: ((CGPoint) -> Void)? = nil,
+        isEyedropperActive: Bool = false,
+        activeRulerMeasurement: CapturePixelRulerMeasurement? = nil,
+        onAdjustBrushScale: ((CGFloat) -> Void)? = nil,
+        onBeginInlineTextEditing: (@MainActor () -> Void)? = nil,
+        localize: @escaping (String) -> String
+    ) {
+        self.baseImage = baseImage
+        self.pretransformedBaseImage = pretransformedBaseImage
+        self.awaitsExternalPretransformedBase = awaitsExternalPretransformedBase
+        self._document = document
+        self._activeTool = activeTool
+        self._selectedItemID = selectedItemID
+        self.activeColorHex = activeColorHex
+        self.activeLineWidthScale = activeLineWidthScale
+        self.activeArrowStyle = activeArrowStyle
+        self.activeFillStyle = activeFillStyle
+        self.activeHandDrawn = activeHandDrawn
+        self.redactBrushShape = redactBrushShape
+        self.defaultText = defaultText
+        self.zoomScale = zoomScale
+        self.fitsDirectlyToBounds = fitsDirectlyToBounds
+        self.usesImageSizedViewport = usesImageSizedViewport
+        self.foldCutAxis = foldCutAxis
+        self.foldCutSeamStyle = foldCutSeamStyle
+        self.isCropping = isCropping
+        self.cropDraftRect = cropDraftRect
+        self.onInspectNormalizedPoint = onInspectNormalizedPoint
+        self.isEyedropperActive = isEyedropperActive
+        self.activeRulerMeasurement = activeRulerMeasurement
+        self.onAdjustBrushScale = onAdjustBrushScale
+        self.onBeginInlineTextEditing = onBeginInlineTextEditing
+        self.localize = localize
+    }
 
     @Environment(\.accessibilityReduceTransparency) var reduceTransparency
     @Environment(\.accessibilityReduceMotion) var reduceMotion
@@ -193,7 +264,7 @@ struct CaptureVectorAnnotationCanvas: View {
             && isActivePaintingBrush
     }
 
-    var body: some View {
+    public var body: some View {
         GeometryReader { geo in
             let fitted = fittedImageRect(in: geo.size)
             let strokeScale = max(1.0, min(fitted.width, fitted.height) / 600.0)
@@ -399,7 +470,7 @@ struct CaptureVectorAnnotationCanvas: View {
         .onChange(of: document.compositeImages) { _, _ in syncBackdropIfNeeded(force: false) }
         .onChange(of: document.transform) { _, _ in syncBackdropIfNeeded(force: false) }
         .onChange(of: ObjectIdentifier(baseImage)) { _, _ in syncBackdropIfNeeded(force: true) }
-        .onChange(of: pretransformedBaseImage.map { ObjectIdentifier($0.image) }) { _, _ in syncBackdropIfNeeded(force: false) }
+        .onChange(of: pretransformedBaseImage) { _, _ in syncBackdropIfNeeded(force: false) }
         .onChange(of: shouldHideSystemCursorOnImage) { _, shouldHide in
             if !shouldHide {
                 CapturePenCursorGuard.update(hideSystemArrow: false)

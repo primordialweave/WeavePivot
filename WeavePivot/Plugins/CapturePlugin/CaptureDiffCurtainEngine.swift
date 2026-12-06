@@ -173,26 +173,7 @@ public enum CaptureDiffCurtainEngine {
 
     /// Downscales a `CGImage` proportionally if either edge exceeds `maxDimension`.
     public static func downscaleIfNeeded(_ image: CGImage, maxDimension: Int) -> CGImage {
-        let maxEdge = max(image.width, image.height)
-        guard maxDimension >= 32, maxEdge > maxDimension else { return image }
-        let ratio = CGFloat(maxDimension) / CGFloat(maxEdge)
-        let targetW = max(2, Int((CGFloat(image.width) * ratio).rounded()))
-        let targetH = max(2, Int((CGFloat(image.height) * ratio).rounded()))
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(
-            data: nil,
-            width: targetW,
-            height: targetH,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            return image
-        }
-        ctx.interpolationQuality = .high
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
-        return ctx.makeImage() ?? image
+        CaptureAnnotationDocument.downscaleIfNeeded(image, maxDimension: maxDimension)
     }
 
     private static func aspectFitRect(for source: CGSize, in bounds: CGRect) -> CGRect {

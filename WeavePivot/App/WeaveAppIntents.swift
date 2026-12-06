@@ -97,7 +97,7 @@ struct WeaveFlowEntityQuery: EntityQuery {
         return await MainActor.run {
             guard let controller = WeaveAppIntentsBridge.controller,
                   !controller.isSafeModeActive,
-                  controller.isPluginEnabled(FlowPlugin.pluginID),
+                  controller.isPluginEnabled(BuiltInPluginID.flow),
                   !controller.clipboardStore.mistEnabled else {
                 return []
             }
@@ -111,7 +111,7 @@ struct WeaveFlowEntityQuery: EntityQuery {
         await MainActor.run {
             guard let controller = WeaveAppIntentsBridge.controller,
                   !controller.isSafeModeActive,
-                  controller.isPluginEnabled(FlowPlugin.pluginID),
+                  controller.isPluginEnabled(BuiltInPluginID.flow),
                   !controller.clipboardStore.mistEnabled else {
                 return []
             }
@@ -154,7 +154,7 @@ struct RunWeaveFlowIntent: AppIntent {
 
         let guardFailure: String? = await MainActor.run {
             if controller.isSafeModeActive { return "Safe Mode is active." }
-            if !controller.isPluginEnabled(FlowPlugin.pluginID) { return "Weave Flow is disabled." }
+            if !controller.isPluginEnabled(BuiltInPluginID.flow) { return "Weave Flow is disabled." }
             if controller.clipboardStore.mistEnabled { return "Blocked while Mist Shield is active." }
             return nil
         }
@@ -256,7 +256,7 @@ struct WeavePinboardEntityQuery: EntityQuery {
         return await MainActor.run {
             guard let controller = WeaveAppIntentsBridge.controller,
                   !controller.isSafeModeActive,
-                  controller.isPluginEnabled(ClipboardPlugin.pluginID),
+                  controller.isPluginEnabled(BuiltInPluginID.clipboard),
                   !controller.clipboardStore.mistEnabled else {
                 return []
             }
@@ -270,7 +270,7 @@ struct WeavePinboardEntityQuery: EntityQuery {
         await MainActor.run {
             guard let controller = WeaveAppIntentsBridge.controller,
                   !controller.isSafeModeActive,
-                  controller.isPluginEnabled(ClipboardPlugin.pluginID),
+                  controller.isPluginEnabled(BuiltInPluginID.clipboard),
                   !controller.clipboardStore.mistEnabled else {
                 return []
             }
@@ -304,7 +304,7 @@ struct GetLatestClipboardIntent: AppIntent {
         }
         let allowed: Bool = await MainActor.run {
             !controller.isSafeModeActive
-                && controller.isPluginEnabled(ClipboardPlugin.pluginID)
+                && controller.isPluginEnabled(BuiltInPluginID.clipboard)
                 && !controller.clipboardStore.mistEnabled
         }
         guard allowed else {
@@ -347,7 +347,7 @@ struct SearchClipboardHistoryIntent: AppIntent {
         }
         let allowed: Bool = await MainActor.run {
             !controller.isSafeModeActive
-                && controller.isPluginEnabled(ClipboardPlugin.pluginID)
+                && controller.isPluginEnabled(BuiltInPluginID.clipboard)
                 && !controller.clipboardStore.mistEnabled
         }
         guard allowed else {
@@ -397,7 +397,7 @@ struct SaveClipboardSnippetIntent: AppIntent {
         }
         let canWrite: Bool = await MainActor.run {
             guard !controller.isSafeModeActive,
-                  controller.isPluginEnabled(ClipboardPlugin.pluginID),
+                  controller.isPluginEnabled(BuiltInPluginID.clipboard),
                   !controller.clipboardStore.mistEnabled else {
                 return false
             }

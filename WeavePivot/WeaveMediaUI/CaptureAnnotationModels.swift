@@ -6,6 +6,9 @@ import Foundation
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
+#if canImport(WeaveDesignSystem)
+import WeaveDesignSystem
+#endif
 
 /// Professional capture annotation & redaction toolset (`CAP-02`, `CAP-P0-03`, `CAP-P1-04`, `CAP-P2-01`).
 public enum CaptureAnnotationTool: String, CaseIterable, Codable, Sendable, Equatable {
@@ -49,7 +52,7 @@ public enum CaptureAnnotationTool: String, CaseIterable, Codable, Sendable, Equa
     }
 
     /// Single source of truth mapping each annotation tool to its dedicated Liquid-Glass Jade icon (`JUI-15`).
-    var jadeIcon: JadeIconName {
+    public var jadeIcon: JadeIconName {
         switch self {
         case .rectangle: .rectShape
         case .ellipse: .ovalShape

@@ -4,25 +4,47 @@ import Observation
 import QuickLookUI
 import SwiftUI
 import VisionKit
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
+#if canImport(WeaveDesignSystem)
+import WeaveDesignSystem
+#endif
 
 @MainActor
-enum SharedLiveTextAnalyzer {
-    static let shared = ImageAnalyzer()
+public enum SharedLiveTextAnalyzer {
+    public static let shared = ImageAnalyzer()
 }
 
 @MainActor
 @Observable
-final class AssetViewportZoomModel {
-    var percent: Int = 100
+public final class AssetViewportZoomModel {
+    public var percent: Int = 100
+
+    public init(percent: Int = 100) {
+        self.percent = percent
+    }
 }
 
-struct AssetZoomPercentDropdown: View {
-    let label: String
-    let zoomModel: AssetViewportZoomModel
-    var options: [String] = ["50%", "75%", "100%", "125%", "150%", "200%"]
-    let onSelectPercent: (Int) -> Void
+public struct AssetZoomPercentDropdown: View {
+    public let label: String
+    public let zoomModel: AssetViewportZoomModel
+    public var options: [String] = ["50%", "75%", "100%", "125%", "150%", "200%"]
+    public let onSelectPercent: (Int) -> Void
 
-    var body: some View {
+    public init(
+        label: String,
+        zoomModel: AssetViewportZoomModel,
+        options: [String] = ["50%", "75%", "100%", "125%", "150%", "200%"],
+        onSelectPercent: @escaping (Int) -> Void
+    ) {
+        self.label = label
+        self.zoomModel = zoomModel
+        self.options = options
+        self.onSelectPercent = onSelectPercent
+    }
+
+    public var body: some View {
         JadeDropdown(
             label: label,
             value: Binding(
@@ -41,11 +63,11 @@ struct AssetZoomPercentDropdown: View {
     }
 }
 
-struct AssetViewportContentToken: Equatable, Sendable {
+public struct AssetViewportContentToken: Equatable, Sendable {
     private let value: any Equatable & Sendable
     private let equals: @Sendable (any Equatable & Sendable) -> Bool
 
-    init<T: Equatable & Sendable>(_ value: T) {
+    public init<T: Equatable & Sendable>(_ value: T) {
         self.value = value
         self.equals = { other in
             guard let rhs = other as? T else { return false }
@@ -53,37 +75,68 @@ struct AssetViewportContentToken: Equatable, Sendable {
         }
     }
 
-    static func == (lhs: AssetViewportContentToken, rhs: AssetViewportContentToken) -> Bool {
+    public static func == (lhs: AssetViewportContentToken, rhs: AssetViewportContentToken) -> Bool {
         lhs.equals(rhs.value)
     }
 }
 
-struct AssetImageZoomRequest: Equatable {
-    let scale: CGFloat
-    let revision: Int
+public struct AssetImageZoomRequest: Equatable {
+    public let scale: CGFloat
+    public let revision: Int
+
+    public init(scale: CGFloat, revision: Int) {
+        self.scale = scale
+        self.revision = revision
+    }
 }
 
 /// Keeps the editing surface and the native text overlay in the same image coordinate space.
-struct AssetImageViewport<Content: View>: NSViewRepresentable {
-    let image: CGImage
-    let textSelectionEnabled: Bool
-    let fitRequest: Int
-    var zoomRequest: AssetImageZoomRequest? = nil
-    var contentToken: AssetViewportContentToken? = nil
-    var onMagnificationChanged: ((CGFloat) -> Void)? = nil
-    var zoomRelativeToFit = false
-    var showsMounting = true
-    var showsScrollers = true
-    let onCopyText: (String) -> Void
-    @ViewBuilder let editingContent: () -> Content
+public struct AssetImageViewport<Content: View>: NSViewRepresentable {
+    public let image: CGImage
+    public let textSelectionEnabled: Bool
+    public let fitRequest: Int
+    public var zoomRequest: AssetImageZoomRequest? = nil
+    public var contentToken: AssetViewportContentToken? = nil
+    public var onMagnificationChanged: ((CGFloat) -> Void)? = nil
+    public var zoomRelativeToFit = false
+    public var showsMounting = true
+    public var showsScrollers = true
+    public let onCopyText: (String) -> Void
+    @ViewBuilder public let editingContent: () -> Content
 
-    static var canSelectText: Bool { ImageAnalyzer.isSupported }
+    public init(
+        image: CGImage,
+        textSelectionEnabled: Bool,
+        fitRequest: Int,
+        zoomRequest: AssetImageZoomRequest? = nil,
+        contentToken: AssetViewportContentToken? = nil,
+        onMagnificationChanged: ((CGFloat) -> Void)? = nil,
+        zoomRelativeToFit: Bool = false,
+        showsMounting: Bool = true,
+        showsScrollers: Bool = true,
+        onCopyText: @escaping (String) -> Void,
+        @ViewBuilder editingContent: @escaping () -> Content
+    ) {
+        self.image = image
+        self.textSelectionEnabled = textSelectionEnabled
+        self.fitRequest = fitRequest
+        self.zoomRequest = zoomRequest
+        self.contentToken = contentToken
+        self.onMagnificationChanged = onMagnificationChanged
+        self.zoomRelativeToFit = zoomRelativeToFit
+        self.showsMounting = showsMounting
+        self.showsScrollers = showsScrollers
+        self.onCopyText = onCopyText
+        self.editingContent = editingContent
+    }
 
-    func makeNSView(context: Context) -> AssetImageScrollView<Content> {
+    public static var canSelectText: Bool { ImageAnalyzer.isSupported }
+
+    public func makeNSView(context: Context) -> AssetImageScrollView<Content> {
         AssetImageScrollView(content: editingContent())
     }
 
-    func updateNSView(_ scrollView: AssetImageScrollView<Content>, context: Context) {
+    public func updateNSView(_ scrollView: AssetImageScrollView<Content>, context: Context) {
         scrollView.onCopyText = onCopyText
         scrollView.onMagnificationChanged = onMagnificationChanged
         scrollView.update(
@@ -100,20 +153,20 @@ struct AssetImageViewport<Content: View>: NSViewRepresentable {
         )
     }
 
-    static func dismantleNSView(_ scrollView: AssetImageScrollView<Content>, coordinator: ()) {
+    public static func dismantleNSView(_ scrollView: AssetImageScrollView<Content>, coordinator: ()) {
         scrollView.clearTextAnalysis()
     }
 }
 
 @MainActor
-protocol AssetImageTextSelectionCopying: AnyObject {
+public protocol AssetImageTextSelectionCopying: AnyObject {
     func copyTextSelection() -> Bool
 }
 
 @MainActor
-final class AssetImageWindow: NSWindow {
-    weak var imageTextSelection: (any AssetImageTextSelectionCopying)?
-    var onBundleNavigate: ((Int) -> Void)? {
+public final class AssetImageWindow: NSWindow {
+    public weak var imageTextSelection: (any AssetImageTextSelectionCopying)?
+    public var onBundleNavigate: ((Int) -> Void)? {
         didSet {
             if onBundleNavigate == nil {
                 bundleSwipe.reset()
@@ -127,7 +180,7 @@ final class AssetImageWindow: NSWindow {
     private var lastBundleScrollTime: TimeInterval?
     private var suppressesBundleMomentum = false
 
-    override func sendEvent(_ event: NSEvent) {
+    public override func sendEvent(_ event: NSEvent) {
         if let onBundleNavigate, attachedSheet == nil,
            event.modifierFlags.intersection([.command, .option, .shift, .control]).isEmpty {
             switch event.type {
@@ -210,7 +263,7 @@ final class AssetImageWindow: NSWindow {
         return false
     }
 
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .shift, .control])
         if modifiers == .command,
            event.charactersIgnoringModifiers?.lowercased() == "c",
@@ -223,7 +276,7 @@ final class AssetImageWindow: NSWindow {
 }
 
 @MainActor
-final class AssetImageScrollView<Content: View>: NSScrollView, ImageAnalysisOverlayViewDelegate, AssetImageTextSelectionCopying {
+public final class AssetImageScrollView<Content: View>: NSScrollView, ImageAnalysisOverlayViewDelegate, AssetImageTextSelectionCopying {
     private let surface = NSView(frame: .zero)
     private let mounting = AssetScrollMountingHost(rootView: AssetScrollMounting(isDark: false, scale: 1))
     private let editor: NSHostingView<Content>
@@ -366,7 +419,7 @@ final class AssetImageScrollView<Content: View>: NSScrollView, ImageAnalysisOver
         reportMagnification()
     }
 
-    override func reflectScrolledClipView(_ cView: NSClipView) {
+    public override func reflectScrolledClipView(_ cView: NSClipView) {
         super.reflectScrolledClipView(cView)
         reportMagnification()
     }
@@ -414,7 +467,7 @@ final class AssetImageScrollView<Content: View>: NSScrollView, ImageAnalysisOver
         onMagnificationChanged?(pending)
     }
 
-    override func viewDidMoveToWindow() {
+    public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if selectionWindow?.imageTextSelection === self {
             selectionWindow?.imageTextSelection = nil
@@ -423,7 +476,7 @@ final class AssetImageScrollView<Content: View>: NSScrollView, ImageAnalysisOver
         selectionWindow?.imageTextSelection = self
     }
 
-    func copyTextSelection() -> Bool {
+    public func copyTextSelection() -> Bool {
         guard textSelectionEnabled, !textOverlay.isHidden, textOverlay.hasActiveTextSelection,
               let onCopyText else { return false }
         let selection = textOverlay.selectedText
@@ -432,19 +485,19 @@ final class AssetImageScrollView<Content: View>: NSScrollView, ImageAnalysisOver
         return true
     }
 
-    override func layout() {
+    public override func layout() {
         super.layout()
         applyPendingZoom()
         fitIfNeeded()
         reportMagnification()
     }
 
-    override func magnify(with event: NSEvent) {
+    public override func magnify(with event: NSEvent) {
         fitsOnResize = false
         super.magnify(with: event)
     }
 
-    override func scrollWheel(with event: NSEvent) {
+    public override func scrollWheel(with event: NSEvent) {
         guard event.modifierFlags.contains(.control) else {
             super.scrollWheel(with: event)
             return
@@ -457,12 +510,12 @@ final class AssetImageScrollView<Content: View>: NSScrollView, ImageAnalysisOver
         setMagnification(magnification * exp(exponent), centeredAt: point)
     }
 
-    func contentsRect(for overlayView: ImageAnalysisOverlayView) -> CGRect {
+    public func contentsRect(for overlayView: ImageAnalysisOverlayView) -> CGRect {
         // VisionKit takes a normalized content rectangle. Both layers fill the image surface.
         CGRect(x: 0, y: 0, width: 1, height: 1)
     }
 
-    func contentView(for overlayView: ImageAnalysisOverlayView) -> NSView? {
+    public func contentView(for overlayView: ImageAnalysisOverlayView) -> NSView? {
         editor
     }
 

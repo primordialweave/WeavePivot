@@ -43,7 +43,7 @@ public final class ClipboardPlugin: @unchecked Sendable,
     DeepLinkContributing,
     DiagnosticContributing
 {
-    public static let pluginID = "builtin.clipboard"
+    public static let pluginID = BuiltInPluginID.clipboard
 
     public let manifest: PluginManifest
     public let islandWingSlotID = "clipboard.wing"

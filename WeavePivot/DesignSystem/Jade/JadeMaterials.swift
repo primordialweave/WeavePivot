@@ -6,7 +6,7 @@ import WeavePluginKit
 
 /// Authentic jade stone varieties mapping real mineral colors, translucency,
 /// and luster types (油脂光泽 waxy vs. 冰种玻璃光泽 vitreous) to UI semantic roles.
-enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
+public enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
     /// 羊脂白玉 — Warm mutton-fat white jade (waxy luster): default pills, pearl knobs, cards, dropdowns.
     case muttonFatWhite
     /// 冰种青玉 — Translucent ice celadon jade: active navigation lozenges, soft actions, folders, carved glyphs.
@@ -26,9 +26,9 @@ enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
     /// 玄墨玉 — Obsidian ink jade: dark icon badges & dark accents.
     case obsidianInk
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var displayName: String {
+    public var displayName: String {
         switch self {
         case .muttonFatWhite: "羊脂白玉"
         case .celadonJade: "冰种青玉"
@@ -43,7 +43,7 @@ enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// All 9 Design System jade stone varieties selectable in Appearance & Design System settings.
-    static let accentChoices: [JadeMaterial] = [
+    public static let accentChoices: [JadeMaterial] = [
         .imperialEmerald,
         .celadonJade,
         .blueWater,
@@ -55,28 +55,50 @@ enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
         .obsidianInk
     ]
 
-    struct OpticalSpec: Sendable {
+    public struct OpticalSpec: Sendable {
         /// Sunlit upper dome color.
-        let crown: Color
+        public let crown: Color
         /// Core translucent body color.
-        let body: Color
+        public let body: Color
         /// Deep rounded edge / bevel shadow color.
-        let deepEdge: Color
+        public let deepEdge: Color
         /// Warm lower subsurface transmitted caustic glow color.
-        let caustic: Color
+        public let caustic: Color
         /// Upper inner rim highlight color.
-        let rimLight: Color
+        public let rimLight: Color
         /// Colored ambient drop shadow cast onto underlying surface.
-        let castShadow: Color
+        public let castShadow: Color
         /// Contrasting foreground ink color on this stone.
-        let foreground: Color
+        public let foreground: Color
         /// Specular crown opacity (higher = glassy ice jade, softer = waxy mutton-fat jade).
-        let luster: Double
+        public let luster: Double
         /// Whether this is a light/pale stone (uses darker ink & subtler inner depth).
-        let isLight: Bool
+        public let isLight: Bool
+
+        public init(
+            crown: Color,
+            body: Color,
+            deepEdge: Color,
+            caustic: Color,
+            rimLight: Color,
+            castShadow: Color,
+            foreground: Color,
+            luster: Double,
+            isLight: Bool
+        ) {
+            self.crown = crown
+            self.body = body
+            self.deepEdge = deepEdge
+            self.caustic = caustic
+            self.rimLight = rimLight
+            self.castShadow = castShadow
+            self.foreground = foreground
+            self.luster = luster
+            self.isLight = isLight
+        }
     }
 
-    var spec: OpticalSpec {
+    public var spec: OpticalSpec {
         switch self {
         case .muttonFatWhite:
             return OpticalSpec(
@@ -210,7 +232,7 @@ enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
 
     /// Returns the soft pale companion tint (ice-jade selection tone in Light, luminous dark jade aura in Dark)
     /// dynamically resolved via native macOS appearance providers for WCAG AA+ contrast in both themes.
-    var softSelectionSpec: OpticalSpec {
+    public var softSelectionSpec: OpticalSpec {
         switch self {
         case .imperialEmerald:
             return OpticalSpec(
@@ -443,7 +465,7 @@ enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
     /// Appearance-aware icon `.backJade` stone spec. Keeps saturated jewel tones luminous in
     /// Obsidian Dark while preventing pale (`.muttonFatWhite`/`.celadonJade`) and deep
     /// (`.obsidianInk`) stones from glaring or disappearing into dark backgrounds.
-    func resolvedIconBackSpec(for colorScheme: ColorScheme) -> OpticalSpec {
+    public func resolvedIconBackSpec(for colorScheme: ColorScheme) -> OpticalSpec {
         guard colorScheme == .dark else { return spec }
         switch self {
         case .muttonFatWhite:
@@ -489,7 +511,7 @@ enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
 
     /// Appearance-aware stone spec: preserves Song Celadon in `.light` and maps pale stones
     /// (`.muttonFatWhite` & `.celadonJade`) onto sculpted smoked obsidian / dark ice-jade in `.dark`.
-    func resolvedSpec(for colorScheme: ColorScheme) -> OpticalSpec {
+    public func resolvedSpec(for colorScheme: ColorScheme) -> OpticalSpec {
         guard colorScheme == .dark else { return spec }
         switch self {
         case .muttonFatWhite:
@@ -512,14 +534,14 @@ enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// High-contrast destructive / error ink adapted for both Song Celadon Light and Obsidian Dark.
-    static func destructiveForeground(for colorScheme: ColorScheme) -> Color {
+    public static func destructiveForeground(for colorScheme: ColorScheme) -> Color {
         colorScheme == .dark
             ? Color(red: 1.000, green: 0.560, blue: 0.520)
             : JadeMaterial.cinnabarRed.spec.deepEdge
     }
 
     /// Appearance-aware soft selection spec: translucent dark luminous jade in `.dark` with >= 6.5:1 text contrast.
-    func resolvedSoftSelectionSpec(for colorScheme: ColorScheme) -> OpticalSpec {
+    public func resolvedSoftSelectionSpec(for colorScheme: ColorScheme) -> OpticalSpec {
         guard colorScheme == .dark else { return softSelectionSpec }
         switch self {
         case .imperialEmerald:
@@ -636,5 +658,5 @@ enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
 
 extension EnvironmentValues {
     /// Active primary jade material selected by the user (defaults to 帝王绿翡翠).
-    @Entry var jadeAccentMaterial: JadeMaterial = .imperialEmerald
+    @Entry public var jadeAccentMaterial: JadeMaterial = .imperialEmerald
 }

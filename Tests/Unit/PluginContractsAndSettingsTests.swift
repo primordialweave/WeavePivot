@@ -513,7 +513,10 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                 let isBusinessLayer = relPath.hasPrefix("WeavePivot/App/")
                     || relPath.hasPrefix("WeavePivot/Plugins/")
                     || relPath.hasPrefix("WeavePivot/WeaveKernel/")
-                let isAppOrPlugin = relPath.hasPrefix("WeavePivot/App/") || relPath.hasPrefix("WeavePivot/Plugins/")
+                    || relPath.hasPrefix("WeavePivot/WeaveMediaUI/")
+                let isAppOrPlugin = relPath.hasPrefix("WeavePivot/App/")
+                    || relPath.hasPrefix("WeavePivot/Plugins/")
+                    || relPath.hasPrefix("WeavePivot/WeaveMediaUI/")
 
                 for (idx, line) in codeLines.enumerated() {
                     let nsLine = line as NSString

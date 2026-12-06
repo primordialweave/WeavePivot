@@ -393,7 +393,7 @@ struct SettingsSystemPermissionRow: View {
             }
         case .accessibility:
             if permissionState == .granted { return granted }
-            if !isOptional || (pluginID == ClipboardPlugin.pluginID && controller.clipboardStore.settings.clipboardAutoPasteEnabled) {
+            if !isOptional || (pluginID == BuiltInPluginID.clipboard && controller.clipboardStore.settings.clipboardAutoPasteEnabled) {
                 return ("settings.privacy.status.missing", .warning, .amberHoney)
             }
             return onDemand

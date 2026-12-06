@@ -6,7 +6,7 @@ import WeavePluginKit
 // MARK: - Carved 3D Jade Icon Medallion
 
 /// Plump mutton-fat jade halo medallion hosting a lush 3-layer Liquid-Glass Jade animated icon (`JadeIcon`).
-struct JadeGlyph: View {
+public struct JadeGlyph: View {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.jadeIconHovered) private var parentHovered
     @State private var localHovered = false
@@ -18,7 +18,7 @@ struct JadeGlyph: View {
     private let active: Bool
     private let pulse: Int
 
-    init(
+    public init(
         _ icon: JadeIconName,
         size: CGFloat = 34,
         material: JadeMaterial? = nil,
@@ -40,7 +40,7 @@ struct JadeGlyph: View {
         return accentMaterial
     }
 
-    var body: some View {
+    public var body: some View {
         let stone = resolvedMaterial
         let isHovered = localHovered || parentHovered
         let isLit = isHovered || active
@@ -660,15 +660,20 @@ struct JadeColorSwatch: View {
 // MARK: - Sculpted 3D Jade Folder & Material-Mapped File Badges
 
 /// Animated translucent Liquid-Glass celadon jade folio folder (`青玉书匣`) that opens smoothly on hover.
-struct JadeFolderGlyph: View {
+public struct JadeFolderGlyph: View {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.jadeIconHovered) private var parentHovered
     @State private var localHovered = false
 
-    var width: CGFloat = 48
-    var height: CGFloat = 39
+    public var width: CGFloat = 48
+    public var height: CGFloat = 39
 
-    var body: some View {
+    public init(width: CGFloat = 48, height: CGFloat = 39) {
+        self.width = width
+        self.height = height
+    }
+
+    public var body: some View {
         JadeIcon(
             name: .files,
             size: max(width, height) * 1.05,

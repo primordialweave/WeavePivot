@@ -6,6 +6,9 @@ import Foundation
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
+#if canImport(WeaveDesignSystem)
+import WeaveDesignSystem
+#endif
 
 
 extension CaptureVectorAnnotationCanvas {

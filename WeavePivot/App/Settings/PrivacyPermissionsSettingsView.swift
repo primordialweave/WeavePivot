@@ -19,12 +19,12 @@ struct PrivacyPermissionsSettingsView: View {
             return controller.permissionAuditEntries
         }
         var fallback: [OSPermissionAuditEntry] = []
-        if controller.isPluginEnabled(ClipboardPlugin.pluginID) {
+        if controller.isPluginEnabled(BuiltInPluginID.clipboard) {
             fallback.append(OSPermissionAuditEntry(
                 permission: .pasteboardRead,
                 requesters: [
                     PluginPermissionRequester(
-                        pluginID: ClipboardPlugin.pluginID,
+                        pluginID: BuiltInPluginID.clipboard,
                         displayNameKey: "island.action.clipboard",
                         capability: .pasteboardObserve,
                         isOptional: false,
@@ -36,7 +36,7 @@ struct PrivacyPermissionsSettingsView: View {
                 permission: .accessibility,
                 requesters: [
                     PluginPermissionRequester(
-                        pluginID: ClipboardPlugin.pluginID,
+                        pluginID: BuiltInPluginID.clipboard,
                         displayNameKey: "island.action.clipboard",
                         capability: .accessibilityEventPost,
                         isOptional: true,
@@ -45,12 +45,12 @@ struct PrivacyPermissionsSettingsView: View {
                 ]
             ))
         }
-        if controller.isPluginEnabled(CapturePlugin.pluginID) {
+        if controller.isPluginEnabled(BuiltInPluginID.capture) {
             fallback.append(OSPermissionAuditEntry(
                 permission: .screenRecording,
                 requesters: [
                     PluginPermissionRequester(
-                        pluginID: CapturePlugin.pluginID,
+                        pluginID: BuiltInPluginID.capture,
                         displayNameKey: "capture.sidebar.title",
                         capability: .screenCapture,
                         isOptional: false,
@@ -97,7 +97,7 @@ struct PrivacyPermissionsSettingsView: View {
                     .labelsHidden()
                 }
 
-                if controller.isPluginEnabled(ClipboardPlugin.pluginID) {
+                if controller.isPluginEnabled(BuiltInPluginID.clipboard) {
                     JadeDivider(opacity: 0.22)
                     HStack(spacing: 10) {
                         JadeIcon(name: .clipboard, size: 18, style: .duoJade, useSemanticMaterial: true)

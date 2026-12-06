@@ -3361,7 +3361,8 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         let scanDirs = [
             "WeavePivot/App",
             "WeavePivot/Plugins",
-            "WeavePivot/WeaveKernel/StageHosts"
+            "WeavePivot/WeaveKernel/StageHosts",
+            "WeavePivot/WeaveMediaUI"
         ]
         let iconOnlyScanDirs = [
             "WeavePivot/DesignSystem/Components"

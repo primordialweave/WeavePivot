@@ -194,11 +194,11 @@ struct ShortcutsSettingsView: View {
             return controller.localizedPluginText(snapshot.manifest.displayNameKey, pluginID: snapshot.id)
         }
         switch ownerID {
-        case ClipboardPlugin.pluginID: return controller.text("island.action.clipboard")
-        case CapturePlugin.pluginID: return controller.text("capture.sidebar.title")
-        case FlowPlugin.pluginID: return controller.text("flow.sidebar.title")
-        case QuickNotePlugin.pluginID: return controller.text("quicknote.plugin.title")
-        case CalendarPlugin.pluginID: return controller.text("calendar.plugin.title")
+        case BuiltInPluginID.clipboard: return controller.text("island.action.clipboard")
+        case BuiltInPluginID.capture: return controller.text("capture.sidebar.title")
+        case BuiltInPluginID.flow: return controller.text("flow.sidebar.title")
+        case BuiltInPluginID.quickNote: return controller.text("quicknote.plugin.title")
+        case BuiltInPluginID.calendar: return controller.text("calendar.plugin.title")
         default: return ownerID
         }
     }

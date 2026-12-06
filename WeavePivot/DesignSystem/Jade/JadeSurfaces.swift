@@ -14,20 +14,20 @@ import WeavePluginKit
 /// 3. Softly blurred inset cabochon specular crown (wet-polished rounded bevel sheen)
 /// 4. Delicate directional rim catch-light
 /// 5. Grounded contact shadow + colored transmitted caustic shadow
-struct JadeStoneSurface<Surface: InsettableShape>: View {
+public struct JadeStoneSurface<Surface: InsettableShape>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
 
-    let shape: Surface
+    public let shape: Surface
     private let materialSource: JadeMaterial?
     private let explicitSpec: JadeMaterial.OpticalSpec?
-    var hovered = false
-    var pressed = false
-    var elevation: CGFloat = 1.0
+    public var hovered = false
+    public var pressed = false
+    public var elevation: CGFloat = 1.0
 
-    init(
+    public init(
         shape: Surface,
         material: JadeMaterial,
         hovered: Bool = false,
@@ -42,7 +42,7 @@ struct JadeStoneSurface<Surface: InsettableShape>: View {
         self.elevation = elevation
     }
 
-    init(
+    public init(
         shape: Surface,
         spec: JadeMaterial.OpticalSpec,
         hovered: Bool = false,
@@ -66,7 +66,7 @@ struct JadeStoneSurface<Surface: InsettableShape>: View {
         forceOpaqueFallback || reduceTransparency || contrast == .increased
     }
 
-    var body: some View {
+    public var body: some View {
         ZStack {
             // 1. Pillowed 3D jade body with true inner rounded curvature shadows
             if flat {
@@ -976,8 +976,8 @@ struct JadeFiligreeBorder: View {
 }
 
 /// The same title treatment for asset windows, inspectors and hanging cards.
-struct JadeAssetTitlePlaque: View {
-    enum Size {
+public struct JadeAssetTitlePlaque: View {
+    public enum Size {
         case compact
         case standard
     }
@@ -986,11 +986,17 @@ struct JadeAssetTitlePlaque: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeTypography) private var typography
 
-    let title: String
-    var size: Size = .standard
-    var maxWidth: CGFloat? = nil
+    public let title: String
+    public var size: Size = .standard
+    public var maxWidth: CGFloat? = nil
 
-    var body: some View {
+    public init(title: String, size: Size = .standard, maxWidth: CGFloat? = nil) {
+        self.title = title
+        self.size = size
+        self.maxWidth = maxWidth
+    }
+
+    public var body: some View {
         let radius: CGFloat = size == .compact ? 7 : 9
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         Text(title)
@@ -1028,7 +1034,7 @@ extension View {
         modifier(JadeFocusRingModifier(isFocused: isFocused, shape: shape, outset: outset))
     }
 
-    func jadeSurface(
+    public func jadeSurface(
         _ tier: JadeSurfaceTier,
         radius: CGFloat = 19,
         selected: Bool = false,
@@ -1048,7 +1054,7 @@ extension View {
         )
     }
 
-    func jadePanel(radius: CGFloat = 19, strong: Bool = false, selected: Bool = false) -> some View {
+    public func jadePanel(radius: CGFloat = 19, strong: Bool = false, selected: Bool = false) -> some View {
         modifier(
             JadeSurfaceModifier(
                 tier: strong ? .card : .shell,

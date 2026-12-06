@@ -2,54 +2,6 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-extension ApplicationController {
-    private func builtInPluginForSettings(_ pluginID: String) -> (any SettingsContributing)? {
-        switch pluginID {
-        case DeskPlugin.pluginID: return deskPlugin
-        case ClipboardPlugin.pluginID: return clipboardPlugin
-        case CapturePlugin.pluginID: return capturePlugin
-        case FlowPlugin.pluginID: return flowPlugin
-        case ArchiveConvertPlugin.pluginID: return archiveConvertPlugin
-        case QuickNotePlugin.pluginID: return quickNotePlugin
-        case CalendarPlugin.pluginID: return calendarPlugin
-        case MediaControlPlugin.pluginID: return mediaControlPlugin
-        default: return nil
-        }
-    }
-
-    func pluginSettingsManifest(for pluginID: String) -> PluginManifest? {
-        pluginSnapshots.first(where: { $0.id == pluginID })?.manifest
-            ?? builtInPluginForSettings(pluginID)?.manifest
-    }
-
-    func pluginSettingsDescriptor(for pluginID: String) -> PluginSettingsDescriptor? {
-        if let snapshot = pluginSnapshots.first(where: { $0.id == pluginID }) {
-            return pluginSettingsDescriptor(for: snapshot)
-        }
-        guard isPluginEnabled(pluginID), let plugin = builtInPluginForSettings(pluginID),
-              !isSafeModeActive || !plugin.manifest.canDisable else { return nil }
-        return plugin.settingsDescriptor
-    }
-
-    func pluginSettingsDescriptor(for snapshot: PluginSnapshot) -> PluginSettingsDescriptor? {
-        let pluginID = snapshot.id
-        guard isPluginEnabled(pluginID) else { return nil }
-        guard snapshot.state != .disabled, !snapshot.state.isQuarantined,
-              !isSafeModeActive || !snapshot.manifest.canDisable else { return nil }
-        if let descriptor = snapshot.settingsDescriptor, descriptor.pluginID == pluginID { return descriptor }
-        guard snapshot.supportsMenuBarPin
-                || isPluginPinnedToMenuBar(pluginID)
-                || snapshot.manifest.declaresNetworkCapability else { return nil }
-        return PluginSettingsDescriptor(
-            pluginID: pluginID,
-            titleKey: snapshot.manifest.displayNameKey,
-            iconName: snapshot.manifest.iconName ?? "plugins",
-            order: 90,
-            presentation: .declarative(PluginSettingsSchema(sections: []))
-        )
-    }
-}
-
 /// Hosts a plugin's declarative or built-in settings and the shared host controls.
 struct PluginSettingsHostView: View {
     let controller: ApplicationController
@@ -89,7 +41,7 @@ struct PluginSettingsHostView: View {
                                 )
                             }
                         case .builtInCustom:
-                            if pluginID == ClipboardPlugin.pluginID {
+                            if pluginID == BuiltInPluginID.clipboard {
                                 ClipboardPluginSettingsView(
                                     controller: controller,
                                     onOpenPrivacy: onOpenPrivacy

@@ -362,7 +362,8 @@ final class Phase6AcceptanceAndCompatibilityTests: XCTestCase {
             "WeaveKernelCore",
             "WeaveServices",
             "WeaveFlowEngine",
-            "WeaveDesignSystem"
+            "WeaveDesignSystem",
+            "WeaveMediaUI"
         ] {
             XCTAssertTrue(packageSwift.contains("\"\(requiredTarget)\""), "Missing target \(requiredTarget) in Package.swift")
         }

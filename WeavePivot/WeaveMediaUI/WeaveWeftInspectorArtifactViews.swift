@@ -1,5 +1,14 @@
 import AppKit
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
+#if canImport(WeaveDesignSystem)
+import WeaveDesignSystem
+#endif
 
 
 // MARK: - Inspector & Sheet Full-Width Eight-Artifact Preview Card (`织台 / 剪贴板右侧八雅预览笺`)
@@ -8,33 +17,33 @@ import SwiftUI
 /// Weave Desk (`织台`) and Clipboard (`剪贴板`) right-hand inspector panels and expanded preview sheets.
 /// Preserves full scrollable/selectable text, `.scaledToFit()` full-image visibility, missing-file
 /// relocation, optional clickable URL launch, Mist Shield silhouette masking, and Reduce Transparency.
-struct JadeInspectorArtifactPreviewCard: View {
+public struct JadeInspectorArtifactPreviewCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
     @Environment(\.jadeAccentMaterial) private var accentMaterial
 
-    static let imageFileExtensions: Set<String> = [
+    public static let imageFileExtensions: Set<String> = [
         "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp", "avif"
     ]
 
-    let asset: WeaveAsset
-    let height: CGFloat
-    let thumbnail: NSImage?
-    let bundleThumbnails: [String: NSImage]
-    let focusedBundlePath: String?
-    let isMasked: Bool
-    let displayTitle: String
-    let displayBody: String
-    let fileFallbackIcon: JadeIconName?
-    let missingSourceBadgeText: String?
-    let relocateActionTitle: String?
-    let onRelocate: (() -> Void)?
-    let onOpenURL: ((URL) -> Void)?
-    let onClearFocusedBundlePath: (() -> Void)?
-    let onQuickLookBundlePath: ((String) -> Void)?
+    public let asset: WeaveAsset
+    public let height: CGFloat
+    public let thumbnail: NSImage?
+    public let bundleThumbnails: [String: NSImage]
+    public let focusedBundlePath: String?
+    public let isMasked: Bool
+    public let displayTitle: String
+    public let displayBody: String
+    public let fileFallbackIcon: JadeIconName?
+    public let missingSourceBadgeText: String?
+    public let relocateActionTitle: String?
+    public let onRelocate: (() -> Void)?
+    public let onOpenURL: ((URL) -> Void)?
+    public let onClearFocusedBundlePath: (() -> Void)?
+    public let onQuickLookBundlePath: ((String) -> Void)?
 
-    init(
+    public init(
         asset: WeaveAsset,
         height: CGFloat,
         thumbnail: NSImage?,
@@ -77,7 +86,7 @@ struct JadeInspectorArtifactPreviewCard: View {
 
     /// Resolves the canonical artifact form for the inspector card, promoting external image files
     /// that have a loaded thumbnail into Song Hanging Scrolls while keeping archives/docs intact.
-    static func resolvedForm(
+    public static func resolvedForm(
         for asset: WeaveAsset,
         hasThumbnail: Bool,
         isDirectoryOverride: Bool? = nil
@@ -94,7 +103,7 @@ struct JadeInspectorArtifactPreviewCard: View {
         return WeftArtifactClassifier.classify(asset, isDirectoryOverride: isDirectoryOverride)
     }
 
-    var body: some View {
+    public var body: some View {
         let activeSpec = accentMaterial.resolvedSpec(for: colorScheme)
         let form = Self.resolvedForm(for: asset, hasThumbnail: thumbnail != nil)
 
@@ -515,23 +524,28 @@ struct JadeInspectorArtifactPreviewCard: View {
 }
 
 
-enum WeftSongScrollPalette {
-    static let warmGold = Color(red: 214.0 / 255.0, green: 174.0 / 255.0, blue: 102.0 / 255.0)
-    static let brightGold = Color(red: 244.0 / 255.0, green: 218.0 / 255.0, blue: 158.0 / 255.0)
-    static let deepGold = Color(red: 138.0 / 255.0, green: 102.0 / 255.0, blue: 42.0 / 255.0)
+public enum WeftSongScrollPalette {
+    public static let warmGold = Color(red: 214.0 / 255.0, green: 174.0 / 255.0, blue: 102.0 / 255.0)
+    public static let brightGold = Color(red: 244.0 / 255.0, green: 218.0 / 255.0, blue: 158.0 / 255.0)
+    public static let deepGold = Color(red: 138.0 / 255.0, green: 102.0 / 255.0, blue: 42.0 / 255.0)
 
-    static func silk(isDark: Bool) -> [Color] {
+    public static func silk(isDark: Bool) -> [Color] {
         isDark
             ? [Color(red: 0.13, green: 0.21, blue: 0.18), Color(red: 0.085, green: 0.145, blue: 0.128)]
             : [Color(red: 0.975, green: 0.962, blue: 0.928), Color(red: 0.925, green: 0.908, blue: 0.865)]
     }
 }
 
-struct WeftSongScrollDowel: View {
-    let isDark: Bool
-    var scale: CGFloat = 1
+public struct WeftSongScrollDowel: View {
+    public let isDark: Bool
+    public var scale: CGFloat = 1
 
-    var body: some View {
+    public init(isDark: Bool, scale: CGFloat = 1) {
+        self.isDark = isDark
+        self.scale = scale
+    }
+
+    public var body: some View {
         let rodColors: [Color] = isDark
             ? [Color(red: 0.28, green: 0.36, blue: 0.33), Color(red: 0.13, green: 0.20, blue: 0.18), Color(red: 0.06, green: 0.10, blue: 0.09)]
             : [Color(red: 0.42, green: 0.33, blue: 0.27), Color(red: 0.26, green: 0.19, blue: 0.15), Color(red: 0.14, green: 0.10, blue: 0.08)]

@@ -89,7 +89,7 @@ public final class CapturePlugin: @unchecked Sendable,
     DeepLinkContributing,
     DiagnosticContributing
 {
-    public static let pluginID = "builtin.capture"
+    public static let pluginID = BuiltInPluginID.capture
 
     public let manifest: PluginManifest
     public let acceptedDropTypeIdentifiers: [String] = []

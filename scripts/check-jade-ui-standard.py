@@ -6,6 +6,7 @@ Scans production SwiftUI views under:
   - WeavePivot/App/
   - WeavePivot/Plugins/
   - WeavePivot/WeaveKernel/StageHosts/
+  - WeavePivot/WeaveMediaUI/
 
 Exits 0 when fully compliant, or 1 with exact file:line, rule ID, and remediation hint.
 Run `python3 scripts/check-jade-ui-standard.py --self-test` to verify negative-case detection.
@@ -24,6 +25,7 @@ SCAN_DIRS = [
     "WeavePivot/App",
     "WeavePivot/Plugins",
     "WeavePivot/WeaveKernel/StageHosts",
+    "WeavePivot/WeaveMediaUI",
 ]
 ICON_ONLY_SCAN_DIRS = [
     "WeavePivot/DesignSystem/Components",

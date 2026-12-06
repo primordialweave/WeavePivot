@@ -626,7 +626,7 @@ public final class MediaControlPlugin: @unchecked Sendable,
     PluginSettingsObserving,
     DiagnosticContributing
 {
-    public static let pluginID = "builtin.media"
+    public static let pluginID = BuiltInPluginID.mediaControl
     public static let widgetID = "builtin.media.nowPlaying"
 
     public let manifest: PluginManifest

@@ -256,7 +256,7 @@ public final class CalendarPlugin: @unchecked Sendable,
     PluginSettingsObserving,
     DiagnosticContributing
 {
-    public static let pluginID = "builtin.calendar"
+    public static let pluginID = BuiltInPluginID.calendar
     public static let widgetID = "builtin.calendar.agenda"
 
     public let manifest: PluginManifest

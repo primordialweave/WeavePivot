@@ -34,7 +34,7 @@ public final class DeskPlugin: @unchecked Sendable,
     DeepLinkContributing,
     DiagnosticContributing
 {
-    public static let pluginID = "builtin.desk"
+    public static let pluginID = BuiltInPluginID.desk
 
     public let manifest: PluginManifest
     public let acceptedDropTypeIdentifiers = ["public.file-url", "public.utf8-plain-text", "public.png"]

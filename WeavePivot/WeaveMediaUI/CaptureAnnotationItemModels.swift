@@ -644,7 +644,7 @@ public struct CaptureCompositeImageLayer: Identifiable, Codable, Sendable, Equat
         cornerRadius: CGFloat = 10,
         maxEdge: Int = 1400
     ) -> CaptureCompositeImageLayer? {
-        let scaled = CaptureDiffCurtainEngine.downscaleIfNeeded(image, maxDimension: maxEdge)
+        let scaled = CaptureAnnotationDocument.downscaleIfNeeded(image, maxDimension: maxEdge)
         let mutable = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(mutable, UTType.png.identifier as CFString, 1, nil) else {
             return nil

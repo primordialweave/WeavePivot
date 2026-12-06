@@ -1,20 +1,27 @@
 import AppKit
 import SwiftUI
+#if canImport(WeaveDesignSystem)
+import WeaveDesignSystem
+#endif
 
 // MARK: - Traditional Song-Atelier Sculpted Vector Silhouettes (`宋器玉作 · 金纬八雅器物轮廓`)
 
 /// Smooth S-curve Cloud-Crown Song Jade Waist Plaque (`云首弧肩青玉牌`) for Links & URLs.
 /// Uses continuous tangent curves (`方中寓圆`) without harsh jagged polygonal kinks.
-struct WeftNotchedPlaqueShape: InsettableShape {
-    var insetAmount: CGFloat = 0
+public struct WeftNotchedPlaqueShape: InsettableShape {
+    public var insetAmount: CGFloat = 0
 
-    func inset(by amount: CGFloat) -> WeftNotchedPlaqueShape {
+    public init(insetAmount: CGFloat = 0) {
+        self.insetAmount = insetAmount
+    }
+
+    public func inset(by amount: CGFloat) -> WeftNotchedPlaqueShape {
         var copy = self
         copy.insetAmount += amount
         return copy
     }
 
-    func path(in rect: CGRect) -> Path {
+    public func path(in rect: CGRect) -> Path {
         let r = rect.insetBy(dx: insetAmount, dy: insetAmount)
         guard r.width > 10, r.height > 10 else {
             return Path(roundedRect: r, cornerRadius: 4)
@@ -64,18 +71,24 @@ struct WeftNotchedPlaqueShape: InsettableShape {
 }
 
 /// Xuan-paper letter slip (`宋版宣纸柔折花笺`) with a gracefully folded dog-ear corner at bottom-right.
-struct WeftFoldedXuanShape: InsettableShape {
-    var foldSize: CGFloat = 14
-    var cornerRadius: CGFloat = 8
-    var insetAmount: CGFloat = 0
+public struct WeftFoldedXuanShape: InsettableShape {
+    public var foldSize: CGFloat = 14
+    public var cornerRadius: CGFloat = 8
+    public var insetAmount: CGFloat = 0
 
-    func inset(by amount: CGFloat) -> WeftFoldedXuanShape {
+    public init(foldSize: CGFloat = 14, cornerRadius: CGFloat = 8, insetAmount: CGFloat = 0) {
+        self.foldSize = foldSize
+        self.cornerRadius = cornerRadius
+        self.insetAmount = insetAmount
+    }
+
+    public func inset(by amount: CGFloat) -> WeftFoldedXuanShape {
         var copy = self
         copy.insetAmount += amount
         return copy
     }
 
-    func path(in rect: CGRect) -> Path {
+    public func path(in rect: CGRect) -> Path {
         let r = rect.insetBy(dx: insetAmount, dy: insetAmount)
         guard r.width > 10, r.height > 10 else {
             return Path(roundedRect: r, cornerRadius: cornerRadius)
@@ -99,17 +112,22 @@ struct WeftFoldedXuanShape: InsettableShape {
 }
 
 /// Graceful S-curve Song archival folder folio (`流云弧耳线装书匣`) for local files & folders.
-struct WeftTabbedFolioShape: InsettableShape {
-    var hasIndexTab: Bool
-    var insetAmount: CGFloat = 0
+public struct WeftTabbedFolioShape: InsettableShape {
+    public var hasIndexTab: Bool
+    public var insetAmount: CGFloat = 0
 
-    func inset(by amount: CGFloat) -> WeftTabbedFolioShape {
+    public init(hasIndexTab: Bool, insetAmount: CGFloat = 0) {
+        self.hasIndexTab = hasIndexTab
+        self.insetAmount = insetAmount
+    }
+
+    public func inset(by amount: CGFloat) -> WeftTabbedFolioShape {
         var copy = self
         copy.insetAmount += amount
         return copy
     }
 
-    func path(in rect: CGRect) -> Path {
+    public func path(in rect: CGRect) -> Path {
         let r = rect.insetBy(dx: insetAmount, dy: insetAmount)
         let cr: CGFloat = 9.5
         guard hasIndexTab, r.width > 34, r.height > 26 else {
@@ -146,17 +164,22 @@ struct WeftTabbedFolioShape: InsettableShape {
 }
 
 /// Softly-rounded Song beveled lacquer casket (`委角八棱玉匣`) with micro-rounded bevel vertices.
-struct WeftCasketBevelShape: InsettableShape {
-    var chamfer: CGFloat = 8.5
-    var insetAmount: CGFloat = 0
+public struct WeftCasketBevelShape: InsettableShape {
+    public var chamfer: CGFloat = 8.5
+    public var insetAmount: CGFloat = 0
 
-    func inset(by amount: CGFloat) -> WeftCasketBevelShape {
+    public init(chamfer: CGFloat = 8.5, insetAmount: CGFloat = 0) {
+        self.chamfer = chamfer
+        self.insetAmount = insetAmount
+    }
+
+    public func inset(by amount: CGFloat) -> WeftCasketBevelShape {
         var copy = self
         copy.insetAmount += amount
         return copy
     }
 
-    func path(in rect: CGRect) -> Path {
+    public func path(in rect: CGRect) -> Path {
         let r = rect.insetBy(dx: insetAmount, dy: insetAmount)
         let c = min(chamfer, min(r.width, r.height) * 0.18)
         let s = c * 0.32
@@ -186,8 +209,10 @@ struct WeftCasketBevelShape: InsettableShape {
 // MARK: - Optically-Aligned Ancient Han Miuzhuan `織` Cinnabar Seal (`汉印满白文 · 齐头齐脚`)
 
 /// Dignified hand-carved square stone seal perimeter (`古印石章微残边`) without crooked distortions.
-struct WeftAncientSealBorderShape: Shape {
-    func path(in rect: CGRect) -> Path {
+public struct WeftAncientSealBorderShape: Shape {
+    public init() {}
+
+    public func path(in rect: CGRect) -> Path {
         let sx = rect.width / 100.0
         let sy = rect.height / 100.0
         func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
@@ -228,8 +253,10 @@ struct WeftAncientSealBorderShape: Shape {
 /// - Visual bottom ink edge of all 3 columns locked to `y = 87.0` (`齐脚`)
 /// - Shared horizontal alignment tiers: `y = 33.0`, `y = 45.0`, `y = 56.5`, `y = 70.4`
 /// - Symmetrical left/right margins (`14.0`) and identical column gutters (`5.5` & `5.5`).
-struct WeftMiuzhuanZhiGlyphShape: Shape {
-    func path(in rect: CGRect) -> Path {
+public struct WeftMiuzhuanZhiGlyphShape: Shape {
+    public init() {}
+
+    public func path(in rect: CGRect) -> Path {
         let sx = rect.width / 100.0
         let sy = rect.height / 100.0
         func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
@@ -311,10 +338,14 @@ struct WeftMiuzhuanZhiGlyphShape: Shape {
 }
 
 /// Miniature authentic ancient Han-style white-character intaglio cinnabar seal (`汉印满白文 · 缪篆「織」字朱砂印章`).
-struct WeftAncientZhiSealView: View {
-    let size: CGFloat
+public struct WeftAncientZhiSealView: View {
+    public let size: CGFloat
 
-    var body: some View {
+    public init(size: CGFloat) {
+        self.size = size
+    }
+
+    public var body: some View {
         let borderShape = WeftAncientSealBorderShape()
         let cinnabarLight = Color(red: 0.770, green: 0.168, blue: 0.125)
         let cinnabarMid   = Color(red: 0.682, green: 0.124, blue: 0.092)
@@ -354,10 +385,14 @@ struct WeftAncientZhiSealView: View {
 
 
 /// Compact translucent play emblem overlaid on video poster thumbnails in Desk, Clipboard, and Inspector cards.
-struct JadeVideoPlayBadge: View {
-    var diameter: CGFloat = 24
+public struct JadeVideoPlayBadge: View {
+    public var diameter: CGFloat = 24
 
-    var body: some View {
+    public init(diameter: CGFloat = 24) {
+        self.diameter = diameter
+    }
+
+    public var body: some View {
         ZStack {
             Circle()
                 .fill(Color.black.opacity(0.54))
@@ -378,18 +413,24 @@ struct JadeVideoPlayBadge: View {
 
 /// Sculpted Song/Ming brocade slipcase front flap (`四合函套前襟`) with rounded outer spine corners
 /// and a gently recessed right wrap-over opening so multi-folio page edges peek cleanly on the right.
-struct WeftSlipcaseCoverShape: InsettableShape {
-    var cornerRadius: CGFloat = 8.5
-    var rightCornerRadius: CGFloat = 4.5
-    var insetAmount: CGFloat = 0
+public struct WeftSlipcaseCoverShape: InsettableShape {
+    public var cornerRadius: CGFloat = 8.5
+    public var rightCornerRadius: CGFloat = 4.5
+    public var insetAmount: CGFloat = 0
 
-    func inset(by amount: CGFloat) -> WeftSlipcaseCoverShape {
+    public init(cornerRadius: CGFloat = 8.5, rightCornerRadius: CGFloat = 4.5, insetAmount: CGFloat = 0) {
+        self.cornerRadius = cornerRadius
+        self.rightCornerRadius = rightCornerRadius
+        self.insetAmount = insetAmount
+    }
+
+    public func inset(by amount: CGFloat) -> WeftSlipcaseCoverShape {
         var copy = self
         copy.insetAmount += amount
         return copy
     }
 
-    func path(in rect: CGRect) -> Path {
+    public func path(in rect: CGRect) -> Path {
         let r = rect.insetBy(dx: insetAmount, dy: insetAmount)
         guard r.width > 12, r.height > 12 else { return Path(r) }
         let lcr = min(cornerRadius, min(r.width, r.height) * 0.28)
@@ -411,14 +452,22 @@ struct WeftSlipcaseCoverShape: InsettableShape {
 
 /// Staggered Song-paper folio fore-edges (`叠层书口切面`) peeking from the right side of a slipcase,
 /// giving unmistakable multi-file silhouette recognition even at compact Golden Weft dimensions.
-struct WeftSteppedFolioEdgesView: View {
-    let isDark: Bool
-    let width: CGFloat
-    let height: CGFloat
-    let stepDepth: CGFloat
-    var leafCount: Int = 3
+public struct WeftSteppedFolioEdgesView: View {
+    public let isDark: Bool
+    public let width: CGFloat
+    public let height: CGFloat
+    public let stepDepth: CGFloat
+    public var leafCount: Int = 3
 
-    var body: some View {
+    public init(isDark: Bool, width: CGFloat, height: CGFloat, stepDepth: CGFloat, leafCount: Int = 3) {
+        self.isDark = isDark
+        self.width = width
+        self.height = height
+        self.stepDepth = stepDepth
+        self.leafCount = leafCount
+    }
+
+    public var body: some View {
         let warmGold = Color(red: 214.0 / 255.0, green: 174.0 / 255.0, blue: 102.0 / 255.0)
         let leafBorder = isDark ? warmGold.opacity(0.46) : Color(red: 0.44, green: 0.36, blue: 0.25).opacity(0.30)
         let leftInset: CGFloat = 12
@@ -477,11 +526,16 @@ struct WeftSteppedFolioEdgesView: View {
 }
 
 /// Sculpted Song ivory / white-jade slipcase clasp pin (`白玉/象牙别子 + 细金丝搭襻`).
-struct WeftJadeClaspPinView: View {
-    let isDark: Bool
-    var scale: CGFloat = 1.0
+public struct WeftJadeClaspPinView: View {
+    public let isDark: Bool
+    public var scale: CGFloat = 1.0
 
-    var body: some View {
+    public init(isDark: Bool, scale: CGFloat = 1.0) {
+        self.isDark = isDark
+        self.scale = scale
+    }
+
+    public var body: some View {
         let cordColor = isDark
             ? Color(red: 230.0 / 255.0, green: 194.0 / 255.0, blue: 120.0 / 255.0)
             : Color(red: 176.0 / 255.0, green: 138.0 / 255.0, blue: 68.0 / 255.0)
@@ -517,7 +571,7 @@ struct WeftJadeClaspPinView: View {
 /// Framed miniature real-file preview card used inside `folioSlipcase` fanned stacks (Weft + Inspector).
 /// Displays downsampled real content previews (photo, PDF page 1, video poster, QuickLook doc) when available,
 /// and gracefully falls back to the real macOS filetype icon on a matching Xuan-paper/obsidian mat card.
-struct WeftSlipcasePreviewTileView: View {
+public struct WeftSlipcasePreviewTileView: View {
     // The file group stores only thumbnail pixels and a path. TypeScript and MPEG
     // share .ts and .mts, so require an unambiguous extension for a play badge here.
     private static let videoExtensions: Set<String> = [
@@ -527,24 +581,40 @@ struct WeftSlipcasePreviewTileView: View {
         "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp", "avif", "svg"
     ]
 
-    let path: String
-    let thumbnail: NSImage?
-    let size: CGSize
-    let isDark: Bool
-    var cornerRadius: CGFloat = 4.5
-    var playBadgeDiameter: CGFloat = 15
+    public let path: String
+    public let thumbnail: NSImage?
+    public let size: CGSize
+    public let isDark: Bool
+    public var cornerRadius: CGFloat = 4.5
+    public var playBadgeDiameter: CGFloat = 15
 
-    static func isVideoPath(_ path: String) -> Bool {
+    public init(
+        path: String,
+        thumbnail: NSImage?,
+        size: CGSize,
+        isDark: Bool,
+        cornerRadius: CGFloat = 4.5,
+        playBadgeDiameter: CGFloat = 15
+    ) {
+        self.path = path
+        self.thumbnail = thumbnail
+        self.size = size
+        self.isDark = isDark
+        self.cornerRadius = cornerRadius
+        self.playBadgeDiameter = playBadgeDiameter
+    }
+
+    public static func isVideoPath(_ path: String) -> Bool {
         let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
         return !ext.isEmpty && videoExtensions.contains(ext)
     }
 
-    static func isImagePath(_ path: String) -> Bool {
+    public static func isImagePath(_ path: String) -> Bool {
         let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
         return !ext.isEmpty && imageExtensions.contains(ext)
     }
 
-    var body: some View {
+    public var body: some View {
         let isVideo = Self.isVideoPath(path)
         let isImage = Self.isImagePath(path)
         let isDocumentCrop = !isVideo && !isImage

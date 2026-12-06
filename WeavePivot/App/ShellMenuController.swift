@@ -129,7 +129,7 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
                 return image
             }
         }
-        if plugin.manifest.id == FlowPlugin.pluginID {
+        if plugin.manifest.id == BuiltInPluginID.flow {
             return WeaveIcons.systemNSImage(.flowStart, accessibilityDescription: title)
         }
         return WeaveIcons.systemNSImage("puzzlepiece.extension", fallback: "puzzlepiece", accessibilityDescription: title)
@@ -250,7 +250,7 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
         ]
         let captureActions: Set<ShellMenuAction> = [.captureRegion, .captureRepeatLast, .captureFullscreen, .captureDelayed, .captureScrolling, .captureQuickRecord]
         for (action, key, selector, equivalent) in entries {
-            if captureActions.contains(action) && !controller.isPluginEnabled(CapturePlugin.pluginID) {
+            if captureActions.contains(action) && !controller.isPluginEnabled(BuiltInPluginID.capture) {
                 continue
             }
             if action == .quit { menu.addItem(.separator()) }
@@ -275,14 +275,18 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
             item.isEnabled = !controller.automated
             item.identifier = NSUserInterfaceItemIdentifier(action.rawValue)
             menu.addItem(item)
-            if action == .openHub, controller.isPluginEnabled(ClipboardPlugin.pluginID) {
+            if action == .openHub, controller.isPluginEnabled(BuiltInPluginID.clipboard) {
                 addClipboardItems(to: menu, controller: controller)
             }
             if action == .settings {
                 addPluginMenuBarItems(to: menu, controller: controller)
             }
         }
-        updateClipboardItems(in: menu, store: controller.clipboardStore)
+        updateClipboardItems(
+            in: menu,
+            captureState: controller.clipboardStore.captureState,
+            isSkipNextCopyArmed: controller.clipboardStore.isSkipNextCopyArmed
+        )
         return menu
     }
 
@@ -355,9 +359,13 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
             updatePinnedMenu(menu, pluginID: pluginID, entry: entry)
             return
         }
-        guard let controller, controller.isPluginEnabled(ClipboardPlugin.pluginID) else { return }
+        guard let controller, controller.isPluginEnabled(BuiltInPluginID.clipboard) else { return }
         controller.clipboardStore.refreshCaptureState()
-        updateClipboardItems(in: menu, store: controller.clipboardStore)
+        updateClipboardItems(
+            in: menu,
+            captureState: controller.clipboardStore.captureState,
+            isSkipNextCopyArmed: controller.clipboardStore.isSkipNextCopyArmed
+        )
         updateStatusIcon()
     }
 
@@ -406,9 +414,13 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
     }
     #endif
 
-    private func updateClipboardItems(in menu: NSMenu, store: ClipboardStore) {
+    private func updateClipboardItems(
+        in menu: NSMenu,
+        captureState: ClipboardCaptureState,
+        isSkipNextCopyArmed: Bool
+    ) {
         guard let controller else { return }
-        let state = store.captureState
+        let state = captureState
         let actionIDs: Set<ShellMenuAction> = switch state {
         case .inactive: []
         case .recording: [.pauseClipboard, .skipNextClipboardCopy]
@@ -425,7 +437,7 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
             case .pauseClipboard, .resumeClipboard, .startClipboard, .clipboardAccessSettings, .skipNextClipboardCopy:
                 item.isHidden = !actionIDs.contains(action)
             case .cancelSkippingClipboardCopy:
-                item.isHidden = !store.isSkipNextCopyArmed
+                item.isHidden = !isSkipNextCopyArmed
             default:
                 break
             }

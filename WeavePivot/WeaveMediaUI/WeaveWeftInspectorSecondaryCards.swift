@@ -1,5 +1,14 @@
 import AppKit
 import SwiftUI
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
+#if canImport(WeaveDesignSystem)
+import WeaveDesignSystem
+#endif
 
 
 extension JadeInspectorArtifactPreviewCard {
@@ -646,22 +655,42 @@ extension JadeInspectorArtifactPreviewCard {
 /// Interactive Inspector sub-file list for multi-file bundles (`玉别书函 · 分册目录`).
 /// Displays real mini thumbnails (or macOS filetype icons), toggles focused single-file preview in the
 /// slipcase stage on row click, and launches indexed macOS `QLPreviewPanel` via the trailing eye button.
-struct JadeBundleFileListView: View {
+public struct JadeBundleFileListView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
 
-    let paths: [String]
-    let thumbnails: [String: NSImage]
-    let focusedPath: String?
-    var maxVisibleCount: Int = 12
-    let moreOverflowText: (Int) -> String
-    let quickLookTitle: String
-    let onToggleFocus: (String) -> Void
-    let onQuickLookIndex: (Int) -> Void
+    public let paths: [String]
+    public let thumbnails: [String: NSImage]
+    public let focusedPath: String?
+    public var maxVisibleCount: Int = 12
+    public let moreOverflowText: (Int) -> String
+    public let quickLookTitle: String
+    public let onToggleFocus: (String) -> Void
+    public let onQuickLookIndex: (Int) -> Void
 
     @State private var hoveredPath: String?
 
-    var body: some View {
+    public init(
+        paths: [String],
+        thumbnails: [String: NSImage],
+        focusedPath: String?,
+        maxVisibleCount: Int = 12,
+        moreOverflowText: @escaping (Int) -> String,
+        quickLookTitle: String,
+        onToggleFocus: @escaping (String) -> Void,
+        onQuickLookIndex: @escaping (Int) -> Void
+    ) {
+        self.paths = paths
+        self.thumbnails = thumbnails
+        self.focusedPath = focusedPath
+        self.maxVisibleCount = maxVisibleCount
+        self.moreOverflowText = moreOverflowText
+        self.quickLookTitle = quickLookTitle
+        self.onToggleFocus = onToggleFocus
+        self.onQuickLookIndex = onQuickLookIndex
+    }
+
+    public var body: some View {
         let visiblePaths = Array(paths.prefix(maxVisibleCount))
         let overflowCount = max(0, paths.count - visiblePaths.count)
         let selectionSpec = accentMaterial.resolvedSoftSelectionSpec(for: colorScheme)

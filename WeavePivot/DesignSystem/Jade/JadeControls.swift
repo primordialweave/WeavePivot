@@ -10,8 +10,8 @@ import WeavePluginKit
 /// - `.prominent`: Luminous 3D cabochon accent jade (`帝王绿翡翠` by default)
 /// - `.soft`: Translucent ice celadon jade (`冰种青玉`)
 /// - `.regular`: Plump waxy mutton-fat white jade (`羊脂白玉`)
-struct JadePill: View {
-    enum Emphasis {
+public struct JadePill: View {
+    public enum Emphasis {
         case regular
         case prominent
         case soft
@@ -34,7 +34,7 @@ struct JadePill: View {
     private let fontSize: CGFloat?
     private let action: () -> Void
 
-    init(
+    public init(
         _ title: String,
         icon: JadeIconName? = nil,
         selected: Bool = false,
@@ -75,7 +75,7 @@ struct JadePill: View {
         height <= 32 ? max(14, min(18, height * 0.56)) : 21
     }
 
-    var body: some View {
+    public var body: some View {
         Button(action: action) {
             HStack(spacing: height <= 30 ? 5 : 7) {
                 if let icon {
@@ -321,8 +321,8 @@ private struct ConditionalCircleGlass: ViewModifier {
 }
 
 /// Compact sculpted jade icon button for toolbars and grouped icon rails.
-struct JadeIconButton: View {
-    enum Size: CGFloat, Sendable {
+public struct JadeIconButton: View {
+    public enum Size: CGFloat, Sendable {
         case small = 24
         case regular = 29
         case large = 38
@@ -333,16 +333,16 @@ struct JadeIconButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
-    let icon: JadeIconName
-    let title: String
-    var selected = false
-    var size: CGFloat = 29
-    var standAlone = true
-    var shortcut: String? = nil
-    var tooltipPlacement: JadeTooltipPlacement = .automatic
-    let action: () -> Void
+    public let icon: JadeIconName
+    public let title: String
+    public var selected = false
+    public var size: CGFloat = 29
+    public var standAlone = true
+    public var shortcut: String? = nil
+    public var tooltipPlacement: JadeTooltipPlacement = .automatic
+    public let action: () -> Void
 
-    init(
+    public init(
         icon: JadeIconName,
         title: String,
         selected: Bool = false,
@@ -362,7 +362,7 @@ struct JadeIconButton: View {
         self.action = action
     }
 
-    init(
+    public init(
         icon: JadeIconName,
         title: String,
         selected: Bool = false,
@@ -384,7 +384,7 @@ struct JadeIconButton: View {
         )
     }
 
-    var body: some View {
+    public var body: some View {
         Button(action: action) {
             JadeIcon(
                 name: icon,
@@ -889,26 +889,52 @@ extension ToggleStyle where Self == JadeCheckboxToggleStyle {
 // MARK: - Sculpted 3D Mutton-Fat Jade Dropdown Menu
 
 /// Plump mutton-fat white jade dropdown pill with native popover selection list.
-struct JadeDropdown: View {
+public struct JadeDropdown: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
     @State private var isPresented = false
 
-    let label: String
-    @Binding var value: String
-    let options: [String]
-    var displayText: String? = nil
-    var height: CGFloat = 35
-    var radius: CGFloat = 17.5
-    var fontSize: CGFloat = 15
-    var horizontalPadding: CGFloat = 12
-    var fixedWidth: CGFloat? = nil
-    var maxWidth: CGFloat? = nil
-    var onSelect: (() -> Void)? = nil
+    public let label: String
+    @Binding public var value: String
+    public let options: [String]
+    public var displayText: String? = nil
+    public var height: CGFloat = 35
+    public var radius: CGFloat = 17.5
+    public var fontSize: CGFloat = 15
+    public var horizontalPadding: CGFloat = 12
+    public var fixedWidth: CGFloat? = nil
+    public var maxWidth: CGFloat? = nil
+    public var onSelect: (() -> Void)? = nil
 
-    var body: some View {
+    public init(
+        label: String,
+        value: Binding<String>,
+        options: [String],
+        displayText: String? = nil,
+        height: CGFloat = 35,
+        radius: CGFloat = 17.5,
+        fontSize: CGFloat = 15,
+        horizontalPadding: CGFloat = 12,
+        fixedWidth: CGFloat? = nil,
+        maxWidth: CGFloat? = nil,
+        onSelect: (() -> Void)? = nil
+    ) {
+        self.label = label
+        self._value = value
+        self.options = options
+        self.displayText = displayText
+        self.height = height
+        self.radius = radius
+        self.fontSize = fontSize
+        self.horizontalPadding = horizontalPadding
+        self.fixedWidth = fixedWidth
+        self.maxWidth = maxWidth
+        self.onSelect = onSelect
+    }
+
+    public var body: some View {
         Button {
             isPresented.toggle()
         } label: {
@@ -1146,20 +1172,38 @@ struct JadeTextArea: View {
 /// Transparent, zero-chrome AppKit `NSTextView` wrapper for typing directly inside a dashed
 /// bounding rectangle on a screenshot canvas (supports live font size, live color, Chinese IME
 /// composition, `Shift/Option+Return` newlines, plain `Return` commit, and `Escape` exit).
-struct JadeCanvasInlineTextEditor: NSViewRepresentable {
-    @Binding var text: String
-    let fontSize: CGFloat
-    let textColor: NSColor
-    let castsShadow: Bool
-    var onCommit: () -> Void
-    var onCancelOrCommit: () -> Void
-    var onRequestWindowFocus: (() -> Void)? = nil
+public struct JadeCanvasInlineTextEditor: NSViewRepresentable {
+    @Binding public var text: String
+    public let fontSize: CGFloat
+    public let textColor: NSColor
+    public let castsShadow: Bool
+    public var onCommit: () -> Void
+    public var onCancelOrCommit: () -> Void
+    public var onRequestWindowFocus: (() -> Void)? = nil
 
-    func makeCoordinator() -> Coordinator {
+    public init(
+        text: Binding<String>,
+        fontSize: CGFloat,
+        textColor: NSColor,
+        castsShadow: Bool,
+        onCommit: @escaping () -> Void,
+        onCancelOrCommit: @escaping () -> Void,
+        onRequestWindowFocus: (() -> Void)? = nil
+    ) {
+        self._text = text
+        self.fontSize = fontSize
+        self.textColor = textColor
+        self.castsShadow = castsShadow
+        self.onCommit = onCommit
+        self.onCancelOrCommit = onCancelOrCommit
+        self.onRequestWindowFocus = onRequestWindowFocus
+    }
+
+    public func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
     }
 
-    func makeNSView(context: Context) -> InlineCanvasNSTextView {
+    public func makeNSView(context: Context) -> InlineCanvasNSTextView {
         let tv = InlineCanvasNSTextView()
         tv.delegate = context.coordinator
         tv.drawsBackground = false
@@ -1190,7 +1234,7 @@ struct JadeCanvasInlineTextEditor: NSViewRepresentable {
         return tv
     }
 
-    func updateNSView(_ tv: InlineCanvasNSTextView, context: Context) {
+    public func updateNSView(_ tv: InlineCanvasNSTextView, context: Context) {
         context.coordinator.parent = self
         if !tv.hasMarkedText(), tv.string != text {
             let sel = tv.selectedRange()
@@ -1223,37 +1267,37 @@ struct JadeCanvasInlineTextEditor: NSViewRepresentable {
         }
     }
 
-    final class InlineCanvasNSTextView: NSTextView {
-        var onDidMoveToWindow: (() -> Void)?
+    public final class InlineCanvasNSTextView: NSTextView {
+        public var onDidMoveToWindow: (() -> Void)?
 
-        override func viewDidMoveToWindow() {
+        public override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if window != nil {
                 onDidMoveToWindow?()
             }
         }
 
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
             true
         }
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        var parent: JadeCanvasInlineTextEditor
+    public final class Coordinator: NSObject, NSTextViewDelegate {
+        public var parent: JadeCanvasInlineTextEditor
 
-        init(parent: JadeCanvasInlineTextEditor) {
+        public init(parent: JadeCanvasInlineTextEditor) {
             self.parent = parent
         }
 
-        func textDidChange(_ notification: Notification) {
+        public func textDidChange(_ notification: Notification) {
             guard let tv = notification.object as? NSTextView else { return }
             if parent.text != tv.string {
                 parent.text = tv.string
             }
         }
 
-        func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        public func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             // Respect active IME composition (e.g. Chinese Pinyin candidate selection) first.
             if textView.hasMarkedText() {
                 return false

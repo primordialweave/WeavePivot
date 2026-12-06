@@ -44,7 +44,7 @@ public final class FlowPlugin: @unchecked Sendable,
     DiagnosticContributing,
     IslandWidgetContributing
 {
-    public static let pluginID = "builtin.flow"
+    public static let pluginID = BuiltInPluginID.flow
 
     public let manifest: PluginManifest
     public let sidebarItem = HubSidebarDescriptor(

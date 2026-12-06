@@ -156,7 +156,7 @@ public final class QuickNotePlugin: @unchecked Sendable,
     PluginSettingsObserving,
     DiagnosticContributing
 {
-    public static let pluginID = "builtin.quicknote"
+    public static let pluginID = BuiltInPluginID.quickNote
     public static let widgetID = "builtin.quicknote.scratchpad"
 
     public let manifest: PluginManifest

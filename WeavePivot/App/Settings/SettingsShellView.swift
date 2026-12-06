@@ -87,9 +87,9 @@ struct ShellSettingsView: View {
         if let initialDestination {
             _selectedDestination = State(initialValue: initialDestination)
         } else if startsOnClipboard {
-            let clipboardEnabled = controller.isPluginEnabled(ClipboardPlugin.pluginID)
+            let clipboardEnabled = controller.isPluginEnabled(BuiltInPluginID.clipboard)
             _selectedDestination = State(
-                initialValue: clipboardEnabled ? .plugin(id: ClipboardPlugin.pluginID) : .plugins
+                initialValue: clipboardEnabled ? .plugin(id: BuiltInPluginID.clipboard) : .plugins
             )
         } else {
             _selectedDestination = State(initialValue: .general)
@@ -133,7 +133,7 @@ struct ShellSettingsView: View {
 
     private var visiblePluginSettingsDescriptors: [PluginSettingsDescriptor] {
         if controller.pluginSnapshots.isEmpty {
-            return [DeskPlugin.pluginID, ClipboardPlugin.pluginID, CapturePlugin.pluginID, FlowPlugin.pluginID].compactMap {
+            return [BuiltInPluginID.desk, BuiltInPluginID.clipboard, BuiltInPluginID.capture, BuiltInPluginID.flow].compactMap {
                 controller.pluginSettingsDescriptor(for: $0)
             }
         }
@@ -432,8 +432,8 @@ struct ShellSettingsView: View {
                 PrivacyPermissionsSettingsView(
                     controller: controller,
                     onOpenClipboardSettings: {
-                        if controller.isPluginEnabled(ClipboardPlugin.pluginID) {
-                            selectedDestination = .plugin(id: ClipboardPlugin.pluginID)
+                        if controller.isPluginEnabled(BuiltInPluginID.clipboard) {
+                            selectedDestination = .plugin(id: BuiltInPluginID.clipboard)
                         } else {
                             selectedDestination = .plugins
                         }
@@ -472,8 +472,8 @@ struct ShellSettingsView: View {
                 onOpenPrivacy: { selectedDestination = .privacy },
                 onOpenIsland: { selectedDestination = .island },
                 onOpenDeskSettings: {
-                    if controller.pluginSettingsDescriptor(for: DeskPlugin.pluginID) != nil {
-                        selectedDestination = .plugin(id: DeskPlugin.pluginID)
+                    if controller.pluginSettingsDescriptor(for: BuiltInPluginID.desk) != nil {
+                        selectedDestination = .plugin(id: BuiltInPluginID.desk)
                     } else {
                         selectedDestination = .plugins
                     }

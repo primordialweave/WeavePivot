@@ -16,7 +16,7 @@ struct JadeTooltipLayout: Sendable, Equatable {
 }
 
 /// Placement preference for `JadeTooltip`.
-enum JadeTooltipPlacement: Sendable, Equatable {
+public enum JadeTooltipPlacement: Sendable, Equatable {
     /// Prefers above the anchor (keeping cursor clear of the text) and automatically flips below near the screen top edge.
     case automatic
     case top
@@ -768,7 +768,7 @@ private struct JadeTooltipAnchorProbe: NSViewRepresentable {
 extension View {
     /// Attaches WeavePivot's custom sculpted Liquid Celadon Glass hover tooltip (`JadeTooltip`).
     /// Use on every icon button, icon tile, swatch, and compact control instead of system `.help(...)`.
-    func jadeTooltip(
+    public func jadeTooltip(
         _ title: String,
         detail: String? = nil,
         icon: JadeIconName? = nil,

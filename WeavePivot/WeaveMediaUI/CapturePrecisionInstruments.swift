@@ -1,5 +1,8 @@
 import CoreGraphics
 import Foundation
+#if canImport(WeavePluginKit)
+import WeavePluginKit
+#endif
 
 /// Perceived OKLCH color coordinates derived from sRGB (`CAP-P2-06`).
 public struct WeaveOKLCH: Equatable, Sendable {
