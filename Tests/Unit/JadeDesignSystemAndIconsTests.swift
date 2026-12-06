@@ -4173,7 +4173,10 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
 
         for relPath in [
             "WeavePivot/Plugins/DeskPlugin/DeskHubView.swift",
-            "WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift"
+            "WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift",
+            "WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView+SidebarAndFilters.swift",
+            "WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView+ListAndGrid.swift",
+            "WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView+InspectorAndSheets.swift"
         ] {
             let hubSource = try String(
                 contentsOf: repoRoot.appendingPathComponent(relPath),

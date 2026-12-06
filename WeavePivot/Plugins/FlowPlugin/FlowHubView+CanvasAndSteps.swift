@@ -1,0 +1,667 @@
+import AppKit
+import SwiftUI
+
+/// Unified operator item shown inside the searchable categorized Flow Operator Picker (`ADR-023`, `FLOW-P1-05`).
+private struct FlowOperatorCatalogEntry: Identifiable {
+    enum Source {
+        case builtIn(WorkflowStepTemplate)
+        case plugin(RegisteredPluginFlowStep)
+    }
+
+    let id: String
+    let title: String
+    let icon: JadeIconName
+    let category: FlowOperatorCategory
+    let keywords: String
+    let acceptedKinds: Set<AssetKind>
+    let source: Source
+    let badgeText: String?
+}
+
+extension FlowHubView {
+    // MARK: - Center Pipeline Canvas (`.infinity`)
+
+    var canvasColumn: some View {
+        VStack(spacing: 10) {
+            studioBar
+            studioCanvas
+        }
+        .padding(10)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .jadeSurface(.shell, radius: 21)
+    }
+
+    var studioBar: some View {
+        let currentWorkflow = orchestrator.selectedWorkflow
+        let wfIcon = currentWorkflow.map { JadeIconName.resolve($0.iconName, fallback: .flow) } ?? .flow
+        let isIslandPinned = currentWorkflow?.isPinnedToIslandDrop ?? false
+
+        return HStack(spacing: 8) {
+            JadeGlyph(wfIcon, size: 36)
+
+            JadeTextField(
+                placeholder: localize("flow.studio.namePlaceholder"),
+                text: Binding(
+                    get: { currentWorkflow.map(workflowDisplayName) ?? "" },
+                    set: { next in
+                        orchestrator.mutateSelectedWorkflow {
+                            $0.name = next
+                            $0.recipeID = nil
+                        }
+                    }
+                ),
+                height: 32,
+                radius: 10
+            )
+            .frame(maxWidth: 220)
+
+            JadeIconGroup {
+                JadeIconButton(icon: .undo, title: localize("flow.action.undo"), size: 30, standAlone: false) {
+                    orchestrator.undoSelectedWorkflow()
+                }
+                .disabled(!orchestrator.canUndoSelectedWorkflow)
+
+                JadeIconButton(icon: .redo, title: localize("flow.action.redo"), size: 30, standAlone: false) {
+                    orchestrator.redoSelectedWorkflow()
+                }
+                .disabled(!orchestrator.canRedoSelectedWorkflow)
+            }
+
+            Spacer(minLength: 4)
+
+            if let currentWorkflow {
+                JadeIconGroup {
+                    JadeIconButton(
+                        icon: .islandDrop,
+                        title: localize(isIslandPinned ? "flow.islandDrop.unpin" : "flow.islandDrop.pin"),
+                        selected: isIslandPinned,
+                        size: 30,
+                        standAlone: false
+                    ) {
+                        let pinned = orchestrator.toggleIslandDropPin(id: currentWorkflow.id)
+                        onShowToast?(
+                            localize(pinned ? "flow.islandDrop.pinnedToast" : "flow.islandDrop.unpinnedToast"),
+                            false
+                        )
+                    }
+
+                    JadeIconButton(icon: .export, title: localize("flow.action.exportRecipe"), size: 30, standAlone: false) {
+                        exportWeaveFlowFile(workflow: currentWorkflow)
+                    }
+
+                    if orchestrator.workflows.count > 1 {
+                        JadeIconButton(icon: .trash, title: localize("a11y.workflow.delete"), size: 30, standAlone: false) {
+                            orchestrator.deleteWorkflow(id: currentWorkflow.id)
+                        }
+                    }
+                }
+            }
+
+            if orchestrator.activeRun != nil {
+                JadePill(localize("component.action.cancel"), icon: .stop, emphasis: .regular, height: 36, horizontalPadding: 14) {
+                    Task { await orchestrator.cancelActiveRun() }
+                }
+            } else {
+                JadePill(
+                    localize("flow.action.run"),
+                    icon: .play,
+                    selected: true,
+                    height: 36,
+                    horizontalPadding: 15
+                ) {
+                    Task { _ = await orchestrator.runSelectedWorkflow() }
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(!orchestrator.validationIssues.isEmpty || orchestrator.selectedWorkflow == nil)
+            }
+        }
+        .frame(minHeight: 38)
+    }
+
+    var studioCanvas: some View {
+        ZStack(alignment: .top) {
+            Canvas { context, size in
+                for x in stride(from: 8.0, to: Double(size.width), by: 14) {
+                    for y in stride(from: 9.0, to: Double(size.height), by: 14) {
+                        let dot = CGRect(x: x, y: y, width: 1.2, height: 1.2)
+                        context.fill(Path(ellipseIn: dot), with: .color(JadePalette.gemMid.opacity(0.20)))
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+
+            ScrollView {
+                VStack(spacing: 0) {
+                    if let firstIssue = orchestrator.validationIssues.first {
+                        HStack(spacing: 8) {
+                            JadeIcon(name: .warning, size: 17, style: .relief, material: .amberHoney)
+                            Text(localize(firstIssue.localizationKey))
+                                .font(JadeTypography.caption)
+                                .foregroundStyle(JadePalette.ink)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .jadeSurface(.card, radius: 12)
+                        .padding(.bottom, 12)
+                    } else if let notice = orchestrator.lastRunNotice, !notice.isEmpty {
+                        HStack(spacing: 8) {
+                            JadeIcon(name: .warning, size: 17, style: .relief, material: .amberHoney)
+                            Text(notice)
+                                .font(JadeTypography.caption)
+                                .foregroundStyle(JadePalette.ink)
+                                .lineLimit(2)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .jadeSurface(.card, radius: 12)
+                        .padding(.bottom, 12)
+                    }
+
+                    if let workflow = orchestrator.selectedWorkflow {
+                        let displayedStepRecords: [WorkflowStepRunRecord] = orchestrator.activeRun?.workflowID == workflow.id
+                            ? (orchestrator.activeRun?.stepRecords ?? [])
+                            : (orchestrator.runHistory.first(where: { $0.workflowID == workflow.id })?.stepRecords ?? [])
+
+                        // 1. Explicit Input Node (`FLOW-P1-05`)
+                        explicitInputNode(workflow: workflow)
+
+                        stepConnector(insertIndex: 0, stepRun: nil)
+
+                        // 2. Drag-reorderable Step Chain
+                        ForEach(Array(workflow.steps.enumerated()), id: \.element.id) { index, step in
+                            let stepRun = displayedStepRecords.first(where: { $0.id == step.id })
+                            stepNodeCard(
+                                index: index,
+                                totalCount: workflow.steps.count,
+                                step: step,
+                                stepRun: stepRun
+                            )
+
+                            if index < workflow.steps.count - 1 {
+                                stepConnector(insertIndex: index + 1, stepRun: stepRun)
+                            }
+                        }
+                        .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: workflow.steps.map(\.id))
+
+                        addStepTriggerButton(insertAt: nil)
+                            .padding(.top, 14)
+                    }
+                }
+                .padding(.vertical, 18)
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .jadeSurface(.inset, radius: 19)
+        .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+    }
+
+    // MARK: - Explicit Input Node Card
+
+    func explicitInputNode(workflow: SerialWorkflowDefinition) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                JadeGlyph(.flowInput, size: 32)
+                Text(localize("flow.input.title"))
+                    .font(JadeTypography.sectionHeader)
+
+                Spacer(minLength: 4)
+
+                JadeSegmentedControl(
+                    titles: [
+                        localize("flow.input.mode.explicit"),
+                        localize("flow.input.mode.clipboard"),
+                        localize("flow.input.mode.recentDesk")
+                    ],
+                    selection: Binding(
+                        get: { workflow.inputSourceMode.pickerIndex },
+                        set: { idx in
+                            orchestrator.mutateSelectedWorkflow {
+                                $0.inputSourceMode = WorkflowInputSourceMode.fromPickerIndex(idx)
+                            }
+                        }
+                    ),
+                    style: .celadon,
+                    height: 28,
+                    fontSize: 12,
+                    maxWidth: 236
+                )
+            }
+
+            HStack(spacing: 6) {
+                JadePill(localize("flow.input.addFiles"), icon: .folderOpen, emphasis: .soft, height: 28, horizontalPadding: 10) {
+                    presentFilePicker { urls in
+                        orchestrator.addStagedFiles(urls)
+                    }
+                }
+
+                JadePill(localize("flow.input.fromClipboard"), icon: .clipboard, emphasis: .soft, height: 28, horizontalPadding: 10) {
+                    Task {
+                        let loaded = await orchestrator.stageLatestClipboardItem()
+                        if !loaded {
+                            onShowToast?(localize("flow.input.clipboardEmpty"), true)
+                        }
+                    }
+                }
+
+                if onPickDeskAssets != nil {
+                    JadePill(localize("flow.input.fromDesk"), icon: .desk, emphasis: .soft, height: 28, horizontalPadding: 10) {
+                        showingDeskPicker.toggle()
+                    }
+                    .jadePopover(isPresented: $showingDeskPicker, edge: .bottom) {
+                        deskAssetPickerPopover
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                if orchestrator.totalStagedInputCount > 0 {
+                    JadeBadge(count: orchestrator.totalStagedInputCount, style: .selected, compact: true)
+                    JadeIconButton(icon: .broom, title: localize("component.search.clear"), size: 26) {
+                        orchestrator.clearStagedAssets()
+                    }
+                }
+            }
+
+            if !orchestrator.stagedInputPreviews.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(orchestrator.stagedInputPreviews) { preview in
+                            stagedInputChip(preview)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .scrollIndicators(.hidden)
+            } else if workflow.inputSourceMode == .explicitOrSelected {
+                HStack(spacing: 6) {
+                    JadeIcon(name: .arrowDown, size: 13, style: .engraved, monochromeColor: JadePalette.muted)
+                    Text(localize("flow.input.dropHint"))
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadePalette.muted)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, minHeight: 32)
+                .jadeSurface(.inset, radius: 11)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 520)
+        .jadeSurface(.card, radius: 18, selected: isDropHoveringInput)
+        .onDrop(of: [.fileURL, .plainText, .utf8PlainText], isTargeted: $isDropHoveringInput) { providers in
+            handleInputDrop(providers: providers)
+        }
+    }
+
+    func stagedInputChip(_ preview: FlowStagedInputPreview) -> some View {
+        HStack(spacing: 6) {
+            if let thumbData = preview.thumbnailData, let nsImage = Self.cachedPreviewThumbnail(keyID: preview.id, data: thumbData) {
+                Image(nsImage: nsImage)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 24, height: 24)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            } else {
+                JadeIcon(name: icon(for: preview.assetKind), size: 16, style: .duoJade, useSemanticMaterial: true)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(preview.title)
+                    .font(JadeTypography.captionMedium)
+                    .lineLimit(1)
+                    .frame(maxWidth: 112, alignment: .leading)
+                if preview.byteCount > 0 {
+                    Text(ToolboxByteFormatter.format(Int64(preview.byteCount)))
+                        .font(JadeTypography.micro.monospacedDigit())
+                        .foregroundStyle(JadePalette.muted)
+                }
+            }
+            JadeIconButton(icon: .xmark, title: localize("a11y.step.remove"), size: 20) {
+                orchestrator.removeStagedInput(id: preview.id)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .jadeSurface(.inset, radius: 11)
+    }
+
+    var deskAssetPickerPopover: some View {
+        let mist = orchestrator.isMistShieldActive()
+        let assets = mist ? [] : (onPickDeskAssets?() ?? [])
+        return VStack(alignment: .leading, spacing: 8) {
+            JadeSectionHeader(localize("flow.input.fromDesk"))
+            if assets.isEmpty {
+                Text(mist ? MistShieldMask.fixedPlaceholder : localize("component.results.none"))
+                    .font(JadeTypography.caption)
+                    .foregroundStyle(JadePalette.muted)
+                    .frame(maxWidth: .infinity, minHeight: 54)
+            } else {
+                ScrollView {
+                    VStack(spacing: 4) {
+                        ForEach(assets.prefix(24)) { asset in
+                            let alreadyAdded = orchestrator.stagedAssetIDs.contains(asset.id)
+                            Button {
+                                var next = orchestrator.stagedAssetIDs
+                                if alreadyAdded { next.remove(asset.id) } else { next.insert(asset.id) }
+                                orchestrator.stageAssets(next, from: .deskResident)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    JadeIcon(name: icon(for: asset.kind), size: 16, style: .duoJade, useSemanticMaterial: true)
+                                    Text(mist ? MistShieldMask.fixedPlaceholder : asset.defaultDisplayTitle)
+                                        .font(JadeTypography.caption)
+                                        .foregroundStyle(JadePalette.ink)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    if alreadyAdded {
+                                        JadeIcon(name: .checkCircle, size: 15, style: .relief, material: .imperialEmerald)
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .jadeSurface(.inset, radius: 10)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(maxHeight: 240)
+            }
+        }
+        .padding(12)
+        .frame(width: 280)
+    }
+
+    // MARK: - Step Node Card & Connector
+
+    func stepNodeCard(
+        index: Int,
+        totalCount: Int,
+        step: WorkflowStep,
+        stepRun: WorkflowStepRunRecord?
+    ) -> some View {
+        let isSelected = orchestrator.selectedStep?.id == step.id
+        let stepTitle = displayTitle(for: step.kind)
+
+        return HStack(spacing: 10) {
+            Toggle("", isOn: Binding(
+                get: { step.isEnabled },
+                set: { enabled in
+                    orchestrator.mutateSelectedWorkflow { wf in
+                        var copy = step
+                        copy.isEnabled = enabled
+                        wf.updateStep(copy)
+                    }
+                }
+            ))
+            .toggleStyle(.jadeCheckbox)
+            .accessibilityLabel(stepTitle)
+
+            Button {
+                withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                    orchestrator.selectedStepID = step.id
+                    inspectorTab = 0
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    JadeGlyph(icon(for: step.kind), size: 42)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("\(index + 1). \(stepTitle)")
+                                .font(JadeTypography.sectionHeader)
+                                .foregroundStyle(step.isEnabled ? JadePalette.ink : JadePalette.muted)
+                                .lineLimit(1)
+                            if let stepRun {
+                                StatusBadge(kind: statusBadgeKind(for: stepRun.state), text: localize(taskStatusKey(for: stepRun.state)))
+                            }
+                        }
+                        HStack(spacing: 6) {
+                            if let summary = stepSummary(for: step) {
+                                Text(summary)
+                                    .font(JadeTypography.caption.monospacedDigit())
+                                    .foregroundStyle(JadePalette.muted)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            if let delta = byteDeltaLabel(for: stepRun) {
+                                JadeTagPill(title: delta, material: .celadonJade, emphasis: .soft)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 4)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+            JadeIconGroup {
+                JadeIconButton(icon: .copy, title: localize("flow.action.duplicate"), size: 26, standAlone: false) {
+                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                        orchestrator.duplicateStep(id: step.id)
+                    }
+                }
+
+                JadeIconButton(icon: .arrowUp, title: localize("a11y.step.moveUp"), size: 26, standAlone: false) {
+                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                        orchestrator.mutateSelectedWorkflow { _ = $0.moveStepUp(id: step.id) }
+                    }
+                }
+                .disabled(index == 0)
+
+                JadeIconButton(icon: .arrowDown, title: localize("a11y.step.moveDown"), size: 26, standAlone: false) {
+                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                        orchestrator.mutateSelectedWorkflow { _ = $0.moveStepDown(id: step.id) }
+                    }
+                }
+                .disabled(index + 1 >= totalCount)
+
+                JadeIconButton(icon: .trash, title: localize("a11y.step.remove"), size: 26, standAlone: false) {
+                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                        orchestrator.mutateSelectedWorkflow { _ = $0.removeStep(id: step.id) }
+                    }
+                }
+                .disabled(totalCount <= 1)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .frame(maxWidth: 520)
+        .jadeSurface(.card, radius: 18, selected: isSelected)
+        .jadeHoverTrigger()
+        .draggable(step.id.uuidString) {
+            HStack(spacing: 8) {
+                JadeGlyph(icon(for: step.kind), size: 28)
+                Text(stepTitle).font(JadeTypography.captionMedium)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .jadeSurface(.card, radius: 12)
+        }
+        .dropDestination(for: String.self) { items, _ in
+            guard let raw = items.first, let draggedID = UUID(uuidString: raw), draggedID != step.id else {
+                return false
+            }
+            withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                orchestrator.moveStep(id: draggedID, toIndex: index)
+            }
+            return true
+        }
+    }
+
+    func stepConnector(insertIndex: Int, stepRun: WorkflowStepRunRecord?) -> some View {
+        HStack(spacing: 8) {
+            VStack(spacing: 0) {
+                Rectangle().fill(JadePalette.gemMid.opacity(0.65)).frame(width: 1.8, height: 10)
+                Button {
+                    operatorInsertIndex = insertIndex
+                    operatorSearch = ""
+                    operatorCategoryFilter = nil
+                    showingOperatorPicker = true
+                } label: {
+                    JadeIcon(name: .plus, size: 11, style: .engraved, monochromeColor: JadePalette.deep)
+                        .frame(width: 18, height: 18)
+                        .jadeSurface(.card, radius: 9)
+                }
+                .buttonStyle(JadePressableStyle(scale: 0.94))
+                .jadeTooltip(localize("flow.studio.action.insertStep"))
+                Rectangle().fill(JadePalette.gemMid.opacity(0.65)).frame(width: 1.8, height: 10)
+            }
+            if let count = stepRun?.outputCount, let bytes = stepRun?.outputBytes {
+                Text("\(count) · \(ToolboxByteFormatter.format(bytes))")
+                    .font(JadeTypography.micro.monospacedDigit())
+                    .foregroundStyle(JadePalette.muted)
+            }
+        }
+        .frame(height: 38)
+    }
+
+    // MARK: - Searchable & Categorized Operator Picker (`FLOW-P1-05`)
+
+    func addStepTriggerButton(insertAt index: Int?) -> some View {
+        JadePill(localize("flow.studio.action.addStep"), icon: .plus, emphasis: .soft, height: 36, horizontalPadding: 14) {
+            operatorInsertIndex = index
+            operatorSearch = ""
+            operatorCategoryFilter = nil
+            showingOperatorPicker = true
+        }
+        .jadePopover(isPresented: $showingOperatorPicker, edge: .top) {
+            operatorPickerPopover
+        }
+    }
+
+    private var allCatalogOperators: [FlowOperatorCatalogEntry] {
+        var entries: [FlowOperatorCatalogEntry] = WorkflowStepTemplate.builtInTemplates.map { template in
+            FlowOperatorCatalogEntry(
+                id: "core.\(template.id)",
+                title: localize(template.localizationKey),
+                icon: JadeIconName.resolve(template.iconName, fallback: .flow),
+                category: template.category,
+                keywords: template.keywords,
+                acceptedKinds: template.acceptedInputKinds,
+                source: .builtIn(template),
+                badgeText: nil
+            )
+        }
+        for reg in orchestrator.availablePluginSteps {
+            let desc = reg.descriptor
+            entries.append(FlowOperatorCatalogEntry(
+                id: "plugin.\(reg.id)",
+                title: localize(desc.titleKey),
+                icon: JadeIconName.resolve(desc.iconName, fallback: .plugins),
+                category: desc.category,
+                keywords: "\(desc.keywords) \(reg.pluginID)",
+                acceptedKinds: desc.acceptedInputKinds,
+                source: .plugin(reg),
+                badgeText: reg.pluginID.hasPrefix("builtin.") ? nil : reg.pluginID
+            ))
+        }
+        return entries
+    }
+
+    var operatorPickerPopover: some View {
+        let upstreamKinds: Set<AssetKind> = {
+            guard let wf = orchestrator.selectedWorkflow else { return Set(AssetKind.allCases) }
+            let idx = operatorInsertIndex ?? max(0, wf.steps.count - (wf.steps.last?.kind.isDeliveryStep == true ? 1 : 0))
+            return wf.outputKinds(upToStepIndex: idx, pluginSteps: orchestrator.availablePluginSteps)
+        }()
+
+        let filtered = allCatalogOperators.filter { entry in
+            if let cat = operatorCategoryFilter, entry.category != cat { return false }
+            let q = operatorSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !q.isEmpty else { return true }
+            return matchesQuery(q, in: entry.title) || matchesQuery(q, in: entry.keywords)
+        }.sorted { lhs, rhs in
+            let lCompat = !lhs.acceptedKinds.isDisjoint(with: upstreamKinds)
+            let rCompat = !rhs.acceptedKinds.isDisjoint(with: upstreamKinds)
+            if lCompat != rCompat { return lCompat }
+            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            JadeTextField(
+                placeholder: localize("flow.picker.searchPlaceholder"),
+                text: $operatorSearch,
+                height: 32,
+                radius: 10,
+                autoFocusOnAppear: true
+            )
+
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    JadePill(
+                        localize("clipboard.filter.all"),
+                        selected: operatorCategoryFilter == nil,
+                        height: 26,
+                        horizontalPadding: 10
+                    ) {
+                        operatorCategoryFilter = nil
+                    }
+                    ForEach(FlowOperatorCategory.allCases) { cat in
+                        JadePill(
+                            localize(cat.localizationKey),
+                            icon: icon(for: cat),
+                            selected: operatorCategoryFilter == cat,
+                            height: 26,
+                            horizontalPadding: 9
+                        ) {
+                            operatorCategoryFilter = cat
+                        }
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    if filtered.isEmpty {
+                        Text(localize("component.results.none"))
+                            .font(JadeTypography.caption)
+                            .foregroundStyle(JadePalette.muted)
+                            .frame(maxWidth: .infinity, minHeight: 56)
+                    } else {
+                        ForEach(filtered) { entry in
+                            let compatible = !entry.acceptedKinds.isDisjoint(with: upstreamKinds)
+                            Button {
+                                withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                                    switch entry.source {
+                                    case .builtIn(let template):
+                                        orchestrator.appendStep(template: template, at: operatorInsertIndex)
+                                    case .plugin(let reg):
+                                        orchestrator.appendPluginStep(reg, resolvedTitle: entry.title, at: operatorInsertIndex)
+                                    }
+                                    showingOperatorPicker = false
+                                    inspectorTab = 0
+                                }
+                            } label: {
+                                HStack(spacing: 9) {
+                                    JadeGlyph(entry.icon, size: 28)
+                                    Text(entry.title)
+                                        .font(JadeTypography.label)
+                                        .foregroundStyle(compatible ? JadePalette.ink : JadePalette.muted)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    if compatible {
+                                        JadeTagPill(title: localize("flow.picker.compatible"), material: .imperialEmerald, emphasis: .soft)
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .jadeSurface(.inset, radius: 11)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: 280)
+        }
+        .padding(12)
+        .frame(width: 360)
+    }
+}
