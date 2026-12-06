@@ -14,22 +14,31 @@ extension CaptureCoordinator {
     /// Always runs on the rendered (post-redaction) image so redacted secrets never enter search history.
     public func indexCaptureAssetInBackground(asset: WeaveAsset, renderedImage: CGImage) {
         guard isAvailable, autoIndexCapturesInBackground, asset.kind == .image else { return }
-        backgroundIndexTasks[asset.id]?.cancel()
+        backgroundIndexTasks[asset.id]?.task.cancel()
         let repo = repository
         let bundleID = asset.sourceBundleID
         let assetID = asset.id
+        let generation = lifecycleGeneration
+        let taskID = UUID()
         let appName = bundleID.flatMap { id -> String? in
             let info = SourceAppMetadataResolver.shared.resolve(bundleID: id, fallbackName: "")
             return info.displayName.isEmpty ? nil : info.displayName
         }
-        backgroundIndexTasks[assetID] = Task(priority: .utility) { [weak self] in
+        let task = Task(priority: .utility) { [weak self] in
             defer {
                 Task { @MainActor [weak self] in
-                    self?.backgroundIndexTasks.removeValue(forKey: assetID)
+                    if self?.backgroundIndexTasks[assetID]?.id == taskID {
+                        self?.backgroundIndexTasks.removeValue(forKey: assetID)
+                    }
                 }
             }
             let analysis = await CaptureVisionIntelligenceEngine.analyze(image: renderedImage)
             guard !Task.isCancelled else { return }
+            let stillActive = await MainActor.run { [weak self] in
+                guard let self else { return false }
+                return self.isAvailable && self.lifecycleGeneration == generation
+            }
+            guard stillActive, !Task.isCancelled else { return }
             let payload = CaptureSearchIndexBuilder.buildPayload(
                 from: analysis,
                 sourceBundleID: bundleID,
@@ -39,10 +48,12 @@ extension CaptureCoordinator {
             if let updated = try? await repo.updateImageOCRText(id: assetID, ocrText: payload),
                !Task.isCancelled {
                 await MainActor.run { [weak self] in
-                    self?.onAssetMetadataIndexed?(updated)
+                    guard let self, self.isAvailable, self.lifecycleGeneration == generation else { return }
+                    self.onAssetMetadataIndexed?(updated)
                 }
             }
         }
+        backgroundIndexTasks[assetID] = (id: taskID, task: task)
     }
 
     /// Scans a screenshot offline for secrets, PII, and faces using shared privacy rules (`CAP-P2-01`).
@@ -59,8 +70,10 @@ extension CaptureCoordinator {
     @discardableResult
     public func extractForegroundSubjectToDesk(from image: CGImage, sourceBundleID: String? = nil) async -> WeaveAsset? {
         guard isAvailable else { return nil }
+        let generation = lifecycleGeneration
         do {
             let cutout = try await CaptureVisionIntelligenceEngine.extractForegroundSubject(from: image)
+            guard isAvailable, lifecycleGeneration == generation, !Task.isCancelled else { return nil }
             let pngData = try SystemScreenCaptureBroker.encodePNG(from: cutout)
             let region = CaptureRegion(
                 displayID: 0,
@@ -77,9 +90,13 @@ extension CaptureCoordinator {
                 format: .png,
                 sourceBundleID: sourceBundleID
             )
-            pasteboardWriter(pngData, cutout)
-            return await collectCaptureToDesk(output, generation: captureGeneration)
+            copyCompletedCapture(output)
+            return await queueCompletedCapture(
+                output, originalOutput: output, document: CaptureAnnotationDocument(),
+                scopes: copyCaptureScopes().union([.deskResident])
+            ).value
         } catch {
+            guard isAvailable, lifecycleGeneration == generation, !Task.isCancelled else { return nil }
             lastErrorMessage = LogRedactor.redact(error.localizedDescription)
             return nil
         }
@@ -242,7 +259,8 @@ extension CaptureCoordinator {
                let windowCapture = try? await capturer.captureWindow(
                    windowID: windowID,
                    backingScaleFactor: plan.targetScaleFactor,
-                   options: options
+                   options: options,
+                   includingOwnWindowIDs: includesOwnWindowsInScreenshots ? ownScreenshotWindowIDs() : []
                ) {
                 output = windowCapture
             } else if let frozenSnapshot,
@@ -255,7 +273,7 @@ extension CaptureCoordinator {
                 let sourceBundleID = CaptureSelectionGeometry.resolveSourceBundleID(
                     for: plan.globalPointsRect,
                     windows: frozenSnapshot.windowHints,
-                    excludingBundleID: Bundle.main.bundleIdentifier
+                    excludingBundleID: frozenSnapshot.includesOwnWindows ? nil : Bundle.main.bundleIdentifier
                 )
                 output = try SystemScreenCaptureBroker.finalizeOutput(
                     cgImage: composed,
@@ -267,7 +285,10 @@ extension CaptureCoordinator {
                 if presentsOverlays {
                     try await Task.sleep(for: .milliseconds(30))
                 }
-                output = try await capturer.captureComposition(plan: plan, options: options)
+                output = try await capturer.captureComposition(
+                    plan: plan, options: options,
+                    includingOwnWindowIDs: includesOwnWindowsInScreenshots ? ownScreenshotWindowIDs() : []
+                )
             }
 
             try Task.checkCancellation()
@@ -277,15 +298,17 @@ extension CaptureCoordinator {
             lastOriginalOutput = output
             lastAnnotationDocument = CaptureAnnotationDocument()
 
-            if effectivePostSelectionMode == .autoHangWeft {
-                let collected = await collectCaptureToDesk(output, generation: generation)
-                try Task.checkCancellation()
-                guard captureGeneration == generation else { return }
-                if collected != nil {
-                    pasteboardWriter(output.pngData, output.cgImage)
-                    session.cancelOrDismiss()
-                    return
-                }
+            let copied = copyCompletedCapture(output)
+            let scopes = effectivePostSelectionMode == .autoHangWeft
+                ? copyCaptureScopes().union([.deskResident]) : copyCaptureScopes()
+            let completed = queueCompletedCapture(
+                output, originalOutput: output, document: CaptureAnnotationDocument(), scopes: scopes
+            )
+            let stored = await completed.value
+            guard captureGeneration == generation, isAvailable else { return }
+            if effectivePostSelectionMode == .autoHangWeft, stored != nil, copied {
+                session.cancelOrDismiss()
+                return
             }
             session.finishCapture(output.region)
             presentQuickAccessCard(output: output, originalOutput: output, document: CaptureAnnotationDocument())
@@ -428,7 +451,8 @@ extension CaptureCoordinator {
                let windowCapture = try? await capturer.captureWindow(
                    windowID: windowID,
                    backingScaleFactor: plan.targetScaleFactor,
-                   options: options
+                   options: options,
+                   includingOwnWindowIDs: includesOwnWindowsInScreenshots ? ownScreenshotWindowIDs() : []
                ) {
                 baseOutput = windowCapture
             } else if let activeFrozen,
@@ -440,7 +464,7 @@ extension CaptureCoordinator {
                 let sourceBundleID = CaptureSelectionGeometry.resolveSourceBundleID(
                     for: plan.globalPointsRect,
                     windows: activeFrozen.windowHints,
-                    excludingBundleID: Bundle.main.bundleIdentifier
+                    excludingBundleID: activeFrozen.includesOwnWindows ? nil : Bundle.main.bundleIdentifier
                 )
                 baseOutput = try SystemScreenCaptureBroker.finalizeOutput(
                     cgImage: composed,
@@ -449,7 +473,10 @@ extension CaptureCoordinator {
                     sourceBundleID: sourceBundleID
                 )
             } else {
-                baseOutput = try await capturer.captureComposition(plan: plan, options: options)
+                baseOutput = try await capturer.captureComposition(
+                    plan: plan, options: options,
+                    includingOwnWindowIDs: includesOwnWindowsInScreenshots ? ownScreenshotWindowIDs() : []
+                )
             }
 
             let finalOutput: CaptureOutput
@@ -486,18 +513,27 @@ extension CaptureCoordinator {
             lastOutput = finalOutput
             lastAnnotationDocument = document
 
+            let copied = copyCompletedCapture(finalOutput)
+            let scopes = action == .collectToDesk
+                ? copyCaptureScopes().union([.deskResident]) : copyCaptureScopes()
+            let completed = queueCompletedCapture(
+                finalOutput, originalOutput: baseOutput, document: document, scopes: scopes
+            )
+            let stored = await completed.value
+            guard isAvailable, captureGeneration == generation else { return }
             switch action {
             case .copy:
-                pasteboardWriter(finalOutput.pngData, finalOutput.cgImage)
+                guard copied, stored != nil else {
+                    session.finishCapture(finalOutput.region)
+                    presentQuickAccessCard(output: finalOutput, originalOutput: baseOutput, document: document)
+                    return
+                }
                 if presentsOverlays, NSApp != nil {
                     JadeToastPresenter.shared.show(localize("clipboard.copied"), tone: .success)
                 }
-                _ = await persistCaptureAsset(finalOutput, scopes: copyCaptureScopes(), generation: generation)
                 session.cancelOrDismiss()
             case .collectToDesk:
-                pasteboardWriter(finalOutput.pngData, finalOutput.cgImage)
-                _ = await persistCaptureAsset(finalOutput, scopes: [.captureHistory, .deskResident], generation: generation)
-                if presentsOverlays, NSApp != nil {
+                if stored != nil, presentsOverlays, NSApp != nil {
                     JadeToastPresenter.shared.show(localize("island.result.collected"), tone: .success)
                 }
                 session.cancelOrDismiss()
@@ -515,7 +551,10 @@ extension CaptureCoordinator {
                 _ = await runOCRTask(cgImage: finalOutput.cgImage, inputAssetIDs: [], generation: lifecycleGeneration)
                 session.cancelOrDismiss()
             }
+        } catch is CancellationError {
+            return
         } catch {
+            guard isAvailable, captureGeneration == generation, !Task.isCancelled else { return }
             let message = LogRedactor.redact(error.localizedDescription)
             lastErrorMessage = message
             session.failCapture(message)

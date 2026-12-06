@@ -5,15 +5,58 @@ import Observation
 
 /// Unified state store coordinating local SQLite FTS5 persistence, memory-only mode switching,
 
+enum ImageTextCopyOutcome: Equatable {
+    case copiedText
+    case copiedBarcode
+    case noText
+    case recognitionFailed
+    case copyFailed
+    case unavailable
+}
+
+enum ClipboardImageAnalysisError: Error {
+    case unavailable
+    case recognitionFailed
+}
+
 @MainActor
 extension ClipboardStore {
     // MARK: - Local Offline Image OCR & QR/Barcode Intelligence (`CLP-06`, `CLP-P0-04`)
 
-    /// Runs on-device Apple Vision OCR + QR/barcode scan on a copied image, persists both for search,
-    /// and optionally copies recognized text (or first QR payload when text-free) to the pasteboard.
+    /// Copies an explicit OCR selection and records the resulting text through normal history intake.
+    @discardableResult
+    func copyRecognizedText(
+        _ text: String,
+        sourceBundleID: String? = Bundle.main.bundleIdentifier,
+        forceCurrentHostOnly: Bool = false
+    ) -> Bool {
+        guard !mistEnabled, !text.isEmpty, copyText(text, forceCurrentHostOnly: forceCurrentHostOnly) else { return false }
+        if !isClearingHistory,
+           let payload = broker.payloadForWrittenText(
+               text, sourceBundleID: sourceBundleID, byteLimit: settings.clipboardMaxSinglePayloadBytes
+           ) {
+            enqueueHistoryCapture([payload], sourceBundleID: sourceBundleID, isRecognizedText: true)
+        }
+        return true
+    }
+
+    func copyImageText(_ asset: WeaveAsset) async -> ImageTextCopyOutcome {
+        switch await imageAnalysis(for: asset, automatic: false) {
+        case .success(let analysis):
+            guard let content = analysis.ocrText ?? analysis.barcodes.first else { return .noText }
+            guard copyRecognizedText(content) else { return .copyFailed }
+            return analysis.ocrText == nil ? .copiedBarcode : .copiedText
+        case .failure(.recognitionFailed):
+            return .recognitionFailed
+        case .failure(.unavailable):
+            return .unavailable
+        }
+    }
+
+    /// Runs local OCR and barcode recognition, indexes the results and optionally copies the text.
     @discardableResult
     public func extractTextFromImage(_ asset: WeaveAsset, copyToPasteboard: Bool = true) async -> String? {
-        let analysis = await analyzeImageVision(asset, copyToPasteboard: copyToPasteboard, automatic: false)
+        let analysis = await analyzeImageVision(asset, copyToPasteboard: copyToPasteboard)
         return analysis?.ocrText ?? analysis?.barcodes.first
     }
 
@@ -22,77 +65,116 @@ extension ClipboardStore {
         _ asset: WeaveAsset,
         copyToPasteboard: Bool = false
     ) async -> ImageVisionAnalysis? {
-        await analyzeImageVision(asset, copyToPasteboard: copyToPasteboard, automatic: false)
+        guard case .success(let analysis) = await imageAnalysis(for: asset, automatic: false),
+              !analysis.isEmpty else { return nil }
+        if copyToPasteboard, let content = analysis.ocrText ?? analysis.barcodes.first, !copyRecognizedText(content) {
+            return nil
+        }
+        return analysis
     }
 
-    func analyzeImageVision(
-        _ asset: WeaveAsset,
-        copyToPasteboard: Bool,
+    private func imageAnalysis(
+        for asset: WeaveAsset,
         automatic: Bool
-    ) async -> ImageVisionAnalysis? {
-        guard asset.kind == .image, let ocrService else { return nil }
-        if (asset.ocrText != nil || !asset.detectedQRPayloads.isEmpty), automatic || asset.ocrText != nil {
-            let cached = ImageVisionAnalysis(ocrText: asset.ocrText, barcodes: asset.detectedQRPayloads)
-            if copyToPasteboard, let copyable = cached.ocrText ?? cached.barcodes.first {
-                _ = copyText(copyable)
-            }
-            return cached
-        }
-        // Coalesce duplicate manual + automatic Vision requests for the same image asset (`MT-06`).
+    ) async -> Result<ImageVisionAnalysis, ClipboardImageAnalysisError> {
+        guard asset.kind == .image, !Task.isCancelled, !isClearingHistory,
+              automatic || !mistEnabled else { return .failure(.unavailable) }
         let repo = repository(for: asset)
+        let scope: RetentionScope = if asset.scopes.contains(.deskResident) {
+            .deskResident
+        } else if asset.scopes.contains(.captureHistory) {
+            .captureHistory
+        } else {
+            .clipboardHistory
+        }
+        guard let current = try? await repo.asset(id: asset.id, in: scope),
+              canUseOCRResult(for: asset, repository: repo, automatic: automatic) else {
+            return .failure(.unavailable)
+        }
+        if current.ocrText != nil || (automatic && !current.detectedQRPayloads.isEmpty) {
+            return .success(ImageVisionAnalysis(ocrText: current.ocrText, barcodes: current.detectedQRPayloads))
+        }
+        guard let ocrService, case .managedBlob(let blobID, let ext) = current.payloadLocation else {
+            return .failure(.recognitionFailed)
+        }
+
         let key = StoredAssetKey(repository: repo, assetID: asset.id)
-        if let existingTask = inFlightOCRTasks[key] {
-            if !automatic && existingTask.isCancelled {
-                _ = await existingTask.value
-                guard !Task.isCancelled else { return nil }
-                return await analyzeImageVision(asset, copyToPasteboard: copyToPasteboard, automatic: false)
-            }
-            if !automatic { automaticOCRKeys.remove(key) }
-            let result = await existingTask.value
-            if let copyable = result?.ocrText ?? result?.barcodes.first, copyToPasteboard {
-                _ = copyText(copyable)
-            }
-            return result
+        var flight = inFlightOCRTasks[key]
+        if let existing = flight, !automatic, existing.task.isCancelled {
+            _ = await existing.task.value
+            return await imageAnalysis(for: asset, automatic: false)
         }
-        guard case .managedBlob(let blobID, let ext) = asset.payloadLocation else { return nil }
-        ocrInFlightIDs.insert(asset.id)
-        let task = Task<ImageVisionAnalysis?, Never> { @MainActor [weak self] in
-            defer {
-                if let self {
-                    self.inFlightOCRTasks.removeValue(forKey: key)
-                    self.automaticOCRKeys.remove(key)
-                    self.ocrInFlightIDs = Set(self.inFlightOCRTasks.keys.map(\.assetID))
+
+        if flight == nil {
+            let token = UUID()
+            let task = Task<Result<ImageVisionAnalysis, ClipboardImageAnalysisError>, Never> { @MainActor [weak self] in
+                defer {
+                    if let self, self.inFlightOCRTasks[key]?.token == token {
+                        self.inFlightOCRTasks.removeValue(forKey: key)
+                        self.automaticOCRKeys.remove(key)
+                        self.ocrInFlightIDs = Set(self.inFlightOCRTasks.keys.map(\.assetID))
+                    }
+                }
+                do {
+                    let blobData = try await repo.readManagedBlob(id: blobID, fileExtension: ext)
+                    try Task.checkCancellation()
+                    let decodeWorker = Task.detached(priority: .userInitiated) {
+                        Self.decodeImageForOCR(blobData)
+                    }
+                    guard let cgImage = await withTaskCancellationHandler(
+                        operation: { await decodeWorker.value },
+                        onCancel: { decodeWorker.cancel() }
+                    ) else {
+                        try Task.checkCancellation()
+                        return .failure(.recognitionFailed)
+                    }
+                    try Task.checkCancellation()
+                    let analysis = try await ocrService.analyzeImage(
+                        cgImage,
+                        languages: ["zh-Hans", "zh-Hant", "en-US"]
+                    )
+                    try Task.checkCancellation()
+                    guard let self,
+                          self.canUseOCRResult(for: asset, repository: repo, automatic: self.automaticOCRKeys.contains(key)) else {
+                        return .failure(.unavailable)
+                    }
+                    if !analysis.isEmpty {
+                        guard try await repo.updateImageVisionIntelligence(
+                            id: asset.id, ocrText: analysis.ocrText, qrPayloads: analysis.barcodes
+                        ) != nil else { return .failure(.unavailable) }
+                        guard self.canUseOCRResult(for: asset, repository: repo, automatic: self.automaticOCRKeys.contains(key)) else {
+                            return .failure(.unavailable)
+                        }
+                        await self.reload()
+                    }
+                    return .success(analysis)
+                } catch is CancellationError {
+                    return .failure(.unavailable)
+                } catch {
+                    return .failure(.recognitionFailed)
                 }
             }
-            do {
-                let blobData = try await repo.readManagedBlob(id: blobID, fileExtension: ext)
-                guard let source = CGImageSourceCreateWithData(blobData as CFData, nil),
-                      let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-                    return nil
-                }
-                let analysis = try await ocrService.analyzeImage(
-                    cgImage,
-                    languages: ["zh-Hans", "zh-Hant", "en-US"]
-                )
-                guard !Task.isCancelled, !analysis.isEmpty else { return nil }
-                _ = try? await repo.updateImageVisionIntelligence(
-                    id: asset.id,
-                    ocrText: analysis.ocrText,
-                    qrPayloads: analysis.barcodes
-                )
-                await self?.reload()
-                return analysis
-            } catch {
-                return nil
-            }
+            flight = (token, current.scopes, task)
+            inFlightOCRTasks[key] = flight
+            ocrInFlightIDs.insert(asset.id)
+            if automatic { automaticOCRKeys.insert(key) }
         }
-        inFlightOCRTasks[key] = task
-        if automatic { automaticOCRKeys.insert(key) }
-        let result = await task.value
-        if let copyable = result?.ocrText ?? result?.barcodes.first, copyToPasteboard {
-            _ = copyText(copyable)
+
+        if !automatic { automaticOCRKeys.remove(key) }
+        guard let flight else { return .failure(.unavailable) }
+        let result = await flight.task.value
+        guard (try? await repo.asset(id: asset.id, in: scope))?.payloadLocation == current.payloadLocation,
+              canUseOCRResult(for: asset, repository: repo, automatic: automatic) else {
+            return .failure(.unavailable)
         }
         return result
+    }
+
+    private func canUseOCRResult(
+        for asset: WeaveAsset, repository: SQLiteAssetRepository, automatic: Bool
+    ) -> Bool {
+        !Task.isCancelled && !isClearingHistory && (automatic || !mistEnabled)
+            && self.repository(for: asset) === repository
     }
 
     func enqueueBackgroundOCR(for asset: WeaveAsset) {
@@ -105,9 +187,9 @@ extension ClipboardStore {
         pendingOCRQueue.append(asset)
         guard ocrWorkerTask == nil else { return }
         ocrWorkerTask = Task { @MainActor [weak self] in
-            while let self, !Task.isCancelled, !self.pendingOCRQueue.isEmpty {
+            while let self, !Task.isCancelled, !self.isClearingHistory, !self.pendingOCRQueue.isEmpty {
                 let next = self.pendingOCRQueue.removeFirst()
-                _ = await self.analyzeImageVision(next, copyToPasteboard: false, automatic: true)
+                _ = await self.imageAnalysis(for: next, automatic: true)
                 // Gentle throttle to avoid hogging CPU during bursts of copied images.
                 try? await Task.sleep(nanoseconds: 120_000_000)
             }
@@ -115,11 +197,61 @@ extension ClipboardStore {
         }
     }
 
+    func cancelOCR(in targetRepo: SQLiteAssetRepository, matchingIDs affectedIDs: Set<UUID>?) {
+        let targetRepoID = ObjectIdentifier(targetRepo)
+        if let affectedIDs {
+            guard !affectedIDs.isEmpty else { return }
+            pendingOCRQueue.removeAll { asset in
+                repository(for: asset) === targetRepo && affectedIDs.contains(asset.id)
+            }
+            for (key, flight) in inFlightOCRTasks
+                where key.repositoryID == targetRepoID && affectedIDs.contains(key.assetID) {
+                flight.task.cancel()
+                automaticOCRKeys.remove(key)
+            }
+        } else {
+            pendingOCRQueue.removeAll { asset in
+                repository(for: asset) === targetRepo
+                    && !asset.scopes.contains(.deskResident)
+                    && !asset.scopes.contains(.captureHistory)
+            }
+            for (key, flight) in inFlightOCRTasks
+                where key.repositoryID == targetRepoID
+                    && !flight.scopes.contains(.deskResident)
+                    && !flight.scopes.contains(.captureHistory) {
+                flight.task.cancel()
+                automaticOCRKeys.remove(key)
+            }
+        }
+        if pendingOCRQueue.isEmpty {
+            ocrWorkerTask?.cancel()
+            ocrWorkerTask = nil
+        }
+    }
+
+    private nonisolated static func decodeImageForOCR(_ data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        var maxPixelSize = 2_400
+        if let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = info[kCGImagePropertyPixelWidth] as? Int,
+           let height = info[kCGImagePropertyPixelHeight] as? Int,
+           width > 0, height > 0 {
+            maxPixelSize = min(2_400, max(width, height))
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
     func cancelAutomaticOCR() {
         pendingOCRQueue.removeAll()
         ocrWorkerTask?.cancel()
         ocrWorkerTask = nil
-        for key in automaticOCRKeys { inFlightOCRTasks[key]?.cancel() }
+        for key in automaticOCRKeys { inFlightOCRTasks[key]?.task.cancel() }
         automaticOCRKeys.removeAll()
     }
 

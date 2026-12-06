@@ -70,6 +70,7 @@ public struct ClipboardHubView: View {
     private let matchingFlowsForAssets: (@MainActor ([WeaveAsset]) -> [FlowQuickRunDescriptor])?
     private let onRunFlowForAssets: (@MainActor (UUID, Set<UUID>) -> Void)?
     private let onExcludeSource: (@MainActor (String) -> Bool)?
+    private let onOpenAssetWindow: (@MainActor (WeaveAsset) -> Void)?
 
     @State private var pendingClear: PendingClear?
     @State private var errorNotice: ClipboardErrorNotice?
@@ -122,6 +123,7 @@ public struct ClipboardHubView: View {
         matchingFlowsForAssets: (@MainActor ([WeaveAsset]) -> [FlowQuickRunDescriptor])? = nil,
         onRunFlowForAssets: (@MainActor (UUID, Set<UUID>) -> Void)? = nil,
         onExcludeSource: (@MainActor (String) -> Bool)? = nil,
+        onOpenAssetWindow: (@MainActor (WeaveAsset) -> Void)? = nil,
         localize: @escaping (String) -> String
     ) {
         self.store = store
@@ -129,6 +131,7 @@ public struct ClipboardHubView: View {
         self.matchingFlowsForAssets = matchingFlowsForAssets
         self.onRunFlowForAssets = onRunFlowForAssets
         self.onExcludeSource = onExcludeSource
+        self.onOpenAssetWindow = onOpenAssetWindow
         self.localize = localize
     }
 
@@ -158,8 +161,7 @@ public struct ClipboardHubView: View {
         [
             (.text, .text, localize("clipboard.filter.text")),
             (.image, .image, localize("clipboard.filter.image")),
-            (.file, .files, localize("clipboard.filter.file")),
-            (.link, .link, localize("clipboard.filter.link"))
+            (.file, .files, localize("clipboard.filter.file"))
         ]
     }
 
@@ -1488,7 +1490,8 @@ public struct ClipboardHubView: View {
                 )
             }
             if asset.kind == .image, !store.mistEnabled {
-                JadeMenuEntry.item(localize("clipboard.action.extractOCR"), icon: .ocr) {
+                let busy = store.ocrInFlightIDs.contains(asset.id)
+                JadeMenuEntry.item(ocrActionTitle(for: asset, busy: busy), icon: .ocr, enabled: !busy) {
                     runOCR(for: asset)
                 }
             }
@@ -1806,8 +1809,14 @@ public struct ClipboardHubView: View {
                         height: 34,
                         horizontalPadding: 9
                     ) {
-                        previewSheetAsset = asset
+                        guard !store.mistEnabled else { return }
+                        if let onOpenAssetWindow {
+                            onOpenAssetWindow(asset)
+                        } else {
+                            previewSheetAsset = asset
+                        }
                     }
+                    .disabled(store.mistEnabled)
                 }
 
                 inspectorPreview(for: asset, height: 152, isMasked: isMasked)
@@ -1973,13 +1982,8 @@ public struct ClipboardHubView: View {
                 }
             } else if asset.kind == .image {
                 let busy = store.ocrInFlightIDs.contains(asset.id)
-                let hasOCR = asset.ocrText != nil
                 JadePill(
-                    localize(
-                        busy
-                            ? "clipboard.ocr.running"
-                            : (hasOCR ? "clipboard.ocr.copyRecognized" : "clipboard.action.extractOCR")
-                    ),
+                    ocrActionTitle(for: asset, busy: busy),
                     icon: .ocr,
                     emphasis: .soft,
                     height: 32,
@@ -2251,7 +2255,10 @@ public struct ClipboardHubView: View {
             displayTitle: asset.preferredDisplayTitle,
             displayBody: asset.defaultSearchableText.isEmpty ? asset.defaultDisplayTitle : asset.defaultSearchableText,
             fileFallbackIcon: JadeIconName.forAsset(asset),
-            onOpenURL: { NSWorkspace.shared.open($0) },
+            onOpenURL: { url in
+                guard AssetContextDetector.isAllowedExternalWebURL(url) else { return }
+                NSWorkspace.shared.open(url)
+            },
             onClearFocusedBundlePath: { focusedBundleFilePath = nil },
             onQuickLookBundlePath: { path in
                 let idx = paths.firstIndex(of: path) ?? 0
@@ -2516,12 +2523,39 @@ public struct ClipboardHubView: View {
         }
     }
 
+    private func ocrActionTitle(for asset: WeaveAsset, busy: Bool) -> String {
+        if busy {
+            return localize("clipboard.ocr.running")
+        }
+        return asset.ocrText == nil
+            ? localize("clipboard.action.extractOCR")
+            : localize("clipboard.ocr.copyRecognized")
+    }
+
     private func runOCR(for asset: WeaveAsset) {
         Task {
-            if await store.extractTextFromImage(asset, copyToPasteboard: true) != nil {
-                transientFeedbackKey = "capture.ocr.copied"
-                copiedAssetID = asset.id
+            let outcome = await store.copyImageText(asset)
+            let successKey: String
+            switch outcome {
+            case .copiedText:
+                successKey = "capture.ocr.copied"
+            case .copiedBarcode:
+                successKey = "clipboard.ocr.copiedBarcode"
+            case .noText:
+                JadeToastPresenter.shared.show(localize("clipboard.ocr.noText"), tone: .info)
+                return
+            case .recognitionFailed:
+                JadeToastPresenter.shared.show(localize("clipboard.ocr.failed"), tone: .error)
+                return
+            case .copyFailed:
+                JadeToastPresenter.shared.show(localize("clipboard.copyFailed"), tone: .error)
+                return
+            case .unavailable:
+                return
             }
+            transientFeedbackKey = successKey
+            copiedAssetID = asset.id
+            JadeToastPresenter.shared.show(localize(successKey), duration: 1.2)
         }
     }
 

@@ -49,12 +49,14 @@ public final class CaptureCoordinator {
     @ObservationIgnored public let permissionProvider: any ScreenCapturePermissionProviding
     @ObservationIgnored public let capturer: any ScreenRegionCapturing
     @ObservationIgnored public let textRecognizer: any TextRecognizing
-    @ObservationIgnored let pasteboardWriter: @MainActor (Data, CGImage) -> Void
+    @ObservationIgnored let pasteboardWriter: @MainActor (Data, CGImage) -> Bool
     @ObservationIgnored let textPasteboardWriter: @MainActor (String) -> Void
     @ObservationIgnored let localize: (String) -> String
     @ObservationIgnored let presentsOverlays: Bool
     @ObservationIgnored public var shouldIncludeClipboardScopeOnCopy: (@MainActor () -> Bool)?
     @ObservationIgnored public var onCaptureHistoryRecorded: (@MainActor (WeaveAsset, CaptureOutput) -> Void)?
+    @ObservationIgnored public var recordingPasteboardWriter: (@MainActor (WeaveAsset, Data) -> Bool)?
+    @ObservationIgnored public var onRecordingHistoryRecorded: (@MainActor (WeaveAsset, CaptureRecordingResult) -> Void)?
     @ObservationIgnored public var onAssetCollected: (@MainActor (WeaveAsset, CaptureRegion) -> Void)?
     /// Fired when a capture asset's rendered image pixels change (e.g. Save Edits / Revert Original).
     @ObservationIgnored public var onAssetUpdated: (@MainActor (WeaveAsset) -> Void)?
@@ -84,6 +86,10 @@ public final class CaptureCoordinator {
     }
     /// Configurable encoding & capture output options (`CAP-P0-05`, `CAP-P1-02`, `CAP-P1-07`).
     @ObservationIgnored public var outputOptions = CaptureOutputOptions()
+    @ObservationIgnored var includesOwnWindowsInScreenshots = false
+    @ObservationIgnored var ownScreenshotWindowIDs: @MainActor () -> Set<CGWindowID> = { [] }
+    @ObservationIgnored var suspendWindowsForLiveCapture: (@MainActor () -> (@MainActor () -> Void))?
+    @ObservationIgnored var restoreWindowsAfterLiveCapture: (@MainActor () -> Void)?
     /// Custom sensitive regex patterns shared with Privacy settings for Jade Smart Redact (`CAP-P2-01`).
     @ObservationIgnored public var sensitiveRegexPatterns: [String] = []
 
@@ -96,10 +102,14 @@ public final class CaptureCoordinator {
     @ObservationIgnored var isQuickRecordingPendingSelection = false
     @ObservationIgnored var pendingRecordingOptions = CaptureRecordingOptions()
     @ObservationIgnored var activeRecorderSession: CaptureQuickRecorderSession?
+    @ObservationIgnored var activeRecordingSourceBundleID: String?
+    @ObservationIgnored var recordingStartupTask: Task<Void, Never>?
     @ObservationIgnored var recordingHUDPanel: CaptureRecordingHUDPanel?
+    @ObservationIgnored var activeCaptureBorderPanel: CaptureActiveRegionBorderPanel?
     public internal(set) var lastRecordingResult: CaptureRecordingResult?
     @ObservationIgnored var activeScrollingStitcher: CaptureScrollStitcher?
     @ObservationIgnored var activeScrollingRegion: CaptureRegion?
+    @ObservationIgnored var activeScrollingSourceBundleID: String?
     @ObservationIgnored let scrollingHUDState = CaptureScrollingHUDState()
     @ObservationIgnored var scrollingHUDPanel: CaptureScrollingHUDPanel?
     @ObservationIgnored var scrollingTask: Task<Void, Never>?
@@ -131,8 +141,10 @@ public final class CaptureCoordinator {
     @ObservationIgnored var captureGeneration: UInt64 = 0
     @ObservationIgnored var captureTask: Task<Void, Never>?
     @ObservationIgnored var collectionTask: Task<WeaveAsset?, Never>?
+    @ObservationIgnored var completedCollectionID: UUID?
+    @ObservationIgnored var completedCaptureTasks: [UUID: Task<WeaveAsset?, Never>] = [:]
     @ObservationIgnored public var autoIndexCapturesInBackground: Bool = true
-    @ObservationIgnored var backgroundIndexTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored var backgroundIndexTasks: [UUID: (id: UUID, task: Task<Void, Never>)] = [:]
     @ObservationIgnored var isAvailable = true
     @ObservationIgnored var lifecycleGeneration: UInt64 = 0
     @ObservationIgnored var pinGeneration: UInt64 = 0
@@ -144,7 +156,8 @@ public final class CaptureCoordinator {
         permissionProvider: any ScreenCapturePermissionProviding = SystemScreenCapturePermissionProvider(),
         capturer: any ScreenRegionCapturing = SystemScreenCaptureBroker(),
         textRecognizer: any TextRecognizing = AppleVisionOCRService(),
-        pasteboardWriter: @escaping @MainActor (Data, CGImage) -> Void = CaptureCoordinator.defaultPasteboardWrite,
+        pasteboardWriter: (@MainActor (Data, CGImage) -> Void)? = nil,
+        pasteboardResultWriter: (@MainActor (Data, CGImage) -> Bool)? = nil,
         textPasteboardWriter: @escaping @MainActor (String) -> Void = CaptureCoordinator.defaultTextPasteboardWrite,
         localize: @escaping (String) -> String = { $0 },
         presentsOverlays: Bool = true
@@ -154,7 +167,16 @@ public final class CaptureCoordinator {
         self.permissionProvider = permissionProvider
         self.capturer = capturer
         self.textRecognizer = textRecognizer
-        self.pasteboardWriter = pasteboardWriter
+        if let pasteboardResultWriter {
+            self.pasteboardWriter = pasteboardResultWriter
+        } else if let pasteboardWriter {
+            self.pasteboardWriter = { data, image in
+                pasteboardWriter(data, image)
+                return true
+            }
+        } else {
+            self.pasteboardWriter = CaptureCoordinator.defaultPasteboardWriteResult
+        }
         self.textPasteboardWriter = textPasteboardWriter
         self.localize = localize
         self.presentsOverlays = presentsOverlays
@@ -185,6 +207,7 @@ public final class CaptureCoordinator {
             || countdownPanel != nil
             || scrollingHUDPanel != nil
             || recordingHUDPanel != nil
+            || activeCaptureBorderPanel != nil
             || annotationWindow != nil
             || permissionWindow != nil
     }
@@ -285,6 +308,9 @@ public final class CaptureCoordinator {
 
         isScrollingCapturePendingSelection = true
         pendingScrollingDirection = direction
+        if !includesOwnWindowsInScreenshots {
+            restoreWindowsAfterLiveCapture = suspendWindowsForLiveCapture?()
+        }
         presentSelectionOverlays()
         return session.phase
     }
@@ -293,7 +319,7 @@ public final class CaptureCoordinator {
     @discardableResult
     public func beginQuickRecording(options: CaptureRecordingOptions = CaptureRecordingOptions()) -> CapturePhase {
         guard isAvailable else { return session.phase }
-        if activeRecorderSession?.isActive == true {
+        if activeRecorderSession != nil {
             Task { @MainActor [weak self] in
                 _ = await self?.finishQuickRecording()
             }
@@ -311,6 +337,9 @@ public final class CaptureCoordinator {
 
         isQuickRecordingPendingSelection = true
         pendingRecordingOptions = options
+        if !includesOwnWindowsInScreenshots {
+            restoreWindowsAfterLiveCapture = suspendWindowsForLiveCapture?()
+        }
         presentSelectionOverlays()
         return session.phase
     }
@@ -321,15 +350,30 @@ public final class CaptureCoordinator {
         windowID: CGWindowID? = nil,
         displays: [CaptureDisplayGeometry]
     ) {
+        let ownWindowIDs = includesOwnWindowsInScreenshots ? ownScreenshotWindowIDs() : []
+        let snapshot = frozenSnapshot
         isQuickRecordingPendingSelection = false
         dismissSelectionOverlays()
         guard case .success(let region) = CaptureSelectionGeometry.resolveRegion(globalRect: globalRect, displays: displays) else {
+            endLiveCapturePresentation()
             session.cancelOrDismiss()
             return
         }
+        if let snapshot {
+            let hints = snapshot.windowHints
+            activeRecordingSourceBundleID = windowID.flatMap { id in
+                hints.first { $0.windowID == id }?.ownerBundleID
+            } ?? CaptureSelectionGeometry.resolveSourceBundleID(
+                for: region.globalPointsRect, windows: hints,
+                excludingBundleID: snapshot.includesOwnWindows ? nil : Bundle.main.bundleIdentifier
+            )
+        }
         let recorder = CaptureQuickRecorderSession(options: pendingRecordingOptions)
         activeRecorderSession = recorder
+        installUnexpectedStopHandler(on: recorder, generation: captureGeneration)
         if presentsOverlays, NSApp != nil {
+            presentLiveCaptureBorder(region: region, displays: displays, isRecording: true)
+            installEscapeMonitor()
             let panel = CaptureRecordingHUDPanel(
                 state: recorder.hudState,
                 localize: localize,
@@ -350,56 +394,120 @@ public final class CaptureCoordinator {
             recordingHUDPanel = panel
             panel.orderFrontRegardless()
         }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
+        recordingStartupTask = Task { @MainActor [weak self] in
+            guard let self, self.activeRecorderSession === recorder else { return }
+            let generation = self.captureGeneration
+            defer {
+                if self.activeRecorderSession === recorder { self.recordingStartupTask = nil }
+            }
             do {
-                try await recorder.start(region: region, windowID: windowID)
+                try await recorder.start(region: region, windowID: windowID, includingOwnWindowIDs: ownWindowIDs)
+                if self.captureGeneration != generation || self.activeRecorderSession !== recorder {
+                    await recorder.cancel()
+                }
             } catch {
+                guard self.captureGeneration == generation, self.activeRecorderSession === recorder else { return }
                 self.lastErrorMessage = LogRedactor.redact(error.localizedDescription)
                 await self.cancelQuickRecording()
             }
         }
     }
 
-    /// Finishes the active Quick Recording, saves MP4/GIF to Desk + Quick Access, and stores `lastRecordingResult` for optional head/tail trimming (`CAP-P3-04`).
+    /// Finishes the active Quick Recording, publishes MP4/GIF to capture history, and retains the result for trimming (`CAP-P3-04`).
     @discardableResult
     public func finishQuickRecording() async -> WeaveAsset? {
-        dismissRecordingHUD()
         guard let recorder = activeRecorderSession else { return nil }
+        dismissRecordingHUD()
         activeRecorderSession = nil
+        let generation = captureGeneration
+        let completionGeneration = lifecycleGeneration
+        let sourceBundleID = activeRecordingSourceBundleID
+        activeRecordingSourceBundleID = nil
+        defer {
+            if captureGeneration == generation { endLiveCapturePresentation() }
+        }
         guard let result = await recorder.stopAndFinalize() else {
-            session.cancelOrDismiss()
+            if captureGeneration == generation { session.cancelOrDismiss() }
             return nil
         }
+        guard isAvailable, lifecycleGeneration == completionGeneration, !Task.isCancelled else { return nil }
         lastRecordingResult = result
-        let assetKind: AssetKind = result.format == .gif ? .image : .file
-        let stored = await publishRecordingOrAnimationBlob(
+        let stored = await publishFinishedRecording(
+            result,
+            sourceBundleID: sourceBundleID,
+            lifecycleGeneration: completionGeneration
+        )
+        if captureGeneration == generation { session.cancelOrDismiss() }
+        return stored
+    }
+
+    func installUnexpectedStopHandler(on recorder: CaptureQuickRecorderSession, generation: UInt64) {
+        recorder.onUnexpectedStop = { [weak self, weak recorder] error in
+            guard let self, let recorder, self.activeRecorderSession === recorder else { return }
+            self.lastErrorMessage = LogRedactor.redact(error.localizedDescription)
+            self.dismissRecordingHUD()
+            self.activeRecorderSession = nil
+            self.activeRecordingSourceBundleID = nil
+            if self.captureGeneration == generation {
+                self.endLiveCapturePresentation()
+                self.session.cancelOrDismiss()
+            }
+        }
+    }
+
+    public func clearLastRecordingResult() {
+        lastRecordingResult = nil
+    }
+
+    func publishFinishedRecording(
+        _ result: CaptureRecordingResult,
+        sourceBundleID: String?,
+        lifecycleGeneration expectedGeneration: UInt64? = nil
+    ) async -> WeaveAsset? {
+        let targetGeneration = expectedGeneration ?? lifecycleGeneration
+        guard isAvailable, targetGeneration == lifecycleGeneration, !Task.isCancelled else { return nil }
+        let title = captureFilename(
+            sourceBundleID: sourceBundleID,
+            pixelWidth: result.pixelWidth,
+            pixelHeight: result.pixelHeight,
+            fileExtension: result.format.fileExtension
+        )
+        let asset = await publishRecordingOrAnimationBlob(
             data: result.data,
             fileExtension: result.format.fileExtension,
-            kind: assetKind,
+            kind: result.format == .gif ? .image : .file,
             titlePrefix: "Recording",
             pixelWidth: result.pixelWidth,
             pixelHeight: result.pixelHeight,
-            fingerprintPrefix: "capture-rec-\(result.format.rawValue)"
+            fingerprintPrefix: "capture-rec-\(result.format.rawValue)",
+            title: title,
+            scopes: copyCaptureScopes(),
+            sourceBundleID: sourceBundleID,
+            recordingResult: result
         )
-        session.cancelOrDismiss()
-        return stored
+        return asset
     }
 
     /// Cancels an active Quick Recording and discards temporary buffers (`CAP-P3-04`).
     public func cancelQuickRecording() async {
         dismissRecordingHUD()
+        let generation = captureGeneration
+        activeRecordingSourceBundleID = nil
         if let recorder = activeRecorderSession {
             activeRecorderSession = nil
             await recorder.cancel()
         }
-        session.cancelOrDismiss()
+        if captureGeneration == generation {
+            endLiveCapturePresentation()
+            session.cancelOrDismiss()
+        }
     }
 
     /// Trims the most recent Quick Recording (GIF or MP4) to `[startFraction...endFraction]` and publishes the trimmed clip to Desk (`CAP-P3-04`).
     @discardableResult
     public func trimLastRecording(range: CaptureRecordingTrimRange) async -> WeaveAsset? {
         guard isAvailable, let latest = lastRecordingResult else { return nil }
+        let generation = lifecycleGeneration
         let trimmedData: Data?
         switch latest.format {
         case .gif:
@@ -426,14 +534,15 @@ public final class CaptureCoordinator {
                         inputURL = tmpIn
                     }
                     _ = try await CaptureRecordingTrimmer.trimMP4(sourceURL: inputURL, outputURL: tmpOut, range: range)
-                    return try Data(contentsOf: tmpOut, options: .mappedIfSafe)
+                    return try Data(contentsOf: tmpOut)
                 }.value
             } catch {
                 lastErrorMessage = LogRedactor.redact(error.localizedDescription)
                 return nil
             }
         }
-        guard let trimmedData, !trimmedData.isEmpty else { return nil }
+        guard isAvailable, lifecycleGeneration == generation, !Task.isCancelled,
+              let trimmedData, !trimmedData.isEmpty else { return nil }
         let updatedResult = CaptureRecordingResult(
             format: latest.format,
             data: trimmedData,
@@ -451,11 +560,14 @@ public final class CaptureCoordinator {
             titlePrefix: "Trimmed",
             pixelWidth: latest.pixelWidth,
             pixelHeight: latest.pixelHeight,
-            fingerprintPrefix: "capture-rec-trim-\(latest.format.rawValue)"
+            fingerprintPrefix: "capture-rec-trim-\(latest.format.rawValue)",
+            recordingResult: updatedResult
         )
     }
 
     func dismissRecordingHUD() {
+        recordingStartupTask?.cancel()
+        recordingStartupTask = nil
         recordingHUDPanel?.orderOut(nil)
         recordingHUDPanel?.close()
         recordingHUDPanel = nil
@@ -534,52 +646,89 @@ public final class CaptureCoordinator {
         titlePrefix: String,
         pixelWidth: Int,
         pixelHeight: Int,
-        fingerprintPrefix: String
+        fingerprintPrefix: String,
+        title: String? = nil,
+        scopes: Set<RetentionScope>? = nil,
+        sourceBundleID: String? = nil,
+        recordingResult: CaptureRecordingResult? = nil
     ) async -> WeaveAsset? {
-        guard isAvailable, !data.isEmpty else { return nil }
+        guard isAvailable, !Task.isCancelled, !data.isEmpty else { return nil }
+        let generation = lifecycleGeneration
+        let repository = repository
+        let scopes = scopes ?? copyCaptureScopes()
         let blobID = UUID()
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         let now = Date()
         let cleanExt = ManagedBlobStore.sanitizeExtension(fileExtension)
-        let title = "\(titlePrefix) \(pixelWidth) × \(pixelHeight) \(cleanExt.uppercased())"
+        let indexedTitle = title ?? "\(titlePrefix) \(pixelWidth) × \(pixelHeight) \(cleanExt.uppercased())"
         let asset = WeaveAsset(
             id: UUID(),
             kind: kind,
-            scopes: [.deskResident],
+            scopes: scopes,
             payloadLocation: .managedBlob(blobID: blobID, fileExtension: cleanExt),
             contentFingerprint: "\(fingerprintPrefix):\(digest)",
-            sourceBundleID: Bundle.main.bundleIdentifier,
+            sourceBundleID: sourceBundleID ?? Bundle.main.bundleIdentifier,
             isPinned: false,
             sourceAvailability: .available,
             byteCount: Int64(data.count),
             createdAt: now,
-            updatedAt: now
+            updatedAt: now,
+            customAlias: title
         )
-        do {
-            guard let stored = try await repository.publishManagedAssets([
-                .init(
-                    asset: asset,
-                    title: title,
-                    searchText: "\(title) screenshot capture \(cleanExt)",
-                    blobData: data
+        let taskID = UUID()
+        let completed = Task { @MainActor [weak self] () -> WeaveAsset? in
+            guard let self, self.isAvailable, self.lifecycleGeneration == generation, !Task.isCancelled else { return nil }
+            defer { self.completedCaptureTasks.removeValue(forKey: taskID) }
+            do {
+                guard let stored = try await repository.publishManagedAssets([
+                    .init(
+                        asset: asset,
+                        title: indexedTitle,
+                        searchText: "\(indexedTitle) screenshot capture \(cleanExt)",
+                        blobData: data
+                    )
+                ]).first else {
+                    return nil
+                }
+                guard self.isAvailable, self.lifecycleGeneration == generation, !Task.isCancelled else { return stored }
+                self.lastRecordedCaptureAssetID = stored.id
+                let format: CaptureRecordingFormat = cleanExt == "gif" ? .gif : .mp4
+                let result = recordingResult ?? CaptureRecordingResult(
+                    format: format, data: data, pixelWidth: pixelWidth, pixelHeight: pixelHeight,
+                    durationSeconds: 0, frameCount: 0
                 )
-            ]).first else {
+                if let recordingPasteboardWriter = self.recordingPasteboardWriter {
+                    if recordingPasteboardWriter(stored, data) {
+                        self.lastErrorMessage = nil
+                    } else {
+                        self.lastErrorMessage = self.localize("capture.copy.failed")
+                        if self.presentsOverlays, NSApp != nil {
+                            JadeToastPresenter.shared.show(self.localize("capture.copy.failed"), tone: .warning)
+                        }
+                    }
+                }
+                self.onRecordingHistoryRecorded?(stored, result)
+                if scopes.contains(.deskResident) {
+                    self.lastCollectedAssetID = stored.id
+                    let bounds = CGRect(x: 0, y: 0, width: CGFloat(pixelWidth), height: CGFloat(pixelHeight))
+                    self.onAssetCollected?(stored, CaptureRegion(
+                        displayID: 0,
+                        globalPointsRect: bounds,
+                        displayLocalSourceRect: bounds,
+                        pixelWidth: pixelWidth,
+                        pixelHeight: pixelHeight,
+                        backingScaleFactor: 2.0
+                    ))
+                }
+                return stored
+            } catch {
+                guard self.isAvailable, self.lifecycleGeneration == generation, !Task.isCancelled else { return nil }
+                self.lastErrorMessage = LogRedactor.redact(error.localizedDescription)
                 return nil
             }
-            let region = CaptureRegion(
-                displayID: 0,
-                globalPointsRect: CGRect(x: 0, y: 0, width: CGFloat(pixelWidth), height: CGFloat(pixelHeight)),
-                displayLocalSourceRect: CGRect(x: 0, y: 0, width: CGFloat(pixelWidth), height: CGFloat(pixelHeight)),
-                pixelWidth: pixelWidth,
-                pixelHeight: pixelHeight,
-                backingScaleFactor: 2.0
-            )
-            onAssetCollected?(stored, region)
-            return stored
-        } catch {
-            lastErrorMessage = LogRedactor.redact(error.localizedDescription)
-            return nil
         }
+        completedCaptureTasks[taskID] = completed
+        return await completed.value
     }
 
     isolated deinit {

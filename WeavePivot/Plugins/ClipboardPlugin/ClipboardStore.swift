@@ -181,7 +181,7 @@ public final class ClipboardStore {
     @ObservationIgnored var metadataLoadsInFlight: Set<StoredAssetKey> = []
     @ObservationIgnored var pendingOCRQueue: [WeaveAsset] = []
     @ObservationIgnored var ocrWorkerTask: Task<Void, Never>?
-    @ObservationIgnored var inFlightOCRTasks: [StoredAssetKey: Task<ImageVisionAnalysis?, Never>] = [:]
+    @ObservationIgnored var inFlightOCRTasks: [StoredAssetKey: (token: UUID, scopes: Set<RetentionScope>, task: Task<Result<ImageVisionAnalysis, ClipboardImageAnalysisError>, Never>)] = [:]
     @ObservationIgnored var automaticOCRKeys: Set<StoredAssetKey> = []
     @ObservationIgnored var textEditUndoStack: [TextEditUndoEntry] = []
     @ObservationIgnored var deletedAssetUndoStack: [DeletedClipboardBatch] = []
@@ -277,11 +277,17 @@ public final class ClipboardStore {
     }
 
     isolated deinit {
+        broker.onCaptureStateChanged = nil
+        broker.onSkipNextCopyChanged = nil
+        broker.onCaptureInvalidated = nil
+        broker.stop()
         ephemeralBurnTask?.cancel()
         historyReloadTask?.cancel()
         ocrWorkerTask?.cancel()
-        for task in inFlightOCRTasks.values { task.cancel() }
+        for flight in inFlightOCRTasks.values { flight.task.cancel() }
         for harvest in passiveHarvests.values { harvest.cancel() }
+        for task in screenshotTasks.values { task.cancel() }
+        screenshotTasks.removeAll()
     }
 
     public static func makeDefault(
@@ -489,13 +495,14 @@ public final class ClipboardStore {
         fileExtension: String,
         pixelWidth: Int,
         pixelHeight: Int,
-        sourceBundleID: String?
+        sourceBundleID: String?,
+        filename: String? = nil
     ) async -> WeaveAsset? {
         guard !imageData.isEmpty else { return nil }
         let ext = ManagedBlobStore.sanitizeExtension(fileExtension)
         let digest = ManagedBlobStore.sha256Hex(of: imageData)
         let now = Date()
-        let title = "\(pixelWidth) × \(pixelHeight) \(ext.uppercased())"
+        let title = filename ?? "\(pixelWidth) × \(pixelHeight) \(ext.uppercased())"
         let asset = WeaveAsset(
             kind: .image,
             scopes: [.clipboardHistory],
@@ -506,7 +513,8 @@ public final class ClipboardStore {
             sourceAvailability: .available,
             byteCount: Int64(imageData.count),
             createdAt: now,
-            updatedAt: now
+            updatedAt: now,
+            customAlias: filename
         )
         let draft = SQLiteAssetRepository.ManagedAssetDraft(
             asset: asset,
@@ -519,7 +527,21 @@ public final class ClipboardStore {
         return saved
     }
 
+    /// Mirrors a completed recording into the separate in-memory clipboard repository.
+    func recordCapturedRecordingInMemory(_ recording: WeaveAsset, data: Data) async -> WeaveAsset? {
+        guard isMemoryOnly, !data.isEmpty,
+              case .managedBlob(_, let ext) = recording.payloadLocation else { return nil }
+        var item = recording
+        item.scopes = [.clipboardHistory]
+        item.payloadLocation = .managedBlob(blobID: UUID(), fileExtension: ext)
+        let title = recording.preferredDisplayTitle
+        return try? await repository.publishManagedAssets([
+            .init(asset: item, title: title, searchText: title, blobData: data)
+        ]).first
+    }
+
     public func ensureThumbnail(for asset: WeaveAsset) {
+        guard !mistEnabled else { return }
         if asset.isMultiFileBundle {
             ensureBundleThumbnails(for: asset, limit: 3)
         }
@@ -535,7 +557,7 @@ public final class ClipboardStore {
             let data = await thumbnailService.thumbnailData(for: asset, repository: repo)
             guard let self else { return }
             self.thumbnailLoadsInFlight.remove(key)
-            guard self.repository(for: asset) === repo else { return }
+            guard !self.mistEnabled, self.repository(for: asset) === repo else { return }
             if let data, let image = NSImage(data: data) {
                 self.thumbnails[asset.id] = image
                 if self.thumbnails.count > Self.maxCachedThumbnails {
@@ -591,25 +613,37 @@ public final class ClipboardStore {
 
     public func startMonitoring() {
         broker.start { [weak self] payloads, sourceBundleID in
-            guard let self, !self.isClearingHistory else { return }
-            let id = UUID()
-            let generation = self.broker.captureGeneration
-            let repository = self.repository
-            self.passiveHarvests[id] = Task { [weak self] in
-                guard let self else { return }
-                defer { self.passiveHarvests.removeValue(forKey: id) }
-                for payload in payloads {
-                    guard !Task.isCancelled, !self.isClearingHistory, self.broker.captureGeneration == generation, self.broker.allowsPassiveCapture,
-                          self.repository === repository else { return }
-                    await self.ingest(payload: payload, sourceBundleID: sourceBundleID)
-                }
-            }
+            self?.enqueueHistoryCapture(payloads, sourceBundleID: sourceBundleID)
         }
         if isPaused { publishPausedWingClaim() }
         syncEphemeralBurnTimer()
     }
 
+    func enqueueHistoryCapture(
+        _ payloads: [ParsedPasteboardPayload],
+        sourceBundleID: String?,
+        isRecognizedText: Bool = false
+    ) {
+        guard !isClearingHistory else { return }
+        let id = UUID()
+        let generation = broker.captureGeneration
+        let repository = self.repository
+        passiveHarvests[id] = Task { [weak self] in
+            guard let self else { return }
+            defer { self.passiveHarvests.removeValue(forKey: id) }
+            for payload in payloads {
+                guard !Task.isCancelled, !self.isClearingHistory, self.broker.captureGeneration == generation,
+                      self.broker.allowsPassiveCapture, self.repository === repository,
+                      !isRecognizedText || !self.mistEnabled else { return }
+                await self.ingest(
+                    payload: payload, sourceBundleID: sourceBundleID, evaluateAutomationRules: !isRecognizedText
+                )
+            }
+        }
+    }
+
     public func ensureImageMetadata(for asset: WeaveAsset) {
+        guard !mistEnabled else { return }
         let repo = repository(for: asset)
         let key = StoredAssetKey(repository: repo, assetID: asset.id)
         guard asset.kind == .image,
@@ -622,7 +656,7 @@ public final class ClipboardStore {
             let data = try? await repo.readManagedBlob(id: blobID, fileExtension: ext)
             guard let self else { return }
             self.metadataLoadsInFlight.remove(key)
-            guard self.repository(for: asset) === repo else { return }
+            guard !self.mistEnabled, self.repository(for: asset) === repo else { return }
             if let data, let meta = AssetContextDetector.imageMetadata(from: data, fileExtension: ext) {
                 self.imageMetadata[asset.id] = meta
                 if self.imageMetadata.count > Self.maxCachedImageMetadata {
@@ -639,8 +673,8 @@ public final class ClipboardStore {
         ephemeralBurnTask?.cancel()
         ephemeralBurnTask = nil
         cancelAutomaticOCR()
-        for task in inFlightOCRTasks.values {
-            task.cancel()
+        for flight in inFlightOCRTasks.values {
+            flight.task.cancel()
         }
         inFlightOCRTasks.removeAll()
         ocrInFlightIDs.removeAll()

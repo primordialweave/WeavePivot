@@ -361,16 +361,33 @@ extension ClipboardStore {
     ) async throws(PasteboardBroker.WriteFailure) -> Int {
         let source = repository(for: asset)
         var blobData: Data?
+        var managedFileURL: URL?
         if case .managedBlob(let blobID, let ext) = asset.payloadLocation,
            !(plainTextOnly && asset.readableText != nil) {
             blobData = try? await source.readManagedBlob(id: blobID, fileExtension: ext)
+            if !plainTextOnly, !isMemoryOnly, !mistEnabled, asset.kind == .file,
+               let blobData, !blobData.isEmpty,
+               case .persistent = source.mode {
+                let directory = asset.scopes.contains(.clipboardHistory)
+                    ? ClipboardDragProviderFactory.clipboardStagingDirectory
+                    : ClipboardDragProviderFactory.deskStagingDirectory
+                let generation = ClipboardDragProviderFactory.stagingGeneration(for: directory)
+                managedFileURL = await ClipboardDragProviderFactory.stageReadOnlyManagedFile(
+                    blobData,
+                    id: blobID,
+                    fileExtension: ext,
+                    directory: directory,
+                    generation: generation
+                )
+            }
         }
         let restrictLocal = shouldRestrictWriteToCurrentHost(for: asset, plainTextOnly: plainTextOnly)
-        let written = try broker.writeValidatedAsset(
+        let written = try await broker.writeValidatedAssetAsync(
             asset,
             blobData: blobData,
             plainTextOnly: plainTextOnly,
             currentHostOnly: restrictLocal,
+            managedFileURL: managedFileURL,
             canWrite: { !self.isClearingHistory && self.repository(for: asset) === source && canWrite() }
         )
         onWritten()

@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import ImageIO
 import Observation
+import UniformTypeIdentifiers
 
 /// Unified state store coordinating local SQLite FTS5 persistence, memory-only mode switching,
 
@@ -10,10 +11,126 @@ extension ClipboardStore {
     // MARK: - Drag-Out & Native QuickLook (`CLP-10`)
 
     public func makeDragItemProvider(for asset: WeaveAsset) -> NSItemProvider {
-        guard !isClearingHistory else { return NSItemProvider() }
+        guard !mistEnabled, !isClearingHistory else { return NSItemProvider() }
         return ClipboardDragProviderFactory.makeItemProvider(
             for: asset, repository: repository(for: asset), stagingDirectory: dragStagingDirectory
         )
+    }
+
+    func makeNativeDragItems(
+        for asset: WeaveAsset,
+        afterStage: (@MainActor () async -> Void)? = nil
+    ) async -> [NSPasteboardItem] {
+        guard !mistEnabled, !isClearingHistory, !Task.isCancelled else { return [] }
+        let source = repository(for: asset)
+        let scope: RetentionScope = if asset.scopes.contains(.deskResident) {
+            .deskResident
+        } else if asset.scopes.contains(.captureHistory) {
+            .captureHistory
+        } else {
+            .clipboardHistory
+        }
+        let stageInDesk = scope != .clipboardHistory
+            && dragStagingDirectory == ClipboardDragProviderFactory.clipboardStagingDirectory
+        let directory = stageInDesk ? ClipboardDragProviderFactory.deskStagingDirectory : dragStagingDirectory
+        let generation = ClipboardDragProviderFactory.stagingGeneration(for: directory)
+
+        func canDrag() -> Bool {
+            !mistEnabled && !isClearingHistory && !Task.isCancelled && repository(for: asset) === source
+                && ClipboardDragProviderFactory.stagingGeneration(for: directory) == generation
+        }
+
+        guard let current = try? await source.asset(id: asset.id, in: scope), canDrag() else { return [] }
+        guard case .managedBlob(let blobID, let fileExtension) = current.payloadLocation else {
+            return (try? broker.prepareWriteItems(for: current, blobData: nil, plainTextOnly: false)) ?? []
+        }
+
+        let ext = ManagedBlobStore.sanitizeExtension(fileExtension)
+        guard let data = try? await source.readManagedBlob(id: blobID, fileExtension: ext),
+              !data.isEmpty, canDrag() else { return [] }
+        let item = NSPasteboardItem()
+        let type = UTType(filenameExtension: ext) ?? (current.kind == .image ? .png : .data)
+        guard item.setData(data, forType: NSPasteboard.PasteboardType(type.identifier)) else { return [] }
+        if let text = current.readableText {
+            guard item.setString(text, forType: .string) else { return [] }
+        }
+
+        var stagedDirectory: URL?
+        if source.mode != .memoryOnly {
+            guard let url = try? await ClipboardDragProviderFactory.stageManagedFile(
+                data, id: blobID, fileExtension: ext, directory: directory, generation: generation
+            ) else { return [] }
+            stagedDirectory = directory
+            guard item.setString(url.absoluteString, forType: .fileURL) else {
+                try? await ClipboardDragProviderFactory.clearStagedFiles(
+                    removingBlobIDs: [blobID], stagingDirectory: directory
+                )
+                return []
+            }
+        }
+        if let afterStage {
+            await afterStage()
+        }
+        let latest = try? await source.asset(id: asset.id, in: scope)
+        guard latest?.payloadLocation == current.payloadLocation, canDrag() else {
+            if let stagedDirectory {
+                try? await ClipboardDragProviderFactory.clearStagedFiles(
+                    removingBlobIDs: [blobID], stagingDirectory: stagedDirectory
+                )
+            }
+            return []
+        }
+        return [item]
+    }
+
+    func makeSharingItems(for asset: WeaveAsset) async -> [Any] {
+        guard !mistEnabled, !isClearingHistory, !Task.isCancelled else { return [] }
+        let source = repository(for: asset)
+        let scope: RetentionScope = if asset.scopes.contains(.deskResident) {
+            .deskResident
+        } else if asset.scopes.contains(.captureHistory) {
+            .captureHistory
+        } else {
+            .clipboardHistory
+        }
+        guard let current = try? await source.asset(id: asset.id, in: scope),
+              !mistEnabled, !isClearingHistory, !Task.isCancelled,
+              repository(for: asset) === source else {
+            return []
+        }
+        guard case .managedBlob(let blobID, let fileExtension) = current.payloadLocation else {
+            return []
+        }
+        let ext = ManagedBlobStore.sanitizeExtension(fileExtension)
+        guard let data = try? await source.readManagedBlob(id: blobID, fileExtension: ext),
+              !data.isEmpty,
+              !mistEnabled, !isClearingHistory, !Task.isCancelled,
+              repository(for: asset) === source else {
+            return []
+        }
+        if source.mode != .memoryOnly {
+            let stageInDesk = scope != .clipboardHistory
+                && dragStagingDirectory == ClipboardDragProviderFactory.clipboardStagingDirectory
+            let directory = stageInDesk ? ClipboardDragProviderFactory.deskStagingDirectory : dragStagingDirectory
+            let generation = ClipboardDragProviderFactory.stagingGeneration(for: directory)
+            if let url = try? await ClipboardDragProviderFactory.stageManagedFile(
+                data, id: blobID, fileExtension: ext, directory: directory, generation: generation
+            ) {
+                guard !mistEnabled, !isClearingHistory, !Task.isCancelled,
+                      repository(for: asset) === source,
+                      ClipboardDragProviderFactory.stagingGeneration(for: directory) == generation else {
+                    try? await ClipboardDragProviderFactory.clearStagedFiles(
+                        removingBlobIDs: [blobID], stagingDirectory: directory
+                    )
+                    return []
+                }
+                return [url]
+            }
+        }
+        if current.kind == .image, let image = NSImage(data: data) {
+            return [image]
+        }
+        return []
     }
 
     @discardableResult
@@ -24,7 +141,7 @@ extension ClipboardStore {
 
     /// Writes transformed text (e.g. formatted JSON or SwiftUI color snippet) through the isolated pasteboard broker.
     @discardableResult
-    public func copyText(_ text: String) -> Bool {
+    public func copyText(_ text: String, forceCurrentHostOnly: Bool = false) -> Bool {
         let ephemeral = WeaveAsset(
             kind: .text,
             scopes: [.clipboardHistory],
@@ -32,7 +149,7 @@ extension ClipboardStore {
             contentFingerprint: "ephemeral-copy",
             byteCount: Int64(text.utf8.count)
         )
-        let restrictLocal = shouldRestrictWriteToCurrentHost(for: ephemeral, plainTextOnly: true)
+        let restrictLocal = forceCurrentHostOnly || shouldRestrictWriteToCurrentHost(for: ephemeral, plainTextOnly: true)
         return broker.writeBack(asset: ephemeral, blobData: nil, currentHostOnly: restrictLocal)
     }
 
@@ -141,11 +258,13 @@ extension ClipboardStore {
         }
         do {
             if filter == .all {
+                cancelOCR(in: source, matchingIDs: nil)
                 try await source.clearClipboardHistory()
                 let survivors = try await source.query(AssetQuery())
                 _ = await thumbnailService?.reconcileOrphanedThumbnails(keeping: survivors)
             } else {
                 let removed = try await source.removeClipboardHistory(matching: filter)
+                cancelOCR(in: source, matchingIDs: removed.affectedIDs)
                 if source === repository {
                     for id in removed.affectedIDs { pasteQueue.remove(id) }
                     textEditUndoStack.removeAll { $0.repository === source && removed.affectedIDs.contains($0.assetID) }
@@ -175,6 +294,7 @@ extension ClipboardStore {
         let desk = deskRepository
         historyClearFailed = false
         for harvest in passiveHarvests.values { harvest.cancel() }
+        cancelOCR(in: history, matchingIDs: nil)
         invalidateScreenshotCapture()
         broker.suppressCurrent()
         thumbnails.removeAll()
@@ -351,6 +471,7 @@ extension ClipboardStore {
         }
         settings = next
         pasteQueue.afterPasteKey = next.clipboardPasteQueueAfterKey
+        broker.maxPayloadBytes = max(1, Int(next.clipboardMaxSinglePayloadBytes))
         broker.excludedBundleIDs = next.excludedClipboardBundleIDs
         broker.capturePolicy = next.capturePolicy
         broker.preservesBrowserHTML = next.clipboardPreservesBrowserHTML
@@ -452,8 +573,8 @@ extension ClipboardStore {
             invalidateScreenshotCapture()
             broker.suppressCurrent()
             pendingOCRQueue.removeAll { !$0.scopes.contains(.deskResident) && !$0.scopes.contains(.captureHistory) }
-            for (key, task) in inFlightOCRTasks where key.repositoryID == ObjectIdentifier(oldRepo) {
-                task.cancel()
+            for (key, flight) in inFlightOCRTasks where key.repositoryID == ObjectIdentifier(oldRepo) {
+                flight.task.cancel()
             }
             if enabled {
                 quickLookController.cleanUpStagedFiles()

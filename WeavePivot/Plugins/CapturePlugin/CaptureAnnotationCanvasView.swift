@@ -45,21 +45,30 @@ final class CaptureCanvasScrollWheelController {
     private var monitor: Any?
     var onDelta: ((CGFloat) -> Void)?
 
+    isolated deinit {
+        stop()
+    }
+
     func setActive(_ active: Bool) {
         if active {
             guard monitor == nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                guard let self, let onDelta = self.onDelta else { return event }
-                let dy = event.scrollingDeltaY
-                guard abs(dy) > 0.0001, abs(dy) >= abs(event.scrollingDeltaX) * 0.5 else { return event }
-                let delta = dy * (event.hasPreciseScrollingDeltas ? 0.006 : 0.06)
-                guard abs(delta) > 0.0001 else { return event }
+                guard let onDelta = self?.onDelta, let delta = Self.brushDelta(for: event) else { return event }
                 onDelta(delta)
                 return nil
             }
         } else {
             stop()
         }
+    }
+
+    static func brushDelta(for event: NSEvent) -> CGFloat? {
+        guard !event.modifierFlags.contains(.control), event.momentumPhase.isEmpty,
+              !event.hasPreciseScrollingDeltas || event.modifierFlags.contains(.option) else { return nil }
+        let dy = event.scrollingDeltaY
+        guard abs(dy) > 0.0001, abs(dy) >= abs(event.scrollingDeltaX) * 0.5 else { return nil }
+        let delta = dy * (event.hasPreciseScrollingDeltas ? 0.006 : 0.06)
+        return abs(delta) > 0.0001 ? delta : nil
     }
 
     func stop() {
@@ -74,6 +83,7 @@ final class CaptureCanvasScrollWheelController {
 /// `CaptureAnnotationWindow`, and the in-place freeze-frame overlay (`CAP-P0-03`, `CAP-P0-04`, `CAP-P1-03`, `CAP-P1-04`, `CAP-P1-05`).
 struct CaptureVectorAnnotationCanvas: View {
     let baseImage: CGImage
+    var pretransformedBaseImage: CGImage? = nil
     @Binding var document: CaptureAnnotationDocument
     /// `nil` means Select / Move / Resize mode; non-nil draws a new annotation of that tool.
     @Binding var activeTool: CaptureAnnotationTool?
@@ -89,6 +99,8 @@ struct CaptureVectorAnnotationCanvas: View {
     let zoomScale: CGFloat
     /// When `true`, maps `0...1` directly to the container bounds without outer chrome (used for in-place freeze-frame annotation).
     var fitsDirectlyToBounds: Bool = false
+    /// The containing scroll view already sizes the canvas to the transformed image.
+    var usesImageSizedViewport: Bool = false
     /// When `true`, dragging draws a non-destructive Fold Cut band along `foldCutAxis` instead of an annotation.
     var foldCutAxis: CaptureFoldAxis? = nil
     var foldCutSeamStyle: CaptureFoldSeamStyle = .jadeWave
@@ -115,6 +127,9 @@ struct CaptureVectorAnnotationCanvas: View {
     @State var cachedCompositeSignature: [CaptureCompositeImageLayer] = []
     @State var cachedTransform: CaptureCanvasTransform = CaptureCanvasTransform()
     @State var cachedBaseIdentity: ObjectIdentifier?
+    @State var cachedPretransformedIdentity: ObjectIdentifier?
+    @State var backdropRenderTask: Task<Void, Never>?
+    @State var backdropRenderGeneration: UInt64 = 0
     @State var liveMosaicOverlayImage: CGImage?
     @State var liveBlurOverlayImage: CGImage?
     @State var liveBlurSigmaKey: Int = 0
@@ -139,7 +154,7 @@ struct CaptureVectorAnnotationCanvas: View {
     @State var inlineEditingUndoSnapshot: [CaptureAnnotationItem]?
 
     var effectiveBackdrop: CGImage {
-        mosaicBackdrop ?? document.transformedBaseImage(from: baseImage)
+        mosaicBackdrop ?? pretransformedBaseImage ?? baseImage
     }
 
     var isActivePaintingBrush: Bool {
@@ -192,6 +207,10 @@ struct CaptureVectorAnnotationCanvas: View {
                             .position(x: fitted.midX, y: fitted.midY)
                             .allowsHitTesting(false)
                     }
+                } else if usesImageSizedViewport {
+                    Image(decorative: effectiveBackdrop, scale: 1.0)
+                        .resizable()
+                        .frame(width: fitted.width, height: fitted.height)
                 } else {
                     Image(decorative: effectiveBackdrop, scale: 1.0)
                         .resizable()
@@ -357,11 +376,14 @@ struct CaptureVectorAnnotationCanvas: View {
         .onDisappear {
             CapturePenCursorGuard.update(hideSystemArrow: false)
             scrollWheelController.stop()
+            backdropRenderTask?.cancel()
+            backdropRenderTask = nil
         }
         .onChange(of: document.mosaicSignature) { _, _ in syncBackdropIfNeeded(force: false) }
         .onChange(of: document.compositeImages) { _, _ in syncBackdropIfNeeded(force: false) }
         .onChange(of: document.transform) { _, _ in syncBackdropIfNeeded(force: false) }
         .onChange(of: ObjectIdentifier(baseImage)) { _, _ in syncBackdropIfNeeded(force: true) }
+        .onChange(of: pretransformedBaseImage.map(ObjectIdentifier.init)) { _, _ in syncBackdropIfNeeded(force: false) }
         .onChange(of: shouldHideSystemCursorOnImage) { _, shouldHide in
             if !shouldHide {
                 CapturePenCursorGuard.update(hideSystemArrow: false)
@@ -422,24 +444,73 @@ struct CaptureVectorAnnotationCanvas: View {
 
     func syncBackdropIfNeeded(force: Bool) {
         let baseID = ObjectIdentifier(baseImage)
+        let pretransformedID = pretransformedBaseImage.map(ObjectIdentifier.init)
         let signature = document.mosaicSignature
         let composites = document.compositeImages
         let transform = document.transform
-        guard force || cachedBaseIdentity != baseID || cachedPixelSignature != signature || cachedCompositeSignature != composites || cachedTransform != transform else {
+        guard force
+            || cachedBaseIdentity != baseID
+            || cachedPretransformedIdentity != pretransformedID
+            || cachedPixelSignature != signature
+            || cachedCompositeSignature != composites
+            || cachedTransform != transform else {
             return
         }
         cachedBaseIdentity = baseID
+        cachedPretransformedIdentity = pretransformedID
         cachedPixelSignature = signature
         cachedCompositeSignature = composites
         cachedTransform = transform
-        mosaicBackdrop = document.renderMosaicBackdrop(onto: baseImage)
+
+        backdropRenderGeneration &+= 1
+        let generation = backdropRenderGeneration
+        backdropRenderTask?.cancel()
+        backdropRenderTask = nil
+
         liveMosaicOverlayImage = nil
         liveBlurOverlayImage = nil
         liveBlurSigmaKey = 0
         liveErasePatchImage = nil
         liveErasePatchNormalizedRect = .zero
-        if let tool = activeTool, tool.supportsBrushSmear, redactBrushShape == .brush {
-            prepareLiveRedactionCacheIfNeeded(for: tool)
+
+        if signature.isEmpty && composites.isEmpty {
+            if transform.isIdentity {
+                mosaicBackdrop = baseImage
+                if let tool = activeTool, tool.supportsBrushSmear, redactBrushShape == .brush {
+                    prepareLiveRedactionCacheIfNeeded(for: tool)
+                }
+                return
+            }
+            if let pretransformed = pretransformedBaseImage {
+                mosaicBackdrop = pretransformed
+                if let tool = activeTool, tool.supportsBrushSmear, redactBrushShape == .brush {
+                    prepareLiveRedactionCacheIfNeeded(for: tool)
+                }
+                return
+            }
+        }
+
+        let snapshot = document
+        let source = baseImage
+        let pretransformed = pretransformedBaseImage
+        backdropRenderTask = Task { @MainActor in
+            let worker = Task.detached(priority: .userInitiated) {
+                if let pretransformed {
+                    return snapshot.renderMosaicBackdrop(ontoTransformed: pretransformed)
+                }
+                return snapshot.renderMosaicBackdrop(onto: source)
+            }
+            let rendered = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled, backdropRenderGeneration == generation else { return }
+            backdropRenderTask = nil
+            mosaicBackdrop = rendered
+            if let tool = activeTool, tool.supportsBrushSmear, redactBrushShape == .brush {
+                prepareLiveRedactionCacheIfNeeded(for: tool)
+            }
         }
     }
 

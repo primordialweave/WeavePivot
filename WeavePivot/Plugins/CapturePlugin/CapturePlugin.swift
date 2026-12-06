@@ -226,7 +226,7 @@ public final class CapturePlugin: @unchecked Sendable,
         order: 20,
         presentation: .declarative(
             PluginSettingsSchema(
-                schemaVersion: 3,
+                schemaVersion: 4,
                 sections: [
                     PluginSettingSection(
                         id: "capture.workflow",
@@ -257,6 +257,11 @@ public final class CapturePlugin: @unchecked Sendable,
                             PluginSettingField(
                                 id: "captureHideDesktopIcons",
                                 titleKey: "settings.capture.hideDesktopIcons",
+                                control: .toggle(defaultValue: false)
+                            ),
+                            PluginSettingField(
+                                id: "captureIncludesOwnWindows",
+                                titleKey: "settings.capture.includesOwnWindows",
                                 control: .toggle(defaultValue: false)
                             ),
                             PluginSettingField(

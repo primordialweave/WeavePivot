@@ -133,6 +133,57 @@ final class CaptureSelectionWindow: NSPanel {
     }
 }
 
+/// Marks the live capture area while allowing the underlying window to receive input.
+@MainActor
+final class CaptureActiveRegionBorderPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    struct Layout {
+        let frame: CGRect
+        let strokeRect: CGRect
+
+        init(region: CGRect, displayFrame: CGRect) {
+            frame = region.insetBy(dx: -4, dy: -4).intersection(displayFrame)
+            // At a display edge the outline stays on-screen. The capture filter excludes this panel.
+            strokeRect = CGRect(origin: .zero, size: frame.size).insetBy(dx: 2, dy: 2)
+        }
+    }
+
+    init(region: CaptureRegion, displayFrame: CGRect, isRecording: Bool = false) {
+        let layout = Layout(region: region.globalPointsRect, displayFrame: displayFrame)
+        super.init(
+            contentRect: layout.frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        identifier = NSUserInterfaceItemIdentifier("capture.active-region-border")
+        isFloatingPanel = true
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = false
+        ignoresMouseEvents = true
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+
+        let border = CaptureSelectionOverlayCanvasView(frame: CGRect(origin: .zero, size: layout.frame.size))
+        let color = NSColor(isRecording ? JadePalette.pdfRed : JadePalette.gemInnerGlow)
+        border.drawHandler = {
+            let path = NSBezierPath(rect: layout.strokeRect)
+            path.lineWidth = 3
+            NSColor.black.withAlphaComponent(0.80).setStroke()
+            path.stroke()
+            path.lineWidth = 1.5
+            color.setStroke()
+            path.stroke()
+        }
+        contentView = border
+    }
+}
+
 /// Interactive AppKit freeze-frame canvas with 10× pixel magnifier, smart window/AX/visual edge snapping,
 /// aspect ratio lock (`R`), Space-panning, and live 8-handle in-place adjustment (`CAP-P0-01`, `CAP-P1-01..03`).
 final class CaptureSelectionView: NSView {

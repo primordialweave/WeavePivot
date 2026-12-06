@@ -379,6 +379,9 @@ extension CaptureVectorAnnotationCanvas {
     }
 
     func fittedImageRect(in container: CGSize) -> CGRect {
+        if usesImageSizedViewport {
+            return CGRect(origin: .zero, size: container)
+        }
         if fitsDirectlyToBounds {
             if document.transform.isIdentity {
                 return CGRect(origin: .zero, size: container)

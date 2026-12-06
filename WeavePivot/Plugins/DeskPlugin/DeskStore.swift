@@ -299,6 +299,7 @@ public final class DeskStore: CaptureDeskBacking {
     }
 
     public func ensureThumbnail(for asset: WeaveAsset) {
+        guard !mistEnabled else { return }
         if asset.isMultiFileBundle {
             ensureBundleThumbnails(for: asset, limit: 3)
         }
@@ -314,7 +315,7 @@ public final class DeskStore: CaptureDeskBacking {
             let data = await thumbnailService.thumbnailData(for: asset, repository: repo)
             guard let self else { return }
             self.thumbnailLoadsInFlight.remove(asset.id)
-            guard self.repository === repo else { return }
+            guard !self.mistEnabled, self.repository === repo else { return }
             if let data, let image = NSImage(data: data) {
                 self.thumbnails[asset.id] = image
                 if self.thumbnails.count > Self.maxCachedThumbnails {
@@ -410,7 +411,6 @@ public final class DeskStore: CaptureDeskBacking {
                 let historyCaptures = try await activeRepository.query(
                     AssetQuery(
                         scope: .captureHistory,
-                        kind: .image,
                         limit: 500
                     )
                 )
@@ -928,7 +928,8 @@ public final class DeskStore: CaptureDeskBacking {
     }
 
     public func dragItemProvider(for asset: WeaveAsset) -> NSItemProvider {
-        DeskDragProviderFactory.makeItemProvider(for: asset, repository: repository)
+        guard !mistEnabled else { return NSItemProvider() }
+        return DeskDragProviderFactory.makeItemProvider(for: asset, repository: repository)
     }
 
     @discardableResult

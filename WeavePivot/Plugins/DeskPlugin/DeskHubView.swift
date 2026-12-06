@@ -14,6 +14,7 @@ public struct DeskHubView: View {
     let onRunRuleSuggestion: (@MainActor (FlowRuleSuggestion) -> Void)?
     let onDisableRuleSuggestions: (@MainActor () -> Void)?
     let onStartCapture: (@MainActor () -> Void)?
+    private let onOpenAssetWindow: (@MainActor (WeaveAsset) -> Void)?
     let pluginContextActions: (@MainActor (WeaveAsset) -> [(pluginID: String, descriptor: DeskContextActionDescriptor)])?
     let onExecutePluginContextAction: (@MainActor (String, String, [WeaveAsset]) -> Void)?
     let pluginSuggestions: [PluginContextSuggestion]
@@ -40,6 +41,7 @@ public struct DeskHubView: View {
         onRunRuleSuggestion: (@MainActor (FlowRuleSuggestion) -> Void)? = nil,
         onDisableRuleSuggestions: (@MainActor () -> Void)? = nil,
         onStartCapture: (@MainActor () -> Void)? = nil,
+        onOpenAssetWindow: (@MainActor (WeaveAsset) -> Void)? = nil,
         pluginContextActions: (@MainActor (WeaveAsset) -> [(pluginID: String, descriptor: DeskContextActionDescriptor)])? = nil,
         onExecutePluginContextAction: (@MainActor (String, String, [WeaveAsset]) -> Void)? = nil,
         pluginSuggestions: [PluginContextSuggestion] = [],
@@ -53,6 +55,7 @@ public struct DeskHubView: View {
         self.onRunRuleSuggestion = onRunRuleSuggestion
         self.onDisableRuleSuggestions = onDisableRuleSuggestions
         self.onStartCapture = onStartCapture
+        self.onOpenAssetWindow = onOpenAssetWindow
         self.pluginContextActions = pluginContextActions
         self.onExecutePluginContextAction = onExecutePluginContextAction
         self.pluginSuggestions = pluginSuggestions
@@ -522,8 +525,16 @@ public struct DeskHubView: View {
                         height: 34,
                         horizontalPadding: 9
                     ) {
-                        openQuickLook(for: asset)
+                        guard !store.mistEnabled else { return }
+                        if let onOpenAssetWindow {
+                            onOpenAssetWindow(asset)
+                        } else {
+                            quickLookRequestGeneration &+= 1
+                            store.ensureThumbnail(for: asset)
+                            quickPreviewAsset = asset
+                        }
                     }
+                    .disabled(store.mistEnabled)
                 }
 
                 let isInspectorMasked = store.mistEnabled && !isStagePeeking
@@ -706,7 +717,10 @@ public struct DeskHubView: View {
             missingSourceBadgeText: localize("component.asset.missingSource"),
             relocateActionTitle: localize("component.asset.relocate"),
             onRelocate: { store.presentRelocatePanel(for: asset) },
-            onOpenURL: { NSWorkspace.shared.open($0) },
+            onOpenURL: { url in
+                guard AssetContextDetector.isAllowedExternalWebURL(url) else { return }
+                NSWorkspace.shared.open(url)
+            },
             onClearFocusedBundlePath: { focusedBundleFilePath = nil },
             onQuickLookBundlePath: { path in
                 let idx = paths.firstIndex(of: path) ?? 0

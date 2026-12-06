@@ -13,8 +13,8 @@ extension CaptureCoordinator {
     // MARK: - Quick Access & Legacy Preview Actions (`CAP-P1-06`)
 
     public func copyLastCapture() {
-        guard let output = lastOutput else { return }
-        pasteboardWriter(output.pngData, output.cgImage)
+        guard isAvailable, let output = lastOutput, copyCompletedCapture(output) else { return }
+        queueCompletedCapture(output)
         dismissPreviewPanel()
         session.cancelOrDismiss()
     }
@@ -22,6 +22,8 @@ extension CaptureCoordinator {
     public func saveLastCapture(to url: URL) throws {
         guard let output = lastOutput else { return }
         try output.pngData.write(to: url, options: .atomic)
+        copyCompletedCapture(output)
+        queueCompletedCapture(output)
         dismissPreviewPanel()
         session.cancelOrDismiss()
     }
@@ -32,22 +34,17 @@ extension CaptureCoordinator {
     }
 
     func presentSavePanelForOutput(_ output: CaptureOutput, dismissingCardID: UUID?) {
-        let generation = captureGeneration
+        let generation = lifecycleGeneration
         let panel = NSSavePanel()
         panel.allowedContentTypes = [output.format.utType]
         panel.canCreateDirectories = true
-        let appName = output.sourceBundleID.flatMap { bundleID in
-            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.localizedName
-                ?? bundleID.split(separator: ".").last.map(String.init)
-        }
-        panel.nameFieldStringValue = CaptureFilenameFormatter.format(
-            template: filenameTemplate,
-            appName: appName,
+        panel.nameFieldStringValue = captureFilename(
+            sourceBundleID: output.sourceBundleID,
             pixelWidth: output.region.pixelWidth,
             pixelHeight: output.region.pixelHeight,
-            extension: output.format.fileExtension
+            fileExtension: output.format.fileExtension
         )
-        if panel.runModal() == .OK, captureGeneration == generation, let url = panel.url {
+        if panel.runModal() == .OK, isAvailable, lifecycleGeneration == generation, let url = panel.url {
             do {
                 try output.pngData.write(to: url, options: .atomic)
                 if let cardID = dismissingCardID {
@@ -91,13 +88,30 @@ extension CaptureCoordinator {
         await collectCaptureToDesk(output, generation: captureGeneration)
     }
 
+    func captureFilename(
+        sourceBundleID: String?,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        fileExtension: String,
+        date: Date = Date()
+    ) -> String {
+        let appName = sourceBundleID.flatMap { bundleID in
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.localizedName
+                ?? bundleID.split(separator: ".").last.map(String.init)
+        }
+        return CaptureFilenameFormatter.format(
+            template: filenameTemplate, date: date, appName: appName,
+            pixelWidth: pixelWidth, pixelHeight: pixelHeight, extension: fileExtension
+        )
+    }
+
     func copyCaptureScopes() -> Set<RetentionScope> {
         let includeClipboard = shouldIncludeClipboardScopeOnCopy?() ?? true
         return includeClipboard ? [.captureHistory, .clipboardHistory] : [.captureHistory]
     }
 
     func collectCaptureToDesk(_ output: CaptureOutput, generation: UInt64) async -> WeaveAsset? {
-        await persistCaptureAsset(output, scopes: [.captureHistory, .deskResident], generation: generation)
+        await persistCaptureAsset(output, scopes: copyCaptureScopes().union([.deskResident]), generation: generation)
     }
 
     func persistCaptureAsset(
@@ -106,15 +120,80 @@ extension CaptureCoordinator {
         generation: UInt64
     ) async -> WeaveAsset? {
         guard isAvailable, captureGeneration == generation, !Task.isCancelled else { return nil }
-        let hasProjectEdits = !lastAnnotationDocument.isEmpty
-        let originalBase = hasProjectEdits ? (lastOriginalOutput ?? output) : output
+        return await queueCompletedCapture(output, scopes: scopes).value
+    }
+
+    @discardableResult
+    func copyCompletedCapture(_ output: CaptureOutput) -> Bool {
+        guard isAvailable else { return false }
+        guard pasteboardWriter(output.pngData, output.cgImage) else {
+            lastErrorMessage = localize("capture.copy.failed")
+            if presentsOverlays, NSApp != nil {
+                JadeToastPresenter.shared.show(localize("capture.copy.failed"), tone: .warning)
+            }
+            return false
+        }
+        lastErrorMessage = nil
+        return true
+    }
+
+    /// A completed result belongs to the plugin lifetime, not to the next interactive selection.
+    @discardableResult
+    func queueCompletedCapture(
+        _ output: CaptureOutput,
+        originalOutput: CaptureOutput? = nil,
+        document: CaptureAnnotationDocument? = nil,
+        scopes: Set<RetentionScope>? = nil,
+        tracksCollection: Bool = false
+    ) -> Task<WeaveAsset?, Never> {
+        let original = originalOutput ?? lastOriginalOutput ?? output
+        let annotation = document ?? lastAnnotationDocument
+        let scopes = scopes ?? copyCaptureScopes()
+        let generation = lifecycleGeneration
+        let repository = repository
+        let id = UUID()
+        if tracksCollection { completedCollectionID = id }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return nil as WeaveAsset? }
+            defer {
+                self.completedCaptureTasks.removeValue(forKey: id)
+                if self.completedCollectionID == id {
+                    self.completedCollectionID = nil
+                    self.collectionTask = nil
+                }
+            }
+            return await self.persistCompletedCapture(
+                output, originalOutput: original, document: annotation, scopes: scopes,
+                repository: repository, generation: generation
+            )
+        }
+        completedCaptureTasks[id] = task
+        return task
+    }
+
+    private func persistCompletedCapture(
+        _ output: CaptureOutput,
+        originalOutput: CaptureOutput,
+        document: CaptureAnnotationDocument,
+        scopes: Set<RetentionScope>,
+        repository: SQLiteAssetRepository,
+        generation: UInt64
+    ) async -> WeaveAsset? {
+        guard isAvailable, lifecycleGeneration == generation, !Task.isCancelled else { return nil }
+        let hasProjectEdits = !document.isEmpty
+        let originalBase = hasProjectEdits ? originalOutput : output
         let blobID = UUID()
         do {
             let digest = SHA256.hash(data: originalBase.pngData)
             let fingerprint = digest.map { String(format: "%02x", $0) }.joined()
             let now = Date()
-            let formatLabel = output.format.displayName
-            let title = "\(output.region.pixelWidth) × \(output.region.pixelHeight) \(formatLabel)"
+            let title = captureFilename(
+                sourceBundleID: output.sourceBundleID,
+                pixelWidth: output.region.pixelWidth,
+                pixelHeight: output.region.pixelHeight,
+                fileExtension: output.format.fileExtension,
+                date: now
+            )
             let ext = originalBase.format.fileExtension
             let resolvedSource = output.sourceBundleID ?? Bundle.main.bundleIdentifier
             let asset = WeaveAsset(
@@ -128,7 +207,8 @@ extension CaptureCoordinator {
                 sourceAvailability: .available,
                 byteCount: Int64(originalBase.pngData.count),
                 createdAt: now,
-                updatedAt: now
+                updatedAt: now,
+                customAlias: title
             )
             var stored = try await repository.publishManagedAssets([
                 .init(
@@ -138,9 +218,9 @@ extension CaptureCoordinator {
                     blobData: originalBase.pngData
                 )
             ]).first
-            guard captureGeneration == generation, !Task.isCancelled, let initialStored = stored else { return stored }
+            guard lifecycleGeneration == generation, !Task.isCancelled, let initialStored = stored else { return stored }
 
-            if hasProjectEdits, let projectJSON = lastAnnotationDocument.encodedJSON() {
+            if hasProjectEdits, let projectJSON = document.encodedJSON() {
                 stored = try await repository.saveCaptureProjectEdit(
                     id: initialStored.id,
                     renderedBlobData: output.pngData,
@@ -150,18 +230,17 @@ extension CaptureCoordinator {
                 ) ?? initialStored
             }
 
-            guard captureGeneration == generation, !Task.isCancelled, let finalAsset = stored else { return stored }
+            guard lifecycleGeneration == generation, !Task.isCancelled, let finalAsset = stored else { return stored }
             lastRecordedCaptureAssetID = finalAsset.id
             if scopes.contains(.deskResident) {
                 lastCollectedAssetID = finalAsset.id
                 onAssetCollected?(finalAsset, output.region)
-            } else {
-                onCaptureHistoryRecorded?(finalAsset, output)
             }
+            onCaptureHistoryRecorded?(finalAsset, output)
             indexCaptureAssetInBackground(asset: finalAsset, renderedImage: output.cgImage)
             return finalAsset
         } catch {
-            guard captureGeneration == generation, !Task.isCancelled else { return nil }
+            guard lifecycleGeneration == generation, !Task.isCancelled else { return nil }
             let message = LogRedactor.redact(error.localizedDescription)
             lastErrorMessage = message
             if !isPreviewOverlayActive {
@@ -175,12 +254,15 @@ extension CaptureCoordinator {
 
     public func loadEditableProject(for asset: WeaveAsset) async -> CaptureLoadedProject? {
         guard isAvailable, asset.kind == .image else { return nil }
+        let generation = lifecycleGeneration
         do {
-            guard let record = try await repository.fetchCaptureProject(id: asset.id) else { return nil }
+            guard let record = try await repository.fetchCaptureProject(id: asset.id),
+                  isAvailable, lifecycleGeneration == generation, !Task.isCancelled else { return nil }
             let originalData = try await repository.readManagedBlob(
                 id: record.originalBlobID,
                 fileExtension: record.originalBlobExtension
             )
+            guard isAvailable, lifecycleGeneration == generation, !Task.isCancelled else { return nil }
             guard let source = CGImageSourceCreateWithData(originalData as CFData, nil),
                   let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
                 return nil
@@ -199,7 +281,10 @@ extension CaptureCoordinator {
                 hasSavedEdits: record.hasNonDestructiveEdits,
                 currentFormat: format
             )
+        } catch is CancellationError {
+            return nil
         } catch {
+            guard isAvailable, lifecycleGeneration == generation, !Task.isCancelled else { return nil }
             lastErrorMessage = LogRedactor.redact(error.localizedDescription)
             return nil
         }
@@ -213,6 +298,7 @@ extension CaptureCoordinator {
         options: CaptureOutputOptions? = nil
     ) async -> WeaveAsset? {
         guard isAvailable else { return nil }
+        let generation = lifecycleGeneration
         let effectiveOptions = options ?? outputOptions
         do {
             if document.isEmpty {
@@ -231,12 +317,16 @@ extension CaptureCoordinator {
                 renderedExtension: effectiveOptions.format.fileExtension,
                 projectJSON: document.encodedJSON()
             )
+            guard isAvailable, lifecycleGeneration == generation, !Task.isCancelled else { return nil }
             if let updated {
                 onAssetUpdated?(updated)
                 indexCaptureAssetInBackground(asset: updated, renderedImage: renderedCG)
             }
             return updated
+        } catch is CancellationError {
+            return nil
         } catch {
+            guard isAvailable, lifecycleGeneration == generation, !Task.isCancelled else { return nil }
             lastErrorMessage = LogRedactor.redact(error.localizedDescription)
             return nil
         }
@@ -245,13 +335,18 @@ extension CaptureCoordinator {
     @discardableResult
     public func revertAssetToOriginal(_ asset: WeaveAsset) async -> WeaveAsset? {
         guard isAvailable else { return nil }
+        let generation = lifecycleGeneration
         do {
             let updated = try await repository.revertCaptureProjectToOriginal(id: asset.id)
+            guard isAvailable, lifecycleGeneration == generation, !Task.isCancelled else { return nil }
             if let updated {
                 onAssetUpdated?(updated)
             }
             return updated
+        } catch is CancellationError {
+            return nil
         } catch {
+            guard isAvailable, lifecycleGeneration == generation, !Task.isCancelled else { return nil }
             lastErrorMessage = LogRedactor.redact(error.localizedDescription)
             return nil
         }
@@ -382,13 +477,14 @@ extension CaptureCoordinator {
         scrollingTask?.cancel()
         scrollingTask = nil
         captureTask?.cancel()
-        collectionTask?.cancel()
         captureTask = nil
+        completedCollectionID = nil
         collectionTask = nil
         frozenSnapshot = nil
         dismissCountdownPanel()
         dismissScrollingHUD()
         dismissSelectionOverlays()
+        endLiveCapturePresentation()
         dismissAnnotationWindow()
         dismissPermissionWindow()
         session.cancelOrDismiss()
@@ -398,6 +494,7 @@ extension CaptureCoordinator {
         cancelTransientCaptureSession()
         lastOutput = nil
         lastOriginalOutput = nil
+        lastRecordingResult = nil
         lastAnnotationDocument = CaptureAnnotationDocument()
         lastErrorMessage = nil
         dismissPreviewPanel()
@@ -409,12 +506,16 @@ extension CaptureCoordinator {
 
     public func shutDown() {
         isAvailable = false
-        for task in backgroundIndexTasks.values {
-            task.cancel()
+        for entry in backgroundIndexTasks.values {
+            entry.task.cancel()
         }
         backgroundIndexTasks.removeAll()
         lifecycleGeneration &+= 1
+        for task in completedCaptureTasks.values { task.cancel() }
+        completedCaptureTasks.removeAll()
+        collectionTask?.cancel()
         cancelOrDismiss()
+        lastRecordingResult = nil
         closeAllPinnedWindows()
         let tasks = ocrTaskIDs
         ocrTaskIDs.removeAll()
@@ -537,10 +638,12 @@ extension CaptureCoordinator {
 
     func startScrollingSession(globalRect: CGRect, displays: [CaptureDisplayGeometry]) {
         let direction = pendingScrollingDirection
+        let ownWindowIDs = includesOwnWindowsInScreenshots ? ownScreenshotWindowIDs() : []
         isScrollingCapturePendingSelection = false
         dismissSelectionOverlays()
 
         guard case .success(let region) = CaptureSelectionGeometry.resolveRegion(globalRect: globalRect, displays: displays) else {
+            endLiveCapturePresentation()
             session.cancelOrDismiss()
             return
         }
@@ -558,6 +661,7 @@ extension CaptureCoordinator {
         scrollingHUDState.isAccessibilityAvailable = AXIsProcessTrusted()
 
         if presentsOverlays, NSApp != nil {
+            presentLiveCaptureBorder(region: region, displays: displays)
             installEscapeMonitor()
             let panel = CaptureScrollingHUDPanel(
                 state: scrollingHUDState,
@@ -590,11 +694,14 @@ extension CaptureCoordinator {
         scrollingTask = Task { @MainActor [weak self] in
             guard let self else { return }
             while !Task.isCancelled, self.captureGeneration == generation {
-                if let frameOutput = try? await capturer.capture(region: region),
+                if let frameOutput = try? await capturer.capture(region: region, includingOwnWindowIDs: ownWindowIDs),
                    !Task.isCancelled,
                    self.captureGeneration == generation,
                    var stitcher = self.activeScrollingStitcher {
                     let status = stitcher.appendFrame(frameOutput.cgImage)
+                    if status == .seeded {
+                        self.activeScrollingSourceBundleID = frameOutput.sourceBundleID
+                    }
                     self.activeScrollingStitcher = stitcher
                     if case .stitched = status {
                         self.scrollingHUDState.previewImage = stitcher.makePreviewThumbnail(maxDimension: 360)
@@ -627,6 +734,7 @@ extension CaptureCoordinator {
     func finishScrollingSession() {
         scrollingTask?.cancel()
         scrollingTask = nil
+        defer { endLiveCapturePresentation() }
         guard let stitcher = activeScrollingStitcher,
               let finalImage = stitcher.finalTrimmedImage(),
               let baseRegion = activeScrollingRegion else {
@@ -634,6 +742,7 @@ extension CaptureCoordinator {
             session.cancelOrDismiss()
             return
         }
+        let sourceBundleID = activeScrollingSourceBundleID
         dismissScrollingHUD()
         let region = CaptureRegion(
             displayID: baseRegion.displayID,
@@ -646,7 +755,8 @@ extension CaptureCoordinator {
         guard let output = try? SystemScreenCaptureBroker.finalizeOutput(
             cgImage: finalImage,
             region: region,
-            options: outputOptions
+            options: outputOptions,
+            sourceBundleID: sourceBundleID
         ) else {
             session.cancelOrDismiss()
             return
@@ -655,8 +765,13 @@ extension CaptureCoordinator {
         lastOutput = output
         lastOriginalOutput = output
         lastAnnotationDocument = CaptureAnnotationDocument()
-        session.finishCapture(region)
+        session.finishCapture(output.region)
+        copyCompletedCapture(output)
         presentQuickAccessCard(output: output, originalOutput: output, document: CaptureAnnotationDocument())
+        collectionTask = queueCompletedCapture(
+            output, originalOutput: output, document: CaptureAnnotationDocument(), tracksCollection: true
+        )
+
     }
 
     func dismissScrollingHUD() {
@@ -664,6 +779,7 @@ extension CaptureCoordinator {
         scrollingTask = nil
         activeScrollingStitcher = nil
         activeScrollingRegion = nil
+        activeScrollingSourceBundleID = nil
         scrollingHUDState.autoScrollEnabled = false
         scrollingHUDPanel?.orderOut(nil)
         scrollingHUDPanel?.close()

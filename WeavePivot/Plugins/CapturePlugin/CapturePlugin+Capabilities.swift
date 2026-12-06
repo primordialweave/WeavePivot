@@ -58,6 +58,8 @@ extension CapturePlugin {
                 if let flag = value?.boolValue { coordinator.outputOptions.showsCursor = flag }
             case "captureHideDesktopIcons":
                 if let flag = value?.boolValue { coordinator.outputOptions.hideDesktopIcons = flag }
+            case "captureIncludesOwnWindows":
+                coordinator.includesOwnWindowsInScreenshots = value?.boolValue ?? false
             default:
                 break
             }

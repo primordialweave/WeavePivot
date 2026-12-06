@@ -88,6 +88,21 @@ final class CaptureQuickAccessStackManager {
         self.localize = localize
     }
 
+    isolated deinit {
+        for task in dismissTasks.values {
+            task.cancel()
+        }
+        dismissTasks.removeAll()
+        for panel in panels.values {
+            panel.orderOut(nil)
+            panel.close()
+        }
+        panels.removeAll()
+        closeAllPanel?.orderOut(nil)
+        closeAllPanel?.close()
+        closeAllPanel = nil
+    }
+
     var count: Int { entries.count }
     var isEmpty: Bool { entries.isEmpty }
 
@@ -238,8 +253,14 @@ final class CaptureQuickAccessStackManager {
     }
 }
 
+/// Delivers the initial click into controls hosted by an inactive floating capture panel.
+@MainActor
+private final class CaptureQuickAccessFirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// Compact floating "Close All" Liquid Celadon pill shown above ≥2 stacked Quick Access cards.
-private final class CaptureQuickAccessCloseAllPanel: NSPanel {
+final class CaptureQuickAccessCloseAllPanel: NSPanel {
     override var canBecomeKey: Bool { false }
 
     init(localize: @escaping (String) -> String, onDismissAll: @escaping @MainActor () -> Void) {
@@ -256,7 +277,7 @@ private final class CaptureQuickAccessCloseAllPanel: NSPanel {
         isOpaque = false
         hasShadow = true
         isReleasedWhenClosed = false
-        contentView = NSHostingView(
+        contentView = CaptureQuickAccessFirstMouseHostingView(
             rootView: JadePill(
                 localize("capture.quickAccess.closeAll"),
                 icon: .xmark,
@@ -271,7 +292,7 @@ private final class CaptureQuickAccessCloseAllPanel: NSPanel {
 }
 
 /// Individual Liquid Celadon Quick Access corner floating card supporting direct file-promise drag-out (`CAP-P1-06`).
-private final class CaptureQuickAccessCardPanel: NSPanel {
+final class CaptureQuickAccessCardPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     init(
@@ -295,7 +316,7 @@ private final class CaptureQuickAccessCardPanel: NSPanel {
         hasShadow = true
         isReleasedWhenClosed = false
 
-        let host = NSHostingView(
+        let host = CaptureQuickAccessFirstMouseHostingView(
             rootView: CaptureQuickAccessCardView(
                 entry: entry,
                 localize: localize,

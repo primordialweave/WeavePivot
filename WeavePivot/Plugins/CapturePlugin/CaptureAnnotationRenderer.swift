@@ -64,7 +64,11 @@ extension CaptureAnnotationDocument {
 
     /// Renders canvas transform + composite images + pixel-effect layers (`mosaic`, `blur`, `spotlight`, `magnifier`) for fast live previews.
     public func renderMosaicBackdrop(onto baseImage: CGImage) -> CGImage? {
-        let transformed = transformedBaseImage(from: baseImage)
+        renderMosaicBackdrop(ontoTransformed: transformedBaseImage(from: baseImage))
+    }
+
+    /// Renders composite images + pixel-effect layers onto an already-transformed base image.
+    public func renderMosaicBackdrop(ontoTransformed transformed: CGImage) -> CGImage? {
         let composited = compositeImages.isEmpty
             ? transformed
             : (Self.renderCompositeImages(compositeImages, onto: transformed) ?? transformed)
@@ -86,7 +90,23 @@ extension CaptureAnnotationDocument {
         return annotated
     }
 
+    /// A copy or text analysis must use the visible edits, including redaction and cropping.
+    func renderEditedImage(onto baseImage: CGImage) -> CGImage? {
+        guard let transformed = Self.applyTransform(transform, to: baseImage, requireCompleteTransform: true) else {
+            return nil
+        }
+        return items.isEmpty ? transformed : Self.render(items: items, onto: transformed)
+    }
+
     public static func applyTransform(_ transform: CaptureCanvasTransform, to image: CGImage) -> CGImage? {
+        applyTransform(transform, to: image, requireCompleteTransform: false)
+    }
+
+    private static func applyTransform(
+        _ transform: CaptureCanvasTransform,
+        to image: CGImage,
+        requireCompleteTransform: Bool
+    ) -> CGImage? {
         guard !transform.isIdentity else { return image }
         var current = image
 
@@ -99,6 +119,8 @@ extension CaptureAnnotationDocument {
             )
             if pxRect.width >= 4, pxRect.height >= 4, let cropped = current.cropping(to: pxRect) {
                 current = cropped
+            } else if requireCompleteTransform {
+                return nil
             }
         }
 
@@ -106,6 +128,8 @@ extension CaptureAnnotationDocument {
         for cut in transform.foldCuts {
             if let stitched = applyFoldCut(cut, to: current) {
                 current = stitched
+            } else if requireCompleteTransform {
+                return nil
             }
         }
 
@@ -119,6 +143,8 @@ extension CaptureAnnotationDocument {
                 flipVertical: transform.flipVertical
             ) {
                 current = oriented
+            } else if requireCompleteTransform {
+                return nil
             }
         }
 

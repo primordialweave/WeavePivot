@@ -127,7 +127,8 @@ extension CaptureCoordinator {
         guard presentsOverlays, NSApp != nil else { return }
 
         // Resign any active text/search first responder in main shell windows before entering capture mode.
-        NSApp?.keyWindow?.makeFirstResponder(nil)
+        let isLiveCapture = isScrollingCapturePendingSelection || isQuickRecordingPendingSelection
+        if !isLiveCapture { NSApp?.keyWindow?.makeFirstResponder(nil) }
         let screens = NSScreen.screens
         let generation = captureGeneration
         let geometries = currentScreenGeometries()
@@ -136,12 +137,14 @@ extension CaptureCoordinator {
 
         let showsCursor = outputOptions.showsCursor
         let hideDesktopIcons = outputOptions.hideDesktopIcons
+        let ownWindowIDs = includesOwnWindowsInScreenshots ? ownScreenshotWindowIDs() : []
         freezeTask = Task { [weak self] in
             guard let self else { return }
             let snapshot = try? await self.capturer.captureFrozenDisplays(
                 displays: geometries,
                 showsCursor: showsCursor,
-                hideDesktopIcons: hideDesktopIcons
+                hideDesktopIcons: hideDesktopIcons,
+                includingOwnWindowIDs: ownWindowIDs
             )
             guard !Task.isCancelled,
                   self.captureGeneration == generation,
@@ -218,7 +221,9 @@ extension CaptureCoordinator {
             selectionWindows.append(window)
             window.orderFrontRegardless()
         }
-        NSApp?.activate()
+        if !isScrollingCapturePendingSelection && !isQuickRecordingPendingSelection {
+            NSApp?.activate()
+        }
         let pointer = NSEvent.mouseLocation
         let keyTarget = selectionWindows.first(where: { $0.frame.contains(pointer) }) ?? selectionWindows.first
         keyTarget?.makeKeyAndOrderFront(nil)
@@ -229,13 +234,16 @@ extension CaptureCoordinator {
         if onSendCapturedAssetToFlow != nil {
             sendToFlowHandler = { [weak self] cardID in
                 guard let self, let entry = self.quickAccessStack.entry(for: cardID) else { return }
-                self.lastOriginalOutput = entry.originalOutput
-                self.lastOutput = entry.output
-                self.lastAnnotationDocument = entry.document
-                let generation = self.captureGeneration
+                self.copyCompletedCapture(entry.output)
+                let generation = self.lifecycleGeneration
+                let completed = self.queueCompletedCapture(
+                    entry.output, originalOutput: entry.originalOutput, document: entry.document,
+                    scopes: self.copyCaptureScopes().union([.deskResident])
+                )
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    if let asset = await self.collectCaptureToDesk(entry.output, generation: generation) {
+                    if let asset = await completed.value,
+                       self.isAvailable, self.lifecycleGeneration == generation {
                         self.quickAccessStack.dismiss(id: cardID, callbacks: self.makeQuickAccessCallbacks())
                         self.isPreviewOverlayActive = !self.quickAccessStack.isEmpty
                         self.onSendCapturedAssetToFlow?(asset)
@@ -249,20 +257,17 @@ extension CaptureCoordinator {
         return CaptureQuickAccessCallbacks(
             onCopy: { [weak self] cardID in
                 guard let self, let entry = self.quickAccessStack.entry(for: cardID) else { return }
-                self.pasteboardWriter(entry.output.pngData, entry.output.cgImage)
-                self.lastOriginalOutput = entry.originalOutput
-                self.lastOutput = entry.output
-                self.lastAnnotationDocument = entry.document
-                let generation = self.captureGeneration
-                let scopes = self.copyCaptureScopes()
+                guard self.copyCompletedCapture(entry.output) else { return }
+                self.queueCompletedCapture(
+                    entry.output, originalOutput: entry.originalOutput, document: entry.document
+                )
                 self.quickAccessStack.dismiss(id: cardID, callbacks: self.makeQuickAccessCallbacks())
                 self.isPreviewOverlayActive = !self.quickAccessStack.isEmpty
-                Task { @MainActor [weak self] in
-                    _ = await self?.persistCaptureAsset(entry.output, scopes: scopes, generation: generation)
-                }
             },
             onSave: { [weak self] cardID in
                 guard let self, let entry = self.quickAccessStack.entry(for: cardID) else { return }
+                self.copyCompletedCapture(entry.output)
+                self.queueCompletedCapture(entry.output, originalOutput: entry.originalOutput, document: entry.document)
                 self.presentSavePanelForOutput(entry.output, dismissingCardID: cardID)
             },
             onAnnotate: { [weak self] cardID in
@@ -275,6 +280,7 @@ extension CaptureCoordinator {
             },
             onExtractText: { [weak self] cardID in
                 guard let self, let entry = self.quickAccessStack.entry(for: cardID) else { return }
+                self.queueCompletedCapture(entry.output, originalOutput: entry.originalOutput, document: entry.document)
                 self.quickAccessStack.dismiss(id: cardID, callbacks: self.makeQuickAccessCallbacks())
                 self.isPreviewOverlayActive = !self.quickAccessStack.isEmpty
                 Task { @MainActor [weak self] in
@@ -284,6 +290,8 @@ extension CaptureCoordinator {
             },
             onPin: { [weak self] cardID in
                 guard let self, let entry = self.quickAccessStack.entry(for: cardID) else { return }
+                self.copyCompletedCapture(entry.output)
+                self.queueCompletedCapture(entry.output, originalOutput: entry.originalOutput, document: entry.document)
                 let img = NSImage(
                     cgImage: entry.output.cgImage,
                     size: NSSize(width: entry.output.region.pixelWidth, height: entry.output.region.pixelHeight)
@@ -294,13 +302,16 @@ extension CaptureCoordinator {
             },
             onCollectToDesk: { [weak self] cardID in
                 guard let self, let entry = self.quickAccessStack.entry(for: cardID) else { return }
-                self.lastOriginalOutput = entry.originalOutput
-                self.lastOutput = entry.output
-                self.lastAnnotationDocument = entry.document
-                let generation = self.captureGeneration
+                self.copyCompletedCapture(entry.output)
+                let generation = self.lifecycleGeneration
+                let completed = self.queueCompletedCapture(
+                    entry.output, originalOutput: entry.originalOutput, document: entry.document,
+                    scopes: self.copyCaptureScopes().union([.deskResident])
+                )
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    if await self.collectCaptureToDesk(entry.output, generation: generation) != nil {
+                    if await completed.value != nil,
+                       self.isAvailable, self.lifecycleGeneration == generation {
                         self.quickAccessStack.dismiss(id: cardID, callbacks: self.makeQuickAccessCallbacks())
                         self.isPreviewOverlayActive = !self.quickAccessStack.isEmpty
                     }
@@ -360,6 +371,8 @@ extension CaptureCoordinator {
                 guard let self else { return }
                 self.lastAnnotationDocument = updatedDoc
                 self.lastOutput = updated
+                self.copyCompletedCapture(updated)
+                self.queueCompletedCapture(updated, originalOutput: baseOutput, document: updatedDoc)
                 self.editingQuickAccessCardID = nil
                 self.dismissAnnotationWindow()
                 if let cardID, self.quickAccessStack.entry(for: cardID) != nil {
@@ -418,6 +431,26 @@ extension CaptureCoordinator {
         countdownPanel = nil
     }
 
+    func presentLiveCaptureBorder(region: CaptureRegion, displays: [CaptureDisplayGeometry], isRecording: Bool = false) {
+        guard let display = displays.first(where: { $0.displayID == region.displayID }) else { return }
+        let panel = CaptureActiveRegionBorderPanel(region: region, displayFrame: display.framePoints, isRecording: isRecording)
+        activeCaptureBorderPanel = panel
+        panel.orderFrontRegardless()
+    }
+
+    func endLiveCapturePresentation() {
+        activeCaptureBorderPanel?.orderOut(nil)
+        activeCaptureBorderPanel = nil
+        // During a live session this monitor belongs to the HUD and must not leak to the next capture.
+        if let escapeMonitor {
+            NSEvent.removeMonitor(escapeMonitor)
+            self.escapeMonitor = nil
+        }
+        let restore = restoreWindowsAfterLiveCapture
+        restoreWindowsAfterLiveCapture = nil
+        restore?()
+    }
+
     func dismissSelectionOverlays() {
         isSelectionOverlayActive = false
         freezeTask?.cancel()
@@ -470,19 +503,20 @@ extension CaptureCoordinator {
     }
 
     public static func defaultPasteboardWrite(pngData: Data, cgImage: CGImage) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.prepareForNewContents(with: [.currentHostOnly])
+        _ = defaultPasteboardWriteResult(pngData: pngData, cgImage: cgImage)
+    }
+
+    static func defaultPasteboardWriteResult(pngData: Data, cgImage: CGImage) -> Bool {
+        guard let png = try? SystemScreenCaptureBroker.encodePNG(from: cgImage) else { return false }
         let item = NSPasteboardItem()
-        if let png = try? SystemScreenCaptureBroker.encodePNG(from: cgImage) {
-            item.setData(png, forType: .png)
-        } else {
-            item.setData(pngData, forType: .png)
-        }
+        guard item.setData(png, forType: .png) else { return false }
         let rep = NSBitmapImageRep(cgImage: cgImage)
         if let tiff = rep.tiffRepresentation {
             item.setData(tiff, forType: .tiff)
         }
-        pasteboard.writeObjects([item])
+        let pasteboard = NSPasteboard.general
+        pasteboard.prepareForNewContents(with: [.currentHostOnly])
+        return pasteboard.writeObjects([item])
     }
 
     public static func defaultTextPasteboardWrite(_ text: String) {

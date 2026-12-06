@@ -378,7 +378,15 @@ public struct CaptureRecordingResult: Equatable, Sendable {
 @MainActor
 @Observable
 public final class CaptureRecordingHUDState {
-    public var options: CaptureRecordingOptions
+    public var options: CaptureRecordingOptions {
+        didSet {
+            if oldValue.showsClickRipples != options.showsClickRipples ||
+                oldValue.showsKeystrokes != options.showsKeystrokes {
+                onInputOptionsChanged?()
+            }
+        }
+    }
+    @ObservationIgnored fileprivate var onInputOptionsChanged: (() -> Void)?
     public var isRecording: Bool = false
     public var isPaused: Bool = false
     public var elapsedSeconds: Double = 0
@@ -395,53 +403,9 @@ public final class CaptureRecordingHUDState {
     }
 }
 
-/// Pure deterministic PTS timeline tracker that removes paused intervals from MP4 video/audio timestamps (`P2-16`).
-public struct CaptureRecordingPTSAdjuster: Sendable, Equatable {
-    public private(set) var isPaused: Bool = false
-    private var pauseStartPTS: CMTime?
-    public private(set) var accumulatedPausedPTS: CMTime = .zero
-    private var lastAdjustedVideoPTS: CMTime?
-
-    public init() {}
-
-    public mutating func setPaused(_ paused: Bool) {
-        isPaused = paused
-    }
-
-    /// Processes a raw video frame timestamp. Returns `nil` while paused or when non-monotonic.
-    public mutating func nextVideoPTS(for rawPTS: CMTime) -> CMTime? {
-        guard rawPTS.isValid, rawPTS.isNumeric else { return nil }
-        if isPaused {
-            if pauseStartPTS == nil {
-                pauseStartPTS = rawPTS
-            }
-            return nil
-        }
-        if let pausedAt = pauseStartPTS {
-            let delta = CMTimeSubtract(rawPTS, pausedAt)
-            if delta.isValid, delta.isNumeric, CMTimeCompare(delta, .zero) > 0 {
-                accumulatedPausedPTS = CMTimeAdd(accumulatedPausedPTS, delta)
-            }
-            pauseStartPTS = nil
-        }
-        let adjusted = CMTimeSubtract(rawPTS, accumulatedPausedPTS)
-        if let last = lastAdjustedVideoPTS, CMTimeCompare(adjusted, last) <= 0 {
-            return nil
-        }
-        lastAdjustedVideoPTS = adjusted
-        return adjusted
-    }
-
-    /// Adjusts an audio sample timestamp against the accumulated pause offset. Returns `nil` while paused.
-    public func adjustedAudioPTS(for rawPTS: CMTime) -> CMTime? {
-        guard !isPaused, rawPTS.isValid, rawPTS.isNumeric else { return nil }
-        return CMTimeSubtract(rawPTS, accumulatedPausedPTS)
-    }
-}
-
 /// Dedicated off-MainActor media encoding pipeline for `CaptureQuickRecorderSession` (`P1-14`, `P2-16`).
 /// All `CIContext`, overlay compositing, `AVAssetWriter`, and GIF/MP4 I/O run exclusively on `pipelineQueue`.
-private final class CaptureQuickRecorderPipeline: @unchecked Sendable {
+final class CaptureQuickRecorderPipeline: @unchecked Sendable {
     private static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
 
     private let pipelineQueue = DispatchQueue(label: "com.weavepivot.capture.quickrecord.pipeline", qos: .userInitiated)
@@ -461,21 +425,66 @@ private final class CaptureQuickRecorderPipeline: @unchecked Sendable {
     private var sessionStartedWriting = false
     private var frameCount = 0
     private var isStopped = false
-    private var ptsAdjuster = CaptureRecordingPTSAdjuster()
+    private let startUptime: Double
+    private let hostClockOrigin: CMTime
+    private var mediaClock = CaptureRecordingClock(startUptime: 0)
+    private var isPaused = false
+    private var sourcePTSOrigin: CMTime?
+    private var firstVideoPTS: CMTime?
+    private var lastAudioPTS: CMTime?
+    private var firstFrameActiveTime: Double?
+    private var lastEncodedPTS: CMTime?
+    private var lastEncodedElapsed: Double = -.infinity
+    private var latestRawFrame: CGImage?
+    private var latestSourcePTS: CMTime?
+    private var captureEndElapsed: Double?
+    private var resumedSourcePTS: CMTime?
+    private var overlayWasEncoded = false
+    private var overlayRefresh: DispatchWorkItem?
+    private var overlayRefreshGeneration: UInt64 = 0
+    private var overlayRefreshDeadline: Double = 0
 
     private var activeRipples: [CaptureRecordingClickRipple] = []
     private var latestKeystroke: CaptureRecordingKeystrokeBadge?
+
+    static func anchorSourcePTSOrigin(
+        startUptime: Double,
+        nowUptime: Double = ProcessInfo.processInfo.systemUptime,
+        hostClockTime: CMTime = CMClockGetTime(CMClockGetHostTimeClock())
+    ) -> CMTime {
+        CMTimeSubtract(hostClockTime, CMTime(seconds: max(0, nowUptime - startUptime), preferredTimescale: 60_000))
+    }
 
     init(
         options: CaptureRecordingOptions,
         width: Int,
         height: Int,
+        startUptime: Double = ProcessInfo.processInfo.systemUptime,
+        nowUptime: Double? = nil,
+        hostClockTime: CMTime? = nil,
         onFrameRecorded: @escaping @Sendable (Int) -> Void
     ) {
         self.options = options
         self.width = width
         self.height = height
         self.onFrameRecorded = onFrameRecorded
+        self.startUptime = startUptime
+        let sampledUptime = nowUptime ?? ProcessInfo.processInfo.systemUptime
+        let sampledHostClock = hostClockTime ?? CMClockGetTime(CMClockGetHostTimeClock())
+        self.hostClockOrigin = Self.anchorSourcePTSOrigin(
+            startUptime: startUptime,
+            nowUptime: sampledUptime,
+            hostClockTime: sampledHostClock
+        )
+    }
+
+    deinit {
+        overlayRefresh?.cancel()
+        overlayRefresh = nil
+        videoWriter?.cancelWriting()
+        if let url = tempMP4URL {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     func prepareMP4WriterIfNeeded() throws {
@@ -538,29 +547,99 @@ private final class CaptureQuickRecorderPipeline: @unchecked Sendable {
     }
 
     func setPaused(_ paused: Bool) {
+        let elapsed = currentElapsed()
         pipelineQueue.async {
-            self.ptsAdjuster.setPaused(paused)
+            guard !self.isStopped, paused != self.isPaused else { return }
+            self.cancelOverlayRefreshLocked()
+            // A paused recording must not revive a badge from before the pause.
+            self.activeRipples.removeAll()
+            self.latestKeystroke = nil
+            if paused {
+                self.appendCachedFrameLocked(at: elapsed, force: true)
+            }
+            self.mediaClock.setPaused(paused, at: elapsed)
+            self.isPaused = paused
+            if !paused {
+                self.resumedSourcePTS = self.sourcePTSOrigin.map {
+                    CMTimeAdd($0, CMTime(seconds: elapsed, preferredTimescale: 60_000))
+                }
+                self.appendCachedFrameLocked(at: elapsed, force: true, allowMinimumAdvance: true)
+            }
         }
     }
 
     func appendRipple(_ ripple: CaptureRecordingClickRipple) {
         pipelineQueue.async {
-            guard !self.isStopped else { return }
+            guard !self.isStopped, !self.isPaused else { return }
             self.activeRipples.append(ripple)
+            self.activeRipples = Array(self.activeRipples.suffix(32))
+            self.overlayRefreshDeadline = max(self.overlayRefreshDeadline, ripple.timestamp + CaptureRecordingClickRipple.lifetimeSeconds + 1)
+            self.refreshOverlayLocked()
         }
     }
 
-    func setLatestKeystroke(_ badge: CaptureRecordingKeystrokeBadge) {
+    func clearRipples() {
         pipelineQueue.async {
             guard !self.isStopped else { return }
-            self.latestKeystroke = badge
+            self.activeRipples.removeAll()
+            self.refreshOverlayLocked()
         }
     }
 
-    func pruneRipples(before cutoff: Double) {
+    func setLatestKeystroke(_ badge: CaptureRecordingKeystrokeBadge?) {
         pipelineQueue.async {
-            self.activeRipples.removeAll { $0.timestamp < cutoff }
+            guard !self.isStopped, !self.isPaused else { return }
+            self.latestKeystroke = badge
+            if let badge {
+                self.overlayRefreshDeadline = max(self.overlayRefreshDeadline, badge.timestamp + CaptureRecordingKeystrokeBadge.lifetimeSeconds + 1)
+            }
+            self.refreshOverlayLocked()
         }
+    }
+
+    private func currentElapsed() -> Double {
+        max(0, ProcessInfo.processInfo.systemUptime - startUptime)
+    }
+
+    private func cancelOverlayRefreshLocked() {
+        overlayRefreshGeneration &+= 1
+        overlayRefresh?.cancel()
+        overlayRefresh = nil
+    }
+
+    private func pruneOverlaysLocked(at elapsed: Double) {
+        activeRipples.removeAll { elapsed - $0.timestamp > CaptureRecordingClickRipple.lifetimeSeconds }
+        if let badge = latestKeystroke,
+           elapsed - badge.timestamp > CaptureRecordingKeystrokeBadge.lifetimeSeconds || IsSecureEventInputEnabled() {
+            latestKeystroke = nil
+        }
+    }
+
+    /// ScreenCaptureKit may emit no image frames for a stationary desktop. Only live
+    /// input overlays request supplemental frames; a final clean frame erases them.
+    private func refreshOverlayLocked() {
+        cancelOverlayRefreshLocked()
+        guard !isStopped, !isPaused, captureEndElapsed == nil, latestRawFrame != nil else { return }
+        let elapsed = currentElapsed()
+        pruneOverlaysLocked(at: elapsed)
+        appendCachedFrameLocked(at: elapsed)
+        scheduleOverlayRefreshLocked(at: elapsed)
+    }
+
+    private func scheduleOverlayRefreshLocked(at elapsed: Double) {
+        cancelOverlayRefreshLocked()
+        guard !isStopped, !isPaused, captureEndElapsed == nil, latestRawFrame != nil,
+              !activeRipples.isEmpty || latestKeystroke != nil || overlayWasEncoded,
+              elapsed <= overlayRefreshDeadline else { return }
+        let generation = overlayRefreshGeneration
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.overlayRefreshGeneration == generation else { return }
+            self.overlayRefresh = nil
+            self.refreshOverlayLocked()
+        }
+        overlayRefresh = work
+        let interval = 1 / Double(options.effectiveFPS)
+        pipelineQueue.asyncAfter(deadline: .now() + max(interval, interval - (elapsed - lastEncodedElapsed)), execute: work)
     }
 
     func enqueueSampleBuffer(_ boxedBuffer: SendableSampleBufferBox, type: SCStreamOutputType, effectiveTime: Double) {
@@ -569,23 +648,54 @@ private final class CaptureQuickRecorderPipeline: @unchecked Sendable {
         }
     }
 
+    /// Freeze the endpoint before awaiting SCStream.stopCapture; late callbacks cannot
+    /// extend a stopped recording while the asynchronous system teardown completes.
+    func endCapture(at elapsed: Double) {
+        pipelineQueue.async {
+            guard self.captureEndElapsed == nil else { return }
+            self.captureEndElapsed = elapsed
+            self.cancelOverlayRefreshLocked()
+        }
+    }
+
     func finish(totalElapsed: Double) async -> CaptureRecordingResult? {
         enum FinishPlan {
-            case gif(frames: [(image: CGImage, delaySeconds: Double)], poster: Data?)
-            case mp4(writer: AVAssetWriter, vIn: AVAssetWriterInput?, aIn: AVAssetWriterInput?, url: URL, frameCount: Int, poster: Data?)
+            case gif(frames: [(image: CGImage, delaySeconds: Double)], poster: Data?, duration: Double)
+            case mp4(writer: AVAssetWriter, vIn: AVAssetWriterInput?, aIn: AVAssetWriterInput?, url: URL, frameCount: Int, poster: Data?, duration: Double)
             case none
         }
 
         let plan: FinishPlan = await withCheckedContinuation { cont in
             pipelineQueue.async {
+                self.cancelOverlayRefreshLocked()
+                let endpoint = self.captureEndElapsed ?? self.currentElapsed()
+                self.captureEndElapsed = endpoint
+                self.pruneOverlaysLocked(at: endpoint)
+                if self.options.format == .mp4, !self.isPaused {
+                    self.appendCachedFrameLocked(at: max(0, endpoint - 1 / 60_000), force: true)
+                }
+                let duration = max(0.01, totalElapsed - (self.firstFrameActiveTime ?? 0))
+                if self.options.format == .gif, !self.gifFrames.isEmpty {
+                    self.gifFrames[self.gifFrames.count - 1].delaySeconds = max(0.02, totalElapsed - self.lastFrameTimestamp)
+                }
+                if let origin = self.sourcePTSOrigin, self.sessionStartedWriting {
+                    var endPTS = CMTimeAdd(origin, CMTime(seconds: totalElapsed, preferredTimescale: 60_000))
+                    if let lastPTS = self.lastEncodedPTS, CMTimeCompare(endPTS, lastPTS) <= 0 {
+                        endPTS = CMTimeAdd(lastPTS, CMTime(value: 1, timescale: 60_000))
+                    }
+                    self.videoWriter?.endSession(atSourceTime: endPTS)
+                }
                 self.isStopped = true
+                self.latestRawFrame = nil
+                self.activeRipples.removeAll()
+                self.latestKeystroke = nil
                 switch self.options.format {
                 case .gif:
                     let frames = self.gifFrames
                     let poster = self.previewPosterPNG
                     self.gifFrames = []
                     self.previewPosterPNG = nil
-                    cont.resume(returning: frames.isEmpty ? .none : .gif(frames: frames, poster: poster))
+                    cont.resume(returning: frames.isEmpty ? .none : .gif(frames: frames, poster: poster, duration: duration))
                 case .mp4:
                     let writer = self.videoWriter
                     let vIn = self.videoInput
@@ -605,7 +715,7 @@ private final class CaptureQuickRecorderPipeline: @unchecked Sendable {
                         cont.resume(returning: .none)
                         return
                     }
-                    cont.resume(returning: .mp4(writer: writer, vIn: vIn, aIn: aIn, url: url, frameCount: count, poster: poster))
+                    cont.resume(returning: .mp4(writer: writer, vIn: vIn, aIn: aIn, url: url, frameCount: count, poster: poster, duration: duration))
                 }
             }
         }
@@ -615,7 +725,7 @@ private final class CaptureQuickRecorderPipeline: @unchecked Sendable {
         switch plan {
         case .none:
             return nil
-        case .gif(let frames, let poster):
+        case .gif(let frames, let poster, let duration):
             let maxDim = options.maxGIFDimension
             return await Task.detached(priority: .userInitiated) {
                 guard let gifData = CaptureDiffCurtainEngine.encodeAnimatedGIF(
@@ -629,19 +739,19 @@ private final class CaptureQuickRecorderPipeline: @unchecked Sendable {
                     data: gifData,
                     pixelWidth: w,
                     pixelHeight: h,
-                    durationSeconds: totalElapsed,
+                    durationSeconds: duration,
                     frameCount: frames.count,
                     previewImageData: poster
                 )
             }.value
-        case .mp4(let writer, let vIn, let aIn, let url, let count, let poster):
+        case .mp4(let writer, let vIn, let aIn, let url, let count, let poster, let duration):
             vIn?.markAsFinished()
             aIn?.markAsFinished()
             await writer.finishWriting()
             return await Task.detached(priority: .userInitiated) {
                 defer { try? FileManager.default.removeItem(at: url) }
                 guard writer.status == .completed,
-                      let mp4Data = try? Data(contentsOf: url, options: .mappedIfSafe),
+                      let mp4Data = try? Data(contentsOf: url),
                       !mp4Data.isEmpty else {
                     return nil
                 }
@@ -650,7 +760,7 @@ private final class CaptureQuickRecorderPipeline: @unchecked Sendable {
                     data: mp4Data,
                     pixelWidth: w,
                     pixelHeight: h,
-                    durationSeconds: totalElapsed,
+                    durationSeconds: duration,
                     frameCount: count,
                     previewImageData: poster
                 )
@@ -672,6 +782,8 @@ private final class CaptureQuickRecorderPipeline: @unchecked Sendable {
 
     private func discardResourcesLocked() {
         isStopped = true
+        cancelOverlayRefreshLocked()
+        latestRawFrame = nil
         videoWriter?.cancelWriting()
         videoWriter = nil
         videoInput = nil
@@ -683,90 +795,127 @@ private final class CaptureQuickRecorderPipeline: @unchecked Sendable {
         }
         gifFrames = []
         previewPosterPNG = nil
+        firstVideoPTS = nil
+        lastAudioPTS = nil
         activeRipples = []
         latestKeystroke = nil
     }
 
     private func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, type: SCStreamOutputType, effectiveTime: Double) {
-        guard !isStopped, !ptsAdjuster.isPaused else {
-            if type == .screen, !isStopped {
-                let rawPTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-                _ = ptsAdjuster.nextVideoPTS(for: rawPTS)
-            }
-            return
-        }
-        guard CMSampleBufferIsValid(sampleBuffer), CMSampleBufferDataIsReady(sampleBuffer) else { return }
-
+        guard !isStopped, captureEndElapsed.map({ effectiveTime <= $0 }) ?? true,
+              CMSampleBufferIsValid(sampleBuffer), CMSampleBufferDataIsReady(sampleBuffer) else { return }
         if type == .audio {
-            guard sessionStartedWriting, let audioInput, audioInput.isReadyForMoreMediaData else { return }
-            let offset = ptsAdjuster.accumulatedPausedPTS
-            if CMTimeCompare(offset, .zero) > 0,
-               let shifted = Self.offsetSampleBufferTiming(sampleBuffer, by: CMTimeMultiply(offset, multiplier: -1)) {
-                audioInput.append(shifted)
+            guard !isPaused, sessionStartedWriting, let firstVideoPTS,
+                  let audioInput, audioInput.isReadyForMoreMediaData else { return }
+            let rawAudioPTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+            guard rawAudioPTS.isValid, rawAudioPTS.isNumeric else { return }
+            if let resumedSourcePTS, CMTimeCompare(rawAudioPTS, resumedSourcePTS) < 0 { return }
+            let offset = CMTime(seconds: mediaClock.pausedElapsed(at: effectiveTime), preferredTimescale: 60_000)
+            let outputBuffer: CMSampleBuffer
+            if CMTimeCompare(offset, .zero) > 0 {
+                guard let shifted = Self.offsetSampleBufferTiming(sampleBuffer, by: CMTimeMultiply(offset, multiplier: -1)) else {
+                    return
+                }
+                outputBuffer = shifted
             } else {
-                audioInput.append(sampleBuffer)
+                outputBuffer = sampleBuffer
+            }
+            let audioPTS = CMSampleBufferGetPresentationTimeStamp(outputBuffer)
+            guard audioPTS.isValid, audioPTS.isNumeric,
+                  CMTimeCompare(audioPTS, firstVideoPTS) >= 0 else { return }
+            if let lastAudioPTS, CMTimeCompare(audioPTS, lastAudioPTS) <= 0 { return }
+            if audioInput.append(outputBuffer) {
+                lastAudioPTS = audioPTS
             }
             return
         }
-
+        guard type == .screen else { return }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+           let status = attachments.first?[.status] as? Int,
+           status != SCFrameStatus.complete.rawValue { return }
         let rawPTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        let adjustedPTS: CMTime
-        if options.format == .mp4 {
-            guard let pts = ptsAdjuster.nextVideoPTS(for: rawPTS) else { return }
-            adjustedPTS = pts
-        } else {
-            adjustedPTS = rawPTS
-        }
-
-        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        guard rawPTS.isNumeric, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        // Reject delayed pre-resume callbacks before mutating the source cache;
+        // future input overlays must not resurrect an out-of-date background.
+        if !isPaused, let resumedSourcePTS, CMTimeCompare(rawPTS, resumedSourcePTS) < 0 { return }
+        if let latestSourcePTS, CMTimeCompare(rawPTS, latestSourcePTS) <= 0 { return }
+        latestSourcePTS = rawPTS
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
         guard let rawCG = Self.sharedCIContext.createCGImage(ciImage, from: ciImage.extent) else { return }
-
-        let composited: CGImage
-        if options.showsClickRipples || options.showsKeystrokes {
-            let ripples = options.showsClickRipples ? activeRipples : []
-            let key = options.showsKeystrokes ? latestKeystroke : nil
-            composited = CaptureRecordingOverlayCompositor.composite(
-                frame: rawCG,
-                at: effectiveTime,
-                ripples: ripples,
-                keystroke: key
-            )
-        } else {
-            composited = rawCG
+        if sourcePTSOrigin == nil {
+            let hostElapsed = CMTimeSubtract(rawPTS, hostClockOrigin).seconds
+            if hostElapsed >= -0.05 && hostElapsed <= effectiveTime + 0.05 && (effectiveTime - hostElapsed) < 5.0 {
+                sourcePTSOrigin = hostClockOrigin
+            } else {
+                sourcePTSOrigin = CMTimeSubtract(rawPTS, CMTime(seconds: effectiveTime, preferredTimescale: 60_000))
+            }
         }
+        // Retain one clean image, never an already composited overlay or SCK surface.
+        latestRawFrame = rawCG
+        guard !isPaused, let sourcePTSOrigin else { return }
+        // Preserve source capture timing; callback scheduling latency must not drift
+        // video away from audio. Supplemental frames share this source-clock origin.
+        let sourceElapsed = CMTimeSubtract(rawPTS, sourcePTSOrigin).seconds
+        pruneOverlaysLocked(at: sourceElapsed)
+        appendCachedFrameLocked(at: sourceElapsed)
+        scheduleOverlayRefreshLocked(at: currentElapsed())
+    }
 
-        if previewPosterPNG == nil {
-            previewPosterPNG = CaptureFlowImageService.encodePNG(composited)
+    private func appendCachedFrameLocked(at elapsed: Double, force: Bool = false, allowMinimumAdvance: Bool = false) {
+        guard !isStopped, captureEndElapsed.map({ elapsed <= $0 }) ?? true,
+              let rawCG = latestRawFrame, let origin = sourcePTSOrigin else { return }
+        if options.format == .gif, gifFrames.count >= options.maxGIFFrames {
+            // The bounded GIF buffer cannot accept an erasing frame. Replace its last
+            // overlay-bearing frame with the clean source, then stop all refresh work.
+            if overlayWasEncoded {
+                gifFrames[gifFrames.count - 1].image = CaptureDiffCurtainEngine.downscaleIfNeeded(rawCG, maxDimension: options.maxGIFDimension)
+            }
+            overlayWasEncoded = false
+            activeRipples.removeAll()
+            latestKeystroke = nil
+            cancelOverlayRefreshLocked()
+            return
         }
-
+        let interval = 1 / Double(options.effectiveFPS)
+        guard force || elapsed - lastEncodedElapsed >= interval * 0.98 else { return }
+        let activeTime = mediaClock.activeElapsed(at: elapsed)
+        var adjustedPTS = CMTimeAdd(origin, CMTime(seconds: activeTime, preferredTimescale: 60_000))
+        if let lastEncodedPTS, CMTimeCompare(adjustedPTS, lastEncodedPTS) <= 0 {
+            guard allowMinimumAdvance else { return }
+            adjustedPTS = CMTimeAdd(lastEncodedPTS, CMTime(value: 1, timescale: 60_000))
+        }
+        let composited = CaptureRecordingOverlayCompositor.composite(
+            frame: rawCG, at: elapsed, ripples: activeRipples, keystroke: latestKeystroke
+        )
         switch options.format {
         case .gif:
             guard gifFrames.count < options.maxGIFFrames else { return }
-            let delay = lastFrameTimestamp >= 0
-                ? max(0.05, min(0.5, effectiveTime - lastFrameTimestamp))
-                : (1.0 / Double(options.effectiveFPS))
-            lastFrameTimestamp = effectiveTime
+            if !gifFrames.isEmpty {
+                gifFrames[gifFrames.count - 1].delaySeconds = max(0.02, activeTime - lastFrameTimestamp)
+            }
             let scaled = CaptureDiffCurtainEngine.downscaleIfNeeded(composited, maxDimension: options.maxGIFDimension)
-            gifFrames.append((scaled, delay))
-            frameCount += 1
-            onFrameRecorded(frameCount)
-
+            gifFrames.append((scaled, interval))
+            lastFrameTimestamp = activeTime
         case .mp4:
             guard let writer = videoWriter, let vInput = videoInput, let adaptor = pixelAdaptor else { return }
             if !sessionStartedWriting {
                 guard writer.startWriting() else { return }
                 writer.startSession(atSourceTime: adjustedPTS)
                 sessionStartedWriting = true
+                firstVideoPTS = adjustedPTS
             }
-            guard vInput.isReadyForMoreMediaData else { return }
-            if let buffer = makePixelBuffer(from: composited, pool: adaptor.pixelBufferPool) {
-                if adaptor.append(buffer, withPresentationTime: adjustedPTS) {
-                    frameCount += 1
-                    onFrameRecorded(frameCount)
-                }
-            }
+            guard vInput.isReadyForMoreMediaData,
+                  let buffer = makePixelBuffer(from: composited, pool: adaptor.pixelBufferPool),
+                  adaptor.append(buffer, withPresentationTime: adjustedPTS) else { return }
         }
+        if firstVideoPTS == nil { firstVideoPTS = adjustedPTS }
+        if previewPosterPNG == nil { previewPosterPNG = CaptureFlowImageService.encodePNG(composited) }
+        if firstFrameActiveTime == nil { firstFrameActiveTime = activeTime }
+        lastEncodedPTS = adjustedPTS
+        lastEncodedElapsed = elapsed
+        overlayWasEncoded = !activeRipples.isEmpty || latestKeystroke != nil
+        frameCount += 1
+        onFrameRecorded(frameCount)
     }
 
     private func makePixelBuffer(from image: CGImage, pool: CVPixelBufferPool?) -> CVPixelBuffer? {
@@ -836,32 +985,82 @@ private final class CaptureQuickRecorderPipeline: @unchecked Sendable {
     }
 }
 
+/// Overlay lifetimes use wall elapsed time; only the displayed duration excludes pauses.
+/// The encoding pipeline uses the same explicit pause boundaries for video and audio.
+struct CaptureRecordingClock: Sendable {
+    let startUptime: Double
+    private var accumulatedPausedSeconds: Double = 0
+    private var pauseStartedUptime: Double?
+
+    init(startUptime: Double) {
+        self.startUptime = startUptime
+    }
+
+    func overlayElapsed(at uptime: Double) -> Double {
+        max(0, uptime - startUptime)
+    }
+
+    func pausedElapsed(at uptime: Double) -> Double {
+        accumulatedPausedSeconds + (pauseStartedUptime.map { max(0, uptime - $0) } ?? 0)
+    }
+
+    func activeElapsed(at uptime: Double) -> Double {
+        max(0, overlayElapsed(at: uptime) - pausedElapsed(at: uptime))
+    }
+
+    mutating func setPaused(_ paused: Bool, at uptime: Double) {
+        if paused {
+            if pauseStartedUptime == nil { pauseStartedUptime = uptime }
+        } else if let pauseStartedUptime {
+            accumulatedPausedSeconds += max(0, uptime - pauseStartedUptime)
+            self.pauseStartedUptime = nil
+        }
+    }
+}
+
 /// Native `ScreenCaptureKit` + `AVAssetWriter` / `ImageIO` lightweight region & window recorder (`CAP-P3-04`).
 /// Zero idle overhead when inactive; zero silent Accessibility prompts (keystroke global monitoring activates strictly if `AXIsProcessTrusted()` and `showsKeystrokes` is enabled).
 @MainActor
 public final class CaptureQuickRecorderSession {
     public let hudState: CaptureRecordingHUDState
+    public var onUnexpectedStop: (@MainActor (Error) -> Void)?
     private var stream: SCStream?
     private var streamOutput: StreamOutputRelay?
     private var pipeline: CaptureQuickRecorderPipeline?
     private var targetRegion: CaptureRegion?
-    private var startUptime: Double = 0
-    private var accumulatedPausedSeconds: Double = 0
-    private var pauseStartedUptime: Double?
+    private var targetWindowID: CGWindowID?
+    private var recordingGeneration: UInt64 = 0
+    private var recordingClock = CaptureRecordingClock(startUptime: 0)
 
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
     private var globalKeyMonitor: Any?
     private var localKeyMonitor: Any?
+    private var hasStartedStream = false
+    private var inputMonitorGeneration: UInt64 = 0
     private var clockTask: Task<Void, Never>?
 
     public init(options: CaptureRecordingOptions = CaptureRecordingOptions()) {
         self.hudState = CaptureRecordingHUDState(options: options)
+        self.hudState.onInputOptionsChanged = { [weak self] in
+            self?.synchronizeInputMonitors()
+        }
     }
 
     isolated deinit {
         stopMonitorsAndClock()
-        pipeline?.abortSync()
+        let activeStream = stream
+        stream = nil
+        streamOutput = nil
+        targetRegion = nil
+        targetWindowID = nil
+        pipeline?.cancelAndDiscard()
+        pipeline = nil
+        if let activeStream {
+            Task { @MainActor in
+                try? await activeStream.stopCapture()
+            }
+        }
     }
 
     public var isActive: Bool {
@@ -870,8 +1069,16 @@ public final class CaptureQuickRecorderSession {
 
     /// Starts streaming the chosen region (or window) into MP4 or GIF cleanly.
     /// Transactional: any failure rolls back monitors, timers, temp files, and `hudState.isRecording` (`P1-14`).
-    public func start(region: CaptureRegion, windowID: CGWindowID? = nil) async throws {
-        await cancel()
+    public func start(
+        region: CaptureRegion, windowID: CGWindowID? = nil, includingOwnWindowIDs: Set<CGWindowID> = []
+    ) async throws {
+        try Task.checkCancellation()
+        let previousStream = discardRecording()
+        let generation = recordingGeneration
+        if let previousStream {
+            try? await previousStream.stopCapture()
+        }
+        try checkRecordingStartup(generation)
 
         hudState.isRecording = true
         hudState.isPaused = false
@@ -880,20 +1087,30 @@ public final class CaptureQuickRecorderSession {
         hudState.statusMessage = nil
 
         self.targetRegion = region
-        self.startUptime = ProcessInfo.processInfo.systemUptime
-        self.accumulatedPausedSeconds = 0
-        self.pauseStartedUptime = nil
+        self.recordingClock = CaptureRecordingClock(startUptime: ProcessInfo.processInfo.systemUptime)
 
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            try checkRecordingStartup(generation)
             let ownPID = ProcessInfo.processInfo.processIdentifier
-            let ownWindows = content.windows.filter { $0.owningApplication?.processID == ownPID }
+            let config = SCStreamConfiguration()
 
             let filter: SCContentFilter
-            if let windowID, let scWindow = content.windows.first(where: { $0.windowID == windowID }) {
+            if let windowID,
+               let scWindow = content.windows.first(where: {
+                   $0.windowID == windowID && !SystemScreenCaptureBroker.excludesOwnWindow(
+                       windowID: $0.windowID, ownerPID: $0.owningApplication?.processID,
+                       currentPID: ownPID, includingOwnWindowIDs: includingOwnWindowIDs
+                   )
+               }) {
                 filter = SCContentFilter(desktopIndependentWindow: scWindow)
-            } else if let display = content.displays.first(where: { $0.displayID == region.displayID }) ?? content.displays.first {
-                filter = SCContentFilter(display: display, excludingWindows: ownWindows)
+                self.targetWindowID = scWindow.windowID
+            } else if let display = content.displays.first(where: { $0.displayID == region.displayID }) {
+                self.targetWindowID = nil
+                filter = SystemScreenCaptureBroker.displayFilter(
+                    display, from: content, hideDesktopIcons: false, includingOwnWindowIDs: includingOwnWindowIDs
+                )
+                config.sourceRect = region.displayLocalSourceRect
             } else {
                 throw NSError(domain: "WeavePivot.CaptureRecording", code: 1, userInfo: [NSLocalizedDescriptionKey: "No active display found"])
             }
@@ -902,10 +1119,6 @@ public final class CaptureQuickRecorderSession {
             let evenW = max(16, (region.pixelWidth / 2) * 2)
             let evenH = max(16, (region.pixelHeight / 2) * 2)
 
-            let config = SCStreamConfiguration()
-            if windowID == nil {
-                config.sourceRect = region.displayLocalSourceRect
-            }
             config.width = evenW
             config.height = evenH
             config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(hudState.options.effectiveFPS))
@@ -920,21 +1133,30 @@ public final class CaptureQuickRecorderSession {
             let mediaPipeline = CaptureQuickRecorderPipeline(
                 options: hudState.options,
                 width: evenW,
-                height: evenH
+                height: evenH,
+                startUptime: recordingClock.startUptime
             ) { [weak self] recordedCount in
                 Task { @MainActor [weak self] in
-                    self?.hudState.capturedFrames = recordedCount
+                    guard let self, self.recordingGeneration == generation else { return }
+                    self.hudState.capturedFrames = recordedCount
                 }
             }
             try mediaPipeline.prepareMP4WriterIfNeeded()
             self.pipeline = mediaPipeline
 
-            let capturedStartUptime = self.startUptime
-            let relay = StreamOutputRelay { [weak mediaPipeline] boxedBuffer, outputType in
-                let elapsed = max(0, ProcessInfo.processInfo.systemUptime - capturedStartUptime)
-                mediaPipeline?.enqueueSampleBuffer(boxedBuffer, type: outputType, effectiveTime: elapsed)
-            }
-            let scStream = SCStream(filter: filter, configuration: config, delegate: nil)
+            let capturedClock = self.recordingClock
+            let relay = StreamOutputRelay(
+                handler: { [weak mediaPipeline] boxedBuffer, outputType in
+                    let elapsed = capturedClock.overlayElapsed(at: ProcessInfo.processInfo.systemUptime)
+                    mediaPipeline?.enqueueSampleBuffer(boxedBuffer, type: outputType, effectiveTime: elapsed)
+                },
+                onStopWithError: { [weak self] error in
+                    Task { @MainActor [weak self] in
+                        self?.handleStreamDidStopWithError(error, generation: generation)
+                    }
+                }
+            )
+            let scStream = SCStream(filter: filter, configuration: config, delegate: relay)
             let videoQueue = DispatchQueue(label: "com.weavepivot.capture.quickrecord.video", qos: .userInitiated)
             try scStream.addStreamOutput(relay, type: .screen, sampleHandlerQueue: videoQueue)
             if hudState.options.format == .mp4 && hudState.options.capturesSystemAudio {
@@ -945,68 +1167,92 @@ public final class CaptureQuickRecorderSession {
             self.streamOutput = relay
             self.stream = scStream
             try await scStream.startCapture()
-            installInputMonitors()
+            if recordingGeneration != generation {
+                // Cancellation may have tried to stop the stream before startCapture returned.
+                try? await scStream.stopCapture()
+                throw CancellationError()
+            }
+            try Task.checkCancellation()
+            hasStartedStream = true
+            synchronizeInputMonitors()
             startElapsedClockTask()
         } catch {
-            await cancel()
+            if recordingGeneration == generation {
+                await cancel()
+            }
             throw error
         }
     }
 
+    private func checkRecordingStartup(_ generation: UInt64) throws {
+        guard recordingGeneration == generation else { throw CancellationError() }
+        try Task.checkCancellation()
+    }
+
     public func togglePause() {
         guard hudState.isRecording else { return }
-        if hudState.isPaused {
-            if let pausedAt = pauseStartedUptime {
-                accumulatedPausedSeconds += max(0, ProcessInfo.processInfo.systemUptime - pausedAt)
-            }
-            pauseStartedUptime = nil
-            hudState.isPaused = false
-            pipeline?.setPaused(false)
-        } else {
-            pauseStartedUptime = ProcessInfo.processInfo.systemUptime
-            hudState.isPaused = true
-            pipeline?.setPaused(true)
-        }
+        hudState.isPaused.toggle()
+        recordingClock.setPaused(hudState.isPaused, at: ProcessInfo.processInfo.systemUptime)
+        pipeline?.setPaused(hudState.isPaused)
     }
 
     /// Stops recording and returns the finished MP4 or GIF payload ready for Desk & Quick Access.
     public func stopAndFinalize() async -> CaptureRecordingResult? {
+        recordingGeneration &+= 1
         guard hudState.isRecording else { return nil }
         hudState.isRecording = false
         stopMonitorsAndClock()
 
         let activeStream = stream
+        let activePipeline = pipeline
+        let endUptime = ProcessInfo.processInfo.systemUptime
+        let totalElapsed = recordingClock.activeElapsed(at: endUptime)
+        activePipeline?.endCapture(at: recordingClock.overlayElapsed(at: endUptime))
         stream = nil
         streamOutput = nil
+        pipeline = nil
+        targetRegion = nil
+        targetWindowID = nil
         if let activeStream {
             try? await activeStream.stopCapture()
         }
 
-        let totalElapsed = max(0.1, hudState.elapsedSeconds)
-        let activePipeline = pipeline
-        pipeline = nil
         return await activePipeline?.finish(totalElapsed: totalElapsed)
     }
 
     public func cancel() async {
+        if let activeStream = discardRecording() {
+            try? await activeStream.stopCapture()
+        }
+    }
+
+    func handleStreamDidStopWithError(_ error: Error, generation: UInt64? = nil) {
+        if let generation, recordingGeneration != generation { return }
+        guard hudState.isRecording || stream != nil || pipeline != nil else { return }
+        _ = discardRecording()
+        hudState.statusMessage = LogRedactor.redact(error.localizedDescription)
+        onUnexpectedStop?(error)
+    }
+
+    private func discardRecording() -> SCStream? {
+        recordingGeneration &+= 1
         hudState.isRecording = false
         hudState.isPaused = false
         stopMonitorsAndClock()
-        if let activeStream = stream {
-            try? await activeStream.stopCapture()
-        }
+        let activeStream = stream
         stream = nil
         streamOutput = nil
+        targetRegion = nil
+        targetWindowID = nil
         pipeline?.cancelAndDiscard()
         pipeline = nil
+        return activeStream
     }
 
     // MARK: - Private Input & Clock Helpers
 
-    private func currentEffectiveRecordingTime() -> Double {
-        let now = ProcessInfo.processInfo.systemUptime
-        let livePause = pauseStartedUptime.map { max(0, now - $0) } ?? 0
-        return max(0, now - startUptime - accumulatedPausedSeconds - livePause)
+    private func currentOverlayRecordingTime() -> Double {
+        recordingClock.overlayElapsed(at: ProcessInfo.processInfo.systemUptime)
     }
 
     private func startElapsedClockTask() {
@@ -1014,22 +1260,24 @@ public final class CaptureQuickRecorderSession {
         clockTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let self, self.hudState.isRecording else { break }
-                self.hudState.elapsedSeconds = self.currentEffectiveRecordingTime()
-                let cutoff = self.hudState.elapsedSeconds - CaptureRecordingClickRipple.lifetimeSeconds
-                self.pipeline?.pruneRipples(before: cutoff)
+                self.hudState.elapsedSeconds = self.recordingClock.activeElapsed(at: ProcessInfo.processInfo.systemUptime)
                 try? await Task.sleep(for: .milliseconds(250))
             }
         }
     }
 
-    private func installInputMonitors() {
+    private func synchronizeInputMonitors() {
+        guard hasStartedStream, hudState.isRecording else { return }
+        removeInputMonitors()
+        let generation = inputMonitorGeneration
         if hudState.options.showsClickRipples {
             let mouseMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
             globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouseMask) { [weak self] event in
                 let pt = NSEvent.mouseLocation
                 let isRight = event.type == .rightMouseDown
                 Task { @MainActor [weak self] in
-                    self?.recordMouseClick(atScreenPoint: pt, isSecondary: isRight)
+                    guard let self, self.inputMonitorGeneration == generation else { return }
+                    self.recordMouseClick(atScreenPoint: pt, isSecondary: isRight)
                 }
             }
             localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mouseMask) { [weak self] event in
@@ -1038,6 +1286,8 @@ public final class CaptureQuickRecorderSession {
                 self?.recordMouseClick(atScreenPoint: pt, isSecondary: isRight)
                 return event
             }
+        } else {
+            pipeline?.clearRipples()
         }
 
         // Strict zero-silent-prompt & Secure Event Input discipline (`P1-14`):
@@ -1052,7 +1302,8 @@ public final class CaptureQuickRecorderSession {
                         keyCode: event.keyCode
                     ) {
                         Task { @MainActor [weak self] in
-                            self?.recordKeystroke(label: label)
+                            guard let self, self.inputMonitorGeneration == generation else { return }
+                            self.recordKeystroke(label: label)
                         }
                     }
                 }
@@ -1068,12 +1319,15 @@ public final class CaptureQuickRecorderSession {
                 }
                 return event
             }
+        } else {
+            pipeline?.setLatestKeystroke(nil)
         }
     }
 
     private func recordMouseClick(atScreenPoint screenPoint: CGPoint, isSecondary: Bool) {
-        guard hudState.isRecording, !hudState.isPaused, let region = targetRegion else { return }
-        let rect = region.globalPointsRect
+        guard hudState.isRecording, !hudState.isPaused, hudState.options.showsClickRipples,
+              let region = targetRegion else { return }
+        let rect = liveTargetGlobalPointsRect(fallback: region.globalPointsRect)
         guard rect.width > 1, rect.height > 1, rect.contains(screenPoint) else { return }
         let normX = (screenPoint.x - rect.minX) / rect.width
         // AppKit screen coordinates have bottom-left Y; convert to top-left normalized Y.
@@ -1081,22 +1335,47 @@ public final class CaptureQuickRecorderSession {
         pipeline?.appendRipple(
             CaptureRecordingClickRipple(
                 normalizedPoint: CGPoint(x: normX, y: normY),
-                timestamp: currentEffectiveRecordingTime(),
+                timestamp: currentOverlayRecordingTime(),
                 isSecondary: isSecondary
             )
         )
     }
 
+    private func liveTargetGlobalPointsRect(fallback: CGRect) -> CGRect {
+        guard let windowID = targetWindowID,
+              let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]],
+              let entry = list.first,
+              let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
+              let quartzRect = CGRect(dictionaryRepresentation: boundsDict),
+              quartzRect.width > 1, quartzRect.height > 1 else {
+            return fallback
+        }
+        let primaryHeight = NSScreen.screens.first(where: {
+            abs($0.frame.origin.x) < 0.5 && abs($0.frame.origin.y) < 0.5
+        })?.frame.height ?? NSScreen.main?.frame.height ?? fallback.maxY
+        return SystemScreenCaptureBroker.appKitGlobalRect(
+            fromQuartzRect: quartzRect,
+            primaryDisplayHeight: primaryHeight
+        )
+    }
+
     private func recordKeystroke(label: String) {
-        guard hudState.isRecording, !hudState.isPaused, !IsSecureEventInputEnabled() else { return }
+        guard hudState.isRecording, !hudState.isPaused, hudState.options.showsKeystrokes,
+              !IsSecureEventInputEnabled() else { return }
         pipeline?.setLatestKeystroke(
-            CaptureRecordingKeystrokeBadge(label: label, timestamp: currentEffectiveRecordingTime())
+            CaptureRecordingKeystrokeBadge(label: label, timestamp: currentOverlayRecordingTime())
         )
     }
 
     private func stopMonitorsAndClock() {
         clockTask?.cancel()
         clockTask = nil
+        hasStartedStream = false
+        removeInputMonitors()
+    }
+
+    private func removeInputMonitors() {
+        inputMonitorGeneration &+= 1
         if let m = globalMouseMonitor { NSEvent.removeMonitor(m); globalMouseMonitor = nil }
         if let m = localMouseMonitor { NSEvent.removeMonitor(m); localMouseMonitor = nil }
         if let m = globalKeyMonitor { NSEvent.removeMonitor(m); globalKeyMonitor = nil }
@@ -1104,20 +1383,34 @@ public final class CaptureQuickRecorderSession {
     }
 }
 
-private struct SendableSampleBufferBox: @unchecked Sendable {
+struct SendableSampleBufferBox: @unchecked Sendable {
     let buffer: CMSampleBuffer
 }
 
-private final class StreamOutputRelay: NSObject, SCStreamOutput, @unchecked Sendable {
+private final class StreamOutputRelay: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let handler: @Sendable (SendableSampleBufferBox, SCStreamOutputType) -> Void
+    private let onStopWithError: @Sendable (Error) -> Void
 
-    init(handler: @escaping @Sendable (SendableSampleBufferBox, SCStreamOutputType) -> Void) {
+    init(
+        handler: @escaping @Sendable (SendableSampleBufferBox, SCStreamOutputType) -> Void,
+        onStopWithError: @escaping @Sendable (Error) -> Void
+    ) {
         self.handler = handler
+        self.onStopWithError = onStopWithError
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         handler(SendableSampleBufferBox(buffer: sampleBuffer), type)
     }
+
+    func stream(_ stream: SCStream, didStopWithError error: any Error) {
+        onStopWithError(error)
+    }
+}
+
+@MainActor
+private final class CaptureRecordingHUDFirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 /// Floating Liquid Celadon pill HUD displayed at screen bottom-center while Quick Recording is active (`CAP-P3-04`).
@@ -1149,7 +1442,7 @@ public final class CaptureRecordingHUDPanel: NSPanel {
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
 
-        contentView = NSHostingView(
+        contentView = CaptureRecordingHUDFirstMouseHostingView(
             rootView: CaptureRecordingHUDView(
                 state: state,
                 localize: localize,
@@ -1180,6 +1473,7 @@ private struct CaptureRecordingHUDView: View {
                 .foregroundStyle(JadePalette.ink)
 
             JadeTagPill(title: state.options.format.displayLabel, material: .imperialEmerald, emphasis: .soft)
+                .fixedSize(horizontal: true, vertical: false)
 
             Spacer(minLength: 4)
 

@@ -281,11 +281,11 @@ public struct CaptureVisualSnapEngine: Sendable {
         return CaptureVisualSnapEngine(
             edgeMapsByDisplayID: maps,
             windowHints: snapshot.windowHints,
-            excludedBundleID: Bundle.main.bundleIdentifier
+            excludedBundleID: snapshot.includesOwnWindows ? nil : Bundle.main.bundleIdentifier
         )
     }
 
-    /// Finds the topmost non-self window containing `globalPoint`.
+    /// Finds the topmost eligible window containing `globalPoint`.
     public func hoveredWindow(at globalPoint: CGPoint) -> CaptureWindowHint? {
         for hint in windowHints {
             if let excludedBundleID, hint.ownerBundleID == excludedBundleID {
