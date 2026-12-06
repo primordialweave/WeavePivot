@@ -196,6 +196,10 @@ private struct LocalShortcutListener: NSViewRepresentable {
             monitor = nil
             NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
         }
+
+        isolated deinit {
+            stop()
+        }
     }
 }
 #endif

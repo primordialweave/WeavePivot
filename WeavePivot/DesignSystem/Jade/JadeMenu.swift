@@ -699,6 +699,10 @@ final class JadeMenuPresenter {
 
     private init() {}
 
+    isolated deinit {
+        removeMonitors()
+    }
+
     func isShowing(token: UUID) -> Bool {
         isVisible && activeToken == token
     }
@@ -1226,6 +1230,13 @@ final class JadeContextMenuRegistry {
     private var monitor: Any?
 
     private init() {}
+
+    isolated deinit {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
 
     func enter(
         token: UUID,

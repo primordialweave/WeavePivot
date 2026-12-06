@@ -3590,9 +3590,9 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
             ("JUI-06", #"\.help\s*\("#),
             ("JUI-09", #"\bJadeDivider\s*\([^)]*\.hairline"#),
             ("JUI-10", #"\b(?:TextField|TextEditor)\s*\("#),
-            ("JUI-12", #"27[Ee]684"#),
             ("JUI-13", #"\.glassEffect\s*\("#)
         ].map { ($0.0, try NSRegularExpression(pattern: $0.1)) }
+        let neonGreenRegex = try NSRegularExpression(pattern: #"27[Ee]684"#)
 
         let imageSystemRegex = try NSRegularExpression(pattern: #"\bImage\s*\(\s*systemName\s*:"#)
         let labelCallRegex = try NSRegularExpression(pattern: #"\bLabel\s*\("#)
@@ -3668,24 +3668,35 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
                 let strippedSource = stripComments(source)
                 let codeLines = strippedSource.components(separatedBy: "\n")
                 let callText = blankStringLiterals(strippedSource)
+                let callLines = callText.components(separatedBy: "\n")
 
                 auditJUI07(relPath: relPath, rawLines: rawLines, callText: callText)
 
                 for (idx, line) in codeLines.enumerated() {
-                    let nsLine = line as NSString
+                    let callLine = idx < callLines.count ? callLines[idx] : line
+                    let nsCodeLine = line as NSString
+                    let codeRange = NSRange(location: 0, length: nsCodeLine.length)
+                    if nsCodeLine.length > 0,
+                       allowlist["JUI-12"]?.contains(relPath) != true,
+                       neonGreenRegex.firstMatch(in: line, range: codeRange) != nil {
+                        violations.append("[JUI-12] \(relPath):\(idx + 1) \(line.trimmingCharacters(in: .whitespaces))")
+                    }
+
+                    let nsLine = callLine as NSString
                     let fullRange = NSRange(location: 0, length: nsLine.length)
                     if nsLine.length == 0 { continue }
 
                     for (ruleID, regex) in simpleRules {
                         if allowlist[ruleID]?.contains(relPath) == true { continue }
-                        if regex.firstMatch(in: line, range: fullRange) != nil {
-                            violations.append("[\(ruleID)] \(relPath):\(idx + 1) \(line.trimmingCharacters(in: .whitespaces))")
+                        if regex.firstMatch(in: callLine, range: fullRange) != nil {
+                            let rawSnippet = idx < rawLines.count ? rawLines[idx].trimmingCharacters(in: .whitespaces) : callLine.trimmingCharacters(in: .whitespaces)
+                            violations.append("[\(ruleID)] \(relPath):\(idx + 1) \(rawSnippet)")
                         }
                     }
 
-                    if toggleRegex.firstMatch(in: line, range: fullRange) != nil {
-                        let endIdx = min(codeLines.count, idx + 16)
-                        let window = codeLines[idx..<endIdx].joined(separator: "\n")
+                    if toggleRegex.firstMatch(in: callLine, range: fullRange) != nil {
+                        let endIdx = min(callLines.count, idx + 16)
+                        let window = callLines[idx..<endIdx].joined(separator: "\n")
                         let winRange = NSRange(location: 0, length: (window as NSString).length)
                         if rawSwitchRegex.firstMatch(in: window, range: winRange) != nil
                             || jadeToggleRegex.firstMatch(in: window, range: winRange) == nil {
@@ -3693,9 +3704,9 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
                         }
                     }
 
-                    if let match = shellRadiusRegex.firstMatch(in: line, range: fullRange),
-                       let numRange = Range(match.range(at: 1), in: line),
-                       let radius = Double(line[numRange]),
+                    if let match = shellRadiusRegex.firstMatch(in: callLine, range: fullRange),
+                       let numRange = Range(match.range(at: 1), in: callLine),
+                       let radius = Double(callLine[numRange]),
                        !(20.0...22.0).contains(radius) {
                         violations.append("[JUI-14] \(relPath):\(idx + 1) .shell radius \(radius) outside 20–22 pt")
                     }
@@ -3719,11 +3730,11 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
                 }
 
                 if allowlist["JUI-15"]?.contains(relPath) != true {
-                    let nsCode = strippedSource as NSString
-                    let fullCodeRange = NSRange(location: 0, length: nsCode.length)
-                    for m in jui15SwitchRegex.matches(in: strippedSource, range: fullCodeRange) {
+                    let nsCall = callText as NSString
+                    let fullCallRange = NSRange(location: 0, length: nsCall.length)
+                    for m in jui15SwitchRegex.matches(in: callText, range: fullCallRange) {
                         let bodyRange = m.range(at: 1)
-                        let body = nsCode.substring(with: bodyRange)
+                        let body = nsCall.substring(with: bodyRange)
                         let nsBody = body as NSString
                         var seenIcons: [String: String] = [:]
                         for cm in jui15CaseRegex.matches(in: body, range: NSRange(location: 0, length: nsBody.length)) {
@@ -3731,23 +3742,23 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
                             let iconName = nsBody.substring(with: cm.range(at: 2))
                             if let prev = seenIcons[iconName] {
                                 let absPos = bodyRange.location + cm.range.location
-                                let lineNo = nsCode.substring(to: absPos).components(separatedBy: "\n").count
+                                let lineNo = nsCall.substring(to: absPos).components(separatedBy: "\n").count
                                 violations.append("[JUI-15] \(relPath):\(lineNo) Duplicate icon '\(iconName)' reused by '\(caseLabel)' and '\(prev)'")
                             } else {
                                 seenIcons[iconName] = caseLabel
                             }
                         }
                     }
-                    for m in jui15TupleArrayRegex.matches(in: strippedSource, range: fullCodeRange) {
+                    for m in jui15TupleArrayRegex.matches(in: callText, range: fullCallRange) {
                         let arrRange = m.range(at: 1)
-                        let arrBody = nsCode.substring(with: arrRange)
+                        let arrBody = nsCall.substring(with: arrRange)
                         let nsArr = arrBody as NSString
                         var seenArr: Set<String> = []
                         for tm in jui15TupleEntryRegex.matches(in: arrBody, range: NSRange(location: 0, length: nsArr.length)) {
                             let iconName = nsArr.substring(with: tm.range(at: 1))
                             if !seenArr.insert(iconName).inserted {
                                 let absPos = arrRange.location + tm.range.location
-                                let lineNo = nsCode.substring(to: absPos).components(separatedBy: "\n").count
+                                let lineNo = nsCall.substring(to: absPos).components(separatedBy: "\n").count
                                 violations.append("[JUI-15] \(relPath):\(lineNo) Duplicate toolbar icon '\(iconName)'")
                             }
                         }

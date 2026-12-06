@@ -428,28 +428,208 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         XCTAssertEqual(settingsAfter.map(\.pluginID), ["com.example.ext"])
     }
 
-    /// Enforces `SWIFT_BACKEND_STANDARD.md` (`BKD-01..07`), `MOTION_STANDARD.md` (`MOT-01..05`),
-    /// and `TESTING_AND_L10N_STANDARD.md` (`TST-01..02`, `L10N-01..03`) on every test run.
+    /// Enforces all 40 active engineering rules (`JUI-01..15` parity + `BKD-01..12`, `MOT-01..05`,
+    /// `TST-01..02`, `L10N-01..03`, `PRJ-01..02`, `SEC-01`) on every test run.
     func testRepositoryCompliesWithBackendMotionTestingAndL10nStandards() throws {
+        let activeRuleIDs: Set<String> = [
+            "JUI-01", "JUI-02", "JUI-03", "JUI-04", "JUI-05",
+            "JUI-06", "JUI-07", "JUI-08", "JUI-09", "JUI-10",
+            "JUI-11", "JUI-12", "JUI-13", "JUI-14", "JUI-15",
+            "BKD-01", "BKD-02", "BKD-03", "BKD-04", "BKD-05",
+            "BKD-06", "BKD-07", "BKD-08", "BKD-09", "BKD-10",
+            "BKD-11", "BKD-12",
+            "MOT-01", "MOT-02", "MOT-03", "MOT-04", "MOT-05",
+            "TST-01", "TST-02",
+            "L10N-01", "L10N-02", "L10N-03",
+            "PRJ-01", "PRJ-02",
+            "SEC-01"
+        ]
+        XCTAssertEqual(activeRuleIDs.count, 40)
+
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
 
-        func stripLineComment(_ line: String) -> String {
-            var inString = false
-            var escaped = false
-            let chars = Array(line)
-            for idx in chars.indices {
-                let ch = chars[idx]
-                if escaped { escaped = false; continue }
-                if ch == "\\" && inString { escaped = true; continue }
-                if ch == "\"" { inString.toggle(); continue }
-                if !inString && ch == "/" && idx + 1 < chars.count && chars[idx + 1] == "/" {
-                    return String(chars[..<idx])
+        struct StringFrame {
+            let isTriple: Bool
+            let rawHashes: Int
+            var interpParenDepth: Int
+        }
+
+        func lexSwift(_ source: String, blankStrings: Bool) -> String {
+            let normalized = source.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            let chars = Array(normalized)
+            let n = chars.count
+            var out: [Character] = []
+            out.reserveCapacity(n)
+            var i = 0
+            var blockDepth = 0
+            var frames: [StringFrame] = []
+
+            func matchesHashes(from start: Int, count: Int) -> Bool {
+                guard start + count <= n else { return false }
+                for offset in 0..<count where chars[start + offset] != "#" {
+                    return false
+                }
+                return true
+            }
+
+            func isTripleQuote(at pos: Int) -> Bool {
+                pos + 2 < n && chars[pos] == "\"" && chars[pos + 1] == "\"" && chars[pos + 2] == "\""
+            }
+
+            while i < n {
+                let ch = chars[i]
+                let nxt: Character? = (i + 1 < n) ? chars[i + 1] : nil
+
+                if blockDepth > 0 {
+                    if ch == "/" && nxt == "*" {
+                        blockDepth += 1; out.append(" "); out.append(" "); i += 2
+                    } else if ch == "*" && nxt == "/" {
+                        blockDepth -= 1; out.append(" "); out.append(" "); i += 2
+                    } else {
+                        out.append(ch == "\n" ? "\n" : " "); i += 1
+                    }
+                    continue
+                }
+
+                if let top = frames.last, top.interpParenDepth == 0 {
+                    let h = top.rawHashes
+                    if ch == "\\" && matchesHashes(from: i + 1, count: h) {
+                        let afterHashes = i + 1 + h
+                        if afterHashes < n && chars[afterHashes] == "(" {
+                            frames[frames.count - 1].interpParenDepth = 1
+                            if blankStrings {
+                                for _ in 0..<(1 + h) { out.append(" ") }
+                                out.append("(")
+                            } else {
+                                out.append(contentsOf: chars[i...afterHashes])
+                            }
+                            i = afterHashes + 1
+                            continue
+                        }
+                        if afterHashes < n {
+                            let escCh = chars[afterHashes]
+                            if blankStrings {
+                                for _ in 0..<(1 + h) { out.append(" ") }
+                                out.append(escCh == "\n" ? "\n" : " ")
+                            } else {
+                                out.append(contentsOf: chars[i...afterHashes])
+                            }
+                            i = afterHashes + 1
+                            continue
+                        }
+                    }
+
+                    if top.isTriple {
+                        if isTripleQuote(at: i) && matchesHashes(from: i + 3, count: h) {
+                            frames.removeLast()
+                            out.append("\""); out.append("\""); out.append("\"")
+                            for _ in 0..<h { out.append(blankStrings ? " " : "#") }
+                            i += 3 + h
+                            continue
+                        }
+                    } else {
+                        if ch == "\"" && matchesHashes(from: i + 1, count: h) {
+                            frames.removeLast()
+                            out.append("\"")
+                            for _ in 0..<h { out.append(blankStrings ? " " : "#") }
+                            i += 1 + h
+                            continue
+                        }
+                        if ch == "\n" {
+                            frames.removeLast()
+                            out.append("\n")
+                            i += 1
+                            continue
+                        }
+                    }
+
+                    out.append(blankStrings ? (ch == "\n" ? "\n" : " ") : ch)
+                    i += 1
+                    continue
+                }
+
+                if ch == "/" && nxt == "/" {
+                    while i < n && chars[i] != "\n" { out.append(" "); i += 1 }
+                    continue
+                }
+                if ch == "/" && nxt == "*" {
+                    blockDepth = 1; out.append(" "); out.append(" "); i += 2; continue
+                }
+
+                if let top = frames.last, top.interpParenDepth > 0 {
+                    if ch == "(" {
+                        frames[frames.count - 1].interpParenDepth += 1
+                        out.append(ch); i += 1; continue
+                    }
+                    if ch == ")" {
+                        frames[frames.count - 1].interpParenDepth -= 1
+                        out.append(ch); i += 1; continue
+                    }
+                }
+
+                if ch == "#" || ch == "\"" {
+                    var k = 0
+                    while i + k < n && chars[i + k] == "#" { k += 1 }
+                    if isTripleQuote(at: i + k) {
+                        frames.append(StringFrame(isTriple: true, rawHashes: k, interpParenDepth: 0))
+                        for _ in 0..<k { out.append(blankStrings ? " " : "#") }
+                        out.append("\""); out.append("\""); out.append("\"")
+                        i += k + 3
+                        continue
+                    }
+                    if i + k < n && chars[i + k] == "\"" {
+                        frames.append(StringFrame(isTriple: false, rawHashes: k, interpParenDepth: 0))
+                        for _ in 0..<k { out.append(blankStrings ? " " : "#") }
+                        out.append("\"")
+                        i += k + 1
+                        continue
+                    }
+                }
+
+                out.append(ch)
+                i += 1
+            }
+
+            return String(out)
+        }
+
+        func lexLines(_ source: String) -> (raw: [String], code: [String], call: [String]) {
+            let normalized = source.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            let raw = normalized.components(separatedBy: "\n")
+            let noComments = lexSwift(normalized, blankStrings: false)
+            let blanked = lexSwift(noComments, blankStrings: true)
+            return (raw, noComments.components(separatedBy: "\n"), blanked.components(separatedBy: "\n"))
+        }
+
+        func stripGenericsAndWhere(_ header: String) -> String {
+            var out = ""
+            var angleDepth = 0
+            for ch in header {
+                if ch == "<" {
+                    angleDepth += 1
+                } else if ch == ">" {
+                    if angleDepth > 0 { angleDepth -= 1 }
+                } else if angleDepth == 0 {
+                    out.append(ch)
                 }
             }
-            return line
+            if let range = out.range(of: #"\bwhere\b.*$"#, options: .regularExpression) {
+                out.removeSubrange(range)
+            }
+            return out
+        }
+
+        func headerConformsToView(_ header: String) -> Bool {
+            let cleaned = stripGenericsAndWhere(header)
+            guard let colonIdx = cleaned.firstIndex(of: ":") else { return false }
+            let inheritance = cleaned[cleaned.index(after: colonIdx)...]
+            return inheritance
+                .split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .contains { $0 == "View" || $0 == "SwiftUI.View" }
         }
 
         let uiImportRegex = try NSRegularExpression(pattern: #"^\s*import\s+(SwiftUI|AppKit|Cocoa|WebKit)\b"#)
@@ -457,6 +637,9 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         let privateRegex = try NSRegularExpression(pattern: #"\b(dlopen|dlsym|NSClassFromString|libproc)\b"#)
         let smappRegex = try NSRegularExpression(pattern: #"\bSMAppService\b"#)
         let rawPrintRegex = try NSRegularExpression(pattern: #"(?<!\w)(?:print|debugPrint|NSLog)\s*\("#)
+        let bareNSAppRegex = try NSRegularExpression(pattern: #"\bNSApp\s*!?\s*\."#)
+        let crlfContainsRegex = try NSRegularExpression(pattern: #"\.contains\s*\(\s*(?:"(?:\\r|\\n)"|Character\s*\(\s*"(?:\\r|\\n)"\s*\))\s*\)"#)
+        let scalarOrUTF8SuffixRegex = try NSRegularExpression(pattern: #"\.(?:unicodeScalars|utf8)\s*$"#)
         let asyncCanvasRegex = try NSRegularExpression(pattern: #"rendersAsynchronously\s*:\s*true"#)
         let timelineRegex = try NSRegularExpression(pattern: #"\bTimelineView\s*\("#)
         let timerRegex = try NSRegularExpression(pattern: #"\bTimer\.(?:scheduledTimer|publish)\b"#)
@@ -466,21 +649,94 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         )
         let hardcodedZhTextRegex = try NSRegularExpression(pattern: #"\bText\s*\(\s*"([^"]*[\u4e00-\u9fff][^"]*)"\s*\)"#)
         let generalPBRegex = try NSRegularExpression(pattern: #"\bNSPasteboard\.general\b"#)
+        let winInitRegex = try NSRegularExpression(
+            pattern: #"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*(?:NSWindow|NSPanel)\??\s*)?=\s*(NSWindow|NSPanel)\s*\("#
+        )
+        let releasedFalseRegex = try NSRegularExpression(pattern: #"\b([A-Za-z_][A-Za-z0-9_]*)\.isReleasedWhenClosed\s*=\s*false\b"#)
         let winCloseRegex = try NSRegularExpression(pattern: #"\b([A-Za-z_][A-Za-z0-9_]*)\.close\s*\(\s*\)"#)
-        let typeDeclRegex = try NSRegularExpression(
-            pattern: #"^\s*(?:public|internal)?\s*(?:final\s+)?(?:class|struct|enum|actor|protocol)\s+([A-Z][A-Za-z0-9_]+)\b"#,
-            options: [.anchorsMatchLines]
+        let deferOpenRegex = try NSRegularExpression(pattern: #"\bdefer\s*\{"#)
+        let topLevelTypeDeclRegex = try NSRegularExpression(
+            pattern: #"^\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*(?:(?:public|internal|package|open|final|nonisolated|indirect|distributed)\s+)*(?:class|struct|enum|actor|protocol|typealias)\s+([A-Z][A-Za-z0-9_]+)\b"#
+        )
+        let typeHeaderRegex = try NSRegularExpression(
+            pattern: #"^\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*(?:(?:public|internal|package|open|private|fileprivate|final|nonisolated|indirect|distributed)\s+)*(class|struct|enum|actor|extension)\s+(?!(?:var|let|func|subscript|override|final|static)\b)([A-Za-z_][A-Za-z0-9_.]*)"#
+        )
+        let focusStateRegex = try NSRegularExpression(pattern: #"@FocusState\b"#)
+        let deinitRegex = try NSRegularExpression(pattern: #"^\s*(?:isolated\s+|nonisolated\s+)?deinit\b"#)
+        let monitorRegex = try NSRegularExpression(pattern: #"\b(?:addGlobalMonitorForEvents|addLocalMonitorForEvents)\b"#)
+        let dispatchSourceRegex = try NSRegularExpression(
+            pattern: #"\bDispatchSource(?:FileSystemObject|Read|Write|Timer|Signal|Process|MemoryPressure|MachSend|MachReceive|UserDataAdd|UserDataOr|UserDataReplace|Protocol)?\b"#
+        )
+        let fdPropRegex = try NSRegularExpression(
+            pattern: #"^\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*(?:(?:public|internal|package|open|private|fileprivate|nonisolated)\s+)*(?:let|var)\s+(fd|[A-Za-z_][A-Za-z0-9_]*(?:FD|Fd|FileDescriptor))\s*:\s*(?:Int32|CInt|FileDescriptor)\??\s*(?:=[^=]|$)"#
+        )
+        let fdAssignRegex = try NSRegularExpression(
+            pattern: #"^\s*(?:self\.)?(fd|[A-Za-z_][A-Za-z0-9_]*(?:FD|Fd|FileDescriptor))\s*=\s*(?:Darwin\.)?(?:open|openat|kqueue|socket|pipe)\s*\("#
         )
         let l10nKeyRegex = try NSRegularExpression(
             pattern: #"\b(?:controller\.text|host\.text|localize|text)\s*\(\s*"([a-zA-Z0-9_.-]+)"\s*\)"#
         )
+        let flowImportRegex = try NSRegularExpression(pattern: #"^\s*import\s+WeaveFlowEngine\b"#)
 
         let frozenCouplings: Set<String> = []
+        let networkAllowlist: Set<String> = ["WeavePivot/WeaveKernel/Network/PluginNetworkBroker.swift"]
+        let smappAllowlist: Set<String> = ["WeavePivot/App/ShellWindowController.swift"]
         let printAllowlist: Set<String> = ["WeavePivot/App/ShellSmokeHarness.swift"]
+        let appCompositionRootAllowlist: Set<String> = [
+            "WeavePivot/App/ApplicationController.swift",
+            "WeavePivot/App/ApplicationController+PluginEcosystem.swift",
+            "WeavePivot/App/ApplicationController+PluginWiring.swift",
+            "WeavePivot/App/ApplicationController+FlowAndStageSync.swift",
+            "WeavePivot/App/ApplicationController+SettingsAndPermissions.swift",
+            "WeavePivot/App/PluginServiceBrokers.swift",
+            "WeavePivot/App/ShellViews.swift",
+            "WeavePivot/App/ShellSmokeHarness.swift"
+        ]
         let languageNames: Set<String> = ["简体中文"]
+        let safeFixtureUsers: Set<String> = [
+            "alice", "bob", "charlie", "example", "fixture", "mock",
+            "placeholder", "redacted", "sample", "shared", "test", "tester", "user"
+        ]
 
         var violations: [String] = []
         let fm = FileManager.default
+
+        func swiftFiles(under relDir: String) -> [URL] {
+            let dirURL = repoRoot.appendingPathComponent(relDir, isDirectory: true)
+            guard let enumerator = fm.enumerator(at: dirURL, includingPropertiesForKeys: nil) else { return [] }
+            var urls: [URL] = []
+            for case let url as URL in enumerator where url.pathExtension == "swift" {
+                urls.append(url)
+            }
+            return urls.sorted { $0.path < $1.path }
+        }
+
+        func collectTopLevelTypes(in files: [URL]) -> [String: String] {
+            var symbols: [String: String] = [:]
+            for fileURL in files {
+                let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+                guard let source = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
+                let (_, _, callLines) = lexLines(source)
+                var depth = 0
+                for line in callLines {
+                    if depth == 0 {
+                        let nsLine = line as NSString
+                        if let m = topLevelTypeDeclRegex.firstMatch(in: line, range: NSRange(location: 0, length: nsLine.length)),
+                           let r = Range(m.range(at: 1), in: line) {
+                            let sym = String(line[r])
+                            if symbols[sym] == nil {
+                                symbols[sym] = relPath
+                            }
+                        }
+                    }
+                    for ch in line {
+                        if ch == "{" { depth += 1 }
+                        else if ch == "}" { depth = max(0, depth - 1) }
+                    }
+                }
+            }
+            return symbols
+        }
 
         // 1. Load Localizable.xcstrings and enforce L10N-01
         let xcURL = repoRoot.appendingPathComponent("WeavePivot/Resources/Localizable.xcstrings")
@@ -491,134 +747,345 @@ final class PluginContractsAndSettingsTests: XCTestCase {
 
         for (key, entry) in xcStrings {
             let locs = entry["localizations"] as? [String: [String: Any]]
-            let zh = ((locs?["zh-Hans"]?["stringUnit"] as? [String: Any])?["value"] as? String) ?? ""
-            let en = ((locs?["en"]?["stringUnit"] as? [String: Any])?["value"] as? String) ?? ""
+            let zh = (((locs?["zh-Hans"]?["stringUnit"] as? [String: Any])?["value"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let en = (((locs?["en"]?["stringUnit"] as? [String: Any])?["value"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             if zh.isEmpty || en.isEmpty {
                 violations.append("[L10N-01] Localizable.xcstrings missing translation for '\(key)'")
             }
         }
 
-        // 2. Scan production Swift files (BKD-01,02,04..07, MOT-01..05, L10N-02,03)
-        let prodRoot = repoRoot.appendingPathComponent("WeavePivot", isDirectory: true)
-        var prodFilesChecked = 0
-        if let prodEnum = fm.enumerator(at: prodRoot, includingPropertiesForKeys: nil) {
-            for case let fileURL as URL in prodEnum where fileURL.pathExtension == "swift" {
-                prodFilesChecked += 1
-                let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
-                let source = try String(contentsOf: fileURL, encoding: .utf8)
-                let codeLines = source.components(separatedBy: .newlines).map(stripLineComment)
+        // 2. Scan production Swift files (BKD-01,02,04..07,09..12, MOT-01..05, L10N-02,03)
+        let prodFiles = swiftFiles(under: "WeavePivot")
+        XCTAssertGreaterThan(prodFiles.count, 80)
 
-                let isPluginKit = relPath.hasPrefix("WeavePivot/WeavePluginKit/")
-                let isNonUIKernel = relPath.hasPrefix("WeavePivot/WeaveKernel/") && !relPath.contains("/StageHosts/")
-                let isBusinessLayer = relPath.hasPrefix("WeavePivot/App/")
-                    || relPath.hasPrefix("WeavePivot/Plugins/")
-                    || relPath.hasPrefix("WeavePivot/WeaveKernel/")
-                    || relPath.hasPrefix("WeavePivot/WeaveMediaUI/")
-                let isAppOrPlugin = relPath.hasPrefix("WeavePivot/App/")
-                    || relPath.hasPrefix("WeavePivot/Plugins/")
-                    || relPath.hasPrefix("WeavePivot/WeaveMediaUI/")
+        struct PrimaryResourceInfo {
+            let kind: String
+            let file: String
+            let line: Int
+            var hasDeinit: Bool
+            var resources: [(file: String, line: Int, kind: String)]
+        }
+        var primaryResourceTypes: [String: PrimaryResourceInfo] = [:]
+        var simpleToQualNames: [String: [String]] = [:]
+        var extResourceUses: [(target: String, file: String, line: Int, kind: String)] = []
 
-                for (idx, line) in codeLines.enumerated() {
-                    let nsLine = line as NSString
-                    let fullRange = NSRange(location: 0, length: nsLine.length)
-                    if nsLine.length == 0 { continue }
+        for fileURL in prodFiles {
+            let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+            let source = try String(contentsOf: fileURL, encoding: .utf8)
+            let (_, codeLines, callLines) = lexLines(source)
 
-                    if isPluginKit && uiImportRegex.firstMatch(in: line, range: fullRange) != nil {
-                        violations.append("[BKD-01] \(relPath):\(idx + 1) UI/AppKit import in WeavePluginKit")
-                    }
-                    if isNonUIKernel && uiImportRegex.firstMatch(in: line, range: fullRange) != nil {
-                        violations.append("[BKD-02] \(relPath):\(idx + 1) UI/AppKit import in non-UI WeaveKernel")
-                    }
-                    let networkAllowlist: Set<String> = ["WeavePivot/WeaveKernel/Network/PluginNetworkBroker.swift"]
-                    if !networkAllowlist.contains(relPath) && networkRegex.firstMatch(in: line, range: fullRange) != nil {
-                        violations.append("[BKD-04] \(relPath):\(idx + 1) Unapproved networking API")
-                    }
-                    if privateRegex.firstMatch(in: line, range: fullRange) != nil {
-                        violations.append("[BKD-05] \(relPath):\(idx + 1) Private/dynamic API probe")
-                    }
-                    let smappAllowlist: Set<String> = ["WeavePivot/App/ShellWindowController.swift"]
-                    if !smappAllowlist.contains(relPath) && smappRegex.firstMatch(in: line, range: fullRange) != nil {
-                        violations.append("[BKD-06] \(relPath):\(idx + 1) Unapproved SMAppService")
-                    }
-                    if !printAllowlist.contains(relPath) && rawPrintRegex.firstMatch(in: line, range: fullRange) != nil {
-                        violations.append("[BKD-07] \(relPath):\(idx + 1) Raw print/NSLog in production code")
-                    }
-                    if asyncCanvasRegex.firstMatch(in: line, range: fullRange) != nil {
-                        violations.append("[MOT-01] \(relPath):\(idx + 1) Canvas(rendersAsynchronously: true) forbidden")
-                    }
-                    if timelineRegex.firstMatch(in: line, range: fullRange) != nil {
-                        violations.append("[MOT-02] \(relPath):\(idx + 1) TimelineView forbidden")
-                    }
-                    if timerRegex.firstMatch(in: line, range: fullRange) != nil {
-                        violations.append("[MOT-03] \(relPath):\(idx + 1) Timer.scheduledTimer/publish forbidden")
-                    }
-                    if isBusinessLayer && repeatForeverRegex.firstMatch(in: line, range: fullRange) != nil {
-                        violations.append("[MOT-04] \(relPath):\(idx + 1) .repeatForever forbidden in business layer")
-                    }
-                    if isAppOrPlugin && rawAnimRegex.firstMatch(in: line, range: fullRange) != nil {
-                        let start = max(0, idx - 4)
-                        let window = codeLines[start...idx].joined(separator: "\n")
-                        if !window.contains("reduceMotion") && !line.contains("JadeMotion.resolve") {
-                            violations.append("[MOT-05] \(relPath):\(idx + 1) Unguarded raw SwiftUI animation")
+            let isPluginKit = relPath.hasPrefix("WeavePivot/WeavePluginKit/")
+            let isNonUIKernel = relPath.hasPrefix("WeavePivot/WeaveKernel/") && !relPath.contains("/StageHosts/")
+            let isBusinessLayer = relPath.hasPrefix("WeavePivot/App/")
+                || relPath.hasPrefix("WeavePivot/Plugins/")
+                || relPath.hasPrefix("WeavePivot/WeaveKernel/")
+                || relPath.hasPrefix("WeavePivot/WeaveMediaUI/")
+            let isAppOrPlugin = relPath.hasPrefix("WeavePivot/App/")
+                || relPath.hasPrefix("WeavePivot/Plugins/")
+                || relPath.hasPrefix("WeavePivot/WeaveMediaUI/")
+
+            // Collect same-file extension `: View` conformances for BKD-09
+            var viewExtensions: Set<String> = []
+            var extHeaderBuf: [String] = []
+            var collectingExtHeader = false
+            for callLine in callLines {
+                let nsLine = callLine as NSString
+                if !collectingExtHeader {
+                    if let m = typeHeaderRegex.firstMatch(in: callLine, range: NSRange(location: 0, length: nsLine.length)),
+                       let kRange = Range(m.range(at: 1), in: callLine),
+                       let nRange = Range(m.range(at: 2), in: callLine),
+                       callLine[kRange] == "extension" {
+                        let name = String(callLine[nRange]).split(separator: ".").last.map(String.init) ?? ""
+                        if let braceIdx = callLine.firstIndex(of: "{") {
+                            if headerConformsToView(String(callLine[..<braceIdx])) {
+                                viewExtensions.insert(name)
+                            }
+                        } else {
+                            extHeaderBuf = [callLine]
+                            collectingExtHeader = true
                         }
                     }
-                    if isAppOrPlugin {
-                        for match in hardcodedZhTextRegex.matches(in: line, range: fullRange) {
-                            if let r = Range(match.range(at: 1), in: line), !languageNames.contains(String(line[r])) {
-                                violations.append("[L10N-03] \(relPath):\(idx + 1) Hardcoded Chinese Text literal")
+                } else {
+                    extHeaderBuf.append(callLine)
+                    if let braceIdx = callLine.firstIndex(of: "{") {
+                        let firstLine = extHeaderBuf[0]
+                        let full = (extHeaderBuf.dropLast() + [String(callLine[..<braceIdx])]).joined(separator: "\n")
+                        if let m = typeHeaderRegex.firstMatch(in: firstLine, range: NSRange(location: 0, length: (firstLine as NSString).length)),
+                           let nRange = Range(m.range(at: 2), in: firstLine),
+                           headerConformsToView(full) {
+                            viewExtensions.insert(String(firstLine[nRange]).split(separator: ".").last.map(String.init) ?? "")
+                        }
+                        extHeaderBuf = []
+                        collectingExtHeader = false
+                    }
+                }
+            }
+
+            var focusDepth = 0
+            var focusStack: [(depth: Int, kind: String, name: String, isView: Bool)] = []
+            var pendingFocusHdr: (kind: String, name: String, lines: [String])?
+
+            var resDepth = 0
+            var resStack: [(depth: Int, kind: String, qual: String, simple: String, startLine: Int, hasDeinit: Bool, resources: [(String, Int, String)])] = []
+            var pendingResHdr: (kind: String, qual: String, simple: String, startLine: Int)?
+
+            for (idx, callLine) in callLines.enumerated() {
+                let lineNo = idx + 1
+                let codeLine = idx < codeLines.count ? codeLines[idx] : callLine
+                let nsCall = callLine as NSString
+                let callRange = NSRange(location: 0, length: nsCall.length)
+                let nsCode = codeLine as NSString
+                let codeRange = NSRange(location: 0, length: nsCode.length)
+
+                // BKD-11 check (strings preserved in codeLine, verified against callLine)
+                if nsCode.length > 0 {
+                    for cm in crlfContainsRegex.matches(in: codeLine, range: codeRange) {
+                        let start = cm.range.location
+                        if start < nsCall.length, nsCall.character(at: start) == 0x2E {
+                            let prefix = nsCall.substring(to: start)
+                            if scalarOrUTF8SuffixRegex.firstMatch(in: prefix, range: NSRange(location: 0, length: (prefix as NSString).length)) == nil {
+                                violations.append("[BKD-11] \(relPath):\(lineNo) Swift String .contains(\"\\r\")/(\"\\n\") fails on CRLF")
                             }
                         }
                     }
-                    for match in l10nKeyRegex.matches(in: line, range: fullRange) {
-                        if let r = Range(match.range(at: 1), in: line) {
-                            let key = String(line[r])
+                }
+
+                // BKD-09 header tracking
+                if pendingFocusHdr == nil {
+                    if let m = typeHeaderRegex.firstMatch(in: callLine, range: callRange),
+                       let kRange = Range(m.range(at: 1), in: callLine),
+                       let nRange = Range(m.range(at: 2), in: callLine) {
+                        let kind = String(callLine[kRange])
+                        let name = String(callLine[nRange]).split(separator: ".").last.map(String.init) ?? ""
+                        pendingFocusHdr = (kind, name, [callLine])
+                    }
+                } else {
+                    pendingFocusHdr?.lines.append(callLine)
+                }
+
+                if focusStateRegex.firstMatch(in: callLine, range: callRange) != nil {
+                    let enclosing = focusStack.last
+                    let isView = enclosing.map { $0.isView || viewExtensions.contains($0.name) } ?? false
+                    if !isView {
+                        violations.append("[BKD-09] \(relPath):\(lineNo) @FocusState inside non-View type")
+                    }
+                }
+
+                for ch in callLine {
+                    if ch == "{" {
+                        focusDepth += 1
+                        if let pending = pendingFocusHdr {
+                            let joined = pending.lines.joined(separator: "\n")
+                            let beforeBrace = joined.firstIndex(of: "{").map { String(joined[..<$0]) } ?? joined
+                            let isView = headerConformsToView(beforeBrace) || viewExtensions.contains(pending.name)
+                            focusStack.append((focusDepth, pending.kind, pending.name, isView))
+                            pendingFocusHdr = nil
+                        }
+                    } else if ch == "}" {
+                        while let last = focusStack.last, last.depth == focusDepth {
+                            focusStack.removeLast()
+                        }
+                        focusDepth = max(0, focusDepth - 1)
+                    }
+                }
+
+                // BKD-12 header & resource tracking
+                if pendingResHdr == nil {
+                    if let m = typeHeaderRegex.firstMatch(in: callLine, range: callRange),
+                       let kRange = Range(m.range(at: 1), in: callLine),
+                       let nRange = Range(m.range(at: 2), in: callLine) {
+                        let kind = String(callLine[kRange])
+                        let rawName = String(callLine[nRange])
+                        let simple = rawName.split(separator: ".").last.map(String.init) ?? rawName
+                        let qual: String
+                        if kind == "extension" {
+                            qual = rawName
+                        } else {
+                            let outer = resStack.filter { $0.kind != "extension" }.map(\.simple)
+                            qual = (outer + [simple]).joined(separator: ".")
+                        }
+                        pendingResHdr = (kind, qual, simple, lineNo)
+                    }
+                }
+
+                if let topIdx = resStack.indices.last {
+                    let top = resStack[topIdx]
+                    if resDepth == top.depth && deinitRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        if top.kind == "extension" {
+                            violations.append("[BKD-12] \(relPath):\(lineNo) deinit inside extension for '\(top.qual)'")
+                        } else if top.kind == "class" || top.kind == "actor" {
+                            resStack[topIdx].hasDeinit = true
+                        }
+                    }
+                    if resDepth == top.depth && (top.kind == "class" || top.kind == "actor"),
+                       fdPropRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        resStack[topIdx].resources.append((relPath, lineNo, "stored POSIX FD"))
+                    }
+                    var foundResource: String?
+                    if monitorRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        foundResource = "NSEvent monitor"
+                    } else if dispatchSourceRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        foundResource = "DispatchSource"
+                    } else if fdAssignRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        foundResource = "POSIX FD assignment"
+                    }
+                    if let foundResource {
+                        if top.kind == "extension" {
+                            extResourceUses.append((top.qual, relPath, lineNo, foundResource))
+                        } else if top.kind == "class" || top.kind == "actor" {
+                            resStack[topIdx].resources.append((relPath, lineNo, foundResource))
+                        }
+                    }
+                }
+
+                for ch in callLine {
+                    if ch == "{" {
+                        resDepth += 1
+                        if let pending = pendingResHdr {
+                            resStack.append((resDepth, pending.kind, pending.qual, pending.simple, pending.startLine, false, []))
+                            pendingResHdr = nil
+                        }
+                    } else if ch == "}" {
+                        while let last = resStack.last, last.depth == resDepth {
+                            let popped = resStack.removeLast()
+                            if popped.kind == "class" || popped.kind == "actor" {
+                                var info = primaryResourceTypes[popped.qual] ?? PrimaryResourceInfo(
+                                    kind: popped.kind,
+                                    file: relPath,
+                                    line: popped.startLine,
+                                    hasDeinit: false,
+                                    resources: []
+                                )
+                                if popped.hasDeinit { info.hasDeinit = true }
+                                info.resources.append(contentsOf: popped.resources)
+                                primaryResourceTypes[popped.qual] = info
+                                if simpleToQualNames[popped.simple]?.contains(popped.qual) != true {
+                                    simpleToQualNames[popped.simple, default: []].append(popped.qual)
+                                }
+                            }
+                        }
+                        resDepth = max(0, resDepth - 1)
+                    }
+                }
+
+                if nsCall.length > 0 {
+                    if isPluginKit && uiImportRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[BKD-01] \(relPath):\(lineNo) UI/AppKit import in WeavePluginKit")
+                    }
+                    if isNonUIKernel && uiImportRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[BKD-02] \(relPath):\(lineNo) UI/AppKit import in non-UI WeaveKernel")
+                    }
+                    if !networkAllowlist.contains(relPath) && networkRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[BKD-04] \(relPath):\(lineNo) Unapproved networking API")
+                    }
+                    if privateRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[BKD-05] \(relPath):\(lineNo) Private/dynamic API probe")
+                    }
+                    if !smappAllowlist.contains(relPath) && smappRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[BKD-06] \(relPath):\(lineNo) Unapproved SMAppService (only ShellWindowController.swift allowed per ADR-028)")
+                    }
+                    if !printAllowlist.contains(relPath) && rawPrintRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[BKD-07] \(relPath):\(lineNo) Raw print/NSLog in production code")
+                    }
+                    if bareNSAppRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[BKD-10] \(relPath):\(lineNo) Bare NSApp. / NSApp!. forbidden; use NSApp?.")
+                    }
+                    if asyncCanvasRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[MOT-01] \(relPath):\(lineNo) Canvas(rendersAsynchronously: true) forbidden")
+                    }
+                    if timelineRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[MOT-02] \(relPath):\(lineNo) TimelineView forbidden")
+                    }
+                    if timerRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[MOT-03] \(relPath):\(lineNo) Timer.scheduledTimer/publish forbidden")
+                    }
+                    if isBusinessLayer && repeatForeverRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[MOT-04] \(relPath):\(lineNo) .repeatForever forbidden in business layer")
+                    }
+                    if isAppOrPlugin && rawAnimRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        let start = max(0, idx - 4)
+                        let window = callLines[start...idx].joined(separator: "\n")
+                        if !window.contains("reduceMotion") && !callLine.contains("JadeMotion.resolve") {
+                            violations.append("[MOT-05] \(relPath):\(lineNo) Unguarded raw SwiftUI animation")
+                        }
+                    }
+                }
+
+                if nsCode.length > 0 {
+                    if isAppOrPlugin {
+                        for match in hardcodedZhTextRegex.matches(in: codeLine, range: codeRange) {
+                            if let r = Range(match.range(at: 1), in: codeLine), !languageNames.contains(String(codeLine[r])) {
+                                violations.append("[L10N-03] \(relPath):\(lineNo) Hardcoded Chinese Text literal")
+                            }
+                        }
+                    }
+                    for match in l10nKeyRegex.matches(in: codeLine, range: codeRange) {
+                        if let r = Range(match.range(at: 1), in: codeLine) {
+                            let key = String(codeLine[r])
                             if xcStrings[key] == nil {
-                                violations.append("[L10N-02] \(relPath):\(idx + 1) Missing localization key '\(key)'")
+                                violations.append("[L10N-02] \(relPath):\(lineNo) Missing localization key '\(key)'")
                             }
                         }
                     }
                 }
             }
         }
-        XCTAssertGreaterThan(prodFilesChecked, 80)
 
-        // 3. Cross-plugin symbol coupling ratchet (BKD-03)
+        // Finalize BKD-12 across extension resource owners
+        for use in extResourceUses {
+            let matched: [String]
+            if primaryResourceTypes[use.target] != nil {
+                matched = [use.target]
+            } else {
+                let simple = use.target.split(separator: ".").last.map(String.init) ?? use.target
+                let candidates = simpleToQualNames[simple] ?? []
+                if candidates.count <= 1 {
+                    matched = candidates
+                } else {
+                    let extDir = URL(fileURLWithPath: use.file).deletingLastPathComponent().path
+                    let sameDir = candidates.filter { qn in
+                        guard let f = primaryResourceTypes[qn]?.file else { return false }
+                        return URL(fileURLWithPath: f).deletingLastPathComponent().path == extDir
+                    }
+                    matched = sameDir.isEmpty ? [candidates[0]] : sameDir
+                }
+            }
+            for qn in matched {
+                primaryResourceTypes[qn]?.resources.append((use.file, use.line, use.kind))
+            }
+        }
+        for (qn, info) in primaryResourceTypes.sorted(by: { $0.key < $1.key }) {
+            if let first = info.resources.first, !info.hasDeinit {
+                violations.append("[BKD-12] \(first.file):\(first.line) \(info.kind) '\(qn)' holds \(first.kind) without primary deinit/isolated deinit")
+            }
+        }
+
+        // 3. Cross-plugin symbol coupling ratchet (BKD-03, upgraded with attributes & typealias)
         let pluginsRoot = repoRoot.appendingPathComponent("WeavePivot/Plugins", isDirectory: true)
         let pluginDirs = try fm.contentsOfDirectory(at: pluginsRoot, includingPropertiesForKeys: [.isDirectoryKey])
             .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
         var pluginTypes: [String: Set<String>] = [:]
         for dir in pluginDirs {
-            var decls: Set<String> = []
-            if let e = fm.enumerator(at: dir, includingPropertiesForKeys: nil) {
-                for case let f as URL in e where f.pathExtension == "swift" {
-                    let text = try String(contentsOf: f, encoding: .utf8)
-                    let ns = text as NSString
-                    for m in typeDeclRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-                        if let r = Range(m.range(at: 1), in: text) { decls.insert(String(text[r])) }
-                    }
-                }
-            }
-            pluginTypes[dir.lastPathComponent] = decls
+            pluginTypes[dir.lastPathComponent] = Set(collectTopLevelTypes(in: swiftFiles(under: "WeavePivot/Plugins/\(dir.lastPathComponent)")).keys)
         }
         for dir in pluginDirs {
             let dirName = dir.lastPathComponent
             let others = pluginTypes.filter { $0.key != dirName }
-            if let e = fm.enumerator(at: dir, includingPropertiesForKeys: nil) {
-                for case let f as URL in e where f.pathExtension == "swift" {
-                    let joined = try String(contentsOf: f, encoding: .utf8)
-                        .components(separatedBy: .newlines)
-                        .map(stripLineComment)
-                        .joined(separator: "\n")
-                    let ns = joined as NSString
-                    let fullRange = NSRange(location: 0, length: ns.length)
-                    for (owner, types) in others {
-                        for sym in types {
-                            let symRegex = try NSRegularExpression(pattern: "\\b\(NSRegularExpression.escapedPattern(for: sym))\\b")
-                            if symRegex.firstMatch(in: joined, range: fullRange) != nil {
-                                let token = "\(dirName)/\(f.lastPathComponent)->\(owner).\(sym)"
-                                if !frozenCouplings.contains(token) {
-                                    violations.append("[BKD-03] New cross-plugin coupling: \(token)")
-                                }
+            for fileURL in swiftFiles(under: "WeavePivot/Plugins/\(dirName)") {
+                let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+                let (_, _, callLines) = lexLines(try String(contentsOf: fileURL, encoding: .utf8))
+                let joined = callLines.joined(separator: "\n")
+                let ns = joined as NSString
+                let fullRange = NSRange(location: 0, length: ns.length)
+                for (owner, types) in others {
+                    for sym in types {
+                        let symRegex = try NSRegularExpression(pattern: "\\b\(NSRegularExpression.escapedPattern(for: sym))\\b")
+                        if symRegex.firstMatch(in: joined, range: fullRange) != nil {
+                            let token = "\(dirName)/\(fileURL.lastPathComponent)->\(owner).\(sym)"
+                            if !frozenCouplings.contains(token) {
+                                violations.append("[BKD-03] \(relPath): New cross-plugin coupling: \(token)")
                             }
                         }
                     }
@@ -626,32 +1093,324 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             }
         }
 
-        // 4. Scan test files (TST-01, TST-02)
-        let testsRoot = repoRoot.appendingPathComponent("Tests", isDirectory: true)
-        if let testEnum = fm.enumerator(at: testsRoot, includingPropertiesForKeys: nil) {
-            for case let fileURL as URL in testEnum where fileURL.pathExtension == "swift" {
+        // 4. Cross-layer architecture boundaries (BKD-08)
+        let flowFiles = swiftFiles(under: "WeavePivot/WeaveKernel/FlowEngine")
+        let stageFiles = swiftFiles(under: "WeavePivot/WeaveKernel/StageHosts")
+        let allPluginFiles = swiftFiles(under: "WeavePivot/Plugins")
+        let mediaFiles = swiftFiles(under: "WeavePivot/WeaveMediaUI")
+        let appFiles = swiftFiles(under: "WeavePivot/App")
+
+        let flowSyms = collectTopLevelTypes(in: flowFiles)
+        let stageSyms = collectTopLevelTypes(in: stageFiles)
+        let pluginSyms = collectTopLevelTypes(in: allPluginFiles)
+        let mediaSyms = collectTopLevelTypes(in: mediaFiles)
+        let appSyms = collectTopLevelTypes(in: appFiles)
+
+        func scanLayerBoundary(
+            files: [URL],
+            forbiddenSyms: [String: String],
+            label: String,
+            extraImportRegex: NSRegularExpression? = nil,
+            allowlist: Set<String> = []
+        ) throws {
+            let symRegex: NSRegularExpression?
+            if forbiddenSyms.isEmpty {
+                symRegex = nil
+            } else {
+                let pattern = "\\b(" + forbiddenSyms.keys.sorted { $0.count > $1.count }.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|") + ")\\b"
+                symRegex = try NSRegularExpression(pattern: pattern)
+            }
+            for fileURL in files {
                 let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
-                let codeLines = try String(contentsOf: fileURL, encoding: .utf8)
-                    .components(separatedBy: .newlines)
-                    .map(stripLineComment)
-                for (idx, line) in codeLines.enumerated() {
+                if allowlist.contains(relPath) { continue }
+                let (_, _, callLines) = lexLines(try String(contentsOf: fileURL, encoding: .utf8))
+                for (idx, line) in callLines.enumerated() {
                     let nsLine = line as NSString
-                    let fullRange = NSRange(location: 0, length: nsLine.length)
-                    if generalPBRegex.firstMatch(in: line, range: fullRange) != nil {
-                        violations.append("[TST-01] \(relPath):\(idx + 1) Tests must not touch the shared general pasteboard")
+                    if nsLine.length == 0 { continue }
+                    let range = NSRange(location: 0, length: nsLine.length)
+                    if let extraImportRegex, extraImportRegex.firstMatch(in: line, range: range) != nil {
+                        violations.append("[BKD-08] \(relPath):\(idx + 1) \(label): forbidden module import")
                     }
-                    if let match = winCloseRegex.firstMatch(in: line, range: fullRange),
-                       let r = Range(match.range(at: 1), in: line) {
-                        let varName = String(line[r])
-                        let lookback = codeLines[max(0, idx - 40)...idx].joined(separator: "\n")
-                        let initRegex = try NSRegularExpression(
-                            pattern: "\\b(?:let|var)\\s+\(NSRegularExpression.escapedPattern(for: varName))\\s*=\\s*NSWindow\\s*\\("
-                        )
-                        if initRegex.firstMatch(in: lookback, range: NSRange(location: 0, length: (lookback as NSString).length)) != nil,
-                           !lookback.contains("\(varName).isReleasedWhenClosed = false") {
-                            violations.append("[TST-02] \(relPath):\(idx + 1) Raw NSWindow.close() without isReleasedWhenClosed = false")
+                    if let symRegex {
+                        for m in symRegex.matches(in: line, range: range) {
+                            let sym = nsLine.substring(with: m.range(at: 1))
+                            violations.append("[BKD-08] \(relPath):\(idx + 1) \(label): forbidden reference to '\(sym)' (\(forbiddenSyms[sym] ?? ""))")
                         }
                     }
+                }
+            }
+        }
+
+        var mediaForbidden: [String: String] = [:]
+        for dict in [flowSyms, stageSyms, pluginSyms, appSyms] {
+            for (sym, owner) in dict where mediaSyms[sym] == nil {
+                mediaForbidden[sym] = owner
+            }
+        }
+        if mediaSyms["WeaveFlowEngine"] == nil {
+            mediaForbidden["WeaveFlowEngine"] = "Package.swift:WeaveFlowEngine"
+        }
+        try scanLayerBoundary(files: mediaFiles, forbiddenSyms: mediaForbidden, label: "WeaveMediaUI boundary", extraImportRegex: flowImportRegex)
+
+        let appForbidden = pluginSyms.filter { appSyms[$0.key] == nil }
+        try scanLayerBoundary(files: appFiles, forbiddenSyms: appForbidden, label: "Non-composition-root App->Plugins", allowlist: appCompositionRootAllowlist)
+
+        let stageUnique = stageSyms.filter { pluginSyms[$0.key] == nil }
+        try scanLayerBoundary(files: allPluginFiles, forbiddenSyms: stageUnique, label: "Plugins->StageHosts")
+
+        // 5. Scan test files (TST-01, TST-02 with full brace scope for NSWindow & NSPanel)
+        final class WindowTrack {
+            let kind: String
+            var safe = false
+            var deferredCloses: [(line: Int, snippet: String)] = []
+            init(kind: String) { self.kind = kind }
+        }
+        final class BraceScope {
+            var vars: [String: WindowTrack] = [:]
+            let isDefer: Bool
+            init(isDefer: Bool) { self.isDefer = isDefer }
+        }
+
+        for fileURL in swiftFiles(under: "Tests") {
+            let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+            let (rawLines, _, callLines) = lexLines(try String(contentsOf: fileURL, encoding: .utf8))
+            var scopes = [BraceScope(isDefer: false)]
+
+            func findTrack(_ name: String) -> WindowTrack? {
+                for sc in scopes.reversed() {
+                    if let hit = sc.vars[name] { return hit }
+                }
+                return nil
+            }
+            func flush(_ sc: BraceScope) {
+                for (name, track) in sc.vars where !track.safe {
+                    for closeHit in track.deferredCloses {
+                        violations.append("[TST-02] \(relPath):\(closeHit.line) Raw \(track.kind) '\(name).close()' without isReleasedWhenClosed = false")
+                    }
+                }
+            }
+
+            for (idx, line) in callLines.enumerated() {
+                let lineNo = idx + 1
+                let nsLine = line as NSString
+                if nsLine.length == 0 { continue }
+                let fullRange = NSRange(location: 0, length: nsLine.length)
+                if generalPBRegex.firstMatch(in: line, range: fullRange) != nil {
+                    violations.append("[TST-01] \(relPath):\(lineNo) Tests must not touch the shared general pasteboard")
+                }
+
+                for im in winInitRegex.matches(in: line, range: fullRange) {
+                    let varName = nsLine.substring(with: im.range(at: 1))
+                    let clsName = nsLine.substring(with: im.range(at: 2))
+                    scopes.last?.vars[varName] = WindowTrack(kind: clsName)
+                }
+                for rm in releasedFalseRegex.matches(in: line, range: fullRange) {
+                    let varName = nsLine.substring(with: rm.range(at: 1))
+                    findTrack(varName)?.safe = true
+                }
+
+                let deferBracePositions = Set(deferOpenRegex.matches(in: line, range: fullRange).map { $0.range.location + $0.range.length - 1 })
+                enum LineEventKind { case deferOpen, openBrace, closeBrace, winClose(String) }
+                var events: [(pos: Int, kind: LineEventKind)] = []
+                for pos in 0..<nsLine.length {
+                    let u = nsLine.character(at: pos)
+                    if u == 0x7B {
+                        events.append((pos, deferBracePositions.contains(pos) ? .deferOpen : .openBrace))
+                    } else if u == 0x7D {
+                        events.append((pos, .closeBrace))
+                    }
+                }
+                for cm in winCloseRegex.matches(in: line, range: fullRange) {
+                    events.append((cm.range.location, .winClose(nsLine.substring(with: cm.range(at: 1)))))
+                }
+                events.sort { $0.pos < $1.pos }
+
+                let rawSnippet = idx < rawLines.count ? rawLines[idx].trimmingCharacters(in: .whitespaces) : line
+                for ev in events {
+                    switch ev.kind {
+                    case .deferOpen:
+                        scopes.append(BraceScope(isDefer: true))
+                    case .openBrace:
+                        scopes.append(BraceScope(isDefer: false))
+                    case .closeBrace:
+                        if scopes.count > 1, let popped = scopes.popLast() {
+                            flush(popped)
+                        }
+                    case .winClose(let varName):
+                        if let track = findTrack(varName) {
+                            if scopes.contains(where: \.isDefer) {
+                                track.deferredCloses.append((lineNo, rawSnippet))
+                            } else if !track.safe {
+                                violations.append("[TST-02] \(relPath):\(lineNo) Raw \(track.kind) '\(varName).close()' without isReleasedWhenClosed = false")
+                            }
+                        }
+                    }
+                }
+            }
+            while let popped = scopes.popLast() {
+                flush(popped)
+            }
+        }
+
+        // 6. PRJ-01: Xcode project.pbxproj exact repo-relative POSIX path membership sync
+        let pbxURL = repoRoot.appendingPathComponent("WeavePivot.xcodeproj/project.pbxproj")
+        let pbxData = try Data(contentsOf: pbxURL)
+        let pbxRoot = try XCTUnwrap(PropertyListSerialization.propertyList(from: pbxData, format: nil) as? [String: Any])
+        let pbxObjects = try XCTUnwrap(pbxRoot["objects"] as? [String: [String: Any]])
+        let rootObjectID = try XCTUnwrap(pbxRoot["rootObject"] as? String)
+        let rootProj = try XCTUnwrap(pbxObjects[rootObjectID])
+        let mainGroupID = try XCTUnwrap(rootProj["mainGroup"] as? String)
+
+        func normPosix(_ raw: String) -> String {
+            let parts = raw.split(separator: "/").map(String.init)
+            var stack: [String] = []
+            for part in parts where part != "." && !part.isEmpty {
+                if part == ".." {
+                    if !stack.isEmpty { stack.removeLast() }
+                } else {
+                    stack.append(part)
+                }
+            }
+            return stack.joined(separator: "/")
+        }
+
+        var resolvedSwiftRefs: [String: String] = [:]
+        func walkGroup(_ gid: String, prefix: String) {
+            guard let grp = pbxObjects[gid] else { return }
+            let st = (grp["sourceTree"] as? String) ?? "<group>"
+            let gpath = grp["path"] as? String
+            var cur = prefix
+            if st == "SOURCE_ROOT" {
+                cur = (gpath.map { normPosix($0) }) ?? ""
+            } else if let gpath, !gpath.isEmpty {
+                cur = cur.isEmpty ? normPosix(gpath) : normPosix(cur + "/" + gpath)
+            }
+            for cid in (grp["children"] as? [String]) ?? [] {
+                guard let child = pbxObjects[cid], let isa = child["isa"] as? String else { continue }
+                if isa == "PBXGroup" {
+                    walkGroup(cid, prefix: cur)
+                } else if isa == "PBXFileReference", let fp = child["path"] as? String, fp.hasSuffix(".swift") {
+                    let fst = (child["sourceTree"] as? String) ?? "<group>"
+                    let rel = fst == "SOURCE_ROOT" ? normPosix(fp) : (cur.isEmpty ? normPosix(fp) : normPosix(cur + "/" + fp))
+                    resolvedSwiftRefs[cid] = rel
+                }
+            }
+        }
+        walkGroup(mainGroupID, prefix: "")
+
+        var targetCompiledPaths: [String: Set<String>] = [:]
+        for tid in (rootProj["targets"] as? [String]) ?? [] {
+            guard let targetObj = pbxObjects[tid],
+                  (targetObj["isa"] as? String) == "PBXNativeTarget",
+                  let tname = targetObj["name"] as? String else { continue }
+            for bpid in (targetObj["buildPhases"] as? [String]) ?? [] {
+                guard let bp = pbxObjects[bpid], (bp["isa"] as? String) == "PBXSourcesBuildPhase" else { continue }
+                var paths: Set<String> = []
+                for bfid in (bp["files"] as? [String]) ?? [] {
+                    guard let bf = pbxObjects[bfid], let fref = bf["fileRef"] as? String else { continue }
+                    if let resolved = resolvedSwiftRefs[fref] {
+                        paths.insert(resolved)
+                    } else if let fobj = pbxObjects[fref], let fpath = fobj["path"] as? String, fpath.hasSuffix(".swift") {
+                        paths.insert("<unresolved>:\(fpath)")
+                    }
+                }
+                targetCompiledPaths[tname] = paths
+            }
+        }
+
+        let prodPathSet = Set(prodFiles.map { $0.path.replacingOccurrences(of: repoRoot.path + "/", with: "") })
+        let workerPathSet = Set(swiftFiles(under: "WeavePivot/WeaveJSCWorker").map { $0.path.replacingOccurrences(of: repoRoot.path + "/", with: "") })
+        let testPathSet = Set(swiftFiles(under: "Tests").map { $0.path.replacingOccurrences(of: repoRoot.path + "/", with: "") })
+        let appExpectedPaths = prodPathSet.subtracting(workerPathSet)
+        let testsExpectedPaths = appExpectedPaths.subtracting(["WeavePivot/App/WeavePivotApp.swift"]).union(testPathSet)
+        let targetChecks: [(String, Set<String>)] = [
+            ("WeavePivot", appExpectedPaths),
+            ("WeaveJSCWorker", workerPathSet),
+            ("WeavePivotTests", testsExpectedPaths)
+        ]
+        for (tname, expectedSet) in targetChecks {
+            guard let compiled = targetCompiledPaths[tname] else {
+                violations.append("[PRJ-01] Missing PBXSourcesBuildPhase for target '\(tname)'")
+                continue
+            }
+            for missingPath in expectedSet.subtracting(compiled).sorted() {
+                violations.append("[PRJ-01] Missing from Xcode target '\(tname)': \(missingPath)")
+            }
+            for stalePath in compiled.subtracting(expectedSet).sorted() {
+                violations.append("[PRJ-01] Stale ref in Xcode target '\(tname)': \(stalePath)")
+            }
+        }
+
+        // 7. PRJ-02: Zero bundled third-party fonts inside WeavePivot/
+        let forbiddenFontExts: Set<String> = ["ttf", "otf", "ttc", "woff", "woff2"]
+        if let fontEnum = fm.enumerator(at: repoRoot.appendingPathComponent("WeavePivot", isDirectory: true), includingPropertiesForKeys: nil) {
+            for case let fileURL as URL in fontEnum where forbiddenFontExts.contains(fileURL.pathExtension.lowercased()) {
+                let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+                violations.append("[PRJ-02] Forbidden bundled font file: \(relPath)")
+            }
+        }
+
+        // 8. SEC-01: Zero personal /Users/<name> paths or private keys/tokens
+        let userPathRegex = try NSRegularExpression(pattern: "/" + "Users/([A-Za-z0-9._-]+)")
+        let pemBlockRegex = try NSRegularExpression(
+            pattern: "-----BEGIN (?:RSA |EC |OPENSSH |PGP )?" + "PRIVATE KEY-----\\s+[A-Za-z0-9+/=]{40,}",
+            options: [.dotMatchesLineSeparators]
+        )
+        let pemHeaderRegex = try NSRegularExpression(pattern: "-----BEGIN (?:RSA |EC |OPENSSH |PGP )?" + "PRIVATE KEY-----")
+        let tokenRegex = try NSRegularExpression(
+            pattern: #"\b(sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:proj-)?[A-Za-z0-9]{32,}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|AKIA[0-9A-Z]{16})\b"#
+        )
+        let syntheticMarkers = ["EXAMPLE", "1234567890", "abcdefghij", "00000000"]
+        let secExts: Set<String> = ["swift", "py", "sh", "yml", "yaml", "json", "plist", "entitlements", "xcstrings"]
+
+        var secTargets: [URL] = []
+        var seenSecPaths: Set<String> = []
+        for sub in ["WeavePivot", "Tests", "scripts", ".github"] {
+            let subURL = repoRoot.appendingPathComponent(sub, isDirectory: true)
+            if let enumerator = fm.enumerator(at: subURL, includingPropertiesForKeys: nil) {
+                for case let url as URL in enumerator where secExts.contains(url.pathExtension.lowercased()) {
+                    let std = url.standardizedFileURL.path
+                    if seenSecPaths.insert(std).inserted { secTargets.append(url) }
+                }
+            }
+        }
+        for extraRel in ["Package.swift", "WeavePivot.xcodeproj/project.pbxproj", "WeavePivot/Resources/Localizable.xcstrings"] {
+            let extraURL = repoRoot.appendingPathComponent(extraRel)
+            if fm.fileExists(atPath: extraURL.path), seenSecPaths.insert(extraURL.standardizedFileURL.path).inserted {
+                secTargets.append(extraURL)
+            }
+        }
+
+        for fileURL in secTargets.sorted(by: { $0.path < $1.path }) {
+            let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+            let isTest = relPath.hasPrefix("Tests/")
+            guard let content = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
+            if isTest {
+                let fullNS = content as NSString
+                if pemBlockRegex.firstMatch(in: content, range: NSRange(location: 0, length: fullNS.length)) != nil {
+                    violations.append("[SEC-01] \(relPath): multi-line PEM private key forbidden")
+                }
+            } else {
+                for (idx, line) in content.components(separatedBy: .newlines).enumerated() {
+                    let ns = line as NSString
+                    if pemHeaderRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) != nil {
+                        violations.append("[SEC-01] \(relPath):\(idx + 1) PEM private key header forbidden")
+                    }
+                }
+            }
+            for (idx, line) in content.components(separatedBy: .newlines).enumerated() {
+                let ns = line as NSString
+                let lineRange = NSRange(location: 0, length: ns.length)
+                for um in userPathRegex.matches(in: line, range: lineRange) {
+                    let uname = ns.substring(with: um.range(at: 1))
+                    if !safeFixtureUsers.contains(uname.lowercased()) {
+                        violations.append("[SEC-01] \(relPath):\(idx + 1) Personal /Users/\(uname) path forbidden")
+                    }
+                }
+                for tm in tokenRegex.matches(in: line, range: lineRange) {
+                    let tok = ns.substring(with: tm.range(at: 1))
+                    if isTest && syntheticMarkers.contains(where: { tok.contains($0) }) { continue }
+                    violations.append("[SEC-01] \(relPath):\(idx + 1) Hardcoded API token / credential forbidden")
                 }
             }
         }

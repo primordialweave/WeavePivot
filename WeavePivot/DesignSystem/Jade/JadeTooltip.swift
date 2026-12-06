@@ -220,6 +220,11 @@ final class JadeTooltipPresenter {
 
     private init() {}
 
+    isolated deinit {
+        pendingTask?.cancel()
+        removeMonitors()
+    }
+
     func scheduleShow(
         token: UUID,
         from anchorView: NSView,

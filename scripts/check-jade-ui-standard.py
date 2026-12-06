@@ -340,10 +340,11 @@ def check_jui07(rel_path: str, raw_lines: list[str], call_text: str) -> list[Vio
 
 def check_source(rel_path: str, source: str, rules_only: set[str] | None = None) -> list[Violation]:
     violations: list[Violation] = []
-    raw_lines = source.splitlines()
+    raw_lines = source.replace("\r\n", "\n").replace("\r", "\n").splitlines()
     code_text = strip_comments(source)
     code_lines = code_text.splitlines()
     call_text = blank_string_literals(code_text)
+    call_lines = call_text.splitlines()
 
     if rules_only is None or "JUI-07" in rules_only:
         violations.extend(check_jui07(rel_path, raw_lines, call_text))
@@ -360,13 +361,23 @@ def check_source(rel_path: str, source: str, rules_only: set[str] | None = None)
         ("JUI-06", re.compile(r"\.help\s*\("), "Use .jadeTooltip(...) instead of native .help(...)."),
         ("JUI-09", re.compile(r"\bJadeDivider\s*\([^)]*\.hairline"), "Use default filigree JadeDivider() in production/settings views (.hairline is reserved for <40pt toolbar micro-separators or catalog demos)."),
         ("JUI-10", re.compile(r"\b(?:TextField|TextEditor)\s*\("), "Use JadeTextField / JadeTextArea / WeaveSearchField / ShellWorkspaceSearchField."),
-        ("JUI-12", re.compile(r"27[Ee]684"), "Forbidden deprecated neon green #27E684; use JadePalette / JadeMaterial tokens."),
         ("JUI-13", re.compile(r"\.glassEffect\s*\("), "Do not call raw .glassEffect() in business views; use .jadeSurface(.floatingGlass) / JadeFloatingBar / JadeIconGroup (ADR-015)."),
     ]
+    neon_green_rx = re.compile(r"27[Ee]684")
 
     for line_no, code in enumerate(code_lines, 1):
-        stripped = code.strip()
-        if not stripped:
+        call_code = call_lines[line_no - 1] if line_no - 1 < len(call_lines) else code
+        raw_snippet = raw_lines[line_no - 1].strip() if line_no - 1 < len(raw_lines) else code.strip()
+
+        if (
+            (rules_only is None or "JUI-12" in rules_only)
+            and rel_path not in ALLOWLIST.get("JUI-12", set())
+            and code.strip()
+            and neon_green_rx.search(code)
+        ):
+            violations.append(Violation("JUI-12", rel_path, line_no, raw_snippet, "Forbidden deprecated neon green #27E684; use JadePalette / JadeMaterial tokens."))
+
+        if not call_code.strip():
             continue
 
         for rule_id, pattern, hint in simple_rules:
@@ -374,19 +385,19 @@ def check_source(rel_path: str, source: str, rules_only: set[str] | None = None)
                 continue
             if rel_path in ALLOWLIST.get(rule_id, set()):
                 continue
-            if pattern.search(code):
-                violations.append(Violation(rule_id, rel_path, line_no, stripped, hint))
+            if pattern.search(call_code):
+                violations.append(Violation(rule_id, rel_path, line_no, raw_snippet, hint))
 
         # JUI-08: Every Toggle(...) must use .toggleStyle(.jadeSwitch) or .toggleStyle(.jadeCheckbox)
-        if (rules_only is None or "JUI-08" in rules_only) and re.search(r"\bToggle\s*\(", code):
-            window = "\n".join(code_lines[line_no - 1 : min(len(code_lines), line_no + 15)])
+        if (rules_only is None or "JUI-08" in rules_only) and re.search(r"\bToggle\s*\(", call_code):
+            window = "\n".join(call_lines[line_no - 1 : min(len(call_lines), line_no + 15)])
             if re.search(r"\.toggleStyle\s*\(\s*\.switch\s*\)", window):
                 violations.append(
                     Violation(
                         "JUI-08",
                         rel_path,
                         line_no,
-                        stripped,
+                        raw_snippet,
                         "Replace .toggleStyle(.switch) with .toggleStyle(.jadeSwitch).",
                     )
                 )
@@ -396,14 +407,14 @@ def check_source(rel_path: str, source: str, rules_only: set[str] | None = None)
                         "JUI-08",
                         rel_path,
                         line_no,
-                        stripped,
+                        raw_snippet,
                         "Attach .toggleStyle(.jadeSwitch) or .toggleStyle(.jadeCheckbox) to Toggle.",
                     )
                 )
 
         # JUI-14: .jadeSurface(.shell, radius: N) must stay in canonical 20..22 pt band (recommended 21 pt)
         if rules_only is None or "JUI-14" in rules_only:
-            shell_match = re.search(r"\.jadeSurface\s*\(\s*\.shell\s*,\s*radius\s*:\s*([0-9]+(?:\.[0-9]+)?)", code)
+            shell_match = re.search(r"\.jadeSurface\s*\(\s*\.shell\s*,\s*radius\s*:\s*([0-9]+(?:\.[0-9]+)?)", call_code)
             if shell_match:
                 radius_val = float(shell_match.group(1))
                 if not (20.0 <= radius_val <= 22.0):
@@ -412,7 +423,7 @@ def check_source(rel_path: str, source: str, rules_only: set[str] | None = None)
                             "JUI-14",
                             rel_path,
                             line_no,
-                            stripped,
+                            raw_snippet,
                             f"Canonical .shell corner radius is 20–22 pt (recommended 21 pt; found {shell_match.group(1)} pt).",
                         )
                     )
@@ -428,7 +439,7 @@ def check_source(rel_path: str, source: str, rules_only: set[str] | None = None)
                         "JUI-11",
                         rel_path,
                         line_no,
-                        code_lines[line_no - 1].strip(),
+                        raw_lines[line_no - 1].strip() if 1 <= line_no <= len(raw_lines) else code_lines[line_no - 1].strip(),
                         f"{match.group(1)} in Settings must specify fixedWidth: or maxWidth: to prevent over-stretching.",
                     )
                 )
@@ -439,7 +450,7 @@ def check_source(rel_path: str, source: str, rules_only: set[str] | None = None)
         # (a) Duplicate JadeIconName values across distinct cases inside an enum/mapping switch returning JadeIconName
         for m in re.finditer(
             r"(?:var|func)\s+\w*[Ii]con\w*(?:\([^)]*\))?\s*(?:->|:)\s*JadeIconName\s*\{([^}]+(?:\{[^}]*\}[^}]*)*)\}",
-            code_text,
+            call_text,
         ):
             body = m.group(1)
             seen_icons: dict[str, str] = {}
@@ -448,13 +459,13 @@ def check_source(rel_path: str, source: str, rules_only: set[str] | None = None)
                 icon_name = cm.group(2)
                 if icon_name in seen_icons:
                     abs_pos = m.start(1) + cm.start()
-                    line_no = code_text[:abs_pos].count("\n") + 1
+                    line_no = call_text[:abs_pos].count("\n") + 1
                     violations.append(
                         Violation(
                             "JUI-15",
                             rel_path,
                             line_no,
-                            code_lines[line_no - 1].strip(),
+                            raw_lines[line_no - 1].strip() if 1 <= line_no <= len(raw_lines) else code_lines[line_no - 1].strip(),
                             f"Duplicate icon '{icon_name}' reused by '{case_label}' and '{seen_icons[icon_name]}'; author a dedicated icon via .agents/skills/jade-icons.",
                         )
                     )
@@ -462,20 +473,20 @@ def check_source(rel_path: str, source: str, rules_only: set[str] | None = None)
                     seen_icons[icon_name] = case_label
 
         # (b) Duplicate JadeIconName entries inside a toolbar/tool-palette tuple array
-        for m in re.finditer(r"\[[^\]]*JadeIconName[^\]]*\]\s*(?:=|\{)\s*\[([^\]]+)\]", code_text, re.S):
+        for m in re.finditer(r"\[[^\]]*JadeIconName[^\]]*\]\s*(?:=|\{)\s*\[([^\]]+)\]", call_text, re.S):
             arr_body = m.group(1)
             seen_arr: set[str] = set()
             for tm in re.finditer(r"\(\s*[^,]+,\s*(\.[a-zA-Z0-9_]+)\s*,", arr_body):
                 icon_name = tm.group(1)
                 if icon_name in seen_arr:
                     abs_pos = m.start(1) + tm.start()
-                    line_no = code_text[:abs_pos].count("\n") + 1
+                    line_no = call_text[:abs_pos].count("\n") + 1
                     violations.append(
                         Violation(
                             "JUI-15",
                             rel_path,
                             line_no,
-                            code_lines[line_no - 1].strip(),
+                            raw_lines[line_no - 1].strip() if 1 <= line_no <= len(raw_lines) else code_lines[line_no - 1].strip(),
                             f"Duplicate toolbar icon '{icon_name}' in tool palette; author a dedicated icon via .agents/skills/jade-icons.",
                         )
                     )
@@ -589,16 +600,20 @@ def run_self_test() -> int:
     # Verify comments, raw strings, escaped triple quotes, interpolations & closures do not false-positive
     clean_sample = r'''
     struct CleanView: View {
-        // Image(systemName: "gear") WeaveIcons.system(.copy)
-        /* Nested /* Image(systemName: "star") */
+        // Image(systemName: "gear") WeaveIcons.system(.copy) #27E684
+        /* Nested /* Image(systemName: "star") #27E684 */
            Label("X", systemImage: "checkmark")
            WeaveIcons.feature(.desk)
         */
         let doc = "Image(systemName: \"gear\") Label(\"x\", systemImage: \"y\") WeaveIcons.system(.copy)"
-        let rawDoc = #"Use "Image(systemName: "gear")" only in docs"#
+        let uiLiteral = "Divider() ProgressView() DisclosureGroup() Picker() Slider() .alert() .help() JadeDivider(style: .hairline) TextField() .glassEffect() Toggle(\"Flag\", isOn: $b) .jadeSurface(.shell, radius: 4)"
+        let rawDoc = #"Use "Image(systemName: "gear")" and "Divider() .glassEffect()" only in docs"#
         let rawMulti = #"""
             Image(systemName: "star")
             WeaveIcons.system(.copy)
+            Divider()
+            ProgressView()
+            .alert("Title", isPresented: $show) {}
         """#
         var body: some View {
             Label(

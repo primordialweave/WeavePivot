@@ -2,19 +2,24 @@
 """
 WeavePivot Unified Engineering Standards Static Guard.
 
-Enforces the 32 core engineering rules plus repository/privacy integrity guards:
+Enforces the 40 active engineering, architecture, security & integrity rules:
   - JUI-01..15  (docs/design/JADE_UI_STANDARD.md via check-jade-ui-standard.py)
   - BKD-01..07  (docs/engineering/SWIFT_BACKEND_STANDARD.md)
+  - BKD-08      (Cross-layer module boundaries: WeaveMediaUI DAG, App 8-file composition root, Plugins x StageHosts)
+  - BKD-09      (Non-View @FocusState forbidden in production Swift code)
+  - BKD-10      (Bare NSApp. / NSApp!. forbidden in production Swift code; require NSApp?.)
+  - BKD-11      (Swift String .contains("\\r") / .contains("\\n") forbidden; use .utf8 / .unicodeScalars)
+  - BKD-12      (Production classes/actors holding NSEvent monitors, DispatchSource, or stored POSIX FDs must declare primary deinit / isolated deinit)
   - MOT-01..05  (docs/design/MOTION_STANDARD.md)
   - TST-01..02  (docs/engineering/TESTING_AND_L10N_STANDARD.md)
   - L10N-01..03 (docs/engineering/TESTING_AND_L10N_STANDARD.md)
-  - PRJ-01      (Xcode project.pbxproj target membership sync across WeavePivot / WeavePivotTests / WeaveJSCWorker)
+  - PRJ-01      (Xcode project.pbxproj target membership sync via exact repo-relative POSIX paths)
   - PRJ-02      (Zero bundled third-party .ttf/.otf/.ttc/.woff/.woff2 font files)
-  - SEC-01      (Zero real local /Users/<real-user> paths or embedded private keys/API tokens in Swift/JSON/YAML/scripts)
+  - SEC-01      (Zero real local /Users/<real-user> paths or embedded private keys/API tokens in Swift/JSON/YAML/scripts/pbxproj/xcstrings)
 
 Usage:
   python3 scripts/check-engineering-standards.py              # Full static scan
-  python3 scripts/check-engineering-standards.py --self-test  # Negative detection self-test
+  python3 scripts/check-engineering-standards.py --self-test  # Positive & negative detection self-test
   python3 scripts/check-engineering-standards.py --audit-l10n # Non-blocking report of unreferenced Localizable.xcstrings keys
 """
 
@@ -24,6 +29,7 @@ import argparse
 import importlib.util
 import json
 import pathlib
+import posixpath
 import re
 import sys
 import tempfile
@@ -62,6 +68,18 @@ BKD07_PRINT_ALLOWLIST: set[str] = {
     "WeavePivot/App/ShellSmokeHarness.swift",
 }
 
+# Explicit 8-file App/ composition-root allowlist per docs/architecture/05-module-boundaries.md (BKD-08).
+APP_COMPOSITION_ROOT_ALLOWLIST: set[str] = {
+    "WeavePivot/App/ApplicationController.swift",
+    "WeavePivot/App/ApplicationController+PluginEcosystem.swift",
+    "WeavePivot/App/ApplicationController+PluginWiring.swift",
+    "WeavePivot/App/ApplicationController+FlowAndStageSync.swift",
+    "WeavePivot/App/ApplicationController+SettingsAndPermissions.swift",
+    "WeavePivot/App/PluginServiceBrokers.swift",
+    "WeavePivot/App/ShellViews.swift",
+    "WeavePivot/App/ShellSmokeHarness.swift",
+}
+
 L10N03_LANGUAGE_NAMES: set[str] = {"简体中文"}
 
 # Synthetic / placeholder usernames permitted in unit-test redaction fixtures
@@ -82,7 +100,19 @@ SAFE_FIXTURE_USERS: set[str] = {
 }
 
 # Files explicitly excluded from WeavePivotTests target compilation (only @main app entry point)
-EXPECTED_APP_ONLY_FILES: set[str] = {"WeavePivotApp.swift"}
+EXPECTED_APP_ONLY_FILES: set[str] = {"WeavePivot/App/WeavePivotApp.swift"}
+
+TOP_LEVEL_TYPE_DECL_RX = re.compile(
+    r"^\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*"
+    r"(?:(?:public|internal|package|open|final|nonisolated|indirect|distributed)\s+)*"
+    r"(?:class|struct|enum|actor|protocol|typealias)\s+([A-Z][A-Za-z0-9_]+)\b"
+)
+
+TYPE_HEADER_RX = re.compile(
+    r"^\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*"
+    r"(?:(?:public|internal|package|open|private|fileprivate|final|nonisolated|indirect|distributed)\s+)*"
+    r"(class|struct|enum|actor|extension)\s+(?!(?:var|let|func|subscript|override|final|static)\b)([A-Za-z_][A-Za-z0-9_.]*)"
+)
 
 
 def load_ui_checker():
@@ -114,6 +144,125 @@ def lex_swift_code(source: str) -> tuple[list[str], list[str], list[str]]:
     return raw_lines, no_comments.splitlines(), blanked.splitlines()
 
 
+def _strip_generic_params_and_where(header: str) -> str:
+    """Strip balanced <...> generic parameter lists and trailing `where ...` clauses."""
+    out: list[str] = []
+    angle_depth = 0
+    for ch in header:
+        if ch == "<":
+            angle_depth += 1
+        elif ch == ">":
+            if angle_depth > 0:
+                angle_depth -= 1
+        elif angle_depth == 0:
+            out.append(ch)
+    cleaned = "".join(out)
+    cleaned = re.sub(r"\bwhere\b.*$", "", cleaned, flags=re.S)
+    return cleaned
+
+
+def _header_conforms_to_view(header: str) -> bool:
+    cleaned = _strip_generic_params_and_where(header)
+    if ":" not in cleaned:
+        return False
+    _, inheritance = cleaned.split(":", 1)
+    for part in inheritance.split(","):
+        token = part.strip()
+        if token in {"View", "SwiftUI.View"}:
+            return True
+    return False
+
+
+def check_non_view_focus_state(
+    rel_path: str,
+    raw_lines: list[str],
+    call_lines: list[str],
+) -> list[Violation]:
+    """BKD-09: Forbid @FocusState inside non-View types (e.g. ToggleStyle / ButtonStyle)."""
+    joined = "\n".join(call_lines)
+    if "@FocusState" not in joined:
+        return []
+
+    # First pass: collect same-file extensions adding `: View` conformance (e.g. `extension Foo: View`)
+    view_extensions: set[str] = set()
+    ext_buf: list[str] = []
+    in_ext_hdr = False
+    for line in call_lines:
+        if not in_ext_hdr:
+            m = TYPE_HEADER_RX.match(line)
+            if m and m.group(1) == "extension":
+                ext_buf = [line]
+                if "{" in line:
+                    hdr = line.split("{", 1)[0]
+                    if _header_conforms_to_view(hdr):
+                        view_extensions.add(m.group(2).split(".")[-1])
+                    ext_buf = []
+                else:
+                    in_ext_hdr = True
+        else:
+            ext_buf.append(line)
+            if "{" in line:
+                full = "\n".join(ext_buf).split("{", 1)[0]
+                m = TYPE_HEADER_RX.match(ext_buf[0])
+                if m and _header_conforms_to_view(full):
+                    view_extensions.add(m.group(2).split(".")[-1])
+                ext_buf = []
+                in_ext_hdr = False
+
+    violations: list[Violation] = []
+    depth = 0
+    # Stack entries: (entry_depth, kind, simple_name, is_view)
+    type_stack: list[tuple[int, str, str, bool]] = []
+    pending_hdr: list[str] | None = None
+    pending_kind = ""
+    pending_name = ""
+
+    for idx, line in enumerate(call_lines, 1):
+        if pending_hdr is None:
+            m = TYPE_HEADER_RX.match(line)
+            if m:
+                pending_kind = m.group(1)
+                pending_name = m.group(2).split(".")[-1]
+                pending_hdr = [line]
+        else:
+            pending_hdr.append(line)
+
+        if re.search(r"@FocusState\b", line):
+            enclosing = type_stack[-1] if type_stack else None
+            enclosing_is_view = bool(enclosing and (enclosing[3] or enclosing[2] in view_extensions))
+            if not enclosing_is_view:
+                snippet = raw_lines[idx - 1].strip() if idx - 1 < len(raw_lines) else line.strip()
+                owner_desc = f"{enclosing[1]} {enclosing[2]}" if enclosing else "top-level/unknown scope"
+                violations.append(
+                    Violation(
+                        "BKD-09",
+                        rel_path,
+                        idx,
+                        snippet,
+                        f"@FocusState is only valid inside a View struct (found in {owner_desc}); extract an inner `struct ...: View`.",
+                    )
+                )
+
+        # Process braces on this line
+        pos = 0
+        for ch in line:
+            if ch == "{":
+                depth += 1
+                if pending_hdr is not None:
+                    hdr_joined = "\n".join(pending_hdr)
+                    hdr_before_brace = hdr_joined[: hdr_joined.find("{")]
+                    is_view = _header_conforms_to_view(hdr_before_brace) or (pending_name in view_extensions)
+                    type_stack.append((depth, pending_kind, pending_name, is_view))
+                    pending_hdr = None
+            elif ch == "}":
+                while type_stack and type_stack[-1][0] == depth:
+                    type_stack.pop()
+                depth = max(0, depth - 1)
+            pos += 1
+
+    return violations
+
+
 def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violation]:
     violations: list[Violation] = []
     raw_lines, code_lines, call_lines = lex_swift_code(source)
@@ -137,6 +286,8 @@ def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violatio
     private_rx = re.compile(r"\b(dlopen|dlsym|NSClassFromString|libproc)\b")
     smapp_rx = re.compile(r"\bSMAppService\b")
     raw_print_rx = re.compile(r"(?<!\w)(?:print|debugPrint|NSLog)\s*\(")
+    bare_nsapp_rx = re.compile(r"\bNSApp\s*!?\s*\.")
+    crlf_contains_rx = re.compile(r'\.contains\s*\(\s*(?:"(?:\\r|\\n)"|Character\s*\(\s*"(?:\\r|\\n)"\s*\))\s*\)')
     async_canvas_rx = re.compile(r"rendersAsynchronously\s*:\s*true")
     timeline_rx = re.compile(r"\bTimelineView\s*\(")
     timer_rx = re.compile(r"\bTimer\.(?:scheduledTimer|publish)\b")
@@ -149,6 +300,23 @@ def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violatio
     for idx, call_code in enumerate(call_lines, 1):
         code = code_lines[idx - 1] if idx - 1 < len(code_lines) else call_code
         snippet = raw_lines[idx - 1].strip() if idx - 1 < len(raw_lines) else code.strip()
+
+        # BKD-11: Check .contains("\r") / .contains("\n") on code (comments stripped) verified against call_code so strings don't false-positive
+        if code.strip():
+            for cm in crlf_contains_rx.finditer(code):
+                pos = cm.start()
+                if pos < len(call_code) and call_code[pos] == ".":
+                    if not re.search(r"\.(?:unicodeScalars|utf8)\s*$", call_code[:pos]):
+                        violations.append(
+                            Violation(
+                                "BKD-11",
+                                rel_path,
+                                idx,
+                                snippet,
+                                'Swift String.contains("\\r")/("\\n") fails on CRLF (\\r\\n); scan .utf8 or .unicodeScalars instead.',
+                            )
+                        )
+
         if not call_code.strip() and not code.strip():
             continue
 
@@ -165,10 +333,13 @@ def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violatio
             violations.append(Violation("BKD-05", rel_path, idx, snippet, "Private API / dynamic class/symbol probing forbidden."))
 
         if rel_path not in BKD06_SMAPP_ALLOWLIST and smapp_rx.search(call_code):
-            violations.append(Violation("BKD-06", rel_path, idx, snippet, "Unapproved launch-at-login / SMAppService forbidden without ADR (only ShellWindowController.swift allowed per ADR-027)."))
+            violations.append(Violation("BKD-06", rel_path, idx, snippet, "Unapproved launch-at-login / SMAppService forbidden without ADR (only ShellWindowController.swift allowed per ADR-028)."))
 
         if rel_path not in BKD07_PRINT_ALLOWLIST and raw_print_rx.search(call_code):
             violations.append(Violation("BKD-07", rel_path, idx, snippet, "Use os.Logger + LogRedactor.redact(...) instead of print/debugPrint/NSLog."))
+
+        if bare_nsapp_rx.search(call_code):
+            violations.append(Violation("BKD-10", rel_path, idx, snippet, "Bare NSApp. / NSApp!. forbidden in production Swift code; use optional chaining NSApp?."))
 
         if async_canvas_rx.search(call_code):
             violations.append(Violation("MOT-01", rel_path, idx, snippet, "Canvas(rendersAsynchronously: true) causes SwiftUI DisplayList heap corruption."))
@@ -192,7 +363,26 @@ def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violatio
                 if m.group(1) not in L10N03_LANGUAGE_NAMES:
                     violations.append(Violation("L10N-03", rel_path, idx, snippet, "Avoid hardcoded Chinese Text literals; move copy to Localizable.xcstrings."))
 
+    violations.extend(check_non_view_focus_state(rel_path, raw_lines, call_lines))
     return violations
+
+
+def _collect_top_level_types(files: list[pathlib.Path], root: pathlib.Path) -> dict[str, str]:
+    """Collect non-private top-level (brace-depth 0) type/typealias names mapped to repo-relative path."""
+    symbols: dict[str, str] = {}
+    for p in sorted(files):
+        rel = p.relative_to(root).as_posix()
+        _, _, call_lines = lex_swift_code(p.read_text(encoding="utf-8"))
+        depth = 0
+        for line in call_lines:
+            if depth == 0:
+                m = TOP_LEVEL_TYPE_DECL_RX.match(line)
+                if m:
+                    symbols.setdefault(m.group(1), rel)
+            depth += line.count("{") - line.count("}")
+            if depth < 0:
+                depth = 0
+    return symbols
 
 
 def check_cross_plugin_coupling(root: pathlib.Path) -> list[Violation]:
@@ -202,28 +392,25 @@ def check_cross_plugin_coupling(root: pathlib.Path) -> list[Violation]:
         return violations
 
     plugin_dirs = [d for d in sorted(plugins_root.iterdir()) if d.is_dir()]
-    decl_rx = re.compile(r"^\s*(?:public|internal)?\s*(?:final\s+)?(?:class|struct|enum|actor|protocol)\s+([A-Z][A-Za-z0-9_]+)\b", re.M)
     plugin_types: dict[str, set[str]] = {}
     for d in plugin_dirs:
-        types: set[str] = set()
-        for p in d.rglob("*.swift"):
-            _, _, call_lines = lex_swift_code(p.read_text(encoding="utf-8"))
-            for m in decl_rx.finditer("\n".join(call_lines)):
-                types.add(m.group(1))
-        plugin_types[d.name] = types
+        plugin_types[d.name] = set(_collect_top_level_types(list(d.rglob("*.swift")), root).keys())
 
     for d in plugin_dirs:
         others = {t: owner for owner, ts in plugin_types.items() if owner != d.name for t in ts}
+        if not others:
+            continue
+        sym_rx = re.compile(r"\b(" + "|".join(re.escape(s) for s in sorted(others, key=len, reverse=True)) + r")\b")
         for p in sorted(d.rglob("*.swift")):
             rel_from_plugins = f"{d.name}/{p.name}"
             rel_path = p.relative_to(root).as_posix()
             raw_lines, _, call_lines = lex_swift_code(p.read_text(encoding="utf-8"))
-            joined = "\n".join(call_lines)
-            for sym, owner in sorted(others.items()):
-                if re.search(rf"\b{re.escape(sym)}\b", joined):
+            for line_no, call_line in enumerate(call_lines, 1):
+                for m in sym_rx.finditer(call_line):
+                    sym = m.group(1)
+                    owner = others[sym]
                     if (rel_from_plugins, owner, sym) not in BKD03_FROZEN_COUPLINGS:
-                        line_no = next((i for i, l in enumerate(call_lines, 1) if re.search(rf"\b{re.escape(sym)}\b", l)), 1)
-                        snippet = raw_lines[line_no - 1].strip() if line_no - 1 < len(raw_lines) else ""
+                        snippet = raw_lines[line_no - 1].strip() if line_no - 1 < len(raw_lines) else call_line.strip()
                         violations.append(
                             Violation(
                                 "BKD-03",
@@ -236,36 +423,345 @@ def check_cross_plugin_coupling(root: pathlib.Path) -> list[Violation]:
     return violations
 
 
+def check_cross_layer_boundaries(root: pathlib.Path) -> list[Violation]:
+    """BKD-08: Enforce unidirectional 6-module DAG, 8-file App/ composition-root allowlist, and Plugins x StageHosts isolation."""
+    violations: list[Violation] = []
+
+    flow_files = list((root / "WeavePivot/WeaveKernel/FlowEngine").rglob("*.swift")) if (root / "WeavePivot/WeaveKernel/FlowEngine").exists() else []
+    stage_files = list((root / "WeavePivot/WeaveKernel/StageHosts").rglob("*.swift")) if (root / "WeavePivot/WeaveKernel/StageHosts").exists() else []
+    plugin_files = list((root / "WeavePivot/Plugins").rglob("*.swift")) if (root / "WeavePivot/Plugins").exists() else []
+    media_files = list((root / "WeavePivot/WeaveMediaUI").rglob("*.swift")) if (root / "WeavePivot/WeaveMediaUI").exists() else []
+    app_files = list((root / "WeavePivot/App").rglob("*.swift")) if (root / "WeavePivot/App").exists() else []
+
+    flow_syms = _collect_top_level_types(flow_files, root)
+    stage_syms = _collect_top_level_types(stage_files, root)
+    plugin_syms = _collect_top_level_types(plugin_files, root)
+    media_syms = _collect_top_level_types(media_files, root)
+    app_syms = _collect_top_level_types(app_files, root)
+
+    def scan_forbidden(files: list[pathlib.Path], sym_to_owner: dict[str, str], reason_prefix: str, extra_rx: re.Pattern[str] | None = None, allowlist: set[str] | None = None) -> None:
+        sym_rx = (
+            re.compile(r"\b(" + "|".join(re.escape(s) for s in sorted(sym_to_owner, key=len, reverse=True)) + r")\b")
+            if sym_to_owner
+            else None
+        )
+        for p in sorted(files):
+            rel = p.relative_to(root).as_posix()
+            if allowlist and rel in allowlist:
+                continue
+            raw_lines, _, call_lines = lex_swift_code(p.read_text(encoding="utf-8"))
+            for idx, call_line in enumerate(call_lines, 1):
+                if not call_line.strip():
+                    continue
+                snippet = raw_lines[idx - 1].strip() if idx - 1 < len(raw_lines) else call_line.strip()
+                if extra_rx and extra_rx.search(call_line):
+                    violations.append(Violation("BKD-08", rel, idx, snippet, f"{reason_prefix}: forbidden module import."))
+                if sym_rx:
+                    for m in sym_rx.finditer(call_line):
+                        sym = m.group(1)
+                        violations.append(
+                            Violation(
+                                "BKD-08",
+                                rel,
+                                idx,
+                                snippet,
+                                f"{reason_prefix}: forbidden reference to '{sym}' ({sym_to_owner[sym]}).",
+                            )
+                        )
+
+    # 1. WeaveMediaUI must never reference WeaveFlowEngine / StageHosts / Plugins/* / App/
+    media_forbidden = {
+        sym: owner
+        for sym, owner in {**flow_syms, **stage_syms, **plugin_syms, **app_syms}.items()
+        if sym not in media_syms
+    }
+    media_forbidden.setdefault("WeaveFlowEngine", "Package.swift:WeaveFlowEngine")
+    scan_forbidden(
+        media_files,
+        media_forbidden,
+        "WeaveMediaUI must depend only on WeavePluginKit/WeaveKernelCore/WeaveServices/WeaveDesignSystem",
+        extra_rx=re.compile(r"^\s*import\s+WeaveFlowEngine\b"),
+    )
+
+    # 2. App/ outside the explicit 8-file composition-root allowlist must never reference Plugins/*
+    app_forbidden = {sym: owner for sym, owner in plugin_syms.items() if sym not in app_syms}
+    scan_forbidden(
+        app_files,
+        app_forbidden,
+        "Non-composition-root App/ file must not reference Plugins/* symbols directly",
+        allowlist=APP_COMPOSITION_ROOT_ALLOWLIST,
+    )
+
+    # 3. Plugins/* must never directly reference StageHosts unique symbols
+    stage_unique = {sym: owner for sym, owner in stage_syms.items() if sym not in plugin_syms}
+    scan_forbidden(
+        plugin_files,
+        stage_unique,
+        "Plugins/* must not reference WeaveKernel/StageHosts/* symbols directly",
+    )
+
+    return violations
+
+
+def check_resource_deinit_coverage(root: pathlib.Path) -> list[Violation]:
+    """BKD-12: Production classes/actors holding NSEvent monitors, DispatchSource, or stored POSIX FDs must declare deinit / isolated deinit in their primary type body."""
+    weave_dir = root / "WeavePivot"
+    if not weave_dir.exists():
+        return []
+
+    deinit_rx = re.compile(r"^\s*(?:isolated\s+|nonisolated\s+)?deinit\b")
+    monitor_rx = re.compile(r"\b(?:addGlobalMonitorForEvents|addLocalMonitorForEvents)\b")
+    dispatch_src_rx = re.compile(
+        r"\bDispatchSource(?:FileSystemObject|Read|Write|Timer|Signal|Process|MemoryPressure|MachSend|MachReceive|UserDataAdd|UserDataOr|UserDataReplace|Protocol)?\b"
+    )
+    fd_prop_rx = re.compile(
+        r"^\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*"
+        r"(?:(?:public|internal|package|open|private|fileprivate|nonisolated)\s+)*"
+        r"(?:let|var)\s+(fd|[A-Za-z_][A-Za-z0-9_]*(?:FD|Fd|FileDescriptor))\s*:\s*"
+        r"(?:Int32|CInt|FileDescriptor)\??\s*(?:=[^=]|$)"
+    )
+    fd_assign_rx = re.compile(
+        r"^\s*(?:self\.)?(fd|[A-Za-z_][A-Za-z0-9_]*(?:FD|Fd|FileDescriptor))\s*=\s*(?:Darwin\.)?(?:open|openat|kqueue|socket|pipe)\s*\("
+    )
+
+    violations: list[Violation] = []
+    # Map qualified primary name -> metadata (and simple name -> list of qualified names for extension matching)
+    primaries: dict[str, dict[str, object]] = {}
+    simple_to_quals: dict[str, list[str]] = {}
+    ext_uses: list[tuple[str, str, int, str, str]] = []
+
+    for p in sorted(weave_dir.rglob("*.swift")):
+        rel = p.relative_to(root).as_posix()
+        raw_lines, _, call_lines = lex_swift_code(p.read_text(encoding="utf-8"))
+        depth = 0
+        # Stack items: [entry_depth, kind, qual_name, simple_name, start_line, has_deinit, resources]
+        stack: list[list[object]] = []
+        pending_hdr: tuple[str, str, str, int] | None = None
+
+        for idx, line in enumerate(call_lines, 1):
+            snippet = raw_lines[idx - 1].strip() if idx - 1 < len(raw_lines) else line.strip()
+            if pending_hdr is None:
+                m = TYPE_HEADER_RX.match(line)
+                if m:
+                    kind, raw_name = m.group(1), m.group(2)
+                    simple = raw_name.split(".")[-1]
+                    if kind == "extension":
+                        qual = raw_name
+                    else:
+                        outer = [str(s[3]) for s in stack if s[1] != "extension"]
+                        qual = ".".join(outer + [simple])
+                    pending_hdr = (kind, qual, simple, idx)
+
+            if stack:
+                top = stack[-1]
+                top_depth = int(top[0])
+                top_kind = str(top[1])
+                if depth == top_depth and deinit_rx.match(line):
+                    if top_kind == "extension":
+                        violations.append(
+                            Violation(
+                                "BKD-12",
+                                rel,
+                                idx,
+                                snippet,
+                                f"deinit / isolated deinit for '{top[2]}' must live inside the primary type body, never in an extension.",
+                            )
+                        )
+                    elif top_kind in {"class", "actor"}:
+                        top[5] = True
+
+                if depth == top_depth and top_kind in {"class", "actor"} and fd_prop_rx.match(line):
+                    res_list = top[6]
+                    assert isinstance(res_list, list)
+                    res_list.append((rel, idx, "stored POSIX file descriptor", snippet))
+
+                found_kind: str | None = None
+                if monitor_rx.search(line):
+                    found_kind = "NSEvent monitor"
+                elif dispatch_src_rx.search(line):
+                    found_kind = "DispatchSource"
+                elif fd_assign_rx.match(line):
+                    found_kind = "POSIX file descriptor assignment"
+
+                if found_kind is not None:
+                    if top_kind == "extension":
+                        ext_uses.append((str(top[2]), rel, idx, found_kind, snippet))
+                    elif top_kind in {"class", "actor"}:
+                        res_list = top[6]
+                        assert isinstance(res_list, list)
+                        res_list.append((rel, idx, found_kind, snippet))
+
+            for ch in line:
+                if ch == "{":
+                    depth += 1
+                    if pending_hdr is not None:
+                        kind, qual, simple, sl = pending_hdr
+                        stack.append([depth, kind, qual, simple, sl, False, []])
+                        pending_hdr = None
+                elif ch == "}":
+                    while stack and int(stack[-1][0]) == depth:
+                        popped = stack.pop()
+                        if popped[1] in {"class", "actor"}:
+                            qn = str(popped[2])
+                            sn = str(popped[3])
+                            info = primaries.setdefault(
+                                qn,
+                                {
+                                    "kind": popped[1],
+                                    "file": rel,
+                                    "line": popped[4],
+                                    "has_deinit": False,
+                                    "resources": [],
+                                },
+                            )
+                            if popped[5]:
+                                info["has_deinit"] = True
+                            info_res = info["resources"]
+                            assert isinstance(info_res, list)
+                            info_res.extend(popped[6])  # type: ignore[arg-type]
+                            simple_to_quals.setdefault(sn, [])
+                            if qn not in simple_to_quals[sn]:
+                                simple_to_quals[sn].append(qn)
+                    depth = max(0, depth - 1)
+
+    for target_name, rel, idx, rkind, snippet in ext_uses:
+        matched_quals: list[str] = []
+        if target_name in primaries:
+            matched_quals = [target_name]
+        else:
+            simple = target_name.split(".")[-1]
+            candidates = simple_to_quals.get(simple, [])
+            if len(candidates) == 1:
+                matched_quals = candidates
+            elif candidates:
+                same_dir = [q for q in candidates if pathlib.Path(str(primaries[q]["file"])).parent == pathlib.Path(rel).parent]
+                matched_quals = same_dir or [candidates[0]]
+        for qn in matched_quals:
+            info_res = primaries[qn]["resources"]
+            assert isinstance(info_res, list)
+            info_res.append((rel, idx, rkind, snippet))
+
+    for qn, info in sorted(primaries.items()):
+        resources = info["resources"]
+        assert isinstance(resources, list)
+        if resources and not info["has_deinit"]:
+            first_rel, first_line, first_kind, first_snippet = resources[0]
+            violations.append(
+                Violation(
+                    "BKD-12",
+                    str(first_rel),
+                    int(first_line),
+                    str(first_snippet),
+                    f"{info['kind']} '{qn}' ({info['file']}:{info['line']}) holds {first_kind} without deinit / isolated deinit in its primary body.",
+                )
+            )
+
+    return violations
+
+
 def check_test_source(rel_path: str, source: str) -> list[Violation]:
+    """TST-01 (no NSPasteboard.general) and TST-02 (full-scope NSWindow/NSPanel .close() safety)."""
     violations: list[Violation] = []
     raw_lines, _, call_lines = lex_swift_code(source)
 
     general_pb_rx = re.compile(r"\bNSPasteboard\.general\b")
+    win_init_rx = re.compile(
+        r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*(?:NSWindow|NSPanel)\??\s*)?=\s*(NSWindow|NSPanel)\s*\("
+    )
+    released_false_rx = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\.isReleasedWhenClosed\s*=\s*false\b")
     win_close_rx = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\.close\s*\(\s*\)")
+    defer_open_rx = re.compile(r"\bdefer\s*\{")
+
+    # Scope stack entries: {"vars": {name: {"kind": str, "safe": bool, "deferred_closes": [(line, snippet)]}}, "is_defer": bool}
+    scopes: list[dict[str, object]] = [{"vars": {}, "is_defer": False}]
+
+    def find_var(name: str) -> dict[str, object] | None:
+        for sc in reversed(scopes):
+            vars_map = sc["vars"]
+            assert isinstance(vars_map, dict)
+            if name in vars_map:
+                return vars_map[name]  # type: ignore[return-value]
+        return None
+
+    def flush_scope(sc: dict[str, object]) -> None:
+        vars_map = sc["vars"]
+        assert isinstance(vars_map, dict)
+        for var_name, entry in vars_map.items():
+            assert isinstance(entry, dict)
+            if not entry["safe"]:
+                for close_line, close_snip in entry["deferred_closes"]:  # type: ignore[attr-defined]
+                    violations.append(
+                        Violation(
+                            "TST-02",
+                            rel_path,
+                            int(close_line),
+                            str(close_snip),
+                            f"Calling {var_name}.close() on raw {entry['kind']} without isReleasedWhenClosed = false triggers ARC double-free crash.",
+                        )
+                    )
 
     for idx, call_code in enumerate(call_lines, 1):
         if not call_code.strip():
             continue
         snippet = raw_lines[idx - 1].strip() if idx - 1 < len(raw_lines) else call_code.strip()
+
         if general_pb_rx.search(call_code):
             violations.append(Violation("TST-01", rel_path, idx, snippet, "Tests must use isolated named NSPasteboard, never NSPasteboard.general."))
 
-        # TST-02: If a raw NSWindow(...) is created in the same function/window and .close() is called without isReleasedWhenClosed = false
-        close_match = win_close_rx.search(call_code)
-        if close_match:
-            var_name = close_match.group(1)
-            lookback = "\n".join(call_lines[max(0, idx - 40) : idx])
-            if re.search(rf"\b(?:let|var)\s+{re.escape(var_name)}\s*=\s*NSWindow\s*\(", lookback):
-                if not re.search(rf"\b{re.escape(var_name)}\.isReleasedWhenClosed\s*=\s*false\b", lookback):
-                    violations.append(
-                        Violation(
-                            "TST-02",
-                            rel_path,
-                            idx,
-                            snippet,
-                            f"Calling {var_name}.close() on raw NSWindow without isReleasedWhenClosed = false triggers ARC double-free crash.",
+        for im in win_init_rx.finditer(call_code):
+            var_name, cls_name = im.group(1), im.group(2)
+            vars_map = scopes[-1]["vars"]
+            assert isinstance(vars_map, dict)
+            vars_map[var_name] = {"kind": cls_name, "safe": False, "deferred_closes": []}
+
+        for rm in released_false_rx.finditer(call_code):
+            entry = find_var(rm.group(1))
+            if entry is not None:
+                entry["safe"] = True
+
+        # Process braces and .close() calls in left-to-right lexical order on this line
+        # so single-line `defer { window.close() }` accurately sees `is_defer = True`.
+        defer_brace_positions = {m.end() - 1 for m in defer_open_rx.finditer(call_code)}
+        events: list[tuple[int, str, str]] = []
+        for pos, ch in enumerate(call_code):
+            if ch == "{":
+                events.append((pos, "defer_open" if pos in defer_brace_positions else "open", ""))
+            elif ch == "}":
+                events.append((pos, "close_brace", ""))
+        for cm in win_close_rx.finditer(call_code):
+            events.append((cm.start(), "win_close", cm.group(1)))
+        events.sort(key=lambda item: item[0])
+
+        for _, ev_kind, payload in events:
+            if ev_kind == "defer_open":
+                scopes.append({"vars": {}, "is_defer": True})
+            elif ev_kind == "open":
+                scopes.append({"vars": {}, "is_defer": False})
+            elif ev_kind == "close_brace":
+                if len(scopes) > 1:
+                    flush_scope(scopes.pop())
+            elif ev_kind == "win_close":
+                entry = find_var(payload)
+                if entry is not None:
+                    in_defer = any(bool(sc["is_defer"]) for sc in scopes)
+                    if in_defer:
+                        dcloses = entry["deferred_closes"]
+                        assert isinstance(dcloses, list)
+                        dcloses.append((idx, snippet))
+                    elif not entry["safe"]:
+                        violations.append(
+                            Violation(
+                                "TST-02",
+                                rel_path,
+                                idx,
+                                snippet,
+                                f"Calling {payload}.close() on raw {entry['kind']} without isReleasedWhenClosed = false triggers ARC double-free crash.",
+                            )
                         )
-                    )
+
+    while scopes:
+        flush_scope(scopes.pop())
+
     return violations
 
 
@@ -339,77 +835,249 @@ def audit_unused_l10n_keys(root: pathlib.Path) -> tuple[int, list[str]]:
     return len(all_keys), unused
 
 
+def parse_openstep_plist(text: str) -> dict[str, object]:
+    """Minimal pure-Python parser for OpenStep Xcode project.pbxproj plists."""
+    n = len(text)
+    i = 0
+
+    def skip_ws_and_comments() -> None:
+        nonlocal i
+        while i < n:
+            ch = text[i]
+            if ch in " \t\r\n":
+                i += 1
+            elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+                i += 2
+                while i < n and text[i] != "\n":
+                    i += 1
+            elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+                i += 2
+                while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                    i += 1
+                i += 2
+            else:
+                break
+
+    def parse_string() -> str:
+        nonlocal i
+        i += 1  # skip opening '"'
+        buf: list[str] = []
+        while i < n:
+            ch = text[i]
+            if ch == '"':
+                i += 1
+                return "".join(buf)
+            if ch == "\\" and i + 1 < n:
+                esc = text[i + 1]
+                i += 2
+                if esc == "n":
+                    buf.append("\n")
+                elif esc == "r":
+                    buf.append("\r")
+                elif esc == "t":
+                    buf.append("\t")
+                elif esc == "U" and i + 4 <= n:
+                    hex_part = text[i : i + 4]
+                    try:
+                        buf.append(chr(int(hex_part, 16)))
+                        i += 4
+                    except ValueError:
+                        buf.append(esc)
+                else:
+                    buf.append(esc)
+            else:
+                buf.append(ch)
+                i += 1
+        raise ValueError("Unterminated quoted string in project.pbxproj")
+
+    def parse_value() -> object:
+        nonlocal i
+        skip_ws_and_comments()
+        if i >= n:
+            raise ValueError("Unexpected EOF in project.pbxproj")
+        ch = text[i]
+        if ch == "{":
+            i += 1
+            obj: dict[str, object] = {}
+            while True:
+                skip_ws_and_comments()
+                if i >= n:
+                    raise ValueError("Unterminated dict in project.pbxproj")
+                if text[i] == "}":
+                    i += 1
+                    return obj
+                key = parse_atom()
+                skip_ws_and_comments()
+                if i >= n or text[i] != "=":
+                    raise ValueError(f"Expected '=' after key {key!r} at offset {i}")
+                i += 1
+                val = parse_value()
+                skip_ws_and_comments()
+                if i < n and text[i] == ";":
+                    i += 1
+                obj[str(key)] = val
+        if ch == "(":
+            i += 1
+            arr: list[object] = []
+            while True:
+                skip_ws_and_comments()
+                if i >= n:
+                    raise ValueError("Unterminated array in project.pbxproj")
+                if text[i] == ")":
+                    i += 1
+                    return arr
+                arr.append(parse_value())
+                skip_ws_and_comments()
+                if i < n and text[i] == ",":
+                    i += 1
+        if ch == "<":
+            end = text.find(">", i + 1)
+            if end < 0:
+                raise ValueError("Unterminated data literal in project.pbxproj")
+            val = text[i : end + 1]
+            i = end + 1
+            return val
+        return parse_atom()
+
+    def parse_atom() -> str:
+        nonlocal i
+        skip_ws_and_comments()
+        if i < n and text[i] == '"':
+            return parse_string()
+        start = i
+        while i < n and text[i] not in " \t\r\n=;{},()\"<>":
+            i += 1
+        if i == start:
+            raise ValueError(f"Unexpected character {text[i:i+1]!r} at offset {i}")
+        return text[start:i]
+
+    parsed = parse_value()
+    if not isinstance(parsed, dict):
+        raise ValueError("Top-level project.pbxproj must be a dictionary")
+    return parsed
+
+
 def check_pbxproj_sync(root: pathlib.Path) -> list[Violation]:
-    """PRJ-01: Verify every Swift file on disk is compiled in the expected Xcode target(s) and no dead refs exist."""
+    """PRJ-01: Verify every Swift file on disk is compiled in the expected Xcode target(s) using exact repo-relative paths."""
     pbx_path = root / "WeavePivot.xcodeproj/project.pbxproj"
     if not pbx_path.exists():
         return []
 
-    pbx = pbx_path.read_text(encoding="utf-8")
-    file_refs: dict[str, str] = {}
-    for m in re.finditer(r'([A-Za-z0-9_]+)\s*(?:/\*[^*]*\*/\s*)?=\s*\{\s*isa = PBXFileReference;[^}]*path = (?:"([^"]+)"|([^;]+));', pbx, re.S):
-        uid, qpath, upath = m.groups()
-        path_val = (qpath or upath).strip()
-        if path_val.endswith(".swift"):
-            file_refs[uid] = pathlib.Path(path_val).name
+    rel_pbx = "WeavePivot.xcodeproj/project.pbxproj"
+    try:
+        plist = parse_openstep_plist(pbx_path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        return [Violation("PRJ-01", rel_pbx, 1, "parse_openstep_plist", f"Unable to parse project.pbxproj: {exc}")]
 
-    build_files: dict[str, str] = {}
-    for m in re.finditer(r'([A-Za-z0-9_]+)\s*(?:/\*[^*]*\*/\s*)?=\s*\{\s*isa = PBXBuildFile;\s*fileRef = ([A-Za-z0-9_]+)', pbx, re.S):
-        build_files[m.group(1)] = m.group(2)
+    objects = plist.get("objects")
+    root_uid = plist.get("rootObject")
+    if not isinstance(objects, dict) or not isinstance(root_uid, str) or root_uid not in objects:
+        return [Violation("PRJ-01", rel_pbx, 1, "rootObject", "Missing objects/rootObject in project.pbxproj.")]
 
-    phases: dict[str, set[str]] = {}
-    for m in re.finditer(r'([A-Za-z0-9_]+)\s*(?:/\*[^*]*\*/\s*)?=\s*\{\s*isa = PBXSourcesBuildPhase;[^}]*files = \(([^)]*)\);', pbx, re.S):
-        clean_body = re.sub(r"/\*.*?\*/", "", m.group(2), flags=re.S)
-        uids = re.findall(r"\b([A-Za-z0-9_]{8,})\b", clean_body)
-        phases[m.group(1)] = {file_refs[build_files[u]] for u in uids if u in build_files and build_files[u] in file_refs}
+    root_proj = objects[root_uid]
+    if not isinstance(root_proj, dict) or not isinstance(root_proj.get("mainGroup"), str):
+        return [Violation("PRJ-01", rel_pbx, 1, "mainGroup", "Missing mainGroup in project.pbxproj.")]
+
+    resolved_swift_refs: dict[str, str] = {}
+
+    def walk_group(gid: str, prefix: str) -> None:
+        grp = objects.get(gid)
+        if not isinstance(grp, dict):
+            return
+        st = grp.get("sourceTree", "<group>")
+        gpath = grp.get("path")
+        cur = prefix
+        if st == "SOURCE_ROOT":
+            cur = posixpath.normpath(str(gpath)) if isinstance(gpath, str) and gpath else ""
+        elif isinstance(gpath, str) and gpath:
+            cur = posixpath.normpath(posixpath.join(cur, gpath)) if cur else posixpath.normpath(gpath)
+        children = grp.get("children", [])
+        if not isinstance(children, list):
+            return
+        for cid in children:
+            if not isinstance(cid, str):
+                continue
+            child = objects.get(cid)
+            if not isinstance(child, dict):
+                continue
+            isa = child.get("isa")
+            if isa == "PBXGroup":
+                walk_group(cid, cur)
+            elif isa == "PBXFileReference":
+                fp = str(child.get("path", ""))
+                if not fp.endswith(".swift"):
+                    continue
+                fst = child.get("sourceTree", "<group>")
+                if fst == "SOURCE_ROOT":
+                    rel_p = posixpath.normpath(fp)
+                else:
+                    rel_p = posixpath.normpath(posixpath.join(cur, fp)) if cur else posixpath.normpath(fp)
+                resolved_swift_refs[cid] = rel_p
+
+    walk_group(str(root_proj["mainGroup"]), "")
 
     target_sources: dict[str, set[str]] = {}
-    for m in re.finditer(r'isa = PBXNativeTarget;[^}]*buildPhases = \(([^)]*)\);[^}]*name = (?:"([^"]+)"|([^;]+));', pbx, re.S):
-        bphases, qname, uname = m.groups()
-        tname = (qname or uname).strip()
-        clean_bphases = re.sub(r"/\*.*?\*/", "", bphases, flags=re.S)
-        for puid in re.findall(r"\b([A-Za-z0-9_]{8,})\b", clean_bphases):
-            if puid in phases:
-                target_sources[tname] = phases[puid]
+    for tid in root_proj.get("targets", []):  # type: ignore[union-attr]
+        if not isinstance(tid, str):
+            continue
+        t_obj = objects.get(tid)
+        if not isinstance(t_obj, dict) or t_obj.get("isa") != "PBXNativeTarget":
+            continue
+        tname = str(t_obj.get("name", ""))
+        for bpid in t_obj.get("buildPhases", []):  # type: ignore[union-attr]
+            bp = objects.get(str(bpid))
+            if not isinstance(bp, dict) or bp.get("isa") != "PBXSourcesBuildPhase":
+                continue
+            compiled_paths: set[str] = set()
+            for bfid in bp.get("files", []):  # type: ignore[union-attr]
+                bf = objects.get(str(bfid))
+                if not isinstance(bf, dict):
+                    continue
+                fref_id = str(bf.get("fileRef", ""))
+                if fref_id in resolved_swift_refs:
+                    compiled_paths.add(resolved_swift_refs[fref_id])
+                else:
+                    fref_obj = objects.get(fref_id)
+                    if isinstance(fref_obj, dict) and str(fref_obj.get("path", "")).endswith(".swift"):
+                        compiled_paths.add(f"<unresolved>:{fref_obj.get('path')}")
+            target_sources[tname] = compiled_paths
 
     violations: list[Violation] = []
-    rel_pbx = "WeavePivot.xcodeproj/project.pbxproj"
-
-    prod_all = {p.name: p.relative_to(root).as_posix() for p in (root / "WeavePivot").rglob("*.swift")}
-    worker_all = {p.name: p.relative_to(root).as_posix() for p in (root / "WeavePivot/WeaveJSCWorker").rglob("*.swift")}
-    app_expected = set(prod_all.keys()) - set(worker_all.keys())
-    worker_expected = set(worker_all.keys())
-    test_all = {p.name: p.relative_to(root).as_posix() for p in (root / "Tests").rglob("*.swift")}
-    tests_expected = (app_expected - EXPECTED_APP_ONLY_FILES) | set(test_all.keys())
+    prod_all = {p.relative_to(root).as_posix() for p in (root / "WeavePivot").rglob("*.swift")} if (root / "WeavePivot").exists() else set()
+    worker_all = {p.relative_to(root).as_posix() for p in (root / "WeavePivot/WeaveJSCWorker").rglob("*.swift")} if (root / "WeavePivot/WeaveJSCWorker").exists() else set()
+    app_expected = prod_all - worker_all
+    worker_expected = worker_all
+    test_all = {p.relative_to(root).as_posix() for p in (root / "Tests").rglob("*.swift")} if (root / "Tests").exists() else set()
+    tests_expected = (app_expected - EXPECTED_APP_ONLY_FILES) | test_all
 
     checks = [
-        ("WeavePivot", app_expected, {**prod_all}),
-        ("WeaveJSCWorker", worker_expected, {**worker_all}),
-        ("WeavePivotTests", tests_expected, {**prod_all, **test_all}),
+        ("WeavePivot", app_expected),
+        ("WeaveJSCWorker", worker_expected),
+        ("WeavePivotTests", tests_expected),
     ]
-    for tname, expected_names, path_lookup in checks:
+    for tname, expected_paths in checks:
         compiled = target_sources.get(tname)
         if compiled is None:
             violations.append(Violation("PRJ-01", rel_pbx, 1, tname, f"Missing PBXSourcesBuildPhase for target '{tname}' in project.pbxproj."))
             continue
-        for missing_name in sorted(expected_names - compiled):
+        for missing_path in sorted(expected_paths - compiled):
             violations.append(
                 Violation(
                     "PRJ-01",
-                    path_lookup.get(missing_name, rel_pbx),
+                    missing_path,
                     1,
-                    missing_name,
-                    f"Swift file '{missing_name}' exists on disk but is missing from Xcode target '{tname}' Sources phase.",
+                    missing_path,
+                    f"Swift file '{missing_path}' exists on disk but is missing from Xcode target '{tname}' Sources phase.",
                 )
             )
-        for stale_name in sorted(compiled - expected_names):
+        for stale_path in sorted(compiled - expected_paths):
             violations.append(
                 Violation(
                     "PRJ-01",
                     rel_pbx,
                     1,
-                    stale_name,
-                    f"Target '{tname}' references '{stale_name}' in PBXSourcesBuildPhase, which is missing or misplaced on disk.",
+                    stale_path,
+                    f"Target '{tname}' references '{stale_path}' in PBXSourcesBuildPhase, which is missing or misplaced on disk.",
                 )
             )
     return violations
@@ -435,7 +1103,7 @@ def check_bundled_fonts_and_privacy(root: pathlib.Path) -> list[Violation]:
                     )
                 )
 
-    # SEC-01: Scan production code, tests, scripts, and CI workflows for real user paths or secrets
+    # SEC-01: Scan production code, tests, scripts, CI workflows, Package.swift, project.pbxproj, and Localizable.xcstrings
     user_path_rx = re.compile(r"/Users/([A-Za-z0-9._-]+)")
     pem_block_rx = re.compile(
         r"-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----\s+[A-Za-z0-9+/=]{40,}",
@@ -448,12 +1116,27 @@ def check_bundled_fonts_and_privacy(root: pathlib.Path) -> list[Violation]:
     synthetic_token_markers = ("EXAMPLE", "1234567890", "abcdefghij", "00000000")
 
     scan_targets: list[pathlib.Path] = []
+    seen_targets: set[pathlib.Path] = set()
     for sub in ("WeavePivot", "Tests", "scripts", ".github"):
         base = root / sub
         if base.exists():
             for p in sorted(base.rglob("*")):
-                if p.is_file() and p.suffix in {".swift", ".py", ".sh", ".yml", ".yaml", ".json", ".plist", ".entitlements"}:
-                    scan_targets.append(p)
+                if p.is_file() and p.suffix in {".swift", ".py", ".sh", ".yml", ".yaml", ".json", ".plist", ".entitlements", ".xcstrings"}:
+                    rp = p.resolve()
+                    if rp not in seen_targets:
+                        seen_targets.add(rp)
+                        scan_targets.append(p)
+    for extra_rel in (
+        "Package.swift",
+        "WeavePivot.xcodeproj/project.pbxproj",
+        "WeavePivot/Resources/Localizable.xcstrings",
+    ):
+        ep = root / extra_rel
+        if ep.is_file():
+            rp = ep.resolve()
+            if rp not in seen_targets:
+                seen_targets.add(rp)
+                scan_targets.append(ep)
 
     for p in scan_targets:
         rel = p.relative_to(root).as_posix()
@@ -559,6 +1242,8 @@ def run_all_checks(root: pathlib.Path) -> tuple[int, list[Violation]]:
         violations.extend(check_backend_and_motion_source(rel, p.read_text(encoding="utf-8")))
 
     violations.extend(check_cross_plugin_coupling(root))
+    violations.extend(check_cross_layer_boundaries(root))
+    violations.extend(check_resource_deinit_coverage(root))
 
     test_files = 0
     for p in sorted((root / "Tests").rglob("*.swift")):
@@ -614,15 +1299,89 @@ def run_self_test() -> int:
         tmp_root = pathlib.Path(tmp)
         (tmp_root / "WeavePivot/Plugins/PluginA").mkdir(parents=True)
         (tmp_root / "WeavePivot/Plugins/PluginB").mkdir(parents=True)
+        (tmp_root / "WeavePivot/WeaveKernel/FlowEngine").mkdir(parents=True)
+        (tmp_root / "WeavePivot/WeaveKernel/StageHosts").mkdir(parents=True)
+        (tmp_root / "WeavePivot/WeaveMediaUI").mkdir(parents=True)
+        (tmp_root / "WeavePivot/WeaveServices").mkdir(parents=True)
+        (tmp_root / "WeavePivot/WeaveJSCWorker").mkdir(parents=True)
         (tmp_root / "WeavePivot/Resources").mkdir(parents=True)
         (tmp_root / "WeavePivot/App").mkdir(parents=True)
+        (tmp_root / "Tests/Unit").mkdir(parents=True)
         (tmp_root / "WeavePivot.xcodeproj").mkdir(parents=True)
+
+        # BKD-03: @MainActor public final class + public typealias cross-plugin leak
         (tmp_root / "WeavePivot/Plugins/PluginA/AlphaStore.swift").write_text(
-            "final class AlphaStore {}\n", encoding="utf-8"
+            "@MainActor public final class AlphaStore {}\npublic typealias AlphaAlias = Int\n",
+            encoding="utf-8",
         )
         (tmp_root / "WeavePivot/Plugins/PluginB/BetaView.swift").write_text(
-            "let ref: AlphaStore? = nil\n", encoding="utf-8"
+            "let ref: AlphaStore? = nil\nlet aliasVal: AlphaAlias = 1\n",
+            encoding="utf-8",
         )
+        (tmp_root / "WeavePivot/Plugins/PluginB/BetaStageLeak.swift").write_text(
+            "let stageRef: HostOnlyPanel? = nil\n",
+            encoding="utf-8",
+        )
+        (tmp_root / "WeavePivot/WeaveKernel/FlowEngine/FlowItem.swift").write_text(
+            "public struct FlowOnlyItem {}\n",
+            encoding="utf-8",
+        )
+        (tmp_root / "WeavePivot/WeaveKernel/StageHosts/HostOnlyPanel.swift").write_text(
+            "public final class HostOnlyPanel {}\n",
+            encoding="utf-8",
+        )
+        (tmp_root / "WeavePivot/WeaveMediaUI/MediaBad.swift").write_text(
+            "import WeaveFlowEngine\nlet x: FlowOnlyItem? = nil\n",
+            encoding="utf-8",
+        )
+        # BKD-08 App/ non-root vs 8-file composition root positive/negative
+        (tmp_root / "WeavePivot/App/RegularAppFile.swift").write_text(
+            "let badPluginRef: AlphaStore? = nil\n",
+            encoding="utf-8",
+        )
+        (tmp_root / "WeavePivot/App/ApplicationController.swift").write_text(
+            "let okPluginRef: AlphaStore? = nil\n",
+            encoding="utf-8",
+        )
+
+        # BKD-12: missing deinit (monitor / extension monitor / DispatchSource / stored FD) & deinit in extension vs valid primary deinit & ephemeral open()
+        (tmp_root / "WeavePivot/WeaveServices/BadMonitor.swift").write_text(
+            "final class BadMonitor {\n    func start() { _ = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { _ in } }\n}\n",
+            encoding="utf-8",
+        )
+        (tmp_root / "WeavePivot/WeaveServices/BadExtOwner.swift").write_text(
+            "final class BadExtOwner {}\n",
+            encoding="utf-8",
+        )
+        (tmp_root / "WeavePivot/WeaveServices/BadExtOwner+Monitors.swift").write_text(
+            "extension BadExtOwner {\n    func hook() { _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { $0 } }\n}\n",
+            encoding="utf-8",
+        )
+        (tmp_root / "WeavePivot/WeaveServices/BadExtDeinit.swift").write_text(
+            "final class BadExtDeinit {\n    private var fd: Int32 = -1\n}\nextension BadExtDeinit {\n    isolated deinit {}\n}\n",
+            encoding="utf-8",
+        )
+        (tmp_root / "WeavePivot/WeaveServices/BadDispatch.swift").write_text(
+            "final class BadDispatch {\n    var src: DispatchSourceFileSystemObject? = nil\n}\n",
+            encoding="utf-8",
+        )
+        (tmp_root / "WeavePivot/WeaveServices/GoodResourceOwners.swift").write_text(
+            """
+            @MainActor final class GoodMonitor {
+                private var m: Any?
+                func start() { m = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { $0 } }
+                isolated deinit {}
+            }
+            final class EphemeralOpenHelper {
+                func probe(path: String) {
+                    let fd = open(path, O_RDONLY)
+                    if fd >= 0 { close(fd) }
+                }
+            }
+            """,
+            encoding="utf-8",
+        )
+
         (tmp_root / "WeavePivot/Resources/BadFont.ttf").write_bytes(b"font")
         pem_header = "-----BEGIN " + "PRIVATE KEY-----"
         leaked_user_path = "/Users/" + "realperson/Desktop/a.png"
@@ -630,10 +1389,8 @@ def run_self_test() -> int:
             f'let s = text("demo.missingKey")\nlet leak = "{leaked_user_path}"\n// {pem_header}\n',
             encoding="utf-8",
         )
-        (tmp_root / "WeavePivot.xcodeproj/project.pbxproj").write_text(
-            "/* minimal pbxproj missing targets */\n",
-            encoding="utf-8",
-        )
+        # SEC-01 extra paths: Package.swift, project.pbxproj, Localizable.xcstrings
+        (tmp_root / "Package.swift").write_text(f'// "{leaked_user_path}"\n', encoding="utf-8")
         (tmp_root / "WeavePivot/Resources/Localizable.xcstrings").write_text(
             json.dumps(
                 {
@@ -642,7 +1399,7 @@ def run_self_test() -> int:
                         "demo.blank": {
                             "localizations": {
                                 "en": {"stringUnit": {"value": "   "}},
-                                "zh-Hans": {"stringUnit": {"value": "示例"}},
+                                "zh-Hans": {"stringUnit": {"value": f"示例 {leaked_user_path}"}},
                             }
                         }
                     },
@@ -650,63 +1407,183 @@ def run_self_test() -> int:
             ),
             encoding="utf-8",
         )
-        fixture_hits = (
-            check_cross_plugin_coupling(tmp_root)
-            + check_l10n(tmp_root)
-            + check_pbxproj_sync(tmp_root)
-            + check_bundled_fonts_and_privacy(tmp_root)
+
+        # PRJ-01: two files with the SAME basename `SameName.swift` under different dirs, only one registered in pbxproj!
+        (tmp_root / "WeavePivot/App/SameName.swift").write_text("struct AppSameName {}\n", encoding="utf-8")
+        (tmp_root / "WeavePivot/WeaveServices/SameName.swift").write_text("struct SvcSameName {}\n", encoding="utf-8")
+        (tmp_root / "WeavePivot/WeaveJSCWorker/WorkerMain.swift").write_text("struct WorkerMain {}\n", encoding="utf-8")
+        (tmp_root / "Tests/Unit/DummyTests.swift").write_text("struct DummyTests {}\n", encoding="utf-8")
+        (tmp_root / "WeavePivot.xcodeproj/project.pbxproj").write_text(
+            f"""// !$*UTF8*$!
+{{
+    rootObject = PROJ0001;
+    objects = {{
+        PROJ0001 = {{ isa = PBXProject; mainGroup = GRP_ROOT; targets = (TGT_APP, TGT_WORKER, TGT_TESTS); }};
+        GRP_ROOT = {{ isa = PBXGroup; children = (GRP_WEAVE, GRP_TESTS); sourceTree = "<group>"; }};
+        GRP_WEAVE = {{ isa = PBXGroup; path = WeavePivot; children = (GRP_APP, GRP_SVC, GRP_WRK); sourceTree = "<group>"; }};
+        GRP_APP = {{ isa = PBXGroup; path = App; children = (REF_APP_SAME); sourceTree = "<group>"; }};
+        GRP_SVC = {{ isa = PBXGroup; path = WeaveServices; children = (); sourceTree = "<group>"; }};
+        GRP_WRK = {{ isa = PBXGroup; path = WeaveJSCWorker; children = (REF_WRK); sourceTree = "<group>"; }};
+        GRP_TESTS = {{ isa = PBXGroup; path = Tests; children = (GRP_UNIT); sourceTree = "<group>"; }};
+        GRP_UNIT = {{ isa = PBXGroup; path = Unit; children = (REF_TST); sourceTree = "<group>"; }};
+        REF_APP_SAME = {{ isa = PBXFileReference; path = SameName.swift; sourceTree = "<group>"; }};
+        REF_WRK = {{ isa = PBXFileReference; path = WorkerMain.swift; sourceTree = "<group>"; }};
+        REF_TST = {{ isa = PBXFileReference; path = DummyTests.swift; sourceTree = "<group>"; }};
+        BF_APP = {{ isa = PBXBuildFile; fileRef = REF_APP_SAME; }};
+        BF_WRK = {{ isa = PBXBuildFile; fileRef = REF_WRK; }};
+        BF_TST_1 = {{ isa = PBXBuildFile; fileRef = REF_APP_SAME; }};
+        BF_TST_2 = {{ isa = PBXBuildFile; fileRef = REF_TST; }};
+        SP_APP = {{ isa = PBXSourcesBuildPhase; files = (BF_APP); }};
+        SP_WRK = {{ isa = PBXSourcesBuildPhase; files = (BF_WRK); }};
+        SP_TST = {{ isa = PBXSourcesBuildPhase; files = (BF_TST_1, BF_TST_2); }};
+        TGT_APP = {{ isa = PBXNativeTarget; name = WeavePivot; buildPhases = (SP_APP); }};
+        TGT_WORKER = {{ isa = PBXNativeTarget; name = WeaveJSCWorker; buildPhases = (SP_WRK); }};
+        TGT_TESTS = {{ isa = PBXNativeTarget; name = WeavePivotTests; buildPhases = (SP_TST); }};
+    }};
+}}
+// {leaked_user_path}
+""",
+            encoding="utf-8",
         )
+
+        bkd03_hits = check_cross_plugin_coupling(tmp_root)
+        bkd08_hits = check_cross_layer_boundaries(tmp_root)
+        bkd12_hits = check_resource_deinit_coverage(tmp_root)
+        prj_hits = check_pbxproj_sync(tmp_root)
+        sec_hits = check_bundled_fonts_and_privacy(tmp_root)
+
+        if not any("AlphaStore" in v.hint for v in bkd03_hits) or not any("AlphaAlias" in v.hint for v in bkd03_hits):
+            print(f"SELF-TEST FAILED: BKD-03 missed @MainActor class or typealias: {bkd03_hits}", file=sys.stderr)
+            return 1
+        if (
+            len([v for v in bkd08_hits if "MediaBad.swift" in v.path]) < 2
+            or not any("RegularAppFile.swift" in v.path for v in bkd08_hits)
+            or any("ApplicationController.swift" in v.path for v in bkd08_hits)
+            or not any("BetaStageLeak.swift" in v.path for v in bkd08_hits)
+        ):
+            print(f"SELF-TEST FAILED: BKD-08 cross-layer boundary check inaccurate: {bkd08_hits}", file=sys.stderr)
+            return 1
+        bkd12_paths = {v.path for v in bkd12_hits}
+        if (
+            "WeavePivot/WeaveServices/BadMonitor.swift" not in bkd12_paths
+            or "WeavePivot/WeaveServices/BadExtOwner+Monitors.swift" not in bkd12_paths
+            or "WeavePivot/WeaveServices/BadExtDeinit.swift" not in bkd12_paths
+            or "WeavePivot/WeaveServices/BadDispatch.swift" not in bkd12_paths
+            or "WeavePivot/WeaveServices/GoodResourceOwners.swift" in bkd12_paths
+        ):
+            print(f"SELF-TEST FAILED: BKD-12 resource deinit check inaccurate: {bkd12_hits}", file=sys.stderr)
+            return 1
+        if not any(v.path == "WeavePivot/WeaveServices/SameName.swift" for v in prj_hits):
+            print(f"SELF-TEST FAILED: PRJ-01 missed same-basename file in another dir: {prj_hits}", file=sys.stderr)
+            return 1
+        sec_paths = {v.path for v in sec_hits}
+        if not {"Package.swift", "WeavePivot.xcodeproj/project.pbxproj", "WeavePivot/Resources/Localizable.xcstrings"} <= sec_paths:
+            print(f"SELF-TEST FAILED: SEC-01 missed Package.swift/pbxproj/xcstrings: {sec_paths}", file=sys.stderr)
+            return 1
+
+        fixture_hits = bkd03_hits + bkd08_hits + bkd12_hits + check_l10n(tmp_root) + prj_hits + sec_hits
         fixture_rules = {v.rule for v in fixture_hits}
-        missing_fixture = sorted({"BKD-03", "L10N-01", "L10N-02", "PRJ-01", "PRJ-02", "SEC-01"} - fixture_rules)
+        missing_fixture = sorted({"BKD-03", "BKD-08", "BKD-12", "L10N-01", "L10N-02", "PRJ-01", "PRJ-02", "SEC-01"} - fixture_rules)
         if missing_fixture:
             print(f"SELF-TEST FAILED: temp fixture missed rules {missing_fixture}: {fixture_hits}", file=sys.stderr)
             return 1
 
-    # Verify block comments and string literals do not false-positive in backend/motion checks
+    # Verify comments, string literals, and positive cases do not false-positive in backend/motion checks
     clean_backend = check_backend_and_motion_source(
         "WeavePivot/WeaveKernel/Storage/Clean.swift",
-        '/* import SwiftUI\n URLSession.shared */\nlet doc = "print(\\"ok\\") URLSession.shared"\n',
+        """
+        /* import SwiftUI
+           URLSession.shared
+           NSApp.activate()
+           text.contains("\\n")
+        */
+        // NSApp.shared text.contains("\\r")
+        let doc = "print(\\"ok\\") URLSession.shared NSApp.activate() .contains(\\"\\\\n\\") .contains(\\"\\\\r\\")"
+        let okApp = NSApp?.keyWindow
+        let okAppCls = NSApplication.shared
+        let okLF = doc.utf8.contains(0x0A)
+        let okScalar = doc.unicodeScalars.contains("\\n")
+        struct NestedFocusStyle: ToggleStyle {
+            func makeBody(configuration: Configuration) -> some View { Body() }
+            struct Body: View {
+                @FocusState private var isFocused: Bool
+                var body: some View { EmptyView() }
+            }
+        }
+        """,
     )
     if clean_backend:
-        print(f"SELF-TEST FAILED: false positive on block comments / string literals: {clean_backend}", file=sys.stderr)
+        print(f"SELF-TEST FAILED: false positive on clean backend/motion/focus/NSApp/CRLF code: {clean_backend}", file=sys.stderr)
         return 1
 
     hits: list[Violation] = []
     hits.extend(check_backend_and_motion_source("WeavePivot/WeavePluginKit/Bad.swift", "import SwiftUI\n"))
     hits.extend(check_backend_and_motion_source("WeavePivot/WeaveKernel/Storage/Bad.swift", "import AppKit\n"))
-    hits.extend(
-        check_backend_and_motion_source(
-            "WeavePivot/App/BadView.swift",
-            """
-            let _ = URLSession.shared
-            let _ = dlopen(nil, 0)
-            let _ = SMAppService.mainApp
-            print("leak")
-            Canvas(rendersAsynchronously: true) { _, _ in }
-            TimelineView(.animation) { _ in EmptyView() }
-            let _ = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in }
-            let _ = Animation.linear.repeatForever()
-            withAnimation(.spring(duration: 0.2)) { flag.toggle() }
-            Text("硬编码中文")
-            """,
-        )
+    bad_app_hits = check_backend_and_motion_source(
+        "WeavePivot/App/BadView.swift",
+        """
+        let _ = URLSession.shared
+        let _ = dlopen(nil, 0)
+        let _ = SMAppService.mainApp
+        print("leak")
+        _ = NSApp.windows
+        _ = NSApp!.keyWindow
+        _ = "a\\r\\nb".contains("\\r")
+        _ = "a\\r\\nb".contains("\\n")
+        struct BadFocusStyle<T: View>: ButtonStyle where T: View {
+            @FocusState private var badFocus: Bool
+            func makeBody(configuration: Configuration) -> some View { EmptyView() }
+        }
+        Canvas(rendersAsynchronously: true) { _, _ in }
+        TimelineView(.animation) { _ in EmptyView() }
+        let _ = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in }
+        let _ = Animation.linear.repeatForever()
+        withAnimation(.spring(duration: 0.2)) { flag.toggle() }
+        Text("硬编码中文")
+        """,
     )
-    hits.extend(
-        check_test_source(
-            "Tests/Unit/BadTests.swift",
-            """
-            func testBad() {
-                let pb = NSPasteboard.general
-                let w = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
-                w.close()
-            }
-            """,
-        )
+    hits.extend(bad_app_hits)
+
+    # Verify BKD-06 hint accurately references ADR-028 (blindspot 5)
+    bkd06_hits = [v for v in bad_app_hits if v.rule == "BKD-06"]
+    if not bkd06_hits or any("ADR-028" not in v.hint for v in bkd06_hits):
+        print(f"SELF-TEST FAILED: BKD-06 hint must cite ADR-028: {bkd06_hits}", file=sys.stderr)
+        return 1
+
+    # Verify TST-02 across >60 lines for both NSWindow and NSPanel, plus safe positive case
+    filler = "\n".join(f"    let line{k} = {k}" for k in range(65))
+    test_hits = check_test_source(
+        "Tests/Unit/BadTests.swift",
+        f"""
+        func testBadLongSpan() {{
+            let pb = NSPasteboard.general
+            let w = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        {filler}
+            w.close()
+            let p = NSPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+            defer {{ p.close() }}
+        }}
+        func testGoodLongSpan() {{
+            let safeWin = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+            safeWin.isReleasedWhenClosed = false
+        {filler}
+            safeWin.close()
+            let safePanel = NSPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+            safePanel.isReleasedWhenClosed = false
+            defer {{ safePanel.close() }}
+        }}
+        """,
     )
+    tst02_hits = [v for v in test_hits if v.rule == "TST-02"]
+    if len(tst02_hits) != 2:
+        print(f"SELF-TEST FAILED: expected 2 TST-02 hits (long-span NSWindow + deferred NSPanel), got {tst02_hits}", file=sys.stderr)
+        return 1
+    hits.extend(test_hits)
 
     rules_hit = {v.rule for v in hits}
     expected = {
         "BKD-01", "BKD-02", "BKD-04", "BKD-05", "BKD-06", "BKD-07",
+        "BKD-09", "BKD-10", "BKD-11",
         "MOT-01", "MOT-02", "MOT-03", "MOT-04", "MOT-05",
         "TST-01", "TST-02",
         "L10N-03",
@@ -717,7 +1594,7 @@ def run_self_test() -> int:
         return 1
     print(
         f"SELF-TEST PASSED: all 15 UI + {len(expected)} inline backend/motion/test/l10n rules + "
-        f"BKD-03/L10N-01/L10N-02/PRJ-01/PRJ-02/SEC-01 verified (35 active rules)."
+        f"BKD-03/BKD-08/BKD-12/L10N-01/L10N-02/PRJ-01/PRJ-02/SEC-01 verified (40 active rules)."
     )
     return 0
 
@@ -747,7 +1624,7 @@ def main() -> int:
 
     print(
         f"Engineering Standards check PASSED (0 violations across {total_files} Swift files, "
-        f"project.pbxproj & Localizable.xcstrings; 35 rules active: 32 core + PRJ-01/02 + SEC-01)."
+        f"project.pbxproj & Localizable.xcstrings; 40 rules active: 15 UI + 12 BKD + 5 MOT + 2 TST + 3 L10N + 2 PRJ + 1 SEC)."
     )
     return 0
 

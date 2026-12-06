@@ -200,6 +200,10 @@ final class JadePopoverPresenter {
 
     private init() {}
 
+    isolated deinit {
+        removeMonitors()
+    }
+
     func isShowing(token: UUID) -> Bool {
         isVisible && activeToken == token
     }
