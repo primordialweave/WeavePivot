@@ -136,11 +136,16 @@ public enum OSPermissionKind: String, Codable, Sendable, Hashable, CaseIterable,
     }
 }
 
-struct PluginSystemPermissionRequirement: Identifiable, Equatable, Sendable {
-    let permission: OSPermissionKind
-    let isOptional: Bool
+public struct PluginSystemPermissionRequirement: Identifiable, Equatable, Sendable {
+    public let permission: OSPermissionKind
+    public let isOptional: Bool
 
-    var id: OSPermissionKind { permission }
+    public var id: OSPermissionKind { permission }
+
+    public init(permission: OSPermissionKind, isOptional: Bool) {
+        self.permission = permission
+        self.isOptional = isOptional
+    }
 }
 
 /// Fine-grained capabilities a plugin may declare (PLUGIN_ARCHITECTURE.md section 3, ADR-022, ADR-026).
@@ -274,7 +279,7 @@ public struct PluginManifest: Codable, Sendable, Equatable, Identifiable {
     }
 
     /// Declared access needs, with required permissions listed first and repeated kinds shown once.
-    var systemPermissionRequirements: [PluginSystemPermissionRequirement] {
+    public var systemPermissionRequirements: [PluginSystemPermissionRequirement] {
         let required = Set(requiredCapabilities.compactMap(\.requiredOSPermission))
         let optional = Set(optionalCapabilities.compactMap(\.requiredOSPermission)).subtracting(required)
         return OSPermissionKind.allCases.filter { required.contains($0) }.map {

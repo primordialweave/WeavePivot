@@ -2,6 +2,10 @@ import CoreGraphics
 import CryptoKit
 import Foundation
 import Observation
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
 
 
 /// Decoupled host navigation & localization hooks injected by `App/` so `ArchiveConvertPlugin`

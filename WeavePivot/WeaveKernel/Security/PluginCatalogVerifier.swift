@@ -167,7 +167,7 @@ public actor PluginCatalogStore {
         case ephemeral
     }
 
-    public let mode: Mode
+    public nonisolated let mode: Mode
     private var trustedKeyMap: [String: PluginCatalogTrustedKey] = [:]
     private var catalogsByID: [String: VerifiedPluginCatalog] = [:]
 

@@ -1,4 +1,5 @@
 import Foundation
+import WeavePluginKit
 
 /// Orthogonal state model for Weave Island (WEAVE_ISLAND_SPEC sections 3-5, ADR-012, ADR-017..019, ADR-024).
 public struct IslandContext: Sendable, Equatable {

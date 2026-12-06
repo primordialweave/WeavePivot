@@ -1,5 +1,9 @@
 #if DEBUG || WEAVE_DEV_UI
 import SwiftUI
+import WeaveKernelCore
+import WeaveFlowEngine
+import WeaveDesignSystem
+import WeaveMediaUI
 
 struct GalleryOverlaysView: View {
     let text: (String) -> String

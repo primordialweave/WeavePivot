@@ -3,6 +3,12 @@ import AppKit
 import CryptoKit
 import Foundation
 import SwiftUI
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveDesignSystem
+import WeaveMediaUI
 
 @MainActor
 enum ShellSmokeHarness {

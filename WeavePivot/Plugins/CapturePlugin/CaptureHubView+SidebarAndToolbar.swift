@@ -1,5 +1,10 @@
 import AppKit
 import SwiftUI
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 extension CaptureHubView {
     // MARK: - Leading Recent Captures & Quick Capture Rail

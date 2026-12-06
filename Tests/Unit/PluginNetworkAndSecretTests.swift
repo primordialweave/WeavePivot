@@ -2,6 +2,10 @@ import AppKit
 import Foundation
 import SwiftUI
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveDesignSystem
 
 // MARK: - Deterministic Offline Mock Transport (`ADR-026`, zero real sockets)
 

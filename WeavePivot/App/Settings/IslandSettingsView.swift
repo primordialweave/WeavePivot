@@ -1,4 +1,8 @@
 import SwiftUI
+import WeavePluginKit
+import WeaveFlowEngine
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Dedicated top-level Weave Island 2.0 customization tab (`ADR-024`):
 /// - WYSIWYG top-edge real-notch Live Preview Lock + 120 Hz Ripple / Return-Flight test triggers

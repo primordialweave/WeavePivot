@@ -154,16 +154,32 @@ public struct WeaveSearchField: View {
 #endif
 
 /// One visual treatment for the SwiftUI search editor and the toolbar's AppKit responder.
-struct JadeSearchCapsule<Editor: View>: View {
+public struct JadeSearchCapsule<Editor: View>: View {
     @Environment(\.colorSchemeContrast) private var contrast
-    let hasQuery: Bool
-    let focused: Bool
-    let clearLabel: String
-    let shortcut: String?
-    let clear: () -> Void
-    @ViewBuilder var editor: () -> Editor
+    public let hasQuery: Bool
+    public let focused: Bool
+    public let clearLabel: String
+    public let shortcut: String?
+    public let clear: () -> Void
+    @ViewBuilder public var editor: () -> Editor
 
-    var body: some View {
+    public init(
+        hasQuery: Bool,
+        focused: Bool,
+        clearLabel: String,
+        shortcut: String? = nil,
+        clear: @escaping () -> Void,
+        @ViewBuilder editor: @escaping () -> Editor
+    ) {
+        self.hasQuery = hasQuery
+        self.focused = focused
+        self.clearLabel = clearLabel
+        self.shortcut = shortcut
+        self.clear = clear
+        self.editor = editor
+    }
+
+    public var body: some View {
         let highContrast = contrast == .increased || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let focusStroke: Color = highContrast ? Color(nsColor: .keyboardFocusIndicatorColor) : JadePalette.selectionStroke
         HStack(spacing: 7) {
@@ -219,7 +235,7 @@ public struct BatchActionItem: Identifiable, Sendable {
     }
     #endif
 
-    init(
+    public init(
         id: String,
         title: String,
         jadeIcon: JadeIconName,
@@ -256,7 +272,7 @@ public struct BatchActionMenu: Sendable {
     }
     #endif
 
-    init(title: String, jadeIcon: JadeIconName, choices: [BatchActionItem]) {
+    public init(title: String, jadeIcon: JadeIconName, choices: [BatchActionItem]) {
         self.title = title
         #if DEBUG || WEAVE_DEV_UI
         self.systemIcon = .clipboardCopy

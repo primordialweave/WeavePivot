@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+@testable import WeaveDesignSystem
 
 final class DesignSystemBridgeAndIconsTests: XCTestCase {
     func testTypographyBridgeMatchesTokenSizesAndMonospacedFlag() {

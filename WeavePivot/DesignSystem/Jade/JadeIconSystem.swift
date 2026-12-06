@@ -1070,16 +1070,16 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
 extension EnvironmentValues {
     /// Propagates hover state from interactive parent buttons/rows/cards into nested `JadeIcon` instances
     /// (parent-container interactive hover propagation).
-    @Entry var jadeIconHovered: Bool = false
+    @Entry public var jadeIconHovered: Bool = false
     /// Deterministic animation progress override (`0.0` rest … `1.0` hover) for visual testing, atlases & Inspector scrubbing.
-    @Entry var jadeIconPreviewProgress: CGFloat? = nil
+    @Entry public var jadeIconPreviewProgress: CGFloat? = nil
     /// Controls whether `jadeIconPreviewProgress` animates along `JadeIcon.enterCurve` / `retreatCurve` (`true` for Replay)
     /// or tracks instantaneously (`false` during continuous slider scrubbing).
-    @Entry var jadeIconPreviewAnimated: Bool = true
+    @Entry public var jadeIconPreviewAnimated: Bool = true
     /// Selects `JadeIcon.retreatCurve` (260 ms) instead of `enterCurve` (460 ms) during animated preview retreat playback.
-    @Entry var jadeIconPreviewRetreating: Bool = false
+    @Entry public var jadeIconPreviewRetreating: Bool = false
     /// Optional optical diagnostics overlay (keylines, crosshair, content bounds) used by the Icon Inspector.
-    @Entry var jadeIconDiagnostics: JadeIconDiagnosticOptions = []
+    @Entry public var jadeIconDiagnostics: JadeIconDiagnosticOptions = []
 }
 
 private struct JadeHoverTriggerModifier: ViewModifier {

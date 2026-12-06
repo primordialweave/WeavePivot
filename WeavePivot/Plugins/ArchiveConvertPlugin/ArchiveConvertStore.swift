@@ -2,6 +2,10 @@ import CoreGraphics
 import CryptoKit
 import Foundation
 import Observation
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
 
 // MARK: - Host Bridge & Workbench Models (`TBX-P1-00`, ADR-016)
 

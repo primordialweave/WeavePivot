@@ -3,6 +3,11 @@ import CryptoKit
 import Foundation
 import Observation
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveMediaUI
 
 /// Pure multi-selection state supporting toggle, range extension, and list-reconcile pruning.
 public struct DeskSelectionModel: Equatable, Sendable {

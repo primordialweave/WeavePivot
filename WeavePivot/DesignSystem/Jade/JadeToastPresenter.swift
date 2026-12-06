@@ -6,15 +6,15 @@ import WeavePluginKit
 
 // MARK: - App-Wide Liquid Celadon Jade Floating Toast Presenter (P2)
 
-struct JadeToastItem: Identifiable, Equatable {
-    let id: UUID
-    let tone: JadeNoticeTone
-    let icon: JadeIconName?
-    let title: String
-    let detail: String?
-    let duration: TimeInterval
+public struct JadeToastItem: Identifiable, Equatable {
+    public let id: UUID
+    public let tone: JadeNoticeTone
+    public let icon: JadeIconName?
+    public let title: String
+    public let detail: String?
+    public let duration: TimeInterval
 
-    init(
+    public init(
         id: UUID = UUID(),
         tone: JadeNoticeTone = .success,
         icon: JadeIconName? = nil,
@@ -139,19 +139,19 @@ struct JadeToastBubble: View {
 
 /// Shared zero-idle-CPU app-wide floating toast presenter using a mouse-transparent borderless `NSPanel`.
 @MainActor
-final class JadeToastPresenter {
-    static let shared = JadeToastPresenter()
+public final class JadeToastPresenter {
+    public static let shared = JadeToastPresenter()
 
     private static let shadowInset: CGFloat = 18
 
     private var panel: NSPanel?
     private var dismissTask: Task<Void, Never>?
-    private(set) var currentItem: JadeToastItem?
-    private(set) var isVisible = false
+    public private(set) var currentItem: JadeToastItem?
+    public private(set) var isVisible = false
 
     private init() {}
 
-    func show(
+    public func show(
         _ title: String,
         detail: String? = nil,
         tone: JadeNoticeTone = .success,
@@ -163,7 +163,7 @@ final class JadeToastPresenter {
         show(item, in: hostWindow)
     }
 
-    func show(_ item: JadeToastItem, in explicitWindow: NSWindow? = nil) {
+    public func show(_ item: JadeToastItem, in explicitWindow: NSWindow? = nil) {
         dismissTask?.cancel()
         currentItem = item
 
@@ -236,7 +236,7 @@ final class JadeToastPresenter {
         }
     }
 
-    func dismiss() {
+    public func dismiss() {
         dismissTask?.cancel()
         dismissTask = nil
         currentItem = nil

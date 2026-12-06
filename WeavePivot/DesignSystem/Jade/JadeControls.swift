@@ -151,8 +151,8 @@ public struct JadePill: View {
 // MARK: - Sculpted 3D Jade Segmented Control
 
 /// Unified segmented control featuring a carved recessed jade track and a plump 3D sliding jade thumb.
-struct JadeSegmentedControl: View {
-    enum Style {
+public struct JadeSegmentedControl: View {
+    public enum Style {
         /// Cabochon accent jade thumb (`帝王绿翡翠` / active accent stone).
         case gem
         /// Translucent ice celadon jade thumb (`冰种青玉`).
@@ -165,21 +165,43 @@ struct JadeSegmentedControl: View {
     @Namespace private var thumbNamespace
     @State private var hoveredIndex: Int? = nil
 
-    let titles: [String]
-    var jadeIcons: [JadeIconName] = []
-    @Binding var selection: Int
-    var style: Style = .gem
-    var height: CGFloat = 38
-    var fontSize: CGFloat = 15
-    var maxWidth: CGFloat? = nil
-    var accessibilityIdentifiers: [String] = []
-    var disabledIndices: Set<Int> = []
+    public let titles: [String]
+    public var jadeIcons: [JadeIconName] = []
+    @Binding public var selection: Int
+    public var style: Style = .gem
+    public var height: CGFloat = 38
+    public var fontSize: CGFloat = 15
+    public var maxWidth: CGFloat? = nil
+    public var accessibilityIdentifiers: [String] = []
+    public var disabledIndices: Set<Int> = []
+
+    public init(
+        titles: [String],
+        jadeIcons: [JadeIconName] = [],
+        selection: Binding<Int>,
+        style: Style = .gem,
+        height: CGFloat = 38,
+        fontSize: CGFloat = 15,
+        maxWidth: CGFloat? = nil,
+        accessibilityIdentifiers: [String] = [],
+        disabledIndices: Set<Int> = []
+    ) {
+        self.titles = titles
+        self.jadeIcons = jadeIcons
+        self._selection = selection
+        self.style = style
+        self.height = height
+        self.fontSize = fontSize
+        self.maxWidth = maxWidth
+        self.accessibilityIdentifiers = accessibilityIdentifiers
+        self.disabledIndices = disabledIndices
+    }
 
     private func iconForIndex(_ index: Int) -> JadeIconName? {
         jadeIcons.indices.contains(index) ? jadeIcons[index] : nil
     }
 
-    var body: some View {
+    public var body: some View {
         HStack(spacing: 2) {
             ForEach(titles.indices, id: \.self) { index in
                 let isSelected = selection == index
@@ -255,19 +277,19 @@ struct JadeSegmentedControl: View {
 // MARK: - Floating Liquid Glass Circle & Compact Jade Icon Buttons
 
 /// Floating circular macOS 26 Liquid Glass + rounded jade bevel button.
-struct JadeCircleButton: View {
+public struct JadeCircleButton: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
-    let icon: JadeIconName
-    let label: String
-    var size: CGFloat = 36
-    var selected = false
-    let action: () -> Void
+    public let icon: JadeIconName
+    public let label: String
+    public var size: CGFloat = 36
+    public var selected = false
+    public let action: () -> Void
 
-    init(icon: JadeIconName, label: String, size: CGFloat = 36, selected: Bool = false, action: @escaping () -> Void) {
+    public init(icon: JadeIconName, label: String, size: CGFloat = 36, selected: Bool = false, action: @escaping () -> Void) {
         self.icon = icon
         self.label = label
         self.size = size
@@ -275,7 +297,7 @@ struct JadeCircleButton: View {
         self.action = action
     }
 
-    var body: some View {
+    public var body: some View {
         Button(action: action) {
             JadeIcon(
                 name: icon,
@@ -426,14 +448,14 @@ public struct JadeIconButton: View {
 }
 
 /// Unified carved mutton-fat jade pill housing a horizontal group of icon buttons.
-struct JadeIconGroup<Content: View>: View {
+public struct JadeIconGroup<Content: View>: View {
     private let content: Content
 
-    init(@ViewBuilder content: () -> Content) {
+    public init(@ViewBuilder content: () -> Content) {
         self.content = content()
     }
 
-    var body: some View {
+    public var body: some View {
         HStack(spacing: 2) {
             content
         }
@@ -445,22 +467,22 @@ struct JadeIconGroup<Content: View>: View {
 // MARK: - Sculpted Vertical Caption Action Button
 
 /// Vertical icon + caption tactile mutton-fat jade button for inspector footers and filmstrips.
-struct JadeCaptionAction: View {
+public struct JadeCaptionAction: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
-    let icon: JadeIconName
-    let title: String
-    var height: CGFloat = 40
-    var elevated = true
-    var selected = false
-    var showsTitle = true
-    var tooltipPlacement: JadeTooltipPlacement = .top
-    let action: () -> Void
+    public let icon: JadeIconName
+    public let title: String
+    public var height: CGFloat = 40
+    public var elevated = true
+    public var selected = false
+    public var showsTitle = true
+    public var tooltipPlacement: JadeTooltipPlacement = .top
+    public let action: () -> Void
 
-    init(
+    public init(
         icon: JadeIconName,
         title: String,
         height: CGFloat = 40,
@@ -480,7 +502,7 @@ struct JadeCaptionAction: View {
         self.action = action
     }
 
-    var body: some View {
+    public var body: some View {
         let highlighted = selected || isHovered
         Button(action: action) {
             VStack(spacing: showsTitle ? 3.5 : 0) {
@@ -535,7 +557,7 @@ struct JadeCaptionAction: View {
 
 /// Sculpted slider with a carved recessed jade channel, glowing cabochon fill bar,
 /// and a plump 3D mutton-fat white jade pearl thumb.
-struct JadeSlider: View {
+public struct JadeSlider: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -547,14 +569,34 @@ struct JadeSlider: View {
     @State private var isHovered = false
     @FocusState private var isTrackFocused: Bool
 
-    let label: String
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    var step: Double = 1
-    let display: String
-    var readoutWidth: CGFloat = 58
-    var showsReadout: Bool = true
-    var onEditingChanged: ((Bool) -> Void)? = nil
+    public let label: String
+    @Binding public var value: Double
+    public let range: ClosedRange<Double>
+    public var step: Double = 1
+    public let display: String
+    public var readoutWidth: CGFloat = 58
+    public var showsReadout: Bool = true
+    public var onEditingChanged: ((Bool) -> Void)? = nil
+
+    public init(
+        label: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        step: Double = 1,
+        display: String,
+        readoutWidth: CGFloat = 58,
+        showsReadout: Bool = true,
+        onEditingChanged: ((Bool) -> Void)? = nil
+    ) {
+        self.label = label
+        self._value = value
+        self.range = range
+        self.step = step
+        self.display = display
+        self.readoutWidth = readoutWidth
+        self.showsReadout = showsReadout
+        self.onEditingChanged = onEditingChanged
+    }
 
     private var normalized: CGFloat {
         let span = range.upperBound - range.lowerBound
@@ -562,7 +604,7 @@ struct JadeSlider: View {
         return CGFloat(min(1, max(0, (value - range.lowerBound) / span)))
     }
 
-    var body: some View {
+    public var body: some View {
         let flat = forceOpaqueFallback || reduceTransparency || contrast == .increased
         let spec = accentMaterial.spec
         let trackFocused = isTrackFocused
@@ -714,12 +756,14 @@ struct JadeSlider: View {
 
 // MARK: - Custom 3D Jade Switch & Checkbox Toggle Styles
 
-struct JadeSwitchToggleStyle: ToggleStyle {
-    func makeBody(configuration: Configuration) -> some View {
+public struct JadeSwitchToggleStyle: ToggleStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
         SwitchBody(configuration: configuration)
     }
 
-    static func localizedAccessibilityValue(
+    public static func localizedAccessibilityValue(
         isOn: Bool,
         language: ShellLanguage,
         locale: Locale = .current,
@@ -819,8 +863,10 @@ struct JadeSwitchToggleStyle: ToggleStyle {
     }
 }
 
-struct JadeCheckboxToggleStyle: ToggleStyle {
-    func makeBody(configuration: Configuration) -> some View {
+public struct JadeCheckboxToggleStyle: ToggleStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
         CheckboxBody(configuration: configuration)
     }
 
@@ -879,11 +925,11 @@ struct JadeCheckboxToggleStyle: ToggleStyle {
 }
 
 extension ToggleStyle where Self == JadeSwitchToggleStyle {
-    static var jadeSwitch: JadeSwitchToggleStyle { JadeSwitchToggleStyle() }
+    public static var jadeSwitch: JadeSwitchToggleStyle { JadeSwitchToggleStyle() }
 }
 
 extension ToggleStyle where Self == JadeCheckboxToggleStyle {
-    static var jadeCheckbox: JadeCheckboxToggleStyle { JadeCheckboxToggleStyle() }
+    public static var jadeCheckbox: JadeCheckboxToggleStyle { JadeCheckboxToggleStyle() }
 }
 
 // MARK: - Sculpted 3D Mutton-Fat Jade Dropdown Menu
@@ -1053,23 +1099,49 @@ private struct JadeDropdownMenuList: View {
 // MARK: - Unified Liquid Celadon Jade Text Input Primitives (P1)
 
 /// Sculpted single-line text input with recessed celadon well, Jade focus ring, and optional clear button.
-struct JadeTextField: View {
-    let placeholder: String
-    @Binding var text: String
-    var prompt: String? = nil
-    var icon: JadeIconName? = nil
-    var monospaced: Bool = false
-    var isSecure: Bool = false
-    var height: CGFloat = 34
-    var radius: CGFloat = 10
-    var clearLabel: String? = nil
-    var autoFocusOnAppear: Bool = false
-    var onSubmit: (() -> Void)? = nil
+public struct JadeTextField: View {
+    public let placeholder: String
+    @Binding public var text: String
+    public var prompt: String? = nil
+    public var icon: JadeIconName? = nil
+    public var monospaced: Bool = false
+    public var isSecure: Bool = false
+    public var height: CGFloat = 34
+    public var radius: CGFloat = 10
+    public var clearLabel: String? = nil
+    public var autoFocusOnAppear: Bool = false
+    public var onSubmit: (() -> Void)? = nil
+
+    public init(
+        placeholder: String,
+        text: Binding<String>,
+        prompt: String? = nil,
+        icon: JadeIconName? = nil,
+        monospaced: Bool = false,
+        isSecure: Bool = false,
+        height: CGFloat = 34,
+        radius: CGFloat = 10,
+        clearLabel: String? = nil,
+        autoFocusOnAppear: Bool = false,
+        onSubmit: (() -> Void)? = nil
+    ) {
+        self.placeholder = placeholder
+        self._text = text
+        self.prompt = prompt
+        self.icon = icon
+        self.monospaced = monospaced
+        self.isSecure = isSecure
+        self.height = height
+        self.radius = radius
+        self.clearLabel = clearLabel
+        self.autoFocusOnAppear = autoFocusOnAppear
+        self.onSubmit = onSubmit
+    }
 
     @Environment(\.jadeTypography) private var typography
     @FocusState private var isFocused: Bool
 
-    var body: some View {
+    public var body: some View {
         let focused = isFocused
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
@@ -1141,16 +1213,28 @@ struct JadeTextField: View {
 }
 
 /// Sculpted multi-line text area with recessed celadon well and Jade focus ring.
-struct JadeTextArea: View {
-    @Binding var text: String
-    var monospaced: Bool = false
-    var minHeight: CGFloat = 140
-    var radius: CGFloat = 12
+public struct JadeTextArea: View {
+    @Binding public var text: String
+    public var monospaced: Bool = false
+    public var minHeight: CGFloat = 140
+    public var radius: CGFloat = 12
+
+    public init(
+        text: Binding<String>,
+        monospaced: Bool = false,
+        minHeight: CGFloat = 140,
+        radius: CGFloat = 12
+    ) {
+        self._text = text
+        self.monospaced = monospaced
+        self.minHeight = minHeight
+        self.radius = radius
+    }
 
     @Environment(\.jadeTypography) private var typography
     @FocusState private var isFocused: Bool
 
-    var body: some View {
+    public var body: some View {
         let focused = isFocused
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 

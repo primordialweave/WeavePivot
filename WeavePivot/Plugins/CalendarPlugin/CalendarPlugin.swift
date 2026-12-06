@@ -1,5 +1,9 @@
 import EventKit
 import Foundation
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveMediaUI
 
 /// Decoupled host hooks for `CalendarPlugin` so it stays zero-UI and zero-sibling-coupling (`BKD-01`, `BKD-03`).
 public struct CalendarPluginHostActions: Sendable {

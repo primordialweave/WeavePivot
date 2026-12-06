@@ -1,3 +1,8 @@
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveDesignSystem
+
 import Carbon.HIToolbox
 import Foundation
 import XCTest
@@ -1354,7 +1359,56 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             }
         }
 
-        // 6. PRJ-01: Xcode project.pbxproj exact repo-relative POSIX path membership sync
+        // 6. PRJ-01: SwiftPM 6-module linkage (TD-06) + Xcode-only source sync in project.pbxproj
+        let canonicalSPMProducts = [
+            "WeavePluginKit",
+            "WeaveKernelCore",
+            "WeaveServices",
+            "WeaveFlowEngine",
+            "WeaveDesignSystem",
+            "WeaveMediaUI",
+        ]
+        let canonicalSPMTargetDirs: [(String, String)] = [
+            ("WeavePluginKit", "WeavePivot/WeavePluginKit"),
+            ("WeaveKernelCore", "WeavePivot/WeaveKernel"),
+            ("WeaveServices", "WeavePivot/WeaveServices"),
+            ("WeaveFlowEngine", "WeavePivot/WeaveKernel/FlowEngine"),
+            ("WeaveDesignSystem", "WeavePivot/DesignSystem"),
+            ("WeaveMediaUI", "WeavePivot/WeaveMediaUI"),
+        ]
+        func isSPMOwnedPath(_ relPath: String) -> Bool {
+            if relPath.hasPrefix("WeavePivot/WeaveKernel/StageHosts/") {
+                return false
+            }
+            return relPath.hasPrefix("WeavePivot/WeavePluginKit/")
+                || relPath.hasPrefix("WeavePivot/WeaveKernel/")
+                || relPath.hasPrefix("WeavePivot/WeaveServices/")
+                || relPath.hasPrefix("WeavePivot/DesignSystem/")
+                || relPath.hasPrefix("WeavePivot/WeaveMediaUI/")
+        }
+
+        let pkgURL = repoRoot.appendingPathComponent("Package.swift")
+        if !fm.fileExists(atPath: pkgURL.path) {
+            violations.append("[PRJ-01] Missing Package.swift at repository root")
+        } else {
+            let pkgText = try String(contentsOf: pkgURL, encoding: .utf8)
+            for prodName in canonicalSPMProducts {
+                let libRegex = try NSRegularExpression(
+                    pattern: #"\.library\s*\(\s*name:\s*""# + NSRegularExpression.escapedPattern(for: prodName) + #"""#
+                )
+                let nsPkg = pkgText as NSString
+                if libRegex.firstMatch(in: pkgText, range: NSRange(location: 0, length: nsPkg.length)) == nil {
+                    violations.append("[PRJ-01] Package.swift does not declare canonical library product '\(prodName)'")
+                }
+            }
+            for (targetName, relDir) in canonicalSPMTargetDirs {
+                var isDir: ObjCBool = false
+                if !fm.fileExists(atPath: repoRoot.appendingPathComponent(relDir).path, isDirectory: &isDir) || !isDir.boolValue {
+                    violations.append("[PRJ-01] SwiftPM target directory '\(relDir)' for '\(targetName)' missing on disk")
+                }
+            }
+        }
+
         let pbxURL = repoRoot.appendingPathComponent("WeavePivot.xcodeproj/project.pbxproj")
         let pbxData = try Data(contentsOf: pbxURL)
         let pbxRoot = try XCTUnwrap(PropertyListSerialization.propertyList(from: pbxData, format: nil) as? [String: Any])
@@ -1362,6 +1416,19 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         let rootObjectID = try XCTUnwrap(pbxRoot["rootObject"] as? String)
         let rootProj = try XCTUnwrap(pbxObjects[rootObjectID])
         let mainGroupID = try XCTUnwrap(rootProj["mainGroup"] as? String)
+
+        var localPkgRefs: Set<String> = []
+        for refID in (rootProj["packageReferences"] as? [String]) ?? [] {
+            if let refObj = pbxObjects[refID],
+               (refObj["isa"] as? String) == "XCLocalSwiftPackageReference",
+               let relPath = refObj["relativePath"] as? String,
+               ["", ".", "./"].contains(relPath.trimmingCharacters(in: .whitespaces)) {
+                localPkgRefs.insert(refID)
+            }
+        }
+        if localPkgRefs.isEmpty {
+            violations.append("[PRJ-01] PBXProject.packageReferences missing XCLocalSwiftPackageReference ('.' or '')")
+        }
 
         func normPosix(_ raw: String) -> String {
             let parts = raw.split(separator: "/").map(String.init)
@@ -1401,29 +1468,84 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         walkGroup(mainGroupID, prefix: "")
 
         var targetCompiledPaths: [String: Set<String>] = [:]
+        var targetPkgDeps: [String: [(depID: String, pkgRef: String, productName: String)]] = [:]
+        var targetFwProductRefs: [String: Set<String>] = [:]
         for tid in (rootProj["targets"] as? [String]) ?? [] {
             guard let targetObj = pbxObjects[tid],
                   (targetObj["isa"] as? String) == "PBXNativeTarget",
                   let tname = targetObj["name"] as? String else { continue }
+            var deps: [(String, String, String)] = []
+            for depID in (targetObj["packageProductDependencies"] as? [String]) ?? [] {
+                if let depObj = pbxObjects[depID], (depObj["isa"] as? String) == "XCSwiftPackageProductDependency" {
+                    deps.append((depID, (depObj["package"] as? String) ?? "", (depObj["productName"] as? String) ?? ""))
+                } else {
+                    deps.append((depID, "", "<invalid:\(depID)>"))
+                }
+            }
+            targetPkgDeps[tname] = deps
+
+            var fwRefs: Set<String> = []
             for bpid in (targetObj["buildPhases"] as? [String]) ?? [] {
-                guard let bp = pbxObjects[bpid], (bp["isa"] as? String) == "PBXSourcesBuildPhase" else { continue }
-                var paths: Set<String> = []
-                for bfid in (bp["files"] as? [String]) ?? [] {
-                    guard let bf = pbxObjects[bfid], let fref = bf["fileRef"] as? String else { continue }
-                    if let resolved = resolvedSwiftRefs[fref] {
-                        paths.insert(resolved)
-                    } else if let fobj = pbxObjects[fref], let fpath = fobj["path"] as? String, fpath.hasSuffix(".swift") {
-                        paths.insert("<unresolved>:\(fpath)")
+                guard let bp = pbxObjects[bpid], let isa = bp["isa"] as? String else { continue }
+                if isa == "PBXSourcesBuildPhase" {
+                    var paths: Set<String> = []
+                    for bfid in (bp["files"] as? [String]) ?? [] {
+                        guard let bf = pbxObjects[bfid], let fref = bf["fileRef"] as? String else { continue }
+                        if let resolved = resolvedSwiftRefs[fref] {
+                            paths.insert(resolved)
+                        } else if let fobj = pbxObjects[fref], let fpath = fobj["path"] as? String, fpath.hasSuffix(".swift") {
+                            paths.insert("<unresolved>:\(fpath)")
+                        }
+                    }
+                    targetCompiledPaths[tname] = paths
+                } else if isa == "PBXFrameworksBuildPhase" {
+                    for bfid in (bp["files"] as? [String]) ?? [] {
+                        if let bf = pbxObjects[bfid], let pref = bf["productRef"] as? String {
+                            fwRefs.insert(pref)
+                        }
                     }
                 }
-                targetCompiledPaths[tname] = paths
             }
+            targetFwProductRefs[tname] = fwRefs
+        }
+
+        let canonicalProductSet = Set(canonicalSPMProducts)
+        for tname in ["WeavePivot", "WeavePivotTests"] {
+            guard let deps = targetPkgDeps[tname] else {
+                violations.append("[PRJ-01] Missing PBXNativeTarget '\(tname)' in project.pbxproj")
+                continue
+            }
+            let fwRefs = targetFwProductRefs[tname] ?? []
+            var linkedProducts: Set<String> = []
+            for dep in deps {
+                if !localPkgRefs.contains(dep.pkgRef) {
+                    violations.append("[PRJ-01] Target '\(tname)' dep '\(dep.productName)' does not reference local XCLocalSwiftPackageReference")
+                }
+                if !fwRefs.contains(dep.depID) {
+                    violations.append("[PRJ-01] Target '\(tname)' dep '\(dep.productName)' missing productRef link in PBXFrameworksBuildPhase")
+                }
+                linkedProducts.insert(dep.productName)
+            }
+            for missingProd in canonicalProductSet.subtracting(linkedProducts).sorted() {
+                violations.append("[PRJ-01] Target '\(tname)' missing SwiftPM product '\(missingProd)'")
+            }
+            for extraProd in linkedProducts.subtracting(canonicalProductSet).sorted() {
+                violations.append("[PRJ-01] Target '\(tname)' links unexpected SwiftPM product '\(extraProd)'")
+            }
+            let depIDs = Set(deps.map(\.depID))
+            for dangling in fwRefs.subtracting(depIDs).sorted() {
+                violations.append("[PRJ-01] Target '\(tname)' PBXFrameworksBuildPhase contains dangling productRef '\(dangling)'")
+            }
+        }
+        if !(targetPkgDeps["WeaveJSCWorker"] ?? []).isEmpty || !(targetFwProductRefs["WeaveJSCWorker"] ?? []).isEmpty {
+            violations.append("[PRJ-01] Sandboxed target 'WeaveJSCWorker' must not depend on any SwiftPM products")
         }
 
         let prodPathSet = Set(prodFiles.map { $0.path.replacingOccurrences(of: repoRoot.path + "/", with: "") })
         let workerPathSet = Set(swiftFiles(under: "WeavePivot/WeaveJSCWorker").map { $0.path.replacingOccurrences(of: repoRoot.path + "/", with: "") })
+        let spmOwnedPathSet = Set(prodPathSet.filter { isSPMOwnedPath($0) })
         let testPathSet = Set(swiftFiles(under: "Tests").map { $0.path.replacingOccurrences(of: repoRoot.path + "/", with: "") })
-        let appExpectedPaths = prodPathSet.subtracting(workerPathSet)
+        let appExpectedPaths = prodPathSet.subtracting(workerPathSet).subtracting(spmOwnedPathSet)
         let testsExpectedPaths = appExpectedPaths.subtracting(["WeavePivot/App/WeavePivotApp.swift"]).union(testPathSet)
         let targetChecks: [(String, Set<String>)] = [
             ("WeavePivot", appExpectedPaths),
@@ -1439,7 +1561,8 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                 violations.append("[PRJ-01] Missing from Xcode target '\(tname)': \(missingPath)")
             }
             for stalePath in compiled.subtracting(expectedSet).sorted() {
-                violations.append("[PRJ-01] Stale ref in Xcode target '\(tname)': \(stalePath)")
+                let kind = isSPMOwnedPath(stalePath) ? "Duplicate SwiftPM-owned file in PBXSourcesBuildPhase" : "Stale ref in Xcode target '\(tname)'"
+                violations.append("[PRJ-01] \(kind) ('\(tname)'): \(stalePath)")
             }
         }
 

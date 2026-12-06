@@ -1,6 +1,8 @@
 import Foundation
 import Observation
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
 
 /// Focused `@Observable` UI state domain for plugin lifecycle snapshots, enablement, workspace profiles,
 /// external marketplace catalogs, permission audits, dynamic contributions, and revision counters (`Stage 3 Wave 1B`).

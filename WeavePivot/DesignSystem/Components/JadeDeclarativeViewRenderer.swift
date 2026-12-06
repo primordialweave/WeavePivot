@@ -6,16 +6,30 @@ import WeavePluginKit
 /// Native Liquid Celadon Jade renderer for `JadeDeclarativeViewSnapshot` trees (`ADR-016`, `ADR-022`).
 /// Used by dynamic Hub sidebar plugins, Toolbox micro-tools, and `JavaScriptCore` / `ExtensionKit` extensions
 /// so every plugin inherits WCAG contrast, Jade materials, Reduce Motion, and Reduce Transparency automatically.
-struct JadeDeclarativeViewRenderer: View {
-    let pluginID: String
-    let surfaceID: String
-    let snapshot: JadeDeclarativeViewSnapshot
-    let resolveText: (String) -> String
-    let onAction: @MainActor (JadeDeclarativeActionEvent) -> Void
+public struct JadeDeclarativeViewRenderer: View {
+    public let pluginID: String
+    public let surfaceID: String
+    public let snapshot: JadeDeclarativeViewSnapshot
+    public let resolveText: (String) -> String
+    public let onAction: @MainActor (JadeDeclarativeActionEvent) -> Void
 
     @State private var fieldValues: [String: PluginSettingValue] = [:]
 
-    var body: some View {
+    public init(
+        pluginID: String,
+        surfaceID: String,
+        snapshot: JadeDeclarativeViewSnapshot,
+        resolveText: @escaping (String) -> String,
+        onAction: @escaping @MainActor (JadeDeclarativeActionEvent) -> Void
+    ) {
+        self.pluginID = pluginID
+        self.surfaceID = surfaceID
+        self.snapshot = snapshot
+        self.resolveText = resolveText
+        self.onAction = onAction
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(snapshot.nodes) { node in
                 renderNode(node)

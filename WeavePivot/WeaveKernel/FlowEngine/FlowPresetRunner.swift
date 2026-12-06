@@ -210,12 +210,12 @@ public final class FlowPresetRunner {
     public private(set) var lastErrorMessage: String?
 
     @ObservationIgnored private var stagedScope: RetentionScope?
-    @ObservationIgnored var clipboardInputRepository: (@MainActor () -> SQLiteAssetRepository?)?
+    @ObservationIgnored public var clipboardInputRepository: (@MainActor () -> SQLiteAssetRepository?)?
     @ObservationIgnored public private(set) var repository: SQLiteAssetRepository
     @ObservationIgnored public let taskEngine: TaskEngine
     @ObservationIgnored public let ocrService: any TextRecognizing
-    @ObservationIgnored public let imageConverter: ImageConversionService
-    @ObservationIgnored public let zipService: SafeZipArchiveService
+    @ObservationIgnored nonisolated public let imageConverter: ImageConversionService
+    @ObservationIgnored nonisolated public let zipService: SafeZipArchiveService
 
     @ObservationIgnored public var onWritePasteboardText: @MainActor (String) -> Void
     @ObservationIgnored public var onAssetsProduced: @MainActor ([WeaveAsset]) -> Void
@@ -275,7 +275,7 @@ public final class FlowPresetRunner {
         stageAssets(ids, from: nil)
     }
 
-    func stageAssets(_ ids: Set<UUID>, from scope: RetentionScope?) {
+    public func stageAssets(_ ids: Set<UUID>, from scope: RetentionScope?) {
         stagedAssetIDs = ids
         stagedScope = scope
     }

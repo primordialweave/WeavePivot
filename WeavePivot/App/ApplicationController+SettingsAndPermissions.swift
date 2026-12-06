@@ -4,9 +4,10 @@ import Observation
 import os
 import SwiftUI
 import UniformTypeIdentifiers
-#if canImport(WeaveKernelCore)
 import WeaveKernelCore
-#endif
+import WeavePluginKit
+import WeaveServices
+import WeaveDesignSystem
 
 /// Composition/lifecycle root connecting Shell, `PluginRegistry`, `WeaveKernel/StageHosts`, and V0.1 plugins.
 @MainActor

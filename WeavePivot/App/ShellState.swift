@@ -1,3 +1,6 @@
+import WeavePluginKit
+import WeaveKernelCore
+
 public enum ShellAction: Equatable, Sendable {
     case openHub
     case openSettings

@@ -2,6 +2,11 @@ import Foundation
 import Observation
 import SwiftUI
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveFlowEngine
+@testable import WeaveDesignSystem
 
 @MainActor
 final class Stage3StateAndDefaultsTests: XCTestCase {

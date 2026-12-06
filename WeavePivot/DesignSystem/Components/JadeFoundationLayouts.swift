@@ -3,15 +3,23 @@ import SwiftUI
 import WeavePluginKit
 #endif
 
-struct JadeBusyAction: View {
-    let title: String
-    let icon: JadeIconName
-    let isBusy: Bool
-    let action: () -> Void
+public struct JadeBusyAction: View {
+    public let title: String
+    public let icon: JadeIconName
+    public let isBusy: Bool
+    public let action: () -> Void
+
+    public init(title: String, icon: JadeIconName, isBusy: Bool, action: @escaping () -> Void) {
+        self.title = title
+        self.icon = icon
+        self.isBusy = isBusy
+        self.action = action
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accent
 
-    var body: some View {
+    public var body: some View {
         let fg = accent.resolvedSpec(for: colorScheme).foreground
         Button {
             guard !isBusy else { return }
@@ -37,15 +45,15 @@ struct JadeBusyAction: View {
     }
 }
 
-struct JadeCommandMenu: View {
-    let title: String
-    var optionsLabel = ""
-    var icon: JadeIconName?
-    var material: JadeMaterial = .muttonFatWhite
-    var height: CGFloat = 34
-    var fullWidth = false
-    var primary: (() -> Void)?
-    var entries: @MainActor () -> [JadeMenuEntry]
+public struct JadeCommandMenu: View {
+    public let title: String
+    public var optionsLabel = ""
+    public var icon: JadeIconName?
+    public var material: JadeMaterial = .muttonFatWhite
+    public var height: CGFloat = 34
+    public var fullWidth = false
+    public var primary: (() -> Void)?
+    public var entries: @MainActor () -> [JadeMenuEntry]
 
     @State private var token = UUID()
     @State private var isHovered = false
@@ -58,7 +66,7 @@ struct JadeCommandMenu: View {
     @Environment(\.jadeAccentMaterial) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(
+    public init(
         title: String,
         optionsLabel: String = "",
         icon: JadeIconName? = nil,
@@ -78,7 +86,7 @@ struct JadeCommandMenu: View {
         self.entries = entries
     }
 
-    var body: some View {
+    public var body: some View {
         let isPrimaryFocused = primaryFocused
         let isTriggerFocused = triggerFocused
         let needsProbe = isHovered || isPrimaryHovered || isTriggerFocused || isMenuOpen
@@ -256,14 +264,21 @@ struct JadeCommandMenu: View {
     }
 }
 
-struct JadeInlineAction: View {
-    let title: String
-    var destination: String?
-    let action: () -> Void
+public struct JadeInlineAction: View {
+    public let title: String
+    public var destination: String?
+    public let action: () -> Void
+
+    public init(title: String, destination: String? = nil, action: @escaping () -> Void) {
+        self.title = title
+        self.destination = destination
+        self.action = action
+    }
+
     @FocusState private var focused: Bool
     @State private var isHovered = false
 
-    var body: some View {
+    public var body: some View {
         let isFocused = focused
         Button(action: action) {
             HStack(spacing: 5) {
@@ -293,11 +308,16 @@ struct JadeInlineAction: View {
     }
 }
 
-struct JadeFormGroup<Content: View>: View {
-    let title: String
-    @ViewBuilder var content: () -> Content
+public struct JadeFormGroup<Content: View>: View {
+    public let title: String
+    @ViewBuilder public var content: () -> Content
 
-    var body: some View {
+    public init(title: String, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.content = content
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             JadeSectionHeader(title, showsRule: true).accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 8) { content() }
@@ -307,13 +327,25 @@ struct JadeFormGroup<Content: View>: View {
     }
 }
 
-struct JadeAdaptiveFormRow<Control: View>: View {
-    let title: String
-    var labelWidth: CGFloat = 114
-    var compact = false
-    @ViewBuilder var control: () -> Control
+public struct JadeAdaptiveFormRow<Control: View>: View {
+    public let title: String
+    public var labelWidth: CGFloat = 114
+    public var compact = false
+    @ViewBuilder public var control: () -> Control
 
-    var body: some View {
+    public init(
+        title: String,
+        labelWidth: CGFloat = 114,
+        compact: Bool = false,
+        @ViewBuilder control: @escaping () -> Control
+    ) {
+        self.title = title
+        self.labelWidth = labelWidth
+        self.compact = compact
+        self.control = control
+    }
+
+    public var body: some View {
         ViewThatFits(in: .horizontal) {
             if !compact {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -329,13 +361,29 @@ struct JadeAdaptiveFormRow<Control: View>: View {
     }
 }
 
-struct JadeFoundationDisclosure<Content: View>: View {
-    let title: String
-    var icon: JadeIconName = .sliders
-    @Binding var expanded: Bool
-    let expandedLabel: String
-    let collapsedLabel: String
-    @ViewBuilder var content: () -> Content
+public struct JadeFoundationDisclosure<Content: View>: View {
+    public let title: String
+    public var icon: JadeIconName = .sliders
+    @Binding public var expanded: Bool
+    public let expandedLabel: String
+    public let collapsedLabel: String
+    @ViewBuilder public var content: () -> Content
+
+    public init(
+        title: String,
+        icon: JadeIconName = .sliders,
+        expanded: Binding<Bool>,
+        expandedLabel: String,
+        collapsedLabel: String,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self.icon = icon
+        self._expanded = expanded
+        self.expandedLabel = expandedLabel
+        self.collapsedLabel = collapsedLabel
+        self.content = content
+    }
     @FocusState private var headerFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -349,7 +397,7 @@ struct JadeFoundationDisclosure<Content: View>: View {
         forceOpaqueFallback || reduceTransparency || contrast == .increased
     }
 
-    var body: some View {
+    public var body: some View {
         let isDark = colorScheme == .dark
         let isHeaderFocused = headerFocused
         let containerShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -545,16 +593,33 @@ struct JadeFoundationDisclosure<Content: View>: View {
     }
 }
 
-struct JadeSortHeader: View {
-    let title: String
-    let active: Bool
-    let ascending: Bool
-    let ascendingLabel: String
-    let descendingLabel: String
-    let action: () -> Void
+public struct JadeSortHeader: View {
+    public let title: String
+    public let active: Bool
+    public let ascending: Bool
+    public let ascendingLabel: String
+    public let descendingLabel: String
+    public let action: () -> Void
+
+    public init(
+        title: String,
+        active: Bool,
+        ascending: Bool,
+        ascendingLabel: String,
+        descendingLabel: String,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.active = active
+        self.ascending = ascending
+        self.ascendingLabel = ascendingLabel
+        self.descendingLabel = descendingLabel
+        self.action = action
+    }
+
     @State private var isHovered = false
 
-    var body: some View {
+    public var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Text(title)
@@ -582,16 +647,33 @@ struct JadeSortHeader: View {
     }
 }
 
-struct JadeResponsiveInspector<Sidebar: View, Content: View, Inspector: View>: View {
-    var compact = false
-    var showsSidebar = true
-    var showsInspector = true
-    @ViewBuilder var sidebar: () -> Sidebar
-    @ViewBuilder var content: () -> Content
-    @ViewBuilder var inspector: () -> Inspector
+public struct JadeResponsiveInspector<Sidebar: View, Content: View, Inspector: View>: View {
+    public var compact = false
+    public var showsSidebar = true
+    public var showsInspector = true
+    @ViewBuilder public var sidebar: () -> Sidebar
+    @ViewBuilder public var content: () -> Content
+    @ViewBuilder public var inspector: () -> Inspector
+
+    public init(
+        compact: Bool = false,
+        showsSidebar: Bool = true,
+        showsInspector: Bool = true,
+        @ViewBuilder sidebar: @escaping () -> Sidebar,
+        @ViewBuilder content: @escaping () -> Content,
+        @ViewBuilder inspector: @escaping () -> Inspector
+    ) {
+        self.compact = compact
+        self.showsSidebar = showsSidebar
+        self.showsInspector = showsInspector
+        self.sidebar = sidebar
+        self.content = content
+        self.inspector = inspector
+    }
+
     @State private var availableWidth: CGFloat = 0
 
-    var body: some View {
+    public var body: some View {
         let minimum = 140 + (showsSidebar ? 94 + JadeLayout.columnSpacing : 0)
             + (showsInspector ? 145 + JadeLayout.columnSpacing : 0)
         let inline = !compact && availableWidth >= minimum
@@ -611,12 +693,18 @@ struct JadeResponsiveInspector<Sidebar: View, Content: View, Inspector: View>: V
     }
 }
 
-struct JadeOutlineItem: Identifiable, Hashable {
-    let id: String
-    let title: String
-    var children: [JadeOutlineItem] = []
+public struct JadeOutlineItem: Identifiable, Hashable {
+    public let id: String
+    public let title: String
+    public var children: [JadeOutlineItem] = []
 
-    func path(to target: String) -> [JadeOutlineItem]? {
+    public init(id: String, title: String, children: [JadeOutlineItem] = []) {
+        self.id = id
+        self.title = title
+        self.children = children
+    }
+
+    public func path(to target: String) -> [JadeOutlineItem]? {
         if id == target { return [self] }
         for child in children {
             if let path = child.path(to: target) { return [self] + path }
@@ -624,22 +712,39 @@ struct JadeOutlineItem: Identifiable, Hashable {
         return nil
     }
 
-    func visible(expanded: Set<String>) -> [JadeOutlineItem] {
+    public func visible(expanded: Set<String>) -> [JadeOutlineItem] {
         [self] + (expanded.contains(id) ? children.flatMap { $0.visible(expanded: expanded) } : [])
     }
 }
 
-struct JadeHierarchyBrowser: View {
-    let root: JadeOutlineItem
-    let pathLabel: String
-    let expandedLabel: String
-    let collapsedLabel: String
-    @Binding var selection: String
-    @Binding var expanded: Set<String>
+public struct JadeHierarchyBrowser: View {
+    public let root: JadeOutlineItem
+    public let pathLabel: String
+    public let expandedLabel: String
+    public let collapsedLabel: String
+    @Binding public var selection: String
+    @Binding public var expanded: Set<String>
+
+    public init(
+        root: JadeOutlineItem,
+        pathLabel: String,
+        expandedLabel: String,
+        collapsedLabel: String,
+        selection: Binding<String>,
+        expanded: Binding<Set<String>>
+    ) {
+        self.root = root
+        self.pathLabel = pathLabel
+        self.expandedLabel = expandedLabel
+        self.collapsedLabel = collapsedLabel
+        self._selection = selection
+        self._expanded = expanded
+    }
+
     @FocusState private var focused: Bool
     @State private var pathPopoverPresented = false
 
-    var body: some View {
+    public var body: some View {
         let path = root.path(to: selection) ?? [root]
         let isTreeFocused = focused
         VStack(alignment: .leading, spacing: 8) {

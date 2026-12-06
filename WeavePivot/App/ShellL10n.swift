@@ -1,4 +1,5 @@
 import Foundation
+import WeavePluginKit
 
 enum ShellL10n {
     static func text(_ key: String, language: ShellLanguage) -> String {

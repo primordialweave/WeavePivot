@@ -195,15 +195,27 @@ public struct JadeStoneSurface<Surface: InsettableShape>: View {
 
 /// Prominent 3D cabochon jade gem surface (automatically uses the active `jadeAccentMaterial`,
 /// defaulting to 帝王绿翡翠 `.imperialEmerald`).
-struct JadeGemSurface<Surface: InsettableShape>: View {
+public struct JadeGemSurface<Surface: InsettableShape>: View {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
 
-    let shape: Surface
-    var material: JadeMaterial? = nil
-    var hovered = false
-    var pressed = false
+    public let shape: Surface
+    public var material: JadeMaterial? = nil
+    public var hovered = false
+    public var pressed = false
 
-    var body: some View {
+    public init(
+        shape: Surface,
+        material: JadeMaterial? = nil,
+        hovered: Bool = false,
+        pressed: Bool = false
+    ) {
+        self.shape = shape
+        self.material = material
+        self.hovered = hovered
+        self.pressed = pressed
+    }
+
+    public var body: some View {
         JadeStoneSurface(
             shape: shape,
             material: material ?? accentMaterial,
@@ -215,15 +227,25 @@ struct JadeGemSurface<Surface: InsettableShape>: View {
 }
 
 /// Plump 3D translucent celadon/ice-jade selection lozenge for sidebar, nav rails, and soft segments.
-struct JadeSelectionLozenge: View {
+public struct JadeSelectionLozenge: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
 
-    let radius: CGFloat
-    var material: JadeMaterial? = nil
-    var hovered = false
+    public let radius: CGFloat
+    public var material: JadeMaterial? = nil
+    public var hovered = false
 
-    var body: some View {
+    public init(
+        radius: CGFloat,
+        material: JadeMaterial? = nil,
+        hovered: Bool = false
+    ) {
+        self.radius = radius
+        self.material = material
+        self.hovered = hovered
+    }
+
+    public var body: some View {
         let activeSpec = (material ?? accentMaterial).resolvedSoftSelectionSpec(for: colorScheme)
         JadeStoneSurface(
             shape: RoundedRectangle(cornerRadius: radius, style: .continuous),

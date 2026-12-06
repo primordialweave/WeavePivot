@@ -1,6 +1,12 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveDesignSystem
+import WeaveMediaUI
 
 extension FlowHubView {
     // MARK: - Trailing Inspector (`26.4%`): Parameters / Live Outputs & Trace

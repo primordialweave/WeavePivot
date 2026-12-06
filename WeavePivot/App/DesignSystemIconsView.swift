@@ -1,6 +1,12 @@
 #if DEBUG || WEAVE_DEV_UI
 import AppKit
 import SwiftUI
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Pure, testable multi-dimensional filter state for the Jade Icon Gallery.
 struct JadeIconFilter: Equatable, Sendable {

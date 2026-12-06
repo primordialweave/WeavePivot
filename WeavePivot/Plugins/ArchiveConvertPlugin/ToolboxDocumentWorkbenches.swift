@@ -1,6 +1,11 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 // MARK: - 1. PDF Toolbox Workbench (`TBX-P1-01`)
 

@@ -1,6 +1,12 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveDesignSystem
+import WeaveMediaUI
 
 // MARK: - Tool Visual Metadata (`TBX-P1-00`)
 

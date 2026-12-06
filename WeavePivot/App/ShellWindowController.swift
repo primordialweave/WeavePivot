@@ -3,6 +3,12 @@ import CoreGraphics
 import QuickLookUI
 import ServiceManagement
 import SwiftUI
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveDesignSystem
+import WeaveMediaUI
 
 // MARK: - Opt-In Launch at Login Controller (ADR-027)
 

@@ -39,7 +39,7 @@ ALLOWED_DEBUG_WORKER_ENTITLEMENTS = {
     "com.apple.security.cs.allow-jit",
     "com.apple.security.get-task-allow",
 }
-SOURCES = ["scripts/verify-app.py", "WeavePivot", "Tests", "WeavePivot.xcodeproj"]
+SOURCES = ["Package.swift", "scripts/verify-app.py", "WeavePivot", "Tests", "WeavePivot.xcodeproj"]
 SWIFT_WARNING_RE = re.compile(r"^.*\.swift:\d+:\d+: warning:.*$", re.M)
 
 
@@ -167,6 +167,7 @@ def main() -> None:
     (EVIDENCE / "environment.json").write_text(json.dumps(environment, indent=2) + "\n", encoding="utf-8")
 
     paths = [
+        ROOT / "Package.swift",
         ROOT / "scripts/verify-app.py",
         *ROOT.glob("WeavePivot/**/*.swift"),
         *ROOT.glob("WeavePivot/**/*.xcstrings"),

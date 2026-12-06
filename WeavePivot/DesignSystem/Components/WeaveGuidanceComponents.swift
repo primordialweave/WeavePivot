@@ -59,7 +59,7 @@ public struct EmptyStateView: View {
     }
     #endif
 
-    init(
+    public init(
         title: String,
         subtitle: String,
         jadeIcon: JadeIconName,

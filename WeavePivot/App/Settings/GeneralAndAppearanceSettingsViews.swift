@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Core General application-level settings across 5 domains (`ADR-022`, `ADR-027`):
 /// Language & Region, Startup & Presence, Window & Displays, Sensory Feedback, and Local Storage & Preferences.

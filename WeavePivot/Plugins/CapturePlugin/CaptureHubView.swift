@@ -1,6 +1,12 @@
 import AppKit
 import SwiftUI
 import Translation
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Precision developer/designer inspection modes inside the Capture Studio (`CAP-P2-06`).
 enum CapturePrecisionToolMode: Equatable, Sendable {

@@ -1,6 +1,7 @@
 #if DEBUG || WEAVE_DEV_UI
 import Foundation
 import SwiftUI
+import WeaveDesignSystem
 
 struct GalleryFoundationSceneView: View {
     enum Kind { case validatedInput, searchablePicker, numericInput }

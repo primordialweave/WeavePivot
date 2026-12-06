@@ -2,6 +2,11 @@ import AppKit
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 extension CaptureHubView {
     // MARK: - Trailing Inspector (`26.4%`)

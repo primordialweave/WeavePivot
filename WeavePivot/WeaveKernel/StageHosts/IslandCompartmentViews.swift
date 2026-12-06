@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+import WeavePluginKit
+import WeaveServices
+import WeaveDesignSystem
 
 // MARK: - Top Collar Wings (Protected Around Hardware Camera Cutout)
 

@@ -1,6 +1,11 @@
 import AppKit
 import QuartzCore
 import SwiftUI
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Interactive selection handle identifier for live 8-handle frozen-screen region adjustment (`CAP-P1-02`).
 enum CaptureLiveSelectionHandle: CaseIterable {

@@ -3,6 +3,11 @@ import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 import VisionKit
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Pure opacity scroll math for Jade Pinning floating reference windows (`青玉贴屏`, ADR-018 #4).
 public enum JadePinOpacityModel {

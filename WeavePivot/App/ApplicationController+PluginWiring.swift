@@ -4,6 +4,11 @@ import Observation
 import os
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 @MainActor
 private struct WeakWindowRef {

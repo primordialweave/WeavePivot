@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
 
 // MARK: - 7. Structured Data Formatter & Converter: JSON / Plist / YAML / CSV (`TBX-P1-07`)
 

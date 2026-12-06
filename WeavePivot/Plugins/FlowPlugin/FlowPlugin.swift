@@ -1,6 +1,11 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveMediaUI
 
 /// Decoupled host navigation hooks injected by `App/` so `FlowPlugin` never imports AppKit shell views
 /// or sibling plugins (`BKD-03`, `ADR-016`).

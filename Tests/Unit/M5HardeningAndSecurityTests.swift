@@ -7,6 +7,12 @@ import ImageIO
 import SQLite3
 import UniformTypeIdentifiers
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveFlowEngine
+@testable import WeaveDesignSystem
+@testable import WeaveMediaUI
 
 final class M5HardeningAndSecurityTests: XCTestCase {
     private func makeTempDirectory() throws -> URL {

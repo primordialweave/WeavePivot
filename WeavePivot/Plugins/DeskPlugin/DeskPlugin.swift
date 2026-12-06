@@ -1,4 +1,9 @@
 import Foundation
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveDesignSystem
 
 /// Decoupled host navigation hooks injected by the composition root (`App/`) so `DeskPlugin`
 /// never imports sibling plugins or AppKit shell controllers (`BKD-03`, `ADR-016`).

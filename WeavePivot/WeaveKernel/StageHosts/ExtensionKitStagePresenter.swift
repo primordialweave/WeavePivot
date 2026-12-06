@@ -5,6 +5,9 @@ import ExtensionFoundation
 #endif
 #if canImport(ExtensionKit)
 import ExtensionKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
 #endif
 
 /// Out-of-process `EXHostViewController` SwiftUI bridge living in `StageHosts/` (`ADR-016`, `BKD-02`).

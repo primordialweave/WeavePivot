@@ -2,6 +2,10 @@ import AppKit
 import Darwin
 import Foundation
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveFlowEngine
 
 final class Phase3ArchitectureAndSecurityTests: XCTestCase {
     private func makeTempDirectory(label: String) throws -> URL {

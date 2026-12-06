@@ -105,9 +105,18 @@ struct JadeTooltipContent: Equatable, Sendable {
 
 /// Sculpted Liquid Celadon Glass tooltip callout surface used both inside the floating `NSPanel`
 /// presenter and inline in Design System previews.
-struct JadeTooltipBubble: View {
+public struct JadeTooltipBubble: View {
     let content: JadeTooltipContent
     let arrow: JadeCalloutArrow?
+
+    public init(
+        _ title: String,
+        detail: String? = nil,
+        icon: JadeIconName? = nil,
+        shortcut: String? = nil
+    ) {
+        self.init(title, detail: detail, icon: icon, shortcut: shortcut, arrow: JadeCalloutArrow(edge: .bottom))
+    }
 
     init(
         _ title: String,
@@ -128,7 +137,7 @@ struct JadeTooltipBubble: View {
         self.arrow = arrow
     }
 
-    var body: some View {
+    public var body: some View {
         let hasDetail = !(content.detail?.isEmpty ?? true)
         let metrics = JadeCalloutMetrics.tooltip(hasDetail: hasDetail)
 
@@ -199,8 +208,8 @@ private struct JadeTooltipMaxWidthLayout: Layout {
 /// Shared zero-idle-CPU floating tooltip presenter using a mouse-transparent borderless `NSPanel`.
 /// Never clipped by `ScrollView`, `clipShape`, `.toolbar`, or window bounds.
 @MainActor
-final class JadeTooltipPresenter {
-    static let shared = JadeTooltipPresenter()
+public final class JadeTooltipPresenter {
+    public static let shared = JadeTooltipPresenter()
 
     static let coldDelayNanoseconds: UInt64 = 340_000_000
     static let warmDelayNanoseconds: UInt64 = 70_000_000
@@ -216,7 +225,7 @@ final class JadeTooltipPresenter {
     private var globalMouseMovedMonitor: Any?
     private var windowObservers: [NSObjectProtocol] = []
     private var ignoresMouseEventsObservation: NSKeyValueObservation?
-    private(set) var isVisible = false
+    public private(set) var isVisible = false
 
     private init() {}
 
@@ -277,12 +286,12 @@ final class JadeTooltipPresenter {
         }
     }
 
-    func dismiss(token: UUID) {
+    public func dismiss(token: UUID) {
         guard activeToken == token else { return }
         hideImmediate()
     }
 
-    func hideImmediate() {
+    public func hideImmediate() {
         pendingTask?.cancel()
         pendingTask = nil
         activeToken = nil
@@ -552,7 +561,7 @@ extension EnvironmentValues {
     /// Set to `true` on root views hosted inside `.nonactivatingPanel` windows (Weave Island,
     /// Golden Weft, JadePin) so `JadeTooltip` uses `.activeAlways` `NSTrackingArea` hover detection
     /// even when `NSApp.isActive == false`, while regular windows keep zero-idle-NSView lazy probes.
-    var jadeTooltipActiveAlways: Bool {
+    public var jadeTooltipActiveAlways: Bool {
         get { self[JadeTooltipActiveAlwaysKey.self] }
         set { self[JadeTooltipActiveAlwaysKey.self] = newValue }
     }

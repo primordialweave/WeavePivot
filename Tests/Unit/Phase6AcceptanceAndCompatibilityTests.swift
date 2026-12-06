@@ -2,6 +2,10 @@ import AppKit
 import Foundation
 import SQLite3
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveFlowEngine
 
 /// Phase 6 Final Acceptance, Backward-Compatibility, Performance Baseline & Governance Regression Suite.
 /// Covers:

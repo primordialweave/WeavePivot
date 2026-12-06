@@ -2,6 +2,10 @@ import AppKit
 import Foundation
 import ImageIO
 import Observation
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveMediaUI
 
 /// Unified state store coordinating local SQLite FTS5 persistence, memory-only mode switching,
 /// pasteboard capture, Mist Shield redaction, offline Vision OCR, snippet editing, text transforms,

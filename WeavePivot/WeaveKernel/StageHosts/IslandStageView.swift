@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+import WeavePluginKit
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Root SwiftUI stage rendered inside `IslandPanel` (`WEAVE_ISLAND_SPEC`, `ADR-015`, `ADR-021`, `ADR-024`).
 ///

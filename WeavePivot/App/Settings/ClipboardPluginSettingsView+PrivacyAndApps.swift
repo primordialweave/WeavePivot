@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
 
 
 extension ClipboardPluginSettingsView {

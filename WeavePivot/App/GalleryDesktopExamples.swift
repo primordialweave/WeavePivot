@@ -1,5 +1,7 @@
 #if DEBUG || WEAVE_DEV_UI
 import SwiftUI
+import WeavePluginKit
+import WeaveDesignSystem
 
 struct GalleryFileLocationExample: View {
     let text: (String) -> String

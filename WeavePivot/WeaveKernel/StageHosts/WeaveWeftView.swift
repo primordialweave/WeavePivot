@@ -1,5 +1,10 @@
 import AppKit
 import SwiftUI
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 private struct WeftCardHitRectsKey: PreferenceKey {
     static let defaultValue: [UUID: CGRect] = [:]

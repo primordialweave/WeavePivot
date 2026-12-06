@@ -204,7 +204,7 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
     }
 
     /// The format preference affects text and links. A caller may expressly copy a file's path.
-    func usesPlainTextForClipboardCopy(defaultPreference: Bool, override: Bool?) -> Bool {
+    public func usesPlainTextForClipboardCopy(defaultPreference: Bool, override: Bool?) -> Bool {
         if case .externalReference = payloadLocation { return override == true }
         return (kind == .text || kind == .link) && (override ?? defaultPreference)
     }

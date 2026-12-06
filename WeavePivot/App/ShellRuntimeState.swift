@@ -1,5 +1,7 @@
 import Foundation
 import Observation
+import WeavePluginKit
+import WeaveDesignSystem
 
 /// Focused `@Observable` UI state domain for host runtime, storage degradation/quota,
 /// launch-at-login, diagnostics, developer mode, and general host settings (`Stage 3 Wave 1B`).

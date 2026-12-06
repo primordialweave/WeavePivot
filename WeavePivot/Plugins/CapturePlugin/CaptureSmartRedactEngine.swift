@@ -1,6 +1,10 @@
 import CoreGraphics
 import Foundation
 import Vision
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveMediaUI
 
 /// Redaction craft styles supported by Jade Smart Redact (`CAP-P2-01`).
 public enum CaptureRedactionStyle: String, CaseIterable, Codable, Sendable, Equatable {

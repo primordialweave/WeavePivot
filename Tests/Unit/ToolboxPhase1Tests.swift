@@ -7,6 +7,11 @@ import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveFlowEngine
+@testable import WeaveDesignSystem
 
 final class ToolboxPhase1Tests: XCTestCase {
     private func makeTempDir() throws -> URL {

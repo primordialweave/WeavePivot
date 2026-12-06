@@ -346,10 +346,10 @@ public enum JadeMotion {
         rhythmLock.withLock { $0 }
     }
 
-    enum Preset: String, CaseIterable {
+    public enum Preset: String, CaseIterable {
         case interactive, selection, hover
 
-        var milliseconds: Int {
+        public var milliseconds: Int {
             switch self {
             case .interactive: 180
             case .selection: 240
@@ -357,7 +357,7 @@ public enum JadeMotion {
             }
         }
 
-        var bounce: Double? {
+        public var bounce: Double? {
             switch self {
             case .interactive: 0.14
             case .selection: 0.12
@@ -365,7 +365,7 @@ public enum JadeMotion {
             }
         }
 
-        var animation: Animation {
+        public var animation: Animation {
             let duration = Double(milliseconds) / 1000
             if let bounce { return .spring(duration: duration, bounce: bounce) }
             return .timingCurve(0.23, 1.0, 0.32, 1.0, duration: duration)
@@ -670,7 +670,7 @@ public struct JadeBrandMark: View {
 #if DEBUG || WEAVE_DEV_UI
 /// Bridges legacy `WeaveSystemIcon` identifiers onto the 212-icon Liquid-Glass Jade system (Debug/Gallery compatibility only).
 extension WeaveSystemIcon {
-    var jadeIcon: JadeIconName {
+    public var jadeIcon: JadeIconName {
         switch self {
         case .clipboardHistory: .clipboard
         case .clipboardCopy: .copy

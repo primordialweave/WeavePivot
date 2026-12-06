@@ -4,6 +4,11 @@ import Observation
 import QuickLookUI
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 @MainActor
 final class AssetWindowController: NSObject, NSWindowDelegate {

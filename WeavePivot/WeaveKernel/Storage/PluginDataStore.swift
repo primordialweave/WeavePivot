@@ -23,7 +23,7 @@ public actor PluginDataStore {
 
     public static let maxSingleFileBytes = 4 * 1024 * 1024
 
-    public let mode: Mode
+    public nonisolated let mode: Mode
     private var memoryFiles: [String: [String: Data]] = [:]
 
     public init(mode: Mode) {

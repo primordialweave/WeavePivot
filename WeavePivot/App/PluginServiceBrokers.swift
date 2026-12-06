@@ -1,6 +1,11 @@
 import AppKit
 import Foundation
 import os
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveDesignSystem
 
 // MARK: - Capability-Gated Plugin Service Brokers (`PLUGIN_ARCHITECTURE.md §6`, `ADR-016`, `ADR-022`)
 

@@ -1,5 +1,8 @@
 import CoreGraphics
 import Foundation
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveMediaUI
 
 /// The six orthogonal presentation states defined by WEAVE_ISLAND_SPEC section 3.
 public enum IslandDisplayState: String, CaseIterable, Sendable, Equatable {

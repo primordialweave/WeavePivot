@@ -40,12 +40,12 @@ public enum ClipboardCaptureState: Sendable, Equatable {
     case paused(until: Date?)
     case systemAccessRestricted(ClipboardSystemAccessRestriction)
 
-    var isAccessRestricted: Bool {
+    public var isAccessRestricted: Bool {
         if case .systemAccessRestricted = self { return true }
         return false
     }
 
-    func localizedTitle(using localize: (String) -> String) -> String {
+    public func localizedTitle(using localize: (String) -> String) -> String {
         switch self {
         case .inactive:
             return localize("clipboard.status.inactive")
@@ -526,7 +526,7 @@ public final class PasteboardBroker {
     public private(set) var isRunning = false
     public private(set) var isPaused = false
     public private(set) var captureState: ClipboardCaptureState = .inactive
-    var isSkipNextCopyArmed: Bool { skipArmedAtChangeCount != nil }
+    public var isSkipNextCopyArmed: Bool { skipArmedAtChangeCount != nil }
     private var pauseDeadline: Date?
     private var skipArmedAtChangeCount: Int? {
         didSet {
@@ -535,17 +535,17 @@ public final class PasteboardBroker {
             }
         }
     }
-    private(set) var captureGeneration: UInt64 = 0 {
+    public private(set) var captureGeneration: UInt64 = 0 {
         didSet { onCaptureInvalidated?() }
     }
-    var allowsPassiveCapture: Bool { !isPaused && !pausedBySleep }
-    var onCaptureStateChanged: (@MainActor (ClipboardCaptureState) -> Void)?
-    var onSkipNextCopyChanged: (@MainActor (Bool) -> Void)?
-    var onCaptureInvalidated: (@MainActor () -> Void)?
+    public var allowsPassiveCapture: Bool { !isPaused && !pausedBySleep }
+    public var onCaptureStateChanged: (@MainActor (ClipboardCaptureState) -> Void)?
+    public var onSkipNextCopyChanged: (@MainActor (Bool) -> Void)?
+    public var onCaptureInvalidated: (@MainActor () -> Void)?
     public var excludedBundleIDs: Set<String> = []
     /// Per-type passive capture toggles (`CLP-23`).
     public var capturePolicy: ClipboardCapturePolicy = .allowAll
-    var preservesBrowserHTML = false
+    public var preservesBrowserHTML = false
     /// Precompiled sensitive token/private-key regex filter (`CLP-22`).
     public var sensitiveFilter: SensitiveContentFilter = SensitiveContentFilter()
 
@@ -780,7 +780,7 @@ public final class PasteboardBroker {
     }
 
     /// Applies recording rules to known app-written text without reading the system pasteboard.
-    func payloadForWrittenText(_ text: String, sourceBundleID: String?, byteLimit: Int64) -> ParsedPasteboardPayload? {
+    public func payloadForWrittenText(_ text: String, sourceBundleID: String?, byteLimit: Int64) -> ParsedPasteboardPayload? {
         refreshCaptureState()
         if captureState == .skippingNextCopy {
             cancelSkippingNextCopy()
@@ -935,7 +935,7 @@ public final class PasteboardBroker {
         }
     }
 
-    enum WriteFailure: Error {
+    public enum WriteFailure: Error, Sendable {
         case unavailableFile
         case unusablePayload
         case cancelled
@@ -993,7 +993,7 @@ public final class PasteboardBroker {
         }
     }
 
-    func writeValidatedAssetAsync(
+    public func writeValidatedAssetAsync(
         _ asset: WeaveAsset,
         blobData: Data?,
         plainTextOnly: Bool,
@@ -1030,7 +1030,7 @@ public final class PasteboardBroker {
         return board.changeCount
     }
 
-    func writeValidatedAsset(
+    public func writeValidatedAsset(
         _ asset: WeaveAsset,
         blobData: Data?,
         plainTextOnly: Bool,
@@ -1056,6 +1056,21 @@ public final class PasteboardBroker {
     }
 
     /// Validates all pasteboard items before acquiring the board, supporting both single items and multi-file bundles (`CLP-P0-01`).
+    public func prepareWriteItems(
+        for asset: WeaveAsset,
+        blobData: Data?,
+        plainTextOnly: Bool,
+        managedFileURL: URL? = nil
+    ) throws(WriteFailure) -> [NSPasteboardItem] {
+        try prepareWriteItems(
+            for: asset,
+            blobData: blobData,
+            plainTextOnly: plainTextOnly,
+            managedFileURL: managedFileURL,
+            prebuiltImagePayload: nil
+        )
+    }
+
     func prepareWriteItems(
         for asset: WeaveAsset,
         blobData: Data?,

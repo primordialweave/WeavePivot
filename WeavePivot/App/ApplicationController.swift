@@ -5,6 +5,12 @@ import Observation
 import os
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveDesignSystem
+import WeaveMediaUI
 
 struct AppBuildInfo {
     let version: String?

@@ -3,18 +3,10 @@ import Foundation
 import os
 import SQLite3
 import XCTest
-#if canImport(WeavePluginKit)
 @testable import WeavePluginKit
-#endif
-#if canImport(WeaveKernelCore)
 @testable import WeaveKernelCore
-#endif
-#if canImport(WeaveServices)
 @testable import WeaveServices
-#endif
-#if canImport(WeaveFlowEngine)
 @testable import WeaveFlowEngine
-#endif
 
 @MainActor
 final class Stage3BoundaryDiagnosticsTests: XCTestCase {

@@ -2,6 +2,10 @@ import AppKit
 import Foundation
 import SQLite3
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveFlowEngine
 
 @MainActor
 final class Stage2AsyncSQLiteTests: XCTestCase {

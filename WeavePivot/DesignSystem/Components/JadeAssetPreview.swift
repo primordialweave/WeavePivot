@@ -4,25 +4,41 @@ import SwiftUI
 import WeavePluginKit
 #endif
 
-enum JadeAssetPreviewState: String, CaseIterable {
+public enum JadeAssetPreviewState: String, CaseIterable, Sendable {
     case ready, loading, noThumbnail, missingSource
 }
 
-struct JadeAssetPreviewItem: Identifiable {
-    let id: String
-    var kind: AssetKind
-    var title: String
-    var detail: String
-    var image: Image?
-    var state: JadeAssetPreviewState
+public struct JadeAssetPreviewItem: Identifiable {
+    public let id: String
+    public var kind: AssetKind
+    public var title: String
+    public var detail: String
+    public var image: Image?
+    public var state: JadeAssetPreviewState
 
-    func accessibilityName(masked: Bool, text: (String) -> String) -> String {
+    public init(
+        id: String,
+        kind: AssetKind,
+        title: String,
+        detail: String,
+        image: Image? = nil,
+        state: JadeAssetPreviewState
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.detail = detail
+        self.image = image
+        self.state = state
+    }
+
+    public func accessibilityName(masked: Bool, text: (String) -> String) -> String {
         if masked { return text("gallery.asset.preview.masked") }
         let description = state == .ready ? detail : text("gallery.asset.preview.\(state.rawValue)")
         return [title, description].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
-    var icon: JadeIconName {
+    public var icon: JadeIconName {
         switch kind {
         case .image: .image
         case .text: .text
@@ -107,16 +123,28 @@ private struct AssetPreviewFace: View {
     }
 }
 
-struct JadeAssetPreview: View {
-    var item: JadeAssetPreviewItem
-    var masked: Bool
-    let text: (String) -> String
-    var relocate: (() -> Void)? = nil
+public struct JadeAssetPreview: View {
+    public var item: JadeAssetPreviewItem
+    public var masked: Bool
+    public let text: (String) -> String
+    public var relocate: (() -> Void)? = nil
     @State private var hoveredID: String?
     @State private var peekID: String?
     private var hidden: Bool { masked && hoveredID != item.id && peekID != item.id }
 
-    var body: some View {
+    public init(
+        item: JadeAssetPreviewItem,
+        masked: Bool,
+        text: @escaping (String) -> String,
+        relocate: (() -> Void)? = nil
+    ) {
+        self.item = item
+        self.masked = masked
+        self.text = text
+        self.relocate = relocate
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             AssetPreviewFace(item: item, masked: hidden, compact: false, text: text)
                 .frame(height: 142)
@@ -148,21 +176,35 @@ struct JadeAssetPreview: View {
     private func clearPeek() { hoveredID = nil; peekID = nil }
 }
 
-struct JadeAssetThumbnailStrip: View {
-    let items: [JadeAssetPreviewItem]
-    @Binding var selection: String
-    var masked: Bool
-    var onNeedPreview: (String) -> Void = { _ in }
-    let text: (String) -> String
+public struct JadeAssetThumbnailStrip: View {
+    public let items: [JadeAssetPreviewItem]
+    @Binding public var selection: String
+    public var masked: Bool
+    public var onNeedPreview: (String) -> Void = { _ in }
+    public let text: (String) -> String
     @FocusState private var focused: Bool
 
-    static func adjacent(to id: String, offset: Int, ids: [String]) -> String? {
+    public init(
+        items: [JadeAssetPreviewItem],
+        selection: Binding<String>,
+        masked: Bool,
+        onNeedPreview: @escaping (String) -> Void = { _ in },
+        text: @escaping (String) -> String
+    ) {
+        self.items = items
+        self._selection = selection
+        self.masked = masked
+        self.onNeedPreview = onNeedPreview
+        self.text = text
+    }
+
+    public static func adjacent(to id: String, offset: Int, ids: [String]) -> String? {
         guard let current = ids.firstIndex(of: id) else { return ids.first }
         let next = current + offset
         return ids.indices.contains(next) ? ids[next] : nil
     }
 
-    var body: some View {
+    public var body: some View {
         let isStripFocused = focused
         ScrollViewReader { reader in
             ScrollView(.horizontal) {

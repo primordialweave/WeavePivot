@@ -4,6 +4,11 @@ import CoreImage
 import Foundation
 import Translation
 import Vision
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Recognized text block with top-left normalized bounding box (`CAP-P2-05`).
 public struct CaptureRecognizedTextBlock: Identifiable, Equatable, Sendable {

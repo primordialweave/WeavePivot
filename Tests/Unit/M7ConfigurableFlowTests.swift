@@ -4,6 +4,11 @@ import Foundation
 import PDFKit
 import SwiftUI
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveFlowEngine
+@testable import WeaveDesignSystem
 
 private final class CountingWorkflowOCRService: TextRecognizing, @unchecked Sendable {
     private let lock = NSLock()

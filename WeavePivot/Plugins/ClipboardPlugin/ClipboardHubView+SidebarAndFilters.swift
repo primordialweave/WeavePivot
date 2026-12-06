@@ -1,5 +1,9 @@
 import AppKit
 import SwiftUI
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 extension ClipboardHubView {
     // MARK: - Leading Column (`15.6%`)

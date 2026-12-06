@@ -1,6 +1,9 @@
 import AppKit
 import SwiftUI
 import XCTest
+@testable import WeaveServices
+@testable import WeaveDesignSystem
+@testable import WeaveMediaUI
 
 @MainActor
 final class GalleryPresentationTests: XCTestCase {

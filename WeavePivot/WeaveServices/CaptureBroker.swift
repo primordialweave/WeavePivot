@@ -331,7 +331,7 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
         )
     }
 
-    static func excludesOwnWindow(
+    public static func excludesOwnWindow(
         windowID: CGWindowID,
         ownerPID: pid_t?,
         currentPID: pid_t,
@@ -370,7 +370,7 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
         return (applications, windows)
     }
 
-    static func displayFilter(
+    public static func displayFilter(
         _ display: SCDisplay,
         from shareable: SCShareableContent,
         hideDesktopIcons: Bool,

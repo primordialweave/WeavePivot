@@ -73,8 +73,8 @@ public struct JadeGlyph: View {
 
 /// Plump cabochon jade check orb with crisp outer white jade rim when selected,
 /// or softly carved concave porcelain dimple when unselected.
-struct JadeCheckBadge: View {
-    enum UnselectedShape {
+public struct JadeCheckBadge: View {
+    public enum UnselectedShape: Sendable {
         case circle
         case roundedSquare
     }
@@ -82,11 +82,17 @@ struct JadeCheckBadge: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
 
-    let selected: Bool
-    var size: CGFloat = 22
-    var unselectedShape: UnselectedShape = .circle
+    public let selected: Bool
+    public var size: CGFloat = 22
+    public var unselectedShape: UnselectedShape = .circle
 
-    var body: some View {
+    public init(selected: Bool, size: CGFloat = 22, unselectedShape: UnselectedShape = .circle) {
+        self.selected = selected
+        self.size = size
+        self.unselectedShape = unselectedShape
+    }
+
+    public var body: some View {
         Group {
             if selected {
                 ZStack {
@@ -138,20 +144,20 @@ struct JadeCheckBadge: View {
 // MARK: - Section Heading with Sculpted Jade Pillar
 
 /// Signature 3D cabochon jade vertical pillar + crisp heading + optional subtitle & hairline rule.
-struct JadeSectionHeader: View {
+public struct JadeSectionHeader: View {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
 
-    let title: String
-    var subtitle: String? = nil
-    var showsRule = false
+    public let title: String
+    public var subtitle: String? = nil
+    public var showsRule = false
 
-    init(_ title: String, subtitle: String? = nil, showsRule: Bool = false) {
+    public init(_ title: String, subtitle: String? = nil, showsRule: Bool = false) {
         self.title = title
         self.subtitle = subtitle
         self.showsRule = showsRule
     }
 
-    var body: some View {
+    public var body: some View {
         let spec = accentMaterial.spec
         HStack(spacing: 8) {
             Capsule()
@@ -189,29 +195,29 @@ struct JadeSectionHeader: View {
 // MARK: - Selectable Row (Sidebar / Category / Tool Rail)
 
 /// Reusable row with tactile hover and plump 3D translucent jade selection lozenge.
-struct JadeSelectableRow<Leading: View, Trailing: View>: View {
+public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.jadeAppearance) private var appearance
     @State private var isHovered = false
 
-    let title: String
-    let selected: Bool
-    var height: CGFloat = 34
-    var radius: CGFloat = 11
-    var fontSize: CGFloat = 13
-    var horizontalPadding: CGFloat = 10
-    var spacing: CGFloat = 9
-    var titleLineLimit: Int = 1
-    var raised = false
-    var selectionNamespace: Namespace.ID? = nil
-    var selectionMatchID: String = "jade-row-selection"
-    let action: () -> Void
-    let leading: Leading
-    let trailing: Trailing
+    public let title: String
+    public let selected: Bool
+    public var height: CGFloat = 34
+    public var radius: CGFloat = 11
+    public var fontSize: CGFloat = 13
+    public var horizontalPadding: CGFloat = 10
+    public var spacing: CGFloat = 9
+    public var titleLineLimit: Int = 1
+    public var raised = false
+    public var selectionNamespace: Namespace.ID? = nil
+    public var selectionMatchID: String = "jade-row-selection"
+    public let action: () -> Void
+    public let leading: Leading
+    public let trailing: Trailing
 
-    init(
+    public init(
         _ title: String,
         selected: Bool,
         height: CGFloat = 34,
@@ -243,7 +249,7 @@ struct JadeSelectableRow<Leading: View, Trailing: View>: View {
         self.trailing = trailing()
     }
 
-    var body: some View {
+    public var body: some View {
         Button(action: action) {
             HStack(spacing: spacing) {
                 leading
@@ -300,13 +306,13 @@ private struct OptionalMatchedGeometryModifier: ViewModifier {
 // MARK: - Floating Liquid Glass Action Bar
 
 /// Floating macOS 26 Liquid Glass container bar with rounded jade bevel.
-struct JadeFloatingBar<Content: View>: View {
-    let radius: CGFloat
-    let height: CGFloat?
-    let horizontalPadding: CGFloat
+public struct JadeFloatingBar<Content: View>: View {
+    public let radius: CGFloat
+    public let height: CGFloat?
+    public let horizontalPadding: CGFloat
     private let content: Content
 
-    init(
+    public init(
         radius: CGFloat = 19,
         height: CGFloat? = 46,
         horizontalPadding: CGFloat = 14,
@@ -318,7 +324,7 @@ struct JadeFloatingBar<Content: View>: View {
         self.content = content()
     }
 
-    var body: some View {
+    public var body: some View {
         ZStack {
             Color.clear
                 .jadeSurface(.floatingGlass, radius: radius)
@@ -335,16 +341,34 @@ struct JadeFloatingBar<Content: View>: View {
 
 // MARK: - Detail Metadata Row, Sculpted Jade Tags & Status Pill
 
-struct JadeDetailRow: View {
-    let title: String
-    let value: String?
-    var jadeIcon: JadeIconName? = nil
-    var valueImage: NSImage? = nil
-    var wrapsValue = false
-    var emptyPlaceholder = ""
-    var copy: (label: String, perform: (String) -> Void)?
+public struct JadeDetailRow: View {
+    public let title: String
+    public let value: String?
+    public var jadeIcon: JadeIconName? = nil
+    public var valueImage: NSImage? = nil
+    public var wrapsValue = false
+    public var emptyPlaceholder = ""
+    public var copy: (label: String, perform: (String) -> Void)?
 
-    var body: some View {
+    public init(
+        title: String,
+        value: String?,
+        jadeIcon: JadeIconName? = nil,
+        valueImage: NSImage? = nil,
+        wrapsValue: Bool = false,
+        emptyPlaceholder: String = "",
+        copy: (label: String, perform: (String) -> Void)? = nil
+    ) {
+        self.title = title
+        self.value = value
+        self.jadeIcon = jadeIcon
+        self.valueImage = valueImage
+        self.wrapsValue = wrapsValue
+        self.emptyPlaceholder = emptyPlaceholder
+        self.copy = copy
+    }
+
+    public var body: some View {
         let display = value.flatMap { $0.isEmpty ? nil : $0 } ?? emptyPlaceholder
         HStack(spacing: 8) {
             if let jadeIcon {
@@ -396,8 +420,8 @@ struct JadeDetailRow: View {
 /// - `.subtle`: Plump mutton-fat porcelain-jade pill for resting rows
 /// - `.selected`: Crisp luminous white-jade pill with accent-tinted numeral inside selected rows
 /// - `.accent`: Cabochon 3D accent jade gem (or semantic stone such as `.cinnabarRed`) for prominent counts
-struct JadeBadge: View {
-    enum Style: Sendable {
+public struct JadeBadge: View {
+    public enum Style: Sendable {
         case subtle
         case selected
         case accent
@@ -407,13 +431,27 @@ struct JadeBadge: View {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    let count: Int
-    var style: Style = .subtle
-    var material: JadeMaterial? = nil
-    var compact: Bool = false
-    var maxCount: Int? = 999
+    public let count: Int
+    public var style: Style = .subtle
+    public var material: JadeMaterial? = nil
+    public var compact: Bool = false
+    public var maxCount: Int? = 999
 
-    static func formatted(_ count: Int, maxCount: Int? = 999) -> String {
+    public init(
+        count: Int,
+        style: Style = .subtle,
+        material: JadeMaterial? = nil,
+        compact: Bool = false,
+        maxCount: Int? = 999
+    ) {
+        self.count = count
+        self.style = style
+        self.material = material
+        self.compact = compact
+        self.maxCount = maxCount
+    }
+
+    public static func formatted(_ count: Int, maxCount: Int? = 999) -> String {
         let clamped = max(0, count)
         if let maxCount, clamped > maxCount {
             return "\(maxCount)+"
@@ -425,7 +463,7 @@ struct JadeBadge: View {
         material ?? accentMaterial
     }
 
-    var body: some View {
+    public var body: some View {
         let label = Self.formatted(count, maxCount: maxCount)
         let height: CGFloat = compact ? 19 : 21
         let minWidth: CGFloat = compact ? 20 : 23
@@ -487,8 +525,8 @@ struct JadeBadge: View {
 
 /// Sculpted jade tag component (`青玉佩签`) supporting soft ice-jade, prominent gem, and neutral mutton-fat finishes,
 /// optional leading dynamic jade icon, and optional removable close action.
-struct JadeTagPill: View {
-    enum Emphasis: Sendable {
+public struct JadeTagPill: View {
+    public enum Emphasis: Sendable {
         case soft
         case prominent
         case neutral
@@ -497,17 +535,31 @@ struct JadeTagPill: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
 
-    let title: String
-    var icon: JadeIconName? = nil
-    var material: JadeMaterial? = nil
-    var emphasis: Emphasis = .soft
-    var onRemove: (() -> Void)? = nil
+    public let title: String
+    public var icon: JadeIconName? = nil
+    public var material: JadeMaterial? = nil
+    public var emphasis: Emphasis = .soft
+    public var onRemove: (() -> Void)? = nil
+
+    public init(
+        title: String,
+        icon: JadeIconName? = nil,
+        material: JadeMaterial? = nil,
+        emphasis: Emphasis = .soft,
+        onRemove: (() -> Void)? = nil
+    ) {
+        self.title = title
+        self.icon = icon
+        self.material = material
+        self.emphasis = emphasis
+        self.onRemove = onRemove
+    }
 
     private var activeMaterial: JadeMaterial {
         material ?? accentMaterial
     }
 
-    var body: some View {
+    public var body: some View {
         let fg = foregroundColor
         HStack(spacing: 4.5) {
             if let icon {
@@ -569,13 +621,18 @@ struct JadeTagPill: View {
     }
 }
 
-struct JadeStatusPill: View {
+public struct JadeStatusPill: View {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
 
-    let text: String
-    var active = true
+    public let text: String
+    public var active = true
 
-    var body: some View {
+    public init(text: String, active: Bool = true) {
+        self.text = text
+        self.active = active
+    }
+
+    public var body: some View {
         HStack(spacing: 6.5) {
             if active {
                 JadeGemSurface(shape: Circle())
@@ -602,14 +659,26 @@ struct JadeStatusPill: View {
 
 /// Sculpted spherical cabochon jade orb representing each real jade variety
 /// (帝王绿翡翠 / 晴水蓝玉 / 黄沁蜜玉 / 芙蓉粉玉 / 春彩紫玉).
-struct JadeColorSwatch: View {
+public struct JadeColorSwatch: View {
     @Environment(\.colorScheme) private var colorScheme
-    let material: JadeMaterial
-    let selected: Bool
-    var tooltipLabel: String? = nil
-    let action: () -> Void
+    public let material: JadeMaterial
+    public let selected: Bool
+    public var tooltipLabel: String? = nil
+    public let action: () -> Void
 
-    var body: some View {
+    public init(
+        material: JadeMaterial,
+        selected: Bool,
+        tooltipLabel: String? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.material = material
+        self.selected = selected
+        self.tooltipLabel = tooltipLabel
+        self.action = action
+    }
+
+    public var body: some View {
         let label = tooltipLabel ?? material.displayName
         let isDark = colorScheme == .dark
         let ringColor: Color = {
@@ -689,18 +758,18 @@ public struct JadeFolderGlyph: View {
 
 /// Sculpted 3D jade file badge mapped to authentic jade stone varieties
 /// (PDF -> 朱砂红玉, W -> 晴水蓝玉, Ai -> 玄墨玉, etc.).
-struct JadeFileBadge: View {
-    let code: String
-    let material: JadeMaterial
-    var size: CGFloat = 44
+public struct JadeFileBadge: View {
+    public let code: String
+    public let material: JadeMaterial
+    public var size: CGFloat = 44
 
-    init(symbol: String = "", code: String, material: JadeMaterial, size: CGFloat = 44) {
+    public init(symbol: String = "", code: String, material: JadeMaterial, size: CGFloat = 44) {
         self.code = code
         self.material = material
         self.size = size
     }
 
-    init(symbol: String = "", code: String, color: Color, size: CGFloat = 44) {
+    public init(symbol: String = "", code: String, color: Color, size: CGFloat = 44) {
         self.code = code
         self.size = size
         switch code {
@@ -713,7 +782,7 @@ struct JadeFileBadge: View {
         }
     }
 
-    var body: some View {
+    public var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
         ZStack {
             JadeStoneSurface(shape: shape, material: material, elevation: 0.95)
@@ -728,11 +797,16 @@ struct JadeFileBadge: View {
 }
 
 /// Sculpted 3D honey-amber jade (`黄沁蜜玉`) ZIP archive badge.
-struct JadeArchiveBadge: View {
-    var width: CGFloat = 54
-    var height: CGFloat = 58
+public struct JadeArchiveBadge: View {
+    public var width: CGFloat = 54
+    public var height: CGFloat = 58
 
-    var body: some View {
+    public init(width: CGFloat = 54, height: CGFloat = 58) {
+        self.width = width
+        self.height = height
+    }
+
+    public var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         ZStack {
             JadeStoneSurface(shape: shape, material: .amberHoney, elevation: 1.05)
@@ -761,21 +835,33 @@ struct JadeArchiveBadge: View {
 /// Echoes `JadeFiligreeBorder` with a tapered celadon-jade hairline and centered `盘长织结`
 /// (horizontal) or `织纬菱节` (vertical) carved jade knot. Supports optional centered label
 /// and a quiet `.hairline` variant for ultra-compact slots.
-struct JadeDivider: View {
-    enum Orientation: Sendable {
+public struct JadeDivider: View {
+    public enum Orientation: Sendable {
         case horizontal
         case vertical
     }
 
-    enum Style: Sendable {
+    public enum Style: Sendable {
         case filigree
         case hairline
     }
 
-    var orientation: Orientation = .horizontal
-    var style: Style = .filigree
-    var label: String? = nil
-    var opacity: Double = 0.26
+    public var orientation: Orientation = .horizontal
+    public var style: Style = .filigree
+    public var label: String? = nil
+    public var opacity: Double = 0.26
+
+    public init(
+        orientation: Orientation = .horizontal,
+        style: Style = .filigree,
+        label: String? = nil,
+        opacity: Double = 0.26
+    ) {
+        self.orientation = orientation
+        self.style = style
+        self.label = label
+        self.opacity = opacity
+    }
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
@@ -788,7 +874,7 @@ struct JadeDivider: View {
         forceOpaqueFallback || reduceTransparency || contrast == .increased
     }
 
-    var body: some View {
+    public var body: some View {
         let isDark = colorScheme == .dark
         let spec = accentMaterial.resolvedSpec(for: colorScheme)
         let midJade = isDark ? spec.crown : spec.body
@@ -1054,16 +1140,22 @@ struct JadeDivider: View {
 
 /// Custom celadon-jade arc spinner replacing macOS default grey `ProgressView()`.
 /// Respects Reduce Motion (static gentle breathing arc) and consumes zero idle CPU when unmounted.
-struct JadeSpinner: View {
-    var size: CGFloat = 16
-    var lineWidth: CGFloat = 2
-    var tint: Color? = nil
+public struct JadeSpinner: View {
+    public var size: CGFloat = 16
+    public var lineWidth: CGFloat = 2
+    public var tint: Color? = nil
+
+    public init(size: CGFloat = 16, lineWidth: CGFloat = 2, tint: Color? = nil) {
+        self.size = size
+        self.lineWidth = lineWidth
+        self.tint = tint
+    }
 
     @Environment(\.jadeAccentMaterial) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var spinning = false
 
-    var body: some View {
+    public var body: some View {
         let color = tint ?? accent.spec.body
         ZStack {
             Circle()
@@ -1102,10 +1194,16 @@ struct JadeSpinner: View {
 
 /// Celadon-jade shimmer skeleton placeholder for async previews and thumbnails.
 /// Automatically falls back to a calm static surface under Reduce Motion.
-struct JadeSkeleton: View {
-    var width: CGFloat? = nil
-    var height: CGFloat = 14
-    var cornerRadius: CGFloat = 8
+public struct JadeSkeleton: View {
+    public var width: CGFloat? = nil
+    public var height: CGFloat = 14
+    public var cornerRadius: CGFloat = 8
+
+    public init(width: CGFloat? = nil, height: CGFloat = 14, cornerRadius: CGFloat = 8) {
+        self.width = width
+        self.height = height
+        self.cornerRadius = cornerRadius
+    }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
@@ -1115,7 +1213,7 @@ struct JadeSkeleton: View {
         !reduceMotion && !forceOpaqueFallback
     }
 
-    var body: some View {
+    public var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         shape
             .fill(JadePalette.deep.opacity(forceOpaqueFallback ? 0.14 : 0.095))

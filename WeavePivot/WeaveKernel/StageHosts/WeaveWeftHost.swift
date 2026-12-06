@@ -2,6 +2,12 @@ import AppKit
 import Observation
 import QuickLookUI
 import SwiftUI
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Offscreen 1×1 invisible non-activating panel used as a key-window sink so visible non-activating
 

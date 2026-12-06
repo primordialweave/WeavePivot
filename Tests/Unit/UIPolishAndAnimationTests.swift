@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 import XCTest
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveFlowEngine
+@testable import WeaveDesignSystem
 
 final class UIPolishAndAnimationTests: XCTestCase {
     @MainActor

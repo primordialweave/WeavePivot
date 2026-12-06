@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+import WeavePluginKit
+import WeaveServices
+import WeaveDesignSystem
 
 /// Open-ended destination model for the 8-section microkernel Settings window (ADR-022).
 enum SettingsDestination: Hashable, Sendable {

@@ -77,13 +77,13 @@ public struct CaptureProjectRecord: Sendable, Equatable {
     }
 }
 
-enum ClipboardHistoryRemoval: Equatable, Sendable {
+public enum ClipboardHistoryRemoval: Equatable, Sendable {
     case all
     case unpinned
     case since(Date)
     case source(String)
 
-    func includes(_ asset: WeaveAsset) -> Bool {
+    public func includes(_ asset: WeaveAsset) -> Bool {
         switch self {
         case .all: true
         case .unpinned: !asset.isPinned
@@ -212,24 +212,24 @@ public actor SQLiteAssetRepository: AssetRepository {
         }
     }
 
-    enum OpenStage: Sendable, Equatable {
+    public enum OpenStage: Sendable, Equatable {
         case beforeOpen
         case afterOpenBeforeSchema
         case beforeMigrate
         case afterMigrate
     }
 
-    struct OpenHooks: Sendable {
+    public struct OpenHooks: Sendable {
         /// Synchronous hook invoked directly on the `.utility` worker thread (safe for `Thread.isMainThread` assertions).
-        var onWorkerStage: (@Sendable (OpenStage) -> Void)?
+        public var onWorkerStage: (@Sendable (OpenStage) -> Void)?
         /// Optional async gate awaited between stages inside the detached task for deterministic cancellation/race tests.
-        var onStageGate: (@Sendable (OpenStage) async throws -> Void)?
+        public var onStageGate: (@Sendable (OpenStage) async throws -> Void)?
         /// Optional synchronous failure/inspection hook invoked inside the atomic schema migration transaction before COMMIT.
-        var beforeMigrationCommit: (@Sendable () throws -> Void)?
+        public var beforeMigrationCommit: (@Sendable () throws -> Void)?
         /// Optional async hook invoked on each `mergeMigrationRecords` attempt for deterministic retry/race tests.
-        var onMergeMigrationAttempt: (@Sendable (Int) async throws -> Void)?
+        public var onMergeMigrationAttempt: (@Sendable (Int) async throws -> Void)?
 
-        init(
+        public init(
             onWorkerStage: (@Sendable (OpenStage) -> Void)? = nil,
             onStageGate: (@Sendable (OpenStage) async throws -> Void)? = nil,
             beforeMigrationCommit: (@Sendable () throws -> Void)? = nil,
@@ -286,7 +286,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         try await openAsync(mode: mode, blobStore: blobStore, hooks: nil)
     }
 
-    static func openAsync(
+    public static func openAsync(
         mode: StorageMode,
         blobStore: ManagedBlobStore,
         hooks: OpenHooks?

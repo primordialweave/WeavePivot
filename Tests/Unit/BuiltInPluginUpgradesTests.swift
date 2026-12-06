@@ -4,6 +4,11 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveFlowEngine
+@testable import WeaveDesignSystem
 
 // MARK: - Isolated Test Brokers (Zero NSPasteboard.general / Zero Disk Side Effects)
 

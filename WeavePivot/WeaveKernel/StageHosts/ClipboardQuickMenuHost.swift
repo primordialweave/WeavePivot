@@ -1,5 +1,10 @@
 import AppKit
 import ApplicationServices
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 import Carbon.HIToolbox
 import Observation
 import SwiftUI

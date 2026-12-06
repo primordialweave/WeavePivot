@@ -1,5 +1,6 @@
 #if DEBUG || WEAVE_DEV_UI
 import SwiftUI
+import WeaveDesignSystem
 
 /// The Jade namespace exposes named constants to its callers. These lists reference the same
 /// values and retain meaningful identifiers for a palette that includes aliases such as jade.

@@ -1,5 +1,9 @@
 import AppKit
 import SwiftUI
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
 
 /// Transparent Privacy & Permissions trust center (`ADR-006`, `ADR-016`, `ADR-022`).
 /// Strictly passive status inspection on appear/activate — zero unsolicited OS authorization popups.

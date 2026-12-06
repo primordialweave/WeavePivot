@@ -1,4 +1,6 @@
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
 
 // ShellState.swift is compiled into this unhosted unit target as well as the app.
 final class ShellStateTests: XCTestCase {

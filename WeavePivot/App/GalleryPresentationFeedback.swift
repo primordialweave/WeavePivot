@@ -1,5 +1,8 @@
 #if DEBUG || WEAVE_DEV_UI
 import SwiftUI
+import WeavePluginKit
+import WeaveServices
+import WeaveDesignSystem
 
 struct GalleryFeedbackView: View {
     let text: (String) -> String

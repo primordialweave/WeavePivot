@@ -1,6 +1,11 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 
 // MARK: - Track B: Built-in Native Clipboard Settings View

@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
 
 
 /// Per-plugin manual opt-in outbound network access & redacted audit controls (`ADR-026`).

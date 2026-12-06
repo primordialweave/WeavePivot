@@ -1,5 +1,9 @@
 import AppKit
 import SwiftUI
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Callback bridge connecting AppKit drag-destination, gesture & key events back to `IslandStageHost`.
 @MainActor

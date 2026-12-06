@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
 
 struct ShellWorkspaceSearchField: View {
     let prompt: String

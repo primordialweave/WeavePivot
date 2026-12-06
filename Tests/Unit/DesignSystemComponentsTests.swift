@@ -1,6 +1,9 @@
 import AppKit
 import SwiftUI
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveDesignSystem
+@testable import WeaveMediaUI
 
 final class DesignSystemComponentsTests: XCTestCase {
     func testMistShieldMaskNeverLeaksTextLength() {

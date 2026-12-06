@@ -1,6 +1,9 @@
 import AppKit
 import SwiftUI
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveDesignSystem
 
 @MainActor
 final class GalleryAssetTests: XCTestCase {

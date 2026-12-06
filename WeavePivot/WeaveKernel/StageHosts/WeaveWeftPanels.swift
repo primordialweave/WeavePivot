@@ -3,6 +3,11 @@ import Observation
 import QuickLookUI
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Offscreen 1×1 invisible non-activating panel used as a key-window sink so visible non-activating
 /// panels (`WeaveWeftPanel` / `IslandPanel`) can cleanly relinquish `NSApp.keyWindow` without ever

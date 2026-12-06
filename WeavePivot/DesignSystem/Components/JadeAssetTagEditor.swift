@@ -81,11 +81,17 @@ private struct TagLineLayout: Layout {
     }
 }
 
-struct JadeAssetTagEditor: View {
-    @Binding var tags: [String]
-    let suggestions: [String]
-    let text: (String) -> String
+public struct JadeAssetTagEditor: View {
+    @Binding public var tags: [String]
+    public let suggestions: [String]
+    public let text: (String) -> String
     @State private var draft = JadeAssetTagDraft()
+
+    public init(tags: Binding<[String]>, suggestions: [String], text: @escaping (String) -> String) {
+        self._tags = tags
+        self.suggestions = suggestions
+        self.text = text
+    }
 
     private var matching: [String] {
         WeaveAsset.normalizedTags(suggestions).filter { suggestion in
@@ -94,7 +100,7 @@ struct JadeAssetTagEditor: View {
         }
     }
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             TagLineLayout {
                 ForEach(tags, id: \.self) { tag in

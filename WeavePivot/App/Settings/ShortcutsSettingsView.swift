@@ -1,5 +1,9 @@
 import AppKit
 import SwiftUI
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
 
 /// Unified kernel + dynamic plugin shortcut registry editor (`CORE-02`, `ADR-022`).
 struct ShortcutsSettingsView: View {

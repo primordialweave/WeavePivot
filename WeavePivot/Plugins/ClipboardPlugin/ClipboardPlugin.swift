@@ -1,4 +1,8 @@
 import Foundation
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveMediaUI
 
 /// Decoupled host hooks injected by `App/` so `ClipboardPlugin` never imports AppKit shell views
 /// or sibling plugins (`BKD-03`, `ADR-016`).

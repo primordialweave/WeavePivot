@@ -1,5 +1,9 @@
 import AppKit
 import SwiftUI
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
 
 enum ShellHubSidebarTab: String, CaseIterable, Hashable, Identifiable {
     case desk

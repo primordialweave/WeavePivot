@@ -1209,6 +1209,20 @@ public struct ToolboxRegexResult: Equatable, Sendable {
     public let totalMatchCount: Int
     public let matches: [ToolboxRegexMatchItem]
     public let replacedText: String
+
+    public init(
+        isValid: Bool,
+        errorMessage: String? = nil,
+        totalMatchCount: Int = 0,
+        matches: [ToolboxRegexMatchItem] = [],
+        replacedText: String = ""
+    ) {
+        self.isValid = isValid
+        self.errorMessage = errorMessage
+        self.totalMatchCount = totalMatchCount
+        self.matches = matches
+        self.replacedText = replacedText
+    }
 }
 
 public struct ToolboxRegexPreset: Identifiable, Equatable, Sendable {
@@ -1434,6 +1448,18 @@ public struct ToolboxBatchRenamePreview: Equatable, Sendable {
     public let changedCount: Int
     public let conflictCount: Int
     public let regexError: String?
+
+    public init(
+        items: [ToolboxBatchRenameItem] = [],
+        changedCount: Int = 0,
+        conflictCount: Int = 0,
+        regexError: String? = nil
+    ) {
+        self.items = items
+        self.changedCount = changedCount
+        self.conflictCount = conflictCount
+        self.regexError = regexError
+    }
 
     public var canApply: Bool {
         regexError == nil && conflictCount == 0 && changedCount > 0

@@ -2,6 +2,8 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import WeaveKernelCore
+import WeaveServices
 
 /// Post-selection default behavior for interactive region capture (`CAP-P1-03`, `CAP-P1-07`).
 public enum CapturePostSelectionMode: String, CaseIterable, Codable, Sendable, Equatable {

@@ -1,6 +1,12 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveDesignSystem
+import WeaveMediaUI
 
 public struct DeskHubView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

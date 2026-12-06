@@ -2,6 +2,11 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 struct GalleryAssetScenesView: View {
     enum Kind { case tags, dropTarget, preview, thumbnails, annotation, imageOutput }

@@ -1,4 +1,9 @@
 import Foundation
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveMediaUI
 
 /// Decoupled host hooks for `QuickNotePlugin` so it stays pure Foundation with zero UI/sibling coupling (`BKD-01`, `BKD-03`).
 public struct QuickNotePluginHostActions: Sendable {

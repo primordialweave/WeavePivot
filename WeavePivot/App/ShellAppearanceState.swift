@@ -1,6 +1,10 @@
 import AppKit
 import Observation
 import SwiftUI
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
 
 /// Focused `@Observable` UI state domain for Shell appearance, theme/material, language,
 /// Weave Island/Weft visual preferences, and Hub/Settings navigation (`Stage 3 Wave 1B`).

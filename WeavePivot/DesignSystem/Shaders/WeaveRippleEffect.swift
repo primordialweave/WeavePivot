@@ -44,7 +44,7 @@ public struct IslandAccentOptics: Sendable, Equatable {
         self.shaderRGB = shaderRGB
     }
 
-    static func resolve(for material: JadeMaterial) -> IslandAccentOptics {
+    public static func resolve(for material: JadeMaterial) -> IslandAccentOptics {
         let spec = material.spec
         switch material {
         case .obsidianInk:

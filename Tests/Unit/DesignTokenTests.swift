@@ -1,5 +1,7 @@
 import AppKit
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveDesignSystem
 
 // The token files are compiled into this unhosted unit target as well as the app.
 final class DesignTokenTests: XCTestCase {

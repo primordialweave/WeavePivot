@@ -3,6 +3,11 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Single stacked capture entry shown in the bottom-trailing Quick Access corner stack (`CAP-P1-06`).
 public struct CaptureQuickAccessEntry: Identifiable, Sendable {

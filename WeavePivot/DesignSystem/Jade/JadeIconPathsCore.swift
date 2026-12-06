@@ -5,7 +5,7 @@ import WeavePluginKit
 
 extension JadeIconScene {
     /// Master router producing an animated 3-layer Liquid-Glass Jade scene at `progress ∈ [0, 1]`.
-    static func forIcon(_ icon: JadeIconName, progress t: CGFloat) -> JadeIconScene {
+    public static func forIcon(_ icon: JadeIconName, progress t: CGFloat) -> JadeIconScene {
         let p = min(1, max(0, t))
         if let core = coreScene(icon, t: p) { return core }
         if let content = contentAndSettingsScene(icon, t: p) { return content }

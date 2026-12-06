@@ -4,28 +4,56 @@ import SwiftUI
 import WeavePluginKit
 #endif
 
-struct JadeAssetAnnotationControls<Tool: Hashable>: View {
-    var tools: [Tool]
-    let toolTitle: (Tool) -> String
-    let icon: (Tool) -> JadeIconName
-    @Binding var selection: Tool
-    let textTool: Tool
-    @Binding var content: String
-    @Binding var color: UInt32
-    let canUndo: Bool
-    let canRedo: Bool
-    let undo: () -> Void
-    let redo: () -> Void
-    let text: (String) -> String
+public struct JadeAssetAnnotationControls<Tool: Hashable>: View {
+    public var tools: [Tool]
+    public let toolTitle: (Tool) -> String
+    public let icon: (Tool) -> JadeIconName
+    @Binding public var selection: Tool
+    public let textTool: Tool
+    @Binding public var content: String
+    @Binding public var color: UInt32
+    public let canUndo: Bool
+    public let canRedo: Bool
+    public let undo: () -> Void
+    public let redo: () -> Void
+    public let text: (String) -> String
 
-    static var palette: [(UInt32, String)] {
+    public init(
+        tools: [Tool],
+        toolTitle: @escaping (Tool) -> String,
+        icon: @escaping (Tool) -> JadeIconName,
+        selection: Binding<Tool>,
+        textTool: Tool,
+        content: Binding<String>,
+        color: Binding<UInt32>,
+        canUndo: Bool,
+        canRedo: Bool,
+        undo: @escaping () -> Void,
+        redo: @escaping () -> Void,
+        text: @escaping (String) -> String
+    ) {
+        self.tools = tools
+        self.toolTitle = toolTitle
+        self.icon = icon
+        self._selection = selection
+        self.textTool = textTool
+        self._content = content
+        self._color = color
+        self.canUndo = canUndo
+        self.canRedo = canRedo
+        self.undo = undo
+        self.redo = redo
+        self.text = text
+    }
+
+    public static var palette: [(UInt32, String)] {
         [(0x67D0B1, "jade"), (0xD94F3D, "red"), (0xE6A23C, "amber"), (0xFFFFFF, "white")]
     }
 
     @State private var hoveredHex: UInt32?
     @FocusState private var isCaptionFocused: Bool
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) { toolButtons }.fixedSize(horizontal: true, vertical: false)
@@ -102,14 +130,19 @@ struct JadeAssetAnnotationControls<Tool: Hashable>: View {
     }
 }
 
-struct JadeAssetImageParameters: View {
-    @Binding var options: ImageConversionOptions
-    let text: (String) -> String
+public struct JadeAssetImageParameters: View {
+    @Binding public var options: ImageConversionOptions
+    public let text: (String) -> String
+
+    public init(options: Binding<ImageConversionOptions>, text: @escaping (String) -> String) {
+        self._options = options
+        self.text = text
+    }
 
     private let formats = ImageOutputFormat.allCases
     private let sizes = [0, 2560, 1920, 1280]
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(text("gallery.asset.output.format")).font(JadeTypography.captionMedium)
             JadeSegmentedControl(titles: formats.map(\.displayName), selection: Binding(

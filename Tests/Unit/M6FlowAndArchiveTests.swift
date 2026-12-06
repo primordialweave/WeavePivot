@@ -3,6 +3,10 @@ import CoreGraphics
 import Foundation
 import UniformTypeIdentifiers
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveFlowEngine
 
 private final class StubFlowTextRecognizer: TextRecognizing, @unchecked Sendable {
     let rawOutput: String

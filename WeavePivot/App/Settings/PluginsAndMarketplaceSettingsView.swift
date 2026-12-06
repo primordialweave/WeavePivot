@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
 
 /// Microkernel Plugins control center with Installed management, local `.weaveplugin` offline validator,
 /// and reserved offline-first Discover Marketplace section (`ADR-016`, `ADR-022`).

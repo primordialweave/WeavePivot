@@ -66,7 +66,7 @@ public final class WorkflowOrchestrator {
     @ObservationIgnored var redoStack: [UUID: [SerialWorkflowDefinition]] = [:]
     var undoRevision: Int = 0
 
-    @ObservationIgnored var clipboardInputRepository: (@MainActor () -> SQLiteAssetRepository?)?
+    @ObservationIgnored public var clipboardInputRepository: (@MainActor () -> SQLiteAssetRepository?)?
     @ObservationIgnored public internal(set) var repository: SQLiteAssetRepository
     @ObservationIgnored public let store: WorkflowPersistenceStore
     @ObservationIgnored public let taskEngine: TaskEngine
@@ -182,7 +182,7 @@ public final class WorkflowOrchestrator {
         stageAssets(ids, from: nil)
     }
 
-    func stageAssets(_ ids: Set<UUID>, from scope: RetentionScope?) {
+    public func stageAssets(_ ids: Set<UUID>, from scope: RetentionScope?) {
         stagedAssetIDs = ids
         stagedScope = scope
         scheduleStagedPreviewRefresh()

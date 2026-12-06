@@ -23,7 +23,7 @@ extension SQLiteAssetRepository {
         try await query(filter, excludingPinned: false)
     }
 
-    func overlayInventory(in scope: RetentionScope, limit: Int) async throws -> [WeaveAsset] {
+    public func overlayInventory(in scope: RetentionScope, limit: Int) async throws -> [WeaveAsset] {
         let loose = try await query(AssetQuery(scope: scope, limit: limit), excludingPinned: true)
         let pinned = try await query(AssetQuery(scope: scope, pinnedOnly: true, limit: limit), excludingPinned: false)
         return loose + pinned

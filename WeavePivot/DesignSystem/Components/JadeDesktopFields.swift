@@ -6,18 +6,40 @@ import WeavePluginKit
 #endif
 
 /// The host provides the location and picker action. Rendering a field performs no filesystem I/O.
-struct JadeFileLocationField: View {
-    let label: String
-    let url: URL?
-    let isUnavailable: Bool
-    let placeholder: String
-    let unavailableLabel: String
-    let chooseLabel: String
-    let clearLabel: String
-    let choose: () -> Void
-    let clear: () -> Void
+public struct JadeFileLocationField: View {
+    public let label: String
+    public let url: URL?
+    public let isUnavailable: Bool
+    public let placeholder: String
+    public let unavailableLabel: String
+    public let chooseLabel: String
+    public let clearLabel: String
+    public let choose: () -> Void
+    public let clear: () -> Void
 
-    var body: some View {
+    public init(
+        label: String,
+        url: URL?,
+        isUnavailable: Bool,
+        placeholder: String,
+        unavailableLabel: String,
+        chooseLabel: String,
+        clearLabel: String,
+        choose: @escaping () -> Void,
+        clear: @escaping () -> Void
+    ) {
+        self.label = label
+        self.url = url
+        self.isUnavailable = isUnavailable
+        self.placeholder = placeholder
+        self.unavailableLabel = unavailableLabel
+        self.chooseLabel = chooseLabel
+        self.clearLabel = clearLabel
+        self.choose = choose
+        self.clear = clear
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(label).font(JadeTypography.captionMedium).foregroundStyle(JadePalette.secondaryInk)
             HStack(spacing: 9) {
@@ -52,14 +74,14 @@ struct JadeFileLocationField: View {
     }
 }
 
-struct JadeShortcutDraft {
-    var combination: KeyCombination?
-    private(set) var rejected: KeyCombination?
-    private(set) var conflict: ShortcutConflict?
+public struct JadeShortcutDraft {
+    public var combination: KeyCombination?
+    public private(set) var rejected: KeyCombination?
+    public private(set) var conflict: ShortcutConflict?
 
-    init(_ combination: KeyCombination? = nil) { self.combination = combination }
+    public init(_ combination: KeyCombination? = nil) { self.combination = combination }
 
-    mutating func record(_ candidate: KeyCombination, conflictWithHost: (KeyCombination) -> ShortcutConflict?) {
+    public mutating func record(_ candidate: KeyCombination, conflictWithHost: (KeyCombination) -> ShortcutConflict?) {
         if !candidate.modifiers.hasPrimaryModifier {
             conflict = .invalidNoPrimaryModifier
         } else if let systemReason = SystemShortcutConflictCatalog.conflict(for: candidate) {
@@ -72,14 +94,26 @@ struct JadeShortcutDraft {
     }
 }
 
-struct JadeShortcutRecorder: View {
-    @Binding var draft: JadeShortcutDraft
-    let label: String
-    let text: (String) -> String
-    let validate: (KeyCombination) -> ShortcutConflict?
+public struct JadeShortcutRecorder: View {
+    @Binding public var draft: JadeShortcutDraft
+    public let label: String
+    public let text: (String) -> String
+    public let validate: (KeyCombination) -> ShortcutConflict?
     @State private var isRecording = false
 
-    var body: some View {
+    public init(
+        draft: Binding<JadeShortcutDraft>,
+        label: String,
+        text: @escaping (String) -> String,
+        validate: @escaping (KeyCombination) -> ShortcutConflict?
+    ) {
+        self._draft = draft
+        self.label = label
+        self.text = text
+        self.validate = validate
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 9) { title; Spacer(minLength: 4); value; buttons }

@@ -21,7 +21,7 @@ public actor PluginSecretStore {
 
     public static let defaultServicePrefix = "com.primordialweave.WeavePivot.plugin-secret"
 
-    public let mode: Mode
+    public nonisolated let mode: Mode
     private var ephemeralStorage: [String: [String: String]] = [:]
 
     public init(mode: Mode = .keychain(servicePrefix: defaultServicePrefix)) {

@@ -1,6 +1,11 @@
 import AppKit
 import CoreGraphics
 import os
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Revoked synchronously when a status item is removed, including while its menu is tracking.
 final class PinnedPluginStatusAccess: Sendable {

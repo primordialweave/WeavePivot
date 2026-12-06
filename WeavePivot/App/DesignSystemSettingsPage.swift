@@ -1,5 +1,7 @@
 #if DEBUG || WEAVE_DEV_UI
 import SwiftUI
+import WeaveDesignSystem
+import WeaveMediaUI
 
 struct DesignSystemSettingsPage: View {
     private enum Section: Int, CaseIterable {

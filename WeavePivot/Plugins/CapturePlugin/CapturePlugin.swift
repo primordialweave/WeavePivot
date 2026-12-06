@@ -5,6 +5,10 @@ import Foundation
 import ImageIO
 import Observation
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveMediaUI
 
 /// Loaded non-destructive capture studio state for editing an existing historical capture (`CAP-P0-03`, `CAP-P0-04`).
 

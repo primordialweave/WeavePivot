@@ -5,6 +5,10 @@ import Foundation
 import Observation
 import SwiftUI
 import Vision
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Scroll direction supported by the Scrolling Capture Engine (`CAP-P2-03`).
 public enum CaptureScrollDirection: String, CaseIterable, Codable, Sendable, Equatable {

@@ -1,5 +1,8 @@
 #if DEBUG || WEAVE_DEV_UI
 import SwiftUI
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 enum GalleryCategory: String, CaseIterable, Identifiable {
     case foundation, hints, feedback, overlays, scenes

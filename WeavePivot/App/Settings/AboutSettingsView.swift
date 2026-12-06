@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveDesignSystem
 
 /// Presents app identity, core triad status, runtime telemetry, and local support actions (`ADR-010`, `ADR-022`).
 struct AboutSettingsView: View {

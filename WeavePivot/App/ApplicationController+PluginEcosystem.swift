@@ -1,6 +1,12 @@
 import AppKit
 import Foundation
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveDesignSystem
+import WeaveMediaUI
 
 // MARK: - Unified Plugin Ecosystem Coordination (`ADR-016`, `ADR-022`)
 

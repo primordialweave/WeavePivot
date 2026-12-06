@@ -5,11 +5,18 @@ import SwiftUI
 import WeavePluginKit
 #endif
 
-struct JadeChoice<ID: Hashable>: Identifiable {
-    let id: ID
-    let title: String
-    var detail = ""
-    var enabled = true
+public struct JadeChoice<ID: Hashable>: Identifiable {
+    public let id: ID
+    public let title: String
+    public var detail = ""
+    public var enabled = true
+
+    public init(id: ID, title: String, detail: String = "", enabled: Bool = true) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.enabled = enabled
+    }
 }
 
 enum JadeSelectionScope {
@@ -26,17 +33,23 @@ enum JadeSelectionScope {
     }
 }
 
-struct JadeScopeCheckbox<ID: Hashable>: View {
-    let title: String
-    let scope: Set<ID>
-    @Binding var selection: Set<ID>
+public struct JadeScopeCheckbox<ID: Hashable>: View {
+    public let title: String
+    public let scope: Set<ID>
+    @Binding public var selection: Set<ID>
+
+    public init(title: String, scope: Set<ID>, selection: Binding<Set<ID>>) {
+        self.title = title
+        self.scope = scope
+        self._selection = selection
+    }
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
     private var state: JadeSelectionScope.State { JadeSelectionScope.state(scope, selected: selection) }
 
-    var body: some View {
+    public var body: some View {
         let accentFG = accent.resolvedSpec(for: colorScheme).foreground
         Button {
             withAnimation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion)) {
@@ -92,17 +105,23 @@ struct JadeScopeCheckbox<ID: Hashable>: View {
     }
 }
 
-struct JadeRadioChoices<ID: Hashable>: View {
-    let label: String
-    let choices: [JadeChoice<ID>]
-    @Binding var selection: ID
+public struct JadeRadioChoices<ID: Hashable>: View {
+    public let label: String
+    public let choices: [JadeChoice<ID>]
+    @Binding public var selection: ID
+
+    public init(label: String, choices: [JadeChoice<ID>], selection: Binding<ID>) {
+        self.label = label
+        self.choices = choices
+        self._selection = selection
+    }
     @FocusState private var focused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredID: ID?
 
-    var body: some View {
+    public var body: some View {
         let isFocused = focused
         let accentSpec = accent.resolvedSpec(for: colorScheme)
         VStack(alignment: .leading, spacing: 5) {
@@ -176,10 +195,16 @@ struct JadeRadioChoices<ID: Hashable>: View {
     }
 }
 
-struct JadeStableSegments<ID: Hashable>: View {
-    let choices: [JadeChoice<ID>]
-    @Binding var selection: ID
-    var body: some View {
+public struct JadeStableSegments<ID: Hashable>: View {
+    public let choices: [JadeChoice<ID>]
+    @Binding public var selection: ID
+
+    public init(choices: [JadeChoice<ID>], selection: Binding<ID>) {
+        self.choices = choices
+        self._selection = selection
+    }
+
+    public var body: some View {
         JadeSegmentedControl(
             titles: choices.map(\.title),
             selection: Binding(get: { choices.firstIndex { $0.id == selection } ?? -1 }, set: {
@@ -191,15 +216,35 @@ struct JadeStableSegments<ID: Hashable>: View {
 }
 
 /// Short and searchable choice lists share a selected ID; distinct options can have the same title.
-struct JadeChoicePicker<ID: Hashable>: View {
-    let label: String
-    let choices: [JadeChoice<ID>]
-    @Binding var selection: ID?
-    let placeholder: String
-    var searchLabel: String?
-    var clearLabel = ""
-    var clearSelectionLabel: String?
-    var emptyLabel = ""
+public struct JadeChoicePicker<ID: Hashable>: View {
+    public let label: String
+    public let choices: [JadeChoice<ID>]
+    @Binding public var selection: ID?
+    public let placeholder: String
+    public var searchLabel: String?
+    public var clearLabel = ""
+    public var clearSelectionLabel: String?
+    public var emptyLabel = ""
+
+    public init(
+        label: String,
+        choices: [JadeChoice<ID>],
+        selection: Binding<ID?>,
+        placeholder: String,
+        searchLabel: String? = nil,
+        clearLabel: String = "",
+        clearSelectionLabel: String? = nil,
+        emptyLabel: String = ""
+    ) {
+        self.label = label
+        self.choices = choices
+        self._selection = selection
+        self.placeholder = placeholder
+        self.searchLabel = searchLabel
+        self.clearLabel = clearLabel
+        self.clearSelectionLabel = clearSelectionLabel
+        self.emptyLabel = emptyLabel
+    }
     @State private var presented = false
     @State private var query = ""
     @State private var highlighted: ID?
@@ -212,7 +257,7 @@ struct JadeChoicePicker<ID: Hashable>: View {
         query.isEmpty ? choices : choices.filter { $0.title.localizedStandardContains(query) || $0.detail.localizedStandardContains(query) }
     }
 
-    var body: some View {
+    public var body: some View {
         let selected = choices.first { $0.id == selection }
         let isTriggerFocused = triggerFocused
         Button {
@@ -384,26 +429,48 @@ struct JadeChoiceQueryEditor: NSViewRepresentable {
     }
 }
 
-struct JadeFoundationEditor: View {
-    let title: String
-    @Binding var value: String
-    var placeholder = ""
-    var multiline = false
-    var readOnly = false
-    var help = ""
-    var focusRequest = 0
-    var validate: (String) -> String? = { _ in nil }
-    var onSubmit: () -> Void = {}
+public struct JadeFoundationEditor: View {
+    public let title: String
+    @Binding public var value: String
+    public var placeholder = ""
+    public var multiline = false
+    public var readOnly = false
+    public var help = ""
+    public var focusRequest = 0
+    public var validate: (String) -> String? = { _ in nil }
+    public var onSubmit: () -> Void = {}
+
+    public init(
+        title: String,
+        value: Binding<String>,
+        placeholder: String = "",
+        multiline: Bool = false,
+        readOnly: Bool = false,
+        help: String = "",
+        focusRequest: Int = 0,
+        validate: @escaping (String) -> String? = { _ in nil },
+        onSubmit: @escaping () -> Void = {}
+    ) {
+        self.title = title
+        self._value = value
+        self.placeholder = placeholder
+        self.multiline = multiline
+        self.readOnly = readOnly
+        self.help = help
+        self.focusRequest = focusRequest
+        self.validate = validate
+        self.onSubmit = onSubmit
+    }
     @State private var error: String?
     @FocusState private var focused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var enabled
 
-    static var hasMarkedText: Bool {
+    public static var hasMarkedText: Bool {
         (NSApp?.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() ?? false
     }
 
-    var body: some View {
+    public var body: some View {
         let isFocused = focused
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(JadeTypography.captionMedium).foregroundStyle(JadePalette.secondaryInk)
@@ -478,37 +545,55 @@ struct JadeFoundationEditor: View {
     }
 }
 
-struct JadeIntegerScale {
-    let range: ClosedRange<Int>
-    let step: Int
+public struct JadeIntegerScale {
+    public let range: ClosedRange<Int>
+    public let step: Int
 
-    init(_ range: ClosedRange<Int>, step: Int) {
+    public init(_ range: ClosedRange<Int>, step: Int) {
         precondition(step > 0)
         self.range = range
         self.step = step
     }
 
-    func accepted(_ draft: String) -> Int? {
+    public func accepted(_ draft: String) -> Int? {
         guard let number = Int(draft.trimmingCharacters(in: .whitespaces)), range.contains(number),
               (number - range.lowerBound).isMultiple(of: step) else { return nil }
         return number
     }
 }
 
-struct JadePreciseNumber: View {
-    let label: String
-    @Binding var value: Int
-    let scale: JadeIntegerScale
-    let unit: String
-    let minusLabel: String
-    let plusLabel: String
-    let invalidHint: String
+public struct JadePreciseNumber: View {
+    public let label: String
+    @Binding public var value: Int
+    public let scale: JadeIntegerScale
+    public let unit: String
+    public let minusLabel: String
+    public let plusLabel: String
+    public let invalidHint: String
+
+    public init(
+        label: String,
+        value: Binding<Int>,
+        scale: JadeIntegerScale,
+        unit: String,
+        minusLabel: String,
+        plusLabel: String,
+        invalidHint: String
+    ) {
+        self.label = label
+        self._value = value
+        self.scale = scale
+        self.unit = unit
+        self.minusLabel = minusLabel
+        self.plusLabel = plusLabel
+        self.invalidHint = invalidHint
+    }
     @State private var draft = ""
     @State private var invalid = false
     @FocusState private var focused: Bool
     @Environment(\.colorScheme) private var colorScheme
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Text(label)

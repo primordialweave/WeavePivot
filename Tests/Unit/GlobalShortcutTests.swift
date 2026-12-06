@@ -1,3 +1,6 @@
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+
 import Carbon.HIToolbox
 import XCTest
 

@@ -1,6 +1,10 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveMediaUI
 
 /// Decoupled host hooks for `MediaControlPlugin` so it stays zero-sibling-coupling (`BKD-03`, `ADR-025`).
 public struct MediaControlPluginHostActions: Sendable {

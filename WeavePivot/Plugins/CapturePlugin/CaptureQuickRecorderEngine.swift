@@ -1,6 +1,10 @@
 import AppKit
 import ApplicationServices
 @preconcurrency import AVFoundation
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 import Carbon.HIToolbox
 import CoreGraphics
 import CoreMedia

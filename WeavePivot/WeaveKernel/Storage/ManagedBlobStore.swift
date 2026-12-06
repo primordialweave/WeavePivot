@@ -38,8 +38,8 @@ public actor ManagedBlobStore {
         let digest: String
     }
 
-    public let mode: Mode
-    public let maxPayloadBytes: Int
+    public nonisolated let mode: Mode
+    public nonisolated let maxPayloadBytes: Int
     private var directoryFD: Int32 = -1
     private var memoryBlobs: [UUID: MemoryBlob] = [:]
 

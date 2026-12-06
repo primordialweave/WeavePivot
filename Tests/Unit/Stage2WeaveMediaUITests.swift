@@ -4,6 +4,10 @@ import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveMediaUI
 
 @MainActor
 final class Stage2WeaveMediaUITests: XCTestCase {

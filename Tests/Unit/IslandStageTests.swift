@@ -4,6 +4,11 @@ import Foundation
 import ImageIO
 import SwiftUI
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveDesignSystem
+@testable import WeaveMediaUI
 
 final class IslandStageTests: XCTestCase {
     private func notchedScreen(

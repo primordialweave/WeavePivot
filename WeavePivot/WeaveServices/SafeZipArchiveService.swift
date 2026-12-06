@@ -137,9 +137,9 @@ public struct ArchiveInputEntry: Sendable, Equatable {
 public struct SafeZipArchiveService: Sendable {
     private typealias ReadRange = (_ offset: Int, _ count: Int) throws -> Data
 
-    final class ArchiveFile {
-        let name: String
-        let length: Int
+    public final class ArchiveFile {
+        public let name: String
+        public let length: Int
         private let handle: FileHandle
         private let modified: timespec
 
@@ -341,7 +341,7 @@ public struct SafeZipArchiveService: Sendable {
         )
     }
 
-    func openCheckedArchive(
+    public func openCheckedArchive(
         fileURL: URL, expected: ZipInspectionReport?, policy: ZipSecurityPolicy = .init()
     ) throws -> (file: ArchiveFile, report: ZipInspectionReport) {
         let file = try ArchiveFile(url: fileURL)
@@ -364,7 +364,7 @@ public struct SafeZipArchiveService: Sendable {
         }
     }
 
-    func extractEntryData(from file: ArchiveFile, entry: ZipEntryDescriptor, policy: ZipSecurityPolicy = .init()) throws -> Data {
+    public func extractEntryData(from file: ArchiveFile, entry: ZipEntryDescriptor, policy: ZipSecurityPolicy = .init()) throws -> Data {
         try extractEntryData(length: file.length, entry: entry, policy: policy, read: file.read)
     }
 
@@ -436,7 +436,7 @@ public struct SafeZipArchiveService: Sendable {
                                selectedEntryIDs: selectedEntryIDs, expected: nil, policy: policy)
     }
 
-    func extractSafeArchive(
+    public func extractSafeArchive(
         fileURL: URL,
         destinationRoot: URL,
         selectedEntryIDs: Set<String>?,

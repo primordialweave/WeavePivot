@@ -7,7 +7,7 @@ import WeavePluginKit
 
 /// Geometry helpers operating on a standardized `31 × 29` canvas centered at `(15.5, 12.5)`
 /// with live keylines: circle Ø23, square 20.6, landscape 23 × 18.4, portrait 18.4 × 23.
-enum JadeIconGeo {
+public enum JadeIconGeo {
     /// Standard outer body fill corner radius (outside outline +1.0 yields perceived radius 3.2).
     static let kr: CGFloat = 2.2
     /// Standard interior ivory content corner radius.
@@ -48,7 +48,7 @@ enum JadeIconGeo {
     /// converts real linear time `u ∈ [0, 1]` (0–460 ms) to eased progress `y ∈ [0, 1]`.
     /// Because `dx/ds = 1.74 s² − 0.48 s + 0.66 ≥ 0.627` everywhere on `[0, 1]`,
     /// 6 Newton iterations converge to machine precision (`< 1e-12`) with zero allocations.
-    static func rease(_ linearTime: CGFloat) -> CGFloat {
+    public static func rease(_ linearTime: CGFloat) -> CGFloat {
         if linearTime <= 0 { return 0 }
         if linearTime >= 1 { return 1 }
         let ax: Double = 0.58, bx: Double = -0.24, cx: Double = 0.66
@@ -568,21 +568,21 @@ enum JadeIconLayer: Sendable {
 }
 
 /// Complete layered scene evaluated for a given animation progress `t ∈ [0, 1]`.
-struct JadeIconScene: Sendable {
+public struct JadeIconScene: Sendable {
     let layers: [JadeIconLayer]
 
-    var hasGeometry: Bool {
+    public var hasGeometry: Bool {
         !layers.isEmpty
     }
 
     /// Canonical fill keyline shape inferred from an icon's rest `contentBounds`.
-    enum KeylineFit: String, CaseIterable, Sendable {
+    public enum KeylineFit: String, CaseIterable, Sendable {
         case circle
         case square
         case landscape
         case portrait
 
-        var localizationKey: String { "designSystem.inspector.keyline.\(rawValue)" }
+        public var localizationKey: String { "designSystem.inspector.keyline.\(rawValue)" }
     }
 
     /// Structural layer inventory for an evaluated `JadeIconScene`.
@@ -603,7 +603,7 @@ struct JadeIconScene: Sendable {
 
     /// Combined logical bounding box of all visible vector paths in this scene, including
     /// stroke half-width, outside-outline expansion (`+1.0`), opacity filtering, and clip-path intersection.
-    var contentBounds: CGRect {
+    public var contentBounds: CGRect {
         Self.unionBounds(of: layers)
     }
 
@@ -615,12 +615,12 @@ struct JadeIconScene: Sendable {
     }
 
     /// Total number of leaf drawable layers (`.backJade`, `.ivory`, `.frontGlass`, `.fill`, `.stroke`).
-    var flattenedLayerCount: Int {
+    public var flattenedLayerCount: Int {
         layerBreakdown.totalDrawables
     }
 
     /// Best-matching canonical keyline (`Ø23`, `20.6²`, `23×18.4`, `18.4×23`) from `contentBounds`.
-    var inferredKeyline: KeylineFit {
+    public var inferredKeyline: KeylineFit {
         let bounds = contentBounds
         guard !bounds.isNull, !bounds.isEmpty else { return .square }
         let ratio = bounds.width / max(0.01, bounds.height)
@@ -1020,14 +1020,18 @@ struct JadeIconScene: Sendable {
 
 /// Optional optical inspection overlays rendered on top of a `JadeIconScene` inside the
 /// Design System Icon Inspector (zero overhead when empty).
-struct JadeIconDiagnosticOptions: OptionSet, Hashable, Sendable {
-    let rawValue: Int
+public struct JadeIconDiagnosticOptions: OptionSet, Hashable, Sendable {
+    public let rawValue: Int
 
-    static let keylines = JadeIconDiagnosticOptions(rawValue: 1 << 0)
-    static let centerCrosshair = JadeIconDiagnosticOptions(rawValue: 1 << 1)
-    static let contentBounds = JadeIconDiagnosticOptions(rawValue: 1 << 2)
-    static let safeSpan = JadeIconDiagnosticOptions(rawValue: 1 << 3)
-    static let all: JadeIconDiagnosticOptions = [.keylines, .centerCrosshair, .contentBounds, .safeSpan]
+    public init(rawValue: Int) {
+        self.rawValue = rawValue
+    }
+
+    public static let keylines = JadeIconDiagnosticOptions(rawValue: 1 << 0)
+    public static let centerCrosshair = JadeIconDiagnosticOptions(rawValue: 1 << 1)
+    public static let contentBounds = JadeIconDiagnosticOptions(rawValue: 1 << 2)
+    public static let safeSpan = JadeIconDiagnosticOptions(rawValue: 1 << 3)
+    public static let all: JadeIconDiagnosticOptions = [.keylines, .centerCrosshair, .contentBounds, .safeSpan]
 }
 
 // MARK: - Native Metal-Backed Liquid-Glass Jade Renderer

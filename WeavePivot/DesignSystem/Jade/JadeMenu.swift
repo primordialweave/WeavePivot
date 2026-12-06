@@ -6,13 +6,13 @@ import WeavePluginKit
 
 // MARK: - Custom Liquid Celadon Jade Menu Model
 
-enum JadeMenuRole: Sendable, Equatable {
+public enum JadeMenuRole: Sendable, Equatable {
     case standard
     case destructive
 }
 
-struct JadeMenuEntry: Identifiable {
-    enum Kind {
+public struct JadeMenuEntry: Identifiable {
+    public enum Kind {
         case action(
             title: String,
             icon: JadeIconName?,
@@ -32,10 +32,15 @@ struct JadeMenuEntry: Identifiable {
         case section(String)
     }
 
-    let id: String
-    let kind: Kind
+    public let id: String
+    public let kind: Kind
 
-    var isFocusable: Bool {
+    public init(id: String, kind: Kind) {
+        self.id = id
+        self.kind = kind
+    }
+
+    public var isFocusable: Bool {
         switch kind {
         case let .action(_, _, _, _, _, isEnabled, _):
             return isEnabled
@@ -46,14 +51,14 @@ struct JadeMenuEntry: Identifiable {
         }
     }
 
-    var isSelectedAction: Bool {
+    public var isSelectedAction: Bool {
         if case let .action(_, _, _, _, isSelected, _, _) = kind {
             return isSelected
         }
         return false
     }
 
-    static func item(
+    public static func item(
         _ title: String,
         id: String? = nil,
         icon: JadeIconName? = nil,
@@ -77,7 +82,7 @@ struct JadeMenuEntry: Identifiable {
         )
     }
 
-    static func submenu(
+    public static func submenu(
         _ title: String,
         id: String? = nil,
         icon: JadeIconName? = nil,
@@ -90,7 +95,7 @@ struct JadeMenuEntry: Identifiable {
         )
     }
 
-    static func submenu(
+    public static func submenu(
         _ title: String,
         id: String? = nil,
         icon: JadeIconName? = nil,
@@ -100,42 +105,42 @@ struct JadeMenuEntry: Identifiable {
         .submenu(title, id: id, icon: icon, enabled: enabled, items: items())
     }
 
-    static func divider(id: String = UUID().uuidString) -> JadeMenuEntry {
+    public static func divider(id: String = UUID().uuidString) -> JadeMenuEntry {
         JadeMenuEntry(id: "divider:\(id)", kind: .divider)
     }
 
-    static func section(_ title: String, id: String? = nil) -> JadeMenuEntry {
+    public static func section(_ title: String, id: String? = nil) -> JadeMenuEntry {
         JadeMenuEntry(id: id ?? "section:\(title)", kind: .section(title))
     }
 }
 
 @resultBuilder
-enum JadeMenuBuilder {
-    static func buildBlock(_ components: [JadeMenuEntry]...) -> [JadeMenuEntry] {
+public enum JadeMenuBuilder {
+    public static func buildBlock(_ components: [JadeMenuEntry]...) -> [JadeMenuEntry] {
         components.flatMap { $0 }
     }
 
-    static func buildExpression(_ expression: JadeMenuEntry) -> [JadeMenuEntry] {
+    public static func buildExpression(_ expression: JadeMenuEntry) -> [JadeMenuEntry] {
         [expression]
     }
 
-    static func buildExpression(_ expression: [JadeMenuEntry]) -> [JadeMenuEntry] {
+    public static func buildExpression(_ expression: [JadeMenuEntry]) -> [JadeMenuEntry] {
         expression
     }
 
-    static func buildOptional(_ component: [JadeMenuEntry]?) -> [JadeMenuEntry] {
+    public static func buildOptional(_ component: [JadeMenuEntry]?) -> [JadeMenuEntry] {
         component ?? []
     }
 
-    static func buildEither(first component: [JadeMenuEntry]) -> [JadeMenuEntry] {
+    public static func buildEither(first component: [JadeMenuEntry]) -> [JadeMenuEntry] {
         component
     }
 
-    static func buildEither(second component: [JadeMenuEntry]) -> [JadeMenuEntry] {
+    public static func buildEither(second component: [JadeMenuEntry]) -> [JadeMenuEntry] {
         component
     }
 
-    static func buildArray(_ components: [[JadeMenuEntry]]) -> [JadeMenuEntry] {
+    public static func buildArray(_ components: [[JadeMenuEntry]]) -> [JadeMenuEntry] {
         components.flatMap { $0 }
     }
 }
@@ -670,8 +675,8 @@ private final class JadeMenuHostingView<Content: View>: NSHostingView<Content> {
 // MARK: - Single Floating Jade Menu Presenter (Dropdown + Split + Submenu + Context Menu)
 
 @MainActor
-final class JadeMenuPresenter {
-    static let shared = JadeMenuPresenter()
+public final class JadeMenuPresenter {
+    public static let shared = JadeMenuPresenter()
 
     private static let shadowInset: CGFloat = 20
 
@@ -695,7 +700,7 @@ final class JadeMenuPresenter {
     private var resignWindowObserver: NSObjectProtocol?
     private var resignAppObserver: NSObjectProtocol?
 
-    private(set) var isVisible = false
+    public private(set) var isVisible = false
 
     private init() {}
 
@@ -703,11 +708,11 @@ final class JadeMenuPresenter {
         removeMonitors()
     }
 
-    func isShowing(token: UUID) -> Bool {
+    public func isShowing(token: UUID) -> Bool {
         isVisible && activeToken == token
     }
 
-    func presentDropdown(
+    public func presentDropdown(
         token: UUID,
         from anchorView: NSView,
         entries: [JadeMenuEntry],
@@ -748,7 +753,7 @@ final class JadeMenuPresenter {
         )
     }
 
-    func presentContextMenu(
+    public func presentContextMenu(
         at cursorPoint: CGPoint,
         in hostWindow: NSWindow?,
         entries: [JadeMenuEntry],
@@ -786,7 +791,7 @@ final class JadeMenuPresenter {
         )
     }
 
-    func dismiss() {
+    public func dismiss() {
         let callback = onDismiss
         onDismiss = nil
         activeToken = nil
@@ -1305,7 +1310,7 @@ private struct JadeContextMenuModifier: ViewModifier {
 extension View {
     /// Attaches a sculpted Liquid Celadon Jade right-click / Control-click context menu.
     /// Zero idle `NSView`s and zero `ImageRenderer` placeholder artifacts.
-    func jadeContextMenu(
+    public func jadeContextMenu(
         @JadeMenuBuilder _ entries: @escaping @MainActor () -> [JadeMenuEntry]
     ) -> some View {
         modifier(JadeContextMenuModifier(entriesProvider: entries))

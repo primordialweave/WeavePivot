@@ -1,6 +1,10 @@
 import AppKit
 import Foundation
 import SwiftUI
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Pure cursor-shake detector for summoning the 88×88 pt Floating Weave Pouch (`游离织囊`, ADR-018 #2).
 /// Zero AppKit/SwiftUI dependency in the math model so gesture thresholds are deterministically testable.

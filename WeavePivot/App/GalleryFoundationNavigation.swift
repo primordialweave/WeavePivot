@@ -1,5 +1,8 @@
 #if DEBUG || WEAVE_DEV_UI
 import SwiftUI
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 struct GalleryFoundationNavigation: View {
     let group: GalleryFoundationGroup

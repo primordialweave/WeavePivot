@@ -1,5 +1,7 @@
 import AppKit
 import SwiftUI
+import WeaveDesignSystem
+import WeaveMediaUI
 
 struct AssetBundlePreviewEntry: Identifiable {
     let index: Int

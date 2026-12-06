@@ -1,5 +1,9 @@
 import AppIntents
 import Foundation
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
 
 /// Main-actor bridge connecting macOS Shortcuts (`AppIntents`) to the live `ApplicationController`
 /// without introducing global mutable non-isolated state.

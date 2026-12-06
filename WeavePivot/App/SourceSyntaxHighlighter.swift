@@ -1,5 +1,8 @@
 import AppKit
 import Foundation
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
 
 /// A read-only lexical preview. Token ranges use the UTF-16 offsets expected by NSTextStorage.
 enum SourceSyntaxHighlighter {

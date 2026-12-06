@@ -77,7 +77,7 @@ public actor ExternalPluginManager {
         case ephemeral
     }
 
-    public let mode: Mode
+    public nonisolated let mode: Mode
     private let registry: PluginRegistry
     private let settingsStore: PluginSettingsStore
     private let dataStore: PluginDataStore

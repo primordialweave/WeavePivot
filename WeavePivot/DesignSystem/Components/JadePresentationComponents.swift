@@ -5,31 +5,38 @@ import WeavePluginKit
 
 /// Each successful operation gets an increasing event number from its owner.
 /// A delayed duplicate or an expired timer cannot replace a newer result.
-struct JadeReceiptState: Equatable {
-    enum Location { case inline, toast }
-    struct Receipt: Equatable {
-        let number: UInt64
-        let location: Location
-    }
-    private(set) var latest: UInt64 = 0
-    private(set) var visible: Receipt?
+public struct JadeReceiptState: Equatable {
+    public enum Location: Sendable, Equatable { case inline, toast }
+    public struct Receipt: Equatable, Sendable {
+        public let number: UInt64
+        public let location: Location
 
-    mutating func present(_ number: UInt64, at location: Location) {
+        public init(number: UInt64, location: Location) {
+            self.number = number
+            self.location = location
+        }
+    }
+    public private(set) var latest: UInt64 = 0
+    public private(set) var visible: Receipt?
+
+    public init() {}
+
+    public mutating func present(_ number: UInt64, at location: Location) {
         guard number > latest else { return }
         latest = number
         visible = Receipt(number: number, location: location)
     }
 
-    mutating func expire(_ number: UInt64) {
+    public mutating func expire(_ number: UInt64) {
         guard visible?.number == number else { return }
         visible = nil
     }
 }
 
-enum JadeNoticeTone {
+public enum JadeNoticeTone: Sendable {
     case info, success, warning, error
 
-    var icon: JadeIconName {
+    public var icon: JadeIconName {
         switch self {
         case .info: .info
         case .success: .checkCircle
@@ -38,7 +45,7 @@ enum JadeNoticeTone {
         }
     }
 
-    var material: JadeMaterial {
+    public var material: JadeMaterial {
         switch self {
         case .info: .blueWater
         case .success: .imperialEmerald
@@ -49,24 +56,40 @@ enum JadeNoticeTone {
 }
 
 /// A persistent, nonmodal message. Its host decides when the underlying condition is resolved.
-struct JadeActionBanner: View {
+public struct JadeActionBanner: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
 
-    let tone: JadeNoticeTone
-    var icon: JadeIconName? = nil
-    let message: String
-    var subtitle: String? = nil
-    var actionTitle: String? = nil
-    var action: (() -> Void)? = nil
+    public let tone: JadeNoticeTone
+    public var icon: JadeIconName? = nil
+    public let message: String
+    public var subtitle: String? = nil
+    public var actionTitle: String? = nil
+    public var action: (() -> Void)? = nil
+
+    public init(
+        tone: JadeNoticeTone,
+        icon: JadeIconName? = nil,
+        message: String,
+        subtitle: String? = nil,
+        actionTitle: String? = nil,
+        action: (() -> Void)? = nil
+    ) {
+        self.tone = tone
+        self.icon = icon
+        self.message = message
+        self.subtitle = subtitle
+        self.actionTitle = actionTitle
+        self.action = action
+    }
 
     private var flat: Bool {
         forceOpaqueFallback || reduceTransparency || contrast == .increased
     }
 
-    var body: some View {
+    public var body: some View {
         let softSpec = tone.material.resolvedSoftSelectionSpec(for: colorScheme)
         let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
 
@@ -136,10 +159,14 @@ struct JadeActionBanner: View {
     }
 }
 
-struct JadeTransientNotice: View {
-    let message: String
+public struct JadeTransientNotice: View {
+    public let message: String
 
-    var body: some View {
+    public init(message: String) {
+        self.message = message
+    }
+
+    public var body: some View {
         HStack(spacing: 7) {
             JadeIcon(name: .checkCircle, size: 19, style: .relief, material: .imperialEmerald)
             Text(message)
@@ -157,15 +184,21 @@ struct JadeTransientNotice: View {
     }
 }
 
-struct JadeHelpPopover: View {
-    let title: String
-    let explanation: String
-    let closeTitle: String
+public struct JadeHelpPopover: View {
+    public let title: String
+    public let explanation: String
+    public let closeTitle: String
     @State private var open = false
     @State private var restoringFocus = false
     @FocusState private var triggerFocused: Bool
 
-    var body: some View {
+    public init(title: String, explanation: String, closeTitle: String) {
+        self.title = title
+        self.explanation = explanation
+        self.closeTitle = closeTitle
+    }
+
+    public var body: some View {
         let isTriggerFocused = triggerFocused
         JadeCircleButton(icon: .help, label: title, size: 32) { restoringFocus = false; open.toggle() }
             .focusable()
@@ -201,10 +234,14 @@ struct JadeHelpPopover: View {
     }
 }
 
-struct JadeLoadingPlaceholder: View {
-    let label: String
+public struct JadeLoadingPlaceholder: View {
+    public let label: String
 
-    var body: some View {
+    public init(label: String) {
+        self.label = label
+    }
+
+    public var body: some View {
         HStack(spacing: 11) {
             JadeSkeleton(width: 42, height: 38, cornerRadius: 9)
             VStack(alignment: .leading, spacing: 7) {
@@ -220,11 +257,16 @@ struct JadeLoadingPlaceholder: View {
     }
 }
 
-struct JadePopoverContent<Content: View>: View {
-    let title: String
-    @ViewBuilder let content: Content
+public struct JadePopoverContent<Content: View>: View {
+    public let title: String
+    @ViewBuilder public let content: Content
 
-    var body: some View {
+    public init(title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             JadeSectionHeader(title)
             content
@@ -236,17 +278,17 @@ struct JadePopoverContent<Content: View>: View {
 }
 
 /// Unified sculpted Liquid Celadon Jade sheet chrome shared across modal editors, previews, and alerts (P1).
-struct JadeSheetContainer<HeaderTrailing: View, Content: View, Footer: View>: View {
-    let title: String
-    var icon: JadeIconName? = nil
-    var iconMaterial: JadeMaterial = .celadonJade
-    var minWidth: CGFloat = 340
-    var idealWidth: CGFloat? = nil
-    let headerTrailing: HeaderTrailing
-    let content: Content
-    let footer: Footer
+public struct JadeSheetContainer<HeaderTrailing: View, Content: View, Footer: View>: View {
+    public let title: String
+    public var icon: JadeIconName? = nil
+    public var iconMaterial: JadeMaterial = .celadonJade
+    public var minWidth: CGFloat = 340
+    public var idealWidth: CGFloat? = nil
+    public let headerTrailing: HeaderTrailing
+    public let content: Content
+    public let footer: Footer
 
-    init(
+    public init(
         title: String,
         icon: JadeIconName? = nil,
         iconMaterial: JadeMaterial = .celadonJade,
@@ -266,7 +308,7 @@ struct JadeSheetContainer<HeaderTrailing: View, Content: View, Footer: View>: Vi
         self.footer = footer()
     }
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 if let icon {
@@ -300,20 +342,42 @@ struct JadeSheetContainer<HeaderTrailing: View, Content: View, Footer: View>: Vi
 }
 
 /// Sculpted blocking alert dialog replacing macOS native `.alert(...)` (P0).
-struct JadeAlertDialog: View {
-    let tone: JadeNoticeTone
-    var icon: JadeIconName? = nil
-    let title: String
-    let message: String
-    let confirmTitle: String
-    var cancelTitle: String? = nil
-    var destructive: Bool = false
-    var onCancel: (@MainActor () -> Void)? = nil
-    let onConfirm: @MainActor () -> Void
+public struct JadeAlertDialog: View {
+    public let tone: JadeNoticeTone
+    public var icon: JadeIconName? = nil
+    public let title: String
+    public let message: String
+    public let confirmTitle: String
+    public var cancelTitle: String? = nil
+    public var destructive: Bool = false
+    public var onCancel: (@MainActor () -> Void)? = nil
+    public let onConfirm: @MainActor () -> Void
 
     @FocusState private var cancelFocused: Bool
 
-    var body: some View {
+    public init(
+        tone: JadeNoticeTone,
+        icon: JadeIconName? = nil,
+        title: String,
+        message: String,
+        confirmTitle: String,
+        cancelTitle: String? = nil,
+        destructive: Bool = false,
+        onCancel: (@MainActor () -> Void)? = nil,
+        onConfirm: @escaping @MainActor () -> Void
+    ) {
+        self.tone = tone
+        self.icon = icon
+        self.title = title
+        self.message = message
+        self.confirmTitle = confirmTitle
+        self.cancelTitle = cancelTitle
+        self.destructive = destructive
+        self.onCancel = onCancel
+        self.onConfirm = onConfirm
+    }
+
+    public var body: some View {
         let isCancelFocused = cancelFocused
         JadeSheetContainer(
             title: title,
@@ -350,16 +414,34 @@ struct JadeAlertDialog: View {
     }
 }
 
-struct JadeEditSheet<Editor: View>: View {
-    let title: String
-    let cancelTitle: String
-    let saveTitle: String
-    let canSave: Bool
-    let cancel: () -> Void
-    let save: () -> Void
-    @ViewBuilder let editor: Editor
+public struct JadeEditSheet<Editor: View>: View {
+    public let title: String
+    public let cancelTitle: String
+    public let saveTitle: String
+    public let canSave: Bool
+    public let cancel: () -> Void
+    public let save: () -> Void
+    @ViewBuilder public let editor: Editor
 
-    var body: some View {
+    public init(
+        title: String,
+        cancelTitle: String,
+        saveTitle: String,
+        canSave: Bool,
+        cancel: @escaping () -> Void,
+        save: @escaping () -> Void,
+        @ViewBuilder editor: () -> Editor
+    ) {
+        self.title = title
+        self.cancelTitle = cancelTitle
+        self.saveTitle = saveTitle
+        self.canSave = canSave
+        self.cancel = cancel
+        self.save = save
+        self.editor = editor()
+    }
+
+    public var body: some View {
         JadeSheetContainer(
             title: title,
             icon: .pencil,
@@ -379,7 +461,7 @@ struct JadeEditSheet<Editor: View>: View {
 
 extension View {
     /// Install on the result's owning surface, away from persistent command bars.
-    func jadeSuccessReceipt(_ receipt: Binding<JadeReceiptState>, message: String) -> some View {
+    public func jadeSuccessReceipt(_ receipt: Binding<JadeReceiptState>, message: String) -> some View {
         overlay(alignment: .topTrailing) {
             if receipt.wrappedValue.visible?.location == .toast {
                 JadeTransientNotice(message: message)
@@ -398,13 +480,25 @@ extension View {
 }
 
 
-struct JadeQuickPreviewSheet<Content: View>: View {
-    let title: String
-    let closeTitle: String
-    let dismiss: () -> Void
-    @ViewBuilder let content: Content
+public struct JadeQuickPreviewSheet<Content: View>: View {
+    public let title: String
+    public let closeTitle: String
+    public let dismiss: () -> Void
+    @ViewBuilder public let content: Content
 
-    var body: some View {
+    public init(
+        title: String,
+        closeTitle: String,
+        dismiss: @escaping () -> Void,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.title = title
+        self.closeTitle = closeTitle
+        self.dismiss = dismiss
+        self.content = content()
+    }
+
+    public var body: some View {
         JadeSheetContainer(
             title: title,
             icon: .eye,

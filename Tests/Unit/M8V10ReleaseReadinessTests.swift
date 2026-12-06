@@ -3,6 +3,9 @@ import CoreGraphics
 import Foundation
 import SQLite3
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
 
 final class M8V10ReleaseReadinessTests: XCTestCase {
     private func makeTempDirectory() throws -> URL {

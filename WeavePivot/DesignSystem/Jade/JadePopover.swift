@@ -6,7 +6,7 @@ import WeavePluginKit
 
 // MARK: - Custom Liquid Celadon Jade Floating Popover
 
-enum JadePopoverEdge: Sendable, Equatable {
+public enum JadePopoverEdge: Sendable, Equatable {
     case bottom
     case top
     case leading
@@ -175,8 +175,8 @@ private final class JadeKeyablePanel: NSPanel {
 // MARK: - Shared Floating Jade Popover Presenter
 
 @MainActor
-final class JadePopoverPresenter {
-    static let shared = JadePopoverPresenter()
+public final class JadePopoverPresenter {
+    public static let shared = JadePopoverPresenter()
 
     private static let shadowInset: CGFloat = 20
 
@@ -196,7 +196,7 @@ final class JadePopoverPresenter {
     private var resignAppObserver: NSObjectProtocol?
     private var hostCloseObserver: NSObjectProtocol?
 
-    private(set) var isVisible = false
+    public private(set) var isVisible = false
 
     private init() {}
 
@@ -204,7 +204,7 @@ final class JadePopoverPresenter {
         removeMonitors()
     }
 
-    func isShowing(token: UUID) -> Bool {
+    public func isShowing(token: UUID) -> Bool {
         isVisible && activeToken == token
     }
 
@@ -305,12 +305,12 @@ final class JadePopoverPresenter {
         installMonitors(for: window)
     }
 
-    func dismiss(token: UUID) {
+    public func dismiss(token: UUID) {
         guard activeToken == token else { return }
         dismiss()
     }
 
-    func dismiss() {
+    public func dismiss() {
         let callback = onDismiss
         onDismiss = nil
         activeToken = nil
@@ -539,7 +539,7 @@ private struct JadePopoverModifier<PopoverContent: View>: ViewModifier {
 
 extension View {
     /// Presents a custom Liquid Celadon Jade floating callout popover with an organically flared beak.
-    func jadePopover<Content: View>(
+    public func jadePopover<Content: View>(
         isPresented: Binding<Bool>,
         edge: JadePopoverEdge = .bottom,
         @ViewBuilder content: @escaping () -> Content
@@ -549,7 +549,7 @@ extension View {
 
     /// Intercepts unmodified Spacebar presses targeting the host window when no text field, sheet,
     /// Jade menu, or Jade popover is active so Quick Look previews trigger reliably from both List and Grid workspaces.
-    func jadeSpacebarQuickLook(
+    public func jadeSpacebarQuickLook(
         isEnabled: Bool,
         action: @escaping @MainActor () -> Void
     ) -> some View {

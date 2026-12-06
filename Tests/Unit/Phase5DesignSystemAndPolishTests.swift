@@ -5,6 +5,10 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveDesignSystem
 
 @MainActor
 final class Phase5DesignSystemAndPolishTests: XCTestCase {

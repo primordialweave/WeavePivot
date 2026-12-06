@@ -15,17 +15,31 @@ enum JadeAssetDropState: Equatable {
 }
 
 /// Hover inspects offered type identifiers only. The host consumes the items after the drop.
-struct JadeAssetDropTarget: View {
+public struct JadeAssetDropTarget: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
 
-    let observedTypes: [NSPasteboard.PasteboardType]
-    let accepts: ([NSPasteboard.PasteboardType]) -> Bool
-    let onReceive: ([NSPasteboardItem]) -> Void
-    let keyboardSamples: () -> [NSPasteboardItem]
-    let text: (String) -> String
+    public let observedTypes: [NSPasteboard.PasteboardType]
+    public let accepts: ([NSPasteboard.PasteboardType]) -> Bool
+    public let onReceive: ([NSPasteboardItem]) -> Void
+    public let keyboardSamples: () -> [NSPasteboardItem]
+    public let text: (String) -> String
     @State private var state = JadeAssetDropState.idle
+
+    public init(
+        observedTypes: [NSPasteboard.PasteboardType],
+        accepts: @escaping ([NSPasteboard.PasteboardType]) -> Bool,
+        onReceive: @escaping ([NSPasteboardItem]) -> Void,
+        keyboardSamples: @escaping () -> [NSPasteboardItem],
+        text: @escaping (String) -> String
+    ) {
+        self.observedTypes = observedTypes
+        self.accepts = accepts
+        self.onReceive = onReceive
+        self.keyboardSamples = keyboardSamples
+        self.text = text
+    }
 
     private var flat: Bool {
         forceOpaqueFallback || reduceTransparency || contrast == .increased
@@ -39,7 +53,7 @@ struct JadeAssetDropTarget: View {
         }
     }
 
-    var body: some View {
+    public var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         let softSpec = toneMaterial.softSelectionSpec
 

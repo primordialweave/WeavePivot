@@ -37,8 +37,8 @@ public actor ThumbnailService {
         "mp4", "mov", "m4v", "mkv", "avi", "webm", "ts", "mts", "m2ts", "flv", "wmv", "ogv", "3gp"
     ]
 
-    public let mode: Mode
-    public let maxEntries: Int
+    public nonisolated let mode: Mode
+    public nonisolated let maxEntries: Int
     public let maxDiskBytes: Int64
     public let maxDiskFiles: Int
     public let maxConcurrentRenders: Int

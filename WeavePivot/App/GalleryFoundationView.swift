@@ -1,5 +1,8 @@
 #if DEBUG || WEAVE_DEV_UI
 import SwiftUI
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 enum GalleryFoundationGroup: String, CaseIterable, Identifiable {
     case buttons, iconButtons, menus, links, switches, checkboxes, radio, pickers, editors, numbers, tags, colors

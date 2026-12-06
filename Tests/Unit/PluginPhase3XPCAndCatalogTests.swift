@@ -2,6 +2,9 @@ import CryptoKit
 import Foundation
 import os
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
 
 // MARK: - Live Anonymous `NSXPCListener` Remote Extension Server (Real macOS XPC Loopback, Zero Network)
 

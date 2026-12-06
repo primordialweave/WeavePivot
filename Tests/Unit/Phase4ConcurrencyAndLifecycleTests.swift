@@ -1,6 +1,10 @@
 import AppKit
 import Foundation
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveFlowEngine
 
 final class Phase4ConcurrencyAndLifecycleTests: XCTestCase {
     private func makeTempDirectory(label: String) throws -> URL {

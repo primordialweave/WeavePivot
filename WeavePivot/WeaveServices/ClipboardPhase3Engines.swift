@@ -651,7 +651,7 @@ public enum ClipboardAdvancedMatcher {
         return compiledRegex(for: trimmed) != nil
     }
 
-    static func compiledRegex(for rawPattern: String) -> NSRegularExpression? {
+    public static func compiledRegex(for rawPattern: String) -> NSRegularExpression? {
         let trimmed = rawPattern.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.utf16.count <= maxRegexPatternLength else { return nil }
         guard !hasCatastrophicBacktrackingRisk(trimmed) else { return nil }
@@ -874,7 +874,7 @@ public enum ClipboardAdvancedMatcher {
         return matches(asset: asset, query: trimmed, mode: mode, mistEnabled: mistEnabled, precompiledRegex: nil)
     }
 
-    static func matches(
+    public static func matches(
         asset: WeaveAsset,
         query: String,
         mode: ClipboardSearchMode,
@@ -1261,7 +1261,7 @@ public final class SystemScreenshotWatcher {
             || lower.hasPrefix("weavepivot-capture")
     }
 
-    nonisolated static func readScreenshot(at url: URL, maximumBytes: Int64) async -> Data? {
+    public nonisolated static func readScreenshot(at url: URL, maximumBytes: Int64) async -> Data? {
         let worker = Task.detached(priority: .utility) { () -> Data? in
             let retryDelays: [Duration] = [.zero, .milliseconds(100), .milliseconds(200)]
             for delay in retryDelays {

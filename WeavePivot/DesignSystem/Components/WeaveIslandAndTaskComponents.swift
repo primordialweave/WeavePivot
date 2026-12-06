@@ -38,7 +38,7 @@ public struct IslandActionTile: View {
     }
     #endif
 
-    init(
+    public init(
         title: String,
         jadeIcon: JadeIconName,
         shortcutHint: String? = nil,

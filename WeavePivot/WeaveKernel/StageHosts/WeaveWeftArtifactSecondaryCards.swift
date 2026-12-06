@@ -1,5 +1,9 @@
 import AppKit
 import SwiftUI
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveDesignSystem
+import WeaveMediaUI
 
 
 extension WeftArtifactBodyView {

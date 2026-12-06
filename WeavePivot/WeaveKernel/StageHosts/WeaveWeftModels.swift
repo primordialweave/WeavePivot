@@ -2,6 +2,10 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
 
 /// Pure parabolic catenary & scroll/knot geometry engine for the Golden Weft (`金纬`, `ADR-021`, `CLP-13`/`CLP-14`).
 /// Zero AppKit view dependency so all layout, knot placement, scrolling, and fade math stays 100% unit-testable.

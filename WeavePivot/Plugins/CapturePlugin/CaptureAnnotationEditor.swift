@@ -6,6 +6,9 @@ import Foundation
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 
 /// Lightweight floating non-destructive annotation studio window (`CAP-02`, `CAP-P0-03`, `CAP-P1-04`, `CAP-P1-05`).

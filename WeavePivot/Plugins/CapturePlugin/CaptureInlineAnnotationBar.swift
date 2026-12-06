@@ -2,6 +2,9 @@ import AppKit
 import CoreGraphics
 import Observation
 import SwiftUI
+import WeaveFlowEngine
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Pure screen-aware placement geometry for the docked in-place annotation toolbar (`CAP-P1-03`).
 /// Ensures the panel never clips expanding contextual style rows and keeps the main toolbar row stationary under the pointer.

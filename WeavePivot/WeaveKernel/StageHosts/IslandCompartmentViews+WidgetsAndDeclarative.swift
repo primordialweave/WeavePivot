@@ -1,5 +1,10 @@
 import AppKit
 import SwiftUI
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 // MARK: - Compartment 1: Hub (Launchpad + Mini Recent Shelf)
 

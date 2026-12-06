@@ -2,6 +2,8 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import WeaveServices
+import WeaveMediaUI
 
 /// Visual comparison mode inside a Diff Curtain Jade Pin (`CAP-P3-01`).
 public enum CaptureDiffComparisonMode: String, CaseIterable, Codable, Sendable, Equatable {

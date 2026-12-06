@@ -89,12 +89,12 @@ extension SQLiteAssetRepository {
         }
     }
 
-    func clipboardHistoryCount(matching filter: ClipboardHistoryRemoval) async throws -> Int {
+    public func clipboardHistoryCount(matching filter: ClipboardHistoryRemoval) async throws -> Int {
         if filter == .all { return try await summaryCounts(scope: .clipboardHistory).totalCount }
         return try await clipboardHistoryAssets(matching: filter).count
     }
 
-    func removeClipboardHistory(
+    public func removeClipboardHistory(
         matching filter: ClipboardHistoryRemoval
     ) async throws -> (affectedIDs: Set<UUID>, deletedAssets: [WeaveAsset]) {
         precondition(filter != .all, "Use full-history clearing for the all-records scope.")
@@ -106,7 +106,7 @@ extension SQLiteAssetRepository {
         }
     }
 
-    func compactClipboardHistoryAfterRemoval() async throws {
+    public func compactClipboardHistoryAfterRemoval() async throws {
         guard case .persistent = mode else { return }
         try await withTrackedWrite {
             try await compactClipboardHistoryAsync()
@@ -327,7 +327,7 @@ extension SQLiteAssetRepository {
         return Date(timeIntervalSince1970: sqlite3_column_double(statement, 0))
     }
 
-    func clipboardRetentionRemovalCount(settings: UserSettings, now: Date = Date()) async throws -> Int {
+    public func clipboardRetentionRemovalCount(settings: UserSettings, now: Date = Date()) async throws -> Int {
         try await clipboardRetentionCandidates(settings: settings, now: now).count
     }
 

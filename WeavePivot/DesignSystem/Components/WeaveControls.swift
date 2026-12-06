@@ -97,7 +97,7 @@ public struct JadeButton: View {
     }
     #endif
 
-    init(
+    public init(
         _ title: String,
         jadeIcon: JadeIconName,
         shortcutHint: String? = nil,

@@ -2,6 +2,12 @@ import CoreGraphics
 import CryptoKit
 import Foundation
 import Observation
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveDesignSystem
+import WeaveMediaUI
 
 
 @MainActor

@@ -119,11 +119,16 @@ public struct PinnedPluginMenu: Equatable, Sendable {
     public let iconTemplateData: Data?
 }
 
-struct WorkspaceSearchRequest: Sendable, Equatable {
-    let generation: UInt64
-    let query: String
+public struct WorkspaceSearchRequest: Sendable, Equatable {
+    public let generation: UInt64
+    public let query: String
 
-    func canPublish(
+    public init(generation: UInt64, query: String) {
+        self.generation = generation
+        self.query = query
+    }
+
+    public func canPublish(
         currentGeneration: UInt64,
         currentQuery: String,
         mistEnabled: Bool
@@ -170,7 +175,7 @@ public actor PluginRegistry {
     public static let defaultActivationTimeoutSeconds: TimeInterval = 5.0
     public static let activationBudgetWarningMs: Double = 50.0
 
-    public let kernelVersion: SemanticVersion
+    public nonisolated let kernelVersion: SemanticVersion
     private let capabilityGate: CapabilityGate
     private let maxConsecutiveFailures: Int
     private let activationTimeoutSeconds: TimeInterval

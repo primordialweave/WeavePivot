@@ -1,6 +1,8 @@
 import Foundation
 import UniformTypeIdentifiers
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
 
 private final class StubPlugin: WeavePlugin, HubSidebarContributing, QuickCommandContributing, DeskContextContributing, @unchecked Sendable {
     let manifest: PluginManifest

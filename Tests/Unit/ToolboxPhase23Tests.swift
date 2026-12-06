@@ -6,6 +6,11 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveFlowEngine
+@testable import WeaveDesignSystem
 
 final class ToolboxPhase23Tests: XCTestCase {
     private var tempDirs: [URL] = []

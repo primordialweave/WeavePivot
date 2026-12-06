@@ -1,6 +1,12 @@
 import AppKit
 import Observation
 import SwiftUI
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Lightweight recent item rendered inside the expanded Weave Island Shelf compartment.
 

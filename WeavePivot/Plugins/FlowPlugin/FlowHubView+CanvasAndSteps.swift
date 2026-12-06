@@ -1,5 +1,10 @@
 import AppKit
 import SwiftUI
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveFlowEngine
+import WeaveDesignSystem
 
 /// Unified operator item shown inside the searchable categorized Flow Operator Picker (`ADR-023`, `FLOW-P1-05`).
 private struct FlowOperatorCatalogEntry: Identifiable {

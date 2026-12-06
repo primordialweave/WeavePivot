@@ -83,7 +83,7 @@ public enum DirectPasteOutcome: String, Equatable, Sendable {
     case sourceFileUnavailable
     case superseded
 
-    var failureMessageKey: String? {
+    public var failureMessageKey: String? {
         switch self {
         case .copyFailed: "clipboard.copyFailed"
         case .sourceFileUnavailable: "clipboard.copyFileUnavailable"
@@ -91,7 +91,7 @@ public enum DirectPasteOutcome: String, Equatable, Sendable {
         }
     }
 
-    func successMessageKey(plainTextOnly: Bool = false) -> String? {
+    public func successMessageKey(plainTextOnly: Bool = false) -> String? {
         switch self {
         case .pastedDirectly: "clipboard.pasted"
         case .copiedOnly, .fellBackPermissionMissing:
@@ -176,7 +176,7 @@ public final class DirectPasteService {
         }
     }
 
-    func preparePaste(
+    public func preparePaste(
         enabled: Bool,
         yieldFocus: Bool,
         afterPasteKey: PasteQueueAfterKey = .none
@@ -192,7 +192,7 @@ public final class DirectPasteService {
         return Request(id: id, enabled: enabled, yieldFocus: yieldFocus, afterPasteKey: afterPasteKey, targetPID: target)
     }
 
-    func isCurrent(_ request: Request) -> Bool {
+    public func isCurrent(_ request: Request) -> Bool {
         latestRequestID == request.id && !Task.isCancelled
     }
 
@@ -209,7 +209,7 @@ public final class DirectPasteService {
         return await performPaste(request, ownsPasteboard: { board.changeCount == changeCount })
     }
 
-    func performPaste(_ request: Request, ownsPasteboard: @MainActor () -> Bool) async -> DirectPasteOutcome {
+    public func performPaste(_ request: Request, ownsPasteboard: @MainActor () -> Bool) async -> DirectPasteOutcome {
         guard request.enabled, isCurrent(request), ownsPasteboard() else { return .copiedOnly }
         guard isAccessibilityTrusted else { return .fellBackPermissionMissing }
         guard let target = request.targetPID, target > 0,
@@ -383,7 +383,7 @@ public enum ClipboardDragProviderFactory {
         ClipboardDragStaging.generation(for: directory ?? clipboardStagingDirectory)
     }
 
-    static func stageManagedFile(
+    public static func stageManagedFile(
         _ data: Data,
         id: UUID,
         fileExtension: String,
@@ -795,7 +795,7 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
         memoryPanel = nil
     }
 
-    func setMistEnabled(_ enabled: Bool) {
+    public func setMistEnabled(_ enabled: Bool) {
         guard mistEnabled != enabled else { return }
         mistEnabled = enabled
         if enabled { cleanUpStagedFiles() }
@@ -971,7 +971,7 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
         }
     }
 
-    func purgeStagedFiles() throws {
+    public func purgeStagedFiles() throws {
         previewGeneration &+= 1
         hideMemoryPreview()
         if QLPreviewPanel.sharedPreviewPanelExists(), !currentItems.isEmpty {
@@ -999,7 +999,7 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
         if let firstError { throw firstError }
     }
 
-    func purgeStagedFiles(matchingIDs ids: Set<UUID>) {
+    public func purgeStagedFiles(matchingIDs ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         if let currentID = currentItems.first?.assetID, ids.contains(currentID) {
             previewGeneration &+= 1

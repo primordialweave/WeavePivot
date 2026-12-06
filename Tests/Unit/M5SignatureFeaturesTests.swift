@@ -5,6 +5,12 @@ import CoreVideo
 import Foundation
 import QuickLookUI
 import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveFlowEngine
+@testable import WeaveDesignSystem
+@testable import WeaveMediaUI
 
 private final class StubTextRecognizer: TextRecognizing, @unchecked Sendable {
     let outputText: String

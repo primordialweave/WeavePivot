@@ -1,5 +1,10 @@
 import AppKit
 import SwiftUI
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveFlowEngine
+import WeaveDesignSystem
+import WeaveMediaUI
 
 struct IslandCompactDropHint: View {
     @Bindable var host: IslandStageHost

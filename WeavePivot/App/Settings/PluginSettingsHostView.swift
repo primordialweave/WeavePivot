@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
 
 /// Hosts a plugin's declarative or built-in settings and the shared host controls.
 struct PluginSettingsHostView: View {

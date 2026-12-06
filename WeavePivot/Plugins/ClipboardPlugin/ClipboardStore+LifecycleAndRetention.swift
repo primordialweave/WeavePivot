@@ -4,6 +4,11 @@ import ImageIO
 import Observation
 import os
 import UniformTypeIdentifiers
+import WeavePluginKit
+import WeaveKernelCore
+import WeaveServices
+import WeaveDesignSystem
+import WeaveMediaUI
 
 /// Unified state store coordinating local SQLite FTS5 persistence, memory-only mode switching,
 
