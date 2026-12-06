@@ -361,6 +361,7 @@ extension ClipboardStore {
     public func undoLastTextEdit() async -> Bool {
         guard let backup = textEditUndoStack.popLast() else { return false }
         syncUndoFlags()
+        guard backup.repository === repository else { return false }
         let data = Data(backup.previousText.utf8)
         let isLink = backup.kind == .link
         let fingerprint = ParsedPasteboardPayload.computeFingerprint(
@@ -555,12 +556,15 @@ extension ClipboardStore {
         guard segments.count >= 2 else { return 0 }
 
         let targetRepo = repository
+        let startModeEpoch = storageModeEpoch
+        let writeToken = beginRepositoryWrite(on: targetRepo)
+        defer { endRepositoryWrite(writeToken) }
         let baseDate = Date()
         var queuedIDs: [UUID] = []
         queuedIDs.reserveCapacity(segments.count)
 
         for (index, segment) in segments.enumerated() {
-            guard targetRepo === repository, !mistEnabled else { break }
+            guard self.storageModeEpoch == startModeEpoch, !mistEnabled else { break }
             let stamp = baseDate.addingTimeInterval(Double(index) * 0.001)
             let fingerprint = ParsedPasteboardPayload.computeFingerprint(
                 kind: .text,
@@ -580,7 +584,7 @@ extension ClipboardStore {
                 createdAt: stamp,
                 updatedAt: stamp
             )
-            if let saved = try? await targetRepo.upsert(child) {
+            if let saved = try? await self.repository.upsert(child) {
                 queuedIDs.append(saved.id)
             }
         }

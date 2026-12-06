@@ -875,6 +875,35 @@ extension ApplicationController {
         }
     }
 
+    /// Single source of truth for all 8 built-in plugin snapshots, falling back before `activateCorePlugins()` runs.
+    var effectivePluginSnapshots: [PluginSnapshot] {
+        if !pluginSnapshots.isEmpty {
+            return pluginSnapshots
+        }
+        let plugins: [any WeavePlugin] = [
+            deskPlugin,
+            clipboardPlugin,
+            capturePlugin,
+            flowPlugin,
+            archiveConvertPlugin,
+            quickNotePlugin,
+            calendarPlugin,
+            mediaControlPlugin
+        ]
+        return plugins.map { plugin in
+            let enabled = isPluginEnabled(plugin.manifest.id)
+            return PluginSnapshot(
+                manifest: plugin.manifest,
+                state: enabled ? .active : .disabled,
+                contributionPoints: [],
+                grantedCapabilities: enabled ? plugin.manifest.requiredCapabilities : [],
+                optionalGrantedCapabilities: enabled ? plugin.manifest.optionalCapabilities : [],
+                shortcutDescriptors: (plugin as? any ShortcutContributing)?.shortcutDescriptors ?? [],
+                settingsDescriptor: (plugin as? any SettingsContributing)?.settingsDescriptor
+            )
+        }
+    }
+
     func pluginSettingsManifest(for pluginID: String) -> PluginManifest? {
         pluginSnapshots.first(where: { $0.id == pluginID })?.manifest
             ?? builtInPluginForSettings(pluginID)?.manifest

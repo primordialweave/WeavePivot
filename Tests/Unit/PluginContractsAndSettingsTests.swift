@@ -605,9 +605,17 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         }
 
         func stripGenericsAndWhere(_ header: String) -> String {
+            let chars = Array(header)
             var out = ""
             var angleDepth = 0
-            for ch in header {
+            var i = 0
+            while i < chars.count {
+                let ch = chars[i]
+                if ch == "-" && i + 1 < chars.count && chars[i + 1] == ">" {
+                    if angleDepth == 0 { out.append("->") }
+                    i += 2
+                    continue
+                }
                 if ch == "<" {
                     angleDepth += 1
                 } else if ch == ">" {
@@ -615,8 +623,9 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                 } else if angleDepth == 0 {
                     out.append(ch)
                 }
+                i += 1
             }
-            if let range = out.range(of: #"\bwhere\b.*$"#, options: .regularExpression) {
+            if let range = out.range(of: #"(?s)\bwhere\b.*$"#, options: .regularExpression) {
                 out.removeSubrange(range)
             }
             return out
@@ -628,7 +637,16 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             let inheritance = cleaned[cleaned.index(after: colonIdx)...]
             return inheritance
                 .split(separator: ",")
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .map { rawPart in
+                    var token = rawPart.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let attrRange = token.range(
+                        of: #"^(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)+"#,
+                        options: .regularExpression
+                    ) {
+                        token.removeSubrange(attrRange)
+                    }
+                    return token.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
                 .contains { $0 == "View" || $0 == "SwiftUI.View" }
         }
 
@@ -638,8 +656,18 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         let smappRegex = try NSRegularExpression(pattern: #"\bSMAppService\b"#)
         let rawPrintRegex = try NSRegularExpression(pattern: #"(?<!\w)(?:print|debugPrint|NSLog)\s*\("#)
         let bareNSAppRegex = try NSRegularExpression(pattern: #"\bNSApp\s*!?\s*\."#)
-        let crlfContainsRegex = try NSRegularExpression(pattern: #"\.contains\s*\(\s*(?:"(?:\\r|\\n)"|Character\s*\(\s*"(?:\\r|\\n)"\s*\))\s*\)"#)
+        let crlfLit = #"(?:"(?:\\r|\\n)"|Character\s*\(\s*"(?:\\r|\\n)"\s*\))"#
+        let crlfContainsDirectRegex = try NSRegularExpression(
+            pattern: #"\.contains\s*\(\s*"# + crlfLit + #"\s*\)"#,
+            options: [.dotMatchesLineSeparators]
+        )
+        let crlfContainsWhereRegex = try NSRegularExpression(
+            pattern: #"\.contains\s*(?:\(\s*where\s*:\s*\{[^{}]{0,240}?(?:(?:==|!=)\s*"# + crlfLit + #"|"# + crlfLit + #"\s*(?:==|!=))[^{}]{0,240}?\}\s*\)|\{\s*[^{}]{0,240}?(?:(?:==|!=)\s*"# + crlfLit + #"|"# + crlfLit + #"\s*(?:==|!=))[^{}]{0,240}?\})"#,
+            options: [.dotMatchesLineSeparators]
+        )
         let scalarOrUTF8SuffixRegex = try NSRegularExpression(pattern: #"\.(?:unicodeScalars|utf8)\s*$"#)
+        let trailingIdentRegex = try NSRegularExpression(pattern: #"([A-Za-z_][A-Za-z0-9_]*)\s*$"#)
+        let scalarOrUTF8TokenRegex = try NSRegularExpression(pattern: #"\.(?:unicodeScalars|utf8)\b"#)
         let asyncCanvasRegex = try NSRegularExpression(pattern: #"rendersAsynchronously\s*:\s*true"#)
         let timelineRegex = try NSRegularExpression(pattern: #"\bTimelineView\s*\("#)
         let timerRegex = try NSRegularExpression(pattern: #"\bTimer\.(?:scheduledTimer|publish)\b"#)
@@ -652,8 +680,8 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         let winInitRegex = try NSRegularExpression(
             pattern: #"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*(?:NSWindow|NSPanel)\??\s*)?=\s*(NSWindow|NSPanel)\s*\("#
         )
-        let releasedFalseRegex = try NSRegularExpression(pattern: #"\b([A-Za-z_][A-Za-z0-9_]*)\.isReleasedWhenClosed\s*=\s*false\b"#)
-        let winCloseRegex = try NSRegularExpression(pattern: #"\b([A-Za-z_][A-Za-z0-9_]*)\.close\s*\(\s*\)"#)
+        let releasedFalseRegex = try NSRegularExpression(pattern: #"\b([A-Za-z_][A-Za-z0-9_]*)\??\.isReleasedWhenClosed\s*=\s*false\b"#)
+        let winCloseRegex = try NSRegularExpression(pattern: #"\b([A-Za-z_][A-Za-z0-9_]*)\??\.close\s*\(\s*\)"#)
         let deferOpenRegex = try NSRegularExpression(pattern: #"\bdefer\s*\{"#)
         let topLevelTypeDeclRegex = try NSRegularExpression(
             pattern: #"^\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*(?:(?:public|internal|package|open|final|nonisolated|indirect|distributed)\s+)*(?:class|struct|enum|actor|protocol|typealias)\s+([A-Z][A-Za-z0-9_]+)\b"#
@@ -661,17 +689,21 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         let typeHeaderRegex = try NSRegularExpression(
             pattern: #"^\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*(?:(?:public|internal|package|open|private|fileprivate|final|nonisolated|indirect|distributed)\s+)*(class|struct|enum|actor|extension)\s+(?!(?:var|let|func|subscript|override|final|static)\b)([A-Za-z_][A-Za-z0-9_.]*)"#
         )
+        let fileScopedModifierRegex = try NSRegularExpression(pattern: #"\b(?:private|fileprivate)\b"#)
         let focusStateRegex = try NSRegularExpression(pattern: #"@FocusState\b"#)
         let deinitRegex = try NSRegularExpression(pattern: #"^\s*(?:isolated\s+|nonisolated\s+)?deinit\b"#)
         let monitorRegex = try NSRegularExpression(pattern: #"\b(?:addGlobalMonitorForEvents|addLocalMonitorForEvents)\b"#)
         let dispatchSourceRegex = try NSRegularExpression(
             pattern: #"\bDispatchSource(?:FileSystemObject|Read|Write|Timer|Signal|Process|MemoryPressure|MachSend|MachReceive|UserDataAdd|UserDataOr|UserDataReplace|Protocol)?\b"#
         )
+        let fdIdentPattern = #"(?:fd|fileDescriptor|[A-Za-z_][A-Za-z0-9_]*(?:FD|Fd|FileDescriptor))"#
         let fdPropRegex = try NSRegularExpression(
-            pattern: #"^\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*(?:(?:public|internal|package|open|private|fileprivate|nonisolated)\s+)*(?:let|var)\s+(fd|[A-Za-z_][A-Za-z0-9_]*(?:FD|Fd|FileDescriptor))\s*:\s*(?:Int32|CInt|FileDescriptor)\??\s*(?:=[^=]|$)"#
+            pattern: #"^\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*(?:(?:public|internal|package|open|private|fileprivate|nonisolated)\s+)*(?:let|var)\s+"#
+                + fdIdentPattern
+                + #"\s*(?::\s*(?:Int32|CInt|FileDescriptor)\??\s*(?:=[^=]|$)|=\s*(?:Darwin\.)?(?:open|openat|kqueue|socket|pipe)\s*\()"#
         )
         let fdAssignRegex = try NSRegularExpression(
-            pattern: #"^\s*(?:self\.)?(fd|[A-Za-z_][A-Za-z0-9_]*(?:FD|Fd|FileDescriptor))\s*=\s*(?:Darwin\.)?(?:open|openat|kqueue|socket|pipe)\s*\("#
+            pattern: #"^\s*(?:self\.)?"# + fdIdentPattern + #"\s*=\s*(?:Darwin\.)?(?:open|openat|kqueue|socket|pipe)\s*\("#
         )
         let l10nKeyRegex = try NSRegularExpression(
             pattern: #"\b(?:controller\.text|host\.text|localize|text)\s*\(\s*"([a-zA-Z0-9_.-]+)"\s*\)"#
@@ -762,19 +794,45 @@ final class PluginContractsAndSettingsTests: XCTestCase {
 
         struct PrimaryResourceInfo {
             let kind: String
+            let displayName: String
             let file: String
             let line: Int
+            let isFileScoped: Bool
             var hasDeinit: Bool
             var resources: [(file: String, line: Int, kind: String)]
         }
         var primaryResourceTypes: [String: PrimaryResourceInfo] = [:]
-        var simpleToQualNames: [String: [String]] = [:]
+        var simpleToKeys: [String: [String]] = [:]
         var extResourceUses: [(target: String, file: String, line: Int, kind: String)] = []
+
+        func isScalarOrUTF8Receiver(_ prefix: String) -> Bool {
+            let nsPrefix = prefix as NSString
+            let fullRange = NSRange(location: 0, length: nsPrefix.length)
+            if scalarOrUTF8SuffixRegex.firstMatch(in: prefix, range: fullRange) != nil {
+                return true
+            }
+            guard let idMatch = trailingIdentRegex.firstMatch(in: prefix, range: fullRange),
+                  let idRange = Range(idMatch.range(at: 1), in: prefix) else {
+                return false
+            }
+            let ident = NSRegularExpression.escapedPattern(for: String(prefix[idRange]))
+            guard let declRegex = try? NSRegularExpression(pattern: #"\b(?:let|var)\s+\#(ident)\b([^\n;]*)"#),
+                  let lastDecl = declRegex.matches(in: prefix, range: fullRange).last,
+                  let rhsRange = Range(lastDecl.range(at: 1), in: prefix) else {
+                return false
+            }
+            let rhs = String(prefix[rhsRange])
+            return scalarOrUTF8TokenRegex.firstMatch(in: rhs, range: NSRange(location: 0, length: (rhs as NSString).length)) != nil
+        }
 
         for fileURL in prodFiles {
             let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
             let source = try String(contentsOf: fileURL, encoding: .utf8)
             let (_, codeLines, callLines) = lexLines(source)
+            let codeText = codeLines.joined(separator: "\n")
+            let callText = callLines.joined(separator: "\n")
+            let nsCodeText = codeText as NSString
+            let nsCallText = callText as NSString
 
             let isPluginKit = relPath.hasPrefix("WeavePivot/WeavePluginKit/")
             let isNonUIKernel = relPath.hasPrefix("WeavePivot/WeaveKernel/") && !relPath.contains("/StageHosts/")
@@ -785,6 +843,34 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             let isAppOrPlugin = relPath.hasPrefix("WeavePivot/App/")
                 || relPath.hasPrefix("WeavePivot/Plugins/")
                 || relPath.hasPrefix("WeavePivot/WeaveMediaUI/")
+
+            // BKD-10 whole-file scan on callText so multiline `NSApp\n.` is caught
+            for nm in bareNSAppRegex.matches(in: callText, range: NSRange(location: 0, length: nsCallText.length)) {
+                if let r = Range(nm.range, in: callText) {
+                    let lineNo = callText[..<r.lowerBound].reduce(into: 1) { if $1 == "\n" { $0 += 1 } }
+                    violations.append("[BKD-10] \(relPath):\(lineNo) Bare NSApp. / NSApp!. forbidden; use NSApp?.")
+                }
+            }
+
+            // BKD-11 whole-file scan for multiline `.contains("\n")` / `.contains(where:)`
+            if nsCodeText.length > 0 {
+                var seenOffsets: Set<Int> = []
+                for rx in [crlfContainsDirectRegex, crlfContainsWhereRegex] {
+                    for cm in rx.matches(in: codeText, range: NSRange(location: 0, length: nsCodeText.length)) {
+                        guard let matchRange = Range(cm.range, in: codeText) else { continue }
+                        let charOffset = codeText.distance(from: codeText.startIndex, to: matchRange.lowerBound)
+                        guard !seenOffsets.contains(charOffset), charOffset < callText.count else { continue }
+                        let callPos = callText.index(callText.startIndex, offsetBy: charOffset)
+                        guard callText[callPos] == "." else { continue }
+                        let prefix = String(callText[..<callPos])
+                        if !isScalarOrUTF8Receiver(prefix) {
+                            seenOffsets.insert(charOffset)
+                            let lineNo = codeText[..<matchRange.lowerBound].reduce(into: 1) { if $1 == "\n" { $0 += 1 } }
+                            violations.append("[BKD-11] \(relPath):\(lineNo) Swift String .contains(\"\\r\")/(\"\\n\") fails on CRLF")
+                        }
+                    }
+                }
+            }
 
             // Collect same-file extension `: View` conformances for BKD-09
             var viewExtensions: Set<String> = []
@@ -828,8 +914,8 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             var pendingFocusHdr: (kind: String, name: String, lines: [String])?
 
             var resDepth = 0
-            var resStack: [(depth: Int, kind: String, qual: String, simple: String, startLine: Int, hasDeinit: Bool, resources: [(String, Int, String)])] = []
-            var pendingResHdr: (kind: String, qual: String, simple: String, startLine: Int)?
+            var resStack: [(depth: Int, kind: String, qual: String, simple: String, startLine: Int, hasDeinit: Bool, resources: [(String, Int, String)], isFileScoped: Bool)] = []
+            var pendingResHdr: (kind: String, qual: String, simple: String, startLine: Int, isFileScoped: Bool)?
 
             for (idx, callLine) in callLines.enumerated() {
                 let lineNo = idx + 1
@@ -839,20 +925,7 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                 let nsCode = codeLine as NSString
                 let codeRange = NSRange(location: 0, length: nsCode.length)
 
-                // BKD-11 check (strings preserved in codeLine, verified against callLine)
-                if nsCode.length > 0 {
-                    for cm in crlfContainsRegex.matches(in: codeLine, range: codeRange) {
-                        let start = cm.range.location
-                        if start < nsCall.length, nsCall.character(at: start) == 0x2E {
-                            let prefix = nsCall.substring(to: start)
-                            if scalarOrUTF8SuffixRegex.firstMatch(in: prefix, range: NSRange(location: 0, length: (prefix as NSString).length)) == nil {
-                                violations.append("[BKD-11] \(relPath):\(lineNo) Swift String .contains(\"\\r\")/(\"\\n\") fails on CRLF")
-                            }
-                        }
-                    }
-                }
-
-                // BKD-09 header tracking
+                // BKD-09 header tracking + left-to-right brace/@FocusState order
                 if pendingFocusHdr == nil {
                     if let m = typeHeaderRegex.firstMatch(in: callLine, range: callRange),
                        let kRange = Range(m.range(at: 1), in: callLine),
@@ -865,29 +938,43 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                     pendingFocusHdr?.lines.append(callLine)
                 }
 
-                if focusStateRegex.firstMatch(in: callLine, range: callRange) != nil {
-                    let enclosing = focusStack.last
-                    let isView = enclosing.map { $0.isView || viewExtensions.contains($0.name) } ?? false
-                    if !isView {
-                        violations.append("[BKD-09] \(relPath):\(lineNo) @FocusState inside non-View type")
+                enum FocusLineEventKind { case openBrace, closeBrace, focusState }
+                var focusEvents: [(pos: Int, kind: FocusLineEventKind)] = []
+                for pos in 0..<nsCall.length {
+                    let u = nsCall.character(at: pos)
+                    if u == 0x7B {
+                        focusEvents.append((pos, .openBrace))
+                    } else if u == 0x7D {
+                        focusEvents.append((pos, .closeBrace))
                     }
                 }
+                for fm in focusStateRegex.matches(in: callLine, range: callRange) {
+                    focusEvents.append((fm.range.location, .focusState))
+                }
+                focusEvents.sort { $0.pos < $1.pos }
 
-                for ch in callLine {
-                    if ch == "{" {
+                for ev in focusEvents {
+                    switch ev.kind {
+                    case .openBrace:
                         focusDepth += 1
                         if let pending = pendingFocusHdr {
-                            let joined = pending.lines.joined(separator: "\n")
-                            let beforeBrace = joined.firstIndex(of: "{").map { String(joined[..<$0]) } ?? joined
-                            let isView = headerConformsToView(beforeBrace) || viewExtensions.contains(pending.name)
+                            let prefixOnCurrentLine = nsCall.substring(to: ev.pos)
+                            let joinedBeforeBrace = (pending.lines.dropLast() + [prefixOnCurrentLine]).joined(separator: "\n")
+                            let isView = headerConformsToView(joinedBeforeBrace) || viewExtensions.contains(pending.name)
                             focusStack.append((focusDepth, pending.kind, pending.name, isView))
                             pendingFocusHdr = nil
                         }
-                    } else if ch == "}" {
+                    case .closeBrace:
                         while let last = focusStack.last, last.depth == focusDepth {
                             focusStack.removeLast()
                         }
                         focusDepth = max(0, focusDepth - 1)
+                    case .focusState:
+                        let enclosing = focusStack.last
+                        let isView = enclosing.map { $0.isView || viewExtensions.contains($0.name) } ?? false
+                        if !isView {
+                            violations.append("[BKD-09] \(relPath):\(lineNo) @FocusState inside non-View type")
+                        }
                     }
                 }
 
@@ -899,6 +986,13 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                         let kind = String(callLine[kRange])
                         let rawName = String(callLine[nRange])
                         let simple = rawName.split(separator: ".").last.map(String.init) ?? rawName
+                        let headerPrefix = nsCall.substring(to: m.range(at: 1).location)
+                        let ownFileScoped = fileScopedModifierRegex.firstMatch(
+                            in: headerPrefix,
+                            range: NSRange(location: 0, length: (headerPrefix as NSString).length)
+                        ) != nil
+                        let outerFileScoped = resStack.contains { $0.kind != "extension" && $0.isFileScoped }
+                        let isFileScoped = (kind != "extension") && (ownFileScoped || outerFileScoped)
                         let qual: String
                         if kind == "extension" {
                             qual = rawName
@@ -906,7 +1000,7 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                             let outer = resStack.filter { $0.kind != "extension" }.map(\.simple)
                             qual = (outer + [simple]).joined(separator: ".")
                         }
-                        pendingResHdr = (kind, qual, simple, lineNo)
+                        pendingResHdr = (kind, qual, simple, lineNo, isFileScoped)
                     }
                 }
 
@@ -944,25 +1038,28 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                     if ch == "{" {
                         resDepth += 1
                         if let pending = pendingResHdr {
-                            resStack.append((resDepth, pending.kind, pending.qual, pending.simple, pending.startLine, false, []))
+                            resStack.append((resDepth, pending.kind, pending.qual, pending.simple, pending.startLine, false, [], pending.isFileScoped))
                             pendingResHdr = nil
                         }
                     } else if ch == "}" {
                         while let last = resStack.last, last.depth == resDepth {
                             let popped = resStack.removeLast()
                             if popped.kind == "class" || popped.kind == "actor" {
-                                var info = primaryResourceTypes[popped.qual] ?? PrimaryResourceInfo(
+                                let key = popped.isFileScoped ? "\(relPath)::\(popped.qual)" : popped.qual
+                                var info = primaryResourceTypes[key] ?? PrimaryResourceInfo(
                                     kind: popped.kind,
+                                    displayName: popped.qual,
                                     file: relPath,
                                     line: popped.startLine,
+                                    isFileScoped: popped.isFileScoped,
                                     hasDeinit: false,
                                     resources: []
                                 )
                                 if popped.hasDeinit { info.hasDeinit = true }
                                 info.resources.append(contentsOf: popped.resources)
-                                primaryResourceTypes[popped.qual] = info
-                                if simpleToQualNames[popped.simple]?.contains(popped.qual) != true {
-                                    simpleToQualNames[popped.simple, default: []].append(popped.qual)
+                                primaryResourceTypes[key] = info
+                                if simpleToKeys[popped.simple]?.contains(key) != true {
+                                    simpleToKeys[popped.simple, default: []].append(key)
                                 }
                             }
                         }
@@ -988,9 +1085,6 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                     }
                     if !printAllowlist.contains(relPath) && rawPrintRegex.firstMatch(in: callLine, range: callRange) != nil {
                         violations.append("[BKD-07] \(relPath):\(lineNo) Raw print/NSLog in production code")
-                    }
-                    if bareNSAppRegex.firstMatch(in: callLine, range: callRange) != nil {
-                        violations.append("[BKD-10] \(relPath):\(lineNo) Bare NSApp. / NSApp!. forbidden; use NSApp?.")
                     }
                     if asyncCanvasRegex.firstMatch(in: callLine, range: callRange) != nil {
                         violations.append("[MOT-01] \(relPath):\(lineNo) Canvas(rendersAsynchronously: true) forbidden")
@@ -1036,29 +1130,38 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         // Finalize BKD-12 across extension resource owners
         for use in extResourceUses {
             let matched: [String]
-            if primaryResourceTypes[use.target] != nil {
+            let sameFileKey = "\(use.file)::\(use.target)"
+            if primaryResourceTypes[sameFileKey] != nil {
+                matched = [sameFileKey]
+            } else if primaryResourceTypes[use.target] != nil {
                 matched = [use.target]
             } else {
                 let simple = use.target.split(separator: ".").last.map(String.init) ?? use.target
-                let candidates = simpleToQualNames[simple] ?? []
-                if candidates.count <= 1 {
-                    matched = candidates
+                let candidates = simpleToKeys[simple] ?? []
+                let sameFile = candidates.filter { primaryResourceTypes[$0]?.file == use.file }
+                if !sameFile.isEmpty {
+                    matched = sameFile
                 } else {
-                    let extDir = URL(fileURLWithPath: use.file).deletingLastPathComponent().path
-                    let sameDir = candidates.filter { qn in
-                        guard let f = primaryResourceTypes[qn]?.file else { return false }
-                        return URL(fileURLWithPath: f).deletingLastPathComponent().path == extDir
+                    let nonFileScoped = candidates.filter { primaryResourceTypes[$0]?.isFileScoped == false }
+                    if nonFileScoped.count <= 1 {
+                        matched = nonFileScoped
+                    } else {
+                        let extDir = URL(fileURLWithPath: use.file).deletingLastPathComponent().path
+                        let sameDir = nonFileScoped.filter { key in
+                            guard let f = primaryResourceTypes[key]?.file else { return false }
+                            return URL(fileURLWithPath: f).deletingLastPathComponent().path == extDir
+                        }
+                        matched = sameDir.isEmpty ? [nonFileScoped[0]] : sameDir
                     }
-                    matched = sameDir.isEmpty ? [candidates[0]] : sameDir
                 }
             }
-            for qn in matched {
-                primaryResourceTypes[qn]?.resources.append((use.file, use.line, use.kind))
+            for key in matched {
+                primaryResourceTypes[key]?.resources.append((use.file, use.line, use.kind))
             }
         }
-        for (qn, info) in primaryResourceTypes.sorted(by: { $0.key < $1.key }) {
+        for (_, info) in primaryResourceTypes.sorted(by: { $0.key < $1.key }) {
             if let first = info.resources.first, !info.hasDeinit {
-                violations.append("[BKD-12] \(first.file):\(first.line) \(info.kind) '\(qn)' holds \(first.kind) without primary deinit/isolated deinit")
+                violations.append("[BKD-12] \(first.file):\(first.line) \(info.kind) '\(info.displayName)' holds \(first.kind) without primary deinit/isolated deinit")
             }
         }
 
@@ -1162,12 +1265,12 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         final class WindowTrack {
             let kind: String
             var safe = false
-            var deferredCloses: [(line: Int, snippet: String)] = []
             init(kind: String) { self.kind = kind }
         }
         final class BraceScope {
             var vars: [String: WindowTrack] = [:]
             let isDefer: Bool
+            var deferredCloses: [(track: WindowTrack, name: String, line: Int, snippet: String)] = []
             init(isDefer: Bool) { self.isDefer = isDefer }
         }
 
@@ -1183,10 +1286,8 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                 return nil
             }
             func flush(_ sc: BraceScope) {
-                for (name, track) in sc.vars where !track.safe {
-                    for closeHit in track.deferredCloses {
-                        violations.append("[TST-02] \(relPath):\(closeHit.line) Raw \(track.kind) '\(name).close()' without isReleasedWhenClosed = false")
-                    }
+                for closeHit in sc.deferredCloses where !closeHit.track.safe {
+                    violations.append("[TST-02] \(relPath):\(closeHit.line) Raw \(closeHit.track.kind) '\(closeHit.name).close()' without isReleasedWhenClosed = false")
                 }
             }
 
@@ -1225,7 +1326,6 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                 }
                 events.sort { $0.pos < $1.pos }
 
-                let rawSnippet = idx < rawLines.count ? rawLines[idx].trimmingCharacters(in: .whitespaces) : line
                 for ev in events {
                     switch ev.kind {
                     case .deferOpen:
@@ -1238,8 +1338,10 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                         }
                     case .winClose(let varName):
                         if let track = findTrack(varName) {
-                            if scopes.contains(where: \.isDefer) {
-                                track.deferredCloses.append((lineNo, rawSnippet))
+                            if let firstDeferIdx = scopes.firstIndex(where: \.isDefer) {
+                                let parentIdx = max(0, firstDeferIdx - 1)
+                                let rawSnippet = idx < rawLines.count ? rawLines[idx].trimmingCharacters(in: .whitespaces) : line
+                                scopes[parentIdx].deferredCloses.append((track, varName, lineNo, rawSnippet))
                             } else if !track.safe {
                                 violations.append("[TST-02] \(relPath):\(lineNo) Raw \(track.kind) '\(varName).close()' without isReleasedWhenClosed = false")
                             }

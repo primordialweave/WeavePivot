@@ -380,12 +380,34 @@ extension ApplicationController {
             return
         }
 
+        while let pendingClear = clipboardStore.popNextPendingBootstrapClear() {
+            do {
+                switch pendingClear {
+                case .all:
+                    try await persistentRepo.clearClipboardHistory()
+                case .filtered(let filter, _):
+                    _ = try await persistentRepo.removeClipboardHistory(matching: filter)
+                }
+            } catch {
+                clipboardStore.recordHistoryClearError(error)
+            }
+        }
+        guard !Task.isCancelled, storageBootstrapGeneration == generation else {
+            await persistentRepo.close()
+            return
+        }
+
         let oldDeskRepo = clipboardStore.deskRepository
+        let oldClipRepo = clipboardStore.repository
+        let clearGenAtAttach = clipboardStore.clipboardClearGeneration
         let wantsPersistentClipboard = !clipboardStore.targetMemoryOnly
             && currentUserSettings.clipboardPersistenceEnabled
             && allowsPersistentStorage
 
-        clipboardStore.attachPersistentDeskRepository(persistentRepo, useForClipboard: wantsPersistentClipboard)
+        let needsDetachedDragCleanup = clipboardStore.attachPersistentDeskRepository(
+            persistentRepo,
+            useForClipboard: wantsPersistentClipboard
+        )
         deskStore.swapRepositoryWithoutReload(persistentRepo)
         captureCoordinator.replaceRepository(persistentRepo)
         flowRunner.replaceRepository(persistentRepo)
@@ -394,38 +416,156 @@ extension ApplicationController {
         isStorageDegraded = false
         storageDegradedReason = nil
 
+        if needsDetachedDragCleanup {
+            try? await ClipboardDragProviderFactory.clearStagedFiles(
+                stagingDirectory: clipboardStore.dragStagingDirectory
+            )
+        }
+
         await clipboardStore.awaitInFlightWrites(on: oldDeskRepo)
         await deskStore.awaitInFlightWrites(on: oldDeskRepo)
+        if oldClipRepo !== oldDeskRepo {
+            await clipboardStore.awaitInFlightWrites(on: oldClipRepo)
+        }
         await captureCoordinator.awaitInFlightCompletedCaptures()
+        await oldDeskRepo.drainInFlightWrites()
+        if oldClipRepo !== oldDeskRepo && oldClipRepo !== persistentRepo {
+            await oldClipRepo.drainInFlightWrites()
+        }
 
-        if oldDeskRepo !== persistentRepo {
-            let scopesToMigrate: Set<RetentionScope>? = wantsPersistentClipboard
-                ? nil
-                : [.deskResident, .captureHistory]
-            let firstPass = (try? await oldDeskRepo.exportMigrationRecords(matchingScopes: scopesToMigrate)) ?? []
-            let migratedIDs = Set(firstPass.map(\.asset.id))
-            if !firstPass.isEmpty {
-                do {
-                    _ = try await persistentRepo.mergeMigrationRecords(firstPass)
-                } catch {
-                    let redacted = LogRedactor.redact(String(describing: error))
-                    Logger(subsystem: "com.willxue.pw.weavepivot", category: "Storage")
-                        .error("Early startup event merge failed: \(redacted, privacy: .public)")
+        while let pendingClear = clipboardStore.popNextPendingBootstrapClear() {
+            do {
+                switch pendingClear {
+                case .all:
+                    try await persistentRepo.clearClipboardHistory()
+                case .filtered(let filter, _):
+                    _ = try await persistentRepo.removeClipboardHistory(matching: filter)
                 }
-            }
-            let secondPass = ((try? await oldDeskRepo.exportMigrationRecords(matchingScopes: scopesToMigrate)) ?? [])
-                .filter { !migratedIDs.contains($0.asset.id) }
-            if !secondPass.isEmpty {
-                _ = try? await persistentRepo.mergeMigrationRecords(secondPass)
-            }
-            if oldDeskRepo !== clipboardStore.repository {
-                await oldDeskRepo.close()
+            } catch {
+                clipboardStore.recordHistoryClearError(error)
             }
         }
 
-        if wantsPersistentClipboard {
+        struct MigrationRecordVersion: Equatable {
+            let updatedAt: Date
+            let scopes: Set<RetentionScope>
+            let isPinned: Bool
+            let payloadLocation: PayloadStorageLocation
+            let plainText: String?
+            let customAlias: String?
+            let tags: [String]
+            let detectedQRPayloads: [String]
+            let boardIDs: [UUID]
+            let captureProjectJSON: String?
+
+            init(_ record: SQLiteAssetRepository.MigrationRecord) {
+                self.updatedAt = record.asset.updatedAt
+                self.scopes = record.asset.scopes
+                self.isPinned = record.asset.isPinned
+                self.payloadLocation = record.asset.payloadLocation
+                self.plainText = record.asset.plainText
+                self.customAlias = record.asset.customAlias
+                self.tags = record.asset.tags
+                self.detectedQRPayloads = record.asset.detectedQRPayloads
+                self.boardIDs = record.asset.boardIDs
+                self.captureProjectJSON = record.captureProjectJSON
+            }
+        }
+
+        func effectiveScopesToMigrate() -> Set<RetentionScope>? {
+            let clearedAfterAttach = clipboardStore.clipboardClearGeneration != clearGenAtAttach
+            return (wantsPersistentClipboard && !clearedAfterAttach)
+                ? nil
+                : [.deskResident, .captureHistory]
+        }
+
+        if oldDeskRepo !== persistentRepo {
+            var mergedVersions: [UUID: MigrationRecordVersion] = [:]
+            var hasUnresolvedMigrationFailure = false
+
+            do {
+                let firstPass = try await oldDeskRepo.exportMigrationRecords(
+                    matchingScopes: effectiveScopesToMigrate()
+                )
+                if !firstPass.isEmpty {
+                    _ = try await persistentRepo.mergeMigrationRecords(firstPass)
+                    for record in firstPass {
+                        mergedVersions[record.asset.id] = MigrationRecordVersion(record)
+                    }
+                }
+            } catch {
+                hasUnresolvedMigrationFailure = true
+                let redacted = LogRedactor.redact(String(describing: error))
+                Logger(subsystem: "com.willxue.pw.weavepivot", category: "Storage")
+                    .error("Early startup event merge failed (first pass): \(redacted, privacy: .public)")
+            }
+
+            await clipboardStore.awaitInFlightWrites(on: oldDeskRepo)
+            await deskStore.awaitInFlightWrites(on: oldDeskRepo)
+            await captureCoordinator.awaitInFlightCompletedCaptures()
+            await oldDeskRepo.drainInFlightWrites()
+
+            do {
+                let latestRecords = try await oldDeskRepo.exportMigrationRecords(
+                    matchingScopes: effectiveScopesToMigrate()
+                )
+                let secondPass = latestRecords.filter { record in
+                    mergedVersions[record.asset.id] != MigrationRecordVersion(record)
+                }
+                if !secondPass.isEmpty {
+                    let previouslyMergedIDs = Set(mergedVersions.keys)
+                    _ = try await persistentRepo.mergeMigrationRecords(
+                        secondPass,
+                        overrideMutableFieldsForIDs: previouslyMergedIDs
+                    )
+                    for record in secondPass {
+                        mergedVersions[record.asset.id] = MigrationRecordVersion(record)
+                    }
+                }
+                hasUnresolvedMigrationFailure = false
+            } catch {
+                hasUnresolvedMigrationFailure = true
+                let redacted = LogRedactor.redact(String(describing: error))
+                Logger(subsystem: "com.willxue.pw.weavepivot", category: "Storage")
+                    .error("Early startup event merge failed (second pass): \(redacted, privacy: .public)")
+            }
+
+            if oldDeskRepo !== clipboardStore.repository {
+                if hasUnresolvedMigrationFailure {
+                    unmergedBootstrapRepositories.append(oldDeskRepo)
+                } else {
+                    await oldDeskRepo.close()
+                }
+            }
+        }
+
+        if wantsPersistentClipboard && oldClipRepo !== oldDeskRepo && oldClipRepo !== persistentRepo {
+            var clipFailed = false
+            if clipboardStore.clipboardClearGeneration == clearGenAtAttach {
+                do {
+                    let clipRecords = try await oldClipRepo.exportMigrationRecords(matchingScopes: nil)
+                    if !clipRecords.isEmpty {
+                        _ = try await persistentRepo.mergeMigrationRecords(clipRecords)
+                    }
+                } catch {
+                    clipFailed = true
+                    let redacted = LogRedactor.redact(String(describing: error))
+                    Logger(subsystem: "com.willxue.pw.weavepivot", category: "Storage")
+                        .error("Early detached clipboard merge failed: \(redacted, privacy: .public)")
+                }
+            }
+            if oldClipRepo !== clipboardStore.repository {
+                if clipFailed {
+                    unmergedBootstrapRepositories.append(oldClipRepo)
+                } else {
+                    await oldClipRepo.close()
+                }
+            }
+        }
+
+        if !clipboardStore.isMemoryOnly && clipboardStore.repository === persistentRepo {
             let evicted = (try? await persistentRepo.enforceRetentionReturningRemoved(settings: currentUserSettings)) ?? []
-            if !evicted.isEmpty {
+            if !evicted.isEmpty && !clipboardStore.isMemoryOnly && clipboardStore.repository === persistentRepo {
                 await clipboardStore.purgeStagedAndThumbnails(for: evicted)
             }
         }
@@ -757,7 +897,12 @@ extension ApplicationController {
 
     /// Awaits asynchronous teardown (temp staging cleanup + plugin deactivation) before terminating the process.
     func cleanUpAsync() async {
+        let pendingRepos = unmergedBootstrapRepositories
+        unmergedBootstrapRepositories.removeAll()
         performSynchronousCleanup()
+        for repo in pendingRepos {
+            await repo.close()
+        }
         if let existing = asyncCleanupTask {
             await existing.value
             return
@@ -810,7 +955,12 @@ extension ApplicationController {
     func makeAsyncCleanupTask() -> Task<Void, Never> {
         let isAutomated = automated
         let registry = pluginRegistry
+        let strayRepos = unmergedBootstrapRepositories
+        unmergedBootstrapRepositories.removeAll()
         return Task {
+            for repo in strayRepos {
+                await repo.close()
+            }
             if !isAutomated {
                 try? await DeskDragProviderFactory.clearStagedFiles()
                 try? await ClipboardDragProviderFactory.clearStagedFiles()

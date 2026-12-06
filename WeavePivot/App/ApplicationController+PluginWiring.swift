@@ -683,10 +683,34 @@ extension ApplicationController {
             guard let self else { return }
             let centerPoint = CGPoint(x: region.globalPointsRect.midX, y: region.globalPointsRect.midY)
             Task { @MainActor in
-                var previewThumb = self.deskStore.thumbnails[asset.id] ?? self.clipboardStore.thumbnails[asset.id]
+                var activeRepo = self.deskStore.repository
+                var lookupAsset = try? await activeRepo.asset(id: asset.id)
+                if lookupAsset == nil {
+                    lookupAsset = try? await activeRepo.asset(contentFingerprint: asset.contentFingerprint)
+                }
+                var resolvedAsset = lookupAsset ?? asset
+                var previewThumb = self.deskStore.thumbnails[resolvedAsset.id]
+                    ?? self.clipboardStore.thumbnails[resolvedAsset.id]
+                    ?? self.deskStore.thumbnails[asset.id]
+                    ?? self.clipboardStore.thumbnails[asset.id]
+                var loadedData: Data? = nil
                 if previewThumb == nil,
-                   case .managedBlob(let blobID, let ext) = asset.payloadLocation,
-                   let data = try? await self.deskStore.repository.readManagedBlob(id: blobID, fileExtension: ext) {
+                   case .managedBlob(let blobID, let ext) = resolvedAsset.payloadLocation {
+                    loadedData = try? await activeRepo.readManagedBlob(id: blobID, fileExtension: ext)
+                }
+                if previewThumb == nil && loadedData == nil && self.storageBootstrapTask != nil {
+                    await self.waitUntilStorageReady()
+                    activeRepo = self.deskStore.repository
+                    var settledLookup = try? await activeRepo.asset(id: asset.id)
+                    if settledLookup == nil {
+                        settledLookup = try? await activeRepo.asset(contentFingerprint: asset.contentFingerprint)
+                    }
+                    resolvedAsset = settledLookup ?? asset
+                    if case .managedBlob(let blobID, let ext) = resolvedAsset.payloadLocation {
+                        loadedData = try? await activeRepo.readManagedBlob(id: blobID, fileExtension: ext)
+                    }
+                }
+                if previewThumb == nil, let data = loadedData {
                     if let cg = await Task.detached(priority: .userInitiated, operation: {
                         ThumbnailService.downsample(data: data, maxPixelSize: 320)
                     }).value {
@@ -696,29 +720,29 @@ extension ApplicationController {
                     }
                 }
                 if let previewThumb {
-                    self.deskStore.seedThumbnail(for: asset.id, image: previewThumb)
-                    if asset.scopes.contains(.clipboardHistory) {
-                        self.clipboardStore.seedThumbnail(for: asset.id, image: previewThumb)
+                    self.deskStore.seedThumbnail(for: resolvedAsset.id, image: previewThumb)
+                    if resolvedAsset.scopes.contains(.clipboardHistory) {
+                        self.clipboardStore.seedThumbnail(for: resolvedAsset.id, image: previewThumb)
                     }
                 }
                 self.islandHost.triggerDeliberateCollect(
-                    summary: asset.defaultDisplayTitle,
+                    summary: resolvedAsset.defaultDisplayTitle,
                     sourcePoint: centerPoint,
                     sourceScreenID: region.displayID,
-                    assetUUID: asset.id,
-                    kind: asset.kind,
+                    assetUUID: resolvedAsset.id,
+                    kind: resolvedAsset.kind,
                     thumbnail: previewThumb,
-                    isPinned: asset.isPinned
+                    isPinned: resolvedAsset.isPinned
                 )
                 self.islandHost.triggerGoldRimPulse()
                 self.weftHost.triggerBreeze()
                 await self.deskStore.reload()
-                if let previewThumb, self.deskStore.thumbnails[asset.id] == nil {
-                    self.deskStore.seedThumbnail(for: asset.id, image: previewThumb)
+                if let previewThumb, self.deskStore.thumbnails[resolvedAsset.id] == nil {
+                    self.deskStore.seedThumbnail(for: resolvedAsset.id, image: previewThumb)
                 }
                 if self.selectedHubTab == .captures,
-                   asset.contentFingerprint.hasPrefix("capture-png:") {
-                    self.requestedCaptureSelectionID = asset.id
+                   resolvedAsset.contentFingerprint.hasPrefix("capture-png:") {
+                    self.requestedCaptureSelectionID = resolvedAsset.id
                 }
                 self.syncIslandShelf()
                 self.syncWeftAssets()

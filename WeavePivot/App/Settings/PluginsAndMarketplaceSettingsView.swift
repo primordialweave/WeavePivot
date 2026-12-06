@@ -844,27 +844,6 @@ struct PluginsAndMarketplaceSettingsView: View {
     }
 
     private var effectiveSnapshots: [PluginSnapshot] {
-        if !controller.pluginSnapshots.isEmpty {
-            return controller.pluginSnapshots
-        }
-        let plugins: [any WeavePlugin] = [
-            controller.deskPlugin,
-            controller.clipboardPlugin,
-            controller.capturePlugin,
-            controller.flowPlugin,
-            controller.archiveConvertPlugin
-        ]
-        return plugins.map { plugin in
-            let enabled = controller.isPluginEnabled(plugin.manifest.id)
-            return PluginSnapshot(
-                manifest: plugin.manifest,
-                state: enabled ? .active : .disabled,
-                contributionPoints: [],
-                grantedCapabilities: enabled ? plugin.manifest.requiredCapabilities : [],
-                optionalGrantedCapabilities: enabled ? plugin.manifest.optionalCapabilities : [],
-                shortcutDescriptors: (plugin as? any ShortcutContributing)?.shortcutDescriptors ?? [],
-                settingsDescriptor: (plugin as? any SettingsContributing)?.settingsDescriptor
-            )
-        }
+        controller.effectivePluginSnapshots
     }
 }

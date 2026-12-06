@@ -174,6 +174,17 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
         windows.values.contains { $0 === window } && window.contentViewController != nil
     }
 
+    func awaitPendingOpens() async {
+        while let entry = opening.values.first {
+            _ = await entry.task.value
+        }
+    }
+
+    func activeWindow(for assetID: UUID, scope: RetentionScope, repository: SQLiteAssetRepository) -> NSWindow? {
+        let key = Key(repository: repository, scope: scope, assetID: assetID)
+        return windows[key]
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
               let key = windows.first(where: { $0.value === window })?.key else { return }

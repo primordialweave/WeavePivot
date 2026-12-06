@@ -175,6 +175,7 @@ final class ApplicationController: NSObject {
     @ObservationIgnored var mistDragCleanupTask: Task<Void, Never>?
     @ObservationIgnored var storageBootstrapGeneration: UInt64 = 0
     @ObservationIgnored var storageBootstrapTask: Task<Void, Never>?
+    @ObservationIgnored var unmergedBootstrapRepositories: [SQLiteAssetRepository] = []
     @ObservationIgnored var settingsApplyGeneration: UInt64 = 0
     @ObservationIgnored var settingsApplyTask: Task<Void, Never>?
     @ObservationIgnored var startupTask: Task<Void, Never>?
@@ -597,6 +598,12 @@ final class ApplicationController: NSObject {
         mistDragCleanupTask?.cancel()
         pluginEcosystemConfiguration?.cancel()
         pendingPluginNetworkAuthSyncTask?.cancel()
+        if let activeAppObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(activeAppObserver)
+        }
+        if let systemThemeObserver {
+            DistributedNotificationCenter.default().removeObserver(systemThemeObserver)
+        }
     }
 
     /// Deterministically awaits completion of any in-flight cold-start persistent SQLite open/migration

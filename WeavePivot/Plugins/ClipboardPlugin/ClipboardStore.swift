@@ -175,9 +175,17 @@ public final class ClipboardStore {
     @ObservationIgnored public let autoOCRImages: Bool
     @ObservationIgnored var stableDeskRepository: SQLiteAssetRepository?
     @ObservationIgnored var storageSwitchGeneration: UInt64 = 0
+    @ObservationIgnored var storageModeEpoch: UInt64 = 0
     @ObservationIgnored var targetMemoryOnly: Bool
     @ObservationIgnored var isAwaitingPersistentBootstrap: Bool = false
+    @ObservationIgnored var pendingBootstrapClipboardClears: [PendingBootstrapClipboardClear] = []
+    @ObservationIgnored var clipboardClearGeneration: UInt64 = 0
     @ObservationIgnored var activeStorageSwitchTask: Task<Void, Never>?
+
+    enum PendingBootstrapClipboardClear {
+        case all(clearedAt: Date)
+        case filtered(ClipboardHistoryRemoval, clearedAt: Date)
+    }
     @ObservationIgnored var storageOpenHooks: SQLiteAssetRepository.OpenHooks? = nil
     @ObservationIgnored var onStorageDegraded: (@MainActor (String) -> Void)?
     @ObservationIgnored var activeRepositoryWrites: [ObjectIdentifier: Int] = [:]
@@ -728,13 +736,22 @@ public final class ClipboardStore {
         guard !isClearingHistory else { return }
         let id = UUID()
         let generation = broker.captureGeneration
-        let repository = self.repository
+        let modeEpoch = storageModeEpoch
+        let expectedMemoryOnly = isMemoryOnly
+        let writeToken = beginRepositoryWrite(on: self.repository)
         passiveHarvests[id] = Task { [weak self] in
             guard let self else { return }
-            defer { self.passiveHarvests.removeValue(forKey: id) }
+            defer {
+                self.passiveHarvests.removeValue(forKey: id)
+                self.endRepositoryWrite(writeToken)
+            }
             for payload in payloads {
-                guard !Task.isCancelled, !self.isClearingHistory, self.broker.captureGeneration == generation,
-                      self.broker.allowsPassiveCapture, self.repository === repository,
+                guard !Task.isCancelled,
+                      !self.isClearingHistory,
+                      self.broker.captureGeneration == generation,
+                      self.broker.allowsPassiveCapture,
+                      self.storageModeEpoch == modeEpoch,
+                      self.isMemoryOnly == expectedMemoryOnly,
                       !isRecognizedText || !self.mistEnabled else { return }
                 await self.ingest(
                     payload: payload, sourceBundleID: sourceBundleID, evaluateAutomationRules: !isRecognizedText
@@ -850,17 +867,23 @@ public final class ClipboardStore {
                 searchText: asset.defaultSearchableText,
                 blobData: blobData
             )
+            let startModeEpoch = storageModeEpoch
             let finalAsset: WeaveAsset
             do {
                 let writeToken = beginRepositoryWrite(on: repository)
                 defer { endRepositoryWrite(writeToken) }
-                guard let saved = try await repository.publishManagedAssets([draft]).first,
-                      self.repository === repository else { return nil }
+                guard let saved = try await repository.publishManagedAssets([draft]).first else { return nil }
+                if self.repository !== repository {
+                    // Preserve result during same-mode bootstrap hot-swap so caller/queue knows write committed to `oldDeskRepo`.
+                    return self.storageModeEpoch == startModeEpoch ? saved : nil
+                }
                 let evicted = try await repository.enforceRetentionReturningRemoved(settings: settings, now: now)
                 if !evicted.isEmpty {
                     await purgeStagedAndThumbnails(for: evicted)
                 }
-                guard self.repository === repository else { return nil }
+                guard self.repository === repository else {
+                    return self.storageModeEpoch == startModeEpoch ? saved : nil
+                }
                 if pasteQueue.isActive {
                     pasteQueue.recordCapturedIfActive(saved.id)
                     publishQueueState()

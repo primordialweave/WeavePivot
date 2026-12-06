@@ -950,6 +950,9 @@ public final class DeskStore: CaptureDeskBacking {
     /// Removes screenshots from Recent Captures and Weave Desk, preserving any clipboard history and external user files.
     public func removeCaptures(ids: Set<UUID>) async {
         guard !ids.isEmpty else { return }
+        let targetRepo = repository
+        let writeToken = beginRepositoryWrite(on: targetRepo)
+        defer { endRepositoryWrite(writeToken) }
         var removedBlobIDs: Set<UUID> = []
         var deletedAssets: [WeaveAsset] = []
         var stagedIDs = ids
@@ -966,8 +969,8 @@ public final class DeskStore: CaptureDeskBacking {
             }
         }
         do {
-            deletedAssets.append(contentsOf: try await repository.remove(ids: ids, from: .captureHistory))
-            deletedAssets.append(contentsOf: try await repository.remove(ids: ids, from: .deskResident))
+            deletedAssets.append(contentsOf: try await targetRepo.remove(ids: ids, from: .captureHistory))
+            deletedAssets.append(contentsOf: try await targetRepo.remove(ids: ids, from: .deskResident))
             removedBlobIDs.formUnion(deletedAssets.compactMap { $0.payloadLocation.ownedBlobID })
             stagedIDs.formUnion(removedBlobIDs)
         } catch {

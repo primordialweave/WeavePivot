@@ -45,7 +45,12 @@ extension CaptureCoordinator {
                 sourceAppName: appName
             )
             guard !payload.isEmpty else { return }
-            if let updated = try? await repo.updateImageOCRText(id: assetID, ocrText: payload),
+            let activeRepo = await MainActor.run { [weak self] in self?.repository ?? repo }
+            var indexed = try? await activeRepo.updateImageOCRText(id: assetID, ocrText: payload)
+            if indexed == nil && activeRepo !== repo {
+                indexed = try? await repo.updateImageOCRText(id: assetID, ocrText: payload)
+            }
+            if let updated = indexed,
                !Task.isCancelled {
                 await MainActor.run { [weak self] in
                     guard let self, self.isAvailable, self.lifecycleGeneration == generation else { return }

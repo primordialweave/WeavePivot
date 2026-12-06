@@ -145,10 +145,18 @@ def lex_swift_code(source: str) -> tuple[list[str], list[str], list[str]]:
 
 
 def _strip_generic_params_and_where(header: str) -> str:
-    """Strip balanced <...> generic parameter lists and trailing `where ...` clauses."""
+    """Strip balanced <...> generic parameter lists (skipping `->` arrows) and trailing `where ...` clauses."""
     out: list[str] = []
     angle_depth = 0
-    for ch in header:
+    i = 0
+    n = len(header)
+    while i < n:
+        ch = header[i]
+        if ch == "-" and i + 1 < n and header[i + 1] == ">":
+            if angle_depth == 0:
+                out.append("->")
+            i += 2
+            continue
         if ch == "<":
             angle_depth += 1
         elif ch == ">":
@@ -156,6 +164,7 @@ def _strip_generic_params_and_where(header: str) -> str:
                 angle_depth -= 1
         elif angle_depth == 0:
             out.append(ch)
+        i += 1
     cleaned = "".join(out)
     cleaned = re.sub(r"\bwhere\b.*$", "", cleaned, flags=re.S)
     return cleaned
@@ -166,8 +175,9 @@ def _header_conforms_to_view(header: str) -> bool:
     if ":" not in cleaned:
         return False
     _, inheritance = cleaned.split(":", 1)
+    attr_prefix_rx = re.compile(r"^(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)+")
     for part in inheritance.split(","):
-        token = part.strip()
+        token = attr_prefix_rx.sub("", part.strip()).strip()
         if token in {"View", "SwiftUI.View"}:
             return True
     return False
@@ -216,6 +226,7 @@ def check_non_view_focus_state(
     pending_hdr: list[str] | None = None
     pending_kind = ""
     pending_name = ""
+    focus_rx = re.compile(r"@FocusState\b")
 
     for idx, line in enumerate(call_lines, 1):
         if pending_hdr is None:
@@ -227,38 +238,43 @@ def check_non_view_focus_state(
         else:
             pending_hdr.append(line)
 
-        if re.search(r"@FocusState\b", line):
-            enclosing = type_stack[-1] if type_stack else None
-            enclosing_is_view = bool(enclosing and (enclosing[3] or enclosing[2] in view_extensions))
-            if not enclosing_is_view:
-                snippet = raw_lines[idx - 1].strip() if idx - 1 < len(raw_lines) else line.strip()
-                owner_desc = f"{enclosing[1]} {enclosing[2]}" if enclosing else "top-level/unknown scope"
-                violations.append(
-                    Violation(
-                        "BKD-09",
-                        rel_path,
-                        idx,
-                        snippet,
-                        f"@FocusState is only valid inside a View struct (found in {owner_desc}); extract an inner `struct ...: View`.",
-                    )
-                )
-
-        # Process braces on this line
-        pos = 0
-        for ch in line:
+        events: list[tuple[int, str]] = []
+        for pos, ch in enumerate(line):
             if ch == "{":
+                events.append((pos, "open"))
+            elif ch == "}":
+                events.append((pos, "close"))
+        for fm in focus_rx.finditer(line):
+            events.append((fm.start(), "focus"))
+        events.sort(key=lambda item: item[0])
+
+        for pos, ev_kind in events:
+            if ev_kind == "open":
                 depth += 1
                 if pending_hdr is not None:
-                    hdr_joined = "\n".join(pending_hdr)
-                    hdr_before_brace = hdr_joined[: hdr_joined.find("{")]
+                    hdr_before_brace = "\n".join(pending_hdr[:-1] + [line[:pos]])
                     is_view = _header_conforms_to_view(hdr_before_brace) or (pending_name in view_extensions)
                     type_stack.append((depth, pending_kind, pending_name, is_view))
                     pending_hdr = None
-            elif ch == "}":
+            elif ev_kind == "close":
                 while type_stack and type_stack[-1][0] == depth:
                     type_stack.pop()
                 depth = max(0, depth - 1)
-            pos += 1
+            elif ev_kind == "focus":
+                enclosing = type_stack[-1] if type_stack else None
+                enclosing_is_view = bool(enclosing and (enclosing[3] or enclosing[2] in view_extensions))
+                if not enclosing_is_view:
+                    snippet = raw_lines[idx - 1].strip() if idx - 1 < len(raw_lines) else line.strip()
+                    owner_desc = f"{enclosing[1]} {enclosing[2]}" if enclosing else "top-level/unknown scope"
+                    violations.append(
+                        Violation(
+                            "BKD-09",
+                            rel_path,
+                            idx,
+                            snippet,
+                            f"@FocusState is only valid inside a View struct (found in {owner_desc}); extract an inner `struct ...: View`.",
+                        )
+                    )
 
     return violations
 
@@ -287,7 +303,12 @@ def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violatio
     smapp_rx = re.compile(r"\bSMAppService\b")
     raw_print_rx = re.compile(r"(?<!\w)(?:print|debugPrint|NSLog)\s*\(")
     bare_nsapp_rx = re.compile(r"\bNSApp\s*!?\s*\.")
-    crlf_contains_rx = re.compile(r'\.contains\s*\(\s*(?:"(?:\\r|\\n)"|Character\s*\(\s*"(?:\\r|\\n)"\s*\))\s*\)')
+    crlf_lit = r'(?:"(?:\\r|\\n)"|Character\s*\(\s*"(?:\\r|\\n)"\s*\))'
+    crlf_contains_direct_rx = re.compile(rf"\.contains\s*\(\s*{crlf_lit}\s*\)", re.S)
+    crlf_contains_where_rx = re.compile(
+        rf"\.contains\s*(?:\(\s*where\s*:\s*\{{[^{{}}]{{0,240}}?(?:(?:==|!=)\s*{crlf_lit}|{crlf_lit}\s*(?:==|!=))[^{{}}]{{0,240}}?\}}\s*\)|\{{\s*[^{{}}]{{0,240}}?(?:(?:==|!=)\s*{crlf_lit}|{crlf_lit}\s*(?:==|!=))[^{{}}]{{0,240}}?\}})",
+        re.S,
+    )
     async_canvas_rx = re.compile(r"rendersAsynchronously\s*:\s*true")
     timeline_rx = re.compile(r"\bTimelineView\s*\(")
     timer_rx = re.compile(r"\bTimer\.(?:scheduledTimer|publish)\b")
@@ -295,27 +316,65 @@ def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violatio
     raw_anim_rx = re.compile(
         r"(?:withAnimation|\.animation)\s*\(\s*\.(?:spring|easeIn|easeOut|easeInOut|linear|bouncy|smooth|snappy)"
     )
-    hardcoded_zh_text_rx = re.compile(r'\bText\s*\(\s*"([^"]*[一-鿿][^"]*)"\s*\)')
+    hardcoded_zh_text_rx = re.compile(r'\bText\s*\(\s*"([^"]*[\u4e00-\u9fff][^"]*)"\s*\)')
 
-    for idx, call_code in enumerate(call_lines, 1):
-        code = code_lines[idx - 1] if idx - 1 < len(code_lines) else call_code
-        snippet = raw_lines[idx - 1].strip() if idx - 1 < len(raw_lines) else code.strip()
+    code_text = "\n".join(code_lines)
+    call_text = "\n".join(call_lines)
 
-        # BKD-11: Check .contains("\r") / .contains("\n") on code (comments stripped) verified against call_code so strings don't false-positive
-        if code.strip():
-            for cm in crlf_contains_rx.finditer(code):
+    # BKD-10: Whole-file scan on call_text so multiline `NSApp\n.` cannot slip through
+    for nm in bare_nsapp_rx.finditer(call_text):
+        line_no = call_text.count("\n", 0, nm.start()) + 1
+        snippet = raw_lines[line_no - 1].strip() if line_no - 1 < len(raw_lines) else nm.group(0).strip()
+        violations.append(
+            Violation(
+                "BKD-10",
+                rel_path,
+                line_no,
+                snippet,
+                "Bare NSApp. / NSApp!. forbidden in production Swift code; use optional chaining NSApp?.",
+            )
+        )
+
+    # BKD-11: Whole-file scan for multiline `.contains("\n")` / `.contains(where:)` / `.contains { ... }`
+    # while exempting `.utf8` / `.unicodeScalars` receivers and local scalar-view aliases.
+    def _is_scalar_or_utf8_receiver(prefix: str) -> bool:
+        if re.search(r"\.(?:unicodeScalars|utf8)\s*$", prefix):
+            return True
+        ident_m = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*$", prefix)
+        if not ident_m:
+            return False
+        ident = re.escape(ident_m.group(1))
+        decl_matches = list(re.finditer(rf"\b(?:let|var)\s+{ident}\b([^\n;]*)", prefix))
+        if not decl_matches:
+            return False
+        last_decl_rhs = decl_matches[-1].group(1)
+        return bool(re.search(r"\.(?:unicodeScalars|utf8)\b", last_decl_rhs))
+
+    if code_text.strip():
+        seen_bkd11_offsets: set[int] = set()
+        for rx in (crlf_contains_direct_rx, crlf_contains_where_rx):
+            for cm in rx.finditer(code_text):
                 pos = cm.start()
-                if pos < len(call_code) and call_code[pos] == ".":
-                    if not re.search(r"\.(?:unicodeScalars|utf8)\s*$", call_code[:pos]):
+                if pos in seen_bkd11_offsets:
+                    continue
+                if pos < len(call_text) and call_text[pos] == ".":
+                    if not _is_scalar_or_utf8_receiver(call_text[:pos]):
+                        seen_bkd11_offsets.add(pos)
+                        line_no = code_text.count("\n", 0, pos) + 1
+                        snippet = raw_lines[line_no - 1].strip() if line_no - 1 < len(raw_lines) else cm.group(0).strip()
                         violations.append(
                             Violation(
                                 "BKD-11",
                                 rel_path,
-                                idx,
+                                line_no,
                                 snippet,
                                 'Swift String.contains("\\r")/("\\n") fails on CRLF (\\r\\n); scan .utf8 or .unicodeScalars instead.',
                             )
                         )
+
+    for idx, call_code in enumerate(call_lines, 1):
+        code = code_lines[idx - 1] if idx - 1 < len(code_lines) else call_code
+        snippet = raw_lines[idx - 1].strip() if idx - 1 < len(raw_lines) else code.strip()
 
         if not call_code.strip() and not code.strip():
             continue
@@ -337,9 +396,6 @@ def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violatio
 
         if rel_path not in BKD07_PRINT_ALLOWLIST and raw_print_rx.search(call_code):
             violations.append(Violation("BKD-07", rel_path, idx, snippet, "Use os.Logger + LogRedactor.redact(...) instead of print/debugPrint/NSLog."))
-
-        if bare_nsapp_rx.search(call_code):
-            violations.append(Violation("BKD-10", rel_path, idx, snippet, "Bare NSApp. / NSApp!. forbidden in production Swift code; use optional chaining NSApp?."))
 
         if async_canvas_rx.search(call_code):
             violations.append(Violation("MOT-01", rel_path, idx, snippet, "Canvas(rendersAsynchronously: true) causes SwiftUI DisplayList heap corruption."))
@@ -514,29 +570,31 @@ def check_resource_deinit_coverage(root: pathlib.Path) -> list[Violation]:
     dispatch_src_rx = re.compile(
         r"\bDispatchSource(?:FileSystemObject|Read|Write|Timer|Signal|Process|MemoryPressure|MachSend|MachReceive|UserDataAdd|UserDataOr|UserDataReplace|Protocol)?\b"
     )
+    fd_ident = r"(?:fd|fileDescriptor|[A-Za-z_][A-Za-z0-9_]*(?:FD|Fd|FileDescriptor))"
     fd_prop_rx = re.compile(
         r"^\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*"
         r"(?:(?:public|internal|package|open|private|fileprivate|nonisolated)\s+)*"
-        r"(?:let|var)\s+(fd|[A-Za-z_][A-Za-z0-9_]*(?:FD|Fd|FileDescriptor))\s*:\s*"
-        r"(?:Int32|CInt|FileDescriptor)\??\s*(?:=[^=]|$)"
+        rf"(?:let|var)\s+{fd_ident}\s*"
+        r"(?::\s*(?:Int32|CInt|FileDescriptor)\??\s*(?:=[^=]|$)|=\s*(?:Darwin\.)?(?:open|openat|kqueue|socket|pipe)\s*\()"
     )
     fd_assign_rx = re.compile(
-        r"^\s*(?:self\.)?(fd|[A-Za-z_][A-Za-z0-9_]*(?:FD|Fd|FileDescriptor))\s*=\s*(?:Darwin\.)?(?:open|openat|kqueue|socket|pipe)\s*\("
+        rf"^\s*(?:self\.)?{fd_ident}\s*=\s*(?:Darwin\.)?(?:open|openat|kqueue|socket|pipe)\s*\("
     )
+    file_scoped_rx = re.compile(r"\b(?:private|fileprivate)\b")
 
     violations: list[Violation] = []
-    # Map qualified primary name -> metadata (and simple name -> list of qualified names for extension matching)
+    # Map primary key (`rel::qn` for private/fileprivate types, `qn` otherwise) -> metadata
     primaries: dict[str, dict[str, object]] = {}
-    simple_to_quals: dict[str, list[str]] = {}
+    simple_to_keys: dict[str, list[str]] = {}
     ext_uses: list[tuple[str, str, int, str, str]] = []
 
     for p in sorted(weave_dir.rglob("*.swift")):
         rel = p.relative_to(root).as_posix()
         raw_lines, _, call_lines = lex_swift_code(p.read_text(encoding="utf-8"))
         depth = 0
-        # Stack items: [entry_depth, kind, qual_name, simple_name, start_line, has_deinit, resources]
+        # Stack items: [entry_depth, kind, qual_name, simple_name, start_line, has_deinit, resources, is_file_scoped]
         stack: list[list[object]] = []
-        pending_hdr: tuple[str, str, str, int] | None = None
+        pending_hdr: tuple[str, str, str, int, bool] | None = None
 
         for idx, line in enumerate(call_lines, 1):
             snippet = raw_lines[idx - 1].strip() if idx - 1 < len(raw_lines) else line.strip()
@@ -545,12 +603,16 @@ def check_resource_deinit_coverage(root: pathlib.Path) -> list[Violation]:
                 if m:
                     kind, raw_name = m.group(1), m.group(2)
                     simple = raw_name.split(".")[-1]
+                    header_prefix = line[: m.start(1)]
+                    own_file_scoped = bool(file_scoped_rx.search(header_prefix))
+                    outer_file_scoped = any(bool(s[7]) for s in stack if s[1] != "extension")
+                    is_file_scoped = (kind != "extension") and (own_file_scoped or outer_file_scoped)
                     if kind == "extension":
                         qual = raw_name
                     else:
                         outer = [str(s[3]) for s in stack if s[1] != "extension"]
                         qual = ".".join(outer + [simple])
-                    pending_hdr = (kind, qual, simple, idx)
+                    pending_hdr = (kind, qual, simple, idx, is_file_scoped)
 
             if stack:
                 top = stack[-1]
@@ -595,8 +657,8 @@ def check_resource_deinit_coverage(root: pathlib.Path) -> list[Violation]:
                 if ch == "{":
                     depth += 1
                     if pending_hdr is not None:
-                        kind, qual, simple, sl = pending_hdr
-                        stack.append([depth, kind, qual, simple, sl, False, []])
+                        kind, qual, simple, sl, is_fs = pending_hdr
+                        stack.append([depth, kind, qual, simple, sl, False, [], is_fs])
                         pending_hdr = None
                 elif ch == "}":
                     while stack and int(stack[-1][0]) == depth:
@@ -604,14 +666,18 @@ def check_resource_deinit_coverage(root: pathlib.Path) -> list[Violation]:
                         if popped[1] in {"class", "actor"}:
                             qn = str(popped[2])
                             sn = str(popped[3])
+                            is_fs = bool(popped[7])
+                            key = f"{rel}::{qn}" if is_fs else qn
                             info = primaries.setdefault(
-                                qn,
+                                key,
                                 {
                                     "kind": popped[1],
+                                    "display_name": qn,
                                     "file": rel,
                                     "line": popped[4],
                                     "has_deinit": False,
                                     "resources": [],
+                                    "is_file_scoped": is_fs,
                                 },
                             )
                             if popped[5]:
@@ -619,29 +685,41 @@ def check_resource_deinit_coverage(root: pathlib.Path) -> list[Violation]:
                             info_res = info["resources"]
                             assert isinstance(info_res, list)
                             info_res.extend(popped[6])  # type: ignore[arg-type]
-                            simple_to_quals.setdefault(sn, [])
-                            if qn not in simple_to_quals[sn]:
-                                simple_to_quals[sn].append(qn)
+                            simple_to_keys.setdefault(sn, [])
+                            if key not in simple_to_keys[sn]:
+                                simple_to_keys[sn].append(key)
                     depth = max(0, depth - 1)
 
     for target_name, rel, idx, rkind, snippet in ext_uses:
-        matched_quals: list[str] = []
-        if target_name in primaries:
-            matched_quals = [target_name]
+        matched_keys: list[str] = []
+        same_file_key = f"{rel}::{target_name}"
+        if same_file_key in primaries:
+            matched_keys = [same_file_key]
+        elif target_name in primaries:
+            matched_keys = [target_name]
         else:
             simple = target_name.split(".")[-1]
-            candidates = simple_to_quals.get(simple, [])
-            if len(candidates) == 1:
-                matched_quals = candidates
-            elif candidates:
-                same_dir = [q for q in candidates if pathlib.Path(str(primaries[q]["file"])).parent == pathlib.Path(rel).parent]
-                matched_quals = same_dir or [candidates[0]]
-        for qn in matched_quals:
-            info_res = primaries[qn]["resources"]
+            candidates = simple_to_keys.get(simple, [])
+            same_file = [k for k in candidates if primaries[k]["file"] == rel]
+            if same_file:
+                matched_keys = same_file
+            else:
+                non_file_scoped = [k for k in candidates if not bool(primaries[k]["is_file_scoped"])]
+                if len(non_file_scoped) == 1:
+                    matched_keys = non_file_scoped
+                elif non_file_scoped:
+                    same_dir = [
+                        k
+                        for k in non_file_scoped
+                        if pathlib.Path(str(primaries[k]["file"])).parent == pathlib.Path(rel).parent
+                    ]
+                    matched_keys = same_dir or [non_file_scoped[0]]
+        for key in matched_keys:
+            info_res = primaries[key]["resources"]
             assert isinstance(info_res, list)
             info_res.append((rel, idx, rkind, snippet))
 
-    for qn, info in sorted(primaries.items()):
+    for _, info in sorted(primaries.items()):
         resources = info["resources"]
         assert isinstance(resources, list)
         if resources and not info["has_deinit"]:
@@ -652,7 +730,7 @@ def check_resource_deinit_coverage(root: pathlib.Path) -> list[Violation]:
                     str(first_rel),
                     int(first_line),
                     str(first_snippet),
-                    f"{info['kind']} '{qn}' ({info['file']}:{info['line']}) holds {first_kind} without deinit / isolated deinit in its primary body.",
+                    f"{info['kind']} '{info['display_name']}' ({info['file']}:{info['line']}) holds {first_kind} without deinit / isolated deinit in its primary body.",
                 )
             )
 
@@ -668,12 +746,12 @@ def check_test_source(rel_path: str, source: str) -> list[Violation]:
     win_init_rx = re.compile(
         r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*(?:NSWindow|NSPanel)\??\s*)?=\s*(NSWindow|NSPanel)\s*\("
     )
-    released_false_rx = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\.isReleasedWhenClosed\s*=\s*false\b")
-    win_close_rx = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\.close\s*\(\s*\)")
+    released_false_rx = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\??\.isReleasedWhenClosed\s*=\s*false\b")
+    win_close_rx = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\??\.close\s*\(\s*\)")
     defer_open_rx = re.compile(r"\bdefer\s*\{")
 
-    # Scope stack entries: {"vars": {name: {"kind": str, "safe": bool, "deferred_closes": [(line, snippet)]}}, "is_defer": bool}
-    scopes: list[dict[str, object]] = [{"vars": {}, "is_defer": False}]
+    # Scope stack entries: {"vars": {name: {"kind": str, "safe": bool}}, "is_defer": bool, "deferred_closes": [(entry, name, line, snippet)]}
+    scopes: list[dict[str, object]] = [{"vars": {}, "is_defer": False, "deferred_closes": []}]
 
     def find_var(name: str) -> dict[str, object] | None:
         for sc in reversed(scopes):
@@ -684,21 +762,20 @@ def check_test_source(rel_path: str, source: str) -> list[Violation]:
         return None
 
     def flush_scope(sc: dict[str, object]) -> None:
-        vars_map = sc["vars"]
-        assert isinstance(vars_map, dict)
-        for var_name, entry in vars_map.items():
+        dcloses = sc["deferred_closes"]
+        assert isinstance(dcloses, list)
+        for entry, var_name, close_line, close_snip in dcloses:
             assert isinstance(entry, dict)
             if not entry["safe"]:
-                for close_line, close_snip in entry["deferred_closes"]:  # type: ignore[attr-defined]
-                    violations.append(
-                        Violation(
-                            "TST-02",
-                            rel_path,
-                            int(close_line),
-                            str(close_snip),
-                            f"Calling {var_name}.close() on raw {entry['kind']} without isReleasedWhenClosed = false triggers ARC double-free crash.",
-                        )
+                violations.append(
+                    Violation(
+                        "TST-02",
+                        rel_path,
+                        int(close_line),
+                        str(close_snip),
+                        f"Calling {var_name}.close() on raw {entry['kind']} without isReleasedWhenClosed = false triggers ARC double-free crash.",
                     )
+                )
 
     for idx, call_code in enumerate(call_lines, 1):
         if not call_code.strip():
@@ -712,7 +789,7 @@ def check_test_source(rel_path: str, source: str) -> list[Violation]:
             var_name, cls_name = im.group(1), im.group(2)
             vars_map = scopes[-1]["vars"]
             assert isinstance(vars_map, dict)
-            vars_map[var_name] = {"kind": cls_name, "safe": False, "deferred_closes": []}
+            vars_map[var_name] = {"kind": cls_name, "safe": False}
 
         for rm in released_false_rx.finditer(call_code):
             entry = find_var(rm.group(1))
@@ -720,7 +797,8 @@ def check_test_source(rel_path: str, source: str) -> list[Violation]:
                 entry["safe"] = True
 
         # Process braces and .close() calls in left-to-right lexical order on this line
-        # so single-line `defer { window.close() }` accurately sees `is_defer = True`.
+        # so single-line `defer { window.close() }` accurately sees `is_defer = True`,
+        # and inner `if cond { defer { w.close() } }` flushes when the `if` scope exits.
         defer_brace_positions = {m.end() - 1 for m in defer_open_rx.finditer(call_code)}
         events: list[tuple[int, str, str]] = []
         for pos, ch in enumerate(call_code):
@@ -734,20 +812,21 @@ def check_test_source(rel_path: str, source: str) -> list[Violation]:
 
         for _, ev_kind, payload in events:
             if ev_kind == "defer_open":
-                scopes.append({"vars": {}, "is_defer": True})
+                scopes.append({"vars": {}, "is_defer": True, "deferred_closes": []})
             elif ev_kind == "open":
-                scopes.append({"vars": {}, "is_defer": False})
+                scopes.append({"vars": {}, "is_defer": False, "deferred_closes": []})
             elif ev_kind == "close_brace":
                 if len(scopes) > 1:
                     flush_scope(scopes.pop())
             elif ev_kind == "win_close":
                 entry = find_var(payload)
                 if entry is not None:
-                    in_defer = any(bool(sc["is_defer"]) for sc in scopes)
-                    if in_defer:
-                        dcloses = entry["deferred_closes"]
+                    first_defer_idx = next((i for i, sc in enumerate(scopes) if bool(sc["is_defer"])), None)
+                    if first_defer_idx is not None:
+                        parent_sc = scopes[max(0, first_defer_idx - 1)]
+                        dcloses = parent_sc["deferred_closes"]
                         assert isinstance(dcloses, list)
-                        dcloses.append((idx, snippet))
+                        dcloses.append((entry, payload, idx, snippet))
                     elif not entry["safe"]:
                         violations.append(
                             Violation(
@@ -1365,6 +1444,18 @@ def run_self_test() -> int:
             "final class BadDispatch {\n    var src: DispatchSourceFileSystemObject? = nil\n}\n",
             encoding="utf-8",
         )
+        (tmp_root / "WeavePivot/WeaveServices/PrivateHelperA.swift").write_text(
+            "private final class Helper {\n    isolated deinit {}\n}\n",
+            encoding="utf-8",
+        )
+        (tmp_root / "WeavePivot/WeaveServices/PrivateHelperB.swift").write_text(
+            "private final class Helper {\n    private var fileDescriptor: Int32 = -1\n}\n",
+            encoding="utf-8",
+        )
+        (tmp_root / "WeavePivot/WeaveServices/InferredFD.swift").write_text(
+            "final class InferredFD {\n    private var dirFD = open(\"/tmp/x\", O_RDONLY)\n}\n",
+            encoding="utf-8",
+        )
         (tmp_root / "WeavePivot/WeaveServices/GoodResourceOwners.swift").write_text(
             """
             @MainActor final class GoodMonitor {
@@ -1469,6 +1560,9 @@ def run_self_test() -> int:
             or "WeavePivot/WeaveServices/BadExtOwner+Monitors.swift" not in bkd12_paths
             or "WeavePivot/WeaveServices/BadExtDeinit.swift" not in bkd12_paths
             or "WeavePivot/WeaveServices/BadDispatch.swift" not in bkd12_paths
+            or "WeavePivot/WeaveServices/PrivateHelperB.swift" not in bkd12_paths
+            or "WeavePivot/WeaveServices/InferredFD.swift" not in bkd12_paths
+            or "WeavePivot/WeaveServices/PrivateHelperA.swift" in bkd12_paths
             or "WeavePivot/WeaveServices/GoodResourceOwners.swift" in bkd12_paths
         ):
             print(f"SELF-TEST FAILED: BKD-12 resource deinit check inaccurate: {bkd12_hits}", file=sys.stderr)
@@ -1503,6 +1597,9 @@ def run_self_test() -> int:
         let okAppCls = NSApplication.shared
         let okLF = doc.utf8.contains(0x0A)
         let okScalar = doc.unicodeScalars.contains("\\n")
+        let scalars = doc.unicodeScalars
+        let okVarScalar = scalars.contains("\\n")
+        struct SameLineView: @MainActor View { @FocusState var isFocused: Bool; var body: some View { EmptyView() } }
         struct NestedFocusStyle: ToggleStyle {
             func makeBody(configuration: Configuration) -> some View { Body() }
             struct Body: View {
@@ -1528,12 +1625,22 @@ def run_self_test() -> int:
         print("leak")
         _ = NSApp.windows
         _ = NSApp!.keyWindow
+        _ = NSApp
+            .keyWindow
         _ = "a\\r\\nb".contains("\\r")
-        _ = "a\\r\\nb".contains("\\n")
+        _ = "a\\r\\nb".contains(
+            "\\n"
+        )
+        _ = "a\\r\\nb".contains(where: { $0 == "\\n" })
         struct BadFocusStyle<T: View>: ButtonStyle where T: View {
             @FocusState private var badFocus: Bool
             func makeBody(configuration: Configuration) -> some View { EmptyView() }
         }
+        struct BadArrowStyle<F: () -> Int, G: View>: ButtonStyle {
+            @FocusState private var arrowFocus: Bool
+            func makeBody(configuration: Configuration) -> some View { EmptyView() }
+        }
+        struct BadSameLineStyle: ButtonStyle { @FocusState var sameLineBad: Bool }
         Canvas(rendersAsynchronously: true) { _, _ in }
         TimelineView(.animation) { _ in EmptyView() }
         let _ = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in }
@@ -1543,6 +1650,13 @@ def run_self_test() -> int:
         """,
     )
     hits.extend(bad_app_hits)
+    if (
+        len([v for v in bad_app_hits if v.rule == "BKD-09"]) != 3
+        or len([v for v in bad_app_hits if v.rule == "BKD-10"]) != 3
+        or len([v for v in bad_app_hits if v.rule == "BKD-11"]) != 3
+    ):
+        print(f"SELF-TEST FAILED: expected 3 BKD-09, 3 BKD-10, 3 BKD-11 hits, got {bad_app_hits}", file=sys.stderr)
+        return 1
 
     # Verify BKD-06 hint accurately references ADR-028 (blindspot 5)
     bkd06_hits = [v for v in bad_app_hits if v.rule == "BKD-06"]
@@ -1550,7 +1664,7 @@ def run_self_test() -> int:
         print(f"SELF-TEST FAILED: BKD-06 hint must cite ADR-028: {bkd06_hits}", file=sys.stderr)
         return 1
 
-    # Verify TST-02 across >60 lines for both NSWindow and NSPanel, plus safe positive case
+    # Verify TST-02 across >60 lines, inner if-defer premature close, optional chaining `w?.close()`, plus safe positive cases
     filler = "\n".join(f"    let line{k} = {k}" for k in range(65))
     test_hits = check_test_source(
         "Tests/Unit/BadTests.swift",
@@ -1562,6 +1676,13 @@ def run_self_test() -> int:
             w.close()
             let p = NSPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
             defer {{ p.close() }}
+            let innerW = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+            if true {{
+                defer {{ innerW.close() }}
+            }}
+            innerW.isReleasedWhenClosed = false
+            let optW: NSWindow? = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+            optW?.close()
         }}
         func testGoodLongSpan() {{
             let safeWin = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
@@ -1571,12 +1692,15 @@ def run_self_test() -> int:
             let safePanel = NSPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
             safePanel.isReleasedWhenClosed = false
             defer {{ safePanel.close() }}
+            let safeOpt: NSPanel? = NSPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+            safeOpt?.isReleasedWhenClosed = false
+            defer {{ safeOpt?.close() }}
         }}
         """,
     )
     tst02_hits = [v for v in test_hits if v.rule == "TST-02"]
-    if len(tst02_hits) != 2:
-        print(f"SELF-TEST FAILED: expected 2 TST-02 hits (long-span NSWindow + deferred NSPanel), got {tst02_hits}", file=sys.stderr)
+    if len(tst02_hits) != 4:
+        print(f"SELF-TEST FAILED: expected 4 TST-02 hits (long-span NSWindow + deferred NSPanel + inner if-defer + optional close), got {tst02_hits}", file=sys.stderr)
         return 1
     hits.extend(test_hits)
 

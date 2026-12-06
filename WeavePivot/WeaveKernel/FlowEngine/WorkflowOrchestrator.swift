@@ -1531,7 +1531,6 @@ public final class WorkflowOrchestrator {
         )
         activeRun = runRecord
 
-        let repo = repository
         let ocr = ocrService
         let converter = imageConverter
         let zipper = zipService
@@ -1562,6 +1561,7 @@ public final class WorkflowOrchestrator {
                 let inBytes = inputItems.reduce(Int64(0)) { $0 + Int64($1.byteCount) }
 
                 do {
+                    let currentRepo = await MainActor.run { self.repository }
                     let result = try await Self.executeStepWithTimeout(
                         step: step,
                         items: inputItems,
@@ -1569,7 +1569,7 @@ public final class WorkflowOrchestrator {
                         itemErrorPolicy: itemErrorPolicy,
                         pluginStepsSnapshot: pluginStepsSnapshot,
                         tempManager: tempManager,
-                        repository: repo,
+                        repository: currentRepo,
                         ocrService: ocr,
                         imageConverter: converter,
                         zipService: zipper,
@@ -1630,7 +1630,8 @@ public final class WorkflowOrchestrator {
                     publishedExportURLs.append(contentsOf: urls)
                 }
                 if !finalItems.isEmpty {
-                    let finalAssets = try await Self.commitItemsToDesk(finalItems, repository: repo)
+                    let currentRepo = await MainActor.run { self.repository }
+                    let finalAssets = try await Self.commitItemsToDesk(finalItems, repository: currentRepo)
                     await MainActor.run {
                         accumulator.committedAssets.append(contentsOf: finalAssets)
                     }

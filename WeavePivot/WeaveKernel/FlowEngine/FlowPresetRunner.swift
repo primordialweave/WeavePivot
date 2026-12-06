@@ -353,7 +353,8 @@ public final class FlowPresetRunner {
                 createdAt: now,
                 updatedAt: now
             )
-            let stored = try await repo.upsert(asset, title: asset.defaultDisplayTitle, searchText: cleaned)
+            let writeRepo = await MainActor.run { self.repository }
+            let stored = try await writeRepo.upsert(asset, title: asset.defaultDisplayTitle, searchText: cleaned)
             await MainActor.run {
                 createdAsset = stored
                 producedText = cleaned
@@ -424,7 +425,8 @@ public final class FlowPresetRunner {
                     updatedAt: now
                 )
                 let title = "\(converted.pixelWidth) × \(converted.pixelHeight) \(converted.format.displayName)"
-                let stored = try await repo.publishManagedAssets([
+                let writeRepo = await MainActor.run { self.repository }
+                let stored = try await writeRepo.publishManagedAssets([
                     .init(asset: outAsset, title: title, searchText: "\(converted.suggestedFilename) \(title)", blobData: converted.data)
                 ])
                 localAssets.append(contentsOf: stored)
@@ -502,7 +504,8 @@ public final class FlowPresetRunner {
                 createdAt: now,
                 updatedAt: now
             )
-            let stored = try await repo.publishManagedAssets([
+            let writeRepo = await MainActor.run { self.repository }
+            let stored = try await writeRepo.publishManagedAssets([
                 .init(asset: zipAsset, title: title, searchText: "\(title) zip archive bundle", blobData: zipData)
             ])
             await MainActor.run {

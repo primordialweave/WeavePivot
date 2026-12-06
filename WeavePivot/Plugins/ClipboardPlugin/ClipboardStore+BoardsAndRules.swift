@@ -29,6 +29,10 @@ extension ClipboardStore {
     public func promoteBatchToDesk(_ ids: Set<UUID>) async {
         guard !ids.isEmpty else { return }
         let source = repository
+        let writeToken = beginRepositoryWrite(on: source)
+        defer { endRepositoryWrite(writeToken) }
+        let deskWriteToken = beginRepositoryWrite(on: deskRepository)
+        defer { endRepositoryWrite(deskWriteToken) }
         var savedCount = 0
         for id in ids {
             do {
@@ -44,6 +48,8 @@ extension ClipboardStore {
     public func removeBatch(_ ids: Set<UUID>) async {
         guard !ids.isEmpty else { return }
         let sourceRepo = repository
+        let writeToken = beginRepositoryWrite(on: sourceRepo)
+        defer { endRepositoryWrite(writeToken) }
         var snapshots: [DeletedAssetSnapshot] = []
         var snapshotBlobBytes: Int64 = 0
         if !mistEnabled {
@@ -233,10 +239,13 @@ extension ClipboardStore {
         from sourceURL: URL,
         password: String
     ) async throws -> ClipboardBackupImportReport {
+        let targetRepo = repository
+        let writeToken = beginRepositoryWrite(on: targetRepo)
+        defer { endRepositoryWrite(writeToken) }
         let report = try await ClipboardBackupService.importBackup(
             from: sourceURL,
             password: password,
-            into: repository,
+            into: targetRepo,
             existingPinboards: settings.clipboardPinboards,
             sensitiveFilter: broker.sensitiveFilter
         )

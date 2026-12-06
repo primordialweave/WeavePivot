@@ -251,8 +251,18 @@ extension ClipboardStore {
         isClearingHistory = true
         historyClearFailed = false
         defer { isClearingHistory = false }
+        let writeToken = beginRepositoryWrite(on: source)
+        defer { endRepositoryWrite(writeToken) }
 
         if source === repository {
+            clipboardClearGeneration &+= 1
+            if isAwaitingPersistentBootstrap && !isMemoryOnly {
+                if filter == .all {
+                    pendingBootstrapClipboardClears = [.all(clearedAt: Date())]
+                } else {
+                    pendingBootstrapClipboardClears.append(.filtered(filter, clearedAt: Date()))
+                }
+            }
             for harvest in passiveHarvests.values { harvest.cancel() }
             invalidateScreenshotCapture()
             broker.suppressCurrent()
@@ -293,6 +303,12 @@ extension ClipboardStore {
         defer { isClearingHistory = false }
         let history = repository
         let desk = deskRepository
+        let writeToken = beginRepositoryWrite(on: history)
+        defer { endRepositoryWrite(writeToken) }
+        clipboardClearGeneration &+= 1
+        if isAwaitingPersistentBootstrap && !isMemoryOnly {
+            pendingBootstrapClipboardClears = [.all(clearedAt: Date())]
+        }
         historyClearFailed = false
         for harvest in passiveHarvests.values { harvest.cancel() }
         cancelOCR(in: history, matchingIDs: nil)
@@ -331,6 +347,11 @@ extension ClipboardStore {
         }
         broker.suppressCurrent()
         await reload()
+    }
+
+    func popNextPendingBootstrapClear() -> PendingBootstrapClipboardClear? {
+        guard !pendingBootstrapClipboardClears.isEmpty else { return nil }
+        return pendingBootstrapClipboardClears.removeFirst()
     }
 
     func recordHistoryClearError(_ error: any Error) {
@@ -564,35 +585,65 @@ extension ClipboardStore {
         ephemeralBurnTask != nil
     }
 
-    func attachPersistentDeskRepository(_ persistentRepo: SQLiteAssetRepository, useForClipboard: Bool) {
+    @discardableResult
+    func attachPersistentDeskRepository(_ persistentRepo: SQLiteAssetRepository, useForClipboard: Bool) -> Bool {
+        let previousDeskRepo = stableDeskRepository
+        let previousClipRepo = repository
         stableDeskRepository = persistentRepo
         isAwaitingPersistentBootstrap = false
         if useForClipboard {
+            if previousClipRepo !== persistentRepo {
+                clearUndoStacks()
+            }
             repository = persistentRepo
             isMemoryOnly = false
             targetMemoryOnly = false
             settings.clipboardPersistenceEnabled = true
+            return false
         } else {
-            if repository === persistentRepo {
+            let shouldDetach = previousClipRepo === persistentRepo || previousClipRepo === previousDeskRepo
+            if shouldDetach {
+                storageModeEpoch &+= 1
+                for harvest in passiveHarvests.values { harvest.cancel() }
+                invalidateScreenshotCapture()
+                broker.suppressCurrent()
+                pendingOCRQueue.removeAll { !$0.scopes.contains(.deskResident) && !$0.scopes.contains(.captureHistory) }
+                let prevID = ObjectIdentifier(previousClipRepo)
+                for (key, flight) in inFlightOCRTasks where key.repositoryID == prevID {
+                    flight.task.cancel()
+                }
+                quickLookController.cleanUpStagedFiles()
                 let maxBytes = max(1, Int(UserSettings.defaultManagedBlobSoftLimitBytes))
                 repository = SQLiteAssetRepository.makeMemoryFallback(
                     blobStore: ManagedBlobStore(memoryOnlyWithMaxPayloadBytes: maxBytes)
                 )
+                clearVolatileClipboardState()
+                ClipboardDragProviderFactory.invalidateStaging(for: dragStagingDirectory)
             }
             isMemoryOnly = true
             targetMemoryOnly = true
             settings.clipboardPersistenceEnabled = false
+            return shouldDetach
         }
+    }
+
+    func prepareForPersistentBootstrapRecovery(wantsPersistentClipboard: Bool) {
+        cancelPendingStorageSwitches()
+        isAwaitingPersistentBootstrap = true
+        targetMemoryOnly = !wantsPersistentClipboard
     }
 
     func degradeToMemoryOnly(reason: String) {
         let redacted = LogRedactor.redact(reason)
         isAwaitingPersistentBootstrap = false
+        pendingBootstrapClipboardClears.removeAll()
         isMemoryOnly = true
         targetMemoryOnly = true
         settings.clipboardPersistenceEnabled = false
         lastErrorSummary = redacted
         if repository.mode != .memoryOnly {
+            storageModeEpoch &+= 1
+            for harvest in passiveHarvests.values { harvest.cancel() }
             let maxBytes = max(1, Int(UserSettings.defaultManagedBlobSoftLimitBytes))
             repository = SQLiteAssetRepository.makeMemoryFallback(
                 blobStore: ManagedBlobStore(memoryOnlyWithMaxPayloadBytes: maxBytes)
@@ -643,6 +694,14 @@ extension ClipboardStore {
             settings.clipboardPersistenceEnabled = true
             if let stableDeskRepository, repository !== stableDeskRepository {
                 let previous = repository
+                storageModeEpoch &+= 1
+                for harvest in passiveHarvests.values { harvest.cancel() }
+                invalidateScreenshotCapture()
+                broker.suppressCurrent()
+                pendingOCRQueue.removeAll { !$0.scopes.contains(.deskResident) && !$0.scopes.contains(.captureHistory) }
+                for (key, flight) in inFlightOCRTasks where key.repositoryID == ObjectIdentifier(previous) {
+                    flight.task.cancel()
+                }
                 repository = stableDeskRepository
                 clearVolatileClipboardState()
                 onRepositoryChanged?(stableDeskRepository)
@@ -683,6 +742,8 @@ extension ClipboardStore {
             }
 
             let oldRepo = repository
+            storageModeEpoch &+= 1
+            for harvest in passiveHarvests.values { harvest.cancel() }
             invalidateScreenshotCapture()
             broker.suppressCurrent()
             pendingOCRQueue.removeAll { !$0.scopes.contains(.deskResident) && !$0.scopes.contains(.captureHistory) }

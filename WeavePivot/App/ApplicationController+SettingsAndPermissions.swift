@@ -411,6 +411,10 @@ extension ApplicationController {
         if !allowsPersistentStorage {
             clipboardEffective.clipboardPersistenceEnabled = false
         }
+        if clipboardEffective.clipboardPersistenceEnabled && isStorageDegraded && storageBootstrapTask == nil {
+            clipboardStore.prepareForPersistentBootstrapRecovery(wantsPersistentClipboard: true)
+            startAsyncStorageBootstrapIfNeeded()
+        }
         settingsApplyGeneration &+= 1
         let generation = settingsApplyGeneration
         settingsApplyTask?.cancel()
