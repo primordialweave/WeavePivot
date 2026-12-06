@@ -3340,3 +3340,24 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
   - Commit 5 落地后在干净 `HEAD` 上执行 `a4607dc..HEAD` 5 笔 `git archive` 逐笔独立编译验证及全套 5 项最终验收门禁（含非增量 `bash scripts/verify-all.sh --full --smoke-trials 1`、`587/587` XCTest、`74/74` 冒烟），完整原始命令、退出码与耗时对比见阶段 3 终版整合交付报告。
 - **Not Run 声明**：本阶段未执行 Developer ID 产线正式签名、Apple Notarization 公证、`spctl` 在线验签、系统级开启增加对比度 / 降低透明度 / 减少动态效果 / VoiceOver 的真机视觉交互走查、物理多屏/刘海真机手工压测、跨第三方应用粘贴/拖拽、`macOS 26.0` 基线系统及 Intel `x86_64` 物理机运行。
 - **回滚**：在仓库根目录执行 `git reset --soft d076600` 仅撤回 Commit 5 收口提交；执行 `git reset --soft a4607dc` 即可一次性无损撤回阶段 3 全部 5 笔本地未推送提交并回到阶段 2 终版基线 `a4607dc`（`c07186e..a4607dc`、外部用户文件与 `/tmp/weavepivot-pre-m1-backup/` 零触碰）。
+
+---
+
+### 2026-12-07 · 阶段 3 返修（诊断零隐私确定性摘要、LogRedactor 全绕过封堵与 6 项 P2 收口）
+
+- **2 笔追加提交拓扑与历史保护（`e8420e7..HEAD`，未 `git push`，严禁重写 `ca9c50f..e8420e7` 前序 19 笔旧提交）**：
+  1. **Commit 1（`63cc77d`，10 个文件）**：清零全部 2 项 P1 隐私阻断（`[S3-P1-1]`、`[S3-P1-2]`）及 6 项 P2 收口（`[S3-P2-1..6]`）；保持 40 条门禁 0 违规、`TD-06` 6 模块链接边界完整及 `WeaveJSCWorker` 0 SwiftPM 依赖。
+  2. **Commit 2（本提交，3 个文件）**：在 `Tests/Unit/Stage3BoundaryDiagnosticsTests.swift` 新增 3 项对抗回归单测（`testBoundaryDiagnosticsProducesZeroPrivacyDeterministicSummaryForUntrustedLocalizedErrors`、`testLogRedactorClosesAllFourAdversarialBypassClassesAndPreservesSafeText`、`testThumbnailVideoFrameExtractionExitsImmediatelyOnCancellation`），在 `Tests/Unit/Stage3StateAndDefaultsTests.swift` 补齐删 JSON 防回魂校验与 `testLegacyMigrationFailurePreservesDefaultsAndRecordsSettingsDiagnostics`（含 4 项迁移/损坏 `.settings` 诊断与写失败保键断言），并更新本交接台账。
+- **2 项 P1 + 6 项 P2 清零摘要**：
+  - **`[S3-P1-1]`**：`WeaveBoundaryDiagnostics.sanitizeErrorSummary` 彻底废弃对任意 `error.localizedDescription` 执行正则黑名单清洗的脆弱模式，改为确定性零隐私结构化摘要（`JSCWorkerProcessError`、`PluginCatalogError`、`JSCPluginRuntimeError`、`POSIXAtomicFileStoreError`、`ManagedBlobStoreError`、`DecodingError`、`EncodingError`、`CancellationError` 走严格静态无载荷白名单标签；其余错误输出 `"\(safeErrorDomain(nsError.domain))#\(nsError.code)"`，并在 `record` 中同步以 `safeErrorDomain` 过滤 `event.errorDomain` 防止域名字段携带路径或非 ASCII 载荷）。
+  - **`[S3-P1-2]`**：升级 `LogRedactor.redactUnbounded` 与 `redactBoundarySummary` 彻底封堵 4 类对抗绕过：① 换行折叠前先匹配完整及截断 PEM 私钥块；② 支持含空格 POSIX / `~/` / `/Volumes/` / `file://` 与多段及相对路径（保护 `2026/12/07`、`read/write`、`587/587` 等正例）；③ 覆盖 Unicode/CJK 裸文件名与路径及 `sk_(?:live|test)_` 等下划线密钥变体；④ 新增 O(N) 嵌套/非平衡弯双引号扫描器并放行单引号内部所有格撇号（保护 `couldn’t` / `don't` / 纯数字）；同步消除 `ApplicationController.swift:822` `privacy: .public` 明文备份路径日志，改为零路径状态告警。
+  - **`[S3-P2-1..6]`**：① 修正 `docs/architecture/05-module-boundaries.md:18` 措辞笔误为「严禁直接读写 `UserDefaults.standard` 或绕过 `SettingsStore` / ...」；② `WeavePivot.xcodeproj/project.pbxproj` Release 配置显式写入 `ENABLE_TESTABILITY = NO;`；③ `scripts/build-local-app.sh` 补齐 `-swift-version 6` 构建日志校验与 `verify-app.py` / `package-release.sh` 三脚本对齐；④ 收口 `ApplicationController.swift:262, 740`、`ArchiveConvertStore.swift:393`、`SettingsStore.swift:533, 650, 653, 679` 共 7 处偏好/懒迁移 `try?` 至 `WeaveBoundaryDiagnostics.run(domain: .settings, ...)`；⑤ `SettingsStore` 与 `PluginSettingsStore` 仅在 `.persistent` 模式原子写盘成功后清除 `legacyDefaults` 旧 key（写盘失败保留旧 key 并在后续 `SettingsStore.save` 成功时补清）；⑥ `ThumbnailService.extractFirstVideoFrame` 遇到 `CancellationError` 或 `Task.isCancelled` 立即返回 `nil` 不再遍历后续帧时刻。
+- **本轮关键安全踩坑沉淀**：
+  1. **诊断摘要严禁靠黑名单正则清洗任意 `localizedDescription`**：真实 `LocalizedError` 可携带任意自由文本、中文文件名、含空格路径或无引号用户载荷，正则黑名单必然存在漏网通道；架构层必须采用零隐私确定性标识符与严格静态无载荷白名单（并用 `safeErrorDomain` 阻断通过 `NSError.domain` 注入路径的极端场景）。
+  2. **PEM 整块与截断块脱敏必须在换行折叠为空格前执行**：若先将 `\r`/`\n` 折叠为空格再仅匹配 `BEGIN`/`END` 边界行，多行 Base64 私钥主体及缺失 `END` 尾行的截断 PEM 会原样泄漏。
+  3. **路径与裸文件名正则的字符类、大小写与量词陷阱**：① 在含 `\p{Lu}` 的正则上设置 `.caseInsensitive` 会使 `\p{Lu}` 同时匹配小写字母，导致英文句子小写词被误吞，仅应对扩展名与 `file://` 使用内联 `(?i:...)`；② 构造 `pathToken` 等子模式必须显式外包 `(?:...)`，否则后接 `?` 会与末尾 `+` 组合成惰性 `+?` 截断路径；③ 弯双引号嵌套/非平衡场景需用 O(N) 深度与前瞻扫描器替代单纯 `“[^”]+”`，避免内嵌 `”` 处提前闭合泄漏尾部文件名。
+  4. **懒迁移清键必须以 `.persistent` 原子写盘成功为前提**：未清旧 key 会在 JSON 被清理后触发偏好回魂，而未校验写盘成功即清旧 key 则会在磁盘只读/符号链接受阻时静默丢失用户旧设置。
+- **当前代码基线与单测规模**：
+  - 全仓单元测试：`Tests/Unit/` 共 **36** 套件 **591** 项 `func test*(` 用例（较阶段 3 `e8420e7` 的 `587` 项新增 4 项对抗与回归测试）；静态门禁维持 **40** 条全栈规则 0 违规。Commit 2 落地后在干净 `HEAD` 上逐条复跑的全部 5 项验收门禁（40 条门禁 + `--self-test`、`plutil` + `git diff --check`、`swift build` Debug/Release、`bash scripts/verify-all.sh --full --smoke-trials 1`、逐笔 `git archive` 隔离编译与图标 SSOT 检查）完整实测结果见返修交付报告。
+- **Not Run 声明**：本返修未执行 Developer ID 产线正式签名、Apple Notarization 公证、`spctl` 在线验签、系统级开启增加对比度 / 降低透明度 / 减少动态效果 / VoiceOver 的真机视觉交互走查、物理多屏/刘海真机手工压测、跨第三方应用粘贴/拖拽、`macOS 26.0` 基线系统及 Intel `x86_64` 物理机运行。
+- **回滚**：在仓库根目录执行 `git reset --soft e8420e7` 即可无损撤回本轮阶段 3 返修的 2 笔本地未推送提交并回到 `e8420e7`（`c07186e..e8420e7` 前序 19 笔历史、外部用户文件与 `/tmp/weavepivot-pre-m1-backup/` 零触碰）。

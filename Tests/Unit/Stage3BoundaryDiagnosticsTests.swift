@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreMedia
 import Foundation
 import os
 import SQLite3
@@ -455,5 +456,226 @@ final class Stage3BoundaryDiagnosticsTests: XCTestCase {
 
         XCTAssertTrue(cancelledCollector.snapshot().isEmpty)
         XCTAssertEqual(activeCollector.snapshot().count, 24)
+    }
+
+    // MARK: - 6. Stage 3 Rework Adversarial Privacy & Video Cancellation Regressions
+
+    func testBoundaryDiagnosticsProducesZeroPrivacyDeterministicSummaryForUntrustedLocalizedErrors() {
+        let collector = DiagnosticCollector()
+        let token = WeaveBoundaryDiagnostics.addObserver { collector.append($0) }
+        defer { token.cancel() }
+
+        let userSecretHome = "/" + "Users" + "/alice/Library/Application Support/WeavePivot/Plugins/SecretPlugin/worker"
+        let workerErr = JSCWorkerProcessError.workerError(
+            "TypeError: invalid JSON near user secret clipboard payload PIN 884210"
+        )
+        let workerEvent = WeaveBoundaryDiagnostics.record(workerErr, domain: .jsc, operation: "test.workerError")
+        XCTAssertEqual(workerEvent?.redactedSummary, "JSCWorkerProcessError.workerError")
+        for leaked in ["TypeError", "invalid JSON", "user secret", "clipboard", "payload", "884210"] {
+            XCTAssertFalse(workerEvent?.redactedSummary.contains(leaked) ?? true)
+        }
+
+        let execErr = JSCWorkerProcessError.executableUnavailable(userSecretHome)
+        let execEvent = WeaveBoundaryDiagnostics.record(execErr, domain: .jsc, operation: "test.execUnavailable")
+        XCTAssertEqual(execEvent?.redactedSummary, "JSCWorkerProcessError.executableUnavailable")
+        for leaked in ["alice", "Application Support", "WeavePivot", "SecretPlugin", "worker"] {
+            XCTAssertFalse(execEvent?.redactedSummary.contains(leaked) ?? true)
+        }
+
+        let cjkBundleErr = PluginCatalogError.unreadableBundle("工资条合同.pdf")
+        let cjkBundleEvent = WeaveBoundaryDiagnostics.record(cjkBundleErr, domain: .plugin, operation: "test.unreadablePdf")
+        XCTAssertEqual(cjkBundleEvent?.redactedSummary, "PluginCatalogError.unreadableBundle")
+        XCTAssertFalse(cjkBundleEvent?.redactedSummary.contains("工资条合同.pdf") ?? true)
+        XCTAssertFalse(cjkBundleEvent?.redactedSummary.contains("工资条") ?? true)
+
+        let cjkPluginErr = PluginCatalogError.unreadableBundle("我的机密插件.weaveplugin")
+        let cjkPluginEvent = WeaveBoundaryDiagnostics.record(cjkPluginErr, domain: .plugin, operation: "test.unreadablePlugin")
+        XCTAssertEqual(cjkPluginEvent?.redactedSummary, "PluginCatalogError.unreadableBundle")
+        XCTAssertFalse(cjkPluginEvent?.redactedSummary.contains("我的机密插件.weaveplugin") ?? true)
+
+        let cjkSymlinkErr = PluginCatalogError.symlinkRejected("Contents/私密目录/工资条")
+        let cjkSymlinkEvent = WeaveBoundaryDiagnostics.record(cjkSymlinkErr, domain: .plugin, operation: "test.symlinkRel")
+        XCTAssertEqual(cjkSymlinkEvent?.redactedSummary, "PluginCatalogError.symlinkRejected")
+        for leaked in ["Contents", "私密目录", "工资条"] {
+            XCTAssertFalse(cjkSymlinkEvent?.redactedSummary.contains(leaked) ?? true)
+        }
+
+        let arbitraryLocalizedErr = NSError(
+            domain: "com.example.untrusted",
+            code: 9001,
+            userInfo: [NSLocalizedDescriptionKey: "My secret bank PIN is 884210 and salary is 500000"]
+        )
+        let arbitraryEvent = WeaveBoundaryDiagnostics.record(arbitraryLocalizedErr, domain: .xpc, operation: "test.unquotedBody")
+        XCTAssertEqual(arbitraryEvent?.redactedSummary, "com.example.untrusted#9001")
+        for leaked in ["secret", "bank", "PIN", "884210", "salary", "500000"] {
+            XCTAssertFalse(arbitraryEvent?.redactedSummary.contains(leaked) ?? true)
+        }
+
+        let pathInDomainErr = NSError(
+            domain: "/" + "Users" + "/alice/secret",
+            code: 7,
+            userInfo: [NSLocalizedDescriptionKey: "Raw payload"]
+        )
+        let domainEvent = WeaveBoundaryDiagnostics.record(pathInDomainErr, domain: .settings, operation: "test.pathInDomain")
+        XCTAssertEqual(domainEvent?.errorDomain, "opaque")
+        XCTAssertEqual(domainEvent?.redactedSummary, "opaque#7")
+        XCTAssertFalse(domainEvent?.errorDomain.contains("alice") ?? true)
+        XCTAssertFalse(domainEvent?.redactedSummary.contains("secret") ?? true)
+
+        XCTAssertEqual(collector.snapshot().count, 7)
+    }
+
+    func testLogRedactorClosesAllFourAdversarialBypassClassesAndPreservesSafeText() {
+        let base64BodyA = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQ"
+        let base64BodyB = "ABCD1234EFGH5678IJKL9012MNOP3456QRST7890=="
+        let pemBegin = "-----BEGIN " + "PRIVATE KEY-----"
+        let pemRsaBegin = "-----BEGIN RSA " + "PRIVATE KEY-----"
+        let pemEnd = "-----END " + "PRIVATE KEY-----"
+
+        let fullPem = "Bad key: " + pemBegin + "\n" + base64BodyA + "\n" + base64BodyB + "\n" + pemEnd
+        let truncMultilinePem = "Bad key: " + pemRsaBegin + "\n" + base64BodyA + "\n" + base64BodyB + "\nfailed to parse"
+        let truncInlinePem = "Bad key: " + pemBegin + " " + base64BodyA + " failed to parse"
+
+        for pemInput in [fullPem, truncMultilinePem, truncInlinePem] {
+            for output in [LogRedactor.redactUnbounded(pemInput), LogRedactor.redactBoundarySummary(pemInput)] {
+                XCTAssertTrue(output.contains("<REDACTED_KEY>"), "Missing PEM token in: \(output)")
+                XCTAssertFalse(output.contains(base64BodyA), "Leaked PEM Base64 body A in: \(output)")
+                XCTAssertFalse(output.contains(base64BodyB), "Leaked PEM Base64 body B in: \(output)")
+                XCTAssertFalse(output.contains("PRIVATE KEY"), "Leaked PEM header in: \(output)")
+            }
+        }
+
+        let spacedCases: [(String, [String])] = [
+            (
+                "Failed to open " + "/" + "Users" + "/alice/Library/Application Support/WeavePivot/Preferences/backup.json",
+                ["alice", "Application Support", "WeavePivot", "Preferences", "backup.json"]
+            ),
+            (
+                "Missing ~/My Documents/Q4 财务.pdf",
+                ["My Documents", "Q4 财务.pdf", "财务"]
+            ),
+            (
+                "Key at /Volumes/Secret Drive/key.pem",
+                ["Secret Drive", "key.pem"]
+            ),
+            (
+                "Failed to open " + "/" + "Users" + "/alice smith/My Docs/Secret Bank Statement.pdf",
+                ["alice", "smith", "My Docs", "Secret Bank Statement.pdf"]
+            ),
+            (
+                "Failed to open " + "/" + "Users" + "/alice/Library/Application Support",
+                ["alice", "Application Support"]
+            ),
+            (
+                "Open failed: file:///" + "Users" + "/alice smith/My Docs/secret.pdf",
+                ["alice", "smith", "My Docs", "secret.pdf"]
+            ),
+            (
+                "Open failed: file:///Volumes/Secret Drive/Q4 财务.pdf",
+                ["Secret Drive", "Q4 财务.pdf", "财务"]
+            ),
+        ]
+
+        for (input, forbidden) in spacedCases {
+            for output in [LogRedactor.redactUnbounded(input), LogRedactor.redactBoundarySummary(input)] {
+                for fragment in forbidden {
+                    XCTAssertFalse(output.contains(fragment), "Leaked '\(fragment)' in: \(output)")
+                }
+            }
+        }
+
+        let cjkAndRelativeCases: [(String, [String])] = [
+            ("Cannot decode 工资条合同.pdf or 机密报价.docx", ["工资条合同.pdf", "机密报价.docx", "工资条", "机密报价"]),
+            ("Missing /文档/财务机密/工资条.pdf", ["文档", "财务机密", "工资条.pdf"]),
+            ("Bundle could not be read for digest computation: 我的机密插件.weaveplugin", ["我的机密插件.weaveplugin", "机密插件"]),
+            ("Symlink rejected during bundle digest computation: Contents/私密目录/工资条", ["Contents", "私密目录", "工资条"]),
+            ("Bundle could not be read: Secrets/Finance/quarterly_plan", ["Secrets", "Finance", "quarterly_plan"]),
+            ("Support/WeavePivot/Preferences/backup.json", ["Support", "WeavePivot", "Preferences", "backup.json"]),
+        ]
+
+        for (input, forbidden) in cjkAndRelativeCases {
+            for output in [LogRedactor.redactUnbounded(input), LogRedactor.redactBoundarySummary(input)] {
+                for fragment in forbidden {
+                    XCTAssertFalse(output.contains(fragment), "Leaked '\(fragment)' in: \(output)")
+                }
+            }
+        }
+
+        let tokenSamples = [
+            "sk_live_" + "51ABC1234567890xyz",
+            "sk_test_" + "99XYZ000111222",
+            "pk_live_" + "EXAMPLE123456",
+            "rk_live_" + "EXAMPLE987654",
+        ]
+        for tokenSample in tokenSamples {
+            let input = "Leaked \(tokenSample) in request"
+            for output in [LogRedactor.redactUnbounded(input), LogRedactor.redactBoundarySummary(input)] {
+                XCTAssertTrue(output.contains(LogRedactor.redactedSecretToken), "Expected secret redaction in: \(output)")
+                XCTAssertFalse(output.contains(tokenSample), "Leaked secret token in: \(output)")
+            }
+        }
+
+        let nestedCurly = "The file ““机密”合同.pdf” couldn’t be opened."
+        let unbalancedCurly = "The file “机密”合同.pdf” couldn’t be opened."
+        for input in [nestedCurly, unbalancedCurly] {
+            for output in [LogRedactor.redactUnbounded(input), LogRedactor.redactBoundarySummary(input)] {
+                XCTAssertTrue(output.contains("couldn’t"), "Expected contraction preservation in: \(output)")
+                XCTAssertFalse(output.contains("机密"), "Leaked nested curly payload in: \(output)")
+                XCTAssertFalse(output.contains("合同.pdf"), "Leaked trailing filename in: \(output)")
+            }
+        }
+
+        let possessiveAscii = "Failed at 'Alice's secret.pdf'"
+        let possessiveCurly = "Failed at ‘Alice’s secret.pdf’"
+        for input in [possessiveAscii, possessiveCurly] {
+            for output in [LogRedactor.redactUnbounded(input), LogRedactor.redactBoundarySummary(input)] {
+                XCTAssertFalse(output.contains("Alice"), "Leaked possessive prefix in: \(output)")
+                XCTAssertFalse(output.contains("secret.pdf"), "Leaked possessive filename in: \(output)")
+            }
+        }
+
+        let safeInputs = [
+            "The operation couldn’t complete because you don't have permission.",
+            "Timeout after 30 seconds (HTTP 504, retry 3/5) on 2026/12/07 read/write 587/587",
+            "12345678",
+        ]
+        for safe in safeInputs {
+            XCTAssertEqual(LogRedactor.redactUnbounded(safe), safe)
+            XCTAssertEqual(LogRedactor.redactBoundarySummary(safe), safe)
+        }
+    }
+
+    nonisolated func testThumbnailVideoFrameExtractionExitsImmediatelyOnCancellation() async {
+        let collector = DiagnosticCollector()
+        let token = WeaveBoundaryDiagnostics.addObserver { collector.append($0) }
+        defer { token.cancel() }
+
+        let times = [
+            CMTime(seconds: 1.0, preferredTimescale: 600),
+            CMTime(seconds: 0.5, preferredTimescale: 600),
+            CMTime.zero,
+        ]
+
+        let cancelCalls = OSAllocatedUnfairLock(initialState: 0)
+        let cancelledResult = await ThumbnailService.extractFirstVideoFrame(candidateTimes: times) { _ in
+            cancelCalls.withLock { $0 += 1 }
+            throw CancellationError()
+        }
+        XCTAssertNil(cancelledResult)
+        XCTAssertEqual(cancelCalls.withLock { $0 }, 1)
+        XCTAssertTrue(collector.snapshot().isEmpty)
+
+        let failureCalls = OSAllocatedUnfairLock(initialState: 0)
+        let failedResult = await ThumbnailService.extractFirstVideoFrame(candidateTimes: times) { _ in
+            failureCalls.withLock { $0 += 1 }
+            throw NSError(domain: "Stage3BoundaryDiagnosticsTests", code: 99)
+        }
+        XCTAssertNil(failedResult)
+        XCTAssertEqual(failureCalls.withLock { $0 }, 3)
+
+        let events = collector.snapshot().filter { $0.domain == .thumbnail }
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?.operation, "video.generateFrame")
+        XCTAssertEqual(events.first?.redactedSummary, "Stage3BoundaryDiagnosticsTests#99")
     }
 }

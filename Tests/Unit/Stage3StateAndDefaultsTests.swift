@@ -25,6 +25,21 @@ final class Stage3StateAndDefaultsTests: XCTestCase {
         }
     }
 
+    private final class DiagnosticEventBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var events: [WeaveBoundaryDiagnosticEvent] = []
+
+        func append(_ event: WeaveBoundaryDiagnosticEvent) {
+            lock.withLock {
+                events.append(event)
+            }
+        }
+
+        func snapshot() -> [WeaveBoundaryDiagnosticEvent] {
+            lock.withLock { events }
+        }
+    }
+
     private func makeDummySnapshot(id: String = "com.example.mock") -> PluginSnapshot {
         let manifest = PluginManifest(
             id: id,
@@ -209,6 +224,10 @@ final class Stage3StateAndDefaultsTests: XCTestCase {
         let settingsURL = tempDir.appendingPathComponent("settings.json")
         let initialStore = SettingsStore(mode: .persistent(fileURL: settingsURL), legacyDefaults: suite)
         XCTAssertTrue(initialStore.current.developerModeEnabled)
+        XCTAssertNil(
+            suite.object(forKey: SettingsStore.legacyDeveloperModeDefaultsKey),
+            "Successful persistent migration must clear legacy UserDefaults key"
+        )
 
         let controller = ApplicationController(
             automated: true,
@@ -224,17 +243,32 @@ final class Stage3StateAndDefaultsTests: XCTestCase {
         XCTAssertFalse(controller.runtimeState.developerModeEnabled)
         await controller.cleanUpAsync()
 
-        // Reload while legacy suite STILL holds `true`: explicit JSON `false` must win
-        let reloadedStore = SettingsStore(mode: .persistent(fileURL: settingsURL), legacyDefaults: suite)
+        // Reload while an independent legacy suite STILL holds `true`: explicit JSON `false` must win
+        let staleSuiteName = "com.willxue.pw.weavepivot.test.devmode.stale.\(UUID().uuidString)"
+        let staleSuite = try XCTUnwrap(UserDefaults(suiteName: staleSuiteName))
+        defer { staleSuite.removePersistentDomain(forName: staleSuiteName) }
+        staleSuite.set(true, forKey: SettingsStore.legacyDeveloperModeDefaultsKey)
+        let reloadedStore = SettingsStore(mode: .persistent(fileURL: settingsURL), legacyDefaults: staleSuite)
         XCTAssertFalse(reloadedStore.current.developerModeEnabled)
 
+        // Deleting settings.json and reloading with original `suite` must NOT resurrect legacy `true`
+        try FileManager.default.removeItem(at: settingsURL)
+        let reloadedAfterDelete = SettingsStore(mode: .persistent(fileURL: settingsURL), legacyDefaults: suite)
+        XCTAssertFalse(reloadedAfterDelete.current.developerModeEnabled)
+
         // Upgrading a pre-Wave-1B settings.json lacking `developerModeEnabled` migrates legacy `true` while keeping other fields
+        suite.set(true, forKey: SettingsStore.legacyDeveloperModeDefaultsKey)
         let legacyJSON = #"{"languageRawValue":"en"}"#
         let upgradeURL = tempDir.appendingPathComponent("legacy-settings.json")
         try Data(legacyJSON.utf8).write(to: upgradeURL)
         let upgradedStore = SettingsStore(mode: .persistent(fileURL: upgradeURL), legacyDefaults: suite)
         XCTAssertEqual(upgradedStore.current.language, .en)
         XCTAssertTrue(upgradedStore.current.developerModeEnabled)
+        XCTAssertNil(suite.object(forKey: SettingsStore.legacyDeveloperModeDefaultsKey))
+
+        try FileManager.default.removeItem(at: upgradeURL)
+        let upgradedReloadAfterDelete = SettingsStore(mode: .persistent(fileURL: upgradeURL), legacyDefaults: suite)
+        XCTAssertFalse(upgradedReloadAfterDelete.current.developerModeEnabled)
 
         let standardAfter = UserDefaults.standard.object(forKey: SettingsStore.legacyDeveloperModeDefaultsKey) as? Bool
         XCTAssertEqual(standardBefore, standardAfter, "Tests must never mutate UserDefaults.standard")
@@ -268,13 +302,21 @@ final class Stage3StateAndDefaultsTests: XCTestCase {
             pluginSettingsStore: pluginStore
         )
         XCTAssertEqual(store.favoriteTools, [.zipTool, .qrBarcode])
+        XCTAssertNil(
+            suite.object(forKey: ArchiveConvertStore.favoritesDefaultsKey),
+            "Successful persistent plugin migration must clear legacy UserDefaults key"
+        )
 
         // Removing all favorites persists explicit `[]` and must NOT resurrect legacy UserDefaults on next reload
         store.toggleFavorite(.zipTool)
         store.toggleFavorite(.qrBarcode)
         XCTAssertTrue(store.favoriteTools.isEmpty)
 
-        let reloadedWithLegacy = PluginSettingsStore(mode: .persistent(directoryURL: tempDir), legacyDefaults: suite)
+        let staleSuiteName = "com.willxue.pw.weavepivot.test.toolbox.stale.\(UUID().uuidString)"
+        let staleSuite = try XCTUnwrap(UserDefaults(suiteName: staleSuiteName))
+        defer { staleSuite.removePersistentDomain(forName: staleSuiteName) }
+        staleSuite.set([ToolboxToolID.zipTool.rawValue], forKey: ArchiveConvertStore.favoritesDefaultsKey)
+        let reloadedWithLegacy = PluginSettingsStore(mode: .persistent(directoryURL: tempDir), legacyDefaults: staleSuite)
         let emptyAfterClear = ArchiveConvertStore(
             repository: repo,
             taskEngine: engine,
@@ -282,6 +324,18 @@ final class Stage3StateAndDefaultsTests: XCTestCase {
             pluginSettingsStore: reloadedWithLegacy
         )
         XCTAssertTrue(emptyAfterClear.favoriteTools.isEmpty)
+
+        // Deleting the persisted plugin JSON file and reloading with original `suite` must NOT resurrect legacy favorites
+        let pluginJSONURL = try XCTUnwrap(pluginStore.fileURL(for: ArchiveConvertStore.favoritesPluginID))
+        try FileManager.default.removeItem(at: pluginJSONURL)
+        let reloadedAfterDelete = PluginSettingsStore(mode: .persistent(directoryURL: tempDir), legacyDefaults: suite)
+        let emptyAfterJSONDelete = ArchiveConvertStore(
+            repository: repo,
+            taskEngine: engine,
+            persistsFavorites: true,
+            pluginSettingsStore: reloadedAfterDelete
+        )
+        XCTAssertTrue(emptyAfterJSONDelete.favoriteTools.isEmpty)
 
         // Adding a new favorite persists in PluginSettingsStore and wires through ApplicationController injection
         emptyAfterClear.toggleFavorite(.jwtInspector)
@@ -299,6 +353,70 @@ final class Stage3StateAndDefaultsTests: XCTestCase {
 
         let standardAfter = UserDefaults.standard.stringArray(forKey: ArchiveConvertStore.favoritesDefaultsKey)
         XCTAssertEqual(standardBefore, standardAfter, "Tests must never mutate UserDefaults.standard")
+    }
+
+    func testLegacyMigrationFailurePreservesDefaultsAndRecordsSettingsDiagnostics() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weavepivot-s3rework-migration-diag-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let eventBox = DiagnosticEventBox()
+        let token = WeaveBoundaryDiagnostics.addObserver { event in
+            eventBox.append(event)
+        }
+        defer { token.cancel() }
+
+        let suiteName = "com.willxue.pw.weavepivot.test.migfail.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { suite.removePersistentDomain(forName: suiteName) }
+
+        suite.set(true, forKey: SettingsStore.legacyDeveloperModeDefaultsKey)
+        suite.set([ToolboxToolID.zipTool.rawValue], forKey: ArchiveConvertStore.favoritesDefaultsKey)
+
+        // Symlinked directory allows initial ENOENT read but causes O_NOFOLLOW write failure during migration.
+        let realEmptyDir = tempDir.appendingPathComponent("real-empty", isDirectory: true)
+        try FileManager.default.createDirectory(at: realEmptyDir, withIntermediateDirectories: true)
+        let symlinkDir = tempDir.appendingPathComponent("symlink-dir", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: symlinkDir, withDestinationURL: realEmptyDir)
+
+        let blockedSettingsURL = symlinkDir.appendingPathComponent("settings.json")
+        let settingsStore = SettingsStore(mode: .persistent(fileURL: blockedSettingsURL), legacyDefaults: suite)
+        XCTAssertTrue(settingsStore.current.developerModeEnabled)
+        XCTAssertEqual(
+            suite.object(forKey: SettingsStore.legacyDeveloperModeDefaultsKey) as? Bool,
+            true,
+            "Failed migration write must preserve legacy developer mode key"
+        )
+
+        let blockedPluginStore = PluginSettingsStore(mode: .persistent(directoryURL: symlinkDir), legacyDefaults: suite)
+        let migratedList = blockedPluginStore.stringList(
+            forKey: ArchiveConvertStore.favoritesSettingKey,
+            pluginID: ArchiveConvertStore.favoritesPluginID,
+            legacyDefaultsKey: ArchiveConvertStore.favoritesDefaultsKey
+        )
+        XCTAssertEqual(migratedList, [ToolboxToolID.zipTool.rawValue])
+        XCTAssertEqual(
+            suite.stringArray(forKey: ArchiveConvertStore.favoritesDefaultsKey),
+            [ToolboxToolID.zipTool.rawValue],
+            "Failed plugin migration write must preserve legacy favorites key"
+        )
+
+        // Normal missing plugin settings file must suppress ENOENT diagnostics, whereas corrupt JSON must record.
+        let cleanPluginDir = tempDir.appendingPathComponent("clean-plugins", isDirectory: true)
+        try FileManager.default.createDirectory(at: cleanPluginDir, withIntermediateDirectories: true)
+        let cleanPluginStore = PluginSettingsStore(mode: .persistent(directoryURL: cleanPluginDir))
+        XCTAssertTrue(cleanPluginStore.record(for: "com.example.missing").values.isEmpty)
+
+        let corruptPluginURL = try XCTUnwrap(cleanPluginStore.fileURL(for: "com.example.corrupt"))
+        try Data("{corrupt-plugin-json".utf8).write(to: corruptPluginURL)
+        XCTAssertTrue(cleanPluginStore.record(for: "com.example.corrupt").values.isEmpty)
+
+        let recordedOps = eventBox.snapshot().filter { $0.domain == .settings }.map(\.operation)
+        XCTAssertTrue(recordedOps.contains("settings.persistLegacyDeveloperModeMigration"))
+        XCTAssertTrue(recordedOps.contains("pluginSettings.migrateLegacyStringList"))
+        XCTAssertTrue(recordedOps.contains("pluginSettings.decodeRecord"))
+        XCTAssertFalse(recordedOps.contains("pluginSettings.readRecord"))
     }
 
     func testSystemDarkModeDetectionSupportsIsolatedDefaults() throws {
