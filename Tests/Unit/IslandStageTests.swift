@@ -895,15 +895,17 @@ final class IslandStageTests: XCTestCase {
 
     @MainActor
     func testWeaveWeftSearchRanksLatestMatchesBeforeCutoffAndCopiesFirstRank() async {
-        let assets = (1...17).map { index in
-            WeaveAsset(
-                id: UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", index))!,
+        let assets: [WeaveAsset] = (1...17).map { (index: Int) -> WeaveAsset in
+            let id = UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", index))!
+            let timestamp = Double(index == 16 ? 17 : index)
+            return WeaveAsset(
+                id: id,
                 kind: .text,
                 scopes: [.clipboardHistory],
                 payloadLocation: .inlineText("Match \(index)"),
                 contentFingerprint: "match-\(index)",
                 isPinned: index == 16,
-                updatedAt: Date(timeIntervalSince1970: Double(index == 16 ? 17 : index))
+                updatedAt: Date(timeIntervalSince1970: timestamp)
             )
         }
         let host = WeaveWeftHost()
@@ -939,13 +941,14 @@ final class IslandStageTests: XCTestCase {
 
     @MainActor
     func testWeaveWeftOffscreenSearchShortcutRevealsBeforeItCopies() async {
-        let assets = (1...16).map { index in
-            WeaveAsset(
+        let assets: [WeaveAsset] = (1...16).map { (index: Int) -> WeaveAsset in
+            let timestamp = Double(index)
+            return WeaveAsset(
                 kind: .text,
                 scopes: [.clipboardHistory],
                 payloadLocation: .inlineText("Match \(index)"),
                 contentFingerprint: "offscreen-\(index)",
-                updatedAt: Date(timeIntervalSince1970: Double(index))
+                updatedAt: Date(timeIntervalSince1970: timestamp)
             )
         }
         let host = WeaveWeftHost()

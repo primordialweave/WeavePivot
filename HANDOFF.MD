@@ -37,7 +37,7 @@
   - `Assets.xcassets/bg-*.imageset` 不透明背景资产须使用 macOS 26 原生 `HEIC (q=90)`（`sips -s format heic -s formatOptions 90`），禁止塞回多 MB 未压缩 PNG；日常用 `python3 scripts/wp.py size-audit --strict` 巡检源码行数、分表均衡、`Assets.xcassets` 预算及 `poc/*/.build` 未追踪体积。
   - 将大单测类拆分为同目录 `extension <XCTestCase>` 时，跨文件共享的嵌套 helper / mock 类型须由 `private` 提升为模块 `internal`（注意含 `private final class` 形态），且不要把 `GeneralSettingsView.swift` 等拆分后的源文件路径写死为旧文件名。
 - **静态门禁工具性能**：`scripts/check-jade-ui-standard.py` 提供 `@functools.lru_cache` 单趟正则词法分析 `lex_swift_dual(source)`，被 `scripts/check-engineering-standards.py` 复用；新增 Swift 扫描规则时务必复用 `lex_swift_dual`，不要新增逐字符循环。
-- **Swift 6.3（CI `macos-26` / Xcode 26.6）vs Swift 6.4（本机 Xcode 27.2）并发隔离差异**：本机 Swift 6.4 对 `@MainActor` 视图方法内传入 `Task` 与 `@escaping @MainActor () -> Void` 的泛型参数（如 `WritableKeyPath<UserSettings, Value>` 与 `Value`）推断更宽松，但 GitHub Actions `macos-26`（Xcode 26.6 / Swift 6.3.3）会严格报错 `sending '...' risks causing data races`；跨 `Task` 与逃逸回调捕获泛型值或 KeyPath 时必须显式标注 `Value: Sendable` 及 `WritableKeyPath<..., Value> & Sendable`。
+- **Swift 6.3（CI `macos-26` / Xcode 26.6）vs Swift 6.4（本机 Xcode 27.2）并发隔离与类型推导差异**：本机 Swift 6.4 对 `@MainActor` 视图方法内传入 `Task` 与 `@escaping @MainActor () -> Void` 的泛型参数（如 `WritableKeyPath<UserSettings, Value>` 与 `Value`）推断更宽松，且类型检查超时预算更宽；但 GitHub Actions `macos-26`（Xcode 26.6 / Swift 6.3.3）会对未标注 `Sendable` 的泛型/KeyPath 报错，并对单表达式 `(range).map { ... }` 嵌套构造器/算术报 `unable to type-check this expression in reasonable time`。跨 `Task`/逃逸回调的泛型与 KeyPath 必须显式标 `Sendable`，长 `.map` 构造应拆分子表达式并标注闭包签名（可用 `OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -warn-long-expression-type-checking=150'` 提前自查）。
 
 ---
 
