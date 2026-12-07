@@ -2,7 +2,7 @@
 
 ## Scope
 
-Unless explicitly licensed otherwise, the following first-party **standalone brand and artwork assets** are excluded from the root software license and reserved by Will (xuewill) for assets he owns, or by their respective rights holders, to the extent rights subsist:
+Unless explicitly licensed otherwise, the following first-party **standalone brand and artwork assets** are excluded from the root software license and reserved by Will (willxue) for assets he owns, or by their respective rights holders, to the extent rights subsist:
 
 - Official Primordial Weave and WeavePivot logos, wordmarks and App Icon masters, and official menu-bar brand marks.
 - Dedicated character/Bot illustrations, mascot artwork, branded campaign art, wallpapers, and promotional imagery.
@@ -18,8 +18,17 @@ Public visibility is not permission to reuse reserved artwork. Unless a separate
 
 ## Asset inventory and implementation
 
-Record asset path/ID, creator, source, rights holder, exact license, attribution, permissions, and export locations in the planned `design/assets/manifest.csv` once assets exist. Explicit per-asset licenses take precedence for those assets. Preserve third-party terms and do not distribute an asset with unresolved rights.
+Asset paths, hashes, rights holders, licenses, provenance, and replacement notes are tracked in [design/assets/manifest.csv](design/assets/manifest.csv). Explicit per-asset licenses take precedence for those assets. Preserve third-party terms and do not distribute an asset with unresolved rights.
 
-See [Asset inventory](docs/design/ASSET_INVENTORY.md), [Asset guidelines](docs/design/ASSET_GUIDELINES.md), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The inventory is a plan, not proof of ownership or clearance.
+### Building unofficial GPL-compliant distributions
 
-中文摘要：Will（xuewill）保留其依法拥有的品牌及独立美术资产权利，不限制 GPL 覆盖代码的合法商用和分发。官方品牌图形、角色和指定独立美术素材保留权利；功能性代码和普通设计规范不因此排除在软件许可之外。第三方及 AI 辅助素材须逐项核实来源和权利。
+To build and redistribute an unofficial fork under `GPL-3.0-only` without reserved official branding or decorative backdrops, replace the following isolated Asset Catalog entries under `WeavePivot/Resources/Assets.xcassets/` with your own appropriately licensed assets (no Swift code changes are required unless you also rename the app display name / bundle identifier):
+
+- **App Icon & Brand Marks**: `AppIcon.appiconset`, `brand-app-icon-*.imageset`, `brand-jade-mark.imageset`, `brand-weavepivot-*.imageset`, and `icon-weavepivot-menu-bar-template.imageset`.
+- **Reserved Decorative Backdrops & Patterns**: `bg-*.imageset` and `pattern-*.imageset`.
+
+All functional Swift UI code, `JadePalette` design tokens, layout code, and programmatic `JadeIcon` vector paths remain covered by `GPL-3.0-only` and compile cleanly after replacing the above Asset Catalog imagesets.
+
+See [Asset inventory](docs/design/ASSET_INVENTORY.md), [Asset guidelines](docs/design/ASSET_GUIDELINES.md), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The inventory is an engineering manifest, not proof of legal clearance.
+
+中文摘要：Will（willxue）保留其依法拥有的品牌及独立美术资产权利，不限制 GPL 覆盖代码的合法商用和分发。官方品牌图形、角色和指定独立美术素材保留权利；功能性代码和普通设计规范不因此排除在软件许可之外。第三方及 AI 辅助素材须逐项核实来源和权利。

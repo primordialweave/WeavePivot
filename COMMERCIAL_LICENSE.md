@@ -6,7 +6,7 @@ Covered first-party code and technical documentation are licensed under [GPL-3.0
 
 ## Official paid offerings
 
-Will (xuewill), to the extent he controls the relevant rights, may charge for official builds, support, services or additional offerings. GPL-covered copies remain subject to the GPL, including recipients' redistribution rights. Independently licensed components or proprietary editions are possible only where the necessary rights and compatibility have been verified. Existing GPL grants cannot be withdrawn retroactively.
+Will (willxue), to the extent he controls the relevant rights, may charge for official builds, support, services or additional offerings. GPL-covered copies remain subject to the GPL, including recipients' redistribution rights. Independently licensed components or proprietary editions are possible only where the necessary rights and compatibility have been verified. Existing GPL grants cannot be withdrawn retroactively.
 
 ## Alternative licensing
 

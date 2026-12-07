@@ -146,7 +146,7 @@ WeavePivot is an open-source software project. Covered first-party source code a
 
 Personal and commercial use, study, modification and redistribution (including paid distribution) are permitted under GPLv3. When conveying GPL-covered works, preserve applicable copyright and licensing notices, mark changes and comply with corresponding-source and copyleft requirements. See [NOTICE](NOTICE). Official brand identifiers and independently reserved artwork owned by Will are not granted under the GPL merely by association with the software; the separate policies do not restrict GPL rights.
 
-织枢采用 **GPLv3 开源协议（仅第 3 版，`GPL-3.0-only`）**，允许个人与商业使用、学习、修改和分发合规版本（含收费分发）；对外分发时须按 GPL 保留必要版权与许可声明，标明修改并履行对应源码及传染性许可义务。Will（`xuewill`）依法保留其拥有的织枢及原初织界官方品牌、Logo、独立角色与美术素材的权利；这些独立资产另行授权，不限制 GPL 代码的合法行使。
+织枢采用 **GPLv3 开源协议（仅第 3 版，`GPL-3.0-only`）**，允许个人与商业使用、学习、修改和分发合规版本（含收费分发）；对外分发时须按 GPL 保留必要版权与许可声明，标明修改并履行对应源码及传染性许可义务。Will（`willxue`）依法保留其拥有的织枢及原初织界官方品牌、Logo、独立角色与美术素材的权利；这些独立资产另行授权，不限制 GPL 代码的合法行使。
 
 Original author / 原作者：**Will ([xuewill](https://github.com/xuewill))** · Primordial Weave（原初织界）
 

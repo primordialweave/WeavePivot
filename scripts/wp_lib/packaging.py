@@ -29,6 +29,26 @@ from .bundle_verify import (
     verify_release_bundle,
 )
 
+DISTRIBUTION_LEGAL_FILES: tuple[str, ...] = (
+    "LICENSE",
+    "NOTICE",
+    "THIRD_PARTY_NOTICES.md",
+)
+
+
+def stage_legal_notices(dest_dir: Path, *, root: Path = ROOT) -> list[Path]:
+    """Copy required GPL-3.0-only / attribution / third-party notices alongside packaged binaries."""
+    staged: list[Path] = []
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    for rel_name in DISTRIBUTION_LEGAL_FILES:
+        src = root / rel_name
+        if not src.is_file():
+            raise VerificationError(f"Missing required distribution legal notice: {src}")
+        dst = dest_dir / rel_name
+        shutil.copy2(src, dst)
+        staged.append(dst)
+    return staged
+
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -130,6 +150,11 @@ def render_release_notes_appendix(
 
     lines.extend(
         [
+            "### 开源许可与对应源码（License & Corresponding Source）",
+            f"- 软件源码与技术文档采用 **GPL-3.0-only** 开源许可；安装包内已随附 `LICENSE`、`NOTICE` 与 `THIRD_PARTY_NOTICES.md`。",
+            f"- 本版本对应源码（Corresponding Source）：`https://github.com/{repo}/tree/{tag}`",
+            f"- 独立品牌标识与指定视觉资产受 `TRADEMARKS.md` 与 `ASSET_LICENSE.md` 保护，不限制 GPL 代码的合法使用与再分发。",
+            "",
             "### 官网与固定下载地址（Stable Links）",
             f"- 最新 DMG 直链：`https://github.com/{repo}/releases/latest/download/WeavePivot-universal.dmg`",
             f"- 最新版本元数据：`https://github.com/{repo}/releases/latest/download/latest.json`",
@@ -140,7 +165,7 @@ def render_release_notes_appendix(
 
 
 def _create_dmg(app_path: Path, output_dmg: Path, *, staging_root: Path) -> None:
-    """Create a compressed UDZO .dmg with an /Applications drag-install symlink using native hdiutil."""
+    """Create a compressed UDZO .dmg with an /Applications drag-install symlink and legal notices."""
     dmg_src = staging_root / "dmg-root"
     if dmg_src.exists():
         shutil.rmtree(dmg_src)
@@ -149,6 +174,7 @@ def _create_dmg(app_path: Path, output_dmg: Path, *, staging_root: Path) -> None
     staged_app = dmg_src / app_path.name
     subprocess.run(["ditto", str(app_path), str(staged_app)], check=True)
     (dmg_src / "Applications").symlink_to("/Applications")
+    stage_legal_notices(dmg_src)
 
     temp_dmg = staging_root / "WeavePivot-temp.dmg"
     if temp_dmg.exists():
@@ -301,11 +327,18 @@ def package_release(
             if create_zip:
                 zip_name = f"WeavePivot-{release_tag}-universal.zip"
                 staged_zip = staging / zip_name
+                zip_root = staging / "zip-root"
+                zip_root.mkdir(parents=True, exist_ok=True)
+                subprocess.run(["ditto", str(app_path), str(zip_root / app_path.name)], check=True)
+                stage_legal_notices(zip_root)
                 extracted_dir = staging / "extracted"
-                subprocess.run(["ditto", "-c", "-k", "--keepParent", str(app_path), str(staged_zip)], check=True)
+                subprocess.run(["ditto", "-c", "-k", str(zip_root), str(staged_zip)], check=True)
                 subprocess.run(["ditto", "-x", "-k", str(staged_zip), str(extracted_dir)], check=True)
                 unpacked_app = extracted_dir / "WeavePivot.app"
                 verify_codesign_strict(unpacked_app, deep=True)
+                for notice_name in DISTRIBUTION_LEGAL_FILES:
+                    if not (extracted_dir / notice_name).is_file():
+                        raise VerificationError(f"Packaged ZIP missing legal notice: {notice_name}")
                 if distribution:
                     subprocess.run(["xcrun", "stapler", "validate", str(unpacked_app)], check=True)
                     subprocess.run(["spctl", "--assess", "--type", "execute", "--verbose=2", str(unpacked_app)], check=True)

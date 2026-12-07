@@ -1,8 +1,8 @@
 # 织枢 WeavePivot — Release 构建、签名公证与干净安装卸载指南（`DIST-01` / ADR-008）
 
-> **适用版本**：`1.0.0`（`macOS 26.0+` Universal Binary `arm64 + x86_64`，Release 启用 Hardened Runtime）
+> **当前版本**：`0.1.0`（`macOS 26.0+` Universal Binary `arm64 + x86_64`，Release 启用 Hardened Runtime；每次发版由 `python3 scripts/wp.py version` 统一同步 4 处 Xcode 配置）
 >
-> **安全红线**：仓库严禁内置证书、密钥或团队凭据；公证流程必须通过本地钥匙串 Profile 在维护者构建机运行。
+> **安全与许可红线**：仓库严禁内置证书、密钥或团队凭据；公证流程必须通过本地钥匙串 Profile 在维护者构建机运行；`.dmg` 与 `.zip` 分发包自动随附 `LICENSE`（`GPL-3.0-only`）、`NOTICE` 与 `THIRD_PARTY_NOTICES.md`。
 >
 > **GitHub 自动发版与官网对接**：详见 [GITHUB_WORKFLOW.md](GITHUB_WORKFLOW.md) 与 [.github/workflows/release.yml](../../.github/workflows/release.yml)。
 

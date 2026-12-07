@@ -3,7 +3,7 @@
 Original author / 原作者: **Will ([xuewill](https://github.com/xuewill))**.
 Project / 项目: **WeavePivot (织枢)**, maintained under **Primordial Weave (原初织界)**.
 
-Copyright © 2026 Will (xuewill) and respective contributors.
+Copyright © 2026 Will (willxue) and respective contributors.
 
 - The repository name and organization identify the project, not a representation that a separately incorporated company owns all rights. Ownership follows applicable law and documented grants or assignments.
 - First-party source code and technical documentation that the copyright holder is entitled to license are offered under the [GNU General Public License, version 3 only (GPL-3.0-only)](LICENSE), except materials expressly licensed separately. The GPL permits commercial use and redistribution, including charging for copies, subject to its terms.

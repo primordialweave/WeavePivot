@@ -760,8 +760,8 @@ extension JadeDesignSystemAndIconsTests {
         let copyright = strings["settings.about.copyright"]?["localizations"] as? [String: [String: [String: String]]]
         let tagline = strings["settings.about.tagline"]?["localizations"] as? [String: [String: [String: String]]]
 
-        XCTAssertEqual(copyright?["zh-Hans"]?["stringUnit"]?["value"], "© 2026 原初织界")
-        XCTAssertEqual(copyright?["en"]?["stringUnit"]?["value"], "© 2026 Primordial Weave")
+        XCTAssertEqual(copyright?["zh-Hans"]?["stringUnit"]?["value"], "© 2026 Will（willxue）· 原初织界 · 基于 GPL-3.0-only 开源")
+        XCTAssertEqual(copyright?["en"]?["stringUnit"]?["value"], "© 2026 Will (willxue) · Primordial Weave · GPL-3.0-only")
         XCTAssertEqual(tagline?["zh-Hans"]?["stringUnit"]?["value"], "以织为枢，万事有序")
         XCTAssertEqual(tagline?["en"]?["stringUnit"]?["value"], "Weave your work into harmony.")
 

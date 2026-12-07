@@ -40,7 +40,13 @@ from wp_lib.bundle_verify import (
 from wp_lib.clean import clean_artifacts, collect_clean_targets
 from wp_lib.hooks import install_hooks, remove_hooks
 from wp_lib.local_build import build_local_app
-from wp_lib.packaging import build_latest_manifest, package_release, render_release_notes_appendix
+from wp_lib.packaging import (
+    DISTRIBUTION_LEGAL_FILES,
+    build_latest_manifest,
+    package_release,
+    render_release_notes_appendix,
+    stage_legal_notices,
+)
 from wp_lib.size_audit import format_size_audit_report, run_size_audit
 from wp_lib.versioning import (
     parse_release_tag,
@@ -391,6 +397,7 @@ def run_self_tests() -> int:
         artifacts=sample_artifacts,
     )
     assert "xattr -dr com.apple.quarantine" in adhoc_notes and "SHA256SUMS.txt" in adhoc_notes
+    assert "GPL-3.0-only" in adhoc_notes and "/tree/v1.0.0" in adhoc_notes
     notarized_notes = render_release_notes_appendix(
         version="1.0.0",
         tag="v1.0.0",
@@ -399,6 +406,10 @@ def run_self_tests() -> int:
         artifacts=sample_artifacts,
     )
     assert "Notarized" in notarized_notes and "com.apple.quarantine" not in notarized_notes
+    assert "GPL-3.0-only" in notarized_notes
+    with tempfile.TemporaryDirectory() as tmp_str:
+        staged_notices = stage_legal_notices(Path(tmp_str) / "pkg")
+        assert {p.name for p in staged_notices} == set(DISTRIBUTION_LEGAL_FILES)
 
     # 10. Scale & size governance audit (passes clean layout, catches oversized Swift/catalog/PNG)
     with tempfile.TemporaryDirectory() as tmp_str:

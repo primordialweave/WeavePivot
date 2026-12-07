@@ -858,7 +858,8 @@ enum ShellSmokeHarness {
             )
         }
         let shortVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-        check("v10-bundle-short-version", shortVersion == "1.0.0")
+        let isValidSemVer = shortVersion?.range(of: #"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$"#, options: .regularExpression) != nil
+        check("v10-bundle-short-version", isValidSemVer && shortVersion == controller.appBuildInfo.version)
         check(
             "v10-plugins-unified-version",
             controller.deskPlugin.manifest.version == "1.0.0"
@@ -872,9 +873,12 @@ enum ShellSmokeHarness {
         )
         let diagnosticJSON = await controller.buildDiagnosticJSON()
         let rawHomePrefix = "/" + "Users" + "/"
+        let expectedVersion = shortVersion ?? ""
         check(
             "v10-redacted-diagnostics-clean",
-            diagnosticJSON.contains("\"appVersion\" : \"1.0.0\"") && !diagnosticJSON.contains(rawHomePrefix)
+            !expectedVersion.isEmpty
+                && diagnosticJSON.contains("\"appVersion\" : \"\(expectedVersion)\"")
+                && !diagnosticJSON.contains(rawHomePrefix)
         )
         // Verify Appearance dark-mode, bundled backdrops, app icons, menu bar icon styles & reset round-trip inside full bundle.
         do {

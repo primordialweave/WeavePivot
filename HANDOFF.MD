@@ -48,7 +48,11 @@
   1. **合并远程开源协议提交（`origin/main` `b15e845` / PR #1 → `59cd670`）**：引入 `LICENSE`（`GPL-3.0-only`）、`NOTICE`、`COPYRIGHT.md`、`TRADEMARKS.md`、`ASSET_LICENSE.md`、`CLA.md`、`COMMERCIAL_LICENSE.md`、`CONTRIBUTING.md`、`THIRD_PARTY_NOTICES.md`，并无损合并 `docs/decisions/DECISIONS.md`（保留 `ADR-003`，并将 GPLv3 + 独立品牌保护 + CLA v1.0 决议整合进 `ADR-010`）。
   2. **研发工作流落实到权威文档**：升级 [docs/engineering/GITHUB_WORKFLOW.md](docs/engineering/GITHUB_WORKFLOW.md) 为完整研发/验证/规模治理/开源合规/自动发版手册（覆盖 `scripts/wp.py` 全部 10 个子命令、3 套 Xcode Test Plans、稳定本地 TCC 调试与 Tag 发版闭环），同步更新 [CONTRIBUTING.md](CONTRIBUTING.md)（修正过时的纯文档基线描述并保留全部 CLA/GPLv3 条款）与 `.github/workflows/{ci,release}.yml`（接入 `wp.py size-audit --strict`）。
   3. **重写正式开源版 `README.md`**：精简内部阶段术语，统一呈现产品定位、核心架构、安装与首次运行放行指引、源码构建与验证命令、路线图、诚实自动化验证基线（含明确 Not Run 项）、文档导航及双语 GPL-3.0-only + 品牌/视觉资产治理说明。
-  4. **首个版本发布就绪度审计**：确认工程编译/单测/冒烟/双架构打包全绿，并识别出合入 `main` 前及首个对外版本发布前必须决策或补齐的阻塞项（`codex/poc-notch-window` 尚未合并至 `main`、`macos-26` CI 首跑未验证、首版版本号 `v0.1.0`/`v1.0.0-beta.1` vs `v1.0.0`、二进制包与关于页的 GPLv3/`NOTICE` 随附、`THIRD_PARTY_NOTICES.md` 与 `design/assets/manifest.csv` 许可栏位同步）。
+  4. **首版发布前置合规项与版本收口**：
+     - [scripts/wp_lib/packaging.py](scripts/wp_lib/packaging.py) 新增 `stage_legal_notices()`，在 `.dmg` 根目录与 `.zip` 压缩包中自动随附 `LICENSE`、`NOTICE` 与 `THIRD_PARTY_NOTICES.md`（不破坏 `WeavePivot.app` 签名），并在 `render_release_notes_appendix` 加入 `GPL-3.0-only` 与对应源码 Tag 链接（同步扩充 `wp.py --self-test`）；
+     - 同步更新 [WeavePivot/Resources/Settings.xcstrings](WeavePivot/Resources/Settings.xcstrings)（`settings.about.copyright`）、[WeavePivot/Resources/Info.plist](WeavePivot/Resources/Info.plist)（`NSHumanReadableCopyright`）及对应单测断言，准确呈现原作者 `Will (willxue)`、`Primordial Weave` 与 `GPL-3.0-only`；
+     - 刷新 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 至真实原生源码基线（0 第三方 SwiftPM/Python/Action 依赖、仅动态链接 Apple SDK + `libsqlite3` + `zlib`、OFL 字体仅转曲未打包），为 [design/assets/manifest.csv](design/assets/manifest.csv) 全部 108 项资产补齐 `rights_holder / license / provenance / replacement_note` 栏位，并在 [ASSET_LICENSE.md](ASSET_LICENSE.md) 明确非官方 GPL 分支替换保留品牌/背景资产的操作指引；
+     - 通过 `python3 scripts/wp.py version --set 0.1.0 --bump-build` 将首版版本号定为 `0.1.0`（`build 101`），与 `ADR-005` 诚实对齐。
 
 ### 2026-12-07 · 工程化 Phase 4：长期规模与仓库体积治理（资产 HEIC 压缩、5 表 `.xcstrings`、大文件拆分与 `wp.py size-audit`）
 
