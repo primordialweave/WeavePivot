@@ -424,8 +424,8 @@ extension ClipboardPluginSettingsView {
         }
     }
 
-    func requestClipboardRetentionChange<Value: Equatable>(
-        _ keyPath: WritableKeyPath<UserSettings, Value>, value: Value, canRemoveHistory: Bool
+    func requestClipboardRetentionChange<Value: Equatable & Sendable>(
+        _ keyPath: WritableKeyPath<UserSettings, Value> & Sendable, value: Value, canRemoveHistory: Bool
     ) {
         var next = controller.settingsStore.current.userSettings
         guard next[keyPath: keyPath] != value else { return }
