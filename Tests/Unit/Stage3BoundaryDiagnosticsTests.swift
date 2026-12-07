@@ -678,4 +678,256 @@ final class Stage3BoundaryDiagnosticsTests: XCTestCase {
         XCTAssertEqual(events.first?.operation, "video.generateFrame")
         XCTAssertEqual(events.first?.redactedSummary, "Stage3BoundaryDiagnosticsTests#99")
     }
+
+    // MARK: - 7. Stage 3 Micro-Rework ReDoS & PEM Truncation Regressions
+
+    func testLogRedactorHandlesShortMultilineTruncatedPEMWithoutFalsePositivesOnInlineText() {
+        let pemBegin = "-----BEGIN " + "PRIVATE KEY-----"
+        let pemRsaBegin = "-----BEGIN RSA " + "PRIVATE KEY-----"
+        let pemTestBegin = "-----BEGIN " + "TEST-----"
+
+        let shortMultiline = "Err: \(pemBegin)\nMIIEvQIBADAN\nnext"
+        for output in [
+            LogRedactor.redactUnbounded(shortMultiline),
+            LogRedactor.redactBoundarySummary(shortMultiline),
+            LogRedactor.redact(shortMultiline),
+        ] {
+            XCTAssertTrue(output.contains("<REDACTED_KEY>"), "Missing PEM redaction in: \(output)")
+            XCTAssertTrue(output.contains("next"), "Trailing context must be preserved in: \(output)")
+            XCTAssertFalse(output.contains("MIIEvQIBADAN"), "Leaked short multiline PEM body in: \(output)")
+            XCTAssertFalse(output.contains("PRIVATE KEY"), "Leaked PEM header in: \(output)")
+        }
+
+        let headeredTruncatedBlank = "Err: \(pemRsaBegin)\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,1234\n\nMIIEvQIBADAN\nAQ==\nnext"
+        let headeredTruncatedCompact = "Err: \(pemRsaBegin)\nProc-Type: 4,ENCRYPTED\nMIIEvQIBADAN\nnext"
+        for headeredInput in [headeredTruncatedBlank, headeredTruncatedCompact] {
+            for output in [
+                LogRedactor.redactUnbounded(headeredInput),
+                LogRedactor.redactBoundarySummary(headeredInput),
+                LogRedactor.redact(headeredInput),
+            ] {
+                XCTAssertTrue(output.contains("<REDACTED_KEY>"), "Missing headered PEM redaction in: \(output)")
+                XCTAssertTrue(output.contains("next"), "Trailing context must be preserved in: \(output)")
+                for leaked in ["MIIEvQIBADAN", "Proc-Type", "DEK-Info", "AQ==", "PRIVATE KEY"] {
+                    XCTAssertFalse(output.contains(leaked), "Leaked '\(leaked)' in: \(output)")
+                }
+            }
+        }
+
+        let inlineBenign = "\(pemTestBegin) hello"
+        XCTAssertEqual(LogRedactor.redactUnbounded(inlineBenign), "<REDACTED_KEY> hello")
+        XCTAssertEqual(LogRedactor.redactBoundarySummary(inlineBenign), "<REDACTED_KEY> hello")
+        XCTAssertEqual(LogRedactor.redact(inlineBenign), "<REDACTED_KEY> hello")
+
+        let safeSentence = "Timeout after 30 seconds (HTTP 504, retry 3/5) on 2026/12/07 read/write 587/587 HTTP/1.1"
+        XCTAssertEqual(LogRedactor.redactUnbounded(safeSentence), safeSentence)
+        XCTAssertEqual(LogRedactor.redactBoundarySummary(safeSentence), safeSentence)
+
+        let extMention = "Export to .pdf format"
+        XCTAssertEqual(LogRedactor.redactUnbounded(extMention), extMention)
+        XCTAssertEqual(LogRedactor.redactBoundarySummary(extMention), extMention)
+
+        XCTAssertEqual(LogRedactor.redactUnbounded("Failed to read report.pdf."), "Failed to read <REDACTED_FILE>.")
+        XCTAssertEqual(LogRedactor.redactUnbounded("Failed to read archive.tar.gz"), "Failed to read <REDACTED_FILE>")
+        XCTAssertEqual(LogRedactor.redactUnbounded("Contact alice.chen@corp.example."), "Contact <REDACTED_EMAIL>.")
+        XCTAssertEqual(LogRedactor.redactUnbounded("Failed: docs/Q4 财务.pdf"), "Failed: <REDACTED_PATH>")
+        XCTAssertEqual(LogRedactor.redactUnbounded("Failed: docs/2026/Q4 财务.pdf"), "Failed: <REDACTED_PATH>")
+
+        let usersPrefix = "/" + "Users" + "/"
+        XCTAssertEqual(LogRedactor.redactUnbounded("Missing \(usersPrefix)alice/.hidden/secret.env"), "Missing \(LogRedactor.redactedHomeToken)")
+
+        let quotedRelative = "Failed: 'Secrets/Finance/plan'"
+        for output in [LogRedactor.redactUnbounded(quotedRelative), LogRedactor.redactBoundarySummary(quotedRelative)] {
+            for leaked in ["Secrets", "Finance", "plan"] {
+                XCTAssertFalse(output.contains(leaked), "Leaked '\(leaked)' in: \(output)")
+            }
+        }
+    }
+
+    func testLogRedactorResistsAdversarialReDoSPayloadsInLinearTime() {
+        let usersPrefix = "/" + "Users" + "/"
+        let pemKeyBegin = "-----BEGIN " + "KEY-----"
+        let pemRsaKeyBegin = "-----BEGIN RSA " + "KEY-----"
+        let pemRsaKeyEnd = "-----END RSA " + "KEY-----"
+
+        // Warm up static NSRegularExpression compilation once before timing adversarial payloads.
+        _ = LogRedactor.redactBoundarySummary(
+            "\(pemKeyBegin)\nMIIEvQIBADAN\n \(usersPrefix)alice/a.pdf https://u:p@h?k=v#f 'a.pdf' ‘a.pdf’ \"a.pdf\" `x` 1234-5678-9012-3456"
+        )
+
+        let clock = ContinuousClock()
+        let maxSeconds = 0.25
+
+        func elapsedSeconds(since start: ContinuousClock.Instant) -> Double {
+            let dur = clock.now - start
+            return Double(dur.components.seconds) + Double(dur.components.attoseconds) / 1e18
+        }
+
+        func assertFast(
+            _ label: String,
+            input: String,
+            verifyUnbounded: (String) -> Void,
+            verifySummary: (String) -> Void
+        ) {
+            let t0 = clock.now
+            let unbounded = LogRedactor.redactUnbounded(input)
+            let unboundedSec = elapsedSeconds(since: t0)
+            XCTAssertLessThan(unboundedSec, maxSeconds, "\(label) redactUnbounded exceeded budget: \(unboundedSec)s")
+            verifyUnbounded(unbounded)
+
+            let t1 = clock.now
+            let summary = LogRedactor.redactBoundarySummary(input)
+            let summarySec = elapsedSeconds(since: t1)
+            XCTAssertLessThan(summarySec, maxSeconds, "\(label) redactBoundarySummary exceeded budget: \(summarySec)s")
+            XCTAssertLessThanOrEqual(summary.count, LogRedactor.maxDiagnosticLength + 1)
+            verifySummary(summary)
+
+            let t2 = clock.now
+            let bounded = LogRedactor.redact(input)
+            let boundedSec = elapsedSeconds(since: t2)
+            XCTAssertLessThan(boundedSec, maxSeconds, "\(label) redact exceeded budget: \(boundedSec)s")
+            XCTAssertLessThanOrEqual(bounded.count, LogRedactor.maxDiagnosticLength + 1)
+        }
+
+        // S3R-P1-1: PEM header overlapping whitespace with missing Base64 body (k=200)
+        assertFast(
+            "S3R-P1-1a",
+            input: pemKeyBegin + "\n" + String(repeating: "X:     1\n", count: 200),
+            verifyUnbounded: {
+                XCTAssertTrue($0.contains("<REDACTED_KEY>"))
+                XCTAssertFalse($0.contains("BEGIN KEY"))
+            },
+            verifySummary: {
+                XCTAssertTrue($0.contains("<REDACTED_KEY>"))
+                XCTAssertFalse($0.contains("BEGIN KEY"))
+            }
+        )
+        assertFast(
+            "S3R-P1-1b",
+            input: pemKeyBegin + "\n" + String(repeating: "Proc-Type: 4\n", count: 200),
+            verifyUnbounded: {
+                XCTAssertTrue($0.contains("<REDACTED_KEY>"))
+                XCTAssertFalse($0.contains("BEGIN KEY"))
+            },
+            verifySummary: {
+                XCTAssertTrue($0.contains("<REDACTED_KEY>"))
+                XCTAssertFalse($0.contains("BEGIN KEY"))
+            }
+        )
+
+        // S3R-P1-2: relativeMultiSegmentPathRegex lookbehind & common prefix backtracking
+        let eq16k = String(repeating: "=", count: 16000)
+        assertFast("S3R-P1-2a", input: eq16k, verifyUnbounded: { XCTAssertEqual($0, eq16k) }, verifySummary: { _ in })
+
+        let eq16kSlash = eq16k + "/"
+        assertFast("S3R-P1-2b", input: eq16kSlash, verifyUnbounded: { XCTAssertEqual($0, eq16kSlash) }, verifySummary: { _ in })
+
+        let aposSlash = "'" + String(repeating: "a'b", count: 5400) + "/!"
+        assertFast("S3R-P1-2c", input: aposSlash, verifyUnbounded: { XCTAssertEqual($0, aposSlash) }, verifySummary: { _ in })
+
+        // S3R-P1-3: curly single-quote open/close & alternating quotes
+        let curlyOpen5400 = String(repeating: "‘a ", count: 5400)
+        assertFast(
+            "S3R-P1-3a",
+            input: curlyOpen5400,
+            verifyUnbounded: { XCTAssertEqual($0, curlyOpen5400.trimmingCharacters(in: .whitespacesAndNewlines)) },
+            verifySummary: { _ in }
+        )
+
+        let curlyClosed5400 = curlyOpen5400 + "’"
+        assertFast(
+            "S3R-P1-3b",
+            input: curlyClosed5400,
+            verifyUnbounded: { XCTAssertEqual($0, curlyClosed5400) },
+            verifySummary: { _ in }
+        )
+        XCTAssertTrue(LogRedactor.redactBoundarySummary(String(repeating: "‘a ", count: 40) + "’").contains("‘<REDACTED>’"))
+
+        let curlyAB3200 = String(repeating: "‘a’b ", count: 3200)
+        assertFast(
+            "S3R-P1-3c",
+            input: curlyAB3200,
+            verifyUnbounded: { XCTAssertEqual($0, curlyAB3200.trimmingCharacters(in: .whitespacesAndNewlines)) },
+            verifySummary: { _ in }
+        )
+
+        // P2-Obs-1: Full-pipeline 16KB linear hardening with deliberate trigger characters
+        assertFast(
+            "P2-Obs-1a",
+            input: usersPrefix + String(repeating: "a.", count: 8192) + "xyz",
+            verifyUnbounded: { XCTAssertEqual($0, LogRedactor.redactedHomeToken) },
+            verifySummary: { XCTAssertEqual($0, LogRedactor.redactedHomeToken) }
+        )
+        assertFast(
+            "P2-Obs-1b",
+            input: usersPrefix + String(repeating: "a.", count: 4096) + " @x",
+            verifyUnbounded: { XCTAssertEqual($0, "\(LogRedactor.redactedHomeToken). @x") },
+            verifySummary: { XCTAssertEqual($0, "\(LogRedactor.redactedHomeToken). @x") }
+        )
+        assertFast(
+            "P2-Obs-1c",
+            input: String(repeating: pemRsaKeyBegin + " ", count: 600) + pemRsaKeyEnd,
+            verifyUnbounded: {
+                XCTAssertTrue($0.contains("<REDACTED_KEY>"))
+                XCTAssertFalse($0.contains("RSA KEY"))
+            },
+            verifySummary: {
+                XCTAssertTrue($0.contains("<REDACTED_KEY>"))
+                XCTAssertFalse($0.contains("RSA KEY"))
+            }
+        )
+        assertFast(
+            "P2-Obs-1d",
+            input: String(repeating: "“" + usersPrefix, count: 1000) + "”",
+            verifyUnbounded: { XCTAssertEqual($0, "“<REDACTED>”") },
+            verifySummary: { XCTAssertEqual($0, "“<REDACTED>”") }
+        )
+        assertFast(
+            "P2-Obs-1e",
+            input: String(repeating: "https://", count: 2000) + "a?k=v#frag",
+            verifyUnbounded: {
+                XCTAssertTrue($0.contains(LogRedactor.redactedQueryToken))
+                XCTAssertFalse($0.contains("k=v"))
+                XCTAssertFalse($0.contains("frag"))
+            },
+            verifySummary: {
+                XCTAssertFalse($0.contains("k=v"))
+                XCTAssertFalse($0.contains("frag"))
+            }
+        )
+        assertFast(
+            "P2-Obs-1f",
+            input: String(repeating: "https://", count: 2000) + "a ?k=v #frag",
+            verifyUnbounded: {
+                XCTAssertTrue($0.contains(LogRedactor.redactedQueryToken))
+                XCTAssertFalse($0.contains("k=v"))
+            },
+            verifySummary: {
+                XCTAssertFalse($0.contains("k=v"))
+            }
+        )
+        assertFast(
+            "P2-Obs-1g",
+            input: String(repeating: "a.", count: 4096) + "@example.com",
+            verifyUnbounded: { XCTAssertEqual($0, LogRedactor.redactedEmailToken) },
+            verifySummary: { XCTAssertEqual($0, LogRedactor.redactedEmailToken) }
+        )
+
+        let emailSpaceAt = String(repeating: "a.", count: 4096) + " @x.com"
+        assertFast(
+            "P2-Obs-1h",
+            input: emailSpaceAt,
+            verifyUnbounded: { XCTAssertEqual($0, emailSpaceAt) },
+            verifySummary: { _ in }
+        )
+
+        let straightSingleClosed = String(repeating: "'a ", count: 5400) + "'"
+        assertFast(
+            "P2-Obs-1i",
+            input: straightSingleClosed,
+            verifyUnbounded: { XCTAssertEqual($0, straightSingleClosed) },
+            verifySummary: { _ in }
+        )
+        XCTAssertTrue(LogRedactor.redactBoundarySummary(String(repeating: "'a ", count: 40) + "'").contains("'<REDACTED>'"))
+    }
 }

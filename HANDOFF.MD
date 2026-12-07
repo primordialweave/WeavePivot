@@ -3361,3 +3361,24 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
   - 全仓单元测试：`Tests/Unit/` 共 **36** 套件 **591** 项 `func test*(` 用例（较阶段 3 `e8420e7` 的 `587` 项新增 4 项对抗与回归测试）；静态门禁维持 **40** 条全栈规则 0 违规。Commit 2 落地后在干净 `HEAD` 上逐条复跑的全部 5 项验收门禁（40 条门禁 + `--self-test`、`plutil` + `git diff --check`、`swift build` Debug/Release、`bash scripts/verify-all.sh --full --smoke-trials 1`、逐笔 `git archive` 隔离编译与图标 SSOT 检查）完整实测结果见返修交付报告。
 - **Not Run 声明**：本返修未执行 Developer ID 产线正式签名、Apple Notarization 公证、`spctl` 在线验签、系统级开启增加对比度 / 降低透明度 / 减少动态效果 / VoiceOver 的真机视觉交互走查、物理多屏/刘海真机手工压测、跨第三方应用粘贴/拖拽、`macOS 26.0` 基线系统及 Intel `x86_64` 物理机运行。
 - **回滚**：在仓库根目录执行 `git reset --soft e8420e7` 即可无损撤回本轮阶段 3 返修的 2 笔本地未推送提交并回到 `e8420e7`（`c07186e..e8420e7` 前序 19 笔历史、外部用户文件与 `/tmp/weavepivot-pre-m1-backup/` 零触碰）。
+
+---
+
+### 2026-12-07 · 阶段 3 最终微返修（LogRedactor 3 项 ReDoS 根治与全链路 16KB 线性加固）
+
+- **2 笔追加提交拓扑与历史保护（`fab5a88..HEAD`，未 `git push`，严禁重写 `c07186e..fab5a88` 前序 21 笔旧提交）**：
+  1. **Commit 1（`5ddfd3c`，`WeavePivot/WeaveKernel/Security/SecurityGuards.swift`）**：清零全部 3 项 ReDoS P1 阻断（`[S3R-P1-1]`、`[S3R-P1-2]`、`[S3R-P1-3]`）与 2 项关联线性/边界加固（`[P2-Obs-1]`、`[P2-Obs-2]`）；保持 40 条静态门禁 0 违规、`TD-06` 6 模块链接边界完整及 `WeaveJSCWorker` 0 SwiftPM 依赖。
+  2. **Commit 2（本提交，`Tests/Unit/Stage3BoundaryDiagnosticsTests.swift`、`HANDOFF.MD`）**：落实 `[P2-Obs-3]`——新增 `testLogRedactorHandlesShortMultilineTruncatedPEMWithoutFalsePositivesOnInlineText` 与 `testLogRedactorResistsAdversarialReDoSPayloadsInLinearTime`（使用 `ContinuousClock`、0 `Task.sleep`、0 `NSPasteboard.general`），覆盖全部 17 组对抗 16KB 载荷与 `P2-Obs-2` 正反边界，并追加本交接沉淀。
+- **6 项清零摘要**：
+  - **`[S3R-P1-1]` + `[P2-Obs-2]`**：重构 `pemFullBlockRegex` / `pemTruncatedBlockRegex` / `pemBoundaryRegex` 为不相交字符类 + possessive 量词（头行 `[ \t]*+[^ \t\r\n][^\r\n]*+\r?\n` 收口于 `*+`），消除缺失 Base64 尾时的指数级回溯；多行截断 PEM 续行按 `{8,}+`（或 `=` 填充尾行）匹配，使 `"Err: -----BEGIN PRIVATE KEY-----\nMIIEvQIBADAN\nnext"` 精准脱敏为 `Err: <REDACTED_KEY> next`，同时同行内联保持 `{16,}+` 不误伤 `"-----BEGIN TEST----- hello"`，并叠加 UTF-8 `-----BEGIN ` 前置短路。
+  - **`[S3R-P1-2]`**：对齐 `relativeMultiSegmentPathRegex` 负向后行断言以排除全量 `pathToken` 非边界字符（含 `=`、`+`、词中撇号 `'`/`’` 等），提取公共目录前缀并与 `atomicPathTokenPattern` / `nonFileTokenPattern`（`(?<!\.ext)`）/ `spacedDirSegmentPattern` / `spacedFinalSegmentPattern` 一同改为 possessive/atomic 量词，叠加 `/` 前置短路；保证 16KB 连续 `=`、`'a'b.../!` 线性耗时 `< 5ms` 且 `2026/12/07`、`read/write`、`587/587`、`HTTP/1.1` 零误伤。
+  - **`[S3R-P1-3]`**：将 `curlySingleQuotedFilenameRegex` 与 `curlySingleQuotedPayloadRegex` 排除字符类由 `[^’\r\n]` 收紧为 `[^‘’\r\n]` 并叠加 possessive 量词（同步加固 `singleQuoted*` / `doubleQuoted*` / `backtickPayload`），增加 `‘` 且 `’` 前置短路；无论是否含闭合 `’`，16KB 均维持真线性耗时，且 `'Alice's secret.pdf'`、`‘Alice’s secret.pdf’` 与 `couldn’t` 行为零回归。
+  - **`[P2-Obs-1]`**：全量审计 `LogRedactor` 全部正则，收紧 `quoted*Regex` 为 `[^"“”]++`，消除 `urlUserInfoRegex` / `urlQueryRegex` / `urlFragmentRegex`（`(?:[^\s\?#"'<>:]++|:(?!//))++`）、`emailRegex`（负向后行排除本地部分字符 + `++`）与 `bareFilenameRegex` 在 `a.` 重复长串及 `https://` 重复串下的二次回溯；采用基于 Darwin `memchr` / `memmem` 的零归一化开销 UTF-8 前置短路与单趟控制空白折叠（零 `BKD-11` 违规），将全链路 16KB 恶意串（含 `/Users/a.*8192+xyz`、`“/Users/*1000+”` 等）压至毫秒级线性 `O(N)`。
+- **3 条正则 ReDoS 避坑沉淀**：
+  1. **外层 `*` 内相邻重叠空白必须拆为不相交类并改 possessive/atomic 量词**：如 `(?:[A-Za-z0-9-]+:[ \t]*[^\r\n]+\r?\n)*` 中 `[ \t]*` 与 `[^\r\n]+` 在空格上存在指数级切分路径，一旦后续必选段失配即触发 `O(2^k)` 回溯；必须改写为 `[ \t]*+[^ \t\r\n][^\r\n]*+\r?\n` 并把外层与交替项统一收紧为 `*+` / `++`。
+  2. **负向后行断言必须与 token 字符集完全对齐并提取公共前缀**：`(?<![:/\p{L}\p{N}_.-])` 漏排除 `pathToken` 允许的 `=` / `+` / `'` / `@` 等字符时，引擎会在无效长串的每一个位置重启全长扫描形成 `O(N²)`；必须令 lookbehind 与 `atomicPathTokenPattern` / `emailRegex` 的允许字符集严格互补，同时提取共享目录前缀并避免 `(?!...)` 在循环每字符处重算。
+  3. **引号字符类必须同时排除开合双侧引号并叠加触发字面量前置短路**：单引号/弯引号模式若只排除闭引号（`[^’\r\n]`）而不排除开引号（`‘`）与 `"“”`，连续未闭合开引号会在每个开引号位置重扫至串尾；此外对 16KB 文本连续调用二十余次带 Unicode 归一化的 Swift `String.contains(String)` 本身也会耗费数毫秒，正则前导短路在 Swift 中应统一走 `memchr` / `memmem` 原始 UTF-8 字节扫描。
+- **最新单测规模与验收门禁**：
+  - 全仓单元测试：`Tests/Unit/` 共 **36** 套件 **593** 项 `func test*(` 用例（较阶段 3 返修 `fab5a88` 的 `591` 项新增 2 项 ReDoS 与截断 PEM 回归测试）；静态门禁维持 **40** 条全栈规则 0 违规。Commit 2 落地后在干净 `HEAD` 上逐条复跑的全部 5 项验收门禁（40 条门禁 + `--self-test`、`plutil` + `git diff --check`、`swift build` Debug/Release、`bash scripts/verify-all.sh --full --smoke-trials 1`、逐笔 `git archive` 隔离编译与对抗毫秒实测）完整输出见本微返修交付报告。
+- **Not Run 声明**：本微返修未执行 Developer ID 产线正式签名、Apple Notarization 公证、`spctl` 在线验签、系统级开启增加对比度 / 降低透明度 / 减少动态效果 / VoiceOver 的真机视觉交互走查、物理多屏/刘海真机手工压测、跨第三方应用粘贴/拖拽、`macOS 26.0` 基线系统及 Intel `x86_64` 物理机运行。
+- **回滚**：在仓库根目录执行 `git reset --soft fab5a88` 即可一次性无损撤回本微返修全部本地未推送提交并回到 `fab5a88`（`c07186e..fab5a88` 前序 21 笔历史、外部用户文件与 `/tmp/weavepivot-pre-m1-backup/` 零触碰）。
