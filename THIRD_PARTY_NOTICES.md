@@ -6,7 +6,7 @@ Audit baseline: 2026-12-07. The inspected main-branch root at commit `5a30e92e75
 
 | Component or asset | Version/source | License | Copyright/attribution | Distribution status |
 |---|---|---|---|---|
-| PolyForm Noncommercial license text | 1.0.0; [PolyForm Project](https://polyformproject.org/licenses/noncommercial/1.0.0); [SPDX text](https://github.com/spdx/license-list-data/blob/main/text/PolyForm-Noncommercial-1.0.0.txt) | [PolyForm license-text permission](https://github.com/polyformproject/polyform-licenses) | PolyForm Project contributors | License text only; not an application dependency |
+| GNU GPL license text | Version 3, 29 June 2007; [GNU](https://www.gnu.org/licenses/gpl-3.0.html); [SPDX text](https://github.com/spdx/license-list-data/blob/main/text/GPL-3.0-only.txt) | Verbatim copying and distribution permitted; modification of license text prohibited | Copyright © 2007 Free Software Foundation, Inc. | License text only; not an application dependency |
 
 ## Before adding dependencies or assets
 

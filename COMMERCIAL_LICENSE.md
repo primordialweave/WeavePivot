@@ -1,23 +1,19 @@
-# Commercial licensing policy | 商业授权政策
+# Commercial use and alternative licensing | 商业使用与独立授权
 
-## Community licensing
+## GPLv3 freedoms
 
-Covered first-party code and technical documentation are available under [PolyForm Noncommercial 1.0.0](LICENSE). It permits noncommercial uses, changes and distribution within its terms and requires retention of applicable notices. It also expressly permits use by the categories of organizations described in its Noncommercial Organizations section. This policy does not narrow those permissions.
+Covered first-party code and technical documentation are licensed under [GPL-3.0-only](LICENSE). Personal use, business/internal use, commercial services, modification and charging for copies are permitted under the GPL. No separate commercial license is required merely because a use is commercial. Private modifications do not by themselves trigger a duty to publish source code. When conveying GPL-covered works, comply with GPLv3, including applicable corresponding-source, license, notice and copyleft requirements. No additional restrictions are imposed by this policy.
 
-Commercial use outside that grant requires a separate license from the relevant copyright holder unless applicable law or another valid grant permits it. Examples that ordinarily require review include use for a commercial business's operations, paid redistribution, monetized derivatives, embedding covered code in a commercial product, and providing paid services using the software. When the purpose is ambiguous, request clarification rather than assume permission.
+## Official paid offerings
 
-## Separate commercial license
+Will (xuewill), to the extent he controls the relevant rights, may charge for official builds, support, services or additional offerings. GPL-covered copies remain subject to the GPL, including recipients' redistribution rights. Independently licensed components or proprietary editions are possible only where the necessary rights and compatibility have been verified. Existing GPL grants cannot be withdrawn retroactively.
 
-The rights holder may offer paid licenses, enterprise deployments, proprietary editions, or other terms for rights it controls. No commercial license, price, availability, service-level commitment, or permission is granted by this policy or by a request alone. An actual agreement must be accepted by the parties and identify the covered version, permitted use, scope, fees (if any), term, redistribution rights and support terms.
+## Alternative licensing
 
-## Request process
+A separate written agreement may be requested for rights not granted under the GPL, such as proprietary relicensing of code controlled by the copyright holder, or permission to use independently reserved official brand assets. Any such agreement requires the consent of the necessary rights holders and cannot override third-party license obligations. The [CLA](CLA.md) supports future relicensing of properly accepted contributions. Neither the CLA nor this policy guarantees that all project material can be relicensed.
 
-Contact the maintainer privately using the contact options on [the maintainer's GitHub profile](https://github.com/xuewill), if available. If no private contact route is available, open a repository issue requesting a private contact channel; do not post confidential business information.
+## Contact
 
-Provide the intended use, entity or individual, number of users or deployments, whether redistribution/integration is involved, versions and requested rights. Wait for explicit written authorization before undertaking uses not permitted by existing terms.
+Use the private contact options on [Will's GitHub profile](https://github.com/xuewill), if available. Otherwise, open a repository issue requesting a private channel without posting confidential information. Describe the rights requested, scope, version and intended distribution. A request does not grant rights beyond the GPL or other existing licenses. For brand policy see [TRADEMARKS.md](TRADEMARKS.md) and [ASSET_LICENSE.md](ASSET_LICENSE.md).
 
-## Future releases
-
-The project may introduce paid official builds, professional features or separate commercial agreements. This does not withdraw existing lawful licenses for already released versions. Third-party material remains under its own terms; the project cannot grant rights it does not control.
-
-中文摘要：标准许可证范围外的商用须另行书面授权，包括通常的企业营利性办公、付费分发及商业集成。标准协议列明的组织例外仍然有效。本文件不构成商业许可，也不承诺任何价格或版本。
+中文摘要：GPLv3 允许商业使用、销售及合规分发，不需要仅因商用另行授权。官方可收费提供构建版本或服务，但 GPL 覆盖版本仍享有 GPL 权利。专有再授权或独立品牌资产使用须另行取得相应权利人的许可。本政策不增加 GPL 限制。

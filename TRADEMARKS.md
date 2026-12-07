@@ -2,7 +2,7 @@
 
 WeavePivot (织枢) and Primordial Weave (原初织界), their distinctive logos, app icons, wordmarks and official identity elements are project brand identifiers. No trademark registration is asserted by this policy.
 
-The [software license](LICENSE) does not grant a license to use these identifiers as your own brand, imply endorsement, or distribute a fork as an official product. Rights are reserved to their respective holders to the extent protected by applicable law.
+The [software license](LICENSE) does not grant a license to use these identifiers as your own brand, imply endorsement, or distribute a fork as an official product. Will (xuewill) reserves rights in his original project brand identifiers to the extent protected by applicable law; other rights remain with their respective holders. Nothing in this policy restricts use, modification, commercial use or redistribution of GPL-covered code under the GPL, and it is not an additional condition on the GPL grant.
 
 ## Permitted references
 

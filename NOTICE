@@ -1,14 +1,18 @@
 WeavePivot (织枢) — a Primordial Weave (原初织界) project
 
-Required Notice: Copyright (c) 2026 WeavePivot original author Will (GitHub: xuewill) and respective copyright holders. Original project: Primordial Weave (https://github.com/primordialweave/WeavePivot).
+Copyright (C) 2026 Will (GitHub: xuewill) and respective contributors.
+Original author: Will (https://github.com/xuewill)
+Official project: https://github.com/primordialweave/WeavePivot
 
-Official repository: https://github.com/primordialweave/WeavePivot
-License for covered first-party code and documentation:
-PolyForm Noncommercial License 1.0.0
-SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+Covered first-party source code and technical documentation:
+GNU General Public License, version 3 only.
+SPDX-License-Identifier: GPL-3.0-only
 
-Keep the Required Notice line and the license terms or their URL with any
-distribution of covered material, including permitted modifications.
-Do not remove applicable third-party or contributor notices.
-Brand assets and trademarks are outside this software license where
-designated in ASSET_LICENSE.md and TRADEMARKS.md.
+Preserve applicable copyright, license and warranty notices when conveying
+GPL-covered material as required by the GPL. Identify modified versions
+and relevant dates in accordance with GPLv3. This NOTICE does not impose
+additional restrictions on the exercise of GPL rights.
+
+Official brand identifiers and separately designated standalone artwork
+are not licensed under the GPL merely by being associated with the project.
+See TRADEMARKS.md and ASSET_LICENSE.md. Third-party rights are unaffected.

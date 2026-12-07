@@ -39,11 +39,11 @@ These documents specify planned structure and outputs; they do not imply that so
 
 ## License | 许可证
 
-WeavePivot is a source-available project. Covered first-party source code and technical documentation are licensed under the **[PolyForm Noncommercial License 1.0.0](LICENSE)** (`PolyForm-Noncommercial-1.0.0`), subject to separately licensed material.
+WeavePivot is an open-source software project. Covered first-party source code and technical documentation are licensed under the **[GNU General Public License v3.0 only](LICENSE)** (`GPL-3.0-only`), subject to separately licensed material.
 
-Noncommercial use, study, modification and distribution are permitted within the license terms. Preserve the original-author and other required notices in [NOTICE](NOTICE) when redistributing. Commercial use outside the standard license's permissions requires separate written authorization. The license's express organizational exceptions remain in effect. Official brand assets are not included in the software grant where separately designated.
+Personal and commercial use, study, modification and redistribution (including paid distribution) are permitted under GPLv3. When conveying GPL-covered works, preserve applicable copyright and licensing notices, mark changes and comply with corresponding-source and copyleft requirements. See [NOTICE](NOTICE). Official brand identifiers and independently reserved artwork owned by Will are not granted under the GPL merely by association with the software; the separate policies do not restrict GPL rights.
 
-织枢采用源码可用（Source-Available）非商业授权：允许在协议范围内学习、使用、修改和分发，分发时须保留原作者及必要的版权声明。超出协议许可范围的商业用途须另行书面授权。官方品牌及指定视觉资产独立授权。
+织枢采用 GPLv3 开源协议（仅第 3 版），允许个人与商业使用、学习、修改和销售合规版本；对外分发时须按 GPL 保留必要版权与许可声明，并履行相应源码和传染性许可义务。Will（xuewill）保留其依法拥有的织枢及原初织界品牌、Logo、独立角色与美术素材的权利；这些独立资产另行授权，不限制 GPL 代码的合法使用。
 
 Original author / 原作者: **Will ([xuewill](https://github.com/xuewill))** · Primordial Weave (原初织界).
 
