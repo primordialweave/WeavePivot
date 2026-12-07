@@ -36,3 +36,21 @@ Create POC-NOTCH, POC-CLIP and POC-CAP as isolated native macOS experiments; rec
 - [Milestone execution checklist](docs/engineering/EXECUTION_CHECKLIST.md)
 
 These documents specify planned structure and outputs; they do not imply that source directories, assets or runnable macOS PoCs already exist.
+
+## License | 许可证
+
+WeavePivot is a source-available project. Covered first-party source code and technical documentation are licensed under the **[PolyForm Noncommercial License 1.0.0](LICENSE)** (`PolyForm-Noncommercial-1.0.0`), subject to separately licensed material.
+
+Noncommercial use, study, modification and distribution are permitted within the license terms. Preserve the original-author and other required notices in [NOTICE](NOTICE) when redistributing. Commercial use outside the standard license's permissions requires separate written authorization. The license's express organizational exceptions remain in effect. Official brand assets are not included in the software grant where separately designated.
+
+织枢采用源码可用（Source-Available）非商业授权：允许在协议范围内学习、使用、修改和分发，分发时须保留原作者及必要的版权声明。超出协议许可范围的商业用途须另行书面授权。官方品牌及指定视觉资产独立授权。
+
+Original author / 原作者: **Will ([xuewill](https://github.com/xuewill))** · Primordial Weave (原初织界).
+
+| Policy | File |
+|---|---|
+| Software license and attribution / 软件许可与署名 | [LICENSE](LICENSE) · [NOTICE](NOTICE) · [COPYRIGHT](COPYRIGHT.md) |
+| Brand and visual assets / 品牌与素材 | [TRADEMARKS](TRADEMARKS.md) · [ASSET_LICENSE](ASSET_LICENSE.md) |
+| Commercial licensing / 商业授权 | [COMMERCIAL_LICENSE](COMMERCIAL_LICENSE.md) |
+| Contributions / 贡献规范 | [CONTRIBUTING](CONTRIBUTING.md) · [CLA](CLA.md) |
+| Third-party notices / 第三方声明 | [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md) |
