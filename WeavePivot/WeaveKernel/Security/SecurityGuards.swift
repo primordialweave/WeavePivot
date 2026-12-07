@@ -406,8 +406,13 @@ public enum LogRedactor {
     private static let pemFullBlockRegex = compileRegex(
         #"-----BEGIN [A-Z0-9 ]++-----(?:[^-]++|-(?!----(?:BEGIN|END) [A-Z0-9 ]++-----))*+-----END [A-Z0-9 ]++-----"#
     )
+    // Header values must stop at the next PEM marker, including one embedded after
+    // an unspaced value ("X:z-----BEGIN ..."). Possessive quantifiers alone do not
+    // prevent O(N²) suffix rescans from successive BEGIN candidates. The disjoint
+    // value branches cannot cross BEGIN/END, so each candidate scans only its own
+    // interval; rejecting the whole header also preserves the next diagnostic prefix.
     private static let pemTruncatedBlockRegex = compileRegex(
-        #"-----BEGIN [A-Z0-9 ]++-----(?:[ \t]*+\r?\n(?:[A-Za-z0-9-]++:[ \t]*+[^ \t\r\n][^\r\n]*+\r?\n)*+(?:[ \t]*+\r?\n)?+[ \t]*+(?:[A-Za-z0-9+/=]{8,}+[ \t]*+(?=\r?\n|$)(?:[ \t]*+\r?\n[ \t]*+(?:[A-Za-z0-9+/=]{8,}+|[A-Za-z0-9+/]++={1,2})[ \t]*+(?=\r?\n|$))*+|[A-Za-z0-9+/=]{16,}+(?:[ \t]++[A-Za-z0-9+/=]{16,}+)*+)|[ \t]++[A-Za-z0-9+/=]{16,}+(?:[ \t]++[A-Za-z0-9+/=]{16,}+)*+)"#
+        #"-----BEGIN [A-Z0-9 ]++-----(?:[ \t]*+\r?\n(?:[A-Za-z0-9-]++:[ \t]*+(?![ \t\r\n])(?:[^-\r\n]++|-(?!----(?:BEGIN|END) ))++\r?\n)*+(?:[ \t]*+\r?\n)?+[ \t]*+(?:[A-Za-z0-9+/=]{8,}+[ \t]*+(?=\r?\n|$)(?:[ \t]*+\r?\n[ \t]*+(?:[A-Za-z0-9+/=]{8,}+|[A-Za-z0-9+/]++={1,2})[ \t]*+(?=\r?\n|$))*+|[A-Za-z0-9+/=]{16,}+(?:[ \t]++[A-Za-z0-9+/=]{16,}+)*+)|[ \t]++[A-Za-z0-9+/=]{16,}+(?:[ \t]++[A-Za-z0-9+/=]{16,}+)*+)"#
     )
     private static let pemBoundaryRegex = compileRegex(#"-----(?:BEGIN|END) [A-Z0-9 ]++-----"#)
 

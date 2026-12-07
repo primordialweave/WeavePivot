@@ -744,6 +744,82 @@ final class Stage3BoundaryDiagnosticsTests: XCTestCase {
         }
     }
 
+    func testLogRedactorPreservesDiagnosticsAcrossMalformedPEMHeaderBoundaries() {
+        let begin = "-----BEGIN " + "A-----"
+        let end = "-----END " + "A-----"
+        let secret = "MIIEvQIBADAN"
+        let redactors: [(String) -> String] = [
+            LogRedactor.redactUnbounded, LogRedactor.redactBoundarySummary, LogRedactor.redact,
+        ]
+        for valuePrefix in [" ", "z"] {
+            for boundary in [begin, end] {
+                for closing in ["", "\n" + end] {
+                    // A header-looking diagnostic before another key must not become the
+                    // previous key's header, even when its value has no separating space.
+                    let input = "Err: \(begin)\nX:\(valuePrefix)\(boundary)\n" +
+                        "Err: \(begin)\n\(secret)\(closing)\nnext"
+                    for redact in redactors {
+                        let output = redact(input)
+                        XCTAssertEqual(output.components(separatedBy: "Err:").count, 3, output)
+                        XCTAssertTrue(output.contains("next"), output)
+                        XCTAssertTrue(output.contains("<REDACTED_KEY>"), output)
+                        XCTAssertFalse(output.contains(secret), output)
+                        XCTAssertFalse(output.contains("BEGIN A"), output)
+                        XCTAssertFalse(output.contains("END A"), output)
+                    }
+                }
+            }
+        }
+    }
+
+    func testLogRedactorRepeatedPEMHeaderMarkersScaleLinearly() {
+        let begin = "-----BEGIN " + "A-----"
+        let secret = "MIIEvQIBADAN"
+        let redactors: [(String, (String) -> String)] = [
+            ("unbounded", LogRedactor.redactUnbounded),
+            ("summary", LogRedactor.redactBoundarySummary),
+            ("bounded", LogRedactor.redact),
+        ]
+        // Compile all lazily initialized PEM expressions outside the measured region.
+        for (_, redact) in redactors {
+            _ = redact("Err: \(begin)\n\(secret)\n-----END A-----\nnext")
+            _ = redact("Err: \(begin)\n\(secret)\nnext")
+        }
+        let clock = ContinuousClock()
+        for valuePrefix in [" ", "z"] {
+            let line = "X:\(valuePrefix)\(begin)\n"
+            XCTAssertEqual(line.utf8.count, 21)
+            for (name, redact) in redactors {
+                var previous = 0.0
+                for count in [780, 1560, 3120] {
+                    // Keep the diagnostic and actual secret before the attack so bounded
+                    // outputs can also prove privacy and context retention after truncation.
+                    let input = "Err: \(begin)\n\(secret)\nnext\n" + String(repeating: line, count: count)
+                    var fastest = Double.infinity
+                    for _ in 0..<3 {
+                        let start = clock.now
+                        let output = redact(input)
+                        let duration = clock.now - start
+                        let seconds = Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+                        fastest = min(fastest, seconds)
+                        XCTAssertTrue(output.hasPrefix("Err: <REDACTED_KEY> next"))
+                        XCTAssertFalse(output.contains(secret))
+                        XCTAssertFalse(output.contains("BEGIN A"))
+                    }
+                    let label = "\(name), header=\(valuePrefix.debugDescription), attackBytes=\(count * line.utf8.count), seconds=\(fastest)"
+                    // 150 ms at 32 KB rejects the measured 259–277 ms regression;
+                    // the fixed path has ample scheduling headroom. Min-of-three plus
+                    // 3 ms slack avoids treating timer noise as superlinear growth.
+                    XCTAssertLessThan(fastest, 0.15 * Double(count) / 1560, label)
+                    if previous > 0 {
+                        XCTAssertLessThan(fastest, previous * 3 + 0.003, label)
+                    }
+                    previous = fastest
+                }
+            }
+        }
+    }
+
     func testLogRedactorResistsAdversarialReDoSPayloadsInLinearTime() {
         let usersPrefix = "/" + "Users" + "/"
         let pemKeyBegin = "-----BEGIN " + "KEY-----"
