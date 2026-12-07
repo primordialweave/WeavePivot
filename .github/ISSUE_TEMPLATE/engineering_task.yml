@@ -1,0 +1,36 @@
+name: 工程任务 / 重构 / 治理（Engineering Task）
+description: 构建脚本、CI/CD、性能优化、测试覆盖或技术债清理
+title: "[Chore]: "
+labels: ["chore"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: 任务类型
+      options:
+        - 工程工具链与 CI/CD
+        - 性能优化与功耗看护
+        - 安全加固与静态门禁
+        - 架构重构与技术债（TD-*）
+        - 文档与规范治理
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: 目标、约束与影响范围
+      placeholder: 描述需要解决的工程问题、涉及文件/模块及依赖约束。
+    validations:
+      required: true
+
+  - type: textarea
+    id: done_criteria
+    attributes:
+      label: 完成标准（Definition of Done）
+      placeholder: |
+        - [ ] `python3 scripts/wp.py check --self-test` 0 违规
+        - [ ] `python3 scripts/wp.py verify --quick` 通过
+        - [ ] 相关文档与 `HANDOFF.MD` 已同步
+    validations:
+      required: true

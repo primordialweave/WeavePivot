@@ -1,0 +1,33 @@
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+      - duplicate
+      - invalid
+      - wontfix
+  categories:
+    - title: "新功能（Features）"
+      labels:
+        - feat
+        - enhancement
+    - title: "缺陷修复（Bug Fixes）"
+      labels:
+        - bug
+        - fix
+    - title: "性能与体验优化（Performance & UX）"
+      labels:
+        - perf
+        - ui
+        - design
+    - title: "安全与隐私（Security & Privacy）"
+      labels:
+        - security
+    - title: "工程与文档（Engineering & Docs）"
+      labels:
+        - chore
+        - tooling
+        - ci
+        - docs
+    - title: "其他变更（Other Changes）"
+      labels:
+        - "*"

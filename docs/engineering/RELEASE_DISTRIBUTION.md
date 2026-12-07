@@ -1,15 +1,23 @@
 # 织枢 WeavePivot — Release 构建、签名公证与干净安装卸载指南（`DIST-01` / ADR-008）
 
-> **适用版本**：`1.0.0`（`macOS 26.0+` Universal Binary `arm64 + x86_64`，Release 启用 Hardened Runtime）  
+> **适用版本**：`1.0.0`（`macOS 26.0+` Universal Binary `arm64 + x86_64`，Release 启用 Hardened Runtime）
+>
 > **安全红线**：仓库严禁内置证书、密钥或团队凭据；公证流程必须通过本地钥匙串 Profile 在维护者构建机运行。
+>
+> **GitHub 自动发版与官网对接**：详见 [GITHUB_WORKFLOW.md](GITHUB_WORKFLOW.md) 与 [.github/workflows/release.yml](../../.github/workflows/release.yml)。
 
 ---
 
 ## 1. 社区直发打包（无 Apple Developer 账号，默认 Ad-hoc + Hardened Runtime）
 
-当前通过 GitHub Releases 与官网直接分发 Universal（`arm64 + x86_64`）版本，无需 Apple Developer 账号即可完成全自动双架构构建、Hardened Runtime、`WeaveJSCWorker` 沙盒校验与 `.dmg` / `.zip` / `SHA256SUMS.txt` / `latest.json` 生成：
+当前通过 GitHub Releases（推送 `vX.Y.Z` Tag 触发 `.github/workflows/release.yml`）与官网稳定直链分发 Universal（`arm64 + x86_64`）版本，无需 Apple Developer 账号即可完成全自动双架构构建、Hardened Runtime、`WeaveJSCWorker` 沙盒校验与 `.dmg` / `.zip` / `SHA256SUMS.txt` / `latest.json` / `RELEASE_NOTES_APPENDIX.md` 生成：
 
 ```bash
+# 查看或统一更新 Xcode 4 处 MARKETING_VERSION / CURRENT_PROJECT_VERSION
+python3 scripts/wp.py version
+python3 scripts/wp.py version --set 1.0.1 --bump-build
+
+# 本地执行社区直发完整打包
 python3 scripts/wp.py package --dmg --zip --stable-alias --output-dir .build/release
 ```
 

@@ -61,6 +61,84 @@ def build_latest_manifest(
     }
 
 
+def render_release_notes_appendix(
+    *,
+    version: str,
+    tag: str,
+    signing_mode: str,
+    repo: str,
+    artifacts: list[dict[str, object]],
+) -> str:
+    """Render bilingual download, checksum, and macOS first-run guidance for GitHub Releases."""
+    lines: list[str] = [
+        "## 安装包与校验（Downloads & Verification）",
+        "",
+        f"- **版本（Version）**：`{version}` (`{tag}`)",
+        f"- **系统要求（Requirements）**：macOS `{REQUIRED_DEPLOYMENT_TARGET}+` · Universal Binary (`arm64` Apple Silicon + `x86_64` Intel)",
+        "- **隐私与安全（Privacy & Security）**：100% 本地离线运行，无常驻后台守护进程，Release 启用 Hardened Runtime 且 `WeaveJSCWorker` 强制启用 macOS App Sandbox。",
+        "",
+    ]
+
+    if artifacts:
+        lines.extend(
+            [
+                "| 文件（Artifact） | 大小（Size） | SHA-256 |",
+                "| --- | --- | --- |",
+            ]
+        )
+        for item in artifacts:
+            name = str(item["name"])
+            size_mib = int(item["sizeBytes"]) / (1024 * 1024)
+            digest = str(item["sha256"])
+            url = str(item.get("downloadUrl", f"https://github.com/{repo}/releases/download/{tag}/{name}"))
+            lines.append(f"| [`{name}`]({url}) | {size_mib:.2f} MiB | `{digest}` |")
+        lines.append("")
+
+    lines.extend(
+        [
+            "### 校验文件完整性（Verify Checksums）",
+            "```bash",
+            "shasum -a 256 -c SHA256SUMS.txt",
+            "```",
+            "",
+        ]
+    )
+
+    if signing_mode == "developer-id-notarized":
+        lines.extend(
+            [
+                "### 签名状态（Signing）",
+                "- 本版本已通过 Apple Developer ID 签名与公证（Notarized），下载后拖入 `/Applications/` 即可直接打开。",
+                "",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "### 首次打开说明（macOS Gatekeeper · Community Direct Build）",
+                "本版本为社区直发包（Ad-hoc + Hardened Runtime，未接入 Apple Developer ID 付费公证）。首次从浏览器下载打开时，macOS 可能提示「无法验证开发者」或「已损坏」。核对上方 SHA-256 无误后，请按以下任一方式放行：",
+                "",
+                "1. 打开 `.dmg`，将 `WeavePivot.app` 拖入 `/Applications/`；",
+                "2. **方式 A（系统设置）**：打开 **系统设置 → 隐私与安全性 → 安全性**，点击 **仍要打开（Open Anyway）**；",
+                "3. **方式 B（终端命令）**：移除浏览器下载隔离属性：",
+                "   ```bash",
+                "   xattr -dr com.apple.quarantine /Applications/WeavePivot.app",
+                "   ```",
+                "",
+            ]
+        )
+
+    lines.extend(
+        [
+            "### 官网与固定下载地址（Stable Links）",
+            f"- 最新 DMG 直链：`https://github.com/{repo}/releases/latest/download/WeavePivot-universal.dmg`",
+            f"- 最新版本元数据：`https://github.com/{repo}/releases/latest/download/latest.json`",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def _create_dmg(app_path: Path, output_dmg: Path, *, staging_root: Path) -> None:
     """Create a compressed UDZO .dmg with an /Applications drag-install symlink using native hdiutil."""
     dmg_src = staging_root / "dmg-root"
@@ -114,6 +192,7 @@ def package_release(
     signing_identity: str | None = None,
     notary_profile: str | None = None,
     github_repo: str = GITHUB_REPO,
+    notes_out: Path | None = None,
 ) -> dict[str, object]:
     """Build Universal Release, verify Hardened Runtime + worker sandbox, and optionally package artifacts."""
     dd = (derived_data or Path(os.environ.get("DERIVED_DATA", str(ROOT / ".build/m0/ReleaseDerivedData")))).resolve()
@@ -282,8 +361,20 @@ def package_release(
             )
             manifest_path = out_dir / "latest.json"
             manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+            appendix_text = render_release_notes_appendix(
+                version=app_version,
+                tag=release_tag,
+                signing_mode=signing_mode,
+                repo=github_repo,
+                artifacts=manifest_artifacts,
+            )
+            appendix_path = (notes_out.resolve() if notes_out is not None else out_dir / "RELEASE_NOTES_APPENDIX.md")
+            appendix_path.parent.mkdir(parents=True, exist_ok=True)
+            appendix_path.write_text(appendix_text, encoding="utf-8")
+
             print(f"Created release artifacts in {out_dir}:", flush=True)
-            for p in [*produced_files, sums_path, manifest_path]:
+            for p in [*produced_files, sums_path, manifest_path, appendix_path]:
                 print(f"  - {p.name}", flush=True)
     else:
         print("[4/4] Artifact archiving skipped (pass --zip and/or --dmg to package).", flush=True)

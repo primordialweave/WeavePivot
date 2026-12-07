@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 产品愿景与路线图（PRODUCT_VISION & FEATURE_MATRIX）
+    url: https://github.com/primordialweave/WeavePivot/blob/main/docs/product/FEATURE_MATRIX.md
+    about: 提交需求前请先查看当前版本边界（V0.1 / V0.2 / V0.3 / V1.0）
+  - name: 架构与平台决策基准（DECISIONS / ADR）
+    url: https://github.com/primordialweave/WeavePivot/blob/main/docs/decisions/DECISIONS.md
+    about: 查阅已批准的公开 API、离线隐私与视觉分层红线

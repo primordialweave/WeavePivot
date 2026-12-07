@@ -1,0 +1,74 @@
+name: 缺陷报告（Bug Report）
+description: 报告崩溃、视觉异常、交互失效或性能回退
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **隐私提醒**：请勿在截图或日志中暴露真实密码、密钥、个人文件路径或敏感剪贴板内容。
+
+  - type: input
+    id: app_version
+    attributes:
+      label: WeavePivot 版本
+      placeholder: 例如 v1.0.0（或提交 hash）
+    validations:
+      required: true
+
+  - type: input
+    id: macos_version
+    attributes:
+      label: macOS 版本
+      placeholder: 例如 macOS 26.0 / macOS 27.2.1
+    validations:
+      required: true
+
+  - type: dropdown
+    id: arch
+    attributes:
+      label: 芯片架构
+      options:
+        - Apple Silicon (arm64)
+        - Intel (x86_64)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: display
+    attributes:
+      label: 显示器形态
+      options:
+        - 内建刘海屏（MacBook Pro / Air）
+        - 无刘海内建屏 / 外接显示器
+        - 多屏混合（刘海屏 + 外接显示器）
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 启动 WeavePivot，打开……
+        2. 执行操作……
+        3. 观察到……
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_vs_actual
+    attributes:
+      label: 期望行为 vs 实际行为
+      placeholder: |
+        - 期望：……
+        - 实际：……
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏日志 / 环境补充（可选）
+      description: 如有终端输出、崩溃堆栈或 Reduce Motion / Reduce Transparency 设置，请脱敏后粘贴。
+      render: text

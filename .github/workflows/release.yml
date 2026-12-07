@@ -1,0 +1,224 @@
+name: WeavePivot Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build & publish (must match MARKETING_VERSION, e.g. v1.0.0 or v1.0.0-rc.1)"
+        required: true
+        type: string
+      draft:
+        description: "Create as Draft Release (recommended for manual dry-runs)"
+        required: false
+        default: true
+        type: boolean
+      skip_tests:
+        description: "Skip XCTest suite on manual rehearsal only (ignored for tag pushes)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Tag Validation & Engineering Standards Gate
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
+      draft: ${{ steps.resolve.outputs.draft }}
+      skip_tests: ${{ steps.resolve.outputs.skip_tests }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve Release Tag & Validate MARKETING_VERSION Match
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          INPUT_SKIP_TESTS: ${{ inputs.skip_tests }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+
+          event = os.environ["EVENT_NAME"]
+          tag = os.environ["INPUT_TAG"].strip() if event == "workflow_dispatch" else os.environ["REF_NAME"].strip()
+          draft = (os.environ.get("INPUT_DRAFT", "false").lower() == "true") if event == "workflow_dispatch" else False
+          skip_tests = (os.environ.get("INPUT_SKIP_TESTS", "false").lower() == "true") if event == "workflow_dispatch" else False
+
+          out = subprocess.check_output(
+              [sys.executable, "scripts/wp.py", "version", "--check-tag", tag, "--json"],
+              text=True,
+          )
+          info = json.loads(out)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"tag={info['tag']}\n")
+              fh.write(f"version={info['baseVersion']}\n")
+              fh.write(f"prerelease={'true' if info['prerelease'] else 'false'}\n")
+              fh.write(f"draft={'true' if draft else 'false'}\n")
+              fh.write(f"skip_tests={'true' if skip_tests else 'false'}\n")
+          print(f"Release preflight OK: tag={info['tag']} version={info['baseVersion']} prerelease={info['prerelease']} draft={draft}")
+          PY
+
+      - name: Run 40-Rule Engineering Standards Gate & CLI Self-Tests
+        run: |
+          python3 scripts/wp.py check --self-test
+          python3 scripts/wp.py --self-test
+          python3 scripts/wp.py plugin --self-test
+
+  build-and-release:
+    name: Build Universal macOS 26+ Release & Publish GitHub Release
+    runs-on: macos-26
+    needs: preflight
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & macOS Version
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: Verify SwiftPM 6-Module DAG (Clean Debug & Release, 0 Warnings)
+        run: python3 scripts/wp.py verify --quick --clean
+
+      - name: Run Native Xcode Baseline, XCTest, Entitlements & Smoke Gate
+        env:
+          SKIP_TESTS: ${{ needs.preflight.outputs.skip_tests }}
+        run: |
+          if [ "$SKIP_TESTS" = "true" ]; then
+            python3 scripts/verify-app.py \
+              --skip-tests \
+              --smoke-trials 1 \
+              --evidence-dir .build/ci/verify-app-evidence
+          else
+            python3 scripts/verify-app.py \
+              --smoke-trials 1 \
+              --evidence-dir .build/ci/verify-app-evidence
+          fi
+
+      - name: Build Universal Release & Package DMG / ZIP / SHA256SUMS / latest.json
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          EXPECTED_VERSION: ${{ needs.preflight.outputs.version }}
+          # Optional future upgrade (ADR-008): set DEVELOPER_ID_SIGNING_IDENTITY and
+          # NOTARY_KEYCHAIN_PROFILE secrets and pass --distribution once Apple Developer ID is active.
+        run: |
+          python3 scripts/wp.py package \
+            --dmg \
+            --zip \
+            --stable-alias \
+            --expected-version "$EXPECTED_VERSION" \
+            --tag "$RELEASE_TAG" \
+            --github-repo "$GITHUB_REPOSITORY" \
+            --derived-data "$PWD/.build/ci/ReleaseDerivedData" \
+            --output-dir "$PWD/.build/release"
+
+      - name: Upload Release Artifacts Backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: weavepivot-release-${{ needs.preflight.outputs.tag }}
+          path: .build/release
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Compose Release Notes & Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          IS_PRERELEASE: ${{ needs.preflight.outputs.prerelease }}
+          IS_DRAFT: ${{ needs.preflight.outputs.draft }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["RELEASE_TAG"]
+          version = os.environ["RELEASE_VERSION"]
+          is_pre = os.environ["IS_PRERELEASE"] == "true"
+          is_draft = os.environ["IS_DRAFT"] == "true"
+          target_sha = os.environ["TARGET_SHA"]
+          rel_dir = pathlib.Path(".build/release")
+
+          # Generate categorized changelog from .github/release.yml via GitHub API
+          gen = subprocess.run(
+              [
+                  "gh", "api",
+                  f"repos/{repo}/releases/generate-notes",
+                  "-f", f"tag_name={tag}",
+                  "-f", f"target_commitish={target_sha}",
+              ],
+              capture_output=True,
+              text=True,
+          )
+          changelog_body = ""
+          if gen.returncode == 0:
+              changelog_body = json.loads(gen.stdout).get("body", "").strip()
+
+          appendix = (rel_dir / "RELEASE_NOTES_APPENDIX.md").read_text(encoding="utf-8").strip()
+          full_notes = (appendix + "\n\n---\n\n" + changelog_body) if changelog_body else appendix
+          notes_file = rel_dir / "RELEASE_NOTES.md"
+          notes_file.write_text(full_notes + "\n", encoding="utf-8")
+
+          assets = sorted(
+              str(p)
+              for p in rel_dir.iterdir()
+              if p.is_file() and p.name not in {"RELEASE_NOTES.md", "RELEASE_NOTES_APPENDIX.md"}
+          )
+          if not assets:
+              raise SystemExit("No release assets found in .build/release")
+
+          title = f"WeavePivot {tag}"
+          exists = subprocess.run(["gh", "release", "view", tag], capture_output=True, text=True).returncode == 0
+          if exists:
+              subprocess.run(["gh", "release", "upload", tag, "--clobber", *assets], check=True)
+              edit_cmd = ["gh", "release", "edit", tag, "--title", title, "--notes-file", str(notes_file)]
+              edit_cmd.append("--prerelease" if is_pre else "--prerelease=false")
+              edit_cmd.append("--draft" if is_draft else "--draft=false")
+              subprocess.run(edit_cmd, check=True)
+          else:
+              create_cmd = [
+                  "gh", "release", "create", tag,
+                  *assets,
+                  "--title", title,
+                  "--target", target_sha,
+                  "--notes-file", str(notes_file),
+              ]
+              if is_pre:
+                  create_cmd.append("--prerelease")
+              if is_draft:
+                  create_cmd.append("--draft")
+              subprocess.run(create_cmd, check=True)
+          print(f"Published GitHub Release {tag} (version={version}, prerelease={is_pre}, draft={is_draft}, assets={len(assets)}).")
+          PY
+
+      - name: Upload Sanitized Verification Evidence on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weavepivot-release-verify-evidence
+          path: .build/ci/verify-app-evidence
+          if-no-files-found: ignore

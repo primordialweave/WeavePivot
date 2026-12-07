@@ -6,6 +6,7 @@ Subcommands:
   verify       Tiered verification runner (--quick incremental | --full clean | --release)
   build-local  Build Release WeavePivot.app into .build/WeavePivot.app with stable signing & LS sync
   package      Build Universal Release & package Community/Developer-ID .dmg/.zip + SHA256SUMS + latest.json
+  version      Inspect, bump, or tag-validate MARKETING_VERSION / CURRENT_PROJECT_VERSION
   hooks        Install or remove the managed Git pre-commit hook
   icons        Run Jade dynamic icon verification (forwards args to verify_jade_icons.py)
   plugin       Run WeavePivot plugin CLI (forwards args to weave-plugin.py)
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import argparse
+import json
 import shutil
 import subprocess
 import sys
@@ -37,7 +39,13 @@ from wp_lib.bundle_verify import (
 from wp_lib.clean import clean_artifacts, collect_clean_targets
 from wp_lib.hooks import install_hooks, remove_hooks
 from wp_lib.local_build import build_local_app
-from wp_lib.packaging import build_latest_manifest, package_release
+from wp_lib.packaging import build_latest_manifest, package_release, render_release_notes_appendix
+from wp_lib.versioning import (
+    parse_release_tag,
+    read_project_versions,
+    set_project_version,
+    verify_tag_matches_project,
+)
 
 
 def _run_step(cmd: list[str], *, cwd: Path = ROOT) -> None:
@@ -161,7 +169,45 @@ def cmd_package(args: argparse.Namespace) -> int:
         signing_identity=args.sign_identity,
         notary_profile=args.notary_profile,
         github_repo=args.github_repo,
+        notes_out=args.notes_out,
     )
+    return 0
+
+
+def cmd_version(args: argparse.Namespace) -> int:
+    if args.check_tag:
+        result = verify_tag_matches_project(args.check_tag)
+    elif args.set_version or args.build is not None or args.bump_build:
+        result = set_project_version(
+            args.set_version,
+            build=args.build,
+            bump_build=args.bump_build,
+        )
+    else:
+        result = read_project_versions()
+
+    if args.json:
+        print(json.dumps(result, indent=2), flush=True)
+    elif args.check_tag:
+        kind = "prerelease" if result["prerelease"] else "stable"
+        print(
+            f"Tag {result['tag']} matches MARKETING_VERSION={result['marketingVersion']} "
+            f"(build {result['buildNumber']}, {kind}).",
+            flush=True,
+        )
+    elif args.set_version or args.build is not None or args.bump_build:
+        print(
+            f"Updated project.pbxproj -> MARKETING_VERSION={result['marketingVersion']} "
+            f"(CURRENT_PROJECT_VERSION={result['buildNumber']}, "
+            f"{result['marketingCount']} configs).",
+            flush=True,
+        )
+    else:
+        print(
+            f"WeavePivot {result['marketingVersion']} (build {result['buildNumber']}, "
+            f"{result['marketingCount']} Xcode configs in sync)",
+            flush=True,
+        )
     return 0
 
 
@@ -274,7 +320,56 @@ def run_self_tests() -> int:
     parsed_check = parser.parse_args(["check", "--self-test"])
     assert parsed_check.command == "check" and parsed_check.check_self_test is True and parsed_check.self_test is False
 
-    print("wp.py --self-test PASSED (7 deterministic suites).", flush=True)
+    # 8. Versioning helper: tag parsing, pbxproj round-trip, and tag mismatch rejection
+    stable_tag = parse_release_tag("v1.2.3")
+    assert stable_tag["baseVersion"] == "1.2.3" and stable_tag["prerelease"] is False
+    pre_tag = parse_release_tag("v1.2.3-rc.1")
+    assert pre_tag["baseVersion"] == "1.2.3" and pre_tag["prerelease"] is True
+    with tempfile.TemporaryDirectory() as tmp_str:
+        fake_pbx = Path(tmp_str) / "project.pbxproj"
+        fake_pbx.write_text(
+            "\t\t\t\tCURRENT_PROJECT_VERSION = 100;\n\t\t\t\tMARKETING_VERSION = 1.0.0;\n"
+            "\t\t\t\tCURRENT_PROJECT_VERSION = 100;\n\t\t\t\tMARKETING_VERSION = 1.0.0;\n",
+            encoding="utf-8",
+        )
+        updated = set_project_version("1.0.1", bump_build=True, pbxproj_path=fake_pbx, lint=False)
+        assert updated["marketingVersion"] == "1.0.1" and updated["buildNumber"] == 101
+        matched = verify_tag_matches_project("v1.0.1-beta.1", pbxproj_path=fake_pbx)
+        assert matched["prerelease"] is True
+        try:
+            verify_tag_matches_project("v9.9.9", pbxproj_path=fake_pbx)
+            raise AssertionError("Expected mismatch to raise VerificationError")
+        except VerificationError:
+            pass
+
+    # 9. Release notes appendix rendering (Community Ad-hoc vs Developer ID Notarized)
+    sample_artifacts = [
+        {
+            "name": "WeavePivot-v1.0.0-universal.dmg",
+            "kind": "dmg",
+            "sizeBytes": 12 * 1024 * 1024,
+            "sha256": "0" * 64,
+            "downloadUrl": "https://github.com/primordialweave/WeavePivot/releases/download/v1.0.0/WeavePivot-v1.0.0-universal.dmg",
+        }
+    ]
+    adhoc_notes = render_release_notes_appendix(
+        version="1.0.0",
+        tag="v1.0.0",
+        signing_mode="adhoc-hardened",
+        repo="primordialweave/WeavePivot",
+        artifacts=sample_artifacts,
+    )
+    assert "xattr -dr com.apple.quarantine" in adhoc_notes and "SHA256SUMS.txt" in adhoc_notes
+    notarized_notes = render_release_notes_appendix(
+        version="1.0.0",
+        tag="v1.0.0",
+        signing_mode="developer-id-notarized",
+        repo="primordialweave/WeavePivot",
+        artifacts=sample_artifacts,
+    )
+    assert "Notarized" in notarized_notes and "com.apple.quarantine" not in notarized_notes
+
+    print("wp.py --self-test PASSED (9 deterministic suites).", flush=True)
     return 0
 
 
@@ -325,8 +420,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_pkg.add_argument("--sign-identity", default=None, help="Developer ID identity (or DEVELOPER_ID_SIGNING_IDENTITY env var).")
     p_pkg.add_argument("--notary-profile", default=None, help="notarytool keychain profile (or NOTARY_KEYCHAIN_PROFILE env var).")
     p_pkg.add_argument("--github-repo", default="primordialweave/WeavePivot", help="GitHub owner/repo for download URLs in latest.json.")
+    p_pkg.add_argument("--notes-out", type=Path, default=None, help="Optional path for generated release notes appendix Markdown.")
     p_pkg.add_argument("--allow-swift-warnings", action="store_true", help="Do not fail on Swift compiler warnings.")
     p_pkg.set_defaults(func=cmd_package)
+
+    p_ver = sub.add_parser("version", help="Inspect, update, or tag-validate Xcode MARKETING_VERSION / CURRENT_PROJECT_VERSION.")
+    p_ver.add_argument("--set", dest="set_version", default=None, help="Set MARKETING_VERSION across all Xcode configs (SemVer X.Y.Z).")
+    p_ver.add_argument("--build", type=int, default=None, help="Set explicit CURRENT_PROJECT_VERSION integer.")
+    p_ver.add_argument("--bump-build", action="store_true", help="Increment CURRENT_PROJECT_VERSION by 1.")
+    p_ver.add_argument("--check-tag", default=None, help="Verify a release tag (e.g. v1.0.0 or v1.0.0-rc.1) matches MARKETING_VERSION.")
+    p_ver.add_argument("--json", action="store_true", help="Emit machine-readable JSON output.")
+    p_ver.set_defaults(func=cmd_version)
 
     p_hooks = sub.add_parser("hooks", help="Install or remove managed Git pre-commit hook.")
     h_grp = p_hooks.add_mutually_exclusive_group()

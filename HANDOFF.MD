@@ -36,7 +36,15 @@
 
 ## 二、最新工程基线与近期交接记录
 
-### 2026-12-07 · 工程化 Phase 1：全仓 Python 统一 CLI、静态门禁 4.6× 提速与无开发者账号直发契约
+### 2026-12-07 · 工程化 Phase 2：GitHub 需求/PR 治理模板、Tag 自动发版流水线与版本号统一工具
+
+- **目标与改动范围**：
+  1. **GitHub Issues / PR / Release Notes 治理模板**：新增 [.github/ISSUE_TEMPLATE/config.yml](.github/ISSUE_TEMPLATE/config.yml)、[feature_request.yml](.github/ISSUE_TEMPLATE/feature_request.yml)、[bug_report.yml](.github/ISSUE_TEMPLATE/bug_report.yml)、[engineering_task.yml](.github/ISSUE_TEMPLATE/engineering_task.yml)、[.github/pull_request_template.md](.github/pull_request_template.md) 与 [.github/release.yml](.github/release.yml)（按 PR 标签自动归类更新日志）。
+  2. **Tag 驱动自动化发版流水线**：新增 [.github/workflows/release.yml](.github/workflows/release.yml)（支持 `vX.Y.Z` / `vX.Y.Z-rc.1` 推送触发与 `workflow_dispatch` 草稿演练），零第三方 Action 依赖（仅官方 `actions/*` 与内置 `gh` CLI），自动校验 Tag 与 `MARKETING_VERSION` 一致、执行 40 条门禁/SwiftPM/XCTest/Smoke、打包 Universal `.dmg`/`.zip` + 无版本稳定别名 + `SHA256SUMS.txt` + `latest.json` + 双语安装与 Gatekeeper 放行说明并发布 GitHub Release；同步为 [.github/workflows/ci.yml](.github/workflows/ci.yml) 收紧 `permissions: contents: read` 并加入版本一致性校验。
+  3. **单真源版本管理工具与协作手册**：新增 [scripts/wp_lib/versioning.py](scripts/wp_lib/versioning.py) 与 `python3 scripts/wp.py version`（查看、统一更新 4 处 `project.pbxproj` 版本/构建号并执行 `plutil -lint`、校验发版 Tag），扩充 `scripts/wp_lib/packaging.py` 的 `render_release_notes_appendix` 与 `wp.py --self-test`（增至 9 组离线套件）；新增 [docs/engineering/GITHUB_WORKFLOW.md](docs/engineering/GITHUB_WORKFLOW.md) 并同步 `RELEASE_DISTRIBUTION.md` 与 `README.md`。
+- **关键注意**：在 `project.pbxproj` 中 `MARKETING_VERSION` 与 `CURRENT_PROJECT_VERSION` 同时存在于 4 个 Target Build Configuration，发版前请始终用 `python3 scripts/wp.py version --set X.Y.Z --bump-build` 修改，不要手工改单处配置导致版本漂移。
+
+### 2026-12-07 · 工程化 Phase 1：全仓 Python 统一 CLI、静态门禁 4.6× 提速与无开发者账号直发契约（`44a9434`）
 
 - **目标与改动范围**：
   1. **脚本语言统一（100% Python 3 stdlib-only，0 新增第三方依赖）**：
