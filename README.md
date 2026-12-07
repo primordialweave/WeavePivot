@@ -16,7 +16,7 @@
 - **最新自动化验证基线（2026-12-07，Mac16,8 Apple M4 Pro · macOS `27.2.1` · Xcode `27.2` · Swift `6.4.2`）**：
   - **全栈工程门禁**：`python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py` **40 条规则 `0` 违规**（覆盖 `295` 份 Swift 源码、`project.pbxproj`、`Package.swift` 与 `Localizable.xcstrings`）；`swift build` & `swift build -c release` **6 模块 DAG `0` 错误 `0` 警告**；`sync_jade_catalog.py --check` **213 图标 100% 同步**。
   - **单元测试**：`xcodebuild test`（`TEST_HOST = ""` 隔离测试）**36 个套件、`587 / 587` 通过**（0 失败，0 跳过，0 Swift 编译警告，0 `FocusState` 运行时警告，含阶段 2–3 异步 SQLite `v4→v7` 迁移并发回归、`ApplicationController` 状态域隔离与 `WeaveBoundaryDiagnostics` 脱敏单测）。
-  - **原生自检冒烟**：Debug `WeavePivot --smoke` **`74 / 74` 通过**，`--negative-control` exit `1`；`bash scripts/verify-all.sh --full --smoke-trials 1` 非增量清理构建全绿。
+  - **原生自检冒烟**：Debug `WeavePivot --smoke` **`74 / 74` 通过**，`--negative-control` exit `1`；`python3 scripts/wp.py verify --full --smoke-trials 1` 非增量清理构建全绿。
   - **Universal Release 构建验签**：`arm64 + x86_64`（`minos 26.0`）纯 Release 与 `+WEAVE_DEV_UI` 均 `BUILD SUCCEEDED`、`0` Swift 警告（主程序与 `WeaveJSCWorker` 均启用 Hardened Runtime、`WeaveJSCWorker` 启用 App Sandbox、无调试权限残留，`codesign --verify --deep --strict` 通过）。
 - **诚实边界与未闭环项（Not Run / 待维护者实机收尾）**：
   - `DOCK-01`（窗口预览辅助）仍按 Conditional 门禁保持未接入；`EXT-01` 外部社区扩展生态归属 V1.x。
@@ -66,11 +66,18 @@ xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug
 # 3. 执行全栈应用门禁套件（ADR-007 基线核对 + 构建 + 0 警告检查 + 单测 + 签名/沙盒检查 + 3 轮冒烟 + 负向对照）
 python3 scripts/verify-app.py
 
-# 4. 一键分层本地验证（--quick 秒级静态/SwiftPM | --full 含单测与冒烟 | --release 含双架构打包验签）
-bash scripts/verify-all.sh --full
+# 4. 统一 Python CLI 分层本地验证（--quick 增量快循环 | --full 含单测与冒烟 | --release 含双架构打包验签）
+python3 scripts/wp.py verify --full
 
-# 5. 构建 Universal (arm64 + x86_64) Hardened Release 包（可选 CREATE_ZIP=1 生成 .zip 与 .sha256）
-CREATE_ZIP=1 ./scripts/package-release.sh
+# 5. 构建 Universal (arm64 + x86_64) Hardened Release 包（社区直发：--dmg --zip 输出 SHA256SUMS.txt 与 latest.json）
+python3 scripts/wp.py package --dmg --zip
+
+# 6. 本地构建并同步 LaunchServices（自动查找本地证书保持 TCC 权限稳定；加 --arch host 可单架构加速）
+python3 scripts/wp.py build-local
+
+# 7. 安装本地 Git pre-commit 静态门禁钩子 / 安全清理 .build 与 poc 缓存（保留 .build/WeavePivot.app）
+python3 scripts/wp.py hooks --install
+python3 scripts/wp.py clean --dry-run
 ```
 
 继续任何设计与编码任务前，请务必先按顺序阅读 [AGENTS.md](AGENTS.md)、[DECISIONS.md](docs/decisions/DECISIONS.md) 与 [HANDOFF.MD](HANDOFF.MD)。

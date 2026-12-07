@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""WeavePivot unified Python engineering CLI (stdlib-only).
+
+Subcommands:
+  check        Run the 40-rule engineering standards gate (optional --self-test / --strict)
+  verify       Tiered verification runner (--quick incremental | --full clean | --release)
+  build-local  Build Release WeavePivot.app into .build/WeavePivot.app with stable signing & LS sync
+  package      Build Universal Release & package Community/Developer-ID .dmg/.zip + SHA256SUMS + latest.json
+  hooks        Install or remove the managed Git pre-commit hook
+  icons        Run Jade dynamic icon verification (forwards args to verify_jade_icons.py)
+  plugin       Run WeavePivot plugin CLI (forwards args to weave-plugin.py)
+  clean        Safely reclaim .build/ caches and poc/*/.build artifacts
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+import argparse
+import shutil
+import subprocess
+import sys
+import tempfile
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from wp_lib import ROOT
+from wp_lib.bundle_verify import (
+    VerificationError,
+    assert_no_swift_warnings,
+    extract_swift_version_flags,
+    find_swift_warnings,
+    run_streaming,
+    sanitize_text,
+)
+from wp_lib.clean import clean_artifacts, collect_clean_targets
+from wp_lib.hooks import install_hooks, remove_hooks
+from wp_lib.local_build import build_local_app
+from wp_lib.packaging import build_latest_manifest, package_release
+
+
+def _run_step(cmd: list[str], *, cwd: Path = ROOT) -> None:
+    res = subprocess.run(cmd, cwd=cwd)
+    if res.returncode != 0:
+        raise VerificationError(f"Command failed (exit {res.returncode}): {' '.join(cmd)}")
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    checker = ROOT / "scripts/check-engineering-standards.py"
+    if args.check_self_test:
+        _run_step([sys.executable, str(checker), "--self-test"])
+    cmd = [sys.executable, str(checker)]
+    if args.strict:
+        cmd.append("--strict")
+    _run_step(cmd)
+    return 0
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    mode = "release" if args.release else ("full" if args.full else "quick")
+    log_dir = ROOT / ".build/verify-all"
+    log_dir.mkdir(parents=True, exist_ok=True)
+
+    print("==> [Stage 1] Unified Engineering Standards Gate & Self-Tests...", flush=True)
+    _run_step([sys.executable, str(ROOT / "scripts/check-engineering-standards.py"), "--self-test"])
+    _run_step([sys.executable, str(ROOT / "scripts/check-engineering-standards.py")])
+    _run_step([sys.executable, str(ROOT / "scripts/weave-plugin.py"), "--self-test"])
+    if run_self_tests() != 0:
+        raise VerificationError("wp.py --self-test failed")
+
+    clean_spm = args.clean or mode in {"full", "release"}
+    spm_scratch = log_dir / "spm-scratch"
+    if clean_spm:
+        print("==> [Stage 2] SwiftPM 6-Module Architectural DAG Clean Debug & Release (0 Warnings)...", flush=True)
+        if spm_scratch.exists():
+            shutil.rmtree(spm_scratch)
+        for cfg_label, extra in (("Debug", []), ("Release", ["-c", "release"])):
+            log_path = log_dir / f"spm-{cfg_label.lower()}.log"
+            code, out = run_streaming(
+                ["swift", "build", *extra, "--scratch-path", str(spm_scratch)],
+                cwd=ROOT,
+                log_path=log_path,
+            )
+            if code != 0:
+                raise VerificationError(f"SwiftPM {cfg_label} build failed (exit {code})")
+            assert_no_swift_warnings(f"SwiftPM {cfg_label}", out, allow_warnings=args.allow_swift_warnings)
+    else:
+        print("==> [Stage 2] SwiftPM 6-Module Architectural DAG Incremental Debug (0 Warnings)...", flush=True)
+        log_path = log_dir / "spm-debug-incremental.log"
+        code, out = run_streaming(
+            ["swift", "build", "--scratch-path", str(spm_scratch)],
+            cwd=ROOT,
+            log_path=log_path,
+        )
+        if code != 0:
+            raise VerificationError(f"SwiftPM incremental Debug build failed (exit {code})")
+        assert_no_swift_warnings("SwiftPM incremental Debug", out, allow_warnings=args.allow_swift_warnings)
+
+    if args.icons:
+        print("==> [Icons] Verifying Changed Jade Dynamic Icons...", flush=True)
+        _run_step(
+            [sys.executable, str(ROOT / ".agents/skills/jade-icons/scripts/verify_jade_icons.py"), "--changed"]
+        )
+
+    if mode in {"full", "release"}:
+        print(
+            f"==> [Stage 3] Native Xcode Baseline, Isolated XCTest, Entitlements & Smoke (trials={args.smoke_trials})...",
+            flush=True,
+        )
+        verify_cmd = [
+            sys.executable,
+            str(ROOT / "scripts/verify-app.py"),
+            "--smoke-trials",
+            str(args.smoke_trials),
+        ]
+        if args.incremental:
+            verify_cmd.append("--incremental")
+        if args.skip_tests:
+            verify_cmd.append("--skip-tests")
+        if args.allow_swift_warnings:
+            verify_cmd.append("--allow-swift-warnings")
+        _run_step(verify_cmd)
+
+    if mode == "release":
+        print("==> [Stage 4] Universal Release Build, Hardened Runtime & Worker Sandbox Gate...", flush=True)
+        package_release(
+            create_zip=False,
+            create_dmg=False,
+            incremental=args.incremental,
+            allow_swift_warnings=args.allow_swift_warnings,
+        )
+
+    print(f"==> WeavePivot verification ({mode}) PASSED.", flush=True)
+    return 0
+
+
+def cmd_build_local(args: argparse.Namespace) -> int:
+    build_local_app(
+        dev_ui=not args.no_dev_ui,
+        register_only=args.register_only,
+        arch_mode=args.arch,
+        sign_identity_override=args.sign_identity,
+        allow_swift_warnings=args.allow_swift_warnings,
+    )
+    return 0
+
+
+def cmd_package(args: argparse.Namespace) -> int:
+    package_release(
+        derived_data=args.derived_data,
+        output_dir=args.output_dir,
+        expected_version=args.expected_version,
+        tag=args.tag,
+        create_zip=args.zip,
+        create_dmg=args.dmg,
+        stable_alias=args.stable_alias,
+        incremental=args.incremental,
+        distribution=args.distribution,
+        allow_swift_warnings=args.allow_swift_warnings,
+        signing_identity=args.sign_identity,
+        notary_profile=args.notary_profile,
+        github_repo=args.github_repo,
+    )
+    return 0
+
+
+def cmd_hooks(args: argparse.Namespace) -> int:
+    if args.remove:
+        remove_hooks()
+    else:
+        install_hooks()
+    return 0
+
+
+def cmd_icons(args: argparse.Namespace) -> int:
+    icon_script = ROOT / ".agents/skills/jade-icons/scripts/verify_jade_icons.py"
+    forwarded = list(args.extra)
+    if forwarded and forwarded[0] == "--":
+        forwarded = forwarded[1:]
+    res = subprocess.run([sys.executable, str(icon_script), *forwarded], cwd=ROOT)
+    return res.returncode
+
+
+def cmd_plugin(args: argparse.Namespace) -> int:
+    plugin_script = ROOT / "scripts/weave-plugin.py"
+    forwarded = list(args.extra)
+    if forwarded and forwarded[0] == "--":
+        forwarded = forwarded[1:]
+    res = subprocess.run([sys.executable, str(plugin_script), *forwarded], cwd=ROOT)
+    return res.returncode
+
+
+def cmd_clean(args: argparse.Namespace) -> int:
+    include_poc = not args.derived_only
+    include_derived = not args.poc_only
+    clean_artifacts(
+        include_poc=include_poc,
+        include_derived=include_derived,
+        include_all=args.all,
+        dry_run=args.dry_run,
+    )
+    return 0
+
+
+def run_self_tests() -> int:
+    """Deterministic offline unit tests for wp_lib & icon verification helpers."""
+    # 1. sanitize_text strips repo root, user home, UUIDs, and device IDs
+    sample = f"{ROOT}/WeavePivot/App.swift {Path.home()}/secret 12345678-1234-5678-9abc-def012345678 00001111-0011223344556677"
+    sanitized = sanitize_text(sample)
+    assert "<REPO>/WeavePivot/App.swift" in sanitized, sanitized
+    assert "<USER_HOME>/secret" in sanitized, sanitized
+    assert "<UUID>" in sanitized and "<DEVICE_ID>" in sanitized, sanitized
+
+    # 2. Swift warning & -swift-version extractors
+    fake_log = (
+        "swiftc -swift-version 6 Foo.swift\n"
+        f"{ROOT}/WeavePivot/Foo.swift:12:4: warning: unused variable 'x'\n"
+    )
+    warnings = find_swift_warnings(fake_log)
+    assert len(warnings) == 1 and warnings[0].startswith("<REPO>/WeavePivot/Foo.swift:12:4: warning:"), warnings
+    assert extract_swift_version_flags(fake_log) == ["6"]
+
+    # 3. latest.json manifest builder
+    manifest = build_latest_manifest(
+        version="0.1.0",
+        tag="v0.1.0",
+        signing_mode="adhoc-hardened",
+        repo="primordialweave/WeavePivot",
+        artifacts=[{"name": "WeavePivot-v0.1.0-universal.dmg", "kind": "dmg", "sizeBytes": 1024, "sha256": "abc"}],
+    )
+    assert manifest["schemaVersion"] == 1
+    assert manifest["minMacOS"] == "26.0"
+    assert manifest["signingMode"] == "adhoc-hardened"
+
+    # 4. Safe clean target discovery preserves .build/WeavePivot.app unless --all
+    with tempfile.TemporaryDirectory() as tmp_str:
+        fake_root = Path(tmp_str)
+        (fake_root / ".build/WeavePivot.app").mkdir(parents=True)
+        (fake_root / ".build/verify-all").mkdir(parents=True)
+        (fake_root / "poc/demo/.build").mkdir(parents=True)
+        default_targets = {p.relative_to(fake_root).as_posix() for p in collect_clean_targets(root=fake_root)}
+        assert ".build/WeavePivot.app" not in default_targets, default_targets
+        assert ".build/verify-all" in default_targets, default_targets
+        assert "poc/demo/.build" in default_targets, default_targets
+        all_targets = {p.relative_to(fake_root).as_posix() for p in collect_clean_targets(root=fake_root, include_all=True)}
+        assert ".build" in all_targets and "poc/demo/.build" in all_targets, all_targets
+
+        # 5. Managed pre-commit hook install & remove inside an isolated git repo
+        subprocess.run(["git", "init", "-q", str(fake_root)], check=True)
+        hook_file = install_hooks(fake_root)
+        assert hook_file.is_file()
+        assert "scripts/wp.py" in hook_file.read_text(encoding="utf-8")
+        assert remove_hooks(fake_root) is True
+        assert not hook_file.exists()
+
+    # 6. verify_jade_icons helper parity
+    icon_scripts_dir = str(ROOT / ".agents/skills/jade-icons/scripts")
+    if icon_scripts_dir not in sys.path:
+        sys.path.insert(0, icon_scripts_dir)
+    import verify_jade_icons  # type: ignore
+
+    assert verify_jade_icons.dedupe_csv(" pin , copy, pin , , search ") == ["pin", "copy", "search"]
+    assert verify_jade_icons.expected_targeted_proofs(36) == ["prod-icon-targeted-review.png"]
+    assert verify_jade_icons.expected_targeted_proofs(37) == [
+        "prod-icon-targeted-review-p1.png",
+        "prod-icon-targeted-review-p2.png",
+    ]
+
+    # 7. CLI argument parsing disambiguation (no --self-test collision with `check --self-test`)
+    parser = build_parser()
+    parsed_root = parser.parse_args(["--self-test"])
+    assert parsed_root.self_test is True and parsed_root.command is None
+    parsed_check = parser.parse_args(["check", "--self-test"])
+    assert parsed_check.command == "check" and parsed_check.check_self_test is True and parsed_check.self_test is False
+
+    print("wp.py --self-test PASSED (7 deterministic suites).", flush=True)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="wp.py",
+        description="WeavePivot unified Python engineering CLI (stdlib-only).",
+    )
+    parser.add_argument("--self-test", action="store_true", help="Run deterministic offline self-tests for wp.py and wp_lib.")
+    sub = parser.add_subparsers(dest="command")
+
+    p_check = sub.add_parser("check", help="Run the 40-rule engineering standards gate.")
+    p_check.add_argument("--self-test", dest="check_self_test", action="store_true", help="Also run negative rule self-tests first.")
+    p_check.add_argument("--strict", action="store_true", help="Pass --strict to check-engineering-standards.py.")
+    p_check.set_defaults(func=cmd_check)
+
+    p_verify = sub.add_parser("verify", help="Run tiered verification (--quick | --full | --release).")
+    tier = p_verify.add_mutually_exclusive_group()
+    tier.add_argument("--quick", action="store_true", help="Static gates + incremental SwiftPM Debug build (default).")
+    tier.add_argument("--full", action="store_true", help="Clean SwiftPM Debug/Release + verify-app.py (XCTest + smoke).")
+    tier.add_argument("--release", action="store_true", help="--full + Universal Release Hardened Runtime verification.")
+    p_verify.add_argument("--clean", action="store_true", help="Force clean SwiftPM Debug & Release even in --quick mode.")
+    p_verify.add_argument("--incremental", action="store_true", help="Pass --incremental to verify-app / package stages.")
+    p_verify.add_argument("--smoke-trials", type=int, default=1, help="Number of --smoke launches in --full/--release (default: 1).")
+    p_verify.add_argument("--icons", action="store_true", help="Also run Jade dynamic icon verification (--changed).")
+    p_verify.add_argument("--skip-tests", action="store_true", help="Forward --skip-tests to verify-app.py.")
+    p_verify.add_argument("--allow-swift-warnings", action="store_true", help="Do not fail on Swift compiler warnings.")
+    p_verify.set_defaults(func=cmd_verify)
+
+    p_local = sub.add_parser("build-local", help="Build Release WeavePivot.app into .build/WeavePivot.app.")
+    p_local.add_argument("--no-dev-ui", action="store_true", help="Disable -DWEAVE_DEV_UI debug tools.")
+    p_local.add_argument("--register-only", action="store_true", help="Skip compilation; only clean & sync LaunchServices.")
+    p_local.add_argument("--arch", choices=("universal", "host"), default="universal", help="Build universal or host-only slice (default: universal).")
+    p_local.add_argument("--sign-identity", default=None, help="Explicit signing identity or '-' for ad-hoc.")
+    p_local.add_argument("--allow-swift-warnings", action="store_true", help="Do not fail on Swift compiler warnings.")
+    p_local.set_defaults(func=cmd_build_local)
+
+    p_pkg = sub.add_parser("package", help="Build Universal Release and package .dmg/.zip + SHA256SUMS + latest.json.")
+    p_pkg.add_argument("--zip", action="store_true", help="Create verified WeavePivot-<tag>-universal.zip.")
+    p_pkg.add_argument("--dmg", action="store_true", help="Create verified WeavePivot-<tag>-universal.dmg with /Applications link.")
+    p_pkg.add_argument("--stable-alias", action="store_true", help="Also emit unversioned WeavePivot-universal.{dmg,zip} aliases.")
+    p_pkg.add_argument("--output-dir", type=Path, default=None, help="Output directory for release artifacts (default: .build/release).")
+    p_pkg.add_argument("--derived-data", type=Path, default=None, help="DerivedData directory (default: .build/m0/ReleaseDerivedData).")
+    p_pkg.add_argument("--expected-version", default=None, help="Require Info.plist CFBundleShortVersionString to match.")
+    p_pkg.add_argument("--tag", default=None, help="Release tag name used in filenames and latest.json (default: v<version>).")
+    p_pkg.add_argument("--incremental", action="store_true", help="Reuse DerivedData instead of clean build.")
+    p_pkg.add_argument("--distribution", action="store_true", help="Require Developer ID + Apple Notarization.")
+    p_pkg.add_argument("--sign-identity", default=None, help="Developer ID identity (or DEVELOPER_ID_SIGNING_IDENTITY env var).")
+    p_pkg.add_argument("--notary-profile", default=None, help="notarytool keychain profile (or NOTARY_KEYCHAIN_PROFILE env var).")
+    p_pkg.add_argument("--github-repo", default="primordialweave/WeavePivot", help="GitHub owner/repo for download URLs in latest.json.")
+    p_pkg.add_argument("--allow-swift-warnings", action="store_true", help="Do not fail on Swift compiler warnings.")
+    p_pkg.set_defaults(func=cmd_package)
+
+    p_hooks = sub.add_parser("hooks", help="Install or remove managed Git pre-commit hook.")
+    h_grp = p_hooks.add_mutually_exclusive_group()
+    h_grp.add_argument("--install", action="store_true", default=True, help="Install managed pre-commit hook (default).")
+    h_grp.add_argument("--remove", action="store_true", help="Remove managed pre-commit hook.")
+    p_hooks.set_defaults(func=cmd_hooks)
+
+    p_icons = sub.add_parser("icons", help="Run Jade dynamic icon verification.")
+    p_icons.add_argument("extra", nargs=argparse.REMAINDER, help="Arguments forwarded to verify_jade_icons.py.")
+    p_icons.set_defaults(func=cmd_icons)
+
+    p_plugin = sub.add_parser("plugin", help="Run WeavePivot plugin developer CLI.")
+    p_plugin.add_argument("extra", nargs=argparse.REMAINDER, help="Arguments forwarded to weave-plugin.py.")
+    p_plugin.set_defaults(func=cmd_plugin)
+
+    p_clean = sub.add_parser("clean", help="Safely reclaim local .build/ and poc/*/.build caches.")
+    c_grp = p_clean.add_mutually_exclusive_group()
+    c_grp.add_argument("--poc-only", action="store_true", help="Only clean poc/*/.build and poc/*/output.")
+    c_grp.add_argument("--derived-only", action="store_true", help="Only clean .build caches (preserving .build/WeavePivot.app).")
+    c_grp.add_argument("--all", action="store_true", help="Clean all of .build (including .build/WeavePivot.app) and poc caches.")
+    p_clean.add_argument("--dry-run", action="store_true", help="List reclaimable paths and sizes without deleting.")
+    p_clean.set_defaults(func=cmd_clean)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+
+    # Pass-through subcommands forward all flags verbatim (avoids argparse.REMAINDER flag-eating).
+    if raw_argv and raw_argv[0] in ("icons", "plugin"):
+        extra = raw_argv[1:]
+        if extra and extra[0] == "--":
+            extra = extra[1:]
+        target = (
+            ROOT / ".agents/skills/jade-icons/scripts/verify_jade_icons.py"
+            if raw_argv[0] == "icons"
+            else ROOT / "scripts/weave-plugin.py"
+        )
+        res = subprocess.run([sys.executable, str(target), *extra], cwd=ROOT)
+        return res.returncode
+
+    parser = build_parser()
+    args = parser.parse_args(raw_argv)
+    if args.command is None and args.self_test:
+        return run_self_tests()
+    if not getattr(args, "func", None):
+        parser.print_help()
+        return 0
+    try:
+        return int(args.func(args))
+    except VerificationError as exc:
+        print(f"Error: {exc}", file=sys.stderr, flush=True)
+        return 1
+    except subprocess.CalledProcessError as exc:
+        print(f"Command failed (exit {exc.returncode}): {' '.join(map(str, exc.cmd))}", file=sys.stderr, flush=True)
+        return exc.returncode or 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

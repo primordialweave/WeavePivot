@@ -27,11 +27,11 @@ Run through this checklist before signing off any new or modified `JadeIconName`
 ## 4. Visual Proofs & Compiler Hygiene
 - [ ] Targeted review board inspected:
   ```bash
-  .agents/skills/jade-icons/scripts/verify_jade_icons.sh --changed --with clipboard,settings --proof-dir /tmp/jade-icon-proof
+  python3 scripts/wp.py icons --changed --with clipboard,settings --proof-dir /tmp/jade-icon-proof
   ```
 - [ ] Full verification & all 4 proof sheets passed (`prod-icon-system-atlas.png`, `prod-icon-system-atlas-dark.png`, `prod-icon-motion-frames.png`, `prod-icon-inspector-proof.png`):
   ```bash
-  .agents/skills/jade-icons/scripts/verify_jade_icons.sh --proof-dir /tmp/jade-icon-proof
+  python3 scripts/wp.py icons --proof-dir /tmp/jade-icon-proof
   ```
 - [ ] Light, Obsidian Dark, `active: true` luminescence, `flat = true` (`Reduce Transparency`), and `.engraved` monochrome modes verified.
 - [ ] `python3 scripts/check-engineering-standards.py` reports **0 violations** (32 rules active) and `xcodebuild test` finishes with **0 failures & 0 Swift warnings**.

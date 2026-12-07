@@ -116,5 +116,5 @@ flowchart TB
   - SwiftPM 五模块编译：`swift build` & `swift build -c release` **0 错误、0 警告**；
   - 单元测试：`xcodebuild test` **`32` 个测试套件、`469 / 469` 全部通过**（含 TSan 并发检测、`v1 → v5` SQLite 迁移兼容与 `1,250` 条 FTS5 性能基线）；
   - 原生冒烟自检：Debug `WeavePivot --smoke` **`74 / 74` 全部通过**（空闲第 3 次采样 CPU `< 0.05%`）；
-  - Universal Release 打包验签：`scripts/package-release.sh`（`arm64 + x86_64`，`minos 26.0`，主程序 + `WeaveJSCWorker` 双二进制 Hardened Runtime 与沙盒权限核验通过）。
+  - Universal Release 打包验签：`python3 scripts/wp.py package`（`arm64 + x86_64`，`minos 26.0`，主程序 + `WeaveJSCWorker` 双二进制 Hardened Runtime 与沙盒权限核验通过）。
 - **诚实未执行边界（Not Run）**：真实 Apple Developer ID 证书公证装订（需维护者本机钥匙串凭据）、开启系统级增加对比度/降低透明度/减少动态效果/VoiceOver 的人工逐屏走查、Instruments GUI 长稳剖析，以及 `macOS 26.0` 最低基线与 Intel `x86_64` 物理真机运行（详见 [docs/architecture/12-acceptance-criteria.md](../architecture/12-acceptance-criteria.md)）。

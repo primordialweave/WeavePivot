@@ -854,7 +854,7 @@ xcodebuild build -project WeavePivot.xcodeproj -scheme WeavePivot -configuration
 rm -rf "$APP_DD"
 
 # 4. 打包最新 Universal Release（arm64 + x86_64，稳定签名 + LaunchServices 去重）
-bash scripts/build-local-app.sh
+python3 scripts/wp.py build-local
 ```
 
 ### 12.2 测试卫生红线（`TST-01` / `TST-02`）

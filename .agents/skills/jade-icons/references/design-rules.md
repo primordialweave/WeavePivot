@@ -142,7 +142,7 @@ Defined in `WeavePivot/DesignSystem/Jade/JadeMaterials.swift`:
 
 ## 7. Automated Verification Thresholds & Visual Checklist
 
-Always run `.agents/skills/jade-icons/scripts/verify_jade_icons.sh --proof-dir /tmp/jade-icon-proof` and check both automated gates and rendered PNGs:
+Always run `python3 scripts/wp.py icons --proof-dir /tmp/jade-icon-proof` (or `python3 .agents/skills/jade-icons/scripts/verify_jade_icons.py --proof-dir /tmp/jade-icon-proof`) and check both automated gates and rendered PNGs:
 
 - [ ] **Automated tests green**: `JadeDesignSystemAndIconsTests` passes (`allCases.count`, non-empty `displayName` & `artifactMotif`, 7-pattern `motionKind` + headless `MotionMetrics` invariants, **8 real-time keyframes** `u ∈ {0.0, 0.10, 0.20, 0.35, 0.50, 0.70, 0.85, 1.0}`, centering `midX = 15.5 ± 1.2` & `midY = 12.5 ± 1.05`, headroom, `64×64 @2x` native `CGContext` pixel optical & structural audit — `inkCoverage ∈ [0.05, 0.78]`, `|opticalOffsetX/Y| ≤ 1.80`, `borderEdgeBleed ≤ 0.18`, stroke width `1.4...2.8`, `bandHeight ≥ 8.0`, monotonic cyclic wrap / pulse / active luminescence, `.knockout` / combinators, Light/Dark/`flat` contrast, plugin/legacy bridge, hardened `JUI-07` gate, Inspector & targeted review proofs).
 - [ ] **Small-size clarity (`16–24 pt`)**: Instantly recognizable alongside neighboring icons in `prod-icon-system-atlas.png`, `prod-icon-system-atlas-dark.png`, or `prod-icon-targeted-review.png`.

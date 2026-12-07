@@ -15,6 +15,7 @@ Run `python3 scripts/check-jade-ui-standard.py --self-test` to verify negative-c
 from __future__ import annotations
 
 import argparse
+import functools
 import pathlib
 import re
 import sys
@@ -61,12 +62,23 @@ class Violation:
     hint: str
 
 
-def _lex_swift(source: str, *, blank_strings: bool) -> str:
-    """Lex Swift source stripping // and nested /* ... */ comments while handling
-    raw strings (#"..."#, #\"\"\"...\"\"\"#), escaped triple quotes, and nested
-    string interpolations (\\(...)), preserving exact line numbers."""
+_BLOCK_COMMENT_RX = re.compile(r"/\*|\*/|\n")
+_STRING_SPECIAL_RX = re.compile(r'[\\"\n]')
+_CODE_TOP_RX = re.compile(r'//|/\*|[#"]')
+_CODE_INTERP_RX = re.compile(r'//|/\*|[#"()]')
+
+
+@functools.lru_cache(maxsize=1024)
+def lex_swift_dual(source: str) -> tuple[str, str]:
+    """Single-pass Swift lexer returning (comment_stripped, string_blanked).
+
+    Strips // and nested /* ... */ comments while handling raw strings
+    (#"..."#, #\"\"\"...\"\"\"#), escaped triple quotes, and nested string
+    interpolations (\\(...)), preserving exact line numbers and column offsets.
+    """
     src = source.replace("\r\n", "\n").replace("\r", "\n")
-    out: list[str] = []
+    out_code: list[str] = []
+    out_blank: list[str] = []
     n = len(src)
     i = 0
     block_depth = 0
@@ -74,132 +86,184 @@ def _lex_swift(source: str, *, blank_strings: bool) -> str:
     frames: list[list[int]] = []
 
     while i < n:
-        ch = src[i]
-        nxt = src[i + 1] if i + 1 < n else ""
-
         if block_depth > 0:
-            if ch == "/" and nxt == "*":
+            m = _BLOCK_COMMENT_RX.search(src, i)
+            if m is None:
+                spaces = " " * (n - i)
+                out_code.append(spaces)
+                out_blank.append(spaces)
+                break
+            if m.start() > i:
+                spaces = " " * (m.start() - i)
+                out_code.append(spaces)
+                out_blank.append(spaces)
+            tok = m.group(0)
+            if tok == "/*":
                 block_depth += 1
-                out.append("  ")
-                i += 2
-            elif ch == "*" and nxt == "/":
+                out_code.append("  ")
+                out_blank.append("  ")
+            elif tok == "*/":
                 block_depth -= 1
-                out.append("  ")
-                i += 2
+                out_code.append("  ")
+                out_blank.append("  ")
             else:
-                out.append("\n" if ch == "\n" else " ")
-                i += 1
+                out_code.append("\n")
+                out_blank.append("\n")
+            i = m.end()
             continue
 
         # Inside a string literal interior (top frame has interp_paren_depth == 0)
         if frames and frames[-1][2] == 0:
             is_triple, raw_hashes, _ = frames[-1]
+            m = _STRING_SPECIAL_RX.search(src, i)
+            if m is None:
+                tail = src[i:]
+                out_code.append(tail)
+                out_blank.append(" " * len(tail))
+                break
+            if m.start() > i:
+                seg = src[i : m.start()]
+                out_code.append(seg)
+                out_blank.append(" " * len(seg))
+            i = m.start()
+            ch = src[i]
 
             # Check Swift escape or interpolation: '\' + raw_hashes * '#'
             if ch == "\\":
                 hash_end = i + 1 + raw_hashes
-                if hash_end <= n and src[i + 1 : hash_end] == "#" * raw_hashes:
+                if hash_end <= n and (raw_hashes == 0 or src[i + 1 : hash_end] == "#" * raw_hashes):
                     if hash_end < n and src[hash_end] == "(":
                         frames[-1][2] = 1
-                        if blank_strings:
-                            out.append(" " * (1 + raw_hashes) + "(")
-                        else:
-                            out.append(src[i : hash_end + 1])
+                        out_code.append(src[i : hash_end + 1])
+                        out_blank.append(" " * (1 + raw_hashes) + "(")
                         i = hash_end + 1
                         continue
                     if hash_end < n:
                         esc_ch = src[hash_end]
-                        if blank_strings:
-                            out.append(" " * (1 + raw_hashes))
-                            out.append("\n" if esc_ch == "\n" else " ")
-                        else:
-                            out.append(src[i : hash_end + 1])
+                        out_code.append(src[i : hash_end + 1])
+                        out_blank.append(" " * (1 + raw_hashes) + ("\n" if esc_ch == "\n" else " "))
                         i = hash_end + 1
                         continue
 
             # Check closing delimiter
             if is_triple:
                 close_end = i + 3 + raw_hashes
-                if close_end <= n and src[i : i + 3] == '"""' and src[i + 3 : close_end] == "#" * raw_hashes:
+                if close_end <= n and src[i : i + 3] == '"""' and (
+                    raw_hashes == 0 or src[i + 3 : close_end] == "#" * raw_hashes
+                ):
                     frames.pop()
-                    out.append('"""' + (" " * raw_hashes if blank_strings else "#" * raw_hashes))
+                    out_code.append('"""' + "#" * raw_hashes)
+                    out_blank.append('"""' + " " * raw_hashes)
                     i = close_end
                     continue
             else:
                 close_end = i + 1 + raw_hashes
-                if ch == '"' and close_end <= n and src[i + 1 : close_end] == "#" * raw_hashes:
+                if ch == '"' and close_end <= n and (
+                    raw_hashes == 0 or src[i + 1 : close_end] == "#" * raw_hashes
+                ):
                     frames.pop()
-                    out.append('"' + (" " * raw_hashes if blank_strings else "#" * raw_hashes))
+                    out_code.append('"' + "#" * raw_hashes)
+                    out_blank.append('"' + " " * raw_hashes)
                     i = close_end
                     continue
                 if ch == "\n":
                     frames.pop()
-                    out.append("\n")
+                    out_code.append("\n")
+                    out_blank.append("\n")
                     i += 1
                     continue
 
-            if blank_strings:
-                out.append("\n" if ch == "\n" else " ")
-            else:
-                out.append(ch)
+            out_code.append(ch)
+            out_blank.append("\n" if ch == "\n" else " ")
             i += 1
             continue
 
         # Normal Swift code mode (top-level or inside interpolation)
-        if ch == "/" and nxt == "/":
-            while i < n and src[i] != "\n":
-                out.append(" ")
-                i += 1
+        in_interp = bool(frames)
+        rx = _CODE_INTERP_RX if in_interp else _CODE_TOP_RX
+        m = rx.search(src, i)
+        if m is None:
+            tail = src[i:]
+            out_code.append(tail)
+            out_blank.append(tail)
+            break
+        if m.start() > i:
+            seg = src[i : m.start()]
+            out_code.append(seg)
+            out_blank.append(seg)
+        i = m.start()
+        tok = m.group(0)
+
+        if tok == "//":
+            nl = src.find("\n", i)
+            end = nl if nl != -1 else n
+            spaces = " " * (end - i)
+            out_code.append(spaces)
+            out_blank.append(spaces)
+            i = end
             continue
 
-        if ch == "/" and nxt == "*":
+        if tok == "/*":
             block_depth = 1
-            out.append("  ")
+            out_code.append("  ")
+            out_blank.append("  ")
             i += 2
             continue
 
-        if frames and frames[-1][2] > 0:
-            if ch == "(":
-                frames[-1][2] += 1
-                out.append(ch)
-                i += 1
-                continue
-            if ch == ")":
-                frames[-1][2] -= 1
-                out.append(ch)
-                i += 1
-                continue
+        if in_interp and tok == "(":
+            frames[-1][2] += 1
+            out_code.append("(")
+            out_blank.append("(")
+            i += 1
+            continue
+
+        if in_interp and tok == ")":
+            frames[-1][2] -= 1
+            out_code.append(")")
+            out_blank.append(")")
+            i += 1
+            continue
 
         # Check raw or standard string opener: k >= 0 '#' followed by '"""' or '"'
-        if ch == "#" or ch == '"':
-            k = 0
-            while i + k < n and src[i + k] == "#":
-                k += 1
-            if i + k + 2 < n and src[i + k : i + k + 3] == '"""':
-                frames.append([1, k, 0])
-                out.append((" " * k if blank_strings else "#" * k) + '"""')
-                i += k + 3
-                continue
-            if i + k < n and src[i + k] == '"':
-                frames.append([0, k, 0])
-                out.append((" " * k if blank_strings else "#" * k) + '"')
-                i += k + 1
-                continue
+        k = 0
+        while i + k < n and src[i + k] == "#":
+            k += 1
+        if i + k + 2 < n and src[i + k : i + k + 3] == '"""':
+            frames.append([1, k, 0])
+            out_code.append("#" * k + '"""')
+            out_blank.append(" " * k + '"""')
+            i += k + 3
+            continue
+        if i + k < n and src[i + k] == '"':
+            frames.append([0, k, 0])
+            out_code.append("#" * k + '"')
+            out_blank.append(" " * k + '"')
+            i += k + 1
+            continue
 
-        out.append(ch)
-        i += 1
+        # Standalone '#' sequence not opening a raw string
+        hashes = "#" * k
+        out_code.append(hashes)
+        out_blank.append(hashes)
+        i += k
 
-    return "".join(out)
+    return "".join(out_code), "".join(out_blank)
+
+
+def _lex_swift(source: str, *, blank_strings: bool) -> str:
+    """Backward-compatible wrapper around single-pass lex_swift_dual."""
+    code_text, blank_text = lex_swift_dual(source)
+    return blank_text if blank_strings else code_text
 
 
 def strip_comments(source: str) -> str:
     """Strip Swift // and nested /* ... */ comments while preserving exact line numbers."""
-    return _lex_swift(source, blank_strings=False)
+    return lex_swift_dual(source)[0]
 
 
 def blank_string_literals(code_without_comments: str) -> str:
     """Blank string literal interiors while preserving newlines, quote delimiters, and balanced interpolations."""
-    return _lex_swift(code_without_comments, blank_strings=True)
+    return lex_swift_dual(code_without_comments)[1]
 
 
 def extract_balanced_call(text: str, open_paren_index: int) -> str:
@@ -338,12 +402,34 @@ def check_jui07(rel_path: str, raw_lines: list[str], call_text: str) -> list[Vio
     return violations
 
 
+_SIMPLE_RULES: list[tuple[str, re.Pattern[str], str]] = [
+    ("JUI-01", re.compile(r"\bDivider\s*\("), "Use JadeDivider() instead of raw SwiftUI Divider()."),
+    ("JUI-02", re.compile(r"\bProgressView\s*\("), "Use JadeSpinner / JadeLoadingPlaceholder / TaskProgressRow instead of ProgressView()."),
+    ("JUI-03", re.compile(r"\bDisclosureGroup\s*\("), "Use JadeFoundationDisclosure instead of raw DisclosureGroup."),
+    ("JUI-04", re.compile(r"\b(?:Picker|Slider)\s*\("), "Use JadeDropdown / JadeChoicePicker / JadeSegmentedControl / JadeSlider instead of raw Picker/Slider."),
+    ("JUI-05", re.compile(r"\.(?:alert|confirmationDialog)\s*\("), "Use JadeAlertDialog / ConfirmSheet instead of native .alert/.confirmationDialog."),
+    ("JUI-06", re.compile(r"\.help\s*\("), "Use .jadeTooltip(...) instead of native .help(...)."),
+    ("JUI-09", re.compile(r"\bJadeDivider\s*\([^)]*\.hairline"), "Use default filigree JadeDivider() in production/settings views (.hairline is reserved for <40pt toolbar micro-separators or catalog demos)."),
+    ("JUI-10", re.compile(r"\b(?:TextField|TextEditor)\s*\("), "Use JadeTextField / JadeTextArea / WeaveSearchField / ShellWorkspaceSearchField."),
+    ("JUI-13", re.compile(r"\.glassEffect\s*\("), "Do not call raw .glassEffect() in business views; use .jadeSurface(.floatingGlass) / JadeFloatingBar / JadeIconGroup (ADR-015)."),
+]
+_ANY_LINE_CHECK_RX = re.compile(
+    r"\b(?:Divider|ProgressView|DisclosureGroup|Picker|Slider|JadeDivider|TextField|TextEditor|Toggle)\s*\("
+    r"|\.(?:alert|confirmationDialog|help|glassEffect|jadeSurface)\s*\("
+)
+_NEON_GREEN_RX = re.compile(r"27[Ee]684")
+_TOGGLE_CALL_RX = re.compile(r"\bToggle\s*\(")
+_TOGGLE_SWITCH_RX = re.compile(r"\.toggleStyle\s*\(\s*\.switch\s*\)")
+_TOGGLE_JADE_RX = re.compile(r"\.toggleStyle\s*\(\s*\.(?:jadeSwitch|jadeCheckbox)\s*\)")
+_SHELL_RADIUS_RX = re.compile(r"\.jadeSurface\s*\(\s*\.shell\s*,\s*radius\s*:\s*([0-9]+(?:\.[0-9]+)?)")
+_JUI11_CTRL_RX = re.compile(r"\b(JadeDropdown|JadeSegmentedControl)\s*\(")
+
+
 def check_source(rel_path: str, source: str, rules_only: set[str] | None = None) -> list[Violation]:
     violations: list[Violation] = []
     raw_lines = source.replace("\r\n", "\n").replace("\r", "\n").splitlines()
-    code_text = strip_comments(source)
+    code_text, call_text = lex_swift_dual(source)
     code_lines = code_text.splitlines()
-    call_text = blank_string_literals(code_text)
     call_lines = call_text.splitlines()
 
     if rules_only is None or "JUI-07" in rules_only:
@@ -352,18 +438,8 @@ def check_source(rel_path: str, source: str, rules_only: set[str] | None = None)
     if rules_only == {"JUI-07"}:
         return violations
 
-    simple_rules: list[tuple[str, re.Pattern[str], str]] = [
-        ("JUI-01", re.compile(r"\bDivider\s*\("), "Use JadeDivider() instead of raw SwiftUI Divider()."),
-        ("JUI-02", re.compile(r"\bProgressView\s*\("), "Use JadeSpinner / JadeLoadingPlaceholder / TaskProgressRow instead of ProgressView()."),
-        ("JUI-03", re.compile(r"\bDisclosureGroup\s*\("), "Use JadeFoundationDisclosure instead of raw DisclosureGroup."),
-        ("JUI-04", re.compile(r"\b(?:Picker|Slider)\s*\("), "Use JadeDropdown / JadeChoicePicker / JadeSegmentedControl / JadeSlider instead of raw Picker/Slider."),
-        ("JUI-05", re.compile(r"\.(?:alert|confirmationDialog)\s*\("), "Use JadeAlertDialog / ConfirmSheet instead of native .alert/.confirmationDialog."),
-        ("JUI-06", re.compile(r"\.help\s*\("), "Use .jadeTooltip(...) instead of native .help(...)."),
-        ("JUI-09", re.compile(r"\bJadeDivider\s*\([^)]*\.hairline"), "Use default filigree JadeDivider() in production/settings views (.hairline is reserved for <40pt toolbar micro-separators or catalog demos)."),
-        ("JUI-10", re.compile(r"\b(?:TextField|TextEditor)\s*\("), "Use JadeTextField / JadeTextArea / WeaveSearchField / ShellWorkspaceSearchField."),
-        ("JUI-13", re.compile(r"\.glassEffect\s*\("), "Do not call raw .glassEffect() in business views; use .jadeSurface(.floatingGlass) / JadeFloatingBar / JadeIconGroup (ADR-015)."),
-    ]
-    neon_green_rx = re.compile(r"27[Ee]684")
+    simple_rules = _SIMPLE_RULES
+    neon_green_rx = _NEON_GREEN_RX
 
     for line_no, code in enumerate(code_lines, 1):
         call_code = call_lines[line_no - 1] if line_no - 1 < len(call_lines) else code
@@ -377,7 +453,7 @@ def check_source(rel_path: str, source: str, rules_only: set[str] | None = None)
         ):
             violations.append(Violation("JUI-12", rel_path, line_no, raw_snippet, "Forbidden deprecated neon green #27E684; use JadePalette / JadeMaterial tokens."))
 
-        if not call_code.strip():
+        if not call_code.strip() or not _ANY_LINE_CHECK_RX.search(call_code):
             continue
 
         for rule_id, pattern, hint in simple_rules:
@@ -389,9 +465,9 @@ def check_source(rel_path: str, source: str, rules_only: set[str] | None = None)
                 violations.append(Violation(rule_id, rel_path, line_no, raw_snippet, hint))
 
         # JUI-08: Every Toggle(...) must use .toggleStyle(.jadeSwitch) or .toggleStyle(.jadeCheckbox)
-        if (rules_only is None or "JUI-08" in rules_only) and re.search(r"\bToggle\s*\(", call_code):
+        if (rules_only is None or "JUI-08" in rules_only) and _TOGGLE_CALL_RX.search(call_code):
             window = "\n".join(call_lines[line_no - 1 : min(len(call_lines), line_no + 15)])
-            if re.search(r"\.toggleStyle\s*\(\s*\.switch\s*\)", window):
+            if _TOGGLE_SWITCH_RX.search(window):
                 violations.append(
                     Violation(
                         "JUI-08",
@@ -401,7 +477,7 @@ def check_source(rel_path: str, source: str, rules_only: set[str] | None = None)
                         "Replace .toggleStyle(.switch) with .toggleStyle(.jadeSwitch).",
                     )
                 )
-            elif not re.search(r"\.toggleStyle\s*\(\s*\.(?:jadeSwitch|jadeCheckbox)\s*\)", window):
+            elif not _TOGGLE_JADE_RX.search(window):
                 violations.append(
                     Violation(
                         "JUI-08",
@@ -414,7 +490,7 @@ def check_source(rel_path: str, source: str, rules_only: set[str] | None = None)
 
         # JUI-14: .jadeSurface(.shell, radius: N) must stay in canonical 20..22 pt band (recommended 21 pt)
         if rules_only is None or "JUI-14" in rules_only:
-            shell_match = re.search(r"\.jadeSurface\s*\(\s*\.shell\s*,\s*radius\s*:\s*([0-9]+(?:\.[0-9]+)?)", call_code)
+            shell_match = _SHELL_RADIUS_RX.search(call_code)
             if shell_match:
                 radius_val = float(shell_match.group(1))
                 if not (20.0 <= radius_val <= 22.0):
@@ -430,7 +506,7 @@ def check_source(rel_path: str, source: str, rules_only: set[str] | None = None)
 
     # JUI-11: JadeDropdown / JadeSegmentedControl in Settings must declare fixedWidth: or maxWidth:
     if (rules_only is None or "JUI-11" in rules_only) and rel_path.startswith("WeavePivot/App/Settings/"):
-        for match in re.finditer(r"\b(JadeDropdown|JadeSegmentedControl)\s*\(", call_text):
+        for match in _JUI11_CTRL_RX.finditer(call_text):
             call_body = extract_balanced_call(call_text, match.end() - 1)
             if not re.search(r"\b(?:fixedWidth|maxWidth)\s*:", call_body):
                 line_no = call_text[: match.start()].count("\n") + 1

@@ -110,14 +110,17 @@
 
 ---
 
-### ADR-008 — 首发分发渠道：独立分发优先（Developer ID 签名 + Apple 公证）
-- **日期**：2026-11-17（提议） / 2026-11-18（正式定稿批准）
-- **状态**：已批准（Accepted）
-- **背景**：桌面效率中枢（对标 Raycast、CleanShot X、Dropover 等标杆产品）需要顺滑的外部文件暂存引用、全局快捷键、剪贴板协同以及后续归档解压与窗口辅助能力；Mac App Store 严格沙盒会大幅增加外部文件持久访问摩擦。
+### ADR-008 — 首发分发渠道：独立分发优先（社区直发默认 + Developer ID / 公证可选升级）
+- **日期**：2026-11-17（提议） / 2026-11-18（正式定稿批准） / 2026-12-07（修订：明确无 Apple Developer 账号阶段的社区直发基线）
+- **状态**：已批准（Accepted · 2026-12-07 修订）
+- **背景**：桌面效率中枢（对标 Raycast、CleanShot X、Dropover 等标杆产品）需要顺滑的外部文件暂存引用、全局快捷键、剪贴板协同以及后续归档解压与窗口辅助能力；Mac App Store 严格沙盒会大幅增加外部文件持久访问摩擦。同时项目当前不持有 Apple Developer 付费账号，分发渠道明确锁定为 **GitHub Releases 与官网直接下载**。
 - **决策**：
-  1. **V0.1–V1.0 首发采用官网 / GitHub Releases 独立分发（Direct Distribution）**，使用 **Developer ID Application** 签名、开启 **Hardened Runtime（强化运行时）** 并通过 **Apple Notarization（官方公证）**，默认不启用强制 App Sandbox。
+  1. **V0.1–V1.0 采用 GitHub Releases + 官网独立分发（Direct Distribution）**，支持两档签名与可验证产物链路（统一由 `scripts/wp.py package` 驱动）：
+     - **当前默认档 · 社区直发（无 Apple Developer 账号）**：保持 Universal（`arm64 + x86_64`，`minos 26.0`）、**Hardened Runtime（强化运行时）**、`WeaveJSCWorker` 强制 OS App Sandbox 且零 `get-task-allow` 残留，使用 Ad-hoc 签名并产出自校验的 `.dmg`（内置 `/Applications` 拖入软链）、`.zip`、`SHA256SUMS.txt`、`latest.json` 及 GitHub Build Provenance Attestation；官网与 Release Notes 须诚实披露无公证状态并提供 SHA-256 核验与系统设置 / `xattr -dr com.apple.quarantine` 首次放行指引。
+     - **可选升级档 · Developer ID + Apple 公证**：保留完整 `DEVELOPER_ID_SIGNING_IDENTITY` + `NOTARY_KEYCHAIN_PROFILE` + `--distribution`（`notarytool` / `stapler` / `spctl`）环境变量切换路径，未来接入开发者账号时无需改动打包代码。
   2. 非沙盒环境下依然严守「最小权限与非破坏性文件边界」：自有数据严格收束于 `~/Library/Application Support/WeavePivot/` 与 `~/Library/Caches/WeavePivot/`，绝不静默修改或删除外部源文件。
   3. 文件访问层通过 `FileAccessProviding` 协议封装 URL 与 Bookmark 解析，为未来 V1.x 评估商店版保留架构弹性。
+  4. **更新检查原则（零静默联网）**：不引入 Sparkle 或后台静默轮询守护进程；若官网/应用提供版本检查，仅允许在用户显式点击「检查更新」时读取静态 `latest.json` 并跳转 GitHub Release / 官网下载页。
 
 ---
 

@@ -32,7 +32,7 @@ Load only what the task requires:
 - **Pre-delivery review checklist**: Read [references/review-checklist.md](references/review-checklist.md) before signing off any icon PR.
 - **Pitfalls & engineering changelog**: Read [references/pitfalls-changelog.md](references/pitfalls-changelog.md) to avoid known optical, motion, Dark Mode, and `JUI-07` pitfalls.
 - **CLI lookup & fallback auditor**: Run `python3 .agents/skills/jade-icons/scripts/lookup_jade_icon.py <query>` to search by rawValue/alias/EN/ZH/motif, or `--audit-fallbacks` to audit production SwiftUI surfaces for legacy icon leaks.
-- **Deterministic verification script**: Run `scripts/verify_jade_icons.sh` after every icon change (runs SSOT + l10n + engineering standards fail-fast checks, then full Jade Icon XCTest suite with cached DerivedData; supports `--proof-dir <dir>` for `@2x` PNG proofs, `--only <csv>` / `--changed` + `--with <csv>` for fast targeted review boards `prod-icon-targeted-review.png`, and `--clean` for a fresh build).
+- **Deterministic verification script**: Run `python3 scripts/wp.py icons` (or `python3 .agents/skills/jade-icons/scripts/verify_jade_icons.py`) after every icon change (runs SSOT + l10n + engineering standards fail-fast checks, then full Jade Icon XCTest suite with cached DerivedData; supports `--proof-dir <dir>` for `@2x` PNG proofs, `--only <csv>` / `--changed` + `--with <csv>` for fast targeted review boards `prod-icon-targeted-review.png`, and `--clean` for a fresh build).
 
 ## Step-by-Step Workflow
 
@@ -71,10 +71,10 @@ Run the bundled verification script (or fast targeted review during iteration):
 
 ```bash
 # Fast targeted review board for newly edited icon(s) + neighbors
-.agents/skills/jade-icons/scripts/verify_jade_icons.sh --changed --with clipboard,settings --proof-dir /tmp/jade-icon-proof
+python3 scripts/wp.py icons --changed --with clipboard,settings --proof-dir /tmp/jade-icon-proof
 
 # Full catalog verification & all 4 proof sheets (required before delivery)
-.agents/skills/jade-icons/scripts/verify_jade_icons.sh --proof-dir /tmp/jade-icon-proof
+python3 scripts/wp.py icons --proof-dir /tmp/jade-icon-proof
 ```
 
 Verify every check passes with **0 failures and 0 Swift warnings**:
@@ -84,7 +84,7 @@ Verify every check passes with **0 failures and 0 Swift warnings**:
 4. Clean up `/tmp/jade-icon-proof` after inspection.
 
 ## Non-Negotiable Guardrails
-- **Missing Icons MUST Be Generated Here**: Whenever a UI surface needs an icon that does not yet exist in `JadeIconName` (or would otherwise fall back to an SF Symbol or reuse a semantically unrelated icon), ALWAYS author a new dedicated dynamic Liquid-Glass Jade icon with this skill and verify it with `scripts/verify_jade_icons.sh`.
+- **Missing Icons MUST Be Generated Here**: Whenever a UI surface needs an icon that does not yet exist in `JadeIconName` (or would otherwise fall back to an SF Symbol or reuse a semantically unrelated icon), ALWAYS author a new dedicated dynamic Liquid-Glass Jade icon with this skill and verify it with `python3 scripts/wp.py icons` (`scripts/verify_jade_icons.py`).
 - **100% Native Swift 6 + SwiftUI `Canvas` (Metal)**: Zero third-party deps, zero WebView/SVG runtime, zero raw SF Symbols in Jade UI controls.
 - **0% Idle CPU**: Never add `TimelineView` or infinite loops inside icons; all animation must be driven solely by `progress ∈ [0, 1]` through `JadeAnimatedIconCanvas` (`460 ms cubic-bezier(0.22, 1, 0.36, 1)`), collapsing cleanly under `accessibilityReduceMotion`.
 - **Accessibility & Opaque Fallback**: Every icon must stay legible when `flat == true` (`Reduce Transparency` / `Increased Contrast`) and under `.engraved` monochrome mode.

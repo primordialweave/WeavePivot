@@ -13,34 +13,36 @@ from pathlib import Path
 import argparse
 import hashlib
 import json
-import platform
 import plistlib
-import re
-import shutil
 import statistics
 import subprocess
 import sys
 import uuid
 
-ROOT = Path(__file__).resolve().parent.parent
-LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 
-REQUIRED_DEPLOYMENT_TARGET = "26.0"  # ADR-007
-REQUIRED_SWIFT_LANGUAGE_MODE = "6"  # ADR-007
-HOST_ARCH = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else platform.machine()
-BUNDLE_IDENTIFIERS = {
-    "WeavePivot": "com.willxue.pw.weavepivot",
-    "WeavePivotTests": "com.willxue.pw.weavepivot.tests",
-    "WeaveJSCWorker": "com.willxue.pw.weavepivot.jscworker",
-}
+from wp_lib import (
+    BUNDLE_IDENTIFIERS,
+    HOST_ARCH,
+    REQUIRED_DEPLOYMENT_TARGET,
+    REQUIRED_SWIFT_LANGUAGE_MODE,
+    ROOT,
+)
+from wp_lib.bundle_verify import (
+    VerificationError,
+    assert_no_swift_warnings,
+    clean_derived_data,
+    extract_swift_version_flags,
+    read_macho_minos,
+    sanitize_text,
+    unregister_app_if_present,
+    verify_debug_bundle,
+)
+
 TARGETS = set(BUNDLE_IDENTIFIERS)
-ALLOWED_DEBUG_WORKER_ENTITLEMENTS = {
-    "com.apple.security.app-sandbox",
-    "com.apple.security.cs.allow-jit",
-    "com.apple.security.get-task-allow",
-}
 SOURCES = ["Package.swift", "scripts/verify-app.py", "WeavePivot", "Tests", "WeavePivot.xcodeproj"]
-SWIFT_WARNING_RE = re.compile(r"^.*\.swift:\d+:\d+: warning:.*$", re.M)
 
 
 def parse_args() -> argparse.Namespace:
@@ -54,36 +56,6 @@ def parse_args() -> argparse.Namespace:
     if args.smoke_trials < 1:
         parser.error("--smoke-trials must be >= 1")
     return args
-
-
-ARGS = parse_args()
-EVIDENCE = ARGS.evidence_dir.resolve()
-EVIDENCE.mkdir(parents=True, exist_ok=True)
-DERIVED = ROOT / ".build/verify-app/AppDerivedData"
-TEST_DERIVED = ROOT / ".build/verify-app/TestDerivedData"
-RESULT = ROOT / ".build/verify-app" / ("Tests-" + uuid.uuid4().hex + ".xcresult")
-
-
-def sanitize(value: str) -> str:
-    value = value.replace(str(ROOT), "<REPO>").replace(str(Path.home()), "<USER_HOME>")
-    value = re.sub(r"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b", "<UUID>", value)
-    return re.sub(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{16}\b", "<DEVICE_ID>", value)
-
-
-def run(name: str, argv: list[str]) -> str:
-    result = subprocess.run(argv, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    cleaned = sanitize(result.stdout)
-    (EVIDENCE / name).write_text(cleaned, encoding="utf-8")
-    print(f"{name}: exit={result.returncode}", flush=True)
-    if result.returncode:
-        errors = [s for s in cleaned.splitlines() if ("error:" in s or '"status":"fail"' in s) and len(s) < 500]
-        print("\n".join(errors) if errors else cleaned[-3000:], flush=True)
-        sys.exit(result.returncode)
-    return result.stdout
-
-
-def capture(argv: list[str]) -> str:
-    return subprocess.check_output(argv, cwd=ROOT, text=True, stderr=subprocess.STDOUT).strip()
 
 
 def parse_json_records(text: str) -> list[dict]:
@@ -103,29 +75,8 @@ def parse_json_records(text: str) -> list[dict]:
     return records
 
 
-def unregister_app_if_present(derived_root: Path) -> None:
-    if not Path(LSREGISTER).is_file() or not derived_root.exists():
-        return
-    for app_bundle in sorted(derived_root.glob("Build/Products/*/*.app")):
-        subprocess.run([LSREGISTER, "-u", str(app_bundle)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
-def clean_derived_data(derived_root: Path) -> None:
-    unregister_app_if_present(derived_root)
-    if derived_root.exists():
-        shutil.rmtree(derived_root)
-
-
-def check_swift_warnings(stage_name: str, log_text: str) -> list[str]:
-    warnings = sorted(set(sanitize(m.group(0).strip()) for m in SWIFT_WARNING_RE.finditer(log_text)))
-    if warnings and not ARGS.allow_swift_warnings:
-        print(f"Swift compiler warnings rejected in {stage_name} ({len(warnings)}):", flush=True)
-        for line in warnings[:20]:
-            print(f"  {line}", flush=True)
-        sys.exit(1)
-    if warnings:
-        print(f"Warning: {len(warnings)} Swift compiler warning(s) noted in {stage_name} (--allow-swift-warnings).", flush=True)
-    return warnings
+def capture(argv: list[str]) -> str:
+    return subprocess.check_output(argv, cwd=ROOT, text=True, stderr=subprocess.STDOUT).strip()
 
 
 def build_settings(configuration: str) -> dict[str, dict[str, str | None]]:
@@ -145,6 +96,31 @@ def build_settings(configuration: str) -> dict[str, dict[str, str | None]]:
 
 
 def main() -> None:
+    args = parse_args()
+    evidence = args.evidence_dir.resolve()
+    evidence.mkdir(parents=True, exist_ok=True)
+    derived = ROOT / ".build/verify-app/AppDerivedData"
+    test_derived = ROOT / ".build/verify-app/TestDerivedData"
+    result_bundle = ROOT / ".build/verify-app" / ("Tests-" + uuid.uuid4().hex + ".xcresult")
+
+    def run(name: str, argv: list[str]) -> str:
+        res = subprocess.run(argv, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        cleaned = sanitize_text(res.stdout)
+        (evidence / name).write_text(cleaned, encoding="utf-8")
+        print(f"{name}: exit={res.returncode}", flush=True)
+        if res.returncode:
+            errors = [s for s in cleaned.splitlines() if ("error:" in s or '"status":"fail"' in s) and len(s) < 500]
+            print("\n".join(errors) if errors else cleaned[-3000:], flush=True)
+            sys.exit(res.returncode)
+        return res.stdout
+
+    def check_warnings(stage_name: str, log_text: str) -> list[str]:
+        try:
+            return assert_no_swift_warnings(stage_name, log_text, allow_warnings=args.allow_swift_warnings)
+        except VerificationError as exc:
+            print(str(exc), flush=True)
+            sys.exit(1)
+
     hardware = json.loads(capture(["system_profiler", "SPHardwareDataType", "-json"]))["SPHardwareDataType"][0]
     environment = {
         "hardware": {k: hardware.get(k) for k in ["machine_name", "machine_model", "chip_type", "physical_memory", "number_processors"]},
@@ -156,26 +132,28 @@ def main() -> None:
         "configuration": "Debug local verification (AppDerivedData & TestDerivedData isolated)",
         "buildMode": (
             "incremental (full Swift warning & -swift-version audit skipped for unchanged files)"
-            if ARGS.incremental
+            if args.incremental
             else "clean (DerivedData cleared before build/test)"
         ),
         "deploymentBaseline": "see adr-007-baseline.json, read from the project and the built binaries",
-        "identity": "ad-hoc local development signing, no team; ADR-008 Developer ID signing is applied by scripts/package-release.sh",
+        "identity": "ad-hoc local development signing, no team; ADR-008 release packaging is handled by scripts/wp.py package",
         "services": "full native app bundle in isolated in-memory smoke mode (zero touches to user pasteboard or persistent disk store)",
-        "xcresultLocalPath": str(RESULT.relative_to(ROOT)),
+        "xcresultLocalPath": str(result_bundle.relative_to(ROOT)),
     }
-    (EVIDENCE / "environment.json").write_text(json.dumps(environment, indent=2) + "\n", encoding="utf-8")
+    (evidence / "environment.json").write_text(json.dumps(environment, indent=2) + "\n", encoding="utf-8")
 
     paths = [
         ROOT / "Package.swift",
         ROOT / "scripts/verify-app.py",
+        ROOT / "scripts/wp.py",
+        *ROOT.glob("scripts/wp_lib/*.py"),
         *ROOT.glob("WeavePivot/**/*.swift"),
         *ROOT.glob("WeavePivot/**/*.xcstrings"),
         *ROOT.glob("Tests/**/*.swift"),
         ROOT / "WeavePivot.xcodeproj/project.pbxproj",
         *ROOT.glob("WeavePivot.xcodeproj/xcshareddata/**/*.xcscheme"),
     ]
-    (EVIDENCE / "source-sha256.json").write_text(
+    (evidence / "source-sha256.json").write_text(
         json.dumps({str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(paths) if p.is_file()}, indent=2) + "\n",
         encoding="utf-8",
     )
@@ -183,7 +161,7 @@ def main() -> None:
     baseline: dict[str, object] = {
         "buildMode": (
             "incremental (full Swift warning & -swift-version audit skipped for unchanged files)"
-            if ARGS.incremental
+            if args.incremental
             else "clean (DerivedData cleared before build/test)"
         ),
         "required": {
@@ -195,7 +173,7 @@ def main() -> None:
     }
 
     def save_baseline() -> None:
-        (EVIDENCE / "adr-007-baseline.json").write_text(json.dumps(baseline, indent=2) + "\n", encoding="utf-8")
+        (evidence / "adr-007-baseline.json").write_text(json.dumps(baseline, indent=2) + "\n", encoding="utf-8")
 
     save_baseline()
     build_settings_map = baseline["buildSettings"]
@@ -223,10 +201,10 @@ def main() -> None:
         "-destination",
         f"platform=macOS,arch={HOST_ARCH}",
         "-derivedDataPath",
-        str(DERIVED),
+        str(derived),
     ]
     try:
-        if ARGS.incremental:
+        if args.incremental:
             print(
                 "Note: --incremental enabled; reusing AppDerivedData/TestDerivedData caches "
                 "(full Swift compiler warning & -swift-version audit skipped for unchanged files).",
@@ -234,32 +212,24 @@ def main() -> None:
             )
             build_actions = ["build"]
         else:
-            clean_derived_data(DERIVED)
+            clean_derived_data(derived)
             print(
                 "Clean build enabled: cleared .build/verify-app/AppDerivedData for full Swift warning & language-mode audit.",
                 flush=True,
             )
             build_actions = ["clean", "build"]
         build_log = run("build.log", common + build_actions)
-        baseline["swiftWarningsInBuildLog"] = check_swift_warnings("build.log", build_log)
-        baseline["swiftVersionFlagsInBuildLog"] = sorted(set(re.findall(r"-swift-version (\S+)", build_log)))
+        baseline["swiftWarningsInBuildLog"] = check_warnings("build.log", build_log)
+        baseline["swiftVersionFlagsInBuildLog"] = extract_swift_version_flags(build_log)
 
-        macos_dir = DERIVED / "Build/Products/Debug/WeavePivot.app/Contents/MacOS"
+        macos_dir = derived / "Build/Products/Debug/WeavePivot.app/Contents/MacOS"
         baseline["binaryMinimumOS"] = {
-            item.name: sorted(
-                set(
-                    re.findall(
-                        r"^\s*minos (\S+)\s*$",
-                        subprocess.run(["xcrun", "vtool", "-show-build", str(item)], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout,
-                        re.M,
-                    )
-                )
-            )
+            item.name: read_macho_minos(item)
             for item in sorted(macos_dir.iterdir())
             if item.is_file()
         }
         baseline["builtInfoPlistBundleIdentifier"] = plistlib.loads(
-            (DERIVED / "Build/Products/Debug/WeavePivot.app/Contents/Info.plist").read_bytes()
+            (derived / "Build/Products/Debug/WeavePivot.app/Contents/Info.plist").read_bytes()
         ).get("CFBundleIdentifier")
         save_baseline()
 
@@ -271,7 +241,7 @@ def main() -> None:
             or "WeavePivot" not in binary_minos
             or "WeaveJSCWorker" not in binary_minos
             or any(found != [REQUIRED_DEPLOYMENT_TARGET] for found in binary_minos.values())
-            or (not ARGS.incremental and not swift_flags)
+            or (not args.incremental and not swift_flags)
             or any(mode != REQUIRED_SWIFT_LANGUAGE_MODE for mode in swift_flags)
             or baseline["builtInfoPlistBundleIdentifier"] != BUNDLE_IDENTIFIERS["WeavePivot"]
         ):
@@ -286,32 +256,32 @@ def main() -> None:
             )
             sys.exit(1)
 
-        if not ARGS.skip_tests:
+        if not args.skip_tests:
             test_command = common.copy()
-            test_command[test_command.index("-derivedDataPath") + 1] = str(TEST_DERIVED)
-            if ARGS.incremental:
+            test_command[test_command.index("-derivedDataPath") + 1] = str(test_derived)
+            if args.incremental:
                 test_actions = ["test"]
             else:
-                clean_derived_data(TEST_DERIVED)
+                clean_derived_data(test_derived)
                 print(
                     "Clean test enabled: cleared .build/verify-app/TestDerivedData for full test-target Swift warning audit.",
                     flush=True,
                 )
                 test_actions = ["clean", "test"]
-            tests_log = run("tests.log", test_command + ["-resultBundlePath", str(RESULT)] + test_actions)
-            test_warnings = check_swift_warnings("tests.log", tests_log)
-            test_swift_flags = sorted(set(re.findall(r"-swift-version (\S+)", tests_log)))
-            if (not ARGS.incremental and not test_swift_flags) or any(mode != REQUIRED_SWIFT_LANGUAGE_MODE for mode in test_swift_flags):
+            tests_log = run("tests.log", test_command + ["-resultBundlePath", str(result_bundle)] + test_actions)
+            test_warnings = check_warnings("tests.log", tests_log)
+            test_swift_flags = extract_swift_version_flags(tests_log)
+            if (not args.incremental and not test_swift_flags) or any(mode != REQUIRED_SWIFT_LANGUAGE_MODE for mode in test_swift_flags):
                 print(
                     "Test build baseline rejected (Swift language mode flags): " + json.dumps(test_swift_flags),
                     flush=True,
                 )
                 sys.exit(1)
-            summary = json.loads(capture(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(RESULT)]))
+            summary = json.loads(capture(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result_bundle)]))
             safe_summary = {k: summary.get(k) for k in ["totalTestCount", "passedTests", "failedTests", "skippedTests", "expectedFailures", "result"]}
             safe_summary["swiftWarningsCount"] = len(test_warnings)
             safe_summary["swiftVersionFlagsInTestLog"] = test_swift_flags
-            (EVIDENCE / "test-summary.json").write_text(json.dumps(safe_summary, indent=2) + "\n", encoding="utf-8")
+            (evidence / "test-summary.json").write_text(json.dumps(safe_summary, indent=2) + "\n", encoding="utf-8")
             if (
                 not summary.get("totalTestCount")
                 or summary.get("passedTests") != summary.get("totalTestCount")
@@ -324,43 +294,25 @@ def main() -> None:
         else:
             print("tests.log: skipped (--skip-tests)", flush=True)
 
-        app = DERIVED / "Build/Products/Debug/WeavePivot.app"
+        app = derived / "Build/Products/Debug/WeavePivot.app"
         binary = app / "Contents/MacOS/WeavePivot"
         worker_binary = app / "Contents/MacOS/WeaveJSCWorker"
-        if not worker_binary.is_file():
-            print(f"Missing embedded helper binary: {worker_binary}", flush=True)
-            sys.exit(1)
 
         run("signature.log", ["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)])
         run("entitlements.log", ["codesign", "-d", "--entitlements", "-", "--xml", str(app)])
-        entitlement_result = subprocess.run(
-            ["codesign", "-d", "--entitlements", "-", "--xml", str(app)], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-        )
-        entitlements = plistlib.loads(entitlement_result.stdout) if entitlement_result.stdout else {}
-        (EVIDENCE / "entitlements-summary.json").write_text(json.dumps(entitlements, indent=2) + "\n", encoding="utf-8")
-        if any(key != "com.apple.security.get-task-allow" for key in entitlements):
-            print("Unexpected ordinary-app entitlement keys: " + json.dumps(sorted(entitlements)), flush=True)
-            sys.exit(1)
-
         run("worker-signature.log", ["codesign", "--verify", "--strict", "--verbose=2", str(worker_binary)])
         run("worker-entitlements.log", ["codesign", "-d", "--entitlements", "-", "--xml", str(worker_binary)])
-        worker_ent_result = subprocess.run(
-            ["codesign", "-d", "--entitlements", "-", "--xml", str(worker_binary)], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-        )
-        worker_entitlements = plistlib.loads(worker_ent_result.stdout) if worker_ent_result.stdout else {}
-        (EVIDENCE / "worker-entitlements-summary.json").write_text(json.dumps(worker_entitlements, indent=2) + "\n", encoding="utf-8")
-        unexpected_worker_keys = sorted(set(worker_entitlements.keys()) - ALLOWED_DEBUG_WORKER_ENTITLEMENTS)
-        if worker_entitlements.get("com.apple.security.app-sandbox") is not True or unexpected_worker_keys:
-            print(
-                "WeaveJSCWorker Debug entitlements rejected (missing app-sandbox or unexpected keys): "
-                + json.dumps(worker_entitlements),
-                flush=True,
-            )
+        try:
+            entitlements, worker_entitlements = verify_debug_bundle(app)
+        except VerificationError as exc:
+            print(str(exc), flush=True)
             sys.exit(1)
+        (evidence / "entitlements-summary.json").write_text(json.dumps(entitlements, indent=2) + "\n", encoding="utf-8")
+        (evidence / "worker-entitlements-summary.json").write_text(json.dumps(worker_entitlements, indent=2) + "\n", encoding="utf-8")
 
         samples: list[dict] = []
         trials: list[dict] = []
-        for trial in range(1, ARGS.smoke_trials + 1):
+        for trial in range(1, args.smoke_trials + 1):
             output = run(f"native-run-{trial}.jsonl", [str(binary), "--smoke"])
             records = parse_json_records(output)
             results = [r for r in records if {"total", "passed", "failed", "skipped"} <= r.keys()]
@@ -375,13 +327,13 @@ def main() -> None:
             print(f"Native trial {trial}: " + json.dumps(results[0]), flush=True)
 
         negative = subprocess.run([str(binary), "--negative-control"], cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        (EVIDENCE / "negative-control.jsonl").write_text(sanitize(negative.stdout), encoding="utf-8")
+        (evidence / "negative-control.jsonl").write_text(sanitize_text(negative.stdout), encoding="utf-8")
         negative_records = [r for r in parse_json_records(negative.stdout) if {"total", "passed", "failed", "skipped"} <= r.keys()]
         if negative.returncode != 1 or len(negative_records) != 1 or negative_records[0].get("failed") != 1:
             print("Expected failure-control exit1 was not preserved.", flush=True)
             sys.exit(1)
 
-        expected_samples = 3 * ARGS.smoke_trials
+        expected_samples = 3 * args.smoke_trials
         if len(samples) != expected_samples:
             print(f"Missing {expected_samples} actual idle samples (got {len(samples)}).", flush=True)
             sys.exit(1)
@@ -390,11 +342,11 @@ def main() -> None:
             values = [s[key] for s in samples if key in s]
             return {"sampleCount": len(values), "min": min(values), "median": statistics.median(values), "max": max(values)} if values else {"sampleCount": 0}
 
-        (EVIDENCE / "resource-summary.json").write_text(
+        (evidence / "resource-summary.json").write_text(
             json.dumps(
                 {
                     "trials": trials,
-                    "independentLaunches": ARGS.smoke_trials,
+                    "independentLaunches": args.smoke_trials,
                     "intervalSeconds": stats("seconds"),
                     "processCPUPercent": stats("processCPUPercent"),
                     "residentBytes": stats("residentBytes"),
@@ -407,8 +359,8 @@ def main() -> None:
         )
         print("Expected negative control exit1. Xcode/native verification passed and evidence saved.", flush=True)
     finally:
-        unregister_app_if_present(DERIVED)
-        unregister_app_if_present(TEST_DERIVED)
+        unregister_app_if_present(derived)
+        unregister_app_if_present(test_derived)
 
 
 if __name__ == "__main__":

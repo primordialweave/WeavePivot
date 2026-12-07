@@ -169,11 +169,10 @@ def get_ui_checker():
 
 
 def lex_swift_code(source: str) -> tuple[list[str], list[str], list[str]]:
-    """Return (raw_lines, comment_stripped_lines, string_blanked_lines) using the full Swift lexer."""
+    """Return (raw_lines, comment_stripped_lines, string_blanked_lines) using the cached single-pass Swift lexer."""
     ui_mod = get_ui_checker()
     raw_lines = source.replace("\r\n", "\n").replace("\r", "\n").splitlines()
-    no_comments = ui_mod.strip_comments(source)
-    blanked = ui_mod.blank_string_literals(no_comments)
+    no_comments, blanked = ui_mod.lex_swift_dual(source)
     return raw_lines, no_comments.splitlines(), blanked.splitlines()
 
 

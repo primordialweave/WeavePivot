@@ -5,28 +5,38 @@
 
 ---
 
-## 1. 本地无凭据验证构建（当前默认 Ad-hoc + Hardened Runtime）
+## 1. 社区直发打包（无 Apple Developer 账号，默认 Ad-hoc + Hardened Runtime）
 
-在不持有 Developer ID 证书时，可使用脚本执行双架构 Release 构建、Hardened Runtime 与零调试权限残留校验：
+当前通过 GitHub Releases 与官网直接分发 Universal（`arm64 + x86_64`）版本，无需 Apple Developer 账号即可完成全自动双架构构建、Hardened Runtime、`WeaveJSCWorker` 沙盒校验与 `.dmg` / `.zip` / `SHA256SUMS.txt` / `latest.json` 生成：
 
 ```bash
-chmod +x scripts/package-release.sh
-CREATE_ZIP=1 ./scripts/package-release.sh
+python3 scripts/wp.py package --dmg --zip --stable-alias --output-dir .build/release
 ```
 
 脚本将校验：
-1. 生成 `.build/m0/ReleaseDerivedData/Build/Products/Release/WeavePivot.app`（及开启 `CREATE_ZIP=1` 时生成 `WeavePivot-Release.zip` 与 `WeavePivot-Release.zip.sha256`）；
-2. `lipo -info` 包含 `x86_64` 与 `arm64`；
-3. `otool -l` 两个架构的 `minos` 均为 `26.0`；
-4. `Info.plist` 内 `CFBundleShortVersionString == 1.0.0` 且 `LSUIElement == true`；
-5. `codesign -dv --verbose=4` 启用 Hardened Runtime（`flags=0x10002(adhoc,runtime)` / Developer ID 下为 `0x10000(runtime)`），且 Release Entitlements **绝不含** `com.apple.security.get-task-allow`；
+1. 生成 `.build/m0/ReleaseDerivedData/Build/Products/Release/WeavePivot.app`（及 `--dmg`/`--zip` 下的 `WeavePivot-<tag>-universal.{dmg,zip}`、`SHA256SUMS.txt`、`latest.json`）；
+2. `lipo -archs` 对 `WeavePivot` 与 `WeaveJSCWorker` 均包含 `x86_64` 与 `arm64`；
+3. `xcrun vtool -show-build` 两个架构的 `minos` 均为 `26.0`；
+4. `Info.plist` 内 `CFBundleShortVersionString` 合法且 `LSUIElement == true`；
+5. `codesign -dv --verbose=4` 启用 Hardened Runtime（Ad-hoc 下为 `flags=0x10002(adhoc,runtime)`，Developer ID 下为 `0x10000(runtime)`），主程序与 `WeaveJSCWorker` **绝不含** `com.apple.security.get-task-allow`，且 `WeaveJSCWorker` 强制启用 `com.apple.security.app-sandbox = true`；
 6. `codesign --verify --deep --strict` 通过。
+
+### 首次运行说明（无 Apple 公证时的 macOS Gatekeeper 放行）
+
+由于社区直发包采用 Ad-hoc 签名（无 Apple Developer ID 公证），用户从浏览器下载后首次打开可能收到 macOS「无法验证开发者 / 已损坏」拦截。用户可在验证 `SHA256SUMS.txt` 后按以下任一方式放行：
+
+1. 将 `WeavePivot.app` 拖入 `/Applications/`；
+2. 方式 A：**系统设置 → 隐私与安全性 → 安全性 → 仍要打开**；
+3. 方式 B（终端一键移除下载隔离属性）：
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/WeavePivot.app
+   ```
 
 ---
 
-## 2. Developer ID 签名与 Apple 公证（Notarization）
+## 2. 可选升级路径：Developer ID 签名与 Apple 公证（Notarization）
 
-发布外发安装包前，在维护者本机一次性存储公证钥匙串凭据，随后传入环境变量执行完整公证：
+未来若接入 Apple Developer ID 证书，在发布机一次性配置公证钥匙串凭据后，传入环境变量与 `--distribution` 即可无缝切换至公证流水线（无需改动打包代码）：
 
 ```bash
 # 仅首次在本机钥匙串保存凭据（不入库）
@@ -37,9 +47,8 @@ xcrun notarytool store-credentials "WeavePivot-Notary" \
 
 # 签名 + 打包 + 公证 + 装订 + Gatekeeper 验收
 DEVELOPER_ID_SIGNING_IDENTITY="Developer ID Application: <Your Name> (<TEAM_ID>)" \
-CREATE_ZIP=1 \
 NOTARY_KEYCHAIN_PROFILE="WeavePivot-Notary" \
-./scripts/package-release.sh
+python3 scripts/wp.py package --dmg --zip --distribution
 ```
 
 验收命令：`spctl --assess --type execute --verbose=2 <app_path>` 必须输出 `accepted`。

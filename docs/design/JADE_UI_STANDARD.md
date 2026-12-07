@@ -111,7 +111,7 @@ flowchart TB
 | **折叠高级设置组** | `DisclosureGroup` | **`JadeFoundationDisclosure`** | 严禁在折叠组内再套一层 `.card` |
 | **分区标题** | 裸 `Text` + 手绘竖条/横线 | **`JadeSectionHeader(title, showsRule: true)`** | 卡片内紧凑副标题用 `showsRule: false` |
 | **加载指示 / 骨架屏** | `ProgressView()` | **`JadeSpinner`** / **`JadeLoadingPlaceholder`** / **`JadeSkeleton`** / **`TaskProgressRow`** | 不确定加载用 `JadeSpinner`；列表/预览预占位用 `JadeSkeleton` |
-| **图标** | `Image(systemName:)`、借用无关 `JadeIconName` 凑数或同工具组重复图标 | **`JadeIcon(name:style:)`** / **`JadeGlyph`** / `JadeFolderGlyph` / `JadeFileBadge` / `JadeArchiveBadge` | **缺图必生（`JUI-15`）**：若 `JadeIconName` 无语义准确匹配的图标，必须用 `.agents/skills/jade-icons` 生成专属动态青玉图标并跑过 `verify_jade_icons.sh`；严禁拿无关图标替代或在同工具栏/枚举内重复复用。仅 `NSMenu` / `NSStatusItem` AppKit 桥接层允许通过 `WeaveIcons.system` 调用 SF Symbols |
+| **图标** | `Image(systemName:)`、借用无关 `JadeIconName` 凑数或同工具组重复图标 | **`JadeIcon(name:style:)`** / **`JadeGlyph`** / `JadeFolderGlyph` / `JadeFileBadge` / `JadeArchiveBadge` | **缺图必生（`JUI-15`）**：若 `JadeIconName` 无语义准确匹配的图标，必须用 `.agents/skills/jade-icons` 生成专属动态青玉图标并跑过 `python3 scripts/wp.py icons`（`verify_jade_icons.py`）；严禁拿无关图标替代或在同工具栏/枚举内重复复用。仅 `NSMenu` / `NSStatusItem` AppKit 桥接层允许通过 `WeaveIcons.system` 调用 SF Symbols |
 | **悬停提示 Tooltip** | `.help("...")` | **`.jadeTooltip("...")`** / **`JadeHelpPopover`** | 禁用系统默认迟缓黄/灰 `.help()` 气泡 |
 | **状态/提示横幅与轻提示** | 手写 `RoundedRectangle` 告警条 | **`JadeActionBanner`**（支持带按钮或纯提示无按钮）、**`JadeToastPresenter.shared.show(...)`**、**`JadeTransientNotice`** | 数据库降级、权限提醒等持久条一律用 `JadeActionBanner` |
 | **标签 / 计数 / 状态徽标** | 手写 `Capsule()` + `Text` | **`JadeTagPill`** / **`JadeBadge`** / **`JadeStatusPill`** / **`StatusBadge`** / **`WeaveKeycapBadge`** | 状态必须「图标 + 文字」双编码，不可仅靠颜色 |
