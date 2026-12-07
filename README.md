@@ -8,14 +8,14 @@
 
 ## 当前工程状态（2026-12-07 · 阶段 1–3 架构整改收官）
 
-- **架构与功能落地（M0–M8 + 专项演进 + 阶段 1–3 全栈架构收口完成）**：
-  - **六模块编译期 DAG 微内核（`TD-06` 已接入 Xcode）+ 8 大物理隔离内置插件 + 双引擎安全扩展底座**：`Package.swift` 固化 `WeavePluginKit → WeaveKernelCore → WeaveServices → WeaveFlowEngine`、`WeaveDesignSystem → WeavePluginKit` 与 `WeaveMediaUI → {WeavePluginKit, WeaveKernelCore, WeaveServices, WeaveDesignSystem}` 六模块单向无环边界，并通过 `XCLocalSwiftPackageReference` 将全部 6 个本地 SwiftPM Library Product 直接链接入 `WeavePivot` 与 `WeavePivotTests`（消除核心层 264 条重复编译条目）；内置 `DeskPlugin` / `ClipboardPlugin` / `CapturePlugin` / `FlowPlugin` / `ArchiveConvertPlugin` / `QuickNotePlugin` / `CalendarPlugin` / `MediaControlPlugin`（`BKD-03 = 0` 零跨插件耦合、`BKD-08` `App/` 8 文件显式组合根 + 3 个零插件可观察状态域、`WeaveBoundaryDiagnostics` 8 大核心边界 `try?` 归零），配套独立 0 SwiftPM 依赖 App Sandbox 子进程 `WeaveJSCWorker`、`ExtensionKit` 双向 JSON-Data XPC、受控 `PluginNetworkGateway`（连接前 DNS IP 钉扎防重绑定 + Keychain `{{secret:...}}` 注入）与 Ed25519 离线签名插件目录。
+- **架构与功能落地（M0–M8 + 专项演进 + 阶段 1–3 全栈架构收口 + 现代工程化升级完成）**：
+  - **14 模块编译期 DAG 微内核（6 核心层 + 8 物理隔离内置插件）+ Xcode 16+ 同步目录 + 双引擎安全扩展底座**：`Package.swift` 固化 `WeavePluginKit → WeaveKernelCore → WeaveServices → WeaveFlowEngine`、`WeaveDesignSystem`、`WeaveMediaUI` 6 大核心模块与 8 个独立插件模块（`WeaveDeskPlugin` / `WeaveClipboardPlugin` / `WeaveCapturePlugin` / `WeaveFlowPlugin` / `WeaveArchiveConvertPlugin` / `WeaveQuickNotePlugin` / `WeaveCalendarPlugin` / `WeaveMediaControlPlugin`，`BKD-03 = 0` 由 Swift 6 编译器强制隔离），并通过 `XCLocalSwiftPackageReference` 全量链接入采用 `PBXFileSystemSynchronizedRootGroup`（`objectVersion = 77`）的 `WeavePivot` 与 `WeavePivotTests`（配套 `WeaveCoreTests` 秒级无头 `swift test` 与 Default / Coverage / TSan 三套独立 `.xctestplan`）；`BKD-08` `App/` 8 文件显式组合根 + 3 个零插件可观察状态域、`WeaveBoundaryDiagnostics` 8 大核心边界 `try?` 归零，配套独立 0 SwiftPM 依赖 App Sandbox 子进程 `WeaveJSCWorker`、`ExtensionKit` 双向 JSON-Data XPC、受控 `PluginNetworkGateway` 与 Ed25519 离线签名插件目录。
   - **剪贴板与织岛「金纬（Weave Weft）」39/39 + 八雅器物全量实现**：涵盖自定义收藏板（SQLite `v7` schema，异步非阻塞冷启动 + 原子迁移）、动态片段模板、防回环自动化规则、粘贴栈 2.0、`.weaveclip` `AES-256-GCM` 离线加密备份、`⌥⇧V` 光标轻浮窗、端侧离线自然语言检索，以及含多文件「玉别书函（`folioSlipcase`）」在内的 8 种宋韵器物形态（详见 [CLIPBOARD_ROADMAP_TRACKER.md](docs/product/CLIPBOARD_ROADMAP_TRACKER.md)）。
   - **Brand V3 视觉、单一 `Jade*` 真源与 Release 体积瘦身**：`JadePalette` 内置浅/深 × 标准/增强对比度四象限 WCAG AAA 色值解析，配套 **213 枚代码驱动动态玉器图标**；开发图鉴/样板与遗留 `Weave*` 桥接经 `#if DEBUG || WEAVE_DEV_UI` 隔离（Phase 5 起 Universal Release 主二进制净减 `11.22 MiB`，支持 `-DWEAVE_DEV_UI` 按需编入 `WeaveDesignSystem`）。
   - **权威规格、治理档案与设计库**：全中文决策已演进至 **ADR-001～028**（[DECISIONS.md](docs/decisions/DECISIONS.md)），配套完整架构治理档案库（[docs/architecture/00-architecture-overview.md](docs/architecture/00-architecture-overview.md)）与 Brand V3 资产台账（[design/README.md](design/README.md)）。
 - **最新自动化验证基线（2026-12-07，Mac16,8 Apple M4 Pro · macOS `27.2.1` · Xcode `27.2` · Swift `6.4.2`）**：
-  - **全栈工程门禁**：`python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py` **40 条规则 `0` 违规**（覆盖 `295` 份 Swift 源码、`project.pbxproj`、`Package.swift` 与 `Localizable.xcstrings`）；`swift build` & `swift build -c release` **6 模块 DAG `0` 错误 `0` 警告**；`sync_jade_catalog.py --check` **213 图标 100% 同步**。
-  - **单元测试**：`xcodebuild test`（`TEST_HOST = ""` 隔离测试）**36 个套件、`587 / 587` 通过**（0 失败，0 跳过，0 Swift 编译警告，0 `FocusState` 运行时警告，含阶段 2–3 异步 SQLite `v4→v7` 迁移并发回归、`ApplicationController` 状态域隔离与 `WeaveBoundaryDiagnostics` 脱敏单测）。
+  - **全栈工程门禁**：`python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py` **40 条规则 `0` 违规**（覆盖 `295` 份 Swift 源码、`project.pbxproj`、`Package.swift` 与 `Localizable.xcstrings`）；`swift build` & `swift build -c release` **14 模块 DAG `0` 错误 `0` 警告**；`swift test` 无头 `WeaveCoreTests` **6 套件 / `47 / 47` 通过（~1s）**；`sync_jade_catalog.py --check` **213 图标 100% 同步**。
+  - **单元测试**：`xcodebuild test`（`TEST_HOST = ""` 隔离测试，`WeavePivot.xctestplan`）**36 个套件、`595 / 595` 通过**（0 失败，0 跳过，0 Swift 编译警告，0 `FocusState` 运行时警告；支持 `--test-plan coverage` 与 `--test-plan tsan` 按需专项运行）。
   - **原生自检冒烟**：Debug `WeavePivot --smoke` **`74 / 74` 通过**，`--negative-control` exit `1`；`python3 scripts/wp.py verify --full --smoke-trials 1` 非增量清理构建全绿。
   - **Universal Release 构建验签**：`arm64 + x86_64`（`minos 26.0`）纯 Release 与 `+WEAVE_DEV_UI` 均 `BUILD SUCCEEDED`、`0` Swift 警告（主程序与 `WeaveJSCWorker` 均启用 Hardened Runtime、`WeaveJSCWorker` 启用 App Sandbox、无调试权限残留，`codesign --verify --deep --strict` 通过）。
 - **诚实边界与未闭环项（Not Run / 待维护者实机收尾）**：
@@ -53,10 +53,10 @@
 > 环境要求：macOS 26.0+（或具备 macOS 26+ SDK 的 Xcode，建议开启 Swift 6 并发检查）。
 
 ```bash
-# 0. 运行 40 条全栈工程规范门禁（含自测）、青玉图标 SSOT 与六模块编译期 DAG 校验
-python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py && python3 .agents/skills/jade-icons/scripts/sync_jade_catalog.py --check && swift build
+# 0. 运行 40 条全栈工程规范门禁（含自测）、青玉图标 SSOT、14 模块编译期 DAG 与无头核心单测
+python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py && python3 .agents/skills/jade-icons/scripts/sync_jade_catalog.py --check && swift build && swift test
 
-# 1. 运行全量单元测试（36 个套件 / 587 项）
+# 1. 运行全量单元测试（36 个套件 / 595 项，可选 -testPlan WeavePivot-Coverage / WeavePivot-TSan）
 xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug \
   -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/DerivedData test
 

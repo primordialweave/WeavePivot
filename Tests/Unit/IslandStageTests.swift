@@ -9,6 +9,12 @@ import XCTest
 @testable import WeaveServices
 @testable import WeaveDesignSystem
 @testable import WeaveMediaUI
+@testable import WeaveCalendarPlugin
+@testable import WeaveCapturePlugin
+@testable import WeaveClipboardPlugin
+@testable import WeaveFlowPlugin
+@testable import WeaveMediaControlPlugin
+@testable import WeaveQuickNotePlugin
 
 final class IslandStageTests: XCTestCase {
     private func notchedScreen(

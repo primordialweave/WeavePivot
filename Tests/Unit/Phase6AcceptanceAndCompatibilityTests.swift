@@ -6,6 +6,8 @@ import XCTest
 @testable import WeaveKernelCore
 @testable import WeaveServices
 @testable import WeaveFlowEngine
+@testable import WeaveCalendarPlugin
+@testable import WeaveMediaControlPlugin
 
 /// Phase 6 Final Acceptance, Backward-Compatibility, Performance Baseline & Governance Regression Suite.
 /// Covers:

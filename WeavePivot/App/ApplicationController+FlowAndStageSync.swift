@@ -9,6 +9,10 @@ import WeaveKernelCore
 import WeaveServices
 import WeaveFlowEngine
 import WeaveDesignSystem
+import WeaveCapturePlugin
+import WeaveClipboardPlugin
+import WeaveDeskPlugin
+import WeaveFlowPlugin
 
 /// Composition/lifecycle root connecting Shell, `PluginRegistry`, `WeaveKernel/StageHosts`, and V0.1 plugins.
 @MainActor

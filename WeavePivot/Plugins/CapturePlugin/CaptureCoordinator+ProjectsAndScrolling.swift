@@ -510,7 +510,7 @@ extension CaptureCoordinator {
         self.repository = repository
     }
 
-    func awaitInFlightCompletedCaptures() async {
+    public func awaitInFlightCompletedCaptures() async {
         let pending = Array(completedCaptureTasks.values)
         for task in pending {
             _ = await task.value

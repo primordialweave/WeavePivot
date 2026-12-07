@@ -7,6 +7,10 @@ import XCTest
 @testable import WeaveKernelCore
 @testable import WeaveServices
 @testable import WeaveFlowEngine
+@testable import WeaveArchiveConvertPlugin
+@testable import WeaveClipboardPlugin
+@testable import WeaveDeskPlugin
+@testable import WeaveFlowPlugin
 
 private final class StubFlowTextRecognizer: TextRecognizing, @unchecked Sendable {
     let rawOutput: String

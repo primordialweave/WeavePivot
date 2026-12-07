@@ -9,6 +9,11 @@ import XCTest
 @testable import WeaveServices
 @testable import WeaveFlowEngine
 @testable import WeaveDesignSystem
+@testable import WeaveArchiveConvertPlugin
+@testable import WeaveCapturePlugin
+@testable import WeaveClipboardPlugin
+@testable import WeaveDeskPlugin
+@testable import WeaveFlowPlugin
 
 // MARK: - Isolated Test Brokers (Zero NSPasteboard.general / Zero Disk Side Effects)
 

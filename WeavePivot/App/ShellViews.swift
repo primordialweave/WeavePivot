@@ -4,6 +4,11 @@ import WeavePluginKit
 import WeaveKernelCore
 import WeaveServices
 import WeaveDesignSystem
+import WeaveArchiveConvertPlugin
+import WeaveCapturePlugin
+import WeaveClipboardPlugin
+import WeaveDeskPlugin
+import WeaveFlowPlugin
 
 enum ShellHubSidebarTab: String, CaseIterable, Hashable, Identifiable {
     case desk

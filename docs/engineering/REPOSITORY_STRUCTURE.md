@@ -12,9 +12,13 @@ WeavePivot/ (仓库根目录)
 ├── README.md                             # 项目总览、实测基线与全仓文档导航地图
 ├── AGENTS.md                             # AI 协作研发强制行为契约（32 条机检红线）
 ├── HANDOFF.MD                            # 跨阶段工程交接、决策演进与踩坑台账
-├── Package.swift                         # 本地 SwiftPM 五模块编译期单向 DAG 边界清单（ADR-027）
+├── Package.swift                         # 本地 SwiftPM 14 模块单向 DAG（6 核心 + 8 隔离插件）与无头 WeaveCoreTests 清单（ADR-027）
+├── WeavePivot.xctestplan                 # Xcode 默认测试计划（Default）
+├── WeavePivot-Coverage.xctestplan        # Xcode 代码覆盖率测试计划（--test-plan coverage）
+├── WeavePivot-TSan.xctestplan            # Xcode Thread Sanitizer 并发检测计划（--test-plan tsan）
 ├── .github/workflows/
-│   └── ci.yml                            # GitHub Actions 持续集成门禁（35 条规范与自测 + SwiftPM 0 警告 + 单测/冒烟 + Universal Release）
+│   ├── ci.yml                            # GitHub Actions 持续集成门禁（40 条规范 + 14 模块 DAG + swift test + XCTest/Smoke + Release）
+│   └── release.yml                       # Tag 驱动社区直发自动发布流水线（Universal DMG/ZIP + SHA256SUMS + latest.json）
 ├── scripts/
 │   ├── wp.py                             # 统一 Python 3 标准库工程 CLI（check / verify / build-local / package / hooks / icons / plugin / clean）
 │   ├── wp_lib/                           # 共享构建、签名、权限、LaunchServices、社区直发打包、钩子与缓存清理库
@@ -24,7 +28,7 @@ WeavePivot/ (仓库根目录)
 │   └── weave-plugin.py                   # 零依赖插件脚手架、Ed25519 密钥/目录签名、SHA-256 核验与打包 CLI
 ├── examples/
 │   └── weave-weather.weaveplugin/        # 官方示范受控联网外部插件包（ADR-026）
-├── WeavePivot.xcodeproj/                 # 根原生 Xcode 工程（macOS 26.0+ / Swift 6；3 Targets: App / Tests / JSCWorker）
+├── WeavePivot.xcodeproj/                 # 根原生 Xcode 16+ 工程（objectVersion = 77 同步目录；macOS 26.0+ / Swift 6；3 Targets: App / Tests / JSCWorker）
 ├── WeavePivot/                           # 正式生产源码根（共 227 份 Swift 源文件：App 225 + Worker 2）
 │   ├── App/                              # 应用组合根、插件服务代理、AppIntents、冒烟底座与 #if DEBUG 图鉴（28 files）
 │   │   └── Settings/                     # 独立设置壳层与模块化分区视图（通用/外观/织岛/插件/快捷键/隐私/关于，12 files）
@@ -60,7 +64,8 @@ WeavePivot/ (仓库根目录)
 │       ├── Info.plist                    # LSUIElement、URL Scheme 与按需系统权限透明说明
 │       └── Assets.xcassets/              # Brand V3 浅瓷青玉 AppIcon、20×18pt 菜单栏模板与精选空态素材
 ├── Tests/
-│   └── Unit/                             # 32 份单元/并发/安全/迁移/规范合规测试套件（469 项测试）
+│   ├── Core/                             # 6 份纯核心/设计系统/插件内核测试套件（47 项，同时供 swift test 无头秒跑与 Xcode 执行）
+│   └── Unit/                             # 30 份集成/UI/并发/安全/迁移/规范合规测试套件（与 Core 合计 36 套件 / 595 项测试）
 ├── poc/                                  # 独立技术可行性实验区（严禁生产工程直接 import，留存历史证据）
 ├── design/                               # Brand V3 统一设计资产库、manifest.csv 与模块化原型库
 ├── docs/                                 # 权威决策（ADR-001~027）、产品、设计、工程、架构治理与测试报告库

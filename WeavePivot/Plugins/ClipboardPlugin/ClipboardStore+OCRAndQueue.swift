@@ -29,7 +29,7 @@ extension ClipboardStore {
 
     /// Copies an explicit OCR selection and records the resulting text through normal history intake.
     @discardableResult
-    func copyRecognizedText(
+    public func copyRecognizedText(
         _ text: String,
         sourceBundleID: String? = Bundle.main.bundleIdentifier,
         forceCurrentHostOnly: Bool = false

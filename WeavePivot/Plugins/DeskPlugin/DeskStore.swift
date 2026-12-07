@@ -205,7 +205,7 @@ public final class DeskStore: CaptureDeskBacking {
     @ObservationIgnored public var pasteboardWriter: (@MainActor (WeaveAsset, Data?) async -> Bool)?
     @ObservationIgnored public var onItemsChanged: (@MainActor () -> Void)?
     @ObservationIgnored public var onThumbnailLoaded: (@MainActor (UUID) -> Void)?
-    @ObservationIgnored var onInventoryChanged: (@MainActor () -> Void)?
+    @ObservationIgnored public var onInventoryChanged: (@MainActor () -> Void)?
     @ObservationIgnored public var onViewPreferencesChanged: (@MainActor (DeskViewMode, Bool) -> Void)?
     @ObservationIgnored private var suppressViewPreferenceCallback = false
 
@@ -245,7 +245,7 @@ public final class DeskStore: CaptureDeskBacking {
         }
     }
 
-    func awaitInFlightWrites(on repository: SQLiteAssetRepository) async {
+    public func awaitInFlightWrites(on repository: SQLiteAssetRepository) async {
         let key = ObjectIdentifier(repository)
         while (activeRepositoryWrites[key] ?? 0) > 0 {
             await withCheckedContinuation { continuation in
@@ -669,7 +669,7 @@ public final class DeskStore: CaptureDeskBacking {
         await reload()
     }
 
-    func swapRepositoryWithoutReload(_ repository: SQLiteAssetRepository) {
+    public func swapRepositoryWithoutReload(_ repository: SQLiteAssetRepository) {
         captureItems = []
         self.repository = repository
         externalURLCache.removeAll(keepingCapacity: false)

@@ -2,7 +2,7 @@
 import PackageDescription
 
 /// Local SwiftPM architectural boundary manifest for WeavePivot (`ADR-016`, Phase 3).
-/// Enforces unidirectional compile-time module DAG across the 6 core layers:
+/// Enforces unidirectional compile-time module DAG across 14 modules (6 core layers + 8 isolated built-in plugins):
 ///
 ///   Layer 0:  WeavePluginKit     (Foundation-only contracts & shared primitives; zero UI)
 ///   Layer 1:  WeaveKernelCore    (Storage, Security, Network, Shortcuts, Registry, Utilities -> WeavePluginKit; zero UI)
@@ -10,23 +10,38 @@ import PackageDescription
 ///   Layer 2b: WeaveDesignSystem  (Liquid Celadon Glass & Jade UI -> WeavePluginKit ONLY)
 ///   Layer 3a: WeaveFlowEngine    (Flow orchestration & TaskEngine -> WeavePluginKit, WeaveKernelCore, WeaveServices)
 ///   Layer 3b: WeaveMediaUI       (Shared Rich Preview & Vector Annotation UI -> WeavePluginKit, WeaveKernelCore, WeaveServices, WeaveDesignSystem)
+///   Layer 4:  8 Built-In Plugins (WeaveArchiveConvertPlugin, WeaveCalendarPlugin, WeaveCapturePlugin,
+///                                 WeaveClipboardPlugin, WeaveDeskPlugin, WeaveFlowPlugin,
+///                                 WeaveMediaControlPlugin, WeaveQuickNotePlugin)
+///                                -> Core layers ONLY; ZERO cross-plugin dependencies enforced by the Swift 6 compiler.
 ///
-/// `swift build` verifies zero reverse dependencies and zero Swift 6 strict-concurrency warnings
-/// across all 6 core modules in CI alongside `WeavePivot.xcodeproj`.
+/// `swift build` verifies zero reverse dependencies, zero cross-plugin coupling, and zero Swift 6 strict-concurrency
+/// warnings across all 14 modules; `swift test` runs headless `WeaveCoreTests` without requiring Xcode.
 let package = Package(
     name: "WeavePivotCore",
     platforms: [
         .macOS("26.0")
     ],
     products: [
+        // Core layers (0..3)
         .library(name: "WeavePluginKit", targets: ["WeavePluginKit"]),
         .library(name: "WeaveKernelCore", targets: ["WeaveKernelCore"]),
         .library(name: "WeaveServices", targets: ["WeaveServices"]),
         .library(name: "WeaveFlowEngine", targets: ["WeaveFlowEngine"]),
         .library(name: "WeaveDesignSystem", targets: ["WeaveDesignSystem"]),
         .library(name: "WeaveMediaUI", targets: ["WeaveMediaUI"]),
+        // Isolated built-in plugins (Layer 4)
+        .library(name: "WeaveArchiveConvertPlugin", targets: ["WeaveArchiveConvertPlugin"]),
+        .library(name: "WeaveCalendarPlugin", targets: ["WeaveCalendarPlugin"]),
+        .library(name: "WeaveCapturePlugin", targets: ["WeaveCapturePlugin"]),
+        .library(name: "WeaveClipboardPlugin", targets: ["WeaveClipboardPlugin"]),
+        .library(name: "WeaveDeskPlugin", targets: ["WeaveDeskPlugin"]),
+        .library(name: "WeaveFlowPlugin", targets: ["WeaveFlowPlugin"]),
+        .library(name: "WeaveMediaControlPlugin", targets: ["WeaveMediaControlPlugin"]),
+        .library(name: "WeaveQuickNotePlugin", targets: ["WeaveQuickNotePlugin"]),
     ],
     targets: [
+        // MARK: - Core Layers
         .target(
             name: "WeavePluginKit",
             dependencies: [],
@@ -84,6 +99,113 @@ let package = Package(
             swiftSettings: [
                 .define("DEBUG", .when(configuration: .debug)),
             ]
+        ),
+
+        // MARK: - Isolated Built-In Plugins (Layer 4: zero cross-plugin dependencies)
+        .target(
+            name: "WeaveArchiveConvertPlugin",
+            dependencies: [
+                "WeavePluginKit",
+                "WeaveKernelCore",
+                "WeaveServices",
+                "WeaveFlowEngine",
+                "WeaveDesignSystem",
+                "WeaveMediaUI",
+            ],
+            path: "WeavePivot/Plugins/ArchiveConvertPlugin"
+        ),
+        .target(
+            name: "WeaveCalendarPlugin",
+            dependencies: [
+                "WeavePluginKit",
+                "WeaveKernelCore",
+                "WeaveServices",
+                "WeaveMediaUI",
+            ],
+            path: "WeavePivot/Plugins/CalendarPlugin"
+        ),
+        .target(
+            name: "WeaveCapturePlugin",
+            dependencies: [
+                "WeavePluginKit",
+                "WeaveKernelCore",
+                "WeaveServices",
+                "WeaveFlowEngine",
+                "WeaveDesignSystem",
+                "WeaveMediaUI",
+            ],
+            path: "WeavePivot/Plugins/CapturePlugin"
+        ),
+        .target(
+            name: "WeaveClipboardPlugin",
+            dependencies: [
+                "WeavePluginKit",
+                "WeaveKernelCore",
+                "WeaveServices",
+                "WeaveFlowEngine",
+                "WeaveDesignSystem",
+                "WeaveMediaUI",
+            ],
+            path: "WeavePivot/Plugins/ClipboardPlugin"
+        ),
+        .target(
+            name: "WeaveDeskPlugin",
+            dependencies: [
+                "WeavePluginKit",
+                "WeaveKernelCore",
+                "WeaveServices",
+                "WeaveFlowEngine",
+                "WeaveDesignSystem",
+                "WeaveMediaUI",
+            ],
+            path: "WeavePivot/Plugins/DeskPlugin"
+        ),
+        .target(
+            name: "WeaveFlowPlugin",
+            dependencies: [
+                "WeavePluginKit",
+                "WeaveKernelCore",
+                "WeaveServices",
+                "WeaveFlowEngine",
+                "WeaveDesignSystem",
+                "WeaveMediaUI",
+            ],
+            path: "WeavePivot/Plugins/FlowPlugin"
+        ),
+        .target(
+            name: "WeaveMediaControlPlugin",
+            dependencies: [
+                "WeavePluginKit",
+                "WeaveKernelCore",
+                "WeaveServices",
+                "WeaveMediaUI",
+            ],
+            path: "WeavePivot/Plugins/MediaControlPlugin"
+        ),
+        .target(
+            name: "WeaveQuickNotePlugin",
+            dependencies: [
+                "WeavePluginKit",
+                "WeaveKernelCore",
+                "WeaveServices",
+                "WeaveFlowEngine",
+                "WeaveMediaUI",
+            ],
+            path: "WeavePivot/Plugins/QuickNotePlugin"
+        ),
+
+        // MARK: - Headless SwiftPM Core Tests (`swift test`)
+        .testTarget(
+            name: "WeaveCoreTests",
+            dependencies: [
+                "WeavePluginKit",
+                "WeaveKernelCore",
+                "WeaveServices",
+                "WeaveFlowEngine",
+                "WeaveDesignSystem",
+                "WeaveMediaUI",
+            ],
+            path: "Tests/Core"
         ),
     ]
 )

@@ -92,9 +92,9 @@ public final class CaptureCoordinator {
     }
     /// Configurable encoding & capture output options (`CAP-P0-05`, `CAP-P1-02`, `CAP-P1-07`).
     @ObservationIgnored public var outputOptions = CaptureOutputOptions()
-    @ObservationIgnored var includesOwnWindowsInScreenshots = false
-    @ObservationIgnored var ownScreenshotWindowIDs: @MainActor () -> Set<CGWindowID> = { [] }
-    @ObservationIgnored var suspendWindowsForLiveCapture: (@MainActor () -> (@MainActor () -> Void))?
+    @ObservationIgnored public var includesOwnWindowsInScreenshots = false
+    @ObservationIgnored public var ownScreenshotWindowIDs: @MainActor () -> Set<CGWindowID> = { [] }
+    @ObservationIgnored public var suspendWindowsForLiveCapture: (@MainActor () -> (@MainActor () -> Void))?
     @ObservationIgnored var restoreWindowsAfterLiveCapture: (@MainActor () -> Void)?
     @ObservationIgnored public var isMistShieldActive: @MainActor () -> Bool = { false }
     /// Custom sensitive regex patterns shared with Privacy settings for Jade Smart Redact (`CAP-P2-01`).

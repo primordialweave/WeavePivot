@@ -11,6 +11,7 @@ import XCTest
 @testable import WeaveServices
 @testable import WeaveFlowEngine
 @testable import WeaveDesignSystem
+@testable import WeaveArchiveConvertPlugin
 
 final class ToolboxPhase23Tests: XCTestCase {
     private var tempDirs: [URL] = []

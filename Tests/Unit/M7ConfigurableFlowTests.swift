@@ -9,6 +9,9 @@ import XCTest
 @testable import WeaveServices
 @testable import WeaveFlowEngine
 @testable import WeaveDesignSystem
+@testable import WeaveArchiveConvertPlugin
+@testable import WeaveClipboardPlugin
+@testable import WeaveFlowPlugin
 
 private final class CountingWorkflowOCRService: TextRecognizing, @unchecked Sendable {
     private let lock = NSLock()

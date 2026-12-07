@@ -5,6 +5,7 @@ import XCTest
 @testable import WeaveServices
 @testable import WeaveFlowEngine
 @testable import WeaveDesignSystem
+@testable import WeaveDeskPlugin
 
 final class UIPolishAndAnimationTests: XCTestCase {
     @MainActor

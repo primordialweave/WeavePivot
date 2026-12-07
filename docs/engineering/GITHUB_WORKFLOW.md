@@ -60,7 +60,7 @@
      ```
 4. `.github/workflows/release.yml` 自动执行：
    - **Preflight（Ubuntu）**：校验 Tag 与 `MARKETING_VERSION` 完全一致 + 40 条静态门禁 + CLI 自测（版本不匹配立刻秒级失败，不浪费 macOS Runner）；
-   - **Build & Release（macOS 26）**：SwiftPM 6 模块 DAG 清理编译（0 警告）→ 全量 XCTest 与 Native Smoke → `wp.py package --dmg --zip --stable-alias` 构建 Universal（`arm64 + x86_64`）并校验 Hardened Runtime + `WeaveJSCWorker` App Sandbox → 自动合成 `.github/release.yml` 分类更新日志与双语安装/SHA-256/Gatekeeper 放行说明 → 通过内置 `gh release create` 发布 GitHub Release（零第三方 Action 依赖）。
+   - **Build & Release（macOS 26）**：SwiftPM 14 模块 DAG（6 核心 + 8 插件）清理编译（0 警告）+ `swift test` 无头核心单测 → 全量 XCTest（Default Test Plan）与 Native Smoke → `wp.py package --dmg --zip --stable-alias` 构建 Universal（`arm64 + x86_64`）并校验 Hardened Runtime + `WeaveJSCWorker` App Sandbox → 自动合成 `.github/release.yml` 分类更新日志与双语安装/SHA-256/Gatekeeper 放行说明 → 通过内置 `gh release create` 发布 GitHub Release（零第三方 Action 依赖）。
 
 ### 2.2 手动发版演练（Draft Release）
 在 GitHub → **Actions** → **WeavePivot Release** → **Run workflow** 中填入与当前 `MARKETING_VERSION` 匹配的 Tag（例如 `v1.0.0`），保持默认 `draft = true`，即可完整演练构建、上传产物并生成草稿 Release，确认无误后再公开。

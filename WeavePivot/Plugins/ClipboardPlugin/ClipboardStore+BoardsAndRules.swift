@@ -115,7 +115,7 @@ extension ClipboardStore {
         await reload()
     }
 
-    func purgeStagedAndThumbnails(for removedAssets: [WeaveAsset]) async {
+    public func purgeStagedAndThumbnails(for removedAssets: [WeaveAsset]) async {
         guard !removedAssets.isEmpty else { return }
         let removedIDs = Set(removedAssets.map(\.id))
         let removedBlobIDs = Set(removedAssets.compactMap { $0.payloadLocation.ownedBlobID })
@@ -452,12 +452,12 @@ extension ClipboardStore {
 
     static let systemScreenshotBundleID = "com.apple.screencaptureui"
 
-    func invalidateScreenshotCapture() {
+    public func invalidateScreenshotCapture() {
         screenshotGeneration &+= 1
         for task in screenshotTasks.values { task.cancel() }
     }
 
-    func screenshotCaptureTicket() -> UInt64? {
+    public func screenshotCaptureTicket() -> UInt64? {
         guard broker.allowsPassiveCapture,
               settings.watchSystemScreenshotsEnabled,
               settings.captureImagesEnabled,
@@ -473,7 +473,8 @@ extension ClipboardStore {
         return await ingestScreenshotFile(url, ticket: ticket)
     }
 
-    func ingestScreenshotFile(_ url: URL, ticket: UInt64) async -> WeaveAsset? {
+    @discardableResult
+    public func ingestScreenshotFile(_ url: URL, ticket: UInt64) async -> WeaveAsset? {
         guard !Task.isCancelled, screenshotCaptureTicket() == ticket,
               SystemScreenshotWatcher.isLikelyScreenshotFilename(url.lastPathComponent) else {
             return nil

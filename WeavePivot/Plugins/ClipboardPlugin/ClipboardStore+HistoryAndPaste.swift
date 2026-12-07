@@ -269,7 +269,7 @@ extension ClipboardStore {
         }
     }
 
-    func searchRetainedAssets(
+    public func searchRetainedAssets(
         in scope: RetentionScope,
         query: String,
         masked: Bool
@@ -316,7 +316,7 @@ extension ClipboardStore {
         return exact + prefix + rest
     }
 
-    func searchIslandAssets(_ query: String, masked: Bool, includesClipboard: Bool) async -> [IslandSearchHit] {
+    public func searchIslandAssets(_ query: String, masked: Bool, includesClipboard: Bool) async -> [IslandSearchHit] {
         async let clipboard = includesClipboard ? searchRetainedAssets(in: .clipboardHistory, query: query, masked: masked) : []
         async let desk = searchRetainedAssets(in: .deskResident, query: query, masked: masked)
         let (clipboardMatches, deskMatches) = await (clipboard, desk)
@@ -594,7 +594,8 @@ extension ClipboardStore {
         await pasteOrCopyByID(rawID, preferredScope: nil, plainTextOnly: plainTextOnly, yieldFocus: yieldFocus)
     }
 
-    func pasteOrCopyByID(
+    @discardableResult
+    public func pasteOrCopyByID(
         _ rawID: String,
         preferredScope: RetentionScope?,
         plainTextOnly: Bool? = nil,

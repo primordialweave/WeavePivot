@@ -12,6 +12,7 @@ import XCTest
 @testable import WeaveServices
 @testable import WeaveFlowEngine
 @testable import WeaveDesignSystem
+@testable import WeaveArchiveConvertPlugin
 
 final class ToolboxPhase1Tests: XCTestCase {
     private func makeTempDir() throws -> URL {

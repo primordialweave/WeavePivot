@@ -6,6 +6,14 @@ import WeaveKernelCore
 import WeaveServices
 import WeaveFlowEngine
 import WeaveDesignSystem
+import WeaveArchiveConvertPlugin
+import WeaveCalendarPlugin
+import WeaveCapturePlugin
+import WeaveClipboardPlugin
+import WeaveDeskPlugin
+import WeaveFlowPlugin
+import WeaveMediaControlPlugin
+import WeaveQuickNotePlugin
 
 // MARK: - Capability-Gated Plugin Service Brokers (`PLUGIN_ARCHITECTURE.md §6`, `ADR-016`, `ADR-022`)
 

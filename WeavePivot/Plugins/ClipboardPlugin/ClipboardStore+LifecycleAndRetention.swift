@@ -23,7 +23,7 @@ extension ClipboardStore {
         )
     }
 
-    func makeNativeDragItems(
+    public func makeNativeDragItems(
         for asset: WeaveAsset,
         afterStage: (@MainActor () async -> Void)? = nil
     ) async -> [NSPasteboardItem] {
@@ -89,7 +89,7 @@ extension ClipboardStore {
         return [item]
     }
 
-    func makeSharingItems(for asset: WeaveAsset) async -> [Any] {
+    public func makeSharingItems(for asset: WeaveAsset) async -> [Any] {
         guard !mistEnabled, !isClearingHistory, !Task.isCancelled else { return [] }
         let source = repository(for: asset)
         let scope: RetentionScope = if asset.scopes.contains(.deskResident) {
@@ -224,18 +224,18 @@ extension ClipboardStore {
         await removeBatch([asset.id])
     }
 
-    var hasSavedClipboardHistoryStore: Bool {
+    public var hasSavedClipboardHistoryStore: Bool {
         guard isMemoryOnly, let stableDeskRepository else { return false }
         if case .persistent = stableDeskRepository.mode { return true }
         return false
     }
 
-    func clipboardHistoryCount(matching filter: ClipboardHistoryRemoval, savedHistory: Bool = false) async -> Int? {
+    public func clipboardHistoryCount(matching filter: ClipboardHistoryRemoval, savedHistory: Bool = false) async -> Int? {
         guard let source = clipboardHistoryRepository(savedHistory: savedHistory) else { return nil }
         return try? await source.clipboardHistoryCount(matching: filter)
     }
 
-    func retentionRemovalCount(for next: UserSettings, savedHistory: Bool = false) async -> Int? {
+    public func retentionRemovalCount(for next: UserSettings, savedHistory: Bool = false) async -> Int? {
         guard let source = clipboardHistoryRepository(savedHistory: savedHistory) else { return nil }
         let count = try? await source.clipboardRetentionRemovalCount(settings: next)
         if !savedHistory, source !== repository { return nil }
@@ -247,7 +247,7 @@ extension ClipboardStore {
         return hasSavedClipboardHistoryStore ? stableDeskRepository : nil
     }
 
-    func clearClipboardHistory(matching filter: ClipboardHistoryRemoval, savedHistory: Bool = false) async {
+    public func clearClipboardHistory(matching filter: ClipboardHistoryRemoval, savedHistory: Bool = false) async {
         guard filter != .all || savedHistory else {
             await clearClipboardHistory()
             return
@@ -350,23 +350,23 @@ extension ClipboardStore {
         await reload()
     }
 
-    func popNextPendingBootstrapClear() -> PendingBootstrapClipboardClear? {
+    public func popNextPendingBootstrapClear() -> PendingBootstrapClipboardClear? {
         guard !pendingBootstrapClipboardClears.isEmpty else { return nil }
         return pendingBootstrapClipboardClears.removeFirst()
     }
 
-    func beginBootstrapClearTracking() {
+    public func beginBootstrapClearTracking() {
         bootstrapClearTrackingDepth += 1
     }
 
-    func endBootstrapClearTracking() {
+    public func endBootstrapClearTracking() {
         bootstrapClearTrackingDepth = max(0, bootstrapClearTrackingDepth - 1)
         if bootstrapClearTrackingDepth == 0 {
             trackedPostAttachBootstrapClears.removeAll()
         }
     }
 
-    func postAttachBootstrapClears(afterGeneration generation: UInt64) -> [PendingBootstrapClipboardClear] {
+    public func postAttachBootstrapClears(afterGeneration generation: UInt64) -> [PendingBootstrapClipboardClear] {
         trackedPostAttachBootstrapClears
             .filter { $0.generation > generation }
             .map(\.clear)
@@ -386,7 +386,7 @@ extension ClipboardStore {
         }
     }
 
-    func recordHistoryClearError(_ error: any Error) {
+    public func recordHistoryClearError(_ error: any Error) {
         historyClearFailed = true
         lastErrorSummary = LogRedactor.redact(error.localizedDescription)
     }
@@ -421,7 +421,7 @@ extension ClipboardStore {
         broker.cancelSkippingNextCopy()
     }
 
-    func applyExcludedClipboardApplications(_ bundleIDs: Set<String>) {
+    public func applyExcludedClipboardApplications(_ bundleIDs: Set<String>) {
         settings.excludedClipboardBundleIDs = bundleIDs
         broker.excludedBundleIDs = bundleIDs
     }
@@ -618,7 +618,7 @@ extension ClipboardStore {
     }
 
     @discardableResult
-    func attachPersistentDeskRepository(_ persistentRepo: SQLiteAssetRepository, useForClipboard: Bool) -> Bool {
+    public func attachPersistentDeskRepository(_ persistentRepo: SQLiteAssetRepository, useForClipboard: Bool) -> Bool {
         let previousDeskRepo = stableDeskRepository
         let previousClipRepo = repository
         stableDeskRepository = persistentRepo
@@ -659,13 +659,13 @@ extension ClipboardStore {
         }
     }
 
-    func prepareForPersistentBootstrapRecovery(wantsPersistentClipboard: Bool) {
+    public func prepareForPersistentBootstrapRecovery(wantsPersistentClipboard: Bool) {
         cancelPendingStorageSwitches()
         isAwaitingPersistentBootstrap = true
         targetMemoryOnly = !wantsPersistentClipboard
     }
 
-    func degradeToMemoryOnly(reason: String) {
+    public func degradeToMemoryOnly(reason: String) {
         let redacted = LogRedactor.redact(reason)
         isAwaitingPersistentBootstrap = false
         pendingBootstrapClipboardClears.removeAll()

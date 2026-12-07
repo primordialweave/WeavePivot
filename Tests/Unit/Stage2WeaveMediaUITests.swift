@@ -8,6 +8,14 @@ import XCTest
 @testable import WeaveKernelCore
 @testable import WeaveServices
 @testable import WeaveMediaUI
+@testable import WeaveArchiveConvertPlugin
+@testable import WeaveCalendarPlugin
+@testable import WeaveCapturePlugin
+@testable import WeaveClipboardPlugin
+@testable import WeaveDeskPlugin
+@testable import WeaveFlowPlugin
+@testable import WeaveMediaControlPlugin
+@testable import WeaveQuickNotePlugin
 
 @MainActor
 final class Stage2WeaveMediaUITests: XCTestCase {

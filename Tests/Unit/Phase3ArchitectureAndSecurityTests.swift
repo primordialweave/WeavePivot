@@ -6,6 +6,8 @@ import XCTest
 @testable import WeaveKernelCore
 @testable import WeaveServices
 @testable import WeaveFlowEngine
+@testable import WeaveCapturePlugin
+@testable import WeaveDeskPlugin
 
 final class Phase3ArchitectureAndSecurityTests: XCTestCase {
     private func makeTempDirectory(label: String) throws -> URL {

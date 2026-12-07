@@ -1,0 +1,26 @@
+{
+  "configurations" : [
+    {
+      "id" : "B6A41E90-4F27-4C71-9D31-1A84E320C003",
+      "name" : "TSan",
+      "options" : {
+        "language" : "en",
+        "threadSanitizerEnabled" : true
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "testTimeoutsEnabled" : true
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : false,
+      "target" : {
+        "containerPath" : "container:WeavePivot.xcodeproj",
+        "identifier" : "A00000000000000000000102",
+        "name" : "WeavePivotTests"
+      }
+    }
+  ],
+  "version" : 1
+}

@@ -42,13 +42,33 @@ from wp_lib.bundle_verify import (
 )
 
 TARGETS = set(BUNDLE_IDENTIFIERS)
-SOURCES = ["Package.swift", "scripts/verify-app.py", "WeavePivot", "Tests", "WeavePivot.xcodeproj"]
+TEST_PLANS = {
+    "default": "WeavePivot",
+    "coverage": "WeavePivot-Coverage",
+    "tsan": "WeavePivot-TSan",
+}
+SOURCES = [
+    "Package.swift",
+    "WeavePivot.xctestplan",
+    "WeavePivot-Coverage.xctestplan",
+    "WeavePivot-TSan.xctestplan",
+    "scripts/verify-app.py",
+    "WeavePivot",
+    "Tests",
+    "WeavePivot.xcodeproj",
+]
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence-dir", type=Path, default=ROOT / ".build/verify-app/evidence")
     parser.add_argument("--smoke-trials", type=int, default=3, help="Number of independent --smoke launches (default: 3).")
+    parser.add_argument(
+        "--test-plan",
+        choices=tuple(TEST_PLANS.keys()),
+        default="default",
+        help="Xcode Test Plan to run: default (WeavePivot), coverage (WeavePivot-Coverage), or tsan (WeavePivot-TSan).",
+    )
     parser.add_argument("--skip-tests", action="store_true", help="Skip xcodebuild test (e.g. when already executed in a prior CI step).")
     parser.add_argument("--allow-swift-warnings", action="store_true", help="Record Swift compiler warnings without failing the gate.")
     parser.add_argument("--incremental", action="store_true", help="Reuse existing AppDerivedData/TestDerivedData caches (skips clean full-warning audit).")
@@ -138,12 +158,14 @@ def main() -> None:
         "deploymentBaseline": "see adr-007-baseline.json, read from the project and the built binaries",
         "identity": "ad-hoc local development signing, no team; ADR-008 release packaging is handled by scripts/wp.py package",
         "services": "full native app bundle in isolated in-memory smoke mode (zero touches to user pasteboard or persistent disk store)",
+        "testPlan": TEST_PLANS[args.test_plan],
         "xcresultLocalPath": str(result_bundle.relative_to(ROOT)),
     }
     (evidence / "environment.json").write_text(json.dumps(environment, indent=2) + "\n", encoding="utf-8")
 
     paths = [
         ROOT / "Package.swift",
+        *ROOT.glob("WeavePivot*.xctestplan"),
         ROOT / "scripts/verify-app.py",
         ROOT / "scripts/wp.py",
         *ROOT.glob("scripts/wp_lib/*.py"),
@@ -257,14 +279,16 @@ def main() -> None:
             sys.exit(1)
 
         if not args.skip_tests:
+            test_plan_name = TEST_PLANS[args.test_plan]
             test_command = common.copy()
             test_command[test_command.index("-derivedDataPath") + 1] = str(test_derived)
+            test_command.extend(["-testPlan", test_plan_name])
             if args.incremental:
                 test_actions = ["test"]
             else:
                 clean_derived_data(test_derived)
                 print(
-                    "Clean test enabled: cleared .build/verify-app/TestDerivedData for full test-target Swift warning audit.",
+                    f"Clean test enabled ({test_plan_name}): cleared .build/verify-app/TestDerivedData for full test-target Swift warning audit.",
                     flush=True,
                 )
                 test_actions = ["clean", "test"]
@@ -279,6 +303,7 @@ def main() -> None:
                 sys.exit(1)
             summary = json.loads(capture(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result_bundle)]))
             safe_summary = {k: summary.get(k) for k in ["totalTestCount", "passedTests", "failedTests", "skippedTests", "expectedFailures", "result"]}
+            safe_summary["testPlan"] = test_plan_name
             safe_summary["swiftWarningsCount"] = len(test_warnings)
             safe_summary["swiftVersionFlagsInTestLog"] = test_swift_flags
             (evidence / "test-summary.json").write_text(json.dumps(safe_summary, indent=2) + "\n", encoding="utf-8")

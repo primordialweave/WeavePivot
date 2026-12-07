@@ -13,6 +13,10 @@ import XCTest
 @testable import WeaveFlowEngine
 @testable import WeaveDesignSystem
 @testable import WeaveMediaUI
+@testable import WeaveCapturePlugin
+@testable import WeaveClipboardPlugin
+@testable import WeaveDeskPlugin
+@testable import WeaveMediaControlPlugin
 
 final class M5HardeningAndSecurityTests: XCTestCase {
     private func makeTempDirectory() throws -> URL {

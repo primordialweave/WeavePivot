@@ -7,6 +7,14 @@ import WeaveServices
 import WeaveFlowEngine
 import WeaveDesignSystem
 import WeaveMediaUI
+import WeaveArchiveConvertPlugin
+import WeaveCalendarPlugin
+import WeaveCapturePlugin
+import WeaveClipboardPlugin
+import WeaveDeskPlugin
+import WeaveFlowPlugin
+import WeaveMediaControlPlugin
+import WeaveQuickNotePlugin
 
 // MARK: - Unified Plugin Ecosystem Coordination (`ADR-016`, `ADR-022`)
 

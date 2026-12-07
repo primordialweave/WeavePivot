@@ -131,7 +131,7 @@ public final class ClipboardStore {
     public internal(set) var isMemoryOnly: Bool
     public internal(set) var mistEnabled = false
     public internal(set) var lastErrorSummary: String?
-    var historyClearFailed = false
+    public internal(set) var historyClearFailed = false
     @ObservationIgnored var isClearingHistory = false
     @ObservationIgnored var smartGroupCountsDay: Date?
     @ObservationIgnored var passiveHarvests: [UUID: Task<Void, Never>] = [:]
@@ -180,22 +180,22 @@ public final class ClipboardStore {
     @ObservationIgnored var stableDeskRepository: SQLiteAssetRepository?
     @ObservationIgnored var storageSwitchGeneration: UInt64 = 0
     @ObservationIgnored var storageModeEpoch: UInt64 = 0
-    @ObservationIgnored var targetMemoryOnly: Bool
+    @ObservationIgnored public var targetMemoryOnly: Bool
     @ObservationIgnored var isAwaitingPersistentBootstrap: Bool = false
     @ObservationIgnored var pendingBootstrapClipboardClears: [PendingBootstrapClipboardClear] = []
-    @ObservationIgnored var clipboardClearGeneration: UInt64 = 0
+    @ObservationIgnored public var clipboardClearGeneration: UInt64 = 0
     @ObservationIgnored var bootstrapClearTrackingDepth: Int = 0
     @ObservationIgnored var trackedPostAttachBootstrapClears: [BootstrapClipboardClearEvent] = []
     @ObservationIgnored var activeStorageSwitchTask: Task<Void, Never>?
 
-    enum PendingBootstrapClipboardClear: Sendable, Equatable {
+    public enum PendingBootstrapClipboardClear: Sendable, Equatable {
         case all(clearedAt: Date)
         case filtered(ClipboardHistoryRemoval, clearedAt: Date)
 
         /// Returns `true` iff this clear removes `.clipboardHistory` from `asset`.
         /// - `.all(clearedAt:)`: removes all clipboard items timestamped at or before `clearedAt`.
         /// - `.filtered(filter, clearedAt:)`: removes only clipboard items matching `filter` at or before `clearedAt`.
-        func excludesClipboardAsset(_ asset: WeaveAsset) -> Bool {
+        public func excludesClipboardAsset(_ asset: WeaveAsset) -> Bool {
             guard asset.updatedAt <= clearedAt else { return false }
             switch self {
             case .all:
@@ -205,7 +205,7 @@ public final class ClipboardStore {
             }
         }
 
-        var clearedAt: Date {
+        public var clearedAt: Date {
             switch self {
             case .all(let date), .filtered(_, let date):
                 return date
@@ -218,10 +218,10 @@ public final class ClipboardStore {
         let clear: PendingBootstrapClipboardClear
     }
     @ObservationIgnored var storageOpenHooks: SQLiteAssetRepository.OpenHooks? = nil
-    @ObservationIgnored var onStorageDegraded: (@MainActor (String) -> Void)?
+    @ObservationIgnored public var onStorageDegraded: (@MainActor (String) -> Void)?
     @ObservationIgnored var activeRepositoryWrites: [ObjectIdentifier: Int] = [:]
     @ObservationIgnored var repositoryWriteDrainWaiters: [ObjectIdentifier: [CheckedContinuation<Void, Never>]] = [:]
-    @ObservationIgnored let dragStagingDirectory: URL
+    @ObservationIgnored public let dragStagingDirectory: URL
     @ObservationIgnored let localize: @MainActor (String) -> String
     @ObservationIgnored var thumbnailLoadsInFlight: Set<StoredAssetKey> = []
     @ObservationIgnored var filePathThumbnailLoadsInFlight: Set<String> = []
@@ -242,7 +242,7 @@ public final class ClipboardStore {
     @ObservationIgnored public var onQueueWingClaimChanged: (@MainActor (IslandWingClaim?) -> Void)?
     @ObservationIgnored public var onQueueChanged: (@MainActor (ClipboardPasteQueue) -> Void)?
     @ObservationIgnored public var onDeliberateCollect: (@MainActor (String) -> Void)?
-    @ObservationIgnored var onPassiveCaptureChanged: (@MainActor () -> Void)?
+    @ObservationIgnored public var onPassiveCaptureChanged: (@MainActor () -> Void)?
     @ObservationIgnored public var onRepositoryChanged: (@MainActor (SQLiteAssetRepository) -> Void)?
     @ObservationIgnored public var onViewPreferencesChanged: (@MainActor (CollectionViewMode, Bool) -> Void)?
     @ObservationIgnored public var onPinboardsChanged: (@MainActor ([ClipboardPinboard]) -> Void)?
@@ -343,7 +343,7 @@ public final class ClipboardStore {
 
     /// Creates an in-memory bootstrap store synchronously without opening any persistent SQLite file
     /// or `ManagedBlobStore` directory on `@MainActor` (`Q-P1-11`).
-    static func makeBootstrap(
+    public static func makeBootstrap(
         wantsPersistentClipboard: Bool,
         allowPersistentUpgrade: Bool,
         persistentDatabaseURL: URL?,
@@ -511,7 +511,7 @@ public final class ClipboardStore {
         )
     }
 
-    static func defaultStorageURLs() -> (database: URL, blobs: URL) {
+    public static func defaultStorageURLs() -> (database: URL, blobs: URL) {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
         let baseDir = appSupport.appendingPathComponent("WeavePivot", isDirectory: true)
@@ -521,11 +521,11 @@ public final class ClipboardStore {
         return (dbURL, blobsURL)
     }
 
-    func repository(for asset: WeaveAsset) -> SQLiteAssetRepository {
+    public func repository(for asset: WeaveAsset) -> SQLiteAssetRepository {
         (asset.scopes.contains(.deskResident) || asset.scopes.contains(.captureHistory)) ? deskRepository : repository
     }
 
-    func lookupAsset(id: UUID, preferredScope: RetentionScope? = nil) async -> WeaveAsset? {
+    public func lookupAsset(id: UUID, preferredScope: RetentionScope? = nil) async -> WeaveAsset? {
         let repository = self.repository
         if preferredScope != .deskResident && preferredScope != .captureHistory,
            let asset = try? await repository.asset(id: id, in: .clipboardHistory),
@@ -665,7 +665,7 @@ public final class ClipboardStore {
     }
 
     /// Mirrors a completed recording into the separate in-memory clipboard repository.
-    func recordCapturedRecordingInMemory(_ recording: WeaveAsset, data: Data) async -> WeaveAsset? {
+    public func recordCapturedRecordingInMemory(_ recording: WeaveAsset, data: Data) async -> WeaveAsset? {
         guard isMemoryOnly, !data.isEmpty,
               case .managedBlob(_, let ext) = recording.payloadLocation else { return nil }
         var item = recording
@@ -1003,7 +1003,7 @@ public final class ClipboardStore {
         }
     }
 
-    func awaitInFlightWrites(on repository: SQLiteAssetRepository) async {
+    public func awaitInFlightWrites(on repository: SQLiteAssetRepository) async {
         let key = ObjectIdentifier(repository)
         while (activeRepositoryWrites[key] ?? 0) > 0 {
             await withCheckedContinuation { continuation in
@@ -1012,7 +1012,7 @@ public final class ClipboardStore {
         }
     }
 
-    var hasPendingStorageOperation: Bool {
+    public var hasPendingStorageOperation: Bool {
         activeStorageSwitchTask != nil
     }
 
@@ -1023,7 +1023,7 @@ public final class ClipboardStore {
         }
     }
 
-    func cancelPendingStorageSwitches() {
+    public func cancelPendingStorageSwitches() {
         storageSwitchGeneration &+= 1
         activeStorageSwitchTask?.cancel()
         activeStorageSwitchTask = nil

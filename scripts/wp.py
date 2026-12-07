@@ -80,7 +80,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     clean_spm = args.clean or mode in {"full", "release"}
     spm_scratch = log_dir / "spm-scratch"
     if clean_spm:
-        print("==> [Stage 2] SwiftPM 6-Module Architectural DAG Clean Debug & Release (0 Warnings)...", flush=True)
+        print("==> [Stage 2] SwiftPM 14-Module Architectural DAG (6 Core + 8 Plugins) Clean Debug & Release (0 Warnings)...", flush=True)
         if spm_scratch.exists():
             shutil.rmtree(spm_scratch)
         for cfg_label, extra in (("Debug", []), ("Release", ["-c", "release"])):
@@ -94,7 +94,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 raise VerificationError(f"SwiftPM {cfg_label} build failed (exit {code})")
             assert_no_swift_warnings(f"SwiftPM {cfg_label}", out, allow_warnings=args.allow_swift_warnings)
     else:
-        print("==> [Stage 2] SwiftPM 6-Module Architectural DAG Incremental Debug (0 Warnings)...", flush=True)
+        print("==> [Stage 2] SwiftPM 14-Module Architectural DAG (6 Core + 8 Plugins) Incremental Debug (0 Warnings)...", flush=True)
         log_path = log_dir / "spm-debug-incremental.log"
         code, out = run_streaming(
             ["swift", "build", "--scratch-path", str(spm_scratch)],
@@ -105,6 +105,18 @@ def cmd_verify(args: argparse.Namespace) -> int:
             raise VerificationError(f"SwiftPM incremental Debug build failed (exit {code})")
         assert_no_swift_warnings("SwiftPM incremental Debug", out, allow_warnings=args.allow_swift_warnings)
 
+    if not args.skip_tests:
+        print("==> [Stage 2b] Headless SwiftPM Core Unit Tests (WeaveCoreTests via swift test)...", flush=True)
+        spm_test_log = log_dir / "spm-test.log"
+        code, out = run_streaming(
+            ["swift", "test", "--scratch-path", str(spm_scratch)],
+            cwd=ROOT,
+            log_path=spm_test_log,
+        )
+        if code != 0:
+            raise VerificationError(f"SwiftPM WeaveCoreTests failed (exit {code})")
+        assert_no_swift_warnings("SwiftPM swift test", out, allow_warnings=args.allow_swift_warnings)
+
     if args.icons:
         print("==> [Icons] Verifying Changed Jade Dynamic Icons...", flush=True)
         _run_step(
@@ -113,7 +125,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
     if mode in {"full", "release"}:
         print(
-            f"==> [Stage 3] Native Xcode Baseline, Isolated XCTest, Entitlements & Smoke (trials={args.smoke_trials})...",
+            f"==> [Stage 3] Native Xcode Baseline, Isolated XCTest ({args.test_plan}), Entitlements & Smoke (trials={args.smoke_trials})...",
             flush=True,
         )
         verify_cmd = [
@@ -121,6 +133,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
             str(ROOT / "scripts/verify-app.py"),
             "--smoke-trials",
             str(args.smoke_trials),
+            "--test-plan",
+            args.test_plan,
         ]
         if args.incremental:
             verify_cmd.append("--incremental")
@@ -313,12 +327,14 @@ def run_self_tests() -> int:
         "prod-icon-targeted-review-p2.png",
     ]
 
-    # 7. CLI argument parsing disambiguation (no --self-test collision with `check --self-test`)
+    # 7. CLI argument parsing disambiguation (no --self-test collision with `check --self-test`, plus --test-plan)
     parser = build_parser()
     parsed_root = parser.parse_args(["--self-test"])
     assert parsed_root.self_test is True and parsed_root.command is None
     parsed_check = parser.parse_args(["check", "--self-test"])
     assert parsed_check.command == "check" and parsed_check.check_self_test is True and parsed_check.self_test is False
+    parsed_verify = parser.parse_args(["verify", "--full", "--test-plan", "coverage"])
+    assert parsed_verify.command == "verify" and parsed_verify.full is True and parsed_verify.test_plan == "coverage"
 
     # 8. Versioning helper: tag parsing, pbxproj round-trip, and tag mismatch rejection
     stable_tag = parse_release_tag("v1.2.3")
@@ -388,14 +404,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_verify = sub.add_parser("verify", help="Run tiered verification (--quick | --full | --release).")
     tier = p_verify.add_mutually_exclusive_group()
-    tier.add_argument("--quick", action="store_true", help="Static gates + incremental SwiftPM Debug build (default).")
-    tier.add_argument("--full", action="store_true", help="Clean SwiftPM Debug/Release + verify-app.py (XCTest + smoke).")
+    tier.add_argument("--quick", action="store_true", help="Static gates + incremental 14-module SwiftPM Debug build & swift test (default).")
+    tier.add_argument("--full", action="store_true", help="Clean 14-module SwiftPM Debug/Release + swift test + verify-app.py (XCTest + smoke).")
     tier.add_argument("--release", action="store_true", help="--full + Universal Release Hardened Runtime verification.")
     p_verify.add_argument("--clean", action="store_true", help="Force clean SwiftPM Debug & Release even in --quick mode.")
     p_verify.add_argument("--incremental", action="store_true", help="Pass --incremental to verify-app / package stages.")
     p_verify.add_argument("--smoke-trials", type=int, default=1, help="Number of --smoke launches in --full/--release (default: 1).")
+    p_verify.add_argument(
+        "--test-plan",
+        choices=("default", "coverage", "tsan"),
+        default="default",
+        help="Xcode Test Plan for --full/--release (default | coverage | tsan).",
+    )
     p_verify.add_argument("--icons", action="store_true", help="Also run Jade dynamic icon verification (--changed).")
-    p_verify.add_argument("--skip-tests", action="store_true", help="Forward --skip-tests to verify-app.py.")
+    p_verify.add_argument("--skip-tests", action="store_true", help="Skip swift test and forward --skip-tests to verify-app.py.")
     p_verify.add_argument("--allow-swift-warnings", action="store_true", help="Do not fail on Swift compiler warnings.")
     p_verify.set_defaults(func=cmd_verify)
 

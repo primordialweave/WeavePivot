@@ -102,7 +102,7 @@ SAFE_FIXTURE_USERS: set[str] = {
 # Files explicitly excluded from WeavePivotTests target compilation (only @main app entry point)
 EXPECTED_APP_ONLY_FILES: set[str] = {"WeavePivot/App/WeavePivotApp.swift"}
 
-CANONICAL_SPM_PRODUCTS: tuple[str, ...] = (
+CANONICAL_CORE_SPM_PRODUCTS: tuple[str, ...] = (
     "WeavePluginKit",
     "WeaveKernelCore",
     "WeaveServices",
@@ -111,6 +111,19 @@ CANONICAL_SPM_PRODUCTS: tuple[str, ...] = (
     "WeaveMediaUI",
 )
 
+CANONICAL_PLUGIN_SPM_PRODUCTS: tuple[str, ...] = (
+    "WeaveArchiveConvertPlugin",
+    "WeaveCalendarPlugin",
+    "WeaveCapturePlugin",
+    "WeaveClipboardPlugin",
+    "WeaveDeskPlugin",
+    "WeaveFlowPlugin",
+    "WeaveMediaControlPlugin",
+    "WeaveQuickNotePlugin",
+)
+
+CANONICAL_SPM_PRODUCTS: tuple[str, ...] = CANONICAL_CORE_SPM_PRODUCTS + CANONICAL_PLUGIN_SPM_PRODUCTS
+
 CANONICAL_SPM_TARGET_PATHS: dict[str, str] = {
     "WeavePluginKit": "WeavePivot/WeavePluginKit",
     "WeaveKernelCore": "WeavePivot/WeaveKernel",
@@ -118,22 +131,26 @@ CANONICAL_SPM_TARGET_PATHS: dict[str, str] = {
     "WeaveFlowEngine": "WeavePivot/WeaveKernel/FlowEngine",
     "WeaveDesignSystem": "WeavePivot/DesignSystem",
     "WeaveMediaUI": "WeavePivot/WeaveMediaUI",
+    "WeaveArchiveConvertPlugin": "WeavePivot/Plugins/ArchiveConvertPlugin",
+    "WeaveCalendarPlugin": "WeavePivot/Plugins/CalendarPlugin",
+    "WeaveCapturePlugin": "WeavePivot/Plugins/CapturePlugin",
+    "WeaveClipboardPlugin": "WeavePivot/Plugins/ClipboardPlugin",
+    "WeaveDeskPlugin": "WeavePivot/Plugins/DeskPlugin",
+    "WeaveFlowPlugin": "WeavePivot/Plugins/FlowPlugin",
+    "WeaveMediaControlPlugin": "WeavePivot/Plugins/MediaControlPlugin",
+    "WeaveQuickNotePlugin": "WeavePivot/Plugins/QuickNotePlugin",
 }
+
+_CANONICAL_SPM_PATH_PREFIXES: tuple[str, ...] = tuple(
+    p.rstrip("/") + "/" for p in CANONICAL_SPM_TARGET_PATHS.values()
+)
 
 
 def is_spm_owned_swift_path(rel_path: str) -> bool:
-    """Return True iff `rel_path` belongs to one of the 6 Package.swift library targets."""
+    """Return True iff `rel_path` belongs to one of the 14 Package.swift library targets (6 core + 8 isolated plugins)."""
     if rel_path.startswith("WeavePivot/WeaveKernel/StageHosts/"):
         return False
-    return rel_path.startswith(
-        (
-            "WeavePivot/WeavePluginKit/",
-            "WeavePivot/WeaveKernel/",
-            "WeavePivot/WeaveServices/",
-            "WeavePivot/DesignSystem/",
-            "WeavePivot/WeaveMediaUI/",
-        )
-    )
+    return rel_path.startswith(_CANONICAL_SPM_PATH_PREFIXES)
 
 TOP_LEVEL_TYPE_DECL_RX = re.compile(
     r"^\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*"
@@ -1099,7 +1116,7 @@ def parse_openstep_plist(text: str) -> dict[str, object]:
 
 
 def check_pbxproj_sync(root: pathlib.Path) -> list[Violation]:
-    """PRJ-01: Verify SwiftPM 6-module linkage (TD-06) and exact Xcode-only source sync in project.pbxproj."""
+    """PRJ-01: Verify SwiftPM 14-module linkage (6 core + 8 isolated plugins), plugin DAG isolation, and exact Xcode source sync (supporting PBXFileSystemSynchronizedRootGroup & PBXSourcesBuildPhase)."""
     pbx_path = root / "WeavePivot.xcodeproj/project.pbxproj"
     if not pbx_path.exists():
         return []
@@ -1134,6 +1151,26 @@ def check_pbxproj_sync(root: pathlib.Path) -> list[Violation]:
                         f"SwiftPM target directory '{target_rel}' for '{target_name}' does not exist on disk.",
                     )
                 )
+        # Compile-time BKD-03 guard in Package.swift: no Layer-4 plugin target may depend on a sibling plugin target.
+        plugin_set = set(CANONICAL_PLUGIN_SPM_PRODUCTS)
+        for plugin_name in CANONICAL_PLUGIN_SPM_PRODUCTS:
+            dep_match = re.search(
+                rf'\.target\s*\(\s*name:\s*"{re.escape(plugin_name)}"[\s\S]*?dependencies:\s*\[([^\]]*)\]',
+                pkg_text,
+            )
+            if dep_match:
+                declared_deps = re.findall(r'"([A-Za-z0-9_]+)"', dep_match.group(1))
+                for dep in declared_deps:
+                    if dep in plugin_set:
+                        violations.append(
+                            Violation(
+                                "PRJ-01",
+                                "Package.swift",
+                                1,
+                                f"{plugin_name} -> {dep}",
+                                f"Plugin target '{plugin_name}' in Package.swift must not depend on sibling plugin target '{dep}' (violates compile-time BKD-03 isolation).",
+                            )
+                        )
 
     try:
         plist = parse_openstep_plist(pbx_path.read_text(encoding="utf-8"))
@@ -1173,6 +1210,8 @@ def check_pbxproj_sync(root: pathlib.Path) -> list[Violation]:
         )
 
     resolved_swift_refs: dict[str, str] = {}
+    resolved_sync_roots: dict[str, str] = {}
+    sync_root_exceptions: dict[tuple[str, str], set[str]] = {}
 
     def walk_group(gid: str, prefix: str) -> None:
         grp = objects.get(gid)
@@ -1197,6 +1236,30 @@ def check_pbxproj_sync(root: pathlib.Path) -> list[Violation]:
             isa = child.get("isa")
             if isa == "PBXGroup":
                 walk_group(cid, cur)
+            elif isa == "PBXFileSystemSynchronizedRootGroup":
+                sp = str(child.get("path", ""))
+                sst = child.get("sourceTree", "<group>")
+                if sst == "SOURCE_ROOT":
+                    rel_sync = posixpath.normpath(sp) if sp else ""
+                else:
+                    rel_sync = posixpath.normpath(posixpath.join(cur, sp)) if cur and sp else posixpath.normpath(sp or cur)
+                resolved_sync_roots[cid] = rel_sync
+                exc_ids = child.get("exceptions", [])
+                if isinstance(exc_ids, list):
+                    for exc_id in exc_ids:
+                        exc_obj = objects.get(str(exc_id))
+                        if (
+                            isinstance(exc_obj, dict)
+                            and exc_obj.get("isa") == "PBXFileSystemSynchronizedBuildFileExceptionSet"
+                        ):
+                            exc_target = str(exc_obj.get("target", ""))
+                            members = exc_obj.get("membershipExceptions", [])
+                            if isinstance(members, list):
+                                excluded = sync_root_exceptions.setdefault((cid, exc_target), set())
+                                for m in members:
+                                    m_str = str(m)
+                                    full_exc = posixpath.normpath(posixpath.join(rel_sync, m_str)) if rel_sync else posixpath.normpath(m_str)
+                                    excluded.add(full_exc)
             elif isa == "PBXFileReference":
                 fp = str(child.get("path", ""))
                 if not fp.endswith(".swift"):
@@ -1237,13 +1300,14 @@ def check_pbxproj_sync(root: pathlib.Path) -> list[Violation]:
         target_pkg_deps[tname] = deps_list
 
         fw_refs: set[str] = set()
+        compiled_paths: set[str] | None = None
         for bpid in t_obj.get("buildPhases", []):  # type: ignore[union-attr]
             bp = objects.get(str(bpid))
             if not isinstance(bp, dict):
                 continue
             bp_isa = bp.get("isa")
             if bp_isa == "PBXSourcesBuildPhase":
-                compiled_paths: set[str] = set()
+                compiled_paths = set()
                 for bfid in bp.get("files", []):  # type: ignore[union-attr]
                     bf = objects.get(str(bfid))
                     if not isinstance(bf, dict):
@@ -1255,13 +1319,63 @@ def check_pbxproj_sync(root: pathlib.Path) -> list[Violation]:
                         fref_obj = objects.get(fref_id)
                         if isinstance(fref_obj, dict) and str(fref_obj.get("path", "")).endswith(".swift"):
                             compiled_paths.add(f"<unresolved>:{fref_obj.get('path')}")
-                target_sources[tname] = compiled_paths
             elif bp_isa == "PBXFrameworksBuildPhase":
                 for bfid in bp.get("files", []):  # type: ignore[union-attr]
                     bf = objects.get(str(bfid))
                     if isinstance(bf, dict) and isinstance(bf.get("productRef"), str):
                         fw_refs.add(str(bf["productRef"]))
         target_fw_product_refs[tname] = fw_refs
+
+        # Resolve Xcode 16+ PBXFileSystemSynchronizedRootGroup folders attached to this target
+        sync_group_ids = t_obj.get("fileSystemSynchronizedGroups", [])
+        if isinstance(sync_group_ids, list) and sync_group_ids:
+            if compiled_paths is None:
+                compiled_paths = set()
+            for srid in sync_group_ids:
+                srid_str = str(srid)
+                sync_rel = resolved_sync_roots.get(srid_str)
+                if not sync_rel:
+                    violations.append(
+                        Violation(
+                            "PRJ-01",
+                            rel_pbx,
+                            1,
+                            srid_str,
+                            f"Target '{tname}' references unresolved PBXFileSystemSynchronizedRootGroup '{srid_str}'.",
+                        )
+                    )
+                    continue
+                sync_dir = root / sync_rel
+                if not sync_dir.is_dir():
+                    violations.append(
+                        Violation(
+                            "PRJ-01",
+                            rel_pbx,
+                            1,
+                            sync_rel,
+                            f"Target '{tname}' synchronized folder '{sync_rel}' does not exist on disk.",
+                        )
+                    )
+                    continue
+                excluded_paths = sync_root_exceptions.get((srid_str, tid), set())
+                for exc_path in sorted(excluded_paths):
+                    if not (root / exc_path).exists():
+                        violations.append(
+                            Violation(
+                                "PRJ-01",
+                                rel_pbx,
+                                1,
+                                exc_path,
+                                f"Target '{tname}' membershipException '{exc_path}' does not exist on disk.",
+                            )
+                        )
+                for swift_file in sorted(sync_dir.rglob("*.swift")):
+                    rel_swift = swift_file.relative_to(root).as_posix()
+                    if rel_swift not in excluded_paths:
+                        compiled_paths.add(rel_swift)
+
+        if compiled_paths is not None:
+            target_sources[tname] = compiled_paths
 
     canonical_set = set(CANONICAL_SPM_PRODUCTS)
     for tname in ("WeavePivot", "WeavePivotTests"):
@@ -1363,14 +1477,14 @@ def check_pbxproj_sync(root: pathlib.Path) -> list[Violation]:
                     missing_path,
                     1,
                     missing_path,
-                    f"Swift file '{missing_path}' exists on disk but is missing from Xcode target '{tname}' Sources phase.",
+                    f"Swift file '{missing_path}' exists on disk but is missing from Xcode target '{tname}' Sources phase / synchronized groups.",
                 )
             )
         for stale_path in sorted(compiled - expected_paths):
             reason = (
-                f"SwiftPM-owned file '{stale_path}' must not be compiled directly in Xcode target '{tname}' PBXSourcesBuildPhase."
+                f"SwiftPM-owned file '{stale_path}' must not be compiled directly in Xcode target '{tname}' Sources phase / synchronized groups."
                 if is_spm_owned_swift_path(stale_path)
-                else f"Target '{tname}' references '{stale_path}' in PBXSourcesBuildPhase, which is missing or misplaced on disk."
+                else f"Target '{tname}' references '{stale_path}' in Sources phase / synchronized groups, which is missing or misplaced on disk."
             )
             violations.append(Violation("PRJ-01", rel_pbx, 1, stale_path, reason))
     return violations
@@ -1699,6 +1813,7 @@ def run_self_test() -> int:
         # SEC-01 extra paths: Package.swift, project.pbxproj, Localizable.xcstrings
         (tmp_root / "Package.swift").write_text(
             "".join(f'.library(name: "{p}", targets: ["{p}"])\n' for p in CANONICAL_SPM_PRODUCTS)
+            + '.target(name: "WeaveDeskPlugin", dependencies: ["WeaveClipboardPlugin"])\n'
             + f'// "{leaked_user_path}"\n',
             encoding="utf-8",
         )
@@ -1720,11 +1835,12 @@ def run_self_test() -> int:
         )
 
         # PRJ-01:
-        # - Two Xcode-only files with same basename `SameName.swift` (App/ registered, Plugins/PluginA/ missing)
+        # - Two Xcode-only files with same basename `SameName.swift` (App/ registered, StageHosts/ missing)
         # - One SwiftPM file `WeaveServices/SameName.swift` accidentally duplicated in SP_APP
-        # - Target missing WeaveMediaUI dep, Test target missing WeaveDesignSystem FW link, Worker having forbidden dep
+        # - Target missing WeaveMediaUI & plugin deps, Test target missing WeaveDesignSystem FW link, Worker having forbidden dep
+        # - Package.swift sibling plugin dependency WeaveDeskPlugin -> WeaveClipboardPlugin
         (tmp_root / "WeavePivot/App/SameName.swift").write_text("struct AppSameName {}\n", encoding="utf-8")
-        (tmp_root / "WeavePivot/Plugins/PluginA/SameName.swift").write_text("struct PluginSameName {}\n", encoding="utf-8")
+        (tmp_root / "WeavePivot/WeaveKernel/StageHosts/SameName.swift").write_text("struct StageSameName {}\n", encoding="utf-8")
         (tmp_root / "WeavePivot/WeaveServices/SameName.swift").write_text("struct SvcSameName {}\n", encoding="utf-8")
         (tmp_root / "WeavePivot/WeaveJSCWorker/WorkerMain.swift").write_text("struct WorkerMain {}\n", encoding="utf-8")
         (tmp_root / "Tests/Unit/DummyTests.swift").write_text("struct DummyTests {}\n", encoding="utf-8")
@@ -1820,13 +1936,14 @@ def run_self_test() -> int:
             print(f"SELF-TEST FAILED: BKD-12 resource deinit check inaccurate: {bkd12_hits}", file=sys.stderr)
             return 1
         if (
-            not any(v.path == "WeavePivot/Plugins/PluginA/SameName.swift" for v in prj_hits)
+            not any(v.path == "WeavePivot/WeaveKernel/StageHosts/SameName.swift" for v in prj_hits)
             or not any("WeavePivot/WeaveServices/SameName.swift" in v.hint for v in prj_hits)
             or not any("WeaveMediaUI" in v.hint for v in prj_hits)
+            or not any("WeaveDeskPlugin" in v.hint and "WeaveClipboardPlugin" in v.hint for v in prj_hits)
             or not any("WeaveDesignSystem" in v.hint and "PBXFrameworksBuildPhase" in v.hint for v in prj_hits)
             or not any("WeaveJSCWorker" in v.hint and "SwiftPM" in v.hint for v in prj_hits)
         ):
-            print(f"SELF-TEST FAILED: PRJ-01 missed same-basename/duplicate-SPM/product-link checks: {prj_hits}", file=sys.stderr)
+            print(f"SELF-TEST FAILED: PRJ-01 missed same-basename/duplicate-SPM/product-link/sibling-plugin checks: {prj_hits}", file=sys.stderr)
             return 1
 
         sec_paths = {v.path for v in sec_hits}
@@ -1845,22 +1962,25 @@ def run_self_test() -> int:
         clean_root = pathlib.Path(clean_tmp)
         for rel_d in list(CANONICAL_SPM_TARGET_PATHS.values()) + [
             "WeavePivot/App",
-            "WeavePivot/Plugins/PluginA",
             "WeavePivot/WeaveKernel/StageHosts",
             "WeavePivot/WeaveJSCWorker",
+            "Tests/Core",
             "Tests/Unit",
             "WeavePivot.xcodeproj",
         ]:
             (clean_root / rel_d).mkdir(parents=True, exist_ok=True)
         (clean_root / "Package.swift").write_text(
-            "".join(f'.library(name: "{p}", targets: ["{p}"])\n' for p in CANONICAL_SPM_PRODUCTS),
+            "".join(f'.library(name: "{p}", targets: ["{p}"])\n' for p in CANONICAL_SPM_PRODUCTS)
+            + '.target(name: "WeaveDeskPlugin", dependencies: ["WeavePluginKit"])\n',
             encoding="utf-8",
         )
         (clean_root / "WeavePivot/App/WeavePivotApp.swift").write_text("struct AppMain {}\n", encoding="utf-8")
-        (clean_root / "WeavePivot/Plugins/PluginA/Alpha.swift").write_text("struct Alpha {}\n", encoding="utf-8")
+        (clean_root / "WeavePivot/App/Controller.swift").write_text("struct Controller {}\n", encoding="utf-8")
+        (clean_root / "WeavePivot/Plugins/DeskPlugin/Desk.swift").write_text("public struct Desk {}\n", encoding="utf-8")
         (clean_root / "WeavePivot/WeaveKernel/StageHosts/Stage.swift").write_text("struct Stage {}\n", encoding="utf-8")
         (clean_root / "WeavePivot/WeaveServices/Svc.swift").write_text("struct Svc {}\n", encoding="utf-8")
         (clean_root / "WeavePivot/WeaveJSCWorker/WorkerMain.swift").write_text("struct Worker {}\n", encoding="utf-8")
+        (clean_root / "Tests/Core/CoreTests.swift").write_text("struct CoreTests {}\n", encoding="utf-8")
         (clean_root / "Tests/Unit/DummyTests.swift").write_text("struct DummyTests {}\n", encoding="utf-8")
         dep_defs = "\n".join(
             f'        DEP_A{i} = {{ isa = XCSwiftPackageProductDependency; package = PKG_LOCAL; productName = {p}; }};\n'
@@ -1869,36 +1989,34 @@ def run_self_test() -> int:
             f'        FW_T{i} = {{ isa = PBXBuildFile; productRef = DEP_T{i}; }};'
             for i, p in enumerate(CANONICAL_SPM_PRODUCTS, 1)
         )
+        dep_a_list = ", ".join(f"DEP_A{i}" for i in range(1, len(CANONICAL_SPM_PRODUCTS) + 1))
+        dep_t_list = ", ".join(f"DEP_T{i}" for i in range(1, len(CANONICAL_SPM_PRODUCTS) + 1))
+        fw_a_list = ", ".join(f"FW_A{i}" for i in range(1, len(CANONICAL_SPM_PRODUCTS) + 1))
+        fw_t_list = ", ".join(f"FW_T{i}" for i in range(1, len(CANONICAL_SPM_PRODUCTS) + 1))
         (clean_root / "WeavePivot.xcodeproj/project.pbxproj").write_text(
             f"""// !$*UTF8*$!
 {{
+    objectVersion = 77;
     rootObject = PROJ0001;
     objects = {{
         PROJ0001 = {{ isa = PBXProject; mainGroup = GRP_ROOT; packageReferences = (PKG_LOCAL); targets = (TGT_APP, TGT_WORKER, TGT_TESTS); }};
         PKG_LOCAL = {{ isa = XCLocalSwiftPackageReference; relativePath = ""; }};
-        GRP_ROOT = {{ isa = PBXGroup; children = (REF_MAIN, REF_ALPHA, REF_STAGE, REF_WRK, REF_TST); sourceTree = "<group>"; }};
-        REF_MAIN = {{ isa = PBXFileReference; path = WeavePivot/App/WeavePivotApp.swift; sourceTree = SOURCE_ROOT; }};
-        REF_ALPHA = {{ isa = PBXFileReference; path = WeavePivot/Plugins/PluginA/Alpha.swift; sourceTree = SOURCE_ROOT; }};
-        REF_STAGE = {{ isa = PBXFileReference; path = WeavePivot/WeaveKernel/StageHosts/Stage.swift; sourceTree = SOURCE_ROOT; }};
-        REF_WRK = {{ isa = PBXFileReference; path = WeavePivot/WeaveJSCWorker/WorkerMain.swift; sourceTree = SOURCE_ROOT; }};
-        REF_TST = {{ isa = PBXFileReference; path = Tests/Unit/DummyTests.swift; sourceTree = SOURCE_ROOT; }};
-        BF_A1 = {{ isa = PBXBuildFile; fileRef = REF_MAIN; }};
-        BF_A2 = {{ isa = PBXBuildFile; fileRef = REF_ALPHA; }};
-        BF_A3 = {{ isa = PBXBuildFile; fileRef = REF_STAGE; }};
-        BF_W1 = {{ isa = PBXBuildFile; fileRef = REF_WRK; }};
-        BF_T1 = {{ isa = PBXBuildFile; fileRef = REF_ALPHA; }};
-        BF_T2 = {{ isa = PBXBuildFile; fileRef = REF_STAGE; }};
-        BF_T3 = {{ isa = PBXBuildFile; fileRef = REF_TST; }};
+        GRP_ROOT = {{ isa = PBXGroup; children = (SYNC_APP, SYNC_STAGE, SYNC_WRK, SYNC_TESTS); sourceTree = "<group>"; }};
+        SYNC_APP = {{ isa = PBXFileSystemSynchronizedRootGroup; exceptions = (EXC_APP_TESTS); path = WeavePivot/App; sourceTree = SOURCE_ROOT; }};
+        SYNC_STAGE = {{ isa = PBXFileSystemSynchronizedRootGroup; path = WeavePivot/WeaveKernel/StageHosts; sourceTree = SOURCE_ROOT; }};
+        SYNC_WRK = {{ isa = PBXFileSystemSynchronizedRootGroup; path = WeavePivot/WeaveJSCWorker; sourceTree = SOURCE_ROOT; }};
+        SYNC_TESTS = {{ isa = PBXFileSystemSynchronizedRootGroup; path = Tests; sourceTree = SOURCE_ROOT; }};
+        EXC_APP_TESTS = {{ isa = PBXFileSystemSynchronizedBuildFileExceptionSet; membershipExceptions = (WeavePivotApp.swift); target = TGT_TESTS; }};
 {dep_defs}
-        SP_APP = {{ isa = PBXSourcesBuildPhase; files = (BF_A1, BF_A2, BF_A3); }};
-        SP_WRK = {{ isa = PBXSourcesBuildPhase; files = (BF_W1); }};
-        SP_TST = {{ isa = PBXSourcesBuildPhase; files = (BF_T1, BF_T2, BF_T3); }};
-        FP_APP = {{ isa = PBXFrameworksBuildPhase; files = (FW_A1, FW_A2, FW_A3, FW_A4, FW_A5, FW_A6); }};
+        SP_APP = {{ isa = PBXSourcesBuildPhase; files = (); }};
+        SP_WRK = {{ isa = PBXSourcesBuildPhase; files = (); }};
+        SP_TST = {{ isa = PBXSourcesBuildPhase; files = (); }};
+        FP_APP = {{ isa = PBXFrameworksBuildPhase; files = ({fw_a_list}); }};
         FP_WRK = {{ isa = PBXFrameworksBuildPhase; files = (); }};
-        FP_TST = {{ isa = PBXFrameworksBuildPhase; files = (FW_T1, FW_T2, FW_T3, FW_T4, FW_T5, FW_T6); }};
-        TGT_APP = {{ isa = PBXNativeTarget; name = WeavePivot; packageProductDependencies = (DEP_A1, DEP_A2, DEP_A3, DEP_A4, DEP_A5, DEP_A6); buildPhases = (SP_APP, FP_APP); }};
-        TGT_WORKER = {{ isa = PBXNativeTarget; name = WeaveJSCWorker; packageProductDependencies = (); buildPhases = (SP_WRK, FP_WRK); }};
-        TGT_TESTS = {{ isa = PBXNativeTarget; name = WeavePivotTests; packageProductDependencies = (DEP_T1, DEP_T2, DEP_T3, DEP_T4, DEP_T5, DEP_T6); buildPhases = (SP_TST, FP_TST); }};
+        FP_TST = {{ isa = PBXFrameworksBuildPhase; files = ({fw_t_list}); }};
+        TGT_APP = {{ isa = PBXNativeTarget; name = WeavePivot; fileSystemSynchronizedGroups = (SYNC_APP, SYNC_STAGE); packageProductDependencies = ({dep_a_list}); buildPhases = (SP_APP, FP_APP); }};
+        TGT_WORKER = {{ isa = PBXNativeTarget; name = WeaveJSCWorker; fileSystemSynchronizedGroups = (SYNC_WRK); packageProductDependencies = (); buildPhases = (SP_WRK, FP_WRK); }};
+        TGT_TESTS = {{ isa = PBXNativeTarget; name = WeavePivotTests; fileSystemSynchronizedGroups = (SYNC_APP, SYNC_STAGE, SYNC_TESTS); packageProductDependencies = ({dep_t_list}); buildPhases = (SP_TST, FP_TST); }};
     }};
 }}
 """,

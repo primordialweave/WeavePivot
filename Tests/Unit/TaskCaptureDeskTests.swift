@@ -15,6 +15,10 @@ import XCTest
 @testable import WeaveFlowEngine
 @testable import WeaveDesignSystem
 @testable import WeaveMediaUI
+@testable import WeaveCapturePlugin
+@testable import WeaveClipboardPlugin
+@testable import WeaveDeskPlugin
+@testable import WeaveFlowPlugin
 
 private final class StubCapturePermissionProvider: ScreenCapturePermissionProviding, @unchecked Sendable {
     var state: PermissionState

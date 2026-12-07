@@ -6,6 +6,7 @@ import XCTest
 @testable import WeaveKernelCore
 @testable import WeaveServices
 @testable import WeaveFlowEngine
+@testable import WeaveClipboardPlugin
 
 @MainActor
 final class Stage2AsyncSQLiteTests: XCTestCase {

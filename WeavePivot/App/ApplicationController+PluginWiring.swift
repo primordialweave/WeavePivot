@@ -9,6 +9,10 @@ import WeaveKernelCore
 import WeaveServices
 import WeaveDesignSystem
 import WeaveMediaUI
+import WeaveArchiveConvertPlugin
+import WeaveCapturePlugin
+import WeaveClipboardPlugin
+import WeaveFlowPlugin
 
 @MainActor
 private struct WeakWindowRef {

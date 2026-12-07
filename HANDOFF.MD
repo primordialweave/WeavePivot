@@ -26,7 +26,9 @@
   - 测试载荷字节数必须由代码计算，严禁目测估算。
 
 ### 4. Swift 6、青玉 UI 与工程构建
-- **编译期警告即错误**：`WeavePivot.xcodeproj/project.pbxproj` 已在 Debug & Release 开启 `SWIFT_TREAT_WARNINGS_AS_ERRORS = YES`，同时须保持 `Package.swift` 六模块 DAG 与 Xcode Target 成员 100% 同步（`PRJ-01`、`WeaveJSCWorker` 0 SwiftPM 依赖）。
+- **编译期警告即错误与 14 模块隔离**：`WeavePivot.xcodeproj/project.pbxproj` 已升级至 Xcode 16+ `objectVersion = 77`（`PBXFileSystemSynchronizedRootGroup` 同步目录，新增 `App/`、`StageHosts/`、`WeaveJSCWorker/` 或 `Tests/` 源文件无需手改 `project.pbxproj`），在 Debug & Release 开启 `SWIFT_TREAT_WARNINGS_AS_ERRORS = YES`，并由 `PRJ-01` 强制校验 `Package.swift` **14 模块单向 DAG（6 核心层 + 8 物理隔离内置插件）** 与 Xcode Target 成员 100% 同步（`WeaveJSCWorker` 保持 0 SwiftPM 依赖，禁止兄弟插件互相依赖）。
+- **Xcode Test Plans 分文件铁律**：不要把 `Default` / `Coverage` / `TSan` 写进同一个 `.xctestplan` 的 `configurations` 数组（否则 `xcodebuild test` / `⌘U` 会同时编译并串行跑全部 3 套变体含缓慢的 `Variant-TSan`）；必须拆分为独立文件（`WeavePivot.xctestplan` 默认 + `WeavePivot-Coverage.xctestplan` + `WeavePivot-TSan.xctestplan`），仅将默认计划在 `WeavePivot.xcscheme` 中标记 `default="YES"`，按需用 `--test-plan coverage|tsan` 切换。
+- **插件模块边界与测试导入**：8 个内置插件（`Weave*Plugin`）均已升格为独立 SwiftPM 模块；仅 `App/` 8 文件组合根允许 `import Weave*Plugin`（`BKD-08`），面向宿主协调的插件方法须显式标 `public`；`Tests/Core` 由 `swift test`（~1s 无头运行）与 Xcode 共享，依赖 App/插件的测试放在 `Tests/Unit` 并显式 `@testable import Weave<Name>Plugin`。
 - **无 Apple Developer 账号下的本地 TCC 与分发**：
   - 本地运行 Ad-hoc 签名（`-`）每次重编都会改变 CDHash 导致屏幕录制/辅助功能 TCC 重置；可在本地钥匙串创建免费自签名代码签名证书（名称含 `WeavePivot`，如 `WeavePivot Local`），`python3 scripts/wp.py build-local` 会自动发现并稳定签名且同步 LaunchServices 去重；
   - 社区直发打包统一用 `python3 scripts/wp.py package --dmg --zip`（Universal `arm64 + x86_64`、`minos 26.0`、Hardened Runtime、`WeaveJSCWorker` App Sandbox、零 `get-task-allow`、`SHA256SUMS.txt`、`latest.json`）；未来接回 Apple 开发者账号时仅需注入环境变量加 `--distribution`。
@@ -36,7 +38,15 @@
 
 ## 二、最新工程基线与近期交接记录
 
-### 2026-12-07 · 工程化 Phase 2：GitHub 需求/PR 治理模板、Tag 自动发版流水线与版本号统一工具
+### 2026-12-07 · 工程化 Phase 3：14 模块编译期插件隔离、无头 `swift test`、Xcode 同步目录与分层 Test Plans
+
+- **目标与改动范围**：
+  1. **8 大内置插件升格独立 SwiftPM 目标（14 模块编译期 DAG）**：`Package.swift` 扩展至 6 核心层 + 8 物理隔离内置插件（`WeaveArchiveConvertPlugin` / `WeaveCalendarPlugin` / `WeaveCapturePlugin` / `WeaveClipboardPlugin` / `WeaveDeskPlugin` / `WeaveFlowPlugin` / `WeaveMediaControlPlugin` / `WeaveQuickNotePlugin`），`BKD-03` 零跨插件耦合由 Swift 6 编译器强制担保；显式提升 `App/` 8 文件组合根所需的宿主协调 API 为 `public`，并为 8 个组合根文件与 21 份 `Tests/Unit` 套件补全模块导入。
+  2. **无头 `swift test` 核心测试目标**：将 6 份纯核心/设计系统/插件内核测试迁至 `Tests/Core/`（47 项测试）并注册 `WeaveCoreTests` `.testTarget`，`swift test` 约 1 秒内无 Xcode 运行，`wp.py verify --quick` 与 CI 自动接入。
+  3. **Xcode 16+ 现代化工程与 3 套独立 Test Plans**：将 `WeavePivot.xcodeproj/project.pbxproj` 重构为 `objectVersion = 77`（体积由 171 KB 精简至 17 KB），采用 4 个 `PBXFileSystemSynchronizedRootGroup`（`App`、`StageHosts`、`WeaveJSCWorker`、`Tests`）与 2 个 `PBXFileSystemSynchronizedBuildFileExceptionSet`（`WeavePivotTests` 排除 `WeavePivotApp.swift`，`WeaveJSCWorker` 排除 `.entitlements`），全部 14 个本地 SwiftPM 产品链接入 `WeavePivot` 与 `WeavePivotTests`（`WeaveJSCWorker` 保持 0 SwiftPM 依赖）；新增 `WeavePivot.xctestplan`（默认）、`WeavePivot-Coverage.xctestplan`、`WeavePivot-TSan.xctestplan` 并接入 `WeavePivot.xcscheme` 与 `verify-app.py`/`wp.py verify --test-plan`。
+  4. **门禁与工作流同步**：升级 `scripts/check-engineering-standards.py`（`PRJ-01` 支持 `PBXFileSystemSynchronizedRootGroup` 解析、14 产品同步及 `Package.swift` 兄弟插件依赖禁止，同步自测）、`scripts/verify-app.py`、`scripts/wp.py` 及 `.github/workflows/{ci,release}.yml`。
+
+### 2026-12-07 · 工程化 Phase 2：GitHub 需求/PR 治理模板、Tag 自动发版流水线与版本号统一工具（`8e11f03`）
 
 - **目标与改动范围**：
   1. **GitHub Issues / PR / Release Notes 治理模板**：新增 [.github/ISSUE_TEMPLATE/config.yml](.github/ISSUE_TEMPLATE/config.yml)、[feature_request.yml](.github/ISSUE_TEMPLATE/feature_request.yml)、[bug_report.yml](.github/ISSUE_TEMPLATE/bug_report.yml)、[engineering_task.yml](.github/ISSUE_TEMPLATE/engineering_task.yml)、[.github/pull_request_template.md](.github/pull_request_template.md) 与 [.github/release.yml](.github/release.yml)（按 PR 标签自动归类更新日志）。

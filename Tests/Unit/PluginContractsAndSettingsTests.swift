@@ -6,6 +6,7 @@
 import Carbon.HIToolbox
 import Foundation
 import XCTest
+@testable import WeaveCapturePlugin
 
 @MainActor
 private final class MockShortcutRegistrar: GlobalShortcutRegistrar {
@@ -1427,7 +1428,17 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             }
         }
 
-        // 6. PRJ-01: SwiftPM 6-module linkage (TD-06) + Xcode-only source sync in project.pbxproj
+        // 6. PRJ-01: SwiftPM 14-module linkage (6 core + 8 isolated plugins) + Xcode 16+ synchronized-group / source sync in project.pbxproj
+        let canonicalPluginSPMProducts = [
+            "WeaveArchiveConvertPlugin",
+            "WeaveCalendarPlugin",
+            "WeaveCapturePlugin",
+            "WeaveClipboardPlugin",
+            "WeaveDeskPlugin",
+            "WeaveFlowPlugin",
+            "WeaveMediaControlPlugin",
+            "WeaveQuickNotePlugin",
+        ]
         let canonicalSPMProducts = [
             "WeavePluginKit",
             "WeaveKernelCore",
@@ -1435,7 +1446,7 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             "WeaveFlowEngine",
             "WeaveDesignSystem",
             "WeaveMediaUI",
-        ]
+        ] + canonicalPluginSPMProducts
         let canonicalSPMTargetDirs: [(String, String)] = [
             ("WeavePluginKit", "WeavePivot/WeavePluginKit"),
             ("WeaveKernelCore", "WeavePivot/WeaveKernel"),
@@ -1443,16 +1454,21 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             ("WeaveFlowEngine", "WeavePivot/WeaveKernel/FlowEngine"),
             ("WeaveDesignSystem", "WeavePivot/DesignSystem"),
             ("WeaveMediaUI", "WeavePivot/WeaveMediaUI"),
+            ("WeaveArchiveConvertPlugin", "WeavePivot/Plugins/ArchiveConvertPlugin"),
+            ("WeaveCalendarPlugin", "WeavePivot/Plugins/CalendarPlugin"),
+            ("WeaveCapturePlugin", "WeavePivot/Plugins/CapturePlugin"),
+            ("WeaveClipboardPlugin", "WeavePivot/Plugins/ClipboardPlugin"),
+            ("WeaveDeskPlugin", "WeavePivot/Plugins/DeskPlugin"),
+            ("WeaveFlowPlugin", "WeavePivot/Plugins/FlowPlugin"),
+            ("WeaveMediaControlPlugin", "WeavePivot/Plugins/MediaControlPlugin"),
+            ("WeaveQuickNotePlugin", "WeavePivot/Plugins/QuickNotePlugin"),
         ]
+        let spmPathPrefixes = canonicalSPMTargetDirs.map { $0.1 + "/" }
         func isSPMOwnedPath(_ relPath: String) -> Bool {
             if relPath.hasPrefix("WeavePivot/WeaveKernel/StageHosts/") {
                 return false
             }
-            return relPath.hasPrefix("WeavePivot/WeavePluginKit/")
-                || relPath.hasPrefix("WeavePivot/WeaveKernel/")
-                || relPath.hasPrefix("WeavePivot/WeaveServices/")
-                || relPath.hasPrefix("WeavePivot/DesignSystem/")
-                || relPath.hasPrefix("WeavePivot/WeaveMediaUI/")
+            return spmPathPrefixes.contains { relPath.hasPrefix($0) }
         }
 
         let pkgURL = repoRoot.appendingPathComponent("Package.swift")
@@ -1460,12 +1476,13 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             violations.append("[PRJ-01] Missing Package.swift at repository root")
         } else {
             let pkgText = try String(contentsOf: pkgURL, encoding: .utf8)
+            let nsPkg = pkgText as NSString
+            let pkgFullRange = NSRange(location: 0, length: nsPkg.length)
             for prodName in canonicalSPMProducts {
                 let libRegex = try NSRegularExpression(
                     pattern: #"\.library\s*\(\s*name:\s*""# + NSRegularExpression.escapedPattern(for: prodName) + #"""#
                 )
-                let nsPkg = pkgText as NSString
-                if libRegex.firstMatch(in: pkgText, range: NSRange(location: 0, length: nsPkg.length)) == nil {
+                if libRegex.firstMatch(in: pkgText, range: pkgFullRange) == nil {
                     violations.append("[PRJ-01] Package.swift does not declare canonical library product '\(prodName)'")
                 }
             }
@@ -1473,6 +1490,23 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                 var isDir: ObjCBool = false
                 if !fm.fileExists(atPath: repoRoot.appendingPathComponent(relDir).path, isDirectory: &isDir) || !isDir.boolValue {
                     violations.append("[PRJ-01] SwiftPM target directory '\(relDir)' for '\(targetName)' missing on disk")
+                }
+            }
+            let pluginProductSet = Set(canonicalPluginSPMProducts)
+            let depQuotedRegex = try NSRegularExpression(pattern: #""([A-Za-z0-9_]+)""#)
+            for pluginName in canonicalPluginSPMProducts {
+                let targetDepRegex = try NSRegularExpression(
+                    pattern: #"\.target\s*\(\s*name:\s*""# + NSRegularExpression.escapedPattern(for: pluginName) + #"[\s\S]*?dependencies:\s*\[([^\]]*)\]"#
+                )
+                if let match = targetDepRegex.firstMatch(in: pkgText, range: pkgFullRange) {
+                    let depsBlock = nsPkg.substring(with: match.range(at: 1))
+                    let nsDeps = depsBlock as NSString
+                    for dm in depQuotedRegex.matches(in: depsBlock, range: NSRange(location: 0, length: nsDeps.length)) {
+                        let dep = nsDeps.substring(with: dm.range(at: 1))
+                        if pluginProductSet.contains(dep) {
+                            violations.append("[PRJ-01] Package.swift plugin target '\(pluginName)' must not depend on sibling plugin '\(dep)'")
+                        }
+                    }
                 }
             }
         }
@@ -1512,6 +1546,8 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         }
 
         var resolvedSwiftRefs: [String: String] = [:]
+        var resolvedSyncRoots: [String: String] = [:]
+        var syncRootExceptions: [String: Set<String>] = [:]
         func walkGroup(_ gid: String, prefix: String) {
             guard let grp = pbxObjects[gid] else { return }
             let st = (grp["sourceTree"] as? String) ?? "<group>"
@@ -1526,6 +1562,24 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                 guard let child = pbxObjects[cid], let isa = child["isa"] as? String else { continue }
                 if isa == "PBXGroup" {
                     walkGroup(cid, prefix: cur)
+                } else if isa == "PBXFileSystemSynchronizedRootGroup" {
+                    let sp = (child["path"] as? String) ?? ""
+                    let sst = (child["sourceTree"] as? String) ?? "<group>"
+                    let relSync = sst == "SOURCE_ROOT"
+                        ? normPosix(sp)
+                        : (cur.isEmpty ? normPosix(sp) : (sp.isEmpty ? normPosix(cur) : normPosix(cur + "/" + sp)))
+                    resolvedSyncRoots[cid] = relSync
+                    for excID in (child["exceptions"] as? [String]) ?? [] {
+                        if let excObj = pbxObjects[excID],
+                           (excObj["isa"] as? String) == "PBXFileSystemSynchronizedBuildFileExceptionSet",
+                           let excTarget = excObj["target"] as? String {
+                            let mapKey = "\(cid)::\(excTarget)"
+                            for member in (excObj["membershipExceptions"] as? [String]) ?? [] {
+                                let fullExc = relSync.isEmpty ? normPosix(member) : normPosix(relSync + "/" + member)
+                                syncRootExceptions[mapKey, default: []].insert(fullExc)
+                            }
+                        }
+                    }
                 } else if isa == "PBXFileReference", let fp = child["path"] as? String, fp.hasSuffix(".swift") {
                     let fst = (child["sourceTree"] as? String) ?? "<group>"
                     let rel = fst == "SOURCE_ROOT" ? normPosix(fp) : (cur.isEmpty ? normPosix(fp) : normPosix(cur + "/" + fp))
@@ -1553,6 +1607,7 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             targetPkgDeps[tname] = deps
 
             var fwRefs: Set<String> = []
+            var compiledPaths: Set<String>? = nil
             for bpid in (targetObj["buildPhases"] as? [String]) ?? [] {
                 guard let bp = pbxObjects[bpid], let isa = bp["isa"] as? String else { continue }
                 if isa == "PBXSourcesBuildPhase" {
@@ -1565,7 +1620,7 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                             paths.insert("<unresolved>:\(fpath)")
                         }
                     }
-                    targetCompiledPaths[tname] = paths
+                    compiledPaths = paths
                 } else if isa == "PBXFrameworksBuildPhase" {
                     for bfid in (bp["files"] as? [String]) ?? [] {
                         if let bf = pbxObjects[bfid], let pref = bf["productRef"] as? String {
@@ -1575,6 +1630,33 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                 }
             }
             targetFwProductRefs[tname] = fwRefs
+
+            let syncGroupIDs = (targetObj["fileSystemSynchronizedGroups"] as? [String]) ?? []
+            if !syncGroupIDs.isEmpty {
+                var paths = compiledPaths ?? []
+                for srid in syncGroupIDs {
+                    guard let syncRel = resolvedSyncRoots[srid], !syncRel.isEmpty else {
+                        violations.append("[PRJ-01] Target '\(tname)' references unresolved PBXFileSystemSynchronizedRootGroup '\(srid)'")
+                        continue
+                    }
+                    let excluded = syncRootExceptions["\(srid)::\(tid)"] ?? []
+                    for excPath in excluded.sorted() {
+                        if !fm.fileExists(atPath: repoRoot.appendingPathComponent(excPath).path) {
+                            violations.append("[PRJ-01] Target '\(tname)' membershipException '\(excPath)' does not exist on disk")
+                        }
+                    }
+                    for fileURL in swiftFiles(under: syncRel) {
+                        let relSwift = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+                        if !excluded.contains(relSwift) {
+                            paths.insert(relSwift)
+                        }
+                    }
+                }
+                compiledPaths = paths
+            }
+            if let compiledPaths {
+                targetCompiledPaths[tname] = compiledPaths
+            }
         }
 
         let canonicalProductSet = Set(canonicalSPMProducts)

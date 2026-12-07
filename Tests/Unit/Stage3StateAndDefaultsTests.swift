@@ -7,6 +7,7 @@ import XCTest
 @testable import WeaveServices
 @testable import WeaveFlowEngine
 @testable import WeaveDesignSystem
+@testable import WeaveArchiveConvertPlugin
 
 @MainActor
 final class Stage3StateAndDefaultsTests: XCTestCase {

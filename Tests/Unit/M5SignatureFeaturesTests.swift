@@ -11,6 +11,7 @@ import XCTest
 @testable import WeaveFlowEngine
 @testable import WeaveDesignSystem
 @testable import WeaveMediaUI
+@testable import WeaveCapturePlugin
 
 private final class StubTextRecognizer: TextRecognizing, @unchecked Sendable {
     let outputText: String

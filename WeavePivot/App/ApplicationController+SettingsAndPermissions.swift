@@ -8,6 +8,12 @@ import WeaveKernelCore
 import WeavePluginKit
 import WeaveServices
 import WeaveDesignSystem
+import WeaveArchiveConvertPlugin
+import WeaveCapturePlugin
+import WeaveClipboardPlugin
+import WeaveDeskPlugin
+import WeaveFlowPlugin
+import WeaveMediaControlPlugin
 
 /// Composition/lifecycle root connecting Shell, `PluginRegistry`, `WeaveKernel/StageHosts`, and V0.1 plugins.
 @MainActor

@@ -11,6 +11,9 @@ import XCTest
 @testable import WeaveFlowEngine
 @testable import WeaveDesignSystem
 @testable import WeaveMediaUI
+@testable import WeaveClipboardPlugin
+@testable import WeaveDeskPlugin
+@testable import WeaveFlowPlugin
 
 final class StorageAndClipboardTests: XCTestCase {
     private func makeTempDirectory() throws -> URL {

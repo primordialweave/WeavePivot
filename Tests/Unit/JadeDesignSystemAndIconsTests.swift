@@ -9,6 +9,12 @@ import XCTest
 @testable import WeaveFlowEngine
 @testable import WeaveDesignSystem
 @testable import WeaveMediaUI
+@testable import WeaveArchiveConvertPlugin
+@testable import WeaveCapturePlugin
+@testable import WeaveClipboardPlugin
+@testable import WeaveDeskPlugin
+@testable import WeaveFlowPlugin
+@testable import WeaveMediaControlPlugin
 
 @MainActor
 final class JadeDesignSystemAndIconsTests: XCTestCase {

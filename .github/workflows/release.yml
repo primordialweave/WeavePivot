@@ -100,7 +100,7 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Verify SwiftPM 6-Module DAG (Clean Debug & Release, 0 Warnings)
+      - name: Verify SwiftPM 14-Module DAG & Headless Core Tests (Clean Debug & Release, 0 Warnings)
         run: python3 scripts/wp.py verify --quick --clean
 
       - name: Run Native Xcode Baseline, XCTest, Entitlements & Smoke Gate

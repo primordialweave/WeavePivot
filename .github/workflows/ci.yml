@@ -52,7 +52,7 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Verify Local SwiftPM 6-Module DAG Boundaries (Debug & Release, 0 Warnings)
+      - name: Verify Local SwiftPM 14-Module DAG & Headless Core Tests (Debug & Release, 0 Warnings)
         run: python3 scripts/wp.py verify --quick --clean
 
       - name: Run Native Baseline, Unit Tests, Entitlements & Smoke Gate
