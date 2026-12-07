@@ -69,8 +69,8 @@ Proposed = needs explicit decision or PoC; Accepted = approved direction; Supers
 ## ADR-010 — Brand assets and license
 - Date: 2026-11-17
 - Status: Proposed / unresolved
-- Decision pending: logo final master, app icon, software license and third-party asset licensing.
-- Next action: create asset manifest and review licenses before release.
+- Software licensing decision (maintainer direction, 2026-12-07): GPL-3.0-only for covered first-party code and technical documentation, allowing commercial use and GPL-compliant redistribution with applicable copyright and source obligations. Will (xuewill) retains rights in independently reserved brand/artwork assets he owns; no additional restrictions on GPL rights. Retain explicit CLA acceptance for future alternative licensing. See [LICENSE](../../LICENSE), [NOTICE](../../NOTICE), [COPYRIGHT](../../COPYRIGHT.md), [ASSET_LICENSE](../../ASSET_LICENSE.md), [CLA](../../CLA.md) and [COMMERCIAL_LICENSE](../../COMMERCIAL_LICENSE.md).
+- Still pending: confirm legal rights holder, review the CLA and legal terms, approve logo/app icon masters, audit third-party materials and create asset manifest before release.
 
 ## ADR template
 ```md
