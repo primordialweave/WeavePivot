@@ -78,9 +78,10 @@ jobs:
           print(f"Release preflight OK: tag={info['tag']} version={info['baseVersion']} prerelease={info['prerelease']} draft={draft}")
           PY
 
-      - name: Run 40-Rule Engineering Standards Gate & CLI Self-Tests
+      - name: Run 40-Rule Engineering Standards Gate, Size Audit & CLI Self-Tests
         run: |
           python3 scripts/wp.py check --self-test
+          python3 scripts/wp.py size-audit --strict
           python3 scripts/wp.py --self-test
           python3 scripts/wp.py plugin --self-test
 

@@ -1,14 +1,15 @@
 # Contributing to WeavePivot | 参与织枢共建
 
-Thank you for helping improve WeavePivot. Please read [AGENTS.md](AGENTS.md) and the [README](README.md) before making changes. The current repository is a documentation baseline; do not claim that a native build or hardware PoC exists without evidence.
+Thank you for helping improve WeavePivot. Please read [AGENTS.md](AGENTS.md), the [README](README.md), and the [Engineering Workflow & Release Handbook](docs/engineering/GITHUB_WORKFLOW.md) before making changes. Do not claim that a build, test suite, or hardware check has passed without reproducible command output and evidence.
 
 ## Workflow
 
 1. Discuss large changes, new dependencies, architecture, privacy, permissions or brand assets in an issue before implementation.
-2. Fork or create a focused branch; keep changes minimal and follow the documented architecture, design and public macOS API constraints.
-3. Submit a PR with purpose, changed files, relevant requirements, test commands and results, known limitations and rollback. Mark unexecuted tests as not run.
-4. Preserve copyright notices and license identifiers; for new first-party source files use an appropriate copyright line and `SPDX-License-Identifier: GPL-3.0-only`. Do not replace third-party license headers.
-5. Declare provenance and exact licenses for new code, dependencies and assets. Update [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the asset manifest where relevant. Do not include user data, credentials or unlicensed materials.
+2. Fork or create a focused branch from `main`; keep changes minimal and follow the documented 14-module DAG architecture, Liquid Celadon Glass UI standards, and public macOS 26+ API constraints.
+3. Run the local engineering checks before opening a PR (`python3 scripts/wp.py verify --quick` during iteration; `python3 scripts/wp.py verify --full --smoke-trials 1` and `python3 scripts/wp.py size-audit --strict` before submission).
+4. Submit a PR with purpose, changed files, relevant requirements, test commands and results, known limitations and rollback. Mark unexecuted tests as not run.
+5. Preserve copyright notices and license identifiers; for new first-party source files use an appropriate copyright line and `SPDX-License-Identifier: GPL-3.0-only`. Do not replace third-party license headers.
+6. Declare provenance and exact licenses for new code, dependencies and assets. Update [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `design/assets/manifest.csv` where relevant. Do not include user data, credentials or unlicensed materials.
 
 ## Contribution agreement
 

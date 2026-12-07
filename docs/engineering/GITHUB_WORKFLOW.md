@@ -1,15 +1,95 @@
-# 织枢 WeavePivot — GitHub 研发协作、自动发版与官网直连接入指南
+# 织枢 WeavePivot — 研发工作流、工程门禁与自动发版手册
 
 > **适用仓库**：`https://github.com/primordialweave/WeavePivot`
 >
-> **分发策略**：遵循 `ADR-008`（默认无 Apple Developer 账号社区直发，GitHub Releases + 官网直链；保留 Developer ID + Notarization 无缝升级接口）。
+> **覆盖范围**：日常开发、分层本地验证、规模与资产治理、开源合规（GPL-3.0-only & CLA v1.0）、GitHub Issue / PR 协作、Tag 自动发版与官网直连对接。
+>
+> **分发基准**：遵循 `ADR-008`（默认无 Apple Developer 账号社区直发，GitHub Releases + 官网永久直链；保留 Developer ID + Notarization 无缝升级接口，详见 [RELEASE_DISTRIBUTION.md](RELEASE_DISTRIBUTION.md)）。
 
 ---
 
-## 1. 日常需求、缺陷与 PR 协作闭环
+## 1. 端到端研发工作流总览
 
-### 1.1 用 GitHub Issues 驱动需求与缺陷
-仓库已在 `.github/ISSUE_TEMPLATE/` 配置 3 套结构化表单并关闭空白 Issue：
+```text
+GitHub Issue ──▶ 语义分支 (feat/ fix/ chore/) ──▶ 本地快循环 (wp.py verify --quick)
+                                                        │
+                                                        ▼
+PR 评审 + CI 全绿 ◀── 全量本地验收 (wp.py verify --full + size-audit --strict)
+       │
+       ▼ (Squash & Merge 至 main，外部贡献须完成 CLA v1.0 核验)
+wp.py version --set X.Y.Z --bump-build ──▶ 推送 SemVer Tag (vX.Y.Z / vX.Y.Z-rc.1)
+                                                        │
+                                                        ▼
+.github/workflows/release.yml (Preflight → Build/Test/Smoke → Universal DMG/ZIP → GitHub Release)
+                                                        │
+                                                        ▼
+官网固定直链 (/releases/latest/download/WeavePivot-universal.dmg & latest.json)
+```
+
+---
+
+## 2. 统一工程 CLI 速查（`scripts/wp.py`）
+
+全仓自动化工具已统一收敛为 **零第三方依赖 Python 3 标准库 CLI**（`scripts/wp.py` + `scripts/wp_lib/`）：
+
+| 命令 | 核心职责 | 典型使用时机 |
+| --- | --- | --- |
+| `python3 scripts/wp.py check --self-test` | 执行 40 条全栈工程规范静态门禁（含自测，~2.3s） | pre-commit 钩子、每次提交前 |
+| `python3 scripts/wp.py verify --quick` | 40 条门禁 + 自测 + SwiftPM 14 模块增量编译（0 警告）+ 无头 `swift test`（47 项，~1.5s） | 日常编码快速反馈循环 |
+| `python3 scripts/wp.py verify --full --smoke-trials 1` | 清理编译 14 模块 Debug/Release + `swift test` + Xcode 隔离单测（595 项）+ 原生 `--smoke`（74 项）+ `--negative-control` | 提 PR 前与重构收口 |
+| `python3 scripts/wp.py verify --release` | `--full` 全套 + Universal（`arm64 + x86_64`）Hardened Runtime 与 `WeaveJSCWorker` App Sandbox 验签 | 发版前最终演练 |
+| `python3 scripts/wp.py verify --full --test-plan coverage\|tsan` | 切换运行代码覆盖率或 Thread Sanitizer 并发检测计划 | 并发改动 / 里程碑覆盖率审计 |
+| `python3 scripts/wp.py build-local` | 构建本地 Release `.build/WeavePivot.app`、自动发现本地代码签名证书稳定 TCC 并同步 LaunchServices | 真机手工交互验证（加 `--arch host` 单架构加速） |
+| `python3 scripts/wp.py package --dmg --zip --stable-alias` | 打包 Universal `.dmg`/`.zip`、无版本稳定别名、`SHA256SUMS.txt`、`latest.json` 与发版说明附录 | 本地发版演练 / Release CI（加 `--distribution` 切换 Developer ID 公证） |
+| `python3 scripts/wp.py version [--set X.Y.Z --bump-build \| --check-tag vX.Y.Z]` | 单真源查看、统一更新 4 处 `project.pbxproj` 版本/构建号并执行 `plutil -lint`、校验 Tag 一致性 | 准备发版与 CI Preflight |
+| `python3 scripts/wp.py size-audit --strict` | 审计源码/测试单文件行数、5 份 `.xcstrings` 均衡、`Assets.xcassets` 体积与 HEIC 规范、`poc/` 缓存 | 提 PR 前与阶段体量治理 |
+| `python3 scripts/wp.py icons --changed` | 校验修改过的液态青玉动态图标几何与居中（透传 `verify_jade_icons.py`） | 新增/修改 `JadeIconName` 图标时 |
+| `python3 scripts/wp.py plugin --self-test` | 外部插件脚手架、Ed25519 目录签名与 SHA-256 核验（透传 `weave-plugin.py`） | 插件体系开发与回归 |
+| `python3 scripts/wp.py hooks --install` | 安装 3 行受管 `.git/hooks/pre-commit` 钩子 | 首次克隆仓库初始化 |
+| `python3 scripts/wp.py clean [--dry-run \| --poc-only \| --all]` | 安全回收 `.build/` 缓存与 `poc/*/.build`（默认保留 `.build/WeavePivot.app` 防止丢失本地 TCC 授权） | 磁盘空间回收 |
+
+---
+
+## 3. 日常开发、本地真机调试与门禁规范
+
+### 3.1 首次初始化环境
+```bash
+python3 scripts/wp.py hooks --install
+python3 scripts/wp.py verify --quick
+```
+
+### 3.2 本地稳定 TCC 权限调试（无 Apple Developer 账号）
+- 直接使用 Ad-hoc（`-`）重编会改变二进制 CDHash，导致 macOS「屏幕录制 / 辅助功能」TCC 权限在每次重编后重置。
+- 可在「钥匙串访问」创建本地免费自签名代码签名证书（名称包含 `WeavePivot`，如 `WeavePivot Local`），随后运行：
+  ```bash
+  python3 scripts/wp.py build-local --arch host
+  ```
+- 脚本将自动发现该证书签名并刷新 LaunchServices 注册，避免旧副本干扰。
+
+### 3.3 模块隔离、同步目录与规模治理红线
+1. **14 模块编译期 DAG（`Package.swift`）**：6 个核心层模块 + 8 个物理隔离内置插件模块，兄弟插件间 `BKD-03 = 0` 由 Swift 6 编译器与静态门禁双重担保；仅 `App/` 8 个组合根文件允许装配内置插件（`BKD-08`）；`WeaveJSCWorker` 维持 0 SwiftPM 依赖。
+2. **Xcode 16+ 同步目录（`objectVersion = 77`）**：`App/`、`StageHosts/`、`WeaveJSCWorker/` 与 `Tests/` 已采用 `PBXFileSystemSynchronizedRootGroup`，日常新增或拆分 Swift 文件无需手改 `project.pbxproj`；新增 `WeavePivot/Resources/*.xcstrings` 分表时须在 `WeavePivot` Target 的 `PBXResourcesBuildPhase` 注册（由 `PRJ-01` 自动机检）。
+3. **三套独立 Xcode Test Plans**：
+   - `WeavePivot.xctestplan`（默认，快速运行全部 36 套件 / 595 项隔离单测）；
+   - `WeavePivot-Coverage.xctestplan`（按需启用 `--test-plan coverage`）；
+   - `WeavePivot-TSan.xctestplan`（按需启用 `--test-plan tsan`）。
+4. **体量与资产预算（`wp.py size-audit --strict`）**：
+   - 非白名单生产 Swift 单文件 **≤ 1,500 行**，单测 Swift 单文件 **≤ 2,000 行**（大单测通过同目录 `extension <XCTestCase>` 拆分）；
+   - 双语词条按 `ShellL10n.tableName(for:)` 路由拆分为 5 份 `.xcstrings`（`Localizable` / `Settings` / `Plugins` / `Toolbox` / `Gallery`），单表 **≤ 12,000 行**且跨表 0 重复键；
+   - `Assets.xcassets/` 源目录总预算 **≤ 5 MiB**，不透明 `bg-*.imageset` 背景图须采用 macOS 26 原生 `HEIC (q=90)`（`sips -s format heic -s formatOptions 90`）；
+   - `poc/` 源码作为历史证据保留，其本地构建产物定期用 `python3 scripts/wp.py clean --poc-only` 清理。
+5. **动态图标变更门禁（`JUI-15`）**：新增或修改 `JadeIconName` 时必须同步通过：
+   ```bash
+   python3 scripts/wp.py icons --changed
+   python3 .agents/skills/jade-icons/scripts/sync_jade_catalog.py --check
+   ```
+
+---
+
+## 4. GitHub Issues、PR 协作与开源合规
+
+### 4.1 结构化 Issue 模板与里程碑
+仓库在 `.github/ISSUE_TEMPLATE/` 配置了 3 套表单并关闭空白 Issue：
 
 | 表单 | 触发场景 | 自动标签 | 关键信息 |
 | --- | --- | --- | --- |
@@ -17,78 +97,78 @@
 | `bug_report.yml` | 缺陷 / 崩溃 / 性能回退 | `bug`, `triage` | 版本号、macOS 版本、芯片架构、刘海/多屏形态、复现步骤、脱敏日志 |
 | `engineering_task.yml` | 工具链 / 重构 / 技术债 | `chore` | 影响范围、门禁与文档完成标准 |
 
-**推荐 Milestones**：在 GitHub 仓库中建立 `V0.1`、`V0.2`、`V0.3`、`V1.0` 与 `Backlog` 里程碑，Issue 评审通过后绑定里程碑与标签（`feat` / `bug` / `perf` / `security` / `ui` / `docs` / `chore`），合入 PR 时即可被 `.github/release.yml` 自动归类进 Release Notes。
+建议在仓库中建立 `V0.1`、`V0.2`、`V0.3`、`V1.0` 与 `Backlog` 里程碑，并为 PR 打上 `.github/release.yml` 支持的分类标签（`feat` / `bug` / `perf` / `security` / `ui` / `docs` / `chore`），以在发版时自动归类更新日志。
 
-### 1.2 分支与 PR 合并规范
-1. **分支命名**：从 `main` 拉取语义化短分支，例如 `feat/clipboard-filter`、`fix/notch-half-point`、`chore/release-pipeline`。
-2. **开发期快验证**：
-   ```bash
-   python3 scripts/wp.py verify --quick
-   ```
-3. **提 PR 前全量本地验收**：
+### 4.2 分支、PR 与开源许可核查
+1. **分支命名**：从 `main` 拉取语义化短分支（`feat/*`、`fix/*`、`perf/*`、`docs/*`、`chore/*`）。
+2. **提交前全量自检**：
    ```bash
    python3 scripts/wp.py verify --full --smoke-trials 1
+   python3 scripts/wp.py size-audit --strict
    ```
-4. **PR 模板与合入**：
-   - 自动加载 `.github/pull_request_template.md`，关联 `Closes #<issue>` 并如实填报未执行项（Not Run）；
-   - CI（`.github/workflows/ci.yml`）自动跑完 `standards-and-tooling`（Ubuntu 快速失败）与 `macos-build-and-test`（`macos-26` 全量单测 + Smoke + Release 门禁）；
-   - 推荐开启 `main` 分支保护（禁止直接 push、要求 CI 两项检查全绿、采用 **Squash and merge** 保持线性提交历史）。
+3. **开源许可与贡献核验（合入前必检）**：
+   - 新增一方源码文件须包含版权声明与 `SPDX-License-Identifier: GPL-3.0-only`；严禁篡改第三方许可头；
+   - 外部贡献者须在 PR 中明示接受 [CLA v1.0](../../CLA.md)（见 [CONTRIBUTING.md](../../CONTRIBUTING.md)）；
+   - 涉及第三方依赖、字体或视觉素材时，须同步更新 [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) 与 `design/assets/manifest.csv`，并确保独立保留的品牌/美术素材可识别且可替换（见 [ASSET_LICENSE.md](../../ASSET_LICENSE.md)）。
+4. **CI 与合并策略**：
+   - `.github/workflows/ci.yml` 自动运行 `standards-and-tooling`（Ubuntu 快速失败：40 条门禁 + 版本一致性 + CLI 自测 + `size-audit`）与 `macos-build-and-test`（`macos-26`：14 模块 DAG + `swift test` + XCTest + Native Smoke + Universal Release）；
+   - 建议开启 `main` 分支保护（禁止直接 push、要求两项 CI 检查全绿、采用 **Squash and merge** 维持线性历史）。
 
 ---
 
-## 2. 一键发版流程（Tag 驱动自动构建与发布）
+## 5. 一键发版流程（Tag 驱动自动构建与发布）
 
-### 2.1 正式版与预发布版（Pre-release）发版步骤
-1. 在 `main` 或发版分支统一更新 Xcode 版本号与构建号（同时校验 4 处 `project.pbxproj` 配置与 `plutil -lint`）：
+### 5.1 正式版与预发布版（Pre-release）发版步骤
+1. 在 `main` 或发版准备分支统一更新 4 处 `project.pbxproj` 版本号与构建号（严禁手工只改单处配置）：
    ```bash
-   python3 scripts/wp.py version --set 1.0.1 --bump-build
+   python3 scripts/wp.py version --set 0.1.0 --bump-build
    ```
-2. 提交并合入 `main`：
+2. 执行发版前终检（含双架构打包与体量审计）并合入 `main`：
    ```bash
-   git commit -am "chore(release): bump version to 1.0.1"
+   python3 scripts/wp.py verify --release --smoke-trials 1
+   python3 scripts/wp.py size-audit --strict
+   git commit -am "chore(release): bump version to 0.1.0"
    ```
-3. 在 `main` 最新提交上打 SemVer Tag 并推送：
-   - 正式版（会更新 `/releases/latest/` 固定下载直链）：
+3. 在 `main` 最新提交上打 SemVer 附注 Tag 并推送：
+   - **正式版**（会更新 `/releases/latest/` 固定下载直链）：
      ```bash
-     git tag -a v1.0.1 -m "Release v1.0.1"
-     git push origin v1.0.1
+     git tag -a v0.1.0 -m "Release v0.1.0"
+     git push origin v0.1.0
      ```
-   - 预发布版（如 `v1.0.1-rc.1` / `v1.0.1-beta.1`，自动标记 GitHub `Pre-release`，**不会**覆盖官网 `/releases/latest/` 正式下载链接）：
+   - **预发布版**（如 `v0.1.0-rc.1` / `v0.1.0-beta.1`，自动标记 GitHub `Pre-release`，**不会**覆盖官网 `/releases/latest/`）：
      ```bash
-     git tag -a v1.0.1-rc.1 -m "Pre-release v1.0.1-rc.1"
-     git push origin v1.0.1-rc.1
+     git tag -a v0.1.0-rc.1 -m "Pre-release v0.1.0-rc.1"
+     git push origin v0.1.0-rc.1
      ```
 4. `.github/workflows/release.yml` 自动执行：
-   - **Preflight（Ubuntu）**：校验 Tag 与 `MARKETING_VERSION` 完全一致 + 40 条静态门禁 + CLI 自测（版本不匹配立刻秒级失败，不浪费 macOS Runner）；
-   - **Build & Release（macOS 26）**：SwiftPM 14 模块 DAG（6 核心 + 8 插件）清理编译（0 警告）+ `swift test` 无头核心单测 → 全量 XCTest（Default Test Plan）与 Native Smoke → `wp.py package --dmg --zip --stable-alias` 构建 Universal（`arm64 + x86_64`）并校验 Hardened Runtime + `WeaveJSCWorker` App Sandbox → 自动合成 `.github/release.yml` 分类更新日志与双语安装/SHA-256/Gatekeeper 放行说明 → 通过内置 `gh release create` 发布 GitHub Release（零第三方 Action 依赖）。
+   - **Preflight（Ubuntu）**：校验 Tag 与 `MARKETING_VERSION` 100% 一致 + 40 条静态门禁 + CLI 自测（不匹配秒级失败，零浪费 macOS Runner）；
+   - **Build & Release（`macos-26`）**：SwiftPM 14 模块清理编译（0 警告）+ `swift test` → 全量 XCTest（Default Test Plan）与 Native Smoke → `wp.py package --dmg --zip --stable-alias` 构建 Universal（`arm64 + x86_64`）并校验 Hardened Runtime + `WeaveJSCWorker` App Sandbox → 自动合成 `.github/release.yml` 分类更新日志与双语安装 / SHA-256 / Gatekeeper 放行说明 → 通过内置 `gh release create` 发布 GitHub Release（零第三方 Action 依赖）。
 
-### 2.2 手动发版演练（Draft Release）
-在 GitHub → **Actions** → **WeavePivot Release** → **Run workflow** 中填入与当前 `MARKETING_VERSION` 匹配的 Tag（例如 `v1.0.0`），保持默认 `draft = true`，即可完整演练构建、上传产物并生成草稿 Release，确认无误后再公开。
+### 5.2 手动发版演练（Draft Release）
+在 GitHub → **Actions** → **WeavePivot Release** → **Run workflow** 中输入与当前 `MARKETING_VERSION` 匹配的 Tag，保持默认 `draft = true`，即可端到端演练构建、产物校验与草稿 Release 生成，确认无误后再公开。
 
 ---
 
-## 3. GitHub Release 产物清单与官网直连对接
+## 6. GitHub Release 产物清单与官网直连对接
 
-每次正式版发布后，GitHub Release 固定包含以下文件：
+每次正式版发布后，GitHub Release 固定输出以下产物：
 
 | 产物文件名 | 用途 |
 | --- | --- |
 | `WeavePivot-vX.Y.Z-universal.dmg`（及 `.sha256`） | 带版本号的推荐安装镜像（内含 `/Applications` 拖拽快捷方式） |
 | `WeavePivot-vX.Y.Z-universal.zip`（及 `.sha256`） | 带版本号的压缩包 |
-| `WeavePivot-universal.dmg`（及 `.sha256`） | **无版本号稳定别名**，供官网按钮免改代码永久直连 |
+| `WeavePivot-universal.dmg`（及 `.sha256`） | **无版本号稳定别名**，供官网主按钮免改代码永久直连 |
 | `WeavePivot-universal.zip`（及 `.sha256`） | 无版本号稳定别名 |
 | `SHA256SUMS.txt` | 全产物 SHA-256 校验总表 |
-| `latest.json` | 官网前端静态版本元数据（版本号、发布时间、架构、签名模式、体积、SHA-256） |
+| `latest.json` | 官网前端静态版本元数据（版本号、发布时间、最低系统版本、架构、签名模式、体积、SHA-256） |
 
-### 3.1 官网零改动下载按钮（永久固定链接）
-官网下载主按钮直接指向 GitHub Releases 稳定别名，每次发正式版自动生效，无需重新部署官网：
-
+### 6.1 官网零改动下载直链
 - **DMG 永久直链**：`https://github.com/primordialweave/WeavePivot/releases/latest/download/WeavePivot-universal.dmg`
 - **ZIP 永久直链**：`https://github.com/primordialweave/WeavePivot/releases/latest/download/WeavePivot-universal.zip`
 - **最新元数据 JSON**：`https://github.com/primordialweave/WeavePivot/releases/latest/download/latest.json`
 - **全部历史版本页**：`https://github.com/primordialweave/WeavePivot/releases`
 
-### 3.2 官网前端动态读取版本号与 SHA-256（示例）
+### 6.2 官网前端动态读取版本号与 SHA-256
 ```js
 const LATEST_JSON =
   "https://github.com/primordialweave/WeavePivot/releases/latest/download/latest.json";
@@ -98,11 +178,10 @@ async function hydrateDownloadSection() {
   if (!res.ok) return;
   const data = await res.json();
   const dmg = data.artifacts.find((item) => item.kind === "dmg");
-  // 示例字段：
-  // data.version ("1.0.0"), data.minMacOS ("26.0"), data.signingMode ("adhoc-hardened")
+  // 字段：data.version, data.minMacOS ("26.0"), data.signingMode ("adhoc-hardened")
   // dmg.downloadUrl, dmg.sizeBytes, dmg.sha256
   console.log("Latest WeavePivot:", data.version, dmg?.sha256);
 }
 ```
 
-> **提示**：若官网部署在 Cloudflare Pages / Vercel 等静态托管且需要避免国内网络或浏览器跨域重定向延迟，可在官网构建或边缘函数中定时镜像 `latest.json` 与 `.dmg`；应用本体严禁静默轮询该地址，仅允许用户手动点击「检查更新」时触发（见 `ADR-008`）。
+> **隐私约束**：客户端本体严禁在后台静默轮询上述更新地址，仅允许用户主动触发「检查更新」时发起单次请求（见 `ADR-008`）。
