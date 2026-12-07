@@ -1102,7 +1102,10 @@ final class M5HardeningAndSecurityTests: XCTestCase {
 
         let service = SafeZipArchiveService()
         // Payload larger than the 64 KB streaming chunk size exercises multi-chunk deflate/inflate + incremental CRC32.
-        let payload = Data((0..<(200 * 1024)).map { UInt8(($0 * 13 + 7) & 0xFF) })
+        let payloadBytes: [UInt8] = (0..<(200 * 1024)).map { (index: Int) -> UInt8 in
+            UInt8((index &* 13 &+ 7) & 0xFF)
+        }
+        let payload = Data(payloadBytes)
         let archiveData = try service.createArchive(entries: [
             ArchiveInputEntry(relativePath: "nested/large.bin", data: payload)
         ])
