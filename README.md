@@ -83,3 +83,23 @@ python3 scripts/wp.py clean --dry-run
 ```
 
 继续任何设计与编码任务前，请务必先按顺序阅读 [AGENTS.md](AGENTS.md)、[DECISIONS.md](docs/decisions/DECISIONS.md) 与 [HANDOFF.MD](HANDOFF.MD)。
+
+---
+
+## License | 许可证
+
+WeavePivot is an open-source software project. Covered first-party source code and technical documentation are licensed under the **[GNU General Public License v3.0 only](LICENSE)** (`GPL-3.0-only`), subject to separately licensed material.
+
+Personal and commercial use, study, modification and redistribution (including paid distribution) are permitted under GPLv3. When conveying GPL-covered works, preserve applicable copyright and licensing notices, mark changes and comply with corresponding-source and copyleft requirements. See [NOTICE](NOTICE). Official brand identifiers and independently reserved artwork owned by Will are not granted under the GPL merely by association with the software; the separate policies do not restrict GPL rights.
+
+织枢采用 GPLv3 开源协议（仅第 3 版），允许个人与商业使用、学习、修改和销售合规版本；对外分发时须按 GPL 保留必要版权与许可声明，并履行相应源码和传染性许可义务。Will（xuewill）保留其依法拥有的织枢及原初织界品牌、Logo、独立角色与美术素材的权利；这些独立资产另行授权，不限制 GPL 代码的合法使用。
+
+Original author / 原作者: **Will ([xuewill](https://github.com/xuewill))** · Primordial Weave (原初织界).
+
+| Policy | File |
+|---|---|
+| Software license and attribution / 软件许可与署名 | [LICENSE](LICENSE) · [NOTICE](NOTICE) · [COPYRIGHT](COPYRIGHT.md) |
+| Brand and visual assets / 品牌与素材 | [TRADEMARKS](TRADEMARKS.md) · [ASSET_LICENSE](ASSET_LICENSE.md) |
+| Commercial licensing / 商业授权 | [COMMERCIAL_LICENSE](COMMERCIAL_LICENSE.md) |
+| Contributions / 贡献规范 | [CONTRIBUTING](CONTRIBUTING.md) · [CLA](CLA.md) |
+| Third-party notices / 第三方声明 | [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md) |

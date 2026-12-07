@@ -142,13 +142,15 @@
 
 ---
 
-### ADR-010 — 品牌与设计资产分批准入及字体开源合规
-- **日期**：2026-11-17（提议） / 2026-11-18（结合三批已交付资产更新） / 2026-11-29（Brand V3 视觉升级与 `design/` 目录统一补充）
-- **状态**：已批准（Accepted · 发布前完成最终许可证核签）
+### ADR-010 — 开源软件许可（GPL-3.0-only）、品牌与设计资产独立保护及字体合规
+- **日期**：2026-11-17（提议） / 2026-11-18（结合三批已交付资产更新） / 2026-11-29（Brand V3 视觉升级与 `design/` 目录统一补充） / 2026-12-07（确立 GPL-3.0-only 开源许可与独立品牌保护，合入 PR #1）
+- **状态**：已批准（Accepted · 发布前完成法务条款复核、第三方基线更新与资产许可清点）
 - **决策**：
-  1. 仓库 `design/` 原先沉淀品牌 V2、Batch 01（8 枚专属功能图标 + 30 项系统 SF Symbols 映射 + 8 款东方纹样）与 Batch 02（3 款无缝材质 + 3 主题浅/深色界面背景）。**2026-11-29 升级补充（Brand V3）**：主品牌图形正式升级为「四方宋瓷青玉如意云纹交织结 + 中心暖香槟金 `#DFBE7A` 旋转菱枢」，默认 AppIcon 锁定 **浅瓷青玉（Light Porcelain）**（`AppIcon.appiconset` 10 槽位），保留曜黑青玉作为深色备选；原生菜单栏模板升级为无 `<mask>` 纯闭合路径 `20×18 pt` C4 矢量 SVG；`design/` 已收敛为统一目录结构与单一 `design/assets/manifest.csv`，过时的 V2 无限环资产、V1 废稿、早期中文概念图与被否决原型已移出工作树（保留于 Git 历史）。
-  2. 品牌中英字标在设计源中采用 SIL OFL 1.1 开源字体（Noto Serif CJK SC 与 EB Garamond）转曲导出为纯矢量图形，**客户端安装包内严禁打包任何第三方字体二进制文件**；界面运行时 100% 使用系统原生 PingFang SC 与 SF Pro。
-  3. 仅经浅/深色外观与对比度核验通过的运行时必需资产，方可按需合入 `WeavePivot/Resources/Assets.xcassets`。
+  1. **软件与技术文档许可（2026-12-07 维护者定稿）**：受覆盖的一方源代码与技术文档采用 **`GPL-3.0-only`**（[LICENSE](../../LICENSE)），允许个人与商业使用、学习、修改及合规再分发（含收费分发），前提是遵循 GPLv3 的版权/许可声明保留、修改标识、对应源码与传染性许可义务（见 [NOTICE](../../NOTICE) 与 [COPYRIGHT.md](../../COPYRIGHT.md)）。
+  2. **独立品牌标识与美术资产保护**：Will（`xuewill`）依法保留其拥有的官方品牌名称、Logo、App Icon 母版、菜单栏品牌标识及指定独立美术资产的权利，不因随软件并存而自动按 GPL 授权，且不附加任何限制 GPL 代码合法行使的条款（见 [TRADEMARKS.md](../../TRADEMARKS.md) 与 [ASSET_LICENSE.md](../../ASSET_LICENSE.md)）。保留显式签署 [CLA v1.0](../../CLA.md) 机制以支撑未来独立商业授权（[COMMERCIAL_LICENSE.md](../../COMMERCIAL_LICENSE.md)）。
+  3. **品牌视觉资产准入（Brand V3）**：仓库 `design/` 已收敛为统一目录结构与单一 `design/assets/manifest.csv`，主品牌图形锁定「四方宋瓷青玉如意云纹交织结 + 中心暖香槟金 `#DFBE7A` 旋转菱枢」，默认 AppIcon 为 **浅瓷青玉（Light Porcelain）**（`AppIcon.appiconset` 10 槽位），原生菜单栏模板为无 `<mask>` 纯闭合路径 `20×18 pt` C4 矢量 SVG；过时废稿与早期概念图已移出工作树（保留于 Git 历史）。
+  4. **开源字体与运行时零第三方字体红线**：品牌中英字标在设计源中采用 SIL OFL 1.1 开源字体（Noto Serif CJK SC 与 EB Garamond）转曲导出为纯矢量图形，**客户端安装包内严禁打包任何第三方字体二进制文件**；界面运行时 100% 使用系统原生 PingFang SC 与 SF Pro。
+  5. **受限资产可替换性与发布前待办**：仅经浅/深色外观与对比度核验通过的运行时必需资产方可合入 `WeavePivot/Resources/Assets.xcassets`，且保留权利的独立美术素材须保持可识别、可独立替换而不妨碍 GPL 合规编译；正式对外发布前须完成：最终权利人主体与 CLA/法务条款复核、同步 [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) 至当前完整源码树基线，以及为 `design/assets/manifest.csv` 补齐逐项权属与许可字段。
 
 ---
 
