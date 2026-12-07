@@ -3382,3 +3382,31 @@ M2 开工前先拿到 5.3 第 1–4 项的裁决；若保留 ADR-004/017，先�
   - 全仓单元测试：`Tests/Unit/` 共 **36** 套件 **593** 项 `func test*(` 用例（较阶段 3 返修 `fab5a88` 的 `591` 项新增 2 项 ReDoS 与截断 PEM 回归测试）；静态门禁维持 **40** 条全栈规则 0 违规。Commit 2 落地后在干净 `HEAD` 上逐条复跑的全部 5 项验收门禁（40 条门禁 + `--self-test`、`plutil` + `git diff --check`、`swift build` Debug/Release、`bash scripts/verify-all.sh --full --smoke-trials 1`、逐笔 `git archive` 隔离编译与对抗毫秒实测）完整输出见本微返修交付报告。
 - **Not Run 声明**：本微返修未执行 Developer ID 产线正式签名、Apple Notarization 公证、`spctl` 在线验签、系统级开启增加对比度 / 降低透明度 / 减少动态效果 / VoiceOver 的真机视觉交互走查、物理多屏/刘海真机手工压测、跨第三方应用粘贴/拖拽、`macOS 26.0` 基线系统及 Intel `x86_64` 物理机运行。
 - **回滚**：在仓库根目录执行 `git reset --soft fab5a88` 即可一次性无损撤回本微返修全部本地未推送提交并回到 `fab5a88`（`c07186e..fab5a88` 前序 21 笔历史、外部用户文件与 `/tmp/weavepivot-pre-m1-backup/` 零触碰）。
+
+
+---
+
+### 2026-12-07 · 独立 QA 返修：截断 PEM header 跨 BEGIN/END 的剩余 P1 二次扫描
+
+- **范围与状态**：关联 `DATA-01`、`TC-SEC-01/02`、`S3R-P1-1`；从干净 `ec8c17e03f871a758e6e99fa89c11462a522e057` 在 `codex/poc-notch-window` 追加提交，修复代码与回归测试提交为 `11f53ee757473d74f64b3c5baccedcdd56299a71`。仅修改 `SecurityGuards.swift`、`Stage3BoundaryDiagnosticsTests.swift` 与本文件，不推送、不重写历史。上节“全部 ReDoS 清零”已被独立 QA 的新反例推翻，本轮仅返修并返回独立只读 QA，**三阶段事项仍未标记完成**。
+- **新发现与根因**：`X: -----BEGIN A-----\n` 与 `X:z-----BEGIN A-----\n` 重复序列能被 RFC header 值的 `[^\r\n]*+` 吞入，跨越后续 PEM BEGIN/END。占有量词避免单次候选内部回溯，却无法阻止每个失败 BEGIN 再次扫描剩余后缀，仍是 `O(N²)`；也会吞掉第二段密钥前的 `Err:` 诊断前缀。仅用旧 16 KB 载荷或宽松单点限时不能证明线性。
+- **修复**：header 值改为不相交的普通非连字符片段与带 BEGIN/END 负向前瞻的单连字符分支，首字符继续排除空白，全部保持 possessive。header 遇到后续 marker 即整行失配，不允许先吃一部分再把第二个 marker 当值；相邻候选检查区间被 marker 隔离，消除重复后缀扫描并保留后一诊断前缀。完整 PEM、识别的 `Proc-Type` / `DEK-Info` header、短多行和带填充尾行截断 PEM、同行 benign text 与相邻上下文由现有及新增测试共同保护。
+- **新增回归**：`testLogRedactorPreservesDiagnosticsAcrossMalformedPEMHeaderBoundaries` 覆盖 spaced/unspaced header 值、BEGIN/END 边界、第二段 valid/truncated key，三个入口均断言两处 `Err:`、`next` 和 redaction token 保留，密钥主体消失。`testLogRedactorRepeatedPEMHeaderMarkersScaleLinearly` 对 `redactUnbounded` / `redactBoundarySummary` / `redact` 两种值分别测 16,380 / 32,760 / 65,520 attack bytes（另有固定诊断/合成密钥前缀），预热静态正则、每点取三次最小值；预算分别 75 / 150 / 300 ms，倍增限制 `T(2N) < 3*T(N) + 3 ms`。所有夹具合成，无剪贴板访问。
+- **同源扩容实测**：使用 `/tmp/weave-pem-bench.swift`（与新测试相同输入、预热、三次最小值和隐私/前缀断言），以 `swiftc -O` 直接编译原版 `git show ec8c17e:WeavePivot/WeaveKernel/Security/SecurityGuards.swift > /tmp/weave-pem-old-guards.swift` 及修复后的同一生产源文件；旧版 32,760 bytes 为 **280.79–312.58 ms**、65,520 bytes 为 **1111.62–1260.79 ms**，倍增比 **3.89–4.17**，明确超过新预算。修复版如下（ms；括号为两次倍增比），全部三个入口均达到约 2 倍扩容：
+
+  | 入口 / 值前缀 | 16,380 | 32,760 | 65,520 | 倍增比 |
+  |---|---:|---:|---:|---|
+  | unbounded / space | 1.240 | 2.441 | 4.773 | 1.97 / 1.95 |
+  | unbounded / z | 1.239 | 2.525 | 4.906 | 2.04 / 1.94 |
+  | summary / space | 1.235 | 2.403 | 4.825 | 1.95 / 2.01 |
+  | summary / z | 1.262 | 2.478 | 5.009 | 1.96 / 2.02 |
+  | bounded / space | 1.235 | 2.443 | 4.849 | 1.98 / 1.98 |
+  | bounded / z | 1.239 | 2.449 | 4.902 | 1.98 / 2.00 |
+
+- **实际验证**（Mac16,8 / Apple M4 Pro / 24 GB / macOS 27.2.1 26B131 / Xcode 27.2 27B52 / Swift 6.4.2 / arm64）：
+  - `xcodebuild test -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/pem-redos-focused -only-testing:WeavePivotTests/Stage3BoundaryDiagnosticsTests -only-testing:WeavePivotTests/M5HardeningAndSecurityTests -only-testing:WeavePivotTests/Phase3ArchitectureAndSecurityTests`：**55/55** 通过，0 失败；Stage3 14、M5 34、Phase3 7。日志 `/tmp/weave-pem-security.log`。此前 Stage3 单独运行 14/14 通过（扩容测试约 0.349 s 总耗时）。
+  - `python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py`：退出 0，40 条规则、295 Swift 文件 0 违规；`git diff --check` 与 `plutil -lint WeavePivot.xcodeproj/project.pbxproj`：退出 0。
+  - 原版负向 XCTest：同上 `xcodebuild test` 基础参数，仅 `-only-testing:WeavePivotTests/Stage3BoundaryDiagnosticsTests/testLogRedactorRepeatedPEMHeaderMarkersScaleLinearly`，退出 65（`/tmp/weave-pem-baseline.log`），耗时/扩容断言失败；初稿同时暴露测试夹具每行长度误记 20 而实际 21 bytes，已修正为 21 与 780/1560/3120 次重复，并用上述原版生产源码独立基准重新验证精确尺寸。不要靠目测估计攻击载荷 byte 数。
+  - `bash scripts/verify-all.sh --full --smoke-trials 1`：**退出 0 / full PASSED**（`/tmp/weave-pem-full.log`）。包含 40 条门禁与负向自检、Plugin CLI 自检、干净 SwiftPM Debug **15.02 s** / Release **53.64 s**（6 模块、0 Swift warning）、隔离干净 Xcode Debug build/test、**595/595 XCTest（0 failed / 0 skipped / 0 Swift warning，95.890 s）**、应用与 Worker codesign/entitlements 校验、**74/74 native smoke（0 failed / 0 skipped）**，negative-control 预期 exit 1；新增扩容测试在全套内 **0.340 s** 通过。证据 `.build/verify-app/evidence/{test-summary.json,tests.log,resource-summary.json,negative-control.jsonl,adr-007-baseline.json}`；Debug 三次 CPU 采样最小 **0.0126%**、中位 **0.1835%**、最大 **5.8625%**，只作 Debug 采样，不代替 Release 性能验收。
+- **API、权限与安全**：沿用公开 Foundation `NSRegularExpression` 与现有字符串处理，测试沿用 `ContinuousClock` / XCTest；0 新依赖、0 新系统权限、0 网络调用、0 数据保留/存储格式变更，外部原文件零触碰。原生桌面、VoiceOver / 降低透明度 / 减少动态效果、物理多屏/刘海、macOS 26.0 / Intel 实机、Developer ID 签名/公证与长稳压测均 **未执行（Not Run）**；本切片无 UI 修改。
+- **回滚**：保留后续历史，执行 `git revert 11f53ee757473d74f64b3c5baccedcdd56299a71` 可原子撤回生产修复与两项测试；交接记录保留以避免再次遗漏此类反例。
