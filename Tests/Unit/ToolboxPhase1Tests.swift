@@ -421,13 +421,8 @@ final class ToolboxPhase1Tests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let xcData = try Data(contentsOf: repoRoot.appendingPathComponent("WeavePivot/Resources/Localizable.xcstrings"))
-        let xcRoot = try XCTUnwrap(try JSONSerialization.jsonObject(with: xcData) as? [String: Any])
-        let xcStrings = try XCTUnwrap(xcRoot["strings"] as? [String: [String: Any]])
-        let localize: (String) -> String = { key in
-            let locs = xcStrings[key]?["localizations"] as? [String: [String: Any]]
-            return ((locs?["zh-Hans"]?["stringUnit"] as? [String: Any])?["value"] as? String) ?? key
-        }
+        let zhTable = try TestResourceCatalogLoader.loadLanguageTable("zh-Hans", repoRoot: repoRoot)
+        let localize: (String) -> String = { key in zhTable[key] ?? key }
 
         // Test favorites & suggestion routing
         store.toggleFavorite(.pdfToolbox)

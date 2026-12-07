@@ -638,13 +638,8 @@ final class ToolboxPhase23Tests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let xcData = try Data(contentsOf: repoRoot.appendingPathComponent("WeavePivot/Resources/Localizable.xcstrings"))
-        let xcRoot = try XCTUnwrap(try JSONSerialization.jsonObject(with: xcData) as? [String: Any])
-        let xcStrings = try XCTUnwrap(xcRoot["strings"] as? [String: [String: Any]])
-        let localize: (String) -> String = { key in
-            let locs = xcStrings[key]?["localizations"] as? [String: [String: Any]]
-            return ((locs?["zh-Hans"]?["stringUnit"] as? [String: Any])?["value"] as? String) ?? key
-        }
+        let zhTable = try TestResourceCatalogLoader.loadLanguageTable("zh-Hans", repoRoot: repoRoot)
+        let localize: (String) -> String = { key in zhTable[key] ?? key }
 
         // Seed realistic states so screenshots verify real content density
         store.diffLeftText = "name: WeavePivot\nversion: 1.0\ntools: 12"

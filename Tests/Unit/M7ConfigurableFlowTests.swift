@@ -1084,23 +1084,11 @@ final class M7ConfigurableFlowTests: XCTestCase {
         )
         orchestrator.stageInlineText("Sample Flow Studio preview text")
 
-        let xcstringsURL = URL(fileURLWithPath: #filePath)
+        let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-            .appendingPathComponent("WeavePivot/Resources/Localizable.xcstrings")
-        var zhTable: [String: String] = [:]
-        if let raw = try? Data(contentsOf: xcstringsURL),
-           let root = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
-           let strings = root["strings"] as? [String: [String: Any]] {
-            for (k, entry) in strings {
-                if let locs = entry["localizations"] as? [String: [String: Any]],
-                   let zh = locs["zh-Hans"]?["stringUnit"] as? [String: Any],
-                   let val = zh["value"] as? String {
-                    zhTable[k] = val
-                }
-            }
-        }
+        let zhTable = (try? TestResourceCatalogLoader.loadLanguageTable("zh-Hans", repoRoot: repoRoot)) ?? [:]
         let localizer: (String) -> String = { key in zhTable[key] ?? key }
 
         let modes: [(ColorScheme, Bool, String)] = [

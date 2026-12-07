@@ -10,6 +10,7 @@ Subcommands:
   hooks        Install or remove the managed Git pre-commit hook
   icons        Run Jade dynamic icon verification (forwards args to verify_jade_icons.py)
   plugin       Run WeavePivot plugin CLI (forwards args to weave-plugin.py)
+  size-audit   Audit Swift file line budgets, String Catalog balance, Assets.xcassets & PoC bloat
   clean        Safely reclaim .build/ caches and poc/*/.build artifacts
 """
 
@@ -40,6 +41,7 @@ from wp_lib.clean import clean_artifacts, collect_clean_targets
 from wp_lib.hooks import install_hooks, remove_hooks
 from wp_lib.local_build import build_local_app
 from wp_lib.packaging import build_latest_manifest, package_release, render_release_notes_appendix
+from wp_lib.size_audit import format_size_audit_report, run_size_audit
 from wp_lib.versioning import (
     parse_release_tag,
     read_project_versions,
@@ -263,6 +265,19 @@ def cmd_clean(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_size_audit(args: argparse.Namespace) -> int:
+    report = run_size_audit(ROOT)
+    if args.json:
+        print(json.dumps(report, indent=2), flush=True)
+    else:
+        print(format_size_audit_report(report), flush=True)
+    if args.strict and not report["passed"]:
+        raise VerificationError(
+            f"size-audit failed with {report['summary']['errorCount']} violation(s)."
+        )
+    return 0
+
+
 def run_self_tests() -> int:
     """Deterministic offline unit tests for wp_lib & icon verification helpers."""
     # 1. sanitize_text strips repo root, user home, UUIDs, and device IDs
@@ -385,7 +400,26 @@ def run_self_tests() -> int:
     )
     assert "Notarized" in notarized_notes and "com.apple.quarantine" not in notarized_notes
 
-    print("wp.py --self-test PASSED (9 deterministic suites).", flush=True)
+    # 10. Scale & size governance audit (passes clean layout, catches oversized Swift/catalog/PNG)
+    with tempfile.TemporaryDirectory() as tmp_str:
+        fake_root = Path(tmp_str)
+        (fake_root / "WeavePivot/App").mkdir(parents=True)
+        (fake_root / "Tests/Unit").mkdir(parents=True)
+        (fake_root / "WeavePivot/Resources/Assets.xcassets/bg-demo.imageset").mkdir(parents=True)
+        (fake_root / "WeavePivot/App/Small.swift").write_text("// ok\n" * 10, encoding="utf-8")
+        (fake_root / "Tests/Unit/SmallTests.swift").write_text("// ok\n" * 10, encoding="utf-8")
+        (fake_root / "WeavePivot/Resources/Localizable.xcstrings").write_text(
+            '{"sourceLanguage":"en","strings":{"a":{}}}\n', encoding="utf-8"
+        )
+        ok_report = run_size_audit(fake_root, prod_max_lines=20, test_max_lines=20, xcstrings_max_lines=20)
+        assert ok_report["passed"] is True, ok_report
+
+        (fake_root / "WeavePivot/App/Bloated.swift").write_text("// bloat\n" * 25, encoding="utf-8")
+        (fake_root / "WeavePivot/Resources/Assets.xcassets/bg-demo.imageset/bg.png").write_bytes(b"0" * (300 * 1024))
+        bad_report = run_size_audit(fake_root, prod_max_lines=20, test_max_lines=20, xcstrings_max_lines=20)
+        assert bad_report["passed"] is False and bad_report["summary"]["errorCount"] == 2, bad_report
+
+    print("wp.py --self-test PASSED (10 deterministic suites).", flush=True)
     return 0
 
 
@@ -467,6 +501,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_plugin = sub.add_parser("plugin", help="Run WeavePivot plugin developer CLI.")
     p_plugin.add_argument("extra", nargs=argparse.REMAINDER, help="Arguments forwarded to weave-plugin.py.")
     p_plugin.set_defaults(func=cmd_plugin)
+
+    p_audit = sub.add_parser("size-audit", help="Audit Swift line budgets, String Catalogs, Assets.xcassets & PoC bloat.")
+    p_audit.add_argument("--strict", action="store_true", help="Exit non-zero if any size/line budget error is found.")
+    p_audit.add_argument("--json", action="store_true", help="Emit machine-readable JSON report.")
+    p_audit.set_defaults(func=cmd_size_audit)
 
     p_clean = sub.add_parser("clean", help="Safely reclaim local .build/ and poc/*/.build caches.")
     c_grp = p_clean.add_mutually_exclusive_group()

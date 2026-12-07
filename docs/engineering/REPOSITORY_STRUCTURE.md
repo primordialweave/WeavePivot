@@ -1,6 +1,6 @@
 # 织枢 WeavePivot — 仓库目录结构与微内核插件边界契约 V2.3 正式定稿
 
-> **文档版本**：V2.3 正式定稿（同步 Phase 0–6 架构收官、5 模块 `Package.swift`、8 大内置插件、`WeaveJSCWorker` 与 `docs/architecture/` 治理体系） · **最后更新**：2026-12-05 · **维护责任**：工程组
+> **文档版本**：V2.4 正式定稿（同步 Phase 1–4 工程化收官：14 模块 `Package.swift`、Xcode 16+ 同步目录、5 分域 `.xcstrings`、HEIC 资产压缩与 `wp.py size-audit` 体积治理） · **最后更新**：2026-12-07 · **维护责任**：工程组
 > **关联架构**：详见 [ARCHITECTURE.md](ARCHITECTURE.md)、[PLUGIN_ARCHITECTURE.md](PLUGIN_ARCHITECTURE.md) 与 [docs/architecture/05-module-boundaries.md](../architecture/05-module-boundaries.md)。
 
 ---
@@ -20,8 +20,8 @@ WeavePivot/ (仓库根目录)
 │   ├── ci.yml                            # GitHub Actions 持续集成门禁（40 条规范 + 14 模块 DAG + swift test + XCTest/Smoke + Release）
 │   └── release.yml                       # Tag 驱动社区直发自动发布流水线（Universal DMG/ZIP + SHA256SUMS + latest.json）
 ├── scripts/
-│   ├── wp.py                             # 统一 Python 3 标准库工程 CLI（check / verify / build-local / package / hooks / icons / plugin / clean）
-│   ├── wp_lib/                           # 共享构建、签名、权限、LaunchServices、社区直发打包、钩子与缓存清理库
+│   ├── wp.py                             # 统一 Python 3 标准库工程 CLI（check / verify / build-local / package / version / hooks / icons / plugin / size-audit / clean）
+│   ├── wp_lib/                           # 共享构建、签名、权限、LaunchServices、直发打包、版本、钩子、体积审计与缓存清理库
 │   ├── check-engineering-standards.py    # 40 条全栈工程标准静态门禁（JUI / BKD / MOT / TST / L10N / PRJ / SEC + 词条巡检）
 │   ├── check-jade-ui-standard.py         # 青玉 UI 组件与五层表面专项静态扫描器（单趟正则缓存词法分析）
 │   ├── verify-app.py                     # 原生应用门禁套件（ADR-007 基线、0 警告、隔离单测、Worker 沙盒签名与冒烟/负向对照）
@@ -60,12 +60,16 @@ WeavePivot/ (仓库根目录)
 │   │   ├── CalendarPlugin/               # 织岛 3.0 本地 EventKit 日程微件与静默活翼倒计时（1 file）
 │   │   └── MediaControlPlugin/           # 织岛 3.0 公开 Apple Events 本地音乐播控微件与活翼（1 file）
 │   └── Resources/
-│       ├── Localizable.xcstrings         # 中英双语 100% 对齐字符串目录（零悬空 key）
+│       ├── Localizable.xcstrings         # 核心/壳层/通用与 DesignSystem 双语词条（463 keys，兜底表）
+│       ├── Settings.xcstrings            # 设置页双语词条（`settings.*`，518 keys）
+│       ├── Plugins.xcstrings             # 剪贴板/截图/织流/织台/织岛/日程/播控/插件词条（661 keys）
+│       ├── Toolbox.xcstrings             # 工具箱双语词条（`toolbox.*`，348 keys）
+│       ├── Gallery.xcstrings             # 图鉴与样板双语词条（`gallery.*`，332 keys）
 │       ├── Info.plist                    # LSUIElement、URL Scheme 与按需系统权限透明说明
-│       └── Assets.xcassets/              # Brand V3 浅瓷青玉 AppIcon、20×18pt 菜单栏模板与精选空态素材
+│       └── Assets.xcassets/              # Brand V3 AppIcon、菜单栏模板与 HEIC（q=90）不透明背景资产（总预算 ≤ 5 MiB）
 ├── Tests/
 │   ├── Core/                             # 6 份纯核心/设计系统/插件内核测试套件（47 项，同时供 swift test 无头秒跑与 Xcode 执行）
-│   └── Unit/                             # 30 份集成/UI/并发/安全/迁移/规范合规测试套件（与 Core 合计 36 套件 / 595 项测试）
+│   └── Unit/                             # 45 份模块/集成/UI/并发/安全/迁移/规范测试文件（与 Core 合计 36 套件 / 595 项测试，单文件 ≤ 2,000 行）
 ├── poc/                                  # 独立技术可行性实验区（严禁生产工程直接 import，留存历史证据）
 ├── design/                               # Brand V3 统一设计资产库、manifest.csv 与模块化原型库
 ├── docs/                                 # 权威决策（ADR-001~027）、产品、设计、工程、架构治理与测试报告库
@@ -99,3 +103,19 @@ WeavePivot/ (仓库根目录)
 4. 夹具内无密钥、用户内容、真实截图或隐私路径；
 5. 经评审的逻辑按本契约重构迁入对应模块，PoC 原样保留为历史证据；
 6. 同步更新架构文档、ADR、测试矩阵与发布范围。
+
+---
+
+## 4. 长期规模与仓库体积治理契约（`python3 scripts/wp.py size-audit`）
+
+1. **源码与测试体量预算**：
+   - 生产 Swift 源码单文件原则上 **≤ 1,500 行**（仅 `BKD-04` `PluginNetworkBroker.swift`、`BKD-08` `ShellSmokeHarness.swift` 与 `JUI-15` `JadeIcon*.swift` 纳入白名单，上限 2,200 行）；
+   - 单测 Swift 文件单文件 **≤ 2,000 行**，超标测试套件按业务分域拆分为同目录 `extension <TestCase>` 文件（借助 Xcode 16+ 同步目录零 `project.pbxproj` 改动，XCTest 自动发现全部用例）。
+2. **多表 String Catalogs 路由与防冲突契约**：
+   - `WeavePivot/Resources/*.xcstrings` 按 `ShellL10n.tableName(for:)` O(1) 前缀分表（`settings.` → `Settings`、`toolbox.` → `Toolbox`、`gallery.` → `Gallery`、`clipboard./capture./flow./desk./plugin./calendar./media./island.` → `Plugins`，其余与 `DesignSystem` 键保留在 `Localizable` 兜底表），单表 **≤ 12,000 行**；
+   - `PRJ-01` 强制校验磁盘上全部 `WeavePivot/Resources/*.xcstrings` 与 `WeavePivot` Target `PBXResourcesBuildPhase` 100% 同步，`L10N-01..03` 跨表校验 0 重复键、0 缺失双语与 0 悬空键。
+3. **资产目录体积预算**：
+   - `Assets.xcassets/` 总源体积预算 **≤ 5 MiB**；所有不透明 `bg-*.imageset` 背景图须采用 macOS 26 原生 `HEIC (q=90)` 编码，禁止回退 > 250 KiB 的未压缩 PNG。
+4. **`poc/` 与 `docs/testing/reports/` 留存与清理策略**：
+   - `poc/` 源码（~2.6 MB）作为历史可行性证据长期留存 Git；其本地未追踪构建产物（`poc/*/.build`、`poc/*/output`）随时可能累积至 GB 级，统一使用 `python3 scripts/wp.py clean --poc-only` 定期安全回收；
+   - `docs/testing/reports/` 保持轻量化文本日志与必要关键视觉证据（建议总量 ≤ 25 MiB），禁止将高分辨率录屏或重复全量截图提交入库；通过 `python3 scripts/wp.py size-audit --strict` 持续审计上述全部预算。

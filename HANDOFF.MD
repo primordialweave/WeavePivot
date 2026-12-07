@@ -32,13 +32,29 @@
 - **无 Apple Developer 账号下的本地 TCC 与分发**：
   - 本地运行 Ad-hoc 签名（`-`）每次重编都会改变 CDHash 导致屏幕录制/辅助功能 TCC 重置；可在本地钥匙串创建免费自签名代码签名证书（名称含 `WeavePivot`，如 `WeavePivot Local`），`python3 scripts/wp.py build-local` 会自动发现并稳定签名且同步 LaunchServices 去重；
   - 社区直发打包统一用 `python3 scripts/wp.py package --dmg --zip`（Universal `arm64 + x86_64`、`minos 26.0`、Hardened Runtime、`WeaveJSCWorker` App Sandbox、零 `get-task-allow`、`SHA256SUMS.txt`、`latest.json`）；未来接回 Apple 开发者账号时仅需注入环境变量加 `--distribution`。
+- **多表 `.xcstrings` 与资产体积红线（Phase 4）**：
+  - `WeavePivot/Resources/*.xcstrings` 已拆分为 5 份分域目录（`Localizable` / `Settings` / `Plugins` / `Toolbox` / `Gallery`），由 `ShellL10n.tableName(for:)` 按前缀 O(1) 路由并带哨兵回退 `Localizable`；新增 `.xcstrings` 表时务必同时在 `WeavePivot.xcodeproj/project.pbxproj` 的 `WeavePivot` `PBXResourcesBuildPhase` 注册（`PRJ-01` 已自动机检），测试代码统一经 `TestResourceCatalogLoader` 读取全量分表，禁止硬编码只读 `Localizable.xcstrings`。
+  - `Assets.xcassets/bg-*.imageset` 不透明背景资产须使用 macOS 26 原生 `HEIC (q=90)`（`sips -s format heic -s formatOptions 90`），禁止塞回多 MB 未压缩 PNG；日常用 `python3 scripts/wp.py size-audit --strict` 巡检源码行数、分表均衡、`Assets.xcassets` 预算及 `poc/*/.build` 未追踪体积。
+  - 将大单测类拆分为同目录 `extension <XCTestCase>` 时，跨文件共享的嵌套 helper / mock 类型须由 `private` 提升为模块 `internal`（注意含 `private final class` 形态），且不要把 `GeneralSettingsView.swift` 等拆分后的源文件路径写死为旧文件名。
 - **静态门禁工具性能**：`scripts/check-jade-ui-standard.py` 提供 `@functools.lru_cache` 单趟正则词法分析 `lex_swift_dual(source)`，被 `scripts/check-engineering-standards.py` 复用；新增 Swift 扫描规则时务必复用 `lex_swift_dual`，不要新增逐字符循环。
 
 ---
 
 ## 二、最新工程基线与近期交接记录
 
-### 2026-12-07 · 工程化 Phase 3：14 模块编译期插件隔离、无头 `swift test`、Xcode 同步目录与分层 Test Plans
+### 2026-12-07 · 工程化 Phase 4：长期规模与仓库体积治理（资产 HEIC 压缩、5 表 `.xcstrings`、大文件拆分与 `wp.py size-audit`）
+
+- **目标与改动范围**：
+  1. **原生 HEIC 背景资产压缩（减负 ~69%）**：将 `WeavePivot/Resources/Assets.xcassets/bg-*.imageset/` 下 12 份不透明 PNG（`9.29 MiB`）无损尺寸转为 `HEIC (q=90)`（`1.08 MiB`），`Assets.xcassets/` 源目录由 `12.0 MiB` 降至 `3.74 MiB`，Universal Release 编译后 `Assets.car` 仅 `3.8 MiB`、`WeavePivot-v1.0.0-universal.dmg` 仅 `42.5 MiB`（零 Swift 业务代码改动）。
+  2. **38,604 行 `Localizable.xcstrings` 拆分为 5 份分域 String Catalogs**：按 O(1) 键前缀均衡拆分为 `Localizable`（463 keys / 7,695 行）、`Settings`（518 keys / 8,594 行）、`Plugins`（661 keys / 10,951 行）、`Toolbox`（348 keys / 5,738 行）、`Gallery`（332 keys / 5,650 行），总计 2,322 键 0 重复；更新 `ShellL10n.swift`、`WeavePivot.xcodeproj/project.pbxproj`、`scripts/check-engineering-standards.py`（`L10N-01..03` 全表扫描 + `PRJ-01` `.xcstrings` 资源阶段机检）与 `Tests/Unit/TestResourceCatalogLoader.swift`。
+  3. **7 份超 1,500 行生产源码 + 4 份超 4,700 行巨型测试文件精准拆分**：按 `// MARK:` 域边界将 `ToolboxPhase2Services`、`ToolboxDevAndVisualServices`、`GeneralAndAppearanceSettingsViews`、`AssetAndFlowModels`、`ToolboxDocumentWorkbenches`、`CaptureQuickRecorderEngine`、`DeskHubView` 拆为 21 份高内聚文件（全部非白名单生产文件 ≤ 1,500 行），并将 `StorageAndClipboardTests`、`JadeDesignSystemAndIconsTests`、`TaskCaptureDeskTests`、`IslandStageTests` 拆为 18 份分域 `extension` 文件（全部单测文件 ≤ 2,000 行，零 `project.pbxproj` 改动，595 项测试 100% 发现通过）。
+  4. **自动化体积治理工具与留存策略**：新增 [scripts/wp_lib/size_audit.py](scripts/wp_lib/size_audit.py) 与 `python3 scripts/wp.py size-audit [--strict] [--json]`（并在 `wp.py --self-test` 增至 10 组离线套件）；在 `docs/engineering/REPOSITORY_STRUCTURE.md` 与 `README.md` 固化源码/测试/词条/资产预算与 `poc/`（`wp.py clean --poc-only`）、`docs/testing/reports/` 留存策略。
+- **验证基线（Mac16,8 Apple M4 Pro · macOS `27.2.1` · Xcode `27.2` · Swift `6.4.2`）**：
+  - `python3 scripts/wp.py size-audit --strict`：PASSED（0 error，273 生产 / 51 测试 Swift 文件、5 词条表、Assets `3.74 MiB`）；
+  - `python3 scripts/wp.py verify --full --smoke-trials 1`：全绿（40 规则 0 违规覆盖 324 Swift + 5 `.xcstrings`、`wp.py --self-test` 10/10、SwiftPM 14 模块 Debug/Release 0 警告、`swift test` 47/47、隔离 XCTest **595 / 595 通过**、原生冒烟 **74 / 74 通过**）；
+  - `python3 scripts/wp.py package --dmg` + `sync_jade_catalog.py --check`：Universal Release `BUILD SUCCEEDED`、`Assets.car = 3.8 MiB`、5 份 `.strings` 均编入 `en.lproj` & `zh-Hans.lproj`、DMG `42.5 MiB` CRC32 VALID、213 图标 100% 同步。
+
+### 2026-12-07 · 工程化 Phase 3：14 模块编译期插件隔离、无头 `swift test`、Xcode 同步目录与分层 Test Plans（`60b321a`）
 
 - **目标与改动范围**：
   1. **8 大内置插件升格独立 SwiftPM 目标（14 模块编译期 DAG）**：`Package.swift` 扩展至 6 核心层 + 8 物理隔离内置插件（`WeaveArchiveConvertPlugin` / `WeaveCalendarPlugin` / `WeaveCapturePlugin` / `WeaveClipboardPlugin` / `WeaveDeskPlugin` / `WeaveFlowPlugin` / `WeaveMediaControlPlugin` / `WeaveQuickNotePlugin`），`BKD-03` 零跨插件耦合由 Swift 6 编译器强制担保；显式提升 `App/` 8 文件组合根所需的宿主协调 API 为 `public`，并为 8 个组合根文件与 21 份 `Tests/Unit` 套件补全模块导入。

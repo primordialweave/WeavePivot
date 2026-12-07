@@ -779,12 +779,12 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             return symbols
         }
 
-        // 1. Load Localizable.xcstrings and enforce L10N-01
-        let xcURL = repoRoot.appendingPathComponent("WeavePivot/Resources/Localizable.xcstrings")
-        let xcData = try Data(contentsOf: xcURL)
-        let xcRoot = try XCTUnwrap(try JSONSerialization.jsonObject(with: xcData) as? [String: Any])
-        let xcStrings = try XCTUnwrap(xcRoot["strings"] as? [String: [String: Any]])
+        // 1. Load all WeavePivot/Resources/*.xcstrings catalogs and enforce L10N-01 + cross-table uniqueness
+        let (xcStrings, xcDuplicates) = try TestResourceCatalogLoader.loadAllStrings(repoRoot: repoRoot)
         XCTAssertGreaterThan(xcStrings.count, 500)
+        for dup in xcDuplicates {
+            violations.append("[L10N-01] Duplicate localization key '\(dup.key)' in \(dup.firstFile) and \(dup.secondFile)")
+        }
 
         for (key, entry) in xcStrings {
             let locs = entry["localizations"] as? [String: [String: Any]]
@@ -793,7 +793,7 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             let en = (((locs?["en"]?["stringUnit"] as? [String: Any])?["value"] as? String) ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if zh.isEmpty || en.isEmpty {
-                violations.append("[L10N-01] Localizable.xcstrings missing translation for '\(key)'")
+                violations.append("[L10N-01] String catalog missing translation for '\(key)'")
             }
         }
 

@@ -923,30 +923,56 @@ def check_test_source(rel_path: str, source: str) -> list[Violation]:
     return violations
 
 
-def check_l10n(root: pathlib.Path) -> list[Violation]:
+def _load_resource_xcstrings(root: pathlib.Path) -> tuple[dict[str, dict], list[Violation]]:
+    """Load all WeavePivot/Resources/*.xcstrings catalogs and enforce L10N-01 + cross-table uniqueness."""
     violations: list[Violation] = []
-    xc_path = root / "WeavePivot/Resources/Localizable.xcstrings"
-    if not xc_path.exists():
+    res_dir = root / "WeavePivot/Resources"
+    primary = res_dir / "Localizable.xcstrings"
+    if not primary.exists():
         violations.append(Violation("L10N-01", "WeavePivot/Resources/Localizable.xcstrings", 1, "", "Missing Localizable.xcstrings."))
-        return violations
+        return {}, violations
 
-    data = json.loads(xc_path.read_text(encoding="utf-8"))
-    strings = data.get("strings", {})
-    for key, entry in sorted(strings.items()):
-        locs = entry.get("localizations", {})
-        zh = locs.get("zh-Hans", {}).get("stringUnit", {}).get("value", "")
-        en = locs.get("en", {}).get("stringUnit", {}).get("value", "")
-        if not zh.strip() or not en.strip():
-            missing = [lang for lang, val in (("zh-Hans", zh), ("en", en)) if not val.strip()]
-            violations.append(
-                Violation(
-                    "L10N-01",
-                    "WeavePivot/Resources/Localizable.xcstrings",
-                    1,
-                    key,
-                    f"Localization key '{key}' is missing non-empty translation for: {', '.join(missing)}.",
+    merged: dict[str, dict] = {}
+    key_owner: dict[str, str] = {}
+    for xc_path in sorted(res_dir.glob("*.xcstrings")):
+        rel_xc = xc_path.relative_to(root).as_posix()
+        data = json.loads(xc_path.read_text(encoding="utf-8"))
+        strings = data.get("strings", {})
+        for key, entry in sorted(strings.items()):
+            if key in key_owner:
+                violations.append(
+                    Violation(
+                        "L10N-01",
+                        rel_xc,
+                        1,
+                        key,
+                        f"Duplicate localization key '{key}' also defined in {key_owner[key]}.",
+                    )
                 )
-            )
+            else:
+                key_owner[key] = rel_xc
+                merged[key] = entry
+            locs = entry.get("localizations", {})
+            zh = locs.get("zh-Hans", {}).get("stringUnit", {}).get("value", "")
+            en = locs.get("en", {}).get("stringUnit", {}).get("value", "")
+            if not zh.strip() or not en.strip():
+                missing = [lang for lang, val in (("zh-Hans", zh), ("en", en)) if not val.strip()]
+                violations.append(
+                    Violation(
+                        "L10N-01",
+                        rel_xc,
+                        1,
+                        key,
+                        f"Localization key '{key}' is missing non-empty translation for: {', '.join(missing)}.",
+                    )
+                )
+    return merged, violations
+
+
+def check_l10n(root: pathlib.Path) -> list[Violation]:
+    strings, violations = _load_resource_xcstrings(root)
+    if not strings:
+        return violations
 
     key_rx = re.compile(r'\b(?:controller\.text|host\.text|localize|text)\s*\(\s*"([a-zA-Z0-9_.-]+)"\s*\)')
     for p in sorted((root / "WeavePivot").rglob("*.swift")):
@@ -963,7 +989,7 @@ def check_l10n(root: pathlib.Path) -> list[Violation]:
                             rel,
                             idx,
                             snippet,
-                            f"Localization key '{key}' is not defined in Localizable.xcstrings.",
+                            f"Localization key '{key}' is not defined in WeavePivot/Resources/*.xcstrings.",
                         )
                     )
     return violations
@@ -971,11 +997,15 @@ def check_l10n(root: pathlib.Path) -> list[Violation]:
 
 def audit_unused_l10n_keys(root: pathlib.Path) -> tuple[int, list[str]]:
     """Non-blocking audit returning (total_keys, unreferenced_static_keys)."""
-    xc_path = root / "WeavePivot/Resources/Localizable.xcstrings"
-    if not xc_path.exists():
+    res_dir = root / "WeavePivot/Resources"
+    xc_paths = sorted(res_dir.glob("*.xcstrings"))
+    if not xc_paths:
         return 0, []
-    data = json.loads(xc_path.read_text(encoding="utf-8"))
-    all_keys = sorted(data.get("strings", {}).keys())
+    all_keys_set: set[str] = set()
+    for xc_path in xc_paths:
+        data = json.loads(xc_path.read_text(encoding="utf-8"))
+        all_keys_set.update(data.get("strings", {}).keys())
+    all_keys = sorted(all_keys_set)
     swift_files = list((root / "WeavePivot").rglob("*.swift")) + list((root / "Tests").rglob("*.swift"))
     combined = "\n".join(p.read_text(encoding="utf-8") for p in swift_files)
 
@@ -1262,18 +1292,23 @@ def check_pbxproj_sync(root: pathlib.Path) -> list[Violation]:
                                     excluded.add(full_exc)
             elif isa == "PBXFileReference":
                 fp = str(child.get("path", ""))
-                if not fp.endswith(".swift"):
+                if not (fp.endswith(".swift") or fp.endswith(".xcstrings")):
                     continue
                 fst = child.get("sourceTree", "<group>")
                 if fst == "SOURCE_ROOT":
                     rel_p = posixpath.normpath(fp)
                 else:
                     rel_p = posixpath.normpath(posixpath.join(cur, fp)) if cur else posixpath.normpath(fp)
-                resolved_swift_refs[cid] = rel_p
+                if fp.endswith(".swift"):
+                    resolved_swift_refs[cid] = rel_p
+                else:
+                    resolved_xcstrings_refs[cid] = rel_p
 
+    resolved_xcstrings_refs: dict[str, str] = {}
     walk_group(str(root_proj["mainGroup"]), "")
 
     target_sources: dict[str, set[str]] = {}
+    target_xcstrings: dict[str, set[str]] = {}
     target_pkg_deps: dict[str, list[tuple[str, str, str]]] = {}
     target_fw_product_refs: dict[str, set[str]] = {}
     for tid in root_proj.get("targets", []):  # type: ignore[union-attr]
@@ -1301,6 +1336,7 @@ def check_pbxproj_sync(root: pathlib.Path) -> list[Violation]:
 
         fw_refs: set[str] = set()
         compiled_paths: set[str] | None = None
+        xcstrings_paths: set[str] = set()
         for bpid in t_obj.get("buildPhases", []):  # type: ignore[union-attr]
             bp = objects.get(str(bpid))
             if not isinstance(bp, dict):
@@ -1319,12 +1355,21 @@ def check_pbxproj_sync(root: pathlib.Path) -> list[Violation]:
                         fref_obj = objects.get(fref_id)
                         if isinstance(fref_obj, dict) and str(fref_obj.get("path", "")).endswith(".swift"):
                             compiled_paths.add(f"<unresolved>:{fref_obj.get('path')}")
+            elif bp_isa == "PBXResourcesBuildPhase":
+                for bfid in bp.get("files", []):  # type: ignore[union-attr]
+                    bf = objects.get(str(bfid))
+                    if not isinstance(bf, dict):
+                        continue
+                    fref_id = str(bf.get("fileRef", ""))
+                    if fref_id in resolved_xcstrings_refs:
+                        xcstrings_paths.add(resolved_xcstrings_refs[fref_id])
             elif bp_isa == "PBXFrameworksBuildPhase":
                 for bfid in bp.get("files", []):  # type: ignore[union-attr]
                     bf = objects.get(str(bfid))
                     if isinstance(bf, dict) and isinstance(bf.get("productRef"), str):
                         fw_refs.add(str(bf["productRef"]))
         target_fw_product_refs[tname] = fw_refs
+        target_xcstrings[tname] = xcstrings_paths
 
         # Resolve Xcode 16+ PBXFileSystemSynchronizedRootGroup folders attached to this target
         sync_group_ids = t_obj.get("fileSystemSynchronizedGroups", [])
@@ -1487,6 +1532,34 @@ def check_pbxproj_sync(root: pathlib.Path) -> list[Violation]:
                 else f"Target '{tname}' references '{stale_path}' in Sources phase / synchronized groups, which is missing or misplaced on disk."
             )
             violations.append(Violation("PRJ-01", rel_pbx, 1, stale_path, reason))
+
+    # Ensure every WeavePivot/Resources/*.xcstrings String Catalog on disk is bundled in WeavePivot target Resources.
+    resources_dir = root / "WeavePivot/Resources"
+    if resources_dir.is_dir():
+        expected_catalogs = {
+            p.relative_to(root).as_posix() for p in sorted(resources_dir.glob("*.xcstrings"))
+        }
+        bundled_catalogs = target_xcstrings.get("WeavePivot", set())
+        for missing_cat in sorted(expected_catalogs - bundled_catalogs):
+            violations.append(
+                Violation(
+                    "PRJ-01",
+                    missing_cat,
+                    1,
+                    missing_cat,
+                    f"String Catalog '{missing_cat}' exists on disk but is missing from Xcode target 'WeavePivot' PBXResourcesBuildPhase.",
+                )
+            )
+        for stale_cat in sorted(bundled_catalogs - expected_catalogs):
+            violations.append(
+                Violation(
+                    "PRJ-01",
+                    rel_pbx,
+                    1,
+                    stale_cat,
+                    f"Xcode target 'WeavePivot' PBXResourcesBuildPhase references String Catalog '{stale_cat}', which is missing on disk.",
+                )
+            )
     return violations
 
 

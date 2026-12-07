@@ -8,6 +8,10 @@
 
 /* Begin PBXBuildFile section */
 		B0000000000000000000000A /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000A /* Localizable.xcstrings */; };
+		B0000000000000000000000B /* Settings.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000B /* Settings.xcstrings */; };
+		B0000000000000000000000C /* Plugins.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000E /* Plugins.xcstrings */; };
+		B0000000000000000000000D /* Toolbox.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000F /* Toolbox.xcstrings */; };
+		B0000000000000000000000E /* Gallery.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000010 /* Gallery.xcstrings */; };
 		B0000000000000000000002D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000020 /* Assets.xcassets */; };
 		B02700000000000000000005 /* WeaveJSCWorker in Embed Worker */ = {isa = PBXBuildFile; fileRef = F02700000000000000000004 /* WeaveJSCWorker */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		PF1000000000000000000001 /* WeavePluginKit in Frameworks */ = {isa = PBXBuildFile; productRef = P10000000000000000000001 /* WeavePluginKit */; };
@@ -66,8 +70,12 @@
 
 /* Begin PBXFileReference section */
 		F0000000000000000000000A /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		F0000000000000000000000B /* Settings.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Settings.xcstrings; sourceTree = "<group>"; };
 		F0000000000000000000000C /* WeavePivot.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WeavePivot.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F0000000000000000000000D /* WeavePivotTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = WeavePivotTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		F0000000000000000000000E /* Plugins.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Plugins.xcstrings; sourceTree = "<group>"; };
+		F0000000000000000000000F /* Toolbox.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Toolbox.xcstrings; sourceTree = "<group>"; };
+		F00000000000000000000010 /* Gallery.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Gallery.xcstrings; sourceTree = "<group>"; };
 		F00000000000000000000020 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F02700000000000000000004 /* WeaveJSCWorker */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = WeaveJSCWorker; sourceTree = BUILT_PRODUCTS_DIR; };
 		F09000000000000000000010 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -220,6 +228,10 @@
 			isa = PBXGroup;
 			children = (
 				F0000000000000000000000A /* Localizable.xcstrings */,
+				F0000000000000000000000B /* Settings.xcstrings */,
+				F0000000000000000000000E /* Plugins.xcstrings */,
+				F0000000000000000000000F /* Toolbox.xcstrings */,
+				F00000000000000000000010 /* Gallery.xcstrings */,
 				F00000000000000000000020 /* Assets.xcassets */,
 				F09000000000000000000010 /* Info.plist */,
 			);
@@ -379,6 +391,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				B0000000000000000000000A /* Localizable.xcstrings in Resources */,
+				B0000000000000000000000B /* Settings.xcstrings in Resources */,
+				B0000000000000000000000C /* Plugins.xcstrings in Resources */,
+				B0000000000000000000000D /* Toolbox.xcstrings in Resources */,
+				B0000000000000000000000E /* Gallery.xcstrings in Resources */,
 				B0000000000000000000002D /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
