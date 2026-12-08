@@ -53,13 +53,21 @@ ISOLATED_TEST_GROUPS = {
     "mp4": (
         "WeavePivotTests/TaskCaptureDeskTests/testQuickRecorderFinishingWhilePausedRetainsTheStaticTail",
         "WeavePivotTests/TaskCaptureDeskTests/testQuickRecorderPipelineResumeForcedFrameHostClockAnchorAndAudioValidation",
+        "WeavePivotTests/TaskCaptureDeskTests/testQuickRecorderStaticMP4PauseResumeClearsDynamicOverlaysAndPreservesDuration",
     ),
     "gif": (
         "WeavePivotTests/TaskCaptureDeskTests/testQuickRecorderGIFFrameLimitCannotRetainAnOverlay",
         "WeavePivotTests/TaskCaptureDeskTests/testTrimmedRecordingUsesBothHistoriesAndCopiesOriginalGIFBytes",
     ),
+    "gif-timing": (
+        "WeavePivotTests/TaskCaptureDeskTests/testQuickRecorderPreservesSourceFrameTimingDespiteCallbackDelay",
+    ),
     "gif-resume": (
         "WeavePivotTests/TaskCaptureDeskTests/testQuickRecorderLatePreResumeFrameCannotReplaceOverlayBackground",
+    ),
+    "gif-overlay": (
+        "WeavePivotTests/TaskCaptureDeskTests/testQuickRecorderCancelStopsPendingOverlayRefresh",
+        "WeavePivotTests/TaskCaptureDeskTests/testQuickRecorderStaticGIFRefreshesAndClearsInputOverlays",
     ),
     "transcode": (
         "WeavePivotTests/ToolboxPhase23Tests/testMediaTranscodeSynthesizedVideoToMP4GIFAndM4AAudio",
