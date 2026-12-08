@@ -243,10 +243,8 @@ def package_release(
             file=sys.stderr,
             flush=True,
         )
-        build_actions = ["build"]
     else:
         clean_derived_data(dd)
-        build_actions = ["clean", "build"]
 
     dd.mkdir(parents=True, exist_ok=True)
     build_log_path = dd / "package-release-build.log"
@@ -263,7 +261,8 @@ def package_release(
         "ARCHS=arm64 x86_64",
         "ONLY_ACTIVE_ARCH=NO",
         "CODE_SIGNING_ALLOWED=YES",
-        *build_actions,
+        "COMPILER_INDEX_STORE_ENABLE=NO",
+        "build",
     ]
     code, build_log = run_streaming(cmd, cwd=ROOT, log_path=build_log_path)
     if code != 0:

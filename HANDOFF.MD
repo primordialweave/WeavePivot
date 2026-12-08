@@ -38,10 +38,24 @@
   - 将大单测类拆分为同目录 `extension <XCTestCase>` 时，跨文件共享的嵌套 helper / mock 类型须由 `private` 提升为模块 `internal`（注意含 `private final class` 形态），且不要把 `GeneralSettingsView.swift` 等拆分后的源文件路径写死为旧文件名。
 - **静态门禁工具性能**：`scripts/check-jade-ui-standard.py` 提供 `@functools.lru_cache` 单趟正则词法分析 `lex_swift_dual(source)`，被 `scripts/check-engineering-standards.py` 复用；新增 Swift 扫描规则时务必复用 `lex_swift_dual`，不要新增逐字符循环。
 - **Swift 6.3（CI `macos-26` / Xcode 26.6）vs Swift 6.4（本机 Xcode 27.2）并发隔离与类型推导差异**：本机 Swift 6.4 对 `@MainActor` 视图方法内传入 `Task` 与 `@escaping @MainActor () -> Void` 的泛型参数（如 `WritableKeyPath<UserSettings, Value>` 与 `Value`）推断更宽松，且类型检查超时预算更宽；但 GitHub Actions `macos-26`（Xcode 26.6 / Swift 6.3.3）会对未标注 `Sendable` 的泛型/KeyPath 报错，并对单表达式 `(range).map { ... }` 嵌套构造器/算术报 `unable to type-check this expression in reasonable time`。跨 `Task`/逃逸回调的泛型与 KeyPath 必须显式标 `Sendable`，长 `.map` 构造应拆分子表达式并标注闭包签名（可用 `OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -warn-long-expression-type-checking=150'` 提前自查）。
+- **CI/验证构建性能与缓存踩坑**：
+  - `xcodebuild test` 即使对非托管 `WeavePivotTests`（`TEST_HOST = ""`）也会向 `WeavePivot.app` 与 `WeaveJSCWorker` 注入 `testmanagerd` 临时权限；`scripts/verify-app.py` 必须**先**在纯 `xcodebuild build` 后完成 `codesign` / `verify_debug_bundle` / `--smoke` 验收，**再**复用同一 `AppDerivedData` 跑默认计划 XCTest（避免将 14 个 SwiftPM 模块从零编译两遍；下次 `--incremental` `xcodebuild build` 会自动将产物重新签回干净非测试权限）。
+  - 不要在无头 `actions/cache` 的一次性云端 VM 上开启 `COMPILATION_CACHE_ENABLE_CACHING=YES`：实测会在 `AppDerivedData/CompilationCache.noindex` 额外写入 `~846 MiB` 冗余 CAS 副本，使 DerivedData 从 `~1.1 GiB` 膨胀到 `~2.0 GiB`；改用 `COMPILER_INDEX_STORE_ENABLE=NO`（省掉 64 MiB 索引 I/O）并直接缓存 `DerivedData/Build` + `ModuleCache.noindex` + `SDKExplicitPrecompiledModules`，且缓存 Key 必须包含 `xcodebuild -version` + `swift --version` 摘要以防 Runner 工具链升级导致 `.swiftmodule` 不兼容。
 
 ---
 
 ## 二、最新工程基线与近期交接记录
+
+### 2026-12-08 · P0 CI/Release 构建速度纯软件优化（6 遍串行冷编 → 并行 + 去重 + 缓存 + 路径分流）
+
+- **诊断基线**：`WeavePivot CI` 成功运行 `48029944461`（`macos-26` 3 vCPU）耗时 **33m 49s（2,029s）**，根因是单次运行把 14 个 SwiftPM 模块从头串行编译了 6 遍（SwiftPM Debug 135s + Release 275s + `AppDerivedData` 236s + 独立 `TestDerivedData` 重编 ~250s + Universal `arm64+x86_64` Release 672s），且 `codex/**` PR 双重触发。
+- **改动清单**：
+  1. [scripts/verify-app.py](scripts/verify-app.py)：调整为 `build` → 纯净签名/权限/`--smoke`/`--negative-control` → 默认计划复用 `AppDerivedData` 仅编译 `WeavePivotTests` 与运行 XCTest（`coverage`/`tsan` 仍保持独立 `TestDerivedData`），新增 `--derived-data`，启用 `COMPILER_INDEX_STORE_ENABLE=NO`，移除 `clean_derived_data` 后多余的 `xcodebuild clean`。
+  2. [scripts/wp.py](scripts/wp.py) & [scripts/wp_lib/packaging.py](scripts/wp_lib/packaging.py)：`wp.py verify` 新增 `--skip-stage1` 与 `--debug-only`，并将 clean Release SwiftPM 隔离至 `spm-scratch-release` 以保持 `spm-scratch` 为精简 Debug 缓存；`packaging.py` 启用 `COMPILER_INDEX_STORE_ENABLE=NO` 并去除冗余 `clean` 动作。
+  3. [.github/workflows/ci.yml](.github/workflows/ci.yml)：取消 `push.branches: ["codex/**"]` 双重触发；在 Ubuntu 阶段新增纯 `git diff` 路径分流（纯文档/元数据变更跳过 macOS Job，约 13s 完成）；将 macOS 拆分为并行 Job（`swiftpm-dag-and-core-tests` || `xcode-build-test-smoke` || `universal-release-gate`）；PR 走官方 `actions/cache@v4`（含工具链版本哈希 Key）增量构建并跳过 11.2m Universal Release，`main` 合并与手动触发维持全量 clean 0-warning 终审。
+  4. [.github/workflows/release.yml](.github/workflows/release.yml)：将 `verify-swiftpm`、`verify-xcode`、`package-release` 拆为 3 个并行 `macos-26` Job，全部绿灯后由轻量 `publish-release`（`ubuntu-latest`）下载产物并发布 Release（保持 100% clean 发版门禁）。
+- **本机验证（Mac16,8 Apple M4 Pro · macOS `27.2.1` · Xcode `27.2` · Swift `6.4.2`）**：YAML 语法通过、40 条工程规范与自测 0 违规、`wp.py --self-test` 11/11、`wp.py size-audit --strict` 0 错误、`wp.py verify --quick --skip-stage1` 47/47（增量构建 5.96s）、clean 统一 `verify-app.py --isolate-media-tests --smoke-trials 1` 通过（0 Swift 警告、`-swift-version 6`、74/74 Smoke、596/596 XCTest，耗时 207.3s），随后 `--incremental --skip-tests` 验证权限自动恢复干净并通过 Smoke（24.1s，增量构建约 2s）。云端 `macos-26` 实际耗时待推送 PR/分支后实测确认。
+- **回滚**：未提交可用 `git checkout -- .github/workflows/ci.yml .github/workflows/release.yml scripts/verify-app.py scripts/wp.py scripts/wp_lib/packaging.py HANDOFF.MD`；提交后用 `git revert`。
 
 ### 2026-12-08 · GitHub CI 的 GIF 恢复与工具箱转码超时
 

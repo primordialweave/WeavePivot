@@ -3,10 +3,11 @@
 
 Checks enforced:
   1. ADR-007 project build settings (Debug & Release, all 3 targets: macOS 26.0, Swift 6, exact Bundle IDs).
-  2. Isolated Debug app build (AppDerivedData), 0 Swift compiler warnings, Mach-O minos 26.0, Info.plist Bundle ID.
-  3. Isolated non-hosted XCTest suite (TestDerivedData), 0 Swift compiler warnings, 0 failed/skipped tests.
-  4. Strict codesign & entitlement verification for WeavePivot.app and sandboxed WeaveJSCWorker.
-  5. N independent launches (default 3) of `WeavePivot --smoke` + idle CPU/RSS sampling + `--negative-control` exit-1 proof.
+  2. Debug app build, 0 Swift compiler warnings, Mach-O minos 26.0, Info.plist Bundle ID.
+  3. Strict codesign & entitlement verification for WeavePivot.app and sandboxed WeaveJSCWorker (BEFORE test build).
+  4. N independent launches (default 3) of `WeavePivot --smoke` + idle CPU/RSS sampling + `--negative-control` exit-1 proof.
+  5. Non-hosted XCTest suite (reuses AppDerivedData for default plan so all 14 SwiftPM modules compile only once;
+     uses isolated TestDerivedData for coverage/tsan plans), 0 Swift compiler warnings, 0 failed/skipped tests.
   6. Privacy-sanitized evidence bundle saved under --evidence-dir.
 """
 from pathlib import Path
@@ -89,6 +90,12 @@ SOURCES = [
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence-dir", type=Path, default=ROOT / ".build/verify-app/evidence")
+    parser.add_argument(
+        "--derived-data",
+        type=Path,
+        default=None,
+        help="Optional DerivedData path for Debug build & default-plan tests (default: .build/verify-app/AppDerivedData).",
+    )
     parser.add_argument("--smoke-trials", type=int, default=3, help="Number of independent --smoke launches (default: 3).")
     parser.add_argument(
         "--test-plan",
@@ -147,8 +154,9 @@ def main() -> None:
     args = parse_args()
     evidence = args.evidence_dir.resolve()
     evidence.mkdir(parents=True, exist_ok=True)
-    derived = ROOT / ".build/verify-app/AppDerivedData"
-    test_derived = ROOT / ".build/verify-app/TestDerivedData"
+    derived = (args.derived_data or (ROOT / ".build/verify-app/AppDerivedData")).resolve()
+    use_shared_test_derived = args.test_plan == "default"
+    test_derived = derived if use_shared_test_derived else (ROOT / ".build/verify-app/TestDerivedData").resolve()
     result_bundle = ROOT / ".build/verify-app" / ("Tests-" + uuid.uuid4().hex + ".xcresult")
 
     def run(name: str, argv: list[str]) -> str:
@@ -177,7 +185,11 @@ def main() -> None:
         "swift": capture(["swift", "--version"]),
         "baseSHA": capture(["git", "rev-parse", "HEAD"]),
         "uncommittedSourceChanges": bool(capture(["git", "status", "--porcelain", "--", *SOURCES])),
-        "configuration": "Debug local verification (AppDerivedData & TestDerivedData isolated)",
+        "configuration": (
+            "Debug local verification (app verified before test build; default test plan reuses AppDerivedData)"
+            if use_shared_test_derived
+            else "Debug local verification (AppDerivedData & TestDerivedData isolated)"
+        ),
         "buildMode": (
             "incremental (full Swift warning & -swift-version audit skipped for unchanged files)"
             if args.incremental
@@ -252,23 +264,22 @@ def main() -> None:
         f"platform=macOS,arch={HOST_ARCH}",
         "-derivedDataPath",
         str(derived),
+        "COMPILER_INDEX_STORE_ENABLE=NO",
     ]
     try:
         if args.incremental:
             print(
-                "Note: --incremental enabled; reusing AppDerivedData/TestDerivedData caches "
+                "Note: --incremental enabled; reusing DerivedData caches "
                 "(full Swift compiler warning & -swift-version audit skipped for unchanged files).",
                 flush=True,
             )
-            build_actions = ["build"]
         else:
             clean_derived_data(derived)
             print(
-                "Clean build enabled: cleared .build/verify-app/AppDerivedData for full Swift warning & language-mode audit.",
+                "Clean build enabled: cleared AppDerivedData for full Swift warning & language-mode audit.",
                 flush=True,
             )
-            build_actions = ["clean", "build"]
-        build_log = run("build.log", common + build_actions)
+        build_log = run("build.log", common + ["build"])
         baseline["swiftWarningsInBuildLog"] = check_warnings("build.log", build_log)
         baseline["swiftVersionFlagsInBuildLog"] = extract_swift_version_flags(build_log)
 
@@ -306,6 +317,72 @@ def main() -> None:
             )
             sys.exit(1)
 
+        # Verify pure Debug app signature, entitlements, and --smoke BEFORE xcodebuild test
+        # runs (xcodebuild test re-signs products with testmanagerd temporary exceptions).
+        app = derived / "Build/Products/Debug/WeavePivot.app"
+        binary = app / "Contents/MacOS/WeavePivot"
+        worker_binary = app / "Contents/MacOS/WeaveJSCWorker"
+
+        run("signature.log", ["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)])
+        run("entitlements.log", ["codesign", "-d", "--entitlements", "-", "--xml", str(app)])
+        run("worker-signature.log", ["codesign", "--verify", "--strict", "--verbose=2", str(worker_binary)])
+        run("worker-entitlements.log", ["codesign", "-d", "--entitlements", "-", "--xml", str(worker_binary)])
+        try:
+            entitlements, worker_entitlements = verify_debug_bundle(app)
+        except VerificationError as exc:
+            print(str(exc), flush=True)
+            sys.exit(1)
+        (evidence / "entitlements-summary.json").write_text(json.dumps(entitlements, indent=2) + "\n", encoding="utf-8")
+        (evidence / "worker-entitlements-summary.json").write_text(json.dumps(worker_entitlements, indent=2) + "\n", encoding="utf-8")
+
+        samples: list[dict] = []
+        trials: list[dict] = []
+        for trial in range(1, args.smoke_trials + 1):
+            output = run(f"native-run-{trial}.jsonl", [str(binary), "--smoke"])
+            records = parse_json_records(output)
+            results = [r for r in records if {"total", "passed", "failed", "skipped"} <= r.keys()]
+            if [r["bundleIdentifier"] for r in records if "bundleIdentifier" in r] != [BUNDLE_IDENTIFIERS["WeavePivot"]]:
+                print("Running app reported an unexpected bundle identifier.", flush=True)
+                sys.exit(1)
+            if len(results) != 1 or not results[0]["total"] or results[0]["passed"] != results[0]["total"] or results[0]["failed"] or results[0]["skipped"]:
+                print("Native result rejected: " + json.dumps(results), flush=True)
+                sys.exit(1)
+            trials.extend(results)
+            samples.extend(r for r in records if "idleSample" in r)
+            print(f"Native trial {trial}: " + json.dumps(results[0]), flush=True)
+
+        negative = subprocess.run([str(binary), "--negative-control"], cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        (evidence / "negative-control.jsonl").write_text(sanitize_text(negative.stdout), encoding="utf-8")
+        negative_records = [r for r in parse_json_records(negative.stdout) if {"total", "passed", "failed", "skipped"} <= r.keys()]
+        if negative.returncode != 1 or len(negative_records) != 1 or negative_records[0].get("failed") != 1:
+            print("Expected failure-control exit1 was not preserved.", flush=True)
+            sys.exit(1)
+
+        expected_samples = 3 * args.smoke_trials
+        if len(samples) != expected_samples:
+            print(f"Missing {expected_samples} actual idle samples (got {len(samples)}).", flush=True)
+            sys.exit(1)
+
+        def stats(key: str) -> dict[str, object]:
+            values = [s[key] for s in samples if key in s]
+            return {"sampleCount": len(values), "min": min(values), "median": statistics.median(values), "max": max(values)} if values else {"sampleCount": 0}
+
+        (evidence / "resource-summary.json").write_text(
+            json.dumps(
+                {
+                    "trials": trials,
+                    "independentLaunches": args.smoke_trials,
+                    "intervalSeconds": stats("seconds"),
+                    "processCPUPercent": stats("processCPUPercent"),
+                    "residentBytes": stats("residentBytes"),
+                    "budget": "Debug baseline sampling; refer to TC-PERF-01 for release acceptance",
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
         if not args.skip_tests:
             test_plan_name = TEST_PLANS[args.test_plan]
             test_command = common.copy()
@@ -315,15 +392,18 @@ def main() -> None:
                 "-test-timeouts-enabled", "YES",
                 "-maximum-test-execution-time-allowance", "120",
             ])
-            if args.incremental:
-                test_actions = ["test"]
-            else:
+            if not args.incremental and not use_shared_test_derived:
                 clean_derived_data(test_derived)
                 print(
-                    f"Clean test enabled ({test_plan_name}): cleared .build/verify-app/TestDerivedData for full test-target Swift warning audit.",
+                    f"Clean test enabled ({test_plan_name}): cleared TestDerivedData for isolated instrumented test build.",
                     flush=True,
                 )
-                test_actions = ["clean", "test"]
+            elif not args.incremental and use_shared_test_derived:
+                print(
+                    f"Unified test build ({test_plan_name}): reusing freshly built AppDerivedData 14-module objects; compiling WeavePivotTests cleanly.",
+                    flush=True,
+                )
+            test_actions = ["test"]
             groups = ISOLATED_TEST_GROUPS if args.isolate_media_tests else {}
             isolated_tests = [test for tests in groups.values() for test in tests]
             run_isolated = bool(groups)
@@ -411,73 +491,11 @@ def main() -> None:
         else:
             print("tests.log: skipped (--skip-tests)", flush=True)
 
-        app = derived / "Build/Products/Debug/WeavePivot.app"
-        binary = app / "Contents/MacOS/WeavePivot"
-        worker_binary = app / "Contents/MacOS/WeaveJSCWorker"
-
-        run("signature.log", ["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)])
-        run("entitlements.log", ["codesign", "-d", "--entitlements", "-", "--xml", str(app)])
-        run("worker-signature.log", ["codesign", "--verify", "--strict", "--verbose=2", str(worker_binary)])
-        run("worker-entitlements.log", ["codesign", "-d", "--entitlements", "-", "--xml", str(worker_binary)])
-        try:
-            entitlements, worker_entitlements = verify_debug_bundle(app)
-        except VerificationError as exc:
-            print(str(exc), flush=True)
-            sys.exit(1)
-        (evidence / "entitlements-summary.json").write_text(json.dumps(entitlements, indent=2) + "\n", encoding="utf-8")
-        (evidence / "worker-entitlements-summary.json").write_text(json.dumps(worker_entitlements, indent=2) + "\n", encoding="utf-8")
-
-        samples: list[dict] = []
-        trials: list[dict] = []
-        for trial in range(1, args.smoke_trials + 1):
-            output = run(f"native-run-{trial}.jsonl", [str(binary), "--smoke"])
-            records = parse_json_records(output)
-            results = [r for r in records if {"total", "passed", "failed", "skipped"} <= r.keys()]
-            if [r["bundleIdentifier"] for r in records if "bundleIdentifier" in r] != [BUNDLE_IDENTIFIERS["WeavePivot"]]:
-                print("Running app reported an unexpected bundle identifier.", flush=True)
-                sys.exit(1)
-            if len(results) != 1 or not results[0]["total"] or results[0]["passed"] != results[0]["total"] or results[0]["failed"] or results[0]["skipped"]:
-                print("Native result rejected: " + json.dumps(results), flush=True)
-                sys.exit(1)
-            trials.extend(results)
-            samples.extend(r for r in records if "idleSample" in r)
-            print(f"Native trial {trial}: " + json.dumps(results[0]), flush=True)
-
-        negative = subprocess.run([str(binary), "--negative-control"], cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        (evidence / "negative-control.jsonl").write_text(sanitize_text(negative.stdout), encoding="utf-8")
-        negative_records = [r for r in parse_json_records(negative.stdout) if {"total", "passed", "failed", "skipped"} <= r.keys()]
-        if negative.returncode != 1 or len(negative_records) != 1 or negative_records[0].get("failed") != 1:
-            print("Expected failure-control exit1 was not preserved.", flush=True)
-            sys.exit(1)
-
-        expected_samples = 3 * args.smoke_trials
-        if len(samples) != expected_samples:
-            print(f"Missing {expected_samples} actual idle samples (got {len(samples)}).", flush=True)
-            sys.exit(1)
-
-        def stats(key: str) -> dict[str, object]:
-            values = [s[key] for s in samples if key in s]
-            return {"sampleCount": len(values), "min": min(values), "median": statistics.median(values), "max": max(values)} if values else {"sampleCount": 0}
-
-        (evidence / "resource-summary.json").write_text(
-            json.dumps(
-                {
-                    "trials": trials,
-                    "independentLaunches": args.smoke_trials,
-                    "intervalSeconds": stats("seconds"),
-                    "processCPUPercent": stats("processCPUPercent"),
-                    "residentBytes": stats("residentBytes"),
-                    "budget": "Debug baseline sampling; refer to TC-PERF-01 for release acceptance",
-                },
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
         print("Expected negative control exit1. Xcode/native verification passed and evidence saved.", flush=True)
     finally:
         unregister_app_if_present(derived)
-        unregister_app_if_present(test_derived)
+        if test_derived != derived:
+            unregister_app_if_present(test_derived)
 
 
 if __name__ == "__main__":
