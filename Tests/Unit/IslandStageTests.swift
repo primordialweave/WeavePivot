@@ -1097,7 +1097,7 @@ final class IslandStageTests: XCTestCase {
     }
 
     @MainActor
-    func testWeaveWeftMistClosesVisibleZoomAndCancelsPendingPreview() async throws {
+    func testWeaveWeftMistClosesVisibleZoomAndCancelsPendingPreview() throws {
         let asset = WeaveAsset(
             kind: .text,
             scopes: [.clipboardHistory],
@@ -1115,18 +1115,18 @@ final class IslandStageTests: XCTestCase {
         defer { host.shutDown() }
 
         host.setCardHovering(asset, hovering: true)
+        let pendingPreview = try XCTUnwrap(host.hoverZoomTimer)
         host.setMistEnabled(true)
+        XCTAssertFalse(pendingPreview.isValid)
         host.setMistEnabled(false)
-        try await Task.sleep(for: .milliseconds(450))
-        XCTAssertFalse(NSApp.windows.contains {
-            String(describing: type(of: $0)) == "WeaveWeftZoomPanel" && $0.isVisible
-        })
+        pendingPreview.fire()
+        XCTAssertNil(host.zoomPanel)
 
         host.setCardHovering(asset, hovering: true)
-        try await Task.sleep(for: .milliseconds(450))
-        let zoom = try XCTUnwrap(NSApp.windows.first {
-            String(describing: type(of: $0)) == "WeaveWeftZoomPanel" && $0.isVisible
-        })
+        let preview = try XCTUnwrap(host.hoverZoomTimer)
+        preview.fire()
+        let zoom = try XCTUnwrap(host.zoomPanel)
+        XCTAssertTrue(zoom.isVisible)
         host.setMistEnabled(true)
         XCTAssertFalse(zoom.isVisible)
         XCTAssertNil(zoom.contentView)

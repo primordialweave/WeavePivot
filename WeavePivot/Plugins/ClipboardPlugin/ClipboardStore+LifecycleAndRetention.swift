@@ -775,6 +775,8 @@ extension ClipboardStore {
             }
 
             let oldRepo = repository
+            // The bootstrap owns migration and closure of its shared Desk repository.
+            let ownsOldRepository = oldRepo !== stableDeskRepository && oldRepo !== newRepo
             storageModeEpoch &+= 1
             for harvest in passiveHarvests.values { harvest.cancel() }
             invalidateScreenshotCapture()
@@ -797,7 +799,7 @@ extension ClipboardStore {
                     stagingDirectory: dragStagingDirectory
                 )
             }
-            if oldRepo !== stableDeskRepository && oldRepo !== newRepo {
+            if ownsOldRepository {
                 await oldRepo.close()
             }
             guard !Task.isCancelled, storageSwitchGeneration == generation else { return }
