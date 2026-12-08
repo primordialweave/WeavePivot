@@ -604,14 +604,15 @@ extension TaskCaptureDeskTests {
 
     func testQuickRecorderStaticMP4PauseResumeClearsDynamicOverlaysAndPreservesDuration() async throws {
         let started = ProcessInfo.processInfo.systemUptime
-        let counter = OSAllocatedUnfairLock(initialState: 0)
+        let sourceStarted = 1_000.0
         let pipeline = CaptureQuickRecorderPipeline(
             options: CaptureRecordingOptions(format: .mp4, fps: 20, capturesSystemAudio: true, showsClickRipples: false, showsKeystrokes: false),
-            width: 320, height: 240, startUptime: started
-        ) { count in counter.withLock { $0 = count } }
+            width: 320, height: 240, startUptime: started,
+            nowUptime: started, hostClockTime: CMTime(seconds: sourceStarted, preferredTimescale: 60_000)
+        ) { _ in }
         defer { pipeline.abortSync() }
         try pipeline.prepareMP4WriterIfNeeded()
-        pipeline.enqueueSampleBuffer(try makeStaticRecordingSample(at: 1_000), type: .screen, effectiveTime: 0)
+        pipeline.enqueueSampleBuffer(try makeStaticRecordingSample(at: sourceStarted), type: .screen, effectiveTime: 0)
         try await Task.sleep(for: .milliseconds(120))
         let pauseStarted = ProcessInfo.processInfo.systemUptime
         pipeline.setPaused(true)
@@ -619,7 +620,7 @@ extension TaskCaptureDeskTests {
         let resumeTime = ProcessInfo.processInfo.systemUptime
         pipeline.setPaused(false)
         pipeline.enqueueSampleBuffer(
-            try makeRecordingAudioSample(at: 1_000 + resumeTime - started + 0.01),
+            try makeRecordingAudioSample(at: sourceStarted + resumeTime - started + 0.01),
             type: .audio, effectiveTime: resumeTime - started + 0.01
         )
         // Simulates enabling the existing input monitor after recording has begun.
@@ -628,16 +629,15 @@ extension TaskCaptureDeskTests {
         pipeline.setLatestKeystroke(nil)
         pipeline.appendRipple(CaptureRecordingClickRipple(normalizedPoint: CGPoint(x: 0.5, y: 0.5), timestamp: ProcessInfo.processInfo.systemUptime - started))
         try await Task.sleep(for: .milliseconds(120))
+        let pausedDuration = resumeTime - pauseStarted
+        let clearTime = ProcessInfo.processInfo.systemUptime - started - pausedDuration
         pipeline.clearRipples()
-        try await Task.sleep(for: .milliseconds(180))
-        let afterClear = counter.withLock { $0 }
-        try await Task.sleep(for: .milliseconds(220))
-        XCTAssertEqual(counter.withLock { $0 }, afterClear, "Disabling both overlays must stop supplemental encoding")
+        try await Task.sleep(for: .milliseconds(400))
         let end = ProcessInfo.processInfo.systemUptime
         pipeline.endCapture(at: end - started)
         // A late SCK callback during stopCapture must not extend the frozen endpoint.
         pipeline.enqueueSampleBuffer(try makeStaticRecordingSample(at: 1_100), type: .screen, effectiveTime: end - started + 1)
-        let activeDuration = end - started - (resumeTime - pauseStarted)
+        let activeDuration = end - started - pausedDuration
         let finished = await pipeline.finish(totalElapsed: activeDuration)
         let result = try XCTUnwrap(finished)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("weavepivot-recorder-test-\(UUID().uuidString)")
@@ -657,6 +657,7 @@ extension TaskCaptureDeskTests {
         let context = CIContext()
         var images: [CGImage] = []
         var shortcutImages: [CGImage] = []
+        var framesAfterClear: [CGImage] = []
         var lastPTS: CMTime?
         while let sample = output.copyNextSampleBuffer() {
             let pts = CMSampleBufferGetPresentationTimeStamp(sample)
@@ -669,12 +670,19 @@ extension TaskCaptureDeskTests {
             if pts.seconds < pauseStarted - started + 0.25 {
                 shortcutImages.append(decoded)
             }
+            // Exclude the frame that finish() deliberately appends at the endpoint.
+            if pts.seconds >= clearTime && pts.seconds < activeDuration - 0.025 {
+                framesAfterClear.append(decoded)
+            }
         }
         XCTAssertEqual(reader.status, .completed)
         let base = try XCTUnwrap(images.first)
         let last = try XCTUnwrap(images.last)
         let maximumDifference = try shortcutImages.map { try recordingChangedPixelCount($0, comparedTo: base) }.max() ?? 0
         XCTAssertGreaterThan(maximumDifference, 100, "A new shortcut after a static pause must appear in the encoded MP4")
+        XCTAssertEqual(framesAfterClear.count, 1, "Clearing the ripple should append one clean frame and stop supplemental encoding")
+        let cleared = try XCTUnwrap(framesAfterClear.first)
+        XCTAssertLessThan(try recordingChangedPixelCount(cleared, comparedTo: base), 20)
         XCTAssertLessThan(try recordingChangedPixelCount(last, comparedTo: base), 20)
         XCTAssertEqual(result.durationSeconds, activeDuration, accuracy: 0.12)
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
