@@ -115,6 +115,7 @@ jobs:
               --evidence-dir .build/ci/verify-app-evidence
           else
             python3 scripts/verify-app.py \
+              --isolate-capture-tests \
               --smoke-trials 1 \
               --evidence-dir .build/ci/verify-app-evidence
           fi
