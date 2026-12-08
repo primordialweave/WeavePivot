@@ -113,8 +113,7 @@ actor JSCWorkerProcessClient {
     private let hostCallHandler: HostCallHandler?
     private var process: Process?
     private var inputHandle: FileHandle?
-    private var outputHandle: FileHandle?
-    private var stderrHandle: FileHandle?
+    private var workerID: UUID?
     private var pending: [String: PendingRequest] = [:]
     private var outputBuffer = Data()
     private var stderrRingBuffer = Data()
@@ -139,8 +138,6 @@ actor JSCWorkerProcessClient {
             }
         }
         Self.closeHandle(inputHandle, operation: "worker.deinitCloseStdin")
-        Self.closeHandle(outputHandle, operation: "worker.deinitCloseStdout")
-        Self.closeHandle(stderrHandle, operation: "worker.deinitCloseStderr")
     }
 
     private static func closeHandle(_ handle: FileHandle?, operation: String) {
@@ -155,6 +152,7 @@ actor JSCWorkerProcessClient {
     }
 
     func request(command: String, payload: Data, timeoutSeconds: TimeInterval) async throws -> String? {
+        try Task.checkCancellation()
         let requestID = UUID().uuidString
         var message = try JSONSerialization.jsonObject(with: payload) as? [String: Any] ?? [:]
         message["id"] = requestID
@@ -196,7 +194,7 @@ actor JSCWorkerProcessClient {
                 }
             }
         } onCancel: {
-            Task { await self.cancelWorker() }
+            Task { await self.cancelRequest(requestID) }
         }
     }
 
@@ -241,38 +239,61 @@ actor JSCWorkerProcessClient {
         Self.closeHandle(stderrPipe.fileHandleForWriting, operation: "worker.parentCloseStderrWrite")
 
         process = worker
+        let workerID = UUID()
+        self.workerID = workerID
         inputHandle = inputPipe.fileHandleForWriting
-        outputHandle = outputPipe.fileHandleForReading
-        stderrHandle = stderrPipe.fileHandleForReading
 
-        let stdoutReader = WorkerOutputReader(handle: outputPipe.fileHandleForReading)
-        Task.detached { [weak self] in
-            while true {
-                let data = stdoutReader.handle.availableData
-                guard !data.isEmpty else { break }
-                await self?.receiveOutput(data)
+        let stdout = Self.readOutput(outputPipe.fileHandleForReading, name: "stdout")
+        Task { [weak self] in
+            for await data in stdout {
+                await self?.receiveOutput(data, workerID: workerID)
             }
-            await self?.workerClosedOutput()
+            await self?.workerClosedOutput(workerID: workerID)
         }
 
-        let stderrReader = WorkerOutputReader(handle: stderrPipe.fileHandleForReading)
-        Task.detached { [weak self] in
-            while true {
-                let data = stderrReader.handle.availableData
-                guard !data.isEmpty else { break }
-                await self?.receiveStderr(data)
+        let stderr = Self.readOutput(stderrPipe.fileHandleForReading, name: "stderr")
+        Task { [weak self] in
+            for await data in stderr {
+                await self?.receiveStderr(data, workerID: workerID)
             }
         }
     }
 
-    private func receiveStderr(_ data: Data) {
+    /// A blocking pipe read must not occupy Swift's cooperative executor. Each dispatch
+    /// reader exclusively owns its descriptor through EOF, including during termination.
+    private static func readOutput(_ handle: FileHandle, name: String) -> AsyncStream<Data> {
+        AsyncStream(bufferingPolicy: .bufferingOldest(1024)) { continuation in
+            DispatchQueue(label: "com.weavepivot.jsc.\(name)", qos: .utility).async {
+                defer {
+                    closeHandle(handle, operation: "worker.readerClose")
+                    continuation.finish()
+                }
+                var bytes = [UInt8](repeating: 0, count: 16 * 1024)
+                while true {
+                    let count = Darwin.read(handle.fileDescriptor, &bytes, bytes.count)
+                    if count < 0, errno == EINTR { continue }
+                    guard count > 0 else { return }
+                    // Bound queued chunks as well as the actor's partial-line buffer.
+                    switch continuation.yield(Data(bytes.prefix(count))) {
+                    case .enqueued: break
+                    case .dropped, .terminated: return
+                    @unknown default: return
+                    }
+                }
+            }
+        }
+    }
+
+    private func receiveStderr(_ data: Data, workerID: UUID) {
+        guard self.workerID == workerID else { return }
         stderrRingBuffer.append(data)
         if stderrRingBuffer.count > Self.maxStderrRingBytes {
             stderrRingBuffer.removeFirst(stderrRingBuffer.count - Self.maxStderrRingBytes)
         }
     }
 
-    private func receiveOutput(_ data: Data) {
+    private func receiveOutput(_ data: Data, workerID: UUID) {
+        guard self.workerID == workerID else { return }
         if outputBuffer.count + data.count > Self.maxOutputBufferBytes {
             terminateWorker(error: JSCWorkerProcessError.workerError("Worker output exceeded 16 MB safety limit."))
             return
@@ -306,7 +327,7 @@ actor JSCWorkerProcessClient {
                     } else {
                         reply = .failure(JSCWorkerProcessError.workerError("Host call '\(hostCall)' is unavailable."))
                     }
-                    await self?.finishHostCall(callID: callID, result: reply)
+                    await self?.finishHostCall(callID: callID, result: reply, workerID: workerID)
                 }
                 continue
             }
@@ -327,7 +348,8 @@ actor JSCWorkerProcessClient {
         }
     }
 
-    private func finishHostCall(callID: String, result: Result<String?, any Error>) {
+    private func finishHostCall(callID: String, result: Result<String?, any Error>, workerID: UUID) {
+        guard self.workerID == workerID else { return }
         activeHostCalls = max(0, activeHostCalls - 1)
         sendHostReply(callID: callID, result: result)
     }
@@ -354,8 +376,8 @@ actor JSCWorkerProcessClient {
         }
     }
 
-    private func workerClosedOutput() {
-        guard process != nil else { return }
+    private func workerClosedOutput(workerID: UUID) {
+        guard self.workerID == workerID else { return }
         terminateWorker(error: JSCWorkerProcessError.workerExited)
     }
 
@@ -364,7 +386,8 @@ actor JSCWorkerProcessClient {
         terminateWorker(error: JSCWorkerRequestTimeoutError(seconds: timeoutSeconds))
     }
 
-    private func cancelWorker() {
+    private func cancelRequest(_ id: String) {
+        guard pending[id] != nil else { return }
         terminateWorker(error: CancellationError())
     }
 
@@ -384,12 +407,9 @@ actor JSCWorkerProcessClient {
             }
         }
         Self.closeHandle(inputHandle, operation: "worker.terminateCloseStdin")
-        Self.closeHandle(outputHandle, operation: "worker.terminateCloseStdout")
-        Self.closeHandle(stderrHandle, operation: "worker.terminateCloseStderr")
         process = nil
+        workerID = nil
         inputHandle = nil
-        outputHandle = nil
-        stderrHandle = nil
         activeHostCalls = 0
         outputBuffer.removeAll(keepingCapacity: false)
     }
@@ -421,9 +441,4 @@ actor JSCWorkerProcessClient {
         }
         return nil
     }
-}
-
-private final class WorkerOutputReader: @unchecked Sendable {
-    let handle: FileHandle
-    init(handle: FileHandle) { self.handle = handle }
 }

@@ -400,12 +400,20 @@ enum ShellSmokeHarness {
             }
             host.toggleFromUserAction()
             host.queryText = "alpha-smoke"
-            let immediateHitPreserved = host.searchHits.first?.id == instantClipID
-            try? await Task.sleep(for: .milliseconds(220))
+            let immediateHitPreserved = host.searchHits.map(\.id) == [instantClipID]
+            // The retained search task owns the debounce and publishes its results before it completes.
+            await host.retainedSearchTask?.value
             let retainedHitsMerged = host.searchHits.prefix(2).map(\.id) == [instantClipID, archivedClipID]
             host.queryText = ""
             host.onSearchRetainedAssets = previousRetainedSearch
             host.collapseForExternalStage()
+            if !immediateHitPreserved || !retainedHitsMerged {
+                emit([
+                    "diagnostic": "island-search-keeps-instant-hits-during-debounce",
+                    "immediateHitPreserved": immediateHitPreserved,
+                    "retainedHitsMerged": retainedHitsMerged
+                ])
+            }
             check("island-search-keeps-instant-hits-during-debounce", immediateHitPreserved && retainedHitsMerged)
 
             let previousWeftDismiss = host.onWeftDismissRequested
@@ -431,12 +439,15 @@ enum ShellSmokeHarness {
                 && weftDismissRequests == 0
                 && host.isWeftVisible
             let beganPull = host.handleVerticalScrollSample(.init(isBeganOrMayBegin: true, deltaY: 14))
+            let pullMatchesMotionPreference = if host.reduceMotion {
+                host.motion.pullDeltaY == 0 && host.motion.pullWidthDelta == 0
+            } else {
+                host.motion.pullDeltaY > 0 && host.motion.pullWidthDelta >= 0
+            }
             let weftDismissedOnStretch = beganPull
                 && weftDismissRequests == 1
                 && !host.isWeftVisible
                 && host.isVerticalGestureActive
-                && host.motion.pullDeltaY > 0
-                && host.motion.pullWidthDelta >= 0
             _ = host.handleVerticalScrollSample(.init(deltaY: 28))
             _ = host.handleVerticalScrollSample(.init(isEndedOrCancelled: true))
             let openedCompact = host.context.state == .compact
@@ -462,10 +473,22 @@ enum ShellSmokeHarness {
                 && host.motion.pullDeltaY == 0
 
             host.onWeftDismissRequested = previousWeftDismiss
-            check(
-                "island-vertical-pull-dismisses-open-weft-and-opens",
-                upwardIgnored && weftDismissedOnStretch && openedCompact && pushedClosed && deepPulledExpanded && partialCancelled
-            )
+            let verticalPullPassed = upwardIgnored && weftDismissedOnStretch && pullMatchesMotionPreference
+                && openedCompact && pushedClosed && deepPulledExpanded && partialCancelled
+            if !verticalPullPassed {
+                emit([
+                    "diagnostic": "island-vertical-pull-dismisses-open-weft-and-opens",
+                    "reduceMotion": host.reduceMotion,
+                    "upwardIgnored": upwardIgnored,
+                    "weftDismissedOnStretch": weftDismissedOnStretch,
+                    "pullMatchesMotionPreference": pullMatchesMotionPreference,
+                    "openedCompact": openedCompact,
+                    "pushedClosed": pushedClosed,
+                    "deepPulledExpanded": deepPulledExpanded,
+                    "partialCancelled": partialCancelled
+                ])
+            }
+            check("island-vertical-pull-dismisses-open-weft-and-opens", verticalPullPassed)
         }
         do {
             // Verify Phase 2 IslandPreferences, unique quick-action icons, resolved titles, capture stealth sharingType, and live preview lock on the live controller.islandHost.

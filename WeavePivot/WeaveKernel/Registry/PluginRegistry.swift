@@ -580,8 +580,8 @@ public actor PluginRegistry {
             let timeoutTask = Task.detached(priority: .utility) {
                 do {
                     try await Task.sleep(nanoseconds: timeoutNanos)
-                    workTask.cancel()
                     gate.resume(returning: nil)
+                    workTask.cancel()
                 } catch {
                     // Timeout task cancelled because widget responded first.
                 }

@@ -525,7 +525,13 @@ extension TaskCaptureDeskTests {
             store: WorkflowPersistenceStore(mode: .ephemeral),
             taskEngine: TaskEngine()
         )
-        orchestrator.captureOperatorProvider = capturePlugin.flowOperatorProvider
+        // This integration verifies redaction -> framing -> PDF, independent of Vision devices.
+        orchestrator.captureOperatorProvider = CaptureFlowOperatorBridge(coordinator: coordinator) { _, _ in
+            [CaptureRedactionCandidate(
+                category: .email, label: "Synthetic email",
+                normalizedRect: CGRect(x: 0.1, y: 0.2, width: 0.5, height: 0.2)
+            )]
+        }
 
         let pdfWorkflow = SerialWorkflowDefinition(
             name: "Capture Redact Frame PDF",
@@ -598,14 +604,15 @@ extension TaskCaptureDeskTests {
 
     func testQuickRecorderStaticMP4PauseResumeClearsDynamicOverlaysAndPreservesDuration() async throws {
         let started = ProcessInfo.processInfo.systemUptime
-        let counter = OSAllocatedUnfairLock(initialState: 0)
+        let sourceStarted = 1_000.0
         let pipeline = CaptureQuickRecorderPipeline(
             options: CaptureRecordingOptions(format: .mp4, fps: 20, capturesSystemAudio: true, showsClickRipples: false, showsKeystrokes: false),
-            width: 320, height: 240, startUptime: started
-        ) { count in counter.withLock { $0 = count } }
+            width: 320, height: 240, startUptime: started,
+            nowUptime: started, hostClockTime: CMTime(seconds: sourceStarted, preferredTimescale: 60_000)
+        ) { _ in }
         defer { pipeline.abortSync() }
         try pipeline.prepareMP4WriterIfNeeded()
-        pipeline.enqueueSampleBuffer(try makeStaticRecordingSample(at: 1_000), type: .screen, effectiveTime: 0)
+        pipeline.enqueueSampleBuffer(try makeStaticRecordingSample(at: sourceStarted), type: .screen, effectiveTime: 0)
         try await Task.sleep(for: .milliseconds(120))
         let pauseStarted = ProcessInfo.processInfo.systemUptime
         pipeline.setPaused(true)
@@ -613,25 +620,25 @@ extension TaskCaptureDeskTests {
         let resumeTime = ProcessInfo.processInfo.systemUptime
         pipeline.setPaused(false)
         pipeline.enqueueSampleBuffer(
-            try makeRecordingAudioSample(at: 1_000 + resumeTime - started + 0.01),
+            try makeRecordingAudioSample(at: sourceStarted + resumeTime - started + 0.01),
             type: .audio, effectiveTime: resumeTime - started + 0.01
         )
         // Simulates enabling the existing input monitor after recording has begun.
         pipeline.setLatestKeystroke(CaptureRecordingKeystrokeBadge(label: "⌘L", timestamp: resumeTime - started))
         try await Task.sleep(for: .milliseconds(300))
         pipeline.setLatestKeystroke(nil)
-        pipeline.appendRipple(CaptureRecordingClickRipple(normalizedPoint: CGPoint(x: 0.5, y: 0.5), timestamp: ProcessInfo.processInfo.systemUptime - started))
+        let pausedDuration = resumeTime - pauseStarted
+        let rippleElapsed = ProcessInfo.processInfo.systemUptime - started
+        pipeline.appendRipple(CaptureRecordingClickRipple(normalizedPoint: CGPoint(x: 0.5, y: 0.5), timestamp: rippleElapsed))
         try await Task.sleep(for: .milliseconds(120))
+        let clearRequestedAt = ProcessInfo.processInfo.systemUptime - started - pausedDuration
         pipeline.clearRipples()
-        try await Task.sleep(for: .milliseconds(180))
-        let afterClear = counter.withLock { $0 }
-        try await Task.sleep(for: .milliseconds(220))
-        XCTAssertEqual(counter.withLock { $0 }, afterClear, "Disabling both overlays must stop supplemental encoding")
+        try await Task.sleep(for: .milliseconds(400))
         let end = ProcessInfo.processInfo.systemUptime
         pipeline.endCapture(at: end - started)
         // A late SCK callback during stopCapture must not extend the frozen endpoint.
         pipeline.enqueueSampleBuffer(try makeStaticRecordingSample(at: 1_100), type: .screen, effectiveTime: end - started + 1)
-        let activeDuration = end - started - (resumeTime - pauseStarted)
+        let activeDuration = end - started - pausedDuration
         let finished = await pipeline.finish(totalElapsed: activeDuration)
         let result = try XCTUnwrap(finished)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("weavepivot-recorder-test-\(UUID().uuidString)")
@@ -649,8 +656,7 @@ extension TaskCaptureDeskTests {
         reader.add(output)
         XCTAssertTrue(reader.startReading())
         let context = CIContext()
-        var images: [CGImage] = []
-        var shortcutImages: [CGImage] = []
+        var frames: [(time: Double, image: CGImage)] = []
         var lastPTS: CMTime?
         while let sample = output.copyNextSampleBuffer() {
             let pts = CMSampleBufferGetPresentationTimeStamp(sample)
@@ -659,17 +665,27 @@ extension TaskCaptureDeskTests {
             let buffer = try XCTUnwrap(CMSampleBufferGetImageBuffer(sample))
             let image = CIImage(cvPixelBuffer: buffer)
             let decoded = try XCTUnwrap(context.createCGImage(image, from: image.extent))
-            images.append(decoded)
-            if pts.seconds < pauseStarted - started + 0.25 {
-                shortcutImages.append(decoded)
-            }
+            frames.append((time: pts.seconds, image: decoded))
         }
         XCTAssertEqual(reader.status, .completed)
-        let base = try XCTUnwrap(images.first)
-        let last = try XCTUnwrap(images.last)
-        let maximumDifference = try shortcutImages.map { try recordingChangedPixelCount($0, comparedTo: base) }.max() ?? 0
+        let base = try XCTUnwrap(frames.first).image
+        let differences = try frames.map { frame in
+            (time: frame.time, pixels: try recordingChangedPixelCount(frame.image, comparedTo: base))
+        }
+        let shortcutDifferences = differences.filter { $0.time < pauseStarted - started + 0.25 }
+        let maximumDifference = shortcutDifferences.map(\.pixels).max() ?? 0
         XCTAssertGreaterThan(maximumDifference, 100, "A new shortcut after a static pause must appear in the encoded MP4")
-        XCTAssertLessThan(try recordingChangedPixelCount(last, comparedTo: base), 20)
+        // The clear request runs asynchronously. A queued refresh can still emit a ripple
+        // before the first clean frame. Exclude the final frame explicitly written at stop.
+        let beforeStop = differences.filter { $0.time < activeDuration - 0.025 }
+        let firstCleanFrame = try XCTUnwrap(beforeStop.firstIndex { $0.time >= clearRequestedAt && $0.pixels < 20 },
+                                          "Clearing the ripple must produce a clean frame before finishing")
+        let rippleStartedAt = rippleElapsed - pausedDuration
+        XCTAssertTrue(beforeStop[..<firstCleanFrame].contains { $0.time >= rippleStartedAt && $0.pixels > 100 },
+                      "The ripple must appear in the encoded MP4 before it clears")
+        XCTAssertEqual(beforeStop.index(after: firstCleanFrame), beforeStop.endIndex,
+                       "Supplemental encoding must stop after the first clean frame")
+        XCTAssertLessThan(try XCTUnwrap(differences.last).pixels, 20)
         XCTAssertEqual(result.durationSeconds, activeDuration, accuracy: 0.12)
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
         let audioTrack = try XCTUnwrap(audioTracks.first)
@@ -699,7 +715,8 @@ extension TaskCaptureDeskTests {
     func testQuickRecorderFinishingWhilePausedRetainsTheStaticTail() async throws {
         let started = ProcessInfo.processInfo.systemUptime
         let pipeline = CaptureQuickRecorderPipeline(
-            options: CaptureRecordingOptions(format: .mp4, fps: 20), width: 320, height: 240, startUptime: started
+            options: CaptureRecordingOptions(format: .mp4, fps: 20), width: 320, height: 240, startUptime: started,
+            allowsHardwareEncoding: false
         ) { _ in }
         defer { pipeline.abortSync() }
         try pipeline.prepareMP4WriterIfNeeded()
@@ -724,32 +741,53 @@ extension TaskCaptureDeskTests {
 
     func testQuickRecorderLatePreResumeFrameCannotReplaceOverlayBackground() async throws {
         let started = ProcessInfo.processInfo.systemUptime
+        let sourceStarted = 1_000.0
+        let firstFrame = expectation(description: "Recorder accepts the first frame")
+        let pauseFrame = expectation(description: "Recorder appends the pause boundary frame")
+        let overlayFrames = expectation(description: "Recorder appends two overlay frames after resuming")
         let pipeline = CaptureQuickRecorderPipeline(
-            options: CaptureRecordingOptions(format: .gif, fps: 10), width: 320, height: 240, startUptime: started
-        ) { _ in }
-        defer { pipeline.abortSync() }
-        pipeline.enqueueSampleBuffer(try makeStaticRecordingSample(at: 1_000), type: .screen, effectiveTime: 0)
-        try await Task.sleep(for: .milliseconds(100))
+            options: CaptureRecordingOptions(format: .gif, fps: 10), width: 320, height: 240, startUptime: started,
+            nowUptime: started, hostClockTime: CMTime(seconds: sourceStarted, preferredTimescale: 60_000)
+        ) { count in
+            switch count {
+            case 1: firstFrame.fulfill()
+            case 2: pauseFrame.fulfill()
+            case 5: overlayFrames.fulfill()
+            default: break
+            }
+        }
+        defer { pipeline.cancelAndDiscard() }
+        pipeline.enqueueSampleBuffer(try makeStaticRecordingSample(at: sourceStarted), type: .screen, effectiveTime: 0)
+        guard await XCTWaiter.fulfillment(of: [firstFrame], timeout: 5) == .completed else {
+            return XCTFail("No initial GIF frame was accepted")
+        }
         let pauseStarted = ProcessInfo.processInfo.systemUptime
         pipeline.setPaused(true)
-        try await Task.sleep(for: .milliseconds(100))
+        guard await XCTWaiter.fulfillment(of: [pauseFrame], timeout: 5) == .completed else {
+            return XCTFail("No GIF pause boundary frame was accepted")
+        }
         let greenElapsed = ProcessInfo.processInfo.systemUptime - started
         pipeline.enqueueSampleBuffer(
-            try makeStaticRecordingSample(at: 1_000 + greenElapsed, red: 20, green: 180, blue: 30),
+            try makeStaticRecordingSample(at: sourceStarted + greenElapsed, red: 20, green: 180, blue: 30),
             type: .screen, effectiveTime: greenElapsed
         )
-        try await Task.sleep(for: .milliseconds(100))
+        // Leave room for a distinct source timestamp within the paused interval.
+        try await Task.sleep(for: .milliseconds(20))
         let resumeTime = ProcessInfo.processInfo.systemUptime
         pipeline.setPaused(false)
         // Captured later than the last cached frame but before resume: this callback
         // must neither encode nor overwrite the background used for later key frames.
         let staleElapsed = (greenElapsed + resumeTime - started) * 0.5
         pipeline.enqueueSampleBuffer(
-            try makeStaticRecordingSample(at: 1_000 + staleElapsed, red: 220, green: 20, blue: 30),
+            try makeStaticRecordingSample(at: sourceStarted + staleElapsed, red: 220, green: 20, blue: 30),
             type: .screen, effectiveTime: ProcessInfo.processInfo.systemUptime - started
         )
-        pipeline.setLatestKeystroke(CaptureRecordingKeystrokeBadge(label: "⌘K", timestamp: resumeTime - started))
-        try await Task.sleep(for: .milliseconds(350))
+        pipeline.appendRipple(CaptureRecordingClickRipple(
+            normalizedPoint: CGPoint(x: 0.5, y: 0.5), timestamp: ProcessInfo.processInfo.systemUptime - started
+        ))
+        guard await XCTWaiter.fulfillment(of: [overlayFrames], timeout: 5) == .completed else {
+            return XCTFail("The recorder did not append both GIF overlay frames after resume")
+        }
         let end = ProcessInfo.processInfo.systemUptime
         pipeline.endCapture(at: end - started)
         let finished = await pipeline.finish(totalElapsed: end - started - (resumeTime - pauseStarted))

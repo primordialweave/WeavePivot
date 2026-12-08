@@ -153,14 +153,36 @@ final class Phase4ConcurrencyAndLifecycleTests: XCTestCase {
         )
     }
 
+    private actor LiveWingQueryRendezvous {
+        private let stream = AsyncStream<Void>.makeStream()
+        private var firstQueryStarted = false
+
+        func waitForBothQueries() async {
+            if firstQueryStarted {
+                stream.continuation.finish()
+            } else {
+                firstQueryStarted = true
+                for await _ in stream.stream {}
+            }
+        }
+    }
+
     private final class LiveWingTestPlugin: IslandWidgetContributing, @unchecked Sendable {
         let manifest: PluginManifest
         let islandWidgets: [IslandWidgetDescriptor]
         let delaySeconds: TimeInterval
         let snapshotLabel: String
         let semaphore: DispatchSemaphore?
+        let rendezvous: LiveWingQueryRendezvous?
 
-        init(id: String, widgetID: String, delaySeconds: TimeInterval, label: String, uncooperative: Bool = false) {
+        init(
+            id: String,
+            widgetID: String,
+            delaySeconds: TimeInterval = 0,
+            label: String,
+            uncooperative: Bool = false,
+            rendezvous: LiveWingQueryRendezvous? = nil
+        ) {
             self.manifest = PluginManifest(
                 id: id,
                 displayNameKey: "plugin.test.wing",
@@ -186,6 +208,7 @@ final class Phase4ConcurrencyAndLifecycleTests: XCTestCase {
             self.delaySeconds = delaySeconds
             self.snapshotLabel = label
             self.semaphore = uncooperative ? DispatchSemaphore(value: 0) : nil
+            self.rendezvous = rendezvous
         }
 
         func activate(context: PluginContext) async throws {}
@@ -201,7 +224,9 @@ final class Phase4ConcurrencyAndLifecycleTests: XCTestCase {
         }
 
         func islandLiveWingSnapshot(widgetID: String) async -> IslandWidgetLiveWingSnapshot? {
-            if let sem = semaphore {
+            if let rendezvous {
+                await rendezvous.waitForBothQueries()
+            } else if let sem = semaphore {
                 let wait = delaySeconds
                 await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
                     DispatchQueue.global(qos: .utility).async {
@@ -209,8 +234,6 @@ final class Phase4ConcurrencyAndLifecycleTests: XCTestCase {
                         cont.resume()
                     }
                 }
-            } else if delaySeconds > 0 {
-                try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
             }
             return IslandWidgetLiveWingSnapshot(
                 widgetID: widgetID,
@@ -222,17 +245,18 @@ final class Phase4ConcurrencyAndLifecycleTests: XCTestCase {
 
     func testPluginRegistryLiveWingQueriesRunConcurrentlyAndIsolateStalledWidget() async throws {
         let registry = PluginRegistry()
+        let rendezvous = LiveWingQueryRendezvous()
         let fastA = LiveWingTestPlugin(
             id: "com.test.phase4.wing-fast-a",
             widgetID: "wing.fast.a",
-            delaySeconds: 0.02,
-            label: "FastA"
+            label: "FastA",
+            rendezvous: rendezvous
         )
         let fastB = LiveWingTestPlugin(
             id: "com.test.phase4.wing-fast-b",
             widgetID: "wing.fast.b",
-            delaySeconds: 0.02,
-            label: "FastB"
+            label: "FastB",
+            rendezvous: rendezvous
         )
         let stalled = LiveWingTestPlugin(
             id: "com.test.phase4.wing-stalled",
@@ -251,18 +275,16 @@ final class Phase4ConcurrencyAndLifecycleTests: XCTestCase {
         try await registry.activate(id: stalled.manifest.id)
 
         let start = CFAbsoluteTimeGetCurrent()
-        let results = await registry.activeIslandLiveWingSnapshots(perWidgetTimeoutSeconds: 0.15)
+        let results = await registry.activeIslandLiveWingSnapshots(perWidgetTimeoutSeconds: 0.5)
         let elapsed = CFAbsoluteTimeGetCurrent() - start
 
         XCTAssertLessThan(
             elapsed,
-            0.9,
+            1.5,
             "Bounded concurrent live-wing fan-out must isolate stalled plugins (elapsed: \(elapsed)s)"
         )
         let labels = Set(results.compactMap(\.snapshot.leftLabel))
-        XCTAssertTrue(labels.contains("FastA"))
-        XCTAssertTrue(labels.contains("FastB"))
-        XCTAssertFalse(labels.contains("Stalled"))
+        XCTAssertEqual(labels, ["FastA", "FastB"])
     }
 
     // MARK: - 3. P2-10: Off-Pool SQLite VACUUM & WAL Compaction Safety

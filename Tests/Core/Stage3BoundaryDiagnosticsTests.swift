@@ -1,5 +1,6 @@
 import CoreGraphics
 import CoreMedia
+import Darwin
 import Foundation
 import os
 import SQLite3
@@ -785,7 +786,6 @@ final class Stage3BoundaryDiagnosticsTests: XCTestCase {
             _ = redact("Err: \(begin)\n\(secret)\n-----END A-----\nnext")
             _ = redact("Err: \(begin)\n\(secret)\nnext")
         }
-        let clock = ContinuousClock()
         for valuePrefix in [" ", "z"] {
             let line = "X:\(valuePrefix)\(begin)\n"
             XCTAssertEqual(line.utf8.count, 21)
@@ -797,19 +797,22 @@ final class Stage3BoundaryDiagnosticsTests: XCTestCase {
                     let input = "Err: \(begin)\n\(secret)\nnext\n" + String(repeating: line, count: count)
                     var fastest = Double.infinity
                     for _ in 0..<3 {
-                        let start = clock.now
+                        // The redactor is synchronous. Measure its CPU work without runner preemption.
+                        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
                         let output = redact(input)
-                        let duration = clock.now - start
-                        let seconds = Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+                        let end = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+                        guard start > 0, end > start else {
+                            return XCTFail("Could not measure redactor thread CPU time")
+                        }
+                        let seconds = Double(end - start) / 1e9
                         fastest = min(fastest, seconds)
                         XCTAssertTrue(output.hasPrefix("Err: <REDACTED_KEY> next"))
                         XCTAssertFalse(output.contains(secret))
                         XCTAssertFalse(output.contains("BEGIN A"))
                     }
                     let label = "\(name), header=\(valuePrefix.debugDescription), attackBytes=\(count * line.utf8.count), seconds=\(fastest)"
-                    // 150 ms at 32 KB rejects the measured 259–277 ms regression;
-                    // the fixed path has ample scheduling headroom. Min-of-three plus
-                    // 3 ms slack avoids treating timer noise as superlinear growth.
+                    // Preserve the absolute and growth budgets. Min-of-three plus
+                    // 3 ms slack avoids treating small measurement differences as superlinear growth.
                     XCTAssertLessThan(fastest, 0.15 * Double(count) / 1560, label)
                     if previous > 0 {
                         XCTAssertLessThan(fastest, previous * 3 + 0.003, label)

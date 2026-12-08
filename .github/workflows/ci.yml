@@ -59,6 +59,7 @@ jobs:
       - name: Run Native Baseline, Unit Tests, Entitlements & Smoke Gate
         run: |
           python3 scripts/verify-app.py \
+            --isolate-media-tests \
             --smoke-trials 1 \
             --evidence-dir .build/ci/verify-app-evidence
 
@@ -67,8 +68,8 @@ jobs:
           python3 scripts/wp.py package \
             --derived-data "$PWD/.build/ci/ReleaseDerivedData"
 
-      - name: Upload Sanitized Verification Evidence on Failure
-        if: failure()
+      - name: Upload Sanitized Verification Evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: weavepivot-verify-evidence

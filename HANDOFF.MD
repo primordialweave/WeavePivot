@@ -43,6 +43,60 @@
 
 ## 二、最新工程基线与近期交接记录
 
+### 2026-12-08 · GitHub CI 的 GIF 恢复与工具箱转码超时
+
+- `c366a75` 的 [分支](https://github.com/primordialweave/WeavePivot/actions/runs/48001218080) 和 [草稿 PR](https://github.com/primordialweave/WeavePivot/actions/runs/48001228590) 均执行 596 项，594 项通过，0 项跳过。主测试进程中的 `testQuickRecorderLatePreResumeFrameCannotReplaceOverlayBackground` 和 `testMediaTranscodeSynthesizedVideoToMP4GIFAndM4AAudio` 各达到 120 秒上限，XCTest 随后重启。原先独立的 MP4、GIF、Vision 五项全通过。两轮的原生 Smoke 与 Universal 验收均被前置测试失败阻断。先比对合并后的 `test-summary.json` 和每组日志，再判断具体挂点。
+- `CAP-01`、`CAP-P3-04` 与 `TBX-P3-01` 的这两项回归复用同一份测试构建，各在单独的 XCTest 进程执行，继续接受完整计数与失败门禁。GIF 测试以帧回调同步暂停边界和恢复后的叠加帧，保留输出像素断言。转码夹具以软件 H.264 生成合成源文件，并在写入准备超时或写入失败时报告阶段，继续实际验证 MP4、GIF 和 M4A 输出。改动范围为测试与验证脚本，使用公开 AVFoundation／VideoToolbox API。
+- 本机 Mac16,8（Apple M4 Pro、macOS 27.2.1、Xcode 27.2）两个聚焦用例均通过。GIF 恢复用例在 `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1` 的独立 XCTest 进程连续通过 10 次。至少核对下一轮 hosted CI 的全量 XCTest、Smoke 和 Universal 三项结束状态。日志只能定位到 XCTest 用例，底层调用的阻塞点尚未确认。提交后的回滚使用 `git revert`。
+- `13d6b23` 的 [分支](https://github.com/primordialweave/WeavePivot/actions/runs/48006330390) 和 [草稿 PR](https://github.com/primordialweave/WeavePivot/actions/runs/48006336136) 均执行 596 项，595 项通过，0 项跳过。恢复背景和转码两个用例各自在独立进程中通过。主进程的 GIF 源帧时序用例在两轮达到 120 秒上限，静止录屏用例在 XCTest 重启后才执行并通过。CI 因此将驱动真实录屏管线的其余用例也放进独立的 MP4、GIF 时序和 GIF 叠加层进程，复用同一次测试构建。验证务必记录合并结果的总数、失败数和跳过数。
+- `c091c8f` 的 [草稿 PR](https://github.com/primordialweave/WeavePivot/actions/runs/48010017293) 在 macOS 26.7.2 / Xcode 26.6 通过 596/596 项 XCTest，随后两个织岛 Smoke 断言失败。即时搜索现在等待实际防抖任务完成再核对合并顺序。下拉 Smoke 按系统「减少动态效果」验证拉伸反馈，并保留金纬让位及全部状态过渡断言。新日志在失败时记录各检查的布尔值，便于识别具体阶段。关联 `ADR-021/025` 和 `ISL-02`。
+- `2bf7837` 的 [分支](https://github.com/primordialweave/WeavePivot/actions/runs/48013471436) 通过 XCTest 与原生 Smoke。[同提交的草稿 PR](https://github.com/primordialweave/WeavePivot/actions/runs/48013480884) 的静止 MP4 用例在关闭叠加层后的两次采样之间多出一帧。清除已写入的叠加层需要成功写入一帧干净画面，编码器背压会推迟该帧。改用 `AVAssetReader` 验证关闭与录制结束之间只有一次干净画面，并继续验证录制时长、帧时间单调递增、快捷键叠加层和音轨对齐。该测试继续覆盖 `CAP-P3-04` 的部分自动化行为，对应手动计划 `CMT-21`。
+- `2b48141` 的[草稿 PR](https://github.com/primordialweave/WeavePivot/actions/runs/48017732584) 在 47 项 SwiftPM 测试中仅日志脱敏增长比例断言失败。32,760 字节样本测得 53.54 毫秒，超过相邻样本推算的 32.85 毫秒阈值，低于 150 毫秒绝对上限。同步脱敏调用改用 Darwin 当前线程 CPU 时间采样，避免把 Runner 调度等待计入相邻档位。保留原有夹具、三档数据量、绝对与相对阈值、上下文和脱敏断言。关联 `DATA-01` 与 `TC-SEC-01` 的部分日志回归。
+- `92b58ab` 的[草稿 PR](https://github.com/primordialweave/WeavePivot/actions/runs/48022821309) 通过 SwiftPM，主进程 585/585 项通过。MP4 用例仍会在主线程提交清除请求与录制队列处理该请求之间写入一次带波纹的帧，时间戳落在请求之后。回归用例按解码后的顺序校验波纹出现、停止前写入干净画面、清除后停止补帧。请求提交时间与队列实际处理时间须分开考虑。
+
+### 2026-12-08 · macOS 26 Runner 剩余三项采集超时与活翼并发测试
+
+- 第一批修复 `0d68734` 后，[草稿 PR 运行](https://github.com/primordialweave/WeavePivot/actions/runs/47975331457) 为 593/596，[分支运行](https://github.com/primordialweave/WeavePivot/actions/runs/47975213255) 为 592/596。两轮均在窗口恢复、暂停时结束 MP4、GIF 首尾裁剪各达到 120 秒上限。活翼并发断言仅在分支运行失败。以后对照相同提交的两轮 `test-summary.json` 和 `tests.log`，用 `exceeded execution time allowance` 定位超时项。
+- 关联 `CORE-01`、`CAP-01`、`CAP-P3-04`、`ADR-025/027`，覆盖 `TC-CORE-01` 与 `TC-CAP-01` 的部分行为。窗口生命周期用真实 AppKit 窗口和最小内容验证隐藏与恢复，保留雾隐关闭素材窗口及关闭设置后禁止复活的断言。MP4 用例通过 AVFoundation/VideoToolbox 的公开编码设置选择软件编码，读取产物核对时长，应用正常录制沿用系统的默认编码器选择。GIF 裁剪的同步 ImageIO 工作交给 Dispatch 队列，回归校验 8 帧裁成 4 帧及原生 GIF 剪贴板字节。活翼测试用同步点要求两个健康微件同时开始，超时结果先于取消请求提交，避免取消后的插件结果抢占超时。
+- 本机 Mac16,8 / Apple M4 Pro、macOS 27.2.1、Xcode 27.2，四个集中运行的 XCTest 全过，`swift build` 与 `swift test`（47/47）通过。以草稿 PR 当前提交的完整 macOS CI 核对 Runner、原生 Smoke 和 Universal Release。真人录屏、VoiceOver 及降低透明度组合为未执行。改动只使用公开 AppKit / AVFoundation / VideoToolbox / Dispatch API 和合成测试数据，未引入权限、联网或数据策略变更。开工差异备份为 `.build/ci-fix/resume-20261208/start.patch`，提交后的回滚使用 `git revert`。
+- `094990e` 的 [PR](https://github.com/primordialweave/WeavePivot/actions/runs/47991521708) 和 [分支](https://github.com/primordialweave/WeavePivot/actions/runs/47991516042) 都通过窗口恢复与活翼用例，录制收尾和 GIF 裁剪仍超时。[专项采集套件](https://github.com/primordialweave/WeavePivot/actions/runs/47994493526) 复现两项超时，[新 XCTest 进程](https://github.com/primordialweave/WeavePivot/actions/runs/47996136682) 中分别耗时 1.231 秒和 0.051 秒。`48c2d23` 的 [PR](https://github.com/primordialweave/WeavePivot/actions/runs/47997360478) 和 [分支](https://github.com/primordialweave/WeavePivot/actions/runs/47997353254) 又出现 GIF 帧上限和 Vision 条码往返测试超时，分支还出现录制恢复帧断言失败。CI 和 Release 的 `--isolate-media-tests` 以同一份构建产物分组运行 MP4、GIF 和 Vision 共五个集成用例，核验每组实际执行数量并合并结果包。恢复录制的测试用写入器回调同步帧边界，底层框架阻塞点仍待确认。
+- 后续固定剪贴板切换任务对启动临时仓库的所有权。在清理拖拽暂存目录期间，冷启动可能完成仓库替换，剪贴板切换任务须使用暂停前捕获的所有权决定是否关库，以免在织台迁移前关闭共享仓库。雾隐预览测试直接触发该实例的悬停计时器，覆盖真实预览窗口的打开和关闭。两个回归各连续通过 10 次。
+
+### 2026-12-08 · CI 卡住修复：JSC 管道、确定性单测与实时验证日志
+
+- **关联需求/用例**：`ADR-006/016/026/027`、`CORE-01`、`CAP-01/02`、`A11Y-01`、`TC-CORE-01`、`TC-CAP-04`、`TC-A11Y-02`；保留原 CI 的九个失败 XCTest 方法名。开工快照在 `.build/ci-fix/snapshot/`（原会话）与 `.build/ci-fix/continuation-20261208-103043/`（接续会话），既有两段诊断完整保留。
+- **已复现的实际问题**：普通本机聚焦九项全部通过，不能证明 CI 正常。直接以 `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 xcrun xctest -XCTest WeavePivotTests.PluginNetworkAndSecretTests/testJSCWorkerHostMediatedFetchAndSecretInjectionOffline .build/verify-app/TestDerivedData/Build/Products/Debug/WeavePivotTests.xctest` 限制协作线程池后，修复前复现 `activate` 4 秒超时（总计 5.606 秒）。仅给外层 `xcodebuild` 设置该环境变量不会保证变量传入测试进程，不可把该种通过当作严格线程池证据。
+- **JSC 修复**：`JSCWorkerProcessClient` 不再用 `Task.detached` 执行阻塞 `availableData`；改由专用 Dispatch 队列读公开 POSIX 管道，读取方独占 FD 的读取/关闭，进程终止后从 EOF 退出，避免跨线程关闭触发不可捕获 `NSFileHandleOperationException`。`AsyncStream` 最多缓存 1024 个 16 KiB 块，保留单帧 16 MiB、stderr 16 KiB 与 host RPC 8 并发限制；代次 UUID 拒绝旧 stdout/EOF/host reply 污染重启进程，取消绑定请求 ID。修复后同一严格线程池用例 0.145 秒通过，另新增同一 client 超时/取消后立即重启的真实子进程回归。
+- **测试夹具修复**：金纬动效断言必须遵守系统 Reduce Motion；侧栏高度以 AppKit 限制后的实际窗口高度计算。截图流程测试注入合成脱敏候选，验证真实脱敏渲染/装裱/PDF/落库；元数据回调测试注入合成分析并等待 XCTest expectation，避免依赖真实 OCR 冷启动在 1 秒内完成。默认生产路径仍使用原 Vision 引擎。线程采样 `.build/ci-fix/strict-seven.sample.txt` 显示真实 Vision 调用阻塞在 `VNImageRequestHandler` 内；不能把合成分析通过写成 Vision/VM 推理验收通过。
+- **日志与 CI 修复**：共享 `run_streaming` 逐行 flush，`verify-app.py` 在输出及落盘前脱敏；失败后仍提取 `test-summary.json`，保留原失败退出码。两套 workflow 的证据上传改为 `always()`。XCTest 单测上限显式为 120 秒（原默认为 600 秒）；健康用例本地最长约 20.4 秒、原 CI 健康用例最长约 15.9 秒，失败不会因缩短上限被忽略。
+- **当前本地验证**：Mac16,8 / Apple M4 Pro、macOS 27.2.1、Xcode 27.2、Swift 6.4.2；40 条门禁与自测 0 违规，`swift build` + `swift test` 47/47，`verify-app.py --incremental --smoke-trials 1 --evidence-dir .build/ci-fix/evidence` 原生 XCTest **596/596**、Smoke **74/74**、签名/Worker 沙盒及负向对照通过，Swift 警告 0。该运行复用 DerivedData，**不代表全量 clean 警告审计**。`wp.py --self-test` 11 组通过（含子进程退出前脱敏日志已落盘），另通过模拟 `xcodebuild exit 65` 验证失败摘要留存。详细日志位于 `.build/ci-fix/`。
+- **公开 API、权限与数据**：仅用 `Process`、`Pipe`、`DispatchQueue`、POSIX `read`、`AsyncStream`、原 XCTest/AppKit API，无新增依赖、联网、TCC 权限或持久化策略；仅使用合成图像、临时仓库与命名剪贴板。无障碍仅完成相关自动化回归，真人 VoiceOver、完整系统外观矩阵、macOS 26 VM 修复后 CI 与 Release 公证分发仍须单独记录实际结果。
+- **回滚**：未提交时，先保存当前改动，再以 `.build/ci-fix/continuation-20261208-103043/start.patch` 为基线仅撤回本轮 14 个代码/测试/workflow 文件；不要覆盖开工前的 `HANDOFF.MD` 诊断。提交后对本轮修复提交执行 `git revert <commit>`。
+
+### 2026-12-08 · GitHub Actions macOS Runner “卡住”排查
+
+- **现象与证据**：最近的 CI/Release run（commit `9f67350`）均已结束，没有活动中的 run。两个 CI job 被取消时 `runner_id=0` 且 `steps=[]`，GitHub annotation 为“Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times”，说明它们停在 `macos-26` arm64 Runner 分配/排队阶段，尚未执行任何脚本。Release job 成功拿到 Runner：SwiftPM 47 项测试在 5.436 秒内通过（含 Debug/Release 构建的整步耗时 7 分 46 秒），随后 `scripts/verify-app.py` 的 `xcodebuild clean test` 从北京时间 12 月 7 日 23:01:38 到 23:32:25 没有新的 Actions 日志（约 30 分 46 秒；该命令包含测试目标重新编译，不能确定已开始执行单测），最终 annotation 明确为“the run was canceled by @xuewill”；没有证据表明 GitHub 自动超时或测试已失败。
+- **根因边界**：`scripts/verify-app.py:126-135` 使用 `subprocess.run(..., stdout=PIPE)`，只有子进程退出后才把 `tests.log` 写入证据目录并打印摘要；因此测试编译/执行期间 Actions 页面天然静默。取消还会跳过现有 `if: failure()` 证据上传步骤，导致该次运行没有可供定位的 `tests.log` artifact。现有本机证据显示同一套 595 项 XCTest 可在约 95 秒完成，但不能据此证明 macOS 26 Runner 上不存在单测或服务挂起。
+- **下次复现要求**：保留运行，不要先手动取消；观察 `macos-26` job 是否仍为 `runner_id=0`（排队容量问题）或已进入 `Run Native...`（测试/编译问题）。进入测试阶段后应先改进 `verify-app.py` 为逐行流式输出并实时落盘，同时将验证证据上传条件改为 `always()`；在获得完整 `tests.log` 前不要把“卡住”归因到某个测试。当前未修改 workflow 或测试行为。
+- **影响/限制**：本次排查没有执行新的 macOS/Xcode 构建或 GitHub rerun；因此未宣称 CI 已修复，下一次运行仍可能受 GitHub `macos-26` arm64 容量影响。
+
+### 2026-12-08 · CI 重跑自然失败后的 XCTest 耗时与失败定位（run 47845453182 / attempt 2）
+
+- **运行结果**：本次重跑已获得真实 `macos-26` arm64 Runner（macOS `26.7.2`、Xcode `26.6`、Swift `6.3.3`、Apple Virtual Machine 1，3 vCPU / 7 GB）；Ubuntu 工程门禁与 SwiftPM 14 模块 Debug/Release 均通过。Debug 原生构建于北京时间 `08:09:06` 成功，独立 `xcodebuild clean test` 于 `08:09:09` 开始，最终在北京时间 `08:58:25` 以 exit `65` 结束。Release 验证因前置测试失败而跳过，失败证据上传成功。
+- **“卡住”真实原因**：`xcodebuild clean test` 含编译耗时约 **49 分 15 秒**；测试套件于北京时间 `08:13:59` 开始，测试操作计时 **2651.050 秒（约 44 分 11 秒）**。`tests.log` 记录了 **595 个测试均已启动、586 个明确通过**、XCTest 单测级 `10 minutes` execution allowance、**5 次**因测试超时或测试进程崩溃而自动重启；因此这不是 Runner 排队，也不是应用 Debug 编译卡住。`verify-app.py` 仍使用 `subprocess.run(..., stdout=PIPE)`，直到整个 `xcodebuild` 退出才写 `tests.log`，所以 Actions 页面在测试期间看不到这些进度。
+- **失败分类**：最终报告列出 **9 个唯一失败用例**（最终失败列表将天气插件用例列了两次）：
+  1. `IslandStageTests.testNonActivatingPanelsEnableMouseMovedAndTooltipActiveAlways`：断言 `0 != 1`；
+  2. `JadeDesignSystemAndIconsTests.testFullHeightSidebarRailWrapsTrafficLightsAtMinAndDefaultSizes`：高度 `658.0 != 824.0`；
+  3. `PluginNetworkAndSecretTests.testJSCWorkerHostMediatedFetchAndSecretInjectionOffline`：JSC Worker `activate` 4 秒超时；
+  4. `PluginNetworkAndSecretTests.testOfficialReferenceWeatherPluginValidatesLoadsAndRunsEndToEndOffline`：断言失败，随后出现 `NSFileHandleOperationException`（`availableData`: file not found），测试进程重启；
+  5. `TaskCaptureDeskTests.testCaptureFlowOperatorsSmartRedactGalleryFrameStitchAndMultiPagePDF`：单测执行超过 10 分钟；
+  6. `TaskCaptureDeskTests.testCaptureThumbnailsSurviveBackgroundOCRAndWeftPrewarmsNewestTrailingItem`：收到的 metadata ID 为空而非预期素材 ID；
+  7. `TaskCaptureDeskTests.testLiveCaptureWindowRestoreUsesWeakRefsAndNeverResurrectsMistClosedOrClosedShellWindows`：单测执行超过 10 分钟；
+  8. `TaskCaptureDeskTests.testQuickRecorderFinishingWhilePausedRetainsTheStaticTail`：单测执行超过 10 分钟；
+  9. `TaskCaptureDeskTests.testTrimmedRecordingUsesBothHistoriesAndCopiesOriginalGIFBytes`：单测执行超过 10 分钟。
+- **证据位置**：本地完整 artifact 解压于 `.build/ci-monitor/47845453182-attempt2/artifact/`（含 `tests.log`、`build.log`、`environment.json`、`adr-007-baseline.json`、`source-sha256.json`）；GitHub artifact 名称为 `weavepivot-verify-evidence`，ID `16120609742`，保留至 `2027-03-07`。原始运行页：[CI run 47845453182](https://github.com/primordialweave/WeavePivot/actions/runs/47845453182)。
+- **下一步边界**：不要再用整套 `xcodebuild clean test` 盲目重跑来判断是否“卡住”。修复前应分别聚焦四个超时用例、JSC Worker 管道的读取/关闭路径、两个可能受系统设置/屏幕尺寸影响的 AppKit/窗口几何断言及后台 OCR 回调，再用实时流式日志与 `always()` 证据上传改造验证。日志还出现 VM 不支持 GPU 推理的系统错误，但同类错误也出现在通过用例中，不能直接当作四个超时的共同根因；完整 `.xcresult` 未随 artifact 上传，失败时脚本也未生成 `test-summary.json`。当前只完成诊断与证据留存，**未宣称 CI 已修复**。
+
 ### 2026-12-07 · 合并开源许可（GPL-3.0-only）、研发工作流文档化与首个版本发布就绪度审计
 
 - **目标与改动范围**：

@@ -16,19 +16,28 @@ import WeaveMediaUI
 /// Smart Redact & Song-Porcelain Gallery Frame engines with zero cross-plugin coupling (`CAP-P3-03`).
 public final class CaptureFlowOperatorBridge: CaptureFlowOperatorProviding, @unchecked Sendable {
     private weak var coordinator: CaptureCoordinator?
+    private let detectCandidates: @Sendable (CGImage, [String]) async -> [CaptureRedactionCandidate]
 
     public init(coordinator: CaptureCoordinator?) {
         self.coordinator = coordinator
+        self.detectCandidates = { image, patterns in
+            await CaptureSmartRedactEngine.detectCandidates(in: image, customPatterns: patterns)
+        }
+    }
+
+    init(
+        coordinator: CaptureCoordinator?,
+        detectCandidates: @escaping @Sendable (CGImage, [String]) async -> [CaptureRedactionCandidate]
+    ) {
+        self.coordinator = coordinator
+        self.detectCandidates = detectCandidates
     }
 
     public func applySmartRedact(to image: CGImage, styleRaw: String, includeFaces: Bool) async -> CGImage? {
         let customPatterns: [String] = await MainActor.run { [weak self] in
             self?.coordinator?.sensitiveRegexPatterns ?? []
         }
-        let detected = await CaptureSmartRedactEngine.detectCandidates(
-            in: image,
-            customPatterns: customPatterns
-        )
+        let detected = await detectCandidates(image, customPatterns)
         let candidates = includeFaces ? detected : detected.filter { $0.category != .face }
         guard !candidates.isEmpty else { return image }
         let style = CaptureRedactionStyle(rawValue: styleRaw) ?? .secureMosaic

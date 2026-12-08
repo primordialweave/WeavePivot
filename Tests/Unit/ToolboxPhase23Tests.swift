@@ -5,6 +5,7 @@ import Foundation
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
+import VideoToolbox
 import XCTest
 @testable import WeavePluginKit
 @testable import WeaveKernelCore
@@ -400,6 +401,27 @@ final class ToolboxPhase23Tests: XCTestCase {
         XCTAssertFalse(m4aInfo.hasVideo)
     }
 
+    private enum MediaFixtureError: Error {
+        case writerFailed(operation: String, underlying: (any Error)?)
+        case writerInputTimedOut(mediaType: String)
+    }
+
+    private func waitForFixtureInput(
+        _ input: AVAssetWriterInput,
+        writer: AVAssetWriter,
+        deadline: ContinuousClock.Instant
+    ) async throws {
+        while !input.isReadyForMoreMediaData {
+            guard writer.status == .writing else {
+                throw MediaFixtureError.writerFailed(operation: "prepare \(input.mediaType.rawValue) input", underlying: writer.error)
+            }
+            guard ContinuousClock.now < deadline else {
+                throw MediaFixtureError.writerInputTimedOut(mediaType: input.mediaType.rawValue)
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
     private func writeSyntheticVideoWithAudio(
         to url: URL,
         width: Int,
@@ -412,7 +434,10 @@ final class ToolboxPhase23Tests: XCTestCase {
         let videoSettings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: width,
-            AVVideoHeightKey: height
+            AVVideoHeightKey: height,
+            AVVideoEncoderSpecificationKey: [
+                kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: false
+            ]
         ]
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         videoInput.expectsMediaDataInRealTime = false
@@ -436,13 +461,17 @@ final class ToolboxPhase23Tests: XCTestCase {
         audioInput.expectsMediaDataInRealTime = false
         writer.add(audioInput)
 
-        XCTAssertTrue(writer.startWriting())
+        guard writer.startWriting() else {
+            throw MediaFixtureError.writerFailed(operation: "start", underlying: writer.error)
+        }
+        defer {
+            if writer.status == .writing { writer.cancelWriting() }
+        }
         writer.startSession(atSourceTime: .zero)
+        let inputDeadline = ContinuousClock.now.advanced(by: .seconds(10))
 
         for i in 0..<frameCount {
-            while !videoInput.isReadyForMoreMediaData {
-                try await Task.sleep(for: .milliseconds(5))
-            }
+            try await waitForFixtureInput(videoInput, writer: writer, deadline: inputDeadline)
             var pixelBuffer: CVPixelBuffer?
             CVPixelBufferCreate(
                 kCFAllocatorDefault,
@@ -470,7 +499,9 @@ final class ToolboxPhase23Tests: XCTestCase {
             }
             CVPixelBufferUnlockBaseAddress(pb, [])
             let pts = CMTime(value: CMTimeValue(i), timescale: fps)
-            adaptor.append(pb, withPresentationTime: pts)
+            guard adaptor.append(pb, withPresentationTime: pts) else {
+                throw MediaFixtureError.writerFailed(operation: "append video frame \(i)", underlying: writer.error)
+            }
         }
         videoInput.markAsFinished()
 
@@ -542,14 +573,16 @@ final class ToolboxPhase23Tests: XCTestCase {
             sampleBufferOut: &sampleBuffer
         )
         let sb = try XCTUnwrap(sampleBuffer)
-        while !audioInput.isReadyForMoreMediaData {
-            try await Task.sleep(for: .milliseconds(5))
+        try await waitForFixtureInput(audioInput, writer: writer, deadline: inputDeadline)
+        guard audioInput.append(sb) else {
+            throw MediaFixtureError.writerFailed(operation: "append audio", underlying: writer.error)
         }
-        audioInput.append(sb)
         audioInput.markAsFinished()
 
         await writer.finishWriting()
-        XCTAssertEqual(writer.status, .completed, "Synthetic AVAssetWriter failed: \(writer.error?.localizedDescription ?? "unknown")")
+        guard writer.status == .completed else {
+            throw MediaFixtureError.writerFailed(operation: "finish", underlying: writer.error)
+        }
     }
 
     // MARK: - TBX-P3-02: Pure-Swift Binary .icns / .ico / @1x-@3x Slicer

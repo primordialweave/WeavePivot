@@ -4,7 +4,6 @@ import CoreMedia
 import ImageIO
 import CoreGraphics
 import Foundation
-import os
 import SQLite3
 import SwiftUI
 import UniformTypeIdentifiers
@@ -145,10 +144,11 @@ extension TaskCaptureDeskTests {
             XCTAssertTrue(broker.writeBack(asset: asset, blobData: result.data))
             copied.append(asset.id)
         }
-        let image = makeSolidCGImage(width: 64, height: 48, r: 0.2, g: 0.4, b: 0.6)
-        let fullGIF = try XCTUnwrap(CaptureDiffCurtainEngine.encodeAnimatedGIF(
-            frames: (0..<8).map { _ in (image: image, delaySeconds: 0.1) }
-        ))
+        let frames = (0..<8).map { index -> (image: CGImage, delaySeconds: Double) in
+            let image = makeSolidCGImage(width: 64, height: 48, r: CGFloat(index) / 8, g: 0.4, b: 0.6)
+            return (image: image, delaySeconds: 0.1)
+        }
+        let fullGIF = try XCTUnwrap(CaptureDiffCurtainEngine.encodeAnimatedGIF(frames: frames))
         coordinator.lastRecordingResult = CaptureRecordingResult(
             format: .gif, data: fullGIF, pixelWidth: 64, pixelHeight: 48,
             durationSeconds: 0.8, frameCount: 8
@@ -160,8 +160,7 @@ extension TaskCaptureDeskTests {
         let asset = try XCTUnwrap(published)
         let trimmed = try XCTUnwrap(coordinator.lastRecordingResult)
         let imageSource = try XCTUnwrap(CGImageSourceCreateWithData(trimmed.data as CFData, nil))
-        XCTAssertGreaterThan(CGImageSourceGetCount(imageSource), 1)
-        XCTAssertLessThan(CGImageSourceGetCount(imageSource), 8)
+        XCTAssertEqual(CGImageSourceGetCount(imageSource), 4)
         XCTAssertEqual(asset.scopes, [.captureHistory, .clipboardHistory])
         XCTAssertEqual(copied, [asset.id], "Trimming must publish its clipboard callback exactly once")
         XCTAssertEqual(board.data(forType: NSPasteboard.PasteboardType(UTType.gif.identifier)), trimmed.data)
@@ -559,12 +558,18 @@ extension TaskCaptureDeskTests {
             presentsOverlays: false
         )
         coordinator.onAssetUpdated = { pixelUpdatedIDs.append($0.id) }
-        coordinator.onAssetMetadataIndexed = { metadataIndexedIDs.append($0.id) }
+        let indexed = expectation(description: "OCR metadata callback preserves seeded thumbnails")
+        coordinator.onAssetMetadataIndexed = {
+            metadataIndexedIDs.append($0.id)
+            indexed.fulfill()
+        }
+        coordinator.analyzeCaptureImage = { _ in
+            CaptureVisionAnalysisResult(cleanedFullText: "Synthetic capture search text")
+        }
+        defer { coordinator.shutDown() }
         coordinator.autoIndexCapturesInBackground = true
         coordinator.indexCaptureAssetInBackground(asset: stored, renderedImage: cg)
-        for _ in 0..<25 where metadataIndexedIDs.isEmpty {
-            try? await Task.sleep(for: .milliseconds(40))
-        }
+        await fulfillment(of: [indexed], timeout: 3)
         XCTAssertEqual(pixelUpdatedIDs, [], "Background OCR indexing must NOT trigger pixel-invalidating onAssetUpdated")
         XCTAssertEqual(metadataIndexedIDs, [stored.id], "Background OCR indexing must notify onAssetMetadataIndexed")
 
@@ -597,6 +602,11 @@ extension TaskCaptureDeskTests {
     func testLiveCaptureWindowRestoreUsesWeakRefsAndNeverResurrectsMistClosedOrClosedShellWindows() async throws {
         _ = NSApplication.shared
         let controller = ApplicationController(automated: true)
+        controller.windows.contentViewControllerFactory = { _ in
+            let content = NSViewController()
+            content.view = NSView()
+            return content
+        }
         controller.launch()
         defer { controller.cleanUp() }
 
@@ -684,7 +694,9 @@ extension TaskCaptureDeskTests {
         // 2. Resume forced frame advances by >= 1/60000s (never dropped), and pre-video audio is discarded.
         let started = ProcessInfo.processInfo.systemUptime
         let hostNow = CMClockGetTime(CMClockGetHostTimeClock())
-        let counter = OSAllocatedUnfairLock(initialState: 0)
+        let firstFrame = expectation(description: "Writer accepts the first video frame")
+        let pauseFrame = expectation(description: "Writer accepts the pause boundary frame")
+        let resumeFrame = expectation(description: "Writer accepts the forced resume frame")
         let mp4Pipeline = CaptureQuickRecorderPipeline(
             options: CaptureRecordingOptions(format: .mp4, fps: 20, capturesSystemAudio: true, showsClickRipples: false, showsKeystrokes: false),
             width: 320,
@@ -692,22 +704,37 @@ extension TaskCaptureDeskTests {
             startUptime: started,
             nowUptime: started,
             hostClockTime: hostNow
-        ) { count in counter.withLock { $0 = count } }
+        ) { count in
+            switch count {
+            case 1: firstFrame.fulfill()
+            case 2: pauseFrame.fulfill()
+            case 3: resumeFrame.fulfill()
+            default: break
+            }
+        }
         defer { mp4Pipeline.abortSync() }
         try mp4Pipeline.prepareMP4WriterIfNeeded()
 
         mp4Pipeline.enqueueSampleBuffer(try makeRecordingAudioSample(at: hostNow.seconds), type: .audio, effectiveTime: 0.01)
         mp4Pipeline.enqueueSampleBuffer(try makeStaticRecordingSample(at: hostNow.seconds + 0.05), type: .screen, effectiveTime: 0.06)
         // Wait for first video frame to start session, then verify audio earlier than firstVideoPTS is rejected.
-        try await Task.sleep(for: .milliseconds(80))
+        guard await XCTWaiter.fulfillment(of: [firstFrame], timeout: 5) == .completed else {
+            return XCTFail("No initial video frame was accepted")
+        }
+        // The synthetic first frame uses a PTS 50 ms after the recording's host-clock origin.
+        try await Task.sleep(for: .milliseconds(60))
         mp4Pipeline.enqueueSampleBuffer(try makeRecordingAudioSample(at: hostNow.seconds + 0.01), type: .audio, effectiveTime: 0.08)
         mp4Pipeline.setPaused(true)
-        try await Task.sleep(for: .milliseconds(120))
-        let countBeforeResume = counter.withLock { $0 }
-        XCTAssertGreaterThanOrEqual(countBeforeResume, 2)
+        guard await XCTWaiter.fulfillment(of: [pauseFrame], timeout: 5) == .completed else {
+            return XCTFail("No pause boundary frame was accepted")
+        }
+        let pauseBegan = ProcessInfo.processInfo.systemUptime
+        try await Task.sleep(for: .milliseconds(100))
+        let pausedSeconds = ProcessInfo.processInfo.systemUptime - pauseBegan
         mp4Pipeline.setPaused(false)
-        try await Task.sleep(for: .milliseconds(80))
-        XCTAssertGreaterThan(counter.withLock { $0 }, countBeforeResume, "Resuming must append a forced frame with monotonic PTS")
+        guard await XCTWaiter.fulfillment(of: [resumeFrame], timeout: 5) == .completed else {
+            return XCTFail("Resuming must append a forced frame with monotonic PTS")
+        }
 
         let postResumeEffective = ProcessInfo.processInfo.systemUptime - started + 0.02
         mp4Pipeline.enqueueSampleBuffer(
@@ -715,9 +742,11 @@ extension TaskCaptureDeskTests {
             type: .audio,
             effectiveTime: postResumeEffective
         )
+        // Keep the resumed frame and the post-resume audio sample inside the exported range.
+        try await Task.sleep(for: .milliseconds(120))
         let end = ProcessInfo.processInfo.systemUptime - started
         mp4Pipeline.endCapture(at: end)
-        let rawFinishedMP4 = await mp4Pipeline.finish(totalElapsed: end)
+        let rawFinishedMP4 = await mp4Pipeline.finish(totalElapsed: end - pausedSeconds)
         let finishedMP4 = try XCTUnwrap(rawFinishedMP4)
 
         let tmpDir = try makeTempDirectory()

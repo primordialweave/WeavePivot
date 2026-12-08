@@ -153,6 +153,9 @@ public final class CaptureCoordinator {
     @ObservationIgnored var completedCaptureTasks: [UUID: Task<WeaveAsset?, Never>] = [:]
     @ObservationIgnored public var autoIndexCapturesInBackground: Bool = true
     @ObservationIgnored var backgroundIndexTasks: [UUID: (id: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored var analyzeCaptureImage: @Sendable (CGImage) async -> CaptureVisionAnalysisResult = {
+        await CaptureVisionIntelligenceEngine.analyze(image: $0)
+    }
     @ObservationIgnored var isAvailable = true
     @ObservationIgnored var lifecycleGeneration: UInt64 = 0
     @ObservationIgnored var pinGeneration: UInt64 = 0
@@ -540,9 +543,12 @@ public final class CaptureCoordinator {
         switch latest.format {
         case .gif:
             let sourceData = latest.data
-            trimmedData = await Task.detached(priority: .userInitiated) {
-                CaptureRecordingTrimmer.trimGIF(data: sourceData, range: range)
-            }.value
+            // ImageIO decodes and encodes synchronously. Keep those calls off Swift's cooperative pool.
+            trimmedData = await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(returning: CaptureRecordingTrimmer.trimGIF(data: sourceData, range: range))
+                }
+            }
         case .mp4:
             let sourceData = latest.data
             let sourceFileURL = latest.fileURL

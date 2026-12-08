@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 import os
 import plistlib
@@ -94,29 +95,29 @@ def run_streaming(
     log_path: Path | None = None,
     env: dict[str, str] | None = None,
     echo: bool = True,
+    sanitize: bool = False,
 ) -> tuple[int, str]:
-    """Run a subprocess, optionally streaming stdout+stderr to console and saving full output."""
-    proc = subprocess.Popen(
-        cmd,
-        cwd=cwd,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        errors="replace",
-    )
-    chunks: list[str] = []
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        chunks.append(line)
-        if echo:
-            sys.stdout.write(line)
-            sys.stdout.flush()
-    returncode = proc.wait()
-    output = "".join(chunks)
+    """Stream and flush logs while the command runs; return raw output for validation."""
     if log_path is not None:
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        log_path.write_text(output, encoding="utf-8")
+    chunks: list[str] = []
+    with (log_path.open("w", encoding="utf-8") if log_path is not None else nullcontext()) as log_file:
+        with subprocess.Popen(
+            cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, errors="replace",
+        ) as proc:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                chunks.append(line)
+                visible_line = sanitize_text(line) if sanitize else line
+                if log_file is not None:
+                    log_file.write(visible_line)
+                    log_file.flush()
+                if echo:
+                    sys.stdout.write(visible_line)
+                    sys.stdout.flush()
+            returncode = proc.wait()
+    output = "".join(chunks)
     return returncode, output
 
 

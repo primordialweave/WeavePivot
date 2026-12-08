@@ -430,7 +430,30 @@ def run_self_tests() -> int:
         bad_report = run_size_audit(fake_root, prod_max_lines=20, test_max_lines=20, xcstrings_max_lines=20)
         assert bad_report["passed"] is False and bad_report["summary"]["errorCount"] == 2, bad_report
 
-    print("wp.py --self-test PASSED (10 deterministic suites).", flush=True)
+    # 11. Logs reach disk before process exit, are sanitized, and retain failure status.
+    with tempfile.TemporaryDirectory() as tmp_str:
+        log_path = Path(tmp_str) / "stream.log"
+        probe = """
+import pathlib, sys, time
+log = pathlib.Path(sys.argv[1])
+print(sys.argv[2], flush=True)
+deadline = time.monotonic() + 5
+while time.monotonic() < deadline:
+    if log.exists() and '<REPO>/probe <UUID>' in log.read_text():
+        print('observed live sanitized log', flush=True)
+        sys.exit(7)
+    time.sleep(0.01)
+sys.exit(9)
+"""
+        code, raw = run_streaming(
+            [sys.executable, "-c", probe, str(log_path), f"{ROOT}/probe 12345678-1234-5678-9abc-def012345678"],
+            log_path=log_path, echo=False, sanitize=True,
+        )
+        assert code == 7, (code, raw)
+        assert "observed live sanitized log" in log_path.read_text(), raw
+        assert str(ROOT) in raw and str(ROOT) not in log_path.read_text()
+
+    print("wp.py --self-test PASSED (11 deterministic suites).", flush=True)
     return 0
 
 

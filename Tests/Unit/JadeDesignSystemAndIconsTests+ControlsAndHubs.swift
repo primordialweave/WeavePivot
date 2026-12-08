@@ -113,7 +113,8 @@ extension JadeDesignSystemAndIconsTests {
             XCTAssertEqual(railInWindow.minX, JadeLayout.windowInset, accuracy: 1.5)
             XCTAssertEqual(railInWindow.minY, JadeLayout.windowInset, accuracy: 1.5)
             XCTAssertEqual(railInWindow.width, JadeLayout.sidebarWidth, accuracy: 1.5)
-            XCTAssertEqual(railInWindow.height, size.height - 2 * JadeLayout.windowInset, accuracy: 1.5)
+            // AppKit clamps oversized windows to the current screen's visible height.
+            XCTAssertEqual(railInWindow.height, window.frame.height - 2 * JadeLayout.windowInset, accuracy: 1.5)
 
             let filigreeInsetRect = railInWindow.insetBy(dx: 4.5, dy: 4.5)
             let innerCornerRadius: CGFloat = 18.5
