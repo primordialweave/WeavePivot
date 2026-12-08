@@ -51,6 +51,7 @@
 - `13d6b23` 的 [分支](https://github.com/primordialweave/WeavePivot/actions/runs/48006330390) 和 [草稿 PR](https://github.com/primordialweave/WeavePivot/actions/runs/48006336136) 均执行 596 项，595 项通过，0 项跳过。恢复背景和转码两个用例各自在独立进程中通过。主进程的 GIF 源帧时序用例在两轮达到 120 秒上限，静止录屏用例在 XCTest 重启后才执行并通过。CI 因此将驱动真实录屏管线的其余用例也放进独立的 MP4、GIF 时序和 GIF 叠加层进程，复用同一次测试构建。验证务必记录合并结果的总数、失败数和跳过数。
 - `c091c8f` 的 [草稿 PR](https://github.com/primordialweave/WeavePivot/actions/runs/48010017293) 在 macOS 26.7.2 / Xcode 26.6 通过 596/596 项 XCTest，随后两个织岛 Smoke 断言失败。即时搜索现在等待实际防抖任务完成再核对合并顺序。下拉 Smoke 按系统「减少动态效果」验证拉伸反馈，并保留金纬让位及全部状态过渡断言。新日志在失败时记录各检查的布尔值，便于识别具体阶段。关联 `ADR-021/025` 和 `ISL-02`。
 - `2bf7837` 的 [分支](https://github.com/primordialweave/WeavePivot/actions/runs/48013471436) 通过 XCTest 与原生 Smoke。[同提交的草稿 PR](https://github.com/primordialweave/WeavePivot/actions/runs/48013480884) 的静止 MP4 用例在关闭叠加层后的两次采样之间多出一帧。清除已写入的叠加层需要成功写入一帧干净画面，编码器背压会推迟该帧。改用 `AVAssetReader` 验证关闭与录制结束之间只有一次干净画面，并继续验证录制时长、帧时间单调递增、快捷键叠加层和音轨对齐。该测试继续覆盖 `CAP-P3-04` 的部分自动化行为，对应手动计划 `CMT-21`。
+- `2b48141` 的[草稿 PR](https://github.com/primordialweave/WeavePivot/actions/runs/48017732584) 在 47 项 SwiftPM 测试中仅日志脱敏增长比例断言失败。32,760 字节样本测得 53.54 毫秒，超过相邻样本推算的 32.85 毫秒阈值，低于 150 毫秒绝对上限。同步脱敏调用改用 Darwin 当前线程 CPU 时间采样，避免把 Runner 调度等待计入相邻档位。保留原有夹具、三档数据量、绝对与相对阈值、上下文和脱敏断言。关联 `DATA-01` 与 `TC-SEC-01` 的部分日志回归。
 
 ### 2026-12-08 · macOS 26 Runner 剩余三项采集超时与活翼并发测试
 
