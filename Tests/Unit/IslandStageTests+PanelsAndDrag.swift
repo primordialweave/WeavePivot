@@ -414,7 +414,7 @@ extension IslandStageTests {
         XCTAssertTrue(weftHost.isRevealed)
         // Explicit breeze on live new-item arrival still bumps gustToken when revealed.
         weftHost.triggerBreeze()
-        XCTAssertEqual(weftHost.gustToken, gustBeforeReveal + 1)
+        XCTAssertEqual(weftHost.gustToken, gustBeforeReveal + (weftHost.reduceMotion ? 0 : 1))
         weftHost.dismiss()
         XCTAssertFalse(weftHost.isRevealed)
     }

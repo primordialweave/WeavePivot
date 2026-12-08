@@ -559,12 +559,18 @@ extension TaskCaptureDeskTests {
             presentsOverlays: false
         )
         coordinator.onAssetUpdated = { pixelUpdatedIDs.append($0.id) }
-        coordinator.onAssetMetadataIndexed = { metadataIndexedIDs.append($0.id) }
+        let indexed = expectation(description: "OCR metadata callback preserves seeded thumbnails")
+        coordinator.onAssetMetadataIndexed = {
+            metadataIndexedIDs.append($0.id)
+            indexed.fulfill()
+        }
+        coordinator.analyzeCaptureImage = { _ in
+            CaptureVisionAnalysisResult(cleanedFullText: "Synthetic capture search text")
+        }
+        defer { coordinator.shutDown() }
         coordinator.autoIndexCapturesInBackground = true
         coordinator.indexCaptureAssetInBackground(asset: stored, renderedImage: cg)
-        for _ in 0..<25 where metadataIndexedIDs.isEmpty {
-            try? await Task.sleep(for: .milliseconds(40))
-        }
+        await fulfillment(of: [indexed], timeout: 3)
         XCTAssertEqual(pixelUpdatedIDs, [], "Background OCR indexing must NOT trigger pixel-invalidating onAssetUpdated")
         XCTAssertEqual(metadataIndexedIDs, [stored.id], "Background OCR indexing must notify onAssetMetadataIndexed")
 

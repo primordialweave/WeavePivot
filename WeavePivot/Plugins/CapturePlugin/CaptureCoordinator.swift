@@ -153,6 +153,9 @@ public final class CaptureCoordinator {
     @ObservationIgnored var completedCaptureTasks: [UUID: Task<WeaveAsset?, Never>] = [:]
     @ObservationIgnored public var autoIndexCapturesInBackground: Bool = true
     @ObservationIgnored var backgroundIndexTasks: [UUID: (id: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored var analyzeCaptureImage: @Sendable (CGImage) async -> CaptureVisionAnalysisResult = {
+        await CaptureVisionIntelligenceEngine.analyze(image: $0)
+    }
     @ObservationIgnored var isAvailable = true
     @ObservationIgnored var lifecycleGeneration: UInt64 = 0
     @ObservationIgnored var pinGeneration: UInt64 = 0

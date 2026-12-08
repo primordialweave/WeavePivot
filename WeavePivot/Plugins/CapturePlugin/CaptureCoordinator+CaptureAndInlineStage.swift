@@ -25,6 +25,7 @@ extension CaptureCoordinator {
         let assetID = asset.id
         let generation = lifecycleGeneration
         let taskID = UUID()
+        let analyze = analyzeCaptureImage
         let appName = bundleID.flatMap { id -> String? in
             let info = SourceAppMetadataResolver.shared.resolve(bundleID: id, fallbackName: "")
             return info.displayName.isEmpty ? nil : info.displayName
@@ -37,7 +38,7 @@ extension CaptureCoordinator {
                     }
                 }
             }
-            let analysis = await CaptureVisionIntelligenceEngine.analyze(image: renderedImage)
+            let analysis = await analyze(renderedImage)
             guard !Task.isCancelled else { return }
             let stillActive = await MainActor.run { [weak self] in
                 guard let self else { return false }

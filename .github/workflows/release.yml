@@ -216,8 +216,8 @@ jobs:
           print(f"Published GitHub Release {tag} (version={version}, prerelease={is_pre}, draft={is_draft}, assets={len(assets)}).")
           PY
 
-      - name: Upload Sanitized Verification Evidence on Failure
-        if: failure()
+      - name: Upload Sanitized Verification Evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: weavepivot-release-verify-evidence

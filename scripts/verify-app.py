@@ -36,6 +36,7 @@ from wp_lib.bundle_verify import (
     clean_derived_data,
     extract_swift_version_flags,
     read_macho_minos,
+    run_streaming,
     sanitize_text,
     unregister_app_if_present,
     verify_debug_bundle,
@@ -124,15 +125,15 @@ def main() -> None:
     result_bundle = ROOT / ".build/verify-app" / ("Tests-" + uuid.uuid4().hex + ".xcresult")
 
     def run(name: str, argv: list[str]) -> str:
-        res = subprocess.run(argv, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        cleaned = sanitize_text(res.stdout)
-        (evidence / name).write_text(cleaned, encoding="utf-8")
-        print(f"{name}: exit={res.returncode}", flush=True)
-        if res.returncode:
+        print(f"{name}: started", flush=True)
+        code, output = run_streaming(argv, log_path=evidence / name, sanitize=True)
+        print(f"{name}: exit={code}", flush=True)
+        if code:
+            cleaned = sanitize_text(output)
             errors = [s for s in cleaned.splitlines() if ("error:" in s or '"status":"fail"' in s) and len(s) < 500]
             print("\n".join(errors) if errors else cleaned[-3000:], flush=True)
-            sys.exit(res.returncode)
-        return res.stdout
+            raise subprocess.CalledProcessError(code, argv, output=output)
+        return output
 
     def check_warnings(stage_name: str, log_text: str) -> list[str]:
         try:
@@ -282,7 +283,11 @@ def main() -> None:
             test_plan_name = TEST_PLANS[args.test_plan]
             test_command = common.copy()
             test_command[test_command.index("-derivedDataPath") + 1] = str(test_derived)
-            test_command.extend(["-testPlan", test_plan_name])
+            test_command.extend([
+                "-testPlan", test_plan_name,
+                "-test-timeouts-enabled", "YES",
+                "-maximum-test-execution-time-allowance", "120",
+            ])
             if args.incremental:
                 test_actions = ["test"]
             else:
@@ -292,7 +297,29 @@ def main() -> None:
                     flush=True,
                 )
                 test_actions = ["clean", "test"]
-            tests_log = run("tests.log", test_command + ["-resultBundlePath", str(result_bundle)] + test_actions)
+            test_failure = None
+            try:
+                tests_log = run("tests.log", test_command + ["-resultBundlePath", str(result_bundle)] + test_actions)
+            except subprocess.CalledProcessError as exc:
+                tests_log = exc.output
+                test_failure = exc
+            # Retain structured results even when xcodebuild exits with test failures.
+            summary_result = subprocess.run(
+                ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result_bundle)],
+                cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+            if summary_result.returncode == 0:
+                summary = json.loads(summary_result.stdout)
+                safe_summary = {k: summary.get(k) for k in ["totalTestCount", "passedTests", "failedTests", "skippedTests", "expectedFailures", "result"]}
+                safe_summary["testPlan"] = test_plan_name
+                safe_summary["swiftVersionFlagsInTestLog"] = extract_swift_version_flags(tests_log)
+                (evidence / "test-summary.json").write_text(json.dumps(safe_summary, indent=2) + "\n", encoding="utf-8")
+            else:
+                (evidence / "test-summary-error.log").write_text(sanitize_text(summary_result.stdout), encoding="utf-8")
+                if test_failure is None:
+                    raise VerificationError("Could not read the Xcode test summary.")
+            if test_failure is not None:
+                raise test_failure
             test_warnings = check_warnings("tests.log", tests_log)
             test_swift_flags = extract_swift_version_flags(tests_log)
             if (not args.incremental and not test_swift_flags) or any(mode != REQUIRED_SWIFT_LANGUAGE_MODE for mode in test_swift_flags):
@@ -301,11 +328,7 @@ def main() -> None:
                     flush=True,
                 )
                 sys.exit(1)
-            summary = json.loads(capture(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result_bundle)]))
-            safe_summary = {k: summary.get(k) for k in ["totalTestCount", "passedTests", "failedTests", "skippedTests", "expectedFailures", "result"]}
-            safe_summary["testPlan"] = test_plan_name
             safe_summary["swiftWarningsCount"] = len(test_warnings)
-            safe_summary["swiftVersionFlagsInTestLog"] = test_swift_flags
             (evidence / "test-summary.json").write_text(json.dumps(safe_summary, indent=2) + "\n", encoding="utf-8")
             if (
                 not summary.get("totalTestCount")
@@ -389,4 +412,10 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except subprocess.CalledProcessError as exc:
+        sys.exit(exc.returncode)
+    except VerificationError as exc:
+        print(str(exc), flush=True)
+        sys.exit(1)

@@ -1084,6 +1084,40 @@ final class PluginNetworkAndSecretTests: XCTestCase {
 
     // MARK: - 10. WeaveJSCWorker Standalone App Sandbox Entitlements Guard (`ADR-026` Phase 3)
 
+    func testJSCWorkerPipeReadersSurviveTimeoutCancellationAndImmediateRestart() async throws {
+        let client = JSCWorkerProcessClient(pluginID: "com.example.reader-lifecycle", eventHandler: { _ in })
+        func payload(_ source: String) throws -> Data {
+            try JSONSerialization.data(withJSONObject: [
+                "pluginID": "com.example.reader-lifecycle", "source": source,
+                "capabilities": [], "settingsJSON": "{}"
+            ])
+        }
+        let looping = try payload("module.exports = { activate() { while (true) {} } };")
+        let healthy = try payload("module.exports = { activate() {}, probe() { return { status: 'ok' }; } };")
+        for _ in 0..<3 {
+            do {
+                _ = try await client.request(command: "activate", payload: looping, timeoutSeconds: 0.1)
+                XCTFail("Expected the spinning worker to time out")
+            } catch is JSCWorkerRequestTimeoutError {
+                // Pipe readers must exit through EOF without racing a close on another thread.
+            }
+            _ = try await client.request(command: "activate", payload: healthy, timeoutSeconds: 4)
+            let call = try JSONSerialization.data(withJSONObject: ["method": "probe", "argumentsJSON": "[]"])
+            let reply = try await client.request(command: "callJSON", payload: call, timeoutSeconds: 4)
+            XCTAssertTrue(reply?.contains("ok") == true, "A stale EOF must not terminate the replacement worker")
+            await client.terminate()
+        }
+        let request = Task { try await client.request(command: "activate", payload: looping, timeoutSeconds: 4) }
+        try await Task.sleep(for: .milliseconds(50))
+        request.cancel()
+        do {
+            _ = try await request.value
+            XCTFail("Expected cancellation to terminate the worker")
+        } catch is CancellationError {}
+        _ = try await client.request(command: "activate", payload: healthy, timeoutSeconds: 4)
+        await client.terminate()
+    }
+
     func testWeaveJSCWorkerEntitlementsEnforceAppSandboxWithoutNetworkClient() throws {
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

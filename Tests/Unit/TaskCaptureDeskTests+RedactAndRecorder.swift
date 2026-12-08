@@ -525,7 +525,13 @@ extension TaskCaptureDeskTests {
             store: WorkflowPersistenceStore(mode: .ephemeral),
             taskEngine: TaskEngine()
         )
-        orchestrator.captureOperatorProvider = capturePlugin.flowOperatorProvider
+        // This integration verifies redaction -> framing -> PDF, independent of Vision devices.
+        orchestrator.captureOperatorProvider = CaptureFlowOperatorBridge(coordinator: coordinator) { _, _ in
+            [CaptureRedactionCandidate(
+                category: .email, label: "Synthetic email",
+                normalizedRect: CGRect(x: 0.1, y: 0.2, width: 0.5, height: 0.2)
+            )]
+        }
 
         let pdfWorkflow = SerialWorkflowDefinition(
             name: "Capture Redact Frame PDF",
