@@ -49,6 +49,7 @@
 - `CAP-01`、`CAP-P3-04` 与 `TBX-P3-01` 的这两项回归复用同一份测试构建，各在单独的 XCTest 进程执行，继续接受完整计数与失败门禁。GIF 测试以帧回调同步暂停边界和恢复后的叠加帧，保留输出像素断言。转码夹具以软件 H.264 生成合成源文件，并在写入准备超时或写入失败时报告阶段，继续实际验证 MP4、GIF 和 M4A 输出。改动范围为测试与验证脚本，使用公开 AVFoundation／VideoToolbox API。
 - 本机 Mac16,8（Apple M4 Pro、macOS 27.2.1、Xcode 27.2）两个聚焦用例均通过。GIF 恢复用例在 `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1` 的独立 XCTest 进程连续通过 10 次。至少核对下一轮 hosted CI 的全量 XCTest、Smoke 和 Universal 三项结束状态。日志只能定位到 XCTest 用例，底层调用的阻塞点尚未确认。提交后的回滚使用 `git revert`。
 - `13d6b23` 的 [分支](https://github.com/primordialweave/WeavePivot/actions/runs/48006330390) 和 [草稿 PR](https://github.com/primordialweave/WeavePivot/actions/runs/48006336136) 均执行 596 项，595 项通过，0 项跳过。恢复背景和转码两个用例各自在独立进程中通过。主进程的 GIF 源帧时序用例在两轮达到 120 秒上限，静止录屏用例在 XCTest 重启后才执行并通过。CI 因此将驱动真实录屏管线的其余用例也放进独立的 MP4、GIF 时序和 GIF 叠加层进程，复用同一次测试构建。验证务必记录合并结果的总数、失败数和跳过数。
+- `c091c8f` 的 [草稿 PR](https://github.com/primordialweave/WeavePivot/actions/runs/48010017293) 在 macOS 26.7.2 / Xcode 26.6 通过 596/596 项 XCTest，随后两个织岛 Smoke 断言失败。即时搜索现在等待实际防抖任务完成再核对合并顺序。下拉 Smoke 按系统「减少动态效果」验证拉伸反馈，并保留金纬让位及全部状态过渡断言。新日志在失败时记录各检查的布尔值，便于识别具体阶段。关联 `ADR-021/025` 和 `ISL-02`。
 
 ### 2026-12-08 · macOS 26 Runner 剩余三项采集超时与活翼并发测试
 
