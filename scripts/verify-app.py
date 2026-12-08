@@ -48,7 +48,7 @@ TEST_PLANS = {
     "coverage": "WeavePivot-Coverage",
     "tsan": "WeavePivot-TSan",
 }
-# These integration tests share native framework state within an XCTest process.
+# Run these integrations in fresh XCTest processes to isolate native framework state.
 ISOLATED_TEST_GROUPS = {
     "mp4": (
         "WeavePivotTests/TaskCaptureDeskTests/testQuickRecorderFinishingWhilePausedRetainsTheStaticTail",
@@ -57,6 +57,12 @@ ISOLATED_TEST_GROUPS = {
     "gif": (
         "WeavePivotTests/TaskCaptureDeskTests/testQuickRecorderGIFFrameLimitCannotRetainAnOverlay",
         "WeavePivotTests/TaskCaptureDeskTests/testTrimmedRecordingUsesBothHistoriesAndCopiesOriginalGIFBytes",
+    ),
+    "gif-resume": (
+        "WeavePivotTests/TaskCaptureDeskTests/testQuickRecorderLatePreResumeFrameCannotReplaceOverlayBackground",
+    ),
+    "transcode": (
+        "WeavePivotTests/ToolboxPhase23Tests/testMediaTranscodeSynthesizedVideoToMP4GIFAndM4AAudio",
     ),
     "vision": ("WeavePivotTests/ToolboxPhase1Tests/testQRBarcodeGenerationAndOfflineVisionDecodeRoundTrip",),
 }

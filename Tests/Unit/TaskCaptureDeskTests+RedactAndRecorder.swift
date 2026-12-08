@@ -731,32 +731,53 @@ extension TaskCaptureDeskTests {
 
     func testQuickRecorderLatePreResumeFrameCannotReplaceOverlayBackground() async throws {
         let started = ProcessInfo.processInfo.systemUptime
+        let sourceStarted = 1_000.0
+        let firstFrame = expectation(description: "Recorder accepts the first frame")
+        let pauseFrame = expectation(description: "Recorder appends the pause boundary frame")
+        let overlayFrames = expectation(description: "Recorder appends two overlay frames after resuming")
         let pipeline = CaptureQuickRecorderPipeline(
-            options: CaptureRecordingOptions(format: .gif, fps: 10), width: 320, height: 240, startUptime: started
-        ) { _ in }
-        defer { pipeline.abortSync() }
-        pipeline.enqueueSampleBuffer(try makeStaticRecordingSample(at: 1_000), type: .screen, effectiveTime: 0)
-        try await Task.sleep(for: .milliseconds(100))
+            options: CaptureRecordingOptions(format: .gif, fps: 10), width: 320, height: 240, startUptime: started,
+            nowUptime: started, hostClockTime: CMTime(seconds: sourceStarted, preferredTimescale: 60_000)
+        ) { count in
+            switch count {
+            case 1: firstFrame.fulfill()
+            case 2: pauseFrame.fulfill()
+            case 5: overlayFrames.fulfill()
+            default: break
+            }
+        }
+        defer { pipeline.cancelAndDiscard() }
+        pipeline.enqueueSampleBuffer(try makeStaticRecordingSample(at: sourceStarted), type: .screen, effectiveTime: 0)
+        guard await XCTWaiter.fulfillment(of: [firstFrame], timeout: 5) == .completed else {
+            return XCTFail("No initial GIF frame was accepted")
+        }
         let pauseStarted = ProcessInfo.processInfo.systemUptime
         pipeline.setPaused(true)
-        try await Task.sleep(for: .milliseconds(100))
+        guard await XCTWaiter.fulfillment(of: [pauseFrame], timeout: 5) == .completed else {
+            return XCTFail("No GIF pause boundary frame was accepted")
+        }
         let greenElapsed = ProcessInfo.processInfo.systemUptime - started
         pipeline.enqueueSampleBuffer(
-            try makeStaticRecordingSample(at: 1_000 + greenElapsed, red: 20, green: 180, blue: 30),
+            try makeStaticRecordingSample(at: sourceStarted + greenElapsed, red: 20, green: 180, blue: 30),
             type: .screen, effectiveTime: greenElapsed
         )
-        try await Task.sleep(for: .milliseconds(100))
+        // Leave room for a distinct source timestamp within the paused interval.
+        try await Task.sleep(for: .milliseconds(20))
         let resumeTime = ProcessInfo.processInfo.systemUptime
         pipeline.setPaused(false)
         // Captured later than the last cached frame but before resume: this callback
         // must neither encode nor overwrite the background used for later key frames.
         let staleElapsed = (greenElapsed + resumeTime - started) * 0.5
         pipeline.enqueueSampleBuffer(
-            try makeStaticRecordingSample(at: 1_000 + staleElapsed, red: 220, green: 20, blue: 30),
+            try makeStaticRecordingSample(at: sourceStarted + staleElapsed, red: 220, green: 20, blue: 30),
             type: .screen, effectiveTime: ProcessInfo.processInfo.systemUptime - started
         )
-        pipeline.setLatestKeystroke(CaptureRecordingKeystrokeBadge(label: "⌘K", timestamp: resumeTime - started))
-        try await Task.sleep(for: .milliseconds(350))
+        pipeline.appendRipple(CaptureRecordingClickRipple(
+            normalizedPoint: CGPoint(x: 0.5, y: 0.5), timestamp: ProcessInfo.processInfo.systemUptime - started
+        ))
+        guard await XCTWaiter.fulfillment(of: [overlayFrames], timeout: 5) == .completed else {
+            return XCTFail("The recorder did not append both GIF overlay frames after resume")
+        }
         let end = ProcessInfo.processInfo.systemUptime
         pipeline.endCapture(at: end - started)
         let finished = await pipeline.finish(totalElapsed: end - started - (resumeTime - pauseStarted))
