@@ -4,7 +4,6 @@ import CoreMedia
 import ImageIO
 import CoreGraphics
 import Foundation
-import os
 import SQLite3
 import SwiftUI
 import UniformTypeIdentifiers
@@ -695,30 +694,45 @@ extension TaskCaptureDeskTests {
         // 2. Resume forced frame advances by >= 1/60000s (never dropped), and pre-video audio is discarded.
         let started = ProcessInfo.processInfo.systemUptime
         let hostNow = CMClockGetTime(CMClockGetHostTimeClock())
-        let counter = OSAllocatedUnfairLock(initialState: 0)
+        let firstFrame = expectation(description: "Writer accepts the first video frame")
+        let pauseFrame = expectation(description: "Writer accepts the pause boundary frame")
+        let resumeFrame = expectation(description: "Writer accepts the forced resume frame")
         let mp4Pipeline = CaptureQuickRecorderPipeline(
             options: CaptureRecordingOptions(format: .mp4, fps: 20, capturesSystemAudio: true, showsClickRipples: false, showsKeystrokes: false),
             width: 320,
             height: 240,
             startUptime: started,
             nowUptime: started,
-            hostClockTime: hostNow
-        ) { count in counter.withLock { $0 = count } }
+            hostClockTime: hostNow,
+            allowsHardwareEncoding: false
+        ) { count in
+            switch count {
+            case 1: firstFrame.fulfill()
+            case 2: pauseFrame.fulfill()
+            case 3: resumeFrame.fulfill()
+            default: break
+            }
+        }
         defer { mp4Pipeline.abortSync() }
         try mp4Pipeline.prepareMP4WriterIfNeeded()
 
         mp4Pipeline.enqueueSampleBuffer(try makeRecordingAudioSample(at: hostNow.seconds), type: .audio, effectiveTime: 0.01)
         mp4Pipeline.enqueueSampleBuffer(try makeStaticRecordingSample(at: hostNow.seconds + 0.05), type: .screen, effectiveTime: 0.06)
         // Wait for first video frame to start session, then verify audio earlier than firstVideoPTS is rejected.
-        try await Task.sleep(for: .milliseconds(80))
+        guard await XCTWaiter.fulfillment(of: [firstFrame], timeout: 5) == .completed else {
+            return XCTFail("No initial video frame was accepted")
+        }
+        // The synthetic first frame uses a PTS 50 ms after the recording's host-clock origin.
+        try await Task.sleep(for: .milliseconds(60))
         mp4Pipeline.enqueueSampleBuffer(try makeRecordingAudioSample(at: hostNow.seconds + 0.01), type: .audio, effectiveTime: 0.08)
         mp4Pipeline.setPaused(true)
-        try await Task.sleep(for: .milliseconds(120))
-        let countBeforeResume = counter.withLock { $0 }
-        XCTAssertGreaterThanOrEqual(countBeforeResume, 2)
+        guard await XCTWaiter.fulfillment(of: [pauseFrame], timeout: 5) == .completed else {
+            return XCTFail("No pause boundary frame was accepted")
+        }
         mp4Pipeline.setPaused(false)
-        try await Task.sleep(for: .milliseconds(80))
-        XCTAssertGreaterThan(counter.withLock { $0 }, countBeforeResume, "Resuming must append a forced frame with monotonic PTS")
+        guard await XCTWaiter.fulfillment(of: [resumeFrame], timeout: 5) == .completed else {
+            return XCTFail("Resuming must append a forced frame with monotonic PTS")
+        }
 
         let postResumeEffective = ProcessInfo.processInfo.systemUptime - started + 0.02
         mp4Pipeline.enqueueSampleBuffer(

@@ -48,11 +48,18 @@ TEST_PLANS = {
     "coverage": "WeavePivot-Coverage",
     "tsan": "WeavePivot-TSan",
 }
-# These cases pass together in a fresh XCTest process on the macOS 26 runner.
-ISOLATED_CAPTURE_TESTS = (
-    "WeavePivotTests/TaskCaptureDeskTests/testQuickRecorderFinishingWhilePausedRetainsTheStaticTail",
-    "WeavePivotTests/TaskCaptureDeskTests/testTrimmedRecordingUsesBothHistoriesAndCopiesOriginalGIFBytes",
-)
+# These integration tests share native framework state within an XCTest process.
+ISOLATED_TEST_GROUPS = {
+    "mp4": (
+        "WeavePivotTests/TaskCaptureDeskTests/testQuickRecorderFinishingWhilePausedRetainsTheStaticTail",
+        "WeavePivotTests/TaskCaptureDeskTests/testQuickRecorderPipelineResumeForcedFrameHostClockAnchorAndAudioValidation",
+    ),
+    "gif": (
+        "WeavePivotTests/TaskCaptureDeskTests/testQuickRecorderGIFFrameLimitCannotRetainAnOverlay",
+        "WeavePivotTests/TaskCaptureDeskTests/testTrimmedRecordingUsesBothHistoriesAndCopiesOriginalGIFBytes",
+    ),
+    "vision": ("WeavePivotTests/ToolboxPhase1Tests/testQRBarcodeGenerationAndOfflineVisionDecodeRoundTrip",),
+}
 SOURCES = [
     "Package.swift",
     "WeavePivot.xctestplan",
@@ -76,7 +83,7 @@ def parse_args() -> argparse.Namespace:
         help="Xcode Test Plan to run: default (WeavePivot), coverage (WeavePivot-Coverage), or tsan (WeavePivot-TSan).",
     )
     parser.add_argument("--skip-tests", action="store_true", help="Skip xcodebuild test (e.g. when already executed in a prior CI step).")
-    parser.add_argument("--isolate-capture-tests", action="store_true", help="Run hardware-sensitive capture tests in a fresh XCTest process.")
+    parser.add_argument("--isolate-media-tests", action="store_true", help="Run selected AVFoundation, ImageIO and Vision tests in fresh XCTest processes.")
     parser.add_argument("--allow-swift-warnings", action="store_true", help="Record Swift compiler warnings without failing the gate.")
     parser.add_argument("--incremental", action="store_true", help="Reuse existing AppDerivedData/TestDerivedData caches (skips clean full-warning audit).")
     args = parser.parse_args()
@@ -303,9 +310,11 @@ def main() -> None:
                     flush=True,
                 )
                 test_actions = ["clean", "test"]
-            run_isolated = args.isolate_capture_tests
+            groups = ISOLATED_TEST_GROUPS if args.isolate_media_tests else {}
+            isolated_tests = [test for tests in groups.values() for test in tests]
+            run_isolated = bool(groups)
             main_result = result_bundle.with_suffix(".main.xcresult") if run_isolated else result_bundle
-            main_filters = [f"-skip-testing:{test}" for test in ISOLATED_CAPTURE_TESTS] if run_isolated else []
+            main_filters = [f"-skip-testing:{test}" for test in isolated_tests]
             summary_bundle = main_result
             test_failure = None
             try:
@@ -314,29 +323,36 @@ def main() -> None:
                 tests_log = exc.output
                 test_failure = exc
 
-            if run_isolated and test_failure is None:
-                capture_result = result_bundle.with_suffix(".capture.xcresult")
-                capture_filters = [f"-only-testing:{test}" for test in ISOLATED_CAPTURE_TESTS]
-                try:
-                    capture_log = run(
-                        "tests-capture.log",
-                        test_command + capture_filters + ["-resultBundlePath", str(capture_result), "test-without-building"],
+            completed_isolated_tests = []
+            if groups and main_result.is_dir():
+                result_paths = [str(main_result)]
+                for name, selected_tests in groups.items():
+                    group_result = result_bundle.with_suffix(f".{name}.xcresult")
+                    group_filters = [f"-only-testing:{test}" for test in selected_tests]
+                    try:
+                        group_log = run(
+                            f"tests-{name}.log",
+                            test_command + group_filters + ["-resultBundlePath", str(group_result), "test-without-building"],
+                        )
+                    except subprocess.CalledProcessError as exc:
+                        group_log = exc.output
+                        test_failure = test_failure or exc
+                    tests_log += "\n" + group_log
+                    isolated_summary = subprocess.run(
+                        ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(group_result)],
+                        cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     )
-                except subprocess.CalledProcessError as exc:
-                    capture_log = exc.output
-                    test_failure = exc
-                tests_log += "\n" + capture_log
-                isolated_summary = subprocess.run(
-                    ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(capture_result)],
-                    cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                )
-                if isolated_summary.returncode == 0:
-                    run("tests-merge.log", ["xcrun", "xcresulttool", "merge", "--output-path", str(result_bundle), str(main_result), str(capture_result)])
+                    if isolated_summary.returncode == 0:
+                        result_paths.append(str(group_result))
+                        if json.loads(isolated_summary.stdout).get("totalTestCount") == len(selected_tests):
+                            completed_isolated_tests.extend(selected_tests)
+                    else:
+                        (evidence / f"test-summary-{name}-error.log").write_text(
+                            sanitize_text(isolated_summary.stdout), encoding="utf-8",
+                        )
+                if len(result_paths) > 1:
+                    run("tests-merge.log", ["xcrun", "xcresulttool", "merge", "--output-path", str(result_bundle), *result_paths])
                     summary_bundle = result_bundle
-                    if json.loads(isolated_summary.stdout).get("totalTestCount") != len(ISOLATED_CAPTURE_TESTS):
-                        raise VerificationError("The isolated XCTest run did not report every selected capture test.")
-                elif test_failure is None:
-                    raise VerificationError("Could not read the isolated capture test summary.")
 
             # Retain structured results even when xcodebuild exits with test failures.
             summary_result = subprocess.run(
@@ -349,7 +365,7 @@ def main() -> None:
                 safe_summary["testPlan"] = test_plan_name
                 safe_summary["swiftVersionFlagsInTestLog"] = extract_swift_version_flags(tests_log)
                 if run_isolated:
-                    safe_summary["isolatedCaptureTests"] = list(ISOLATED_CAPTURE_TESTS) if summary_bundle == result_bundle else []
+                    safe_summary["isolatedMediaTests"] = completed_isolated_tests
                 (evidence / "test-summary.json").write_text(json.dumps(safe_summary, indent=2) + "\n", encoding="utf-8")
             else:
                 (evidence / "test-summary-error.log").write_text(sanitize_text(summary_result.stdout), encoding="utf-8")
@@ -357,6 +373,8 @@ def main() -> None:
                     raise VerificationError("Could not read the Xcode test summary.")
             if test_failure is not None:
                 raise test_failure
+            if completed_isolated_tests != isolated_tests:
+                raise VerificationError("Xcode did not report every test from the isolated media groups.")
             test_warnings = check_warnings("tests.log", tests_log)
             test_swift_flags = extract_swift_version_flags(tests_log)
             if (not args.incremental and not test_swift_flags) or any(mode != REQUIRED_SWIFT_LANGUAGE_MODE for mode in test_swift_flags):
