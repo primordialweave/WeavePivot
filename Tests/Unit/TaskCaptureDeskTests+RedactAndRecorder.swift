@@ -627,10 +627,11 @@ extension TaskCaptureDeskTests {
         pipeline.setLatestKeystroke(CaptureRecordingKeystrokeBadge(label: "⌘L", timestamp: resumeTime - started))
         try await Task.sleep(for: .milliseconds(300))
         pipeline.setLatestKeystroke(nil)
-        pipeline.appendRipple(CaptureRecordingClickRipple(normalizedPoint: CGPoint(x: 0.5, y: 0.5), timestamp: ProcessInfo.processInfo.systemUptime - started))
-        try await Task.sleep(for: .milliseconds(120))
         let pausedDuration = resumeTime - pauseStarted
-        let clearTime = ProcessInfo.processInfo.systemUptime - started - pausedDuration
+        let rippleElapsed = ProcessInfo.processInfo.systemUptime - started
+        pipeline.appendRipple(CaptureRecordingClickRipple(normalizedPoint: CGPoint(x: 0.5, y: 0.5), timestamp: rippleElapsed))
+        try await Task.sleep(for: .milliseconds(120))
+        let clearRequestedAt = ProcessInfo.processInfo.systemUptime - started - pausedDuration
         pipeline.clearRipples()
         try await Task.sleep(for: .milliseconds(400))
         let end = ProcessInfo.processInfo.systemUptime
@@ -655,9 +656,7 @@ extension TaskCaptureDeskTests {
         reader.add(output)
         XCTAssertTrue(reader.startReading())
         let context = CIContext()
-        var images: [CGImage] = []
-        var shortcutImages: [CGImage] = []
-        var framesAfterClear: [CGImage] = []
+        var frames: [(time: Double, image: CGImage)] = []
         var lastPTS: CMTime?
         while let sample = output.copyNextSampleBuffer() {
             let pts = CMSampleBufferGetPresentationTimeStamp(sample)
@@ -666,24 +665,27 @@ extension TaskCaptureDeskTests {
             let buffer = try XCTUnwrap(CMSampleBufferGetImageBuffer(sample))
             let image = CIImage(cvPixelBuffer: buffer)
             let decoded = try XCTUnwrap(context.createCGImage(image, from: image.extent))
-            images.append(decoded)
-            if pts.seconds < pauseStarted - started + 0.25 {
-                shortcutImages.append(decoded)
-            }
-            // Exclude the frame that finish() deliberately appends at the endpoint.
-            if pts.seconds >= clearTime && pts.seconds < activeDuration - 0.025 {
-                framesAfterClear.append(decoded)
-            }
+            frames.append((time: pts.seconds, image: decoded))
         }
         XCTAssertEqual(reader.status, .completed)
-        let base = try XCTUnwrap(images.first)
-        let last = try XCTUnwrap(images.last)
-        let maximumDifference = try shortcutImages.map { try recordingChangedPixelCount($0, comparedTo: base) }.max() ?? 0
+        let base = try XCTUnwrap(frames.first).image
+        let differences = try frames.map { frame in
+            (time: frame.time, pixels: try recordingChangedPixelCount(frame.image, comparedTo: base))
+        }
+        let shortcutDifferences = differences.filter { $0.time < pauseStarted - started + 0.25 }
+        let maximumDifference = shortcutDifferences.map(\.pixels).max() ?? 0
         XCTAssertGreaterThan(maximumDifference, 100, "A new shortcut after a static pause must appear in the encoded MP4")
-        XCTAssertEqual(framesAfterClear.count, 1, "Clearing the ripple should append one clean frame and stop supplemental encoding")
-        let cleared = try XCTUnwrap(framesAfterClear.first)
-        XCTAssertLessThan(try recordingChangedPixelCount(cleared, comparedTo: base), 20)
-        XCTAssertLessThan(try recordingChangedPixelCount(last, comparedTo: base), 20)
+        // The clear request runs asynchronously. A queued refresh can still emit a ripple
+        // before the first clean frame. Exclude the final frame explicitly written at stop.
+        let beforeStop = differences.filter { $0.time < activeDuration - 0.025 }
+        let firstCleanFrame = try XCTUnwrap(beforeStop.firstIndex { $0.time >= clearRequestedAt && $0.pixels < 20 },
+                                          "Clearing the ripple must produce a clean frame before finishing")
+        let rippleStartedAt = rippleElapsed - pausedDuration
+        XCTAssertTrue(beforeStop[..<firstCleanFrame].contains { $0.time >= rippleStartedAt && $0.pixels > 100 },
+                      "The ripple must appear in the encoded MP4 before it clears")
+        XCTAssertEqual(beforeStop.index(after: firstCleanFrame), beforeStop.endIndex,
+                       "Supplemental encoding must stop after the first clean frame")
+        XCTAssertLessThan(try XCTUnwrap(differences.last).pixels, 20)
         XCTAssertEqual(result.durationSeconds, activeDuration, accuracy: 0.12)
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
         let audioTrack = try XCTUnwrap(audioTracks.first)
