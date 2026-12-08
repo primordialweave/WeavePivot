@@ -164,6 +164,8 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
     private var dragBaselineChangeCount: Int?
     private(set) var isHubYieldedForExternalDrag = false
     var allowsMonitorsWhenAutomated = false
+    /// Lets lifecycle tests supply plain content without requiring a glass renderer.
+    var contentViewControllerFactory: ((ShellWindow.Kind) -> NSViewController)?
 
     var hasActiveDragYieldMonitors: Bool {
         localDragMonitor != nil || globalDragMonitor != nil
@@ -240,9 +242,13 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
             // at the modern inset (19, 19) concentrically inside the floatingGlass sidebar rail,
             // while keeping the top bar 100% custom Jade controls with zero system toolbar chrome.
             window.applyJadeTitlebar(toolbarIdentifier: "WeavePivotHubTitlebar")
-            let hosting = NSHostingController(rootView: ShellHubView(controller: controller))
-            hosting.sizingOptions = []
-            window.contentViewController = hosting
+            if let contentViewControllerFactory {
+                window.contentViewController = contentViewControllerFactory(.hub)
+            } else {
+                let hosting = NSHostingController(rootView: ShellHubView(controller: controller))
+                hosting.sizingOptions = []
+                window.contentViewController = hosting
+            }
             window.setFrame(targetFrame, display: false)
             window.initialFirstResponder = nil
             window.delegate = self
@@ -280,9 +286,13 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
             let window = ShellWindow(kind: .settings, frame: settingsFrame)
             window.contentMinSize = NSSize(width: min(820, settingsFrame.width), height: min(540, settingsFrame.height))
             window.applyJadeTitlebar()
-            let hosting = NSHostingController(rootView: ShellSettingsView(controller: controller, standaloneWindow: true))
-            hosting.sizingOptions = []
-            window.contentViewController = hosting
+            if let contentViewControllerFactory {
+                window.contentViewController = contentViewControllerFactory(.settings)
+            } else {
+                let hosting = NSHostingController(rootView: ShellSettingsView(controller: controller, standaloneWindow: true))
+                hosting.sizingOptions = []
+                window.contentViewController = hosting
+            }
             window.setFrame(settingsFrame, display: false)
             window.delegate = self
             window.ignoresMouseEvents = controller.automated

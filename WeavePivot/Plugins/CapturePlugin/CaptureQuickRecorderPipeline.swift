@@ -14,6 +14,7 @@ import Observation
 @preconcurrency import ScreenCaptureKit
 import SwiftUI
 import UniformTypeIdentifiers
+import VideoToolbox
 
 final class CaptureQuickRecorderPipeline: @unchecked Sendable {
     private static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
@@ -23,6 +24,7 @@ final class CaptureQuickRecorderPipeline: @unchecked Sendable {
     private let width: Int
     private let height: Int
     private let onFrameRecorded: @Sendable (Int) -> Void
+    private let allowsHardwareEncoding: Bool
 
     private var videoWriter: AVAssetWriter?
     private var videoInput: AVAssetWriterInput?
@@ -72,12 +74,14 @@ final class CaptureQuickRecorderPipeline: @unchecked Sendable {
         startUptime: Double = ProcessInfo.processInfo.systemUptime,
         nowUptime: Double? = nil,
         hostClockTime: CMTime? = nil,
+        allowsHardwareEncoding: Bool = true,
         onFrameRecorded: @escaping @Sendable (Int) -> Void
     ) {
         self.options = options
         self.width = width
         self.height = height
         self.onFrameRecorded = onFrameRecorded
+        self.allowsHardwareEncoding = allowsHardwareEncoding
         self.startUptime = startUptime
         let sampledUptime = nowUptime ?? ProcessInfo.processInfo.systemUptime
         let sampledHostClock = hostClockTime ?? CMClockGetTime(CMClockGetHostTimeClock())
@@ -106,7 +110,7 @@ final class CaptureQuickRecorderPipeline: @unchecked Sendable {
                     .appendingPathComponent("weavepivot-rec-\(UUID().uuidString).mp4")
                 try? FileManager.default.removeItem(at: url)
                 let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-                let videoSettings: [String: Any] = [
+                var videoSettings: [String: Any] = [
                     AVVideoCodecKey: AVVideoCodecType.h264,
                     AVVideoWidthKey: width,
                     AVVideoHeightKey: height,
@@ -115,6 +119,11 @@ final class CaptureQuickRecorderPipeline: @unchecked Sendable {
                         AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
                     ]
                 ]
+                if !allowsHardwareEncoding {
+                    videoSettings[AVVideoEncoderSpecificationKey] = [
+                        kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: false
+                    ]
+                }
                 let vInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
                 vInput.expectsMediaDataInRealTime = true
                 let adaptorAttrs: [String: Any] = [

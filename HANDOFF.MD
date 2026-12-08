@@ -43,6 +43,12 @@
 
 ## 二、最新工程基线与近期交接记录
 
+### 2026-12-08 · macOS 26 Runner 剩余三项采集超时与活翼并发测试
+
+- 第一批修复 `0d68734` 后，[草稿 PR 运行](https://github.com/primordialweave/WeavePivot/actions/runs/47975331457) 为 593/596，[分支运行](https://github.com/primordialweave/WeavePivot/actions/runs/47975213255) 为 592/596。两轮均在窗口恢复、暂停时结束 MP4、GIF 首尾裁剪各达到 120 秒上限。活翼并发断言仅在分支运行失败。以后对照相同提交的两轮 `test-summary.json` 和 `tests.log`，用 `exceeded execution time allowance` 定位超时项。
+- 关联 `CORE-01`、`CAP-01`、`CAP-P3-04`、`ADR-025/027`，覆盖 `TC-CORE-01` 与 `TC-CAP-01` 的部分行为。窗口生命周期用真实 AppKit 窗口和最小内容验证隐藏与恢复，保留雾隐关闭素材窗口及关闭设置后禁止复活的断言。MP4 用例通过 AVFoundation/VideoToolbox 的公开编码设置选择软件编码，读取产物核对时长，应用正常录制沿用系统的默认编码器选择。GIF 裁剪的同步 ImageIO 工作交给 Dispatch 队列，回归校验 8 帧裁成 4 帧及原生 GIF 剪贴板字节。活翼测试用同步点要求两个健康微件同时开始，超时结果先于取消请求提交，避免取消后的插件结果抢占超时。
+- 本机 Mac16,8 / Apple M4 Pro、macOS 27.2.1、Xcode 27.2，四个集中运行的 XCTest 全过，`swift build` 与 `swift test`（47/47）通过。以草稿 PR 当前提交的完整 macOS CI 核对 Runner、原生 Smoke 和 Universal Release。真人录屏、VoiceOver 及降低透明度组合为未执行。改动只使用公开 AppKit / AVFoundation / VideoToolbox / Dispatch API 和合成测试数据，未引入权限、联网或数据策略变更。开工差异备份为 `.build/ci-fix/resume-20261208/start.patch`，提交后的回滚使用 `git revert`。
+
 ### 2026-12-08 · CI 卡住修复：JSC 管道、确定性单测与实时验证日志
 
 - **关联需求/用例**：`ADR-006/016/026/027`、`CORE-01`、`CAP-01/02`、`A11Y-01`、`TC-CORE-01`、`TC-CAP-04`、`TC-A11Y-02`；保留原 CI 的九个失败 XCTest 方法名。开工快照在 `.build/ci-fix/snapshot/`（原会话）与 `.build/ci-fix/continuation-20261208-103043/`（接续会话），既有两段诊断完整保留。

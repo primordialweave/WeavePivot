@@ -145,10 +145,11 @@ extension TaskCaptureDeskTests {
             XCTAssertTrue(broker.writeBack(asset: asset, blobData: result.data))
             copied.append(asset.id)
         }
-        let image = makeSolidCGImage(width: 64, height: 48, r: 0.2, g: 0.4, b: 0.6)
-        let fullGIF = try XCTUnwrap(CaptureDiffCurtainEngine.encodeAnimatedGIF(
-            frames: (0..<8).map { _ in (image: image, delaySeconds: 0.1) }
-        ))
+        let frames = (0..<8).map { index -> (image: CGImage, delaySeconds: Double) in
+            let image = makeSolidCGImage(width: 64, height: 48, r: CGFloat(index) / 8, g: 0.4, b: 0.6)
+            return (image: image, delaySeconds: 0.1)
+        }
+        let fullGIF = try XCTUnwrap(CaptureDiffCurtainEngine.encodeAnimatedGIF(frames: frames))
         coordinator.lastRecordingResult = CaptureRecordingResult(
             format: .gif, data: fullGIF, pixelWidth: 64, pixelHeight: 48,
             durationSeconds: 0.8, frameCount: 8
@@ -160,8 +161,7 @@ extension TaskCaptureDeskTests {
         let asset = try XCTUnwrap(published)
         let trimmed = try XCTUnwrap(coordinator.lastRecordingResult)
         let imageSource = try XCTUnwrap(CGImageSourceCreateWithData(trimmed.data as CFData, nil))
-        XCTAssertGreaterThan(CGImageSourceGetCount(imageSource), 1)
-        XCTAssertLessThan(CGImageSourceGetCount(imageSource), 8)
+        XCTAssertEqual(CGImageSourceGetCount(imageSource), 4)
         XCTAssertEqual(asset.scopes, [.captureHistory, .clipboardHistory])
         XCTAssertEqual(copied, [asset.id], "Trimming must publish its clipboard callback exactly once")
         XCTAssertEqual(board.data(forType: NSPasteboard.PasteboardType(UTType.gif.identifier)), trimmed.data)
@@ -603,6 +603,11 @@ extension TaskCaptureDeskTests {
     func testLiveCaptureWindowRestoreUsesWeakRefsAndNeverResurrectsMistClosedOrClosedShellWindows() async throws {
         _ = NSApplication.shared
         let controller = ApplicationController(automated: true)
+        controller.windows.contentViewControllerFactory = { _ in
+            let content = NSViewController()
+            content.view = NSView()
+            return content
+        }
         controller.launch()
         defer { controller.cleanUp() }
 

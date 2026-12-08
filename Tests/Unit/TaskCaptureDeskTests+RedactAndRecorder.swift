@@ -705,7 +705,8 @@ extension TaskCaptureDeskTests {
     func testQuickRecorderFinishingWhilePausedRetainsTheStaticTail() async throws {
         let started = ProcessInfo.processInfo.systemUptime
         let pipeline = CaptureQuickRecorderPipeline(
-            options: CaptureRecordingOptions(format: .mp4, fps: 20), width: 320, height: 240, startUptime: started
+            options: CaptureRecordingOptions(format: .mp4, fps: 20), width: 320, height: 240, startUptime: started,
+            allowsHardwareEncoding: false
         ) { _ in }
         defer { pipeline.abortSync() }
         try pipeline.prepareMP4WriterIfNeeded()
