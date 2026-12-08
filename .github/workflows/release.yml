@@ -85,12 +85,10 @@ jobs:
           python3 scripts/wp.py --self-test
           python3 scripts/wp.py plugin --self-test
 
-  build-and-release:
-    name: Build Universal macOS 26+ Release & Publish GitHub Release
+  verify-swiftpm:
+    name: Clean SwiftPM 14-Module DAG & Core Tests
     runs-on: macos-26
     needs: preflight
-    permissions:
-      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -102,9 +100,23 @@ jobs:
           swift --version
 
       - name: Verify SwiftPM 14-Module DAG & Headless Core Tests (Clean Debug & Release, 0 Warnings)
-        run: python3 scripts/wp.py verify --quick --clean
+        run: python3 scripts/wp.py verify --quick --clean --skip-stage1
 
-      - name: Run Native Xcode Baseline, XCTest, Entitlements & Smoke Gate
+  verify-xcode:
+    name: Clean Native Xcode Baseline, Smoke & XCTest Gate
+    runs-on: macos-26
+    needs: preflight
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & macOS Version
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: Run Unified Native Xcode Baseline, Smoke, Entitlements & XCTest Gate
         env:
           SKIP_TESTS: ${{ needs.preflight.outputs.skip_tests }}
         run: |
@@ -119,6 +131,28 @@ jobs:
               --smoke-trials 1 \
               --evidence-dir .build/ci/verify-app-evidence
           fi
+
+      - name: Upload Sanitized Verification Evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weavepivot-release-verify-evidence
+          path: .build/ci/verify-app-evidence
+          if-no-files-found: ignore
+
+  package-release:
+    name: Build Universal macOS 26+ Release Artifacts
+    runs-on: macos-26
+    needs: preflight
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & macOS Version
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
 
       - name: Build Universal Release & Package DMG / ZIP / SHA256SUMS / latest.json
         env:
@@ -144,6 +178,19 @@ jobs:
           path: .build/release
           retention-days: 14
           if-no-files-found: error
+
+  publish-release:
+    name: Compose Release Notes & Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [preflight, verify-swiftpm, verify-xcode, package-release]
+    permissions:
+      contents: write
+    steps:
+      - name: Download Verified Release Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: weavepivot-release-${{ needs.preflight.outputs.tag }}
+          path: .build/release
 
       - name: Compose Release Notes & Publish GitHub Release
         env:
@@ -216,11 +263,3 @@ jobs:
               subprocess.run(create_cmd, check=True)
           print(f"Published GitHub Release {tag} (version={version}, prerelease={is_pre}, draft={is_draft}, assets={len(assets)}).")
           PY
-
-      - name: Upload Sanitized Verification Evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: weavepivot-release-verify-evidence
-          path: .build/ci/verify-app-evidence
-          if-no-files-found: ignore

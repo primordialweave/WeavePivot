@@ -1,159 +1,133 @@
-# 织枢 WeavePivot
+<p align="center">
+  <img src="design/assets/branding/brand-weavepivot-mark-primary.png" width="128" height="128" alt="织枢 WeavePivot 标志">
+</p>
 
-**Weave Your Flow, Effortlessly · 以织为枢，事随心成**
+<h1 align="center">织枢 WeavePivot</h1>
 
-WeavePivot（织枢）是一款由 **Primordial Weave（原初织界）** 打造、专为 **macOS 26+** 原生构建的隐私优先桌面效率与素材流转中枢。基于 **Swift 6 + SwiftUI + AppKit** 与「温润青玉 × 液态玻璃（Liquid Celadon Glass）」设计体系，织枢以 **织岛（Island）→ 金纬（Weft）→ 织台（Desk）→ 织流（Flow）** 的统一交互模型，将剪贴板管理、区域截图、文件暂存、离线工具箱与串行自动化工作流收束为低打扰、可审计、100% 本地优先的原生体验。
+<p align="center">面向 macOS 26.0 及以上版本的原生桌面效率与素材流转工具。</p>
 
----
+<p align="center">
+  <strong>简体中文</strong> · <a href="README.en.md">English</a>
+</p>
 
-## 核心特性
+<p align="center">
+  <a href="https://github.com/primordialweave/WeavePivot/releases/latest">下载发布版</a> ·
+  <a href="https://github.com/primordialweave/WeavePivot/actions/workflows/ci.yml">持续集成</a> ·
+  <a href="docs/decisions/DECISIONS.md">架构决策</a> ·
+  <a href="https://github.com/primordialweave/WeavePivot/issues">问题反馈</a>
+</p>
 
-- **织岛（Weave Island）与金纬（Weave Weft）**：基于 100% 公开 `NSPanel` 与 `NSScreen` 辅助顶区几何，实现刘海屏顶边纯光学黑无缝融合与无刘海屏顶部胶囊自动降级；配合「金纬」悬带与 8 种宋韵器物形态、快速便签、本地日历与媒体播控微件，实现零打断轻量唤出与拖放收集。
-- **剪贴板中枢（Clipboard Hub）**：支持多表示容错回退、富文本/纯文本双轨、SQLite FTS5 全文与端侧离线智能检索、自定义收藏板、动态片段模板、防回环自动化规则、粘贴栈 2.0、光标轻浮窗（`⌥⇧V`）、仅内存无痕模式、隐私应用过滤/暂停/雾隐护盾，以及 `.weaveclip` `AES-256-GCM` 离线加密备份。
-- **精准截图与贴屏（Capture）**：默认 `⇧⌘6` 多屏区域/窗口/长图拼接与录屏采集，提供非破坏性标注工坊、本地 OCR 与桌面青玉贴屏。
-- **织台（Weave Desk）**：统一 `Asset` 素材暂存席，支持网格/列表视图、多选批量浮岛与跨应用 `NSItemProvider` 原生无损拖放；严格区分受管缓存与用户外部文件引用，任何移除或清空绝不删除外部原文件。
-- **织流（Weave Flow）与离线工具箱**：内置预设工作流与可配置串行编排器（静态端口类型校验、单步超时、断点重试与 `0o600` 脱敏执行历史），以及纯 `zlib` 防路径穿越 ZIP 预览解压、`ImageIO` 图片压转/抠图与常用离线开发者工具。
-- **微内核与隔离扩展架构**：采用 **14 模块编译期 DAG**（6 个核心层 + 8 个物理零耦合内置插件），配套独立 0 SwiftPM 依赖的 App Sandbox 子进程 `WeaveJSCWorker`、`ExtensionKit` 双向 JSON-Data XPC、受控 `PluginNetworkGateway`（默认零联网）及 Ed25519 离线签名插件目录。
-- **无障碍与设计一致性**：内置 213 枚代码驱动动态青玉图标（`JadeIcon`），支持浅色/深色 × 标准/增强对比度四象限色彩解析，并完整适配「降低透明度（Reduce Transparency）」与「减少动态效果（Reduce Motion）」，全程使用 `Localizable` 分域多表支持简体中文与英文。
+## 概览
 
----
+织枢 WeavePivot 由原初织界 Primordial Weave 开发，基于 Swift 6、SwiftUI 与 AppKit 原生构建，不依赖第三方运行时或外部软件包。应用围绕织岛、织台与织流三段工作流组织日常操作。用户从屏幕顶部唤出织岛采集或检索内容，在织台集中暂存与预览素材，并通过织流或本地工具箱完成批处理后拖入目标应用。全部核心功能默认在本机离线运行。
 
-## 系统要求与获取方式
+## 功能模块
 
-### 运行环境
-- **操作系统**：macOS 26.0 及以上（Universal Binary，原生支持 Apple Silicon `arm64` 与 Intel `x86_64`）
-- **开发构建**：macOS 26.0+、Xcode 26+（支持 Swift 6）、Python 3（仅使用标准库）
+| 模块 | 功能说明 |
+| --- | --- |
+| 织岛与金纬 | 织岛基于公开 `NSPanel` 与 `NSScreen` 顶部辅助区域贴合硬件刘海，在无刘海显示器上切换为顶部胶囊。金纬提供全局检索、快捷动作、近期素材取用、速记便签、本地日历与媒体播控。 |
+| 剪贴板 | 剪贴板记录纯文本、富文本、图片、链接与文件引用，内置多表示回退与 SQLite FTS5 全文检索。用户可配置收藏分组、片段模板、粘贴队列、按应用过滤、暂停记录、仅内存模式、雾隐遮罩及 `AES-256-GCM` 加密的 `.weaveclip` 备份。 |
+| 屏幕采集 | 屏幕采集默认通过 `⇧⌘6` 启动区域截图，并提供窗口采集、滚动长图拼接与 `MP4` 或 `GIF` 屏幕录制。内置工具提供本机 Vision OCR 识别、非破坏性标注、敏感信息脱敏与桌面贴屏。 |
+| 织台 | 织台以网格或列表视图暂存和整理文本、图片、链接与文件引用，通过 `NSItemProvider` 执行跨应用拖放。织台严格隔离应用受管缓存与用户外部原件，移除条目或清空织台不会删除外部文件。 |
+| 织流与工具箱 | 织流运行预设或自定义串行工作流，包含端口静态类型检查、单步超时控制、失败重试与执行记录。本地工具箱提供基于 `zlib` 的防路径穿越 ZIP 预览解压、`ImageIO` 图像格式转换与开发辅助工具。 |
 
-### 安装与首次启动（社区直发版）
-1. 前往 [GitHub Releases](https://github.com/primordialweave/WeavePivot/releases) 下载 `WeavePivot-universal.dmg`（或带版本号的 `WeavePivot-vX.Y.Z-universal.dmg`），并对照 `SHA256SUMS.txt` 校验文件完整性。
-2. 打开镜像并将 `WeavePivot.app` 拖入 `/Applications/`。
-3. 社区直发包当前采用 Ad-hoc + Hardened Runtime 签名（未接入 Apple Developer ID 公证，详见 `ADR-008` 与 [RELEASE_DISTRIBUTION.md](docs/engineering/RELEASE_DISTRIBUTION.md)）。首次启动若触发 macOS Gatekeeper 提示，可在 **系统设置 → 隐私与安全性 → 安全性 → 仍要打开** 放行，或在核对校验和后执行：
-   ```bash
-   xattr -dr com.apple.quarantine /Applications/WeavePivot.app
-   ```
-4. **隐私与卸载**：应用默认 100% 本地离线运行，不安装后台守护进程，不自动注入登录项。卸载时退出应用并删除 `/Applications/WeavePivot.app`；如需清除本地数据库与受管缓存，可手动删除 `~/Library/Application Support/WeavePivot/`（绝不影响外部用户原始文件）。
+界面采用液态青玉设计体系，内置 213 枚代码绘制图标与 5 份分域多语言词条表，覆盖 2,322 个中英文词条。视觉与动效遵循 macOS 浅色与深色外观、「减少动态效果」、「降低透明度」与「增加对比度」系统设置，规范细节见 [设计系统文档](docs/design/DESIGN_SYSTEM.md)。
 
----
+## 系统要求与安装
 
-## 从源码构建与验证
+运行环境要求 macOS 26.0 或更高版本。官方分发包为 Universal Binary，同时包含 Apple Silicon `arm64` 与 Intel `x86_64` 架构切片。
 
-全仓构建、规范门禁、测试、打包与体量治理均由统一入口 [scripts/wp.py](scripts/wp.py)（100% Python 3 标准库，零外部依赖）驱动。详细协作规范与 CI/CD 发版流程请参阅 [研发工作流、工程门禁与自动发版手册](docs/engineering/GITHUB_WORKFLOW.md)。
+1. 从 [GitHub Releases](https://github.com/primordialweave/WeavePivot/releases/latest) 下载 `WeavePivot-universal.dmg` 与 `SHA256SUMS.txt`。
+2. 在终端核对安装镜像的 SHA-256 摘要，确认与 `SHA256SUMS.txt` 中的同名记录一致：
 
 ```bash
-# 1. 安装受管 Git pre-commit 钩子（40 条全栈规范静态门禁 + 自测）
-python3 scripts/wp.py hooks --install
+shasum -a 256 WeavePivot-universal.dmg
+```
 
-# 2. 日常开发快循环（40 条门禁 + 自测 + SwiftPM 14 模块增量编译 + 无头 swift test）
+3. 打开磁盘镜像，将 `WeavePivot.app` 拖入 `/Applications` 目录。
+4. 当前社区直发版本采用 Ad-hoc 代码签名并启用 Hardened Runtime，尚未完成 Apple Developer ID 公证。macOS Gatekeeper 可能拦截未公证构建的首次启动。核对哈希无误后，可在系统设置的「隐私与安全性」页面允许运行，或在终端移除下载隔离扩展属性：
+
+```bash
+xattr -dr com.apple.quarantine /Applications/WeavePivot.app
+```
+
+完整的打包校验项、公证升级路径与卸载步骤见 [发布与分发指南](docs/engineering/RELEASE_DISTRIBUTION.md)。
+
+## 隐私、权限与本地数据
+
+- 本地剪贴板记录、屏幕截图、OCR 识别与工作流任务均在本机处理。应用不安装后台常驻守护进程，不写入自动登录项，也不集成遥测组件。
+- 应用仅在用户触发对应功能时按需申请屏幕录制与辅助功能等 macOS 系统权限。
+- 外部插件默认无网络访问权限。宿主网关仅在插件获得单独授权后代理转发网络请求，相关约束见 [架构决策记录](docs/decisions/DECISIONS.md)。
+- 应用将本地 SQLite 数据库、配置文件与受管缓存存储在 `~/Library/Application Support/WeavePivot/`。退出应用并删除 `/Applications/WeavePivot.app` 即可移除程序本体；删除上述支持目录即可清除本地历史与缓存数据。
+
+## 源码构建与验证
+
+本地编译需要 macOS 26.0 及以上版本、Xcode 26 及以上版本、Swift 6 与 Python 3 标准库。仓库工程脚本统一收敛在 [scripts/wp.py](scripts/wp.py) 中。
+
+克隆仓库并构建本地可运行版本，产物位于 `.build/WeavePivot.app`：
+
+```bash
+git clone https://github.com/primordialweave/WeavePivot.git
+cd WeavePivot
+python3 scripts/wp.py build-local
+```
+
+运行静态工程规范门禁与 SwiftPM 核心单元测试：
+
+```bash
 python3 scripts/wp.py verify --quick
+```
 
-# 3. 提 PR 前全量验收（清理编译 0 警告 + 595 项隔离 XCTest + 74 项原生冒烟 + 体量预算审计）
+运行全量原生 XCTest 套件、应用级冒烟自检与仓库体积审计：
+
+```bash
 python3 scripts/wp.py verify --full --smoke-trials 1
 python3 scripts/wp.py size-audit --strict
+```
 
-# 4. 本地构建可运行 App（自动发现本地代码签名证书稳定 TCC 并同步 LaunchServices）
-python3 scripts/wp.py build-local
+构建包含 `DMG`、`ZIP` 与 `SHA256SUMS.txt` 的 Universal 分发产物：
 
-# 5. 构建 Universal (arm64 + x86_64) Hardened Runtime 分发包（DMG / ZIP / SHA256SUMS / latest.json）
+```bash
 python3 scripts/wp.py package --dmg --zip --stable-alias
-
-# 6. 按需专项：覆盖率 / TSan 并发检测 / 版本管理 / 安全清理缓存
-python3 scripts/wp.py verify --full --test-plan coverage
-python3 scripts/wp.py verify --full --test-plan tsan
-python3 scripts/wp.py version
-python3 scripts/wp.py clean --dry-run
 ```
 
----
+## 工程架构
 
-## 工程架构概览
+`Package.swift` 定义了 14 个模块组成的单向无环依赖图，包含 6 个核心层模块与 8 个相互隔离的内置插件模块，所有编译配置均启用警告即错误。核心层由 `WeavePluginKit`、`WeaveKernelCore`、`WeaveServices`、`WeaveDesignSystem`、`WeaveFlowEngine` 与 `WeaveMediaUI` 构成，内置插件之间禁止直接互相引用。
 
-```text
-WeavePivot/
-├── Package.swift                 # 14 模块单向编译期 DAG（6 核心 + 8 物理隔离插件）+ WeaveCoreTests
-├── WeavePivot.xcodeproj/         # Xcode 16+ 同步目录工程（App / Tests / WeaveJSCWorker 三目标）
-├── WeavePivot/
-│   ├── App/                      # 组合根、设置壳层、AppIntents 与冒烟测试底座
-│   ├── WeavePluginKit/           # L0 纯 Foundation 插件契约与领域模型（零 UI 依赖）
-│   ├── WeaveKernel/              # L1 微内核（织岛舞台、注册中心、受控网关、安全/热键、SQLite FTS5、织流引擎）
-│   ├── WeaveServices/            # L2a 平台基础设施适配层（剪贴板、截图、OCR、SafeZip、加密备份、离线检索）
-│   ├── DesignSystem/             # L2b 液态青玉设计系统（JadePalette、五层表面、Metal 着色器、213 动态图标）
-│   ├── Plugins/                  # 8 个物理隔离内置插件（Desk / Clipboard / Capture / Flow / ArchiveConvert / QuickNote / Calendar / MediaControl）
-│   ├── WeaveJSCWorker/           # 独立 App Sandbox 进程外 JavaScriptCore 执行器（0 SwiftPM 依赖）
-│   └── Resources/                # 5 份分域 .xcstrings（2,322 词条）、HEIC 背景资产与 Brand V3 AppIcon
-├── Tests/
-│   ├── Core/                     # 无头核心单测（swift test ~1.5s，47 项）
-│   └── Unit/                     # 隔离模块/集成/并发/安全/规范单测（与 Core 合计 36 套件 / 595 项）
-├── scripts/                      # 统一 Python 3 工程 CLI（wp.py / wp_lib / 40 条门禁 / 插件签名工具）
-├── design/                       # Brand V3 品牌资产源、manifest.csv 与交互原型
-└── docs/                         # 决策基准（ADR-001~028）、产品、设计、工程、架构治理与实测报告
-```
+Xcode 工程划分三个构建目标：主应用 `WeavePivot`、测试目标 `WeavePivotTests`，以及在独立 App Sandbox 子进程中执行 JavaScriptCore 扩展代码的 `WeaveJSCWorker`。目录职责与协作流程详见 [仓库目录契约](docs/engineering/REPOSITORY_STRUCTURE.md)、[系统技术架构](docs/engineering/ARCHITECTURE.md)、[微内核插件架构](docs/engineering/PLUGIN_ARCHITECTURE.md) 与 [研发工作流手册](docs/engineering/GITHUB_WORKFLOW.md)。
 
----
+## 验证基线
 
-## 产品演进路线图
+`main` 分支在 GitHub 托管的 macOS 26 运行器上通过了 40 条静态工程规范检查、47 项 SwiftPM 单元测试、596 项原生 XCTest 用例、74 项原生冒烟检查，以及 Universal Release 双架构编译、代码签名与 `WeaveJSCWorker` 沙盒权限校验。详细流水线日志见 [GitHub Actions 验证记录](https://github.com/primordialweave/WeavePivot/actions/runs/48044685349)，测试覆盖范围见 [综合测试计划](docs/engineering/TEST_PLAN.md)。
 
-| 阶段 | 定位 | 核心范围 | 当前状态 |
-| --- | --- | --- | --- |
-| **V0.1（MVP）** | 核心闭环 | 织岛六态与金纬悬带、剪贴板中枢（多表示/隐私过滤/OCR/粘贴栈）、区域截图与贴屏、织台暂存与无损跨应用拖放 | 已完成代码实现与自动化验收；实机矩阵收口中 |
-| **V0.2** | 效率扩展 | 面向用户的织流预设工作流、安全 ZIP 预览解压、非破坏图片转换与场景织席 | 核心能力已落地；`DOCK-01` 按条件门禁暂不接入 |
-| **V0.3** | 可配置编排 | 串行工作流编排器（静态类型链校验、单步超时、断点续跑与脱敏历史） | 核心能力已落地 |
-| **V1.0 / V1.x** | 旗舰成熟与生态 | 大库性能优化、全面无障碍认证、Developer ID 公证分发与外部扩展生态（`EXT-01`） | 工程与社区直发流水线已就绪；公证与实机矩阵待执行 |
+以下验证项当前尚未执行：Apple Developer ID 签名与 Apple 公证装订、Intel `x86_64` 物理真机测试，以及开启系统级辅助功能后的完整人工 VoiceOver 走查。
 
----
+## 版本路线图
 
-## 自动化验证基线与诚实边界
-
-**最近验证环境**：`Mac16,8`（Apple M4 Pro）· `macOS 27.2.1` · `Xcode 27.2` · `Swift 6.4.2`（2026-12-07）
-
-| 验证维度 | 执行结果 |
+| 版本 | 交付范围 |
 | --- | --- |
-| 40 条全栈工程规范门禁 & CLI 自测 | **通过**（`0` 违规，覆盖 324 份 Swift 文件、5 份 `.xcstrings`、`Package.swift` 与 `project.pbxproj`；`wp.py --self-test` 10/10） |
-| 仓库规模与体量审计（`wp.py size-audit --strict`） | **通过**（`0` 越界；`Assets.xcassets = 3.74 MiB`，5 表 2,322 双语词条均衡） |
-| 14 模块 SwiftPM DAG & 无头单测 | **通过**（Debug & Release `0` 警告；`WeaveCoreTests` `47 / 47`） |
-| 隔离单元测试（`WeavePivot.xctestplan`） | **通过**（36 套件、`595 / 595` 通过，`0` 警告） |
-| 原生冒烟自检 & 负向对照 | **通过**（`WeavePivot --smoke` `74 / 74`；`--negative-control` 正常返回退出码 `1`） |
-| Universal Release 打包与安全验签 | **通过**（`arm64 + x86_64`，`minos 26.0`，Hardened Runtime + `WeaveJSCWorker` App Sandbox，`codesign --verify --deep --strict` 通过，`DMG = 42.5 MiB`） |
+| V0.1 | 完成织岛、金纬、剪贴板历史、区域截图、织台暂存与跨应用拖放闭环。当前发布基线版本为 `0.1.0`。 |
+| V0.2 | 提供面向用户的织流预设、防路径穿越 ZIP 预览解压、非破坏性图片格式转换与工作区场景织席。 |
+| V0.3 | 提供可配置串行工作流编排器、静态端口类型检查、单步超时控制、失败重试与脱敏执行历史。 |
+| V1.0+ | 推进大样本集性能优化、完整人工无障碍验收、Apple Developer ID 公证分发与外部插件生态。 |
 
-**当前明确未执行项（Not Run）**：
-- Apple Developer ID 签名、Apple 公证（Notarization）与 `spctl` 装订验收；
-- Intel（`x86_64`）与 `macOS 26.0` 物理真机矩阵实测；
-- 开启系统级无障碍开关下的完整人工 VoiceOver 朗读走查与 Instruments GUI 长时间剖析；
-- `DOCK-01`（窗口预览辅助）与 V1.x 外部扩展生态（`EXT-01`）。
+各功能点的版本归属与验收状态见 [功能矩阵](docs/product/FEATURE_MATRIX.md)。
 
----
+## 文档索引与参与贡献
 
-## 文档导航
-
-| 类别 | 核心文档 |
+| 类别 | 文档入口 |
 | --- | --- |
-| **架构决策与治理** | [架构决策基准 ADR-001～028](docs/decisions/DECISIONS.md) · [架构治理总览](docs/architecture/00-architecture-overview.md) · [AI 协作研发契约](AGENTS.md) · [工程交接台账](HANDOFF.MD) |
-| **研发与发布工程** | [研发工作流、门禁与自动发版手册](docs/engineering/GITHUB_WORKFLOW.md) · [仓库目录与模块边界契约](docs/engineering/REPOSITORY_STRUCTURE.md) · [系统技术架构](docs/engineering/ARCHITECTURE.md) · [微内核插件架构](docs/engineering/PLUGIN_ARCHITECTURE.md) · [Release 打包与公证指南](docs/engineering/RELEASE_DISTRIBUTION.md) |
-| **产品与交互规范** | [产品愿景](docs/product/PRODUCT_VISION.md) · [功能矩阵](docs/product/FEATURE_MATRIX.md) · [产品需求规格（PRD）](docs/product/PRD.md) · [全局交互规范](docs/design/INTERACTION_SPEC.md) · [织岛专项规格](docs/design/WEAVE_ISLAND_SPEC.md) |
-| **设计系统与资产** | [液态青玉设计系统](docs/design/DESIGN_SYSTEM.md) · [青玉 UI 强制标准](docs/design/JADE_UI_STANDARD.md) · [动效与性能标准](docs/design/MOTION_STANDARD.md) · [Brand V3 资产库](design/README.md) |
-| **测试计划与报告** | [综合测试计划](docs/engineering/TEST_PLAN.md) · [剪贴板真人实测报告](docs/testing/reports/2026-11-28/clipboard-manual/REPORT.md) · [织岛实机验收报告](docs/testing/reports/2026-11-28/island-manual/REPORT.md) · [M8 发布就绪报告](docs/testing/reports/2026-11-26/M8-V10-RELEASE-READINESS.md) |
+| 产品与需求 | [产品愿景](docs/product/PRODUCT_VISION.md) · [功能矩阵](docs/product/FEATURE_MATRIX.md) · [产品需求规格](docs/product/PRD.md) |
+| 设计与交互 | [液态青玉设计系统](docs/design/DESIGN_SYSTEM.md) · [青玉 UI 标准](docs/design/JADE_UI_STANDARD.md) · [全局交互规范](docs/design/INTERACTION_SPEC.md) · [织岛专项规格](docs/design/WEAVE_ISLAND_SPEC.md) · [品牌视觉资产](design/README.md) |
+| 架构与工程 | [架构决策基准](docs/decisions/DECISIONS.md) · [系统技术架构](docs/engineering/ARCHITECTURE.md) · [微内核插件架构](docs/engineering/PLUGIN_ARCHITECTURE.md) · [研发工作流手册](docs/engineering/GITHUB_WORKFLOW.md) · [发布与分发指南](docs/engineering/RELEASE_DISTRIBUTION.md) |
 
----
+欢迎通过 [GitHub Issues](https://github.com/primordialweave/WeavePivot/issues) 提交缺陷报告、需求建议或技术提案。提交 Pull Request 前请先阅读 [贡献指南](CONTRIBUTING.md) 并签署 [贡献者许可协议](CLA.md)。
 
-## Contributing | 参与共建
+## 开源许可与品牌治理
 
-欢迎通过 [GitHub Issues](https://github.com/primordialweave/WeavePivot/issues) 提交缺陷报告、功能建议与工程提案。提交 Pull Request 前，请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CLA v1.0](CLA.md)，确保遵循本地优先隐私红线、公开 API 约束与工程质量门禁。
+本仓库受 GPL 覆盖的第一方源代码与技术文档采用 GNU 通用公共许可证第 3 版授权，仅限第 3 版，SPDX 标识符为 `GPL-3.0-only`。该许可证允许个人及商业使用、研究、修改与再分发，包括有偿分发。分发受 GPL 覆盖的作品时，分发者须保留适用的版权与免责声明，标明修改记录，并履行对应源码提供与同许可证延续义务。完整条款见 [LICENSE](LICENSE)、[NOTICE](NOTICE) 与 [著作权说明](COPYRIGHT.md)。
 
----
+织枢 WeavePivot 与原初织界 Primordial Weave 的名称标识、官方图标及受保留的独立美术资产不随软件许可证自动授权，由权利人按独立条款管理。非官方衍生构建在分发前应替换受保留的品牌与装饰资产，具体替换目录与权利边界见 [商标与标识政策](TRADEMARKS.md)、[视觉资产授权](ASSET_LICENSE.md)、[独立商业授权](COMMERCIAL_LICENSE.md) 与 [第三方声明](THIRD_PARTY_NOTICES.md)。
 
-## License | 许可证
-
-WeavePivot is an open-source software project. Covered first-party source code and technical documentation are licensed under the **[GNU General Public License v3.0 only](LICENSE)** (`GPL-3.0-only`), subject to separately licensed material.
-
-Personal and commercial use, study, modification and redistribution (including paid distribution) are permitted under GPLv3. When conveying GPL-covered works, preserve applicable copyright and licensing notices, mark changes and comply with corresponding-source and copyleft requirements. See [NOTICE](NOTICE). Official brand identifiers and independently reserved artwork owned by Will are not granted under the GPL merely by association with the software; the separate policies do not restrict GPL rights.
-
-织枢采用 **GPLv3 开源协议（仅第 3 版，`GPL-3.0-only`）**，允许个人与商业使用、学习、修改和分发合规版本（含收费分发）；对外分发时须按 GPL 保留必要版权与许可声明，标明修改并履行对应源码及传染性许可义务。Will（`willxue`）依法保留其拥有的织枢及原初织界官方品牌、Logo、独立角色与美术素材的权利；这些独立资产另行授权，不限制 GPL 代码的合法行使。
-
-Original author / 原作者：**Will ([xuewill](https://github.com/xuewill))** · Primordial Weave（原初织界）
-
-| Governance & Legal Policy / 许可与治理文件 | File |
-| --- | --- |
-| Software license and attribution / 软件许可与署名 | [LICENSE](LICENSE) · [NOTICE](NOTICE) · [COPYRIGHT](COPYRIGHT.md) |
-| Brand and visual assets / 品牌与视觉资产 | [TRADEMARKS](TRADEMARKS.md) · [ASSET_LICENSE](ASSET_LICENSE.md) |
-| Commercial licensing / 独立商业授权 | [COMMERCIAL_LICENSE](COMMERCIAL_LICENSE.md) |
-| Contributions / 贡献规范与 CLA | [CONTRIBUTING](CONTRIBUTING.md) · [CLA](CLA.md) |
-| Third-party notices / 第三方版权与许可声明 | [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md) |
+本项目原作者为原初织界 Primordial Weave 的 Will，GitHub 账号为 [xuewill](https://github.com/xuewill)。

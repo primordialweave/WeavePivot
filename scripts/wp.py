@@ -78,23 +78,33 @@ def cmd_verify(args: argparse.Namespace) -> int:
     log_dir = ROOT / ".build/verify-all"
     log_dir.mkdir(parents=True, exist_ok=True)
 
-    print("==> [Stage 1] Unified Engineering Standards Gate & Self-Tests...", flush=True)
-    _run_step([sys.executable, str(ROOT / "scripts/check-engineering-standards.py"), "--self-test"])
-    _run_step([sys.executable, str(ROOT / "scripts/check-engineering-standards.py")])
-    _run_step([sys.executable, str(ROOT / "scripts/weave-plugin.py"), "--self-test"])
-    if run_self_tests() != 0:
-        raise VerificationError("wp.py --self-test failed")
+    if not args.skip_stage1:
+        print("==> [Stage 1] Unified Engineering Standards Gate & Self-Tests...", flush=True)
+        _run_step([sys.executable, str(ROOT / "scripts/check-engineering-standards.py"), "--self-test"])
+        _run_step([sys.executable, str(ROOT / "scripts/check-engineering-standards.py")])
+        _run_step([sys.executable, str(ROOT / "scripts/weave-plugin.py"), "--self-test"])
+        if run_self_tests() != 0:
+            raise VerificationError("wp.py --self-test failed")
+    else:
+        print("==> [Stage 1] Skipped (--skip-stage1; already verified upstream).", flush=True)
 
     clean_spm = args.clean or mode in {"full", "release"}
     spm_scratch = log_dir / "spm-scratch"
+    spm_release_scratch = log_dir / "spm-scratch-release"
     if clean_spm:
-        print("==> [Stage 2] SwiftPM 14-Module Architectural DAG (6 Core + 8 Plugins) Clean Debug & Release (0 Warnings)...", flush=True)
-        if spm_scratch.exists():
-            shutil.rmtree(spm_scratch)
-        for cfg_label, extra in (("Debug", []), ("Release", ["-c", "release"])):
+        configs = (
+            (("Debug", [], spm_scratch),)
+            if args.debug_only
+            else (("Debug", [], spm_scratch), ("Release", ["-c", "release"], spm_release_scratch))
+        )
+        label = "Clean Debug" if args.debug_only else "Clean Debug & Release"
+        print(f"==> [Stage 2] SwiftPM 14-Module Architectural DAG (6 Core + 8 Plugins) {label} (0 Warnings)...", flush=True)
+        for cfg_label, extra, scratch_path in configs:
+            if scratch_path.exists():
+                shutil.rmtree(scratch_path)
             log_path = log_dir / f"spm-{cfg_label.lower()}.log"
             code, out = run_streaming(
-                ["swift", "build", *extra, "--scratch-path", str(spm_scratch)],
+                ["swift", "build", *extra, "--scratch-path", str(scratch_path)],
                 cwd=ROOT,
                 log_path=log_path,
             )
@@ -476,6 +486,8 @@ def build_parser() -> argparse.ArgumentParser:
     tier.add_argument("--full", action="store_true", help="Clean 14-module SwiftPM Debug/Release + swift test + verify-app.py (XCTest + smoke).")
     tier.add_argument("--release", action="store_true", help="--full + Universal Release Hardened Runtime verification.")
     p_verify.add_argument("--clean", action="store_true", help="Force clean SwiftPM Debug & Release even in --quick mode.")
+    p_verify.add_argument("--debug-only", action="store_true", help="Skip SwiftPM Release compilation during clean SwiftPM checks.")
+    p_verify.add_argument("--skip-stage1", action="store_true", help="Skip Stage 1 static/CLI checks (when already verified in an upstream CI job).")
     p_verify.add_argument("--incremental", action="store_true", help="Pass --incremental to verify-app / package stages.")
     p_verify.add_argument("--smoke-trials", type=int, default=1, help="Number of --smoke launches in --full/--release (default: 1).")
     p_verify.add_argument(

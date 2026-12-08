@@ -2,10 +2,16 @@ name: WeavePivot CI
 
 on:
   push:
-    branches: [main, "codex/**"]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      full_clean:
+        description: "Run clean (non-cached) full Swift warning audit + Universal Release gate"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -18,14 +24,89 @@ jobs:
   standards-and-tooling:
     name: Engineering Standards & CLI Self-Test
     runs-on: ubuntu-latest
+    outputs:
+      run_macos: ${{ steps.changes.outputs.run_macos }}
+      clean_mode: ${{ steps.changes.outputs.clean_mode }}
+      run_universal: ${{ steps.changes.outputs.run_universal }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Classify Changed Paths & Verification Tier
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          INPUT_FULL_CLEAN: ${{ inputs.full_clean }}
+        run: |
+          python3 - <<'PY'
+          import os, subprocess
+
+          event = os.environ["EVENT_NAME"]
+          head_sha = os.environ["HEAD_SHA"]
+
+          def is_non_native_only(path: str) -> bool:
+              p = path.strip()
+              if not p:
+                  return True
+              if p.startswith(("docs/", "design/", ".github/ISSUE_TEMPLATE/")):
+                  return True
+              if p in {
+                  "LICENSE",
+                  "NOTICE",
+                  ".gitignore",
+                  ".github/pull_request_template.md",
+                  ".github/release.yml",
+              }:
+                  return True
+              if "/" not in p and p.lower().endswith(".md"):
+                  return True
+              return False
+
+          run_macos = True
+          if event != "workflow_dispatch":
+              base_sha = os.environ["PR_BASE_SHA"] if event == "pull_request" else os.environ["PUSH_BEFORE_SHA"]
+              if base_sha and set(base_sha) != {"0"}:
+                  diff = subprocess.run(
+                      ["git", "diff", "--name-only", base_sha, "HEAD"],
+                      capture_output=True,
+                      text=True,
+                  )
+                  if diff.returncode == 0:
+                      changed = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+                      if changed and all(is_non_native_only(f) for f in changed):
+                          run_macos = False
+                          print(f"Docs/metadata-only change ({len(changed)} files): skipping macOS build jobs.")
+                      else:
+                          print(f"Native/code change detected ({len(changed)} files): macOS build jobs enabled.")
+
+          if event == "workflow_dispatch":
+              clean_mode = os.environ.get("INPUT_FULL_CLEAN", "true").lower() == "true"
+              run_universal = run_macos and clean_mode
+          elif event == "push":
+              clean_mode = True
+              run_universal = run_macos
+          else:
+              # PRs use incremental build caches and skip Universal (arm64+x86_64) Release packaging
+              # for fast feedback; merges to main & tag releases always run full clean gates.
+              clean_mode = False
+              run_universal = False
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"run_macos={'true' if run_macos else 'false'}\n")
+              fh.write(f"clean_mode={'true' if clean_mode else 'false'}\n")
+              fh.write(f"run_universal={'true' if run_universal else 'false'}\n")
+          print(f"Tier resolved: run_macos={run_macos} clean_mode={clean_mode} run_universal={run_universal}")
+          PY
 
       - name: Run Unified Engineering Standards Gate & Self-Test
         run: python3 scripts/wp.py check --self-test
@@ -39,10 +120,105 @@ jobs:
       - name: Run Plugin CLI Self-Test
         run: python3 scripts/wp.py plugin --self-test
 
-  macos-build-and-test:
-    name: macOS 26+ Native Build, Smoke & Release Gate
+  swiftpm-dag-and-core-tests:
+    name: macOS 26+ SwiftPM 14-Module DAG & Core Tests
     runs-on: macos-26
     needs: standards-and-tooling
+    if: needs.standards-and-tooling.outputs.run_macos == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve Toolchain Cache Key
+        id: toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+          key="$( (xcodebuild -version; swift --version) | shasum -a 256 | cut -c1-12 )"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore / Save SwiftPM Debug Scratch Cache
+        uses: actions/cache@v4
+        with:
+          path: .build/verify-all/spm-scratch
+          key: spm-debug-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-${{ hashFiles('Package.swift') }}-${{ github.sha }}
+          restore-keys: |
+            spm-debug-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-${{ hashFiles('Package.swift') }}-
+            spm-debug-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-
+
+      - name: Verify SwiftPM 14-Module DAG & Headless Core Tests
+        env:
+          CLEAN_MODE: ${{ needs.standards-and-tooling.outputs.clean_mode }}
+        run: |
+          if [ "$CLEAN_MODE" = "true" ]; then
+            python3 scripts/wp.py verify --quick --clean --skip-stage1
+          else
+            python3 scripts/wp.py verify --quick --skip-stage1
+          fi
+
+  xcode-build-test-smoke:
+    name: macOS 26+ Native Xcode Build, XCTest & Smoke Gate
+    runs-on: macos-26
+    needs: standards-and-tooling
+    if: needs.standards-and-tooling.outputs.run_macos == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve Toolchain Cache Key
+        id: toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+          key="$( (xcodebuild -version; swift --version) | shasum -a 256 | cut -c1-12 )"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore / Save Unified Xcode DerivedData Cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build/verify-app/AppDerivedData
+            !.build/verify-app/AppDerivedData/Logs
+            !.build/verify-app/AppDerivedData/Index.noindex
+            !.build/verify-app/AppDerivedData/TestResults
+            !.build/verify-app/AppDerivedData/CompilationCache.noindex
+          key: xcode-dd-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-${{ hashFiles('Package.swift', 'WeavePivot.xcodeproj/project.pbxproj', 'WeavePivot*.xctestplan') }}-${{ github.sha }}
+          restore-keys: |
+            xcode-dd-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-${{ hashFiles('Package.swift', 'WeavePivot.xcodeproj/project.pbxproj', 'WeavePivot*.xctestplan') }}-
+            xcode-dd-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-
+
+      - name: Run Unified Native Baseline, Smoke, Entitlements & XCTest Gate
+        env:
+          CLEAN_MODE: ${{ needs.standards-and-tooling.outputs.clean_mode }}
+        run: |
+          if [ "$CLEAN_MODE" = "true" ]; then
+            python3 scripts/verify-app.py \
+              --isolate-media-tests \
+              --smoke-trials 1 \
+              --evidence-dir .build/ci/verify-app-evidence
+          else
+            python3 scripts/verify-app.py \
+              --incremental \
+              --isolate-media-tests \
+              --smoke-trials 1 \
+              --evidence-dir .build/ci/verify-app-evidence
+          fi
+
+      - name: Upload Sanitized Verification Evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weavepivot-verify-evidence
+          path: .build/ci/verify-app-evidence
+          if-no-files-found: ignore
+
+  universal-release-gate:
+    name: macOS 26+ Universal Release & Worker Sandbox Gate
+    runs-on: macos-26
+    needs: standards-and-tooling
+    if: needs.standards-and-tooling.outputs.run_universal == 'true'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -53,25 +229,7 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Verify Local SwiftPM 14-Module DAG & Headless Core Tests (Debug & Release, 0 Warnings)
-        run: python3 scripts/wp.py verify --quick --clean
-
-      - name: Run Native Baseline, Unit Tests, Entitlements & Smoke Gate
-        run: |
-          python3 scripts/verify-app.py \
-            --isolate-media-tests \
-            --smoke-trials 1 \
-            --evidence-dir .build/ci/verify-app-evidence
-
       - name: Verify Universal Release Build & Sandboxed Worker Entitlements
         run: |
           python3 scripts/wp.py package \
             --derived-data "$PWD/.build/ci/ReleaseDerivedData"
-
-      - name: Upload Sanitized Verification Evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: weavepivot-verify-evidence
-          path: .build/ci/verify-app-evidence
-          if-no-files-found: ignore
