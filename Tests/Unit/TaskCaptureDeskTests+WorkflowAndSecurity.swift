@@ -703,8 +703,7 @@ extension TaskCaptureDeskTests {
             height: 240,
             startUptime: started,
             nowUptime: started,
-            hostClockTime: hostNow,
-            allowsHardwareEncoding: false
+            hostClockTime: hostNow
         ) { count in
             switch count {
             case 1: firstFrame.fulfill()
@@ -729,6 +728,9 @@ extension TaskCaptureDeskTests {
         guard await XCTWaiter.fulfillment(of: [pauseFrame], timeout: 5) == .completed else {
             return XCTFail("No pause boundary frame was accepted")
         }
+        let pauseBegan = ProcessInfo.processInfo.systemUptime
+        try await Task.sleep(for: .milliseconds(100))
+        let pausedSeconds = ProcessInfo.processInfo.systemUptime - pauseBegan
         mp4Pipeline.setPaused(false)
         guard await XCTWaiter.fulfillment(of: [resumeFrame], timeout: 5) == .completed else {
             return XCTFail("Resuming must append a forced frame with monotonic PTS")
@@ -740,9 +742,11 @@ extension TaskCaptureDeskTests {
             type: .audio,
             effectiveTime: postResumeEffective
         )
+        // Keep the resumed frame and the post-resume audio sample inside the exported range.
+        try await Task.sleep(for: .milliseconds(120))
         let end = ProcessInfo.processInfo.systemUptime - started
         mp4Pipeline.endCapture(at: end)
-        let rawFinishedMP4 = await mp4Pipeline.finish(totalElapsed: end)
+        let rawFinishedMP4 = await mp4Pipeline.finish(totalElapsed: end - pausedSeconds)
         let finishedMP4 = try XCTUnwrap(rawFinishedMP4)
 
         let tmpDir = try makeTempDirectory()
