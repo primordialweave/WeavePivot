@@ -863,7 +863,7 @@ public final class JadeMenuPresenter {
             return AnyView(
                 JadeFloatingSurfaceContainer(motion: rootMotion) {
                     JadeMenuSurface(
-                        entries: entries,
+                        entries: self.currentEntries,
                         highlight: self.rootHighlight,
                         arrow: arrow,
                         onExecute: { [weak self] action in
@@ -948,7 +948,7 @@ public final class JadeMenuPresenter {
             return AnyView(
                 JadeFloatingSurfaceContainer(motion: submenuMotion) {
                     JadeMenuSurface(
-                        entries: children,
+                        entries: self.currentSubmenuEntries,
                         highlight: self.submenuHighlight,
                         arrow: arrow,
                         onExecute: { [weak self] action in
