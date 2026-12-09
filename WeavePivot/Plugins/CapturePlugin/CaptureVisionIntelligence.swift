@@ -123,65 +123,68 @@ public enum CaptureVisionIntelligenceEngine {
         image: CGImage,
         languages: [String] = ["zh-Hans", "zh-Hant", "en-US"]
     ) async -> CaptureVisionAnalysisResult {
-        await Task.detached(priority: .userInitiated) {
-            let handler = VNImageRequestHandler(cgImage: image, options: [:])
-            let textReq = VNRecognizeTextRequest()
-            textReq.recognitionLevel = .accurate
-            textReq.recognitionLanguages = languages
-            textReq.usesLanguageCorrection = true
+        // Vision requests perform synchronous blocking inference/E5RT compilation; keep them off Swift's cooperative pool.
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let handler = VNImageRequestHandler(cgImage: image, options: [:])
+                let textReq = VNRecognizeTextRequest()
+                textReq.recognitionLevel = .accurate
+                textReq.recognitionLanguages = languages
+                textReq.usesLanguageCorrection = true
 
-            let barcodeReq = VNDetectBarcodesRequest()
-            try? handler.perform([textReq, barcodeReq])
+                let barcodeReq = VNDetectBarcodesRequest()
+                try? handler.perform([textReq, barcodeReq])
 
-            var blocks: [CaptureRecognizedTextBlock] = []
-            if let obsList = textReq.results {
-                for obs in obsList {
-                    guard let best = obs.topCandidates(1).first else { continue }
-                    let raw = best.string.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !raw.isEmpty else { continue }
-                    let box = obs.boundingBox
-                    let topLeft = CGRect(x: box.minX, y: 1.0 - box.maxY, width: box.width, height: box.height)
-                    blocks.append(CaptureRecognizedTextBlock(
-                        rawText: raw,
-                        normalizedRect: topLeft,
-                        confidence: best.confidence
-                    ))
+                var blocks: [CaptureRecognizedTextBlock] = []
+                if let obsList = textReq.results {
+                    for obs in obsList {
+                        guard let best = obs.topCandidates(1).first else { continue }
+                        let raw = best.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !raw.isEmpty else { continue }
+                        let box = obs.boundingBox
+                        let topLeft = CGRect(x: box.minX, y: 1.0 - box.maxY, width: box.width, height: box.height)
+                        blocks.append(CaptureRecognizedTextBlock(
+                            rawText: raw,
+                            normalizedRect: topLeft,
+                            confidence: best.confidence
+                        ))
+                    }
                 }
-            }
 
-            // Sort blocks naturally top-to-bottom, left-to-right.
-            blocks.sort { a, b in
-                if abs(a.normalizedRect.midY - b.normalizedRect.midY) > 0.016 {
-                    return a.normalizedRect.minY < b.normalizedRect.minY
+                // Sort blocks naturally top-to-bottom, left-to-right.
+                blocks.sort { a, b in
+                    if abs(a.normalizedRect.midY - b.normalizedRect.midY) > 0.016 {
+                        return a.normalizedRect.minY < b.normalizedRect.minY
+                    }
+                    return a.normalizedRect.minX < b.normalizedRect.minX
                 }
-                return a.normalizedRect.minX < b.normalizedRect.minX
-            }
 
-            let rawJoined = blocks.map(\.rawText).joined(separator: "\n")
-            let cleanedFull = OCRTextCleaner.clean(rawJoined)
-            let tableTSV = extractTableTSV(from: blocks)
+                let rawJoined = blocks.map(\.rawText).joined(separator: "\n")
+                let cleanedFull = OCRTextCleaner.clean(rawJoined)
+                let tableTSV = extractTableTSV(from: blocks)
 
-            var barcodes: [CaptureDetectedBarcode] = []
-            if let bcList = barcodeReq.results {
-                for bc in bcList {
-                    guard let payload = bc.payloadStringValue, !payload.isEmpty else { continue }
-                    let box = bc.boundingBox
-                    let topLeft = CGRect(x: box.minX, y: 1.0 - box.maxY, width: box.width, height: box.height)
-                    barcodes.append(CaptureDetectedBarcode(
-                        payload: payload,
-                        symbology: bc.symbology.rawValue,
-                        normalizedRect: topLeft
-                    ))
+                var barcodes: [CaptureDetectedBarcode] = []
+                if let bcList = barcodeReq.results {
+                    for bc in bcList {
+                        guard let payload = bc.payloadStringValue, !payload.isEmpty else { continue }
+                        let box = bc.boundingBox
+                        let topLeft = CGRect(x: box.minX, y: 1.0 - box.maxY, width: box.width, height: box.height)
+                        barcodes.append(CaptureDetectedBarcode(
+                            payload: payload,
+                            symbology: bc.symbology.rawValue,
+                            normalizedRect: topLeft
+                        ))
+                    }
                 }
-            }
 
-            return CaptureVisionAnalysisResult(
-                textBlocks: blocks,
-                cleanedFullText: cleanedFull,
-                tableTSV: tableTSV,
-                barcodes: barcodes
-            )
-        }.value
+                continuation.resume(returning: CaptureVisionAnalysisResult(
+                    textBlocks: blocks,
+                    cleanedFullText: cleanedFull,
+                    tableTSV: tableTSV,
+                    barcodes: barcodes
+                ))
+            }
+        }
     }
 
     /// Groups horizontally aligned text blocks into rows and emits tab-separated values (TSV) when >= 2 rows & >= 2 columns exist.
@@ -214,34 +217,40 @@ public enum CaptureVisionIntelligenceEngine {
 
     /// Lifts the salient foreground subject onto a transparent RGBA `CGImage` 100% on-device (`CAP-P2-05`).
     public static func extractForegroundSubject(from image: CGImage) async throws -> CGImage {
-        try await Task.detached(priority: .userInitiated) {
-            let request = VNGenerateForegroundInstanceMaskRequest()
-            let handler = VNImageRequestHandler(cgImage: image, options: [:])
-            try handler.perform([request])
-            guard let observation = request.results?.first, !observation.allInstances.isEmpty else {
-                throw CaptureForegroundCutoutError.noForegroundDetected
-            }
-            let maskBuffer = try observation.generateScaledMaskForImage(
-                forInstances: observation.allInstances,
-                from: handler
-            )
-            let sourceCI = CIImage(cgImage: image)
-            let maskCI = CIImage(cvPixelBuffer: maskBuffer)
-            let transparentBG = CIImage(color: .clear).cropped(to: sourceCI.extent)
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let request = VNGenerateForegroundInstanceMaskRequest()
+                    let handler = VNImageRequestHandler(cgImage: image, options: [:])
+                    try handler.perform([request])
+                    guard let observation = request.results?.first, !observation.allInstances.isEmpty else {
+                        throw CaptureForegroundCutoutError.noForegroundDetected
+                    }
+                    let maskBuffer = try observation.generateScaledMaskForImage(
+                        forInstances: observation.allInstances,
+                        from: handler
+                    )
+                    let sourceCI = CIImage(cgImage: image)
+                    let maskCI = CIImage(cvPixelBuffer: maskBuffer)
+                    let transparentBG = CIImage(color: .clear).cropped(to: sourceCI.extent)
 
-            guard let blend = CIFilter(name: "CIBlendWithMask") else {
-                throw CaptureForegroundCutoutError.maskRenderFailed
-            }
-            blend.setValue(sourceCI, forKey: kCIInputImageKey)
-            blend.setValue(transparentBG, forKey: kCIInputBackgroundImageKey)
-            blend.setValue(maskCI, forKey: kCIInputMaskImageKey)
+                    guard let blend = CIFilter(name: "CIBlendWithMask") else {
+                        throw CaptureForegroundCutoutError.maskRenderFailed
+                    }
+                    blend.setValue(sourceCI, forKey: kCIInputImageKey)
+                    blend.setValue(transparentBG, forKey: kCIInputBackgroundImageKey)
+                    blend.setValue(maskCI, forKey: kCIInputMaskImageKey)
 
-            guard let outputCI = blend.outputImage,
-                  let rendered = sharedCIContext.createCGImage(outputCI, from: sourceCI.extent) else {
-                throw CaptureForegroundCutoutError.maskRenderFailed
+                    guard let outputCI = blend.outputImage,
+                          let rendered = sharedCIContext.createCGImage(outputCI, from: sourceCI.extent) else {
+                        throw CaptureForegroundCutoutError.maskRenderFailed
+                    }
+                    continuation.resume(returning: rendered)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
             }
-            return rendered
-        }.value
+        }
     }
 }
 

@@ -409,6 +409,7 @@ final class TaskCaptureDeskTests: XCTestCase {
             pasteboardWriter: { _, _ in },
             presentsOverlays: false
         )
+        coordinator.autoIndexCapturesInBackground = false
         let display = CaptureDisplayGeometry(
             displayID: 1,
             framePoints: CGRect(x: 0, y: 0, width: 1440, height: 900),
@@ -853,6 +854,7 @@ final class TaskCaptureDeskTests: XCTestCase {
             pasteboardWriter: { _, _ in },
             presentsOverlays: false
         )
+        coordinator.autoIndexCapturesInBackground = false
 
         let display = CaptureDisplayGeometry(
             displayID: 1,
@@ -1033,6 +1035,7 @@ final class TaskCaptureDeskTests: XCTestCase {
             pasteboardWriter: { _, _ in },
             presentsOverlays: false
         )
+        coordinator.autoIndexCapturesInBackground = false
         let display = CaptureDisplayGeometry(
             displayID: 1,
             framePoints: CGRect(x: 0, y: 0, width: 200, height: 150),
