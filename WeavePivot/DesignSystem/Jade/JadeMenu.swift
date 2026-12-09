@@ -858,7 +858,7 @@ public final class JadeMenuPresenter {
         let seedArrow = JadeCalloutArrow(edge: .top)
         let seedPadding = JadeCalloutShadowPadding.forElevation(.menu, arrowEdge: seedArrow.edge)
         let rootMotion = self.rootMotion
-        let makeRootView: (JadeCalloutArrow, JadeCalloutShadowPadding) -> AnyView = { [weak self] arrow, padding in
+        let makeRootView: @MainActor (JadeCalloutArrow, JadeCalloutShadowPadding) -> AnyView = { [weak self] arrow, padding in
             guard let self else { return AnyView(EmptyView()) }
             return AnyView(
                 JadeFloatingSurfaceContainer(motion: rootMotion) {
@@ -943,7 +943,7 @@ public final class JadeMenuPresenter {
         let seedArrow = JadeCalloutArrow(edge: .leading)
         let seedPadding = JadeCalloutShadowPadding.forElevation(.menu, arrowEdge: seedArrow.edge)
         let submenuMotion = self.submenuMotion
-        let makeSubView: (JadeCalloutArrow, JadeCalloutShadowPadding) -> AnyView = { [weak self] arrow, padding in
+        let makeSubView: @MainActor (JadeCalloutArrow, JadeCalloutShadowPadding) -> AnyView = { [weak self] arrow, padding in
             guard let self else { return AnyView(EmptyView()) }
             return AnyView(
                 JadeFloatingSurfaceContainer(motion: submenuMotion) {

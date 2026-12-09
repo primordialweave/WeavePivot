@@ -265,7 +265,7 @@ public final class JadePopoverPresenter {
         }
 
         let surfaceMotion = self.surfaceMotion
-        let makeWrapped: (JadeCalloutArrow, JadeCalloutShadowPadding) -> AnyView = { arrow, padding in
+        let makeWrapped: @MainActor (JadeCalloutArrow, JadeCalloutShadowPadding) -> AnyView = { arrow, padding in
             AnyView(
                 JadeFloatingSurfaceContainer(motion: surfaceMotion) {
                     JadePopoverSurface(arrow: arrow) { content }
@@ -442,7 +442,7 @@ public final class JadePopoverPresenter {
         edge: JadePopoverEdge,
         currentArrow: JadeCalloutArrow,
         currentPadding: JadeCalloutShadowPadding,
-        makeWrapped: (JadeCalloutArrow, JadeCalloutShadowPadding) -> AnyView,
+        makeWrapped: @MainActor (JadeCalloutArrow, JadeCalloutShadowPadding) -> AnyView,
         force: Bool
     ) -> Bool {
         guard anchorInScreen.width > 0, anchorInScreen.height > 0 else { return false }
