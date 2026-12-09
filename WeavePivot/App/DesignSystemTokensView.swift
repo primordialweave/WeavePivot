@@ -146,7 +146,7 @@ struct DesignSystemTokensView: View {
             motionEntry(token.rawValue, duration: token.milliseconds, reduced: token.reducedMotionMilliseconds, curve: token.curve)
         } + JadeMotion.Preset.allCases.map { preset in
             motionEntry("JadeMotion.\(preset.rawValue)", name: preset.rawValue, duration: preset.milliseconds,
-                        reduced: 0, curve: preset.bounce.map { .spring(bounce: $0) } ?? .easeOut)
+                        reduced: 0, curve: .spring(bounce: preset.bounce))
         }
         let surfaces = JadeSurfaceTier.allCases.map { tier in
             Entry("JadeSurfaceTier.\(tier.rawValue)", name: tier.rawValue, value: "", sample: .surface(tier))

@@ -204,7 +204,7 @@ extension IslandStageHost {
         refreshActiveIslandWidgetSnapshots()
     }
 
-    func stepCompartment(delta: Int) {
+    func stepCompartment(delta: Int, releaseVelocity: CGFloat = 0) {
         guard context.state == .expanded else { return }
         enum TabSlot: Equatable {
             case builtIn(IslandCompartment)
@@ -219,7 +219,11 @@ extension IslandStageHost {
         }
         guard let currentIndex = allTabs.firstIndex(of: current) else { return }
         let nextIndex = min(max(currentIndex + delta, 0), allTabs.count - 1)
-        guard nextIndex != currentIndex else { return }
+        guard nextIndex != currentIndex else {
+            cancelSwipeScrub()
+            return
+        }
+        pendingReleaseVelocityPtPerSec = abs(releaseVelocity)
         performHaptic(.alignment)
         switch allTabs[nextIndex] {
         case .builtIn(let compartment):
@@ -262,12 +266,10 @@ extension IslandStageHost {
             let fileURL = URL(fileURLWithPath: filePath)
             pasteboardItem.setString(fileURL.absoluteString, forType: .fileURL)
         } else if item.kind == .image, let thumb = shelfThumbnails[item.id] {
-            if let tiff = thumb.tiffRepresentation {
-                pasteboardItem.setData(tiff, forType: .tiff)
-                if let rep = NSBitmapImageRep(data: tiff),
-                   let png = rep.representation(using: .png, properties: [:]) {
-                    pasteboardItem.setData(png, forType: .png)
-                }
+            var rect = CGRect(origin: .zero, size: thumb.size)
+            if let cgImage = thumb.cgImage(forProposedRect: &rect, context: nil, hints: nil),
+               let png = ThumbnailService.encodePNG(from: cgImage) {
+                pasteboardItem.setData(png, forType: .png)
             } else {
                 pasteboardItem.setString(item.title, forType: .string)
             }
@@ -285,17 +287,17 @@ extension IslandStageHost {
         if let thumb = shelfThumbnails[item.id] {
             image = thumb
         } else {
-            let snapshot = NSImage(size: NSSize(width: 96, height: 48))
-            snapshot.lockFocus()
-            NSColor(calibratedRed: 0.05, green: 0.14, blue: 0.11, alpha: 0.92).setFill()
-            NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 96, height: 48), xRadius: 10, yRadius: 10).fill()
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
-                .foregroundColor: NSColor.white
-            ]
-            (item.title as NSString).draw(in: NSRect(x: 8, y: 15, width: 80, height: 18), withAttributes: attrs)
-            snapshot.unlockFocus()
-            image = snapshot
+            let titleText = item.title
+            image = NSImage(size: NSSize(width: 96, height: 48), flipped: false) { bounds in
+                NSColor(calibratedRed: 0.05, green: 0.14, blue: 0.11, alpha: 0.92).setFill()
+                NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                    .foregroundColor: NSColor.white
+                ]
+                (titleText as NSString).draw(in: NSRect(x: 8, y: 15, width: 80, height: 18), withAttributes: attrs)
+                return true
+            }
         }
         let frame = NSRect(x: 0, y: 0, width: min(sourceView.bounds.width, 120), height: min(sourceView.bounds.height, 64))
         draggingItem.setDraggingFrame(frame, contents: image)
@@ -575,23 +577,46 @@ extension IslandStageHost {
     func transitionAnimation(
         from previous: IslandDisplayState,
         to next: IslandDisplayState,
-        isSameStateResize: Bool = false
+        isSameStateResize: Bool = false,
+        initialVelocityNormalized: Double = 0
     ) -> Animation? {
         let style = islandPreferences.motionStyle
         if previous == next {
             return isSameStateResize
-                ? IslandMotion.compartmentSwitch(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm, style: style)
+                ? IslandMotion.compartmentSwitch(
+                    reduceMotion: reduceMotion,
+                    rhythm: appearance.motionRhythm,
+                    style: style,
+                    initialVelocityNormalized: initialVelocityNormalized
+                )
                 : nil
         }
         switch next {
         case .dormant:
-            return IslandMotion.collapse(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm, style: style)
+            return IslandMotion.collapse(
+                reduceMotion: reduceMotion,
+                rhythm: appearance.motionRhythm,
+                style: style,
+                initialVelocityNormalized: initialVelocityNormalized
+            )
         case .awake, .result:
             return IslandMotion.peek(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm, style: style)
         case .compact, .error:
-            return IslandMotion.expand(isFullExpand: false, reduceMotion: reduceMotion, rhythm: appearance.motionRhythm, style: style)
+            return IslandMotion.expand(
+                isFullExpand: false,
+                reduceMotion: reduceMotion,
+                rhythm: appearance.motionRhythm,
+                style: style,
+                initialVelocityNormalized: initialVelocityNormalized
+            )
         case .expanded:
-            return IslandMotion.expand(isFullExpand: true, reduceMotion: reduceMotion, rhythm: appearance.motionRhythm, style: style)
+            return IslandMotion.expand(
+                isFullExpand: true,
+                reduceMotion: reduceMotion,
+                rhythm: appearance.motionRhythm,
+                style: style,
+                initialVelocityNormalized: initialVelocityNormalized
+            )
         }
     }
 

@@ -434,7 +434,7 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         XCTAssertEqual(settingsAfter.map(\.pluginID), ["com.example.ext"])
     }
 
-    /// Enforces all 40 active engineering rules (`JUI-01..15` parity + `BKD-01..12`, `MOT-01..05`,
+    /// Enforces all 42 active engineering rules (`JUI-01..15` parity + `BKD-01..12`, `MOT-01..07`,
     /// `TST-01..02`, `L10N-01..03`, `PRJ-01..02`, `SEC-01`) on every test run.
     func testRepositoryCompliesWithBackendMotionTestingAndL10nStandards() throws {
         let activeRuleIDs: Set<String> = [
@@ -444,13 +444,13 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             "BKD-01", "BKD-02", "BKD-03", "BKD-04", "BKD-05",
             "BKD-06", "BKD-07", "BKD-08", "BKD-09", "BKD-10",
             "BKD-11", "BKD-12",
-            "MOT-01", "MOT-02", "MOT-03", "MOT-04", "MOT-05",
+            "MOT-01", "MOT-02", "MOT-03", "MOT-04", "MOT-05", "MOT-06", "MOT-07",
             "TST-01", "TST-02",
             "L10N-01", "L10N-02", "L10N-03",
             "PRJ-01", "PRJ-02",
             "SEC-01"
         ]
-        XCTAssertEqual(activeRuleIDs.count, 40)
+        XCTAssertEqual(activeRuleIDs.count, 42)
 
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -684,6 +684,9 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         let rawAnimRegex = try NSRegularExpression(
             pattern: #"(?:withAnimation|\.animation)\s*\(\s*\.(?:spring|easeIn|easeOut|easeInOut|linear|bouncy|smooth|snappy)"#
         )
+        let legacySpringRegex = try NSRegularExpression(pattern: #"\.spring\s*\(\s*response\s*:"#)
+        let nsAnimContextRegex = try NSRegularExpression(pattern: #"\bNSAnimationContext\.(?:runAnimationGroup|animate)\b"#)
+        let displayLinkRegex = try NSRegularExpression(pattern: #"\bCADisplayLink\b"#)
         let hardcodedZhTextRegex = try NSRegularExpression(pattern: #"\bText\s*\(\s*"([^"]*[\u4e00-\u9fff][^"]*)"\s*\)"#)
         let generalPBRegex = try NSRegularExpression(pattern: #"\bNSPasteboard\.general\b"#)
         let winInitRegex = try NSRegularExpression(
@@ -723,6 +726,7 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         let networkAllowlist: Set<String> = ["WeavePivot/WeaveKernel/Network/PluginNetworkBroker.swift"]
         let smappAllowlist: Set<String> = ["WeavePivot/App/ShellWindowController.swift"]
         let printAllowlist: Set<String> = ["WeavePivot/App/ShellSmokeHarness.swift"]
+        let displayLinkAllowlist: Set<String> = ["WeavePivot/WeaveKernel/StageHosts/WeftPendulumPhysics.swift"]
         let appCompositionRootAllowlist: Set<String> = [
             "WeavePivot/App/ApplicationController.swift",
             "WeavePivot/App/ApplicationController+PluginEcosystem.swift",
@@ -1176,6 +1180,15 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                         if !window.contains("reduceMotion") && !callLine.contains("JadeMotion.resolve") {
                             violations.append("[MOT-05] \(relPath):\(lineNo) Unguarded raw SwiftUI animation")
                         }
+                    }
+                    if legacySpringRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[MOT-06] \(relPath):\(lineNo) Legacy .spring(response:dampingFraction:) forbidden")
+                    }
+                    if relPath.hasPrefix("WeavePivot/DesignSystem/Jade/") && nsAnimContextRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[MOT-07] \(relPath):\(lineNo) NSAnimationContext floating-panel animation forbidden in DesignSystem/Jade")
+                    }
+                    if !displayLinkAllowlist.contains(relPath) && displayLinkRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[MOT-07] \(relPath):\(lineNo) Unapproved CADisplayLink outside auto-sleeping physics allowlist")
                     }
                 }
 

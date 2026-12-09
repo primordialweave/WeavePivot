@@ -759,6 +759,7 @@ public struct IslandObsidianSurface: View, Animatable {
 
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
+    @Namespace private var glassMorphNamespace
 
     public init(
         shape: NotchIslandShape,
@@ -819,7 +820,9 @@ public struct IslandObsidianSurface: View, Animatable {
 
     public var body: some View {
         let flat = forceOpaqueFallback || reduceTransparency || contrast == .increased
-        let enableNativeGlass = showSheen && !flat && surfaceStyle != .pureObsidian
+        // ADR-015 + MOTION_STANDARD V2.0: Notch-docked dormant remains #000000 pure optical black;
+        // notchless floating capsules and expanded below-collar island surfaces morph via Liquid Glass.
+        let enableNativeGlass = (showSheen || !shape.isNotchFused) && !flat && surfaceStyle != .pureObsidian
         let bodyBox = shape.bodyRect
         let glassCorner = shape.isNotchFused ? shape.bottomRadius : min(shape.bottomRadius, min(bodyBox.width, bodyBox.height) / 2)
 
@@ -875,107 +878,129 @@ public struct IslandObsidianSurface: View, Animatable {
         ]
 
         ZStack(alignment: .topLeading) {
-            // Soft ambient downward elevation shadow inside `canvasBleed` with a smooth top-fade gradient mask
-            // so zero hard horizontal shadow edge ever appears beside the physical notch collar.
-            if showSheen && !flat && bodyBox.height > safeAreaTop + 8 {
-                let fadeStart = shape.isNotchFused ? min(0.35, safeAreaTop / safeCanvasHeight) : 0
-                let fadeFull = shape.isNotchFused ? min(0.55, (safeAreaTop + 32) / safeCanvasHeight) : 0.08
-                shape
+            // Soft ambient downward elevation shadow below the notch collar (zero `.mask` offscreen pass).
+            if showSheen && !flat && bodyBox.width > 0 && bodyBox.height > safeAreaTop + 8 {
+                let collarTop = shape.isNotchFused ? (safeAreaTop + 4) : bodyBox.minY
+                let shadowHeight = max(0, bodyBox.maxY - collarTop)
+                if shadowHeight > 0 {
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: shape.isNotchFused ? 0 : glassCorner,
+                        bottomLeadingRadius: glassCorner,
+                        bottomTrailingRadius: glassCorner,
+                        topTrailingRadius: shape.isNotchFused ? 0 : glassCorner,
+                        style: .continuous
+                    )
                     .fill(Color.black.opacity(0.28))
-                    .shadow(color: Color.black.opacity(0.34), radius: 14, x: 0, y: 7)
-                    .mask {
-                        LinearGradient(
-                            stops: [
-                                .init(color: .clear, location: 0),
-                                .init(color: .clear, location: fadeStart),
-                                .init(color: .black, location: fadeFull),
-                                .init(color: .black, location: 1)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    }
+                    .frame(width: bodyBox.width, height: shadowHeight)
+                    .shadow(color: Color.black.opacity(0.34), radius: 13, x: 0, y: 7)
+                    .offset(x: bodyBox.minX, y: collarTop)
+                }
             }
 
             // Native macOS 26 untinted Liquid Glass framed strictly to the below-collar island body
-            // and mounted continuously (no 120 ms pop-in flicker). Never calls `.tint(...)`.
+            // (or notchless floating capsule) inside a `GlassEffectContainer` for topological morphing.
+            // Never calls `.tint(...)` so `NSView.cacheDisplay` stays safe.
             if enableNativeGlass && bodyBox.width > 0 && bodyBox.height > 0 {
                 let collarTop = shape.isNotchFused ? safeAreaTop : 0
                 let glassHeight = max(0, bodyBox.maxY - collarTop)
                 if glassHeight > 0 {
-                    Color.clear
-                        .frame(width: bodyBox.width, height: glassHeight)
-                        .glassEffect(
-                            .regular,
-                            in: UnevenRoundedRectangle(
-                                topLeadingRadius: shape.isNotchFused ? 0 : glassCorner,
-                                bottomLeadingRadius: glassCorner,
-                                bottomTrailingRadius: glassCorner,
-                                topTrailingRadius: shape.isNotchFused ? 0 : glassCorner,
-                                style: .continuous
+                    GlassEffectContainer(spacing: 12) {
+                        Color.clear
+                            .frame(width: bodyBox.width, height: glassHeight)
+                            .glassEffect(
+                                .regular,
+                                in: UnevenRoundedRectangle(
+                                    topLeadingRadius: shape.isNotchFused ? 0 : glassCorner,
+                                    bottomLeadingRadius: glassCorner,
+                                    bottomTrailingRadius: glassCorner,
+                                    topTrailingRadius: shape.isNotchFused ? 0 : glassCorner,
+                                    style: .continuous
+                                )
                             )
-                        )
-                        .opacity(surfaceStyle == .celadonLustre ? 0.88 : 0.84)
-                        .offset(x: bodyBox.minX, y: shape.isNotchFused ? collarTop : bodyBox.minY)
-                        .clipShape(shape)
+                            .glassEffectID("weave.island.glassBody", in: glassMorphNamespace)
+                    }
+                    .opacity(surfaceStyle == .celadonLustre ? 0.88 : 0.84)
+                    .offset(x: bodyBox.minX, y: shape.isNotchFused ? collarTop : bodyBox.minY)
+                    .clipShape(shape)
                 }
             }
 
             // Smoked obsidian-celadon optical body glaze + soft collar feathering.
-            Rectangle()
-                .fill(LinearGradient(stops: gradientStops, startPoint: .top, endPoint: .bottom))
-                .overlay(alignment: .bottom) {
-                    if showSheen && !flat {
-                        let sheenStrength: Double = switch surfaceStyle {
-                        case .obsidianGlass: 0.16
-                        case .pureObsidian: 0.03
-                        case .celadonLustre: 0.34
-                        }
-                        LinearGradient(
-                            colors: [
-                                accentColor.opacity(sheenStrength),
-                                accentHighlightColor.opacity(sheenStrength * 0.45),
-                                Color.clear
-                            ],
-                            startPoint: .bottom,
-                            endPoint: .center
-                        )
-                    }
-                }
-                .overlay {
-                    // Subtle Fresnel jade inner glow for `.celadonLustre` (translucent core, luminous rim).
-                    if showSheen && !flat && surfaceStyle == .celadonLustre {
-                        shape
-                            .stroke(accentHighlightColor.opacity(0.28), lineWidth: 8)
-                            .blur(radius: 5)
-                            .mask(alignment: .top) {
-                                Rectangle().padding(.top, shape.isNotchFused ? safeAreaTop + 2 : 0)
+            // Fast path (`ADR-015`): when dormant & notch-fused (`!showSheen && shape.isNotchFused`),
+            // the entire surface is #000000 pure optical black — render directly as a GPU CAShapeLayer
+            // instead of wrapping a LinearGradient Rectangle in `.clipShape(shape)` (which creates an
+            // RBLayer SharedSurfaceGroup that synchronously blocks on CA::Context::synchronize per frame).
+            if !showSheen && shape.isNotchFused {
+                shape.fill(Color.black)
+            } else if !showSheen {
+                shape.fill(LinearGradient(stops: gradientStops, startPoint: .top, endPoint: .bottom))
+            } else {
+                Rectangle()
+                    .fill(LinearGradient(stops: gradientStops, startPoint: .top, endPoint: .bottom))
+                    .overlay(alignment: .bottom) {
+                        if !flat {
+                            let sheenStrength: Double = switch surfaceStyle {
+                            case .obsidianGlass: 0.16
+                            case .pureObsidian: 0.03
+                            case .celadonLustre: 0.34
                             }
-                    }
-                }
-                .overlay(alignment: .bottom) {
-                    // Delicate Eastern filigree hairline motif near bottom arc when `.celadonLustre` + `showsFiligree`.
-                    if showSheen && !flat && surfaceStyle == .celadonLustre && showsFiligree && bodyBox.height > safeAreaTop + 34 {
-                        Capsule(style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [.clear, accentHighlightColor.opacity(0.45), .clear],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
+                            LinearGradient(
+                                colors: [
+                                    accentColor.opacity(sheenStrength),
+                                    accentHighlightColor.opacity(sheenStrength * 0.45),
+                                    Color.clear
+                                ],
+                                startPoint: .bottom,
+                                endPoint: .center
                             )
-                            .frame(width: min(bodyBox.width * 0.46, 160), height: 1)
-                            .offset(x: bodyBox.midX - min(bodyBox.width * 0.46, 160) / 2, y: -(canvasHeight - bodyBox.maxY) - 4)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        }
                     }
-                }
-                // Gradient dithering is never exact `#000000`; solid fill locks hardware notch collar (`ADR-015`).
-                .overlay(alignment: .top) {
-                    if safeAreaTop > 0 && shape.isNotchFused {
-                        Color.black.frame(height: safeAreaTop)
+                    .overlay {
+                        // Subtle Fresnel jade inner glow for `.celadonLustre` (layered translucent strokes, zero offscreen `.blur`/`.mask`).
+                        if !flat && surfaceStyle == .celadonLustre {
+                            let collarFrac = shape.isNotchFused
+                                ? min(0.95, max(0.0, (safeAreaTop + 2) / max(1, canvasHeight)))
+                                : 0.0
+                            let glowGradient = LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0),
+                                    .init(color: .clear, location: collarFrac),
+                                    .init(color: accentHighlightColor.opacity(0.14), location: min(1, collarFrac + 0.06)),
+                                    .init(color: accentHighlightColor.opacity(0.22), location: 1)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            ZStack {
+                                shape.stroke(glowGradient, lineWidth: 7)
+                                shape.stroke(glowGradient, lineWidth: 3)
+                            }
+                        }
                     }
-                }
-                .clipShape(shape)
+                    .overlay(alignment: .bottom) {
+                        // Delicate Eastern filigree hairline motif near bottom arc when `.celadonLustre` + `showsFiligree`.
+                        if !flat && surfaceStyle == .celadonLustre && showsFiligree && bodyBox.height > safeAreaTop + 34 {
+                            Capsule(style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [.clear, accentHighlightColor.opacity(0.45), .clear],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .frame(width: min(bodyBox.width * 0.46, 160), height: 1)
+                                .offset(x: bodyBox.midX - min(bodyBox.width * 0.46, 160) / 2, y: -(canvasHeight - bodyBox.maxY) - 4)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        }
+                    }
+                    // Gradient dithering is never exact `#000000`; solid fill locks hardware notch collar (`ADR-015`).
+                    .overlay(alignment: .top) {
+                        if safeAreaTop > 0 && shape.isNotchFused {
+                            Color.black.frame(height: safeAreaTop)
+                        }
+                    }
+                    .clipShape(shape)
+            }
 
             if showSheen {
                 expandedJadeRimOverlay(flat: flat, bodyBox: bodyBox)
@@ -1012,19 +1037,37 @@ public struct IslandObsidianSurface: View, Animatable {
             }
         }()
 
+        let collarFrac = shape.isNotchFused
+            ? min(0.95, max(0.0, (safeAreaTop + 1) / max(1, canvasHeight)))
+            : 0.0
+        let rimStops: [Gradient.Stop] = {
+            if collarFrac > 0.001 {
+                let midFrac = collarFrac + (1.0 - collarFrac) * 0.5
+                return [
+                    .init(color: .clear, location: 0),
+                    .init(color: .clear, location: collarFrac),
+                    .init(color: baseRimColors[0], location: min(1.0, collarFrac + 0.015)),
+                    .init(color: baseRimColors[1], location: midFrac),
+                    .init(color: baseRimColors[2], location: 1.0)
+                ]
+            }
+            return [
+                .init(color: baseRimColors[0], location: 0.0),
+                .init(color: baseRimColors[1], location: 0.5),
+                .init(color: baseRimColors[2], location: 1.0)
+            ]
+        }()
+
         ZStack(alignment: .topLeading) {
             shape
                 .stroke(
                     LinearGradient(
-                        colors: baseRimColors,
+                        stops: rimStops,
                         startPoint: .top,
                         endPoint: .bottom
                     ),
                     lineWidth: surfaceStyle == .pureObsidian ? 0.85 : 1.0
                 )
-                .mask(alignment: .top) {
-                    Rectangle().padding(.top, shape.isNotchFused ? safeAreaTop + 1 : 0)
-                }
 
             // Interactive specular glint gliding smoothly along the lower jade rim under the cursor.
             if !flat, !reduceMotion, let rawX = cursorSpecularX, bodyBox.width > 20 {
@@ -1194,28 +1237,30 @@ public struct IslandObsidianSurface: View, Animatable {
                         )
                 }
 
-                if !flat {
+                if glintIntensity > 0.001 {
+                    if !flat {
+                        openPath
+                            .stroke(
+                                shimmerGlowGrad,
+                                style: StrokeStyle(
+                                    lineWidth: DormantGoldRimPalette.shimmerGlowLineWidth,
+                                    lineCap: .butt,
+                                    lineJoin: .round
+                                )
+                            )
+                            .opacity(glintIntensity)
+                    }
                     openPath
                         .stroke(
-                            shimmerGlowGrad,
+                            shimmerCoreGrad,
                             style: StrokeStyle(
-                                lineWidth: DormantGoldRimPalette.shimmerGlowLineWidth,
-                                lineCap: .butt,
+                                lineWidth: DormantGoldRimPalette.shimmerCoreLineWidth,
+                                lineCap: .round,
                                 lineJoin: .round
                             )
                         )
                         .opacity(glintIntensity)
                 }
-                openPath
-                    .stroke(
-                        shimmerCoreGrad,
-                        style: StrokeStyle(
-                            lineWidth: DormantGoldRimPalette.shimmerCoreLineWidth,
-                            lineCap: .round,
-                            lineJoin: .round
-                        )
-                    )
-                    .opacity(glintIntensity)
             }
             .frame(width: rimFrameWidth + glowBleed * 2, height: rimFrameHeight + glowBleed, alignment: .topLeading)
             .offset(x: rimOffsetX - glowBleed, y: rimOffsetY)

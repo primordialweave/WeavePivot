@@ -479,7 +479,15 @@ extension ClipboardStore {
         mistEnabled = enabled
         quickLookController.setMistEnabled(enabled)
         if !enabled {
-            if changed { scheduleHistoryReload() }
+            let needsFilterRefresh = !searchQuery.isEmpty
+                || selectedTag != nil
+                || selectedSourceBundleID != nil
+                || followFrontmostApp
+                || selectedSmartGroup != nil
+                || selectedBoardID != nil
+            if changed && needsFilterRefresh {
+                scheduleHistoryReload()
+            }
             return
         }
         let stagingDir = dragStagingDirectory
@@ -509,8 +517,6 @@ extension ClipboardStore {
             // oracle persists even for a single frame while `reload()` restores the masked list.
             items = []
             hasMoreHistory = false
-        }
-        if hadActiveFilter || changed {
             scheduleHistoryReload()
         }
     }

@@ -2,7 +2,7 @@
 """
 WeavePivot Unified Engineering Standards Static Guard.
 
-Enforces the 40 active engineering, architecture, security & integrity rules:
+Enforces the 42 active engineering, architecture, security & integrity rules:
   - JUI-01..15  (docs/design/JADE_UI_STANDARD.md via check-jade-ui-standard.py)
   - BKD-01..07  (docs/engineering/SWIFT_BACKEND_STANDARD.md)
   - BKD-08      (Cross-layer module boundaries: WeaveMediaUI DAG, App 8-file composition root, Plugins x StageHosts)
@@ -10,7 +10,7 @@ Enforces the 40 active engineering, architecture, security & integrity rules:
   - BKD-10      (Bare NSApp. / NSApp!. forbidden in production Swift code; require NSApp?.)
   - BKD-11      (Swift String .contains("\\r") / .contains("\\n") forbidden; use .utf8 / .unicodeScalars)
   - BKD-12      (Production classes/actors holding NSEvent monitors, DispatchSource, or stored POSIX FDs must declare primary deinit / isolated deinit)
-  - MOT-01..05  (docs/design/MOTION_STANDARD.md)
+  - MOT-01..07  (docs/design/MOTION_STANDARD.md V2.0 — incl. Perceptual Spring single source, A2 Jade floating surfaces & auto-sleeping CADisplayLink allowlist)
   - TST-01..02  (docs/engineering/TESTING_AND_L10N_STANDARD.md)
   - L10N-01..03 (docs/engineering/TESTING_AND_L10N_STANDARD.md)
   - PRJ-01      (Xcode project.pbxproj target membership sync via exact repo-relative POSIX paths)
@@ -66,6 +66,11 @@ BKD06_SMAPP_ALLOWLIST: set[str] = {
 BKD07_PRINT_ALLOWLIST: set[str] = {
     # #if DEBUG --smoke machine-readable JSON output harness
     "WeavePivot/App/ShellSmokeHarness.swift",
+}
+
+MOT07_DISPLAYLINK_ALLOWLIST: set[str] = {
+    # On-demand auto-sleeping 120Hz 2D damped pendulum for Golden Weft (MOTION_STANDARD V2.0)
+    "WeavePivot/WeaveKernel/StageHosts/WeftPendulumPhysics.swift",
 }
 
 # Explicit 8-file App/ composition-root allowlist per docs/architecture/05-module-boundaries.md (BKD-08).
@@ -362,6 +367,10 @@ def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violatio
     timeline_rx = re.compile(r"\bTimelineView\s*\(")
     timer_rx = re.compile(r"\bTimer\.(?:scheduledTimer|publish)\b")
     repeat_forever_rx = re.compile(r"\.repeatForever\s*\(")
+    legacy_spring_rx = re.compile(r"\.spring\s*\(\s*response\s*:")
+    ns_anim_ctx_rx = re.compile(r"\bNSAnimationContext\.(?:runAnimationGroup|animate)\b")
+    display_link_rx = re.compile(r"\bCADisplayLink\b")
+    is_jade_design_system = rel_path.startswith("WeavePivot/DesignSystem/Jade/")
     raw_anim_rx = re.compile(
         r"(?:withAnimation|\.animation)\s*\(\s*\.(?:spring|easeIn|easeOut|easeInOut|linear|bouncy|smooth|snappy)"
     )
@@ -488,6 +497,15 @@ def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violatio
             context_window = "\n".join(call_lines[max(0, idx - 5) : idx])
             if "reduceMotion" not in context_window and "JadeMotion.resolve" not in call_code:
                 violations.append(Violation("MOT-05", rel_path, idx, snippet, "Wrap animations in JadeMotion.resolve(..., reduceMotion:) or explicit reduceMotion guard."))
+
+        if legacy_spring_rx.search(call_code):
+            violations.append(Violation("MOT-06", rel_path, idx, snippet, "Legacy .spring(response:dampingFraction:) forbidden; use perceptual Spring(duration:bounce:) via JadeMotion / WeaveMotion / IslandMotion."))
+
+        if is_jade_design_system and ns_anim_ctx_rx.search(call_code):
+            violations.append(Violation("MOT-07", rel_path, idx, snippet, "NSAnimationContext floating-panel animation loops forbidden in DesignSystem/Jade; use A2 JadeFloatingSurfaceCarrier."))
+
+        if rel_path not in MOT07_DISPLAYLINK_ALLOWLIST and display_link_rx.search(call_code):
+            violations.append(Violation("MOT-07", rel_path, idx, snippet, "Unapproved CADisplayLink forbidden outside auto-sleeping physics allowlist (WeftPendulumPhysics.swift)."))
 
         if is_app_or_plugin:
             for m in hardcoded_zh_text_rx.finditer(code):
@@ -1597,17 +1615,18 @@ def check_bundled_fonts_and_privacy(root: pathlib.Path) -> list[Violation]:
 
     scan_targets: list[pathlib.Path] = []
     seen_targets: set[pathlib.Path] = set()
-    for sub in ("WeavePivot", "Tests", "scripts", ".github"):
+    for sub in ("WeavePivot", "Tests", "scripts", ".github", "docs"):
         base = root / sub
         if base.exists():
             for p in sorted(base.rglob("*")):
-                if p.is_file() and p.suffix in {".swift", ".py", ".sh", ".yml", ".yaml", ".json", ".plist", ".entitlements", ".xcstrings"}:
+                if p.is_file() and p.suffix in {".swift", ".py", ".sh", ".yml", ".yaml", ".json", ".plist", ".entitlements", ".xcstrings", ".md"}:
                     rp = p.resolve()
                     if rp not in seen_targets:
                         seen_targets.add(rp)
                         scan_targets.append(p)
     for extra_rel in (
         "Package.swift",
+        "HANDOFF.MD",
         "WeavePivot.xcodeproj/project.pbxproj",
         "WeavePivot/Resources/Localizable.xcstrings",
     ):
@@ -1621,12 +1640,13 @@ def check_bundled_fonts_and_privacy(root: pathlib.Path) -> list[Violation]:
     for p in scan_targets:
         rel = p.relative_to(root).as_posix()
         is_test_file = rel.startswith("Tests/")
+        allows_synthetic_pem_header = is_test_file or rel.startswith("docs/")
         try:
             text = p.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
 
-        if is_test_file:
+        if allows_synthetic_pem_header:
             pm = pem_block_rx.search(text)
             if pm:
                 ln = text[: pm.start()].count("\n") + 1
@@ -2191,10 +2211,18 @@ def run_self_test() -> int:
         let _ = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in }
         let _ = Animation.linear.repeatForever()
         withAnimation(.spring(duration: 0.2)) { flag.toggle() }
+        let _ = Animation.spring(response: 0.34, dampingFraction: 0.82)
+        var badLink: CADisplayLink?
         Text("硬编码中文")
         """,
     )
     hits.extend(bad_app_hits)
+    hits.extend(
+        check_backend_and_motion_source(
+            "WeavePivot/DesignSystem/Jade/BadPopup.swift",
+            "NSAnimationContext.runAnimationGroup { _ in }\n",
+        )
+    )
     if (
         len([v for v in bad_app_hits if v.rule == "BKD-09"]) != 3
         or len([v for v in bad_app_hits if v.rule == "BKD-10"]) != 3
@@ -2258,7 +2286,7 @@ def run_self_test() -> int:
     expected = {
         "BKD-01", "BKD-02", "BKD-04", "BKD-05", "BKD-06", "BKD-07",
         "BKD-09", "BKD-10", "BKD-11",
-        "MOT-01", "MOT-02", "MOT-03", "MOT-04", "MOT-05",
+        "MOT-01", "MOT-02", "MOT-03", "MOT-04", "MOT-05", "MOT-06", "MOT-07",
         "TST-01", "TST-02",
         "L10N-03",
     }
@@ -2268,7 +2296,7 @@ def run_self_test() -> int:
         return 1
     print(
         f"SELF-TEST PASSED: all 15 UI + {len(expected)} inline backend/motion/test/l10n rules + "
-        f"BKD-03/BKD-08/BKD-12/L10N-01/L10N-02/PRJ-01/PRJ-02/SEC-01 verified (40 active rules)."
+        f"BKD-03/BKD-08/BKD-12/L10N-01/L10N-02/PRJ-01/PRJ-02/SEC-01 verified (42 active rules)."
     )
     return 0
 
@@ -2298,7 +2326,7 @@ def main() -> int:
 
     print(
         f"Engineering Standards check PASSED (0 violations across {total_files} Swift files, "
-        f"project.pbxproj & Localizable.xcstrings; 40 rules active: 15 UI + 12 BKD + 5 MOT + 2 TST + 3 L10N + 2 PRJ + 1 SEC)."
+        f"project.pbxproj & Localizable.xcstrings; 42 rules active: 15 UI + 12 BKD + 7 MOT + 2 TST + 3 L10N + 2 PRJ + 1 SEC)."
     )
     return 0
 

@@ -122,12 +122,23 @@ extension IslandStageHost {
                 sizePreset: islandPreferences.sizePreset,
                 detachedStyle: islandPreferences.detachedStyle
             )
+            let releaseVelPt = pendingReleaseVelocityPtPerSec
+            pendingReleaseVelocityPtPerSec = 0
+            let effectiveCurrentHeight = layout.islandRect.height + motion.pullDeltaY
+            let remainingSpan: CGFloat = compartmentChanged
+                ? 44.0
+                : (nextLayout.islandRect.height - effectiveCurrentHeight)
+            let normalizedVelocity = MotionVelocityTracker.normalizedSpringVelocity(
+                velocityPtPerSec: releaseVelPt,
+                remainingDistancePt: remainingSpan
+            )
             let animation = isScreenChange
                 ? nil
                 : transitionAnimation(
                     from: previousState,
                     to: nextContext.state,
-                    isSameStateResize: compartmentChanged || resultPresChanged || previousMagnet != nextContext.isDragMagnetActive
+                    isSameStateResize: compartmentChanged || resultPresChanged || previousMagnet != nextContext.isDragMagnetActive,
+                    initialVelocityNormalized: normalizedVelocity
                 )
             if let animation {
                 withAnimation(animation) {
@@ -135,12 +146,14 @@ extension IslandStageHost {
                     layout = nextLayout
                     motion.pullDeltaY = 0
                     motion.pullWidthDelta = 0
+                    motion.swipeScrubOffset = 0
                 }
             } else {
                 context = nextContext
                 layout = nextLayout
                 motion.pullDeltaY = 0
                 motion.pullWidthDelta = 0
+                motion.swipeScrubOffset = 0
             }
             applyResolvedLayoutToPanel(nextLayout, screen: screen)
         } else {

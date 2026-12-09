@@ -391,7 +391,9 @@ final class JadePinnedWindow: NSPanel, NSDraggingSource {
     func updatePassThroughHitTesting(forScreenPoint screenPoint: CGPoint) {
         guard viewModel.isClickThrough else {
             if ignoresMouseEvents { ignoresMouseEvents = false }
-            viewModel.isPointerOverControlStrip = false
+            if viewModel.isPointerOverControlStrip {
+                viewModel.isPointerOverControlStrip = false
+            }
             return
         }
         let overControls = JadePinInteractionGeometry.isPointInControlStrip(
@@ -399,7 +401,9 @@ final class JadePinnedWindow: NSPanel, NSDraggingSource {
             windowFrame: frame,
             buttonCount: controlButtonCount
         )
-        viewModel.isPointerOverControlStrip = overControls
+        if viewModel.isPointerOverControlStrip != overControls {
+            viewModel.isPointerOverControlStrip = overControls
+        }
         let shouldIgnore = !overControls
         if ignoresMouseEvents != shouldIgnore {
             ignoresMouseEvents = shouldIgnore

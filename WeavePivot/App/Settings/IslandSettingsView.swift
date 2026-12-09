@@ -497,6 +497,11 @@ struct IslandSettingsView: View {
             }
             .padding(.top, 2)
         }
+        .onJadeWarmTabActiveChange { active in
+            if !active && controller.islandHost.livePreviewMode != .off {
+                controller.islandHost.setLivePreviewMode(.off)
+            }
+        }
         .onDisappear {
             if controller.islandHost.livePreviewMode != .off {
                 controller.islandHost.setLivePreviewMode(.off)

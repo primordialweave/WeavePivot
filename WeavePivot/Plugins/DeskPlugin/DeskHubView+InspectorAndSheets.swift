@@ -46,6 +46,7 @@ extension DeskHubView {
                 let isInspectorMasked = store.mistEnabled && !isStagePeeking
 
                 inspectorArtifactPreview(for: asset, model: model, height: 158, isPeeking: isStagePeeking)
+                    .jadeWindowPortalAnchor(id: "desk.inspector.\(asset.id.uuidString)", cornerRadius: 14)
                     .onHover { isStagePeeking = $0 }
                     .task(id: "\(asset.id.uuidString)|\(isInspectorMasked)") {
                         guard !isInspectorMasked else { return }

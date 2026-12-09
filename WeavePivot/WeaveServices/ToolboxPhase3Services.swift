@@ -184,12 +184,19 @@ public enum ToolboxMediaTranscodeService {
         }
         session.shouldOptimizeForNetworkUse = true
 
-        if FileManager.default.fileExists(atPath: outputURL.path) {
-            try FileManager.default.removeItem(at: outputURL)
+        let stagedURL = outputURL.deletingLastPathComponent()
+            .appendingPathComponent(".weavepivot-export-\(UUID().uuidString).mp4")
+        defer {
+            try? FileManager.default.removeItem(at: stagedURL)
         }
-        try await session.export(to: outputURL, as: .mp4)
+        try await session.export(to: stagedURL, as: .mp4)
 
         let origBytes = Int64((try? sourceURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        if FileManager.default.fileExists(atPath: outputURL.path) {
+            _ = try FileManager.default.replaceItemAt(outputURL, withItemAt: stagedURL)
+        } else {
+            try FileManager.default.moveItem(at: stagedURL, to: outputURL)
+        }
         let outBytes = Int64((try? outputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         return ToolboxMediaExportResult(
             outputURL: outputURL,
@@ -226,12 +233,19 @@ public enum ToolboxMediaTranscodeService {
             throw ToolboxMediaTranscodeError.exportSessionUnavailable
         }
         session.timeRange = timeRange
-        if FileManager.default.fileExists(atPath: outputURL.path) {
-            try FileManager.default.removeItem(at: outputURL)
+        let stagedURL = outputURL.deletingLastPathComponent()
+            .appendingPathComponent(".weavepivot-export-\(UUID().uuidString).m4a")
+        defer {
+            try? FileManager.default.removeItem(at: stagedURL)
         }
-        try await session.export(to: outputURL, as: .m4a)
+        try await session.export(to: stagedURL, as: .m4a)
 
         let origBytes = Int64((try? sourceURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        if FileManager.default.fileExists(atPath: outputURL.path) {
+            _ = try FileManager.default.replaceItemAt(outputURL, withItemAt: stagedURL)
+        } else {
+            try FileManager.default.moveItem(at: stagedURL, to: outputURL)
+        }
         let outBytes = Int64((try? outputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         return ToolboxMediaExportResult(
             outputURL: outputURL,

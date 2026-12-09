@@ -374,7 +374,10 @@ public final class SettingsStore: @unchecked Sendable {
     public let mode: Mode
     private let legacyDefaults: UserDefaults?
     private let stateLock = NSRecursiveLock()
+    private let persistQueue = DispatchQueue(label: "com.willxue.pw.weavepivot.settings.persist", qos: .utility)
     private var _current: PersistedPreferences
+    private var pendingPersistGeneration: UInt64 = 0
+    private var lastPersistedGeneration: UInt64 = 0
     private let _recoveredCorruptBackupURL: URL?
     private let _loadFailureDescription: String?
     private var pendingLegacyDeveloperModeCleanup = false
@@ -443,43 +446,106 @@ public final class SettingsStore: @unchecked Sendable {
             .appendingPathComponent("settings.json")
     }
 
-    public func save(_ preferences: PersistedPreferences) throws {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-
+    private static func sanitize(_ preferences: PersistedPreferences) -> PersistedPreferences {
         var sanitized = preferences
         sanitized.userSettings = PersistedPreferences.clamped(preferences.userSettings)
         sanitized.clipboardViewModeRawValue = PersistedPreferences.normalizedCollectionViewModeRawValue(preferences.clipboardViewModeRawValue)
         sanitized.deskViewModeRawValue = PersistedPreferences.normalizedCollectionViewModeRawValue(preferences.deskViewModeRawValue)
         sanitized.flowWorkspaceModeRawValue = PersistedPreferences.normalizedFlowWorkspaceModeRawValue(preferences.flowWorkspaceModeRawValue)
-        try persist(sanitized)
-        _current = sanitized
-        if pendingLegacyDeveloperModeCleanup {
-            pendingLegacyDeveloperModeCleanup = false
-            legacyDefaults?.removeObject(forKey: Self.legacyDeveloperModeDefaultsKey)
+        return sanitized
+    }
+
+    public func save(_ preferences: PersistedPreferences) throws {
+        let sanitized = Self.sanitize(preferences)
+        try persistQueue.sync {
+            let (previous, targetGen): (PersistedPreferences, UInt64) = {
+                self.stateLock.lock()
+                defer { self.stateLock.unlock() }
+                let prev = self._current
+                self._current = sanitized
+                self.pendingPersistGeneration &+= 1
+                return (prev, self.pendingPersistGeneration)
+            }()
+            do {
+                try self.persist(sanitized)
+            } catch {
+                self.stateLock.lock()
+                if self.pendingPersistGeneration == targetGen {
+                    self._current = previous
+                }
+                self.stateLock.unlock()
+                throw error
+            }
+            let shouldCleanLegacy: Bool = {
+                self.stateLock.lock()
+                defer { self.stateLock.unlock() }
+                if targetGen > self.lastPersistedGeneration {
+                    self.lastPersistedGeneration = targetGen
+                }
+                let clean = self.pendingLegacyDeveloperModeCleanup
+                if clean {
+                    self.pendingLegacyDeveloperModeCleanup = false
+                }
+                return clean
+            }()
+            if shouldCleanLegacy {
+                self.legacyDefaults?.removeObject(forKey: Self.legacyDeveloperModeDefaultsKey)
+            }
         }
     }
 
     /// Publish the new preference only after the status item can be restored on the next launch.
     @discardableResult
     public func setMenuBarPluginPinned(_ pinned: Bool, pluginID: String) throws -> PersistedPreferences {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-
-        guard _current.pinnedMenuBarPluginIDs.contains(pluginID) != pinned else { return _current }
-        var next = _current
-        if pinned {
-            next.pinnedMenuBarPluginIDs.insert(pluginID)
-        } else {
-            next.pinnedMenuBarPluginIDs.remove(pluginID)
+        try persistQueue.sync {
+            let transition: (previous: PersistedPreferences, sanitized: PersistedPreferences, targetGen: UInt64)? = {
+                self.stateLock.lock()
+                defer { self.stateLock.unlock() }
+                guard self._current.pinnedMenuBarPluginIDs.contains(pluginID) != pinned else {
+                    return nil
+                }
+                let previous = self._current
+                var next = previous
+                if pinned {
+                    next.pinnedMenuBarPluginIDs.insert(pluginID)
+                } else {
+                    next.pinnedMenuBarPluginIDs.remove(pluginID)
+                }
+                let sanitized = Self.sanitize(next)
+                self._current = sanitized
+                self.pendingPersistGeneration &+= 1
+                return (previous, sanitized, self.pendingPersistGeneration)
+            }()
+            guard let transition else {
+                return self.current
+            }
+            do {
+                try self.persist(transition.sanitized)
+            } catch {
+                self.stateLock.lock()
+                if self.pendingPersistGeneration == transition.targetGen {
+                    self._current = transition.previous
+                }
+                self.stateLock.unlock()
+                throw error
+            }
+            let shouldCleanLegacy: Bool = {
+                self.stateLock.lock()
+                defer { self.stateLock.unlock() }
+                if transition.targetGen > self.lastPersistedGeneration {
+                    self.lastPersistedGeneration = transition.targetGen
+                }
+                let clean = self.pendingLegacyDeveloperModeCleanup
+                if clean {
+                    self.pendingLegacyDeveloperModeCleanup = false
+                }
+                return clean
+            }()
+            if shouldCleanLegacy {
+                self.legacyDefaults?.removeObject(forKey: Self.legacyDeveloperModeDefaultsKey)
+            }
+            return transition.sanitized
         }
-        try persist(next)
-        _current = next
-        if pendingLegacyDeveloperModeCleanup {
-            pendingLegacyDeveloperModeCleanup = false
-            legacyDefaults?.removeObject(forKey: Self.legacyDeveloperModeDefaultsKey)
-        }
-        return next
     }
 
     private func persist(_ preferences: PersistedPreferences) throws {
@@ -494,15 +560,111 @@ public final class SettingsStore: @unchecked Sendable {
         }
     }
 
+    private func drainPendingPersistence() {
+        let snapshot: (preferences: PersistedPreferences, generation: UInt64)? = {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            guard pendingPersistGeneration > lastPersistedGeneration else { return nil }
+            return (_current, pendingPersistGeneration)
+        }()
+        guard let snapshot else { return }
+        let persisted = WeaveBoundaryDiagnostics.run(
+            domain: .settings,
+            operation: "settings.asyncPersist"
+        ) {
+            try persist(snapshot.preferences)
+            return true
+        } ?? false
+        guard persisted else { return }
+        let shouldCleanLegacy: Bool = {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            if snapshot.generation > lastPersistedGeneration {
+                lastPersistedGeneration = snapshot.generation
+            }
+            let clean = pendingLegacyDeveloperModeCleanup
+            if clean {
+                pendingLegacyDeveloperModeCleanup = false
+            }
+            return clean
+        }()
+        if shouldCleanLegacy {
+            legacyDefaults?.removeObject(forKey: Self.legacyDeveloperModeDefaultsKey)
+        }
+    }
+
     @discardableResult
     public func update(_ mutate: (inout PersistedPreferences) -> Void) throws -> PersistedPreferences {
-        stateLock.lock()
-        defer { stateLock.unlock() }
+        try persistQueue.sync {
+            let (previous, sanitized, targetGen): (PersistedPreferences, PersistedPreferences, UInt64) = {
+                self.stateLock.lock()
+                defer { self.stateLock.unlock() }
+                let prev = self._current
+                var next = prev
+                mutate(&next)
+                let clamped = Self.sanitize(next)
+                self._current = clamped
+                self.pendingPersistGeneration &+= 1
+                return (prev, clamped, self.pendingPersistGeneration)
+            }()
+            do {
+                try self.persist(sanitized)
+            } catch {
+                self.stateLock.lock()
+                if self.pendingPersistGeneration == targetGen {
+                    self._current = previous
+                }
+                self.stateLock.unlock()
+                throw error
+            }
+            let shouldCleanLegacy: Bool = {
+                self.stateLock.lock()
+                defer { self.stateLock.unlock() }
+                if targetGen > self.lastPersistedGeneration {
+                    self.lastPersistedGeneration = targetGen
+                }
+                let clean = self.pendingLegacyDeveloperModeCleanup
+                if clean {
+                    self.pendingLegacyDeveloperModeCleanup = false
+                }
+                return clean
+            }()
+            if shouldCleanLegacy {
+                self.legacyDefaults?.removeObject(forKey: Self.legacyDeveloperModeDefaultsKey)
+            }
+            return sanitized
+        }
+    }
 
-        var next = _current
-        mutate(&next)
-        try save(next)
-        return _current
+    /// Updates in-memory preferences immediately (zero main-thread APFS `fsync` stall) and coalesces
+    /// atomic disk persistence on a serial background utility queue.
+    /// Pair with `flushPendingPersistence()` during app termination to guarantee durability.
+    @discardableResult
+    public func updateAsyncPersist(_ mutate: (inout PersistedPreferences) -> Void) -> PersistedPreferences {
+        let sanitized: PersistedPreferences = {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            var next = _current
+            mutate(&next)
+            let clamped = Self.sanitize(next)
+            _current = clamped
+            pendingPersistGeneration &+= 1
+            return clamped
+        }()
+        if case .persistent = mode {
+            persistQueue.async { [weak self] in
+                self?.drainPendingPersistence()
+            }
+        }
+        return sanitized
+    }
+
+    /// Blocks until all queued `updateAsyncPersist` mutations have been durably written to disk.
+    public func flushPendingPersistence() {
+        guard case .persistent = mode else { return }
+        persistQueue.sync {
+            self.drainPendingPersistence()
+        }
     }
 
     private static func applyingLegacyDefaults(

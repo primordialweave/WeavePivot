@@ -180,7 +180,7 @@ public struct JadeSearchCapsule<Editor: View>: View {
     }
 
     public var body: some View {
-        let highContrast = contrast == .increased || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let highContrast = contrast == .increased
         let focusStroke: Color = highContrast ? Color(nsColor: .keyboardFocusIndicatorColor) : JadePalette.selectionStroke
         HStack(spacing: 7) {
             JadeIcon(name: .search, size: 19, style: .duoJade)

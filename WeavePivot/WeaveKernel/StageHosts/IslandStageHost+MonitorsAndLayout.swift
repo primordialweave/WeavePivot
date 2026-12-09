@@ -174,7 +174,8 @@ extension IslandStageHost {
             deltaX: event.scrollingDeltaX,
             deltaY: event.scrollingDeltaY,
             isDirectionInverted: event.isDirectionInvertedFromDevice,
-            isInsideVerticalScrollable: false
+            isInsideVerticalScrollable: false,
+            timestamp: event.timestamp
         )
         return handleVerticalScrollSample(sample)
     }

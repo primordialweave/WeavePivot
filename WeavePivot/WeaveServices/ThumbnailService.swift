@@ -344,14 +344,16 @@ public actor ThumbnailService {
         await withCheckedContinuation { continuation in
             renderWaiters.append(continuation)
         }
-        activeRenderCount += 1
+        // Slot ownership is transferred directly by `releaseRenderSlot()`, keeping
+        // `activeRenderCount <= maxConcurrentRenders` strictly invariant across actor reentrancy.
     }
 
     private func releaseRenderSlot() {
-        activeRenderCount = max(0, activeRenderCount - 1)
-        if !renderWaiters.isEmpty, activeRenderCount < maxConcurrentRenders {
+        if !renderWaiters.isEmpty {
             let next = renderWaiters.removeFirst()
             next.resume()
+        } else {
+            activeRenderCount = max(0, activeRenderCount - 1)
         }
     }
 
@@ -428,8 +430,12 @@ public actor ThumbnailService {
         }
         let keySet = Set(assetKeys + bundleKeys)
         for key in keySet {
-            keyEpochs[key, default: 0] &+= 1
-            inFlightTasks.removeValue(forKey: key)?.cancel()
+            if let existingTask = inFlightTasks.removeValue(forKey: key) {
+                keyEpochs[key, default: 0] &+= 1
+                existingTask.cancel()
+            } else {
+                keyEpochs.removeValue(forKey: key)
+            }
             memoryCache.removeValue(forKey: key)
             failedKeys.remove(key)
         }

@@ -676,16 +676,20 @@ extension CaptureHubView {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK,
-              let url = panel.url,
-              let data = try? Data(contentsOf: url),
-              let src = CGImageSourceCreateWithData(data as CFData, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil),
-              let layer = CaptureCompositeImageLayer.make(from: cgImage) else {
-            return
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { @MainActor in
+            let layer: CaptureCompositeImageLayer? = await Task.detached(priority: .userInitiated) {
+                guard let data = try? Data(contentsOf: url),
+                      let src = CGImageSourceCreateWithData(data as CFData, nil),
+                      let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+                    return nil
+                }
+                return CaptureCompositeImageLayer.make(from: cgImage)
+            }.value
+            guard let layer else { return }
+            workingDocument.appendCompositeImage(layer)
+            selectedAnnotationID = layer.id
         }
-        workingDocument.appendCompositeImage(layer)
-        selectedAnnotationID = layer.id
     }
 
     func savePendingEdits(for asset: WeaveAsset) {

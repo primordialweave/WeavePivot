@@ -124,7 +124,7 @@ extension WeftArtifactBodyView {
         let spineWidth: CGFloat = 17
 
         let path = WeftArtifactClassifier.resolvedFilePath(for: asset)
-        let fileIcon = NSWorkspace.shared.icon(forFile: path)
+        let fileIcon = JadeFileIconCache.icon(forFilePath: path)
 
         return shape
             .fill(LinearGradient(colors: coverColors, startPoint: .topLeading, endPoint: .bottomTrailing))

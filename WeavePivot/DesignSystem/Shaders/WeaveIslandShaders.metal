@@ -42,3 +42,49 @@ using namespace metal;
     half3 rgb = clamp(color.rgb + added, half3(0.0h), half3(color.a));
     return half4(rgb, color.a);
 }
+
+/// Origin-Anchored Circular Reveal colorEffect shader for static theme transition snapshots.
+/// Applied strictly to a pure static `CGImage` overlay (never to live AppKit-backed view subtrees).
+/// Expands a softly feathered circular aperture from `origin` out to `maxRadius + featherWidth`,
+/// revealing the live updated theme underneath with a delicate celadon/jade optical rim glint.
+[[ stitchable ]] half4 weaveThemeCircularReveal(
+    float2 position,
+    half4 color,
+    float2 origin,
+    float progress,
+    float maxRadius,
+    float featherWidth,
+    float3 accentRGB
+) {
+    float p = clamp(progress, 0.0, 1.0);
+    if (p <= 0.0005) {
+        return color;
+    }
+    if (p >= 0.9995) {
+        return half4(0.0h);
+    }
+
+    float feather = max(featherWidth, 8.0);
+    float totalReach = max(maxRadius, 1.0) + feather;
+    float outerRadius = p * totalReach;
+    float innerRadius = outerRadius - feather;
+    float dist = distance(position, origin);
+
+    float oldMask = smoothstep(innerRadius, outerRadius, dist);
+    if (oldMask <= 0.0005) {
+        return half4(0.0h);
+    }
+
+    // Whisper-subtle luminous jade optical crest riding the soft feathered leading edge.
+    float ringCenter = outerRadius - feather * 0.40;
+    float delta = dist - ringCenter;
+    float ringSigma = max(feather * 0.34, 6.0);
+    float crest = exp(-(delta * delta) / (2.0 * ringSigma * ringSigma));
+    float envelope = sin(p * 3.14159265) * 0.24;
+    half3 tint = mix(half3(accentRGB), half3(0.92h, 0.98h, 0.96h), 0.36h);
+
+    half mask = half(oldMask);
+    half a = color.a * mask;
+    half3 rgb = color.rgb * mask + tint * half(crest * envelope) * a;
+    return half4(clamp(rgb, half3(0.0h), half3(a)), a);
+}

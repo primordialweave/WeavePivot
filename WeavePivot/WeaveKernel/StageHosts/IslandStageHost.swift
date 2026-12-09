@@ -241,6 +241,8 @@ final class IslandStageHost {
     @ObservationIgnored var dormantLocalScrollMonitor: Any?
     @ObservationIgnored var verticalPullRecognizer = IslandVerticalPullRecognizer()
     @ObservationIgnored var isVerticalGestureActive = false
+    /// Physical release velocity (`pt/s`) captured on gesture commit for C¹ spring handoff (`MOTION_STANDARD V2.0`).
+    @ObservationIgnored var pendingReleaseVelocityPtPerSec: CGFloat = 0
     @ObservationIgnored var restingActivationPolicy: NSApplication.ActivationPolicy = .accessory
     @ObservationIgnored var globalHapticStyle: GeneralHapticStyle = .gentle
 
@@ -307,6 +309,15 @@ final class IslandStageHost {
     var panelIsKey: Bool { panel?.isKeyWindow ?? false }
     var panelFrame: CGRect { panel?.frame ?? .zero }
     var panelSharingType: NSWindow.SharingType { panel?.sharingType ?? .readOnly }
+
+    /// Live visible AppKit screen rect of the Weave Island capsule/panel for Cross-Window Portal
+    /// Spatial Consistency and Dynamic Anchor Re-Query.
+    var portalAnchorScreenRect: CGRect? {
+        guard let panel, panel.isVisible, panel.alphaValue > 0.05 else { return nil }
+        let frame = panel.frame
+        guard frame.width >= 8, frame.height >= 8 else { return nil }
+        return frame
+    }
     var activeShortcutStatuses: [GlobalShortcutAction: ShortcutBindingStatus] {
         shortcutManager?.statuses ?? [:]
     }
@@ -367,6 +378,11 @@ final class IslandStageHost {
 
     func shutDown() {
         cancelAllTimers()
+        retainedSearchTask?.cancel()
+        retainedSearchTask = nil
+        liveWingRefreshGeneration &+= 1
+        liveWingRefreshTask?.cancel()
+        liveWingRefreshTask = nil
         dismissFloatingPouch()
         pointerSampler.stop()
         removeClickOutsideMonitor()

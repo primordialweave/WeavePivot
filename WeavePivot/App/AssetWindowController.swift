@@ -24,6 +24,7 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    private weak var lastController: ApplicationController?
     private var windows: [Key: NSWindow] = [:]
     private var opening: [Key: (id: UUID, task: Task<Void, Never>)] = [:]
     private var revalidation: [RetentionScope: (id: UUID, task: Task<Void, Never>)] = [:]
@@ -52,11 +53,26 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
         _ asset: WeaveAsset,
         scope: RetentionScope,
         repository: SQLiteAssetRepository,
-        controller: ApplicationController
+        controller: ApplicationController,
+        source: WindowLaunchSource? = nil
     ) {
+        lastController = controller
         let key = Key(repository: repository, scope: scope, assetID: asset.id)
+        let launchSource = source ?? WindowLaunchSource.fallback(id: "asset.\(asset.id.uuidString)")
+        let reduceMotion = controller.suppressesMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if let window = windows[key] {
-            window.makeKeyAndOrderFront(nil)
+            if controller.windowPortalCoordinator.isFlightActive(for: window) {
+                controller.windowPortalCoordinator.present(
+                    window: window,
+                    source: launchSource,
+                    activate: !controller.automated,
+                    rhythm: controller.currentUserSettings.appearance.motionRhythm,
+                    reduceMotion: reduceMotion
+                )
+            } else {
+                NSApp?.activate()
+                window.makeKeyAndOrderFront(nil)
+            }
             return
         }
         guard opening[key] == nil,
@@ -91,6 +107,9 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
                 backing: .buffered,
                 defer: false
             )
+            window.animationBehavior = .none
+            window.isOpaque = false
+            window.backgroundColor = .clear
             window.title = latest.preferredDisplayTitle
             window.applyJadeTitlebar(toolbarIdentifier: "WeavePivotAssetTitlebar")
             window.titlebarSeparatorStyle = .none
@@ -100,17 +119,17 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
             let bundle = latest.isMultiFileBundle ? AssetBundleNavigation(paths: latest.allExternalFilePaths) : nil
             window.onBundleNavigate = bundle.map { model in { step in model.move(by: step) } }
             let controllerBox = WeakApplicationControllerBox(controller)
-            let hosting = NSHostingController(rootView: AssetWindowContent(
-                asset: latest,
-                image: image,
-                fileURL: fileURL,
-                bundle: bundle,
-                scope: scope,
-                thumbnailService: controller.thumbnailService,
-                controllerBox: controllerBox
-            ))
-            hosting.sizingOptions = []
-            window.contentViewController = hosting
+            window.contentViewController = JadePortalHostingContainerController(
+                rootView: AssetWindowContent(
+                    asset: latest,
+                    image: image,
+                    fileURL: fileURL,
+                    bundle: bundle,
+                    scope: scope,
+                    thumbnailService: controller.thumbnailService,
+                    controllerBox: controllerBox
+                )
+            )
             window.setContentSize(size)
             if let hub, hub.isVisible, let visible {
                 let frame = window.frame
@@ -122,8 +141,14 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
                 window.center()
             }
             self.windows[key] = window
-            NSApp?.activate()
-            window.makeKeyAndOrderFront(nil)
+            let liveReduceMotion = controller.suppressesMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            controller.windowPortalCoordinator.present(
+                window: window,
+                source: launchSource,
+                activate: !controller.automated,
+                rhythm: controller.currentUserSettings.appearance.motionRhythm,
+                reduceMotion: liveReduceMotion
+            )
         }
         opening[key] = (id, task)
     }
@@ -134,6 +159,7 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
             entry.task.cancel()
         }
         for (key, window) in windows where scope == nil || key.scope == scope {
+            lastController?.windowPortalCoordinator.cancelImmediate(for: window, approveFinalClose: true)
             window.close()
         }
         for (currentScope, entry) in revalidation where scope == nil || currentScope == scope {
@@ -169,7 +195,10 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
                     ? (try? await repository.asset(id: key.assetID, in: scope)) != nil
                     : false
                 guard !Task.isCancelled, self.windows[key] === window else { continue }
-                if !exists { window.close() }
+                if !exists {
+                    self.lastController?.windowPortalCoordinator.cancelImmediate(for: window, approveFinalClose: true)
+                    window.close()
+                }
             }
         }
         revalidation[scope] = (id, task)
@@ -190,9 +219,22 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
         return windows[key]
     }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard let controller = lastController else { return true }
+        let reduceMotion = controller.suppressesMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        return controller.windowPortalCoordinator.interceptClose(
+            window: sender,
+            rhythm: controller.currentUserSettings.appearance.motionRhythm,
+            reduceMotion: reduceMotion
+        ) { [weak sender] in
+            sender?.close()
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
               let key = windows.first(where: { $0.value === window })?.key else { return }
+        lastController?.windowPortalCoordinator.forget(window: window)
         windows.removeValue(forKey: key)
         (window as? AssetImageWindow)?.onBundleNavigate = nil
         window.contentViewController = nil
@@ -856,11 +898,33 @@ extension ApplicationController {
 
     func openDeskAssetWindow(_ asset: WeaveAsset) {
         guard !deskStore.mistEnabled else { return }
-        assetWindows.show(asset, scope: .deskResident, repository: deskStore.repository, controller: self)
+        let source = makeAssetLaunchSource(
+            assetID: asset.id,
+            scope: .deskResident,
+            thumbnail: deskStore.thumbnails[asset.id]
+        )
+        assetWindows.show(
+            asset,
+            scope: .deskResident,
+            repository: deskStore.repository,
+            controller: self,
+            source: source
+        )
     }
 
     func openClipboardAssetWindow(_ asset: WeaveAsset) {
         guard !clipboardStore.mistEnabled else { return }
-        assetWindows.show(asset, scope: .clipboardHistory, repository: clipboardStore.repository, controller: self)
+        let source = makeAssetLaunchSource(
+            assetID: asset.id,
+            scope: .clipboardHistory,
+            thumbnail: clipboardStore.thumbnails[asset.id]
+        )
+        assetWindows.show(
+            asset,
+            scope: .clipboardHistory,
+            repository: clipboardStore.repository,
+            controller: self,
+            source: source
+        )
     }
 }

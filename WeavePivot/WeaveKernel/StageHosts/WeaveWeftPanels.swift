@@ -314,7 +314,7 @@ final class WeaveWeftDropHostView: NSView, NSDraggingSource {
                 UTType(filenameExtension: $0.pathExtension)
             }
             let image = (index == 0 ? drag.thumbnail : nil)
-                ?? NSWorkspace.shared.icon(for: fileType ?? type ?? .item)
+                ?? JadeFileIconCache.icon(for: fileType ?? type ?? .item)
             dragItem.setDraggingFrame(frame, contents: image)
             return dragItem
         }
@@ -444,7 +444,7 @@ final class WeaveWeftZoomPanel: NSPanel {
         level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
         backgroundColor = .clear
         isOpaque = false
-        hasShadow = true
+        hasShadow = false
         ignoresMouseEvents = true
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]

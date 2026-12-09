@@ -59,6 +59,12 @@ public final class PointerSampler {
     private var lastPrimaryButtonDown = false
     private var pressBaselineDragChangeCount: Int?
     private var dragChangedDuringPress = false
+    private var lastDragPasteboardChangeCount: Int = 0
+    private var lastSampledLocation: CGPoint?
+    private var stationaryIdleTicks: Int = 0
+    private var isTimerSuspendedForIdle = false
+    private var globalWakeMonitor: Any?
+    private var localWakeMonitor: Any?
     private var onSample: (@MainActor (PointerSnapshot) -> Void)?
     private var workspaceObservers: [NSObjectProtocol] = []
 
@@ -104,8 +110,12 @@ public final class PointerSampler {
     }
 
     public func notePrimaryMouseDown(dragPasteboardChangeCount: Int? = nil) {
+        stationaryIdleTicks = 0
+        isTimerSuspendedForIdle = false
+        removeIdleWakeMonitors()
         lastPrimaryButtonDown = true
         let count = dragPasteboardChangeCount ?? dragPasteboard.changeCount
+        lastDragPasteboardChangeCount = count
         if pressBaselineDragChangeCount == nil {
             pressBaselineDragChangeCount = count
             dragChangedDuringPress = false
@@ -124,6 +134,11 @@ public final class PointerSampler {
         self.nearTopEdge = nearTopEdge
         self.islandVisible = islandVisible
         self.lastPrimaryButtonDown = primaryButtonDown
+        if nearTopEdge || islandVisible || primaryButtonDown {
+            stationaryIdleTicks = 0
+            isTimerSuspendedForIdle = false
+            removeIdleWakeMonitors()
+        }
         if !primaryButtonDown {
             self.pressBaselineDragChangeCount = nil
             self.dragChangedDuringPress = false
@@ -138,6 +153,10 @@ public final class PointerSampler {
         pressBaselineDragChangeCount = nil
         dragChangedDuringPress = false
         lastPrimaryButtonDown = false
+        lastSampledLocation = nil
+        stationaryIdleTicks = 0
+        isTimerSuspendedForIdle = false
+        removeIdleWakeMonitors()
         timer?.invalidate()
         timer = nil
         currentInterval = 0
@@ -151,14 +170,62 @@ public final class PointerSampler {
 
     private func setDisplayAsleep(_ asleep: Bool) {
         displayAsleep = asleep
+        if asleep {
+            removeIdleWakeMonitors()
+        } else {
+            stationaryIdleTicks = 0
+            isTimerSuspendedForIdle = false
+        }
         rescheduleIfNeeded()
+    }
+
+    private func installIdleWakeMonitors() {
+        guard globalWakeMonitor == nil, localWakeMonitor == nil else { return }
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .leftMouseDragged]
+        globalWakeMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.wakeFromIdleSuspend()
+            }
+        }
+        localWakeMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            self?.wakeFromIdleSuspend()
+            return event
+        }
+    }
+
+    private func removeIdleWakeMonitors() {
+        if let monitor = globalWakeMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalWakeMonitor = nil
+        }
+        if let monitor = localWakeMonitor {
+            NSEvent.removeMonitor(monitor)
+            localWakeMonitor = nil
+        }
+    }
+
+    private func wakeFromIdleSuspend() {
+        guard isStarted, !displayAsleep, isTimerSuspendedForIdle else { return }
+        isTimerSuspendedForIdle = false
+        stationaryIdleTicks = 0
+        removeIdleWakeMonitors()
+        emitSample()
     }
 
     private func rescheduleIfNeeded() {
         guard isStarted, !displayAsleep else {
+            removeIdleWakeMonitors()
             timer?.invalidate()
             timer = nil
             currentInterval = 0
+            return
+        }
+
+        if isTimerSuspendedForIdle {
+            timer?.invalidate()
+            timer = nil
+            currentInterval = 0
+            installIdleWakeMonitors()
             return
         }
 
@@ -184,8 +251,11 @@ public final class PointerSampler {
 
     private func emitSample() {
         let down = (NSEvent.pressedMouseButtons & 1) != 0
-        let dragCount = dragPasteboard.changeCount
+        // Skip pasteboardd Mach IPC completely when no primary mouse drag is in progress.
+        let dragCount: Int
         if down {
+            dragCount = dragPasteboard.changeCount
+            lastDragPasteboardChangeCount = dragCount
             if let baseline = pressBaselineDragChangeCount {
                 if dragCount != baseline {
                     dragChangedDuringPress = true
@@ -195,17 +265,39 @@ public final class PointerSampler {
                 dragChangedDuringPress = false
             }
         } else {
+            dragCount = lastDragPasteboardChangeCount
             pressBaselineDragChangeCount = nil
             dragChangedDuringPress = false
         }
         lastPrimaryButtonDown = down
+        let location = NSEvent.mouseLocation
         let snapshot = PointerSnapshot(
             time: ProcessInfo.processInfo.systemUptime,
-            location: NSEvent.mouseLocation,
+            location: location,
             primaryButtonDown: down,
             dragPasteboardChangeCount: dragCount
         )
         onSample?(snapshot)
+
+        // When dormant, away from the top edge, and stationary for 2 idle ticks (~0.25s),
+        // suspend the polling timer (0 Hz idle CPU) and wake immediately on the next pointer event.
+        if !nearTopEdge && !islandVisible && !down {
+            if let previous = lastSampledLocation,
+               abs(previous.x - location.x) < 0.5,
+               abs(previous.y - location.y) < 0.5 {
+                stationaryIdleTicks += 1
+                if stationaryIdleTicks >= 2 {
+                    isTimerSuspendedForIdle = true
+                }
+            } else {
+                stationaryIdleTicks = 0
+                isTimerSuspendedForIdle = false
+            }
+        } else {
+            stationaryIdleTicks = 0
+            isTimerSuspendedForIdle = false
+        }
+        lastSampledLocation = location
         rescheduleIfNeeded()
     }
 }

@@ -8,6 +8,7 @@ import WeaveDesignSystem
 /// Transparent Privacy & Permissions trust center (`ADR-006`, `ADR-016`, `ADR-022`).
 /// Strictly passive status inspection on appear/activate — zero unsolicited OS authorization popups.
 struct PrivacyPermissionsSettingsView: View {
+    @Environment(\.jadeWarmTabActivity) private var warmTabActivity
     let controller: ApplicationController
     let onOpenClipboardSettings: () -> Void
     var onOpenPluginSettings: (String) -> Void = { _ in }
@@ -17,6 +18,7 @@ struct PrivacyPermissionsSettingsView: View {
     @State private var calendarPermissionState: PermissionState = .notDetermined
     @State private var automationPermissionState: PermissionState = .notDetermined
     @State private var capabilityAuditExpanded = false
+    @State private var passiveProbeTask: Task<Void, Never>?
 
     private var auditEntries: [OSPermissionAuditEntry] {
         let pluginState = controller.pluginState
@@ -184,11 +186,24 @@ struct PrivacyPermissionsSettingsView: View {
 
             capabilityAuditSection
         }
-        .onAppear {
-            refreshPassivePermissionStates()
+        .onJadeWarmTabActiveChange(initial: true) { active in
+            if active {
+                Task { @MainActor in
+                    guard warmTabActivity.isActive else { return }
+                    refreshPassivePermissionStates()
+                }
+            } else {
+                passiveProbeTask?.cancel()
+                passiveProbeTask = nil
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard warmTabActivity.isActive else { return }
             refreshPassivePermissionStates()
+        }
+        .onDisappear {
+            passiveProbeTask?.cancel()
+            passiveProbeTask = nil
         }
     }
 
@@ -525,9 +540,14 @@ struct PrivacyPermissionsSettingsView: View {
     private func refreshPassivePermissionStates() {
         controller.clipboardStore.refreshCaptureState()
         accessibilityGranted = controller.clipboardStore.directPasteService.isAccessibilityTrusted
-        screenRecordingGranted = controller.isScreenRecordingGranted()
-        calendarPermissionState = controller.calendarPermissionState()
-        automationPermissionState = controller.automationPermissionState()
+        passiveProbeTask?.cancel()
+        passiveProbeTask = Task { @MainActor in
+            let snapshot = await controller.probePassivePermissionsAsync()
+            guard !Task.isCancelled else { return }
+            screenRecordingGranted = snapshot.screenRecording
+            calendarPermissionState = snapshot.calendar
+            automationPermissionState = snapshot.automation
+        }
     }
 
     private func clipboardFilterSummaryText(_ settings: UserSettings) -> String {

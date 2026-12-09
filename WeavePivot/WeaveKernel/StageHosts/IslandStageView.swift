@@ -269,6 +269,7 @@ struct IslandStageView: View {
                         reduceMotion: effectiveReduceMotion
                     )
                 )
+                .modifier(IslandSwipeScrubModifier(motion: host.motion, reduceMotion: effectiveReduceMotion))
             }
             .padding(.bottom, 10)
         }
@@ -325,8 +326,23 @@ struct IslandStageView: View {
     }
 }
 
+/// Isolated `ViewModifier` reading `motion.swipeScrubOffset` so 120 Hz horizontal two-finger
+/// scrubbing translates the active compartment cleanly without re-evaluating its inner subtree (`MOTION_STANDARD V2.0`).
+private struct IslandSwipeScrubModifier: ViewModifier {
+    let motion: IslandMotionTransientState
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: reduceMotion ? 0 : motion.swipeScrubOffset)
+    }
+}
+
 /// Dedicated shell view isolating high-frequency `@Observable` motion transients (`pullDeltaY`,
-/// `swallowHeightDelta`, `cursorSpecularX`, `rippleToken`) from the inner content hierarchy.
+/// `swallowHeightDelta`, `rippleToken`) from the inner content hierarchy.
+/// Stores pre-evaluated `content: Content` (never a `@ViewBuilder` closure) and delegates
+/// 120 Hz `cursorSpecularX` hover tracking to `IslandCursorSpecularLeaf` so pointer motion
+/// never invalidates `IslandObsidianSurface`, `GlassEffectContainer`, or inner compartments.
 private struct IslandAnimatedShellContainer<Content: View>: View {
     let host: IslandStageHost
     @Bindable var motion: IslandMotionTransientState
@@ -336,7 +352,29 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
     let optics: IslandAccentOptics
     let reduceMotion: Bool
     let reduceTransparency: Bool
-    @ViewBuilder let content: () -> Content
+    let content: Content
+
+    init(
+        host: IslandStageHost,
+        motion: IslandMotionTransientState,
+        layout: IslandLayout,
+        state: IslandDisplayState,
+        showLiveDormantWings: Bool,
+        optics: IslandAccentOptics,
+        reduceMotion: Bool,
+        reduceTransparency: Bool,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.host = host
+        self.motion = motion
+        self.layout = layout
+        self.state = state
+        self.showLiveDormantWings = showLiveDormantWings
+        self.optics = optics
+        self.reduceMotion = reduceMotion
+        self.reduceTransparency = reduceTransparency
+        self.content = content()
+    }
 
     var body: some View {
         let stretchWidth = reduceMotion ? 0 : motion.pullWidthDelta
@@ -393,7 +431,7 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
                 surfaceStyle: host.surfaceStyle,
                 translucency: host.appearance.surfaceTranslucency,
                 showsFiligree: host.appearance.showsFiligree,
-                cursorSpecularX: showExpandedSheen ? motion.cursorSpecularX : nil,
+                cursorSpecularX: nil,
                 showDormantGoldRim: !showExpandedSheen && !showJadeBeam && (isAutoHideThread || (host.goldRimStyle != .hidden && !host.isWeftVisible)),
                 rimPalette: host.islandPreferences.rimPalette,
                 useGPUAmbientGoldRim: host.usesGPUGoldRim,
@@ -423,9 +461,19 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
                 host.islandShellContextMenuEntries()
             }
 
+            if showExpandedSheen && !reduceMotion && !reduceTransparency {
+                IslandCursorSpecularLeaf(
+                    motion: motion,
+                    shape: liveShape,
+                    safeAreaTop: layout.safeAreaTop,
+                    accentHighlightColor: optics.crown
+                )
+                .allowsHitTesting(false)
+            }
+
             // Inner content stays anchored at its target layout width and clips cleanly inside `liveShape`
             // so opening/closing/pulling never squeezes buttons or triggers text wrapping jitter.
-            content()
+            content
                 .offset(x: layout.islandRect.minX, y: layout.islandRect.minY)
                 .clipShape(liveShape)
 
@@ -459,6 +507,41 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
                 }
             )
             .frame(width: layout.panelFrame.width, height: layout.panelFrame.height, alignment: .topLeading)
+        }
+    }
+}
+
+/// Tiny leaf isolating 120 Hz `motion.cursorSpecularX` pointer updates from the entire Island view tree.
+private struct IslandCursorSpecularLeaf: View {
+    let motion: IslandMotionTransientState
+    let shape: NotchIslandShape
+    let safeAreaTop: CGFloat
+    let accentHighlightColor: Color
+
+    var body: some View {
+        let bodyBox = shape.bodyRect
+        if let rawX = motion.cursorSpecularX, bodyBox.width > 20 {
+            let focus = min(0.95, max(0.05, Double(rawX)))
+            let startLoc = max(0, focus - 0.20)
+            let endLoc = min(1, focus + 0.20)
+            shape
+                .stroke(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .clear, location: startLoc),
+                            .init(color: accentHighlightColor.opacity(0.85), location: focus),
+                            .init(color: .clear, location: endLoc),
+                            .init(color: .clear, location: 1)
+                        ],
+                        startPoint: UnitPoint(x: bodyBox.minX / max(bodyBox.maxX, 1), y: 1),
+                        endPoint: UnitPoint(x: 1, y: 1)
+                    ),
+                    lineWidth: 1.4
+                )
+                .mask(alignment: .top) {
+                    Rectangle().padding(.top, shape.isNotchFused ? safeAreaTop + 2 : 0)
+                }
         }
     }
 }

@@ -21,27 +21,30 @@ extension WeaveMotion {
         return reduceMotion ? reducedMotionMilliseconds > 0 : milliseconds > 0
     }
 
-    /// Interruptible SwiftUI animation derived strictly from the token values.
+    /// Interruptible SwiftUI animation derived strictly from the token values, scaled by `MotionRhythm`.
     /// Under Reduce Motion, transitions degrade to linear opacity fades (or instant `nil` when 0 ms).
     public func animation(reduceMotion: Bool) -> Animation? {
         guard isAnimated(reduceMotion: reduceMotion) else { return nil }
         if reduceMotion {
             return .linear(duration: reducedMotionDurationSeconds)
         }
+        let scale = JadeMotion.currentRhythm.durationScale
+        guard scale > 0 else { return nil }
         switch curve {
         case .easeOut:
-            return .easeOut(duration: durationSeconds)
+            return .spring(duration: durationSeconds * scale, bounce: 0.06)
         case .easeIn:
-            return .easeIn(duration: durationSeconds)
+            return .spring(duration: durationSeconds * scale, bounce: 0.0)
         case .spring(let bounce):
-            return .spring(duration: durationSeconds, bounce: bounce)
+            let resolvedBounce = scale < 0.8 ? bounce * 0.55 : bounce
+            return .spring(duration: durationSeconds * scale, bounce: resolvedBounce)
         case .hold:
             return nil
         }
     }
 }
 
-// MARK: - Weave Island 2.0 Fluid Motion Engine (ADR-024)
+// MARK: - Weave Island 2.0 Fluid Motion Engine (ADR-024 / MOTION_STANDARD V2.0)
 
 /// Pure mathematical rubber-band stretch physics for interactive pull-to-expand and push-to-dismiss gestures.
 public enum IslandRubberBandPhysics {
@@ -64,8 +67,8 @@ public enum IslandRubberBandPhysics {
     }
 }
 
-/// Centralized 120 Hz native fluid spring factory for Weave Island 2.0 (`ADR-024`, `MOT-05`).
-/// Automatically scales with the user's global `MotionRhythm` and degrades cleanly under `reduceMotion`.
+/// Centralized 120 Hz native perceptual spring factory for Weave Island 2.0 (`ADR-024`, `MOTION_STANDARD V2.0`).
+/// Tuned to the 「灵动轻弹」 profile, scaling with global `MotionRhythm` and degrading cleanly under `reduceMotion`.
 public enum IslandMotion {
     private static func resolvedScale(rhythm: MotionRhythm? = nil) -> Double {
         (rhythm ?? JadeMotion.currentRhythm).durationScale
@@ -74,28 +77,45 @@ public enum IslandMotion {
     private static func styleMultipliers(for style: IslandMotionStyle) -> (duration: Double, bounce: Double) {
         switch style {
         case .fluidSpring: (1.0, 1.0)
-        case .snappy: (0.72, 0.45)
-        case .inkCalm: (1.18, 0.35)
-        case .followSystem: (1.0, 0.85)
+        case .snappy: (0.74, 0.55)
+        case .inkCalm: (1.16, 0.42)
+        case .followSystem: (1.0, 0.88)
         }
     }
 
-    /// Fluid opening spring (slightly buoyant liquid drop-down feel).
+    /// Underlying `Spring` descriptor for Island expand/collapse so callers can inject C¹ release velocity.
+    public static func expandSpringSpec(
+        isFullExpand: Bool,
+        rhythm: MotionRhythm? = nil,
+        style: IslandMotionStyle = .fluidSpring
+    ) -> Spring {
+        let scale = max(0.01, resolvedScale(rhythm: rhythm))
+        let mult = styleMultipliers(for: style)
+        let baseDuration = (isFullExpand ? 0.36 : 0.31) * mult.duration
+        let rawBounce = scale < 0.8 ? (isFullExpand ? 0.10 : 0.12) : (isFullExpand ? 0.18 : 0.20)
+        return Spring(duration: baseDuration * scale, bounce: min(0.26, rawBounce * mult.bounce))
+    }
+
+    /// Fluid opening spring (lively Dynamic-Island buoyant drop-down feel).
+    /// When `initialVelocityNormalized != 0`, preserves C¹ hand momentum across gesture release.
     public static func expand(
         isFullExpand: Bool,
         reduceMotion: Bool,
         rhythm: MotionRhythm? = nil,
-        style: IslandMotionStyle = .fluidSpring
+        style: IslandMotionStyle = .fluidSpring,
+        initialVelocityNormalized: Double = 0
     ) -> Animation? {
         if reduceMotion {
             return .linear(duration: isFullExpand ? 0.11 : 0.09)
         }
         let scale = resolvedScale(rhythm: rhythm)
         guard scale > 0 else { return nil }
-        let mult = styleMultipliers(for: style)
-        let baseDuration = (isFullExpand ? 0.38 : 0.32) * mult.duration
-        let rawBounce = scale < 0.8 ? (isFullExpand ? 0.08 : 0.10) : (isFullExpand ? 0.16 : 0.20)
-        return .spring(duration: baseDuration * scale, bounce: min(0.28, rawBounce * mult.bounce))
+        let spec = expandSpringSpec(isFullExpand: isFullExpand, rhythm: rhythm, style: style)
+        if abs(initialVelocityNormalized) > 0.001 {
+            let clamped = max(-14.0, min(14.0, initialVelocityNormalized))
+            return .interpolatingSpring(spec, initialVelocity: clamped)
+        }
+        return .spring(spec)
     }
 
     /// Horizontal wing & pill axis spring (leads body height by a beat for organic two-axis desync).
@@ -110,15 +130,17 @@ public enum IslandMotion {
         let scale = resolvedScale(rhythm: rhythm)
         guard scale > 0 else { return nil }
         let mult = styleMultipliers(for: style)
-        let rawBounce = scale < 0.8 ? 0.10 : 0.20
-        return .spring(duration: 0.30 * mult.duration * scale, bounce: min(0.28, rawBounce * mult.bounce))
+        let rawBounce = scale < 0.8 ? 0.12 : 0.20
+        return .spring(duration: 0.28 * mult.duration * scale, bounce: min(0.26, rawBounce * mult.bounce))
     }
 
     /// Strictly critically-damped (`bounce: 0.0`) collapse spring so the island snaps cleanly back into the notch.
+    /// Supports C¹ velocity injection when dismissed by an upward flick.
     public static func collapse(
         reduceMotion: Bool,
         rhythm: MotionRhythm? = nil,
-        style: IslandMotionStyle = .fluidSpring
+        style: IslandMotionStyle = .fluidSpring,
+        initialVelocityNormalized: Double = 0
     ) -> Animation? {
         if reduceMotion {
             return .linear(duration: 0.08)
@@ -126,7 +148,12 @@ public enum IslandMotion {
         let scale = resolvedScale(rhythm: rhythm)
         guard scale > 0 else { return nil }
         let mult = styleMultipliers(for: style)
-        return .spring(duration: 0.25 * mult.duration * scale, bounce: 0.0)
+        let spec = Spring(duration: 0.24 * mult.duration * scale, bounce: 0.0)
+        if abs(initialVelocityNormalized) > 0.001 {
+            let clamped = max(-14.0, min(14.0, initialVelocityNormalized))
+            return .interpolatingSpring(spec, initialVelocity: clamped)
+        }
+        return .spring(spec)
     }
 
     /// Lightweight hover wake & sneak peek reveal curve.
@@ -141,15 +168,16 @@ public enum IslandMotion {
         let scale = resolvedScale(rhythm: rhythm)
         guard scale > 0 else { return nil }
         let mult = styleMultipliers(for: style)
-        let rawBounce = scale < 0.8 ? 0.06 : 0.14
-        return .spring(duration: 0.26 * mult.duration * scale, bounce: min(0.22, rawBounce * mult.bounce))
+        let rawBounce = scale < 0.8 ? 0.08 : 0.16
+        return .spring(duration: 0.25 * mult.duration * scale, bounce: min(0.22, rawBounce * mult.bounce))
     }
 
-    /// Compartment switch & dynamic content-height breathing curve.
+    /// Compartment switch & dynamic content-height breathing curve (supports C¹ swipe release velocity).
     public static func compartmentSwitch(
         reduceMotion: Bool,
         rhythm: MotionRhythm? = nil,
-        style: IslandMotionStyle = .fluidSpring
+        style: IslandMotionStyle = .fluidSpring,
+        initialVelocityNormalized: Double = 0
     ) -> Animation? {
         if reduceMotion {
             return .linear(duration: 0.09)
@@ -157,16 +185,21 @@ public enum IslandMotion {
         let scale = resolvedScale(rhythm: rhythm)
         guard scale > 0 else { return nil }
         let mult = styleMultipliers(for: style)
-        let rawBounce = scale < 0.8 ? 0.05 : 0.11
-        return .spring(duration: 0.28 * mult.duration * scale, bounce: min(0.20, rawBounce * mult.bounce))
+        let rawBounce = scale < 0.8 ? 0.08 : 0.16
+        let spec = Spring(duration: 0.27 * mult.duration * scale, bounce: min(0.22, rawBounce * mult.bounce))
+        if abs(initialVelocityNormalized) > 0.001 {
+            let clamped = max(-14.0, min(14.0, initialVelocityNormalized))
+            return .interpolatingSpring(spec, initialVelocity: clamped)
+        }
+        return .spring(spec)
     }
 
-    /// Interactive gesture-follow spring (low latency, tracks fingers closely without lag).
+    /// Interactive gesture-follow perceptual spring (critically damped, low latency, tracks fingers closely without lag).
     public static func interactiveFollow(reduceMotion: Bool) -> Animation? {
         if reduceMotion { return nil }
         let scale = resolvedScale()
         guard scale > 0 else { return nil }
-        return .interactiveSpring(response: 0.24 * max(0.7, scale), dampingFraction: 0.86)
+        return .spring(duration: 0.16 * max(0.7, scale), bounce: 0.0)
     }
 
     /// Subtle liquid-swallow settle impulse when a flying thumbnail lands inside the notch.
@@ -174,7 +207,7 @@ public enum IslandMotion {
         if reduceMotion { return nil }
         let scale = resolvedScale()
         guard scale > 0 else { return nil }
-        return .spring(duration: 0.34 * scale, bounce: 0.28)
+        return .spring(duration: 0.32 * scale, bounce: 0.24)
     }
 
     /// Dynamic-Island-inspired blur-focus content reveal transition (falls back to clean opacity under Reduce Motion).

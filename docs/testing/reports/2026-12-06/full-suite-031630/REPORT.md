@@ -59,26 +59,26 @@
 
 ```sh
 python3 scripts/check-engineering-standards.py  # exit 0
-xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug -destination platform=macOS,arch=arm64 -derivedDataPath /Users/willxue/will/primordialweave/WeavePivot/.build/full-tests-20261206-031630/TestDerivedData -parallel-testing-enabled NO -jobs 4 -resultBundlePath /Users/willxue/will/primordialweave/WeavePivot/.build/full-tests-20261206-031630/FullTests.xcresult test CODE_SIGNING_ALLOWED=NO  # exit 0
-xcrun xcresulttool get test-results summary --path /Users/willxue/will/primordialweave/WeavePivot/.build/full-tests-20261206-031630/FullTests.xcresult  # exit 0
-swift build --scratch-path /Users/willxue/will/primordialweave/WeavePivot/.build/full-tests-20261206-031630/SwiftPMCoreBuild --jobs 4  # exit 0
+xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug -destination platform=macOS,arch=arm64 -derivedDataPath .build/full-tests-20261206-031630/TestDerivedData -parallel-testing-enabled NO -jobs 4 -resultBundlePath .build/full-tests-20261206-031630/FullTests.xcresult test CODE_SIGNING_ALLOWED=NO  # exit 0
+xcrun xcresulttool get test-results summary --path .build/full-tests-20261206-031630/FullTests.xcresult  # exit 0
+swift build --scratch-path .build/full-tests-20261206-031630/SwiftPMCoreBuild --jobs 4  # exit 0
 python3 scripts/check-engineering-standards.py --self-test  # exit 0
 plutil -lint WeavePivot.xcodeproj/project.pbxproj  # exit 0
-xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug -destination platform=macOS,arch=arm64 -derivedDataPath /Users/willxue/will/primordialweave/WeavePivot/.build/full-tests-20261206-031630/AppDerivedData -jobs 4 build  # exit 0
-/Users/willxue/will/primordialweave/WeavePivot/.build/full-tests-20261206-031630/AppDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot --smoke  # exit 0
-/Users/willxue/will/primordialweave/WeavePivot/.build/full-tests-20261206-031630/AppDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot --smoke  # exit 0
-/Users/willxue/will/primordialweave/WeavePivot/.build/full-tests-20261206-031630/AppDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot --smoke  # exit 0
-/Users/willxue/will/primordialweave/WeavePivot/.build/full-tests-20261206-031630/AppDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot --negative-control  # exit 1
-DERIVED_DATA=/Users/willxue/will/primordialweave/WeavePivot/.build/full-tests-20261206-031630/ReleaseDerivedData CREATE_ZIP=0 DISTRIBUTION=0 \
+xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Debug -destination platform=macOS,arch=arm64 -derivedDataPath .build/full-tests-20261206-031630/AppDerivedData -jobs 4 build  # exit 0
+.build/full-tests-20261206-031630/AppDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot --smoke  # exit 0
+.build/full-tests-20261206-031630/AppDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot --smoke  # exit 0
+.build/full-tests-20261206-031630/AppDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot --smoke  # exit 0
+.build/full-tests-20261206-031630/AppDerivedData/Build/Products/Debug/WeavePivot.app/Contents/MacOS/WeavePivot --negative-control  # exit 1
+DERIVED_DATA=.build/full-tests-20261206-031630/ReleaseDerivedData CREATE_ZIP=0 DISTRIBUTION=0 \
   bash scripts/package-release.sh  # exit 0
 python3 scripts/weave-plugin.py --self-test  # exit 0
 python3 .agents/skills/jade-icons/scripts/sync_jade_catalog.py --check  # exit 0
-swift test --package-path /Users/willxue/will/primordialweave/WeavePivot/poc/notch-window --scratch-path /Users/willxue/will/primordialweave/WeavePivot/.build/full-tests-20261206-031630/poc/notch-window-build --jobs 2  # exit 0
-swift test --package-path /Users/willxue/will/primordialweave/WeavePivot/poc/clipboard --scratch-path /Users/willxue/will/primordialweave/WeavePivot/.build/full-tests-20261206-031630/poc/clipboard-build --jobs 2  # exit 0
-swift test --package-path /Users/willxue/will/primordialweave/WeavePivot/poc/screen-capture --scratch-path /Users/willxue/will/primordialweave/WeavePivot/.build/full-tests-20261206-031630/poc/screen-capture-build --jobs 2  # exit 0
-swift test --package-path /Users/willxue/will/primordialweave/WeavePivot/poc/island-fusion --scratch-path /Users/willxue/will/primordialweave/WeavePivot/.build/full-tests-20261206-031630/poc/island-fusion-build --jobs 2  # exit 0
-swift test --package-path /Users/willxue/will/primordialweave/WeavePivot/poc/drag-magnet --scratch-path /Users/willxue/will/primordialweave/WeavePivot/.build/full-tests-20261206-031630/poc/drag-magnet-build --jobs 2  # exit 0
-swift test --package-path /Users/willxue/will/primordialweave/WeavePivot/poc/jade-workspace --scratch-path /Users/willxue/will/primordialweave/WeavePivot/.build/full-tests-20261206-031630/poc/jade-workspace-build --jobs 2  # exit 0
+swift test --package-path poc/notch-window --scratch-path .build/full-tests-20261206-031630/poc/notch-window-build --jobs 2  # exit 0
+swift test --package-path poc/clipboard --scratch-path .build/full-tests-20261206-031630/poc/clipboard-build --jobs 2  # exit 0
+swift test --package-path poc/screen-capture --scratch-path .build/full-tests-20261206-031630/poc/screen-capture-build --jobs 2  # exit 0
+swift test --package-path poc/island-fusion --scratch-path .build/full-tests-20261206-031630/poc/island-fusion-build --jobs 2  # exit 0
+swift test --package-path poc/drag-magnet --scratch-path .build/full-tests-20261206-031630/poc/drag-magnet-build --jobs 2  # exit 0
+swift test --package-path poc/jade-workspace --scratch-path .build/full-tests-20261206-031630/poc/jade-workspace-build --jobs 2  # exit 0
 ```
 
 ## 性能采样边界

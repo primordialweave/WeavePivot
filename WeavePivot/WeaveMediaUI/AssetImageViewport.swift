@@ -222,12 +222,13 @@ public final class AssetImageWindow: NSWindow {
             deltaX: event.scrollingDeltaX,
             deltaY: event.scrollingDeltaY,
             isDirectionInverted: event.isDirectionInvertedFromDevice,
-            isInsideHorizontalScrollable: startsGesture && canScrollHorizontally(at: event.locationInWindow)
+            isInsideHorizontalScrollable: startsGesture && canScrollHorizontally(at: event.locationInWindow),
+            timestamp: event.timestamp
         ))
         switch action {
         case .passThrough:
             return false
-        case .swallow:
+        case .swallow, .scrubbing, .cancelScrub:
             suppressesBundleMomentum = true
         case .switchCompartment(let direction):
             suppressesBundleMomentum = true
@@ -261,6 +262,33 @@ public final class AssetImageWindow: NSWindow {
             hit = view.superview
         }
         return false
+    }
+
+    public override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53,
+           attachedSheet == nil,
+           !(firstResponder is NSText),
+           !isResponderInsideQLPreviewView(firstResponder) {
+            performClose(nil)
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    /// Bypasses AppKit's synchronous 100 ms red-button highlight spin-loop so `⌘W` and `Esc`
+    /// trigger `windowShouldClose` -> GPU portal close on the very next display vsync.
+    public override func performClose(_ sender: Any?) {
+        guard attachedSheet == nil else {
+            super.performClose(sender)
+            return
+        }
+        guard styleMask.contains(.closable) else {
+            NSSound.beep()
+            return
+        }
+        if delegate?.windowShouldClose?(self) ?? true {
+            close()
+        }
     }
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {

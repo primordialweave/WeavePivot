@@ -10,24 +10,24 @@
 ## 1. 交付内容清单
 
 1. **核心任务调度底座（`TASK-01` & `SIG-07`）**：
-   - 新增 [TaskEngine.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/FlowEngine/TaskEngine.swift)：`actor TaskEngine: TaskExecuting`，支持 `submit`、`run(_:work:)`、`cancel(id:)`、实时进度回调与 `AsyncStream<[TaskRecord]>` 广播。
-   - 扩展 [SQLiteAssetRepository.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/Storage/SQLiteAssetRepository.swift)：新增 `updateSourceAvailability(id:availability:)` 与 `updateExternalReference(id:bookmarkData:lastKnownPath:availability:)` 并同步 FTS5 索引。
-   - 更新 [IslandStageHost.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/StageHosts/IslandStageHost.swift)：新增正交计数同步 `setActiveTaskCount(_:)`（仅更新徽标计数，绝不从 `dormant`/`awake` 自动弹出）；触发 `.captureRegion` 时先优雅收起织岛以免遮挡屏幕取景。
+   - 新增 [TaskEngine.swift](WeaveKernel/FlowEngine/TaskEngine.swift)：`actor TaskEngine: TaskExecuting`，支持 `submit`、`run(_:work:)`、`cancel(id:)`、实时进度回调与 `AsyncStream<[TaskRecord]>` 广播。
+   - 扩展 [SQLiteAssetRepository.swift](WeaveKernel/Storage/SQLiteAssetRepository.swift)：新增 `updateSourceAvailability(id:availability:)` 与 `updateExternalReference(id:bookmarkData:lastKnownPath:availability:)` 并同步 FTS5 索引。
+   - 更新 [IslandStageHost.swift](WeaveKernel/StageHosts/IslandStageHost.swift)：新增正交计数同步 `setActiveTaskCount(_:)`（仅更新徽标计数，绝不从 `dormant`/`awake` 自动弹出）；触发 `.captureRegion` 时先优雅收起织岛以免遮挡屏幕取景。
 
 2. **区域截图插件（`CAP-01`）**：
-   - [CaptureGeometry.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/CapturePlugin/CaptureGeometry.swift)：零 AppKit/SwiftUI 纯几何模块，完成 AppKit 全局坐标系（左下原点）向 `ScreenCaptureKit` 显示器局部坐标系（左上原点）与 Retina 像素尺寸转换，内置极小选区（`<4 pt`）、越界与防溢出像素预算校验，以及 `CaptureSession` 状态机。
-   - [CaptureBroker.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveServices/CaptureBroker.swift)：`SystemScreenCapturePermissionProvider`（`CGPreflightScreenCaptureAccess` / `CGRequestScreenCaptureAccess`）、`SystemScreenCaptureBroker`（`SCShareableContent` + `SCScreenshotManager` + `ImageIO` PNG 编码）与 `--smoke` / 测试专用的 `NoOpAutomatedCaptureBroker`。
-   - [CaptureOverlayWindows.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/CapturePlugin/CaptureOverlayWindows.swift)：多屏全屏选区浮窗 `CaptureSelectionWindow`/`CaptureSelectionView`（反色挖空遮罩 + 青玉框选线 + 实时像素角标 + `Esc`/右键取消）、液态玻璃快览操作面板 `CapturePreviewPanel`（复制 / `NSSavePanel` 保存 / 收入织台），以及权限缺失恢复窗 `CapturePermissionWindow`（复用 `PermissionExplainer`）。
-   - [CapturePlugin.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/CapturePlugin/CapturePlugin.swift)：`CaptureCoordinator`（支持无头单元测试 `presentsOverlays: false`）与 `CapturePlugin`（`builtin.capture`），`deactivate()` 时零残留关闭一切浮窗并重置会话。
+   - [CaptureGeometry.swift](Plugins/CapturePlugin/CaptureGeometry.swift)：零 AppKit/SwiftUI 纯几何模块，完成 AppKit 全局坐标系（左下原点）向 `ScreenCaptureKit` 显示器局部坐标系（左上原点）与 Retina 像素尺寸转换，内置极小选区（`<4 pt`）、越界与防溢出像素预算校验，以及 `CaptureSession` 状态机。
+   - [CaptureBroker.swift](WeaveServices/CaptureBroker.swift)：`SystemScreenCapturePermissionProvider`（`CGPreflightScreenCaptureAccess` / `CGRequestScreenCaptureAccess`）、`SystemScreenCaptureBroker`（`SCShareableContent` + `SCScreenshotManager` + `ImageIO` PNG 编码）与 `--smoke` / 测试专用的 `NoOpAutomatedCaptureBroker`。
+   - [CaptureOverlayWindows.swift](Plugins/CapturePlugin/CaptureOverlayWindows.swift)：多屏全屏选区浮窗 `CaptureSelectionWindow`/`CaptureSelectionView`（反色挖空遮罩 + 青玉框选线 + 实时像素角标 + `Esc`/右键取消）、液态玻璃快览操作面板 `CapturePreviewPanel`（复制 / `NSSavePanel` 保存 / 收入织台），以及权限缺失恢复窗 `CapturePermissionWindow`（复用 `PermissionExplainer`）。
+   - [CapturePlugin.swift](Plugins/CapturePlugin/CapturePlugin.swift)：`CaptureCoordinator`（支持无头单元测试 `presentsOverlays: false`）与 `CapturePlugin`（`builtin.capture`），`deactivate()` 时零残留关闭一切浮窗并重置会话。
 
 3. **完整织台（`DESK-01` & `DESK-02`）**：
-   - [DeskStore.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/DeskPlugin/DeskStore.swift)：`DeskSelectionModel`（单选/反选/Shift 范围多选/裁剪）、`DeskDragProviderFactory`（按 `UTType.fileURL` / `UTType.utf8PlainText` / `UTType.png` 构造跨应用 `NSItemProvider` 拖出对象）、非破坏性外部文件书签引用收录、`missingExternalFile` 失效状态检出与重定位恢复、`TaskEngine` 异步可取消批量导出。
-   - [DeskPlugin.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/DeskPlugin/DeskPlugin.swift) 与 [DeskHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/DeskPlugin/DeskHubView.swift)：网格/列表双视图切换、`.onDrop` 拖入、`.onDrag` 拖出、失效条目「重新定位…」引导、底部液态玻璃 `BatchActionBar`、`TaskProgressRow` 实时进度与可取消、以及明确声明绝不删除外部原文件的 `ConfirmSheet`。
-   - 从 [ClipboardHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/ClipboardPlugin/ClipboardHubView.swift) 移除临时 `DeskPreviewView`，并补充 `onRepositoryChanged` 回调确保切换「仅内存模式」时 `DeskStore` 与 `CaptureCoordinator` 同步切换仓储句柄。
+   - [DeskStore.swift](Plugins/DeskPlugin/DeskStore.swift)：`DeskSelectionModel`（单选/反选/Shift 范围多选/裁剪）、`DeskDragProviderFactory`（按 `UTType.fileURL` / `UTType.utf8PlainText` / `UTType.png` 构造跨应用 `NSItemProvider` 拖出对象）、非破坏性外部文件书签引用收录、`missingExternalFile` 失效状态检出与重定位恢复、`TaskEngine` 异步可取消批量导出。
+   - [DeskPlugin.swift](Plugins/DeskPlugin/DeskPlugin.swift) 与 [DeskHubView.swift](Plugins/DeskPlugin/DeskHubView.swift)：网格/列表双视图切换、`.onDrop` 拖入、`.onDrag` 拖出、失效条目「重新定位…」引导、底部液态玻璃 `BatchActionBar`、`TaskProgressRow` 实时进度与可取消、以及明确声明绝不删除外部原文件的 `ConfirmSheet`。
+   - 从 [ClipboardHubView.swift](Plugins/ClipboardPlugin/ClipboardHubView.swift) 移除临时 `DeskPreviewView`，并补充 `onRepositoryChanged` 回调确保切换「仅内存模式」时 `DeskStore` 与 `CaptureCoordinator` 同步切换仓储句柄。
 
 4. **应用壳层与工程配置接线**：
-   - 更新 [ApplicationController.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/App/ApplicationController.swift)、[ShellMenuController.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/App/ShellMenuController.swift)（新增 `captureRegion` `⇧⌘6` 菜单项）、[ShellViews.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/App/ShellViews.swift)（统一侧栏 `desk` + `clipboard`）、[Localizable.xcstrings](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Resources/Localizable.xcstrings)、[ShellSmokeHarness.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/App/ShellSmokeHarness.swift)（扩充至 38 项检查）及 [project.pbxproj](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot.xcodeproj/project.pbxproj)。
-   - 新增单元测试 [TaskCaptureDeskTests.swift](file:///Users/willxue/will/primordialweave/WeavePivot/Tests/Unit/TaskCaptureDeskTests.swift)。
+   - 更新 [ApplicationController.swift](App/ApplicationController.swift)、[ShellMenuController.swift](App/ShellMenuController.swift)（新增 `captureRegion` `⇧⌘6` 菜单项）、[ShellViews.swift](App/ShellViews.swift)（统一侧栏 `desk` + `clipboard`）、[Localizable.xcstrings](Resources/Localizable.xcstrings)、[ShellSmokeHarness.swift](App/ShellSmokeHarness.swift)（扩充至 38 项检查）及 [project.pbxproj](WeavePivot.xcodeproj/project.pbxproj)。
+   - 新增单元测试 [TaskCaptureDeskTests.swift](Tests/Unit/TaskCaptureDeskTests.swift)。
 
 ---
 

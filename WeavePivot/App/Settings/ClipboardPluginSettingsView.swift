@@ -14,6 +14,7 @@ struct ClipboardPluginSettingsView: View {
     let controller: ApplicationController
     let onOpenPrivacy: () -> Void
 
+    @Environment(\.jadeWarmTabActivity) private var warmTabActivity
     @State var newExcludedBundleID: String = ""
     @State var showingAppPicker = false
     @State var discoveredApps: [DiscoverableApp] = []
@@ -128,8 +129,23 @@ struct ClipboardPluginSettingsView: View {
         }
         .onAppear { updateClipboardAccessibilityState() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard warmTabActivity.isActive else { return }
             controller.clipboardStore.refreshCaptureState()
             updateClipboardAccessibilityState()
+        }
+        .onJadeWarmTabActiveChange { active in
+            if active {
+                Task { @MainActor in
+                    guard warmTabActivity.isActive else { return }
+                    controller.clipboardStore.refreshCaptureState()
+                    updateClipboardAccessibilityState()
+                }
+            } else {
+                appPickerScanTask?.cancel()
+                appPickerScanTask = nil
+                sensitiveSandboxTask?.cancel()
+                sensitiveSandboxTask = nil
+            }
         }
         .onDisappear {
             appPickerScanTask?.cancel()

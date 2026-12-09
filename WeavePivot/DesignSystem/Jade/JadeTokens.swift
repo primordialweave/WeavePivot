@@ -1,6 +1,8 @@
 import AppKit
 import os
+import QuartzCore
 import SwiftUI
+import UniformTypeIdentifiers
 #if canImport(WeavePluginKit)
 import WeavePluginKit
 #endif
@@ -334,7 +336,9 @@ public enum JadeTypography {
     public static var code: Font { currentScale.code }
 }
 
-/// Interruptible motion curves that automatically collapse under Reduce Motion or user `MotionRhythm`.
+/// Single-source Perceptual Spring motion tokens (MOTION_STANDARD V2.0, 灵动轻弹 profile).
+/// Every preset is an interruptible `Spring(duration:bounce:)` that automatically scales with
+/// user `MotionRhythm` and collapses cleanly under `accessibilityReduceMotion`.
 public enum JadeMotion {
     private static let rhythmLock = OSAllocatedUnfairLock(initialState: MotionRhythm.spring)
 
@@ -346,43 +350,91 @@ public enum JadeMotion {
         rhythmLock.withLock { $0 }
     }
 
-    public enum Preset: String, CaseIterable {
-        case interactive, selection, hover
+    public enum Preset: String, CaseIterable, Sendable {
+        case hover, interactive, selection, page, enter, sheet, exit, spatial
 
         public var milliseconds: Int {
             switch self {
+            case .hover: 140
             case .interactive: 180
             case .selection: 240
-            case .hover: 140
+            case .page: 210
+            case .enter: 240
+            case .sheet: 250
+            case .exit: 160
+            case .spatial: 300
             }
         }
 
-        public var bounce: Double? {
+        public var bounce: Double {
             switch self {
-            case .interactive: 0.14
-            case .selection: 0.12
-            case .hover: nil
+            case .hover: 0.06
+            case .interactive: 0.18
+            case .selection: 0.16
+            case .page: 0.0
+            case .enter: 0.16
+            case .sheet: 0.15
+            case .exit: 0.0
+            case .spatial: 0.18
             }
+        }
+
+        public var springSpec: Spring {
+            Spring(duration: Double(milliseconds) / 1000.0, bounce: bounce)
         }
 
         public var animation: Animation {
-            let duration = Double(milliseconds) / 1000
-            if let bounce { return .spring(duration: duration, bounce: bounce) }
-            return .timingCurve(0.23, 1.0, 0.32, 1.0, duration: duration)
+            .spring(springSpec)
         }
     }
 
-    public static let interactive = Preset.interactive.animation
-    public static let selection = Preset.selection.animation
+    /// Snappy tactile micro-spring for hover lift and luster highlights (`140 ms`, `bounce 0.06`).
     public static let hover = Preset.hover.animation
-    /// Critically damped page / view-mode transition (`210 ms`, zero overshoot).
-    public static let page = Animation.spring(duration: 0.21, bounce: 0.0)
-    /// Crisp entrance spring for banners, floating action bars, and inspector panels (`230 ms`).
-    public static let enter = Animation.spring(duration: 0.23, bounce: 0.08)
+    /// Lively spring for toggles, checkboxes, pressables, and chevron rotations (`180 ms`, `bounce 0.18`).
+    public static let interactive = Preset.interactive.animation
+    /// Buoyant selection spring for sidebar `matchedGeometryEffect` pill and segmented thumb (`240 ms`, `bounce 0.16`).
+    public static let selection = Preset.selection.animation
+    /// Critically damped page / tab crossfade (`210 ms`, zero overshoot).
+    public static let page = Preset.page.animation
+    /// Lively entrance spring for banners, floating action bars, and toasts (`240 ms`, `bounce 0.16`).
+    public static let enter = Preset.enter.animation
+    /// Anchored floating surface reveal for popovers, menus, and quick-zoom sheets (`250 ms`, `bounce 0.15`).
+    public static let sheet = Preset.sheet.animation
+    /// Fast, strictly critically damped asymmetric dismiss (`160 ms`, `bounce 0.0`, zero overshoot).
+    public static let exit = Preset.exit.animation
+    /// Structural spatial morph for satellite orbs, drawers, and floating carriers (`300 ms`, `bounce 0.18`).
+    public static let spatial = Preset.spatial.animation
+    /// Golden Weft hanging strip drop-in (`340 ms`, `bounce 0.16`).
+    public static let weftReveal = Animation.spring(duration: 0.34, bounce: 0.16)
+    /// Golden Weft hanging strip fast clean retract (`170 ms`, `bounce 0.0`).
+    public static let weftDismiss = Animation.spring(duration: 0.17, bounce: 0.0)
+    /// Direction-aware Shared-Axis incoming page settle (`260 ms`, critically damped, zero wobble).
+    public static let pageEnterSpring = Spring(duration: 0.26, bounce: 0.0)
+    /// Fast Fade-Through outgoing page clear (`120 ms`, critically damped, prevents double-exposure ghosting).
+    public static let pageExitSpring = Spring(duration: 0.12, bounce: 0.0)
+    public static let pageEnter = Animation.spring(pageEnterSpring)
+    public static let pageExit = Animation.spring(pageExitSpring)
+    /// Origin-anchored circular theme reveal (`380 ms`, critically damped smooth radial glide).
+    public static let themeRevealSpring = Spring(duration: 0.38, bounce: 0.0)
+    /// Lightweight secondary-window theme crossfade (`220 ms`, critically damped).
+    public static let themeCrossfadeSpring = Spring(duration: 0.22, bounce: 0.0)
+    public static let themeReveal = Animation.spring(themeRevealSpring)
+    public static let themeCrossfade = Animation.spring(themeCrossfadeSpring)
+    /// Cross-window portal launch spring (`360 ms`, subtle `0.14` lift matching iPhone-style app launch).
+    public static let portalOpenSpring = Spring(duration: 0.36, bounce: 0.14)
+    /// Asymmetric critically-damped cross-window portal return spring (`250 ms`, zero wobble on dock-in).
+    public static let portalCloseSpring = Spring(duration: 0.25, bounce: 0.0)
+    public static let portalOpen = Animation.spring(portalOpenSpring)
+    public static let portalClose = Animation.spring(portalCloseSpring)
 
-    public static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation? {
+    public static func resolve(
+        _ animation: Animation,
+        reduceMotion: Bool,
+        rhythm: MotionRhythm? = nil
+    ) -> Animation? {
         guard !reduceMotion else { return nil }
-        switch currentRhythm {
+        let activeRhythm = rhythm ?? currentRhythm
+        switch activeRhythm {
         case .spring:
             return animation
         case .snappy:
@@ -390,6 +442,69 @@ public enum JadeMotion {
         case .reduced:
             return nil
         }
+    }
+
+    /// Resolves a `Spring` with optional normalized C¹ initial velocity (`units / second` relative to target delta).
+    public static func resolveSpring(
+        _ spring: Spring,
+        reduceMotion: Bool,
+        initialVelocity: Double = 0,
+        rhythm: MotionRhythm? = nil
+    ) -> Animation? {
+        guard !reduceMotion else { return nil }
+        let activeRhythm = rhythm ?? currentRhythm
+        switch activeRhythm {
+        case .reduced:
+            return nil
+        case .spring:
+            if abs(initialVelocity) > 0.001 {
+                return .interpolatingSpring(spring, initialVelocity: initialVelocity)
+            }
+            return .spring(spring)
+        case .snappy:
+            let scaled = Spring(
+                duration: spring.duration * MotionRhythm.snappy.durationScale,
+                bounce: spring.bounce * 0.55
+            )
+            if abs(initialVelocity) > 0.001 {
+                return .interpolatingSpring(scaled, initialVelocity: initialVelocity)
+            }
+            return .spring(scaled)
+        }
+    }
+
+    /// Converts a perceptual `Spring(duration:bounce:)` into an exact WindowServer `CASpringAnimation`
+    /// (`mass = 1`, `stiffness = (2π/T)²`, `damping = 4π(1-b)/T`), running at locked 120 Hz on the GPU
+    /// with 0.0 ms main-thread per-frame work. Returns `nil` under `reduceMotion` or `.reduced` rhythm.
+    public static func makeCASpringAnimation(
+        keyPath: String,
+        spring: Spring,
+        reduceMotion: Bool,
+        rhythm: MotionRhythm? = nil,
+        initialVelocity: CGFloat = 0
+    ) -> CASpringAnimation? {
+        guard !reduceMotion else { return nil }
+        let activeRhythm = rhythm ?? currentRhythm
+        guard activeRhythm != .reduced else { return nil }
+
+        let durationScale = activeRhythm == .snappy ? MotionRhythm.snappy.durationScale : 1.0
+        let bounceScale = activeRhythm == .snappy ? 0.55 : 1.0
+        let effectiveDuration = max(0.08, spring.duration * durationScale)
+        let effectiveBounce = min(0.85, max(-0.85, spring.bounce * bounceScale))
+
+        let twoPi = 2.0 * Double.pi
+        let stiffness = pow(twoPi / effectiveDuration, 2.0)
+        let damping: Double = effectiveBounce >= 0
+            ? (4.0 * Double.pi * (1.0 - effectiveBounce)) / effectiveDuration
+            : (4.0 * Double.pi) / (effectiveDuration * (1.0 + effectiveBounce))
+
+        let anim = CASpringAnimation(keyPath: keyPath)
+        anim.mass = 1.0
+        anim.stiffness = CGFloat(stiffness)
+        anim.damping = CGFloat(damping)
+        anim.initialVelocity = initialVelocity
+        anim.duration = anim.settlingDuration
+        return anim
     }
 
     public static func revealTransition(reduceMotion: Bool, offsetY: CGFloat = 5) -> AnyTransition {
@@ -533,21 +648,170 @@ public struct JadeWallpaper: View {
 
     public let alignment: Alignment
     public var backdropOverride: WindowBackdropStyle?
+    public var isThumbnail: Bool
 
-    public init(alignment: Alignment = .center, backdropOverride: WindowBackdropStyle? = nil) {
+    public init(
+        alignment: Alignment = .center,
+        backdropOverride: WindowBackdropStyle? = nil,
+        isThumbnail: Bool = false
+    ) {
         self.alignment = alignment
         self.backdropOverride = backdropOverride
+        self.isThumbnail = isThumbnail
+    }
+
+    private final class CGImageBox: @unchecked Sendable {
+        let image: CGImage
+        init(_ image: CGImage) { self.image = image }
     }
 
     private static let imageCacheLock = OSAllocatedUnfairLock(initialState: [String: NSImage]())
+    nonisolated(unsafe) private static let fullBackdropCache: NSCache<NSString, CGImageBox> = {
+        let cache = NSCache<NSString, CGImageBox>()
+        cache.countLimit = 4
+        cache.totalCostLimit = 64 * 1024 * 1024
+        return cache
+    }()
+    nonisolated(unsafe) private static let thumbnailBackdropCache: NSCache<NSString, CGImageBox> = {
+        let cache = NSCache<NSString, CGImageBox>()
+        cache.countLimit = 12
+        cache.totalCostLimit = 8 * 1024 * 1024
+        return cache
+    }()
+
+    nonisolated private static func approximateByteCost(of image: CGImage) -> Int {
+        max(1, image.bytesPerRow * image.height)
+    }
 
     public static func cachedBackdropImage(named name: String) -> NSImage? {
         if let existing = imageCacheLock.withLock({ $0[name] }) {
             return existing
         }
         guard let loaded = NSImage(named: NSImage.Name(name)) else { return nil }
-        imageCacheLock.withLock { $0[name] = loaded }
+        imageCacheLock.withLock { cache in
+            if cache.count >= 8 {
+                cache.removeAll(keepingCapacity: true)
+            }
+            cache[name] = loaded
+        }
         return loaded
+    }
+
+    /// Returns a cached pre-decoded `CGImage` for `name` (zero repeated HEIC decode on theme transitions),
+    /// bounded via `NSCache` so inactive wallpapers automatically evict under memory pressure.
+    public static func cachedBackdropCGImage(named name: String) -> CGImage? {
+        let key = name as NSString
+        if let existing = fullBackdropCache.object(forKey: key) {
+            return existing.image
+        }
+        guard let nsImage = cachedBackdropImage(named: name) else { return nil }
+        var rect = CGRect(origin: .zero, size: nsImage.size)
+        guard let sourceCG = nsImage.cgImage(forProposedRect: &rect, context: nil, hints: nil) else {
+            return nil
+        }
+        let decoded = forceDecodeBGRA(sourceCG, maxPixelDimension: nil)
+        fullBackdropCache.setObject(CGImageBox(decoded), forKey: key, cost: approximateByteCost(of: decoded))
+        return decoded
+    }
+
+    /// Returns a compact Retina-crisp downsampled `CGImage` (`≤ 360 px`) for Settings thumbnail cards,
+    /// avoiding synchronous 2K+ full-res BGRA decoding and multi-megabyte GPU texture uploads for 44–68 pt previews.
+    public static func cachedBackdropThumbnailCGImage(named name: String, maxPixelDimension: Int = 360) -> CGImage? {
+        let key = name as NSString
+        if let existing = thumbnailBackdropCache.object(forKey: key) {
+            return existing.image
+        }
+        if let full = fullBackdropCache.object(forKey: key)?.image {
+            let thumb = forceDecodeBGRA(full, maxPixelDimension: maxPixelDimension)
+            thumbnailBackdropCache.setObject(CGImageBox(thumb), forKey: key, cost: approximateByteCost(of: thumb))
+            return thumb
+        }
+        guard let nsImage = cachedBackdropImage(named: name) else { return nil }
+        var rect = CGRect(origin: .zero, size: nsImage.size)
+        guard let sourceCG = nsImage.cgImage(forProposedRect: &rect, context: nil, hints: nil) else {
+            return nil
+        }
+        let thumb = forceDecodeBGRA(sourceCG, maxPixelDimension: maxPixelDimension)
+        thumbnailBackdropCache.setObject(CGImageBox(thumb), forKey: key, cost: approximateByteCost(of: thumb))
+        return thumb
+    }
+
+    /// Pre-decodes a backdrop asset into native BGRA8888 off the main thread so the first Light <-> Dark
+    /// theme flip incurs zero synchronous HEIC decoding cost.
+    @MainActor
+    public static func prewarmBackdrop(style: WindowBackdropStyle, isDark: Bool) {
+        guard let name = style.assetName(isDark: isDark) else { return }
+        let key = name as NSString
+        if fullBackdropCache.object(forKey: key) != nil { return }
+        guard let nsImage = cachedBackdropImage(named: name) else { return }
+        var rect = CGRect(origin: .zero, size: nsImage.size)
+        guard let sourceCG = nsImage.cgImage(forProposedRect: &rect, context: nil, hints: nil) else {
+            return
+        }
+        Task.detached(priority: .utility) {
+            let cacheKey = name as NSString
+            if fullBackdropCache.object(forKey: cacheKey) != nil { return }
+            let decoded = forceDecodeBGRA(sourceCG, maxPixelDimension: nil)
+            fullBackdropCache.setObject(CGImageBox(decoded), forKey: cacheKey, cost: approximateByteCost(of: decoded))
+        }
+    }
+
+    /// Pre-decodes compact thumbnails for all backdrop styles off the main thread when Settings opens,
+    /// keeping the very first visit to the Appearance tab stall-free.
+    @MainActor
+    public static func prewarmAllBackdropThumbnails(maxPixelDimension: Int = 360) {
+        var pending: [(String, CGImage)] = []
+        for style in WindowBackdropStyle.allCases {
+            for isDark in [false, true] {
+                guard let name = style.assetName(isDark: isDark) else { continue }
+                if thumbnailBackdropCache.object(forKey: name as NSString) != nil { continue }
+                guard let nsImage = cachedBackdropImage(named: name) else { continue }
+                var rect = CGRect(origin: .zero, size: nsImage.size)
+                guard let sourceCG = nsImage.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { continue }
+                pending.append((name, sourceCG))
+            }
+        }
+        guard !pending.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            for (name, sourceCG) in pending {
+                let cacheKey = name as NSString
+                if thumbnailBackdropCache.object(forKey: cacheKey) != nil { continue }
+                let thumb = forceDecodeBGRA(sourceCG, maxPixelDimension: maxPixelDimension)
+                thumbnailBackdropCache.setObject(CGImageBox(thumb), forKey: cacheKey, cost: approximateByteCost(of: thumb))
+            }
+        }
+    }
+
+    nonisolated private static func forceDecodeBGRA(_ sourceCG: CGImage, maxPixelDimension: Int?) -> CGImage {
+        let srcWidth = sourceCG.width
+        let srcHeight = sourceCG.height
+        guard srcWidth > 0, srcHeight > 0 else { return sourceCG }
+
+        let targetWidth: Int
+        let targetHeight: Int
+        if let maxDim = maxPixelDimension, max(srcWidth, srcHeight) > maxDim {
+            let scale = Double(maxDim) / Double(max(srcWidth, srcHeight))
+            targetWidth = max(1, Int((Double(srcWidth) * scale).rounded()))
+            targetHeight = max(1, Int((Double(srcHeight) * scale).rounded()))
+        } else {
+            targetWidth = srcWidth
+            targetHeight = srcHeight
+        }
+
+        guard let ctx = CGContext(
+                  data: nil,
+                  width: targetWidth,
+                  height: targetHeight,
+                  bitsPerComponent: 8,
+                  bytesPerRow: targetWidth * 4,
+                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+              ) else {
+            return sourceCG
+        }
+        ctx.interpolationQuality = .medium
+        ctx.draw(sourceCG, in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
+        return ctx.makeImage() ?? sourceCG
     }
 
     public var body: some View {
@@ -556,8 +820,10 @@ public struct JadeWallpaper: View {
         GeometryReader { proxy in
             if !forceOpaqueFallback, !reduceTransparency, contrast != .increased,
                let assetName = style.assetName(isDark: isDark),
-               let image = Self.cachedBackdropImage(named: assetName) {
-                Image(nsImage: image)
+               let cgImage = isThumbnail
+                   ? Self.cachedBackdropThumbnailCGImage(named: assetName)
+                   : Self.cachedBackdropCGImage(named: assetName) {
+                Image(decorative: cgImage, scale: 1.0)
                     .resizable()
                     .interpolation(.medium)
                     .scaledToFill()
@@ -586,6 +852,50 @@ public struct JadeWallpaper: View {
 @MainActor
 public enum JadeAppIconRenderer {
     private static var cache: [String: NSImage] = [:]
+    private static var lastAppliedKey: String?
+    private static var deferredApplyTask: Task<Void, Never>?
+
+    /// Updates `NSApp?.applicationIconImage` only when the resolved icon style actually changed,
+    /// avoiding redundant Dock IPC during unrelated appearance updates.
+    public static func applyApplicationIconIfChanged(style: AppIconStyle, isDark: Bool) {
+        deferredApplyTask?.cancel()
+        deferredApplyTask = nil
+        let effectiveStyle: AppIconStyle = style == .followTheme
+            ? (isDark ? .obsidian : .celadon)
+            : style
+        let key = effectiveStyle.rawValue
+        guard lastAppliedKey != key else { return }
+        if let icon = image(for: style, isDark: isDark) {
+            NSApp?.applicationIconImage = icon
+            lastAppliedKey = key
+        }
+    }
+
+    /// Coalesces Dock icon IPC after a live theme transition settles so rapid Light <-> Dark
+    /// switches never stall the main thread (~15–20 ms Mach IPC to Dock) during animation frames.
+    public static func scheduleApplicationIconUpdateIfChanged(
+        style: AppIconStyle,
+        isDark: Bool,
+        delayMilliseconds: Int = 420
+    ) {
+        let effectiveStyle: AppIconStyle = style == .followTheme
+            ? (isDark ? .obsidian : .celadon)
+            : style
+        let key = effectiveStyle.rawValue
+        guard lastAppliedKey != key else {
+            deferredApplyTask?.cancel()
+            deferredApplyTask = nil
+            return
+        }
+        deferredApplyTask?.cancel()
+        deferredApplyTask = Task { @MainActor in
+            if delayMilliseconds > 0 {
+                try? await Task.sleep(for: .milliseconds(delayMilliseconds))
+            }
+            guard !Task.isCancelled else { return }
+            applyApplicationIconIfChanged(style: style, isDark: isDark)
+        }
+    }
 
     public static func image(for style: AppIconStyle, isDark: Bool) -> NSImage? {
         let effectiveStyle: AppIconStyle = style == .followTheme
@@ -611,27 +921,25 @@ public enum JadeAppIconRenderer {
 
     private static func makeIvoryJadeIcon() -> NSImage? {
         let size = NSSize(width: 512, height: 512)
-        let image = NSImage(size: size)
-        image.lockFocus()
-        defer { image.unlockFocus() }
+        return NSImage(size: size, flipped: false) { bounds in
+            let rect = bounds.insetBy(dx: 28, dy: 28)
+            let squircle = NSBezierPath(roundedRect: rect, xRadius: 108, yRadius: 108)
+            let gradient = NSGradient(
+                starting: NSColor(srgbRed: 0.988, green: 0.968, blue: 0.922, alpha: 1),
+                ending: NSColor(srgbRed: 0.929, green: 0.892, blue: 0.816, alpha: 1)
+            )
+            gradient?.draw(in: squircle, angle: -90)
+            NSColor(srgbRed: 0.788, green: 0.675, blue: 0.408, alpha: 0.52).setStroke()
+            squircle.lineWidth = 5
+            squircle.stroke()
 
-        let rect = NSRect(origin: .zero, size: size).insetBy(dx: 28, dy: 28)
-        let squircle = NSBezierPath(roundedRect: rect, xRadius: 108, yRadius: 108)
-        let gradient = NSGradient(
-            starting: NSColor(srgbRed: 0.988, green: 0.968, blue: 0.922, alpha: 1),
-            ending: NSColor(srgbRed: 0.929, green: 0.892, blue: 0.816, alpha: 1)
-        )
-        gradient?.draw(in: squircle, angle: -90)
-        NSColor(srgbRed: 0.788, green: 0.675, blue: 0.408, alpha: 0.52).setStroke()
-        squircle.lineWidth = 5
-        squircle.stroke()
-
-        if let mark = NSImage(named: NSImage.Name("brand-weavepivot-mark-primary"))
-            ?? NSImage(named: NSImage.Name("brand-jade-mark")) {
-            let markRect = rect.insetBy(dx: 76, dy: 76)
-            mark.draw(in: markRect, from: .zero, operation: .sourceOver, fraction: 0.96)
+            if let mark = NSImage(named: NSImage.Name("brand-weavepivot-mark-primary"))
+                ?? NSImage(named: NSImage.Name("brand-jade-mark")) {
+                let markRect = rect.insetBy(dx: 76, dy: 76)
+                mark.draw(in: markRect, from: .zero, operation: .sourceOver, fraction: 0.96)
+            }
+            return true
         }
-        return image
     }
 }
 

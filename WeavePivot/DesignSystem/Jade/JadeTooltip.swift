@@ -217,6 +217,9 @@ public final class JadeTooltipPresenter {
     private static let shadowInset: CGFloat = 16
 
     private var panel: NSPanel?
+    private var stageView: JadeFloatingStageView?
+    private var hostingView: NSHostingView<AnyView>?
+    private let surfaceMotion = JadeFloatingSurfaceMotion()
     private var activeToken: UUID?
     private var pendingTask: Task<Void, Never>?
     private var lastDismissedAt: Date?
@@ -240,7 +243,9 @@ public final class JadeTooltipPresenter {
         content: JadeTooltipContent,
         accentMaterial: JadeMaterial
     ) {
-        guard !content.isEmpty else { return }
+        guard !content.isEmpty,
+              !JadePopoverPresenter.shared.isVisible,
+              !JadeMenuPresenter.shared.isVisible else { return }
         pendingTask?.cancel()
         activeToken = token
 
@@ -255,6 +260,8 @@ public final class JadeTooltipPresenter {
             guard !Task.isCancelled,
                   let self,
                   self.activeToken == token,
+                  !JadePopoverPresenter.shared.isVisible,
+                  !JadeMenuPresenter.shared.isVisible,
                   let anchorView,
                   let hostWindow = anchorView.window,
                   hostWindow.isVisible,
@@ -288,7 +295,15 @@ public final class JadeTooltipPresenter {
 
     public func dismiss(token: UUID) {
         guard activeToken == token else { return }
-        hideImmediate()
+        pendingTask?.cancel()
+        pendingTask = nil
+        activeToken = nil
+        if isVisible {
+            lastDismissedAt = Date()
+        }
+        isVisible = false
+        removeMonitors()
+        surfaceMotion.dismiss(panel: panel, exitAnimation: JadeMotion.exit)
     }
 
     public func hideImmediate() {
@@ -300,7 +315,7 @@ public final class JadeTooltipPresenter {
         }
         isVisible = false
         removeMonitors()
-        panel?.orderOut(nil)
+        surfaceMotion.snapHidden(panel: panel)
     }
 
     private func present(
@@ -323,21 +338,45 @@ public final class JadeTooltipPresenter {
         let hasDetail = !(content.detail?.isEmpty ?? true)
         let metrics = JadeCalloutMetrics.tooltip(hasDetail: hasDetail)
         let seedArrow = JadeCalloutArrow(edge: content.placement == .bottom ? .top : .bottom)
+        let surfaceMotion = self.surfaceMotion
         let makeRootView: (JadeCalloutArrow) -> AnyView = { arrow in
             AnyView(
-                JadeTooltipBubble(content: content, arrow: arrow)
-                    .padding(Self.shadowInset)
-                    .environment(\.jadeAccentMaterial, accentMaterial)
-                    .environment(\.jadeAppearance, JadeAppearanceRuntime.shared.preferences)
-                    .environment(\.colorScheme, JadeAppearanceRuntime.shared.resolvedColorScheme)
-                    .fontDesign(JadeAppearanceRuntime.shared.preferences.fontStyle.swiftUIDesign)
+                JadeFloatingSurfaceContainer(motion: surfaceMotion) {
+                    JadeTooltipBubble(content: content, arrow: arrow)
+                }
+                .padding(Self.shadowInset)
+                .environment(\.jadeAccentMaterial, accentMaterial)
+                .environment(\.jadeAppearance, JadeAppearanceRuntime.shared.preferences)
+                .environment(\.colorScheme, JadeAppearanceRuntime.shared.resolvedColorScheme)
+                .fontDesign(JadeAppearanceRuntime.shared.preferences.fontStyle.swiftUIDesign)
             )
         }
 
-        let hosting = NSHostingView(rootView: makeRootView(seedArrow))
-        // Prevent NSHostingView from writing a 0-width wrapped `.minSize` onto `NSPanel`, which
-        // would inflate the panel height and add a phantom gap between the anchor and beak tip.
-        hosting.sizingOptions = [.intrinsicContentSize]
+        let panel = ensurePanel()
+        let stage: JadeFloatingStageView
+        if let existingStage = stageView {
+            if panel.contentView !== existingStage { panel.contentView = existingStage }
+            stage = existingStage
+        } else {
+            let createdStage = JadeFloatingStageView(frame: .zero)
+            panel.contentView = createdStage
+            stageView = createdStage
+            stage = createdStage
+        }
+        let wasPanelVisible = panel.isVisible
+        let hosting: NSHostingView<AnyView>
+        if let existing = hostingView {
+            existing.rootView = makeRootView(seedArrow)
+            hosting = existing
+        } else {
+            let created = NSHostingView(rootView: makeRootView(seedArrow))
+            // Prevent NSHostingView from writing a 0-width wrapped `.minSize` onto `NSPanel`, which
+            // would inflate the panel height and add a phantom gap between the anchor and beak tip.
+            created.sizingOptions = [.intrinsicContentSize]
+            created.wantsLayer = true
+            hostingView = created
+            hosting = created
+        }
         let paddedSize = hosting.fittingSize
         let totalWidth = max(1, paddedSize.width - Self.shadowInset * 2)
         let totalHeight = max(1, paddedSize.height - Self.shadowInset * 2)
@@ -351,7 +390,8 @@ public final class JadeTooltipPresenter {
             arrowHeight: metrics.arrowHeight,
             tipGap: metrics.tipGap
         )
-        if layout.arrow != seedArrow {
+        let arrowSpan = layout.arrow.edge.isVertical ? totalWidth : totalHeight
+        if !layout.arrow.isVisuallyEquivalent(to: seedArrow, alongSpan: arrowSpan) {
             hosting.rootView = makeRootView(layout.arrow)
         }
         let panelFrame = CGRect(
@@ -361,28 +401,22 @@ public final class JadeTooltipPresenter {
             height: paddedSize.height
         )
 
-        let panel = ensurePanel()
         let requiredLevel = max(NSWindow.Level.statusBar.rawValue, hostWindow.level.rawValue + 1)
         panel.level = NSWindow.Level(rawValue: requiredLevel)
         panel.minSize = .zero
-        hosting.frame = CGRect(origin: .zero, size: paddedSize)
+        stage.mountHostedView(hosting, size: paddedSize)
         panel.setFrame(panelFrame, display: false)
-        panel.contentView = hosting
-        panel.setFrame(panelFrame, display: true)
 
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if !isVisible && !reduceMotion {
-            panel.alphaValue = 0
-            panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.12
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().alphaValue = 1
-            }
-        } else {
-            panel.alphaValue = 1
-            panel.orderFrontRegardless()
-        }
+        let directional = JadeFloatingSurfaceMotion.directionalParams(for: layout.arrow.edge, travel: 4, scale: 0.96)
+        surfaceMotion.present(
+            on: panel,
+            anchor: directional.anchor,
+            hiddenOffset: directional.offset,
+            hiddenScale: directional.scale,
+            enterAnimation: JadeMotion.hover,
+            enterSpring: JadeMotion.Preset.hover.springSpec,
+            isRetargetingVisiblePanel: wasPanelVisible
+        )
 
         isVisible = true
         installMonitors(for: hostWindow, anchorScreenRect: anchorInScreen)
@@ -418,11 +452,15 @@ public final class JadeTooltipPresenter {
             self?.hideImmediate()
             return event
         }
-        globalEventMonitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.hideImmediate()
+        // Only non-activating floating panels (Island / Weft / JadePin) need global WindowServer event
+        // monitors; regular windows dismiss cleanly via `didResignActiveNotification` with 0ms IPC cost.
+        if hostWindow.styleMask.contains(.nonactivatingPanel) {
+            globalEventMonitor = NSEvent.addGlobalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.hideImmediate()
+                }
             }
         }
         if hostWindow.styleMask.contains(.nonactivatingPanel) {

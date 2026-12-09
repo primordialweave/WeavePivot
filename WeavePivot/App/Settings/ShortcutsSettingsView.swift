@@ -111,6 +111,11 @@ struct ShortcutsSettingsView: View {
                 stopRecordingShortcut()
             }
         }
+        .onJadeWarmTabActiveChange { active in
+            if !active {
+                stopRecordingShortcut()
+            }
+        }
         .onDisappear {
             stopRecordingShortcut()
         }

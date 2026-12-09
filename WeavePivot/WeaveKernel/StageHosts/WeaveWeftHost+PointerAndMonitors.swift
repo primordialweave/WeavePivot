@@ -187,7 +187,17 @@ extension WeaveWeftHost {
         let delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
             ? event.scrollingDeltaX
             : event.scrollingDeltaY
+        let previousOffset = scrollOffset
         scrollOffset = min(maximumScrollOffset, max(0, scrollOffset + delta))
+        let appliedDelta = scrollOffset - previousOffset
+        if abs(appliedDelta) > 0.25 {
+            pendulumPhysics.applyScrollImpulse(
+                delta: appliedDelta,
+                cardIDs: displayedItems.map(\.id),
+                reduceMotion: reduceMotion,
+                window: panel
+            )
+        }
     }
 
     func handleKeyEvent(_ event: NSEvent) -> Bool {
@@ -291,9 +301,21 @@ extension WeaveWeftHost {
             selectedBoardID: mistEnabled ? nil : selectedBoardID
         )
         if displayedItems != result.items {
+            let orderChanged = displayedItems.count != result.items.count
+                || zip(displayedItems, result.items).contains { $0.id != $1.id }
             displayedItems = result.items
+            if orderChanged {
+                itemsOrderGeneration &+= 1
+            }
         }
         let activeIDs = Set(displayedItems.map(\.id))
+        if cachedBaseFormsByID.count > activeIDs.count {
+            cachedBaseFormsByID = cachedBaseFormsByID.filter { activeIDs.contains($0.key) }
+        }
+        for asset in displayedItems where cachedBaseFormsByID[asset.id] == nil {
+            cachedBaseFormsByID[asset.id] = WeftArtifactClassifier.classify(asset)
+        }
+        pendulumPhysics.retainOnly(activeIDs)
         if activeIDs.isEmpty {
             if !cardHitRectsInWindow.isEmpty {
                 cardHitRectsInWindow.removeAll()
@@ -312,6 +334,24 @@ extension WeaveWeftHost {
         if scrollOffset != clampedOffset {
             scrollOffset = clampedOffset
         }
+    }
+
+    func cachedArtifactForm(for asset: WeaveAsset, hasThumbnail: Bool) -> WeftArtifactForm {
+        if hasThumbnail,
+           asset.kind == .file,
+           !asset.isMultiFileBundle,
+           asset.sourceAvailability != .missingExternalFile {
+            let ext = URL(fileURLWithPath: WeftArtifactClassifier.resolvedFilePath(for: asset)).pathExtension.lowercased()
+            if JadeInspectorArtifactPreviewCard.imageFileExtensions.contains(ext) {
+                return .scrollPainting(isScreenshot: WeftArtifactClassifier.isLikelyScreenshot(asset))
+            }
+        }
+        if let cached = cachedBaseFormsByID[asset.id] {
+            return cached
+        }
+        let form = WeftArtifactClassifier.classify(asset)
+        cachedBaseFormsByID[asset.id] = form
+        return form
     }
 
     static func qrWebURL(for payload: String) -> URL? {
@@ -380,28 +420,55 @@ extension WeaveWeftHost {
         }
         let zoom = zoomPanel ?? WeaveWeftZoomPanel()
         zoomPanel = zoom
-        let preview = WeaveWeftZoomPreviewView(
-            asset: asset,
-            host: self,
-            accentMaterial: accentMaterial
-        )
+        let wasVisible = zoom.isVisible
+        let pad: CGFloat = 14
+        let contentSize = NSSize(width: 440, height: 320)
+        let paddedSize = NSSize(width: contentSize.width + pad * 2, height: contentSize.height + pad * 2)
+        let preview = JadeFloatingSurfaceContainer(motion: zoomSurfaceMotion) {
+            WeaveWeftZoomPreviewView(
+                asset: asset,
+                host: self,
+                accentMaterial: accentMaterial
+            )
+            .frame(width: contentSize.width, height: contentSize.height)
+            .shadow(color: Color.black.opacity(0.24), radius: 14, y: 6)
+            .padding(pad)
+        }
         zoom.contentView = NSHostingView(rootView: preview)
         if let screen = screenUnderPointer() {
-            let size = NSSize(width: 440, height: 320)
             let origin = NSPoint(
-                x: screen.visibleFrame.midX - size.width / 2,
-                y: screen.visibleFrame.midY - size.height / 2
+                x: screen.visibleFrame.midX - paddedSize.width / 2,
+                y: screen.visibleFrame.midY - paddedSize.height / 2
             )
-            zoom.setFrame(NSRect(origin: origin, size: size), display: true)
+            zoom.setFrame(NSRect(origin: origin, size: paddedSize), display: true)
         }
-        zoom.orderFrontRegardless()
+        zoomSurfaceMotion.present(
+            on: zoom,
+            anchor: .center,
+            hiddenOffset: CGSize(width: 0, height: -8),
+            hiddenScale: 0.94,
+            enterAnimation: JadeMotion.enter,
+            isRetargetingVisiblePanel: wasVisible,
+            reduceMotion: reduceMotion
+        )
     }
 
-    func dismissZoomPreview() {
+    func dismissZoomPreview(immediate: Bool = false) {
         hoverZoomTimer?.invalidate()
         hoverZoomTimer = nil
-        zoomPanel?.orderOut(nil)
-        zoomPanel?.contentView = nil
+        guard let zoom = zoomPanel else { return }
+        if immediate || !zoom.isVisible || reduceMotion {
+            zoomSurfaceMotion.snapHidden(panel: zoom)
+            zoom.contentView = nil
+            return
+        }
+        zoomSurfaceMotion.dismiss(
+            panel: zoom,
+            exitAnimation: JadeMotion.exit,
+            reduceMotion: reduceMotion
+        ) { [weak zoom] in
+            zoom?.contentView = nil
+        }
     }
 
     func dismissIfClickedOutside(at screenPoint: CGPoint) {
@@ -474,8 +541,6 @@ extension WeaveWeftHost {
         hoverLeaveTimer = nil
         hoverZoomTimer?.invalidate()
         hoverZoomTimer = nil
-        dismissOrderOutWorkItem?.cancel()
-        dismissOrderOutWorkItem = nil
         for task in copiedFlashTasks.values {
             task.cancel()
         }

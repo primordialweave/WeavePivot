@@ -41,7 +41,7 @@ xcodebuild -project WeavePivot.xcodeproj -scheme WeavePivot -configuration Relea
 |---|---|---|
 | Debug 干净构建（Swift 6 / `minos 26.0` / `-lsqlite3`） | `exit 0`，**0 Swift 编译器警告**（仅 `appintentsmetadataprocessor` 跳过提示） | [build.log](m3-storage-clipboard/after/build.log)、[adr-007-baseline.json](m3-storage-clipboard/after/adr-007-baseline.json) |
 | Release 双架构干净构建（`arm64` + `x86_64`） | `exit 0`，**0 Swift 警告**，双架构 `minos 26.0` | `.build/m0/release-build-m3.log`（临时验证日志） |
-| 非托管单元测试 | **61 / 61** 通过（原有 56 + 新增 [StorageAndClipboardTests.swift](file:///Users/willxue/will/primordialweave/WeavePivot/Tests/Unit/StorageAndClipboardTests.swift) 5 项，另有对称布局断言加入 `IslandStageTests`） | [test-summary.json](m3-storage-clipboard/after/test-summary.json)、[tests.log](m3-storage-clipboard/after/tests.log) |
+| 非托管单元测试 | **61 / 61** 通过（原有 56 + 新增 [StorageAndClipboardTests.swift](Tests/Unit/StorageAndClipboardTests.swift) 5 项，另有对称布局断言加入 `IslandStageTests`） | [test-summary.json](m3-storage-clipboard/after/test-summary.json)、[tests.log](m3-storage-clipboard/after/tests.log) |
 | 冒烟 × 3、负向对照、签名、权限 | 每轮 **36 / 36**（含 `clipboard-plugin-registered` 与 `quit-deactivated-plugins`）；负向对照 `exit 1`；`codesign --verify --strict` 通过 | [native-run-1.jsonl](m3-storage-clipboard/after/native-run-1.jsonl)、[entitlements-summary.json](m3-storage-clipboard/after/entitlements-summary.json) |
 | 资源、TCC、残留进程与隐私检查 | 9 次空闲采样中位 CPU **`0.045%`**；`/usr/bin/log` TCC 相关条目 **0**；`/Users/` 扫描 **0**；残留进程 **0** | [resource-summary.json](m3-storage-clipboard/after/resource-summary.json)、命令行输出 |
 

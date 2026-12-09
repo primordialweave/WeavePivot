@@ -739,25 +739,40 @@ extension ApplicationController {
         guard flowWorkspaceMode != mode else { return }
         flowWorkspaceMode = mode
         if !automated {
-            _ = try? settingsStore.update { prefs in
+            _ = settingsStore.updateAsyncPersist { prefs in
                 prefs.flowWorkspaceModeRawValue = mode.rawValue
             }
         }
     }
 
     func setAccentMaterial(_ material: JadeMaterial) {
-        accentMaterial = material
+        let reduceMotion = suppressesMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if let anim = JadeMotion.resolve(
+            JadeMotion.page,
+            reduceMotion: reduceMotion,
+            rhythm: currentUserSettings.appearance.motionRhythm
+        ) {
+            withAnimation(anim) {
+                accentMaterial = material
+            }
+        } else {
+            accentMaterial = material
+        }
         islandHost.setAccentMaterial(material)
         weftHost.setAccentMaterial(material)
         quickMenuHost.setAccentMaterial(material)
         if !automated {
-            _ = try? settingsStore.update { prefs in
+            _ = settingsStore.updateAsyncPersist { prefs in
                 prefs.accentMaterialRawValue = material.rawValue
             }
         }
     }
 
     func setMistEnabled(_ enabled: Bool) {
+        if enabled {
+            themeTransitionCoordinator.cancelAllImmediately()
+            windowPortalCoordinator.cancelAllImmediately()
+        }
         let changed = clipboardStore.mistEnabled != enabled
         pluginMistStateBox.set(enabled)
         clipboardStore.setMistEnabled(enabled)
@@ -797,29 +812,44 @@ extension ApplicationController {
             }
         }
         syncIslandDropFlows()
-        menus.updateStatusIcon()
         menus.syncPinnedPluginStatusItems()
         if changed {
-            menus.relabel()
             _ = voiceOverAnnouncer.announce(text("island.action.mist"))
-            Task { @MainActor [weak self] in
-                guard let self else { return }
+            mistSideEffectsTask?.cancel()
+            mistSideEffectsTask = Task { @MainActor [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                // Coalesce main status-bar icon redraw off the synchronous click turn — mutating
+                // NSStatusItem.button.image on macOS 26 synchronously acquires a BKSAnimationFenceHandle.
+                self.menus.updateStatusIcon()
+                if !self.activeMenuBarItems.isEmpty {
+                    self.menus.relabel()
+                }
                 await self.pluginNetworkGateway.setMistShieldActive(enabled)
+                guard !Task.isCancelled else { return }
                 await self.kernelEventBus.publish(.mistShieldChanged(enabled: enabled))
+                guard !Task.isCancelled else { return }
                 await self.refreshPinnedPluginMenus()
+                guard !Task.isCancelled else { return }
                 await self.refreshContextSuggestions()
+                guard !Task.isCancelled else { return }
                 await self.islandHost.refreshActiveIslandWidgetSnapshotsNow()
             }
+        } else {
+            menus.updateStatusIcon()
         }
     }
 
     func apply(_ action: ShellAction) {
         for effect in state.apply(action) {
             switch effect {
-            case .showHub: windows.showHub(activate: !automated)
-            case .showSettings: windows.showSettings(activate: !automated)
-            case .closeHub: windows.closeHub()
-            case .closeSettings: windows.closeSettings()
+            case .showHub:
+                windows.showHub(activate: !automated, source: consumeHubLaunchSource())
+            case .showSettings:
+                windows.showSettings(activate: !automated, source: consumeSettingsLaunchSource())
+            case .closeHub:
+                windows.closeHub(immediate: automated)
+            case .closeSettings:
+                windows.closeSettings(immediate: automated)
             case .relabel:
                 pluginLanguageBox.set(state.language)
                 JadeAppearanceRuntime.shared.syncLanguage(state.language)
@@ -842,6 +872,7 @@ extension ApplicationController {
                     self.syncIslandTasks(records)
                 }
             case .terminate:
+                windowPortalCoordinator.cancelAllImmediately()
                 if automated {
                     cleanUp()
                 } else {
@@ -849,6 +880,69 @@ extension ApplicationController {
                 }
             }
         }
+    }
+
+    // MARK: - Cross-Window Portal Launch Sources (Spatial Consistency & Dynamic Re-Query)
+
+    func makeIslandLaunchSource() -> WindowLaunchSource {
+        WindowLaunchSource(id: "island", cornerRadius: 20, thumbnail: nil) { [weak self] in
+            self?.islandHost.portalAnchorScreenRect
+        }
+    }
+
+    func makeMenuBarLaunchSource() -> WindowLaunchSource {
+        WindowLaunchSource(id: "menubar", cornerRadius: 6, thumbnail: nil) { [weak self] in
+            self?.menus.statusItemButtonScreenRect()
+        }
+    }
+
+    func makeHubSettingsLaunchSource() -> WindowLaunchSource {
+        WindowLaunchSource(id: "hub.sidebar.settings", cornerRadius: 12, thumbnail: nil) { [weak self] in
+            guard let self, self.windows.hub?.isVisible == true else { return nil }
+            return JadeWindowPortalAnchorRegistry.shared.resolveAnchor(id: "hub.sidebar.settings")?.rect
+        }
+    }
+
+    func makeAssetLaunchSource(
+        assetID: UUID,
+        scope: RetentionScope,
+        thumbnail: NSImage?
+    ) -> WindowLaunchSource {
+        let prefix = scope == .clipboardHistory ? "clipboard" : "desk"
+        let expectedTab: ShellHubSidebarTab = scope == .clipboardHistory ? .clipboard : .desk
+        let inspectorID = "\(prefix).inspector.\(assetID.uuidString)"
+        let cardID = "\(prefix).asset.\(assetID.uuidString)"
+        return WindowLaunchSource(id: cardID, cornerRadius: 15, thumbnail: thumbnail) { [weak self] in
+            guard let self,
+                  self.windows.hub?.isVisible == true,
+                  self.selectedHubTab == expectedTab,
+                  self.selectedDynamicPluginTabID == nil else {
+                return nil
+            }
+            if let inspectorAnchor = JadeWindowPortalAnchorRegistry.shared.resolveAnchor(id: inspectorID) {
+                return inspectorAnchor.rect
+            }
+            return JadeWindowPortalAnchorRegistry.shared.resolveAnchor(id: cardID)?.rect
+        }
+    }
+
+    func consumeHubLaunchSource() -> WindowLaunchSource {
+        if let pending = pendingHubLaunchSource {
+            pendingHubLaunchSource = nil
+            return pending
+        }
+        return makeIslandLaunchSource()
+    }
+
+    func consumeSettingsLaunchSource() -> WindowLaunchSource {
+        if let pending = pendingSettingsLaunchSource {
+            pendingSettingsLaunchSource = nil
+            return pending
+        }
+        if windows.hub?.isVisible == true {
+            return makeHubSettingsLaunchSource()
+        }
+        return makeIslandLaunchSource()
     }
 
     @objc func toggleIsland(_ sender: Any?) { islandHost.toggleFromUserAction() }
@@ -888,9 +982,17 @@ extension ApplicationController {
         apply(.openHub)
     }
 
-    @objc func openHub(_ sender: Any?) { openHubAtPreferredTab() }
+    @objc func openHub(_ sender: Any?) {
+        if sender is NSMenuItem {
+            pendingHubLaunchSource = makeMenuBarLaunchSource()
+        }
+        openHubAtPreferredTab()
+    }
     @objc func openClipboardHistory(_ sender: Any?) {
         guard isPluginEnabled(ClipboardPlugin.pluginID) else { return }
+        if sender is NSMenuItem {
+            pendingHubLaunchSource = makeMenuBarLaunchSource()
+        }
         clipboardStore.refreshCaptureState()
         selectedHubTab = .clipboard
         apply(.openHub)
@@ -963,7 +1065,12 @@ extension ApplicationController {
         clipboardStore.openSystemSettingsForClipboardAccess()
     }
 
-    @objc func openSettings(_ sender: Any?) { apply(.openSettings) }
+    @objc func openSettings(_ sender: Any?) {
+        if sender is NSMenuItem {
+            pendingSettingsLaunchSource = makeMenuBarLaunchSource()
+        }
+        apply(.openSettings)
+    }
     @objc func quit(_ sender: Any?) { apply(.quit) }
 
     func cleanUp() {
@@ -1005,6 +1112,8 @@ extension ApplicationController {
         taskStreamObserver = nil
         mistDragCleanupTask?.cancel()
         mistDragCleanupTask = nil
+        mistSideEffectsTask?.cancel()
+        mistSideEffectsTask = nil
         if let activeAppObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(activeAppObserver)
             self.activeAppObserver = nil
@@ -1024,10 +1133,12 @@ extension ApplicationController {
         weftHost.shutDown()
         quickMenuHost.shutDown()
         jadePinManager.dismissAll()
+        windowPortalCoordinator.cancelAllImmediately()
         assetWindows.closeAll()
         islandHost.shutDown()
         windows.shutDown()
         menus.uninstall()
+        settingsStore.flushPendingPersistence()
     }
 
     func makeAsyncCleanupTask() -> Task<Void, Never> {

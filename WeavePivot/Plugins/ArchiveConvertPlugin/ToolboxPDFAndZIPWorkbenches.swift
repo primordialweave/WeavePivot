@@ -288,7 +288,10 @@ struct ToolboxPDFWorkbenchView: View {
             HStack(spacing: 10) {
                 JadePill(localize("toolbox.image.choose"), icon: .image, emphasis: .soft, height: 34, horizontalPadding: 12) {
                     let urls = ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: true)
-                    store.pdfImageEntries.append(contentsOf: store.loadImageEntries(from: urls))
+                    Task {
+                        let loaded = await store.loadImageEntriesAsync(from: urls)
+                        store.pdfImageEntries.append(contentsOf: loaded)
+                    }
                 }
                 ToolboxDeskImagePickerButton(
                     title: localize("toolbox.action.pickFromDesk"),
@@ -369,7 +372,10 @@ struct ToolboxPDFWorkbenchView: View {
         .jadeSurface(.card, radius: 18, selected: isDropTargeted)
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             ToolboxFileDialogHelpers.handleDroppedFileURLs(providers) { urls in
-                store.pdfImageEntries.append(contentsOf: store.loadImageEntries(from: urls))
+                Task {
+                    let loaded = await store.loadImageEntriesAsync(from: urls)
+                    store.pdfImageEntries.append(contentsOf: loaded)
+                }
             }
         }
     }

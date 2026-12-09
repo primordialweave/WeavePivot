@@ -124,11 +124,14 @@ final class DesignTokenTests: XCTestCase {
         }
     }
 
-    /// ADR-012 freezes the five durations; DESIGN_SYSTEM.md section 7 repeats them.
+    /// ADR-012 + MOTION_STANDARD V2.0: perceptual spring single source of truth.
     func testMotionDurationsMatchADR012() {
-        XCTAssertEqual(WeaveMotion.allCases.map(\.milliseconds), [150, 220, 280, 180, 600])
-        XCTAssertEqual(WeaveMotion.compactExpand.curve, .spring(bounce: 0.15))
-        XCTAssertEqual(WeaveMotion.fullExpand.curve, .spring(bounce: 0.12))
+        XCTAssertEqual(WeaveMotion.allCases.map(\.milliseconds), [150, 240, 300, 200, 600])
+        XCTAssertEqual(WeaveMotion.hoverWake.curve, .spring(bounce: 0.08))
+        XCTAssertEqual(WeaveMotion.compactExpand.curve, .spring(bounce: 0.18))
+        XCTAssertEqual(WeaveMotion.fullExpand.curve, .spring(bounce: 0.16))
+        XCTAssertEqual(WeaveMotion.collapse.curve, .spring(bounce: 0.0))
+        XCTAssertEqual(WeaveMotion.completionHold.curve, .hold)
         for token in WeaveMotion.allCases {
             XCTAssertLessThanOrEqual(token.reducedMotionMilliseconds, token.milliseconds, token.rawValue)
         }

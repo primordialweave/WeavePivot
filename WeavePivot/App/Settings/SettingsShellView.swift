@@ -73,9 +73,9 @@ struct ShellSettingsView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    @Namespace private var settingsTabNamespace
 
     @State private var selectedDestination: SettingsDestination
+    @State private var navigationDirection: Int = 1
 
     init(
         controller: ApplicationController,
@@ -126,12 +126,40 @@ struct ShellSettingsView: View {
         }
     }
 
-    private var showsAppearancePreview: Bool {
-        selectedDestination == .appearance
+    private struct SettingsDeckInvalidationToken: Equatable {
+        let languageCode: String
+        let accent: JadeMaterial
+        let resolvedScheme: ColorScheme
+        let appearance: AppearancePreferences
+        let standaloneWindow: Bool
+        let automated: Bool
+        let reduceMotion: Bool
+        let reduceTransparency: Bool
+        let highContrast: Bool
     }
 
-    private var isDesignSystemSelected: Bool {
-        selectedDestination == .designSystem
+    private var currentThemeSignature: String {
+        let appearanceState = controller.appearanceState
+        let scheme = appearanceState.resolvedColorScheme
+        return "\(scheme == .dark ? "d" : "l")|\(appearanceState.appearancePreferences.backdropStyle.rawValue)|\(appearanceState.language.rawValue)"
+    }
+
+    private var orderedDestinations: [SettingsDestination] {
+        SettingsDestination.coreDestinations
+            + visiblePluginSettingsDescriptors.map { .plugin(id: $0.pluginID) }
+            + SettingsDestination.footerDestinations(showDesignSystem: controller.showsDesignSystemSettings)
+    }
+
+    private func selectDestination(_ destination: SettingsDestination) {
+        guard destination != selectedDestination else { return }
+        let order = orderedDestinations
+        navigationDirection = JadeSharedAxisSpec.direction(
+            from: order.firstIndex(of: selectedDestination),
+            to: order.firstIndex(of: destination)
+        )
+        // Mutate synchronously with zero SwiftUI transaction animation so `ScrollView` never enters
+        // `AnimatableFrameAttribute` layout thrashing; `JadeWarmTabDeck` runs the 120 Hz GPU spring.
+        selectedDestination = destination
     }
 
     private var visiblePluginSettingsDescriptors: [PluginSettingsDescriptor] {
@@ -183,6 +211,7 @@ struct ShellSettingsView: View {
         .fontDesign(appearance.fontStyle.swiftUIDesign)
         .disabled(controller.automated)
         .task {
+            JadeWallpaper.prewarmAllBackdropThumbnails()
             if controller.pluginState.pluginSnapshots.isEmpty {
                 await controller.refreshPluginRegistryState()
             }
@@ -191,20 +220,23 @@ struct ShellSettingsView: View {
                 appearanceState.requestedSettingsDestination = nil
             }
         }
-        .onChange(of: appearanceState.requestedSettingsDestination) { _, requested in
-            if let requested {
-                selectedDestination = requested
-                appearanceState.requestedSettingsDestination = nil
+        .background {
+            SettingsDestinationRequestObserver(
+                appearanceState: appearanceState,
+                controller: controller,
+                standaloneWindow: standaloneWindow
+            ) { requested in
+                selectDestination(requested)
             }
         }
         .onChange(of: visiblePluginSettingsDescriptors.map(\.pluginID)) { _, activeIDs in
             if case .plugin(let currentID) = selectedDestination, !activeIDs.contains(currentID) {
-                selectedDestination = .plugins
+                selectDestination(.plugins)
             }
         }
         .onChange(of: controller.showsDesignSystemSettings) { _, visible in
             if !visible && selectedDestination == .designSystem {
-                selectedDestination = .about
+                selectDestination(.about)
             }
         }
         .onChange(of: trimmedSearchQuery) { _, query in
@@ -223,7 +255,7 @@ struct ShellSettingsView: View {
             }
             let allMatches = coreMatches + pluginMatches + footerMatches
             if let first = allMatches.first, !allMatches.contains(selectedDestination) {
-                selectedDestination = first
+                selectDestination(first)
             }
         }
     }
@@ -236,32 +268,55 @@ struct ShellSettingsView: View {
     }
 
     private var settingsColumns: some View {
-        let disableMotion = reduceMotion || controller.automated
-        return GeometryReader { geometry in
-            HStack(alignment: .top, spacing: JadeLayout.columnSpacing) {
-                navigationColumn
-                    .frame(width: max(180, geometry.size.width * JadeLayout.leadingColumnRatio))
-                contentColumn
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if showsAppearancePreview {
-                    AppearancePreviewColumn(
-                        controller: controller,
-                        appearanceState: controller.appearanceState
-                    )
-                        .frame(width: geometry.size.width * JadeLayout.trailingColumnRatio)
-                        .transition(disableMotion ? .identity : .opacity.combined(with: .move(edge: .trailing)))
-                }
+        let appearanceState = controller.appearanceState
+        let accent = appearanceState.accentMaterial
+        let appearance = appearanceState.appearancePreferences
+        let resolvedScheme = appearanceState.resolvedColorScheme
+        let disableMotion = reduceMotion || controller.suppressesMotion
+        let rhythm = appearance.motionRhythm
+        let token = SettingsDeckInvalidationToken(
+            languageCode: appearanceState.language.rawValue,
+            accent: accent,
+            resolvedScheme: resolvedScheme,
+            appearance: appearance,
+            standaloneWindow: standaloneWindow,
+            automated: controller.automated,
+            reduceMotion: disableMotion,
+            reduceTransparency: reduceTransparency,
+            highContrast: colorSchemeContrast == .increased
+        )
+
+        return HStack(alignment: .top, spacing: JadeLayout.columnSpacing) {
+            navigationColumn
+                .frame(width: standaloneWindow ? 186 : 196)
+                .frame(maxHeight: .infinity, alignment: .top)
+
+            JadeWarmTabDeck(
+                activeKey: selectedDestination,
+                direction: navigationDirection,
+                evictionSignature: currentThemeSignature,
+                invalidationToken: token,
+                rhythm: rhythm,
+                disableMotion: disableMotion
+            ) { destination in
+                contentColumn(for: destination)
+                    .foregroundStyle(JadePalette.ink)
+                    .tint(accent.resolvedSpec(for: resolvedScheme).body)
+                    .environment(\.jadeAccentMaterial, accent)
+                    .environment(\.jadeAppearance, appearance)
+                    .environment(\.jadeTypography, JadeTypographyScale(preferences: appearance))
+                    .environment(\.jadeLanguage, appearanceState.language)
+                    .environment(\.colorScheme, resolvedScheme)
+                    .fontDesign(appearance.fontStyle.swiftUIDesign)
+                    .disabled(controller.automated)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .animation(
-                JadeMotion.resolve(JadeMotion.page, reduceMotion: disableMotion),
-                value: showsAppearancePreview
-            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var navigationColumn: some View {
-        let disableMotion = reduceMotion || controller.automated
+        let disableMotion = reduceMotion || controller.suppressesMotion
         let filteredCore = SettingsDestination.coreDestinations.filter {
             matchesSettingsSearch(title: controller.text($0.titleKey), keywords: searchKeywords(for: $0))
         }
@@ -275,82 +330,92 @@ struct ShellSettingsView: View {
             matchesSettingsSearch(title: controller.text($0.titleKey), keywords: searchKeywords(for: $0))
         }
 
-        return VStack(alignment: .leading, spacing: 6) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 5) {
-                    if filteredCore.isEmpty && activePluginSettings.isEmpty && filteredFooter.isEmpty {
-                        Text(controller.text("component.results.none"))
-                            .font(JadeTypography.caption)
-                            .foregroundStyle(JadePalette.muted)
-                            .frame(maxWidth: .infinity, minHeight: 72)
-                    } else {
-                        ForEach(filteredCore, id: \.self) { destination in
+        return ZStack(alignment: .topLeading) {
+            // Decoupled shell surface (mirrors ShellHubView.sidebarSurface): selection changes
+            // never invalidate or re-rasterize the full-height shell gradient / filigree border.
+            Color.clear
+                .jadeSurface(.shell, radius: 21)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 6) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 5) {
+                        if filteredCore.isEmpty && activePluginSettings.isEmpty && filteredFooter.isEmpty {
+                            Text(controller.text("component.results.none"))
+                                .font(JadeTypography.caption)
+                                .foregroundStyle(JadePalette.muted)
+                                .frame(maxWidth: .infinity, minHeight: 72)
+                        } else {
+                            ForEach(filteredCore, id: \.self) { destination in
+                                sidebarRow(
+                                    title: controller.text(destination.titleKey),
+                                    icon: destination.icon,
+                                    destination: destination,
+                                    disableMotion: disableMotion
+                                )
+                            }
+
+                            if !activePluginSettings.isEmpty {
+                                if !filteredCore.isEmpty {
+                                    JadeDivider(style: .filigree, opacity: 0.24)
+                                        .padding(.vertical, 5)
+                                        .padding(.horizontal, 4)
+                                }
+
+                                Text(controller.text("settings.sidebar.enabledPlugins"))
+                                    .font(JadeTypography.micro)
+                                    .foregroundStyle(JadePalette.muted)
+                                    .padding(.horizontal, 9)
+                                    .padding(.bottom, 2)
+                                    .accessibilityAddTraits(.isHeader)
+
+                                ForEach(activePluginSettings) { descriptor in
+                                    let destination = SettingsDestination.plugin(id: descriptor.pluginID)
+                                    let icon = JadeIconName.resolve(descriptor.iconName, fallback: .plugins)
+                                    sidebarRow(
+                                        title: controller.localizedPluginText(descriptor.titleKey, pluginID: descriptor.pluginID),
+                                        icon: icon,
+                                        destination: destination,
+                                        height: 40,
+                                        iconSize: 20,
+                                        disableMotion: disableMotion
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    .padding(.bottom, 6)
+                }
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled(false)
+                .clipped()
+                .frame(minHeight: 0, maxHeight: .infinity)
+
+                if !filteredFooter.isEmpty {
+                    JadeDivider(style: .filigree, opacity: 0.24)
+                        .padding(.horizontal, 4)
+
+                    VStack(spacing: 5) {
+                        ForEach(filteredFooter, id: \.self) { destination in
                             sidebarRow(
                                 title: controller.text(destination.titleKey),
                                 icon: destination.icon,
                                 destination: destination,
+                                height: 42,
+                                iconSize: 22,
                                 disableMotion: disableMotion
                             )
                         }
-
-                        if !activePluginSettings.isEmpty {
-                            if !filteredCore.isEmpty {
-                                JadeDivider(style: .filigree, opacity: 0.24)
-                                    .padding(.vertical, 5)
-                                    .padding(.horizontal, 4)
-                            }
-
-                            Text(controller.text("settings.sidebar.enabledPlugins"))
-                                .font(JadeTypography.micro)
-                                .foregroundStyle(JadePalette.muted)
-                                .padding(.horizontal, 9)
-                                .padding(.bottom, 2)
-                                .accessibilityAddTraits(.isHeader)
-
-                            ForEach(activePluginSettings) { descriptor in
-                                let destination = SettingsDestination.plugin(id: descriptor.pluginID)
-                                let icon = JadeIconName.resolve(descriptor.iconName, fallback: .plugins)
-                                sidebarRow(
-                                    title: controller.localizedPluginText(descriptor.titleKey, pluginID: descriptor.pluginID),
-                                    icon: icon,
-                                    destination: destination,
-                                    height: 40,
-                                    iconSize: 20,
-                                    disableMotion: disableMotion
-                                )
-                            }
-                        }
                     }
+                    .padding(.bottom, 12)
                 }
-                .padding(.bottom, 6)
             }
-            .scrollIndicators(.hidden)
-            .scrollClipDisabled(false)
-            .clipped()
-
-            if !filteredFooter.isEmpty {
-                JadeDivider(style: .filigree, opacity: 0.24)
-                    .padding(.horizontal, 4)
-
-                VStack(spacing: 5) {
-                    ForEach(filteredFooter, id: \.self) { destination in
-                        sidebarRow(
-                            title: controller.text(destination.titleKey),
-                            icon: destination.icon,
-                            destination: destination,
-                            height: 42,
-                            iconSize: 22,
-                            disableMotion: disableMotion
-                        )
-                    }
-                }
-                .padding(.bottom, 12)
-            }
+            .padding(.horizontal, 10)
+            .padding(.top, 14)
+            .frame(maxHeight: .infinity, alignment: .top)
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 14)
         .frame(maxHeight: .infinity, alignment: .top)
-        .jadeSurface(.shell, radius: 21)
     }
 
     private func sidebarRow(
@@ -361,36 +426,22 @@ struct ShellSettingsView: View {
         iconSize: CGFloat = 23,
         disableMotion: Bool
     ) -> some View {
-        let isSelected = selectedDestination == destination
-        return JadeSelectableRow(
-            title,
-            selected: isSelected,
+        SettingsSidebarRowButton(
+            title: title,
+            icon: icon,
+            selected: selectedDestination == destination,
             height: height,
-            radius: 13,
-            fontSize: 15,
-            horizontalPadding: 9,
-            spacing: 8,
-            titleLineLimit: 2,
-            selectionNamespace: settingsTabNamespace,
-            selectionMatchID: "settings-tab-selection"
+            iconSize: iconSize,
+            accessibilityID: destination.accessibilityID
         ) {
-            withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: disableMotion)) {
-                selectedDestination = destination
-            }
-        } leading: {
-            JadeIcon(
-                name: icon,
-                size: iconSize,
-                style: isSelected ? .relief : .duoJade,
-                useSemanticMaterial: true
-            )
-            .frame(width: 24)
+            selectDestination(destination)
         }
-        .accessibilityIdentifier(destination.accessibilityID)
+        .equatable()
     }
 
-    @ViewBuilder private var contentColumn: some View {
-        switch selectedDestination {
+    @ViewBuilder
+    private func contentColumn(for destination: SettingsDestination) -> some View {
+        switch destination {
         case .general:
             SettingsPanelShell(
                 icon: .settings,
@@ -399,15 +450,27 @@ struct ShellSettingsView: View {
                 GeneralSettingsView(controller: controller)
             }
         case .appearance:
-            SettingsPanelShell(
-                icon: .palette,
-                title: controller.text("settings.tab.appearance")
-            ) {
-                AppearanceSettingsView(
-                    controller: controller,
-                    appearanceState: controller.appearanceState,
-                    onOpenIslandSettings: { selectedDestination = .island }
-                )
+            GeometryReader { geo in
+                let previewRatio = JadeLayout.trailingColumnRatio / max(0.2, 1.0 - JadeLayout.leadingColumnRatio)
+                let previewWidth = max(210, min(330, geo.size.width * previewRatio))
+                HStack(alignment: .top, spacing: JadeLayout.columnSpacing) {
+                    SettingsPanelShell(
+                        icon: .palette,
+                        title: controller.text("settings.tab.appearance")
+                    ) {
+                        AppearanceSettingsView(
+                            controller: controller,
+                            appearanceState: controller.appearanceState,
+                            onOpenIslandSettings: { selectDestination(.island) }
+                        )
+                    }
+                    AppearancePreviewColumn(
+                        controller: controller,
+                        appearanceState: controller.appearanceState
+                    )
+                    .frame(width: previewWidth)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         case .island:
             SettingsPanelShell(
@@ -422,7 +485,7 @@ struct ShellSettingsView: View {
                 pluginState: controller.pluginState,
                 appearanceState: controller.appearanceState,
                 onOpenPluginSettings: { pluginID in
-                    selectedDestination = .plugin(id: pluginID)
+                    selectDestination(.plugin(id: pluginID))
                 }
             )
         case .shortcuts:
@@ -433,7 +496,7 @@ struct ShellSettingsView: View {
                 ShortcutsSettingsView(
                     controller: controller,
                     standaloneWindow: standaloneWindow,
-                    onOpenPlugins: { selectedDestination = .plugins }
+                    onOpenPlugins: { selectDestination(.plugins) }
                 )
             }
         case .privacy:
@@ -445,16 +508,16 @@ struct ShellSettingsView: View {
                     controller: controller,
                     onOpenClipboardSettings: {
                         if controller.isPluginEnabled(BuiltInPluginID.clipboard) {
-                            selectedDestination = .plugin(id: BuiltInPluginID.clipboard)
+                            selectDestination(.plugin(id: BuiltInPluginID.clipboard))
                         } else {
-                            selectedDestination = .plugins
+                            selectDestination(.plugins)
                         }
                     },
                     onOpenPluginSettings: { pluginID in
                         if controller.pluginSettingsDescriptor(for: pluginID) != nil {
-                            selectedDestination = .plugin(id: pluginID)
+                            selectDestination(.plugin(id: pluginID))
                         } else {
-                            selectedDestination = .plugins
+                            selectDestination(.plugins)
                         }
                     }
                 )
@@ -463,8 +526,8 @@ struct ShellSettingsView: View {
             PluginSettingsHostView(
                 controller: controller,
                 pluginID: pluginID,
-                onOpenPrivacy: { selectedDestination = .privacy },
-                onPluginDisabled: { selectedDestination = .plugins }
+                onOpenPrivacy: { selectDestination(.privacy) },
+                onPluginDisabled: { selectDestination(.plugins) }
             )
         case .about:
             aboutPanel
@@ -481,19 +544,89 @@ struct ShellSettingsView: View {
         SettingsPanelShell(icon: .info, title: controller.text("settings.tab.about")) {
             AboutSettingsView(
                 controller: controller,
-                onOpenPrivacy: { selectedDestination = .privacy },
-                onOpenIsland: { selectedDestination = .island },
+                onOpenPrivacy: { selectDestination(.privacy) },
+                onOpenIsland: { selectDestination(.island) },
                 onOpenDeskSettings: {
                     if controller.pluginSettingsDescriptor(for: BuiltInPluginID.desk) != nil {
-                        selectedDestination = .plugin(id: BuiltInPluginID.desk)
+                        selectDestination(.plugin(id: BuiltInPluginID.desk))
                     } else {
-                        selectedDestination = .plugins
+                        selectDestination(.plugins)
                     }
                 },
-                onOpenPlugins: { selectedDestination = .plugins },
-                onOpenShortcuts: { selectedDestination = .shortcuts }
+                onOpenPlugins: { selectDestination(.plugins) },
+                onOpenShortcuts: { selectDestination(.shortcuts) }
             )
         }
+    }
+}
+
+/// Zero-size observer isolating `requestedSettingsDestination` mutations so resetting it to `nil`
+/// never triggers a redundant second `ShellSettingsView.body` invalidation pass.
+private struct SettingsDestinationRequestObserver: View {
+    let appearanceState: ShellAppearanceState
+    let controller: ApplicationController
+    let standaloneWindow: Bool
+    let onSelect: (SettingsDestination) -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: appearanceState.requestedSettingsDestination) { _, requested in
+                guard let requested else { return }
+                let standaloneVisible = controller.windows.settings?.isVisible == true
+                guard standaloneWindow || (!standaloneVisible && controller.appearanceState.selectedHubTab == .settings) else {
+                    return
+                }
+                onSelect(requested)
+                appearanceState.requestedSettingsDestination = nil
+            }
+    }
+}
+
+/// Equatable sidebar row leaf so switching Settings tabs only diffs the 2 rows whose `selected`
+/// state flipped instead of all 12+ rows and dividers.
+private struct SettingsSidebarRowButton: View, Equatable {
+    let title: String
+    let icon: JadeIconName
+    let selected: Bool
+    let height: CGFloat
+    let iconSize: CGFloat
+    let accessibilityID: String
+    let action: () -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.title == rhs.title &&
+        lhs.icon == rhs.icon &&
+        lhs.selected == rhs.selected &&
+        lhs.height == rhs.height &&
+        lhs.iconSize == rhs.iconSize &&
+        lhs.accessibilityID == rhs.accessibilityID
+    }
+
+    var body: some View {
+        JadeSelectableRow(
+            title,
+            selected: selected,
+            height: height,
+            radius: 13,
+            fontSize: 15,
+            horizontalPadding: 9,
+            spacing: 8,
+            titleLineLimit: 2
+        ) {
+            action()
+        } leading: {
+            JadeIcon(
+                name: icon,
+                size: iconSize,
+                style: selected ? .relief : .duoJade,
+                useSemanticMaterial: true
+            )
+            .frame(width: 24)
+        }
+        .accessibilityIdentifier(accessibilityID)
     }
 }
 
@@ -548,7 +681,7 @@ struct SettingsPanelShell<HeaderTrailing: View, Content: View>: View {
                 .padding(.horizontal, 16)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: density.sectionSpacing) {
+                LazyVStack(alignment: .leading, spacing: density.sectionSpacing) {
                     content()
                 }
                 .padding(density.cardPadding + 2)
