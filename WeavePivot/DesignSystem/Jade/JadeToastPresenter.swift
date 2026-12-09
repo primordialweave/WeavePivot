@@ -145,6 +145,9 @@ public final class JadeToastPresenter {
     private static let shadowInset: CGFloat = 18
 
     private var panel: NSPanel?
+    private var stageView: JadeFloatingStageView?
+    private var hostingView: NSHostingView<AnyView>?
+    private let surfaceMotion = JadeFloatingSurfaceMotion()
     private var dismissTask: Task<Void, Never>?
     public private(set) var currentItem: JadeToastItem?
     public private(set) var isVisible = false
@@ -167,19 +170,51 @@ public final class JadeToastPresenter {
         dismissTask?.cancel()
         currentItem = item
 
-        let targetWindow = explicitWindow ?? NSApp?.keyWindow ?? NSApp?.mainWindow
+        let keyCandidate: NSWindow? = {
+            guard let key = NSApp?.keyWindow else { return nil }
+            if key is NSPanel && key.frame.height < 260 {
+                return nil
+            }
+            return key
+        }()
+        let targetWindow = explicitWindow ?? keyCandidate ?? NSApp?.mainWindow
         let screen = targetWindow?.screen ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let hostFrame = targetWindow?.frame ?? visibleFrame
 
-        let rootView = JadeToastBubble(item: item)
-            .padding(Self.shadowInset)
-            .environment(\.jadeAppearance, JadeAppearanceRuntime.shared.preferences)
-            .environment(\.colorScheme, JadeAppearanceRuntime.shared.resolvedColorScheme)
-            .fontDesign(JadeAppearanceRuntime.shared.preferences.fontStyle.swiftUIDesign)
+        let surfaceMotion = self.surfaceMotion
+        let rootView = JadeFloatingSurfaceContainer(motion: surfaceMotion) {
+            JadeToastBubble(item: item)
+        }
+        .padding(Self.shadowInset)
+        .environment(\.jadeAppearance, JadeAppearanceRuntime.shared.preferences)
+        .environment(\.colorScheme, JadeAppearanceRuntime.shared.resolvedColorScheme)
+        .fontDesign(JadeAppearanceRuntime.shared.preferences.fontStyle.swiftUIDesign)
 
-        let hosting = NSHostingView(rootView: rootView)
-        hosting.sizingOptions = [.intrinsicContentSize]
+        let wrappedRoot = AnyView(rootView)
+        let panel = ensurePanel()
+        let stage: JadeFloatingStageView
+        if let existingStage = stageView {
+            if panel.contentView !== existingStage { panel.contentView = existingStage }
+            stage = existingStage
+        } else {
+            let createdStage = JadeFloatingStageView(frame: .zero)
+            panel.contentView = createdStage
+            stageView = createdStage
+            stage = createdStage
+        }
+        let wasPanelVisible = panel.isVisible
+        let hosting: NSHostingView<AnyView>
+        if let existing = hostingView {
+            existing.rootView = wrappedRoot
+            hosting = existing
+        } else {
+            let created = NSHostingView(rootView: wrappedRoot)
+            created.sizingOptions = [.intrinsicContentSize]
+            created.wantsLayer = true
+            hostingView = created
+            hosting = created
+        }
         let paddedSize = hosting.fittingSize
         let toastSize = CGSize(
             width: max(1, paddedSize.width - Self.shadowInset * 2),
@@ -197,30 +232,19 @@ public final class JadeToastPresenter {
             height: paddedSize.height
         )
 
-        let panel = ensurePanel()
         panel.minSize = .zero
-        hosting.frame = CGRect(origin: .zero, size: paddedSize)
+        stage.mountHostedView(hosting, size: paddedSize)
         panel.setFrame(frame, display: false)
-        panel.contentView = hosting
-        panel.setFrame(frame, display: true)
 
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if !isVisible && !reduceMotion {
-            let startFrame = frame.offsetBy(dx: 0, dy: -8)
-            panel.setFrame(startFrame, display: true)
-            panel.alphaValue = 0
-            panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.20
-                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1.0, 0.32, 1.0)
-                panel.animator().alphaValue = 1
-                panel.animator().setFrame(frame, display: true)
-            }
-        } else {
-            panel.setFrame(frame, display: true)
-            panel.alphaValue = 1
-            panel.orderFrontRegardless()
-        }
+        surfaceMotion.present(
+            on: panel,
+            anchor: .bottom,
+            hiddenOffset: CGSize(width: 0, height: 8),
+            hiddenScale: 0.95,
+            enterAnimation: JadeMotion.enter,
+            enterSpring: JadeMotion.Preset.enter.springSpec,
+            isRetargetingVisiblePanel: wasPanelVisible
+        )
 
         isVisible = true
         let clampedDuration = max(0.6, item.duration)
@@ -241,7 +265,7 @@ public final class JadeToastPresenter {
         dismissTask = nil
         currentItem = nil
         isVisible = false
-        panel?.orderOut(nil)
+        surfaceMotion.dismiss(panel: panel, exitAnimation: JadeMotion.exit)
     }
 
     private func ensurePanel() -> NSPanel {
@@ -257,7 +281,7 @@ public final class JadeToastPresenter {
         created.hasShadow = false
         created.minSize = .zero
         created.ignoresMouseEvents = true
-        created.hidesOnDeactivate = true
+        created.hidesOnDeactivate = false
         created.level = .statusBar
         created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         panel = created

@@ -115,41 +115,35 @@ public struct JadeStoneSurface<Surface: InsettableShape>: View {
 
             if !flat {
                 // 2. Subsurface caustic glow pool (internal light refraction in translucent jade)
-                GeometryReader { proxy in
-                    let w = proxy.size.width
-                    let h = proxy.size.height
-                    let causticPeak = spec.isLight ? (hovered ? 0.62 : 0.48) : (hovered ? 0.42 : 0.32)
-                    RadialGradient(
-                        stops: [
-                            .init(color: spec.caustic.opacity(causticPeak), location: 0.0),
-                            .init(color: spec.caustic.opacity(causticPeak * 0.35), location: 0.48),
-                            .init(color: .clear, location: 1.0)
-                        ],
-                        center: UnitPoint(x: 0.5, y: 1.08),
-                        startRadius: 1,
-                        endRadius: max(w * 0.52, h * 0.78)
-                    )
-                    .blendMode(spec.isLight ? .normal : .plusLighter)
+                // Pure EllipticalGradient — zero GeometryReader and zero offscreen .blur pass.
+                let causticPeak = spec.isLight ? (hovered ? 0.62 : 0.48) : (hovered ? 0.42 : 0.32)
+                EllipticalGradient(
+                    stops: [
+                        .init(color: spec.caustic.opacity(causticPeak), location: 0.0),
+                        .init(color: spec.caustic.opacity(causticPeak * 0.35), location: 0.48),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    center: UnitPoint(x: 0.5, y: 1.08),
+                    startRadiusFraction: 0.02,
+                    endRadiusFraction: 0.78
+                )
+                .blendMode(spec.isLight ? .normal : .plusLighter)
+                .clipShape(shape)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
 
-                    // 3. Softly blurred inset cabochon specular crown (creates thick rounded lip)
-                    let crownInsetX = max(3, min(w * 0.10, 9))
-                    let crownHeight = max(4, h * 0.38)
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .white.opacity(pressed ? spec.luster * 0.48 : spec.luster * 0.86), location: 0.0),
-                                    .init(color: .white.opacity(spec.luster * 0.22), location: 0.50),
-                                    .init(color: .clear, location: 1.0)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .frame(width: max(4, w - crownInsetX * 2), height: crownHeight)
-                        .blur(radius: min(2.0, max(0.8, h * 0.042)))
-                        .position(x: w / 2, y: 1.6 + crownHeight / 2)
-                }
+                // 3. Soft cabochon specular crown (wet-polished rounded bevel sheen, zero offscreen blur)
+                let crownPeak = pressed ? spec.luster * 0.48 : spec.luster * 0.84
+                EllipticalGradient(
+                    stops: [
+                        .init(color: .white.opacity(crownPeak), location: 0.0),
+                        .init(color: .white.opacity(spec.luster * 0.24), location: 0.52),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    center: UnitPoint(x: 0.5, y: 0.14),
+                    startRadiusFraction: 0.0,
+                    endRadiusFraction: 0.54
+                )
                 .clipShape(shape)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -177,11 +171,12 @@ public struct JadeStoneSurface<Surface: InsettableShape>: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
-        // 5. Dual-layer grounded shadow: colored transmitted caustic bloom + tight physical contact
+        // 5. Dual-layer grounded shadow: constant radius/offset (zero per-frame shadow re-rasterization),
+        // modulating opacity only for crisp hover/press depth at 120 Hz.
         .shadow(
-            color: spec.castShadow.opacity(flat ? 0.10 : ((pressed ? 0.16 : (hovered ? 0.34 : 0.26)) * elevation)),
-            radius: (pressed ? 3 : (hovered ? 8.5 : 6.5)) * elevation,
-            y: (pressed ? 1.2 : (hovered ? 4.2 : 3.2)) * elevation
+            color: spec.castShadow.opacity(flat ? 0.10 : ((pressed ? 0.15 : (hovered ? 0.36 : 0.25)) * elevation)),
+            radius: 6.5 * elevation,
+            y: 3.2 * elevation
         )
         .shadow(
             color: spec.deepEdge.opacity(flat ? 0 : (0.16 * elevation)),
@@ -429,11 +424,12 @@ private struct JadeSurfaceModifier: ViewModifier {
                             .clipShape(shape)
                         }
                     }
+                    // Constant shadow radius/offset avoids per-frame Gaussian blur re-rasterization on hover/select.
                     .shadow(
                         color: (selected ? accentSpec.castShadow : (isDark ? Color.black : JadePalette.deep))
-                            .opacity(flat ? (isDark ? 0.28 : 0.08) : (selected ? (isDark ? 0.36 : 0.24) : (activeHover ? (isDark ? 0.34 : 0.17) : (isDark ? 0.26 : 0.12)))),
-                        radius: selected ? 9.5 : (activeHover ? 8.0 : 5.5),
-                        y: selected ? 4 : (activeHover ? 3.4 : 2.5)
+                            .opacity(flat ? (isDark ? 0.28 : 0.08) : (selected ? (isDark ? 0.40 : 0.26) : (activeHover ? (isDark ? 0.34 : 0.18) : (isDark ? 0.24 : 0.11)))),
+                        radius: 7.0,
+                        y: 3.2
                     )
                     .shadow(
                         color: (isDark ? Color.black : JadePalette.deep).opacity(flat ? 0 : (isDark ? 0.22 : 0.06)),
@@ -591,7 +587,6 @@ public struct NativeJadeGlass<Surface: InsettableShape>: ViewModifier {
         forceOpaqueFallback
             || reduceTransparency
             || contrast == .increased
-            || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     }
 
     public func body(content: Content) -> some View {
@@ -685,7 +680,7 @@ public struct JadeFocusRingModifier<Surface: InsettableShape>: ViewModifier {
     }
 
     public func body(content: Content) -> some View {
-        let highContrast = contrast == .increased || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let highContrast = contrast == .increased
         let params = Self.resolvedParameters(highContrast: highContrast)
         let strokeColor: Color = params.usesSystemFocusIndicator
             ? Color(nsColor: .keyboardFocusIndicatorColor)

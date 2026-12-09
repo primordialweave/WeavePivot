@@ -53,8 +53,9 @@ public enum WeaveTypography: String, CaseIterable, Sendable {
 }
 #endif
 
-/// ADR-012 & DESIGN_SYSTEM.md section 7 (collapse Reduce Motion locked to 80 ms linear fade on 2026-11-25).
-/// `reducedMotionMilliseconds` is the opacity transition duration under Reduce Motion (no size bounce).
+/// MOTION_STANDARD V2.0 (Fluid Interface Continuity, 灵动轻弹 profile) & ADR-012.
+/// All motion tokens use perceptual `Spring(duration:bounce:)` (zero `.easeIn` / `.easeOut`);
+/// `reducedMotionMilliseconds` is the linear opacity transition duration under Reduce Motion (no size bounce).
 public enum WeaveMotion: String, CaseIterable, Sendable {
     case hoverWake = "motion.hoverWake"
     case compactExpand = "motion.compactExpand"
@@ -71,19 +72,19 @@ public enum WeaveMotion: String, CaseIterable, Sendable {
     public var milliseconds: Int {
         switch self {
         case .hoverWake: 150
-        case .compactExpand: 220
-        case .fullExpand: 280
-        case .collapse: 180
+        case .compactExpand: 240
+        case .fullExpand: 300
+        case .collapse: 200
         case .completionHold: 600
         }
     }
 
     public var curve: Curve {
         switch self {
-        case .hoverWake: .easeOut
-        case .compactExpand: .spring(bounce: 0.15)
-        case .fullExpand: .spring(bounce: 0.12)
-        case .collapse: .easeIn
+        case .hoverWake: .spring(bounce: 0.08)
+        case .compactExpand: .spring(bounce: 0.18)
+        case .fullExpand: .spring(bounce: 0.16)
+        case .collapse: .spring(bounce: 0.0)
         case .completionHold: .hold
         }
     }

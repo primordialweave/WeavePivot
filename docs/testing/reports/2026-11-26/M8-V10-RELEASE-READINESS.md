@@ -9,16 +9,16 @@
 ## 1. 阶段交付摘要
 
 1. **大库（`1,200+` 条）检索性能与索引调优（`DATA-01` / `CLIP-01` / `DESK-02`）**：
-   - [SQLiteAssetRepository.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/Storage/SQLiteAssetRepository.swift)：新增复合索引 `idx_assets_kind_order`、基于 `SQL GROUP BY` 的轻量 `summaryCounts(scope:)`（零正文解码），并对纯 ASCII 字母数字查询走纯 `assets_fts MATCH`（消除全表 `LOWER(...) LIKE` 扫描，保留中文与符号子串 `LIKE` 回退）；实测 `1,200` 条混合库写入与双向检索整组 4 项单测合计 **`0.244s`**。
-   - [ClipboardStore.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/ClipboardPlugin/ClipboardStore.swift)：`reload()` 改用 `summaryCounts` 统计各类型徽标并限制 `recentClipboard` / `desk` 检索索引加载上限（`60` 条），列表加载上限 `500` 条。
+   - [SQLiteAssetRepository.swift](WeaveKernel/Storage/SQLiteAssetRepository.swift)：新增复合索引 `idx_assets_kind_order`、基于 `SQL GROUP BY` 的轻量 `summaryCounts(scope:)`（零正文解码），并对纯 ASCII 字母数字查询走纯 `assets_fts MATCH`（消除全表 `LOWER(...) LIKE` 扫描，保留中文与符号子串 `LIKE` 回退）；实测 `1,200` 条混合库写入与双向检索整组 4 项单测合计 **`0.244s`**。
+   - [ClipboardStore.swift](Plugins/ClipboardPlugin/ClipboardStore.swift)：`reload()` 改用 `summaryCounts` 统计各类型徽标并限制 `recentClipboard` / `desk` 检索索引加载上限（`60` 条），列表加载上限 `500` 条。
 2. **Schema 版本治理、崩溃自愈与缩略图原子回收（`DATA-01` / `ADR-009`）**：
    - `SQLiteAssetRepository` 新增 `PRAGMA user_version = 1`（`schemaVersion()`）及 `verifyAndHealIndex()`（执行 `PRAGMA quick_check(1)` + FTS5 计数与 `integrity-check` 校验，发现失步时事务重建 `assets_fts`）。
-   - [ThumbnailService.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveServices/ThumbnailService.swift) 新增防符号链接（`lstat` `S_IFREG`）磁盘清理 `removeThumbnails(for:pixelSizes:)`、`reconcileOrphanedThumbnails(keeping:pixelSizes:)` 与 `purgeAllThumbnails()`，并在 `ClipboardStore.remove(_:)`、`clearClipboardHistory()`、`DeskStore.removeAssets(ids:)` 及冷启动 `ApplicationController.performStartupSelfHeal()` 中贯通；外部用户源文件 100% 完好保留。
+   - [ThumbnailService.swift](WeaveServices/ThumbnailService.swift) 新增防符号链接（`lstat` `S_IFREG`）磁盘清理 `removeThumbnails(for:pixelSizes:)`、`reconcileOrphanedThumbnails(keeping:pixelSizes:)` 与 `purgeAllThumbnails()`，并在 `ClipboardStore.remove(_:)`、`clearClipboardHistory()`、`DeskStore.removeAssets(ids:)` 及冷启动 `ApplicationController.performStartupSelfHeal()` 中贯通；外部用户源文件 100% 完好保留。
 3. **无障碍完善与节流播报（`A11Y-01` V1.0 Complete）**：
-   - 新增 [VoiceOverAnnouncer.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveServices/VoiceOverAnnouncer.swift)（`1.2s` 最小间隔防刷屏节流，VoiceOver 未开启时零开销跳过）；补齐 [FlowHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/FlowPlugin/FlowHubView.swift) `⌘R` 运行快捷键与多处纯图标按钮中文/英文双语 `.accessibilityLabel`。
+   - 新增 [VoiceOverAnnouncer.swift](WeaveServices/VoiceOverAnnouncer.swift)（`1.2s` 最小间隔防刷屏节流，VoiceOver 未开启时零开销跳过）；补齐 [FlowHubView.swift](Plugins/FlowPlugin/FlowHubView.swift) `⌘R` 运行快捷键与多处纯图标按钮中文/英文双语 `.accessibilityLabel`。
 4. **隐私脱敏诊断与 `1.0.0` Hardened Release 打包就绪（`DIST-01` V1.0 Complete）**：
-   - 新增 [DiagnosticReportBuilder.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/Security/DiagnosticReportBuilder.swift)，并在 [ShellViews.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/App/ShellViews.swift) 关于页接入「复制脱敏诊断摘要」（零路径/标题/正文）。
-   - 根工程 `MARKETING_VERSION = 1.0.0`、`CURRENT_PROJECT_VERSION = 100` 及 5 枚内置核心插件版本统一为 `1.0.0`；Release 目标开启 `ENABLE_HARDENED_RUNTIME = YES` 与 `CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO`（消除 `get-task-allow` 调试权限残留）；[package-release.sh](file:///Users/willxue/will/primordialweave/WeavePivot/scripts/package-release.sh) 升级检查 `1.0.0`、`LSUIElement == true`、Hardened Runtime 标志、零调试权限及 `.zip` + `.sha256` 生成。
+   - 新增 [DiagnosticReportBuilder.swift](WeaveKernel/Security/DiagnosticReportBuilder.swift)，并在 [ShellViews.swift](App/ShellViews.swift) 关于页接入「复制脱敏诊断摘要」（零路径/标题/正文）。
+   - 根工程 `MARKETING_VERSION = 1.0.0`、`CURRENT_PROJECT_VERSION = 100` 及 5 枚内置核心插件版本统一为 `1.0.0`；Release 目标开启 `ENABLE_HARDENED_RUNTIME = YES` 与 `CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO`（消除 `get-task-allow` 调试权限残留）；[package-release.sh](scripts/package-release.sh) 升级检查 `1.0.0`、`LSUIElement == true`、Hardened Runtime 标志、零调试权限及 `.zip` + `.sha256` 生成。
 
 ---
 
@@ -37,7 +37,7 @@
    - Debug / Tests / Release 全路径 **`ALL_SWIFT_WARNINGS=0`**；
    - 2 分钟内 `/usr/bin/log` TCC 检索 **0** 条授权记录；
    - `pgrep -fl WeavePivot` 无 `--smoke` 残留进程；
-   - `grep -rn "/Users/" WeavePivot Tests` 仅命中 [SecurityGuards.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/Security/SecurityGuards.swift#L63) 脱敏正则。
+   - `grep -rn "/Users/" WeavePivot Tests` 仅命中 [SecurityGuards.swift](WeaveKernel/Security/SecurityGuards.swift#L63) 脱敏正则。
 
 ---
 

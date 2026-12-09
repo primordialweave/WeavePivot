@@ -375,6 +375,29 @@ extension ApplicationController {
         return LiveAppleEventsMediaProvider.passiveOverallPermissionState()
     }
 
+    /// Off-MainActor passive TCC permission snapshot for Settings UI so visiting or activating
+    /// the Privacy tab never stalls the main thread on `tccd` / AppleEvents IPC.
+    func probePassivePermissionsAsync() async -> (
+        screenRecording: Bool,
+        calendar: PermissionState,
+        automation: PermissionState
+    ) {
+        guard !automated else {
+            return (false, .notDetermined, .notDetermined)
+        }
+        return await Task.detached(priority: .utility) {
+            let screenRecording = CGPreflightScreenCaptureAccess()
+            let calendar: PermissionState = switch EKEventStore.authorizationStatus(for: .event) {
+            case .fullAccess: .granted
+            case .notDetermined: .notDetermined
+            case .denied, .restricted, .writeOnly: .denied
+            @unknown default: .notDetermined
+            }
+            let automation = LiveAppleEventsMediaProvider.passiveOverallPermissionState()
+            return (screenRecording, calendar, automation)
+        }.value
+    }
+
     /// Explicit user-triggered local Calendar authorization request (zero unsolicited prompts).
     func requestCalendarPermission() async -> Bool {
         guard !automated else { return false }
@@ -418,26 +441,83 @@ extension ApplicationController {
     }
 
 
-    func updateClipboardSettings(_ next: UserSettings) {
-        let updated = WeaveBoundaryDiagnostics.run(domain: .settings, operation: "settings.updateClipboardSettings") {
-            try settingsStore.update { prefs in
+    func updateClipboardSettings(
+        _ next: UserSettings,
+        appearanceTransitionOriginInScreen: CGPoint? = nil
+    ) {
+        let old = currentUserSettings
+        var oldShellNormalized = old
+        oldShellNormalized.appearance = next.appearance
+        oldShellNormalized.island = next.island
+        oldShellNormalized.general = next.general
+        let isShellOnlyChange = (oldShellNormalized == next)
+
+        let effective: UserSettings
+        if isShellOnlyChange {
+            // Fast path: zero main-thread APFS `fsync` (~35 ms) on theme/backdrop/motion switches.
+            // Durability is guaranteed via coalesced background serial queue + termination flush.
+            let updated = settingsStore.updateAsyncPersist { prefs in
                 prefs.userSettings = next
             }
+            effective = updated.userSettings
+        } else {
+            let updated = WeaveBoundaryDiagnostics.run(domain: .settings, operation: "settings.updateClipboardSettings") {
+                try settingsStore.update { prefs in
+                    prefs.userSettings = next
+                }
+            }
+            effective = updated?.userSettings ?? next
         }
-        let effective = updated?.userSettings ?? next
-        if currentUserSettings.clipboardPersistenceEnabled != effective.clipboardPersistenceEnabled {
+        if old.clipboardPersistenceEnabled != effective.clipboardPersistenceEnabled {
             assetWindows.closeAll(scope: .clipboardHistory)
         }
+        let oldAppearance = old.appearance
+        let newAppearance = effective.appearance
+        let systemScheme: ColorScheme = systemIsDark ? .dark : .light
+        let oldScheme = oldAppearance.themeMode.resolvedColorScheme(systemScheme: systemScheme)
+        let newScheme = newAppearance.themeMode.resolvedColorScheme(systemScheme: systemScheme)
+        let themeTransitionToken: JadeWindowThemeTransitionCoordinator.TransitionToken? =
+            (oldScheme != newScheme || oldAppearance.backdropStyle != newAppearance.backdropStyle)
+                ? prepareAppearanceSnapshotTransition(
+                    explicitScreenOrigin: appearanceTransitionOriginInScreen,
+                    targetAppearance: newAppearance,
+                    previousIsDark: oldScheme == .dark,
+                    previousBackdrop: oldAppearance.backdropStyle
+                )
+                : nil
+
         currentUserSettings = effective
+
+        var oldNormalized = old
+        oldNormalized.appearance = effective.appearance
+        oldNormalized.island = effective.island
+        oldNormalized.general = effective.general
+        let nonShellSettingsChanged = (oldNormalized != effective)
+        let appearanceChanged = (oldAppearance != newAppearance)
+        let islandChanged = (old.island != effective.island)
+        let generalChanged = (old.general != effective.general)
+
+        if appearanceChanged {
+            syncAppearanceRuntime(deferDockIcon: themeTransitionToken != nil)
+        }
+        themeTransitionCoordinator.commitTransition(themeTransitionToken)
+
+        if islandChanged || nonShellSettingsChanged {
+            islandHost.applyGoldRimSettings(effective)
+        }
+        if generalChanged {
+            syncGeneralRuntime()
+        }
+        guard nonShellSettingsChanged else {
+            return
+        }
+
         deskStore.copyExternalFilesOnImport = effective.deskCopyExternalFilesOnImport
         deskStore.setAutoRuleSuggestionsEnabled(effective.deskAutoRuleSuggestionsEnabled)
         captureCoordinator.autoHangToWeft = effective.captureAutoHangToWeft
         captureCoordinator.sensitiveRegexPatterns = effective.customSensitiveRegexPatterns
-        islandHost.applyGoldRimSettings(effective)
         weftHost.applySettings(effective)
         quickMenuHost.setPinboards(effective.clipboardPinboards)
-        syncAppearanceRuntime()
-        syncGeneralRuntime()
         syncCaptureOutputOptions()
         syncScreenshotWatcher(enabled: effective.watchSystemScreenshotsEnabled)
         var clipboardEffective = effective
@@ -478,22 +558,88 @@ extension ApplicationController {
         }
     }
 
-    func updateAppearance(_ transform: (inout AppearancePreferences) -> Void) {
+    func updateAppearance(
+        transitionOriginInScreen: CGPoint? = nil,
+        _ transform: (inout AppearancePreferences) -> Void
+    ) {
         var next = currentUserSettings
         let previousDetached = next.appearance.detachedCapsulePosition
         transform(&next.appearance)
         if next.appearance.detachedCapsulePosition != previousDetached {
             next.island.detachedPosition = next.appearance.detachedCapsulePosition
         }
-        updateClipboardSettings(next)
+        updateClipboardSettings(next, appearanceTransitionOriginInScreen: transitionOriginInScreen)
+    }
+
+    private func prepareAppearanceSnapshotTransition(
+        explicitScreenOrigin: CGPoint?,
+        targetAppearance: AppearancePreferences,
+        previousIsDark: Bool,
+        previousBackdrop: WindowBackdropStyle
+    ) -> JadeWindowThemeTransitionCoordinator.TransitionToken? {
+        guard !suppressesMotion, !clipboardStore.mistEnabled else { return nil }
+        let visibleShellWindows: [NSWindow] = [windows.hub, windows.settings]
+            .compactMap { $0 }
+            .filter { $0.isVisible && !$0.isMiniaturized }
+        guard !visibleShellWindows.isEmpty else { return nil }
+
+        let screenOrigin = resolveInteractiveTransitionOrigin(explicit: explicitScreenOrigin)
+        let primary = resolvePrimaryThemeTransitionWindow(
+            among: visibleShellWindows,
+            screenOrigin: screenOrigin
+        )
+        let reduceMotion = suppressesMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        return themeTransitionCoordinator.prepareTransition(
+            windows: visibleShellWindows,
+            primaryWindow: primary,
+            screenOrigin: screenOrigin,
+            accentMaterial: accentMaterial,
+            rhythm: targetAppearance.motionRhythm,
+            reduceMotion: reduceMotion,
+            previousIsDark: previousIsDark,
+            previousBackdrop: previousBackdrop
+        )
+    }
+
+    private func resolveInteractiveTransitionOrigin(explicit: CGPoint?) -> CGPoint? {
+        if let explicit { return explicit }
+        if let event = NSApp?.currentEvent {
+            switch event.type {
+            case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
+                return NSEvent.mouseLocation
+            default:
+                return nil
+            }
+        }
+        return nil
+    }
+
+    private func resolvePrimaryThemeTransitionWindow(
+        among candidates: [NSWindow],
+        screenOrigin: CGPoint?
+    ) -> NSWindow? {
+        if let key = NSApp?.keyWindow, candidates.contains(where: { $0 === key }) {
+            return key
+        }
+        let ordered = NSApp?.orderedWindows ?? []
+        let sortedCandidates = candidates.sorted { lhs, rhs in
+            let li = ordered.firstIndex(where: { $0 === lhs }) ?? Int.max
+            let ri = ordered.firstIndex(where: { $0 === rhs }) ?? Int.max
+            return li < ri
+        }
+        if let screenOrigin {
+            let margin = JadeThemeTransitionGeometry.maxAnchoredMargin
+            if let hit = sortedCandidates.first(where: { $0.frame.insetBy(dx: -margin, dy: -margin).contains(screenOrigin) }) {
+                return hit
+            }
+        }
+        return sortedCandidates.first
     }
 
     func updateIslandPreferences(_ transform: (inout IslandPreferences) -> Void) {
         if settingsStore.current.islandPreferencesBeforeProfileOverride != nil {
-            WeaveBoundaryDiagnostics.run(domain: .settings, operation: "settings.clearIslandProfileOverride") {
-                try settingsStore.update { prefs in
-                    prefs.islandPreferencesBeforeProfileOverride = nil
-                }
+            _ = settingsStore.updateAsyncPersist { prefs in
+                prefs.islandPreferencesBeforeProfileOverride = nil
             }
         }
         var next = currentUserSettings
@@ -602,7 +748,7 @@ extension ApplicationController {
             var synced = currentUserSettings
             synced.general.launchAtLoginEnabled = effectiveEnabled
             WeaveBoundaryDiagnostics.run(domain: .settings, operation: "general.syncLaunchAtLoginState") {
-                try settingsStore.update { prefs in
+                _ = settingsStore.updateAsyncPersist { prefs in
                     prefs.userSettings.general.launchAtLoginEnabled = effectiveEnabled
                 }
             }
@@ -812,15 +958,27 @@ extension ApplicationController {
         playFeedbackSoundIfEnabled("Tink")
     }
 
-    func syncAppearanceRuntime() {
+    func syncAppearanceRuntime(deferDockIcon: Bool = false) {
         let prefs = currentUserSettings.appearance
         let scheme = prefs.themeMode.resolvedColorScheme(systemScheme: systemIsDark ? .dark : .light)
+        let isDark = (scheme == .dark)
         JadeAppearanceRuntime.shared.sync(preferences: prefs, systemIsDark: systemIsDark)
         if !automated {
-            NSApp?.appearance = prefs.themeMode.nsAppearance
-            if let icon = JadeAppIconRenderer.image(for: prefs.appIconStyle, isDark: scheme == .dark) {
-                NSApp?.applicationIconImage = icon
+            let targetNSAppearance = prefs.themeMode.nsAppearance
+            if NSApp?.appearance?.name != targetNSAppearance?.name {
+                NSApp?.appearance = targetNSAppearance
             }
+            if deferDockIcon {
+                JadeAppIconRenderer.scheduleApplicationIconUpdateIfChanged(
+                    style: prefs.appIconStyle,
+                    isDark: isDark
+                )
+            } else {
+                JadeAppIconRenderer.applyApplicationIconIfChanged(style: prefs.appIconStyle, isDark: isDark)
+            }
+            // Pre-decode the opposite theme's backdrop off the main thread so the first Light <-> Dark
+            // switch incurs zero synchronous HEIC decode latency.
+            JadeWallpaper.prewarmBackdrop(style: prefs.backdropStyle, isDark: !isDark)
         }
         islandHost.applyAppearanceSettings(prefs)
         weftHost.setAppearance(prefs, colorScheme: scheme)
@@ -843,8 +1001,19 @@ extension ApplicationController {
                 guard let self else { return }
                 let nextDark = Self.detectSystemDarkMode()
                 if self.systemIsDark != nextDark {
+                    let prevDark = self.systemIsDark
+                    let token: JadeWindowThemeTransitionCoordinator.TransitionToken? =
+                        self.currentUserSettings.appearance.themeMode == .system
+                            ? self.prepareAppearanceSnapshotTransition(
+                                explicitScreenOrigin: nil,
+                                targetAppearance: self.currentUserSettings.appearance,
+                                previousIsDark: prevDark,
+                                previousBackdrop: self.currentUserSettings.appearance.backdropStyle
+                            )
+                            : nil
                     self.systemIsDark = nextDark
                     self.syncAppearanceRuntime()
+                    self.themeTransitionCoordinator.commitTransition(token)
                 }
             }
         }

@@ -451,19 +451,28 @@ public struct FlowHubView: View {
         if let jsonType = UTType(filenameExtension: "weaveflow") ?? UTType(filenameExtension: "json") {
             panel.allowedContentTypes = [jsonType, .json]
         }
-        guard panel.runModal() == .OK, let url = panel.url,
-              let data = try? Data(contentsOf: url) else {
+        guard panel.runModal() == .OK, let url = panel.url else {
             return
         }
-        do {
-            let result = try orchestrator.importWorkflow(from: data, activePluginIDs: activePluginIDs)
-            if result.missingPluginIDs.isEmpty {
-                onShowToast?(localize("flow.import.succeeded"), false)
-            } else {
-                onShowToast?(localize("flow.import.missingPlugins"), true)
+        let activeIDs = activePluginIDs
+        Task { @MainActor in
+            let data = await Task.detached(priority: .userInitiated) {
+                try? Data(contentsOf: url)
+            }.value
+            guard let data else {
+                onShowToast?(localize("flow.import.failed"), true)
+                return
             }
-        } catch {
-            onShowToast?(localize("flow.import.failed"), true)
+            do {
+                let result = try orchestrator.importWorkflow(from: data, activePluginIDs: activeIDs)
+                if result.missingPluginIDs.isEmpty {
+                    onShowToast?(localize("flow.import.succeeded"), false)
+                } else {
+                    onShowToast?(localize("flow.import.missingPlugins"), true)
+                }
+            } catch {
+                onShowToast?(localize("flow.import.failed"), true)
+            }
         }
     }
 
@@ -472,11 +481,11 @@ public struct FlowHubView: View {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(workflowDisplayName(workflow)).weaveflow"
         if panel.runModal() == .OK, let url = panel.url {
-            do {
-                try data.write(to: url, options: .atomic)
-                onShowToast?(localize("flow.export.succeeded"), false)
-            } catch {
-                onShowToast?(localize("flow.export.failed"), true)
+            Task { @MainActor in
+                let succeeded = await Task.detached(priority: .userInitiated) {
+                    (try? data.write(to: url, options: .atomic)) != nil
+                }.value
+                onShowToast?(localize(succeeded ? "flow.export.succeeded" : "flow.export.failed"), !succeeded)
             }
         }
     }
@@ -485,11 +494,11 @@ public struct FlowHubView: View {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = suggestedName
         if panel.runModal() == .OK, let url = panel.url {
-            do {
-                try data.write(to: url, options: .atomic)
-                onShowToast?(localize("flow.export.succeeded"), false)
-            } catch {
-                onShowToast?(localize("flow.export.failed"), true)
+            Task { @MainActor in
+                let succeeded = await Task.detached(priority: .userInitiated) {
+                    (try? data.write(to: url, options: .atomic)) != nil
+                }.value
+                onShowToast?(localize(succeeded ? "flow.export.succeeded" : "flow.export.failed"), !succeeded)
             }
         }
     }

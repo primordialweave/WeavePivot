@@ -53,6 +53,114 @@ struct JadeCalloutArrow: Sendable, Equatable {
         self.edge = edge
         self.offset = offset
     }
+
+    /// Compares two arrows treating `offset == nil` as centered (`span * 0.5`) so presenters skip
+    /// redundant full SwiftUI `rootView` rebuilds when a resolved arrow lands on center.
+    func isVisuallyEquivalent(to other: JadeCalloutArrow, alongSpan span: CGFloat, tolerance: CGFloat = 0.5) -> Bool {
+        guard edge == other.edge else { return false }
+        let lhsOffset = offset ?? (span * 0.5)
+        let rhsOffset = other.offset ?? (span * 0.5)
+        return abs(lhsOffset - rhsOffset) <= tolerance
+    }
+}
+
+/// Asymmetric transparent shadow padding around a sculpted callout inside its borderless `NSPanel`.
+///
+/// Drop shadows project downward (`+y` in SwiftUI / `-y` in AppKit) while the protruding beak already
+/// provides `arrowHeight` (9–10 pt) of clearance from the rounded body. Keeping the beak-facing margin
+/// at `2 pt` (strictly `< tipGap = 2.5 pt`) guarantees the floating panel NEVER overlaps the anchor button
+/// or neighboring toolbar controls while preserving unclipped downward shadows.
+struct JadeCalloutShadowPadding: Sendable, Equatable {
+    let top: CGFloat
+    let bottom: CGFloat
+    let leading: CGFloat
+    let trailing: CGFloat
+
+    var edgeInsets: EdgeInsets {
+        EdgeInsets(top: top, leading: leading, bottom: bottom, trailing: trailing)
+    }
+
+    var horizontalTotal: CGFloat { leading + trailing }
+    var verticalTotal: CGFloat { top + bottom }
+
+    /// Converts callout screen-space origin & total size (body + beak) into AppKit panel frame.
+    func panelFrame(forCalloutOrigin origin: CGPoint, totalSize: CGSize) -> CGRect {
+        CGRect(
+            x: origin.x - leading,
+            y: origin.y - bottom,
+            width: totalSize.width + horizontalTotal,
+            height: totalSize.height + verticalTotal
+        )
+    }
+
+    /// Visible callout rect in the panel's AppKit local coordinates (origin bottom-left).
+    func calloutLocalRect(forPanelSize panelSize: CGSize) -> CGRect {
+        CGRect(
+            x: leading,
+            y: bottom,
+            width: max(0, panelSize.width - horizontalTotal),
+            height: max(0, panelSize.height - verticalTotal)
+        )
+    }
+
+    /// Visible callout rect in screen coordinates from the padded AppKit `panelFrame`.
+    func calloutScreenRect(fromPanelFrame panelFrame: CGRect) -> CGRect {
+        CGRect(
+            x: panelFrame.minX + leading,
+            y: panelFrame.minY + bottom,
+            width: max(0, panelFrame.width - horizontalTotal),
+            height: max(0, panelFrame.height - verticalTotal)
+        )
+    }
+
+    static func forElevation(_ elevation: JadeCalloutElevation, arrowEdge: JadeCalloutArrowEdge?) -> Self {
+        let baseSide: CGFloat
+        let baseTop: CGFloat
+        let baseBottom: CGFloat
+        let beakSide: CGFloat
+        switch elevation {
+        case .popover:
+            baseSide = 18
+            baseTop = 14
+            baseBottom = 26
+            beakSide = 2
+        case .menu:
+            baseSide = 16
+            baseTop = 12
+            baseBottom = 24
+            beakSide = 2
+        case .tooltip:
+            baseSide = 12
+            baseTop = 8
+            baseBottom = 16
+            beakSide = 2
+        }
+        switch arrowEdge {
+        case .top:
+            return Self(top: beakSide, bottom: baseBottom, leading: baseSide, trailing: baseSide)
+        case .bottom:
+            return Self(top: baseTop, bottom: beakSide, leading: baseSide, trailing: baseSide)
+        case .leading:
+            return Self(top: baseTop, bottom: baseBottom, leading: beakSide, trailing: baseSide)
+        case .trailing:
+            return Self(top: baseTop, bottom: baseBottom, leading: baseSide, trailing: beakSide)
+        case nil:
+            return Self(top: baseTop, bottom: baseBottom, leading: baseSide, trailing: baseSide)
+        }
+    }
+}
+
+/// Borderless callout hosting view that restricts AppKit hit-testing to the visible callout bounds
+/// so clicks in transparent shadow margins never swallow hits intended for underlying toolbar controls.
+final class JadeCalloutHostingView<Content: View>: NSHostingView<Content> {
+    var interactiveRect: CGRect = .zero
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard interactiveRect.isEmpty || interactiveRect.contains(point) else { return nil }
+        return super.hitTest(point)
+    }
 }
 
 /// Proportions for the sculpted 45-degree tangent-arc organic callout beak.

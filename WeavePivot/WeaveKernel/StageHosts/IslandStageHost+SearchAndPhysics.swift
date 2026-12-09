@@ -134,7 +134,8 @@ extension IslandStageHost {
                 deltaX: sample.deltaX,
                 deltaY: sample.deltaY,
                 isDirectionInverted: sample.isDirectionInverted,
-                isInsideVerticalScrollable: false
+                isInsideVerticalScrollable: false,
+                timestamp: sample.timestamp
             )
             : sample
 
@@ -158,17 +159,19 @@ extension IslandStageHost {
             return true
         case .commitOpen(let expanded):
             isVerticalGestureActive = false
+            pendingReleaseVelocityPtPerSec = verticalPullRecognizer.lastReleaseVelocity
             performHaptic(.alignment)
             dispatch(.verticalPullCommitted(expanded: expanded))
             return true
         case .commitDismiss:
             isVerticalGestureActive = false
+            pendingReleaseVelocityPtPerSec = verticalPullRecognizer.lastReleaseVelocity
             performHaptic(.alignment)
             dispatch(.verticalPushDismissed)
             return true
         case .cancel:
             isVerticalGestureActive = false
-            cancelVerticalGestureStretch()
+            cancelVerticalGestureStretch(releaseVelocityPtPerSec: verticalPullRecognizer.lastReleaseVelocity)
             updatePanelMousePassthrough(pointer: latestPointerLocation)
             return true
         }
@@ -222,11 +225,42 @@ extension IslandStageHost {
         }
     }
 
-    func cancelVerticalGestureStretch() {
+    func cancelVerticalGestureStretch(releaseVelocityPtPerSec: CGFloat = 0) {
         guard motion.pullDeltaY != 0 || motion.pullWidthDelta != 0 else { return }
-        withAnimation(IslandMotion.collapse(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm)) {
+        let normalized = MotionVelocityTracker.normalizedSpringVelocity(
+            velocityPtPerSec: releaseVelocityPtPerSec,
+            remainingDistancePt: -motion.pullDeltaY
+        )
+        withAnimation(
+            IslandMotion.collapse(
+                reduceMotion: reduceMotion,
+                rhythm: appearance.motionRhythm,
+                style: islandPreferences.motionStyle,
+                initialVelocityNormalized: normalized
+            )
+        ) {
             motion.pullDeltaY = 0
             motion.pullWidthDelta = 0
+        }
+    }
+
+    func handleSwipeScrub(offsetX: CGFloat) {
+        guard !reduceMotion else { return }
+        withAnimation(IslandMotion.interactiveFollow(reduceMotion: reduceMotion)) {
+            motion.swipeScrubOffset = offsetX
+        }
+    }
+
+    func cancelSwipeScrub() {
+        guard motion.swipeScrubOffset != 0 else { return }
+        withAnimation(
+            IslandMotion.compartmentSwitch(
+                reduceMotion: reduceMotion,
+                rhythm: appearance.motionRhythm,
+                style: islandPreferences.motionStyle
+            )
+        ) {
+            motion.swipeScrubOffset = 0
         }
     }
 
@@ -261,8 +295,14 @@ extension IslandStageHost {
             guard let self else { return false }
             return self.context.state == .expanded && self.queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
-        panelCallbacks.onSwipeCompartment = { [weak self] delta in
-            self?.stepCompartment(delta: delta)
+        panelCallbacks.onSwipeScrub = { [weak self] offsetX in
+            self?.handleSwipeScrub(offsetX: offsetX)
+        }
+        panelCallbacks.onSwipeScrubCancelled = { [weak self] in
+            self?.cancelSwipeScrub()
+        }
+        panelCallbacks.onSwipeCompartment = { [weak self] delta, releaseVelocity in
+            self?.stepCompartment(delta: delta, releaseVelocity: releaseVelocity)
         }
         panelCallbacks.onVerticalScrollSample = { [weak self] sample in
             self?.handleVerticalScrollSample(sample) == true

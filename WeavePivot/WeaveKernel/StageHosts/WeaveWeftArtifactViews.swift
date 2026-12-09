@@ -66,11 +66,13 @@ struct WeftArtifactBodyView: View {
                 sealedArchiveCasketCard(extensionLabel: extensionLabel, activeSpec: activeSpec)
             }
         }
+        // Single static shadow (constant radius & offset) so 120Hz hover and scrolling never
+        // re-rasterize dynamic blur radii or allocate duplicate offscreen shadow layers across cards.
         .shadow(
-            color: Color.black.opacity(isDark ? (isHovering ? 0.56 : 0.44) : (isHovering ? 0.22 : 0.14)),
-            radius: isHovering ? 12 : 8.5,
+            color: Color.black.opacity(isDark ? 0.48 : 0.16),
+            radius: 9.5,
             x: 0,
-            y: isHovering ? 6 : 4
+            y: 4.5
         )
     }
 

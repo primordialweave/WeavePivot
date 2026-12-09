@@ -1,6 +1,7 @@
 import CoreGraphics
 import CryptoKit
 import Foundation
+import ImageIO
 import Observation
 import WeavePluginKit
 import WeaveKernelCore
@@ -484,20 +485,46 @@ public final class ArchiveConvertStore {
         )
     }
 
-    public func loadImageEntries(from urls: [URL]) -> [ToolboxImageEntry] {
+    nonisolated private static func readImagePixelDimensions(from data: Data) -> (width: Int, height: Int)? {
+        if let source = CGImageSourceCreateWithData(data as CFData, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+           let height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+           width > 0, height > 0 {
+            return (width, height)
+        }
+        if let cg = ToolboxImageStudioService.decodeCGImage(from: data) {
+            return (cg.width, cg.height)
+        }
+        return nil
+    }
+
+    nonisolated private static func buildImageEntries(from urls: [URL]) -> [ToolboxImageEntry] {
         urls.compactMap { rawURL -> ToolboxImageEntry? in
             guard case .success(let safeURL) = PathSafetyGuard.validateIncomingFileURL(rawURL),
                   let data = try? Data(contentsOf: safeURL),
-                  let cg = ToolboxImageStudioService.decodeCGImage(from: data) else {
+                  let dims = readImagePixelDimensions(from: data) else {
                 return nil
             }
             return ToolboxImageEntry(
                 name: safeURL.lastPathComponent,
                 data: data,
-                pixelWidth: cg.width,
-                pixelHeight: cg.height
+                pixelWidth: dims.width,
+                pixelHeight: dims.height
             )
         }
+    }
+
+    public func loadImageEntries(from urls: [URL]) -> [ToolboxImageEntry] {
+        Self.buildImageEntries(from: urls)
+    }
+
+    /// Off-MainActor image entry loader reading file bytes and header dimensions without stalling UI frames.
+    public func loadImageEntriesAsync(from urls: [URL]) async -> [ToolboxImageEntry] {
+        guard !urls.isEmpty else { return [] }
+        return await Task.detached(priority: .userInitiated) {
+            Self.buildImageEntries(from: urls)
+        }.value
     }
 
     @discardableResult

@@ -126,9 +126,27 @@ final class ShellWindow: NSWindow {
             defer: false
         )
         isReleasedWhenClosed = false
+        isOpaque = false
+        backgroundColor = .clear
     }
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { performClose(nil) } else { super.keyDown(with: event) }
+    }
+
+    /// Bypasses AppKit's synchronous 100 ms red-button highlight spin-loop inside `NSWindow.performClose:`
+    /// so `⌘W`, `Esc`, and programmatic closes dispatch `windowShouldClose` -> GPU portal close immediately.
+    override func performClose(_ sender: Any?) {
+        guard attachedSheet == nil else {
+            super.performClose(sender)
+            return
+        }
+        guard styleMask.contains(.closable) else {
+            NSSound.beep()
+            return
+        }
+        if delegate?.windowShouldClose?(self) ?? true {
+            close()
+        }
     }
 
     nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
@@ -228,12 +246,16 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    func showHub(activate: Bool) {
+    func showHub(activate: Bool, source: WindowLaunchSource? = nil) {
         guard let controller else { return }
         let general = controller.currentUserSettings.general
         let targetFrame = hubFrame(for: general.hubTargetScreen)
+        let wasIdleVisible = hub.map {
+            $0.isVisible && !controller.windowPortalCoordinator.isFlightActive(for: $0)
+        } ?? false
         if hub == nil {
             let window = ShellWindow(kind: .hub, frame: targetFrame)
+            window.animationBehavior = .none
             window.minSize = NSSize(
                 width: min(JadeLayout.windowMinWidth, targetFrame.width),
                 height: min(JadeLayout.windowMinHeight, targetFrame.height)
@@ -245,16 +267,17 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
             if let contentViewControllerFactory {
                 window.contentViewController = contentViewControllerFactory(.hub)
             } else {
-                let hosting = NSHostingController(rootView: ShellHubView(controller: controller))
-                hosting.sizingOptions = []
-                window.contentViewController = hosting
+                window.contentViewController = JadePortalHostingContainerController(
+                    rootView: ShellHubView(controller: controller)
+                )
             }
             window.setFrame(targetFrame, display: false)
             window.initialFirstResponder = nil
             window.delegate = self
             window.ignoresMouseEvents = controller.automated
             hub = window
-        } else if let existing = hub, !existing.isVisible {
+        } else if let existing = hub, !existing.isVisible,
+                  !controller.windowPortalCoordinator.isFlightActive(for: existing) {
             let preservedSize = CGSize(
                 width: min(existing.frame.size.width, targetFrame.size.width),
                 height: min(existing.frame.size.height, targetFrame.size.height)
@@ -272,26 +295,49 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         applyGeneralWindowPreferences(general)
         restoreHubFromDragYieldIfNeeded()
         relabel()
-        show(hub, activate: activate)
+        if let hubWindow = hub {
+            if wasIdleVisible {
+                show(hubWindow, activate: activate)
+            } else {
+                let launchSource = source ?? controller.makeIslandLaunchSource()
+                let reduceMotion = controller.suppressesMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                controller.windowPortalCoordinator.present(
+                    window: hubWindow,
+                    source: launchSource,
+                    activate: activate,
+                    rhythm: controller.currentUserSettings.appearance.motionRhythm,
+                    reduceMotion: reduceMotion
+                ) { [weak self, weak hubWindow] in
+                    guard let self, hubWindow != nil else { return }
+                    if let currentGeneral = self.controller?.currentUserSettings.general {
+                        self.syncWindowMonitors(general: currentGeneral)
+                    }
+                }
+            }
+        }
         syncWindowMonitors(general: general)
         if activate {
             hub?.makeFirstResponder(nil)
         }
     }
 
-    func showSettings(activate: Bool) {
+    func showSettings(activate: Bool, source: WindowLaunchSource? = nil) {
         guard let controller else { return }
+        let wasIdleVisible = settings.map {
+            $0.isVisible && !controller.windowPortalCoordinator.isFlightActive(for: $0)
+        } ?? false
         if settings == nil {
             let settingsFrame = frame(width: 1120, height: 700, on: targetVisibleArea(for: controller.currentUserSettings.general.hubTargetScreen))
             let window = ShellWindow(kind: .settings, frame: settingsFrame)
+            window.animationBehavior = .none
             window.contentMinSize = NSSize(width: min(820, settingsFrame.width), height: min(540, settingsFrame.height))
             window.applyJadeTitlebar()
             if let contentViewControllerFactory {
                 window.contentViewController = contentViewControllerFactory(.settings)
             } else {
-                let hosting = NSHostingController(rootView: ShellSettingsView(controller: controller, standaloneWindow: true))
-                hosting.sizingOptions = []
-                window.contentViewController = hosting
+                window.contentViewController = JadePortalHostingContainerController(
+                    rootView: ShellSettingsView(controller: controller, standaloneWindow: true)
+                )
             }
             window.setFrame(settingsFrame, display: false)
             window.delegate = self
@@ -299,7 +345,21 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
             settings = window
         }
         relabel()
-        show(settings, activate: activate)
+        if let settingsWindow = settings {
+            if wasIdleVisible {
+                show(settingsWindow, activate: activate)
+            } else {
+                let launchSource = source ?? controller.makeHubSettingsLaunchSource()
+                let reduceMotion = controller.suppressesMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                controller.windowPortalCoordinator.present(
+                    window: settingsWindow,
+                    source: launchSource,
+                    activate: activate,
+                    rhythm: controller.currentUserSettings.appearance.motionRhythm,
+                    reduceMotion: reduceMotion
+                )
+            }
+        }
     }
 
     func applyGeneralWindowPreferences(_ general: GeneralPreferences) {
@@ -417,7 +477,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
             }
             if globalDragMonitor == nil {
                 globalDragMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
-                    MainActor.assumeIsolated {
+                    Task { @MainActor [weak self] in
                         self?.handleDragMonitorEvent(event)
                     }
                 }
@@ -506,24 +566,69 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         hub?.setAccessibilityLabel(controller.text("app.name"))
         settings?.setAccessibilityLabel(controller.text("settings.title"))
     }
-    func closeHub() {
+    func closeHub(immediate: Bool = false) {
         restoreHubFromDragYieldIfNeeded()
-        hub?.close()
+        if let hub {
+            if immediate || (controller?.automated ?? true) {
+                controller?.windowPortalCoordinator.cancelImmediate(for: hub, approveFinalClose: true)
+                hub.close()
+            } else if hub.isVisible || (controller?.windowPortalCoordinator.isFlightActive(for: hub) ?? false) {
+                hub.performClose(nil)
+            } else {
+                hub.close()
+            }
+        }
         if let general = controller?.currentUserSettings.general {
             syncWindowMonitors(general: general)
         }
     }
-    func closeSettings() { settings?.close() }
+
+    func closeSettings(immediate: Bool = false) {
+        guard let settings else { return }
+        if immediate || (controller?.automated ?? true) {
+            controller?.windowPortalCoordinator.cancelImmediate(for: settings, approveFinalClose: true)
+            settings.close()
+        } else if settings.isVisible || (controller?.windowPortalCoordinator.isFlightActive(for: settings) ?? false) {
+            settings.performClose(nil)
+        } else {
+            settings.close()
+        }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard let controller, let shellWindow = sender as? ShellWindow else { return true }
+        let reduceMotion = controller.suppressesMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        return controller.windowPortalCoordinator.interceptClose(
+            window: shellWindow,
+            rhythm: controller.currentUserSettings.appearance.motionRhythm,
+            reduceMotion: reduceMotion
+        ) { [weak shellWindow] in
+            shellWindow?.close()
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? ShellWindow else { return }
+        controller?.windowPortalCoordinator.cancelImmediate(for: window)
+        window.alphaValue = 1.0
+        window.ignoresMouseEvents = controller?.automated ?? false
         controller?.apply(window.kind == .hub ? .hubDidClose : .settingsDidClose)
         if window.kind == .hub, let general = controller?.currentUserSettings.general {
             syncWindowMonitors(general: general)
         }
     }
+
     func shutDown() {
         tearDownFocusAndDragMonitors()
-        hub?.close(); settings?.close()
+        controller?.windowPortalCoordinator.cancelAllImmediately()
+        if let hub {
+            controller?.windowPortalCoordinator.cancelImmediate(for: hub, approveFinalClose: true)
+            hub.close()
+        }
+        if let settings {
+            controller?.windowPortalCoordinator.cancelImmediate(for: settings, approveFinalClose: true)
+            settings.close()
+        }
         hub?.contentViewController = nil; settings?.contentViewController = nil
         hub?.contentView = nil; settings?.contentView = nil
         hub = nil; settings = nil

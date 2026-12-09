@@ -142,18 +142,18 @@ flowchart TB
 
 ---
 
-## 7. 标准动效系统（Motion System · ADR-012 冻结）
+## 7. 标准动效系统（Motion System · ADR-012 / MOTION_STANDARD V2.0）
 
-> **强制编码细则**：`JadeMotion` 真实代码令牌（`hover / interactive / page / enter / selection`）、CoreAnimation GPU 零定时器分工、渲染五大禁区（如严禁 `Canvas(rendersAsynchronously: true)` 与空闲 `TimelineView`）及自动机检门禁（`MOT-01..05`）详见正式标准 [MOTION_STANDARD.md](MOTION_STANDARD.md)。
+> **强制编码细则**：`JadeMotion` 感知弹簧令牌（`hover / interactive / selection / page / enter / sheet / exit / spatial / weftReveal / weftDismiss`）、A2 浮窗承载（`JadeFloatingSurfaceCarrier`）、金纬自休眠 `CADisplayLink` 钟摆与全仓自动化机检门禁（`MOT-01..07`）详见正式标准 [MOTION_STANDARD.md](MOTION_STANDARD.md)。
 
-所有界面过渡均采用平台原生可打断弹簧或缓动曲线（Interruptible Spring / Ease），**严禁任何空闲无限循环动画（Idle Looping）**，**拖拽进行中严禁触发布局重排动画**。
+所有界面过渡均采用平台原生可打断感知弹簧（`Spring(duration:bounce:)` · 品格「灵动轻弹」），**严禁任何空闲无限循环动画（Idle Looping）**，**拖拽进行中严禁触发布局重排动画**。
 
-| 动效令牌（Token） | 基准时长 | 推荐曲线 | 减少动态效果（Reduce Motion）替代行为 |
+| 动效令牌（Token） | 基准时长 | 感知弹簧曲线（V2.0） | 减少动态效果（Reduce Motion）替代行为 |
 |---|---|---|---|
-| `motion.hoverWake` | **150 ms** | `easeOut` | 瞬时切换边框/微标可见性（0 ms） |
-| `motion.compactExpand` | **220 ms** | `spring(duration: 0.22, bounce: 0.15)` | `100 ms` 纯不透明度淡入，无尺寸弹跳 |
-| `motion.fullExpand` | **280 ms** | `spring(duration: 0.28, bounce: 0.12)` | `120 ms` 纯不透明度切换 |
-| `motion.collapse` | **180 ms** | `easeIn` | `80 ms` 线性淡出（2026-11-25 裁决锁定） |
+| `motion.hoverWake` | **150 ms** | `spring(duration: 0.15, bounce: 0.08)` | 瞬时切换边框/微标可见性（0 ms） |
+| `motion.compactExpand` | **240 ms** | `spring(duration: 0.24, bounce: 0.18)` | `100 ms` 纯不透明度淡入，无尺寸弹跳 |
+| `motion.fullExpand` | **300 ms** | `spring(duration: 0.30, bounce: 0.16)` | `120 ms` 纯不透明度切换 |
+| `motion.collapse` | **200 ms** | `spring(duration: 0.20, bounce: 0.0)`（临界阻尼） | `80 ms` 线性淡出 |
 | `motion.completionHold` | **600 ms** | 静态驻留后接 `collapse` | 保持相同可读驻留时长后直接淡出 |
 
 ---

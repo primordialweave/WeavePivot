@@ -59,6 +59,7 @@ public struct ToolboxHubView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeWarmTabActivity) private var warmTabActivity
     @Bindable var store: ArchiveConvertStore
     let searchQuery: String
     let bridge: ToolboxHostBridge
@@ -73,6 +74,7 @@ public struct ToolboxHubView: View {
     @State private var showingTasksPopover = false
     @State private var activePluginTool: PluginToolboxToolDescriptor?
     @State private var pluginToolSnapshot: JadeDeclarativeViewSnapshot?
+    @State private var cachedClipboardSuggestion: ToolboxClipboardSuggestion?
 
     public init(
         store: ArchiveConvertStore,
@@ -148,6 +150,31 @@ public struct ToolboxHubView: View {
         .task {
             store.observeTasks()
         }
+        .onJadeWarmTabActiveChange(initial: true) { active in
+            guard active else { return }
+            Task { @MainActor in
+                guard warmTabActivity.isActive else { return }
+                let next = bridge.clipboardSuggestion()
+                if next != cachedClipboardSuggestion {
+                    cachedClipboardSuggestion = next
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard warmTabActivity.isActive, store.activeTool == nil, activePluginTool == nil else { return }
+            let next = bridge.clipboardSuggestion()
+            if next != cachedClipboardSuggestion {
+                cachedClipboardSuggestion = next
+            }
+        }
+        .onChange(of: store.activeTool) { _, newTool in
+            if newTool == nil, warmTabActivity.isActive {
+                let next = bridge.clipboardSuggestion()
+                if next != cachedClipboardSuggestion {
+                    cachedClipboardSuggestion = next
+                }
+            }
+        }
         .onExitCommand {
             if activePluginTool != nil {
                 withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
@@ -165,13 +192,13 @@ public struct ToolboxHubView: View {
     // MARK: - Style B Overview Grid (`activeTool == nil`)
 
     private var overviewView: some View {
-        let suggestion = bridge.clipboardSuggestion()
+        let suggestion = cachedClipboardSuggestion
         return VStack(spacing: 0) {
             overviewTopBar
             JadeDivider(opacity: 0.22)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 18) {
                     if let suggestion, trimmedSearchQuery.isEmpty {
                         smartSuggestionStrip(suggestion)
                             .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -4))

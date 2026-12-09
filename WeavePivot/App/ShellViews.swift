@@ -35,9 +35,9 @@ enum ShellHubSidebarTab: String, CaseIterable, Hashable, Identifiable {
 struct ShellHubView: View {
     let controller: ApplicationController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Namespace private var sidebarSelectionNamespace
-    @State private var showingProfileMenu = false
-    @State private var showingThemeMenu = false
     @State private var searchFocusRequest = 0
     @State private var searchResignFocusRequest = 0
     @State private var flowSearchQuery = ""
@@ -46,6 +46,74 @@ struct ShellHubView: View {
     @State private var settingsSearchQuery = ""
     @State private var dynamicPluginSearchQuery = ""
     @State private var showingPluginSearchPopover = false
+    /// Non-observable direction carrier (`+1` downward, `-1` upward) read synchronously by
+    /// `JadeWarmTabDeck` without triggering extra `ShellHubView.body` invalidation passes.
+    @State private var navigationDirectionBox = ShellNavigationDirectionBox()
+
+    private enum ShellHubDeckKey: Hashable {
+        case builtIn(ShellHubSidebarTab)
+        case dynamicPlugin(String)
+    }
+
+    private struct ShellHubDeckInvalidationToken: Equatable {
+        let languageCode: String
+        let accent: JadeMaterial
+        let resolvedScheme: ColorScheme
+        let appearance: AppearancePreferences
+        let searchQuery: String
+        let disabledPluginIDs: Set<String>
+        let automated: Bool
+        let reduceMotion: Bool
+        let reduceTransparency: Bool
+        let highContrast: Bool
+    }
+
+    private var currentThemeSignature: String {
+        let appearanceState = controller.appearanceState
+        let scheme = appearanceState.resolvedColorScheme
+        return "\(scheme == .dark ? "d" : "l")|\(appearanceState.appearancePreferences.backdropStyle.rawValue)|\(appearanceState.language.rawValue)"
+    }
+
+    private var activeDeckKey: ShellHubDeckKey {
+        if let dynamicID = controller.appearanceState.selectedDynamicPluginTabID {
+            return .dynamicPlugin(dynamicID)
+        }
+        return .builtIn(activeTab)
+    }
+
+    private func searchQuery(for deckKey: ShellHubDeckKey) -> String {
+        switch deckKey {
+        case .builtIn(let tab): searchQuery(for: tab)
+        case .dynamicPlugin: dynamicPluginSearchQuery
+        }
+    }
+
+    private func sidebarOrderIndex(forBuiltIn tab: ShellHubSidebarTab) -> Int {
+        if let idx = primaryTabs.firstIndex(of: tab) {
+            return idx
+        }
+        return primaryTabs.count + controller.pluginState.activeDeclarativeHubTabs.count
+    }
+
+    private func sidebarOrderIndex(forDynamicPluginID pluginID: String) -> Int? {
+        guard let idx = controller.pluginState.activeDeclarativeHubTabs.firstIndex(where: { $0.pluginID == pluginID }) else {
+            return nil
+        }
+        return primaryTabs.count + idx
+    }
+
+    private var currentSidebarOrderIndex: Int {
+        if let dynamicID = controller.appearanceState.selectedDynamicPluginTabID,
+           let idx = sidebarOrderIndex(forDynamicPluginID: dynamicID) {
+            return idx
+        }
+        return sidebarOrderIndex(forBuiltIn: activeTab)
+    }
+
+    private func recordNavigationDirection(to targetIndex: Int) {
+        let dir = JadeSharedAxisSpec.direction(from: currentSidebarOrderIndex, to: targetIndex)
+        navigationDirectionBox.direction = dir
+    }
 
     private var primaryTabs: [ShellHubSidebarTab] {
         let pluginState = controller.pluginState
@@ -129,7 +197,7 @@ struct ShellHubView: View {
         let isCompactSidebar = appearance.sidebarStyle == .compactIcons
         let sidebarWidth = isCompactSidebar ? JadeLayout.compactSidebarWidth : JadeLayout.sidebarWidth
         let resolvedScheme = appearanceState.resolvedColorScheme
-        let disableMotion = reduceMotion || controller.automated
+        let disableMotion = reduceMotion || controller.suppressesMotion
 
         ZStack(alignment: .leading) {
             JadeWallpaper()
@@ -146,13 +214,22 @@ struct ShellHubView: View {
             .ignoresSafeArea()
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+            .animation(
+                JadeMotion.resolve(JadeMotion.page, reduceMotion: disableMotion, rhythm: appearance.motionRhythm),
+                value: isCompactSidebar
+            )
 
             HStack(spacing: 11) {
                 sidebar(compact: isCompactSidebar)
                     .frame(width: sidebarWidth)
                     .padding(.top, 42)
+                    .animation(
+                        JadeMotion.resolve(JadeMotion.page, reduceMotion: disableMotion, rhythm: appearance.motionRhythm),
+                        value: isCompactSidebar
+                    )
                 VStack(spacing: 8) {
                     workspaceTopBar(accent: accent, colorScheme: resolvedScheme)
+                        .zIndex(3)
                     if pluginState.isSafeModeActive {
                         JadeActionBanner(
                             tone: .warning,
@@ -165,38 +242,62 @@ struct ShellHubView: View {
                             message: appearanceState.text("storage.fallback.memoryOnlyNotice")
                         )
                     }
-                    ZStack {
-                        if let dynamicPluginID = appearanceState.selectedDynamicPluginTabID {
-                            DynamicPluginHubPane(
-                                controller: controller,
-                                pluginID: dynamicPluginID,
-                                searchQuery: dynamicPluginSearchQuery
-                            )
-                            .transition(disableMotion ? .identity : .opacity)
-                        } else {
-                            detailPane(for: activeTab)
-                                .transition(disableMotion ? .identity : .opacity)
+                    let deckKey = activeDeckKey
+                    let deckToken = ShellHubDeckInvalidationToken(
+                        languageCode: appearanceState.language.rawValue,
+                        accent: accent,
+                        resolvedScheme: resolvedScheme,
+                        appearance: appearance,
+                        searchQuery: searchQuery(for: deckKey),
+                        disabledPluginIDs: pluginState.disabledPluginIDs,
+                        automated: controller.automated,
+                        reduceMotion: disableMotion,
+                        reduceTransparency: reduceTransparency,
+                        highContrast: colorSchemeContrast == .increased
+                    )
+                    JadeWarmTabDeck(
+                        activeKey: deckKey,
+                        direction: navigationDirectionBox.direction,
+                        evictionSignature: currentThemeSignature,
+                        invalidationToken: deckToken,
+                        rhythm: appearance.motionRhythm,
+                        disableMotion: disableMotion
+                    ) { key in
+                        Group {
+                            switch key {
+                            case .builtIn(let tab):
+                                ShellWarmTabSlot(
+                                    tab: tab,
+                                    controller: controller,
+                                    languageCode: appearanceState.language.rawValue,
+                                    searchQuery: searchQuery(for: tab),
+                                    disabledPluginIDs: pluginState.disabledPluginIDs
+                                )
+                            case .dynamicPlugin(let dynamicPluginID):
+                                DynamicPluginHubPane(
+                                    controller: controller,
+                                    pluginID: dynamicPluginID,
+                                    searchQuery: dynamicPluginSearchQuery
+                                )
+                            }
                         }
+                        .foregroundStyle(JadePalette.ink)
+                        .tint(accent.resolvedSpec(for: resolvedScheme).body)
+                        .environment(\.jadeAccentMaterial, accent)
+                        .environment(\.jadeAppearance, appearance)
+                        .environment(\.jadeTypography, JadeTypographyScale(preferences: appearance))
+                        .environment(\.jadeLanguage, appearanceState.language)
+                        .environment(\.colorScheme, resolvedScheme)
+                        .fontDesign(appearance.fontStyle.swiftUIDesign)
+                        .disabled(controller.automated)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .animation(
-                        JadeMotion.resolve(JadeMotion.page, reduceMotion: disableMotion),
-                        value: activeTab
-                    )
-                    .animation(
-                        JadeMotion.resolve(JadeMotion.page, reduceMotion: disableMotion),
-                        value: appearanceState.selectedDynamicPluginTabID
-                    )
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .padding(JadeLayout.windowInset)
             .ignoresSafeArea(.container, edges: .top)
         }
-        .animation(
-            JadeMotion.resolve(JadeMotion.page, reduceMotion: disableMotion),
-            value: isCompactSidebar
-        )
         .background {
             HStack {
                 Button(appearanceState.text("nav.search.placeholder")) {
@@ -208,6 +309,7 @@ struct ShellHubView: View {
                 }
                 .keyboardShortcut("k", modifiers: .command)
                 Button(appearanceState.text("settings.title")) {
+                    controller.pendingSettingsLaunchSource = controller.makeHubSettingsLaunchSource()
                     controller.apply(.openSettings)
                 }
                 .keyboardShortcut(",", modifiers: .command)
@@ -229,11 +331,26 @@ struct ShellHubView: View {
                 appearanceState.selectedHubTab = .desk
             }
         }
-        .onChange(of: activeTab) { _, _ in
-            searchResignFocusRequest += 1
+        .onChange(of: activeTab) { oldTab, newTab in
+            let dir = JadeSharedAxisSpec.direction(
+                from: sidebarOrderIndex(forBuiltIn: oldTab),
+                to: sidebarOrderIndex(forBuiltIn: newTab)
+            )
+            navigationDirectionBox.direction = dir
+            if NSApp?.keyWindow?.firstResponder is NSTextView {
+                searchResignFocusRequest += 1
+            }
         }
-        .onChange(of: appearanceState.selectedDynamicPluginTabID) { _, _ in
-            searchResignFocusRequest += 1
+        .onChange(of: appearanceState.selectedDynamicPluginTabID) { oldID, newID in
+            let fromIndex = oldID.flatMap { sidebarOrderIndex(forDynamicPluginID: $0) }
+                ?? sidebarOrderIndex(forBuiltIn: activeTab)
+            let toIndex = newID.flatMap { sidebarOrderIndex(forDynamicPluginID: $0) }
+                ?? sidebarOrderIndex(forBuiltIn: activeTab)
+            let dir = JadeSharedAxisSpec.direction(from: fromIndex, to: toIndex)
+            navigationDirectionBox.direction = dir
+            if NSApp?.keyWindow?.firstResponder is NSTextView {
+                searchResignFocusRequest += 1
+            }
         }
         .disabled(controller.automated)
     }
@@ -244,166 +361,11 @@ struct ShellHubView: View {
         HStack(spacing: 10) {
             Spacer(minLength: 0)
 
-            JadeIconGroup {
-                JadeIconButton(
-                    icon: .mistVeil,
-                    title: controller.text("island.action.mist"),
-                    selected: controller.clipboardStore.mistEnabled,
-                    size: 32,
-                    standAlone: false,
-                    tooltipPlacement: .bottom
-                ) {
-                    controller.setMistEnabled(!controller.clipboardStore.mistEnabled)
-                }
-
-                JadeIconButton(
-                    icon: .workspaceProfiles,
-                    title: controller.text("settings.plugins.profilesSection"),
-                    selected: showingProfileMenu,
-                    size: 32,
-                    standAlone: false,
-                    tooltipPlacement: .bottom
-                ) {
-                    showingProfileMenu.toggle()
-                }
-                .jadePopover(isPresented: $showingProfileMenu, edge: .bottom) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(controller.text("settings.plugins.profilesSection"))
-                            .font(JadeTypography.captionMedium)
-                            .foregroundStyle(JadePalette.muted)
-                            .padding(.horizontal, 8)
-                            .padding(.top, 4)
-
-                        ForEach(WorkspaceProfile.allCases) { profile in
-                            let selected = controller.pluginState.activeWorkspaceProfile == profile && controller.pluginState.activeCustomProfileID == nil
-                            JadeSelectableRow(
-                                controller.text(profile.localizationKey),
-                                selected: selected,
-                                height: 30,
-                                radius: 9,
-                                fontSize: 14,
-                                horizontalPadding: 8,
-                                spacing: 8
-                            ) {
-                                showingProfileMenu = false
-                                Task { @MainActor in await controller.applyWorkspaceProfile(profile) }
-                            } leading: {
-                                JadeIcon(
-                                    name: .check,
-                                    size: 13,
-                                    style: .engraved,
-                                    monochromeColor: accent.resolvedSoftSelectionSpec(for: colorScheme).foreground
-                                )
-                                .opacity(selected ? 1 : 0)
-                                .frame(width: 15)
-                            }
-                        }
-
-                        if !controller.pluginState.customWorkspaceProfiles.isEmpty {
-                            JadeDivider(opacity: 0.22)
-                                .padding(.vertical, 3)
-                            ForEach(controller.pluginState.customWorkspaceProfiles) { custom in
-                                let selected = controller.pluginState.activeCustomProfileID == custom.id
-                                JadeSelectableRow(
-                                    custom.name,
-                                    selected: selected,
-                                    height: 30,
-                                    radius: 9,
-                                    fontSize: 14,
-                                    horizontalPadding: 8,
-                                    spacing: 8
-                                ) {
-                                    showingProfileMenu = false
-                                    Task { @MainActor in await controller.applyCustomWorkspaceProfile(custom) }
-                                } leading: {
-                                    JadeIcon(
-                                        name: .check,
-                                        size: 13,
-                                        style: .engraved,
-                                        monochromeColor: accent.resolvedSoftSelectionSpec(for: colorScheme).foreground
-                                    )
-                                    .opacity(selected ? 1 : 0)
-                                    .frame(width: 15)
-                                }
-                            }
-                        }
-                    }
-                    .padding(8)
-                    .frame(minWidth: 184)
-                }
-
-                JadeIconButton(
-                    icon: .palette,
-                    title: controller.text("settings.appearance.themeSection"),
-                    selected: showingThemeMenu,
-                    size: 32,
-                    standAlone: false,
-                    tooltipPlacement: .bottom
-                ) {
-                    showingThemeMenu.toggle()
-                }
-                .jadePopover(isPresented: $showingThemeMenu, edge: .bottom) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(controller.text("settings.appearance.themeSection"))
-                            .font(JadeTypography.captionMedium)
-                            .foregroundStyle(JadePalette.muted)
-                            .padding(.horizontal, 8)
-                            .padding(.top, 4)
-
-                        ForEach(AppearanceThemeMode.allCases) { mode in
-                            let selected = controller.appearanceState.appearancePreferences.themeMode == mode
-                            let title: String = switch mode {
-                            case .celadonLight: controller.text("settings.appearance.theme.celadonLight")
-                            case .obsidianDark: controller.text("settings.appearance.theme.obsidianDark")
-                            case .system: controller.text("settings.appearance.theme.system")
-                            }
-                            JadeSelectableRow(
-                                title,
-                                selected: selected,
-                                height: 30,
-                                radius: 9,
-                                fontSize: 14,
-                                horizontalPadding: 8,
-                                spacing: 8
-                            ) {
-                                showingThemeMenu = false
-                                controller.updateAppearance { $0.themeMode = mode }
-                            } leading: {
-                                JadeIcon(
-                                    name: .check,
-                                    size: 13,
-                                    style: .engraved,
-                                    monochromeColor: accent.resolvedSoftSelectionSpec(for: colorScheme).foreground
-                                )
-                                .opacity(selected ? 1 : 0)
-                                .frame(width: 15)
-                            } trailing: {
-                                Group {
-                                    switch mode {
-                                    case .celadonLight:
-                                        Circle().fill(Color(red: 0.78, green: 0.94, blue: 0.87))
-                                    case .obsidianDark:
-                                        Circle().fill(Color(red: 0.08, green: 0.16, blue: 0.14))
-                                    case .system:
-                                        HStack(spacing: 0) {
-                                            Rectangle().fill(Color(red: 0.78, green: 0.94, blue: 0.87))
-                                            Rectangle().fill(Color(red: 0.08, green: 0.16, blue: 0.14))
-                                        }
-                                        .clipShape(Circle())
-                                    }
-                                }
-                                .overlay {
-                                    Circle()
-                                        .strokeBorder(JadePalette.deep.opacity(0.32), lineWidth: 0.8)
-                                }
-                                .frame(width: 12, height: 12)
-                            }
-                        }
-                    }
-                    .padding(8)
-                    .frame(minWidth: 184)
-                }
-            }
+            ShellWorkspaceTopBarActions(
+                controller: controller,
+                accent: accent,
+                colorScheme: colorScheme
+            )
 
             ShellWorkspaceSearchField(
                 prompt: activeSearchPrompt,
@@ -507,6 +469,7 @@ struct ShellHubView: View {
             Spacer(minLength: 0)
 
             sidebarNavButton(.settings, compact: compact)
+                .jadeWindowPortalAnchor(id: "hub.sidebar.settings", cornerRadius: 12)
                 .padding(.bottom, 10)
         }
         .padding(.horizontal, compact ? 8 : 10)
@@ -528,9 +491,10 @@ struct ShellHubView: View {
             compact: compact,
             selectionNamespace: sidebarSelectionNamespace
         ) {
-            withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion || controller.automated)) {
-                controller.appearanceState.selectedDynamicPluginTabID = pluginID
+            if let targetIndex = sidebarOrderIndex(forDynamicPluginID: pluginID) {
+                recordNavigationDirection(to: targetIndex)
             }
+            controller.appearanceState.selectedDynamicPluginTabID = pluginID
         }
         .accessibilityIdentifier("page-plugin-\(pluginID)")
     }
@@ -547,10 +511,9 @@ struct ShellHubView: View {
             compact: compact,
             selectionNamespace: sidebarSelectionNamespace
         ) {
-            withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion || controller.automated)) {
-                controller.appearanceState.selectedDynamicPluginTabID = nil
-                controller.appearanceState.selectedHubTab = tab
-            }
+            recordNavigationDirection(to: sidebarOrderIndex(forBuiltIn: tab))
+            controller.appearanceState.selectedDynamicPluginTabID = nil
+            controller.appearanceState.selectedHubTab = tab
         }
         .accessibilityIdentifier("page-\(tab.rawValue)")
     }
@@ -566,8 +529,41 @@ struct ShellHubView: View {
         }
     }
 
-    @ViewBuilder
-    private func detailPane(for tab: ShellHubSidebarTab) -> some View {
+    private func searchQuery(for tab: ShellHubSidebarTab) -> String {
+        switch tab {
+        case .desk, .clipboard: ""
+        case .flow: flowSearchQuery
+        case .captures: captureSearchQuery
+        case .toolbox: toolboxSearchQuery
+        case .settings: settingsSearchQuery
+        }
+    }
+}
+
+/// Non-observable direction carrier (`+1` downward, `-1` upward) shared by `JadeWarmTabDeck`
+/// so tab direction updates never trigger extra `ShellHubView.body` invalidation passes.
+@MainActor
+private final class ShellNavigationDirectionBox {
+    var direction: Int = 1
+}
+
+/// Equatable boundary for each built-in Hub detail pane inside `JadeWarmTabDeck`.
+private struct ShellWarmTabSlot: View, Equatable {
+    let tab: ShellHubSidebarTab
+    let controller: ApplicationController
+    let languageCode: String
+    let searchQuery: String
+    let disabledPluginIDs: Set<String>
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.tab == rhs.tab &&
+        lhs.controller === rhs.controller &&
+        lhs.languageCode == rhs.languageCode &&
+        lhs.searchQuery == rhs.searchQuery &&
+        lhs.disabledPluginIDs == rhs.disabledPluginIDs
+    }
+
+    var body: some View {
         switch tab {
         case .desk:
             DeskHubView(
@@ -607,7 +603,7 @@ struct ShellHubView: View {
             FlowHubView(
                 runner: controller.flowRunner,
                 orchestrator: controller.workflowOrchestrator,
-                searchQuery: flowSearchQuery,
+                searchQuery: searchQuery,
                 initialWorkspaceMode: controller.flowWorkspaceMode,
                 onWorkspaceModeChanged: { mode in
                     controller.setFlowWorkspaceMode(mode)
@@ -657,7 +653,7 @@ struct ShellHubView: View {
             CaptureHubView(
                 deskStore: controller.deskStore,
                 permissionState: controller.captureCoordinator.permissionState,
-                searchQuery: captureSearchQuery,
+                searchQuery: searchQuery,
                 localize: { key in controller.text(key) },
                 onStartCapture: { controller.captureRegion(nil) },
                 onStartScrollingCapture: { controller.captureScrolling(nil) },
@@ -740,7 +736,7 @@ struct ShellHubView: View {
         case .toolbox:
             ToolboxHubView(
                 store: controller.archiveConvertStore,
-                searchQuery: toolboxSearchQuery,
+                searchQuery: searchQuery,
                 bridge: controller.makeToolboxHostBridge(),
                 localize: { key in controller.localizedPluginText(key) },
                 pluginTools: controller.pluginState.activeToolboxTools,
@@ -759,8 +755,186 @@ struct ShellHubView: View {
             ShellSettingsView(
                 controller: controller,
                 standaloneWindow: false,
-                searchQuery: settingsSearchQuery
+                searchQuery: searchQuery
             )
+        }
+    }
+}
+
+/// Isolated top-right Hub action cluster (Mist veil, Workspace Profiles, Theme Mode).
+/// Owning popover & Mist state here ensures clicking any of the 3 buttons never invalidates `ShellHubView.body`.
+private struct ShellWorkspaceTopBarActions: View {
+    let controller: ApplicationController
+    let accent: JadeMaterial
+    let colorScheme: ColorScheme
+
+    @State private var showingProfileMenu = false
+    @State private var showingThemeMenu = false
+
+    var body: some View {
+        JadeIconGroup {
+            JadeIconButton(
+                icon: .mistVeil,
+                title: controller.text("island.action.mist"),
+                selected: controller.clipboardStore.mistEnabled,
+                size: 32,
+                standAlone: false,
+                tooltipPlacement: .bottom
+            ) {
+                if showingProfileMenu { showingProfileMenu = false }
+                if showingThemeMenu { showingThemeMenu = false }
+                controller.setMistEnabled(!controller.clipboardStore.mistEnabled)
+            }
+
+            JadeIconButton(
+                icon: .workspaceProfiles,
+                title: controller.text("settings.plugins.profilesSection"),
+                selected: showingProfileMenu,
+                size: 32,
+                standAlone: false,
+                tooltipPlacement: .bottom
+            ) {
+                if showingThemeMenu { showingThemeMenu = false }
+                showingProfileMenu.toggle()
+            }
+            .jadePopover(isPresented: $showingProfileMenu, edge: .bottom) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(controller.text("settings.plugins.profilesSection"))
+                        .font(JadeTypography.captionMedium)
+                        .foregroundStyle(JadePalette.muted)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 4)
+
+                    ForEach(WorkspaceProfile.allCases) { profile in
+                        let selected = controller.pluginState.activeWorkspaceProfile == profile && controller.pluginState.activeCustomProfileID == nil
+                        JadeSelectableRow(
+                            controller.text(profile.localizationKey),
+                            selected: selected,
+                            height: 30,
+                            radius: 9,
+                            fontSize: 14,
+                            horizontalPadding: 8,
+                            spacing: 8
+                        ) {
+                            showingProfileMenu = false
+                            Task { @MainActor in await controller.applyWorkspaceProfile(profile) }
+                        } leading: {
+                            JadeIcon(
+                                name: .check,
+                                size: 13,
+                                style: .engraved,
+                                monochromeColor: accent.resolvedSoftSelectionSpec(for: colorScheme).foreground
+                            )
+                            .opacity(selected ? 1 : 0)
+                            .frame(width: 15)
+                        }
+                    }
+
+                    if !controller.pluginState.customWorkspaceProfiles.isEmpty {
+                        JadeDivider(opacity: 0.22)
+                            .padding(.vertical, 3)
+                        ForEach(controller.pluginState.customWorkspaceProfiles) { custom in
+                            let selected = controller.pluginState.activeCustomProfileID == custom.id
+                            JadeSelectableRow(
+                                custom.name,
+                                selected: selected,
+                                height: 30,
+                                radius: 9,
+                                fontSize: 14,
+                                horizontalPadding: 8,
+                                spacing: 8
+                            ) {
+                                showingProfileMenu = false
+                                Task { @MainActor in await controller.applyCustomWorkspaceProfile(custom) }
+                            } leading: {
+                                JadeIcon(
+                                    name: .check,
+                                    size: 13,
+                                    style: .engraved,
+                                    monochromeColor: accent.resolvedSoftSelectionSpec(for: colorScheme).foreground
+                                )
+                                .opacity(selected ? 1 : 0)
+                                .frame(width: 15)
+                            }
+                        }
+                    }
+                }
+                .padding(8)
+                .frame(minWidth: 184)
+            }
+
+            JadeIconButton(
+                icon: .palette,
+                title: controller.text("settings.appearance.themeSection"),
+                selected: showingThemeMenu,
+                size: 32,
+                standAlone: false,
+                tooltipPlacement: .bottom
+            ) {
+                if showingProfileMenu { showingProfileMenu = false }
+                showingThemeMenu.toggle()
+            }
+            .jadePopover(isPresented: $showingThemeMenu, edge: .bottom) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(controller.text("settings.appearance.themeSection"))
+                        .font(JadeTypography.captionMedium)
+                        .foregroundStyle(JadePalette.muted)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 4)
+
+                    ForEach(AppearanceThemeMode.allCases) { mode in
+                        let selected = controller.appearanceState.appearancePreferences.themeMode == mode
+                        let title: String = switch mode {
+                        case .celadonLight: controller.text("settings.appearance.theme.celadonLight")
+                        case .obsidianDark: controller.text("settings.appearance.theme.obsidianDark")
+                        case .system: controller.text("settings.appearance.theme.system")
+                        }
+                        JadeSelectableRow(
+                            title,
+                            selected: selected,
+                            height: 30,
+                            radius: 9,
+                            fontSize: 14,
+                            horizontalPadding: 8,
+                            spacing: 8
+                        ) {
+                            showingThemeMenu = false
+                            controller.updateAppearance { $0.themeMode = mode }
+                        } leading: {
+                            JadeIcon(
+                                name: .check,
+                                size: 13,
+                                style: .engraved,
+                                monochromeColor: accent.resolvedSoftSelectionSpec(for: colorScheme).foreground
+                            )
+                            .opacity(selected ? 1 : 0)
+                            .frame(width: 15)
+                        } trailing: {
+                            Group {
+                                switch mode {
+                                case .celadonLight:
+                                    Circle().fill(Color(red: 0.78, green: 0.94, blue: 0.87))
+                                case .obsidianDark:
+                                    Circle().fill(Color(red: 0.08, green: 0.16, blue: 0.14))
+                                case .system:
+                                    HStack(spacing: 0) {
+                                        Rectangle().fill(Color(red: 0.78, green: 0.94, blue: 0.87))
+                                        Rectangle().fill(Color(red: 0.08, green: 0.16, blue: 0.14))
+                                    }
+                                    .clipShape(Circle())
+                                }
+                            }
+                            .overlay {
+                                Circle()
+                                    .strokeBorder(JadePalette.deep.opacity(0.32), lineWidth: 0.8)
+                            }
+                            .frame(width: 12, height: 12)
+                        }
+                    }
+                }
+                .padding(8)
+                .frame(minWidth: 184)
+            }
         }
     }
 }
@@ -822,7 +996,6 @@ private struct ShellSidebarNavItem: View {
             .background {
                 if selected {
                     JadeSelectionLozenge(radius: compact ? 14 : 15, hovered: isHovered)
-                        .matchedGeometryEffect(id: "sidebar-selection", in: selectionNamespace)
                 } else if isHovered {
                     RoundedRectangle(cornerRadius: compact ? 14 : 15, style: .continuous)
                         .fill(.white.opacity(isDark ? 0.09 : 0.38))
@@ -837,7 +1010,6 @@ private struct ShellSidebarNavItem: View {
         .buttonStyle(JadePressableStyle(scale: 0.98))
         .onHover { isHovered = $0 }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
-        .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: selected)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
 

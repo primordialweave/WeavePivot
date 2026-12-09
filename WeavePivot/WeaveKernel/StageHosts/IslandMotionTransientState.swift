@@ -11,6 +11,8 @@ final class IslandMotionTransientState {
     var pullDeltaY: CGFloat = 0
     /// Volume-conserving horizontal waist pinch (`-` during pull) or gentle bloom (`+` during upward squash).
     var pullWidthDelta: CGFloat = 0
+    /// Interactive horizontal two-finger compartment scrub offset (`pt`) while swiping in `.expanded` (`MOTION_STANDARD V2.0`).
+    var swipeScrubOffset: CGFloat = 0
     /// Liquid Swallow vertical impulse (`+3.5 pt` pre-arrival receptive dip -> `-3.0 pt` impact squash -> `0`).
     var swallowHeightDelta: CGFloat = 0
     /// Normalized `0...1` cursor X along the open island body for interactive jade specular rim tracking (`nil` when idle/dormant).
@@ -21,6 +23,7 @@ final class IslandMotionTransientState {
     func resetInteractiveTransients() {
         pullDeltaY = 0
         pullWidthDelta = 0
+        swipeScrubOffset = 0
         cursorSpecularX = nil
     }
 }

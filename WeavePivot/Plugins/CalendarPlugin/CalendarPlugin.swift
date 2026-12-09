@@ -142,18 +142,21 @@ public final class LiveEventKitCalendarProvider: @unchecked Sendable, CalendarEv
         }
     }
 
+    private static let linkDetector: NSDataDetector? = try? NSDataDetector(
+        types: NSTextCheckingResult.CheckingType.link.rawValue
+    )
+
     static func extractSafeMeetingURL(eventURL: URL?, location: String?, notes: String?) -> String? {
         if let eventURL, eventURL.scheme?.lowercased() == "https" {
             return eventURL.absoluteString
         }
+        guard let detector = Self.linkDetector else { return nil }
         let candidates = [location, notes].compactMap { $0 }
         for text in candidates where !text.isEmpty {
-            if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
-                let range = NSRange(text.startIndex..<text.endIndex, in: text)
-                for match in detector.matches(in: text, options: [], range: range) {
-                    if let url = match.url, url.scheme?.lowercased() == "https" {
-                        return url.absoluteString
-                    }
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            for match in detector.matches(in: text, options: [], range: range) {
+                if let url = match.url, url.scheme?.lowercased() == "https" {
+                    return url.absoluteString
                 }
             }
         }

@@ -59,6 +59,7 @@ extension SQLiteAssetRepository {
             );
             CREATE INDEX IF NOT EXISTS idx_assets_order ON assets(is_pinned DESC, updated_at DESC);
             CREATE INDEX IF NOT EXISTS idx_assets_kind_order ON assets(kind, is_pinned DESC, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_assets_scopes_order ON assets(scopes_mask, is_pinned DESC, updated_at DESC);
             CREATE VIRTUAL TABLE IF NOT EXISTS assets_fts USING fts5(
                 asset_id UNINDEXED,
                 title,

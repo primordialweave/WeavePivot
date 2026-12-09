@@ -273,6 +273,7 @@ final class ApplicationController: NSObject {
     }
     let appBuildInfo: AppBuildInfo
     let automated: Bool
+    let suppressesMotion: Bool
     let storageConfiguration: ApplicationStorageConfiguration?
 
     var allowsPersistentStorage: Bool {
@@ -288,6 +289,10 @@ final class ApplicationController: NSObject {
     @ObservationIgnored lazy var pluginRegistry = PluginRegistry()
     @ObservationIgnored let kernelEventBus = KernelEventBus()
     @ObservationIgnored let assetWindows = AssetWindowController()
+    @ObservationIgnored let themeTransitionCoordinator = JadeWindowThemeTransitionCoordinator()
+    @ObservationIgnored let windowPortalCoordinator = JadeWindowPortalCoordinator()
+    @ObservationIgnored var pendingHubLaunchSource: WindowLaunchSource?
+    @ObservationIgnored var pendingSettingsLaunchSource: WindowLaunchSource?
     @ObservationIgnored let pluginLocalizer = PluginLocalizer()
     @ObservationIgnored lazy var pluginDataStore = PluginDataStore(
         mode: automated ? .ephemeral : .persistent(rootDirectoryURL: PluginDataStore.defaultRootDirectoryURL())
@@ -317,6 +322,7 @@ final class ApplicationController: NSObject {
     @ObservationIgnored var hasCleanedUpSync = false
     @ObservationIgnored var asyncCleanupTask: Task<Void, Never>?
     @ObservationIgnored var mistDragCleanupTask: Task<Void, Never>?
+    @ObservationIgnored var mistSideEffectsTask: Task<Void, Never>?
     @ObservationIgnored var storageBootstrapGeneration: UInt64 = 0
     @ObservationIgnored var storageBootstrapTask: Task<Void, Never>?
     @ObservationIgnored var unmergedBootstrapRepositories: [SQLiteAssetRepository] = []
@@ -647,12 +653,21 @@ final class ApplicationController: NSObject {
         IslandStageHost(
             haptics: SystemHapticsPerformer(),
             localize: { [weak self] key in self?.text(key) ?? key },
-            onOpenHub: { [weak self] in self?.apply(.openHub) },
-            onOpenSettings: { [weak self] in self?.apply(.openSettings) },
+            onOpenHub: { [weak self] in
+                guard let self else { return }
+                self.pendingHubLaunchSource = self.makeIslandLaunchSource()
+                self.apply(.openHub)
+            },
+            onOpenSettings: { [weak self] in
+                guard let self else { return }
+                self.pendingSettingsLaunchSource = self.makeIslandLaunchSource()
+                self.apply(.openSettings)
+            },
             onShortcutAction: { [weak self] action in
                 guard let self else { return }
                 switch action {
                 case .openHub:
+                    self.pendingHubLaunchSource = self.makeIslandLaunchSource()
                     self.apply(.openHub)
                 case .captureRegion:
                     self.captureRegion(nil)
@@ -736,10 +751,12 @@ final class ApplicationController: NSObject {
 
     init(
         automated: Bool,
+        suppressesMotion: Bool? = nil,
         appBuildInfo: AppBuildInfo = AppBuildInfo(),
         storageConfiguration: ApplicationStorageConfiguration? = nil
     ) {
         self.automated = automated
+        self.suppressesMotion = suppressesMotion ?? automated
         self.appBuildInfo = appBuildInfo
         self.storageConfiguration = storageConfiguration
         super.init()
@@ -747,21 +764,22 @@ final class ApplicationController: NSObject {
             guard let self, tab != .settings else { return }
             let raw = tab.rawValue
             if self.settingsStore.current.lastActiveHubTabRawValue != raw {
-                WeaveBoundaryDiagnostics.run(domain: .settings, operation: "settings.persistActiveHubTab") {
-                    _ = try self.settingsStore.update { prefs in
-                        prefs.lastActiveHubTabRawValue = raw
-                    }
+                _ = self.settingsStore.updateAsyncPersist { prefs in
+                    prefs.lastActiveHubTabRawValue = raw
                 }
             }
         }
     }
 
     isolated deinit {
+        themeTransitionCoordinator.cancelAllImmediately()
+        windowPortalCoordinator.cancelAllImmediately()
         storageBootstrapTask?.cancel()
         settingsApplyTask?.cancel()
         startupTask?.cancel()
         taskStreamObserver?.cancel()
         mistDragCleanupTask?.cancel()
+        mistSideEffectsTask?.cancel()
         pluginEcosystemConfiguration?.cancel()
         pendingPluginNetworkAuthSyncTask?.cancel()
         if let activeAppObserver {

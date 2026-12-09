@@ -18,7 +18,9 @@ final class IslandPanelCallbacks {
     var isDormantClickHit: ((CGPoint) -> Bool)?
     var onDormantClick: (() -> Void)?
     var isExpandedForSwipe: (() -> Bool)?
-    var onSwipeCompartment: ((Int) -> Void)?
+    var onSwipeScrub: ((CGFloat) -> Void)?
+    var onSwipeScrubCancelled: (() -> Void)?
+    var onSwipeCompartment: ((Int, CGFloat) -> Void)?
     /// Processes a trackpad `.scrollWheel` vertical pull/push sample; returns `true` when swallowed.
     var onVerticalScrollSample: ((IslandVerticalPullRecognizer.EventSample) -> Bool)?
     var onEscapePressed: (() -> Void)?
@@ -128,7 +130,7 @@ final class IslandPanel: NSPanel {
             let localPoint = container.convert(event.locationInWindow, from: nil)
             let canvasPoint = CGPoint(x: localPoint.x, y: container.bounds.height - localPoint.y)
 
-            // 1. Vertical pull-to-expand / push-to-dismiss two-finger gesture (`ADR-024`).
+            // 1. Vertical pull-to-expand / push-to-dismiss two-finger gesture (`ADR-024`, `MOTION_STANDARD V2.0`).
             let hasVerticalScroll = container.hasVerticalScrollView(at: localPoint)
             let vSample = IslandVerticalPullRecognizer.EventSample(
                 isBeganOrMayBegin: event.phase == .began || event.phase == .mayBegin,
@@ -138,13 +140,14 @@ final class IslandPanel: NSPanel {
                 deltaX: event.scrollingDeltaX,
                 deltaY: event.scrollingDeltaY,
                 isDirectionInverted: event.isDirectionInvertedFromDevice,
-                isInsideVerticalScrollable: hasVerticalScroll
+                isInsideVerticalScrollable: hasVerticalScroll,
+                timestamp: event.timestamp
             )
             if container.callbacks.onVerticalScrollSample?(vSample) == true {
                 return
             }
 
-            // 2. Horizontal two-finger swipe compartment switching when expanded.
+            // 2. Horizontal two-finger swipe compartment scrubbing & switching when expanded.
             if container.callbacks.isExpandedForSwipe?() == true {
                 let insideExcluded = !horizontalScrollExclusionCanvasRect.isEmpty
                     && horizontalScrollExclusionCanvasRect.contains(canvasPoint)
@@ -158,15 +161,22 @@ final class IslandPanel: NSPanel {
                     deltaX: event.scrollingDeltaX,
                     deltaY: event.scrollingDeltaY,
                     isDirectionInverted: event.isDirectionInvertedFromDevice,
-                    isInsideHorizontalScrollable: hasHorizontalScroll
+                    isInsideHorizontalScrollable: hasHorizontalScroll,
+                    timestamp: event.timestamp
                 )
                 switch swipeRecognizer.process(sample) {
                 case .passThrough:
                     super.sendEvent(event)
                 case .swallow:
                     return
+                case .scrubbing(let offsetX, _):
+                    container.callbacks.onSwipeScrub?(offsetX)
+                    return
+                case .cancelScrub:
+                    container.callbacks.onSwipeScrubCancelled?()
+                    return
                 case .switchCompartment(let delta):
-                    container.callbacks.onSwipeCompartment?(delta)
+                    container.callbacks.onSwipeCompartment?(delta, swipeRecognizer.lastReleaseVelocity)
                     return
                 }
                 return

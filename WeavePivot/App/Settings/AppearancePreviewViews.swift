@@ -78,7 +78,7 @@ struct ThemeStyleCard: View {
     }
 
     private func miniThemeSurface(isDark: Bool) -> some View {
-        JadeWallpaper(backdropOverride: backdrop)
+        JadeWallpaper(backdropOverride: backdrop, isThumbnail: true)
             .environment(\.colorScheme, isDark ? .dark : .light)
             .overlay(alignment: .bottom) {
                 LinearGradient(
@@ -106,7 +106,7 @@ struct BackdropStyleCard: View {
         Button(action: action) {
             VStack(spacing: 6) {
                 ZStack(alignment: .topTrailing) {
-                    JadeWallpaper(backdropOverride: style)
+                    JadeWallpaper(backdropOverride: style, isThumbnail: true)
                         .frame(height: 44)
                         .frame(maxWidth: .infinity)
                         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -296,7 +296,7 @@ struct AppearancePreviewColumn: View {
         let flatWeft = appearance.weftLayoutStyle == .flat
 
         return ZStack(alignment: .top) {
-            JadeWallpaper()
+            JadeWallpaper(isThumbnail: true)
 
             VStack(spacing: 4) {
                 // Mini Weave Island + Golden Weft preview

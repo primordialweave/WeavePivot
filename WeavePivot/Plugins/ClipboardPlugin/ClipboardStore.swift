@@ -27,7 +27,76 @@ public final class ClipboardStore {
     public var deskRepository: SQLiteAssetRepository { stableDeskRepository ?? repository }
     public internal(set) var broker: PasteboardBroker
     public internal(set) var settings: UserSettings
-    public internal(set) var items: [WeaveAsset] = []
+    public internal(set) var items: [WeaveAsset] = [] {
+        didSet {
+            itemsCacheGeneration &+= 1
+            itemsVersion = itemsCacheGeneration
+        }
+    }
+    /// Monotonic counter incremented whenever `items` changes, enabling O(1) `.onChange` observation.
+    public internal(set) var itemsVersion: UInt64 = 0
+    @ObservationIgnored private var itemsCacheGeneration: UInt64 = 0
+    @ObservationIgnored private var cachedDisplayKey: (generation: UInt64, reversed: Bool)?
+    @ObservationIgnored private var cachedDisplayedItemsStorage: [WeaveAsset] = []
+    @ObservationIgnored private var cachedDisplayedIndexByIDStorage: [UUID: Int] = [:]
+    @ObservationIgnored private var cachedTimelineKey: (generation: UInt64, reversed: Bool, day: Date)?
+    @ObservationIgnored private var cachedTimelineBucketsStorage: [ClipboardTimelineBucket] = []
+
+    /// Cached sort-adjusted history items so hover/selection changes never re-filter or re-reverse `items`.
+    public var displayedItems: [WeaveAsset] {
+        ensureDisplayedItemsCache()
+        return cachedDisplayedItemsStorage
+    }
+
+    /// Cached O(1) index lookup by asset ID for `displayedItems`.
+    public var displayedIndexByID: [UUID: Int] {
+        ensureDisplayedItemsCache()
+        return cachedDisplayedIndexByIDStorage
+    }
+
+    /// Cached timeline buckets for `displayedItems`, invalidated automatically on item/sort/day change.
+    public var displayedTimelineBuckets: [ClipboardTimelineBucket] {
+        let day = Calendar.current.startOfDay(for: Date())
+        let key = (itemsCacheGeneration, isSortReversed, day)
+        if let existing = cachedTimelineKey,
+           existing.generation == key.0,
+           existing.reversed == key.1,
+           existing.day == key.2 {
+            return cachedTimelineBucketsStorage
+        }
+        ensureDisplayedItemsCache()
+        cachedTimelineBucketsStorage = ClipboardTimelineGrouper.group(
+            cachedDisplayedItemsStorage,
+            oldestFirst: isSortReversed
+        )
+        cachedTimelineKey = key
+        return cachedTimelineBucketsStorage
+    }
+
+    private func ensureDisplayedItemsCache() {
+        let key = (itemsCacheGeneration, isSortReversed)
+        if let existing = cachedDisplayKey,
+           existing.generation == key.0,
+           existing.reversed == key.1 {
+            return
+        }
+        let ordered: [WeaveAsset]
+        if isSortReversed {
+            let pinned = items.filter(\.isPinned)
+            let unpinned = items.filter { !$0.isPinned }
+            ordered = Array(pinned.reversed()) + Array(unpinned.reversed())
+        } else {
+            ordered = items
+        }
+        cachedDisplayedItemsStorage = ordered
+        var map: [UUID: Int] = [:]
+        map.reserveCapacity(ordered.count)
+        for (idx, asset) in ordered.enumerated() {
+            map[asset.id] = idx
+        }
+        cachedDisplayedIndexByIDStorage = map
+        cachedDisplayKey = key
+    }
     var hasMoreHistory = false
     public internal(set) var recentClipboard: [WeaveAsset] = []
     public internal(set) var deskItems: [WeaveAsset] = []

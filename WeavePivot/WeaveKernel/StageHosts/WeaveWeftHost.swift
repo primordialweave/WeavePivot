@@ -47,6 +47,7 @@ public final class WeaveWeftHost {
 
     public internal(set) var allAssets: [WeaveAsset] = []
     public internal(set) var displayedItems: [WeaveAsset] = []
+    public internal(set) var itemsOrderGeneration: UInt64 = 0
     public internal(set) var pinnedCount: Int = 0
     public internal(set) var scrollOffset: CGFloat = 0
     public internal(set) var selectedIDs: Set<UUID> = []
@@ -73,11 +74,13 @@ public final class WeaveWeftHost {
     @ObservationIgnored var activeScreenFrame: CGRect = .zero
     @ObservationIgnored var panelWidth: CGFloat = 1440
     @ObservationIgnored var cardHitRectsInWindow: [UUID: CGRect] = [:]
+    @ObservationIgnored var cachedBaseFormsByID: [UUID: WeftArtifactForm] = [:]
     @ObservationIgnored var searchHitRectInWindow: CGRect = .zero
     @ObservationIgnored var hoverLeaveTimer: Timer?
     @ObservationIgnored var hoverZoomTimer: Timer?
-    @ObservationIgnored var dismissOrderOutWorkItem: DispatchWorkItem?
     @ObservationIgnored var dismissGeneration: UInt64 = 0
+    @ObservationIgnored let pendulumPhysics = WeftPendulumPhysics()
+    @ObservationIgnored let zoomSurfaceMotion = JadeFloatingSurfaceMotion()
     @ObservationIgnored var clickOutsideMonitor: Any?
     @ObservationIgnored var localClickOutsideMonitor: Any?
     @ObservationIgnored var keyMonitor: Any?
@@ -233,12 +236,13 @@ public final class WeaveWeftHost {
         dropHostView?.cancelDragPreparation()
         isDraggingCard = false
         cancelTimers()
+        pendulumPhysics.reset()
         removeMonitors()
         if let appHideObserver {
             NotificationCenter.default.removeObserver(appHideObserver)
             self.appHideObserver = nil
         }
-        dismissZoomPreview()
+        dismissZoomPreview(immediate: true)
         JadeTooltipPresenter.shared.hideImmediate()
         isRevealed = false
         isSearchActive = false
@@ -303,7 +307,7 @@ public final class WeaveWeftHost {
         if enabled {
             closeSharingPicker()
             dropHostView?.cancelDragPreparation()
-            dismissZoomPreview()
+            dismissZoomPreview(immediate: true)
         } else {
             verifyDraftSource()
         }
@@ -376,6 +380,11 @@ public final class WeaveWeftHost {
     public func triggerBreeze() {
         guard isRevealed, !reduceMotion else { return }
         gustToken &+= 1
+        pendulumPhysics.applyBreeze(
+            cardIDs: displayedItems.map(\.id),
+            reduceMotion: reduceMotion,
+            window: panel
+        )
     }
 
     // MARK: - Reveal & Dismiss
@@ -393,8 +402,6 @@ public final class WeaveWeftHost {
 
         hoverLeaveTimer?.invalidate()
         hoverLeaveTimer = nil
-        dismissOrderOutWorkItem?.cancel()
-        dismissOrderOutWorkItem = nil
         dismissGeneration &+= 1
 
         let wasRevealed = isRevealed
@@ -445,7 +452,18 @@ public final class WeaveWeftHost {
             searchFocusToken &+= 1
         }
         if !wasRevealed {
-            isRevealed = true
+            let revealAnimation = JadeMotion.resolve(
+                JadeMotion.weftReveal,
+                reduceMotion: reduceMotion,
+                rhythm: appearancePreferences.motionRhythm
+            )
+            if let revealAnimation {
+                withAnimation(revealAnimation) {
+                    isRevealed = true
+                }
+            } else {
+                isRevealed = true
+            }
             // Do not fire `gustToken &+= 1` on initial passive reveal: the container slide-down
             // already carries the cards smoothly into place in ONE motion, and adding a delayed
             // `breeze()` swing right after reveal reads visually as a double jump.
@@ -465,12 +483,12 @@ public final class WeaveWeftHost {
         dropHostView?.cancelDragPreparation()
         guard !isDraggingCard else { return }
         cancelTimers()
+        pendulumPhysics.reset()
         copiedIDs.removeAll()
         copiedFeedbackByID.removeAll()
         dismissZoomPreview()
         JadeTooltipPresenter.shared.hideImmediate()
         removeMonitors()
-        isRevealed = false
         isSearchActive = false
         isExternalDropHovered = false
         retainsKeyForPendingUndo = false
@@ -486,7 +504,6 @@ public final class WeaveWeftHost {
         }
         selectedIDs.removeAll()
         hoveredAssetID = nil
-        scrollOffset = 0
         searchHitRectInWindow = .zero
         dismissGeneration &+= 1
         let expectedGeneration = dismissGeneration
@@ -495,14 +512,30 @@ public final class WeaveWeftHost {
             panel.releaseKeyboard()
             panel.ignoresMouseEvents = true
             let panelRef = panel
-            let work = DispatchWorkItem { [weak self] in
-                guard let self,
-                      !self.isRevealed,
-                      self.dismissGeneration == expectedGeneration else { return }
+            if let dismissAnimation = JadeMotion.resolve(
+                JadeMotion.weftDismiss,
+                reduceMotion: reduceMotion,
+                rhythm: appearancePreferences.motionRhythm
+            ) {
+                withAnimation(dismissAnimation, completionCriteria: .logicallyComplete) {
+                    isRevealed = false
+                } completion: { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self,
+                              !self.isRevealed,
+                              self.dismissGeneration == expectedGeneration else { return }
+                        self.scrollOffset = 0
+                        panelRef.orderOut(nil)
+                    }
+                }
+            } else {
+                isRevealed = false
+                scrollOffset = 0
                 panelRef.orderOut(nil)
             }
-            dismissOrderOutWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + (reduceMotion ? 0.02 : 0.24), execute: work)
+        } else {
+            isRevealed = false
+            scrollOffset = 0
         }
         onVisibilityChanged?(false)
     }

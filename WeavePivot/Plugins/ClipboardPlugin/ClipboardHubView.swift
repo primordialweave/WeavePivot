@@ -142,10 +142,7 @@ public struct ClipboardHubView: View {
     }
 
     var displayedItems: [WeaveAsset] {
-        guard store.isSortReversed else { return store.items }
-        let pinned = store.items.filter(\.isPinned)
-        let unpinned = store.items.filter { !$0.isPinned }
-        return Array(pinned.reversed()) + Array(unpinned.reversed())
+        store.displayedItems
     }
 
     var selectedAsset: WeaveAsset? {
@@ -224,9 +221,16 @@ public struct ClipboardHubView: View {
                 store.ensureImageMetadata(for: selectedAsset)
             }
         }
-        .onChange(of: store.items.map(\.id)) { _, validIDs in
-            let validSet = Set(validIDs)
-            selectedAssetIDs = selectedAssetIDs.intersection(validSet)
+        .onChange(of: store.mistEnabled) { _, enabled in
+            if !enabled, hoveredRowID != nil {
+                hoveredRowID = nil
+            }
+        }
+        .onChange(of: store.itemsVersion) { _, _ in
+            let validKeys = store.displayedIndexByID
+            if !selectedAssetIDs.isEmpty {
+                selectedAssetIDs = selectedAssetIDs.filter { validKeys[$0] != nil }
+            }
         }
         .task(id: copiedAssetID) {
             guard copiedAssetID != nil else { return }

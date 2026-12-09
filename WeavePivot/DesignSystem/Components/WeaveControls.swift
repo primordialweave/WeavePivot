@@ -400,7 +400,7 @@ public struct FilterChipBar<ID: Hashable & Sendable>: View {
                     if reduceMotion {
                         selection = item.id
                     } else {
-                        withAnimation(WeaveMotion.compactExpand.animation(reduceMotion: false)) {
+                        withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
                             selection = item.id
                         }
                     }

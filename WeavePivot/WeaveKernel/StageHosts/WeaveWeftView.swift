@@ -61,7 +61,7 @@ struct WeaveWeftView: View {
                 )
 
             ZStack(alignment: .topLeading) {
-                GoldenWeftCordView(width: width, revealed: host.isRevealed, reduceMotion: host.reduceMotion, flat: isFlat)
+                GoldenWeftCordView(width: width, host: host, reduceMotion: host.reduceMotion, flat: isFlat)
 
                 if host.displayedItems.isEmpty {
                     Text(host.text(host.isSearchActive ? "component.results.none" : "weft.empty.hint"))
@@ -80,6 +80,7 @@ struct WeaveWeftView: View {
                         .transition(.opacity)
                 }
 
+                let cullMargin = cardW + 140
                 ForEach(Array(host.displayedItems.enumerated()), id: \.element.id) { index, asset in
                     let x = WeaveWeftLayout.itemX(
                         index: index,
@@ -89,50 +90,52 @@ struct WeaveWeftView: View {
                         scrollOffset: host.scrollOffset,
                         pinnedCount: activePinnedCount
                     )
-                    let ropeY = WeaveWeftLayout.ropeY(x: x, width: width, flat: isFlat)
-                    let cardLeft = x - cardW / 2
-                    let cardRight = x + cardW / 2
-                    let bounds = index >= activePinnedCount ? scrollBounds : nil
-                    let outOfBounds = bounds.map {
-                        !WeaveWeftLayout.isCardFullyVisible(centerX: x, in: $0, size: sizePreset)
-                    } == true
-                    let edgeFade = min(1.0, max(0.0, min(x, width - x) / 86.0))
-                    let boundFade: CGFloat = {
-                        guard let bounds else { return 1.0 }
-                        if cardLeft < bounds.lowerBound {
-                            return max(0.0, 1.0 - (bounds.lowerBound - cardLeft) / (cardW * 0.65))
-                        }
-                        if cardRight > bounds.upperBound {
-                            return 0.32
-                        }
-                        return 1.0
-                    }()
-                    let shortcutRank = host.displayedItems.count - index
-                    let effectiveOpacity = Double(edgeFade * boundFade)
-                    let isInteractive = !outOfBounds && effectiveOpacity > 0.08
+                    if x >= -cullMargin && x <= width + cullMargin {
+                        let ropeY = WeaveWeftLayout.ropeY(x: x, width: width, flat: isFlat)
+                        let cardLeft = x - cardW / 2
+                        let cardRight = x + cardW / 2
+                        let bounds = index >= activePinnedCount ? scrollBounds : nil
+                        let outOfBounds = bounds.map {
+                            !WeaveWeftLayout.isCardFullyVisible(centerX: x, in: $0, size: sizePreset)
+                        } == true
+                        let edgeFade = min(1.0, max(0.0, min(x, width - x) / 86.0))
+                        let boundFade: CGFloat = {
+                            guard let bounds else { return 1.0 }
+                            if cardLeft < bounds.lowerBound {
+                                return max(0.0, 1.0 - (bounds.lowerBound - cardLeft) / (cardW * 0.65))
+                            }
+                            if cardRight > bounds.upperBound {
+                                return 0.32
+                            }
+                            return 1.0
+                        }()
+                        let shortcutRank = host.displayedItems.count - index
+                        let effectiveOpacity = Double(edgeFade * boundFade)
+                        let isInteractive = !outOfBounds && effectiveOpacity > 0.08
 
-                    WeftHangingCardView(
-                        asset: asset,
-                        host: host,
-                        sizePreset: sizePreset,
-                        shortcutNumber: (1...9).contains(shortcutRank) && (!host.isSearchActive || isInteractive)
-                            ? shortcutRank : nil,
-                        isInteractive: isInteractive,
-                        interactiveClipXRange: bounds
-                    )
-                    .frame(width: cardW, height: cardAreaH - ropeY, alignment: .top)
-                    .opacity(effectiveOpacity)
-                    .allowsHitTesting(isInteractive)
-                    .accessibilityHidden(host.isSearchActive && !isInteractive)
-                    .zIndex(index < activePinnedCount ? 2 : 1)
-                    .transition(host.reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -36)))
-                    .position(
-                        x: x,
-                        y: ropeY - WeaveWeftLayout.pinAbove + (cardAreaH - ropeY) / 2
-                    )
-                    .onAppear {
-                        if ThumbnailService.supportsThumbnail(for: asset) {
-                            host.requestThumbnail?(asset)
+                        WeftHangingCardView(
+                            asset: asset,
+                            host: host,
+                            sizePreset: sizePreset,
+                            shortcutNumber: (1...9).contains(shortcutRank) && (!host.isSearchActive || isInteractive)
+                                ? shortcutRank : nil,
+                            isInteractive: isInteractive,
+                            interactiveClipXRange: bounds
+                        )
+                        .frame(width: cardW, height: cardAreaH - ropeY, alignment: .top)
+                        .opacity(effectiveOpacity)
+                        .allowsHitTesting(isInteractive)
+                        .accessibilityHidden(host.isSearchActive && !isInteractive)
+                        .zIndex(index < activePinnedCount ? 2 : 1)
+                        .transition(host.reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -36)))
+                        .position(
+                            x: x,
+                            y: ropeY - WeaveWeftLayout.pinAbove + (cardAreaH - ropeY) / 2
+                        )
+                        .onAppear {
+                            if ThumbnailService.supportsThumbnail(for: asset) {
+                                host.requestThumbnail?(asset)
+                            }
                         }
                     }
                 }
@@ -148,17 +151,23 @@ struct WeaveWeftView: View {
                         .transition(.asymmetric(insertion: .opacity, removal: .identity))
                 }
             }
-            .animation(host.reduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.80), value: host.displayedItems.map(\.id))
-            .animation(host.reduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.80), value: host.pinnedCount)
-            .offset(y: host.isRevealed ? 0 : -(geo.size.height + 16))
             .animation(
-                host.reduceMotion
-                    ? nil
-                    : (host.isRevealed
-                        ? .spring(response: 0.34, dampingFraction: 0.90)
-                        : .easeIn(duration: 0.18)),
-                value: host.isRevealed
+                JadeMotion.resolve(
+                    JadeMotion.spatial,
+                    reduceMotion: host.reduceMotion,
+                    rhythm: host.appearancePreferences.motionRhythm
+                ),
+                value: host.itemsOrderGeneration
             )
+            .animation(
+                JadeMotion.resolve(
+                    JadeMotion.spatial,
+                    reduceMotion: host.reduceMotion,
+                    rhythm: host.appearancePreferences.motionRhythm
+                ),
+                value: host.pinnedCount
+            )
+            .modifier(WeftRevealOffsetModifier(host: host, hiddenOffsetY: -(geo.size.height + 16)))
         }
         .coordinateSpace(name: "weft-window")
         .onPreferenceChange(WeftCardHitRectsKey.self) { rects in
@@ -266,10 +275,22 @@ struct WeaveWeftView: View {
     }
 }
 
+/// Leaf modifier isolating `host.isRevealed` so reveal/dismiss slides the entire Weft surface
+/// purely on the GPU without re-evaluating all hanging cards inside `WeaveWeftView.body`.
+private struct WeftRevealOffsetModifier: ViewModifier {
+    let host: WeaveWeftHost
+    let hiddenOffsetY: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: host.isRevealed ? 0 : hiddenOffsetY)
+    }
+}
+
 /// Parabolic warm-gold silk weft cord (`金纬`) stretching from Weave Island out past screen edges (`CLP-13`).
 private struct GoldenWeftCordView: View {
     let width: CGFloat
-    let revealed: Bool
+    let host: WeaveWeftHost
     let reduceMotion: Bool
     var flat: Bool = false
 
@@ -289,28 +310,66 @@ private struct GoldenWeftCordView: View {
     }
 
     var body: some View {
+        let revealed = host.isRevealed
+        let cordHeight = WeaveWeftLayout.ropeTop + (flat ? 0 : WeaveWeftLayout.sag(width: width)) + 16
         let warmGold = Color(red: 223.0 / 255.0, green: 190.0 / 255.0, blue: 122.0 / 255.0)
         let brightSilk = Color(red: 255.0 / 255.0, green: 242.0 / 255.0, blue: 204.0 / 255.0)
 
-        ZStack {
-            cordPath.stroke(Color.black.opacity(0.26), lineWidth: 2.0).offset(y: 1.4).blur(radius: 1.4)
-            cordPath.stroke(warmGold.opacity(0.92), lineWidth: 1.45)
-            cordPath.stroke(brightSilk.opacity(0.68), lineWidth: 0.55).offset(y: -0.35)
-        }
-        .scaleEffect(x: revealed ? 1.0 : 0.14, y: 1.0, anchor: .top)
-        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84), value: revealed)
-        .mask(
-            LinearGradient(
-                stops: [
+        // Single synchronous vector Canvas tightly bounded to the cord's actual height (~48 pt
+        // instead of the full ~360 pt panel), with direct alpha-feathered strokes and zero `.blur`/`.mask`.
+        Canvas { ctx, size in
+            let start = CGPoint(x: 0, y: 0)
+            let end = CGPoint(x: size.width, y: 0)
+            let path = cordPath
+
+            let outerShadow = GraphicsContext.Shading.linearGradient(
+                Gradient(stops: [
                     .init(color: .clear, location: 0),
-                    .init(color: .black, location: 0.07),
-                    .init(color: .black, location: 0.93),
+                    .init(color: Color.black.opacity(0.11), location: 0.07),
+                    .init(color: Color.black.opacity(0.11), location: 0.93),
                     .init(color: .clear, location: 1)
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
+                ]),
+                startPoint: start,
+                endPoint: end
             )
-        )
+            let innerShadow = GraphicsContext.Shading.linearGradient(
+                Gradient(stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: Color.black.opacity(0.22), location: 0.07),
+                    .init(color: Color.black.opacity(0.22), location: 0.93),
+                    .init(color: .clear, location: 1)
+                ]),
+                startPoint: start,
+                endPoint: end
+            )
+            let gold = GraphicsContext.Shading.linearGradient(
+                Gradient(stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: warmGold.opacity(0.92), location: 0.07),
+                    .init(color: warmGold.opacity(0.92), location: 0.93),
+                    .init(color: .clear, location: 1)
+                ]),
+                startPoint: start,
+                endPoint: end
+            )
+            let silk = GraphicsContext.Shading.linearGradient(
+                Gradient(stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: brightSilk.opacity(0.68), location: 0.07),
+                    .init(color: brightSilk.opacity(0.68), location: 0.93),
+                    .init(color: .clear, location: 1)
+                ]),
+                startPoint: start,
+                endPoint: end
+            )
+
+            ctx.stroke(path.offsetBy(dx: 0, dy: 1.5), with: outerShadow, lineWidth: 3.6)
+            ctx.stroke(path.offsetBy(dx: 0, dy: 1.2), with: innerShadow, lineWidth: 2.0)
+            ctx.stroke(path, with: gold, lineWidth: 1.45)
+            ctx.stroke(path.offsetBy(dx: 0, dy: -0.35), with: silk, lineWidth: 0.55)
+        }
+        .frame(width: width, height: cordHeight)
+        .scaleEffect(x: revealed ? 1.0 : 0.14, y: 1.0, anchor: .top)
         .allowsHitTesting(false)
     }
 }
@@ -411,7 +470,6 @@ private struct WeftHangingCardView: View {
     let isInteractive: Bool
     let interactiveClipXRange: ClosedRange<CGFloat>?
 
-    @State private var swing: Double = 0
     @State private var arrived = false
     @State private var pressing = false
 
@@ -466,7 +524,7 @@ private struct WeftHangingCardView: View {
                 if host.cardStyle == .artifact {
                     WeftArtifactBodyView(
                         asset: asset,
-                        form: JadeInspectorArtifactPreviewCard.resolvedForm(
+                        form: host.cachedArtifactForm(
                             for: asset,
                             hasThumbnail: resolvedThumb != nil
                         ),
@@ -548,8 +606,22 @@ private struct WeftHangingCardView: View {
                     }
                 )
                 .scaleEffect(pressing ? 0.95 : (hovering ? 1.035 : 1.0), anchor: .top)
-                .animation(host.reduceMotion ? nil : (pressing ? .easeInOut(duration: 0.42) : .spring(response: 0.28, dampingFraction: 0.65)), value: pressing)
-                .animation(host.reduceMotion ? nil : .easeOut(duration: 0.16), value: hovering)
+                .animation(
+                    JadeMotion.resolve(
+                        pressing ? JadeMotion.interactive : JadeMotion.selection,
+                        reduceMotion: host.reduceMotion,
+                        rhythm: host.appearancePreferences.motionRhythm
+                    ),
+                    value: pressing
+                )
+                .animation(
+                    JadeMotion.resolve(
+                        JadeMotion.hover,
+                        reduceMotion: host.reduceMotion,
+                        rhythm: host.appearancePreferences.motionRhythm
+                    ),
+                    value: hovering
+                )
                 .overlay(alignment: .topLeading) {
                     if hovering && !isHeld && isInteractive {
                         Button {
@@ -653,17 +725,31 @@ private struct WeftHangingCardView: View {
                     pressing = false
                     host.handleCardLongPress(asset)
                 })
-                .onHover { inside in
-                    host.setCardHovering(asset, hovering: inside)
-                }
-                .jadeContextMenu { host.contextMenuEntries(for: asset) }
+            .onHover { inside in
+                host.setCardHovering(asset, hovering: inside)
+            }
+            .jadeContextMenu { host.contextMenuEntries(for: asset) }
         }
-        .rotationEffect(.degrees(host.reduceMotion ? 0 : swing), anchor: .top)
+        .modifier(
+            WeftPendulumSwayModifier(
+                channel: host.pendulumPhysics.channel(for: asset.id),
+                reduceMotion: host.reduceMotion
+            )
+        )
         .offset(y: arrived || host.reduceMotion ? 0 : -40)
         .opacity(arrived || host.reduceMotion ? 1 : 0)
         .onAppear { arrive() }
-        .onChange(of: host.gustToken) { _, _ in breeze() }
-        .onChange(of: isCopied) { _, copied in if copied { nudge(3.0) } }
+        .onChange(of: isCopied) { _, copied in
+            if copied {
+                host.pendulumPhysics.nudge(
+                    cardID: asset.id,
+                    angularVelocityDelta: 56.0,
+                    verticalVelocityDelta: 16.0,
+                    reduceMotion: host.reduceMotion,
+                    window: host.panel
+                )
+            }
+        }
     }
 
     @ViewBuilder
@@ -834,40 +920,25 @@ private struct WeftHangingCardView: View {
     private func arrive() {
         // When cards mount while the Weft container itself is hidden (`!host.isRevealed`) or
         // sliding down as a whole, let the container reveal carry them smoothly in ONE motion
-        // instead of stacking a second `-40 pt` drop + 12° pendulum bounce on top of the reveal.
+        // instead of stacking a second `-40 pt` drop + pendulum bounce on top of the reveal.
         guard !host.reduceMotion, host.isRevealed else {
             arrived = true
-            swing = 0
             return
         }
-        swing = 6
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+        let enterAnim = JadeMotion.resolve(
+            JadeMotion.enter,
+            reduceMotion: false,
+            rhythm: host.appearancePreferences.motionRhythm
+        )
+        withAnimation(enterAnim) {
             arrived = true
         }
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
-            swing = 0
-        }
-    }
-
-    private func breeze() {
-        guard !host.reduceMotion, host.isRevealed else { return }
-        // Gentle single-beat micro sway (damped so cards never look like they "jump twice" on reveal).
-        let delay = Double.random(in: 0.04...0.14)
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            guard host.isRevealed else { return }
-            nudge(Double.random(in: 0.9...1.6))
-        }
-    }
-
-    private func nudge(_ degrees: Double) {
-        guard !host.reduceMotion, host.isRevealed else { return }
-        withAnimation(.easeOut(duration: 0.20)) {
-            swing = degrees
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) {
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
-                swing = 0
-            }
-        }
+        host.pendulumPhysics.nudge(
+            cardID: asset.id,
+            angularVelocityDelta: 68.0,
+            verticalVelocityDelta: 12.0,
+            reduceMotion: false,
+            window: host.panel
+        )
     }
 }

@@ -10,23 +10,23 @@
 ## 1. 交付内容清单
 
 1. **离线偏好设置与自定义快捷键持久化（`CORE-01` / `CORE-02` / `CLIP-02`）**：
-   - 新增 [SettingsStore.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/Storage/SettingsStore.swift)：`PersistedPreferences` 与 `SettingsStore`（`.persistent` 原子写入 `~/Library/Application Support/WeavePivot/Preferences/settings.json`，目录 `0o700` / 文件 `0o600`；`--smoke` 与单测使用零落盘 `.ephemeral`），自动对保留天数与条数配额做合法范围裁剪。
-   - 更新 [IslandStageHost.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/StageHosts/IslandStageHost.swift)：新增可观察 `shortcutStatuses`、`applyCustomShortcuts(_:)`、`rebindShortcut(_:for:)` 与 `resetShortcutsToDefaults()`；隔离模式下注入 `NoOpShortcutRegistrar`，在不注册系统 Carbon 热键的前提下保持完整冲突校验闭环。
-   - 更新 [ClipboardStore.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/ClipboardPlugin/ClipboardStore.swift)：新增 `applySettings(_:)` 实时更新排除应用清单、仅内存模式与 `enforceRetention`。
+   - 新增 [SettingsStore.swift](WeaveKernel/Storage/SettingsStore.swift)：`PersistedPreferences` 与 `SettingsStore`（`.persistent` 原子写入 `~/Library/Application Support/WeavePivot/Preferences/settings.json`，目录 `0o700` / 文件 `0o600`；`--smoke` 与单测使用零落盘 `.ephemeral`），自动对保留天数与条数配额做合法范围裁剪。
+   - 更新 [IslandStageHost.swift](WeaveKernel/StageHosts/IslandStageHost.swift)：新增可观察 `shortcutStatuses`、`applyCustomShortcuts(_:)`、`rebindShortcut(_:for:)` 与 `resetShortcutsToDefaults()`；隔离模式下注入 `NoOpShortcutRegistrar`，在不注册系统 Carbon 热键的前提下保持完整冲突校验闭环。
+   - 更新 [ClipboardStore.swift](Plugins/ClipboardPlugin/ClipboardStore.swift)：新增 `applySettings(_:)` 实时更新排除应用清单、仅内存模式与 `enforceRetention`。
 
 2. **安全边界校验与日志脱敏（`DATA-01` / `TC-SEC-01/02`）**：
-   - 新增 [SecurityGuards.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/Security/SecurityGuards.swift)：`PathSafetyGuard`（基于 `lstat`/`stat` 拦截非文件 URL、循环/断裂符号链接与越界路径）与 `LogRedactor`（抹除 `/Users/<name>` 前缀并截断超长载荷）。
-   - 已将上述校验接入 [DeskStore.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/DeskPlugin/DeskStore.swift) 与 [CapturePlugin.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/CapturePlugin/CapturePlugin.swift)。
+   - 新增 [SecurityGuards.swift](WeaveKernel/Security/SecurityGuards.swift)：`PathSafetyGuard`（基于 `lstat`/`stat` 拦截非文件 URL、循环/断裂符号链接与越界路径）与 `LogRedactor`（抹除 `/Users/<name>` 前缀并截断超长载荷）。
+   - 已将上述校验接入 [DeskStore.swift](Plugins/DeskPlugin/DeskStore.swift) 与 [CapturePlugin.swift](Plugins/CapturePlugin/CapturePlugin.swift)。
 
 3. **V0.1 侧栏完整性、设置分栏与全键盘控制（`CORE-01` / `CAP-01` / `TC-DESK-04`）**：
-   - 新增 [CaptureHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/CapturePlugin/CaptureHubView.swift)：展示屏幕录制权限状态标签、快捷截图入口（`⇧⌘6`）及织台内截图条目，无 V0.2 OCR/标注半成品暴露。
-   - 更新 [CaptureGeometry.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/CapturePlugin/CaptureGeometry.swift) 与 [CaptureOverlayWindows.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/CapturePlugin/CaptureOverlayWindows.swift)：新增 `CaptureSelectionGeometry.nudged(rect:dx:dy:within:)`，框选界面支持方向键 1pt / `Shift` 10pt 微调与回车确认。
-   - 更新 [DeskHubView.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Plugins/DeskPlugin/DeskHubView.swift)：接入 `⌘A` 全选、`Esc` 清空选择、`Delete` 唤起非破坏确认浮窗。
-   - 更新 [ShellViews.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/App/ShellViews.swift)、[ShellWindowController.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/App/ShellWindowController.swift)、[ApplicationController.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/App/ApplicationController.swift)、[Localizable.xcstrings](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/Resources/Localizable.xcstrings) 与 [ShellSmokeHarness.swift](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/App/ShellSmokeHarness.swift)：补齐 `captures` 侧栏、通用/剪贴板/快捷键三栏设置（含实时交互录键与冲突提示）、启动恢复偏好与 40 项冒烟检查。
+   - 新增 [CaptureHubView.swift](Plugins/CapturePlugin/CaptureHubView.swift)：展示屏幕录制权限状态标签、快捷截图入口（`⇧⌘6`）及织台内截图条目，无 V0.2 OCR/标注半成品暴露。
+   - 更新 [CaptureGeometry.swift](Plugins/CapturePlugin/CaptureGeometry.swift) 与 [CaptureOverlayWindows.swift](Plugins/CapturePlugin/CaptureOverlayWindows.swift)：新增 `CaptureSelectionGeometry.nudged(rect:dx:dy:within:)`，框选界面支持方向键 1pt / `Shift` 10pt 微调与回车确认。
+   - 更新 [DeskHubView.swift](Plugins/DeskPlugin/DeskHubView.swift)：接入 `⌘A` 全选、`Esc` 清空选择、`Delete` 唤起非破坏确认浮窗。
+   - 更新 [ShellViews.swift](App/ShellViews.swift)、[ShellWindowController.swift](App/ShellWindowController.swift)、[ApplicationController.swift](App/ApplicationController.swift)、[Localizable.xcstrings](Resources/Localizable.xcstrings) 与 [ShellSmokeHarness.swift](App/ShellSmokeHarness.swift)：补齐 `captures` 侧栏、通用/剪贴板/快捷键三栏设置（含实时交互录键与冲突提示）、启动恢复偏好与 40 项冒烟检查。
 
 4. **集成/压力/安全测试与分发流水线（`TC-DATA-01` / `TC-CLIP-05` / `DIST-01`）**：
-   - 新增 [M5HardeningAndSecurityTests.swift](file:///Users/willxue/will/primordialweave/WeavePivot/Tests/Unit/M5HardeningAndSecurityTests.swift)：覆盖 SQLite 关闭重开持久化、孤儿 Blob 对账、500 条 FTS5 写入与检索耗时、超 10MB 载荷拒收、`SettingsStore` `0o600` 持久化、选区微调钳位及循环符号链接/路径脱敏校验。
-   - 新增 [package-release.sh](file:///Users/willxue/will/primordialweave/WeavePivot/scripts/package-release.sh) 与 [RELEASE_DISTRIBUTION.md](file:///Users/willxue/will/primordialweave/WeavePivot/docs/engineering/RELEASE_DISTRIBUTION.md)。
+   - 新增 [M5HardeningAndSecurityTests.swift](Tests/Unit/M5HardeningAndSecurityTests.swift)：覆盖 SQLite 关闭重开持久化、孤儿 Blob 对账、500 条 FTS5 写入与检索耗时、超 10MB 载荷拒收、`SettingsStore` `0o600` 持久化、选区微调钳位及循环符号链接/路径脱敏校验。
+   - 新增 [package-release.sh](scripts/package-release.sh) 与 [RELEASE_DISTRIBUTION.md](docs/engineering/RELEASE_DISTRIBUTION.md)。
 
 ---
 
@@ -46,7 +46,7 @@
    - `codesign --verify --deep --strict --verbose=2`：`valid on disk`、`satisfies its Designated Requirement`（当前 Ad-hoc 签名）。
 
 3. **安全与残留核查**：
-   - `grep -rn "/Users/" WeavePivot Tests`：仅匹配 [SecurityGuards.swift#L63](file:///Users/willxue/will/primordialweave/WeavePivot/WeavePivot/WeaveKernel/Security/SecurityGuards.swift#L63) 中用于脱敏检测的正则表达式字面量，业务代码与测试夹具 **0** 硬编码用户路径。
+   - `grep -rn "/Users/" WeavePivot Tests`：仅匹配 [SecurityGuards.swift#L63](WeaveKernel/Security/SecurityGuards.swift#L63) 中用于脱敏检测的正则表达式字面量，业务代码与测试夹具 **0** 硬编码用户路径。
    - `pgrep -fl WeavePivot`：0 残留 `--smoke` 进程（仅存先前提起的交互调试实例 `PID 67017`）。
    - `/usr/bin/log show --last 3m ... "weavepivot"`：与 M4 相同，观测到 `--smoke` 启动期系统 `WindowServer` 与 `ManagedTCCDefaults` 被动预检日志，无阻塞性弹窗且全部正常结束。
 

@@ -1485,6 +1485,26 @@ public final class JadeFileIconCache {
         return icon
     }
 
+    public func icon(for contentType: UTType) -> NSImage {
+        let key = "uttype:\(contentType.identifier)" as NSString
+        if let cached = cache.object(forKey: key) {
+            hitCount += 1
+            return cached
+        }
+        missCount += 1
+        let icon = NSWorkspace.shared.icon(for: contentType)
+        cache.setObject(icon, forKey: key)
+        return icon
+    }
+
+    public static func icon(forFilePath path: String) -> NSImage {
+        shared.icon(forFilePath: path)
+    }
+
+    public static func icon(for contentType: UTType) -> NSImage {
+        shared.icon(for: contentType)
+    }
+
     public func clear() {
         cache.removeAllObjects()
         hitCount = 0

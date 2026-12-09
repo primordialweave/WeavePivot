@@ -48,7 +48,7 @@
 
 ## 4. 确定性状态流转与事件防抖铁律
 
-- **动效令牌（ADR-012）**：`hoverWake = 150ms`、`compactExpand = 220ms`、`fullExpand = 280ms`、`collapse = 180ms`、`completionHold = 600ms`（开启「减少动态效果」时退化为无弹跳快速切换）。
+- **动效令牌（ADR-012 / MOTION_STANDARD V2.0）**：`hoverWake = 150ms (bounce 0.08)`、`compactExpand = 240ms (bounce 0.18)`、`fullExpand = 300ms (bounce 0.16)`、`collapse = 200ms (bounce 0.0 临界阻尼)`、`completionHold = 600ms`（全链路响应 `MotionRhythm` 与 $C^1$ 速度注入；开启「减少动态效果」时退化为无弹跳快速切换）。
 - **核心保护规则**：
   1. `pointerEntered` 仅触发视觉微唤醒，**绝不将面板设为 Key Window 抢夺打字焦点**；
   2. 按下 `Esc` 或点击岛外空白处将面板平滑缩回物理刘海（`dormant`），**正在运行的后台任务继续执行绝不取消**；
@@ -127,7 +127,7 @@
 ## 8. 2026-12-02 织岛 2.0 升级契约（`ADR-024` Phase 1 & Phase 2）
 
 1. **视觉与尺寸**：轮廓全面采用 $G^2$ 三次贝塞尔超椭圆（`NotchIslandShape`）与 `14 pt` 羽化纯黑领口（`0...safeAreaTop` 严格 `#000000`）；提供 `.obsidianGlass` / `.pureObsidian` / `.celadonLustre` 三套气质预设与 `.compact` / `.standard` / `.spacious`（`0.90× / 1.00× / 1.12×`）三档宽度；`expanded` 态按 `Hub` / `Shelf` / `Activity` / `Search` 实际内容动态贴合高度，彻底消除固定空黑盒。
-2. **120 Hz 流体物理与零重排渲染**：`context` 与 `layout` 在同一 `withAnimation` 事务中原子更新，内容层按终态宽度锚定并由动态外壳 `clipShape` 揭示；动效由 `IslandMotion` 统一派发（支持 `.fluidSpring` / `.snappy` / `.inkCalm` / `.followSystem` 四种风格，收起恒为临界阻尼 `bounce: 0.0`）；`weaveJadeRipple` 改由原生 SwiftUI `Animatable` + 多玉种 RGB Metal 着色器 120 Hz 驱动，零 60 Hz 轮询 `Timer`。
+2. **120 Hz 流体物理、分层 Liquid Glass 形变与零重排渲染**：`context` 与 `layout` 在同一 `withAnimation` 事务中原子更新，内容层按终态宽度锚定并由动态外壳 `clipShape` 揭示；动效由 `IslandMotion` 统一派发（支持 `.fluidSpring` / `.snappy` / `.inkCalm` / `.followSystem` 四种风格，收起恒为临界阻尼 `bounce: 0.0`，支持 `MotionVelocityTracker` 驱动的横向跟手 Scrubbing、松手速度投射与 $C^1$ `interpolatingSpring` 速度注入）；贴合刘海的静默态恒守 `#000000` 纯黑（`ADR-015`），无刘海悬浮胶囊与展开后的领口下方岛体经由 `GlassEffectContainer` + `glassEffectID` 参与 macOS 26 原生 Liquid Glass 连续形变；`weaveJadeRipple` 由原生 SwiftUI `Animatable` + 多玉种 RGB Metal 着色器 120 Hz 驱动，零 60 Hz 轮询 `Timer`。
 3. **四向触控板手势与金纬无缝让位**：`IslandVerticalPullRecognizer` 接管零 TCC 纵向双指橡皮筋拉出（`≥ 34 pt` 进 `compact`、`≥ 86 pt` 直进 `expanded`）与上滑推回（`≥ 36 pt` 回 `dormant`）；当悬停刘海已展开金纬时，直接双指向下拉出即刻取消悬停定时、收起金纬并置前织岛（同时保留金纬卡片区独立滚扫）。
 4. **全面个性化与顶边真岛实时预览**：`UserSettings.island: IslandPreferences`（`WeavePluginKit/IslandPreferences.swift`，无损迁移旧字段）完整控制气质、尺寸、金纬/玉石双色韵 GPU 边光、动效风格、悬停行为（展开金纬 / 微醒织岛 / 仅漾边光）与灵敏度（`100 / 160 / 280 ms`）、单击直达 `compact`/`expanded`、微探头三形态（`slimTag` / `inlineWings` / `off`）、3–5 枚自选可重排枢台快捷磁贴、多屏跟随策略、无刘海屏三形态（悬空胶囊 / 顶边 `4 pt` 玉丝 / 贴顶拟态刘海）与居左/居中/居右、全屏应用策略以及 `NSWindow.sharingType = .none` 录屏自动隐身；设置侧栏独立一级页签「织岛」（专属 `.weaveIsland` 图标）内置不抢焦顶边真岛实时预览锁与水波/飞线/任务流光实机试播，织岛非卡片区支持右键 `JadeContextMenu` 原地微调。
 5. **Phase 3 前沿光效与场景织席联动（`IslandOpticalEffects.swift`）**：后台任务运行或试播时，采用纯 GPU CoreAnimation 驱动的「游龙玉丝（`IslandJadeBorderBeamLayerView`）」沿 `NotchIslandShape.openRimPath()` 曲率轮廓流转（零 `Timer`、零 `.repeatForever`，任务归零立即停播归零空转 CPU）；右侧搭配 macOS 26 原生无染色 `GlassEffectContainer` + `glassEffectID` 液态玻璃卫星玉珠（`IslandLiquidSatelliteOverlay`，`28 × 28 pt` 展示实时任务/粘贴队列/雾隐徽标，点击直达对应舱室，展开时自动融合隐去且严格防裁切）；内置 `WorkspaceProfile`（如「专注演示」自动启用纯墨防误触 + 录屏隐身）与自定义 `CustomWorkspaceProfile` 支持可选织岛情景联动，并在切回「全能织枢」时通过 `islandPreferencesBeforeProfileOverride` 无损恢复用户原有个性化配置。

@@ -950,11 +950,14 @@ struct ToolboxIconSlicerWorkbenchView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 JadePill(localize("toolbox.image.choose"), icon: .image, emphasis: .soft, height: 33, horizontalPadding: 11) {
-                    if let url = ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: false).first,
-                       let entry = store.loadImageEntries(from: [url]).first {
-                        store.iconSourceEntry = entry
-                        store.iconOptions.baseName = url.deletingPathExtension().lastPathComponent
-                        Task { await store.regenerateIconPack() }
+                    if let url = ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: false).first {
+                        Task {
+                            if let entry = await store.loadImageEntriesAsync(from: [url]).first {
+                                store.iconSourceEntry = entry
+                                store.iconOptions.baseName = url.deletingPathExtension().lastPathComponent
+                                await store.regenerateIconPack()
+                            }
+                        }
                     }
                 }
                 ToolboxDeskImagePickerButton(
@@ -1070,10 +1073,14 @@ struct ToolboxIconSlicerWorkbenchView: View {
         .jadeSurface(.card, radius: 18, selected: isDropTargeted)
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             ToolboxFileDialogHelpers.handleDroppedFileURLs(providers) { urls in
-                if let url = urls.first, let entry = store.loadImageEntries(from: [url]).first {
-                    store.iconSourceEntry = entry
-                    store.iconOptions.baseName = url.deletingPathExtension().lastPathComponent
-                    Task { await store.regenerateIconPack() }
+                if let url = urls.first {
+                    Task {
+                        if let entry = await store.loadImageEntriesAsync(from: [url]).first {
+                            store.iconSourceEntry = entry
+                            store.iconOptions.baseName = url.deletingPathExtension().lastPathComponent
+                            await store.regenerateIconPack()
+                        }
+                    }
                 }
             }
         }

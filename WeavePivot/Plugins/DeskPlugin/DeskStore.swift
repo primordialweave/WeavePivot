@@ -190,6 +190,7 @@ public final class DeskStore: CaptureDeskBacking {
     public var searchText: String = ""
     public var selection = DeskSelectionModel()
     public private(set) var mistEnabled = false
+    public private(set) var hasLoadedOnce = false
     public private(set) var lastErrorMessage: String?
     public private(set) var thumbnails: [UUID: NSImage] = [:]
     public private(set) var filePathThumbnails: [String: NSImage] = [:]
@@ -555,6 +556,7 @@ public final class DeskStore: CaptureDeskBacking {
             }
             guard reloadGeneration == generation, activeRepository === repository else { return }
             items = validated
+            hasLoadedOnce = true
             selection.prune(keeping: Set(validated.map(\.id)))
             pruneThumbnailCache()
             lastErrorMessage = nil
@@ -663,6 +665,7 @@ public final class DeskStore: CaptureDeskBacking {
     }
 
     public func replaceRepository(_ repository: SQLiteAssetRepository) async {
+        hasLoadedOnce = false
         captureItems = []
         self.repository = repository
         externalURLCache.removeAll(keepingCapacity: false)
@@ -670,13 +673,13 @@ public final class DeskStore: CaptureDeskBacking {
     }
 
     public func swapRepositoryWithoutReload(_ repository: SQLiteAssetRepository) {
+        hasLoadedOnce = false
         captureItems = []
         self.repository = repository
         externalURLCache.removeAll(keepingCapacity: false)
     }
 
     public func setMistEnabled(_ enabled: Bool) {
-        let changed = mistEnabled != enabled
         mistEnabled = enabled
         quickLookController.setMistEnabled(enabled)
         guard enabled else { return }
@@ -689,8 +692,6 @@ public final class DeskStore: CaptureDeskBacking {
         if hadSearch {
             searchText = ""
             items = []
-        }
-        if hadSearch || changed {
             mistReloadTask?.cancel()
             mistReloadTask = Task { @MainActor [weak self] in
                 guard let self, !Task.isCancelled else { return }

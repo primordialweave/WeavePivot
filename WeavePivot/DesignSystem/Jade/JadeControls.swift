@@ -162,7 +162,6 @@ public struct JadeSegmentedControl: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.jadeAccentMaterial) private var accentMaterial
-    @Namespace private var thumbNamespace
     @State private var hoveredIndex: Int? = nil
 
     public let titles: [String]
@@ -231,19 +230,6 @@ public struct JadeSegmentedControl: View {
                     .foregroundStyle(foreground(isSelected: isSelected))
                     .frame(maxWidth: .infinity)
                     .frame(height: height)
-                    .background {
-                        if isSelected {
-                            Group {
-                                switch style {
-                                case .gem:
-                                    JadeGemSurface(shape: Capsule())
-                                case .celadon:
-                                    JadeSelectionLozenge(radius: height / 2)
-                                }
-                            }
-                            .matchedGeometryEffect(id: "jade-segment-thumb", in: thumbNamespace)
-                        }
-                    }
                     .contentShape(Capsule())
                     .environment(\.jadeIconHovered, isHovered)
                 }
@@ -259,6 +245,31 @@ public struct JadeSegmentedControl: View {
                     isEnabled: accessibilityIdentifiers.indices.contains(index)
                 )
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .background {
+            // Pure GPU-offset sliding thumb replaces `.matchedGeometryEffect` to eliminate
+            // cross-sibling layout reconciliation hitches in dense Settings forms.
+            if titles.indices.contains(selection), !titles.isEmpty {
+                GeometryReader { proxy in
+                    let count = CGFloat(titles.count)
+                    let spacing: CGFloat = 2
+                    let totalSpacing = spacing * CGFloat(max(0, titles.count - 1))
+                    let segmentWidth = max(0, (proxy.size.width - totalSpacing) / count)
+                    let xOffset = CGFloat(selection) * (segmentWidth + spacing)
+                    Group {
+                        switch style {
+                        case .gem:
+                            JadeGemSurface(shape: Capsule())
+                        case .celadon:
+                            JadeSelectionLozenge(radius: height / 2)
+                        }
+                    }
+                    .frame(width: segmentWidth, height: height)
+                    .offset(x: xOffset)
+                    .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: selection)
+                }
+                .allowsHitTesting(false)
             }
         }
         .padding(3)
@@ -416,31 +427,33 @@ public struct JadeIconButton: View {
             )
             .frame(width: size, height: size)
             .background {
-                if selected {
-                    JadeGemSurface(shape: Capsule(), hovered: isHovered)
-                } else if standAlone {
-                    JadeStoneSurface(
-                        shape: Capsule(),
-                        material: .muttonFatWhite,
-                        hovered: isHovered,
-                        elevation: 0.72
-                    )
-                } else if isHovered {
-                    JadeStoneSurface(
-                        shape: Capsule(),
-                        material: .muttonFatWhite,
-                        hovered: true,
-                        elevation: 0.40
-                    )
+                ZStack {
+                    if selected {
+                        JadeGemSurface(shape: Capsule(), hovered: isHovered)
+                    } else if standAlone {
+                        JadeStoneSurface(
+                            shape: Capsule(),
+                            material: .muttonFatWhite,
+                            hovered: isHovered,
+                            elevation: 0.72
+                        )
+                    } else if isHovered {
+                        JadeStoneSurface(
+                            shape: Capsule(),
+                            material: .muttonFatWhite,
+                            hovered: true,
+                            elevation: 0.40
+                        )
+                        .transition(.opacity)
+                    }
                 }
+                .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
             }
             .contentShape(Capsule())
             .environment(\.jadeIconHovered, isHovered)
         }
         .buttonStyle(JadePressableStyle(scale: 0.94))
         .onHover { isHovered = $0 }
-        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
-        .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: selected)
         .jadeTooltip(title, icon: icon, shortcut: shortcut, placement: tooltipPlacement)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])

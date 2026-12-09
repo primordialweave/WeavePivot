@@ -162,8 +162,8 @@ extension ClipboardHubView {
 
     var historyList: some View {
         let currentSelectedID = selectedAsset?.id
-        let indexByID = Dictionary(uniqueKeysWithValues: displayedItems.enumerated().map { ($0.element.id, $0.offset) })
-        let buckets = ClipboardTimelineGrouper.group(displayedItems, oldestFirst: store.isSortReversed)
+        let indexByID = store.displayedIndexByID
+        let buckets = store.displayedTimelineBuckets
 
         return ScrollViewReader { proxy in
             ScrollView {
@@ -427,10 +427,17 @@ extension ClipboardHubView {
         .padding(.horizontal, 12)
         .frame(height: 76)
         .jadeSurface(.card, radius: 16, selected: isSelected)
+        .jadeWindowPortalAnchor(id: "clipboard.asset.\(asset.id.uuidString)", cornerRadius: 16)
         .jadeHoverTrigger()
         .onHover { hovering in
+            // Only track `hoveredRowID` while Mist Shield is active (un-redacting hovered row);
+            // otherwise avoid triggering full ClipboardHubView body invalidations on pointer sweeps.
+            guard store.mistEnabled else {
+                if hoveredRowID != nil { hoveredRowID = nil }
+                return
+            }
             if hovering {
-                hoveredRowID = asset.id
+                if hoveredRowID != asset.id { hoveredRowID = asset.id }
             } else if hoveredRowID == asset.id {
                 hoveredRowID = nil
             }

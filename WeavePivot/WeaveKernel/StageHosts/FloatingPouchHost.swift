@@ -337,16 +337,16 @@ private struct FloatingPouchBadgeView: View {
         .scaleEffect(appeared ? (isTargeted ? 1.06 : 1.0) : 0.90)
         .opacity(appeared ? 1.0 : 0.0)
         .animation(
-            reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.16),
+            JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion),
             value: isTargeted
         )
         .onAppear {
-            if reduceMotion {
-                appeared = true
-            } else {
-                withAnimation(.spring(duration: 0.22, bounce: 0.16)) {
+            if let enter = JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion) {
+                withAnimation(enter) {
                     appeared = true
                 }
+            } else {
+                appeared = true
             }
         }
     }

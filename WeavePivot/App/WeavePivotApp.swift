@@ -19,7 +19,13 @@ enum WeavePivotApp {
 @MainActor
 final class ShellAppDelegate: NSObject, NSApplicationDelegate {
     #if DEBUG
-    let controller = ApplicationController(automated: CommandLine.arguments.contains("--smoke") || CommandLine.arguments.contains("--negative-control"))
+    let controller = ApplicationController(
+        automated: CommandLine.arguments.contains("--smoke")
+            || CommandLine.arguments.contains("--negative-control")
+            || CommandLine.arguments.contains("--motion-bench"),
+        suppressesMotion: CommandLine.arguments.contains("--smoke")
+            || CommandLine.arguments.contains("--negative-control")
+    )
     #else
     let controller = ApplicationController(automated: false)
     #endif
@@ -37,6 +43,17 @@ final class ShellAppDelegate: NSObject, NSApplicationDelegate {
             controller.exitCode = 1
             controller.apply(.quit)
             controller.finishAutomation()
+        } else if CommandLine.arguments.contains("--motion-bench") {
+            let outPath: String? = {
+                guard let idx = CommandLine.arguments.firstIndex(of: "--motion-bench-out"),
+                      idx + 1 < CommandLine.arguments.count else { return nil }
+                return CommandLine.arguments[idx + 1]
+            }()
+            Task {
+                controller.exitCode = await MotionBenchmarkHarness.run(controller, outputPath: outPath) ? 0 : 1
+                controller.apply(.quit)
+                controller.finishAutomation()
+            }
         } else if CommandLine.arguments.contains("--smoke") {
             Task {
                 controller.exitCode = await ShellSmokeHarness.run(controller) ? 0 : 1

@@ -51,17 +51,31 @@ extension CaptureCoordinator {
             fileExtension: output.format.fileExtension
         )
         if panel.runModal() == .OK, isAvailable, lifecycleGeneration == generation, let url = panel.url {
-            do {
-                try output.pngData.write(to: url, options: .atomic)
-                if let cardID = dismissingCardID {
-                    quickAccessStack.dismiss(id: cardID, callbacks: makeQuickAccessCallbacks())
-                    isPreviewOverlayActive = !quickAccessStack.isEmpty
-                } else {
-                    dismissPreviewPanel()
+            let pngData = output.pngData
+            Task { @MainActor [weak self] in
+                do {
+                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            do {
+                                try pngData.write(to: url, options: .atomic)
+                                continuation.resume()
+                            } catch {
+                                continuation.resume(throwing: error)
+                            }
+                        }
+                    }
+                    guard let self, self.isAvailable, self.lifecycleGeneration == generation else { return }
+                    if let cardID = dismissingCardID {
+                        self.quickAccessStack.dismiss(id: cardID, callbacks: self.makeQuickAccessCallbacks())
+                        self.isPreviewOverlayActive = !self.quickAccessStack.isEmpty
+                    } else {
+                        self.dismissPreviewPanel()
+                    }
+                    self.session.cancelOrDismiss()
+                } catch {
+                    guard let self, self.isAvailable, self.lifecycleGeneration == generation else { return }
+                    self.lastErrorMessage = LogRedactor.redact(error.localizedDescription)
                 }
-                session.cancelOrDismiss()
-            } catch {
-                lastErrorMessage = LogRedactor.redact(error.localizedDescription)
             }
         }
     }
@@ -190,8 +204,14 @@ extension CaptureCoordinator {
         let originalBase = hasProjectEdits ? originalOutput : output
         let blobID = UUID()
         do {
-            let digest = SHA256.hash(data: originalBase.pngData)
-            let fingerprint = digest.map { String(format: "%02x", $0) }.joined()
+            let rawData = originalBase.pngData
+            let fingerprint = await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async {
+                    let hash = SHA256.hash(data: rawData).map { String(format: "%02x", $0) }.joined()
+                    continuation.resume(returning: hash)
+                }
+            }
+            guard lifecycleGeneration == generation, !Task.isCancelled else { return nil }
             let now = Date()
             let title = captureFilename(
                 sourceBundleID: output.sourceBundleID,
@@ -269,15 +289,27 @@ extension CaptureCoordinator {
                 fileExtension: record.originalBlobExtension
             )
             guard isAvailable, lifecycleGeneration == generation, !Task.isCancelled else { return nil }
-            guard let source = CGImageSourceCreateWithData(originalData as CFData, nil),
-                  let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-                return nil
+            let rawJSON = record.projectJSON
+            // ImageIO decodes synchronously; keep it off Swift's cooperative pool.
+            let decodedPair: (CGImage, CaptureAnnotationDocument)? = await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    guard let source = CGImageSourceCreateWithData(originalData as CFData, nil),
+                          let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    let doc: CaptureAnnotationDocument
+                    if let rawJSON, let decoded = CaptureAnnotationDocument.decodeJSON(rawJSON) {
+                        doc = decoded
+                    } else {
+                        doc = CaptureAnnotationDocument()
+                    }
+                    continuation.resume(returning: (cgImage, doc))
+                }
             }
-            let doc: CaptureAnnotationDocument
-            if let rawJSON = record.projectJSON, let decoded = CaptureAnnotationDocument.decodeJSON(rawJSON) {
-                doc = decoded
-            } else {
-                doc = CaptureAnnotationDocument()
+            guard isAvailable, lifecycleGeneration == generation, !Task.isCancelled,
+                  let (cgImage, doc) = decodedPair else {
+                return nil
             }
             let format = ImageOutputFormat(rawValue: record.currentBlobExtension.lowercased()) ?? .png
             return CaptureLoadedProject(
@@ -310,18 +342,30 @@ extension CaptureCoordinator {
             if document.isEmpty {
                 return await revertAssetToOriginal(asset)
             }
-            let renderedCG = document.render(onto: originalImage) ?? originalImage
-            let encoded = try SystemScreenCaptureBroker.encodeImage(
-                from: renderedCG,
-                format: effectiveOptions.format,
-                compressionQuality: effectiveOptions.compressionQuality,
-                stripMetadata: effectiveOptions.stripMetadata
-            )
+            // CoreGraphics render + ImageIO encode are synchronous; keep them off Swift's cooperative pool.
+            let renderOutput: (CGImage, Data, String?) = try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        let renderedCG = document.render(onto: originalImage) ?? originalImage
+                        let encoded = try SystemScreenCaptureBroker.encodeImage(
+                            from: renderedCG,
+                            format: effectiveOptions.format,
+                            compressionQuality: effectiveOptions.compressionQuality,
+                            stripMetadata: effectiveOptions.stripMetadata
+                        )
+                        continuation.resume(returning: (renderedCG, encoded, document.encodedJSON()))
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+            guard isAvailable, lifecycleGeneration == generation, !Task.isCancelled else { return nil }
+            let (renderedCG, encoded, projectJSON) = renderOutput
             let updated = try await repository.saveCaptureProjectEdit(
                 id: asset.id,
                 renderedBlobData: encoded,
                 renderedExtension: effectiveOptions.format.fileExtension,
-                projectJSON: document.encodedJSON()
+                projectJSON: projectJSON
             )
             guard isAvailable, lifecycleGeneration == generation, !Task.isCancelled else { return nil }
             if let updated {

@@ -43,6 +43,7 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
     private(set) var statusItem: NSStatusItem?
     private(set) var statusMenu: NSMenu?
     private var pinnedStatusItems: [String: PinnedStatusItem] = [:]
+    private var lastStatusIconSignature: String?
 
     init(controller: ApplicationController) {
         self.controller = controller
@@ -53,6 +54,21 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
         guard statusItem == nil else { return }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         relabel()
+    }
+
+    /// Live visible AppKit screen rect of the Menu Bar status icon button for Cross-Window Portal
+    /// Spatial Consistency and Dynamic Anchor Re-Query.
+    func statusItemButtonScreenRect() -> CGRect? {
+        guard let button = statusItem?.button,
+              let window = button.window,
+              window.isVisible,
+              window.alphaValue > 0.05 else {
+            return nil
+        }
+        let rectInWindow = button.convert(button.bounds, to: nil)
+        let screenRect = window.convertToScreen(rectInWindow)
+        guard screenRect.width >= 4, screenRect.height >= 4 else { return nil }
+        return screenRect
     }
 
     func relabel() {
@@ -141,18 +157,25 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
     }
 
     func updateStatusIcon() {
-        guard let controller else { return }
+        guard let controller, let button = statusItem?.button else { return }
         let name = controller.text("app.name")
         let prefs = controller.appearancePreferences
+        let mistEnabled = controller.clipboardStore.mistEnabled
+        let clipboardPaused: Bool = {
+            if case .paused = controller.clipboardStore.captureState { return true }
+            return false
+        }()
+        let signature = "\(prefs.menuBarIconStyle.rawValue)|\(prefs.menuBarShowsStatusDot)|\(mistEnabled)|\(clipboardPaused)|\(name)"
+        guard button.image == nil || lastStatusIconSignature != signature else {
+            return
+        }
+        lastStatusIconSignature = signature
         let dotColor = Self.statusDotColor(
             showsDot: prefs.menuBarShowsStatusDot,
-            mistEnabled: controller.clipboardStore.mistEnabled,
-            clipboardPaused: {
-                if case .paused = controller.clipboardStore.captureState { return true }
-                return false
-            }()
+            mistEnabled: mistEnabled,
+            clipboardPaused: clipboardPaused
         )
-        statusItem?.button?.image = Self.menuBarIconImage(
+        button.image = Self.menuBarIconImage(
             style: prefs.menuBarIconStyle,
             statusDotColor: dotColor,
             accessibilityDescription: name

@@ -55,6 +55,7 @@ extension ClipboardHubView {
                 }
 
                 inspectorPreview(for: asset, height: 152, isMasked: isMasked)
+                    .jadeWindowPortalAnchor(id: "clipboard.inspector.\(asset.id.uuidString)", cornerRadius: 14)
                     .onHover { isInspectorPeeking = $0 }
                     .task(id: "\(asset.id.uuidString)|\(isMasked)") {
                         guard !isMasked else { return }

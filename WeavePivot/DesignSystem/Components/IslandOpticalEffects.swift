@@ -384,17 +384,11 @@ public struct IslandLiquidSatelliteOverlay: View {
             }
         }
         .animation(
-            JadeMotion.resolve(
-                .spring(response: 0.34, dampingFraction: 0.78),
-                reduceMotion: reduceMotion
-            ),
+            JadeMotion.resolve(JadeMotion.spatial, reduceMotion: reduceMotion),
             value: satelliteRect != nil
         )
         .animation(
-            JadeMotion.resolve(
-                .spring(response: 0.30, dampingFraction: 0.84),
-                reduceMotion: reduceMotion
-            ),
+            JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion),
             value: badge
         )
     }

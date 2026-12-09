@@ -672,8 +672,8 @@ public final class FlowPlugin: @unchecked Sendable,
 
     private func startEventObservation(from bus: (any PluginEventSubscribing)?) {
         let nextTask: Task<Void, Never>? = bus.map { bus in
-            Task { [weak self] in
-                let stream = bus.events()
+            let stream = bus.events()
+            return Task { [weak self] in
                 for await event in stream {
                     guard !Task.isCancelled, let self else { break }
                     if case .mistShieldChanged(let enabled) = event {

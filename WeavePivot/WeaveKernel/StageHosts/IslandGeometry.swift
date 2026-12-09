@@ -173,6 +173,7 @@ public struct IslandVerticalPullRecognizer: Sendable, Equatable {
         public let deltaY: CGFloat
         public let isDirectionInverted: Bool
         public let isInsideVerticalScrollable: Bool
+        public let timestamp: TimeInterval
 
         public init(
             isBeganOrMayBegin: Bool = false,
@@ -182,7 +183,8 @@ public struct IslandVerticalPullRecognizer: Sendable, Equatable {
             deltaX: CGFloat = 0,
             deltaY: CGFloat = 0,
             isDirectionInverted: Bool = true,
-            isInsideVerticalScrollable: Bool = false
+            isInsideVerticalScrollable: Bool = false,
+            timestamp: TimeInterval = 0
         ) {
             self.isBeganOrMayBegin = isBeganOrMayBegin
             self.isEndedOrCancelled = isEndedOrCancelled
@@ -192,6 +194,7 @@ public struct IslandVerticalPullRecognizer: Sendable, Equatable {
             self.deltaY = deltaY
             self.isDirectionInverted = isDirectionInverted
             self.isInsideVerticalScrollable = isInsideVerticalScrollable
+            self.timestamp = timestamp
         }
     }
 
@@ -211,8 +214,11 @@ public struct IslandVerticalPullRecognizer: Sendable, Equatable {
 
     public static let axisLockThreshold: CGFloat = 6
     public static let openCompactThreshold: CGFloat = 34
+    public static let openCompactProjectedThreshold: CGFloat = 56
     public static let openExpandedThreshold: CGFloat = 86
+    public static let openExpandedProjectedThreshold: CGFloat = 118
     public static let dismissThreshold: CGFloat = 36
+    public static let dismissProjectedThreshold: CGFloat = 58
 
     public private(set) var axisLock: AxisLock = .undecided
     public private(set) var accumX: CGFloat = 0
@@ -220,6 +226,9 @@ public struct IslandVerticalPullRecognizer: Sendable, Equatable {
     public private(set) var crossedPrimaryThreshold = false
     public private(set) var crossedDeepThreshold = false
     public private(set) var trackingCollapsedPull = true
+    /// Filtered vertical release velocity in `pt/s` (`+` downward pull, `-` upward push) for C¹ spring handoff.
+    public private(set) var lastReleaseVelocity: CGFloat = 0
+    private var velocityTracker = MotionVelocityTracker()
 
     public init() {}
 
@@ -229,9 +238,10 @@ public struct IslandVerticalPullRecognizer: Sendable, Equatable {
         accumFingerY = 0
         crossedPrimaryThreshold = false
         crossedDeepThreshold = false
+        velocityTracker.reset()
     }
 
-    /// Processes a scroll-wheel trackpad sample.
+    /// Processes a scroll-wheel trackpad sample with timestamped velocity projection (`MOTION_STANDARD V2.0`).
     /// - Parameter isCollapsed: `true` when starting from `dormant`/`awake` (pull down opens);
     ///   `false` when starting from `compact`/`expanded`/`result` (push up dismisses, or pull down from `compact` expands).
     /// - Parameter allowsExpandFurther: `true` in `compact` so pulling down expands to `expanded`.
@@ -242,14 +252,19 @@ public struct IslandVerticalPullRecognizer: Sendable, Equatable {
     ) -> Action {
         if sample.isMomentum {
             if axisLock == .verticalGesture {
+                let releaseAction = resolveReleaseAction(
+                    at: sample.timestamp,
+                    allowsExpandFurther: allowsExpandFurther
+                )
                 reset()
-                return .cancel
+                return releaseAction
             }
             return .passThrough
         }
 
         if sample.isBeganOrMayBegin {
             reset()
+            lastReleaseVelocity = 0
             trackingCollapsedPull = isCollapsed
             if !sample.hasPreciseDeltas || sample.isInsideVerticalScrollable {
                 axisLock = .passThrough
@@ -260,23 +275,7 @@ public struct IslandVerticalPullRecognizer: Sendable, Equatable {
         if sample.isEndedOrCancelled {
             defer { reset() }
             guard axisLock == .verticalGesture else { return .passThrough }
-            if trackingCollapsedPull {
-                if accumFingerY >= Self.openExpandedThreshold {
-                    return .commitOpen(expanded: true)
-                }
-                if accumFingerY >= Self.openCompactThreshold {
-                    return .commitOpen(expanded: false)
-                }
-                return .cancel
-            } else {
-                if -accumFingerY >= Self.dismissThreshold {
-                    return .commitDismiss
-                }
-                if allowsExpandFurther && accumFingerY >= Self.openCompactThreshold {
-                    return .commitOpen(expanded: true)
-                }
-                return .cancel
-            }
+            return resolveReleaseAction(at: sample.timestamp, allowsExpandFurther: allowsExpandFurther)
         }
 
         guard sample.hasPreciseDeltas, axisLock != .passThrough else {
@@ -287,6 +286,7 @@ public struct IslandVerticalPullRecognizer: Sendable, Equatable {
         let fingerDeltaY = sample.isDirectionInverted ? sample.deltaY : -sample.deltaY
         accumX += sample.deltaX
         accumFingerY += fingerDeltaY
+        velocityTracker.record(delta: fingerDeltaY, timestamp: sample.timestamp)
 
         if axisLock == .undecided {
             if hypot(accumX, accumFingerY) < Self.axisLockThreshold {
@@ -331,6 +331,37 @@ public struct IslandVerticalPullRecognizer: Sendable, Equatable {
                 rawDistance: pushDist,
                 crossedThreshold: newlyCrossed
             )
+        }
+    }
+
+    private mutating func resolveReleaseAction(
+        at releaseTimestamp: TimeInterval,
+        allowsExpandFurther: Bool
+    ) -> Action {
+        let velocity = velocityTracker.velocity(at: releaseTimestamp)
+        lastReleaseVelocity = velocity
+        let projectedY = MotionVelocityTracker.project(distance: accumFingerY, velocity: velocity)
+        if trackingCollapsedPull {
+            if accumFingerY >= Self.openExpandedThreshold
+                || (accumFingerY >= 24 && projectedY >= Self.openExpandedProjectedThreshold) {
+                return .commitOpen(expanded: true)
+            }
+            if accumFingerY >= Self.openCompactThreshold
+                || (accumFingerY >= 12 && projectedY >= Self.openCompactProjectedThreshold) {
+                return .commitOpen(expanded: false)
+            }
+            return .cancel
+        } else {
+            if -accumFingerY >= Self.dismissThreshold
+                || (-accumFingerY >= 12 && -projectedY >= Self.dismissProjectedThreshold) {
+                return .commitDismiss
+            }
+            if allowsExpandFurther
+                && (accumFingerY >= Self.openCompactThreshold
+                    || (accumFingerY >= 12 && projectedY >= Self.openCompactProjectedThreshold)) {
+                return .commitOpen(expanded: true)
+            }
+            return .cancel
         }
     }
 }

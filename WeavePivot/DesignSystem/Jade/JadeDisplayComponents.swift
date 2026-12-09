@@ -285,7 +285,10 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
         .buttonStyle(JadePressableStyle(scale: 0.985))
         .onHover { isHovered = $0 }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
-        .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: selected)
+        .animation(
+            selectionNamespace != nil ? JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion) : nil,
+            value: selected
+        )
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

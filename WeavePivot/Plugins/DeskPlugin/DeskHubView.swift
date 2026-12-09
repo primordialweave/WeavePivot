@@ -131,6 +131,12 @@ public struct DeskHubView: View {
                 searchDebouncer.submit(query, onCommit: updateSearch)
             }
         }
+        .onJadeWarmTabActiveChange { active in
+            if !active {
+                searchDebouncer.cancel()
+                quickLookRequestGeneration &+= 1
+            }
+        }
         .onDisappear {
             searchDebouncer.cancel()
             quickLookRequestGeneration &+= 1
@@ -188,7 +194,9 @@ public struct DeskHubView: View {
             return .handled
         }
         .task {
-            await store.reload()
+            if !store.hasLoadedOnce {
+                await store.reload()
+            }
         }
     }
 
@@ -382,6 +390,7 @@ public struct DeskHubView: View {
         .padding(.horizontal, 12)
         .frame(height: 78)
         .jadeSurface(.card, radius: 16, selected: isFocused)
+        .jadeWindowPortalAnchor(id: "desk.asset.\(asset.id.uuidString)", cornerRadius: 16)
         .jadeHoverTrigger()
         .jadeContextMenu { assetMenuEntries(asset) }
     }
@@ -456,6 +465,7 @@ public struct DeskHubView: View {
             .jadeSurface(.card, radius: 16, selected: isFocused)
         }
         .buttonStyle(JadePressableStyle(scale: 0.98))
+        .jadeWindowPortalAnchor(id: "desk.asset.\(asset.id.uuidString)", cornerRadius: 16)
         .jadeHoverTrigger()
         .accessibilityAddTraits(isFocused ? .isSelected : [])
         .simultaneousGesture(TapGesture(count: 2).onEnded { openQuickLook(for: asset) })

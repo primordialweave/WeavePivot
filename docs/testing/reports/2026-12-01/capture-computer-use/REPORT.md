@@ -6,7 +6,7 @@
 
 - 日期为 2026-12-01，时区 Asia/Shanghai。
 - MacBook Pro `Mac16,8`，Apple M4 Pro，24 GB，macOS `27.2.1 (26B131)`。只验证了内屏，未完成外接屏、混合 DPI、Intel 或 macOS 26 基线验证。
-- 测试包为 `/Users/willxue/will/primordialweave/WeavePivot/.build/WeavePivot.app`，Bundle ID `com.willxue.pw.weavepivot`，Universal `x86_64 arm64`，Apple Development 签名时间 `2026-12-01 09:31:18 +0800`。
+- 测试包为 `.build/WeavePivot.app`，Bundle ID `com.willxue.pw.weavepivot`，Universal `x86_64 arm64`，Apple Development 签名时间 `2026-12-01 09:31:18 +0800`。
 - 收尾读取二进制 SHA-256 为 `ec5308d2d2286c2e367ce756706e2e83f341b4f4f418ea16d6a3c109ca269be7`。本轮未重新构建包，也未确认它与当前未提交工作树逐文件等价。
 - UI 操作通过 `mcp__cua_repl`，包括鼠标点击、拖动、滚动、快捷键、原生保存/打开对话框、TextEdit、Preview、系统设置及活动监视器。
 - 关联需求为计划中的 `CAP-P0-01` 至 `CAP-P3-04`。本轮以 `CMT-01` 至 `CMT-22` 为用例 ID，没有新增或虚构 `TC-*` 映射。
