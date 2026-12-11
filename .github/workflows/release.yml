@@ -195,6 +195,7 @@ jobs:
       - name: Compose Release Notes & Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
           IS_PRERELEASE: ${{ needs.preflight.outputs.prerelease }}
@@ -241,10 +242,22 @@ jobs:
               raise SystemExit("No release assets found in .build/release")
 
           title = f"WeavePivot {tag}"
-          exists = subprocess.run(["gh", "release", "view", tag], capture_output=True, text=True).returncode == 0
+          exists = subprocess.run(
+              ["gh", "release", "view", tag, "--repo", repo],
+              capture_output=True,
+              text=True,
+          ).returncode == 0
           if exists:
-              subprocess.run(["gh", "release", "upload", tag, "--clobber", *assets], check=True)
-              edit_cmd = ["gh", "release", "edit", tag, "--title", title, "--notes-file", str(notes_file)]
+              subprocess.run(
+                  ["gh", "release", "upload", tag, "--repo", repo, "--clobber", *assets],
+                  check=True,
+              )
+              edit_cmd = [
+                  "gh", "release", "edit", tag,
+                  "--repo", repo,
+                  "--title", title,
+                  "--notes-file", str(notes_file),
+              ]
               edit_cmd.append("--prerelease" if is_pre else "--prerelease=false")
               edit_cmd.append("--draft" if is_draft else "--draft=false")
               subprocess.run(edit_cmd, check=True)
@@ -252,6 +265,7 @@ jobs:
               create_cmd = [
                   "gh", "release", "create", tag,
                   *assets,
+                  "--repo", repo,
                   "--title", title,
                   "--target", target_sha,
                   "--notes-file", str(notes_file),
