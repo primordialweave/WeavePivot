@@ -11,6 +11,13 @@
 - **逻辑点（Points）铁律**：坐标一律使用逻辑点而非像素；必须同时校验 `auxiliaryTopLeftArea` 与 `auxiliaryTopRightArea` 才算真刘海；半点缺口边界（如 `663.5 pt`）须外框 `floor/ceil` 取整并在内部按精确浮点 `restingContentRect` 裁剪，防止单侧 `0.5pt` 黑边凸出。
 - **定时器代次 & 进程退出码**：所有悬停/自动收起定时器携带递增 `generation` 令牌；不要把 `NSApp?.windows` 全部视作织岛面板（`NSStatusItem` 自身持窗口）；`--smoke` 严禁直接调 `NSApplication.terminate`（会绕过真实退出码）。
 - **测试卫生（`TST-01` / `TST-02`）**：单测严禁触碰 `NSPasteboard.general`（必须使用 `NSPasteboard.withUniqueName()` + `releaseGlobally()`）；离屏 `NSWindow`/`NSPanel` 必须设 `isReleasedWhenClosed = false` 并用 `orderOut(nil)`，禁裸调 `.close()`。
+- **分段缓动浮点下溢 `NaN` 与 ProMotion 120Hz 手势/弹簧量纲坑（`ADR-029` 原型实测捕获）**：
+  - 多拍分段曲线（如 `p = (u - 0.575) / 0.425`）在 `u == 1.0` 时因 IEEE-754 舍入可得 `p = 1.0000000000000002`，令 `1 - subP = -4.44e-16`，直接喂给分数次幂 `pow(1 - subP, 2.25)` 会在末帧产出 `NaN` 导致 Canvas/CoreGraphics 渐变或路径崩溃——任何分数次 `pow(base, exp)` 前必须先对底数做 `max(0, min(1, base))` 钳制；
+  - 120Hz ProMotion 触控板 `pointermove` 每 `8 ms` 触发一次，单帧 `|dx|` 仅 `6–14 pt`，用单事件 `|dx| > 18` 判摇晃会漏检，必须记录**方向极值折返点（Turning-Point Anchor，单程折返位移 `≥ 24 pt`）**以实现帧率无关判定；对二阶谐振弹簧注入速度冲量 $\Delta v$ 时峰值位移按 $\approx \Delta v / (\omega_n e^{\dots})$ 衰减（$k \in [146, 440]$ 时衰减约 `17～28` 倍），角度/位移弹簧须直接使用真实物理单位（`deg` / `pt`）计算冲量，并防 `mouseenter` 与 `pointermove` 同帧重复叠冲量。
+- **Swift 6 原生 `CADisplayLink`、`WeaveKernelCore` 模块边界与 `SIG-02` 双轨预算（`ADR-029` 落地捕获）**：
+  - `Package.swift` 中 `WeaveKernelCore` 排除 `StageHosts/`（`IslandDisplayState`、`IslandFusionMode` 等仅存于主 App Target），任何放入 `WeaveKernelCore` 供 `swift test` 无头单测的物理与状态投影模型必须零 UI 导入且使用独立值类型（如 `WukongShellState`），严禁反向引用 `StageHosts` 类型；
+  - 在 `@MainActor` `NSView` 子类中使用公开 `NSView.displayLink(target:selector:)` 驱动按需 VSync 帧循环时，一来 `CADisplayLink` 会强引用 `target`（必须经轻量 `weak owner` 代理对象转发并配合 `viewDidMoveToWindow` 断链防泄漏），二来满足 `BKD-12` 清理钩子时必须声明 Swift 6 `isolated deinit { link?.invalidate() }`（普通 `nonisolated deinit` 访问非 `Sendable` 的 `CADisplayLink?` 会触发 Swift 6 并发编译错误），且静默态/弹簧收敛后必须立即 `link?.isPaused = true` 保证 `0 fps` 休眠；
+  - 经典归位曲线 `ReturnFlightSpec` 受既有单测契约 `duration <= 0.40s`（`0.32s`）约束，严禁直接篡改其时长常量；悟空/金箍禅意模式下的五拍九齿钉耙收宝动画通过独立 `WukongRakeFlightSpec`（`1.15s`）在 `ReturnFlightController.present(..., useWukongRake:)` 按 `companionMode.usesRuyiStaffProps` 分流，实现 `.classic` 100% 向后兼容。
 
 ### 2. 剪贴板、SQLite 与文件安全
 - **多表示回退**：`NSPasteboard` 合成纯文本常返回 `nil` 或 0 字节 PNG，必须让原始 RTF/HTML 排在合成纯文本之前，且单表示失败时逐项回退而非丢弃整条剪贴项。
@@ -69,6 +76,16 @@
 ---
 
 ## 二、最新工程基线与近期交接记录
+
+### 2026-12-09 · ADR-029「灵枢悟空 · 一棒万象 · 幻耙敛宝」Swift 6 原生落地并与 Fluid Motion v2 合流
+
+- **关联需求/规格**：`ADR-029`、`WEAVE_ISLAND_SPEC.md §10`、`ISL-01..06`、`SIG-02`、`SIG-05`、`MOT-01..07`、`BKD-01/02/12`、`TST-01/02`、`L10N-01..03`。
+- **核心交付**：
+  1. **偏好与预设（`WeavePluginKit`）**：[IslandPreferences.swift](WeavePivot/WeavePluginKit/IslandPreferences.swift) 新增 `IslandCompanionMode`（`.wukong` / `.goldenZen` / `.classic`）与 `IslandCompanionLiveliness`（`.serene` / `.lively` / `.playful`），支持旧 JSON 零迁移向后兼容解码与三套场景预设映射。
+  2. **零 UI 物理与四层状态投影内核（`WeaveKernelCore`）**：新增 [WukongIslandModels.swift](WeavePivot/WeaveKernel/Utilities/WukongIslandModels.swift)，实现单棒守恒 `WukongStateProjector`（如意针/迎客耙/驻波音弦/金纬横梁/九齿钉耙/定海立柱 + 筋斗云 + 1~3 毫毛分身 + 10 态眼神气质）、120Hz 子步半隐式欧拉弹簧 `WukongSpring1D`、球面 Rodrigues 眼动领先 + `64%` 头部滞后跟随 `WukongSphericalGaze`、帧率无关折返摇晃检测 `WukongTurningPointShakeDetector`、非抢焦三连戳升级 `WukongPokeTracker`、体积守恒液态吞咽 `WukongLiquidSwallowSpec`、五拍武术感九齿钉耙运动学 `WukongRakeFlightSpec`（含 IEEE-754 负零 `NaN` 钳制防护）及金纬悬链铅垂角模型 `WukongWeftPendulumBank`。
+  3. **StageHosts 渲染、交互接线与 Fluid Motion v2（`a808bcd`）融合**：新增 [IslandWukongStageOverlay.swift](WeavePivot/WeaveKernel/StageHosts/IslandWukongStageOverlay.swift)（按需 `NSView.displayLink` + 弱代理 + `isolated deinit`，收敛立即 `invalidate()` 零空转休眠，纳入 `MOT-07` 自休眠物理白名单）；升级 [ReturnFlightOverlay.swift](WeavePivot/WeaveKernel/StageHosts/ReturnFlightOverlay.swift) 支持跨屏 3D 九齿钉耙五拍钩拽收宝（`.classic` 保留 `0.32s` `ReturnFlightSpec`）；在 [WeaveWeftView.swift](WeavePivot/WeaveKernel/StageHosts/WeaveWeftView.swift) 紧边界同步 `Canvas`（零 `.blur`/`.mask`）内融合朱红乌金箍纹如意金箍棒与双端金箍铜套，并将 `180ms` 去重、`28%` 邻卡风刷耦合直接汇入 120Hz 自休眠 [WeftPendulumPhysics.swift](WeavePivot/WeaveKernel/StageHosts/WeftPendulumPhysics.swift) 与 `WeftPendulumSwayModifier`；在 [IslandSettingsView.swift](WeavePivot/App/Settings/IslandSettingsView.swift) 与 [Settings.xcstrings](WeavePivot/Resources/Settings.xcstrings) 补齐限宽分段控件与中英双语词条。
+  4. **单测与门禁验证（Apple M4 Pro · macOS `27.2.1`）**：新增 [WukongIslandPhysicsTests.swift](Tests/Core/WukongIslandPhysicsTests.swift)（6 项）与 [IslandStageTests+WukongAndRake.swift](Tests/Unit/IslandStageTests+WukongAndRake.swift)（3 项），与远程 `a808bcd` 合流后 42 条全栈门禁 **0 违规**（340 Swift 文件）、`size-audit --strict` **0 错误**、`swift build && swift test` **63/63 通过**、`verify-app.py --incremental --smoke-trials 1` **Smoke + 636/636 XCTest 全绿**，并已重编启动 Release `.build/WeavePivot.app`。
+- **回滚**：未提交前对本次改动文件执行 `git checkout --` 并移除新增未追踪文件；提交后使用 `git revert`。
 
 ### 2026-12-08 ～ 12-09 · Fluid Interface Continuity 动效体系重构与 Wave 1+2 发版加固（`feat/fluid-motion-v2` / `MOT-01..07`）
 

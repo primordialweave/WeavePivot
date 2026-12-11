@@ -726,7 +726,10 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         let networkAllowlist: Set<String> = ["WeavePivot/WeaveKernel/Network/PluginNetworkBroker.swift"]
         let smappAllowlist: Set<String> = ["WeavePivot/App/ShellWindowController.swift"]
         let printAllowlist: Set<String> = ["WeavePivot/App/ShellSmokeHarness.swift"]
-        let displayLinkAllowlist: Set<String> = ["WeavePivot/WeaveKernel/StageHosts/WeftPendulumPhysics.swift"]
+        let displayLinkAllowlist: Set<String> = [
+            "WeavePivot/WeaveKernel/StageHosts/WeftPendulumPhysics.swift",
+            "WeavePivot/WeaveKernel/StageHosts/IslandWukongStageOverlay.swift"
+        ]
         let appCompositionRootAllowlist: Set<String> = [
             "WeavePivot/App/ApplicationController.swift",
             "WeavePivot/App/ApplicationController+PluginEcosystem.swift",

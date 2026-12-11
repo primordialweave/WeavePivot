@@ -1,9 +1,12 @@
 import CoreGraphics
+import Foundation
 import Observation
+import WeaveKernelCore
+import WeavePluginKit
 
-/// Isolated high-frequency transient animation slice for Weave Island 2.0 (`ADR-024`).
-/// Observed exclusively by the outer shell & specular rim layer so 120 Hz gesture stretches,
-/// cursor specular tracking, and swallow impulses NEVER trigger body diffs inside Shelf/Search/Hub views.
+/// Isolated high-frequency transient animation slice for Weave Island 2.0 & Wukong Companion (`ADR-024`, `ADR-029`).
+/// Observed exclusively by the outer shell, specular rim, and procedural Wukong `Canvas` layer so 120 Hz gesture stretches,
+/// spherical gaze springs, and swallow impulses NEVER trigger body diffs inside Shelf/Search/Hub views.
 @MainActor
 @Observable
 final class IslandMotionTransientState {
@@ -13,17 +16,193 @@ final class IslandMotionTransientState {
     var pullWidthDelta: CGFloat = 0
     /// Interactive horizontal two-finger compartment scrub offset (`pt`) while swiping in `.expanded` (`MOTION_STANDARD V2.0`).
     var swipeScrubOffset: CGFloat = 0
-    /// Liquid Swallow vertical impulse (`+3.5 pt` pre-arrival receptive dip -> `-3.0 pt` impact squash -> `0`).
+    /// Liquid Swallow vertical impulse (`+4.2 pt` pre-arrival receptive dip -> `-3.8 pt` impact squash -> `0`).
     var swallowHeightDelta: CGFloat = 0
+    /// Volume-conserving Liquid Swallow horizontal impulse (`-5.0 pt` receptive waist pinch -> `+7.4 pt` landing bloom -> `0`).
+    var swallowWidthDelta: CGFloat = 0
     /// Normalized `0...1` cursor X along the open island body for interactive jade specular rim tracking (`nil` when idle/dormant).
     var cursorSpecularX: CGFloat? = nil
     /// Monotonic token triggering native 120 Hz SwiftUI `Animatable` Jade Ripple (zero polling timers).
     var rippleToken: UInt64 = 0
+
+    // MARK: - Wukong Procedural Rig Outputs (Observed Only by `IslandWukongStageOverlay`)
+
+    var wukongEyeX: CGFloat = 0
+    var wukongEyeY: CGFloat = 0
+    var wukongEyeForeshortening: CGFloat = 1.0
+    var wukongHeadX: CGFloat = 0
+    var wukongHeadY: CGFloat = 0
+    var wukongHeadTilt: CGFloat = 0
+    var wukongEarBounce: CGFloat = 0
+    var wukongTailSway: CGFloat = 0
+    var wukongJellyOffset: CGFloat = 0
+    var wukongBackflipAngle: CGFloat = 0
+    var wukongDizzyPhase: CGFloat = 0
+    var wukongAudioPhase: CGFloat = 0
+    var wukongOverrideTemperament: WukongTemperament? = nil
+    var wukongMicroIdle: WukongMicroIdleAction = .none
+    /// Target point in `IslandPanel` canvas coordinates while the Nine-Toothed Rake is actively shooting/hauling.
+    var wukongRakeLockTargetInPanel: CGPoint? = nil
+
+    // MARK: - Internal Semi-Implicit Euler Springs (Not Observed Directly)
+
+    @ObservationIgnored private var eyeXSpring = WukongSpring1D.eyeGaze
+    @ObservationIgnored private var eyeYSpring = WukongSpring1D.eyeGaze
+    @ObservationIgnored private var headXSpring = WukongSpring1D.headFollow
+    @ObservationIgnored private var headYSpring = WukongSpring1D.headFollow
+    @ObservationIgnored private var headTiltSpring = WukongSpring1D(stiffness: 195, damping: 19)
+    @ObservationIgnored private var earSpring = WukongSpring1D.earBounce
+    @ObservationIgnored private var tailSpring = WukongSpring1D.tailSway
+    @ObservationIgnored private var jellySpring = WukongSpring1D.jellyQuadrupole
+    @ObservationIgnored private var backflipRemaining: TimeInterval = 0
+    @ObservationIgnored private var dizzyRemaining: TimeInterval = 0
 
     func resetInteractiveTransients() {
         pullDeltaY = 0
         pullWidthDelta = 0
         swipeScrubOffset = 0
         cursorSpecularX = nil
+    }
+
+    func snapWukongToDormantRest() {
+        eyeXSpring.snap(to: 0)
+        eyeYSpring.snap(to: 0)
+        headXSpring.snap(to: 0)
+        headYSpring.snap(to: 0)
+        headTiltSpring.snap(to: 0)
+        earSpring.snap(to: 0)
+        tailSpring.snap(to: 0)
+        jellySpring.snap(to: 0)
+        backflipRemaining = 0
+        dizzyRemaining = 0
+        wukongEyeX = 0
+        wukongEyeY = 0
+        wukongEyeForeshortening = 1.0
+        wukongHeadX = 0
+        wukongHeadY = 0
+        wukongHeadTilt = 0
+        wukongEarBounce = 0
+        wukongTailSway = 0
+        wukongJellyOffset = 0
+        wukongBackflipAngle = 0
+        wukongDizzyPhase = 0
+        wukongAudioPhase = 0
+        wukongOverrideTemperament = nil
+        wukongMicroIdle = .none
+    }
+
+    func setWukongGazeTarget(_ gaze: WukongSphericalGaze, reduceMotion: Bool) {
+        if reduceMotion {
+            eyeXSpring.snap(to: gaze.eyeUnit.x)
+            eyeYSpring.snap(to: gaze.eyeUnit.y)
+            headXSpring.snap(to: gaze.headTarget.x)
+            headYSpring.snap(to: gaze.headTarget.y)
+            headTiltSpring.snap(to: gaze.headTiltRadians)
+            wukongEyeX = gaze.eyeUnit.x
+            wukongEyeY = gaze.eyeUnit.y
+            wukongEyeForeshortening = gaze.foreshortening
+            wukongHeadX = gaze.headTarget.x
+            wukongHeadY = gaze.headTarget.y
+            wukongHeadTilt = gaze.headTiltRadians
+            return
+        }
+        eyeXSpring.target = gaze.eyeUnit.x
+        eyeYSpring.target = gaze.eyeUnit.y
+        headXSpring.target = gaze.headTarget.x
+        headYSpring.target = gaze.headTarget.y
+        headTiltSpring.target = gaze.headTiltRadians
+        wukongEyeForeshortening = gaze.foreshortening
+    }
+
+    func applyWukongShellImpulse(earVelocity: CGFloat, jellyVelocity: CGFloat, tailVelocity: CGFloat, reduceMotion: Bool) {
+        guard !reduceMotion else { return }
+        earSpring.impulse(earVelocity)
+        jellySpring.impulse(jellyVelocity)
+        tailSpring.impulse(tailVelocity)
+    }
+
+    func triggerWukongBackflip(reduceMotion: Bool) {
+        guard !reduceMotion else { return }
+        backflipRemaining = 0.52
+        earSpring.impulse(14.0)
+        tailSpring.impulse(12.0)
+        jellySpring.impulse(9.5)
+    }
+
+    func triggerWukongDizzy(duration: TimeInterval = 1.45, reduceMotion: Bool) {
+        wukongOverrideTemperament = .dizzySwirl
+        guard !reduceMotion else { return }
+        dizzyRemaining = duration
+        headTiltSpring.impulse(6.5)
+        earSpring.impulse(9.0)
+    }
+
+    func clearWukongDizzyAndIdleForRake() {
+        dizzyRemaining = 0
+        wukongDizzyPhase = 0
+        wukongMicroIdle = .none
+        if wukongOverrideTemperament == .dizzySwirl
+            || wukongOverrideTemperament == .yawnStretch
+            || wukongOverrideTemperament == .curiousBlink {
+            wukongOverrideTemperament = nil
+        }
+    }
+
+    var needsWukongVSyncTick: Bool {
+        if backflipRemaining > 0 || dizzyRemaining > 0 { return true }
+        return !(
+            eyeXSpring.isSettled
+            && eyeYSpring.isSettled
+            && headXSpring.isSettled
+            && headYSpring.isSettled
+            && headTiltSpring.isSettled
+            && earSpring.isSettled
+            && tailSpring.isSettled
+            && jellySpring.isSettled
+        )
+    }
+
+    func stepWukongPhysics(dt: TimeInterval, isAudioWaveActive: Bool) {
+        eyeXSpring.step(dt: dt)
+        eyeYSpring.step(dt: dt)
+        headXSpring.step(dt: dt)
+        headYSpring.step(dt: dt)
+        headTiltSpring.step(dt: dt)
+        earSpring.step(dt: dt)
+        tailSpring.step(dt: dt)
+        jellySpring.step(dt: dt)
+
+        wukongEyeX = eyeXSpring.value
+        wukongEyeY = eyeYSpring.value
+        wukongHeadX = headXSpring.value
+        wukongHeadY = headYSpring.value
+        wukongHeadTilt = headTiltSpring.value
+        wukongEarBounce = earSpring.value
+        wukongTailSway = tailSpring.value
+        wukongJellyOffset = jellySpring.value
+
+        if backflipRemaining > 0 {
+            backflipRemaining = max(0, backflipRemaining - dt)
+            let p = 1.0 - (backflipRemaining / 0.52)
+            let eased = 1.0 - pow(1.0 - min(1.0, max(0.0, p)), 2.2)
+            wukongBackflipAngle = backflipRemaining > 0 ? CGFloat(eased * .pi * 2.0) : 0
+        } else if wukongBackflipAngle != 0 {
+            wukongBackflipAngle = 0
+        }
+
+        if dizzyRemaining > 0 {
+            dizzyRemaining = max(0, dizzyRemaining - dt)
+            wukongDizzyPhase += CGFloat(dt * 9.5)
+            if dizzyRemaining == 0 && wukongOverrideTemperament == .dizzySwirl {
+                wukongOverrideTemperament = nil
+                wukongDizzyPhase = 0
+            }
+        }
+
+        if isAudioWaveActive {
+            wukongAudioPhase = (wukongAudioPhase + CGFloat(dt * 7.2)).truncatingRemainder(dividingBy: .pi * 20)
+        } else if wukongAudioPhase != 0 {
+            wukongAudioPhase = 0
+        }
     }
 }

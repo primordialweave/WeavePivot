@@ -1,0 +1,3163 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Weave Island 4.0 · 灵枢悟空 (Wukong Diegetic Island)</title>
+<style>
+  :root {
+    --jade-primary: #5AC4A5;
+    --jade-hover: #74DAC0;
+    --jade-deep: #A8EBD8;
+    --obsidian-core: rgba(11, 23, 20, 0.92);
+    --obsidian-solid: #0E1C19;
+    --ruyi-burnished: #B57E22;
+    --ruyi-warm: #D8A236;
+    --ruyi-luminous: #FFE699;
+    --ink-primary: #EDF6F0;
+    --ink-secondary: #94ACA8;
+    --ink-muted: #65807B;
+    --border-soft: rgba(103, 208, 177, 0.18);
+    --error-coral: #FF6961;
+    --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
+    --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
+  }
+
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    font-family: var(--font-ui);
+    background: #0b1412;
+    color: var(--ink-primary);
+  }
+
+  /* Song-dynasty Celadon Mist Wallpaper */
+  #desktop {
+    position: relative; width: 100vw; height: 100vh; overflow: hidden;
+    transition: background 0.45s ease;
+    background:
+      radial-gradient(1100px 620px at 50% -8%, rgba(90, 196, 165, 0.20), transparent 68%),
+      radial-gradient(900px 540px at 16% 78%, rgba(47, 126, 106, 0.24), transparent 65%),
+      radial-gradient(840px 520px at 86% 84%, rgba(216, 162, 54, 0.10), transparent 62%),
+      linear-gradient(180deg, #0d1917 0%, #11221f 48%, #0a1412 100%);
+  }
+  #desktop.light-wall {
+    background:
+      radial-gradient(1100px 600px at 50% -10%, rgba(103, 208, 177, 0.28), transparent 68%),
+      radial-gradient(900px 560px at 18% 82%, rgba(79, 176, 142, 0.20), transparent 65%),
+      linear-gradient(180deg, #dcebe6 0%, #e9f3ef 52%, #d4e5df 100%);
+  }
+
+  /* Subtle mountain ink silhouettes */
+  .mountain-bg {
+    position: absolute; inset: 0; pointer-events: none; opacity: 0.34;
+  }
+  #desktop.light-wall .mountain-bg { opacity: 0.22; }
+
+  /* macOS 26 Menu Bar */
+  #menubar {
+    position: absolute; top: 0; left: 0; right: 0; height: 32px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 18px; font-size: 13px; font-weight: 500;
+    color: rgba(237, 246, 240, 0.88);
+    z-index: 10; pointer-events: none;
+    transition: color 0.3s ease;
+  }
+  #desktop.light-wall #menubar { color: rgba(20, 38, 34, 0.86); }
+  .menu-left, .menu-right { display: flex; align-items: center; gap: 16px; }
+  .menu-brand { font-weight: 700; letter-spacing: -0.01em; }
+  .mono-num { font-variant-numeric: tabular-nums; }
+
+  /* Dual Synchronized Canvases: Shell Backdrop (below DOM cavity) + Rig & Ruyi Overlay (above DOM cavity) */
+  #backdrop-canvas {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    z-index: 28; pointer-events: none;
+  }
+  #stage-canvas {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    z-index: 36; pointer-events: none;
+  }
+
+  /* Island Shell Container */
+  #island-shell {
+    position: absolute; top: 0; left: 50%;
+    transform: translateX(-50%);
+    z-index: 30;
+    pointer-events: auto;
+  }
+  #island-shell.detached { top: 40px; }
+
+  /* Interior Content Cavity (Clipped to Island Silhouette) */
+  #island-cavity {
+    position: absolute; inset: 0;
+    overflow: hidden;
+    display: flex; flex-direction: column;
+    color: var(--ink-primary);
+  }
+
+  /* Top Wing Header inside Notch / Capsule */
+  #wing-bar {
+    height: 32px; min-height: 32px; width: 100%;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 16px;
+    position: relative; z-index: 5;
+  }
+  .wing-tabs {
+    display: flex; align-items: center; gap: 4px;
+    padding-left: 34px; /* room for Wukong on left shoulder */
+    opacity: 0; pointer-events: none;
+    transition: opacity 0.16s ease;
+  }
+  .wing-tabs.visible { opacity: 1; pointer-events: auto; }
+  .wing-tab {
+    appearance: none; border: 0; background: transparent;
+    color: var(--ink-secondary); font-size: 11.5px; font-weight: 600;
+    padding: 3px 9px; border-radius: 999px; cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .wing-tab:hover { color: var(--ink-primary); }
+  .wing-tab.active {
+    background: rgba(90, 196, 165, 0.18);
+    color: var(--jade-deep);
+    box-shadow: inset 0 0 0 1px rgba(216, 162, 54, 0.38);
+  }
+
+  .wing-actions {
+    display: flex; align-items: center; gap: 6px;
+    opacity: 0; pointer-events: none;
+    transition: opacity 0.16s ease;
+  }
+  .wing-actions.visible { opacity: 1; pointer-events: auto; }
+
+  /* 3-Color Mini Monkey Hair Clones (顶翼三色毫毛小悟空分身) */
+  .wing-clones {
+    display: flex; align-items: center; gap: 6px; margin-right: 4px;
+    pointer-events: auto;
+  }
+  .mini-clone {
+    appearance: none; border: 1.5px solid var(--clone-color, #67D0B1);
+    width: 21px; height: 21px; border-radius: 50%; padding: 0;
+    background: radial-gradient(circle at 35% 30%, #1d3a33, #0b1815);
+    box-shadow: 0 0 10px var(--clone-glow, rgba(103, 208, 177, 0.42));
+    display: flex; align-items: center; justify-content: center; gap: 2px;
+    position: relative; cursor: pointer;
+    transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  .mini-clone:hover { transform: translateY(-2px) scale(1.14); }
+  .mini-clone::before {
+    content: ""; position: absolute; top: 3px; left: 4px; right: 4px; height: 1.5px;
+    border-radius: 2px; background: var(--clone-color, #FFE699); opacity: 0.92;
+  }
+  .mini-clone i {
+    width: 2.2px; height: 4.5px; border-radius: 2px; margin-top: 2px;
+    background: var(--clone-color, #FFE699); transform: rotate(-14deg); display: block;
+  }
+  .icon-pill {
+    appearance: none; border: 0;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--ink-secondary);
+    width: 22px; height: 22px; border-radius: 999px;
+    display: grid; place-items: center; cursor: pointer;
+    font-size: 11px; transition: all 0.15s ease;
+  }
+  .icon-pill:hover { background: rgba(90, 196, 165, 0.2); color: var(--ink-primary); }
+  .icon-pill.active-mist {
+    background: rgba(216, 162, 54, 0.22); color: var(--ruyi-luminous);
+  }
+
+  /* Wukong Interactive Hit Target (Non-Activating Poke Zone) */
+  #wukong-hit {
+    position: absolute; width: 44px; height: 40px;
+    z-index: 45; cursor: grab; border-radius: 50%;
+  }
+  #wukong-hit:active { cursor: grabbing; }
+
+  /* Persistent Search Bar (Ruyi Ring) */
+  #search-row {
+    margin: 4px 16px 8px 16px; height: 32px; min-height: 32px;
+    display: none; align-items: center; gap: 8px;
+    padding: 0 12px; border-radius: 999px;
+    background: rgba(8, 17, 15, 0.68);
+    position: relative; z-index: 6;
+  }
+  #search-row.visible { display: flex; }
+  #search-input {
+    flex: 1; background: transparent; border: 0; outline: none;
+    color: var(--ink-primary); font-size: 12.5px; font-family: var(--font-ui);
+    user-select: text; -webkit-user-select: text;
+  }
+  #search-input::placeholder { color: var(--ink-muted); }
+  .kbd-tag {
+    font-family: var(--font-mono); font-size: 10px; color: var(--ink-muted);
+    padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,0.05);
+  }
+
+  /* Compartment Views */
+  #body-stage {
+    flex: 1; padding: 2px 16px 14px 16px;
+    display: none; flex-direction: column; gap: 10px;
+    overflow: hidden;
+  }
+  #body-stage.visible { display: flex; }
+
+  /* Hub: Quick Actions + 4x2 Bento */
+  .quick-actions {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+  }
+  .action-tile {
+    appearance: none; border: 1px solid rgba(103, 208, 177, 0.14);
+    background: rgba(24, 42, 38, 0.66);
+    border-radius: 13px; height: 44px; padding: 0 10px;
+    display: flex; align-items: center; gap: 8px;
+    color: var(--ink-primary); font-size: 12px; font-weight: 500;
+    cursor: pointer; transition: all 0.16s ease;
+  }
+  .action-tile:hover {
+    background: rgba(45, 82, 72, 0.72);
+    border-color: rgba(216, 162, 54, 0.45);
+    transform: translateY(-1px);
+  }
+  .tile-glyph {
+    width: 24px; height: 24px; border-radius: 8px;
+    display: grid; place-items: center;
+    background: rgba(90, 196, 165, 0.14); color: var(--jade-hover);
+    font-size: 13px;
+  }
+
+  .bento-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+  }
+  .bento-card {
+    background: rgba(20, 35, 31, 0.76);
+    border: 1px solid rgba(103, 208, 177, 0.13);
+    border-radius: 15px; padding: 10px 12px; height: 82px;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .bento-span-2 { grid-column: span 2; }
+  .bento-head {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; color: var(--ink-secondary); font-weight: 600;
+  }
+  .bento-val { font-size: 13px; font-weight: 600; color: var(--ink-primary); }
+  .bento-sub { font-size: 11px; color: var(--ink-muted); }
+  .mist-blur { filter: blur(5px); opacity: 0.55; transition: filter 0.2s ease; }
+
+  /* Shelf Compartment */
+  .shelf-filters { display: flex; gap: 6px; align-items: center; }
+  .filter-chip {
+    border: 0; background: rgba(255,255,255,0.05); color: var(--ink-secondary);
+    font-size: 11px; padding: 3px 9px; border-radius: 999px; cursor: pointer;
+  }
+  .filter-chip.active { background: rgba(90,196,165,0.2); color: var(--jade-deep); }
+  .shelf-cards {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+  }
+  .shelf-item {
+    background: rgba(22, 38, 34, 0.82); border: 1px solid rgba(103,208,177,0.14);
+    border-radius: 13px; padding: 9px; height: 96px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    cursor: grab; transition: border-color 0.15s ease, transform 0.15s ease;
+  }
+  .shelf-item:hover { border-color: var(--ruyi-warm); transform: translateY(-2px); }
+  .shelf-thumb {
+    height: 44px; border-radius: 8px;
+    background: linear-gradient(135deg, rgba(90,196,165,0.22), rgba(216,162,54,0.18));
+    display: grid; place-items: center; font-size: 16px;
+  }
+  .shelf-name { font-size: 11px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Activity Compartment (Hao-Mao Clones!) */
+  .activity-list { display: flex; flex-direction: column; gap: 7px; }
+  .activity-row {
+    background: rgba(20, 35, 31, 0.78); border: 1px solid rgba(216,162,54,0.22);
+    border-radius: 13px; padding: 9px 12px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .clone-dot {
+    width: 18px; height: 18px; border-radius: 50%;
+    background: #142823; border: 1.5px solid var(--ruyi-warm);
+    position: relative; display: flex; align-items: center; justify-content: center; gap: 2px;
+    box-shadow: 0 0 10px rgba(216, 162, 54, 0.35);
+  }
+  .clone-dot i {
+    width: 2.5px; height: 5px; border-radius: 2px; background: var(--ruyi-luminous);
+    transform: rotate(14deg); display: block;
+  }
+  .progress-track {
+    flex: 1; height: 4px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%; border-radius: 999px;
+    background: linear-gradient(90deg, var(--jade-primary), var(--ruyi-warm), var(--ruyi-luminous));
+    transition: width 0.2s linear;
+  }
+
+  /* Search Live Results */
+  .search-results { display: flex; flex-direction: column; gap: 5px; }
+  .search-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 7px 10px; border-radius: 10px;
+    background: rgba(22, 38, 34, 0.72); border: 1px solid transparent;
+    font-size: 12px; cursor: pointer;
+  }
+  .search-item:hover, .search-item.focused {
+    border-color: rgba(255, 230, 153, 0.48);
+    background: rgba(42, 68, 60, 0.78);
+  }
+
+  /* SIG-05 Dual-Zone Drag Dock */
+  #drag-zones {
+    display: none; flex: 1; padding: 6px 16px 14px 16px;
+    gap: 14px; align-items: stretch;
+  }
+  #drag-zones.visible { display: flex; }
+  .drop-slot {
+    border-radius: 15px; border: 1px dashed rgba(103, 208, 177, 0.32);
+    background: rgba(18, 33, 29, 0.65);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 4px; transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .drop-slot.desk { flex: 6; }
+  .drop-slot.weft { flex: 4; }
+  .drop-slot.hovered {
+    background: rgba(90, 196, 165, 0.18);
+    border: 1.5px solid var(--ruyi-luminous);
+  }
+  .slot-title { font-size: 12.5px; font-weight: 600; color: var(--ink-primary); }
+  .slot-tag { font-size: 10.5px; color: var(--ink-secondary); }
+
+  /* Result & Error Strips */
+  #result-strip, #error-strip {
+    display: none; align-items: center; justify-content: space-between;
+    padding: 4px 18px 10px 48px; gap: 10px;
+  }
+  #error-strip { padding-left: 68px; }
+  #result-strip.visible, #error-strip.visible { display: flex; }
+  .pill-btn {
+    appearance: none; border: 1px solid rgba(103, 208, 177, 0.25);
+    background: rgba(90, 196, 165, 0.14); color: var(--jade-deep);
+    font-size: 11.5px; font-weight: 600; padding: 5px 11px; border-radius: 999px;
+    cursor: pointer; white-space: nowrap; flex-shrink: 0; transition: all 0.15s ease;
+  }
+  .pill-btn:hover { background: rgba(90, 196, 165, 0.28); border-color: var(--ruyi-warm); }
+  .pill-btn.warn {
+    background: rgba(255, 105, 97, 0.16); border-color: rgba(255, 105, 97, 0.45); color: #ffb3ae;
+  }
+
+  /* Weft Hanging Jade Cards (Attached along Catenary Ruyi Cord) */
+  #weft-layer {
+    position: absolute; top: 0; left: 0; right: 0; height: 220px;
+    z-index: 32; pointer-events: none;
+  }
+  .weft-card {
+    position: absolute; width: 136px; padding: 10px;
+    border-radius: 14px;
+    background: rgba(15, 29, 25, 0.90);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(216, 162, 54, 0.30);
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.42);
+    transform-origin: 50% -10px;
+    pointer-events: auto; cursor: pointer;
+    opacity: 0; transition: opacity 0.18s ease, border-color 0.15s ease;
+  }
+  .weft-card.visible { opacity: 1; }
+  .weft-card:hover { border-color: var(--ruyi-luminous); }
+  .weft-clasp {
+    position: absolute; top: -7px; left: calc(50% - 5px);
+    width: 10px; height: 10px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, var(--ruyi-luminous), var(--ruyi-burnished));
+    box-shadow: 0 0 8px rgba(216, 162, 54, 0.6);
+  }
+  .weft-kind { font-size: 10px; color: var(--ruyi-warm); font-weight: 600; margin-bottom: 4px; }
+  .weft-body { font-size: 11.5px; color: var(--ink-primary); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
+  /* Interactive Desktop Assets (Draggable + Direct Nine-Toothed Rake Collect) */
+  .desktop-file {
+    position: absolute; width: 146px;
+    padding: 11px 11px 10px 11px; border-radius: 16px;
+    background: rgba(17, 32, 28, 0.84);
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(103, 208, 177, 0.24);
+    box-shadow: 0 16px 36px rgba(0,0,0,0.34);
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    cursor: grab; z-index: 42;
+    transition: box-shadow 0.2s ease, border-color 0.2s ease, opacity 0.18s ease, transform 0.2s ease;
+  }
+  .desktop-file:hover { border-color: var(--ruyi-warm); }
+  .desktop-file.dragging {
+    cursor: grabbing; z-index: 60;
+    box-shadow: 0 24px 48px rgba(0,0,0,0.52), 0 0 0 1.5px var(--ruyi-luminous);
+  }
+  .desktop-file.hooked {
+    opacity: 0.16; transform: scale(0.86); pointer-events: none;
+  }
+  #draggable-file { left: 72px; top: 290px; }
+  #desktop-file-2 { right: 86px; top: 256px; }
+  #desktop-file-3 { left: 260px; top: 470px; }
+  .file-preview {
+    width: 46px; height: 46px; border-radius: 12px;
+    background: linear-gradient(145deg, rgba(90,196,165,0.28), rgba(216,162,54,0.26));
+    display: grid; place-items: center; font-size: 21px;
+  }
+  .file-label { font-size: 11.5px; font-weight: 600; color: var(--ink-primary); }
+  .rake-collect-btn {
+    appearance: none; border: 1px solid rgba(216, 162, 54, 0.42);
+    background: rgba(216, 162, 54, 0.16); color: var(--ruyi-luminous);
+    font-size: 10.5px; font-weight: 600; font-family: var(--font-ui);
+    padding: 4px 10px; border-radius: 999px; cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .rake-collect-btn:hover {
+    background: rgba(216, 162, 54, 0.34); border-color: var(--ruyi-luminous);
+    transform: translateY(-1px);
+  }
+
+  /* Live 4-Layer Statechart Telemetry Pill (Top-Right Floating) */
+  #telemetry-pill {
+    position: absolute; right: 24px; bottom: 86px;
+    padding: 8px 13px; border-radius: 14px;
+    background: rgba(11, 23, 20, 0.76);
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(103, 208, 177, 0.16);
+    display: flex; align-items: center; gap: 14px;
+    font-family: var(--font-mono); font-size: 11px; color: var(--ink-secondary);
+    z-index: 25;
+  }
+  .tel-dot {
+    width: 7px; height: 7px; border-radius: 50%; display: inline-block; margin-right: 5px;
+    background: #30D158;
+  }
+  .tel-dot.hibernated { background: #65807B; }
+  .tel-val { color: var(--ink-primary); font-weight: 600; }
+  .tel-gold { color: var(--ruyi-luminous); font-weight: 600; }
+
+  /* Floating Control Dock (Bottom) */
+  #control-dock {
+    position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+    padding: 8px 10px; border-radius: 22px;
+    background: rgba(11, 23, 20, 0.84);
+    backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+    border: 1px solid rgba(103, 208, 177, 0.20);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.48);
+    display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;
+    z-index: 50; max-width: 96vw; overflow-x: auto;
+  }
+  .dock-sep { width: 1px; height: 22px; background: rgba(103,208,177,0.16); margin: 0 4px; flex-shrink: 0; }
+  .dock-btn {
+    appearance: none; border: 1px solid transparent;
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--ink-secondary);
+    font-size: 12px; font-weight: 500; font-family: var(--font-ui);
+    padding: 7px 12px; border-radius: 14px; cursor: pointer; white-space: nowrap;
+    transition: all 0.15s ease;
+  }
+  .dock-btn:hover { background: rgba(90, 196, 165, 0.14); color: var(--ink-primary); }
+  .dock-btn.active {
+    background: rgba(90, 196, 165, 0.22);
+    color: var(--jade-deep);
+    border-color: rgba(216, 162, 54, 0.48);
+  }
+  .dock-btn.gold-trigger {
+    background: rgba(216, 162, 54, 0.16);
+    color: var(--ruyi-luminous);
+    border-color: rgba(216, 162, 54, 0.36);
+  }
+  .dock-btn.gold-trigger:hover { background: rgba(216, 162, 54, 0.28); }
+</style>
+</head>
+<body>
+<div id="desktop">
+  <!-- Song-Dynasty Mountain Mist Vector Silhouette -->
+  <svg class="mountain-bg" viewBox="0 0 1440 900" preserveAspectRatio="none">
+    <path d="M0,640 Q260,510 540,590 T1120,540 T1440,610 L1440,900 L0,900 Z" fill="#17352f"/>
+    <path d="M0,730 Q360,620 760,690 T1440,660 L1440,900 L0,900 Z" fill="#0d211d"/>
+  </svg>
+
+  <!-- macOS 26 Menu Bar -->
+  <header id="menubar">
+    <div class="menu-left">
+      <span style="font-size:15px;">&#63743;</span>
+      <span class="menu-brand">WeavePivot</span>
+      <span>文件</span>
+      <span>编辑</span>
+      <span>织台</span>
+      <span>织流</span>
+      <span>窗口</span>
+    </div>
+    <div class="menu-right mono-num">
+      <span>100%</span>
+      <span>Wi-Fi</span>
+      <span id="clock-label">12月8日 14:26</span>
+    </div>
+  </header>
+
+  <!-- Synchronized High-DPI Procedural Canvases: Shell Backdrop + Foreground Wukong/Ruyi/Cloud Overlay -->
+  <canvas id="backdrop-canvas"></canvas>
+  <canvas id="stage-canvas"></canvas>
+
+  <!-- Non-Activating Wukong Poke Target -->
+  <div id="wukong-hit" title="戳一戳悟空（连戳 3 次试试）"></div>
+
+  <!-- Golden Weft Catenary Hanging Cards -->
+  <div id="weft-layer"></div>
+
+  <!-- Island DOM Cavity (Zero-Reflow Clipped Interior) -->
+  <div id="island-shell">
+    <div id="island-cavity">
+      <div id="wing-bar">
+        <div class="wing-tabs" id="wing-tabs">
+          <button class="wing-tab active" data-comp="hub">枢台</button>
+          <button class="wing-tab" data-comp="shelf">货架</button>
+          <button class="wing-tab" data-comp="activity">动态</button>
+        </div>
+        <div class="wing-actions" id="wing-actions">
+          <div class="wing-clones" id="wing-clones"></div>
+          <button class="icon-pill" id="btn-inline-mist" title="雾隐敛目">雾</button>
+          <button class="icon-pill" id="btn-inline-close" title="收归刘海 (Esc)">✕</button>
+        </div>
+      </div>
+
+      <!-- Persistent Search Capsule (Framed by Ruyi Jingu Bang) -->
+      <div id="search-row">
+        <span style="color:var(--ruyi-luminous);font-size:13px;">✦</span>
+        <input id="search-input" type="text" placeholder="火眼金睛检索剪贴板、织台与命令（↑/↓ 视线逐行扫视）…" autocomplete="off" />
+        <span class="kbd-tag">⌥Space</span>
+      </div>
+
+      <!-- Expanded Body Stage -->
+      <div id="body-stage"></div>
+
+      <!-- SIG-05 Dual-Zone Drag Dock (Split by Vertical Ruyi Fulcrum) -->
+      <div id="drag-zones">
+        <div class="drop-slot desk" data-zone="desk">
+          <div class="slot-title">收入织台 Desk</div>
+          <div class="slot-tag">60% · 九齿金耙迎纳</div>
+        </div>
+        <div class="drop-slot weft" data-zone="weft">
+          <div class="slot-title">挂上金纬 Weft</div>
+          <div class="slot-tag">40% · 悬链玉扣速取</div>
+        </div>
+      </div>
+
+      <!-- Result Strip -->
+      <div id="result-strip">
+        <div style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;">
+          <span style="color:var(--ruyi-luminous);">Ψ</span>
+          <span id="result-text">九齿钉耙已将素材敛入织台</span>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="pill-btn" data-res="copy">复制</button>
+          <button class="pill-btn" data-res="pin">置顶</button>
+          <button class="pill-btn" data-res="open">查看</button>
+        </div>
+      </div>
+
+      <!-- Error Strip -->
+      <div id="error-strip">
+        <div style="display:flex;flex-direction:column;gap:3px;">
+          <div style="font-size:12.5px;font-weight:600;color:#ffb3ae;">屏幕录制权限未授予 · 朱砂紧箍示警</div>
+          <div style="font-size:11px;color:var(--ink-secondary);">火眼金睛需系统授权以捕获区域截图并执行本地离线 OCR</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-shrink:0;">
+          <button class="pill-btn warn" id="btn-err-retry">授权恢复</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Desktop Assets: Drag to Notch (SIG-05) OR Click to Shoot Nine-Toothed Rake (SIG-02)! -->
+  <div id="draggable-file" class="desktop-file" data-icon="📜" data-name="契约手稿.pdf">
+    <div class="file-preview">📜</div>
+    <div class="file-label">契约手稿.pdf</div>
+    <button class="rake-collect-btn" type="button">钉耙收入织台</button>
+  </div>
+
+  <div id="desktop-file-2" class="desktop-file" data-icon="🖼" data-name="青玉走查@2x.png">
+    <div class="file-preview">🖼</div>
+    <div class="file-label">青玉走查@2x.png</div>
+    <button class="rake-collect-btn" type="button">钉耙收入织台</button>
+  </div>
+
+  <div id="desktop-file-3" class="desktop-file" data-icon="📦" data-name="WeaveTokens.zip">
+    <div class="file-preview">📦</div>
+    <div class="file-label">WeaveTokens.zip</div>
+    <button class="rake-collect-btn" type="button">钉耙收入织台</button>
+  </div>
+
+  <!-- Live 4-Layer Statechart & Zero-Idle FPS Telemetry -->
+  <div id="telemetry-pill">
+    <span><i class="tel-dot" id="fps-dot"></i><span id="fps-readout" class="tel-val">120 Hz</span></span>
+    <span>L1:<span id="tel-l1" class="tel-val">dormant</span></span>
+    <span>L2:<span id="tel-l2" class="tel-gold">bottomNeedle</span></span>
+    <span>L3:<span id="tel-l3" class="tel-val">calm</span></span>
+    <span>L4:<span id="tel-l4" class="tel-val">serene</span></span>
+  </div>
+
+  <!-- Bottom Interactive Control Dock -->
+  <nav id="control-dock" aria-label="Prototype Controls">
+    <button class="dock-btn active" data-state="dormant">静默绣针</button>
+    <button class="dock-btn" data-state="weft">金纬同心结</button>
+    <button class="dock-btn" data-state="compact">横棒搜索</button>
+    <button class="dock-btn" data-state="expanded">擎天枢台</button>
+    <button class="dock-btn" data-state="drag">定海拖放</button>
+    <button class="dock-btn" data-state="result">敛宝回执</button>
+    <button class="dock-btn" data-state="error">朱砂示警</button>
+    <div class="dock-sep"></div>
+    <button class="dock-btn gold-trigger" id="btn-cloud-shot">钉耙收宝</button>
+    <button class="dock-btn gold-trigger" id="btn-emote-cycle">神态演武</button>
+    <button class="dock-btn gold-trigger" id="btn-poke-demo">戳悟空</button>
+    <button class="dock-btn" id="btn-audio-wave">声波弦</button>
+    <button class="dock-btn" id="btn-task-cycle">毫毛分身 <span id="task-badge" class="mono-num">0</span></button>
+    <div class="dock-sep"></div>
+    <button class="dock-btn" id="btn-mist">雾隐</button>
+    <button class="dock-btn" id="btn-notch-mode">无刘海踏云</button>
+    <button class="dock-btn" id="btn-reduce-motion">减动效</button>
+    <button class="dock-btn" id="btn-wall">浅/深壁纸</button>
+  </nav>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  // ============================================================================
+  // 1. Semi-Implicit Euler Spring & Math Primitives (120Hz Redirectable Physics)
+  // ============================================================================
+  class Spring {
+    constructor(val, stiffness = 260, damping = 24) {
+      this.x = val;
+      this.target = val;
+      this.v = 0;
+      this.k = stiffness;
+      this.d = damping;
+    }
+    set(target, snap = false) {
+      this.target = target;
+      if (snap) { this.x = target; this.v = 0; }
+    }
+    impulse(dv) { this.v += dv; }
+    step(dt) {
+      const f = -this.k * (this.x - this.target) - this.d * this.v;
+      this.v += f * dt;
+      this.x += this.v * dt;
+    }
+    settled(eps = 0.04) {
+      return Math.abs(this.x - this.target) < eps && Math.abs(this.v) < eps;
+    }
+  }
+
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  // Inigo Quilez Quadratic Polynomial Smooth-Minimum (Clamped Rigidity)
+  function smin(a, b, k) {
+    if (k <= 0.0001) return Math.min(a, b);
+    const h = Math.max(k - Math.abs(a - b), 0.0) / k;
+    return Math.min(a, b) - h * h * k * 0.25;
+  }
+
+  // ============================================================================
+  // 2. Four-Layer Orthogonal Statechart (ADR-029)
+  // ============================================================================
+  const WEFT_ITEMS = [
+    { kind: 'SWIFT', text: 'IslandStateMachine.reduce(&context, event: .deliberateCollect)' },
+    { kind: 'SCREENSHOT', text: '区域截图 2026-12-08 · OCR 已提取 42 字' },
+    { kind: 'COLOR', text: '#67D0B1 · Liquid Celadon Primary Jade' },
+    { kind: 'LINK', text: 'novra.design/case-studies/grokbot — Notch Rig' },
+    { kind: 'NOTE', text: '如意金箍棒：静默金针 → 悬链金纬 → 擎天枢台' },
+  ];
+
+  const SHELF_FILES = [
+    { icon: '🖼', name: '青玉材质走查@2x.heic', type: 'img' },
+    { icon: '📄', name: 'WEAVE_ISLAND_SPEC.md', type: 'doc' },
+    { icon: '🎨', name: 'WukongRigTokens.json', type: 'doc' },
+    { icon: '🔗', name: 'Apple-HIG-LiquidGlass', type: 'link' },
+  ];
+
+  const SEARCH_CORPUS = [
+    { tag: '剪贴板', title: 'smin(a, b, k) — Clamped Polynomial Smooth Union', cmd: '回车复制' },
+    { tag: '织台', title: '契约手稿.pdf · 本地受管缩略图 (OCR 就绪)', cmd: '⌘↵ 置顶' },
+    { tag: '织流', title: '智能脱敏并装裱青玉画框 (Smart Redact)', cmd: '立即执行' },
+    { tag: '命令', title: '切换雾隐隐私护盾 (Mist Veil)', cmd: '⇧⌘M' },
+  ];
+
+  const state = {
+    // Layer 1: Host Display State
+    mode: 'dormant', // dormant | weft | compact | expanded | drag | result | error
+    compartment: 'hub', // hub | shelf | activity
+    shelfFilter: 'all',
+    searchQuery: '',
+    searchFocusIdx: 0,
+    notchFused: true,
+    mist: false,
+    reduceMotion: false,
+    lightWall: false,
+    activeTasks: 0,
+    audioPlaying: false,
+    hoveredDropZone: null, // null | 'desk' | 'weft'
+
+    // Layer 2: Ruyi Jingu Bang & Nine-Toothed Rake Topology
+    ruyiForm: 'bottomNeedle',
+
+    // Layer 3: Gaze Vector & Fiery Golden Eyes
+    fieryEyes: false,
+    pointerX: window.innerWidth * 0.5,
+    pointerY: 160,
+    pointerVX: 0,
+    pointerNearTop: false,
+    shakeHistory: [],
+    shakeAnchorX: window.innerWidth * 0.5,
+    shakeDir: 0,
+    lastWeftBrushAt: [0, 0, 0, 0, 0],
+
+    // Layer 4: Temperament, Daily Micro-Idles & Non-Activating Poke Mechanics
+    mood: 'serene', // serene | curious | yawn | fieryPose | poke1 | poke2 | tantrum | dizzy | celebrate
+    pokeTimestamps: [],
+    moodUntil: 0,
+    blinkUntil: 0,
+    nextBlinkAt: performance.now() + 2600,
+    nextIdleActAt: performance.now() + 5200,
+    earTwitchUntil: 0,
+    earTwitchSide: 1,
+    emoteCursor: 0,
+    tumblePhase: 0, // 0..1 head-over-heels 3D roll
+
+    // Transient VFX: Nine-Toothed Rake Collect (SIG-02) & Jade-Gold Ripple (SIG-04)
+    rakeCapture: null, // { t, dur, sx, sy, tx, ty, icon, label, el }
+    ripple: null,      // { t, dur, ox, oy }
+    tantrumStrike: 0,
+
+    // Hibernation Proof
+    hibernated: false,
+    lastActiveTime: performance.now(),
+  };
+
+  // ============================================================================
+  // 3. DOM Elements & Interactive Wiring
+  // ============================================================================
+  const desktopEl = document.getElementById('desktop');
+  const bgCanvas = document.getElementById('backdrop-canvas');
+  const bgCtx = bgCanvas.getContext('2d');
+  const canvas = document.getElementById('stage-canvas');
+  const ctx = canvas.getContext('2d');
+  const shellEl = document.getElementById('island-shell');
+  const wukongHitEl = document.getElementById('wukong-hit');
+  const wingTabsEl = document.getElementById('wing-tabs');
+  const wingActionsEl = document.getElementById('wing-actions');
+  const wingClonesEl = document.getElementById('wing-clones');
+  const searchRowEl = document.getElementById('search-row');
+  const searchInputEl = document.getElementById('search-input');
+  const bodyStageEl = document.getElementById('body-stage');
+  const dragZonesEl = document.getElementById('drag-zones');
+  const resultStripEl = document.getElementById('result-strip');
+  const resultTextEl = document.getElementById('result-text');
+  const errorStripEl = document.getElementById('error-strip');
+  const weftLayerEl = document.getElementById('weft-layer');
+  const desktopFileEls = Array.from(document.querySelectorAll('.desktop-file'));
+
+  // Telemetry & Dock refs
+  const fpsDotEl = document.getElementById('fps-dot');
+  const fpsReadoutEl = document.getElementById('fps-readout');
+  const telL1 = document.getElementById('tel-l1');
+  const telL2 = document.getElementById('tel-l2');
+  const telL3 = document.getElementById('tel-l3');
+  const telL4 = document.getElementById('tel-l4');
+  const taskBadgeEl = document.getElementById('task-badge');
+
+  // Build Weft Hanging Cards
+  const weftCardEls = WEFT_ITEMS.map((item, i) => {
+    const el = document.createElement('div');
+    el.className = 'weft-card';
+    el.innerHTML = `<div class="weft-clasp"></div><div class="weft-kind">${item.kind}</div><div class="weft-body" data-raw="${item.text}">${item.text}</div>`;
+    el.addEventListener('mouseenter', () => {
+      const now = performance.now();
+      if (now - state.lastWeftBrushAt[i] < 180) return;
+      state.lastWeftBrushAt[i] = now;
+      const dir = Math.abs(state.pointerVX) > 1.2 ? Math.sign(state.pointerVX) : (i % 2 === 0 ? 1 : -1);
+      const degPerSec = clamp(Math.abs(state.pointerVX) * 13, 86, 128);
+      pluckWeftCard(i, dir * degPerSec);
+      wakeLoop();
+    });
+    el.addEventListener('click', () => {
+      triggerRipple(window.innerWidth * 0.5, 48);
+      triggerLiquidSwallow(0.48);
+      resultTextEl.textContent = `已从金纬速取：${item.kind}`;
+      setMode('result');
+    });
+    weftLayerEl.appendChild(el);
+    return el;
+  });
+
+  // Physics Springs (First-Principles Tuned Anisotropic & Biological Constants)
+  const NOTCH_W = 186;
+  const NOTCH_H = 32;
+  // Island Shell: Width leads crisply (ζ≈0.75), Height cushions with liquid celadon mass (ζ≈0.64),
+  // dynamically switching to critical damping (ζ>1.01) on collapse so top edge y=0 never overshoots.
+  const islandW = new Spring(NOTCH_W, 360, 28.5);
+  const islandH = new Spring(NOTCH_H, 315, 22.6);
+  const earR = new Spring(10, 320, 28);
+  const bottomR = new Spring(14, 310, 25);
+
+  // Wukong Body & Gaze Springs: Fast biological eye saccade (k=460, ζ≈0.90) + softer overlapping head/body follow!
+  const wukongX = new Spring(window.innerWidth * 0.5 - 74, 295, 24.5);
+  const wukongY = new Spring(16, 295, 24.5);
+  const wukongScaleX = new Spring(1, 440, 18.5);
+  const wukongScaleY = new Spring(1, 440, 18.5);
+  const gazeYaw = new Spring(0, 460, 38.5);   // crisp zero-wobble spherical eye tracking
+  const gazePitch = new Spring(0, 460, 38.5);
+  const headLean = new Spring(0, 190, 15.5);  // 60ms delayed curious head-tilt lag behind eyes
+  const wukongTilt = new Spring(0, 285, 19);
+
+  // Ruyi Jingu Bang Parametric Spine Springs: P0(x,y), Control(x,y), P1(x,y), RingSplit(0..1)
+  const ruyiP0X = new Spring(window.innerWidth * 0.5 - 88, 320, 26);
+  const ruyiP0Y = new Spring(12, 320, 26);
+  const ruyiCX  = new Spring(window.innerWidth * 0.5 - 84, 280, 23);
+  const ruyiCY  = new Spring(16, 285, 25);
+  const ruyiP1X = new Spring(window.innerWidth * 0.5 - 80, 320, 26);
+  const ruyiP1Y = new Spring(22, 320, 26);
+  const ruyiThick = new Spring(2.2, 300, 26);
+  const ruyiSplit = new Spring(0, 310, 26); // >0 hollows into search capsule ring!
+
+  // Cloud Satellite Spring & Weighted Jade-Pendant Weft Pendulums (T≈0.52s, ζ≈0.35)
+  const cloudSat = new Spring(0, 275, 23);
+  const weftSwingSprings = WEFT_ITEMS.map(() => new Spring(0, 146, 8.4));
+
+  // 48-point radial jelly springs for Wukong's SDF silhouette (squishy directional wave propagation)
+  const RING_N = 48;
+  const ringRadii = Array.from({ length: RING_N }, () => new Spring(13, 410, 17.5));
+
+  function impulseJellyRing(impactAngle, amplitude) {
+    if (state.reduceMotion) return;
+    for (let i = 0; i < RING_N; i++) {
+      const a = (i / RING_N) * Math.PI * 2;
+      // Quadrupole volume-preserving squish wave (compresses along impact axis, bulges perpendicular)
+      const wave = -Math.cos((a - impactAngle) * 2) * amplitude;
+      ringRadii[i].impulse(wave);
+    }
+  }
+
+  function triggerLiquidSwallow(strength = 1.0) {
+    if (state.reduceMotion) return;
+    // Area/volume-conserving liquid celadon gulp: vertical belly drop + subtle horizontal waist pinch
+    islandH.impulse(265 * strength);
+    islandW.impulse(-150 * strength);
+    bottomR.impulse(38 * strength);
+    earR.impulse(18 * strength);
+    impulseJellyRing(Math.PI * 0.5, 16 * strength);
+  }
+
+  function pluckWeftCard(idx, angularVelDeg) {
+    if (state.reduceMotion || idx < 0 || idx >= weftSwingSprings.length) return;
+    weftSwingSprings[idx].impulse(angularVelDeg);
+    // Sympathetic golden cord bounce & 28% neighbor coupling along the catenary spine!
+    if (idx > 0) weftSwingSprings[idx - 1].impulse(angularVelDeg * 0.28);
+    if (idx < weftSwingSprings.length - 1) weftSwingSprings[idx + 1].impulse(angularVelDeg * 0.28);
+    ruyiCY.impulse(clamp(Math.abs(angularVelDeg) * 0.28, 16, 48));
+  }
+
+  function targetDimensionsForMode(mode) {
+    switch (mode) {
+      case 'dormant':
+        return state.activeTasks > 0
+          ? { w: 286, h: 32, br: 14 }
+          : { w: NOTCH_W, h: NOTCH_H, br: 13 };
+      case 'weft':
+        return { w: 256, h: 38, br: 16 };
+      case 'compact':
+        return { w: 488, h: 78, br: 22 };
+      case 'expanded':
+        if (state.searchQuery.trim().length > 0) return { w: 500, h: 252, br: 26 };
+        if (state.compartment === 'hub') return { w: 520, h: 236, br: 26 };
+        if (state.compartment === 'shelf') return { w: 492, h: 226, br: 26 };
+        return { w: 488, h: 222, br: 26 };
+      case 'drag':
+        return { w: 468, h: 132, br: 24 };
+      case 'result':
+        return { w: 468, h: 78, br: 22 };
+      case 'error':
+        return { w: 480, h: 108, br: 24 };
+      default:
+        return { w: NOTCH_W, h: NOTCH_H, br: 13 };
+    }
+  }
+
+  function syncTargets(withAnticipation = false) {
+    const midX = window.innerWidth * 0.5;
+    const topOffset = state.notchFused ? 0 : 40;
+    const dims = targetDimensionsForMode(state.mode);
+    const snap = state.reduceMotion;
+
+    // Anisotropic Lead-Follow on Expand; Strict Critical Damping (ζ>1.01) on Collapse so top y=0 never overshoots
+    const collapsing = state.mode === 'dormant';
+    if (collapsing) {
+      islandW.k = 390; islandW.d = 40.2;
+      islandH.k = 420; islandH.d = 42.2;
+    } else {
+      const inPlaceResize = !withAnticipation && state.mode === 'expanded';
+      islandW.k = 360; islandW.d = 28.5;
+      islandH.k = 315; islandH.d = inPlaceResize ? 25.6 : 22.6;
+    }
+
+    // Supple gravitational cord physics when Ruyi unfurls as Golden Weft; crisp structural bar otherwise
+    if (state.mode === 'weft') {
+      ruyiCY.k = 185; ruyiCY.d = 13.8;
+    } else {
+      ruyiCY.k = 285; ruyiCY.d = 25.0;
+    }
+
+    if (withAnticipation && !snap && !collapsing) {
+      wukongScaleX.impulse(2.1);
+      wukongScaleY.impulse(-2.1);
+      impulseJellyRing(Math.PI * 0.5, 11);
+    }
+
+    islandW.set(dims.w, snap);
+    islandH.set(dims.h, snap);
+    earR.set(state.notchFused ? 11 : 0, snap);
+    bottomR.set(dims.br, snap);
+
+    // Wukong Positioning:
+    // - On notched Mac in dormant: Left wing shoulder outside 186px camera exclusion rect!
+    // - On notchless detached capsule in dormant: Rides atop the Somersault Cloud center!
+    let wx = midX - dims.w * 0.5 + 26;
+    let wy = topOffset + 16;
+    if (state.mode === 'dormant') {
+      if (state.notchFused) {
+        wx = midX - dims.w * 0.5 - 12;
+        wy = topOffset + 18;
+      } else {
+        wx = midX;
+        wy = topOffset - 4;
+      }
+    } else if (state.mode === 'weft') {
+      wx = midX - dims.w * 0.5 + 22;
+      wy = topOffset + 20;
+    } else if (state.mode === 'compact') {
+      wx = midX - dims.w * 0.5 + 28;
+      wy = topOffset + 20;
+    } else if (state.mode === 'drag') {
+      wx = midX + 18;
+      wy = topOffset + 20;
+    } else if (state.mode === 'error') {
+      wx = midX - dims.w * 0.5 + 28;
+      wy = topOffset + 54;
+    } else if (state.mode === 'result') {
+      wx = midX - dims.w * 0.5 + 26;
+      wy = topOffset + 48;
+    }
+    wukongX.set(wx, snap);
+    wukongY.set(wy, snap);
+
+    // Ruyi Jingu Bang (Single Polymorphic Spine + Dormant Bottom-Rim Needle + Audio Wave String!)
+    const srPadX = 16;
+    if (state.mode === 'dormant') {
+      state.ruyiForm = state.audioPlaying ? 'audioWaveString' : (state.activeTasks > 0 ? 'orbitBeam' : 'bottomNeedle');
+      // Rests along the bottom rim of the 186x32 notch as a crimson-gold needle (showDormantGoldRim unified!)
+      const ny = topOffset + dims.h - 1.5;
+      ruyiP0X.set(midX - dims.w * 0.34, snap); ruyiP0Y.set(ny, snap);
+      ruyiCX.set(midX, snap);                   ruyiCY.set(ny, snap);
+      ruyiP1X.set(midX + dims.w * 0.34, snap); ruyiP1Y.set(ny, snap);
+      ruyiThick.set(2.0, snap);
+      ruyiSplit.set(0, snap);
+    } else if (state.mode === 'weft') {
+      state.ruyiForm = 'catenaryWeft';
+      const span = Math.min(830, window.innerWidth * 0.77);
+      ruyiP0X.set(midX - span * 0.5, snap); ruyiP0Y.set(topOffset + 39, snap);
+      ruyiCX.set(midX, snap);               ruyiCY.set(topOffset + 102, snap);
+      ruyiP1X.set(midX + span * 0.5, snap); ruyiP1Y.set(topOffset + 39, snap);
+      ruyiThick.set(3.2, snap);
+      ruyiSplit.set(0, snap);
+      if (withAnticipation && !snap) {
+        ruyiCY.impulse(96); // Heavy forged-gold catenary cord drop!
+        weftSwingSprings.forEach((s, idx) => {
+          const offsetFromCenter = idx - (weftSwingSprings.length - 1) * 0.5;
+          s.impulse((offsetFromCenter === 0 ? 1 : Math.sign(offsetFromCenter)) * (95 + Math.abs(offsetFromCenter) * 24));
+        });
+      }
+    } else if (state.mode === 'compact' || (state.mode === 'expanded' && state.searchQuery.trim().length > 0)) {
+      state.ruyiForm = 'searchRing';
+      const sy = topOffset + 32 + 4 + 16;
+      ruyiP0X.set(midX - dims.w * 0.5 + srPadX, snap); ruyiP0Y.set(sy, snap);
+      ruyiCX.set(midX, snap);                           ruyiCY.set(sy, snap);
+      ruyiP1X.set(midX + dims.w * 0.5 - srPadX, snap); ruyiP1Y.set(sy, snap);
+      ruyiThick.set(2.2, snap);
+      ruyiSplit.set(16, snap); // 32px capsule height!
+    } else if (state.mode === 'expanded') {
+      state.ruyiForm = state.audioPlaying ? 'audioWaveString' : 'horizonRim';
+      const by = topOffset + dims.h - 2;
+      ruyiP0X.set(midX - dims.w * 0.36, snap); ruyiP0Y.set(by, snap);
+      ruyiCX.set(midX, snap);                   ruyiCY.set(by, snap);
+      ruyiP1X.set(midX + dims.w * 0.36, snap); ruyiP1Y.set(by, snap);
+      ruyiThick.set(2.6, snap);
+      ruyiSplit.set(0, snap);
+    } else if (state.mode === 'drag') {
+      state.ruyiForm = state.hoveredDropZone === 'desk' ? 'fulcrumRake' : 'fulcrumPillar';
+      // 60% / 40% Dual-Zone Fulcrum! Hovering left 60% Desk zone morphs distal ferrule into a welcoming 9-Toothed Rake!
+      const splitX = midX - dims.w * 0.5 + dims.w * 0.585;
+      const tilt = state.hoveredDropZone === 'desk' ? -10 : (state.hoveredDropZone === 'weft' ? 10 : 0);
+      ruyiP0X.set(splitX + tilt, snap); ruyiP0Y.set(topOffset + 38, snap);
+      ruyiCX.set(splitX + tilt * 0.4, snap); ruyiCY.set(topOffset + 78, snap);
+      ruyiP1X.set(splitX - tilt * 0.35, snap); ruyiP1Y.set(topOffset + dims.h - 18, snap);
+      ruyiThick.set(4.2, snap);
+      ruyiSplit.set(0, snap);
+    } else if (state.mode === 'result') {
+      state.ruyiForm = 'cradleUnderline';
+      const ry = topOffset + dims.h - 3;
+      ruyiP0X.set(midX - dims.w * 0.40, snap); ruyiP0Y.set(ry, snap);
+      ruyiCX.set(midX, snap);                   ruyiCY.set(ry, snap);
+      ruyiP1X.set(midX + dims.w * 0.40, snap); ruyiP1Y.set(ry, snap);
+      ruyiThick.set(2.8, snap);
+      ruyiSplit.set(0, snap);
+    } else if (state.mode === 'error') {
+      state.ruyiForm = 'pillarBang'; // Grok Bot "!" morph!
+      const ex = wx + 22;
+      ruyiP0X.set(ex, snap); ruyiP0Y.set(topOffset + 38, snap);
+      ruyiCX.set(ex, snap);  ruyiCY.set(topOffset + 56, snap);
+      ruyiP1X.set(ex, snap); ruyiP1Y.set(topOffset + 72, snap);
+      ruyiThick.set(4.5, snap);
+      ruyiSplit.set(0, snap);
+    }
+
+    // Fiery Golden Eyes rule (Layer 3 — paused while eyes are closed/spiraling in dizzy/yawn/celebrate)
+    const eyesOpenForScan = state.mood !== 'dizzy' && state.mood !== 'yawn' && state.mood !== 'celebrate';
+    state.fieryEyes = !state.mist && eyesOpenForScan && (
+      state.mode === 'compact' ||
+      state.mode === 'drag' ||
+      state.mode === 'error' ||
+      state.mood === 'fieryPose' ||
+      Boolean(state.rakeCapture) ||
+      state.searchQuery.trim().length > 0
+    );
+
+    // Cloud Satellite (buds out on right shoulder when dormant/compact & tasks > 0)
+    cloudSat.set((state.activeTasks > 0 && (state.mode === 'dormant' || state.mode === 'weft')) ? 1 : 0, snap);
+
+    syncDOM();
+    wakeLoop();
+  }
+
+  // ============================================================================
+  // 4. DOM Interior Synchronization (Zero-Reflow Clipped Cavity)
+  // ============================================================================
+  function renderBodyStage() {
+    if (state.searchQuery.trim().length > 0) {
+      const q = state.searchQuery.trim().toLowerCase();
+      const filtered = SEARCH_CORPUS.filter(it =>
+        it.title.toLowerCase().includes(q) || it.tag.toLowerCase().includes(q)
+      );
+      const list = filtered.length ? filtered : SEARCH_CORPUS;
+      state.searchFocusIdx = clamp(state.searchFocusIdx, 0, Math.max(0, list.length - 1));
+      const rows = list.map((it, idx) => `
+        <div class="search-item ${idx === state.searchFocusIdx ? 'focused' : ''}" data-idx="${idx}" data-pick="${it.title}">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:10px;color:var(--ruyi-warm);font-weight:600;">${it.tag}</span>
+            <span class="${state.mist ? 'mist-blur' : ''}">${it.title}</span>
+          </div>
+          <span class="kbd-tag">${it.cmd}</span>
+        </div>
+      `).join('');
+      bodyStageEl.innerHTML = `<div class="search-results">${rows}</div>`;
+      bodyStageEl.querySelectorAll('.search-item').forEach(el => {
+        el.addEventListener('mouseenter', () => {
+          state.searchFocusIdx = Number(el.dataset.idx) || 0;
+          bodyStageEl.querySelectorAll('.search-item').forEach((row, rIdx) => {
+            row.classList.toggle('focused', rIdx === state.searchFocusIdx);
+          });
+          wakeLoop();
+        });
+        el.addEventListener('click', () => {
+          resultTextEl.textContent = `火眼金睛已检出：${el.dataset.pick.slice(0, 18)}`;
+          state.searchQuery = '';
+          searchInputEl.value = '';
+          state.mood = 'celebrate';
+          state.moodUntil = performance.now() + 1300;
+          triggerRipple(window.innerWidth * 0.5, 52);
+          setMode('result');
+        });
+      });
+      return;
+    }
+
+    if (state.compartment === 'hub') {
+      bodyStageEl.innerHTML = `
+        <div class="quick-actions">
+          <button class="action-tile" data-act="shot"><span class="tile-glyph" style="color:var(--ruyi-luminous);">Ψ</span><span>钉耙收宝</span></button>
+          <button class="action-tile" data-act="weft"><span class="tile-glyph" style="color:var(--ruyi-luminous);">〰</span><span>金纬同心结</span></button>
+          <button class="action-tile" data-act="ocr"><span class="tile-glyph" style="color:var(--ruyi-warm);">◉</span><span>金睛识字</span></button>
+          <button class="action-tile" data-act="flow"><span class="tile-glyph">⚡</span><span>毫毛分身</span></button>
+        </div>
+        <div class="bento-grid">
+          <div class="bento-card bento-span-2">
+            <div class="bento-head"><span>随手便签 · QuickNote</span><span style="color:var(--jade-hover);">本地加密</span></div>
+            <div class="bento-val ${state.mist ? 'mist-blur' : ''}">金箍棒化九齿钉耙敛宝 + 底缘金针 + 青金声波弦</div>
+            <div class="bento-sub">Enter 存入织台 · 零联网</div>
+          </div>
+          <div class="bento-card">
+            <div class="bento-head"><span>日程</span><span style="color:var(--ruyi-luminous);" class="mono-num">14m</span></div>
+            <div class="bento-val ${state.mist ? 'mist-blur' : ''}">织岛 4.0 评审</div>
+            <div class="bento-sub">14:40 · 本地日历</div>
+          </div>
+          <div class="bento-card" id="bento-audio-card" style="cursor:pointer;border-color:${state.audioPlaying ? 'rgba(255,230,153,0.52)' : 'rgba(103,208,177,0.13)'};">
+            <div class="bento-head"><span>播控</span><span style="color:${state.audioPlaying ? 'var(--ruyi-luminous)' : 'var(--jade-hover)'};">${state.audioPlaying ? '♫ 律动中' : '♪ 点击试听'}</span></div>
+            <div class="bento-val">云宫迅音</div>
+            <div class="bento-sub">${state.audioPlaying ? '金箍棒已化青金声波弦' : 'Apple Music'}</div>
+          </div>
+        </div>
+      `;
+      const audioCard = document.getElementById('bento-audio-card');
+      if (audioCard) {
+        audioCard.addEventListener('click', () => {
+          state.audioPlaying = !state.audioPlaying;
+          syncTargets(false);
+        });
+      }
+      bodyStageEl.querySelectorAll('.action-tile').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const act = btn.dataset.act;
+          if (act === 'shot') triggerRakeCapture();
+          else if (act === 'weft') setMode('weft');
+          else if (act === 'ocr') {
+            state.tumblePhase = 0.001;
+            state.mood = 'celebrate';
+            state.moodUntil = performance.now() + 1300;
+            resultTextEl.textContent = '火眼金睛完成离线 OCR：识别率 99.4%';
+            triggerRipple(window.innerWidth * 0.5, 64);
+            setMode('result');
+          } else if (act === 'flow') {
+            cycleTasks();
+            state.compartment = 'activity';
+            syncCompartmentTabs();
+            renderBodyStage();
+          }
+        });
+      });
+    } else if (state.compartment === 'shelf') {
+      const items = SHELF_FILES.filter(f => state.shelfFilter === 'all' || f.type === state.shelfFilter);
+      bodyStageEl.innerHTML = `
+        <div class="shelf-filters">
+          <button class="filter-chip ${state.shelfFilter === 'all' ? 'active' : ''}" data-f="all">全部 4</button>
+          <button class="filter-chip ${state.shelfFilter === 'img' ? 'active' : ''}" data-f="img">图片</button>
+          <button class="filter-chip ${state.shelfFilter === 'doc' ? 'active' : ''}" data-f="doc">文档</button>
+          <button class="filter-chip ${state.shelfFilter === 'link' ? 'active' : ''}" data-f="link">链接</button>
+        </div>
+        <div class="shelf-cards">
+          ${items.map(f => `
+            <div class="shelf-item">
+              <div class="shelf-thumb">${f.icon}</div>
+              <div class="shelf-name ${state.mist ? 'mist-blur' : ''}">${f.name}</div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+      bodyStageEl.querySelectorAll('.filter-chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+          state.shelfFilter = chip.dataset.f;
+          renderBodyStage();
+        });
+      });
+      bodyStageEl.querySelectorAll('.shelf-item').forEach(card => {
+        card.addEventListener('click', () => {
+          triggerRipple(window.innerWidth * 0.5, 90);
+          triggerLiquidSwallow(0.45);
+          resultTextEl.textContent = '已复制织台文件引用（原文件零改动）';
+          setMode('result');
+        });
+      });
+    } else {
+      const count = Math.max(1, state.activeTasks);
+      const taskNames = ['智能脱敏与玉框装裱', 'HEIC 无损体积压缩 (q=90)', '多页 PDF 离线归档'];
+      bodyStageEl.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--ink-secondary);">
+          <span>毫毛分身并行执勤（主尊聚焦 · 分身巡航）</span>
+          <span style="color:var(--ruyi-luminous);" class="mono-num">${state.activeTasks} 项运行中</span>
+        </div>
+        <div class="activity-list">
+          ${Array.from({ length: Math.min(3, count) }, (_, i) => `
+            <div class="activity-row">
+              <div class="clone-dot" title="悟空毫毛分身 #${i + 1}"><i></i><i></i></div>
+              <div style="flex:1;display:flex;flex-direction:column;gap:5px;">
+                <div style="display:flex;justify-content:space-between;font-size:11.5px;">
+                  <span>${taskNames[i]}</span>
+                  <span class="mono-num" style="color:var(--jade-hover);">${68 + i * 11}%</span>
+                </div>
+                <div class="progress-track"><div class="progress-fill" style="width:${68 + i * 11}%"></div></div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+  }
+
+  function syncCompartmentTabs() {
+    wingTabsEl.querySelectorAll('.wing-tab').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.comp === state.compartment);
+    });
+  }
+
+  function syncDOM() {
+    shellEl.classList.toggle('detached', !state.notchFused);
+    const isExpanded = state.mode === 'expanded';
+    const isCompact = state.mode === 'compact';
+
+    wingTabsEl.classList.toggle('visible', isExpanded);
+    wingActionsEl.classList.toggle('visible', isExpanded || isCompact || state.mode === 'error');
+    document.getElementById('btn-inline-mist').classList.toggle('active-mist', state.mist);
+
+    // Render 3-Color Mini Monkey Hair Clones on Top Wing (Celadon / Amber / Mist-Violet)
+    const clonePalettes = [
+      { c: '#67D0B1', g: 'rgba(103,208,177,0.45)', title: '青玉毫毛分身 · 智能脱敏' },
+      { c: '#D8A236', g: 'rgba(216,162,54,0.48)', title: '琥珀毫毛分身 · HEIC压缩' },
+      { c: '#B49BFF', g: 'rgba(180,155,255,0.48)', title: '雾紫毫毛分身 · PDF归档' },
+    ];
+    wingClonesEl.innerHTML = Array.from({ length: state.activeTasks }, (_, i) => {
+      const p = clonePalettes[i % clonePalettes.length];
+      return `<button class="mini-clone" type="button" data-clone="${i}" title="${p.title}" style="--clone-color:${p.c};--clone-glow:${p.g};"><i></i><i></i></button>`;
+    }).join('');
+    wingClonesEl.querySelectorAll('.mini-clone').forEach(btn => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        state.compartment = 'activity';
+        syncCompartmentTabs();
+        setMode('expanded');
+      });
+    });
+
+    searchRowEl.classList.toggle('visible', isCompact || isExpanded);
+    bodyStageEl.classList.toggle('visible', isExpanded);
+    dragZonesEl.classList.toggle('visible', state.mode === 'drag');
+    resultStripEl.classList.toggle('visible', state.mode === 'result');
+    errorStripEl.classList.toggle('visible', state.mode === 'error');
+
+    weftCardEls.forEach(el => {
+      el.classList.toggle('visible', state.mode === 'weft');
+      const body = el.querySelector('.weft-body');
+      body.classList.toggle('mist-blur', state.mist);
+    });
+
+    if (isExpanded) renderBodyStage();
+
+    // Update Dock buttons
+    document.querySelectorAll('#control-dock [data-state]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.state === state.mode);
+    });
+    document.getElementById('btn-mist').classList.toggle('active', state.mist);
+    document.getElementById('btn-notch-mode').classList.toggle('active', !state.notchFused);
+    document.getElementById('btn-reduce-motion').classList.toggle('active', state.reduceMotion);
+    document.getElementById('btn-audio-wave').classList.toggle('active', state.audioPlaying);
+    document.getElementById('btn-task-cycle').classList.toggle('active', state.activeTasks > 0);
+    taskBadgeEl.textContent = String(state.activeTasks);
+
+    // Update 4-Layer Telemetry
+    telL1.textContent = state.mode;
+    telL2.textContent = state.rakeCapture ? 'nineToothRake' : state.ruyiForm;
+    telL3.textContent = state.mist ? 'mistClosed' : (state.fieryEyes ? 'fieryGolden' : 'sphereFollow');
+    telL4.textContent = state.mode === 'error' ? 'cinnabarWarn' : state.mood;
+  }
+
+  function setMode(nextMode) {
+    const changed = state.mode !== nextMode;
+    state.mode = nextMode;
+    if (nextMode !== 'compact' && nextMode !== 'expanded') {
+      state.searchQuery = '';
+      searchInputEl.value = '';
+      searchInputEl.blur();
+    }
+    syncTargets(changed);
+    if (nextMode === 'compact') {
+      setTimeout(() => searchInputEl.focus(), 40);
+    }
+  }
+
+  // ============================================================================
+  // 5. Non-Activating Poke ("Slap 3 Times") & Somersault Cloud Capture
+  // ============================================================================
+  function pokeWukong() {
+    const now = performance.now();
+    state.pokeTimestamps = state.pokeTimestamps.filter(t => now - t < 3400);
+    state.pokeTimestamps.push(now);
+    const count = state.pokeTimestamps.length;
+
+    if (count === 1) {
+      state.mood = 'poke1';
+      state.moodUntil = now + 920;
+      state.blinkUntil = now + 210;
+      if (!state.reduceMotion) {
+        wukongScaleX.impulse(5.2);
+        wukongScaleY.impulse(-5.2);
+        wukongY.impulse(46);
+        impulseJellyRing(Math.PI * 0.5, 38);
+      }
+    } else if (count === 2) {
+      state.mood = 'poke2';
+      state.moodUntil = now + 1250;
+      if (!state.reduceMotion) {
+        wukongX.impulse(-108);
+        wukongTilt.impulse(-9.5);
+        wukongScaleX.impulse(3.6);
+        impulseJellyRing(0, 42);
+      }
+    } else {
+      // 3rd Poke -> Full Wukong Tantrum + Staff Tap + Dizzy Orbiting Stars!
+      // Crucially: Layer 1 host state & activeTasks remain 100% intact!
+      state.pokeTimestamps = [];
+      state.mood = 'tantrum';
+      state.tantrumStrike = now;
+      state.moodUntil = now + 2150;
+      if (!state.reduceMotion) {
+        state.tumblePhase = 0.001;
+        wukongY.impulse(-130);
+        wukongScaleX.impulse(-3.8);
+        wukongScaleY.impulse(4.8);
+        impulseJellyRing(-Math.PI * 0.5, 46);
+      }
+      triggerRipple(wukongX.x, Math.max(42, wukongY.x + 18));
+      setTimeout(() => {
+        if (state.mood === 'tantrum') {
+          state.mood = 'dizzy';
+          wakeLoop();
+        }
+      }, 520);
+    }
+    syncDOM();
+    wakeLoop();
+  }
+
+  function triggerRipple(ox, oy) {
+    if (state.reduceMotion) return;
+    state.ripple = { t: 0, dur: 0.68, ox, oy };
+    wakeLoop();
+  }
+
+  let nextRakeFileCursor = 0;
+  function triggerRakeCapture(targetFileEl = null) {
+    if (state.rakeCapture && state.rakeCapture.el) {
+      state.rakeCapture.el.classList.remove('hooked');
+    }
+    const chosenEl = targetFileEl || desktopFileEls[nextRakeFileCursor++ % desktopFileEls.length];
+    let sx = window.innerWidth * 0.34;
+    let sy = window.innerHeight * 0.56;
+    let icon = '📜';
+    let label = '契约手稿.pdf';
+
+    if (chosenEl) {
+      const rect = chosenEl.getBoundingClientRect();
+      sx = rect.left + rect.width * 0.5;
+      sy = rect.top + rect.height * 0.42;
+      icon = chosenEl.dataset.icon || '📜';
+      label = chosenEl.dataset.name || '契约手稿.pdf';
+    }
+
+    const tx = window.innerWidth * 0.5;
+    const ty = (state.notchFused ? 0 : 40) + Math.min(42, islandH.x * 0.85);
+
+    if (state.reduceMotion) {
+      resultTextEl.textContent = `九齿钉耙已将「${label}」收入织台`;
+      state.mood = 'celebrate';
+      state.moodUntil = performance.now() + 1200;
+      setMode('result');
+      return;
+    }
+
+    // 5-Beat Martial Nine-Toothed Rake Choreography (1.15s — Wind-Up Whip -> Hit-Stop Bite -> Monotonic Taut Strain -> Breakaway Heavy Haul -> Volume-Conserving Swallow):
+    // Beat 0 (0.000..0.048): Crisp 55ms shoulder wind-up recoil while Fiery Golden Eyes lock onto file
+    // Beat 1 (0.048..0.285): Explosive quintic whip-out & progressive center-out unfolding of 9 barbed golden tines
+    // Beat 2 (0.285..0.415): Downward bite sink + solid 70ms impact hit-stop clamp & 9-star golden spark burst
+    // Beat 3 (0.415..0.575): Monotonic taut tension climb! Wukong braces back, shaft snaps taut & vibrates, breaking static friction
+    // Beat 4 (0.575..0.905): Breakaway lurch + heavy mass acceleration haul along bowed golden shaft with 9 wind streaks
+    // Beat 5 (0.905..1.000): Fold 9 tines into ferrule + volume-conserving liquid swallow + flying-star Celebrate!
+    // Launching the divine weapon snaps Wukong out of idle daze/yawn into blazing Fiery Golden Eyes!
+    if (state.mood === 'dizzy' || state.mood === 'yawn' || state.mood === 'curious') {
+      state.mood = 'serene';
+    }
+    state.rakeCapture = {
+      t: 0, dur: 1.15, sx, sy, tx, ty, icon, label, el: chosenEl,
+      sparked: false, strained: false, brokenLoose: false
+    };
+    state.pointerX = sx;
+    state.pointerY = sy;
+    wukongScaleX.impulse(-2.6);
+    wukongScaleY.impulse(3.0);
+    wukongTilt.impulse(sx < tx ? -5.6 : 5.6);
+    impulseJellyRing(Math.atan2(sy - ty, sx - tx), 24);
+    syncTargets(false);
+  }
+
+  function cycleEmoteShowcase() {
+    const now = performance.now();
+    const showcase = ['curious', 'yawn', 'fieryPose', 'celebrate', 'poke2', 'dizzy'];
+    const pick = showcase[state.emoteCursor++ % showcase.length];
+    state.mood = pick;
+    state.moodUntil = now + 2200;
+    if (!state.reduceMotion) {
+      if (pick === 'curious') {
+        wukongTilt.impulse(10.5);
+        wukongScaleY.impulse(1.6);
+        state.earTwitchSide = 1;
+        state.earTwitchUntil = now + 700;
+      } else if (pick === 'yawn') {
+        wukongScaleY.impulse(3.8);
+        wukongScaleX.impulse(-2.4);
+        wukongY.impulse(-26);
+      } else if (pick === 'fieryPose') {
+        wukongScaleX.impulse(2.2);
+        wukongScaleY.impulse(2.2);
+      } else if (pick === 'celebrate') {
+        wukongY.impulse(-42);
+        wukongScaleY.impulse(3.0);
+      } else if (pick === 'poke2') {
+        wukongTilt.impulse(-8.5);
+        wukongX.impulse(-48);
+      } else if (pick === 'dizzy') {
+        state.tumblePhase = 0.001;
+        wukongTilt.impulse(9.0);
+      }
+    }
+    syncTargets(false);
+  }
+
+  function cycleTasks() {
+    state.activeTasks = (state.activeTasks + 1) % 4;
+    if (state.activeTasks > 0 && !state.reduceMotion) {
+      state.tumblePhase = 0.001; // 3D roll on task launch!
+    }
+    syncTargets(false);
+  }
+
+  // ============================================================================
+  // 6. Canvas Procedural Rendering (Notch G2 Shape + Cloud + Ruyi + Wukong)
+  // ============================================================================
+  function drawNotchIslandPath(c, midX, topY, w, h, ear, br, fused) {
+    const minX = midX - w * 0.5;
+    const maxX = midX + w * 0.5;
+    const maxY = topY + h;
+    const corner = Math.max(0, Math.min(br, h * 0.5, w * 0.5));
+
+    c.beginPath();
+    if (!fused) {
+      c.roundRect(minX, topY, w, h, corner);
+      return;
+    }
+
+    const flare = Math.max(0, Math.min(ear, Math.max(0, h - corner * 0.5)));
+    const eK = 0.62;
+    const cK = 0.66;
+    const lead = Math.min(corner * 1.18, w * 0.48, Math.max(0, h - flare));
+
+    c.moveTo(minX - flare, 0);
+    if (flare > 0) {
+      c.bezierCurveTo(minX - flare * (1 - eK), 0, minX, flare * (1 - eK), minX, flare);
+    }
+    c.lineTo(minX, maxY - lead);
+    if (lead > 0) {
+      c.bezierCurveTo(minX, maxY - lead * (1 - cK), minX + lead * (1 - cK), maxY, minX + lead, maxY);
+    }
+    c.lineTo(maxX - lead, maxY);
+    if (lead > 0) {
+      c.bezierCurveTo(maxX - lead * (1 - cK), maxY, maxX, maxY - lead * (1 - cK), maxX, maxY - lead);
+    }
+    c.lineTo(maxX, flare);
+    if (flare > 0) {
+      c.bezierCurveTo(maxX, flare * (1 - eK), maxX + flare * (1 - eK), 0, maxX + flare, 0);
+    }
+    c.closePath();
+  }
+
+  // Stylized Multi-Lobe Somersault Cloud (筋斗云)
+  function drawSomersaultCloud(c, cx, cy, scale, alpha, goldTint = false) {
+    c.save();
+    c.translate(cx, cy);
+    c.scale(scale, scale);
+    c.globalAlpha = alpha;
+
+    c.beginPath();
+    c.arc(-16, 4, 11, Math.PI * 0.55, Math.PI * 1.85);
+    c.arc(-2, -3, 14, Math.PI * 1.08, Math.PI * 1.95);
+    c.arc(15, 3, 11.5, Math.PI * 1.25, Math.PI * 0.45);
+    c.closePath();
+
+    const grad = c.createLinearGradient(0, -16, 0, 15);
+    if (goldTint) {
+      grad.addColorStop(0, 'rgba(255, 230, 153, 0.92)');
+      grad.addColorStop(1, 'rgba(90, 196, 165, 0.78)');
+    } else {
+      grad.addColorStop(0, 'rgba(22, 42, 37, 0.95)');
+      grad.addColorStop(1, 'rgba(11, 23, 20, 0.96)');
+    }
+    c.fillStyle = grad;
+    c.fill();
+
+    c.lineWidth = 1.25;
+    c.strokeStyle = goldTint ? 'rgba(255, 230, 153, 0.95)' : 'rgba(116, 218, 192, 0.48)';
+    c.stroke();
+
+    // Inner auspicious swirl (如意云涡)
+    c.beginPath();
+    c.arc(-4, 3, 5.5, Math.PI * 0.2, Math.PI * 1.55);
+    c.strokeStyle = 'rgba(216, 162, 54, 0.55)';
+    c.lineWidth = 1.1;
+    c.stroke();
+    c.restore();
+  }
+
+  // Banded Gold Ferrule Cap (金箍棒双端金箍)
+  function drawFerrule(c, x, y, angle, radius) {
+    c.save();
+    c.translate(x, y);
+    c.rotate(angle);
+    const len = Math.max(5.5, radius * 2.6);
+    const r = Math.max(2.6, radius * 1.38);
+    const g = c.createLinearGradient(0, -r, 0, r);
+    g.addColorStop(0, '#FFE699');
+    g.addColorStop(0.5, '#D8A236');
+    g.addColorStop(1, '#8C5B10');
+    c.fillStyle = g;
+    c.beginPath();
+    c.roundRect(-len * 0.5, -r, len, r * 2, r * 0.65);
+    c.fill();
+
+    // Inner engraved ring
+    c.strokeStyle = 'rgba(78, 50, 10, 0.65)';
+    c.lineWidth = 0.9;
+    c.beginPath();
+    c.moveTo(0, -r + 0.6);
+    c.lineTo(0, r - 0.6);
+    c.stroke();
+    c.restore();
+  }
+
+  // Central Golden Weave Knot on Catenary Weft (金纬中央同心金箍织结)
+  function drawWeaveKnot(c, x, y) {
+    c.save();
+    c.translate(x, y);
+    c.shadowColor = 'rgba(255, 230, 153, 0.55)';
+    c.shadowBlur = 9;
+    c.strokeStyle = '#FFE699';
+    c.lineWidth = 1.7;
+    // Interlocking auspicious celadon-gold lozenge & twin loops
+    c.beginPath();
+    c.moveTo(0, -6.5);
+    c.lineTo(6.5, 0);
+    c.lineTo(0, 6.5);
+    c.lineTo(-6.5, 0);
+    c.closePath();
+    c.fillStyle = 'rgba(18, 38, 33, 0.92)';
+    c.fill();
+    c.stroke();
+
+    c.strokeStyle = '#D8A236';
+    c.lineWidth = 1.35;
+    c.beginPath();
+    c.arc(-5.5, 0, 3.2, Math.PI * 0.35, Math.PI * 1.65);
+    c.stroke();
+    c.beginPath();
+    c.arc(5.5, 0, 3.2, -Math.PI * 0.65, Math.PI * 0.65);
+    c.stroke();
+
+    c.fillStyle = '#74DAC0';
+    c.beginPath();
+    c.arc(0, 0, 2.1, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+  }
+
+  // Zhu Bajie's Supreme Nine-Toothed Rake Head (上宝沁金九齿钉耙 · 朱砂莲座 + 双耳金环 + 九道锥刃倒钩金齿)
+  // Staggered progressive morph: Lotus Socket (0..0.35) -> Dragon Crossbeam & Twin Rings (0.18..0.72) -> 9 Tapered Barbed Tines (0.42..1.0)
+  function drawNineToothedRakeHead(c, x, y, angle, morph, bite = 0, scale = 1, strain = 0, now = 0) {
+    if (morph <= 0.02) {
+      drawFerrule(c, x, y, angle, 3.2 * scale);
+      return;
+    }
+    c.save();
+    c.translate(x, y);
+    c.rotate(angle);
+    c.scale(scale, scale);
+
+    const lotusP = clamp(morph / 0.38, 0, 1);
+    const beamP = clamp((morph - 0.14) / 0.56, 0, 1);
+    const beamEase = 1 - Math.pow(1 - beamP, 2.2);
+
+    // 1. Crimson-Gold Double-Lotus Ferrule Socket (朱砂仰覆金莲箍座)
+    drawFerrule(c, -8.5, 0, 0, 3.4 + lotusP * 0.8);
+    if (lotusP > 0.05) {
+      c.save();
+      const lp = lotusP;
+      c.fillStyle = '#9E261E';
+      c.strokeStyle = '#FFE699';
+      c.lineWidth = 1.25;
+      // Left & right flared lotus petals embracing the crossbeam neck
+      for (const sgn of [-1, 1]) {
+        c.beginPath();
+        c.moveTo(-6, sgn * 3.2);
+        c.quadraticCurveTo(-2, sgn * (8.5 * lp), 1.5, sgn * (5.6 * lp));
+        c.lineTo(-1.5, sgn * 2.0);
+        c.closePath();
+        c.fill();
+        c.stroke();
+      }
+      // Central golden dragon-scale neck bead
+      const neckGrad = c.createLinearGradient(-5, -5, 2, 5);
+      neckGrad.addColorStop(0, '#FFF3C4');
+      neckGrad.addColorStop(0.5, '#D8A236');
+      neckGrad.addColorStop(1, '#7D4E0D');
+      c.fillStyle = neckGrad;
+      c.beginPath();
+      c.roundRect(-4.8, -4.6 * lp, 6.2, 9.2 * lp, 2.4);
+      c.fill();
+      c.restore();
+    }
+
+    if (beamEase <= 0.01) {
+      c.restore();
+      return;
+    }
+
+    const halfSpan = lerp(5, 42, beamEase);
+    const bow = lerp(0, 7.5, beamEase);
+
+    // 2. Twin Swinging Golden Ear-Rings at Crossbeam Ends (横梁双耳响环)
+    if (beamEase > 0.45) {
+      const ringAlpha = clamp((beamEase - 0.45) / 0.4, 0, 1);
+      const jingle = strain > 0 ? Math.sin(now * 0.068) * 0.44 * strain : Math.sin(now * 0.012) * 0.08;
+      c.save();
+      c.globalAlpha = ringAlpha;
+      c.strokeStyle = '#FFE699';
+      c.lineWidth = 1.65;
+      for (const sgn of [-1, 1]) {
+        c.save();
+        c.translate(-1.2, sgn * (halfSpan + 2.2));
+        c.rotate(sgn * (0.28 + jingle));
+        c.beginPath();
+        c.arc(0, sgn * 3.4, 4.1, 0, Math.PI * 2);
+        c.stroke();
+        c.restore();
+      }
+      c.restore();
+    }
+
+    c.shadowColor = 'rgba(255, 214, 102, 0.72)';
+    c.shadowBlur = 14;
+
+    // 3. Heavy Sculpted Bowed Golden Crossbeam (双层立体鎏金龙脊横梁)
+    // Dark bronze 3D bevel backing
+    c.strokeStyle = '#6E4309';
+    c.lineWidth = lerp(4.6, 7.4, beamEase);
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(-1.2, -halfSpan);
+    c.quadraticCurveTo(bow - 1.2, 0, -1.2, halfSpan);
+    c.stroke();
+
+    // Luminous forged gold front ridge
+    const beamGrad = c.createLinearGradient(0, -halfSpan, 0, halfSpan);
+    beamGrad.addColorStop(0, '#FFE699');
+    beamGrad.addColorStop(0.22, '#D8A236');
+    beamGrad.addColorStop(0.5, '#FFF8DC');
+    beamGrad.addColorStop(0.78, '#D8A236');
+    beamGrad.addColorStop(1, '#FFE699');
+
+    c.strokeStyle = beamGrad;
+    c.lineWidth = lerp(3.4, 5.2, beamEase);
+    c.beginPath();
+    c.moveTo(0, -halfSpan);
+    c.quadraticCurveTo(bow, 0, 0, halfSpan);
+    c.stroke();
+
+    // Central Cinnabar-Jade & Gold Ruyi Crown Boss (横梁正中朱砂金宝顶)
+    c.shadowBlur = 6;
+    c.fillStyle = '#A8241C';
+    c.strokeStyle = '#FFF2BF';
+    c.lineWidth = 1.45;
+    c.beginPath();
+    c.moveTo(bow * 0.55 + 5.2 * beamEase, 0);
+    c.lineTo(bow * 0.55, -5.0 * beamEase);
+    c.lineTo(bow * 0.55 - 4.2 * beamEase, 0);
+    c.lineTo(bow * 0.55, 5.0 * beamEase);
+    c.closePath();
+    c.fill();
+    c.stroke();
+
+    // 4. Nine Tapered Razor-Barbed Golden Tines (九道锥刃倒钩沁金耙齿 — center-out staggered sprout!)
+    for (let i = 0; i < 9; i++) {
+      const distFromCenter = Math.abs(i - 4) / 4; // 0 at center tine #5, 1 at outer tines #1 & #9
+      const localStart = 0.34 + distFromCenter * 0.24;
+      const tineP = clamp((morph - localStart) / 0.40, 0, 1);
+      if (tineP <= 0.02) continue;
+
+      const tineEase = (1 - Math.pow(1 - tineP, 2.5)) * (1 + 0.065 * Math.sin(tineP * Math.PI));
+      const u = (i / 8) * 2 - 1; // -1 .. +1
+      const ty = u * (halfSpan - 2.0);
+      const bx = (1 - u * u) * bow * 0.52;
+
+      const isCenter = i === 4;
+      const len = (isCenter ? 28 : 25.5 - distFromCenter * 2.2) * tineEase * (1 - bite * 0.08);
+      const hookDrop = (10.5 + bite * 5.2 + strain * 1.8) * tineEase;
+      const rootHalfW = (isCenter ? 2.15 : 1.8) * tineEase;
+
+      // Tip coordinates hooking inward (-x) & slightly pinching toward center on bite
+      const tipLocalX = bx + len - hookDrop;
+      const tipLocalY = ty * (0.92 - bite * 0.045);
+      const elbowX = bx + len * 0.94;
+      const elbowY = ty * 0.98;
+
+      // Golden root collar ring for each tooth
+      c.fillStyle = '#B87A19';
+      c.beginPath();
+      c.arc(bx + 0.6, ty, rootHalfW * 1.15, 0, Math.PI * 2);
+      c.fill();
+
+      // Filled 3D Tapered Curved Blade + Inner Barb!
+      const bladeGrad = c.createLinearGradient(bx, ty, elbowX, tipLocalY);
+      bladeGrad.addColorStop(0, '#D8A236');
+      bladeGrad.addColorStop(0.55, '#FFE89E');
+      bladeGrad.addColorStop(1, '#FFFDF0');
+
+      c.fillStyle = bladeGrad;
+      c.beginPath();
+      c.moveTo(bx, ty - rootHalfW);
+      // Outer spine curve to razor point
+      c.quadraticCurveTo(elbowX + 2.4, elbowY - rootHalfW * 0.45, tipLocalX, tipLocalY);
+      // Inner sharp barb step + concave hook underside
+      c.quadraticCurveTo(elbowX - 2.2, elbowY + rootHalfW * 0.35, bx, ty + rootHalfW);
+      c.closePath();
+      c.fill();
+
+      // Crisp specular highlight along outer blade spine
+      c.strokeStyle = isCenter ? '#FFFFFF' : 'rgba(255, 250, 220, 0.88)';
+      c.lineWidth = 0.85;
+      c.beginPath();
+      c.moveTo(bx + 1, ty - rootHalfW * 0.6);
+      c.quadraticCurveTo(elbowX + 1.4, elbowY - rootHalfW * 0.2, tipLocalX, tipLocalY);
+      c.stroke();
+    }
+
+    c.restore();
+  }
+
+  function drawRuyiJinguBang(c, now, midX, topY, w, h) {
+    // While Nine-Toothed Rake is actively shooting out to haul a file, the conserved single staff IS the rake shaft!
+    if (state.rakeCapture) return;
+
+    const p0x = ruyiP0X.x, p0y = ruyiP0Y.x;
+    const cx  = ruyiCX.x,  cy  = ruyiCY.x;
+    const p1x = ruyiP1X.x, p1y = ruyiP1Y.x;
+    const thick = ruyiThick.x;
+    const split = ruyiSplit.x;
+
+    c.save();
+
+    // Orbiting Staff Beam along Island perimeter when background tasks run!
+    if (state.activeTasks > 0 && state.mode !== 'weft') {
+      const t = state.reduceMotion ? 0.25 : ((now * 0.00055) % 1);
+      const bx = midX + Math.cos(t * Math.PI * 2) * (w * 0.46);
+      const by = topY + Math.max(10, h * (0.5 + 0.45 * Math.sin(t * Math.PI * 2)));
+      const glow = c.createRadialGradient(bx, by, 1, bx, by, 54);
+      glow.addColorStop(0, 'rgba(255, 230, 153, 0.72)');
+      glow.addColorStop(0.45, 'rgba(90, 196, 165, 0.34)');
+      glow.addColorStop(1, 'rgba(90, 196, 165, 0)');
+      c.save();
+      drawNotchIslandPath(c, midX, topY, w + 3, h + 2, earR.x, bottomR.x, state.notchFused);
+      c.strokeStyle = glow;
+      c.lineWidth = 3.2;
+      c.stroke();
+      c.restore();
+    }
+
+    // Hollowed Search Capsule Ring Morph (Container Transform!)
+    if (split > 0.8) {
+      const rx = Math.min(p0x, p1x);
+      const rw = Math.max(24, Math.abs(p1x - p0x));
+      const ry = p0y - split;
+      const rh = split * 2;
+
+      const grad = c.createLinearGradient(rx, ry, rx + rw, ry);
+      grad.addColorStop(0, '#FFE699');
+      grad.addColorStop(0.18, '#D8A236');
+      grad.addColorStop(0.5, state.fieryEyes ? '#FFB830' : '#5AC4A5');
+      grad.addColorStop(0.82, '#D8A236');
+      grad.addColorStop(1, '#FFE699');
+
+      c.shadowColor = 'rgba(216, 162, 54, 0.35)';
+      c.shadowBlur = 10;
+      c.strokeStyle = grad;
+      c.lineWidth = 1.8;
+      c.beginPath();
+      c.roundRect(rx, ry, rw, rh, Math.min(rh * 0.5, 16));
+      c.stroke();
+      c.shadowBlur = 0;
+
+      // Twin Ruyi Gold Ferrules locking left & right poles of Search Capsule!
+      drawFerrule(c, rx + 2, p0y, Math.PI * 0.5, 2.2);
+      drawFerrule(c, rx + rw - 2, p1y, Math.PI * 0.5, 2.2);
+      c.restore();
+      return;
+    }
+
+    // Real-Time Celadon-Gold Audio Wave String (青金声波律动弦 — MediaControl active!)
+    if (state.audioPlaying && (state.mode === 'dormant' || state.mode === 'expanded')) {
+      const waveGrad = c.createLinearGradient(p0x, p0y, p1x, p1y);
+      waveGrad.addColorStop(0, '#FFE699');
+      waveGrad.addColorStop(0.22, '#D8A236');
+      waveGrad.addColorStop(0.5, '#74DAC0');
+      waveGrad.addColorStop(0.78, '#D8A236');
+      waveGrad.addColorStop(1, '#FFE699');
+
+      c.shadowColor = 'rgba(116, 218, 192, 0.55)';
+      c.shadowBlur = 10;
+      c.strokeStyle = waveGrad;
+      c.lineWidth = thick + 0.4;
+      c.lineCap = 'round';
+      c.beginPath();
+      const segs = 36;
+      for (let i = 0; i <= segs; i++) {
+        const u = i / segs;
+        const x = lerp(p0x, p1x, u);
+        const env = Math.sin(u * Math.PI); // pinned at twin golden ferrules!
+        const amp = state.reduceMotion ? 0 : (env * (state.mode === 'dormant' ? 3.8 : 6.2));
+        const y = lerp(p0y, p1y, u) + amp * Math.sin(u * 15 - now * 0.012) * Math.cos(u * 6 + now * 0.007);
+        if (i === 0) c.moveTo(x, y);
+        else c.lineTo(x, y);
+      }
+      c.stroke();
+      c.shadowBlur = 0;
+      drawFerrule(c, p0x, p0y, 0, thick * 0.68);
+      drawFerrule(c, p1x, p1y, 0, thick * 0.68);
+      c.restore();
+      return;
+    }
+
+    // Continuous Curved / Straight Ruyi Staff Spine
+    const staffGrad = c.createLinearGradient(p0x, p0y, p1x, p1y);
+    staffGrad.addColorStop(0, '#FFE699');
+    staffGrad.addColorStop(0.14, '#D8A236');
+    staffGrad.addColorStop(0.5, state.mode === 'error' ? '#FF6961' : '#8C2D23');
+    staffGrad.addColorStop(0.86, '#D8A236');
+    staffGrad.addColorStop(1, '#FFE699');
+
+    c.shadowColor = 'rgba(216, 162, 54, 0.42)';
+    c.shadowBlur = state.mode === 'dormant' ? 5 : 12;
+    c.lineCap = 'round';
+    c.strokeStyle = staffGrad;
+    c.lineWidth = thick;
+    c.beginPath();
+    c.moveTo(p0x, p0y);
+    c.quadraticCurveTo(cx, cy, p1x, p1y);
+    c.stroke();
+
+    // Inner specular gold silk core
+    c.shadowBlur = 0;
+    c.strokeStyle = 'rgba(255, 238, 184, 0.65)';
+    c.lineWidth = Math.max(0.9, thick * 0.36);
+    c.beginPath();
+    c.moveTo(p0x, p0y);
+    c.quadraticCurveTo(cx, cy, p1x, p1y);
+    c.stroke();
+
+    const ang0 = Math.atan2(cy - p0y, cx - p0x);
+    const ang1 = Math.atan2(p1y - cy, p1x - cx);
+    drawFerrule(c, p0x, p0y, ang0, thick * 0.65);
+
+    // SIG-05 Desk Drop Zone Preview: Distal ferrule blossoms into welcoming 9-Toothed Rake!
+    if (state.mode === 'drag' && state.hoveredDropZone === 'desk') {
+      drawNineToothedRakeHead(c, p1x, p1y, ang1, 0.85, 0.15, 0.68);
+    } else {
+      drawFerrule(c, p1x, p1y, ang1, thick * 0.65);
+    }
+
+    // Central Golden Weave Knot on Catenary Weft (同心织结)
+    if (state.mode === 'weft') {
+      const kx = 0.25 * p0x + 0.5 * cx + 0.25 * p1x;
+      const ky = 0.25 * p0y + 0.5 * cy + 0.25 * p1y;
+      drawWeaveKnot(c, kx, ky);
+    }
+
+    // Error State "!" Detached Golden Pearl Dot underneath the upright staff!
+    if (state.mode === 'error') {
+      c.fillStyle = '#FFE699';
+      c.shadowColor = 'rgba(255, 105, 97, 0.7)';
+      c.shadowBlur = 10;
+      c.beginPath();
+      c.arc(p1x, p1y + 11, 3.6, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    c.restore();
+  }
+
+  function drawFourPointStar(c, x, y, r, rot = 0, color = '#FFE699') {
+    c.save();
+    c.translate(x, y);
+    c.rotate(rot);
+    c.fillStyle = color;
+    c.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const rad = (i % 2 === 0) ? r : r * 0.34;
+      const a = (i / 8) * Math.PI * 2;
+      if (i === 0) c.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      else c.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+    }
+    c.closePath();
+    c.fill();
+    c.restore();
+  }
+
+  // Expressive Geometric Wukong Rig (Grok Bot × dots Obsidian-Jade + Heart Monkey Mask + Ruyi Crown + Dynamic Ears/Tail)
+  function drawWukong(c, now) {
+    const cx = wukongX.x;
+    const cy = wukongY.x;
+    const awakeOrNear = state.mode !== 'dormant' || state.pointerNearTop || state.activeTasks > 0 || state.audioPlaying || state.mood !== 'serene' || Boolean(state.rakeCapture);
+
+    // Subtle organic breathing & yawn stretch only when awake/hovered (0 idle CPU in dormant!)
+    const breath = (!awakeOrNear || state.reduceMotion) ? 0 : Math.sin(now * 0.0034) * 0.026;
+    const yawnAge = state.mood === 'yawn' ? clamp(1 - (state.moodUntil - now) / 2000, 0, 1) : 0;
+    const yawnStretch = state.mood === 'yawn' ? Math.sin(yawnAge * Math.PI) * 0.13 : 0;
+
+    const sx = wukongScaleX.x * (1 - breath * 0.7 - yawnStretch * 0.45);
+    const sy = wukongScaleY.x * (1 + breath + yawnStretch);
+
+    // Position Non-Activating Poke Hit Target (with subtle magnetic curiosity lean toward nearby cursor)
+    const leanX = (!awakeOrNear || state.reduceMotion) ? 0 : headLean.x * 11.5;
+    const leanY = (!awakeOrNear || state.reduceMotion) ? 0 : clamp(gazePitch.x * 2.2, -1.6, 2.2);
+    wukongHitEl.style.left = `${cx + leanX - 22}px`;
+    wukongHitEl.style.top = `${cy + leanY - 20}px`;
+
+    c.save();
+    c.translate(cx + leanX, cy + leanY - yawnStretch * 16);
+
+    // Delayed curious head-tilt lagging ~60ms behind fast eye saccades + dizzy sway + analytically scaled spring tilt
+    const dizzySway = state.mood === 'dizzy' ? Math.sin(now * 0.011) * 0.22 : 0;
+    const curiousLean = state.mood === 'curious' ? 0.24 : headLean.x;
+    c.rotate(wukongTilt.x * 0.34 + curiousLean + dizzySway);
+
+    // 3D Head-over-Heels Tumble compression (Grok Bot signature spin)
+    const tumble = state.tumblePhase;
+    const rollAngle = tumble * Math.PI * 2;
+    const rollSquashY = tumble > 0 ? (1 - 0.14 * Math.sin(tumble * Math.PI)) : 1;
+    c.scale(sx, sy * rollSquashY);
+
+    // 0. Twin Ethereal Golden Great-Sage Aura Plumes (大圣雉鸡翎灵芒 — appears in Fiery / Celebrate / Rake!)
+    if ((state.fieryEyes || state.mood === 'celebrate' || state.rakeCapture) && !state.mist) {
+      const plumeWave = state.reduceMotion ? 0 : Math.sin(now * 0.009) * 2.2;
+      c.save();
+      c.strokeStyle = state.mode === 'error' ? 'rgba(255, 105, 97, 0.52)' : 'rgba(255, 226, 140, 0.58)';
+      c.lineWidth = 1.45;
+      c.lineCap = 'round';
+      for (const sgn of [-1, 1]) {
+        c.beginPath();
+        c.moveTo(sgn * 4, -12.5);
+        c.quadraticCurveTo(sgn * 13, -21 + plumeWave * sgn * 0.5, sgn * 20, -16.5 + plumeWave);
+        c.stroke();
+      }
+      c.restore();
+    }
+
+    // 1. Expressive S-Curved Monkey Tail peeking behind obsidian silhouette (破框灵猴金边卷尾)
+    const tailFast = state.mood === 'poke2' || state.mood === 'tantrum' || state.mood === 'celebrate';
+    const tailWag = (!awakeOrNear || state.reduceMotion)
+      ? 0
+      : Math.sin(now * (tailFast ? 0.020 : 0.0055)) * (state.mood === 'celebrate' ? 3.8 : 2.2);
+    c.save();
+    c.strokeStyle = '#152E28';
+    c.lineWidth = 3.6;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(-10, 7.5);
+    c.bezierCurveTo(-20, 7 + tailWag, -24, -4.5 + tailWag, -17.2, -8.2 + tailWag * 0.6);
+    c.bezierCurveTo(-13.5, -10 + tailWag * 0.5, -12.2, -5.2, -15.4, -4.0);
+    c.stroke();
+    c.strokeStyle = state.fieryEyes ? 'rgba(255, 220, 128, 0.48)' : 'rgba(116, 218, 192, 0.44)';
+    c.lineWidth = 1.2;
+    c.stroke();
+    c.restore();
+
+    // 2. Sculpted Independent Left & Right Monkey Ears with Warm Amber-Jade Inner Hollows (灵动双耳)
+    const earFlatten = (state.mood === 'poke2' || state.mode === 'error') ? 0.28 : 0;
+    const earPerk = (state.mood === 'celebrate' || state.mood === 'curious' || state.fieryEyes) ? -0.16 : 0;
+    const twitchActive = now < state.earTwitchUntil && !state.reduceMotion;
+    for (const sgn of [-1, 1]) {
+      const twitch = (twitchActive && sgn === state.earTwitchSide) ? Math.sin(now * 0.06) * 0.28 : 0;
+      const yawnFlutter = state.mood === 'yawn' ? Math.sin(yawnAge * Math.PI * 3) * 0.14 : 0;
+      c.save();
+      c.translate(sgn * 13.0, -1.0);
+      c.rotate(sgn * (0.14 + earFlatten + earPerk + twitch + yawnFlutter));
+      // Outer obsidian-jade ear lobe
+      c.fillStyle = '#112520';
+      c.strokeStyle = state.fieryEyes ? 'rgba(255, 218, 118, 0.62)' : 'rgba(116, 218, 192, 0.46)';
+      c.lineWidth = 1.15;
+      c.beginPath();
+      c.ellipse(sgn * 1.8, 0, 4.3, 5.4, sgn * 0.18, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      // Warm amber-celadon inner ear hollow (一眼辨识灵猴耳廓!)
+      c.fillStyle = state.fieryEyes ? 'rgba(255, 214, 112, 0.34)' : 'rgba(116, 218, 192, 0.25)';
+      c.beginPath();
+      c.ellipse(sgn * 1.9, 0.2, 2.2, 3.1, sgn * 0.18, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    }
+
+    // 3. Sample 48-point Closed Smooth SDF Head Silhouette (with lively crown hair tuft!)
+    c.beginPath();
+    const pts = [];
+    for (let i = 0; i < RING_N; i++) {
+      const a = (i / RING_N) * Math.PI * 2;
+      const cheekFullness = 0.75 * Math.exp(-Math.pow(Math.sin(a) - 0.35, 2) / 0.18);
+      const crownTuft = 1.65 * Math.exp(-Math.pow(a - Math.PI * 1.5, 2) / 0.055);
+      const desiredR = 13.3 + cheekFullness + crownTuft;
+      ringRadii[i].target = desiredR;
+      const r = ringRadii[i].x;
+      pts.push({ x: Math.cos(a) * r, y: Math.sin(a) * r });
+    }
+    c.moveTo((pts[RING_N - 1].x + pts[0].x) * 0.5, (pts[RING_N - 1].y + pts[0].y) * 0.5);
+    for (let i = 0; i < RING_N; i++) {
+      const p = pts[i];
+      const next = pts[(i + 1) % RING_N];
+      c.quadraticCurveTo(p.x, p.y, (p.x + next.x) * 0.5, (p.y + next.y) * 0.5);
+    }
+    c.closePath();
+
+    // Body Fill: Deep Smoked Celadon-Obsidian
+    const bodyGrad = c.createRadialGradient(-3.5, -5.5, 2, 0, 2, 17.5);
+    bodyGrad.addColorStop(0, '#1D3E36');
+    bodyGrad.addColorStop(0.62, '#0D1E1A');
+    bodyGrad.addColorStop(1, '#060F0D');
+    c.fillStyle = bodyGrad;
+    c.shadowColor = 'rgba(0, 0, 0, 0.48)';
+    c.shadowBlur = 9;
+    c.fill();
+    c.shadowBlur = 0;
+
+    c.lineWidth = 1.15;
+    c.strokeStyle = state.mode === 'error'
+      ? 'rgba(255, 105, 97, 0.58)'
+      : (state.fieryEyes ? 'rgba(255, 220, 118, 0.65)' : 'rgba(116, 218, 192, 0.38)');
+    c.stroke();
+
+    // Clip face interior to body silhouette for true spherical 3D roll occlusion!
+    c.save();
+    c.clip();
+
+    // Spherical Gaze Projection (Rodrigues / Orthographic Sphere R = 11.6)
+    const R = 11.6;
+    const yaw = clamp(gazeYaw.x, -0.64, 0.64);
+    const pitch = clamp(gazePitch.x, -0.38, 0.36) + (tumble > 0 ? rollAngle : 0);
+
+    // 4. Classic Wukong Heart-Shaped Monkey Face Relief Mask (桃心猴脸浅浮雕面域 — shifts in 3D with gaze!)
+    if (Math.cos(pitch) > 0.12) {
+      const maskX = Math.sin(yaw) * 4.4;
+      const maskY = Math.sin(pitch) * 4.0 + 1.1;
+      const maskScaleX = clamp(Math.cos(yaw * 0.75), 0.62, 1.0);
+      c.save();
+      c.translate(maskX, maskY);
+      c.scale(maskScaleX, 1);
+      const maskGrad = c.createRadialGradient(0, -1, 1, 0, 1, 11.5);
+      maskGrad.addColorStop(0, state.fieryEyes ? 'rgba(48, 76, 62, 0.72)' : 'rgba(34, 68, 59, 0.68)');
+      maskGrad.addColorStop(1, 'rgba(18, 40, 35, 0.42)');
+      c.fillStyle = maskGrad;
+      c.strokeStyle = state.fieryEyes ? 'rgba(255, 220, 128, 0.24)' : 'rgba(116, 218, 192, 0.20)';
+      c.lineWidth = 0.9;
+
+      // Heart-shaped monkey brow & cheek contour (双额桃心圆拱 + 颊侧收拢下颌)
+      c.beginPath();
+      c.moveTo(0, -3.6); // central widow's peak dip
+      c.bezierCurveTo(3.8, -7.2, 10.2, -5.2, 9.6, 0.8);
+      c.bezierCurveTo(9.2, 4.4, 5.8, 5.8, 4.8, 8.2);
+      c.quadraticCurveTo(0, 10.5, -4.8, 8.2);
+      c.bezierCurveTo(-5.8, 5.8, -9.2, 4.4, -9.6, 0.8);
+      c.bezierCurveTo(-10.2, -5.2, -3.8, -7.2, 0, -3.6);
+      c.closePath();
+      c.fill();
+      c.stroke();
+      c.restore();
+    }
+
+    // 5. High-Drama Spherical Eyes
+    const eyeOffsets = [-0.34, 0.34];
+    const blinking = now < state.blinkUntil;
+
+    eyeOffsets.forEach((off, idx) => {
+      const theta = yaw + off;
+      const phi = pitch + 0.05;
+      const cosPhi = Math.cos(phi);
+      const z = Math.cos(theta) * cosPhi;
+
+      if (z > -0.08) {
+        const ex = R * Math.sin(theta) * cosPhi;
+        const ey = R * Math.sin(phi);
+        const foreshortenX = clamp(Math.cos(theta), 0.36, 1.0);
+        const swell = tumble > 0 ? (1 + 0.25 * Math.max(0, Math.sin(phi))) : 1;
+        const sgn = idx === 0 ? -1 : 1;
+
+        c.save();
+        c.translate(ex, ey);
+        const baseTilt = state.mood === 'poke2' ? (idx === 0 ? 0.36 : -0.36) : (idx === 0 ? -0.18 : 0.18);
+        c.rotate(baseTilt);
+        c.scale(foreshortenX * swell, swell);
+
+        if (state.mist) {
+          // Mist Shield: Serene Closed Crescent Eyes (雾隐敛目)
+          c.rotate(-baseTilt);
+          c.strokeStyle = '#74DAC0';
+          c.lineWidth = 1.7;
+          c.lineCap = 'round';
+          c.beginPath();
+          c.arc(0, -0.8, 3.3, 0.15 * Math.PI, 0.85 * Math.PI);
+          c.stroke();
+        } else if (state.mood === 'celebrate') {
+          // Celebrate: High-Arch Joyful Crescent Smile Eyes (^ ^) + Warm Cheek Blush!
+          c.rotate(-baseTilt);
+          c.strokeStyle = '#FFF0AD';
+          c.shadowColor = 'rgba(255, 224, 120, 0.85)';
+          c.shadowBlur = 8;
+          c.lineWidth = 2.15;
+          c.lineCap = 'round';
+          c.beginPath();
+          c.arc(0, 2.0, 3.6, Math.PI * 1.10, Math.PI * 1.90);
+          c.stroke();
+          c.shadowBlur = 0;
+          // Warm amber-coral joy blush under outer eye corner
+          c.fillStyle = 'rgba(255, 166, 122, 0.38)';
+          c.beginPath();
+          c.ellipse(sgn * 2.2, 3.6, 2.2, 1.2, 0, 0, Math.PI * 2);
+          c.fill();
+        } else if (state.mood === 'yawn') {
+          // Yawn / Stretch: Cozy squeezed upward curves + tear-glisten dot
+          c.rotate(-baseTilt);
+          c.strokeStyle = '#EDF6F0';
+          c.lineWidth = 1.85;
+          c.lineCap = 'round';
+          c.beginPath();
+          c.moveTo(-3.0, 0.8);
+          c.quadraticCurveTo(0, -1.8, 3.0, 0.8);
+          c.stroke();
+        } else if (state.mood === 'dizzy') {
+          // High-Contrast 3-Turn Golden Mosquito-Coil Spiral Eyes (双层反向黄金蚊香眼)
+          c.rotate(-baseTilt + now * 0.014 * (idx === 0 ? 1 : -1));
+          c.strokeStyle = '#FFE699';
+          c.shadowColor = 'rgba(255, 214, 102, 0.65)';
+          c.shadowBlur = 5;
+          c.lineWidth = 1.3;
+          c.lineCap = 'round';
+          c.beginPath();
+          for (let st = 0; st <= 28; st++) {
+            const ang = (st / 28) * Math.PI * 4.4;
+            const sr = (st / 28) * 4.1;
+            const px = Math.cos(ang) * sr;
+            const py = Math.sin(ang) * sr;
+            if (st === 0) c.moveTo(px, py);
+            else c.lineTo(px, py);
+          }
+          c.stroke();
+        } else if (blinking) {
+          c.fillStyle = state.fieryEyes ? '#FFE699' : '#EDF6F0';
+          c.fillRect(-2.8, -0.7, 5.6, 1.4);
+        } else if (state.mood === 'poke2') {
+          // Annoyed / Poke 2: Sharp Slanted Glare (> < / Half-Hooded Angry Eyes!)
+          c.rotate(-baseTilt);
+          c.shadowColor = '#FFB830';
+          c.shadowBlur = 6;
+          c.fillStyle = '#FFE699';
+          c.beginPath();
+          c.arc(0, 0.5, 3.1, 0.05 * Math.PI, 0.95 * Math.PI);
+          c.closePath();
+          c.fill();
+          c.shadowBlur = 0;
+          // Sharp angry brow slash
+          c.strokeStyle = '#FFF2BF';
+          c.lineWidth = 1.75;
+          c.lineCap = 'round';
+          c.beginPath();
+          c.moveTo(-3.4, sgn < 0 ? -1.4 : 0.4);
+          c.lineTo(3.4, sgn < 0 ? 0.6 : -1.4);
+          c.stroke();
+        } else {
+          // Expressive Pill Eye + Fiery Golden Flame Wisps & Flickering Slit Core!
+          const ew = state.fieryEyes ? 4.7 : 4.2;
+          const eh = state.mood === 'poke1' ? 8.6 : (state.mood === 'curious' && idx === 1 ? 7.8 : 7.1);
+
+          if (state.fieryEyes) {
+            // Outer upward-sweeping golden flame corner wisp (火眼金睛眼尾金焰!)
+            const flicker = state.reduceMotion ? 0 : Math.sin(now * 0.025 + idx) * 1.1;
+            c.save();
+            c.rotate(-baseTilt);
+            c.fillStyle = 'rgba(255, 176, 36, 0.78)';
+            c.beginPath();
+            c.moveTo(sgn * 1.2, -1.5);
+            c.quadraticCurveTo(sgn * 5.2, -4.5 + flicker, sgn * 6.4, -6.2 - flicker * 0.4);
+            c.quadraticCurveTo(sgn * 4.2, -1.0, sgn * 1.6, 1.5);
+            c.closePath();
+            c.fill();
+            c.restore();
+
+            c.shadowColor = '#FF9E1B';
+            c.shadowBlur = 10;
+            const eyeGrad = c.createLinearGradient(0, -eh * 0.5, 0, eh * 0.5);
+            eyeGrad.addColorStop(0, '#FFF7CC');
+            eyeGrad.addColorStop(0.55, '#FFD15C');
+            eyeGrad.addColorStop(1, '#FF8811');
+            c.fillStyle = eyeGrad;
+          } else {
+            c.fillStyle = '#EDF6F0';
+          }
+
+          c.beginPath();
+          c.roundRect(-ew * 0.5, -eh * 0.5, ew, eh, ew * 0.5);
+          c.fill();
+
+          if (state.fieryEyes) {
+            // Blazing Crimson-Gold Vertical Flame Pupil!
+            c.shadowBlur = 0;
+            const pulseH = eh * (0.64 + (state.reduceMotion ? 0 : Math.sin(now * 0.03) * 0.07));
+            c.fillStyle = '#9E260E';
+            c.beginPath();
+            c.roundRect(-0.95, -pulseH * 0.5, 1.9, pulseH, 0.95);
+            c.fill();
+            c.fillStyle = '#FFFDF0';
+            c.beginPath();
+            c.arc(sgn * 0.7, -eh * 0.22, 0.75, 0, Math.PI * 2);
+            c.fill();
+          } else {
+            // Subtle crisp jade-white catchlight dot for soulful life!
+            c.fillStyle = '#FFFFFF';
+            c.beginPath();
+            c.arc(-0.8, -eh * 0.22, 0.85, 0, Math.PI * 2);
+            c.fill();
+          }
+        }
+        c.restore();
+      }
+    });
+
+    // 6. Sculpted Ruyi Cloud-Crest Golden Fillet (立体双卷如意云冠紧箍 — glows Cinnabar Red in Error!)
+    const browPhi = pitch - 0.44;
+    if (Math.cos(browPhi) > 0.05) {
+      const by = R * Math.sin(browPhi);
+      const isError = state.mode === 'error';
+      const filletGlow = isError || state.mood === 'poke2' || state.mood === 'tantrum' || state.fieryEyes;
+      const shiftX = yaw * 4.5;
+
+      c.save();
+      if (filletGlow) {
+        c.shadowColor = isError ? '#FF6961' : '#FFD460';
+        c.shadowBlur = isError ? 11 : 8;
+      }
+
+      // Dark bronze under-rim shadow for 3D crown relief
+      c.strokeStyle = isError ? 'rgba(130, 24, 20, 0.85)' : 'rgba(96, 58, 8, 0.85)';
+      c.lineWidth = 3.1;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(-12.8, by + 2.8);
+      c.quadraticCurveTo(-5.5 + shiftX, by - 0.6, -2.1 + shiftX, by + 1.5);
+      c.quadraticCurveTo(shiftX, by + 3.9, 2.1 + shiftX, by + 1.5);
+      c.quadraticCurveTo(5.5 + shiftX, by - 0.6, 12.8, by + 2.8);
+      c.stroke();
+
+      // Luminous gold / cinnabar main crown fillet + inward-curled double Ruyi scroll volutes!
+      const fg = c.createLinearGradient(-12, by, 12, by);
+      if (isError) {
+        fg.addColorStop(0, '#FF8A84');
+        fg.addColorStop(0.5, '#FF5147');
+        fg.addColorStop(1, '#FF8A84');
+      } else {
+        fg.addColorStop(0, '#D8A236');
+        fg.addColorStop(0.5, '#FFF5C8');
+        fg.addColorStop(1, '#D8A236');
+      }
+      c.strokeStyle = state.mist ? 'rgba(216, 162, 54, 0.50)' : fg;
+      c.lineWidth = filletGlow ? 2.25 : 1.85;
+      c.beginPath();
+      c.moveTo(-12.6, by + 2.4);
+      c.quadraticCurveTo(-5.5 + shiftX, by - 1.0, -2.1 + shiftX, by + 1.2);
+      c.quadraticCurveTo(shiftX, by + 3.6, 2.1 + shiftX, by + 1.2);
+      c.quadraticCurveTo(5.5 + shiftX, by - 1.0, 12.6, by + 2.4);
+      c.stroke();
+
+      // Twin inward Ruyi cloud curls atop the central V-crest!
+      if (!state.mist) {
+        c.lineWidth = 1.25;
+        for (const sgn of [-1, 1]) {
+          c.beginPath();
+          c.arc(shiftX + sgn * 2.2, by + 0.1, 1.35, sgn < 0 ? -0.3 : Math.PI - 0.8, sgn < 0 ? Math.PI + 0.8 : Math.PI * 2 + 0.3);
+          c.stroke();
+        }
+      }
+      c.restore();
+    }
+
+    c.restore(); // end head clip
+
+    // 7. Layer 4 Expressive Additive Overlays (Celebrate Sparkles / Yawn Bubble / Poke2 Sparks / Tantrum / Dizzy Halo!)
+    if (state.mood === 'celebrate' && !state.reduceMotion) {
+      for (let s = 0; s < 3; s++) {
+        const phase = ((now * 0.0022 + s * 0.33) % 1);
+        const sx2 = (s === 0 ? -17 : (s === 1 ? 17 : 12)) + Math.sin(phase * 6 + s) * 2;
+        const sy2 = -6 - phase * 14;
+        c.save();
+        c.globalAlpha = Math.sin(phase * Math.PI);
+        drawFourPointStar(c, sx2, sy2, s === 1 ? 3.8 : 2.9, phase * 1.4);
+        c.restore();
+      }
+    } else if (state.mood === 'yawn' && !state.reduceMotion) {
+      // Cozy floating golden breath bubbles during Stretch & Yawn!
+      const bProg = clamp(yawnAge * 1.2, 0, 1);
+      c.save();
+      c.globalAlpha = Math.sin(bProg * Math.PI) * 0.78;
+      c.strokeStyle = '#FFE699';
+      c.lineWidth = 1.2;
+      c.beginPath();
+      c.arc(13 + bProg * 6, -3 - bProg * 9, 2.2 + bProg * 1.5, 0, Math.PI * 2);
+      c.stroke();
+      c.beginPath();
+      c.arc(10 + bProg * 3, 1 - bProg * 5, 1.2, 0, Math.PI * 2);
+      c.stroke();
+      c.restore();
+    } else if (state.mood === 'poke2' && !state.reduceMotion) {
+      // Crackling amber fillet sparks when annoyed!
+      c.save();
+      c.strokeStyle = '#FFE699';
+      c.lineWidth = 1.35;
+      for (const sgn of [-1, 1]) {
+        const j = Math.sin(now * 0.05 + sgn) * 1.8;
+        c.beginPath();
+        c.moveTo(sgn * 11, -11);
+        c.lineTo(sgn * 15, -15 + j);
+        c.lineTo(sgn * 13, -17 + j);
+        c.lineTo(sgn * 18, -21 + j);
+        c.stroke();
+      }
+      c.restore();
+    } else if (state.mood === 'tantrum') {
+      const age = (now - state.tantrumStrike) / 520;
+      const swing = Math.sin(clamp(age, 0, 1) * Math.PI) * 1.35;
+      c.save();
+      c.rotate(-0.7 + swing);
+      c.strokeStyle = '#FFE699';
+      c.lineWidth = 3.2;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(8, -6);
+      c.lineTo(27, -19);
+      c.stroke();
+      c.restore();
+    } else if (state.mood === 'dizzy') {
+      // Tilted Halo Ellipse + Three 4-Pointed Golden Stars orbiting clearly below screen top!
+      c.save();
+      c.strokeStyle = 'rgba(255, 230, 153, 0.28)';
+      c.lineWidth = 1.0;
+      c.beginPath();
+      c.ellipse(0, -14.2, 14.5, 3.6, -0.08, 0, Math.PI * 2);
+      c.stroke();
+      for (let s = 0; s < 3; s++) {
+        const sa = now * 0.0075 + (s * Math.PI * 2) / 3;
+        const sx2 = Math.cos(sa) * 14.5;
+        const sy2 = -14.2 + Math.sin(sa) * 3.6;
+        const depthScale = 0.78 + 0.28 * Math.sin(sa);
+        drawFourPointStar(c, sx2, sy2, 3.5 * depthScale, now * 0.006);
+      }
+      c.restore();
+    }
+
+    // 8. Fiery Golden Eyes Layered Conical Scan Beam (during Search / Drag / FieryPose / Rake)
+    if (state.fieryEyes && (state.mode === 'compact' || state.mode === 'expanded' || state.mode === 'drag' || state.mood === 'fieryPose')) {
+      c.save();
+      const beamGrad = c.createLinearGradient(4, 2, 92, 32);
+      beamGrad.addColorStop(0, 'rgba(255, 224, 122, 0.30)');
+      beamGrad.addColorStop(0.55, 'rgba(216, 162, 54, 0.12)');
+      beamGrad.addColorStop(1, 'rgba(255, 230, 153, 0)');
+      c.fillStyle = beamGrad;
+      c.beginPath();
+      c.moveTo(2, -3);
+      c.lineTo(96, 10);
+      c.lineTo(80, 38);
+      c.closePath();
+      c.fill();
+      c.restore();
+    }
+
+    c.restore();
+  }
+
+  // ============================================================================
+  // 7. Event-Driven Render Loop with Automatic 0-FPS Hibernation (MOT-01..05)
+  // ============================================================================
+  let rafId = null;
+  let lastFrameTs = performance.now();
+
+  function wakeLoop() {
+    state.lastActiveTime = performance.now();
+    if (state.hibernated) {
+      state.hibernated = false;
+      fpsDotEl.classList.remove('hibernated');
+      fpsReadoutEl.textContent = state.reduceMotion ? 'Static' : '120 Hz';
+    }
+    if (rafId === null) {
+      lastFrameTs = performance.now();
+      rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  function resizeCanvas() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    bgCanvas.width = Math.floor(window.innerWidth * dpr);
+    bgCanvas.height = Math.floor(window.innerHeight * dpr);
+    bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    syncTargets(false);
+  }
+  window.addEventListener('resize', resizeCanvas);
+
+  function tick(now) {
+    rafId = null;
+    const dt = Math.min(0.032, Math.max(0.001, (now - lastFrameTs) / 1000));
+    lastFrameTs = now;
+
+    // Expire temporary Layer-4 moods
+    if (state.mood !== 'serene' && now > state.moodUntil) {
+      state.mood = 'serene';
+      syncTargets(false);
+    }
+
+    // Seeded-like natural blink & spontaneous monkey micro-idles only while awake or pointer near top (NEVER in idle dormant!)
+    if ((state.mode !== 'dormant' || state.pointerNearTop) && !state.mist && !state.reduceMotion) {
+      if (now > state.nextBlinkAt) {
+        state.blinkUntil = now + 150;
+        state.nextBlinkAt = now + 2200 + Math.random() * 2600;
+      }
+      if (state.mood === 'serene' && !state.rakeCapture && now > state.nextIdleActAt) {
+        const roll = Math.random();
+        if (roll < 0.45) {
+          // Asymmetric lively ear-twitch!
+          state.earTwitchSide = Math.random() > 0.5 ? 1 : -1;
+          state.earTwitchUntil = now + 520;
+        } else if (roll < 0.75) {
+          // Curious head-tilt glance!
+          state.mood = 'curious';
+          state.moodUntil = now + 1350;
+          wukongTilt.impulse((Math.random() > 0.5 ? 1 : -1) * 7.5);
+          syncDOM();
+        } else {
+          // Cozy Stretch & Yawn!
+          state.mood = 'yawn';
+          state.moodUntil = now + 1900;
+          syncDOM();
+        }
+        state.nextIdleActAt = now + 5400 + Math.random() * 3800;
+      }
+    }
+
+    // 3D Tumble progression
+    if (state.tumblePhase > 0) {
+      state.tumblePhase += dt * 1.9;
+      if (state.tumblePhase >= 1) state.tumblePhase = 0;
+    }
+
+    // Compute Gaze Target Vector (Fast Saccade Eye-Lead + Soft Delayed Head-Follow!)
+    const sleeping = state.mode === 'dormant' && !state.pointerNearTop && state.activeTasks === 0 && !state.audioPlaying && state.mood === 'serene' && !state.rakeCapture;
+    if (sleeping || state.reduceMotion) {
+      gazeYaw.set(0, state.reduceMotion);
+      gazePitch.set(0, state.reduceMotion);
+      headLean.set(0, state.reduceMotion);
+    } else if (state.rakeCapture) {
+      const rc = state.rakeCapture;
+      const u = clamp(rc.t / rc.dur, 0, 1);
+      const focusX = u < 0.575 ? rc.sx : lerp(rc.sx, rc.tx, (u - 0.575) / 0.425);
+      const focusY = u < 0.575 ? rc.sy : lerp(rc.sy, rc.ty, (u - 0.575) / 0.425);
+      const targetYaw = clamp(Math.tanh((focusX - wukongX.x) / 180) * 0.80, -0.78, 0.78);
+      gazeYaw.set(targetYaw, false);
+      gazePitch.set(clamp(Math.tanh((focusY - wukongY.x) / 175) * 0.66, -0.58, 0.64), false);
+      headLean.set(clamp(targetYaw * 0.19, -0.15, 0.15), false);
+    } else if (state.mode === 'error') {
+      gazeYaw.set(0.55, false);
+      gazePitch.set(0.12, false);
+      headLean.set(0.10, false);
+    } else if (state.mode === 'expanded' && state.searchQuery.trim().length > 0) {
+      // Keyboard ↑/↓ Search Row Gaze Scanning!
+      gazeYaw.set(0.32, false);
+      gazePitch.set(clamp(0.12 + state.searchFocusIdx * 0.14, -0.3, 0.62), false);
+      headLean.set(0.06, false);
+    } else {
+      // Non-linear proximity gain: high tactile sensitivity near the notch, smooth saturation at screen edges
+      const dx = state.pointerX - wukongX.x;
+      const dy = state.pointerY - wukongY.x;
+      const targetYaw = clamp(Math.tanh(dx / 185) * 0.76, -0.76, 0.76);
+      const targetPitch = clamp(Math.tanh(dy / 165) * 0.62, -0.58, 0.62);
+      gazeYaw.set(targetYaw, false);
+      gazePitch.set(targetPitch, false);
+      headLean.set(clamp(targetYaw * 0.18, -0.14, 0.14), false);
+    }
+
+    // Step All Springs
+    const allSprings = [
+      islandW, islandH, earR, bottomR,
+      wukongX, wukongY, wukongScaleX, wukongScaleY, gazeYaw, gazePitch, headLean, wukongTilt,
+      ruyiP0X, ruyiP0Y, ruyiCX, ruyiCY, ruyiP1X, ruyiP1Y, ruyiThick, ruyiSplit,
+      cloudSat, ...weftSwingSprings, ...ringRadii
+    ];
+    allSprings.forEach(s => s.step(dt));
+
+    // Update DOM Shell Bounds (Exact Alignment with Canvas Silhouette)
+    const midX = window.innerWidth * 0.5;
+    const topY = state.notchFused ? 0 : 40;
+    const w = Math.max(40, islandW.x);
+    const h = Math.max(24, islandH.x);
+    shellEl.style.width = `${w}px`;
+    shellEl.style.height = `${h}px`;
+    shellEl.style.top = `${topY}px`;
+    shellEl.style.borderRadius = state.notchFused
+      ? `0 0 ${bottomR.x}px ${bottomR.x}px`
+      : `${bottomR.x}px`;
+
+    // Position Weft Cards along Quadratic Catenary Ruyi Spine (with natural cord-tangent plumb + pendulum sway!)
+    if (state.mode === 'weft') {
+      const n = weftCardEls.length;
+      for (let i = 0; i < n; i++) {
+        const u = (i + 0.5) / n;
+        const inv = 1 - u;
+        const qx = inv * inv * ruyiP0X.x + 2 * inv * u * ruyiCX.x + u * u * ruyiP1X.x;
+        const qy = inv * inv * ruyiP0Y.x + 2 * inv * u * ruyiCY.x + u * u * ruyiP1Y.x;
+        // Quadratic Bezier tangent dQ/du for subtle cord-curvature plumb angle
+        const tx = 2 * inv * (ruyiCX.x - ruyiP0X.x) + 2 * u * (ruyiP1X.x - ruyiCX.x);
+        const ty = 2 * inv * (ruyiCY.x - ruyiP0Y.x) + 2 * u * (ruyiP1Y.x - ruyiCY.x);
+        const cordSlopeDeg = (Math.atan2(ty, Math.max(1, tx)) * 180) / Math.PI;
+        const swingDeg = cordSlopeDeg * 0.20 + weftSwingSprings[i].x;
+        const card = weftCardEls[i];
+        card.style.left = `${qx - 68}px`;
+        card.style.top = `${qy + 7}px`;
+        card.style.transform = `rotate(${swingDeg}deg)`;
+      }
+    }
+
+    // Clear & Paint Backdrop Shell Canvas (behind DOM cavity) & Foreground Rig Canvas (above DOM cavity)
+    bgCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+
+    // A. Detached Notchless Mode: Draw Riding Somersault Cloud Base!
+    if (!state.notchFused && state.mode === 'dormant') {
+      drawSomersaultCloud(bgCtx, midX, topY + 15, 2.2, 0.96, false);
+    }
+
+    // B. Right-Shoulder Liquid Cloud Satellite (ADR-029 Somersault Cloud Pearl)
+    if (cloudSat.x > 0.02) {
+      const satX = midX + w * 0.5 + 30 * cloudSat.x;
+      const satY = topY + 16;
+      drawSomersaultCloud(ctx, satX, satY, 0.78 * cloudSat.x, cloudSat.x, false);
+      ctx.save();
+      ctx.globalAlpha = cloudSat.x;
+      ctx.fillStyle = '#FFE699';
+      ctx.font = '600 10.5px "SF Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${state.activeTasks}⚡`, satX + 1, satY + 1);
+      ctx.restore();
+    }
+
+    // C. Main Island Obsidian-Celadon Liquid Glass Shell (Drawn on Backdrop Canvas!)
+    bgCtx.save();
+    drawNotchIslandPath(bgCtx, midX, topY, w, h, earR.x, bottomR.x, state.notchFused);
+    bgCtx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+    bgCtx.shadowBlur = state.mode === 'dormant' ? 0 : 28;
+    bgCtx.shadowOffsetY = state.mode === 'dormant' ? 0 : 10;
+
+    if (state.mode === 'dormant' && state.notchFused) {
+      bgCtx.fillStyle = '#000000';
+      bgCtx.fill();
+    } else {
+      const shellGrad = bgCtx.createLinearGradient(0, topY, 0, topY + h);
+      if (state.notchFused) {
+        // Pure #000000 hardware collar 0..32pt seamlessly melting into Obsidian Celadon Glass (ADR-015)
+        const collarRatio = clamp(32 / Math.max(33, h), 0, 0.95);
+        shellGrad.addColorStop(0, '#000000');
+        shellGrad.addColorStop(collarRatio * 0.85, '#000000');
+        shellGrad.addColorStop(Math.min(1, collarRatio + 0.14), 'rgba(10, 22, 19, 0.95)');
+        shellGrad.addColorStop(1, 'rgba(13, 28, 24, 0.93)');
+      } else {
+        shellGrad.addColorStop(0, 'rgba(14, 29, 25, 0.92)');
+        shellGrad.addColorStop(1, 'rgba(10, 21, 18, 0.94)');
+      }
+      bgCtx.fillStyle = shellGrad;
+      bgCtx.fill();
+    }
+    bgCtx.shadowBlur = 0;
+
+    // Cursor-Tracking Bottom Rim Specular Sheen
+    if (state.mode !== 'dormant') {
+      const specX = clamp(state.pointerX, midX - w * 0.45, midX + w * 0.45);
+      const rimGrad = bgCtx.createRadialGradient(specX, topY + h, 4, specX, topY + h, w * 0.55);
+      rimGrad.addColorStop(0, 'rgba(216, 162, 54, 0.52)');
+      rimGrad.addColorStop(0.45, 'rgba(103, 208, 177, 0.32)');
+      rimGrad.addColorStop(1, 'rgba(103, 208, 177, 0.08)');
+      bgCtx.strokeStyle = rimGrad;
+      bgCtx.lineWidth = 1.15;
+      bgCtx.stroke();
+    }
+    bgCtx.restore();
+
+    // D. SIG-04 Multi-Jade & Ruyi Gold Refractive Ripple Overlay!
+    if (state.ripple) {
+      state.ripple.t += dt;
+      const p = clamp(state.ripple.t / state.ripple.dur, 0, 1);
+      ctx.save();
+      drawNotchIslandPath(ctx, midX, topY, w, h, earR.x, bottomR.x, state.notchFused);
+      ctx.clip();
+      const eased = 1 - Math.pow(1 - p, 2.4);
+      const rad = 12 + eased * Math.max(w, 260) * 0.72;
+      const alpha = Math.pow(1 - p, 1.4) * 0.58;
+      ctx.strokeStyle = `rgba(255, 230, 153, ${alpha})`;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(state.ripple.ox, Math.max(topY + 34, state.ripple.oy), rad, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(103, 208, 177, ${alpha * 0.85})`;
+      ctx.lineWidth = 6.5;
+      ctx.beginPath();
+      ctx.arc(state.ripple.ox, Math.max(topY + 34, state.ripple.oy), Math.max(2, rad - 7), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      if (p >= 1) state.ripple = null;
+    }
+
+    // E. Hardware Camera Lens Dot inside 186x32 Notch (Visual Authenticity)
+    if (state.notchFused) {
+      ctx.fillStyle = '#0c1318';
+      ctx.beginPath();
+      ctx.arc(midX, 15, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(60, 110, 150, 0.45)';
+      ctx.beginPath();
+      ctx.arc(midX - 1.2, 13.8, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // F. Draw Polymorphic Ruyi Jingu Bang (如意金箍棒)
+    drawRuyiJinguBang(ctx, now, midX, topY, w, h);
+
+    // G. Draw Living Minimalist Wukong
+    drawWukong(ctx, now);
+
+    // H. SIG-02 Martial Nine-Toothed Rake Heavy Collect (蓄势回抽 → 疾射化耙 → 扣齿顿帧 → 绷紧破静摩擦 → 重拽风轨 → 守恒吞咽!)
+    if (state.rakeCapture) {
+      const rc = state.rakeCapture;
+      rc.t += dt;
+      const u = clamp(rc.t / rc.dur, 0, 1);
+
+      // Anchor near Wukong's hand at Island rim (braces backward away from target during heavy tug!)
+      const aimAngle0 = Math.atan2(rc.sy - (topY + 32), rc.sx - midX);
+      let ox = lerp(wukongX.x + 13, midX, 0.40);
+      let oy = topY + Math.min(34, h - 2);
+
+      let tipX, tipY, rakeMorph, bite = 0, strain = 0, hauling = false, haulProg = 0;
+
+      if (u < 0.048) {
+        // Beat 0 (0..55ms): Crisp martial shoulder wind-up recoil before whip-out!
+        const p = clamp(u / 0.048, 0, 1);
+        const recoil = Math.sin(p * Math.PI * 0.5) * 6.5;
+        ox -= Math.cos(aimAngle0) * recoil * 0.55;
+        oy -= Math.sin(aimAngle0) * recoil * 0.55;
+        tipX = ox + Math.cos(aimAngle0) * (10 - recoil);
+        tipY = oy + Math.sin(aimAngle0) * (10 - recoil);
+        rakeMorph = 0.04 * p;
+      } else if (u < 0.285) {
+        // Beat 1 (55..328ms): Explosive quintic whip-out & progressive center-out unfolding into 9-Toothed Rake!
+        const p = clamp((u - 0.048) / 0.237, 0, 1);
+        const quinticOut = 1 - Math.pow(Math.max(0, 1 - p), 3.15);
+        tipX = lerp(ox, rc.sx, quinticOut);
+        tipY = lerp(oy, rc.sy, quinticOut);
+        rakeMorph = clamp((p - 0.04) / 0.88, 0, 1);
+      } else if (u < 0.415) {
+        // Beat 2 (328..477ms): Rapid downward bite sink + solid 70ms impact Hit-Stop clamp & 9-star sparks!
+        const p = clamp((u - 0.285) / 0.130, 0, 1);
+        bite = 1 - Math.pow(Math.max(0, 1 - Math.min(1, p * 1.85)), 3.2);
+        tipX = rc.sx;
+        tipY = rc.sy + bite * 8.4;
+        rakeMorph = 1;
+        hauling = true;
+        if (!rc.sparked) {
+          rc.sparked = true;
+          if (rc.el) rc.el.classList.add('hooked');
+          wukongScaleY.impulse(-2.6);
+          wukongScaleX.impulse(2.4);
+        }
+      } else if (u < 0.575) {
+        // Beat 3 (477..661ms): Monotonic Taut Strain! Tension climbs continuously until static friction breaks!
+        const p = clamp((u - 0.415) / 0.160, 0, 1);
+        strain = Math.pow(p, 0.68);
+        bite = 1;
+        rakeMorph = 1;
+        hauling = true;
+        if (!rc.strained) {
+          rc.strained = true;
+          wukongTilt.impulse(rc.sx < midX ? 11.5 : -11.5);
+          wukongY.impulse(-32);
+        }
+        // Escalating high-frequency resistance shudder right before breakaway
+        const tremorX = Math.sin(now * 0.105) * 2.7 * strain;
+        const tremorY = Math.cos(now * 0.125) * 2.0 * strain;
+        const creep = Math.pow(p, 2.6) * 0.048;
+        haulProg = creep;
+        tipX = lerp(rc.sx, rc.tx, creep) + tremorX;
+        tipY = lerp(rc.sy + 8.4, rc.ty, creep) + tremorY;
+        ox -= Math.cos(aimAngle0) * strain * 5.2;
+        oy -= strain * 4.5;
+      } else {
+        // Beat 4 & 5 (661..1150ms): Kinetic Breakaway Lurch -> Heavy Mass Acceleration Haul -> Rim Fold & Swallow!
+        const p = clamp((u - 0.575) / 0.425, 0, 1);
+        if (!rc.brokenLoose) {
+          rc.brokenLoose = true;
+          wukongScaleY.impulse(2.2);
+        }
+        // Continuous C1 transition from 4.8% creep into heavy quadratic mass pull, gliding firmly into rim swallow
+        const tail = clamp(1 - (p - 0.60) / 0.40, 0, 1);
+        const heavyCurve = p < 0.60
+          ? 0.048 + 0.692 * Math.pow(clamp(p / 0.60, 0, 1), 1.72)
+          : 0.740 + 0.260 * (1 - Math.pow(tail, 2.25));
+        haulProg = clamp(heavyCurve, 0, 1);
+        // Residual post-breakaway tension decays smoothly over the first 25% of haul
+        strain = Math.max(0, 1 - p * 4.0) * 0.45;
+        tipX = lerp(rc.sx, rc.tx, haulProg);
+        tipY = lerp(rc.sy + 8.4, rc.ty, haulProg);
+        rakeMorph = p > 0.77 ? clamp(1 - (p - 0.77) / 0.23, 0, 1) : 1;
+        bite = 1 - p * 0.36;
+        hauling = true;
+      }
+
+      const angle = Math.atan2(tipY - oy, tipX - ox);
+      const perpX = -Math.sin(angle);
+      const perpY = Math.cos(angle);
+      // During Beat 3 strain, shaft snaps taut with plucked bronze-rod harmonics; during Beat 4 haul, heavy mass bows it!
+      const strainVib = (u >= 0.415 && u < 0.64) ? Math.sin(now * 0.118) * 6.4 * strain : 0;
+      const haulBow = (u >= 0.575) ? Math.sin(((u - 0.575) / 0.425) * Math.PI) * (rc.sx < midX ? -25 : 25) : 0;
+      const bowAmp = strainVib + haulBow;
+      const midSX = (ox + tipX) * 0.5 + perpX * bowAmp;
+      const midSY = (oy + tipY) * 0.5 + perpY * bowAmp;
+
+      // 0. Nine Golden Rake Wind Streaks trailing behind the hauled treasure during Beat 4!
+      if (u >= 0.575 && u <= 0.95) {
+        const wp = (u - 0.575) / 0.375;
+        const streakAlpha = Math.sin(wp * Math.PI) * 0.56;
+        const streakLen = 36 + Math.sin(wp * Math.PI) * 50;
+        ctx.save();
+        ctx.lineCap = 'round';
+        for (let i = 0; i < 9; i++) {
+          const off = ((i / 8) * 2 - 1) * 32 * lerp(1.0, 0.45, haulProg);
+          const sx0 = tipX + perpX * off;
+          const sy0 = tipY + perpY * off;
+          const sx1 = sx0 + Math.cos(angle) * streakLen;
+          const sy1 = sy0 + Math.sin(angle) * streakLen;
+          const sg = ctx.createLinearGradient(sx0, sy0, sx1, sy1);
+          sg.addColorStop(0, `rgba(255, 232, 158, ${streakAlpha})`);
+          sg.addColorStop(0.5, `rgba(103, 208, 177, ${streakAlpha * 0.55})`);
+          sg.addColorStop(1, 'rgba(103, 208, 177, 0)');
+          ctx.strokeStyle = sg;
+          ctx.lineWidth = (i === 4) ? 2.2 : 1.35;
+          ctx.beginPath();
+          ctx.moveTo(sx0, sy0);
+          ctx.lineTo(sx1, sy1);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 1. Draw the Ruyi Jingu Bang Crimson-Gold Shaft extending across the desktop!
+      ctx.save();
+      const shaftGrad = ctx.createLinearGradient(ox, oy, tipX, tipY);
+      shaftGrad.addColorStop(0, '#FFE699');
+      shaftGrad.addColorStop(0.18, '#D8A236');
+      shaftGrad.addColorStop(0.52, strain > 0.2 ? '#C93B2B' : '#9E2B22');
+      shaftGrad.addColorStop(0.86, '#D8A236');
+      shaftGrad.addColorStop(1, '#FFE699');
+
+      ctx.shadowColor = 'rgba(216, 162, 54, 0.62)';
+      ctx.shadowBlur = 14 + strain * 8;
+      ctx.strokeStyle = shaftGrad;
+      ctx.lineWidth = 4.5 + strain * 0.8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      ctx.quadraticCurveTo(midSX, midSY, tipX, tipY);
+      ctx.stroke();
+
+      // Inner luminous golden core filament
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(255, 245, 205, 0.84)';
+      ctx.lineWidth = 1.55;
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      ctx.quadraticCurveTo(midSX, midSY, tipX, tipY);
+      ctx.stroke();
+      drawFerrule(ctx, ox, oy, angle, 3.0);
+      ctx.restore();
+
+      // 2. Draw Captured File Card nestled inside the 9 curved golden tines!
+      if (hauling) {
+        const cardScale = lerp(0.98, 0.36, haulProg);
+        const dragLagTilt = (rc.sx < midX ? -0.18 : 0.18) * (1 - haulProg * 0.85) + (strain > 0 ? Math.sin(now * 0.1) * 0.04 * strain : 0);
+        const cardX = tipX + Math.cos(angle) * 18 * cardScale;
+        const cardY = tipY + Math.sin(angle) * 18 * cardScale;
+        ctx.save();
+        ctx.translate(cardX, cardY);
+        ctx.rotate(dragLagTilt);
+        ctx.scale(cardScale, cardScale);
+
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.52)';
+        ctx.shadowBlur = 18;
+        ctx.fillStyle = 'rgba(16, 33, 28, 0.96)';
+        ctx.strokeStyle = '#FFE699';
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        ctx.roundRect(-54, -33, 108, 66, 13);
+        ctx.fill();
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        ctx.font = '22px "Apple Color Emoji", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(rc.icon, 0, -7);
+
+        ctx.fillStyle = '#EDF6F0';
+        ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        ctx.fillText(rc.label.slice(0, 13), 0, 17);
+        ctx.restore();
+      }
+
+      // 3. Nine-Star Golden Clamp Sparks bursting from the 9 Tine Tips at Beat 2 & Beat 3!
+      if (u >= 0.285 && u <= 0.515) {
+        const sp = (u - 0.285) / 0.230;
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 236, 170, ${(1 - sp) * 0.94})`;
+        ctx.lineWidth = 1.9;
+        for (let k = 0; k < 9; k++) {
+          const a = ((k - 4) / 4.5) * 1.25 + angle;
+          const r0 = 16 + sp * 15;
+          const r1 = 27 + sp * 25;
+          ctx.beginPath();
+          ctx.moveTo(tipX + Math.cos(a) * r0, tipY + Math.sin(a) * r0);
+          ctx.lineTo(tipX + Math.cos(a) * r1, tipY + Math.sin(a) * r1);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 4. Draw Sculpted Nine-Toothed Rake Head Over the File so all 9 Barbed Tines Visibly Clamp It!
+      const tipAngle = Math.atan2(tipY - midSY, tipX - midSX);
+      drawNineToothedRakeHead(ctx, tipX, tipY, tipAngle, rakeMorph, bite, lerp(1.08, 0.72, haulProg), strain, now);
+
+      if (u >= 1) {
+        if (rc.el) {
+          const restoredEl = rc.el;
+          setTimeout(() => restoredEl.classList.remove('hooked'), 520);
+        }
+        const collectedLabel = rc.label;
+        state.rakeCapture = null;
+        state.mood = 'celebrate';
+        state.moodUntil = performance.now() + 2000;
+        triggerLiquidSwallow(1.0); // Volume-conserving liquid celadon swallow!
+        wukongScaleY.impulse(-4.2);
+        wukongScaleX.impulse(3.5);
+        triggerRipple(rc.tx, rc.ty + 18);
+        resultTextEl.textContent = `九齿钉耙已将「${collectedLabel}」重拽入织台`;
+        setMode('result');
+      }
+    }
+
+    // Check DisplayLink Hibernation Condition (0.00% Idle CPU Guarantee!)
+    const allSettled = allSprings.every(s => s.settled());
+    const noTransient = !state.rakeCapture && !state.ripple && state.tumblePhase === 0 &&
+                        state.mood === 'serene' && now >= state.blinkUntil && state.activeTasks === 0 && !state.audioPlaying;
+    const idleLongEnough = (now - state.lastActiveTime) > 650;
+
+    if (allSettled && noTransient && (state.mode === 'dormant' && !state.pointerNearTop) && idleLongEnough) {
+      state.hibernated = true;
+      fpsDotEl.classList.add('hibernated');
+      fpsReadoutEl.textContent = '0 FPS · 休眠';
+      return; // Stop RAF completely until next input event!
+    }
+
+    rafId = requestAnimationFrame(tick);
+  }
+
+  // ============================================================================
+  // 8. Global Pointer, Shake-to-Dizzy, Drag-and-Drop (SIG-05) & Nine-Toothed Rake
+  // ============================================================================
+  let draggingFileEl = null;
+  let dragStartHome = { left: '', top: '', right: '' };
+  let dragOffsetX = 0, dragOffsetY = 0;
+
+  window.addEventListener('pointermove', (e) => {
+    const prevX = state.pointerX;
+    const rawDX = e.clientX - prevX;
+    state.pointerVX = state.pointerVX * 0.55 + rawDX * 0.45;
+    state.pointerX = e.clientX;
+    state.pointerY = e.clientY;
+    const wasNear = state.pointerNearTop;
+    state.pointerNearTop = e.clientY < 195 && Math.abs(e.clientX - window.innerWidth * 0.5) < 390;
+
+    // ProMotion-Safe Turning-Point Shake Detector near Notch -> Triggers Dizzy Mosquito-Coil Swirl Eyes!
+    if (state.pointerNearTop && !draggingFileEl && !state.reduceMotion && state.mood !== 'dizzy') {
+      const now = performance.now();
+      if (Math.abs(rawDX) > 0.5) {
+        const moveDir = rawDX > 0 ? 1 : -1;
+        if (state.shakeDir === 0) {
+          state.shakeDir = moveDir;
+          state.shakeAnchorX = e.clientX;
+        } else if (moveDir === state.shakeDir) {
+          // Extend extremum anchor along current travel direction
+          if ((moveDir > 0 && e.clientX > state.shakeAnchorX) || (moveDir < 0 && e.clientX < state.shakeAnchorX)) {
+            state.shakeAnchorX = e.clientX;
+          }
+        } else if (Math.abs(e.clientX - state.shakeAnchorX) >= 24) {
+          // Confirmed ≥24px directional reversal!
+          state.shakeDir = moveDir;
+          state.shakeAnchorX = e.clientX;
+          state.shakeHistory.push({ t: now, dir: moveDir });
+          state.shakeHistory = state.shakeHistory.filter(item => now - item.t < 580);
+          if (state.shakeHistory.length >= 4) {
+            state.shakeHistory = [];
+            state.mood = 'dizzy';
+            state.moodUntil = now + 1550;
+            wukongTilt.impulse(moveDir * 9.5);
+            impulseJellyRing(moveDir > 0 ? 0 : Math.PI, 20);
+            syncDOM();
+          }
+        }
+      }
+    } else if (!state.pointerNearTop) {
+      state.shakeDir = 0;
+      state.shakeHistory = [];
+    }
+
+    // Sympathetic Pointer Wind-Brush across Golden Weft Catenary Cord & Hanging Jade Cards!
+    if (state.mode === 'weft' && !draggingFileEl && !state.reduceMotion && Math.abs(state.pointerVX) > 1.6 && e.clientY < 185) {
+      const now = performance.now();
+      const n = weftCardEls.length;
+      for (let i = 0; i < n; i++) {
+        if (now - state.lastWeftBrushAt[i] < 180) continue;
+        const u = (i + 0.5) / n;
+        const inv = 1 - u;
+        const qx = inv * inv * ruyiP0X.x + 2 * inv * u * ruyiCX.x + u * u * ruyiP1X.x;
+        const qy = inv * inv * ruyiP0Y.x + 2 * inv * u * ruyiCY.x + u * u * ruyiP1Y.x;
+        if (Math.abs(e.clientX - qx) < 56 && Math.abs(e.clientY - (qy + 44)) < 56) {
+          state.lastWeftBrushAt[i] = now;
+          pluckWeftCard(i, clamp(state.pointerVX * 13, -128, 128));
+        }
+      }
+    }
+
+    if (draggingFileEl) {
+      const nx = clamp(e.clientX - dragOffsetX, 12, window.innerWidth - 154);
+      const ny = clamp(e.clientY - dragOffsetY, 6, window.innerHeight - 110);
+      draggingFileEl.style.right = 'auto';
+      draggingFileEl.style.left = `${nx}px`;
+      draggingFileEl.style.top = `${ny}px`;
+
+      // SIG-05: Approaching within 145px of top edge opens Dual-Zone Ruyi Fulcrum Dock!
+      if (e.clientY < 145) {
+        if (state.mode !== 'drag') setMode('drag');
+        const midX = window.innerWidth * 0.5;
+        const splitX = midX - 234 + 468 * 0.585;
+        const nextZone = e.clientX < splitX ? 'desk' : 'weft';
+        if (state.hoveredDropZone !== nextZone) {
+          state.hoveredDropZone = nextZone;
+          dragZonesEl.querySelectorAll('.drop-slot').forEach(s => {
+            s.classList.toggle('hovered', s.dataset.zone === nextZone);
+          });
+          syncTargets(false);
+        }
+      } else if (state.mode === 'drag') {
+        state.hoveredDropZone = null;
+        setMode('dormant');
+      }
+      wakeLoop();
+      return;
+    }
+
+    if (state.pointerNearTop || wasNear || state.mode !== 'dormant') {
+      wakeLoop();
+    }
+  });
+
+  desktopFileEls.forEach((fileEl) => {
+    const collectBtn = fileEl.querySelector('.rake-collect-btn');
+    if (collectBtn) {
+      collectBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+      collectBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        triggerRakeCapture(fileEl);
+      });
+    }
+
+    fileEl.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.rake-collect-btn')) return;
+      draggingFileEl = fileEl;
+      const rect = fileEl.getBoundingClientRect();
+      dragStartHome = {
+        left: fileEl.style.left,
+        top: fileEl.style.top,
+        right: fileEl.style.right,
+      };
+      dragOffsetX = e.clientX - rect.left;
+      dragOffsetY = e.clientY - rect.top;
+      fileEl.classList.add('dragging');
+      fileEl.setPointerCapture(e.pointerId);
+      wakeLoop();
+    });
+
+    fileEl.addEventListener('pointerup', (e) => {
+      if (draggingFileEl !== fileEl) return;
+      draggingFileEl = null;
+      fileEl.classList.remove('dragging');
+      const label = fileEl.dataset.name || '契约手稿.pdf';
+
+      if (state.mode === 'drag' && state.hoveredDropZone) {
+        const isDesk = state.hoveredDropZone === 'desk';
+        state.hoveredDropZone = null;
+        dragZonesEl.querySelectorAll('.drop-slot').forEach(s => s.classList.remove('hovered'));
+        state.mood = 'celebrate';
+        state.moodUntil = performance.now() + 1400;
+        triggerLiquidSwallow(0.76);
+        triggerRipple(e.clientX, 64);
+        resultTextEl.textContent = isDesk
+          ? `九齿金耙已迎纳「${label}」入织台`
+          : `定海金梁已将「${label}」挂上金纬`;
+        setMode('result');
+      }
+      fileEl.style.left = dragStartHome.left;
+      fileEl.style.top = dragStartHome.top;
+      fileEl.style.right = dragStartHome.right;
+    });
+  });
+
+  // Poke Wukong without stealing focus
+  wukongHitEl.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    pokeWukong();
+  });
+
+  // Clicking Dormant Notch opens Compact Ruyi Search
+  shellEl.addEventListener('click', (e) => {
+    if (state.mode === 'dormant') {
+      setMode('compact');
+    }
+  });
+
+  // Wing Compartment Tabs
+  wingTabsEl.querySelectorAll('.wing-tab').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.compartment = btn.dataset.comp;
+      syncCompartmentTabs();
+      syncTargets(false);
+    });
+  });
+
+  document.getElementById('btn-inline-mist').addEventListener('click', (e) => {
+    e.stopPropagation();
+    state.mist = !state.mist;
+    syncTargets(false);
+  });
+
+  document.getElementById('btn-inline-close').addEventListener('click', (e) => {
+    e.stopPropagation();
+    setMode('dormant');
+  });
+
+  // SIG-03: Typing First Character in Compact Auto-Expands Results with Fiery Golden Eyes!
+  searchInputEl.addEventListener('input', () => {
+    state.searchQuery = searchInputEl.value;
+    state.searchFocusIdx = 0;
+    if (state.searchQuery.trim().length > 0 && state.mode === 'compact') {
+      state.mode = 'expanded';
+    }
+    syncTargets(false);
+  });
+
+  // Result & Error Actions
+  resultStripEl.querySelectorAll('[data-res]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (btn.dataset.res === 'open') {
+        state.compartment = 'shelf';
+        syncCompartmentTabs();
+        setMode('expanded');
+      } else {
+        setMode('dormant');
+      }
+    });
+  });
+
+  document.getElementById('btn-err-retry').addEventListener('click', (e) => {
+    e.stopPropagation();
+    triggerRipple(window.innerWidth * 0.5, 58);
+    resultTextEl.textContent = '屏幕录制已授权 · 火眼金睛就绪';
+    setMode('result');
+  });
+
+  // Keyboard Shortcuts: Option+Space / "/" opens Search; ArrowUp/Down moves Fiery Gaze; Escape collapses!
+  window.addEventListener('keydown', (e) => {
+    if ((e.altKey && e.code === 'Space') || (e.key === '/' && document.activeElement !== searchInputEl)) {
+      e.preventDefault();
+      setMode('compact');
+    } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && state.mode === 'expanded' && state.searchQuery.trim().length > 0) {
+      e.preventDefault();
+      const rows = bodyStageEl.querySelectorAll('.search-item');
+      if (rows.length > 0) {
+        const delta = e.key === 'ArrowDown' ? 1 : -1;
+        state.searchFocusIdx = (state.searchFocusIdx + delta + rows.length) % rows.length;
+        rows.forEach((r, idx) => r.classList.toggle('focused', idx === state.searchFocusIdx));
+        wakeLoop();
+      }
+    } else if (e.key === 'Enter' && state.mode === 'expanded' && state.searchQuery.trim().length > 0) {
+      const focused = bodyStageEl.querySelector('.search-item.focused');
+      if (focused) focused.click();
+    } else if (e.key === 'Escape') {
+      if (state.searchQuery.length > 0) {
+        state.searchQuery = '';
+        searchInputEl.value = '';
+        syncTargets(false);
+      } else {
+        setMode('dormant'); // Note: state.activeTasks stays untouched!
+      }
+    }
+  });
+
+  // Bottom Control Dock Buttons
+  document.querySelectorAll('#control-dock [data-state]').forEach(btn => {
+    btn.addEventListener('click', () => setMode(btn.dataset.state));
+  });
+  document.getElementById('btn-poke-demo').addEventListener('click', pokeWukong);
+  document.getElementById('btn-emote-cycle').addEventListener('click', cycleEmoteShowcase);
+  document.getElementById('btn-cloud-shot').addEventListener('click', () => triggerRakeCapture());
+  document.getElementById('btn-audio-wave').addEventListener('click', () => {
+    state.audioPlaying = !state.audioPlaying;
+    syncTargets(false);
+  });
+  document.getElementById('btn-task-cycle').addEventListener('click', cycleTasks);
+  document.getElementById('btn-mist').addEventListener('click', () => {
+    state.mist = !state.mist;
+    syncTargets(false);
+  });
+  document.getElementById('btn-notch-mode').addEventListener('click', () => {
+    state.notchFused = !state.notchFused;
+    syncTargets(true);
+  });
+  document.getElementById('btn-reduce-motion').addEventListener('click', () => {
+    state.reduceMotion = !state.reduceMotion;
+    syncTargets(false);
+  });
+  document.getElementById('btn-wall').addEventListener('click', () => {
+    state.lightWall = !state.lightWall;
+    desktopEl.classList.toggle('light-wall', state.lightWall);
+  });
+
+  // Boot Stage
+  resizeCanvas();
+  wakeLoop();
+})();
+</script>
+</body>
+</html>

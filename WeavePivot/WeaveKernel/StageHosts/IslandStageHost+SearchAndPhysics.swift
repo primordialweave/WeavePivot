@@ -85,25 +85,199 @@ extension IslandStageHost {
     func triggerSwallowReceptiveDip() {
         guard !reduceMotion else { return }
         swallowResetTask?.cancel()
+        let usesWukongSwallow = islandPreferences.companionMode.usesRuyiStaffProps
         withAnimation(IslandMotion.interactiveFollow(reduceMotion: reduceMotion)) {
-            motion.swallowHeightDelta = 3.5
+            motion.swallowHeightDelta = usesWukongSwallow ? WukongLiquidSwallowSpec.receptiveHeightDelta : 3.5
+            motion.swallowWidthDelta = usesWukongSwallow ? WukongLiquidSwallowSpec.receptiveWidthDelta : 0
         }
     }
 
     func triggerSwallowSettle() {
         guard !reduceMotion else {
             motion.swallowHeightDelta = 0
+            motion.swallowWidthDelta = 0
             return
         }
         swallowResetTask?.cancel()
+        let usesWukongSwallow = islandPreferences.companionMode.usesRuyiStaffProps
+        if islandPreferences.companionMode.showsWukongCharacter {
+            motion.applyWukongShellImpulse(earVelocity: 9.5, jellyVelocity: 11.0, tailVelocity: 7.5, reduceMotion: reduceMotion)
+        }
         withAnimation(IslandMotion.interactiveFollow(reduceMotion: reduceMotion)) {
-            motion.swallowHeightDelta = -3.0
+            motion.swallowHeightDelta = usesWukongSwallow ? WukongLiquidSwallowSpec.impactHeightDelta : -3.0
+            motion.swallowWidthDelta = usesWukongSwallow ? WukongLiquidSwallowSpec.impactWidthDelta : 0
         }
         swallowResetTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(75))
             guard let self, !Task.isCancelled else { return }
             withAnimation(IslandMotion.swallowSettle(reduceMotion: self.reduceMotion)) {
                 self.motion.swallowHeightDelta = 0
+                self.motion.swallowWidthDelta = 0
+            }
+        }
+    }
+
+    // MARK: - Wukong Companion Gaze, Non-Activating 3-Poke & Turning-Point Shake (`ADR-029`)
+
+    func screenPointToPanelCanvas(_ screenPoint: CGPoint) -> CGPoint {
+        CGPoint(
+            x: screenPoint.x - layout.panelFrame.minX,
+            y: layout.panelFrame.maxY - screenPoint.y
+        )
+    }
+
+    func handleWukongPoke() {
+        guard islandPreferences.companionMode.showsWukongCharacter,
+              context.state != .dormant else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let reaction = wukongPokeTracker.registerPoke(at: now)
+        wukongTemperamentResetTask?.cancel()
+        motion.wukongOverrideTemperament = reaction.temperament
+
+        if reaction.triggersBackflip {
+            motion.triggerWukongBackflip(reduceMotion: reduceMotion)
+            performHaptic(.confirmation)
+        } else {
+            motion.applyWukongShellImpulse(
+                earVelocity: reaction.streak == 2 ? 11.0 : 8.5,
+                jellyVelocity: 7.5,
+                tailVelocity: 9.0,
+                reduceMotion: reduceMotion
+            )
+            performHaptic(.alignment)
+        }
+
+        let holdSeconds = reaction.holdDuration
+        wukongTemperamentResetTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(holdSeconds))
+            guard let self, !Task.isCancelled else { return }
+            if self.motion.wukongOverrideTemperament == reaction.temperament {
+                self.motion.wukongOverrideTemperament = nil
+            }
+        }
+    }
+
+    func updateWukongSearchSelectionGaze() {
+        guard islandPreferences.companionMode.showsWukongCharacter,
+              !mistEnabled,
+              (context.state == .compact || context.state == .expanded),
+              !queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !searchHits.isEmpty else { return }
+        let clampedRow = min(max(0, searchSelection), searchHits.count - 1)
+        let headOrigin = IslandWukongStageOverlay.wukongHeadCenter(
+            liveIslandRect: layout.islandRect,
+            layout: layout,
+            state: context.state
+        )
+        let rowTarget = CGPoint(
+            x: layout.islandRect.midX,
+            y: layout.islandRect.minY + 64 + CGFloat(min(clampedRow, 5)) * 30
+        )
+        let gaze = WukongSphericalGaze.project(
+            from: headOrigin,
+            to: rowTarget,
+            gain: CGFloat(islandPreferences.companionLiveliness.motionGain)
+        )
+        motion.setWukongGazeTarget(gaze, reduceMotion: reduceMotion)
+    }
+
+    func updateWukongPointerGazeAndShake(screenPoint: CGPoint, timestamp: TimeInterval, primaryButtonDown: Bool) {
+        guard islandPreferences.companionMode.showsWukongCharacter else { return }
+        if mistEnabled || (context.state == .dormant && !isWeftVisible && motion.wukongRakeLockTargetInPanel == nil) {
+            wukongShakeDetector.reset()
+            return
+        }
+
+        // 1. Turning-point cursor shake -> dizzy golden spiral eyes (`>= 24 pt`, 4 reversals in 580 ms).
+        if !primaryButtonDown,
+           context.state != .dormant,
+           !context.isDragMagnetActive,
+           motion.wukongRakeLockTargetInPanel == nil {
+            let nearIsland = (layout.screenFrame.maxY - screenPoint.y) <= (layout.panelFrame.height + 40)
+                && abs(screenPoint.x - layout.islandScreenRect.midX) <= (layout.panelFrame.width * 0.62)
+            if nearIsland, wukongShakeDetector.ingest(x: screenPoint.x, timestamp: timestamp) {
+                wukongTemperamentResetTask?.cancel()
+                motion.triggerWukongDizzy(reduceMotion: reduceMotion)
+                performHaptic(.alignment)
+            }
+        } else {
+            wukongShakeDetector.reset()
+        }
+
+        // 2. Spherical Rodrigues eye-lead + 64% delayed head-follow.
+        let headOrigin = IslandWukongStageOverlay.wukongHeadCenter(
+            liveIslandRect: layout.islandRect,
+            layout: layout,
+            state: context.state
+        )
+        let targetInPanel = motion.wukongRakeLockTargetInPanel ?? screenPointToPanelCanvas(screenPoint)
+        let hasActiveSearchRows = (context.state == .compact || context.state == .expanded)
+            && !queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !searchHits.isEmpty
+        if !hasActiveSearchRows || motion.wukongRakeLockTargetInPanel != nil {
+            let gaze = WukongSphericalGaze.project(
+                from: headOrigin,
+                to: targetInPanel,
+                gain: CGFloat(islandPreferences.companionLiveliness.motionGain)
+            )
+            motion.setWukongGazeTarget(gaze, reduceMotion: reduceMotion)
+        }
+    }
+
+    func syncWukongWakeMicroIdleLoop() {
+        wukongMicroIdleTask?.cancel()
+        wukongMicroIdleTask = nil
+        wukongMicroIdleGeneration &+= 1
+        let generation = wukongMicroIdleGeneration
+
+        let shouldRun = liveMonitoringEnabled
+            && !reduceMotion
+            && !mistEnabled
+            && islandPreferences.companionMode.showsWukongCharacter
+            && islandPreferences.companionLiveliness != .serene
+            && context.state != .dormant
+            && context.state != .error
+        guard shouldRun else {
+            motion.wukongMicroIdle = .none
+            return
+        }
+
+        let intervalSeconds: TimeInterval = islandPreferences.companionLiveliness == .playful ? 4.4 : 6.4
+        wukongMicroIdleTask = Task { @MainActor [weak self] in
+            var cycle = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(intervalSeconds))
+                guard let self,
+                      !Task.isCancelled,
+                      self.wukongMicroIdleGeneration == generation,
+                      self.context.state != .dormant,
+                      !self.context.isDragMagnetActive,
+                      self.motion.wukongRakeLockTargetInPanel == nil,
+                      self.motion.wukongOverrideTemperament == nil else { break }
+
+                cycle += 1
+                switch cycle % 3 {
+                case 1:
+                    self.motion.wukongMicroIdle = .earTwitch
+                    self.motion.applyWukongShellImpulse(earVelocity: 7.2, jellyVelocity: 2.5, tailVelocity: 5.5, reduceMotion: self.reduceMotion)
+                case 2:
+                    self.motion.wukongMicroIdle = .lookAround
+                    self.motion.wukongOverrideTemperament = .curiousBlink
+                    self.motion.applyWukongShellImpulse(earVelocity: 4.5, jellyVelocity: 2.0, tailVelocity: 6.5, reduceMotion: self.reduceMotion)
+                    try? await Task.sleep(for: .milliseconds(220))
+                    guard !Task.isCancelled, self.wukongMicroIdleGeneration == generation else { break }
+                    if self.motion.wukongOverrideTemperament == .curiousBlink {
+                        self.motion.wukongOverrideTemperament = nil
+                    }
+                default:
+                    self.motion.wukongMicroIdle = .yawn
+                    self.motion.wukongOverrideTemperament = .yawnStretch
+                    try? await Task.sleep(for: .milliseconds(720))
+                    guard !Task.isCancelled, self.wukongMicroIdleGeneration == generation else { break }
+                    if self.motion.wukongOverrideTemperament == .yawnStretch {
+                        self.motion.wukongOverrideTemperament = nil
+                    }
+                }
             }
         }
     }

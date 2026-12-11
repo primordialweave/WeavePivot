@@ -437,6 +437,7 @@ extension IslandStageHost {
     func moveSearchSelection(delta: Int) {
         searchSession.moveSelection(delta: delta, hitCount: searchHits.count)
         searchSelection = searchSession.selectedIndex
+        updateWukongSearchSelectionGaze()
     }
 
     func submitCurrentSearchSelection() {
@@ -468,6 +469,21 @@ extension IslandStageHost {
             let screenFrame = layout.screenFrame
             let targetPoint = CGPoint(x: layout.islandScreenRect.midX, y: layout.islandScreenRect.minY + 4)
             let optics = IslandAccentOptics.resolve(for: accentMaterial)
+            let useWukongRake = islandPreferences.companionMode.usesRuyiStaffProps
+            if useWukongRake && !reduceMotion {
+                motion.clearWukongDizzyAndIdleForRake()
+                let targetInPanel = screenPointToPanelCanvas(sourcePoint)
+                motion.wukongRakeLockTargetInPanel = targetInPanel
+                let headOrigin = IslandWukongStageOverlay.wukongHeadCenter(
+                    liveIslandRect: layout.islandRect,
+                    layout: layout,
+                    state: context.state
+                )
+                motion.setWukongGazeTarget(
+                    WukongSphericalGaze.project(from: headOrigin, to: targetInPanel),
+                    reduceMotion: reduceMotion
+                )
+            }
             flightController.present(
                 from: sourcePoint,
                 to: targetPoint,
@@ -475,6 +491,7 @@ extension IslandStageHost {
                 sourceScreenID: sourceScreenID,
                 islandScreenID: currentDisplayID,
                 reduceMotion: reduceMotion,
+                useWukongRake: useWukongRake,
                 thumbnail: mistEnabled ? nil : thumbnail,
                 kind: kind,
                 accentColor: optics.body,
@@ -483,6 +500,7 @@ extension IslandStageHost {
                     self?.triggerSwallowReceptiveDip()
                 },
                 onArrived: { [weak self] in
+                    self?.motion.wukongRakeLockTargetInPanel = nil
                     self?.triggerSwallowSettle()
                 }
             )

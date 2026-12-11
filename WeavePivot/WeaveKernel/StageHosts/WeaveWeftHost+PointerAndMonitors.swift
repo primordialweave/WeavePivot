@@ -51,9 +51,24 @@ extension WeaveWeftHost {
 
         // Keep hoveredAssetID & non-activating key ownership synchronized even when pointer enters via polling
         // before SwiftUI's NSTrackingArea delivers `.onHover`, so passive hover `Space` / `⌫` works (`MT-17`).
+        let nowUptime = ProcessInfo.processInfo.systemUptime
+        let pointerVx: CGFloat = {
+            defer {
+                lastBrushPointerX = location.x
+                lastBrushPointerUptime = nowUptime
+            }
+            guard let prevX = lastBrushPointerX, lastBrushPointerUptime > 0 else { return 0 }
+            let dt = nowUptime - lastBrushPointerUptime
+            guard dt >= 0.003 && dt <= 0.16 else { return 0 }
+            return (location.x - prevX) / CGFloat(dt)
+        }()
+
         if let matchedID = hitCardEntry?.key {
             if retainsKeyForPendingUndo {
                 retainsKeyForPendingUndo = false
+            }
+            if !reduceMotion {
+                applyCoupledWindBrush(primaryID: matchedID, horizontalVelocityPtPerSec: pointerVx, timestamp: nowUptime)
             }
             if hoveredAssetID != matchedID {
                 hoveredAssetID = matchedID
@@ -171,6 +186,64 @@ extension WeaveWeftHost {
 
     public func updateSearchHitRect(_ rect: CGRect) {
         searchHitRectInWindow = rect
+    }
+
+    func clearWindBrushState() {
+        lastCardBrushUptime.removeAll()
+        lastBrushPointerX = nil
+        lastBrushPointerUptime = 0
+    }
+
+    /// Injects a velocity-proportional wind-brush angular impulse into the auto-sleeping 120Hz `WeftPendulumPhysics`
+    /// for `primaryID` and propagates `28%` (`WukongWeftPendulumBank.neighborCoupling`) to adjacent hanging cards,
+    /// deduplicated by a `180 ms` per-card cooldown (`ADR-029`, `MOTION_STANDARD V2.0`).
+    func applyCoupledWindBrush(primaryID: UUID, horizontalVelocityPtPerSec: CGFloat, timestamp: TimeInterval) {
+        guard !reduceMotion, horizontalVelocityPtPerSec.isFinite else { return }
+        if let prev = lastCardBrushUptime[primaryID], timestamp - prev < WukongWeftPendulumBank.brushCooldownSeconds {
+            return
+        }
+        let gain = CGFloat(companionLiveliness.motionGain)
+        let rad = min(
+            WukongWeftPendulumBank.maxBrushImpulse,
+            max(-WukongWeftPendulumBank.maxBrushImpulse, horizontalVelocityPtPerSec * WukongWeftPendulumBank.velocityToImpulseScale * gain)
+        )
+        guard abs(rad) >= 0.015 else { return }
+        lastCardBrushUptime[primaryID] = timestamp
+
+        // Convert peak angular target into angular velocity impulse (deg/s) for `WeftPendulumSolver.silkCard` (`omega ~ 14.5 rad/s`).
+        let primaryAngularVelocity = min(165.0, max(-165.0, Double(rad * 180.0 / .pi) * 12.5))
+        let verticalNudge = min(8.5, abs(primaryAngularVelocity) * 0.05)
+        pendulumPhysics.nudge(
+            cardID: primaryID,
+            angularVelocityDelta: primaryAngularVelocity,
+            verticalVelocityDelta: verticalNudge,
+            reduceMotion: reduceMotion,
+            window: panel
+        )
+
+        let ordered = displayedItems.map(\.id)
+        if let index = ordered.firstIndex(of: primaryID) {
+            let coupledVelocity = primaryAngularVelocity * Double(WukongWeftPendulumBank.neighborCoupling)
+            let coupledVertical = verticalNudge * Double(WukongWeftPendulumBank.neighborCoupling)
+            if index > 0 {
+                pendulumPhysics.nudge(
+                    cardID: ordered[index - 1],
+                    angularVelocityDelta: coupledVelocity,
+                    verticalVelocityDelta: coupledVertical,
+                    reduceMotion: reduceMotion,
+                    window: panel
+                )
+            }
+            if index + 1 < ordered.count {
+                pendulumPhysics.nudge(
+                    cardID: ordered[index + 1],
+                    angularVelocityDelta: coupledVelocity,
+                    verticalVelocityDelta: coupledVertical,
+                    reduceMotion: reduceMotion,
+                    window: panel
+                )
+            }
+        }
     }
 
 

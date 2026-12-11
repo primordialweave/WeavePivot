@@ -166,9 +166,28 @@ extension IslandStageHost {
                 verticalPullRecognizer.reset()
                 motion.resetInteractiveTransients()
             }
+            if motion.wukongRakeLockTargetInPanel == nil {
+                wukongTemperamentResetTask?.cancel()
+                wukongPokeTracker.reset()
+                wukongShakeDetector.reset()
+                motion.snapWukongToDormantRest()
+            }
         } else if context.isDragMagnetActive {
             isVerticalGestureActive = false
             verticalPullRecognizer.reset()
+        }
+
+        if previousState != context.state && context.state != .dormant && islandPreferences.companionMode.showsWukongCharacter {
+            let gain = CGFloat(islandPreferences.companionLiveliness.motionGain)
+            motion.applyWukongShellImpulse(
+                earVelocity: 7.5 * gain,
+                jellyVelocity: (context.state == .expanded ? 9.2 : 6.4) * gain,
+                tailVelocity: 6.8 * gain,
+                reduceMotion: reduceMotion
+            )
+        }
+        if previousState != context.state {
+            syncWukongWakeMicroIdleLoop()
         }
 
         syncPanelWindowState(previousHoldsKey: previousHoldsKey)
@@ -485,6 +504,12 @@ extension IslandStageHost {
             let forwardInside = (layout.mode == .detachedCapsule && context.state == .dormant) ? false : insideHover
             onPointerSampledForWeft?(snapshot.location, forwardInside)
         }
+
+        updateWukongPointerGazeAndShake(
+            screenPoint: snapshot.location,
+            timestamp: snapshot.time,
+            primaryButtonDown: snapshot.primaryButtonDown
+        )
 
         let nearTop = (layout.screenFrame.maxY - snapshot.location.y) <= 100
         pointerSampler.updateActivity(

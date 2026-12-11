@@ -63,7 +63,13 @@ extension IslandStageHost {
         let source = CGPoint(x: screenFrame.midX, y: screenFrame.midY + 40)
         let target = CGPoint(x: layout.islandScreenRect.midX, y: layout.islandScreenRect.minY + 4)
         let optics = IslandAccentOptics.resolve(for: accentMaterial)
+        let useWukongRake = islandPreferences.companionMode.usesRuyiStaffProps
         if liveMonitoringEnabled {
+            if useWukongRake && !reduceMotion {
+                motion.clearWukongDizzyAndIdleForRake()
+                let targetInPanel = screenPointToPanelCanvas(source)
+                motion.wukongRakeLockTargetInPanel = targetInPanel
+            }
             flightController.present(
                 from: source,
                 to: target,
@@ -71,6 +77,7 @@ extension IslandStageHost {
                 sourceScreenID: currentDisplayID,
                 islandScreenID: currentDisplayID,
                 reduceMotion: reduceMotion,
+                useWukongRake: useWukongRake,
                 thumbnail: nil,
                 kind: .image,
                 accentColor: optics.body,
@@ -79,6 +86,7 @@ extension IslandStageHost {
                     self?.triggerSwallowReceptiveDip()
                 },
                 onArrived: { [weak self] in
+                    self?.motion.wukongRakeLockTargetInPanel = nil
                     self?.triggerSwallowSettle()
                     if let self, JadeRippleSpec.isEnabled(reduceMotion: self.reduceMotion) {
                         self.motion.rippleToken &+= 1

@@ -131,4 +131,4 @@ let settle = JadeMotion.resolveSpring(
 - `MOT-04`：业务层（`App/`、`Plugins/`、`WeaveKernel/`）禁止直接使用 `.repeatForever(`；
 - `MOT-05`：业务层禁止脱离 `JadeMotion.resolve` 与 `reduceMotion` 守卫的裸 SwiftUI 动画；
 - `MOT-06`：全仓生产代码禁止使用旧式 `.spring(response:`，强制采用 `Spring(duration:bounce:)` 感知弹簧单一真源；
-- `MOT-07`：`DesignSystem/Jade/` 禁止 `NSAnimationContext.runAnimationGroup` / `NSAnimationContext.animate` 浮窗循环，且全仓 `CADisplayLink` 仅允许存在于自休眠物理白名单（`WeftPendulumPhysics.swift`）。
+- `MOT-07`：`DesignSystem/Jade/` 禁止 `NSAnimationContext.runAnimationGroup` / `NSAnimationContext.animate` 浮窗循环，且全仓 `CADisplayLink` 仅允许存在于自休眠物理白名单（`WeftPendulumPhysics.swift`、`IslandWukongStageOverlay.swift`）。

@@ -377,7 +377,7 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
     }
 
     var body: some View {
-        let stretchWidth = reduceMotion ? 0 : motion.pullWidthDelta
+        let stretchWidth = reduceMotion ? 0 : (motion.pullWidthDelta + motion.swallowWidthDelta)
         let stretchHeight = reduceMotion ? 0 : (motion.pullDeltaY + motion.swallowHeightDelta)
         let isAutoHideThread = state == .dormant
             && !showLiveDormantWings
@@ -476,6 +476,21 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
             content
                 .offset(x: layout.islandRect.minX, y: layout.islandRect.minY)
                 .clipShape(liveShape)
+
+            // Four-layer Diegetic Wukong Companion, Somersault Cloud, Hair Clones & Conserved Ruyi Staff (`ADR-029`).
+            // Rendered outside `clipShape(liveShape)` inside the full transparent `IslandPanel` canvas so Wukong's
+            // ears, golden fillet, tail, cloud base, and mini clones break the frame naturally without extra windows.
+            IslandWukongStageOverlay(
+                host: host,
+                motion: motion,
+                layout: layout,
+                liveIslandRect: liveIslandRect,
+                state: state,
+                optics: optics,
+                reduceMotion: reduceMotion,
+                reduceTransparency: reduceTransparency
+            )
+            .frame(width: layout.panelFrame.width, height: layout.panelFrame.height, alignment: .topLeading)
 
             // GPU-composited CoreAnimation「游龙玉丝」contour beam tracing the curved island perimeter
             // whenever background tasks or Settings preview beam are active (`ADR-024` Phase 3, 0% idle CPU).

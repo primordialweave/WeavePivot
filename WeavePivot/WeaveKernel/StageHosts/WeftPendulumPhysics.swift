@@ -242,11 +242,15 @@ private final class DisplayLinkProxy: NSObject {
 /// `.offset` + `.rotationEffect` attributes without ever re-evaluating the card's interior `body`.
 struct WeftPendulumSwayModifier: ViewModifier {
     let channel: WeftPendulumCardChannel
+    var plumbAngleDegrees: Double = 0
     let reduceMotion: Bool
 
     func body(content: Content) -> some View {
         content
             .offset(y: reduceMotion ? 0 : channel.offsetY)
-            .rotationEffect(.degrees(reduceMotion ? 0 : channel.angleDegrees), anchor: .top)
+            .rotationEffect(
+                .degrees(reduceMotion ? 0 : min(14.0, max(-14.0, plumbAngleDegrees + channel.angleDegrees))),
+                anchor: .top
+            )
     }
 }

@@ -71,6 +71,8 @@ BKD07_PRINT_ALLOWLIST: set[str] = {
 MOT07_DISPLAYLINK_ALLOWLIST: set[str] = {
     # On-demand auto-sleeping 120Hz 2D damped pendulum for Golden Weft (MOTION_STANDARD V2.0)
     "WeavePivot/WeaveKernel/StageHosts/WeftPendulumPhysics.swift",
+    # On-demand auto-sleeping 120Hz procedural Wukong gaze & spring driver for Weave Island (ADR-029)
+    "WeavePivot/WeaveKernel/StageHosts/IslandWukongStageOverlay.swift",
 }
 
 # Explicit 8-file App/ composition-root allowlist per docs/architecture/05-module-boundaries.md (BKD-08).

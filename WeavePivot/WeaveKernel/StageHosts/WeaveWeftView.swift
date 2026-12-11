@@ -61,7 +61,13 @@ struct WeaveWeftView: View {
                 )
 
             ZStack(alignment: .topLeading) {
-                GoldenWeftCordView(width: width, host: host, reduceMotion: host.reduceMotion, flat: isFlat)
+                GoldenWeftCordView(
+                    width: width,
+                    host: host,
+                    reduceMotion: host.reduceMotion,
+                    flat: isFlat,
+                    usesRuyiStaffCord: host.companionMode.usesRuyiStaffProps
+                )
 
                 if host.displayedItems.isEmpty {
                     Text(host.text(host.isSearchActive ? "component.results.none" : "weft.empty.hint"))
@@ -112,11 +118,18 @@ struct WeaveWeftView: View {
                         let shortcutRank = host.displayedItems.count - index
                         let effectiveOpacity = Double(edgeFade * boundFade)
                         let isInteractive = !outOfBounds && effectiveOpacity > 0.08
+                        let plumbRadians = WukongWeftPendulumBank.catenaryPlumbAngleRadians(
+                            x: x,
+                            width: width,
+                            sag: WeaveWeftLayout.sag(width: width),
+                            flat: isFlat
+                        )
 
                         WeftHangingCardView(
                             asset: asset,
                             host: host,
                             sizePreset: sizePreset,
+                            plumbAngleDegrees: Double(plumbRadians * 180.0 / .pi),
                             shortcutNumber: (1...9).contains(shortcutRank) && (!host.isSearchActive || isInteractive)
                                 ? shortcutRank : nil,
                             isInteractive: isInteractive,
@@ -287,12 +300,13 @@ private struct WeftRevealOffsetModifier: ViewModifier {
     }
 }
 
-/// Parabolic warm-gold silk weft cord (`金纬`) stretching from Weave Island out past screen edges (`CLP-13`).
+/// Parabolic warm-gold silk / Ruyi Jingu Bang weft cord (`金纬 · 如意金箍横梁`) stretching across the screen (`CLP-13`, `ADR-029`).
 private struct GoldenWeftCordView: View {
     let width: CGFloat
     let host: WeaveWeftHost
     let reduceMotion: Bool
     var flat: Bool = false
+    var usesRuyiStaffCord: Bool = true
 
     private var cordPath: Path {
         Path { p in
@@ -314,6 +328,7 @@ private struct GoldenWeftCordView: View {
         let cordHeight = WeaveWeftLayout.ropeTop + (flat ? 0 : WeaveWeftLayout.sag(width: width)) + 16
         let warmGold = Color(red: 223.0 / 255.0, green: 190.0 / 255.0, blue: 122.0 / 255.0)
         let brightSilk = Color(red: 255.0 / 255.0, green: 242.0 / 255.0, blue: 204.0 / 255.0)
+        let ruyiCrimson = Color(red: 148.0 / 255.0, green: 34.0 / 255.0, blue: 22.0 / 255.0)
 
         // Single synchronous vector Canvas tightly bounded to the cord's actual height (~48 pt
         // instead of the full ~360 pt panel), with direct alpha-feathered strokes and zero `.blur`/`.mask`.
@@ -342,8 +357,16 @@ private struct GoldenWeftCordView: View {
                 startPoint: start,
                 endPoint: end
             )
-            let gold = GraphicsContext.Shading.linearGradient(
-                Gradient(stops: [
+            let mainCord = GraphicsContext.Shading.linearGradient(
+                Gradient(stops: usesRuyiStaffCord ? [
+                    .init(color: .clear, location: 0),
+                    .init(color: warmGold.opacity(0.95), location: 0.06),
+                    .init(color: ruyiCrimson.opacity(0.94), location: 0.28),
+                    .init(color: warmGold.opacity(0.95), location: 0.50),
+                    .init(color: ruyiCrimson.opacity(0.94), location: 0.72),
+                    .init(color: warmGold.opacity(0.95), location: 0.94),
+                    .init(color: .clear, location: 1)
+                ] : [
                     .init(color: .clear, location: 0),
                     .init(color: warmGold.opacity(0.92), location: 0.07),
                     .init(color: warmGold.opacity(0.92), location: 0.93),
@@ -355,22 +378,49 @@ private struct GoldenWeftCordView: View {
             let silk = GraphicsContext.Shading.linearGradient(
                 Gradient(stops: [
                     .init(color: .clear, location: 0),
-                    .init(color: brightSilk.opacity(0.68), location: 0.07),
-                    .init(color: brightSilk.opacity(0.68), location: 0.93),
+                    .init(color: brightSilk.opacity(0.74), location: 0.07),
+                    .init(color: brightSilk.opacity(0.74), location: 0.93),
                     .init(color: .clear, location: 1)
                 ]),
                 startPoint: start,
                 endPoint: end
             )
 
-            ctx.stroke(path.offsetBy(dx: 0, dy: 1.5), with: outerShadow, lineWidth: 3.6)
-            ctx.stroke(path.offsetBy(dx: 0, dy: 1.2), with: innerShadow, lineWidth: 2.0)
-            ctx.stroke(path, with: gold, lineWidth: 1.45)
-            ctx.stroke(path.offsetBy(dx: 0, dy: -0.35), with: silk, lineWidth: 0.55)
+            ctx.stroke(path.offsetBy(dx: 0, dy: 1.5), with: outerShadow, lineWidth: usesRuyiStaffCord ? 4.2 : 3.6)
+            ctx.stroke(path.offsetBy(dx: 0, dy: 1.2), with: innerShadow, lineWidth: usesRuyiStaffCord ? 2.5 : 2.0)
+            ctx.stroke(path, with: mainCord, lineWidth: usesRuyiStaffCord ? 2.15 : 1.45)
+            ctx.stroke(path.offsetBy(dx: 0, dy: -0.35), with: silk, lineWidth: 0.6)
+
+            if usesRuyiStaffCord && width > 240 {
+                let leftX = min(74, width * 0.08)
+                let rightX = width - leftX
+                drawRuyiFerruleCap(in: &ctx, center: CGPoint(x: leftX, y: WeaveWeftLayout.ropeY(x: leftX, width: width, flat: flat)), brightSilk: brightSilk, warmGold: warmGold)
+                drawRuyiFerruleCap(in: &ctx, center: CGPoint(x: rightX, y: WeaveWeftLayout.ropeY(x: rightX, width: width, flat: flat)), brightSilk: brightSilk, warmGold: warmGold)
+            }
         }
         .frame(width: width, height: cordHeight)
         .scaleEffect(x: revealed ? 1.0 : 0.14, y: 1.0, anchor: .top)
         .allowsHitTesting(false)
+    }
+
+    private func drawRuyiFerruleCap(
+        in ctx: inout GraphicsContext,
+        center: CGPoint,
+        brightSilk: Color,
+        warmGold: Color
+    ) {
+        let capShading = GraphicsContext.Shading.linearGradient(
+            Gradient(colors: [brightSilk, warmGold]),
+            startPoint: CGPoint(x: center.x, y: center.y - 3.5),
+            endPoint: CGPoint(x: center.x, y: center.y + 3.5)
+        )
+        let leftRing = Path(roundedRect: CGRect(x: center.x - 9.5, y: center.y - 3.25, width: 4.0, height: 6.5), cornerRadius: 2.0)
+        let midBarrel = Path(roundedRect: CGRect(x: center.x - 4.5, y: center.y - 2.6, width: 9.0, height: 5.2), cornerRadius: 2.4)
+        let rightRing = Path(roundedRect: CGRect(x: center.x + 5.5, y: center.y - 3.25, width: 4.0, height: 6.5), cornerRadius: 2.0)
+        for seg in [leftRing, midBarrel, rightRing] {
+            ctx.fill(seg.offsetBy(dx: 0, dy: 0.9), with: .color(.black.opacity(0.28)))
+            ctx.fill(seg, with: capShading)
+        }
     }
 }
 
@@ -466,6 +516,7 @@ private struct WeftHangingCardView: View {
     let asset: WeaveAsset
     @Bindable var host: WeaveWeftHost
     let sizePreset: WeaveWeftSize
+    var plumbAngleDegrees: Double = 0
     let shortcutNumber: Int?
     let isInteractive: Bool
     let interactiveClipXRange: ClosedRange<CGFloat>?
@@ -733,6 +784,7 @@ private struct WeftHangingCardView: View {
         .modifier(
             WeftPendulumSwayModifier(
                 channel: host.pendulumPhysics.channel(for: asset.id),
+                plumbAngleDegrees: plumbAngleDegrees,
                 reduceMotion: host.reduceMotion
             )
         )

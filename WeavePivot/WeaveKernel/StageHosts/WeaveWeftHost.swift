@@ -33,6 +33,8 @@ public final class WeaveWeftHost {
     public private(set) var reduceTransparency = false
     public private(set) var hoverZoomEnabled = false
     public private(set) var hoverEnabled = true
+    public private(set) var companionMode: IslandCompanionMode = .wukong
+    public private(set) var companionLiveliness: IslandCompanionLiveliness = .lively
     var prefersPlainText = false
     var plainTextBundleIDs: Set<String> = []
     private(set) var accentMaterial: JadeMaterial = .imperialEmerald
@@ -94,6 +96,9 @@ public final class WeaveWeftHost {
     @ObservationIgnored var activeCopyCount = 0
     @ObservationIgnored var draftSourceCheck: Task<Void, Never>?
     @ObservationIgnored var copiedFlashTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored var lastBrushPointerX: CGFloat?
+    @ObservationIgnored var lastBrushPointerUptime: TimeInterval = 0
+    @ObservationIgnored var lastCardBrushUptime: [UUID: TimeInterval] = [:]
     @ObservationIgnored var onSearchRetainedAssets: (@MainActor (String, Bool) async -> [WeaveAsset])?
     @ObservationIgnored var retainedSearchTask: Task<Void, Never>?
     @ObservationIgnored var retainedSearchResults: [WeaveAsset] = []
@@ -258,6 +263,7 @@ public final class WeaveWeftHost {
         editingDraftText = ""
         hoveredAssetID = nil
         selectedIDs.removeAll()
+        clearWindBrushState()
         panel?.releaseKeyboard()
         panel?.orderOut(nil)
         panel?.contentView = nil
@@ -268,6 +274,8 @@ public final class WeaveWeftHost {
     public func applySettings(_ settings: UserSettings) {
         hoverEnabled = settings.weftHoverEnabled
         hoverZoomEnabled = settings.weftHoverZoomEnabled
+        companionMode = settings.island.companionMode
+        companionLiveliness = settings.island.companionLiveliness
         prefersPlainText = settings.clipboardPrefersPlainText
         plainTextBundleIDs = settings.clipboardPlainTextBundleIDs
         pinboards = settings.clipboardPinboards.sorted { lhs, rhs in

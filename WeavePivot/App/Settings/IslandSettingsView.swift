@@ -137,6 +137,38 @@ struct IslandSettingsView: View {
                 JadeDivider(opacity: 0.22)
 
                 SettingsSegmentedRow(
+                    title: controller.text("settings.island.companion.mode"),
+                    options: IslandCompanionMode.allCases.map(companionModeLabel),
+                    selection: Binding(
+                        get: { IslandCompanionMode.allCases.firstIndex(of: prefs.companionMode) ?? 0 },
+                        set: { idx in
+                            guard IslandCompanionMode.allCases.indices.contains(idx) else { return }
+                            controller.updateIslandPreferences { $0.companionMode = IslandCompanionMode.allCases[idx] }
+                        }
+                    ),
+                    controlMaxWidth: 268
+                )
+
+                if prefs.companionMode == .wukong {
+                    SettingsSegmentedRow(
+                        title: controller.text("settings.island.companion.liveliness"),
+                        options: IslandCompanionLiveliness.allCases.map(companionLivelinessLabel),
+                        selection: Binding(
+                            get: { IslandCompanionLiveliness.allCases.firstIndex(of: prefs.companionLiveliness) ?? 1 },
+                            set: { idx in
+                                guard IslandCompanionLiveliness.allCases.indices.contains(idx) else { return }
+                                controller.updateIslandPreferences {
+                                    $0.companionLiveliness = IslandCompanionLiveliness.allCases[idx]
+                                }
+                            }
+                        ),
+                        controlMaxWidth: 224
+                    )
+                }
+
+                JadeDivider(opacity: 0.22)
+
+                SettingsSegmentedRow(
                     title: controller.text("settings.island.sizePreset"),
                     options: IslandSizePreset.allCases.map(sizePresetLabel),
                     selection: Binding(
@@ -803,6 +835,22 @@ struct IslandSettingsView: View {
         case .minimalFocus: controller.text("settings.island.scenario.minimalFocus")
         case .warmJade: controller.text("settings.island.scenario.warmJade")
         case .powerCollector: controller.text("settings.island.scenario.powerCollector")
+        }
+    }
+
+    private func companionModeLabel(_ mode: IslandCompanionMode) -> String {
+        switch mode {
+        case .wukong: controller.text("settings.island.companion.wukong")
+        case .goldenZen: controller.text("settings.island.companion.goldenZen")
+        case .classic: controller.text("settings.island.companion.classic")
+        }
+    }
+
+    private func companionLivelinessLabel(_ liveliness: IslandCompanionLiveliness) -> String {
+        switch liveliness {
+        case .serene: controller.text("settings.island.companion.serene")
+        case .lively: controller.text("settings.island.companion.lively")
+        case .playful: controller.text("settings.island.companion.playful")
         }
     }
 

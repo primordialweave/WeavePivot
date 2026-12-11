@@ -226,6 +226,12 @@ extension IslandStageHost {
         pouchDismissTimer = nil
         swallowResetTask?.cancel()
         swallowResetTask = nil
+        wukongTemperamentResetTask?.cancel()
+        wukongTemperamentResetTask = nil
+        wukongMicroIdleTask?.cancel()
+        wukongMicroIdleTask = nil
+        motion.swallowWidthDelta = 0
+        motion.wukongRakeLockTargetInPanel = nil
         handBackTimer?.invalidate()
         handBackTimer = nil
         goldRimAmbientActive = false

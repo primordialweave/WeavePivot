@@ -166,6 +166,11 @@ final class IslandStageHost {
     @ObservationIgnored var dragDetector = DragApproachDetector()
     @ObservationIgnored var dragGuard = DragActivationGuard()
     @ObservationIgnored var shakeDetector = CursorShakeDetector()
+    @ObservationIgnored var wukongShakeDetector = WukongTurningPointShakeDetector()
+    @ObservationIgnored var wukongPokeTracker = WukongPokeTracker()
+    @ObservationIgnored var wukongTemperamentResetTask: Task<Void, Never>?
+    @ObservationIgnored var wukongMicroIdleTask: Task<Void, Never>?
+    @ObservationIgnored var wukongMicroIdleGeneration: UInt64 = 0
     @ObservationIgnored var searchSession = IslandSearchSession()
     @ObservationIgnored var wingArbitrator = IslandWingArbitrator()
     @ObservationIgnored var searchCatalog: [IslandSearchItem] = []
@@ -662,6 +667,16 @@ final class IslandStageHost {
                 rhythm: appearance.motionRhythm,
                 style: next.motionStyle
             ))
+        }
+
+        if previous.companionMode != next.companionMode || previous.companionLiveliness != next.companionLiveliness {
+            if !next.companionMode.showsWukongCharacter {
+                wukongTemperamentResetTask?.cancel()
+                wukongPokeTracker.reset()
+                wukongShakeDetector.reset()
+                motion.snapWukongToDormantRest()
+            }
+            syncWukongWakeMicroIdleLoop()
         }
 
         syncFullScreenVisibility()
