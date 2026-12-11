@@ -156,6 +156,8 @@ public struct WeaveSearchField: View {
 /// One visual treatment for the SwiftUI search editor and the toolbar's AppKit responder.
 public struct JadeSearchCapsule<Editor: View>: View {
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.jadeAppearance) private var appearance
     public let hasQuery: Bool
     public let focused: Bool
     public let clearLabel: String
@@ -181,7 +183,8 @@ public struct JadeSearchCapsule<Editor: View>: View {
 
     public var body: some View {
         let highContrast = contrast == .increased
-        let focusStroke: Color = highContrast ? Color(nsColor: .keyboardFocusIndicatorColor) : JadePalette.selectionStroke
+        let isObsidianGold = surfacePalette == .obsidianGold
+        let radius: CGFloat = 18
         HStack(spacing: 7) {
             JadeIcon(name: .search, size: 19, style: .duoJade)
             editor()
@@ -193,14 +196,34 @@ public struct JadeSearchCapsule<Editor: View>: View {
         }
         .padding(.horizontal, 11)
         .frame(minHeight: 35)
-        .jadeSurface(.inset, radius: 18)
+        .jadeSurface(.inset, radius: radius, filigree: !isObsidianGold)
         .overlay {
-            if focused {
+            if isObsidianGold {
+                obsidianGoldBorder(radius: radius, highContrast: highContrast)
+            } else if focused {
+                let focusStroke: Color = highContrast ? Color(nsColor: .keyboardFocusIndicatorColor) : JadePalette.selectionStroke
                 Capsule().strokeBorder(focusStroke, lineWidth: highContrast ? 2.2 : 1.5)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
         }
+    }
+
+    private func obsidianGoldBorder(radius: CGFloat, highContrast: Bool) -> some View {
+        let gold = JadeMaterial.obsidianGold.resolvedSpec(for: .dark)
+        let cornerRadius = min(20, max(6, radius * CGFloat(appearance.cornerSoftness.radiusMultiplier)))
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let rim = focused || highContrast ? gold.rimLight : gold.caustic.opacity(0.82)
+
+        return ZStack {
+            shape.strokeBorder(rim, lineWidth: highContrast ? 2.2 : (focused ? 1.5 : 1.1))
+            if appearance.showsFiligree {
+                JadeFiligreeBorder(tier: .inset, radius: cornerRadius, isTitlePlaque: true, usesPolishedGold: true)
+                    .clipShape(shape)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

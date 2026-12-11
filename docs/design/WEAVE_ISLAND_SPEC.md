@@ -234,7 +234,7 @@
 |---|---|---|---|
 | **L0 硬件黑洞** | `ObsidianGoldTokens.voidBlack` | `#000000`（100% 不透明） | 物理刘海水平带与静默态贴顶腔体，单层 GPU `CAShapeLayer` 直绘 |
 | **L1 曜石母壳** | `ObsidianGoldTokens.shellObsidian` | `#09090B` + 底缘 `0.5–1 pt` 香槟鎏金镜面边 | 展开态母壳，`IslandAccentOptics.obsidianGold` 彻底解耦织台青玉玉种 |
-| **L4 枢台微件** | `.jadeSurface(.inset)` | 统一使用黑金墨玉凹槽材质 | 各尺寸均响应外观中的边框纹样开关，卡片由微件内容表达用途 |
+| **L4 枢台微件** | `.jadeSurface(.inset)` | 黑金墨玉凹槽与连续香槟金描边 | 金边清楚分隔微件与母壳，各尺寸的角隅纹样响应外观中的边框纹样开关 |
 | **L3 扁平微洗** | `washNeutral` / `washGold` | `rgba(255,246,228,0.068)` / `rgba(223,184,108,0.18)` | 组件内统一 `28–30 pt` 圆形/胶囊扁平微洗控件，按压 `0.94` 缩放 |
 | **点睛鎏金 / 朱砂** | `champagneGold` / `cinnabarEmber` | `#DFB86C`（高光 `#F6DFAA`） / `#E0563B` | 金箍火眼、流光进度、飞金入眼波纹；朱砂仅用于录屏护法、警示与移除角标 |
 
@@ -243,7 +243,7 @@
 1. **极简双翼顶领（`34 pt` 避让 `cameraExclusionRect`）**：
    - **左翼**：内嵌几何「金箍火眼」微骨骼取景窗 + 1–3 枚后台任务毫毛金芒点 + 瞬态神态微胶囊；
    - **右翼**保留静默活翼读数和展开时的设置与定制操作。
-2. **搜索栏常驻**。`IslandCompactSearchBarView` 在紧凑态与展开态保持同一实例，在枢台、货架、动态、插件舱和搜索结果上方显示。点击或按 `⌘F` 取焦。展开高度随实际内容更新，超出显示器可见范围的列表使用自定义滚动条。
+2. **搜索栏常驻**。`IslandCompactSearchBarView` 在紧凑态与展开态保持同一实例，在枢台、货架、动态、插件舱和搜索结果上方显示。点击或按 `⌘F` 取焦。织岛与金纬搜索胶囊在闲置及聚焦时均使用金边，紧凑金色纹样跟随外观开关。展开高度随实际内容更新，超出显示器可见范围的列表使用自定义滚动条。
 3. **统一 Bento 槽位与 Smart Stack 智能叠放（`IslandBentoSlotConfig`）**：
    - 内置能力（`builtin.system.clipboard` 剪贴灵匣、`builtin.system.captureCluster` `2×2` 瞬截控制簇、`builtin.system.trayMini` 暂存叠扇、`builtin.system.wukongStage` `1×1` 灵猴化身）与全部 `IslandWidgetContributing` 插件微件共享同一套 `4 × 2` 槽位数组；
    - 同槽支持 `1...3` 枚微件合成 **Smart Stack**（右侧缘金色胶囊指示点，滚轮或点按触发 `JadeMotion` 3D 纵深翻牌）；

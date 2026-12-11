@@ -372,7 +372,7 @@ private struct IslandBlackGold2DBentoLayout: Layout {
     }
 }
 
-// MARK: - Borderless Fill-Contrast Bento Card + Smart Stack 3D Flip + Floating Edit Badges
+// MARK: - Gold-Rimmed Bento Card + Smart Stack 3D Flip + Floating Edit Badges
 
 private struct IslandBlackGoldBentoSlotCard: View {
     @Bindable var host: IslandStageHost

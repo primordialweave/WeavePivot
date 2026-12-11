@@ -84,6 +84,16 @@
 
 ## 二、最新工程基线与近期交接记录
 
+### 2026-12-10 · 织岛与金纬金边、切舱顶部贴合
+
+- 关联 `ISL-01/02`、`SIG-03`、`A11Y-01`、`ADR-015/030`，覆盖 `TC-ISL-01/02` 与 `TC-SIG-03` 的部分行为。主要文件为 `WeaveSearchAndBatch.swift`、`JadeSurfaces.swift`、`IslandStageView.swift`、`IslandPanel.swift` 和原生冒烟及像素回归。
+- 两个顶部搜索框共用 `JadeSearchCapsule`。旧焦点边框直接读取通用青玉色，黑金变体应通过表面色板选择金边，聚焦时继续有更亮的辨识度。搜索胶囊只有 35–38 pt，需要紧凑纹样。采样不能把中央盘长结叠加到外沿当成两种状态的边框颜色差。
+- 枢台微件沿用黑金 `inset`，1.2 pt 连续金边单独于角花绘制。左上亮度不能作为全边界对比度的代表，回归以 2× 像素在四个边中段分别取样，覆盖纹样关闭和不透明降级。
+- `NSPanel.frame.maxY == screen.frame.maxY` 只能证明窗口贴顶。切舱时 AppKit 立即采用新高度，显式以布局高度定尺寸的 SwiftUI 根视图还在动画中，`NSHostingView` 自带内容尺寸约束也可能留下旧高度。根视图改由窗口分配尺寸并按左上填满，面板高度与形状动画自此各有单一来源。沿用公开 AppKit/SwiftUI 接口与物理刘海遮罩，保留自适应舱高和离屏胶囊形态。
+- `WEAVE_ISLAND_PROOF_DIR` 使用合成内容采样实际织岛窗口的上沿，产出枢台及两处搜索样张。金纬在无常驻窗口的自动化环境中用离屏 `NSHostingView`，避免 `ImageRenderer` 用占位色块代替系统输入视图。这个采样仅供 Debug 验证。
+- Mac16,8（Apple M4 Pro）、macOS 27.2.1、Xcode 27.2、1512×982 pt @2× 的本机刘海屏。42 条工程门禁零违规，`swift build` 零告警、`swift test` 70/70，XCTest 667/667、原生冒烟 76/76。四次切舱的 12 次原生上沿渲染采样均为不透明黑且窗口贴顶，空闲第三样本 CPU 0.0326%。不透明外观已用离屏回归，真人 VoiceOver 和外接屏未执行。
+- 本次增量可用 `git apply -R .build/island-polish-verification/island-polish.patch` 回滚。验证日志及组合样张位于同目录。
+
 ### 2026-12-10 · 织岛常驻搜索与自适应舱高、金纬黑金控件
 
 - 关联 `ISL-01/02/03`、`CORE-01`、`CLP-13/14/15`、`A11Y-01`、`ADR-025/030`。覆盖 `TC-CORE-01`、`TC-ISL-01..03` 和 `TC-A11Y-01` 的部分行为。主要改动在 StageHosts、`JadeMenu`、`JadeContextMenu`、`JadeResponderSearchField`、`JadeScrollViewport`、`JadeMemoryPreviewView` 与 App 组合根。

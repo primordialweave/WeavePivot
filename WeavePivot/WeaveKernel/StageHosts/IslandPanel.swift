@@ -260,6 +260,8 @@ final class IslandHostContainerView: NSView {
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
 
+        // The window's content rect owns the viewport, independent of SwiftUI's animated content size.
+        hostingView.sizingOptions = []
         hostingView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(hostingView)
         NSLayoutConstraint.activate([

@@ -510,6 +510,9 @@ private struct JadeSurfaceModifier: ViewModifier {
                 .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: selected)
 
         case .inset:
+            let usesGoldWidgetRim = isObsidianGold && allowsCompactFiligree
+            let gold = JadeMaterial.obsidianGold.resolvedSoftSelectionSpec(for: .dark)
+            let isEmphasized = selected || hovered || envHovered
             let insetGradient = LinearGradient(
                 colors: isObsidianGold
                     ? (flat
@@ -542,22 +545,42 @@ private struct JadeSurfaceModifier: ViewModifier {
                 }
                 .overlay {
                     ZStack {
-                        shape.strokeBorder(
-                            LinearGradient(
-                                colors: flat
-                                    ? (isObsidianGold
-                                        ? [Color(red: 0.88, green: 0.72, blue: 0.39).opacity(0.32), Color(red: 0.88, green: 0.72, blue: 0.39).opacity(0.32)]
-                                        : [JadePalette.deep.opacity(0.35), JadePalette.deep.opacity(0.35)])
-                                    : (isObsidianGold
-                                        ? [Color.black.opacity(0.56), Color(red: 0.965, green: 0.845, blue: 0.565).opacity(0.18)]
-                                        : (isDark
-                                            ? [Color.black.opacity(0.42), .white.opacity(0.14)]
-                                            : [JadePalette.deep.opacity(0.14), .white.opacity(0.88)])),
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.9
-                        )
+                        if usesGoldWidgetRim {
+                            // The rim keeps small widgets readable independently of the ornament preference.
+                            if flat {
+                                shape.strokeBorder(gold.crown.opacity(0.84), lineWidth: 1.2)
+                            } else {
+                                shape.strokeBorder(
+                                    LinearGradient(
+                                        colors: [
+                                            gold.caustic.opacity(isEmphasized ? 0.94 : 0.78),
+                                            gold.crown.opacity(isEmphasized ? 0.87 : 0.74),
+                                            gold.crown.opacity(isEmphasized ? 0.78 : 0.62)
+                                        ],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    ),
+                                    lineWidth: 1.2
+                                )
+                            }
+                        } else {
+                            shape.strokeBorder(
+                                LinearGradient(
+                                    colors: flat
+                                        ? (isObsidianGold
+                                            ? [Color(red: 0.88, green: 0.72, blue: 0.39).opacity(0.32), Color(red: 0.88, green: 0.72, blue: 0.39).opacity(0.32)]
+                                            : [JadePalette.deep.opacity(0.35), JadePalette.deep.opacity(0.35)])
+                                        : (isObsidianGold
+                                            ? [Color.black.opacity(0.56), Color(red: 0.965, green: 0.845, blue: 0.565).opacity(0.18)]
+                                            : (isDark
+                                                ? [Color.black.opacity(0.42), .white.opacity(0.14)]
+                                                : [JadePalette.deep.opacity(0.14), .white.opacity(0.88)])),
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.9
+                            )
+                        }
                         if showFiligree {
                             JadeFiligreeBorder(
                                 tier: .inset,
@@ -565,7 +588,8 @@ private struct JadeSurfaceModifier: ViewModifier {
                                 selected: selected,
                                 hovered: hovered,
                                 skipTopLeftCornerFlourish: skipTopLeftCornerFiligree,
-                                allowsCompactInset: allowsCompactFiligree
+                                allowsCompactInset: allowsCompactFiligree,
+                                usesPolishedGold: usesGoldWidgetRim
                             )
                             .clipShape(shape)
                         }
@@ -811,17 +835,21 @@ struct JadeFiligreeBorder: View {
     var skipTopLeftCornerFlourish: Bool = false
     var isTitlePlaque: Bool = false
     var allowsCompactInset: Bool = false
+    var usesPolishedGold: Bool = false
 
     private var flat: Bool {
         forceOpaqueFallback || reduceTransparency || contrast == .increased
     }
 
     var body: some View {
+        let polishedGold = usesPolishedGold
         let isDark = colorScheme == .dark
-        let spec = accentMaterial.resolvedSpec(for: colorScheme)
-        let deepInk = isDark ? spec.caustic : spec.deepEdge
-        let midJade = isDark ? spec.crown : spec.body
-        let crownJade = isDark ? spec.rimLight : spec.crown
+        let spec = polishedGold
+            ? JadeMaterial.obsidianGold.resolvedSoftSelectionSpec(for: .dark)
+            : accentMaterial.resolvedSpec(for: colorScheme)
+        let deepInk = polishedGold ? spec.body : (isDark ? spec.caustic : spec.deepEdge)
+        let midJade = polishedGold ? spec.caustic : (isDark ? spec.crown : spec.body)
+        let crownJade = polishedGold || isDark ? spec.rimLight : spec.crown
         let cornerRadius = radius
         let activeTier = tier
         let isSelected = selected
@@ -856,17 +884,17 @@ struct JadeFiligreeBorder: View {
             guard innerRect.width > 16, innerRect.height > 16 else { return }
             let innerR = max(5, cornerRadius - inset)
 
-            // Reduce Transparency / Increased Contrast: quiet crisp inner hairline on outer structural tiers only.
+            // Reduce Transparency / Increased Contrast: quiet crisp inner hairline.
             if isFlat {
-                if compactPlaque || activeTier == .floatingGlass || activeTier == .shell {
+                if compactPlaque || (polishedGold && compactInset) || activeTier == .floatingGlass || activeTier == .shell {
                     let framePath = Path(roundedRect: innerRect, cornerRadius: innerR, style: .continuous)
-                    ctx.stroke(framePath, with: .color(deepInk.opacity(0.24)), style: StrokeStyle(lineWidth: 0.85))
+                    ctx.stroke(framePath, with: .color(deepInk.opacity(polishedGold ? 0.52 : 0.24)), style: StrokeStyle(lineWidth: 0.85))
                 }
                 return
             }
 
             let emphasisBoost: Double = isSelected ? 1.45 : (isHovered ? 1.20 : 1.0)
-            let edgeOpacity: Double = if compactPlaque { 0.42 } else {
+            let edgeOpacity: Double = if polishedGold { 0.52 } else if compactPlaque { 0.42 } else {
                 switch activeTier {
                 case .floatingGlass: 0.28
                 case .shell: 0.22
@@ -874,7 +902,7 @@ struct JadeFiligreeBorder: View {
                 case .inset: 0.16
                 }
             }
-            let midOpacity: Double = if compactPlaque { 0.20 } else {
+            let midOpacity: Double = if polishedGold { 0.30 } else if compactPlaque { 0.20 } else {
                 switch activeTier {
                 case .floatingGlass: 0.09
                 case .shell: 0.07
@@ -920,7 +948,7 @@ struct JadeFiligreeBorder: View {
             case .floatingGlass: w >= 88 && h >= 50
             case .shell: w >= 110 && h >= 72
             case .card: w >= 96 && h >= 52
-            case .inset: w >= 160 && h >= 110
+            case .inset: (polishedGold && compactInset) || (w >= 160 && h >= 110)
             }
 
             if showCorners {
@@ -928,7 +956,7 @@ struct JadeFiligreeBorder: View {
                 case .floatingGlass: 0.34
                 case .shell: 0.26
                 case .card: min(0.42, 0.24 * emphasisBoost)
-                case .inset: 0.18
+                case .inset: polishedGold ? 0.68 : 0.18
                 }
                 let beadRadius: CGFloat = switch activeTier {
                 case .floatingGlass: 1.65
@@ -949,7 +977,7 @@ struct JadeFiligreeBorder: View {
                     )
                     ctx.stroke(arc, with: .color(midJade.opacity(arcOpacity)), style: arcStyle)
 
-                    guard activeTier != .inset else { return }
+                    guard activeTier != .inset || polishedGold else { return }
                     let midDist = cornerR + cornerGap * 0.5
                     let bx = cx + diagX * midDist * 0.7071
                     let by = cy + diagY * midDist * 0.7071
@@ -1002,7 +1030,7 @@ struct JadeFiligreeBorder: View {
                     outer.addLine(to: CGPoint(x: mx + knotHalfW, y: y))
                     outer.addLine(to: CGPoint(x: mx, y: y + knotHalfH))
                     outer.closeSubpath()
-                    ctx.fill(outer, with: .color(.white.opacity(0.62)))
+                    ctx.fill(outer, with: .color((polishedGold ? spec.rimLight : .white).opacity(0.62)))
                     ctx.stroke(outer, with: .color(midJade.opacity(knotOpacity)), style: StrokeStyle(lineWidth: 0.85, lineJoin: .round))
 
                     var core = Path()

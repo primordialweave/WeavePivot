@@ -348,7 +348,8 @@ enum ShellSmokeHarness {
         controller.weftHost.dismiss()
         check("island-weft-mutual-exclusion", islandCollapsedForWeft)
         if let proofDir = ProcessInfo.processInfo.environment["WEAVE_ISLAND_PROOF_DIR"], !proofDir.isEmpty {
-            await captureIslandVisualProofs(controller: controller, outputDir: proofDir)
+            let topPinned = await captureIslandVisualProofs(controller: controller, outputDir: proofDir)
+            check("island-compartment-rendered-top-edge", topPinned)
         }
         controller.syncIslandShelf()
         check("settings-store-ephemeral-in-smoke", controller.settingsStore.mode == .ephemeral)
@@ -1705,11 +1706,11 @@ enum ShellSmokeHarness {
 
     /// Captures offscreen PNG snapshots of every refactored Weave Island state/compartment when
     /// `WEAVE_ISLAND_PROOF_DIR` is set during Debug `--smoke` visual verification.
-    private static func captureIslandVisualProofs(controller: ApplicationController, outputDir: String) async {
+    private static func captureIslandVisualProofs(controller: ApplicationController, outputDir: String) async -> Bool {
         let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
         try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
 
-        guard let islandWindow = (NSApp?.windows ?? []).first(where: { $0 is IslandPanel }) else { return }
+        guard let islandWindow = controller.islandHost.panel else { return false }
 
         let sampleThumb: NSImage = {
             let img = NSImage(size: NSSize(width: 120, height: 80))
@@ -1792,11 +1793,12 @@ enum ShellSmokeHarness {
         )
         host.updateTasks([TaskProgressDisplayModel(record: runningRecord, title: "格式转换")])
 
-        func dump(_ name: String) async {
+        func dump(_ name: String, window: NSWindow? = nil) async {
             try? await Task.sleep(nanoseconds: 280_000_000)
-            islandWindow.contentView?.layoutSubtreeIfNeeded()
-            islandWindow.displayIfNeeded()
-            guard let view = islandWindow.contentView,
+            let window = window ?? islandWindow
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            guard let view = window.contentView,
                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
             view.cacheDisplay(in: view.bounds, to: rep)
             if let png = rep.representation(using: .png, properties: [:]) {
@@ -1821,6 +1823,8 @@ enum ShellSmokeHarness {
         host.selectCompartment(.activity)
         await dump("island-04-expanded-activity")
 
+        let topPinned = await verifyIslandCompartmentTop(host: host, window: islandWindow)
+
         // 5. Dual-Zone Drop Dock (SIG-05)
         host.collapseForExternalStage()
         host.debugDispatchForProof(.dragApproached)
@@ -1844,7 +1848,73 @@ enum ShellSmokeHarness {
         host.updatePasteQueue(active: false, count: 0, mode: .fifo)
         host.updateTasks([])
         host.collapseForExternalStage()
+        let weft = controller.weftHost
+        weft.updateAssets([
+            WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("黑金搜索样例"),
+                contentFingerprint: "smoke-gold-search"
+            )
+        ])
+        weft.reveal(on: NSScreen.main, openSearch: true, ignoreFullScreenCheck: true)
+        if let panel = weft.panel {
+            await dump("weft-01-search", window: panel)
+        } else {
+            // The offscreen host also renders the search editor's AppKit-backed content.
+            let height = WeaveWeftLayout.photoMaxHeight(size: weft.weftSize) + 160
+            let proofWindow = NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: 720, height: height),
+                styleMask: .borderless, backing: .buffered, defer: false
+            )
+            proofWindow.isReleasedWhenClosed = false
+            proofWindow.isOpaque = false
+            proofWindow.backgroundColor = .clear
+            let view = NSHostingView(rootView: WeaveWeftView(host: weft))
+            view.sizingOptions = []
+            proofWindow.contentView = view
+            await dump("weft-01-search", window: proofWindow)
+            proofWindow.orderOut(nil)
+        }
+        weft.dismiss()
+        controller.syncWeftAssets()
         try? await Task.sleep(nanoseconds: 200_000_000)
+        return topPinned
+    }
+
+    private static func verifyIslandCompartmentTop(host: IslandStageHost, window: NSWindow) async -> Bool {
+        guard host.layout.mode == .notchFused else {
+            emit(["proof": "island-compartment-top", "mode": "detached", "samples": 0])
+            return true
+        }
+        var samples = 0
+        var darkSamples = 0
+        for compartment: IslandCompartment in [.hub, .shelf, .activity, .hub] {
+            host.selectCompartment(compartment)
+            for _ in 0..<3 {
+                try? await Task.sleep(for: .milliseconds(16))
+                samples += 1
+                guard abs(window.frame.maxY - host.layout.screenFrame.maxY) <= 0.25,
+                      let view = window.contentView, let notch = host.layout.cameraExclusionRect else { continue }
+                let strip = CGRect(
+                    x: notch.midX - 3,
+                    y: view.isFlipped ? view.bounds.minY : view.bounds.maxY - 2,
+                    width: 6,
+                    height: 2
+                )
+                guard view.bounds.contains(strip),
+                      let bitmap = view.bitmapImageRepForCachingDisplay(in: strip) else { continue }
+                view.cacheDisplay(in: strip, to: bitmap)
+                let pixel = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?
+                    .usingColorSpace(.sRGB)
+                if let pixel, pixel.alphaComponent >= 0.97,
+                   max(pixel.redComponent, pixel.greenComponent, pixel.blueComponent) <= 0.06 {
+                    darkSamples += 1
+                }
+            }
+        }
+        emit(["proof": "island-compartment-top", "samples": samples, "opaqueBlackSamples": darkSamples])
+        return darkSamples == samples
     }
 }
 #endif

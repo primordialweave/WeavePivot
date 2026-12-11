@@ -66,7 +66,9 @@ struct IslandStageView: View {
                 .transition(IslandMotion.contentRevealTransition(reduceMotion: effectiveReduceMotion))
             }
         }
-        .frame(width: layout.panelFrame.width, height: layout.panelFrame.height, alignment: .topLeading)
+        // AppKit assigns the canvas size immediately while the SwiftUI silhouette animates.
+        // Fit the root to that live viewport so an intermediate height cannot center the collar.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .ignoresSafeArea()
         .environment(\.jadeAppearance, host.appearance)
         .fontDesign(host.appearance.fontStyle.swiftUIDesign)

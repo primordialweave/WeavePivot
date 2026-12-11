@@ -18,6 +18,46 @@ import XCTest
 
 extension IslandStageTests {
     @MainActor
+    func testNotchedIslandCollarStaysAtScreenTopWhenCompartmentCanvasGrows() throws {
+        _ = NSApplication.shared
+        let screen = notchedScreen(midXHalfPoint: true)
+        let initial = try XCTUnwrap(IslandLayoutEngine.layout(
+            state: .expanded, on: screen, expandedContent: .activity(taskCount: 0, hasActiveQueue: false)
+        ))
+        let taller = try XCTUnwrap(IslandLayoutEngine.layout(
+            state: .expanded, on: screen, expandedContent: .plugin(preferredWidth: 548, preferredHeight: 360)
+        ))
+        XCTAssertGreaterThan(taller.panelFrame.height, initial.panelFrame.height)
+
+        let host = IslandStageHost(localize: { $0 }, onOpenHub: {}, onOpenSettings: {})
+        host.context.state = .expanded
+        host.layout = initial
+        host.reduceMotion = true
+        host.reduceTransparency = true
+        host.islandPreferences.companionMode = .classic
+
+        let panel = IslandPanel(frame: initial.panelFrame)
+        defer { panel.orderOut(nil) }
+        let container = IslandHostContainerView(
+            rootView: AnyView(IslandStageView(host: host)), callbacks: IslandPanelCallbacks()
+        )
+        panel.contentView = container
+        container.layoutSubtreeIfNeeded()
+
+        // Model the intermediate frame: AppKit has resized, while the silhouette is still at its old size.
+        panel.setFrame(taller.panelFrame, display: false)
+        container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(panel.frame.maxY, screen.screenFrame.maxY, accuracy: 0.01)
+        XCTAssertEqual(container.bounds.height, taller.panelFrame.height, accuracy: 0.01)
+
+        let bitmap = try XCTUnwrap(container.bitmapImageRepForCachingDisplay(in: container.bounds))
+        container.cacheDisplay(in: container.bounds, to: bitmap)
+        let collar = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: 1)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThanOrEqual(collar.alphaComponent, 0.99)
+        XCTAssertLessThanOrEqual(max(collar.redComponent, collar.greenComponent, collar.blueComponent), 0.01)
+    }
+
+    @MainActor
     func testWeaveWeftTakeDownAndUndoPreserveManagedPayloadAndDeskScope() async throws {
         let blobStore = try ManagedBlobStore(mode: .memoryOnly)
         let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
