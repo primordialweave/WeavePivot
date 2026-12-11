@@ -398,6 +398,7 @@ final class ApplicationController: NSObject {
         )
     }()
 
+    let deskRunResults = DeskRunResultsPresentation()
     @ObservationIgnored lazy var deskStore = DeskStore(
         repository: clipboardStore.deskRepository,
         taskEngine: taskEngine,
@@ -870,6 +871,13 @@ final class ApplicationController: NSObject {
         )
         flowWorkspaceMode = FlowWorkspaceMode(rawValue: savedPrefs.flowWorkspaceModeRawValue) ?? .studio
         deskStore.copyExternalFilesOnImport = savedSettings.deskCopyExternalFilesOnImport
+        deskStore.prepareWorksetStorage = { [weak self] in
+            guard let self else { return false }
+            if let bootstrap = self.storageBootstrapTask { await bootstrap.value }
+            if !self.allowsPersistentStorage { return true }
+            if case .persistent = self.deskStore.repository.mode { return true }
+            return false
+        }
         deskStore.setAutoRuleSuggestionsEnabled(savedSettings.deskAutoRuleSuggestionsEnabled)
         captureCoordinator.autoHangToWeft = savedSettings.captureAutoHangToWeft
         syncCaptureOutputOptions()

@@ -442,6 +442,7 @@ extension ApplicationController {
                 await self?.clipboardStore.reload()
             }
         }
+        deskStore.transferBroker = clipboardStore.broker
         deskStore.pasteboardWriter = { [weak self] asset, blobData in
             guard let self else { return false }
             return (try? await self.clipboardStore.broker.writeValidatedAssetAsync(
@@ -449,7 +450,7 @@ extension ApplicationController {
                 blobData: blobData,
                 plainTextOnly: false,
                 currentHostOnly: true,
-                canWrite: { [weak self] in self != nil && !Task.isCancelled }
+                canWrite: { [weak self] in self?.deskStore.mistEnabled == false && !Task.isCancelled }
             )) != nil
         }
         clipboardStore.onWingClaimChanged = { [weak self] claim in

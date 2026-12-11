@@ -170,10 +170,11 @@ public enum DeskDragProviderFactory {
 @MainActor
 @Observable
 public final class DeskStore: CaptureDeskBacking {
-    public private(set) var items: [WeaveAsset] = []
+    public internal(set) var items: [WeaveAsset] = []
     public private(set) var captureItems: [WeaveAsset] = []
     public private(set) var allCountsByKind: [AssetKind: Int] = [:]
     public private(set) var totalDeskCount: Int = 0
+    public private(set) var pinnedDeskCount: Int = 0
     public private(set) var tasks: [TaskRecord] = []
     public var viewMode: DeskViewMode = .list {
         didSet {
@@ -183,16 +184,34 @@ public final class DeskStore: CaptureDeskBacking {
     }
     public var isSortReversed: Bool = false {
         didSet {
-            guard isSortReversed != oldValue, !suppressViewPreferenceCallback else { return }
-            onViewPreferencesChanged?(viewMode, isSortReversed)
+            guard isSortReversed != oldValue else { return }
+            if !suppressViewPreferenceCallback { onViewPreferencesChanged?(viewMode, isSortReversed) }
+            if hasLoadedOnce, revealedAssetIDs == nil {
+                resetDiscoveryPaging()
+                Task { await reload(refreshingCaptures: false) }
+            }
         }
     }
+    public internal(set) var showsMissingReferences = false
+    public internal(set) var isCheckingReferences = false
+    public internal(set) var referenceCheckFailed = false
+    public internal(set) var revealedAssetIDs: [UUID]?
+    public internal(set) var hasMoreItems = false
+    public internal(set) var isLoadingMore = false
+    static let discoveryPageSize = 100
+    @ObservationIgnored var discoveryLimit = DeskStore.discoveryPageSize
+    @ObservationIgnored var discoveryCursor: WeaveAsset?
+    @ObservationIgnored var availabilityScanGeneration: UInt64 = 0
+    @ObservationIgnored var privacyGeneration: UInt64 = 0
+    @ObservationIgnored var committedSearch = ""
+    @ObservationIgnored var requestedSearch = ""
+    @ObservationIgnored var isReloading = false
     public var selectedKind: AssetKind?
     public var searchText: String = ""
     public var selection = DeskSelectionModel()
     public private(set) var mistEnabled = false
     public private(set) var hasLoadedOnce = false
-    public private(set) var lastErrorMessage: String?
+    public internal(set) var lastErrorMessage: String?
     public private(set) var thumbnails: [UUID: NSImage] = [:]
     public private(set) var filePathThumbnails: [String: NSImage] = [:]
     public private(set) var activeRuleSuggestion: FlowRuleSuggestion?
@@ -205,10 +224,13 @@ public final class DeskStore: CaptureDeskBacking {
     @ObservationIgnored public var autoRuleSuggestionsEnabled: Bool = true
     @ObservationIgnored public var dragStagingDirectory: URL = DeskDragProviderFactory.defaultStagingDirectory
     @ObservationIgnored public var pasteboardWriter: (@MainActor (WeaveAsset, Data?) async -> Bool)?
+    @ObservationIgnored public var transferBroker: PasteboardBroker?
     @ObservationIgnored public var onItemsChanged: (@MainActor () -> Void)?
     @ObservationIgnored public var onThumbnailLoaded: (@MainActor (UUID) -> Void)?
     @ObservationIgnored public var onInventoryChanged: (@MainActor () -> Void)?
     @ObservationIgnored public var onViewPreferencesChanged: (@MainActor (DeskViewMode, Bool) -> Void)?
+    /// Waits for the app's cold-start repository handover before accepting a named collection.
+    @ObservationIgnored public var prepareWorksetStorage: (@MainActor () async -> Bool)?
     @ObservationIgnored private var suppressViewPreferenceCallback = false
 
     public func applyPersistedViewPreferences(viewMode: DeskViewMode, isSortReversed: Bool) {
@@ -220,7 +242,7 @@ public final class DeskStore: CaptureDeskBacking {
     @ObservationIgnored private let localize: (String) -> String
     @ObservationIgnored private var taskStreamTask: Task<Void, Never>?
     @ObservationIgnored private var thumbnailLoadsInFlight: Set<UUID> = []
-    @ObservationIgnored private var reloadGeneration: UInt64 = 0
+    @ObservationIgnored var reloadGeneration: UInt64 = 0
     @ObservationIgnored private var mistReloadTask: Task<Void, Never>?
     @ObservationIgnored private var pendingInventorySync = false
     @ObservationIgnored private var activeRepositoryWrites: [ObjectIdentifier: Int] = [:]
@@ -256,16 +278,16 @@ public final class DeskStore: CaptureDeskBacking {
         }
     }
 
-    private struct ExternalURLCacheEntry {
+    struct ExternalURLCacheEntry {
         let fingerprint: String
         let lastKnownPath: String
         let resolvedURL: URL?
         let cachedAt: Date
     }
 
-    @ObservationIgnored private var externalURLCache: [UUID: ExternalURLCacheEntry] = [:]
+    @ObservationIgnored var externalURLCache: [UUID: ExternalURLCacheEntry] = [:]
     private static let externalURLCacheTTL: TimeInterval = 5.0
-    private static let maxExternalURLCacheEntries = 256
+    static let maxExternalURLCacheEntries = 256
 
     public init(
         repository: SQLiteAssetRepository,
@@ -434,19 +456,26 @@ public final class DeskStore: CaptureDeskBacking {
         await reload(refreshingCaptures: true)
     }
 
-    private func reload(refreshingCaptures: Bool) async {
+    func reload(refreshingCaptures: Bool, selectingAllMatches: Bool = false) async {
         reloadGeneration &+= 1
+        isLoadingMore = false
         let generation = reloadGeneration
+        isReloading = true
+        requestedSearch = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        defer { if reloadGeneration == generation { isReloading = false } }
         let activeRepository = repository
         if refreshingCaptures {
             pendingInventorySync = true
         }
         let shouldRefreshCaptures = refreshingCaptures || pendingInventorySync
         do {
-            let summary = try await activeRepository.summaryCounts(scope: .deskResident)
-            guard reloadGeneration == generation, activeRepository === repository else { return }
-            totalDeskCount = summary.totalCount
-            allCountsByKind = summary.countsByKind
+            if shouldRefreshCaptures || !hasLoadedOnce {
+                let summary = try await activeRepository.summaryCounts(scope: .deskResident)
+                guard reloadGeneration == generation, activeRepository === repository else { return }
+                totalDeskCount = summary.totalCount
+                pinnedDeskCount = summary.pinnedCount
+                allCountsByKind = summary.countsByKind
+            }
             if shouldRefreshCaptures {
                 let historyCaptures = try await activeRepository.query(
                     AssetQuery(
@@ -478,87 +507,37 @@ public final class DeskStore: CaptureDeskBacking {
                 captureItems = Array(mergedCaptures.prefix(500))
             }
 
-            let trimmedSearch = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let queryText = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             let fetched: [WeaveAsset]
-            if mistEnabled && !trimmedSearch.isEmpty {
+            if let revealedAssetIDs, !mistEnabled {
+                fetched = try await activeRepository.assets(ids: revealedAssetIDs, in: .deskResident)
+            } else if mistEnabled && (!queryText.isEmpty || showsMissingReferences) {
                 fetched = []
             } else {
-                fetched = try await activeRepository.query(
-                    AssetQuery(
-                        scope: .deskResident,
-                        kind: selectedKind,
-                        searchText: trimmedSearch.isEmpty ? nil : trimmedSearch,
-                        pinnedOnly: false,
-                        limit: 500
-                    )
-                )
+                fetched = try await fetchDiscoveryPage(from: activeRepository, limit: selectingAllMatches ? nil : discoveryLimit + 1)
             }
             guard reloadGeneration == generation, activeRepository === repository else { return }
-
-            let externalChecks: [(id: UUID, fingerprint: String, bookmarkData: Data, lastPath: String, current: SourceAvailability)] = fetched.compactMap { asset in
-                guard case .externalReference(let bookmarkData, let lastPath) = asset.payloadLocation else { return nil }
-                return (asset.id, asset.contentFingerprint, bookmarkData, lastPath, asset.sourceAvailability)
-            }
-            let availabilityChanges: [UUID: SourceAvailability]
-            let resolvedExternalURLs: [UUID: (fingerprint: String, lastPath: String, url: URL?)]
-            if externalChecks.isEmpty {
-                availabilityChanges = [:]
-                resolvedExternalURLs = [:]
-            } else {
-                let probeResult = await Task.detached(priority: .utility) {
-                    var changes: [UUID: SourceAvailability] = [:]
-                    var resolvedMap: [UUID: (fingerprint: String, lastPath: String, url: URL?)] = [:]
-                    resolvedMap.reserveCapacity(externalChecks.count)
-                    for entry in externalChecks {
-                        let target = DeskDragProviderFactory.resolveExternalURL(
-                            bookmarkData: entry.bookmarkData,
-                            lastKnownPath: entry.lastPath
-                        )
-                        let exists = target.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
-                        resolvedMap[entry.id] = (entry.fingerprint, entry.lastPath, exists ? target : nil)
-                        let expected: SourceAvailability = exists ? .available : .missingExternalFile
-                        if entry.current != expected {
-                            changes[entry.id] = expected
-                        }
-                    }
-                    return (changes, resolvedMap)
-                }.value
-                availabilityChanges = probeResult.0
-                resolvedExternalURLs = probeResult.1
-            }
-            guard reloadGeneration == generation, activeRepository === repository else { return }
-            let cacheTimestamp = Date()
-            if resolvedExternalURLs.count <= Self.maxExternalURLCacheEntries {
-                externalURLCache.removeAll(keepingCapacity: true)
-            }
-            for (id, entry) in resolvedExternalURLs.prefix(Self.maxExternalURLCacheEntries) {
-                externalURLCache[id] = ExternalURLCacheEntry(
-                    fingerprint: entry.fingerprint,
-                    lastKnownPath: entry.lastPath,
-                    resolvedURL: entry.url,
-                    cachedAt: cacheTimestamp
-                )
-            }
-
-            var validated: [WeaveAsset] = []
-            validated.reserveCapacity(fetched.count)
-            for asset in fetched {
+            let isExplicitSelection = selectingAllMatches || revealedAssetIDs != nil
+            let page = isExplicitSelection ? fetched : Array(fetched.prefix(discoveryLimit))
+            if refreshingCaptures && !mistEnabled && !showsMissingReferences {
+                // Only probe the first visible rows during an inventory refresh. Typing a
+                // query and advancing to the next page never trigger filesystem traversal.
+                let changed = try await verifyReferences(Array(page.prefix(24)), in: activeRepository)
                 guard reloadGeneration == generation, activeRepository === repository else { return }
-                if let expectedAvailability = availabilityChanges[asset.id],
-                   let updated = try await activeRepository.updateSourceAvailability(
-                       id: asset.id,
-                       availability: expectedAvailability
-                   ) {
-                    guard reloadGeneration == generation, activeRepository === repository else { return }
-                    validated.append(updated)
-                    continue
-                }
-                validated.append(asset)
+                items = page.map { changed[$0.id] ?? $0 }
+            } else {
+                items = page
             }
-            guard reloadGeneration == generation, activeRepository === repository else { return }
-            items = validated
+            committedSearch = queryText
+            hasMoreItems = !isExplicitSelection && fetched.count > discoveryLimit
+            discoveryCursor = isExplicitSelection ? nil : page.last
             hasLoadedOnce = true
-            selection.prune(keeping: Set(validated.map(\.id)))
+            if selectingAllMatches {
+                discoveryLimit = max(Self.discoveryPageSize, items.count)
+                selection.selectAll(items.map(\.id))
+            } else {
+                selection.prune(keeping: Set(items.map(\.id)))
+            }
             pruneThumbnailCache()
             lastErrorMessage = nil
             onItemsChanged?()
@@ -574,10 +553,12 @@ public final class DeskStore: CaptureDeskBacking {
 
     @discardableResult
     public func copyToPasteboard(_ asset: WeaveAsset, board: NSPasteboard = .general) async -> Bool {
+        guard !mistEnabled else { return false }
         var blobData: Data?
         if case .managedBlob(let blobID, let ext) = asset.payloadLocation {
             blobData = try? await repository.readManagedBlob(id: blobID, fileExtension: ext)
         }
+        guard !mistEnabled, !Task.isCancelled else { return false }
         if let pasteboardWriter, board === NSPasteboard.general {
             return await pasteboardWriter(asset, blobData)
         }
@@ -587,25 +568,41 @@ public final class DeskStore: CaptureDeskBacking {
             blobData: blobData,
             plainTextOnly: false,
             currentHostOnly: true,
-            canWrite: { !Task.isCancelled }
+            canWrite: { !self.mistEnabled && !Task.isCancelled }
         )) != nil
     }
 
     /// Reads the current system pasteboard on explicit user click (`⌘V`) and collects into Weave Desk.
     @discardableResult
     public func pasteFromSystemPasteboard(board: NSPasteboard = .general) async -> [WeaveAsset] {
-        guard let pasteboardItems = board.pasteboardItems, !pasteboardItems.isEmpty else {
-            return []
+        guard !mistEnabled else { return [] }
+        let payloads = DeskTransferInput.snapshot(board)
+        return await ingestTransferPayloads(payloads)
+    }
+
+    public func ingestDroppedProviders(_ providers: [NSItemProvider]) async -> [WeaveAsset] {
+        let target = repository
+        let generation = ClipboardDragProviderFactory.stagingGeneration(for: dragStagingDirectory)
+        let payloads = await DeskTransferInput.read(providers, limit: Int(UserSettings.defaultMaxSinglePayloadBytes)) {
+            !self.mistEnabled && self.repository === target &&
+                generation == ClipboardDragProviderFactory.stagingGeneration(for: self.dragStagingDirectory)
+        }
+        return await ingestTransferPayloads(payloads)
+    }
+
+    func ingestTransferPayloads(_ payloads: [ParsedPasteboardPayload]) async -> [WeaveAsset] {
+        if payloads.allSatisfy({ $0.kind == .file }) {
+            return await ingestDroppedURLs(payloads.map { URL(fileURLWithPath: $0.searchableText) })
         }
         var added: [WeaveAsset] = []
-        let now = Date()
-        for item in pasteboardItems.prefix(8) {
-            guard case .payload(let parsed) = PasteboardMultiRepresentationParser.parse(pasteboardItem: item) else {
-                continue
-            }
+        var timestamp = Date().timeIntervalSince1970
+        for parsed in payloads {
+            guard !mistEnabled, !Task.isCancelled else { break }
+            let now = Date(timeIntervalSince1970: timestamp)
+            timestamp = timestamp.nextDown
             if parsed.kind == .file {
                 let url = URL(fileURLWithPath: parsed.searchableText)
-                added.append(contentsOf: await ingestDroppedURLs([url]))
+                added.append(contentsOf: await importFileURLs([url], collectedAt: now))
                 continue
             }
             let location: PayloadStorageLocation
@@ -641,19 +638,15 @@ public final class DeskStore: CaptureDeskBacking {
                 added.append(saved)
             }
         }
-        if !added.isEmpty {
-            await reload()
-            activeRuleSuggestion = FlowRuleSuggestor.evaluate(
-                newlyIngestedAssets: added,
-                enabled: autoRuleSuggestionsEnabled
-            )
-        }
+        await finishImport(added)
         return added
     }
 
     public func setFilter(kind: AssetKind?) async {
         mistReloadTask?.cancel()
         mistReloadTask = nil
+        clearDiscoveryScope()
+        resetDiscoveryPaging()
         selectedKind = kind
         await reload(refreshingCaptures: false)
     }
@@ -662,18 +655,25 @@ public final class DeskStore: CaptureDeskBacking {
         mistReloadTask?.cancel()
         mistReloadTask = nil
         searchText = query
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if revealedAssetIDs != nil, trimmed.isEmpty { return }
+        if hasLoadedOnce, trimmed == committedSearch, trimmed == requestedSearch { return }
+        if !trimmed.isEmpty { revealedAssetIDs = nil }
+        resetDiscoveryPaging()
         await reload(refreshingCaptures: false)
     }
 
     public func replaceRepository(_ repository: SQLiteAssetRepository) async {
-        hasLoadedOnce = false
-        captureItems = []
-        self.repository = repository
-        externalURLCache.removeAll(keepingCapacity: false)
+        swapRepositoryWithoutReload(repository)
         await reload()
     }
 
     public func swapRepositoryWithoutReload(_ repository: SQLiteAssetRepository) {
+        reloadGeneration &+= 1
+        clearDiscoveryScope()
+        resetDiscoveryPaging()
+        items = []
+        selection.clear()
         hasLoadedOnce = false
         captureItems = []
         self.repository = repository
@@ -681,6 +681,7 @@ public final class DeskStore: CaptureDeskBacking {
     }
 
     public func setMistEnabled(_ enabled: Bool) {
+        if enabled != mistEnabled { privacyGeneration &+= 1 }
         mistEnabled = enabled
         quickLookController.setMistEnabled(enabled)
         guard enabled else { return }
@@ -689,9 +690,12 @@ public final class DeskStore: CaptureDeskBacking {
         Task {
             try? await DeskDragProviderFactory.clearStagedFiles(stagingDirectory: stagingDir)
         }
-        let hadSearch = !searchText.isEmpty
-        if hadSearch {
+        if !searchText.isEmpty || revealedAssetIDs != nil || showsMissingReferences {
+            clearDiscoveryScope()
+            resetDiscoveryPaging()
             searchText = ""
+            committedSearch = ""
+            selection.clear()
             items = []
             mistReloadTask?.cancel()
             mistReloadTask = Task { @MainActor [weak self] in
@@ -751,13 +755,24 @@ public final class DeskStore: CaptureDeskBacking {
     /// Collects local file URLs into Weave Desk as non-destructive external references (`DESK-01`).
     @discardableResult
     public func ingestDroppedURLs(_ urls: [URL]) async -> [WeaveAsset] {
+        let added = await importFileURLs(urls)
+        await finishImport(added)
+        return added
+    }
+
+    private func importFileURLs(_ urls: [URL], collectedAt: Date = Date()) async -> [WeaveAsset] {
         var added: [WeaveAsset] = []
         let fm = FileManager.default
-        let now = Date()
+        // The Desk sorts newest first. Keep a single collection gesture in source order,
+        // including assets whose default tie-break would otherwise be a random UUID.
+        var timestamp = collectedAt.timeIntervalSince1970
         let repository = self.repository
         let maxManagedBytes = repository.blobStore.maxPayloadBytes
 
         for url in urls {
+            guard !mistEnabled, !Task.isCancelled else { break }
+            let now = Date(timeIntervalSince1970: timestamp)
+            timestamp = timestamp.nextDown
             guard case .success(let validatedURL) = PathSafetyGuard.validateIncomingFileURL(url) else {
                 continue
             }
@@ -777,9 +792,10 @@ public final class DeskStore: CaptureDeskBacking {
                attrs?[.type] as? FileAttributeType == .typeRegular,
                byteCount <= maxManagedBytes {
                 let copy = await Task.detached(priority: .userInitiated) { () -> (Data, String)? in
-                    guard let data = try? Data(contentsOf: standardized), data.count <= maxManagedBytes else { return nil }
+                    guard let data = DeskTransferInput.readLimitedFile(standardized, limit: maxManagedBytes) else { return nil }
                     return (data, ManagedBlobStore.sha256Hex(of: data))
                 }.value
+                guard !mistEnabled, !Task.isCancelled else { break }
                 if let (data, digest) = copy {
                     let ext = ManagedBlobStore.sanitizeExtension(standardized.pathExtension)
                     let managed = WeaveAsset(
@@ -837,14 +853,18 @@ public final class DeskStore: CaptureDeskBacking {
             }
         }
 
-        if !added.isEmpty {
-            await reload()
+        return added
+    }
+
+    private func finishImport(_ added: [WeaveAsset]) async {
+        guard !added.isEmpty else { return }
+        await reload()
+        if !mistEnabled {
             activeRuleSuggestion = FlowRuleSuggestor.evaluate(
                 newlyIngestedAssets: added,
                 enabled: autoRuleSuggestionsEnabled
             )
         }
-        return added
     }
 
     public func togglePin(_ asset: WeaveAsset) async {
@@ -859,7 +879,8 @@ public final class DeskStore: CaptureDeskBacking {
     /// Rebinds a missing external file reference cleanly after user relocation.
     @discardableResult
     public func relocateMissingAsset(_ asset: WeaveAsset, to url: URL) async -> WeaveAsset? {
-        guard case .success(let validatedURL) = PathSafetyGuard.validateIncomingFileURL(url) else {
+        guard !mistEnabled, asset.scopes.contains(.deskResident), asset.payloadLocation.isExternalUserFile,
+              case .success(let validatedURL) = PathSafetyGuard.validateIncomingFileURL(url) else {
             return nil
         }
         let standardized = validatedURL.standardizedFileURL
@@ -871,13 +892,19 @@ public final class DeskStore: CaptureDeskBacking {
         let exists = FileManager.default.fileExists(atPath: standardized.path)
         // Invalidate any in-flight `reload()` availability pass BEFORE mutating the external reference.
         reloadGeneration &+= 1
+        let targetRepo = repository
+        let writeToken = beginRepositoryWrite(on: targetRepo)
+        defer { endRepositoryWrite(writeToken) }
         do {
-            let updated = try await repository.updateExternalReference(
+            let updated = try await targetRepo.updateExternalReference(
                 id: asset.id,
                 bookmarkData: bookmark,
                 lastKnownPath: standardized.path,
-                availability: exists ? .available : .missingExternalFile
+                availability: exists ? .available : .missingExternalFile,
+                replacing: asset.payloadLocation,
+                in: .deskResident
             )
+            guard targetRepo === repository else { return nil }
             await reload()
             return updated
         } catch {
@@ -1016,14 +1043,14 @@ public final class DeskStore: CaptureDeskBacking {
     /// Submits an async cancellable batch export job to `TaskEngine` (`TASK-01`, `DESK-02`).
     @discardableResult
     public func exportSelected(to destinationDirectory: URL) async -> UUID? {
-        let selectedAssets = items.filter { selection.selectedIDs.contains($0.id) }
+        let selectedAssets = transferSelection()
         guard !selectedAssets.isEmpty else { return nil }
         return await exportAssets(selectedAssets, to: destinationDirectory)
     }
 
     @discardableResult
     public func exportAssets(_ assets: [WeaveAsset], to destinationDirectory: URL) async -> UUID? {
-        guard !assets.isEmpty else { return nil }
+        guard !assets.isEmpty, !mistEnabled else { return nil }
         let repository = self.repository
         let inputIDs = assets.map(\.id)
         let submission = TaskSubmission(
@@ -1085,25 +1112,29 @@ public final class DeskStore: CaptureDeskBacking {
             }
 
         case .externalReference(let bookmarkData, let lastKnownPath):
-            guard let sourceURL = DeskDragProviderFactory.resolveExternalURL(
-                bookmarkData: bookmarkData,
-                lastKnownPath: lastKnownPath
-            ), fm.fileExists(atPath: sourceURL.path) else {
-                throw NSError(
-                    domain: "WeavePivot.DeskExport",
-                    code: 404,
-                    userInfo: [NSLocalizedDescriptionKey: "Missing source file: \(lastKnownPath)"]
-                )
+            let urls: [URL]
+            if asset.isMultiFileBundle {
+                urls = try asset.allExternalFilePaths.map { path in
+                    guard path.hasPrefix("/") else { throw CocoaError(.fileNoSuchFile) }
+                    return URL(fileURLWithPath: path)
+                }
+            } else if let resolved = DeskDragProviderFactory.resolveExternalURL(bookmarkData: bookmarkData, lastKnownPath: lastKnownPath) {
+                urls = [resolved]
+            } else {
+                throw CocoaError(.fileNoSuchFile)
             }
-            let base = sourceURL.deletingPathExtension().lastPathComponent
-            let ext = sourceURL.pathExtension
-            try NonOverwritingExport.publish(
-                in: directory,
-                stem: base.isEmpty ? "item" : base,
-                fileExtension: ext,
-                suffixSeparator: " "
-            ) { stagedURL in
-                try fm.copyItem(at: sourceURL, to: stagedURL)
+            guard urls.allSatisfy({ fm.fileExists(atPath: $0.path) }) else { throw CocoaError(.fileNoSuchFile) }
+            for sourceURL in urls {
+                try Task.checkCancellation()
+                let base = sourceURL.deletingPathExtension().lastPathComponent
+                try NonOverwritingExport.publish(
+                    in: directory,
+                    stem: base.isEmpty ? "item" : base,
+                    fileExtension: sourceURL.pathExtension,
+                    suffixSeparator: " "
+                ) { stagedURL in
+                    try fm.copyItem(at: sourceURL, to: stagedURL)
+                }
             }
         }
     }

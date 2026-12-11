@@ -75,10 +75,16 @@ public struct WorkflowRunRecord: Codable, Sendable, Equatable, Identifiable {
     public var state: TaskState
     public var stepRecords: [WorkflowStepRunRecord]
     public let inputAssetIDs: [UUID]
-    var inputAssetScopes: [UUID: RetentionScope]?
+    public internal(set) var inputAssetScopes: [UUID: RetentionScope]?
+    /// Explicit originals that did not match the workflow's input type. Older histories omit this field.
+    public internal(set) var skippedInputCount: Int?
     public var outputAssetIDs: [UUID]
     public var failedStepIndex: Int?
     public var errorSummary: String?
+
+    public var skippedItemCount: Int {
+        stepRecords.reduce(skippedInputCount ?? 0) { $0 + $1.skippedItemCount }
+    }
 
     public init(
         id: UUID = UUID(),
@@ -433,6 +439,7 @@ struct WorkflowCheckpoint: Sendable {
     let committedAssets: [WeaveAsset]
     let inputAssetIDs: [UUID]
     let inputAssetScopes: [UUID: RetentionScope]
+    let skippedInputCount: Int
     let tempManager: FlowTempArtifactManager?
 }
 

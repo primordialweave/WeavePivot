@@ -29,7 +29,25 @@ extension SQLiteAssetRepository {
         return loose + pinned
     }
 
-    func query(_ filter: AssetQuery, excludingPinned: Bool) async throws -> [WeaveAsset] {
+    /// Pages use the last row's stable sort keys, so inserting a newer item cannot shift the next page.
+    public func queryPage(
+        _ filter: AssetQuery,
+        after cursor: WeaveAsset? = nil,
+        reversed: Bool = false,
+        externalReferencesOnly: Bool = false,
+        sourceAvailability: SourceAvailability? = nil,
+        includingSubstrings: Bool = false
+    ) async throws -> [WeaveAsset] {
+        try await query(filter, excludingPinned: false, after: cursor, reversed: reversed,
+                        externalReferencesOnly: externalReferencesOnly, sourceAvailability: sourceAvailability,
+                        includingSubstrings: includingSubstrings)
+    }
+
+    func query(
+        _ filter: AssetQuery, excludingPinned: Bool, after cursor: WeaveAsset? = nil,
+        reversed: Bool = false, externalReferencesOnly: Bool = false,
+        sourceAvailability: SourceAvailability? = nil, includingSubstrings: Bool = false
+    ) async throws -> [WeaveAsset] {
         let db = try await openHandle()
         var clauses: [String] = []
         enum BindValue {
@@ -39,6 +57,23 @@ extension SQLiteAssetRepository {
         }
         var bindings: [BindValue] = []
 
+        if externalReferencesOnly { clauses.append("a.storage_kind = 'external'") }
+        if let sourceAvailability {
+            clauses.append("a.source_availability = ?")
+            bindings.append(.text(sourceAvailability.rawValue))
+        }
+        if let cursor {
+            // The UUID tiebreaker has the opposite direction to pin and time.
+            let next = reversed ? ">" : "<"
+            let nextID = reversed ? "<" : ">"
+            clauses.append("""
+                (a.is_pinned \(next) ? OR (a.is_pinned = ? AND
+                 (a.updated_at \(next) ? OR (a.updated_at = ? AND a.id \(nextID) ?))))
+                """)
+            let pinned: BindValue = .int(cursor.isPinned ? 1 : 0)
+            let time: BindValue = .double(cursor.updatedAt.timeIntervalSince1970)
+            bindings += [pinned, pinned, time, time, .text(cursor.id.uuidString)]
+        }
         if let scope = filter.scope {
             let bit = Self.scopeBit(for: scope)
             clauses.append("(a.scopes_mask & ?) != 0")
@@ -81,7 +116,7 @@ extension SQLiteAssetRepository {
         let trimmedQuery = filter.searchText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !trimmedQuery.isEmpty {
             let escapedLike = "%" + Self.escapeLike(trimmedQuery) + "%"
-            if Self.isPureASCIITokenQuery(trimmedQuery),
+            if !includingSubstrings, Self.isPureASCIITokenQuery(trimmedQuery),
                let ftsQuery = Self.buildFTSMatchExpression(for: trimmedQuery) {
                 clauses.append("a.id IN (SELECT asset_id FROM assets_fts WHERE assets_fts MATCH ?)")
                 bindings.append(.text(ftsQuery))
@@ -115,6 +150,7 @@ extension SQLiteAssetRepository {
 
         let whereClause = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
         let limitClause = filter.limit.map { _ in "LIMIT ?" } ?? ""
+        let order = reversed ? "a.is_pinned ASC, a.updated_at ASC, a.id DESC" : "a.is_pinned DESC, a.updated_at DESC, a.id ASC"
         let sql = """
             SELECT a.id, a.kind, a.scopes_mask, a.storage_kind, a.inline_text, a.blob_id, a.blob_ext,
                    a.bookmark_data, a.last_known_path, a.content_fingerprint, a.source_bundle_id,
@@ -122,7 +158,7 @@ extension SQLiteAssetRepository {
                    a.custom_alias, a.tags_json, a.bundled_file_paths_json, a.qr_payloads_json, a.board_ids_json
             FROM assets a
             \(whereClause)
-            ORDER BY a.is_pinned DESC, a.updated_at DESC, a.id
+            ORDER BY \(order)
             \(limitClause);
             """
 
@@ -381,12 +417,17 @@ extension SQLiteAssetRepository {
     }
 
     func fetchStoredTitle(id: UUID, on db: OpaquePointer) throws -> String? {
-        let stmt = try prepare("SELECT title FROM assets WHERE id = ? LIMIT 1;", on: db)
+        try fetchIndexedFields(id: id, includingSearch: false, on: db)?.title
+    }
+
+    func fetchIndexedFields(id: UUID, includingSearch: Bool = true, on db: OpaquePointer) throws -> (title: String, search: String)? {
+        let columns = includingSearch ? "title, search_text" : "title, NULL"
+        let stmt = try prepare("SELECT \(columns) FROM assets WHERE id = ? LIMIT 1;", on: db)
         defer { sqlite3_finalize(stmt) }
         bindText(id.uuidString, at: 1, in: stmt)
         let rc = sqlite3_step(stmt)
         if rc == SQLITE_ROW {
-            return Self.columnText(at: 0, in: stmt)
+            return (Self.columnText(at: 0, in: stmt) ?? "", Self.columnText(at: 1, in: stmt) ?? "")
         } else if rc == SQLITE_DONE {
             return nil
         } else {

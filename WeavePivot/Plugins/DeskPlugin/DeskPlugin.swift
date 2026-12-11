@@ -242,45 +242,36 @@ public final class DeskPlugin: @unchecked Sendable,
 
     // MARK: - Federated Workspace Search
 
-    public func searchWorkspace(query: String, mistEnabled: Bool) async -> [PluginSearchResult] {
+    @MainActor public func searchWorkspace(query: String, mistEnabled: Bool) async -> [PluginSearchResult] {
         // Strict Mist Shield compliance (`ADR-009`): never surface resident user assets when masked.
         guard !mistEnabled else { return [] }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
         let needle = trimmed.lowercased()
-        let items = await MainActor.run { store.items }
-        var hits: [PluginSearchResult] = []
-        for asset in items {
-            let title = asset.defaultDisplayTitle
-            let text = asset.readableText ?? ""
-            let tags = asset.tags.joined(separator: " ")
-            let haystack = "\(title) \(text) \(tags)".lowercased()
-            guard haystack.contains(needle) else { continue }
+        let items = await store.searchLibrary(trimmed, limit: 8)
+        guard !store.mistEnabled else { return [] }
+        return items.map { asset in
+            let title = asset.preferredDisplayTitle
             let score = title.lowercased().contains(needle) ? 0.92 : 0.76
-            hits.append(
-                PluginSearchResult(
-                    id: "desk.asset.\(asset.id.uuidString)",
-                    pluginID: Self.pluginID,
-                    title: title,
-                    subtitle: asset.tags.isEmpty ? nil : asset.tags.prefix(3).joined(separator: " · "),
-                    iconName: JadeIconName.forAsset(asset).rawValue,
-                    categoryLabel: hostActions.localize("island.action.desk"),
-                    score: score
-                )
+            return PluginSearchResult(
+                id: "desk.asset.\(asset.id.uuidString)",
+                pluginID: Self.pluginID,
+                title: title,
+                subtitle: asset.tags.isEmpty ? nil : asset.tags.prefix(3).joined(separator: " · "),
+                iconName: JadeIconName.forAsset(asset).rawValue,
+                categoryLabel: hostActions.localize("island.action.desk"),
+                score: score
             )
-            if hits.count >= 8 { break }
         }
-        return hits
     }
 
-    public func openSearchResult(_ result: PluginSearchResult) async {
-        let assetID = UUID(uuidString: String(result.id.dropFirst("desk.asset.".count)))
-        await hostActions.openDeskHub(assetID)
-        if let assetID {
-            await MainActor.run {
-                store.selection.selectSingle(assetID)
-            }
-        }
+    @MainActor public func openSearchResult(_ result: PluginSearchResult) async {
+        guard result.id.hasPrefix("desk.asset."),
+              let assetID = UUID(uuidString: String(result.id.dropFirst("desk.asset.".count))),
+              !store.mistEnabled else { return }
+        await store.revealAssets(ids: [assetID])
+        guard store.items.contains(where: { $0.id == assetID }), !store.mistEnabled else { return }
+        hostActions.openDeskHub(assetID)
     }
 
     // MARK: - Live Settings Observer
@@ -321,11 +312,11 @@ public final class DeskPlugin: @unchecked Sendable,
         switch request.action {
         case "open":
             let assetID = request.parameters["asset"].flatMap(UUID.init(uuidString:))
-            await hostActions.openDeskHub(assetID)
-            if let assetID {
-                await MainActor.run {
-                    store.selection.selectSingle(assetID)
-                }
+            if let assetID, !(await store.mistEnabled) {
+                await store.revealAssets(ids: [assetID])
+            }
+            await MainActor.run {
+                hostActions.openDeskHub(store.mistEnabled ? nil : assetID)
             }
             return PluginDeepLinkResponse(succeeded: true, message: nil)
         case "paste":
@@ -340,10 +331,9 @@ public final class DeskPlugin: @unchecked Sendable,
 
     public func diagnosticMetrics() async -> [String: String] {
         await MainActor.run {
-            let pinnedCount = store.items.filter(\.isPinned).count
             return [
-                "deskItemCount": "\(store.items.count)",
-                "pinnedCount": "\(pinnedCount)",
+                "deskItemCount": "\(store.totalDeskCount)",
+                "pinnedCount": "\(store.pinnedDeskCount)",
                 "selectedCount": "\(store.selection.selectedIDs.count)",
                 "activeTaskCount": "\(store.tasks.count)",
                 "viewMode": store.viewMode.rawValue,

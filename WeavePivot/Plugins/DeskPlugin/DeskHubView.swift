@@ -14,9 +14,9 @@ public struct DeskHubView: View {
 
     @Bindable var store: DeskStore
     let localize: (String) -> String
-    let onSendToFlow: (@MainActor (Set<UUID>) -> Void)?
+    let onSendToFlow: (@MainActor ([UUID]) -> Void)?
     let matchingFlowsForAssets: (@MainActor ([WeaveAsset]) -> [FlowQuickRunDescriptor])?
-    let onRunFlowForAssets: (@MainActor (UUID, Set<UUID>) -> Void)?
+    let onRunFlowForAssets: (@MainActor (UUID, [UUID]) -> Void)?
     let onRunRuleSuggestion: (@MainActor (FlowRuleSuggestion) -> Void)?
     let onDisableRuleSuggestions: (@MainActor () -> Void)?
     let onStartCapture: (@MainActor () -> Void)?
@@ -33,8 +33,10 @@ public struct DeskHubView: View {
     @State var copiedAssetID: UUID?
     @State var isStagePeeking = false
     @State var focusedBundleFilePath: String?
+    @State var editingMetadataAsset: WeaveAsset?
     @State var showingBatchMenu = false
     @State var showingBatchFlowMenu = false
+    @State var showingWorksets = false
     @State var searchDebouncer = JadeSearchDebouncer()
     @FocusState var isListFocused: Bool
 
@@ -44,6 +46,8 @@ public struct DeskHubView: View {
         onSendToFlow: (@MainActor (Set<UUID>) -> Void)? = nil,
         matchingFlowsForAssets: (@MainActor ([WeaveAsset]) -> [FlowQuickRunDescriptor])? = nil,
         onRunFlowForAssets: (@MainActor (UUID, Set<UUID>) -> Void)? = nil,
+        onSendOrderedAssetsToFlow: (@MainActor ([UUID]) -> Void)? = nil,
+        onRunFlowForOrderedAssets: (@MainActor (UUID, [UUID]) -> Void)? = nil,
         onRunRuleSuggestion: (@MainActor (FlowRuleSuggestion) -> Void)? = nil,
         onDisableRuleSuggestions: (@MainActor () -> Void)? = nil,
         onStartCapture: (@MainActor () -> Void)? = nil,
@@ -55,9 +59,21 @@ public struct DeskHubView: View {
     ) {
         self.store = store
         self.localize = localize
-        self.onSendToFlow = onSendToFlow
+        if let onSendOrderedAssetsToFlow {
+            self.onSendToFlow = onSendOrderedAssetsToFlow
+        } else if let onSendToFlow {
+            self.onSendToFlow = { ids in onSendToFlow(Set(ids)) }
+        } else {
+            self.onSendToFlow = nil
+        }
         self.matchingFlowsForAssets = matchingFlowsForAssets
-        self.onRunFlowForAssets = onRunFlowForAssets
+        if let onRunFlowForOrderedAssets {
+            self.onRunFlowForAssets = onRunFlowForOrderedAssets
+        } else if let onRunFlowForAssets {
+            self.onRunFlowForAssets = { workflow, ids in onRunFlowForAssets(workflow, Set(ids)) }
+        } else {
+            self.onRunFlowForAssets = nil
+        }
         self.onRunRuleSuggestion = onRunRuleSuggestion
         self.onDisableRuleSuggestions = onDisableRuleSuggestions
         self.onStartCapture = onStartCapture
@@ -69,7 +85,7 @@ public struct DeskHubView: View {
     }
 
     var displayedItems: [WeaveAsset] {
-        store.isSortReversed ? Array(store.items.reversed()) : store.items
+        store.items
     }
 
     var inspectedAsset: WeaveAsset? {
@@ -98,7 +114,9 @@ public struct DeskHubView: View {
     }
 
     var activeFilterTitle: String {
-        filterOptions.first(where: { $0.kind == store.selectedKind })?.title
+        if store.showsMissingReferences { return localize("desk.discovery.missing") }
+        if store.revealedAssetIDs != nil { return localize("desk.discovery.revealed") }
+        return filterOptions.first(where: { $0.kind == store.selectedKind })?.title
             ?? localize("clipboard.filter.all")
     }
 
@@ -143,14 +161,25 @@ public struct DeskHubView: View {
         }
         .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: store.selection.selectedIDs.count)
         .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: store.activeRuleSuggestion?.id)
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+        .onDrop(of: DeskTransferInput.acceptedTypes, isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
+        }
+        .overlay {
+            DeskTransferFileDropTarget(enabled: !store.mistEnabled, isTargeted: $isDropTargeted, receive: handleFileDrop)
         }
         .overlay {
             dropTargetOverlay
         }
         .jadeModal(isPresented: removalSheetPresented) {
             removalConfirmationSheet
+        }
+        .jadeModal(item: $editingMetadataAsset) { asset in
+            if !store.mistEnabled {
+                DeskMetadataEditor(asset: asset, store: store, localize: localize) { editingMetadataAsset = nil }
+            }
+        }
+        .onChange(of: store.mistEnabled) { _, enabled in
+            if enabled { editingMetadataAsset = nil }
         }
         .jadeModal(item: $quickPreviewAsset) { asset in
             quickPreviewSheet(for: asset)
@@ -194,7 +223,7 @@ public struct DeskHubView: View {
         }
         .onKeyPress(characters: CharacterSet(charactersIn: "aA")) { press in
             guard press.modifiers.contains(.command), !displayedItems.isEmpty else { return .ignored }
-            store.selection.selectAll(displayedItems.map(\.id))
+            Task { await store.selectAllMatching() }
             return .handled
         }
         .task {
@@ -202,6 +231,18 @@ public struct DeskHubView: View {
                 await store.reload()
             }
         }
+        .jadeModal(isPresented: $showingWorksets) {
+            DeskWorksetsDialog(
+                store: store,
+                selection: displayedItems.filter { store.selection.selectedIDs.contains($0.id) }.map(\.id),
+                localize: localize,
+                close: { showingWorksets = false }
+            )
+        }
+        .onChange(of: store.mistEnabled) { _, enabled in
+            if enabled { showingWorksets = false }
+        }
+        .deskRunResults(store: store, localize: localize)
     }
 
     // MARK: - Left Card: Showcase (Unified Desk Canvas)
@@ -237,12 +278,9 @@ public struct DeskHubView: View {
                 label: localize("clipboard.filter.all"),
                 value: Binding(
                     get: { activeFilterTitle },
-                    set: { selectedTitle in
-                        let nextKind = filterOptions.first(where: { $0.title == selectedTitle })?.kind
-                        Task { await store.setFilter(kind: nextKind) }
-                    }
+                    set: selectDiscoveryFilter
                 ),
-                options: filterOptions.map(\.title),
+                options: discoveryFilterTitles,
                 height: 38,
                 radius: 19,
                 fontSize: 15,
@@ -256,6 +294,11 @@ public struct DeskHubView: View {
                 JadeIconButton(icon: .clipboard, title: localize("desk.action.pasteToDesk"), size: 35, standAlone: false) {
                     pasteIntoDesk()
                 }
+                JadeIconButton(icon: .workBag, title: localize("desk.worksets.title"), size: 35, standAlone: false) {
+                    showingWorksets = true
+                }
+                .disabled(store.mistEnabled)
+                .accessibilityIdentifier("desk.worksets.open")
                 if let onStartCapture {
                     JadeIconButton(icon: .capture, title: localize("shortcut.action.captureRegion"), size: 35, standAlone: false) {
                         onStartCapture()
@@ -264,6 +307,13 @@ public struct DeskHubView: View {
             }
 
             Spacer(minLength: 0)
+
+            if store.showsMissingReferences {
+                JadeIconButton(icon: .refresh, title: localize("desk.discovery.recheck"), size: 35) {
+                    Task { await store.showMissingReferences() }
+                }
+                .disabled(store.isCheckingReferences)
+            }
 
             JadeIconGroup {
                 JadeIconButton(
@@ -300,6 +350,7 @@ public struct DeskHubView: View {
                     store.isSortReversed.toggle()
                 }
             }
+            .disabled(store.revealedAssetIDs != nil)
         }
     }
 
@@ -310,15 +361,16 @@ public struct DeskHubView: View {
                     ForEach(displayedItems) { asset in
                         deskShowcaseRow(asset)
                             .id(asset.id)
-                            .onAppear { store.ensureThumbnail(for: asset) }
-                            .onDrag { store.dragItemProvider(for: asset) }
+                            .onAppear { displayDiscoveryItem(asset) }
+                            .modifier(DeskTransferDragSource(asset: asset, store: store))
                     }
+                    discoveryPageFooter
                 }
                 .padding(2)
             }
             .scrollIndicators(.hidden)
             .accessibilityLabel(localize("island.action.desk"))
-            .onChange(of: store.selection.anchorID) { _, id in
+            .onChange(of: store.selection.anchorID, initial: true) { _, id in
                 if let id { proxy.scrollTo(id) }
             }
         }
@@ -409,15 +461,16 @@ public struct DeskHubView: View {
                     ForEach(displayedItems) { asset in
                         deskGridTile(asset)
                             .id(asset.id)
-                            .onAppear { store.ensureThumbnail(for: asset) }
-                            .onDrag { store.dragItemProvider(for: asset) }
+                            .onAppear { displayDiscoveryItem(asset) }
+                            .modifier(DeskTransferDragSource(asset: asset, store: store))
                     }
                 }
                 .padding(2)
+                discoveryPageFooter
             }
             .scrollIndicators(.hidden)
             .accessibilityLabel(localize("island.action.desk"))
-            .onChange(of: store.selection.anchorID) { _, id in
+            .onChange(of: store.selection.anchorID, initial: true) { _, id in
                 if let id { proxy.scrollTo(id) }
             }
         }

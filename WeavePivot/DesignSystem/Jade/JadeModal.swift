@@ -51,6 +51,7 @@ private struct JadeModalModifier<Item: Identifiable, Dialog: View>: ViewModifier
     @Environment(\.jadeForceOpaqueFallback) private var opaque
     @Environment(\.jadeWarmTabActivity) private var activity
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityEnabled) private var accessibilityEnabled
     @Environment(\.locale) private var locale
 
     let item: Binding<Item?>
@@ -83,6 +84,7 @@ private struct JadeModalModifier<Item: Identifiable, Dialog: View>: ViewModifier
                         .environment(\.jadeSurfacePalette, palette)
                         .environment(\.jadeForceOpaqueFallback, opaque)
                         .environment(\.colorScheme, colorScheme)
+                        .environment(\.accessibilityEnabled, accessibilityEnabled)
                         .environment(\.locale, locale)
                 )
             },

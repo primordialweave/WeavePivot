@@ -152,6 +152,15 @@ extension FlowHubView {
 
     @ViewBuilder
     var outputsAndHistoryBody: some View {
+        if orchestrator.isMistShieldActive() {
+            Text(MistShieldMask.fixedPlaceholder)
+        } else {
+            visibleOutputsAndHistory
+        }
+    }
+
+    @ViewBuilder
+    private var visibleOutputsAndHistory: some View {
         if !orchestrator.lastRunOutputs.isEmpty {
             JadeSectionHeader(localize("flow.outputs.latestTitle"), showsRule: true)
             VStack(spacing: 8) {
@@ -169,8 +178,8 @@ extension FlowHubView {
                 .foregroundStyle(JadePalette.muted)
                 .frame(maxWidth: .infinity, minHeight: 72)
         } else {
-            VStack(spacing: 8) {
-                ForEach(Array(orchestrator.runHistory.prefix(10))) { record in
+            LazyVStack(spacing: 8) {
+                ForEach(orchestrator.runHistory) { record in
                     historyRow(record)
                 }
             }
@@ -883,6 +892,12 @@ extension FlowHubView {
                     JadePill(localize("flow.studio.action.retry"), icon: .refresh, emphasis: .soft, height: 26, horizontalPadding: 10) {
                         Task { @MainActor in _ = await orchestrator.retryRun(runID: record.id) }
                     }
+                }
+            }
+            if let onOpenDeskRun {
+                JadePill(localize("desk.run.open"), icon: .runHistory, emphasis: .soft, height: 26, horizontalPadding: 10) {
+                    guard !orchestrator.isMistShieldActive() else { return }
+                    onOpenDeskRun(record.id)
                 }
             }
         }

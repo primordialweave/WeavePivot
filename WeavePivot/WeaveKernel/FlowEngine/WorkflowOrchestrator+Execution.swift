@@ -29,19 +29,13 @@ extension WorkflowOrchestrator {
         allowClipboardFallback: Bool = false
     ) async -> [WeaveAsset] {
         let requested: Set<UUID>? = explicitAssetIDs.map(Set.init) ?? (stagedAssetIDs.isEmpty ? nil : stagedAssetIDs)
-        let scopes: [UUID: RetentionScope]
-        if let explicitAssetIDs, let explicitScope {
-            scopes = Dictionary(uniqueKeysWithValues: explicitAssetIDs.map { ($0, explicitScope) })
-        } else if explicitAssetIDs == nil {
-            scopes = FlowPresetRunner.scopes(for: stagedAssetIDs, from: stagedScope)
-        } else {
-            scopes = [:]
-        }
+        let scopes = FlowPresetRunner.scopes(for: requested ?? [], from: explicitAssetIDs == nil ? stagedScope : explicitScope)
         let effectiveFiles = fileURLs ?? (explicitAssetIDs == nil && inlineText == nil ? stagedFileURLs : [])
         let effectiveText = inlineText ?? (explicitAssetIDs == nil && fileURLs == nil ? stagedInlineText : nil)
         let result = await runWorkflowInternal(
             id: id,
             requested: requested,
+            orderedIDs: explicitAssetIDs ?? stagedAssetOrder,
             scopes: scopes,
             fileURLs: effectiveFiles,
             inlineText: effectiveText,
@@ -50,17 +44,20 @@ extension WorkflowOrchestrator {
         return result.committedAssets
     }
 
-    /// Runs a workflow with call-local files/text, without reading or mutating Flow Studio's staged inputs.
+    /// Runs with call-local inputs, preserving the source repository of each selected asset.
     public func runWorkflowRequest(
         id: UUID,
+        assetScopes: [UUID: RetentionScope] = [:],
+        orderedAssetIDs: [UUID]? = nil,
         fileURLs: [URL] = [],
         inlineText: String? = nil,
         allowClipboardFallback: Bool = false
     ) async -> WorkflowRunRequestResult {
         await runWorkflowInternal(
             id: id,
-            requested: nil,
-            scopes: [:],
+            requested: assetScopes.isEmpty ? nil : Set(assetScopes.keys),
+            orderedIDs: orderedAssetIDs,
+            scopes: assetScopes,
             fileURLs: fileURLs,
             inlineText: inlineText,
             allowClipboardFallback: allowClipboardFallback
@@ -79,14 +76,11 @@ extension WorkflowOrchestrator {
         customTaskKind: String? = nil
     ) async -> [WeaveAsset] {
         let requested = explicitAssetIDs.map(Set.init)
-        let scopes: [UUID: RetentionScope] = if let explicitAssetIDs, let explicitScope {
-            Dictionary(uniqueKeysWithValues: explicitAssetIDs.map { ($0, explicitScope) })
-        } else {
-            [:]
-        }
+        let scopes = FlowPresetRunner.scopes(for: requested ?? [], from: explicitScope)
         let result = await executeResolvedWorkflow(
             workflow,
             requested: requested,
+            orderedIDs: explicitAssetIDs,
             scopes: scopes,
             fileURLs: fileURLs,
             inlineText: inlineText,
@@ -99,6 +93,7 @@ extension WorkflowOrchestrator {
     private func runWorkflowInternal(
         id: UUID,
         requested: Set<UUID>?,
+        orderedIDs: [UUID]? = nil,
         scopes: [UUID: RetentionScope],
         fileURLs: [URL],
         inlineText: String?,
@@ -110,6 +105,7 @@ extension WorkflowOrchestrator {
         return await executeResolvedWorkflow(
             workflow,
             requested: requested,
+            orderedIDs: orderedIDs,
             scopes: scopes,
             fileURLs: fileURLs,
             inlineText: inlineText,
@@ -121,6 +117,7 @@ extension WorkflowOrchestrator {
     private func executeResolvedWorkflow(
         _ workflow: SerialWorkflowDefinition,
         requested: Set<UUID>?,
+        orderedIDs: [UUID]?,
         scopes: [UUID: RetentionScope],
         fileURLs: [URL],
         inlineText: String?,
@@ -147,6 +144,11 @@ extension WorkflowOrchestrator {
         }
 
         let enabledSteps = workflow.steps.filter(\.isEnabled)
+        let requestedOrder = orderedIDs.map { order in
+            var remaining = requested ?? []
+            let ordered = order.filter { remaining.remove($0) != nil }
+            return ordered + remaining.sorted { $0.uuidString < $1.uuidString }
+        }
         let firstAcceptedKinds = workflow.acceptedInputKinds(pluginSteps: availablePluginSteps)
         let singleRequiredKind: AssetKind? = firstAcceptedKinds.count == 1 ? firstAcceptedKinds.first : nil
 
@@ -160,6 +162,20 @@ extension WorkflowOrchestrator {
         var loadedItems: [WorkflowPipelineItem] = []
         var inputIDs: [UUID] = []
         var inputScopes: [UUID: RetentionScope] = [:]
+        var skippedInputCount = 0
+        func cancelledWhileLoading() -> WorkflowRunRequestResult {
+            tempManager.cleanup()
+            let record = recordLoadFailure(
+                runID: runID,
+                workflow: workflow,
+                inputAssetIDs: inputIDs.isEmpty ? (requestedOrder ?? requested.map(Array.init) ?? []) : inputIDs,
+                inputAssetScopes: inputScopes.isEmpty ? scopes : inputScopes,
+                skippedInputCount: skippedInputCount,
+                error: CancellationError(),
+                state: .cancelled
+            )
+            return WorkflowRunRequestResult(status: .cancelled, record: record)
+        }
 
         do {
             var zipBudget = containsZipStep ? ZipInputBudget() : nil
@@ -181,8 +197,7 @@ extension WorkflowOrchestrator {
             // 2. Direct dropped/picked external files (read-only, non-destructive!)
             for url in fileURLs {
                 if cancelRequestedDuringLoad {
-                    tempManager.cleanup()
-                    return WorkflowRunRequestResult(status: .cancelled)
+                    return cancelledWhileLoading()
                 }
                 guard case .success(let safeURL) = PathSafetyGuard.validateIncomingFileURL(url) else {
                     continue
@@ -222,20 +237,25 @@ extension WorkflowOrchestrator {
             // 3. Explicit asset IDs OR configured InputSourceMode (NEVER silent 500-item full Desk sweep!)
             let resolvedInputs: [AssetPayloadReader.Input]
             if let requested {
-                resolvedInputs = await WeaveBoundaryDiagnostics.runAsync(
+                let selectedInputs = await WeaveBoundaryDiagnostics.runAsync(
                     domain: .workflow,
                     operation: "execution.resolveRequestedAssets",
                     {
                         try await AssetPayloadReader.workflowInputs(
                             selection: requested,
-                            kind: singleRequiredKind,
+                            kind: nil,
                             limit: 500,
                             desk: repository,
                             clipboard: clipboardInputRepository?(),
-                            scopes: scopes
+                            scopes: scopes,
+                            orderedIDs: requestedOrder
                         )
                     }
                 ) ?? []
+                inputIDs = selectedInputs.map(\.asset.id)
+                inputScopes = Dictionary(uniqueKeysWithValues: selectedInputs.map { ($0.asset.id, $0.scope) })
+                resolvedInputs = selectedInputs.filter { singleRequiredKind == nil || $0.asset.kind == singleRequiredKind }
+                skippedInputCount = selectedInputs.count - resolvedInputs.count
             } else if loadedItems.isEmpty {
                 switch workflow.inputSourceMode {
                 case .explicitOrSelected:
@@ -273,29 +293,33 @@ extension WorkflowOrchestrator {
                 resolvedInputs = []
             }
 
+            if cancelRequestedDuringLoad { return cancelledWhileLoading() }
             if resolvedInputs.isEmpty && loadedItems.isEmpty {
                 let err: WorkflowExecutionError = (requested == nil && fileURLs.isEmpty && inlineText == nil && workflow.inputSourceMode == .explicitOrSelected)
                     ? .noInputProvided
                     : .noMatchingInputAssets
                 tempManager.cleanup()
-                let record = recordImmediateFailure(
+                let record = recordLoadFailure(
+                    runID: runID,
                     workflow: workflow,
-                    inputAssetIDs: requested.map(Array.init) ?? [],
-                    inputAssetScopes: scopes,
+                    inputAssetIDs: inputIDs.isEmpty ? (requestedOrder ?? requested.map(Array.init) ?? []) : inputIDs,
+                    inputAssetScopes: inputScopes.isEmpty ? scopes : inputScopes,
+                    skippedInputCount: skippedInputCount,
                     error: err,
                     customTaskKind: customTaskKind
                 )
                 return WorkflowRunRequestResult(status: .finished, record: record)
             }
 
-            inputIDs = resolvedInputs.map(\.asset.id)
-            inputScopes = Dictionary(uniqueKeysWithValues: resolvedInputs.map { ($0.asset.id, $0.scope) })
+            if requested == nil {
+                inputIDs = resolvedInputs.map(\.asset.id)
+                inputScopes = Dictionary(uniqueKeysWithValues: resolvedInputs.map { ($0.asset.id, $0.scope) })
+            }
             try zipBudget?.checkEntryCount(loadedItems.count + resolvedInputs.count)
 
             for input in resolvedInputs {
                 if cancelRequestedDuringLoad {
-                    tempManager.cleanup()
-                    return WorkflowRunRequestResult(status: .cancelled)
+                    return cancelledWhileLoading()
                 }
                 do {
                     let item = try await loadPipelineItem(
@@ -305,16 +329,14 @@ extension WorkflowOrchestrator {
                         tempManager: tempManager
                     )
                     if cancelRequestedDuringLoad {
-                        tempManager.cleanup()
-                        return WorkflowRunRequestResult(status: .cancelled)
+                        return cancelledWhileLoading()
                     }
                     try zipBudget?.add(UInt64(item.byteCount))
                     loadedItems.append(item)
                 } catch let error as SafeZipError {
                     throw error
                 } catch is CancellationError {
-                    tempManager.cleanup()
-                    return WorkflowRunRequestResult(status: .cancelled)
+                    return cancelledWhileLoading()
                 } catch {
                     if requested != nil { break }
                 }
@@ -322,10 +344,12 @@ extension WorkflowOrchestrator {
 
             guard !loadedItems.isEmpty, requested == nil || resolvedInputs.count <= loadedItems.count else {
                 tempManager.cleanup()
-                let record = recordImmediateFailure(
+                let record = recordLoadFailure(
+                    runID: runID,
                     workflow: workflow,
                     inputAssetIDs: inputIDs,
                     inputAssetScopes: inputScopes,
+                    skippedInputCount: skippedInputCount,
                     error: WorkflowExecutionError.noMatchingInputAssets,
                     customTaskKind: customTaskKind
                 )
@@ -333,10 +357,12 @@ extension WorkflowOrchestrator {
             }
         } catch {
             tempManager.cleanup()
-            let record = recordImmediateFailure(
+            let record = recordLoadFailure(
+                runID: runID,
                 workflow: workflow,
                 inputAssetIDs: inputIDs,
                 inputAssetScopes: inputScopes,
+                skippedInputCount: skippedInputCount,
                 error: error,
                 customTaskKind: customTaskKind
             )
@@ -357,6 +383,7 @@ extension WorkflowOrchestrator {
             priorCommittedAssets: [],
             inputAssetIDs: inputIDs,
             inputAssetScopes: inputScopes,
+            skippedInputCount: skippedInputCount,
             retrySourceRunID: nil,
             customTaskKind: customTaskKind
         )
@@ -409,6 +436,7 @@ extension WorkflowOrchestrator {
                 priorCommittedAssets: checkpoint.committedAssets,
                 inputAssetIDs: checkpoint.inputAssetIDs,
                 inputAssetScopes: checkpoint.inputAssetScopes,
+                skippedInputCount: checkpoint.skippedInputCount,
                 retrySourceRunID: runID,
                 customTaskKind: nil
             )
@@ -419,6 +447,7 @@ extension WorkflowOrchestrator {
         let result = await runWorkflowInternal(
             id: priorRecord.workflowID,
             requested: Set(priorRecord.inputAssetIDs),
+            orderedIDs: priorRecord.inputAssetIDs,
             scopes: priorRecord.inputAssetScopes ?? [:],
             fileURLs: [],
             inlineText: nil,
@@ -440,6 +469,7 @@ extension WorkflowOrchestrator {
         priorCommittedAssets: [WeaveAsset],
         inputAssetIDs: [UUID],
         inputAssetScopes: [UUID: RetentionScope],
+        skippedInputCount: Int,
         retrySourceRunID: UUID?,
         customTaskKind: String?
     ) async -> WorkflowRunRequestResult {
@@ -457,6 +487,7 @@ extension WorkflowOrchestrator {
             inputAssetIDs: inputAssetIDs
         )
         runRecord.inputAssetScopes = inputAssetScopes.isEmpty ? nil : inputAssetScopes
+        runRecord.skippedInputCount = skippedInputCount == 0 ? nil : skippedInputCount
         let accumulator = RunAccumulator(
             record: runRecord,
             currentItems: initialItems,
@@ -615,6 +646,7 @@ extension WorkflowOrchestrator {
                         committedAssets: accumulator.committedAssets,
                         inputAssetIDs: inputAssetIDs,
                         inputAssetScopes: inputAssetScopes,
+                        skippedInputCount: skippedInputCount,
                         tempManager: tempManager
                     )
                 )
@@ -763,11 +795,14 @@ extension WorkflowOrchestrator {
         }
     }
 
-    private func recordImmediateFailure(
+    private func recordLoadFailure(
+        runID: UUID,
         workflow: SerialWorkflowDefinition,
         inputAssetIDs: [UUID],
         inputAssetScopes: [UUID: RetentionScope],
+        skippedInputCount: Int,
         error: any Error,
+        state: TaskState = .failed,
         customTaskKind: String? = nil
     ) -> WorkflowRunRecord {
         let summary = LogRedactor.redact(error.localizedDescription)
@@ -782,12 +817,13 @@ extension WorkflowOrchestrator {
             }
         }
         var record = WorkflowRunRecord(
+            id: runID,
             workflowID: workflow.id,
             workflowName: workflow.name,
             startedAt: Date(),
             finishedAt: Date(),
             durationSeconds: 0.001,
-            state: .failed,
+            state: state,
             stepRecords: [],
             inputAssetIDs: inputAssetIDs,
             outputAssetIDs: [],
@@ -795,6 +831,7 @@ extension WorkflowOrchestrator {
             errorSummary: summary
         )
         record.inputAssetScopes = inputAssetScopes.isEmpty ? nil : inputAssetScopes
+        record.skippedInputCount = skippedInputCount == 0 ? nil : skippedInputCount
         runHistory.insert(record, at: 0)
         if runHistory.count > WorkflowPersistenceStore.maxHistoryCount {
             runHistory = Array(runHistory.prefix(WorkflowPersistenceStore.maxHistoryCount))

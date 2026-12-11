@@ -575,14 +575,14 @@ private struct ShellWarmTabSlot: View, Equatable {
             DeskHubView(
                 store: controller.deskStore,
                 localize: { key in controller.localizedPluginText(key) },
-                onSendToFlow: controller.isPluginEnabled(FlowPlugin.pluginID)
-                    ? { @MainActor ids in controller.sendSelectionToFlow(ids, from: .deskResident) }
-                    : nil,
                 matchingFlowsForAssets: controller.isPluginEnabled(FlowPlugin.pluginID)
                     ? { @MainActor assets in controller.matchingFlows(for: assets) }
                     : nil,
-                onRunFlowForAssets: controller.isPluginEnabled(FlowPlugin.pluginID)
-                    ? { @MainActor workflowID, ids in controller.runFlowDirectly(workflowID: workflowID, assetIDs: ids, scope: .deskResident) }
+                onSendOrderedAssetsToFlow: controller.isPluginEnabled(FlowPlugin.pluginID)
+                    ? { @MainActor ids in controller.sendOrderedSelectionToFlow(ids, from: .deskResident) }
+                    : nil,
+                onRunFlowForOrderedAssets: controller.isPluginEnabled(FlowPlugin.pluginID)
+                    ? { @MainActor workflowID, ids in controller.runFlowDirectly(workflowID: workflowID, orderedAssetIDs: ids, scope: .deskResident) }
                     : nil,
                 onRunRuleSuggestion: { @MainActor suggestion in
                     controller.acceptFlowRuleSuggestion(suggestion)
@@ -605,6 +605,7 @@ private struct ShellWarmTabSlot: View, Equatable {
                     controller.executePluginContextSuggestion(suggestion)
                 }
             )
+            .environment(\.deskRunResultsPresentation, controller.deskRunResults)
         case .flow:
             FlowHubView(
                 runner: controller.flowRunner,
@@ -636,7 +637,10 @@ private struct ShellWarmTabSlot: View, Equatable {
                 },
                 onShowToast: { message, isError in
                     controller.showFlowToast(message, isError: isError)
-                }
+                },
+                onOpenDeskRun: controller.isPluginEnabled(DeskPlugin.pluginID)
+                    ? { @MainActor in controller.openDeskRunResult($0) }
+                    : nil
             )
         case .clipboard:
             ClipboardHubView(

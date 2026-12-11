@@ -66,6 +66,7 @@ extension SQLiteAssetRepository {
                 search_text,
                 tokenize = 'unicode61'
             );
+            \(deskWorksetSchema)
             """
         var errMsg: UnsafeMutablePointer<CChar>?
         let rc = sqlite3_exec(db, sql, nil, nil, &errMsg)

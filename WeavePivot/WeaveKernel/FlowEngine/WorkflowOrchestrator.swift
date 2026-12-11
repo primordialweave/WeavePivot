@@ -39,6 +39,7 @@ public final class WorkflowOrchestrator {
     public var stagedAssetIDs: Set<UUID> = [] {
         didSet {
             stagedScope = nil
+            stagedAssetOrder = nil
             scheduleStagedPreviewRefresh()
         }
     }
@@ -61,6 +62,7 @@ public final class WorkflowOrchestrator {
     public var defaultStepTimeoutSeconds: Double = 30.0
 
     @ObservationIgnored var stagedScope: RetentionScope?
+    @ObservationIgnored var stagedAssetOrder: [UUID]?
     @ObservationIgnored var stagedPreviewTask: Task<Void, Never>?
     @ObservationIgnored var undoStack: [UUID: [SerialWorkflowDefinition]] = [:]
     @ObservationIgnored var redoStack: [UUID: [SerialWorkflowDefinition]] = [:]
@@ -188,6 +190,16 @@ public final class WorkflowOrchestrator {
         scheduleStagedPreviewRefresh()
     }
 
+    public func stageOrderedAssets(_ ids: [UUID], from scope: RetentionScope) {
+        // Opening a selection from Desk starts a new input batch in Studio.
+        stagedFileURLs = []
+        stagedInlineText = nil
+        stagedAssetIDs = Set(ids)
+        stagedAssetOrder = ids
+        stagedScope = scope
+        scheduleStagedPreviewRefresh()
+    }
+
     public func addStagedFiles(_ urls: [URL]) {
         var added = false
         for url in urls {
@@ -225,7 +237,11 @@ public final class WorkflowOrchestrator {
         if id == "inline-text" {
             stagedInlineText = nil
         } else if id.hasPrefix("asset:"), let uuid = UUID(uuidString: String(id.dropFirst("asset:".count))) {
+            let order = stagedAssetOrder?.filter { $0 != uuid }
+            let scope = stagedScope
             stagedAssetIDs.remove(uuid)
+            stagedAssetOrder = order
+            stagedScope = scope
         } else if id.hasPrefix("file:") {
             let path = String(id.dropFirst("file:".count))
             stagedFileURLs.removeAll { $0.path == path }
@@ -268,6 +284,7 @@ public final class WorkflowOrchestrator {
 
     public func refreshStagedInputPreviewsNow() async {
         let assetIDs = stagedAssetIDs
+        let orderedIDs = stagedAssetOrder
         let scopes = FlowPresetRunner.scopes(for: assetIDs, from: stagedScope)
         let files = stagedFileURLs
         let inlineText = stagedInlineText
@@ -305,7 +322,8 @@ public final class WorkflowOrchestrator {
                             limit: 100,
                             desk: deskRepo,
                             clipboard: clipRepo,
-                            scopes: scopes
+                            scopes: scopes,
+                            orderedIDs: orderedIDs
                         )
                     }
                 ) ?? []

@@ -33,6 +33,7 @@ public struct FlowHubView: View {
     let onOpenShortcutSettings: (@MainActor () -> Void)?
     let shortcutDisplayForWorkflow: (@MainActor (UUID) -> String?)?
     let onShowToast: (@MainActor (String, Bool) -> Void)?
+    let onOpenDeskRun: (@MainActor (UUID) -> Void)?
 
     @State var inspectorTab: Int = 0
     @State var recipesExpanded: Bool = true
@@ -59,7 +60,8 @@ public struct FlowHubView: View {
         onPickDeskAssets: (@MainActor () -> [WeaveAsset])? = nil,
         onOpenShortcutSettings: (@MainActor () -> Void)? = nil,
         shortcutDisplayForWorkflow: (@MainActor (UUID) -> String?)? = nil,
-        onShowToast: (@MainActor (String, Bool) -> Void)? = nil
+        onShowToast: (@MainActor (String, Bool) -> Void)? = nil,
+        onOpenDeskRun: (@MainActor (UUID) -> Void)? = nil
     ) {
         self.runner = runner
         self.orchestrator = orchestrator
@@ -73,6 +75,7 @@ public struct FlowHubView: View {
         self.onOpenShortcutSettings = onOpenShortcutSettings
         self.shortcutDisplayForWorkflow = shortcutDisplayForWorkflow
         self.onShowToast = onShowToast
+        self.onOpenDeskRun = onOpenDeskRun
         _ = initialWorkspaceMode
         _ = onWorkspaceModeChanged
     }

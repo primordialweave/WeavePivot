@@ -104,13 +104,17 @@ extension SQLiteAssetRepository {
         id: UUID,
         bookmarkData: Data,
         lastKnownPath: String,
-        availability: SourceAvailability = .available
+        availability: SourceAvailability = .available,
+        replacing reference: PayloadStorageLocation? = nil,
+        in scope: RetentionScope? = nil
     ) async throws -> WeaveAsset? {
         try await withTrackedWrite {
             let db = try await openHandle()
             try execute("BEGIN IMMEDIATE;", on: db)
             do {
-                guard var existing = try fetchByID(id, on: db) else {
+                guard var existing = try fetchByID(id, on: db),
+                      scope.map(existing.scopes.contains) ?? true,
+                      reference.map({ $0 == existing.payloadLocation }) ?? true else {
                     try execute("COMMIT;", on: db)
                     return nil
                 }
@@ -290,6 +294,16 @@ extension SQLiteAssetRepository {
                     }
                     try upsertFTSEntry(id: collision.id, title: mergedTitle, searchText: mergedSearchText, pinyinSearch: mergedPinyin, on: db)
 
+                    // Editing a shared text into a duplicate merges its identity. Preserve membership
+                    // in every workset, retaining the existing position when both copies were members.
+                    let memberships = try prepare(
+                        "UPDATE OR IGNORE desk_workset_members SET asset_id = ? WHERE asset_id = ?;", on: db
+                    )
+                    defer { sqlite3_finalize(memberships) }
+                    bindText(collision.id.uuidString, at: 1, in: memberships)
+                    bindText(id.uuidString, at: 2, in: memberships)
+                    try stepDone(memberships, on: db)
+
                     if case .managedBlob(let blobID, let ext) = existing.payloadLocation {
                         oldBlobToDelete = (blobID, ext)
                     }
@@ -398,18 +412,31 @@ extension SQLiteAssetRepository {
     public func updateMetadata(
         id: UUID,
         customAlias: String?,
-        tags: [String]
+        tags: [String],
+        in scope: RetentionScope? = nil,
+        ifUnchangedSince snapshot: WeaveAsset? = nil
     ) async throws -> WeaveAsset? {
         try await withTrackedWrite {
             let db = try await openHandle()
             try execute("BEGIN IMMEDIATE;", on: db)
             do {
-                guard var existing = try fetchByID(id, on: db) else {
+                guard var existing = try fetchByID(id, on: db),
+                      scope.map(existing.scopes.contains) ?? true else {
                     try execute("ROLLBACK;", on: db)
                     return nil
                 }
-                let storedTitle = try fetchStoredTitle(id: id, on: db)
-                let preservedTitle = Self.preservedDescriptiveTitle(storedTitle: storedTitle, asset: existing)
+                if let snapshot, snapshot.customAlias != existing.customAlias || snapshot.tags != existing.tags {
+                    try execute("ROLLBACK;", on: db)
+                    return nil
+                }
+                let indexed = try fetchIndexedFields(id: id, on: db)
+                let preservedTitle = Self.preservedDescriptiveTitle(storedTitle: indexed?.title, asset: existing)
+                // Keep any importer-provided filename/OCR after the generated search fields.
+                // Discard the old generated fields so cleared aliases and tags stop matching.
+                let oldBase = existing.defaultSearchableText
+                let previous = indexed?.search ?? ""
+                let supplemental = previous.hasPrefix(oldBase)
+                    ? String(previous.dropFirst(oldBase.count)) : previous
                 let trimmedAlias = customAlias?.trimmingCharacters(in: .whitespacesAndNewlines)
                 existing.customAlias = (trimmedAlias?.isEmpty == false) ? trimmedAlias : nil
                 existing.tags = WeaveAsset.normalizedTags(tags)
@@ -417,7 +444,7 @@ extension SQLiteAssetRepository {
                 let (title, searchText) = Self.indexedFields(
                     for: existing,
                     fallbackTitle: preservedTitle,
-                    supplementalSearchText: preservedTitle
+                    supplementalSearchText: [preservedTitle, supplemental].compactMap { $0 }.joined(separator: "\n")
                 )
                 let pinyinSearch = Self.computePinyinSearch(title: title, searchText: searchText)
                 let stmt = try prepare(

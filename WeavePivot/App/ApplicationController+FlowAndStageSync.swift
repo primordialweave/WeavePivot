@@ -18,9 +18,20 @@ import WeaveFlowPlugin
 @MainActor
 extension ApplicationController {
     func sendSelectionToFlow(_ assetIDs: Set<UUID>, from scope: RetentionScope) {
-        guard !assetIDs.isEmpty, isPluginEnabled(FlowPlugin.pluginID) else { return }
+        guard !assetIDs.isEmpty, isPluginEnabled(FlowPlugin.pluginID), !clipboardStore.mistEnabled else { return }
         flowRunner.stageAssets(assetIDs, from: scope)
         workflowOrchestrator.stageAssets(assetIDs, from: scope)
+        openStagedFlow()
+    }
+
+    func sendOrderedSelectionToFlow(_ ids: [UUID], from scope: RetentionScope) {
+        guard !ids.isEmpty, isPluginEnabled(FlowPlugin.pluginID), !clipboardStore.mistEnabled else { return }
+        flowRunner.stageAssets(Set(ids), from: scope)
+        workflowOrchestrator.stageOrderedAssets(ids, from: scope)
+        openStagedFlow()
+    }
+
+    private func openStagedFlow() {
         selectedDynamicPluginTabID = nil
         selectedHubTab = .flow
         apply(.openHub)
@@ -44,34 +55,23 @@ extension ApplicationController {
     }
 
     func runFlowDirectly(workflowID: UUID, assetIDs: Set<UUID>, scope: RetentionScope) {
-        guard !assetIDs.isEmpty, isPluginEnabled(FlowPlugin.pluginID), !clipboardStore.mistEnabled else { return }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.workflowOrchestrator.stageAssets(assetIDs, from: scope)
-            _ = await self.workflowOrchestrator.runWorkflow(id: workflowID)
-            await self.deskStore.reload()
-            self.syncIslandShelf()
-            self.syncWeftAssets()
-            if let record = self.workflowOrchestrator.runHistory.first(where: { $0.workflowID == workflowID }) {
-                let message = record.state == .succeeded
-                    ? "\(record.workflowName) · \(self.text("flow.run.status.succeeded"))"
-                    : (record.errorSummary ?? self.text("flow.run.status.failed"))
-                self.showFlowToast(message, isError: record.state != .succeeded)
-            }
-        }
+        runDirectFlowRequest(workflowID, assetScopes: Dictionary(uniqueKeysWithValues: assetIDs.map { ($0, scope) }))
+    }
+
+    func runFlowDirectly(workflowID: UUID, orderedAssetIDs: [UUID], scope: RetentionScope) {
+        let scopes = Dictionary(orderedAssetIDs.map { ($0, scope) }, uniquingKeysWith: { first, _ in first })
+        runDirectFlowRequest(workflowID, assetScopes: scopes, orderedIDs: orderedAssetIDs)
     }
 
     func runFlowDirectly(workflowID: UUID, assets: [WeaveAsset]) {
-        let ids = Set(assets.map(\.id))
-        let scope: RetentionScope
-        if assets.allSatisfy({ $0.scopes.contains(.clipboardHistory) && !$0.scopes.contains(.deskResident) && !$0.scopes.contains(.captureHistory) }) {
-            scope = .clipboardHistory
-        } else if assets.allSatisfy({ $0.scopes.contains(.captureHistory) && !$0.scopes.contains(.deskResident) }) {
-            scope = .captureHistory
-        } else {
-            scope = .deskResident
+        var scopes: [UUID: RetentionScope] = [:]
+        for asset in assets {
+            guard let scope = [RetentionScope.deskResident, .captureHistory, .clipboardHistory]
+                .first(where: asset.scopes.contains) else { continue }
+            if let existing = scopes[asset.id], existing != scope { return }
+            scopes[asset.id] = scope
         }
-        runFlowDirectly(workflowID: workflowID, assetIDs: ids, scope: scope)
+        runDirectFlowRequest(workflowID, assetScopes: scopes, orderedIDs: assets.map(\.id))
     }
 
     /// Promotes a screenshot from Recent Captures (`.captureHistory`) into Weave Desk (`.deskResident`)
@@ -87,22 +87,58 @@ extension ApplicationController {
     }
 
     func runFlowForDroppedFiles(workflowID: UUID, urls: [URL]) {
-        guard !urls.isEmpty, isPluginEnabled(FlowPlugin.pluginID), !clipboardStore.mistEnabled else { return }
+        runDirectFlowRequest(workflowID, fileURLs: urls)
+    }
+
+    private func runDirectFlowRequest(
+        _ workflowID: UUID, assetScopes: [UUID: RetentionScope] = [:], orderedIDs: [UUID]? = nil, fileURLs: [URL] = []
+    ) {
+        guard !assetScopes.isEmpty || !fileURLs.isEmpty, isPluginEnabled(FlowPlugin.pluginID),
+              !clipboardStore.mistEnabled else { return }
         Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.workflowOrchestrator.stageFileURLs(urls)
-            _ = await self.workflowOrchestrator.runWorkflow(id: workflowID)
-            self.workflowOrchestrator.clearStagedInputs()
-            await self.deskStore.reload()
-            self.syncIslandShelf()
-            self.syncWeftAssets()
-            if let record = self.workflowOrchestrator.runHistory.first(where: { $0.workflowID == workflowID }) {
-                let message = record.state == .succeeded
-                    ? "\(record.workflowName) · \(self.text("flow.run.status.succeeded"))"
-                    : (record.errorSummary ?? self.text("flow.run.status.failed"))
-                self.showFlowToast(message, isError: record.state != .succeeded)
-            }
+            guard let self, !clipboardStore.mistEnabled else { return }
+            let result = await workflowOrchestrator.runWorkflowRequest(
+                id: workflowID, assetScopes: assetScopes, orderedAssetIDs: orderedIDs, fileURLs: fileURLs
+            )
+            showDirectFlowCompletion(result)
         }
+    }
+
+    func showDirectFlowCompletion(_ result: WorkflowRunRequestResult) {
+        guard !automated, !clipboardStore.mistEnabled else { return }
+        guard let record = result.record else {
+            let key: String = switch result.status {
+            case .alreadyRunning: "desk.run.busy"
+            case .cancelled: "desk.task.status.cancelled"
+            case .finished, .workflowUnavailable: "desk.run.unavailable"
+            }
+            showFlowToast(text(key), isError: true)
+            return
+        }
+        let statusKey: String = switch record.state {
+        case .queued, .running: "desk.task.status.running"
+        case .succeeded: "desk.task.status.succeeded"
+        case .failed: "desk.task.status.failed"
+        case .cancelled: "desk.task.status.cancelled"
+        }
+        let title = "\(record.workflowName) · \(text(statusKey))"
+        playFeedbackSoundIfEnabled(record.state == .succeeded ? "Glass" : "Basso")
+        if isPluginEnabled(DeskPlugin.pluginID) {
+            JadeToastPresenter.shared.show(
+                title, tone: record.state == .succeeded ? .success : .warning, duration: 6,
+                actionTitle: text("desk.run.open")
+            ) { [weak self] in self?.openDeskRunResult(record.id) }
+        } else {
+            JadeToastPresenter.shared.show(title, tone: record.state == .succeeded ? .success : .warning)
+        }
+    }
+
+    func openDeskRunResult(_ runID: UUID) {
+        guard isPluginEnabled(DeskPlugin.pluginID),
+              deskRunResults.open(runID, history: workflowOrchestrator.runHistory, mistEnabled: clipboardStore.mistEnabled) else { return }
+        selectedDynamicPluginTabID = nil
+        selectedHubTab = .desk
+        apply(.openHub)
     }
 
     func syncIslandDropFlows() {
@@ -827,6 +863,8 @@ extension ApplicationController {
         }
         if enabled {
             assetWindows.closeAll()
+            deskRunResults.record = nil
+            if !automated { JadeToastPresenter.shared.dismiss(immediately: true) }
             workflowOrchestrator.clearSensitiveSessionPreviews()
             captureCoordinator.clearLastRecordingResult()
 

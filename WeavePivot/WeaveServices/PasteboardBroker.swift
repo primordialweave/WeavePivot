@@ -1002,6 +1002,20 @@ public final class PasteboardBroker {
         canWrite: @MainActor () -> Bool
     ) async throws(WriteFailure) -> Int {
         guard canWrite() else { throw .cancelled }
+        let items = try await prepareTransferItems(
+            for: asset, blobData: blobData, plainTextOnly: plainTextOnly, managedFileURL: managedFileURL
+        )
+        guard canWrite() else { throw .cancelled }
+        return try writePreparedItems(items, currentHostOnly: currentHostOnly)
+    }
+
+    /// Prepares native representations without taking ownership of the pasteboard.
+    public func prepareTransferItems(
+        for asset: WeaveAsset,
+        blobData: Data?,
+        plainTextOnly: Bool = false,
+        managedFileURL: URL? = nil
+    ) async throws(WriteFailure) -> [NSPasteboardItem] {
         var prebuiltImagePayload: PreparedImagePayload?
         if case .managedBlob = asset.payloadLocation,
            !plainTextOnly,
@@ -1011,23 +1025,15 @@ public final class PasteboardBroker {
                 throw .unusablePayload
             }
             prebuiltImagePayload = prepared
-            guard !Task.isCancelled, canWrite() else { throw .cancelled }
+            guard !Task.isCancelled else { throw .cancelled }
         }
-        let items = try prepareWriteItems(
+        return try prepareWriteItems(
             for: asset,
             blobData: blobData,
             plainTextOnly: plainTextOnly,
             managedFileURL: managedFileURL,
             prebuiltImagePayload: prebuiltImagePayload
         )
-        guard canWrite() else { throw .cancelled }
-
-        let options: NSPasteboard.ContentsOptions = currentHostOnly ? [.currentHostOnly] : []
-        board.prepareForNewContents(with: options)
-        let wrote = board.writeObjects(items)
-        suppressCurrent()
-        guard wrote else { throw .unusablePayload }
-        return board.changeCount
     }
 
     public func writeValidatedAsset(
@@ -1046,7 +1052,13 @@ public final class PasteboardBroker {
             managedFileURL: managedFileURL
         )
         guard canWrite() else { throw .cancelled }
+        return try writePreparedItems(items, currentHostOnly: currentHostOnly)
+    }
 
+    /// Commits one complete selection in order and suppresses this broker's own change.
+    @discardableResult
+    public func writePreparedItems(_ items: [NSPasteboardItem], currentHostOnly: Bool) throws(WriteFailure) -> Int {
+        guard !items.isEmpty else { throw .unusablePayload }
         let options: NSPasteboard.ContentsOptions = currentHostOnly ? [.currentHostOnly] : []
         board.prepareForNewContents(with: options)
         let wrote = board.writeObjects(items)
