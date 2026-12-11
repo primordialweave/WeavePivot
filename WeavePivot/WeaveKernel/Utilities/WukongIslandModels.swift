@@ -57,6 +57,10 @@ public enum WukongTemperament: String, CaseIterable, Sendable, Equatable {
     case dizzySwirl
     /// Wake-zone idle: relaxed sleepy squint (`打盹哈欠`).
     case yawnStretch
+    /// V4.2 Nine-Toothed Rake haul / Tray drop satisfaction (`吞宝满足 ◡ ◡`, `ADR-030`).
+    case savorSmile
+    /// V4.2 Screen recording / active privacy sentinel (`警觉护法 朱砂金核`, `ADR-030`).
+    case sentinelGuard
 }
 
 /// Autonomous wake-zone micro-idle gestures (`ADR-029`, strictly suppressed in `dormant` for `0%` idle CPU).
@@ -789,5 +793,282 @@ public struct WukongWeftPendulumBank: Sendable, Equatable {
     public mutating func reset() {
         springs.removeAll()
         lastBrushTimestamp.removeAll()
+    }
+}
+
+// MARK: - V4.2 Ten-State Black-Gold Procedural Wukong Micro-Rig & Bento Drag Physics (`ADR-030`)
+
+/// The 10 synchronized procedural Wukong expressions shared by the Top-Left Collar Visor (`金箍火眼`)
+/// and the `1 × 1` `灵猴化身` Bento widget (`WEAVE_ISLAND_SPEC.md §11.3`).
+public enum WukongVisorExpression: String, CaseIterable, Sendable, Equatable, Identifiable {
+    /// 1. 灵台澄明 — warm champagne-gold pupils with spherical cursor parallax.
+    case calm
+    /// 2. 喜笑颜开 (`⌒ ⌒`) — upward golden crescent arcs + lifted fillet + star sparks.
+    case joy
+    /// 3. 火眼洞悉 (`\ /`) — slanted heroic brows + molten vertical slit pupils + golden corona.
+    case fiery
+    /// 4. 狡黠挤眼 (`> ●`) — left chevron wink + `6°` fillet tilt.
+    case wink
+    /// 5. 好奇凝视 — `1.28×` dilated pupils leaning toward hovered/dragged items.
+    case curious
+    /// 6. 吞宝满足 (`◡ ◡`) — downward closed-eye smile + gentle nod after Rake collect / Tray drop.
+    case savor
+    /// 7. 紧箍微眩 (`@ @`) — tightened golden fillet + counter-rotating golden ring eyes.
+    case dizzy
+    /// 8. 瞌睡打盹 (`– –`) — half-lidded serene breathing eyelids on idle.
+    case doze
+    /// 9. 警觉护法 — cinnabar-amber core lock, zero-blink guard during recording / alert.
+    case sentinel
+    /// 10. 大圣翻天 — 360° 3D somersault backflip + hair-clone golden sparks on 3-poke combo.
+    case backflip
+
+    public var id: String { rawValue }
+
+    public var moodTitleKey: String {
+        switch self {
+        case .calm: "island.v4.mood.calm"
+        case .joy: "island.v4.mood.joy"
+        case .fiery: "island.v4.mood.fiery"
+        case .wink: "island.v4.mood.wink"
+        case .curious: "island.v4.mood.curious"
+        case .savor: "island.v4.mood.savor"
+        case .dizzy: "island.v4.mood.dizzy"
+        case .doze: "island.v4.mood.doze"
+        case .sentinel: "island.v4.mood.sentinel"
+        case .backflip: "island.v4.mood.backflip"
+        }
+    }
+
+    public var rigTarget: WukongMicroRigTarget {
+        switch self {
+        case .calm:
+            return WukongMicroRigTarget(
+                filletLiftPt: 0,
+                filletTightness: 0,
+                filletTiltDegrees: 0,
+                browSlantDegrees: 0,
+                upperLidClosure: 0,
+                eyeArcCurvature: 0,
+                pupilScale: 1.0,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.14,
+                cinnabarCore: 0
+            )
+        case .joy:
+            return WukongMicroRigTarget(
+                filletLiftPt: -1.8,
+                filletTightness: -0.04,
+                filletTiltDegrees: 0,
+                browSlantDegrees: -6,
+                upperLidClosure: 0.92,
+                eyeArcCurvature: 1.0,
+                pupilScale: 1.0,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.42,
+                cinnabarCore: 0
+            )
+        case .fiery:
+            return WukongMicroRigTarget(
+                filletLiftPt: 0.6,
+                filletTightness: 0.08,
+                filletTiltDegrees: 0,
+                browSlantDegrees: 16,
+                upperLidClosure: 0.08,
+                eyeArcCurvature: 0,
+                pupilScale: 1.08,
+                pupilSlitRatio: 0.42,
+                leftChevronWink: 0,
+                coronaIntensity: 0.95,
+                cinnabarCore: 0.35
+            )
+        case .wink:
+            return WukongMicroRigTarget(
+                filletLiftPt: -0.8,
+                filletTightness: 0,
+                filletTiltDegrees: 6.5,
+                browSlantDegrees: -4,
+                upperLidClosure: 0,
+                eyeArcCurvature: 0,
+                pupilScale: 1.06,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 1.0,
+                coronaIntensity: 0.30,
+                cinnabarCore: 0
+            )
+        case .curious:
+            return WukongMicroRigTarget(
+                filletLiftPt: -1.4,
+                filletTightness: -0.05,
+                filletTiltDegrees: 3.5,
+                browSlantDegrees: -8,
+                upperLidClosure: 0,
+                eyeArcCurvature: 0,
+                pupilScale: 1.28,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.34,
+                cinnabarCore: 0
+            )
+        case .savor:
+            return WukongMicroRigTarget(
+                filletLiftPt: 1.1,
+                filletTightness: -0.02,
+                filletTiltDegrees: 0,
+                browSlantDegrees: -5,
+                upperLidClosure: 0.95,
+                eyeArcCurvature: -1.0,
+                pupilScale: 0.92,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.28,
+                cinnabarCore: 0
+            )
+        case .dizzy:
+            return WukongMicroRigTarget(
+                filletLiftPt: 0.8,
+                filletTightness: 0.14,
+                filletTiltDegrees: -8.0,
+                browSlantDegrees: -10,
+                upperLidClosure: 0,
+                eyeArcCurvature: 0,
+                pupilScale: 1.12,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.45,
+                cinnabarCore: 0.15
+            )
+        case .doze:
+            return WukongMicroRigTarget(
+                filletLiftPt: 1.2,
+                filletTightness: -0.04,
+                filletTiltDegrees: -2.0,
+                browSlantDegrees: -3,
+                upperLidClosure: 0.78,
+                eyeArcCurvature: -0.35,
+                pupilScale: 0.88,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.06,
+                cinnabarCore: 0
+            )
+        case .sentinel:
+            return WukongMicroRigTarget(
+                filletLiftPt: 0.4,
+                filletTightness: 0.10,
+                filletTiltDegrees: 0,
+                browSlantDegrees: 11,
+                upperLidClosure: 0.04,
+                eyeArcCurvature: 0,
+                pupilScale: 1.05,
+                pupilSlitRatio: 0.62,
+                leftChevronWink: 0,
+                coronaIntensity: 0.72,
+                cinnabarCore: 1.0
+            )
+        case .backflip:
+            return WukongMicroRigTarget(
+                filletLiftPt: -2.2,
+                filletTightness: 0.06,
+                filletTiltDegrees: 0,
+                browSlantDegrees: 14,
+                upperLidClosure: 0,
+                eyeArcCurvature: 0.6,
+                pupilScale: 1.18,
+                pupilSlitRatio: 0.55,
+                leftChevronWink: 0,
+                coronaIntensity: 1.0,
+                cinnabarCore: 0.25
+            )
+        }
+    }
+
+    public static func resolve(
+        temperament: WukongTemperament,
+        state: WukongShellState,
+        isBackflipping: Bool = false,
+        isSentinelActive: Bool = false,
+        isSearchingOrScanning: Bool = false,
+        isDraggingOrBentoEditing: Bool = false
+    ) -> WukongVisorExpression {
+        if isBackflipping {
+            return .backflip
+        }
+        switch temperament {
+        case .dizzySwirl:
+            return .dizzy
+        case .savorSmile:
+            return .savor
+        case .sentinelGuard, .cinnabarWarn:
+            return .sentinel
+        case .cheekyWink, .playfulSquint:
+            return .wink
+        case .joyCrescent:
+            return .joy
+        case .yawnStretch:
+            return .doze
+        case .curiousBlink:
+            return .curious
+        case .fieryGolden:
+            return .fiery
+        case .zenClosed:
+            return isSentinelActive ? .sentinel : .doze
+        case .calmAlert:
+            if isSentinelActive { return .sentinel }
+            if isSearchingOrScanning { return .fiery }
+            if isDraggingOrBentoEditing { return .curious }
+            if state == .result { return .savor }
+            return .calm
+        }
+    }
+}
+
+/// Parametric vector target for the Black-Gold Wukong Golden Visor & `1 × 1` Stage (`ADR-030`).
+public struct WukongMicroRigTarget: Sendable, Equatable {
+    public let filletLiftPt: CGFloat
+    public let filletTightness: CGFloat
+    public let filletTiltDegrees: CGFloat
+    public let browSlantDegrees: CGFloat
+    public let upperLidClosure: CGFloat
+    /// `+1` = upward crescent smile (`⌒ ⌒`), `-1` = downward savor smile (`◡ ◡`), `0` = open pill eye.
+    public let eyeArcCurvature: CGFloat
+    public let pupilScale: CGFloat
+    /// `1.0` = round/pill pupil, `< 0.5` = sharp vertical fiery slit pupil.
+    public let pupilSlitRatio: CGFloat
+    public let leftChevronWink: CGFloat
+    public let coronaIntensity: CGFloat
+    public let cinnabarCore: CGFloat
+}
+
+/// Pure pointer-drag velocity tilt and Smart Stack vs neighbor reorder hit-zone classifier (`ADR-030`).
+public enum WukongBentoDragPhysics {
+    public static let maxTiltDegrees: Double = 8.5
+
+    public enum DropIntent: Sendable, Equatable {
+        case stackMerge
+        case reorderBefore
+        case reorderAfter
+    }
+
+    public static func velocityTiltDegrees(horizontalVelocityPtPerSec: CGFloat) -> Double {
+        guard horizontalVelocityPtPerSec.isFinite else { return 0 }
+        let normalized = tanh(Double(horizontalVelocityPtPerSec) / 580.0)
+        return min(maxTiltDegrees, max(-maxTiltDegrees, normalized * maxTiltDegrees))
+    }
+
+    public static func classifyDropIntent(
+        pointerInTile: CGPoint,
+        tileSize: CGSize,
+        canMergeStack: Bool
+    ) -> DropIntent {
+        let w = max(1, tileSize.width)
+        let h = max(1, tileSize.height)
+        let nx = pointerInTile.x / w
+        let ny = pointerInTile.y / h
+        if canMergeStack && nx >= 0.27 && nx <= 0.73 && ny >= 0.22 && ny <= 0.78 {
+            return .stackMerge
+        }
+        return nx < 0.5 ? .reorderBefore : .reorderAfter
     }
 }

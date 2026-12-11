@@ -24,6 +24,14 @@ final class IslandMotionTransientState {
     var cursorSpecularX: CGFloat? = nil
     /// Monotonic token triggering native 120 Hz SwiftUI `Animatable` Jade Ripple (zero polling timers).
     var rippleToken: UInt64 = 0
+    /// Monotonic token triggering a 120 Hz Flying Champagne-Gold Bead arc into the top-left `金箍火眼` visor on copy (`ADR-030`).
+    var copyGoldBeadToken: UInt64 = 0
+    /// Island-local launch coordinate of the latest copied Bento/Tray item for the Flying Gold Bead arc.
+    var copyGoldBeadOrigin: CGPoint = CGPoint(x: 180, y: 120)
+    /// Monotonic token triggering Wukong's 360° backflip vault between his external left-of-notch perch and the expanded left wing (`ADR-030` V4.4).
+    var wukongWingVaultToken: UInt64 = 0
+    /// `+1` when backflipping from external left perch INTO the expanding left wing; `-1` when hopping back out to the external perch.
+    var wukongWingVaultDirection: CGFloat = 1.0
 
     // MARK: - Wukong Procedural Rig Outputs (Observed Only by `IslandWukongStageOverlay`)
 
@@ -127,6 +135,34 @@ final class IslandMotionTransientState {
         earSpring.impulse(14.0)
         tailSpring.impulse(12.0)
         jellySpring.impulse(9.5)
+    }
+
+    func cancelWukongBackflip() {
+        backflipRemaining = 0
+        wukongBackflipAngle = 0
+    }
+
+    func triggerWukongWingVault(enteringWing: Bool, reduceMotion: Bool) {
+        wukongWingVaultDirection = enteringWing ? 1.0 : -1.0
+        guard !reduceMotion else { return }
+        wukongWingVaultToken &+= 1
+        if enteringWing {
+            triggerWukongBackflip(reduceMotion: false)
+        } else {
+            earSpring.impulse(6.5)
+            tailSpring.impulse(5.5)
+        }
+    }
+
+    var isWukongBackflipping: Bool {
+        backflipRemaining > 0.001
+    }
+
+    func triggerFlyingCopyBead(origin: CGPoint, reduceMotion: Bool) {
+        copyGoldBeadOrigin = origin
+        guard !reduceMotion else { return }
+        copyGoldBeadToken &+= 1
+        earSpring.impulse(7.2)
     }
 
     func triggerWukongDizzy(duration: TimeInterval = 1.45, reduceMotion: Bool) {

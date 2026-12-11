@@ -39,8 +39,8 @@ final class ReturnFlightController {
         useWukongRake: Bool = false,
         thumbnail: NSImage? = nil,
         kind: AssetKind = .file,
-        accentColor: Color = JadePalette.jade,
-        accentHighlight: Color = JadePalette.highlight,
+        accentColor: Color = Color(red: 223.0 / 255.0, green: 184.0 / 255.0, blue: 108.0 / 255.0),
+        accentHighlight: Color = Color(red: 246.0 / 255.0, green: 223.0 / 255.0, blue: 170.0 / 255.0),
         onNearArrival: (@MainActor () -> Void)? = nil,
         onArrived: (@MainActor () -> Void)? = nil
     ) {
@@ -236,10 +236,11 @@ private struct WukongRakeFlightFrame: View, Animatable {
         set { progress = newValue }
     }
 
-    private static let shaftCrimson = Color(red: 132.0 / 255.0, green: 28.0 / 255.0, blue: 18.0 / 255.0)
-    private static let imperialGold = Color(red: 236.0 / 255.0, green: 194.0 / 255.0, blue: 108.0 / 255.0)
-    private static let brightGold = Color(red: 255.0 / 255.0, green: 240.0 / 255.0, blue: 186.0 / 255.0)
-    private static let deepBronze = Color(red: 118.0 / 255.0, green: 82.0 / 255.0, blue: 32.0 / 255.0)
+    private static let shaftObsidian = Color(red: 19.0 / 255.0, green: 19.0 / 255.0, blue: 23.0 / 255.0)
+    private static let imperialGold = Color(red: 223.0 / 255.0, green: 184.0 / 255.0, blue: 108.0 / 255.0)
+    private static let brightGold = Color(red: 246.0 / 255.0, green: 223.0 / 255.0, blue: 170.0 / 255.0)
+    private static let deepBronze = Color(red: 158.0 / 255.0, green: 123.0 / 255.0, blue: 59.0 / 255.0)
+    private static let cinnabarSeal = Color(red: 224.0 / 255.0, green: 86.0 / 255.0, blue: 59.0 / 255.0)
 
     private var kindIcon: JadeIconName {
         switch kind {
@@ -266,11 +267,11 @@ private struct WukongRakeFlightFrame: View, Animatable {
                 } else {
                     ZStack {
                         LinearGradient(
-                            colors: [accentHighlight.opacity(0.95), accentColor],
+                            colors: [Self.shaftObsidian, Color(red: 11.0 / 255.0, green: 11.0 / 255.0, blue: 14.0 / 255.0)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
-                        JadeIcon(name: kindIcon, size: max(10, cardSide * 0.45), style: .engraved, monochromeColor: .white)
+                        JadeIcon(name: kindIcon, size: max(10, cardSide * 0.45), style: .engraved, monochromeColor: Self.brightGold)
                     }
                 }
             }
@@ -278,14 +279,14 @@ private struct WukongRakeFlightFrame: View, Animatable {
             .clipShape(RoundedRectangle(cornerRadius: cardCorner, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: cardCorner, style: .continuous)
-                    .strokeBorder(Self.brightGold.opacity(0.78), lineWidth: 1.1)
+                    .strokeBorder(Self.brightGold.opacity(0.84), lineWidth: 1.1)
             )
-            .shadow(color: Color.black.opacity(0.38), radius: 9, y: 4)
+            .shadow(color: Color.black.opacity(0.45), radius: 10, y: 5)
             .rotationEffect(.radians(Double(sample.assetTiltRadians)))
             .opacity(sample.assetOpacity)
             .position(sample.assetPoint)
 
-            // 2. Sculpted 3D Crimson-Gold Ruyi Shaft + Nine-Toothed Rake Head + Clamp Sparks + Wind Streaks
+            // 2. Sculpted 3D Black-Gold Curved Whip-to-Nine-Toothed-Rake 2.0 + 9 Gold Clamp Sparks + Wind Streaks
             Canvas(rendersAsynchronously: false) { ctx, _ in
                 drawWukongNineToothedRake(in: &ctx, sample: sample)
             }
@@ -304,12 +305,17 @@ private struct WukongRakeFlightFrame: View, Animatable {
         let dirY = dy / span
         let normX = -dirY
         let normY = dirX
+        // Curved Golden Whip flex during Beat 1-2 (`金鞭化耙 2.0`), snapping taut during Beat 4-5 haul
+        let whipEnvelope: CGFloat = progress < 0.48
+            ? sin((progress / 0.48) * .pi) * min(28.0, span * 0.11) * (dx >= 0 ? 1.0 : -1.0)
+            : 0
+        let totalBow = sample.shaftNormalBow + whipEnvelope
         let control = CGPoint(
-            x: (anchor.x + head.x) * 0.5 + normX * sample.shaftNormalBow,
-            y: (anchor.y + head.y) * 0.5 + normY * sample.shaftNormalBow
+            x: (anchor.x + head.x) * 0.5 + normX * totalBow,
+            y: (anchor.y + head.y) * 0.5 + normY * totalBow
         )
 
-        // A. 9 Golden-Celadon Wind Streaks during Beat 5 Heavy Haul
+        // A. 9 Champagne-Gold Wind Streaks during Beat 5 Heavy Haul
         if sample.windStreakIntensity > 0.02 {
             let intensity = Double(sample.windStreakIntensity)
             for idx in 0..<9 {
@@ -326,11 +332,11 @@ private struct WukongRakeFlightFrame: View, Animatable {
                 var streak = Path()
                 streak.move(to: p0)
                 streak.addLine(to: p1)
-                let col = (idx % 2 == 0) ? Self.brightGold : accentHighlight
+                let col = (idx % 2 == 0) ? Self.brightGold : Self.imperialGold
                 ctx.stroke(
                     streak,
                     with: .linearGradient(
-                        Gradient(colors: [col.opacity(0.62 * intensity), .clear]),
+                        Gradient(colors: [col.opacity(0.64 * intensity), .clear]),
                         startPoint: p0,
                         endPoint: p1
                     ),
@@ -339,29 +345,29 @@ private struct WukongRakeFlightFrame: View, Animatable {
             }
         }
 
-        // B. 3D Tapered Crimson-Gold Ruyi Shaft (`朱红鎏金棒身 + 脊面高光`)
+        // B. 3D Tapered Obsidian-Gold Flexible Whip-to-Ruyi Shaft (`玄曜乌金软鞭棒身 + 香槟金脊高光`)
         var shaft = Path()
         shaft.move(to: anchor)
         shaft.addQuadCurve(to: head, control: control)
 
         ctx.stroke(
             shaft,
-            with: .color(Color.black.opacity(0.32)),
-            style: StrokeStyle(lineWidth: 8.0, lineCap: .round)
+            with: .color(Color.black.opacity(0.42)),
+            style: StrokeStyle(lineWidth: 7.8, lineCap: .round)
         )
         ctx.stroke(
             shaft,
             with: .linearGradient(
-                Gradient(colors: [Self.imperialGold, Self.shaftCrimson, Self.imperialGold, Self.shaftCrimson, Self.brightGold]),
+                Gradient(colors: [Self.brightGold, Self.shaftObsidian, Self.imperialGold, Self.shaftObsidian, Self.cinnabarSeal, Self.brightGold]),
                 startPoint: anchor,
                 endPoint: head
             ),
-            style: StrokeStyle(lineWidth: 5.4, lineCap: .round)
+            style: StrokeStyle(lineWidth: 5.2, lineCap: .round)
         )
         ctx.stroke(
             shaft,
-            with: .color(Self.brightGold.opacity(0.74)),
-            style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
+            with: .color(Self.brightGold.opacity(0.82)),
+            style: StrokeStyle(lineWidth: 1.45, lineCap: .round)
         )
 
         // Tangent angle at the rake head end of the quadratic Bezier (`head - control`)

@@ -1676,13 +1676,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Weft Card Style"
+            "value": "Weft Plaque Style"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "金纬玉笺样式"
+            "value": "金纬悬笺样式"
           }
         }
       }
@@ -1693,13 +1693,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Artifacts"
+            "value": "Obsidian Artifacts"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "器物分形"
+            "value": "玄金器物"
           }
         }
       }
@@ -1710,13 +1710,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Classic"
+            "value": "Obsidian Classic"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "经典素笺"
+            "value": "玄金经典"
           }
         }
       }
@@ -1744,13 +1744,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Catenary"
+            "value": "Ruyi Catenary"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "悬垂玉链"
+            "value": "如意悬索"
           }
         }
       }
@@ -1761,13 +1761,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Flat Rail"
+            "value": "Straight Staff"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "平齐横列"
+            "value": "平直金箍"
           }
         }
       }
@@ -4925,7 +4925,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "轻量玉簪"
+            "value": "轻量玄梭"
           }
         }
       }
@@ -4964,6 +4964,142 @@
         }
       }
     },
+    "settings.island.companion.classic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Classic"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "素墨"
+          }
+        }
+      }
+    },
+    "settings.island.companion.goldenZen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ruyi Staff"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "金箍"
+          }
+        }
+      }
+    },
+    "settings.island.companion.liveliness": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Companion Temperament"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "灵猴性情"
+          }
+        }
+      }
+    },
+    "settings.island.companion.lively": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lively"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "灵动"
+          }
+        }
+      }
+    },
+    "settings.island.companion.mode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Island Companion"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "织岛灵枢"
+          }
+        }
+      }
+    },
+    "settings.island.companion.playful": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playful"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顽猴"
+          }
+        }
+      }
+    },
+    "settings.island.companion.serene": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serene"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "禅定"
+          }
+        }
+      }
+    },
+    "settings.island.companion.wukong": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wukong"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "悟空"
+          }
+        }
+      }
+    },
     "settings.island.cursorShakePouch": {
       "extractionState": "manual",
       "localizations": {
@@ -4987,13 +5123,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Specular Jade Rim Tracking While Open"
+            "value": "Specular Gold Rim Tracking While Open"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "展开态底缘青玉拂光"
+            "value": "展开态底缘鎏金拂光"
           }
         }
       }
@@ -5055,13 +5191,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Thread"
+            "value": "Gold Thread"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "顶边玉丝"
+            "value": "顶边金丝"
           }
         }
       }
@@ -5480,13 +5616,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Multi-Jade Metal Ripple Feedback"
+            "value": "Champagne-Gold Metal Ripple Feedback"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "本色玉振水波反馈"
+            "value": "鎏金水波微振反馈"
           }
         }
       }
@@ -5627,142 +5763,6 @@
         }
       }
     },
-    "settings.island.companion.classic": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Classic"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "素墨"
-          }
-        }
-      }
-    },
-    "settings.island.companion.goldenZen": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ruyi Staff"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "金箍"
-          }
-        }
-      }
-    },
-    "settings.island.companion.liveliness": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Companion Temperament"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "灵猴性情"
-          }
-        }
-      }
-    },
-    "settings.island.companion.lively": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lively"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "灵动"
-          }
-        }
-      }
-    },
-    "settings.island.companion.mode": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Island Companion"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "织岛灵枢"
-          }
-        }
-      }
-    },
-    "settings.island.companion.playful": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Playful"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "顽猴"
-          }
-        }
-      }
-    },
-    "settings.island.companion.serene": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Serene"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "禅定"
-          }
-        }
-      }
-    },
-    "settings.island.companion.wukong": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wukong"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "悟空"
-          }
-        }
-      }
-    },
     "settings.island.persona.section": {
       "extractionState": "manual",
       "localizations": {
@@ -5792,7 +5792,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "玉簪"
+            "value": "玄梭"
           }
         }
       }
@@ -5973,13 +5973,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Test Jade Ripple"
+            "value": "Test Gold Ripple"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "试播玉振水波"
+            "value": "试播金振水波"
           }
         }
       }
@@ -6075,13 +6075,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Follow Jade"
+            "value": "Champagne Gold"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "跟随玉石"
+            "value": "香槟暖金"
           }
         }
       }
@@ -6092,13 +6092,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Golden Weft"
+            "value": "Ruyi Gold"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "古典金纬"
+            "value": "如意鎏金"
           }
         }
       }
@@ -6160,13 +6160,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Warm Jade"
+            "value": "Wukong Gold"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "温润玉器"
+            "value": "大圣鎏金"
           }
         }
       }
@@ -6279,13 +6279,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slim Tag"
+            "value": "Gold Tag"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "极窄玉签"
+            "value": "极窄金签"
           }
         }
       }
@@ -6313,13 +6313,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Celadon Lustre"
+            "value": "Gilded Lustre"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "青玉润光"
+            "value": "鎏金华彩"
           }
         }
       }
@@ -6330,13 +6330,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Obsidian Glass"
+            "value": "Obsidian Gold Glass"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "玄墨液态玻璃"
+            "value": "玄曜黑金玻璃"
           }
         }
       }
@@ -6353,7 +6353,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "纯墨隐身"
+            "value": "纯曜玄黑"
           }
         }
       }
@@ -8650,13 +8650,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Golden Weft"
+            "value": "Ruyi Golden Weft"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "金纬悬索"
+            "value": "如意金纬"
           }
         }
       }
@@ -8666,13 +8666,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Weft Card Scale"
+            "value": "Weft Plaque Scale"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "金纬玉笺尺寸"
+            "value": "金纬悬笺尺寸"
           }
         }
       }

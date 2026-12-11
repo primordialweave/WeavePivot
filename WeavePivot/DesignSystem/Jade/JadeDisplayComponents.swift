@@ -691,6 +691,9 @@ public struct JadeColorSwatch: View {
             if material == .obsidianInk {
                 return isDark ? Color(red: 0.58, green: 0.82, blue: 0.76) : material.spec.body
             }
+            if material == .obsidianGold {
+                return Color(red: 0.92, green: 0.75, blue: 0.41)
+            }
             return material.spec.body
         }()
         let orbRimColor: Color = {
@@ -699,6 +702,9 @@ public struct JadeColorSwatch: View {
             }
             if material == .obsidianInk && isDark {
                 return Color(red: 0.62, green: 0.84, blue: 0.78).opacity(0.42)
+            }
+            if material == .obsidianGold {
+                return Color(red: 0.96, green: 0.82, blue: 0.50).opacity(isDark ? 0.58 : 0.46)
             }
             return .clear
         }()

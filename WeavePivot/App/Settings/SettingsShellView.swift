@@ -115,8 +115,8 @@ struct ShellSettingsView: View {
     private func searchKeywords(for destination: SettingsDestination) -> String {
         switch destination {
         case .general: "language startup memory storage 语言 通用 启动 存储"
-        case .appearance: "theme dark light jade wallpaper weft 主题 深色 浅色 外观 玉石 金纬 动效"
-        case .island: "island notch dynamic rim gesture swipe hover preview 织岛 刘海 边光 手势 悬停 预览 录屏隐身"
+        case .appearance: "theme dark light jade wallpaper weft obsidian gold classic 主题 深色 浅色 外观 玉石 金纬 如意金纬 玄金经典 动效"
+        case .island: "island notch dynamic rim gesture swipe hover preview wukong ruyi gold weft 织岛 刘海 悟空 金箍棒 金纬 玄金 黑金 边光 手势 悬停 预览 录屏隐身"
         case .plugins: "extensions modules 插件 模块 场景"
         case .shortcuts: "hotkey keybinding keyboard 快捷键 热键"
         case .privacy: "permission screen recording accessibility redact mist 权限 隐私 脱敏 雾隐"

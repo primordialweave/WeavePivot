@@ -303,8 +303,11 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
     /// Ordered user placement configuration for plugin widgets hosted in Hub Bento grid and/or top-wing compartments.
     /// Defaults empty so Hub starts in its ultra-sleek compact quick-actions form until the user opts in.
     public var widgetPlacements: [IslandWidgetPlacementConfig]
+    /// V4.2 unified Obsidian-Gold Bento & Smart Stack slot deck (`ADR-030`).
+    /// Unifies built-in system capabilities and `IslandWidgetContributing` plugin widgets in one `4 × 2` stage.
+    public var bentoSlots: [IslandBentoSlotConfig]
 
-    // 6. Diegetic Wukong companion & Ruyi Staff mode (`ADR-029`)
+    // 6. Diegetic Wukong companion & Ruyi Staff mode (`ADR-029`, `ADR-030`)
     public var companionMode: IslandCompanionMode
     public var companionLiveliness: IslandCompanionLiveliness
 
@@ -335,6 +338,7 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         case quickActionIDs
         case showsDormantLiveWings
         case widgetPlacements
+        case bentoSlots
         case companionMode
         case companionLiveliness
     }
@@ -366,6 +370,7 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         quickActionIDs: [IslandQuickActionID] = IslandPreferences.defaultQuickActions,
         showsDormantLiveWings: Bool = true,
         widgetPlacements: [IslandWidgetPlacementConfig] = [],
+        bentoSlots: [IslandBentoSlotConfig] = IslandBentoSlotConfig.defaultBlackGoldLayout,
         companionMode: IslandCompanionMode = .wukong,
         companionLiveliness: IslandCompanionLiveliness = .lively
     ) {
@@ -395,6 +400,7 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         self.quickActionIDs = quickActionIDs
         self.showsDormantLiveWings = showsDormantLiveWings
         self.widgetPlacements = widgetPlacements
+        self.bentoSlots = bentoSlots
         self.companionMode = companionMode
         self.companionLiveliness = companionLiveliness
     }
@@ -426,14 +432,28 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         self.enabledCompartments = try c.decodeIfPresent([IslandCompartment].self, forKey: .enabledCompartments) ?? IslandCompartment.allCases
         self.quickActionIDs = try c.decodeIfPresent([IslandQuickActionID].self, forKey: .quickActionIDs) ?? IslandPreferences.defaultQuickActions
         self.showsDormantLiveWings = try c.decodeIfPresent(Bool.self, forKey: .showsDormantLiveWings) ?? true
-        self.widgetPlacements = try c.decodeIfPresent([IslandWidgetPlacementConfig].self, forKey: .widgetPlacements) ?? []
+        let decodedPlacements = try c.decodeIfPresent([IslandWidgetPlacementConfig].self, forKey: .widgetPlacements) ?? []
+        self.widgetPlacements = decodedPlacements
+        if let explicitBento = try c.decodeIfPresent([IslandBentoSlotConfig].self, forKey: .bentoSlots) {
+            self.bentoSlots = explicitBento
+        } else {
+            var migratedBento = IslandBentoSlotConfig.defaultBlackGoldLayout
+            for placement in decodedPlacements where placement.enabled && placement.showInHub {
+                migratedBento = IslandBentoDeckReducer.mountWidget(
+                    slots: migratedBento,
+                    widgetID: placement.widgetID,
+                    preferredSize: placement.size
+                )
+            }
+            self.bentoSlots = migratedBento
+        }
         self.companionMode = try c.decodeIfPresent(IslandCompanionMode.self, forKey: .companionMode) ?? .wukong
         self.companionLiveliness = try c.decodeIfPresent(IslandCompanionLiveliness.self, forKey: .companionLiveliness) ?? .lively
         self = self.sanitized()
     }
 
     /// Returns a normalized copy guaranteeing valid delay bounds, 3–5 unique quick actions,
-    /// non-empty unique compartments, unique widget IDs, and a valid default compartment.
+    /// non-empty unique compartments, unique widget IDs, valid Bento Smart Stacks, and a valid default compartment.
     public func sanitized() -> IslandPreferences {
         var copy = self
         copy.hoverDelayMilliseconds = min(400, max(80, copy.hoverDelayMilliseconds))
@@ -466,6 +486,7 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         copy.widgetPlacements = copy.widgetPlacements.filter {
             !$0.widgetID.isEmpty && seenWidgets.insert($0.widgetID).inserted
         }
+        copy.bentoSlots = IslandBentoDeckReducer.sanitizeDeck(copy.bentoSlots)
         return copy
     }
 

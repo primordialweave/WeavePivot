@@ -7,17 +7,15 @@ import WeaveMediaUI
 
 
 extension WeftArtifactBodyView {
-    // MARK: 5. 温润云首青玉牌（链接 / 网页）
+    // MARK: 5. 如意玄金牌（链接 / 网页）
 
     func jadeLinkPlaqueCard(activeSpec: JadeMaterial.OpticalSpec) -> some View {
         let shape = WeftNotchedPlaqueShape()
-        // Restrained mineral blue-water celadon (`温润晴水蓝玉`) harmonizing with Song celadon palette
-        let plaqueColors: [Color] = isDark
-            ? [Color(red: 0.085, green: 0.215, blue: 0.265), Color(red: 0.048, green: 0.135, blue: 0.180)]
-            : [Color(red: 0.918, green: 0.968, blue: 0.985), Color(red: 0.815, green: 0.918, blue: 0.955)]
-        let rimColor = isDark
-            ? Color(red: 0.48, green: 0.78, blue: 0.88).opacity(0.55)
-            : Color(red: 0.22, green: 0.56, blue: 0.70).opacity(0.40)
+        let plaqueColors: [Color] = [
+            Color(red: 25.0 / 255.0, green: 23.0 / 255.0, blue: 29.0 / 255.0),
+            Color(red: 14.0 / 255.0, green: 14.0 / 255.0, blue: 18.0 / 255.0)
+        ]
+        let rimColor = warmGold.opacity(0.55)
 
         let raw = asset.readableText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? asset.defaultDisplayTitle
         let url = URL(string: raw)
@@ -32,10 +30,9 @@ extension WeftArtifactBodyView {
                         .clipShape(shape)
                 } else {
                     ZStack(alignment: .top) {
-                        // Top luminous jade crown sheen (`玉石包浆高光`)
                         if !reduceTransparency {
                             RadialGradient(
-                                colors: [Color.white.opacity(isDark ? 0.12 : 0.65), .clear],
+                                colors: [brightGold.opacity(0.14), .clear],
                                 center: UnitPoint(x: 0.5, y: 0.15),
                                 startRadius: 2,
                                 endRadius: 68
@@ -43,14 +40,12 @@ extension WeftArtifactBodyView {
                             .clipShape(shape)
                         }
 
-                        // Delicate incised inner contour following the smooth S-curve shoulders
                         WeftNotchedPlaqueShape(insetAmount: 4.5)
                             .strokeBorder(rimColor.opacity(0.55), lineWidth: 0.7)
 
-                        // Sculpted circular silk-cord eyelet (`玉穿孔`) gleaming cleanly below clasp tip
                         Circle()
-                            .fill(isDark ? Color(red: 0.04, green: 0.10, blue: 0.13) : Color.white.opacity(0.95))
-                            .overlay(Circle().strokeBorder(rimColor, lineWidth: 0.85))
+                            .fill(ObsidianGoldPalette.shell)
+                            .overlay(Circle().strokeBorder(brightGold.opacity(0.72), lineWidth: 0.85))
                             .frame(width: 5.5, height: 5.5)
                             .padding(.top, 15.0)
 
@@ -60,30 +55,30 @@ extension WeftArtifactBodyView {
                                 JadeIcon(
                                     name: .link,
                                     size: 13.0,
-                                    style: .relief,
-                                    material: .blueWater
+                                    style: .engraved,
+                                    monochromeColor: brightGold
                                 )
                                 JadeAssetTitlePlaque(title: domain, size: .compact)
                             }
                             if !path.isEmpty && path != "/" {
                                 Text(path)
                                     .font(.system(size: 9.2, design: .monospaced))
-                                    .foregroundStyle(isDark ? Color(red: 0.64, green: 0.82, blue: 0.89) : Color(red: 0.24, green: 0.46, blue: 0.56))
+                                    .foregroundStyle(ObsidianGoldPalette.secondaryText)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.center)
                             }
                             Spacer(minLength: 3)
-                            // Delicate bottom Ruyi cloud flourish (`如意云纹`)
+                            // Delicate bottom Ruyi gold cloud flourish (`如意金云纹`)
                             HStack(spacing: 3) {
-                                Circle().fill(rimColor.opacity(0.6)).frame(width: 2.5, height: 2.5)
+                                Circle().fill(warmGold.opacity(0.65)).frame(width: 2.5, height: 2.5)
                                 Path { p in
                                     p.move(to: CGPoint(x: 0, y: 3))
                                     p.addQuadCurve(to: CGPoint(x: 8, y: 0.5), control: CGPoint(x: 4, y: 4.5))
                                     p.addQuadCurve(to: CGPoint(x: 16, y: 3), control: CGPoint(x: 12, y: 4.5))
                                 }
-                                .stroke(rimColor.opacity(0.85), style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
+                                .stroke(brightGold.opacity(0.85), style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
                                 .frame(width: 16, height: 4)
-                                Circle().fill(rimColor.opacity(0.6)).frame(width: 2.5, height: 2.5)
+                                Circle().fill(warmGold.opacity(0.65)).frame(width: 2.5, height: 2.5)
                             }
                             .padding(.bottom, 7)
                         }
@@ -94,12 +89,9 @@ extension WeftArtifactBodyView {
             .overlay {
                 shape.strokeBorder(
                     isSelected
-                        ? LinearGradient(colors: [activeSpec.crown, activeSpec.body], startPoint: .top, endPoint: .bottom)
+                        ? LinearGradient(colors: [brightGold, warmGold], startPoint: .top, endPoint: .bottom)
                         : LinearGradient(
-                            colors: [
-                                isDark ? Color(red: 0.65, green: 0.90, blue: 0.98).opacity(0.65) : Color.white.opacity(0.95),
-                                rimColor
-                            ],
+                            colors: [brightGold.opacity(0.55), rimColor],
                             startPoint: .top,
                             endPoint: .bottom
                         ),
@@ -109,18 +101,20 @@ extension WeftArtifactBodyView {
             .frame(width: frameSize.width, height: frameSize.height)
     }
 
-    // MARK: 6. 流云弧耳 · 线装古籍函套（本地文件 / 文件夹）
+    // MARK: 6. 玄锦鎏金 · 线装古籍函套（本地文件 / 文件夹）
 
     func threadBoundFolioCard(isDirectory: Bool, activeSpec: JadeMaterial.OpticalSpec, isTransportStream: Bool = false) -> some View {
         let shape = WeftTabbedFolioShape(hasIndexTab: isDirectory)
-        let coverColors: [Color] = isDark
-            ? [Color(red: 0.105, green: 0.185, blue: 0.168), Color(red: 0.068, green: 0.125, blue: 0.115)]
-            : [Color(red: 0.915, green: 0.958, blue: 0.938), Color(red: 0.845, green: 0.915, blue: 0.882)]
-        let spineColors: [Color] = isDark
-            ? [Color(red: 0.055, green: 0.115, blue: 0.105), Color(red: 0.088, green: 0.160, blue: 0.145)]
-            : [Color(red: 0.22, green: 0.44, blue: 0.37), Color(red: 0.16, green: 0.36, blue: 0.30)]
-        let stitchColor = isDark ? brightGold.opacity(0.85) : Color(red: 0.99, green: 0.97, blue: 0.92).opacity(0.92)
-        let rimColor = isDark ? warmGold.opacity(0.48) : Color(red: 0.18, green: 0.42, blue: 0.35).opacity(0.36)
+        let coverColors: [Color] = [
+            Color(red: 24.0 / 255.0, green: 23.0 / 255.0, blue: 28.0 / 255.0),
+            Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 19.0 / 255.0)
+        ]
+        let spineColors: [Color] = [
+            Color(red: 36.0 / 255.0, green: 30.0 / 255.0, blue: 22.0 / 255.0),
+            Color(red: 20.0 / 255.0, green: 18.0 / 255.0, blue: 16.0 / 255.0)
+        ]
+        let stitchColor = brightGold.opacity(0.88)
+        let rimColor = warmGold.opacity(0.48)
         let spineWidth: CGFloat = 17
 
         let path = WeftArtifactClassifier.resolvedFilePath(for: asset)
@@ -222,9 +216,9 @@ extension WeftArtifactBodyView {
             .overlay {
                 shape.strokeBorder(
                     isSelected
-                        ? LinearGradient(colors: [activeSpec.crown, activeSpec.body], startPoint: .top, endPoint: .bottom)
+                        ? LinearGradient(colors: [brightGold, warmGold], startPoint: .top, endPoint: .bottom)
                         : LinearGradient(
-                            colors: [isDark ? Color.white.opacity(0.22) : Color.white.opacity(0.90), rimColor],
+                            colors: [brightGold.opacity(0.36), rimColor],
                             startPoint: .top,
                             endPoint: .bottom
                         ),
@@ -234,19 +228,21 @@ extension WeftArtifactBodyView {
             .frame(width: frameSize.width, height: frameSize.height)
     }
 
-    // MARK: 6B. 宋锦玉别书函 · 一函多册（多文件原子文件组）
+    // MARK: 6B. 乌金金别书函 · 一函多册（多文件原子文件组）
 
     func folioSlipcaseCard(fileCount: Int, activeSpec: JadeMaterial.OpticalSpec) -> some View {
         let stepDepth: CGFloat = 10.5
         let caseWidth = max(40, frameSize.width - stepDepth)
         let coverShape = WeftSlipcaseCoverShape(cornerRadius: 8.5, rightCornerRadius: 4.5)
-        let brocadeColors: [Color] = isDark
-            ? [Color(red: 0.098, green: 0.172, blue: 0.168), Color(red: 0.056, green: 0.112, blue: 0.114)]
-            : [Color(red: 0.855, green: 0.916, blue: 0.900), Color(red: 0.765, green: 0.852, blue: 0.828)]
-        let trimBandColors: [Color] = isDark
-            ? [Color(red: 0.062, green: 0.120, blue: 0.118), Color(red: 0.095, green: 0.168, blue: 0.162)]
-            : [Color(red: 0.21, green: 0.40, blue: 0.37), Color(red: 0.15, green: 0.32, blue: 0.30)]
-        let rimColor = isDark ? warmGold.opacity(0.50) : Color(red: 0.17, green: 0.38, blue: 0.34).opacity(0.42)
+        let brocadeColors: [Color] = [
+            Color(red: 25.0 / 255.0, green: 23.0 / 255.0, blue: 28.0 / 255.0),
+            Color(red: 15.0 / 255.0, green: 14.0 / 255.0, blue: 18.0 / 255.0)
+        ]
+        let trimBandColors: [Color] = [
+            Color(red: 36.0 / 255.0, green: 30.0 / 255.0, blue: 22.0 / 255.0),
+            Color(red: 22.0 / 255.0, green: 19.0 / 255.0, blue: 16.0 / 255.0)
+        ]
+        let rimColor = warmGold.opacity(0.50)
 
         let paths = asset.allExternalFilePaths
         let previewPaths = Array(paths.prefix(3))
@@ -410,9 +406,9 @@ extension WeftArtifactBodyView {
                 .overlay {
                     coverShape.strokeBorder(
                         isSelected
-                            ? LinearGradient(colors: [activeSpec.crown, activeSpec.body], startPoint: .top, endPoint: .bottom)
+                            ? LinearGradient(colors: [brightGold, warmGold], startPoint: .top, endPoint: .bottom)
                             : LinearGradient(
-                                colors: [isDark ? Color.white.opacity(0.24) : Color.white.opacity(0.90), rimColor],
+                                colors: [brightGold.opacity(0.36), rimColor],
                                 startPoint: .top,
                                 endPoint: .bottom
                             ),
@@ -420,20 +416,32 @@ extension WeftArtifactBodyView {
                     )
                 }
                 .frame(width: caseWidth, height: frameSize.height)
-                .shadow(color: .black.opacity(isDark ? 0.34 : 0.12), radius: 2.2, x: 1.5, y: 0)
+                .shadow(color: .black.opacity(0.38), radius: 2.2, x: 1.5, y: 0)
 
-            // Twin sculpted white-jade clasps bridging the slipcase flap seam (`双白玉别子`)
+            // Twin sculpted burnished-gold pins bridging the slipcase flap seam (`双鎏金别子`)
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                WeftJadeClaspPinView(isDark: isDark, scale: 0.92)
+                obsidianGoldSlipcasePin
                 Spacer(minLength: 0)
-                WeftJadeClaspPinView(isDark: isDark, scale: 0.92)
+                obsidianGoldSlipcasePin
                 Spacer(minLength: 0)
             }
             .frame(height: frameSize.height)
             .offset(x: caseWidth - 10)
         }
         .frame(width: frameSize.width, height: frameSize.height)
+    }
+
+    private var obsidianGoldSlipcasePin: some View {
+        Capsule(style: .continuous)
+            .fill(LinearGradient(colors: [brightGold, warmGold, deepGold], startPoint: .top, endPoint: .bottom))
+            .frame(width: 14.5, height: 4.4)
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.42), lineWidth: 0.5)
+            )
+            .shadow(color: .black.opacity(0.42), radius: 1.6, y: 0.8)
+            .allowsHitTesting(false)
     }
 
     // MARK: 7. 宋锦鎏金封缄玉匣（压缩归档包）
@@ -543,9 +551,9 @@ extension WeftArtifactBodyView {
             .overlay {
                 shape.strokeBorder(
                     isSelected
-                        ? LinearGradient(colors: [activeSpec.crown, activeSpec.body], startPoint: .top, endPoint: .bottom)
+                        ? LinearGradient(colors: [brightGold, warmGold], startPoint: .top, endPoint: .bottom)
                         : LinearGradient(
-                            colors: [isDark ? brightGold.opacity(0.50) : Color.white.opacity(0.92), rimColor],
+                            colors: [brightGold.opacity(0.50), rimColor],
                             startPoint: .top,
                             endPoint: .bottom
                         ),
@@ -555,20 +563,21 @@ extension WeftArtifactBodyView {
             .frame(width: frameSize.width, height: frameSize.height)
     }
 
-    // MARK: 8. 云纱素屏（迷雾隐匿态）
+    // MARK: 8. 玄曜雾屏（迷雾隐匿态）
 
     var cloudSilkMistInterior: some View {
         ZStack {
             LinearGradient(
-                colors: isDark
-                    ? [Color(red: 0.105, green: 0.185, blue: 0.168), Color(red: 0.068, green: 0.125, blue: 0.115)]
-                    : [Color(red: 0.955, green: 0.985, blue: 0.975), Color(red: 0.880, green: 0.942, blue: 0.920)],
+                colors: [
+                    Color(red: 22.0 / 255.0, green: 21.0 / 255.0, blue: 26.0 / 255.0),
+                    Color(red: 13.0 / 255.0, green: 13.0 / 255.0, blue: 17.0 / 255.0)
+                ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
             if !reduceTransparency {
                 RadialGradient(
-                    colors: [Color.white.opacity(isDark ? 0.07 : 0.65), .clear],
+                    colors: [warmGold.opacity(0.10), .clear],
                     center: .center,
                     startRadius: 4,
                     endRadius: 58
@@ -576,10 +585,10 @@ extension WeftArtifactBodyView {
                 .allowsHitTesting(false)
             }
             VStack(spacing: 4) {
-                JadeIcon(name: .mistVeil, size: 22, style: .relief)
+                JadeIcon(name: .mistVeil, size: 22, style: .engraved, monochromeColor: brightGold)
                 Text(MistShieldMask.fixedPlaceholder)
                     .font(JadeTypography.micro)
-                    .foregroundStyle(JadePalette.muted)
+                    .foregroundStyle(ObsidianGoldPalette.secondaryText)
                     .lineLimit(1)
             }
             .padding(8)

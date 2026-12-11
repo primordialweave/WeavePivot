@@ -110,10 +110,23 @@ final class IslandStageHost {
     var shortcutStatusesByActionID: [String: ShortcutBindingStatus] = [:]
     var activeShortcutDescriptors: [PluginShortcutDescriptor] = []
     var recentShelfItems: [IslandShelfItem] = []
+    /// Recent clipboard history items powering the built-in V4.2 `剪贴灵匣` Bento widget (`ADR-030`),
+    /// kept strictly separate from `recentShelfItems` (`.deskResident` only).
+    var recentClipboardItems: [IslandShelfItem] = []
     var shelfKindFilter: IslandShelfKindFilter = .all
     var registeredIslandWidgets: [IslandWidgetDescriptor] = []
     var islandWidgetSnapshots: [String: JadeDeclarativeViewSnapshot] = [:]
     var activeWidgetLiveWing: IslandWidgetLiveWingSnapshot?
+    /// V4.2 inline Bento customization & slide-down Plugin Widget Drawer state (`ADR-030`).
+    var isBentoEditing: Bool = false
+    /// V4.2 on-demand Spotlight search reveal in `.expanded` (hidden by default so Bento & Tray stay pure).
+    var isExpandedSearchRevealed: Bool = false
+    /// Active Smart Stack flip transition direction (`+1` next, `-1` previous) per slot ID.
+    var bentoStackFlipDirection: [String: Int] = [:]
+    /// Monotonic revision per slot ID driving 3D depth-flip animation when stepping a Smart Stack.
+    var bentoStackFlipRevision: [String: UInt64] = [:]
+    /// True while a screen recording session is active (`sentinel` cinnabar-gold Wukong guard).
+    var isScreenRecordingActive: Bool = false
     @ObservationIgnored var liveWingRefreshGeneration: UInt64 = 0
     @ObservationIgnored var liveWingRefreshTask: Task<Void, Never>?
     @ObservationIgnored var shelfThumbnails: [String: NSImage] = [:]
@@ -121,7 +134,7 @@ final class IslandStageHost {
     @ObservationIgnored var shelfSourceIcons: [String: NSImage] = [:]
     var clipboardTotalCount: Int = 0
     var deskTotalCount: Int = 0
-    var accentMaterial: JadeMaterial = .imperialEmerald
+    var accentMaterial: JadeMaterial = .amberHoney
     var language: ShellLanguage = .system
     var activeTaskModels: [TaskProgressDisplayModel] = []
     var pasteQueueActive: Bool = false
@@ -300,7 +313,11 @@ final class IslandStageHost {
         self.onPasteToDeskRequested = onPasteToDeskRequested
         self.onShelfItemClicked = onShelfItemClicked
         self.dragPasteboard = dragPasteboard
-        self.layout = Self.resolveLayout(state: .dormant, screen: NSScreen.main ?? NSScreen.screens.first)
+        self.layout = Self.resolveLayout(
+            state: .dormant,
+            screen: NSScreen.main ?? NSScreen.screens.first,
+            hasResidentCompanion: IslandPreferences.defaults.companionMode.showsWukongCharacter
+        )
         refreshAccessibilityFlags()
         rebuildCommandSearchCatalog()
     }
@@ -556,11 +573,16 @@ final class IslandStageHost {
             dismissFloatingPouch()
             return true
         }
-        if context.state == .expanded && !queryText.isEmpty {
+        if context.state == .expanded && isBentoEditing {
+            setBentoEditing(false)
+            return true
+        }
+        if context.state == .expanded && (!queryText.isEmpty || isExpandedSearchRevealed) {
             _ = searchSession.handleEscape()
             queryText = ""
             searchHits = []
             searchSelection = 0
+            setExpandedSearchRevealed(false)
             return true
         }
         let wasDormant = context.state == .dormant
@@ -610,6 +632,7 @@ final class IslandStageHost {
         let next = preferences.sanitized()
         let previous = islandPreferences
         let previousLive = hasLiveDormantWings
+        let previousResident = showsResidentWukong
         islandPreferences = next
         surfaceStyle = next.surfaceStyle
         goldRimStyle = next.rimStyle
@@ -638,19 +661,33 @@ final class IslandStageHost {
             || previous.displayPolicy != next.displayPolicy
             || previous.sneakPeekStyle != next.sneakPeekStyle
             || previous.widgetPlacements != next.widgetPlacements
+            || previous.bentoSlots != next.bentoSlots
+            || previous.companionMode != next.companionMode
             || previousLive != hasLiveDormantWings
+            || previousResident != showsResidentWukong
 
         if let activePluginID = context.activePluginCompartmentID,
            !activePluginCompartmentDescriptors.contains(where: { $0.id == activePluginID }) {
             context.activePluginCompartmentID = nil
         }
 
-        if previous.widgetPlacements != next.widgetPlacements || previous.showsDormantLiveWings != next.showsDormantLiveWings {
+        if previous.widgetPlacements != next.widgetPlacements
+            || previous.bentoSlots != next.bentoSlots
+            || previous.showsDormantLiveWings != next.showsDormantLiveWings {
             // Invalidate cached snapshots whose Bento size or placement changed so collapsed edits never show stale node trees on next expand.
             let prevByID = Dictionary(uniqueKeysWithValues: previous.widgetPlacements.map { ($0.widgetID, $0) })
             for item in next.widgetPlacements {
                 if prevByID[item.widgetID]?.size != item.size || prevByID[item.widgetID]?.enabled != item.enabled {
                     islandWidgetSnapshots.removeValue(forKey: snapshotKey(widgetID: item.widgetID, isCompartment: false))
+                }
+            }
+            let prevSlotSizeByWidget: [String: IslandWidgetSize] = Dictionary(
+                previous.bentoSlots.flatMap { slot in slot.stackWidgetIDs.map { ($0, slot.size) } },
+                uniquingKeysWith: { first, _ in first }
+            )
+            for slot in next.bentoSlots {
+                for widgetID in slot.stackWidgetIDs where prevSlotSizeByWidget[widgetID] != slot.size {
+                    islandWidgetSnapshots.removeValue(forKey: snapshotKey(widgetID: widgetID, isCompartment: false))
                 }
             }
             if context.state == .expanded || livePreviewMode == .expanded {

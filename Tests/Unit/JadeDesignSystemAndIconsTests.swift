@@ -1098,7 +1098,7 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
     // MARK: - 2. Jade Materials, Layout Contract, Motion & Settings Persistence
 
     func testJadeMaterialSpectrumAndAccentPersistenceRoundTrip() throws {
-        XCTAssertEqual(JadeMaterial.allCases.count, 9)
+        XCTAssertEqual(JadeMaterial.allCases.count, 10)
         XCTAssertEqual(
             JadeMaterial.accentChoices,
             [
@@ -1110,7 +1110,8 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
                 .lavenderViolet,
                 .cinnabarRed,
                 .muttonFatWhite,
-                .obsidianInk
+                .obsidianInk,
+                .obsidianGold
             ]
         )
         XCTAssertEqual(Set(JadeMaterial.accentChoices), Set(JadeMaterial.allCases))
@@ -1120,6 +1121,14 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
             XCTAssertGreaterThan(material.spec.luster, 0.3)
             XCTAssertTrue(material.softSelectionSpec.isLight)
         }
+
+        // Verify 10th stone variety (`鎏金墨玉 / Obsidian Gold Jade`) renders dark cabochon stone in Light
+        // and luminous champagne-gold `.duoJade` back-jade jewel in Dark mode (`ADR-030` V4.5).
+        XCTAssertEqual(JadeMaterial.obsidianGold.displayName, "鎏金墨玉")
+        XCTAssertFalse(JadeMaterial.obsidianGold.spec.isLight)
+        let darkBackJade = JadeMaterial.obsidianGold.resolvedIconBackSpec(for: .dark)
+        XCTAssertTrue(darkBackJade.isLight)
+        XCTAssertEqual(JadeSurfacePalette.obsidianGold.rawValue, "obsidianGold")
 
         let store = SettingsStore(mode: .ephemeral)
         let updated = try store.update { prefs in

@@ -298,11 +298,15 @@ extension IslandStageHost {
     }
 
     func recomputeLayout(for screen: NSScreen?, animation: Animation? = nil) {
+        let previousExternalCompanion = layout.externalCompanionRect
         let nextLayout = Self.resolveLayout(
             state: context.state,
             screen: screen,
             isDragMagnetActive: context.isDragMagnetActive,
             hasLiveDormantWings: hasLiveDormantWings,
+            hasResidentCompanion: showsResidentWukong,
+            isPointerHoveringDormant: isHoveringDormantIsland,
+            isWeftVisible: isWeftVisible,
             hasFlowDropSlots: !pinnedDropFlows.isEmpty,
             detachedPosition: islandPreferences.detachedPosition,
             expandedContent: expandedContentMetrics(for: context),
@@ -311,6 +315,13 @@ extension IslandStageHost {
             sizePreset: islandPreferences.sizePreset,
             detachedStyle: islandPreferences.detachedStyle
         )
+        if animation != nil && showsResidentWukong {
+            if previousExternalCompanion != nil && nextLayout.externalCompanionRect == nil {
+                motion.triggerWukongWingVault(enteringWing: true, reduceMotion: reduceMotion)
+            } else if previousExternalCompanion == nil && nextLayout.externalCompanionRect != nil && context.state == .dormant {
+                motion.triggerWukongWingVault(enteringWing: false, reduceMotion: reduceMotion)
+            }
+        }
         if let animation {
             withAnimation(animation) {
                 layout = nextLayout
@@ -329,6 +340,7 @@ extension IslandStageHost {
             panel.setFrame(nextLayout.panelFrame, display: false)
         }
         panel?.activeHitCanvasRect = nextLayout.islandRect
+        panel?.companionHitCanvasRect = nextLayout.externalCompanionRect ?? .zero
         panel?.satelliteHitCanvasRect = nextLayout.satelliteOrbRect(
             hasBadge: activeSatelliteBadge != nil,
             isDragMagnetActive: context.isDragMagnetActive
@@ -350,6 +362,9 @@ extension IslandStageHost {
         screen: NSScreen?,
         isDragMagnetActive: Bool = false,
         hasLiveDormantWings: Bool = false,
+        hasResidentCompanion: Bool = false,
+        isPointerHoveringDormant: Bool = false,
+        isWeftVisible: Bool = false,
         hasFlowDropSlots: Bool = false,
         detachedPosition: DetachedCapsulePosition = .center,
         expandedContent: IslandExpandedContentMetrics = .standard,
@@ -374,6 +389,9 @@ extension IslandStageHost {
                 on: model,
                 isDragMagnetActive: isDragMagnetActive,
                 hasLiveDormantWings: hasLiveDormantWings,
+                hasResidentCompanion: hasResidentCompanion,
+                isPointerHoveringDormant: isPointerHoveringDormant,
+                isWeftVisible: isWeftVisible,
                 hasFlowDropSlots: hasFlowDropSlots,
                 detachedPosition: detachedPosition,
                 expandedContent: expandedContent,
@@ -400,6 +418,9 @@ extension IslandStageHost {
             on: fallbackScreen,
             isDragMagnetActive: isDragMagnetActive,
             hasLiveDormantWings: hasLiveDormantWings,
+            hasResidentCompanion: hasResidentCompanion,
+            isPointerHoveringDormant: isPointerHoveringDormant,
+            isWeftVisible: isWeftVisible,
             hasFlowDropSlots: hasFlowDropSlots,
             detachedPosition: detachedPosition,
             expandedContent: expandedContent,

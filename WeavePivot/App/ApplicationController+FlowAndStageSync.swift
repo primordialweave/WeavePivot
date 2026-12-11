@@ -240,8 +240,46 @@ extension ApplicationController {
                 sourceAppName: resolvedAppName
             )
         }
+        let recentClipItems = clipboardStore.recentClipboard.prefix(6).map { asset -> IslandShelfItem in
+            let idString = asset.id.uuidString
+            if thumbs[idString] == nil {
+                if let image = clipboardStore.thumbnails[asset.id] ?? deskStore.thumbnails[asset.id] {
+                    thumbs[idString] = image
+                } else if ThumbnailService.supportsThumbnail(for: asset) {
+                    requestThumbnailOnce(for: asset)
+                }
+            }
+            let filePath: String? = {
+                if case .externalReference(_, let lastKnownPath) = asset.payloadLocation {
+                    return deskStore.resolveExternalFileURL(for: asset)?.path ?? lastKnownPath
+                }
+                return nil
+            }()
+            var resolvedAppName: String? = nil
+            if let bundleID = asset.sourceBundleID, !bundleID.isEmpty {
+                let info = SourceAppMetadataResolver.shared.resolve(bundleID: bundleID, fallbackName: bundleID)
+                resolvedAppName = info.displayName
+                if sourceIcons[idString] == nil, let icon = info.icon {
+                    sourceIcons[idString] = icon
+                }
+            }
+            return IslandShelfItem(
+                id: idString,
+                kind: asset.kind,
+                title: asset.defaultDisplayTitle,
+                subtitle: ClipboardStore.formattedByteCount(asset.byteCount),
+                assetUUID: asset.id,
+                assetScope: .clipboardHistory,
+                previewText: asset.readableText ?? asset.ocrText,
+                filePath: filePath,
+                isPinned: asset.isPinned,
+                sourceBundleID: asset.sourceBundleID,
+                sourceAppName: resolvedAppName
+            )
+        }
         islandHost.updateShelf(
             items: shelfItems,
+            clipboardItems: recentClipItems,
             thumbnails: thumbs,
             sourceIcons: sourceIcons,
             clipboardCount: clipboardStore.totalClipboardCount,

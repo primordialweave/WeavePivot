@@ -1,0 +1,2650 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Weave Island V4.2 — 玄曜黑金 · 灵猴十态与流体交互</title>
+<style>
+  :root {
+    --void: #000000;
+    --shell: #09090B;
+    --tile: #131317;
+    --tile-hover: #18181D;
+    --wash: rgba(255, 246, 228, 0.068);
+    --wash-hover: rgba(255, 246, 228, 0.118);
+    --gold-wash: rgba(223, 184, 108, 0.17);
+    --gold-wash-hover: rgba(223, 184, 108, 0.27);
+    --gold: #DFB86C;
+    --gold-bright: #F6DFAA;
+    --gold-deep: #A98038;
+    --ember: #E0563B;
+    --text-1: #F5F2EB;
+    --text-2: rgba(245, 242, 235, 0.58);
+    --text-3: rgba(245, 242, 235, 0.34);
+    --spring: cubic-bezier(0.22, 1.12, 0.32, 1);
+    --snappy: cubic-bezier(0.2, 0.9, 0.25, 1);
+  }
+
+  * {
+    box-sizing: border-box;
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", sans-serif;
+    background: #0B0A0D;
+    color: var(--text-1);
+  }
+
+  .desktop {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    background:
+      radial-gradient(920px 460px at 50% -40px, rgba(196, 152, 76, 0.13), transparent 72%),
+      radial-gradient(760px 540px at 16% 82%, rgba(74, 58, 38, 0.18), transparent 70%),
+      radial-gradient(780px 520px at 86% 78%, rgba(44, 40, 52, 0.32), transparent 72%),
+      linear-gradient(180deg, #121115 0%, #0B0B0E 55%, #08080A 100%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .desktop::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(rgba(255, 244, 220, 0.035) 1px, transparent 0);
+    background-size: 28px 28px;
+    pointer-events: none;
+    mask-image: radial-gradient(circle at 50% 35%, black 20%, transparent 80%);
+  }
+
+  /* macOS Menu Bar */
+  .menubar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 34px;
+    padding: 0 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: rgba(245, 242, 235, 0.78);
+    background: rgba(8, 8, 10, 0.38);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    z-index: 10;
+    pointer-events: none;
+  }
+  .menubar-left, .menubar-right { display: flex; align-items: center; gap: 16px; }
+  .menubar-apple { font-size: 14px; color: #fff; }
+  .menubar-app { font-weight: 650; color: #fff; }
+
+  /* =========================================================
+     BLACK-GOLD ISLAND SHELL (Fused to Top Bezel y = 0)
+     ========================================================= */
+  .island-anchor {
+    position: fixed;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .island-wrapper {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    filter: drop-shadow(0 24px 48px rgba(0, 0, 0, 0.74));
+    transform-origin: top center;
+    will-change: transform;
+  }
+
+  .notch-ear {
+    position: absolute;
+    top: 0;
+    width: 16px;
+    height: 16px;
+    pointer-events: none;
+  }
+  .notch-ear.left {
+    left: -15.5px;
+    background: radial-gradient(circle at 0 100%, transparent 15.5px, var(--void) 16px);
+  }
+  .notch-ear.right {
+    right: -15.5px;
+    background: radial-gradient(circle at 100% 100%, transparent 15.5px, var(--void) 16px);
+  }
+
+  .island-shell {
+    position: relative;
+    width: 568px;
+    height: 262px;
+    background: linear-gradient(180deg, #000000 0px, #000000 34px, #09090B 68px, #0A0A0D 100%);
+    border-radius: 0 0 30px 30px;
+    overflow: hidden;
+    transform-origin: top center;
+    transition:
+      width 0.44s var(--spring),
+      height 0.44s var(--spring),
+      border-radius 0.44s var(--spring);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .island-shell::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 0 1px 1px 1px;
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0) 0%,
+      rgba(223, 184, 108, 0.08) 36%,
+      rgba(223, 184, 108, 0.23) 82%,
+      rgba(246, 223, 170, 0.40) 100%
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  /* Golden Shockwave Ripple Layer */
+  .shell-ripple {
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    pointer-events: none;
+    transform: translate(-50%, -50%) scale(0.2);
+    background: radial-gradient(circle, rgba(246, 223, 170, 0.42) 0%, rgba(223, 184, 108, 0.16) 45%, transparent 72%);
+    box-shadow: 0 0 24px rgba(246, 223, 170, 0.35);
+    animation: goldShockwave 0.62s cubic-bezier(0.16, 0.86, 0.28, 1) forwards;
+    z-index: 20;
+  }
+  @keyframes goldShockwave {
+    0%   { opacity: 0.95; transform: translate(-50%, -50%) scale(0.3); }
+    100% { opacity: 0; transform: translate(-50%, -50%) scale(15); }
+  }
+
+  /* Interactive Elastic Bottom Lip Handle */
+  .lip-handle {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 11px;
+    cursor: ns-resize;
+    z-index: 16;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding-bottom: 3px;
+  }
+  .lip-pill {
+    width: 34px;
+    height: 2.5px;
+    border-radius: 99px;
+    background: rgba(246, 223, 170, 0.18);
+    transition: width 0.22s var(--spring), background 0.2s ease;
+  }
+  .lip-handle:hover .lip-pill {
+    width: 48px;
+    background: rgba(246, 223, 170, 0.52);
+  }
+
+  .cursor-glint {
+    position: absolute;
+    bottom: 0;
+    left: var(--glint-x, 50%);
+    width: 180px;
+    height: 1.6px;
+    transform: translateX(-50%);
+    background: radial-gradient(circle, rgba(246, 223, 170, 0.9) 0%, rgba(223, 184, 108, 0.22) 52%, transparent 78%);
+    pointer-events: none;
+    opacity: 0.9;
+  }
+
+  /* Shell States */
+  .island-shell.state-dormant {
+    width: 274px;
+    height: 34px;
+    border-radius: 0 0 17px 17px;
+    cursor: pointer;
+    background: #000000;
+  }
+  .island-shell.state-dormant:hover {
+    width: 290px;
+    height: 36px;
+  }
+  .island-shell.state-search {
+    width: 504px;
+    height: 96px;
+    border-radius: 0 0 26px 26px;
+  }
+  .island-shell.state-drop {
+    width: 544px;
+    height: 188px;
+    border-radius: 0 0 28px 28px;
+  }
+  .island-shell.state-edit {
+    height: 270px;
+  }
+
+  /* =========================================================
+     TOP CAMERA COLLAR & WUKONG VISOR
+     ========================================================= */
+  .collar {
+    position: relative;
+    height: 34px;
+    min-height: 34px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    z-index: 6;
+  }
+
+  .camera-cutout {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 120px;
+    height: 32px;
+    background: #000000;
+    border-radius: 0 0 14px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+  .camera-lens {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #1d2636 0%, #090c12 55%, #020203 100%);
+    box-shadow: inset 0 0 2px rgba(120, 160, 255, 0.24);
+  }
+
+  .wukong-visor {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+    padding: 2px 7px 2px 3px;
+    border-radius: 999px;
+    perspective: 220px;
+    transition: background 0.2s ease;
+  }
+  .wukong-visor:hover {
+    background: rgba(223, 184, 108, 0.10);
+  }
+  .wukong-emblem {
+    width: 34px;
+    height: 22px;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transform-style: preserve-3d;
+  }
+  .wukong-mood-pill {
+    font-size: 10px;
+    font-weight: 620;
+    color: var(--gold-bright);
+    opacity: 0;
+    transform: translateX(-4px);
+    transition: opacity 0.22s ease, transform 0.22s var(--spring);
+    white-space: nowrap;
+  }
+  .wukong-visor:hover .wukong-mood-pill,
+  .wukong-mood-pill.flash {
+    opacity: 0.92;
+    transform: translateX(0);
+  }
+
+  .hair-clones { display: flex; align-items: center; gap: 3px; }
+  .clone-spark {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--gold-bright);
+    box-shadow: 0 0 7px var(--gold);
+    opacity: 0;
+    transform: scale(0.3);
+    transition: all 0.3s var(--spring);
+  }
+  .clone-spark.active { opacity: 1; transform: scale(1); }
+
+  .dormant-live {
+    display: none;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 620;
+    font-variant-numeric: tabular-nums;
+    color: var(--gold);
+  }
+  .state-dormant .dormant-live { display: flex; }
+  .state-dormant .collar-controls { display: none; }
+  .state-dormant .wukong-mood-pill { display: none; }
+
+  .collar-controls { display: flex; align-items: center; gap: 6px; }
+  .page-switch {
+    display: flex;
+    align-items: center;
+    background: var(--wash);
+    border-radius: 999px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .page-pill {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 11px;
+    font-weight: 560;
+    padding: 3px 9px;
+    border-radius: 999px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    transition: all 0.2s var(--snappy);
+  }
+  .page-pill.active {
+    background: rgba(255, 246, 228, 0.13);
+    color: var(--text-1);
+  }
+  .tray-count {
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    color: var(--gold);
+    font-weight: 700;
+  }
+
+  .wash-disc {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: none;
+    background: var(--wash);
+    color: var(--text-2);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    transition: transform 0.16s var(--spring), background 0.18s ease, color 0.18s ease;
+  }
+  .wash-disc:hover { background: var(--wash-hover); color: var(--text-1); }
+  .wash-disc:active { transform: scale(0.90); }
+  .wash-disc.gold-active { background: var(--gold-wash); color: var(--gold-bright); }
+
+  /* Spotlight Search */
+  .search-stage {
+    display: none;
+    padding: 8px 16px 14px;
+    align-items: center;
+    gap: 10px;
+  }
+  .state-search .search-stage { display: flex; }
+  .search-input-wrap {
+    flex: 1;
+    height: 40px;
+    border-radius: 14px;
+    background: var(--tile);
+    box-shadow: inset 0 0 0 1px rgba(223, 184, 108, 0.22);
+    padding: 0 13px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .search-input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text-1);
+    font-size: 13.5px;
+    font-weight: 500;
+  }
+  .search-input::placeholder { color: var(--text-3); }
+  .kbd-tag {
+    font-size: 10.5px;
+    color: var(--text-3);
+    background: rgba(255, 255, 255, 0.05);
+    padding: 2px 6px;
+    border-radius: 6px;
+  }
+
+  /* =========================================================
+     BENTO GRID + POINTER DRAG & SMART STACK DEPTH FLIP
+     ========================================================= */
+  .stage-body {
+    flex: 1;
+    padding: 5px 14px 15px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .state-dormant .stage-body,
+  .state-search .stage-body,
+  .state-drop .stage-body { display: none; }
+
+  .bento-grid {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: dense;
+    gap: 10px;
+    width: 100%;
+    height: 100%;
+    padding: 3px;
+  }
+  .bento-grid.hidden { display: none; }
+
+  .bento-tile {
+    position: relative;
+    background: var(--tile);
+    border-radius: 19px;
+    padding: 11px 13px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+    will-change: transform;
+    transition: background 0.2s ease, box-shadow 0.22s ease, opacity 0.2s ease;
+  }
+  .bento-tile:hover { background: var(--tile-hover); }
+  .bento-tile.has-stack { padding-right: 19px; }
+  .bento-tile[data-size="1x1"] { grid-column: span 1; grid-row: span 1; }
+  .bento-tile[data-size="2x1"] { grid-column: span 2; grid-row: span 1; }
+  .bento-tile[data-size="2x2"] { grid-column: span 2; grid-row: span 2; }
+
+  /* Smart Stack 3D Card Transition */
+  .tile-inner {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .tile-inner.flip-down {
+    animation: stackFlipDown 0.34s var(--spring);
+  }
+  .tile-inner.flip-up {
+    animation: stackFlipUp 0.34s var(--spring);
+  }
+  @keyframes stackFlipDown {
+    0%   { opacity: 0; transform: translateY(16px) scale(0.93); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes stackFlipUp {
+    0%   { opacity: 0; transform: translateY(-16px) scale(0.93); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  @keyframes subtleJiggle {
+    0%   { transform: rotate(-0.55deg) translateY(0px); }
+    50%  { transform: rotate(0.55deg) translateY(-1px); }
+    100% { transform: rotate(-0.55deg) translateY(0px); }
+  }
+  .state-edit .bento-tile {
+    cursor: grab;
+    overflow: visible;
+    animation: subtleJiggle 0.36s ease-in-out infinite;
+    box-shadow: inset 0 0 0 1px rgba(223, 184, 108, 0.32);
+  }
+  .state-edit .bento-tile:nth-child(even) { animation-delay: -0.17s; }
+  .bento-tile.drag-origin {
+    opacity: 0.22 !important;
+    box-shadow: inset 0 0 0 1.5px dashed rgba(223, 184, 108, 0.5) !important;
+    animation: none !important;
+  }
+  .bento-tile.drop-target-swap {
+    box-shadow: inset 0 0 0 1.6px var(--gold-bright), 0 0 18px rgba(223, 184, 108, 0.2) !important;
+    background: #1C1A20;
+  }
+  .bento-tile.drop-target-stack {
+    box-shadow: inset 0 0 0 2px var(--gold-bright), 0 0 28px rgba(246, 223, 170, 0.38) !important;
+    transform: scale(1.035) !important;
+    animation: none !important;
+  }
+
+  /* Live Pointer-Driven Floating Drag Proxy */
+  .drag-proxy {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 120;
+    pointer-events: none;
+    background: #19181E;
+    border-radius: 19px;
+    padding: 11px 13px;
+    box-shadow:
+      0 26px 54px rgba(0, 0, 0, 0.78),
+      0 0 0 1.5px rgba(246, 223, 170, 0.65);
+    will-change: transform;
+  }
+
+  .edit-remove, .edit-resize {
+    position: absolute;
+    z-index: 9;
+    opacity: 0;
+    pointer-events: none;
+    transform: scale(0.7);
+    transition: all 0.2s var(--spring);
+  }
+  .state-edit .edit-remove,
+  .state-edit .edit-resize {
+    opacity: 1;
+    pointer-events: auto;
+    transform: scale(1);
+  }
+  .edit-remove {
+    top: -6px;
+    left: -6px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: none;
+    background: #232229;
+    color: var(--text-1);
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+  }
+  .edit-remove:hover { background: var(--ember); color: #fff; }
+  .edit-resize {
+    bottom: -6px;
+    right: -5px;
+    border: none;
+    border-radius: 999px;
+    padding: 2px 7.5px;
+    font-size: 9.5px;
+    font-weight: 700;
+    background: #1D1B18;
+    color: var(--gold-bright);
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.7), inset 0 0 0 1px rgba(223, 184, 108, 0.52);
+    cursor: pointer;
+  }
+  .edit-resize:hover { background: var(--gold); color: #09090B; }
+
+  .stack-dots {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    z-index: 6;
+  }
+  .stack-dot {
+    width: 3.5px;
+    height: 3.5px;
+    border-radius: 99px;
+    background: rgba(255, 246, 228, 0.22);
+    cursor: pointer;
+    transition: all 0.22s var(--spring);
+  }
+  .stack-dot.active { height: 11px; background: var(--gold); }
+
+  /* =========================================================
+     WIDGET INTERIORS
+     ========================================================= */
+  .wash-btn {
+    border: none;
+    background: var(--wash);
+    color: var(--text-1);
+    border-radius: 999px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    transition: transform 0.15s var(--spring), background 0.18s ease, color 0.18s ease;
+  }
+  .wash-btn:hover { background: var(--wash-hover); }
+  .wash-btn:active { transform: scale(0.92); }
+  .wash-btn.accent { background: var(--gold-wash); color: var(--gold-bright); }
+  .wash-btn.accent:hover { background: var(--gold-wash-hover); }
+  .wash-circle { width: 30px; height: 30px; padding: 0; }
+
+  .media-row { display: flex; align-items: center; gap: 11px; height: 100%; }
+  .album-art {
+    width: 56px;
+    height: 56px;
+    min-width: 56px;
+    border-radius: 13px;
+    background:
+      radial-gradient(circle at 50% 50%, #09090B 0 6px, rgba(223, 184, 108, 0.38) 7px 8px, transparent 9px),
+      conic-gradient(from 30deg, #2A2115, #5C4320, #1B1713, #7D5B2B, #2A2115);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.48);
+  }
+  .album-art.playing { animation: vinylSpin 9s linear infinite; }
+  @keyframes vinylSpin { to { transform: rotate(360deg); } }
+  .media-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .media-title { font-size: 13px; font-weight: 640; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .media-artist { font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .waveform { display: flex; align-items: flex-end; gap: 2.2px; height: 13px; margin-top: 2px; }
+  .wave-bar { width: 2.4px; background: var(--gold); border-radius: 2px; height: 4px; }
+  .playing .wave-bar:nth-child(1) { animation: eq 0.72s ease-in-out infinite alternate; }
+  .playing .wave-bar:nth-child(2) { animation: eq 0.52s ease-in-out -0.2s infinite alternate; }
+  .playing .wave-bar:nth-child(3) { animation: eq 0.66s ease-in-out -0.35s infinite alternate; }
+  .playing .wave-bar:nth-child(4) { animation: eq 0.80s ease-in-out -0.1s infinite alternate; }
+  @keyframes eq { 0% { height: 3px; opacity: 0.45; } 100% { height: 13px; opacity: 1; } }
+  .media-actions { display: flex; align-items: center; gap: 6px; }
+
+  .pomo-wrap, .cal-wrap, .flow-wrap { display: flex; flex-direction: column; justify-content: space-between; height: 100%; }
+  .pomo-top { display: flex; align-items: center; justify-content: space-between; }
+  .pomo-time { font-size: 22px; font-weight: 680; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; line-height: 1; }
+  .pomo-ring { width: 25px; height: 25px; transform: rotate(-90deg); }
+  .pomo-bottom { display: flex; align-items: center; justify-content: space-between; }
+  .micro-tag { font-size: 10.5px; font-weight: 560; color: var(--text-2); }
+
+  .clip-list { display: flex; flex-direction: column; gap: 6px; height: 100%; justify-content: center; }
+  .clip-row {
+    height: 31px;
+    border-radius: 11px;
+    background: var(--wash);
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    transition: background 0.16s ease, transform 0.15s var(--spring);
+  }
+  .clip-row:hover { background: var(--wash-hover); }
+  .clip-row:active { transform: scale(0.97); }
+  .clip-swatch { width: 11px; height: 11px; border-radius: 3.5px; flex-shrink: 0; }
+  .clip-text {
+    flex: 1;
+    font-size: 11.5px;
+    font-weight: 520;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  }
+  .mist-blur .clip-text, .mist-blur .tray-name { filter: blur(5px); opacity: 0.55; }
+  .clip-time { font-size: 10px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+  .control-cluster {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    grid-template-rows: repeat(2, 1fr);
+    gap: 7px;
+    width: 100%;
+    height: 100%;
+  }
+  .cluster-disc {
+    border: none;
+    border-radius: 13px;
+    background: var(--wash);
+    color: var(--text-1);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.15s var(--spring), background 0.18s ease, color 0.18s ease;
+  }
+  .cluster-disc:hover { background: var(--wash-hover); }
+  .cluster-disc:active { transform: scale(0.90); }
+  .cluster-disc.active-gold { background: var(--gold-wash); color: var(--gold-bright); }
+  .cluster-disc.active-ember { background: rgba(224, 86, 59, 0.22); color: #FF7B61; }
+
+  .cal-header { display: flex; align-items: baseline; justify-content: space-between; }
+  .cal-day { font-size: 10px; font-weight: 700; letter-spacing: 0.05em; color: var(--gold); }
+  .cal-in { font-size: 10.5px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .cal-title { font-size: 12.5px; font-weight: 640; line-height: 1.25; }
+
+  .file-fan { display: flex; align-items: center; }
+  .fan-card {
+    width: 35px;
+    height: 42px;
+    border-radius: 10px;
+    background: #1E1D23;
+    box-shadow: -3px 4px 10px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 246, 228, 0.09);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: -7px;
+    font-size: 8.5px;
+    font-weight: 700;
+    color: var(--gold-bright);
+    transition: transform 0.24s var(--spring);
+  }
+  .fan-card:first-child { margin-left: 0; }
+  .bento-tile:hover .fan-card:nth-child(1) { transform: rotate(-8deg) translateX(-2px); }
+  .bento-tile:hover .fan-card:nth-child(3) { transform: rotate(8deg) translateX(3px); }
+
+  .flow-bar-track { width: 100%; height: 3px; border-radius: 99px; background: rgba(255, 255, 255, 0.07); overflow: hidden; }
+  .flow-bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--gold-deep), var(--gold-bright)); transition: width 0.22s linear; }
+
+  /* Wukong Hero Stage 1×1 Tile */
+  .wukong-stage-card {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    position: relative;
+  }
+  .wukong-stage-halo {
+    position: absolute;
+    top: 4px;
+    width: 58px;
+    height: 58px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(223, 184, 108, 0.20) 0%, transparent 72%);
+    pointer-events: none;
+    transition: transform 0.35s var(--spring), opacity 0.3s ease;
+  }
+  .wukong-stage-card:hover .wukong-stage-halo {
+    transform: scale(1.18);
+  }
+
+  /* Full File Tray & Drop Stage */
+  .tray-page { display: none; flex-direction: column; justify-content: space-between; height: 100%; gap: 10px; }
+  .tray-page.active { display: flex; }
+  .tray-items { flex: 1; display: flex; align-items: center; gap: 10px; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
+  .tray-items::-webkit-scrollbar, .drawer-strip::-webkit-scrollbar { display: none; }
+  .tray-card {
+    min-width: 116px;
+    height: 136px;
+    border-radius: 17px;
+    background: var(--tile);
+    padding: 11px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    cursor: grab;
+    transition: transform 0.22s var(--spring), background 0.18s ease;
+  }
+  .tray-card:hover { background: var(--tile-hover); transform: translateY(-2px); }
+  .tray-ext { align-self: flex-start; font-size: 9.5px; font-weight: 700; padding: 3px 7px; border-radius: 6px; background: var(--gold-wash); color: var(--gold-bright); }
+  .tray-name { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tray-size { font-size: 10.5px; color: var(--text-3); font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .tray-footer { display: flex; align-items: center; justify-content: space-between; }
+
+  .drop-stage { display: none; flex: 1; padding: 6px 14px 15px; gap: 10px; }
+  .state-drop .drop-stage { display: grid; grid-template-columns: 1.35fr 1fr; }
+  .drop-slot {
+    border-radius: 20px;
+    background: var(--tile);
+    box-shadow: inset 0 0 0 1px rgba(223, 184, 108, 0.22);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    transition: all 0.22s var(--spring);
+  }
+  .drop-slot.drag-over { background: rgba(223, 184, 108, 0.14); box-shadow: inset 0 0 0 1.6px var(--gold-bright); transform: scale(1.018); }
+  .drop-slot-title { font-size: 13px; font-weight: 640; }
+
+  /* Slide-Down Plugin Widget Drawer */
+  .widget-drawer {
+    margin-top: 10px;
+    width: 568px;
+    background: rgba(13, 13, 16, 0.93);
+    backdrop-filter: blur(28px);
+    -webkit-backdrop-filter: blur(28px);
+    border-radius: 24px;
+    padding: 12px 14px;
+    box-shadow: 0 22px 48px rgba(0, 0, 0, 0.68), inset 0 0 0 1px rgba(223, 184, 108, 0.22);
+    opacity: 0;
+    transform: translateY(-14px) scale(0.97);
+    pointer-events: none;
+    transition: all 0.34s var(--spring);
+  }
+  .widget-drawer.visible { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+  .drawer-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; padding: 0 2px; }
+  .drawer-title { font-size: 11.5px; font-weight: 650; color: var(--gold-bright); }
+  .drawer-hint { font-size: 11px; color: var(--text-3); }
+  .drawer-strip { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  .drawer-chip {
+    min-width: 132px;
+    height: 50px;
+    border-radius: 15px;
+    background: var(--tile);
+    padding: 8px 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: grab;
+    flex-shrink: 0;
+    transition: transform 0.18s var(--spring), background 0.18s ease;
+  }
+  .drawer-chip:hover { background: var(--tile-hover); transform: translateY(-2px); }
+  .drawer-chip-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .drawer-chip-name { font-size: 12px; font-weight: 620; white-space: nowrap; }
+  .drawer-chip-size { font-size: 10px; color: var(--gold); font-weight: 600; white-space: nowrap; }
+
+  /* Golden Weft (120Hz Coupled Pendulum) */
+  .golden-weft {
+    margin-top: 8px;
+    width: 660px;
+    opacity: 0;
+    transform: translateY(-16px) scaleY(0.92);
+    pointer-events: none;
+    transition: all 0.38s var(--spring);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .golden-weft.visible { opacity: 1; transform: translateY(0) scaleY(1); pointer-events: auto; }
+  .ruyi-beam {
+    width: 100%;
+    height: 7px;
+    border-radius: 99px;
+    background: linear-gradient(90deg, #F6DFAA 0%, #C9973E 6%, #221915 14%, #141215 50%, #221915 86%, #C9973E 94%, #F6DFAA 100%);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(246, 223, 170, 0.45);
+  }
+  .weft-cards { display: flex; justify-content: center; gap: 14px; margin-top: -1px; }
+  .weft-card-wrap { display: flex; flex-direction: column; align-items: center; transform-origin: top center; will-change: transform; }
+  .weft-thread { width: 1.2px; height: 14px; background: linear-gradient(180deg, var(--gold-bright), rgba(223, 184, 108, 0.25)); }
+  .weft-card {
+    width: 138px;
+    height: 86px;
+    border-radius: 15px;
+    background: #111115;
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.68), inset 0 0 0 1px rgba(223, 184, 108, 0.2);
+    padding: 10px 11px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    cursor: pointer;
+    transition: background 0.18s ease;
+  }
+  .weft-card:hover { background: #18181E; }
+
+  /* Desktop Playground Files */
+  .desktop-files {
+    position: fixed;
+    right: 32px;
+    top: 82px;
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+    z-index: 15;
+  }
+  .desktop-file {
+    width: 136px;
+    padding: 10px 11px;
+    border-radius: 16px;
+    background: rgba(20, 20, 24, 0.72);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42), inset 0 0 0 1px rgba(255, 246, 228, 0.08);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    cursor: grab;
+    transition: transform 0.24s var(--spring), opacity 0.24s ease, background 0.2s ease;
+  }
+  .desktop-file:hover { transform: translateY(-2px); background: rgba(28, 27, 33, 0.86); }
+  .desktop-file.hooked { opacity: 0.25; transform: scale(0.84); }
+  .desktop-file-top { display: flex; align-items: center; justify-content: space-between; }
+  .rake-btn {
+    border: none;
+    border-radius: 99px;
+    padding: 2px 7px;
+    font-size: 10px;
+    font-weight: 650;
+    background: var(--gold-wash);
+    color: var(--gold-bright);
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+  .rake-btn:hover { background: var(--gold); color: #09090B; }
+
+  /* Floating Wukong 10-Expression Audition Strip */
+  .mood-bar {
+    position: fixed;
+    bottom: 72px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(13, 13, 16, 0.80);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    padding: 4px 7px;
+    border-radius: 999px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.52), inset 0 0 0 1px rgba(223, 184, 108, 0.16);
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    z-index: 39;
+  }
+  .mood-chip {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 560;
+    padding: 4px 9px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.18s var(--snappy);
+    white-space: nowrap;
+  }
+  .mood-chip:hover { color: var(--text-1); background: rgba(255, 246, 228, 0.06); }
+  .mood-chip.active { background: var(--gold-wash); color: var(--gold-bright); }
+
+  /* Bottom Mode Switcher */
+  .dock-bar {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(13, 13, 16, 0.88);
+    backdrop-filter: blur(26px);
+    -webkit-backdrop-filter: blur(26px);
+    padding: 6px;
+    border-radius: 999px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(223, 184, 108, 0.2);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    z-index: 40;
+  }
+  .dock-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 580;
+    padding: 7px 14px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.2s var(--snappy);
+  }
+  .dock-btn:hover { color: var(--text-1); }
+  .dock-btn.active { background: var(--gold-wash); color: var(--gold-bright); }
+
+  .toast {
+    position: fixed;
+    bottom: 116px;
+    left: 50%;
+    transform: translateX(-50%) translateY(10px);
+    background: rgba(15, 15, 19, 0.95);
+    color: var(--gold-bright);
+    padding: 7px 15px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 580;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(223, 184, 108, 0.3);
+    opacity: 0;
+    pointer-events: none;
+    transition: all 0.26s var(--spring);
+    z-index: 95;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  #fxCanvas {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    pointer-events: none;
+    z-index: 85;
+  }
+</style>
+</head>
+<body>
+
+<div class="desktop" id="desktop">
+  <div class="menubar">
+    <div class="menubar-left">
+      <span class="menubar-apple">&#63743;</span>
+      <span class="menubar-app">WeavePivot</span>
+      <span>File</span>
+      <span>Edit</span>
+      <span>View</span>
+      <span>Window</span>
+    </div>
+    <div class="menubar-right">
+      <span>100%</span>
+      <span>Wed 14:42</span>
+    </div>
+  </div>
+
+  <!-- THE BLACK-GOLD ISLAND -->
+  <div class="island-anchor">
+    <div class="island-wrapper" id="islandWrapper">
+      <div class="notch-ear left"></div>
+      <div class="island-shell" id="islandShell">
+        <div class="collar">
+          <!-- Left Wing: 10-Expression Procedural Wukong Golden Visor -->
+          <div class="wukong-visor" id="wukongVisor" title="点击连戳互动 · 快速晃动触发眩晕">
+            <div class="wukong-emblem" id="collarWukongMount"></div>
+            <div class="hair-clones" id="hairClones">
+              <span class="clone-spark"></span>
+              <span class="clone-spark"></span>
+              <span class="clone-spark"></span>
+            </div>
+            <span class="wukong-mood-pill" id="collarMoodLabel">灵台澄明</span>
+          </div>
+
+          <div class="camera-cutout"><div class="camera-lens"></div></div>
+
+          <div class="dormant-live">
+            <span style="width:5px;height:5px;border-radius:50%;background:var(--gold);"></span>
+            <span id="dormantTimerText">24:18</span>
+          </div>
+
+          <div class="collar-controls">
+            <div class="page-switch">
+              <button class="page-pill active" id="tabBento" onclick="switchPage('bento')">组件</button>
+              <button class="page-pill" id="tabTray" onclick="switchPage('tray')">
+                托盘 <span class="tray-count" id="trayCountBadge">3</span>
+              </button>
+            </div>
+            <button class="wash-disc" id="btnSearch" onclick="toggleSearch()" title="瞬态搜索 (/)">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
+              </svg>
+            </button>
+            <button class="wash-disc" id="btnEdit" onclick="toggleEditMode()" title="拖拽定制小组件">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="search-stage">
+          <div class="search-input-wrap">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#DFB86C" stroke-width="2.2" stroke-linecap="round">
+              <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
+            </svg>
+            <input class="search-input" id="searchInput" placeholder="火眼洞悉 · 搜索剪贴板、暂存素材、织流..." />
+            <span class="kbd-tag">ESC</span>
+          </div>
+        </div>
+
+        <div class="drop-stage">
+          <div class="drop-slot" id="dropSlotTray">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#DFB86C" stroke-width="1.8" stroke-linecap="round">
+              <path d="M4 15v2a3 3 0 003 3h10a3 3 0 003-3v-2M12 4v11m0 0l-4-4m4 4l4-4"/>
+            </svg>
+            <div class="drop-slot-title">落入黑金托盘</div>
+          </div>
+          <div class="drop-slot" id="dropSlotWeft">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#F6DFAA" stroke-width="1.8" stroke-linecap="round">
+              <path d="M3 7h18M7 7v10m5-10v13m5-13v8"/>
+            </svg>
+            <div class="drop-slot-title">挂上如意金纬</div>
+          </div>
+        </div>
+
+        <div class="stage-body" id="stageBody">
+          <div class="bento-grid" id="bentoGrid"></div>
+          <div class="tray-page" id="trayPage">
+            <div class="tray-items" id="trayItems"></div>
+            <div class="tray-footer">
+              <span class="micro-tag" id="traySummaryText">3 项暂存 · 支持拖出或一键合包</span>
+              <div style="display:flex;gap:6px;">
+                <button class="wash-btn" style="padding:5px 11px;" onclick="compressTray()">一键 ZIP</button>
+                <button class="wash-btn accent" style="padding:5px 12px;" onclick="sendTrayToDesk()">收入织台</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="lip-handle" id="lipHandle" title="按住上下拉动橡皮筋展开/收起">
+          <div class="lip-pill"></div>
+        </div>
+        <div class="cursor-glint" id="cursorGlint"></div>
+      </div>
+      <div class="notch-ear right"></div>
+    </div>
+
+    <!-- Slide-down Plugin Widget Gallery Drawer -->
+    <div class="widget-drawer" id="widgetDrawer">
+      <div class="drawer-head">
+        <span class="drawer-title">插件小组件库 · 按住直接拖入织岛或叠放成组</span>
+        <span class="drawer-hint">拖拽速度越快卡片倾角越大 · 拖至中心合成叠放</span>
+      </div>
+      <div class="drawer-strip" id="drawerStrip"></div>
+    </div>
+
+    <!-- Golden Weft -->
+    <div class="golden-weft" id="goldenWeft">
+      <div class="ruyi-beam"></div>
+      <div class="weft-cards" id="weftCards"></div>
+    </div>
+  </div>
+
+  <!-- Simulated Desktop Files -->
+  <div class="desktop-files">
+    <div class="desktop-file" draggable="true" data-file="Hero_KeyVisual.png" data-ext="PNG" data-size="4.8 MB">
+      <div class="desktop-file-top">
+        <span class="tray-ext">PNG</span>
+        <button class="rake-btn" onclick="triggerRakeCollect(this.closest('.desktop-file'))">幻耙收宝</button>
+      </div>
+      <div class="tray-name">Hero_KeyVisual.png</div>
+      <div class="tray-size">4.8 MB</div>
+    </div>
+    <div class="desktop-file" draggable="true" data-file="Island_Spec_V4.pdf" data-ext="PDF" data-size="2.1 MB">
+      <div class="desktop-file-top">
+        <span class="tray-ext">PDF</span>
+        <button class="rake-btn" onclick="triggerRakeCollect(this.closest('.desktop-file'))">幻耙收宝</button>
+      </div>
+      <div class="tray-name">Island_Spec_V4.pdf</div>
+      <div class="tray-size">2.1 MB</div>
+    </div>
+    <div class="desktop-file" draggable="true" data-file="Release_0.1.1.zip" data-ext="ZIP" data-size="24.0 MB">
+      <div class="desktop-file-top">
+        <span class="tray-ext">ZIP</span>
+        <button class="rake-btn" onclick="triggerRakeCollect(this.closest('.desktop-file'))">幻耙收宝</button>
+      </div>
+      <div class="tray-name">Release_0.1.1.zip</div>
+      <div class="tray-size">24.0 MB</div>
+    </div>
+  </div>
+
+  <!-- 10-Expression Audition Bar -->
+  <div class="mood-bar" id="moodBar"></div>
+
+  <!-- Mode Switcher Dock -->
+  <div class="dock-bar">
+    <button class="dock-btn" data-mode="dormant" onclick="setMode('dormant')">静默融隐</button>
+    <button class="dock-btn active" data-mode="expanded" onclick="setMode('expanded')">黑金组件岛</button>
+    <button class="dock-btn" data-mode="edit" onclick="setMode('edit')">拖拽定制</button>
+    <button class="dock-btn" data-mode="tray" onclick="setMode('tray')">黑金托盘</button>
+    <button class="dock-btn" data-mode="weft" onclick="setMode('weft')">如意金纬</button>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <canvas id="fxCanvas"></canvas>
+</div>
+
+<script>
+  // =========================================================
+  // 1. WUKONG 10-EXPRESSION PROCEDURAL MICRO-RIG
+  // =========================================================
+  const WUKONG_MOODS = [
+    { id: 'calm',     label: '灵台澄明' },
+    { id: 'joy',      label: '喜笑颜开' },
+    { id: 'fiery',    label: '火眼洞悉' },
+    { id: 'wink',     label: '狡黠挤眼' },
+    { id: 'curious',  label: '好奇凝视' },
+    { id: 'savor',    label: '吞宝满足' },
+    { id: 'dizzy',    label: '紧箍微眩' },
+    { id: 'doze',     label: '瞌睡打盹' },
+    { id: 'sentinel', label: '警觉护法' },
+    { id: 'backflip', label: '大圣翻天' }
+  ];
+
+  const wukongRig = {
+    mood: 'calm',
+    revertTimer: null,
+    gazeX: 0, gazeY: 0,
+    targetGazeX: 0, targetGazeY: 0,
+    headX: 0, headY: 0,
+    tiltDeg: 0, targetTiltDeg: 0,
+    filletLift: 0, targetFilletLift: 0,
+    blink: 0,
+    dizzyPhase: 0,
+    flipProgress: 0,
+    flipping: false,
+    shakeTurns: [],
+    lastPointerX: null,
+    lastDir: 0
+  };
+
+  function buildWukongSVG(prefix, large) {
+    const w = large ? 62 : 34;
+    const h = large ? 46 : 22;
+    return `
+      <svg id="${prefix}_svg" width="${w}" height="${h}" viewBox="0 0 64 46" fill="none" style="overflow:visible;">
+        <defs>
+          <linearGradient id="${prefix}_fillet" x1="8" y1="10" x2="56" y2="16" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#9A722D"/>
+            <stop offset="0.5" stop-color="#FFF0C4"/>
+            <stop offset="1" stop-color="#9A722D"/>
+          </linearGradient>
+          <radialGradient id="${prefix}_iris" cx="50%" cy="38%" r="62%">
+            <stop offset="0%" stop-color="#FFF7DC"/>
+            <stop offset="52%" stop-color="#E7BE6E"/>
+            <stop offset="100%" stop-color="#A87422"/>
+          </radialGradient>
+          <radialGradient id="${prefix}_ember" cx="50%" cy="45%" r="60%">
+            <stop offset="0%" stop-color="#FFE7C2"/>
+            <stop offset="50%" stop-color="#E86F42"/>
+            <stop offset="100%" stop-color="#9E2A1B"/>
+          </radialGradient>
+        </defs>
+        ${large ? `<circle cx="32" cy="25" r="20" fill="#0B0B0E" stroke="rgba(223,184,108,0.24)" stroke-width="1.2"/>` : ''}
+        <!-- Flame Aura (Fiery / Backflip) -->
+        <circle id="${prefix}_aura" cx="32" cy="26" r="17" fill="rgba(246,223,170,0.0)" />
+        <!-- Golden Fillet Group (65% lagging parallax) -->
+        <g id="${prefix}_filletG">
+          <path d="M10 17.5C10 11.5 16 10.2 20 14.4C25.5 11.2 38.5 11.2 44 14.4C48 10.2 54 11.5 54 17.5"
+                stroke="url(#${prefix}_fillet)" stroke-width="${large ? 2.4 : 2.8}" stroke-linecap="round"/>
+          <path d="M28.6 11.8L32 15.6L35.4 11.8"
+                stroke="#FFF0C4" stroke-width="${large ? 2.1 : 2.4}" stroke-linecap="round" stroke-linejoin="round"/>
+        </g>
+        <!-- Expressive Brows -->
+        <g id="${prefix}_browG" opacity="0">
+          <line id="${prefix}_browL" x1="17" y1="20" x2="26" y2="22" stroke="#F6DFAA" stroke-width="2.1" stroke-linecap="round"/>
+          <line id="${prefix}_browR" x1="47" y1="20" x2="38" y2="22" stroke="#F6DFAA" stroke-width="2.1" stroke-linecap="round"/>
+        </g>
+        <!-- Eyes Group (Leading spherical parallax) -->
+        <g id="${prefix}_eyesG">
+          <!-- Standard / Fiery / Curious / Sentinel Elliptical Pupils -->
+          <g id="${prefix}_pupils">
+            <ellipse id="${prefix}_eyeL" cx="23" cy="27.5" rx="4.0" ry="5.8" fill="url(#${prefix}_iris)"/>
+            <ellipse id="${prefix}_eyeR" cx="41" cy="27.5" rx="4.0" ry="5.8" fill="url(#${prefix}_iris)"/>
+            <circle id="${prefix}_glintL" cx="21.7" cy="25.3" r="1.25" fill="#FFFDF7" opacity="0.9"/>
+            <circle id="${prefix}_glintR" cx="39.7" cy="25.3" r="1.25" fill="#FFFDF7" opacity="0.9"/>
+          </g>
+          <!-- Curved Arc Eyes (Joy ^ ^ / Savor u u / Wink >) -->
+          <path id="${prefix}_arcL" d="" stroke="#F6DFAA" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" opacity="0"/>
+          <path id="${prefix}_arcR" d="" stroke="#F6DFAA" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" opacity="0"/>
+          <!-- Dizzy Swirl Rings (@ @) -->
+          <g id="${prefix}_dizzyG" opacity="0">
+            <circle id="${prefix}_dizL" cx="23" cy="27.5" r="4.8" stroke="#F6DFAA" stroke-width="2" stroke-dasharray="9 5"/>
+            <circle id="${prefix}_dizR" cx="41" cy="27.5" r="4.8" stroke="#DFB86C" stroke-width="2" stroke-dasharray="9 5"/>
+          </g>
+          <!-- Doze Floating Z -->
+          <text id="${prefix}_dozeZ" x="48" y="18" fill="#F6DFAA" font-size="9" font-weight="700" opacity="0">z</text>
+        </g>
+      </svg>`;
+  }
+
+  function setWukongMood(moodId, durationMs = 2400, announce = false) {
+    wukongRig.mood = moodId;
+    clearTimeout(wukongRig.revertTimer);
+
+    const moodObj = WUKONG_MOODS.find(m => m.id === moodId) || WUKONG_MOODS[0];
+    const collarLbl = document.getElementById('collarMoodLabel');
+    if (collarLbl) {
+      collarLbl.textContent = moodObj.label;
+      collarLbl.classList.add('flash');
+      setTimeout(() => collarLbl.classList.remove('flash'), 1400);
+    }
+    const stageLbl = document.getElementById('stageMoodLabel');
+    if (stageLbl) stageLbl.textContent = moodObj.label;
+
+    document.querySelectorAll('.mood-chip').forEach(c =>
+      c.classList.toggle('active', c.dataset.mood === moodId)
+    );
+
+    if (moodId === 'backflip') {
+      wukongRig.flipping = true;
+      wukongRig.flipProgress = 0;
+      const sparks = document.querySelectorAll('.clone-spark');
+      sparks.forEach((s, i) => setTimeout(() => s.classList.add('active'), i * 70));
+      setTimeout(() => sparks.forEach(s => s.classList.remove('active')), 1300);
+      spawnGoldSparksFromVisor(12);
+    } else if (moodId === 'joy') {
+      spawnGoldSparksFromVisor(6);
+    }
+
+    if (announce) showToast(`悟空表情：${moodObj.label}`);
+
+    if (durationMs > 0 && moodId !== 'calm' && moodId !== 'sentinel' && moodId !== 'doze') {
+      wukongRig.revertTimer = setTimeout(() => {
+        setWukongMood(state.recording ? 'sentinel' : (state.mode === 'search' || state.mistEnabled ? 'fiery' : 'calm'), 0);
+      }, durationMs);
+    }
+  }
+
+  function applyMoodToSVG(prefix, now) {
+    const svg = document.getElementById(`${prefix}_svg`);
+    if (!svg) return;
+    const mood = wukongRig.mood;
+    const filletG = document.getElementById(`${prefix}_filletG`);
+    const eyesG = document.getElementById(`${prefix}_eyesG`);
+    const browG = document.getElementById(`${prefix}_browG`);
+    const browL = document.getElementById(`${prefix}_browL`);
+    const browR = document.getElementById(`${prefix}_browR`);
+    const pupils = document.getElementById(`${prefix}_pupils`);
+    const eyeL = document.getElementById(`${prefix}_eyeL`);
+    const eyeR = document.getElementById(`${prefix}_eyeR`);
+    const glintL = document.getElementById(`${prefix}_glintL`);
+    const glintR = document.getElementById(`${prefix}_glintR`);
+    const arcL = document.getElementById(`${prefix}_arcL`);
+    const arcR = document.getElementById(`${prefix}_arcR`);
+    const dizzyG = document.getElementById(`${prefix}_dizzyG`);
+    const dizL = document.getElementById(`${prefix}_dizL`);
+    const dizR = document.getElementById(`${prefix}_dizR`);
+    const aura = document.getElementById(`${prefix}_aura`);
+    const dozeZ = document.getElementById(`${prefix}_dozeZ`);
+
+    // 3D Backflip transform
+    let flipTransform = '';
+    if (wukongRig.flipping) {
+      const angle = wukongRig.flipProgress * 360;
+      const scale = 1 + Math.sin(wukongRig.flipProgress * Math.PI) * 0.22;
+      flipTransform = `rotateX(${angle.toFixed(1)}deg) scale(${scale.toFixed(3)})`;
+    }
+    svg.style.transform = `${flipTransform} rotate(${wukongRig.tiltDeg.toFixed(2)}deg)`;
+
+    filletG.setAttribute('transform', `translate(${(wukongRig.headX).toFixed(2)}, ${(wukongRig.headY + wukongRig.filletLift).toFixed(2)})`);
+    eyesG.setAttribute('transform', `translate(${(wukongRig.gazeX).toFixed(2)}, ${(wukongRig.gazeY).toFixed(2)})`);
+
+    // Defaults
+    pupils.setAttribute('opacity', '1');
+    arcL.setAttribute('opacity', '0');
+    arcR.setAttribute('opacity', '0');
+    dizzyG.setAttribute('opacity', '0');
+    browG.setAttribute('opacity', '0');
+    dozeZ.setAttribute('opacity', '0');
+    aura.setAttribute('fill', 'rgba(246,223,170,0)');
+    eyeL.setAttribute('fill', `url(#${prefix}_iris)`);
+    eyeR.setAttribute('fill', `url(#${prefix}_iris)`);
+    glintL.setAttribute('opacity', '0.9');
+    glintR.setAttribute('opacity', '0.9');
+
+    let rxL = 4.0, ryL = 5.8 * (1 - wukongRig.blink * 0.92);
+    let rxR = 4.0, ryR = 5.8 * (1 - wukongRig.blink * 0.92);
+
+    if (mood === 'joy') {
+      pupils.setAttribute('opacity', '0');
+      arcL.setAttribute('d', 'M17.5 28.5 Q23 21.5 28.5 28.5');
+      arcR.setAttribute('d', 'M35.5 28.5 Q41 21.5 46.5 28.5');
+      arcL.setAttribute('opacity', '1');
+      arcR.setAttribute('opacity', '1');
+    } else if (mood === 'savor') {
+      pupils.setAttribute('opacity', '0');
+      arcL.setAttribute('d', 'M18 25.5 Q23 31.5 28 25.5');
+      arcR.setAttribute('d', 'M36 25.5 Q41 31.5 46 25.5');
+      arcL.setAttribute('opacity', '1');
+      arcR.setAttribute('opacity', '1');
+    } else if (mood === 'wink') {
+      eyeL.setAttribute('opacity', '0');
+      glintL.setAttribute('opacity', '0');
+      arcL.setAttribute('d', 'M18.5 24 L27 27.5 L18.5 31');
+      arcL.setAttribute('opacity', '1');
+      eyeR.setAttribute('opacity', '1');
+      rxR = 4.5; ryR = 6.4;
+    } else if (mood === 'fiery' || mood === 'backflip') {
+      eyeL.setAttribute('opacity', '1');
+      browG.setAttribute('opacity', '1');
+      browL.setAttribute('x1', '16'); browL.setAttribute('y1', '19.2');
+      browL.setAttribute('x2', '27'); browL.setAttribute('y2', '22.8');
+      browR.setAttribute('x1', '48'); browR.setAttribute('y1', '19.2');
+      browR.setAttribute('x2', '37'); browR.setAttribute('y2', '22.8');
+      rxL = 2.6; ryL = 6.5;
+      rxR = 2.6; ryR = 6.5;
+      const pulse = 0.14 + 0.08 * Math.sin(now * 0.009);
+      aura.setAttribute('fill', `rgba(246,223,170,${pulse.toFixed(3)})`);
+    } else if (mood === 'curious') {
+      eyeL.setAttribute('opacity', '1');
+      browG.setAttribute('opacity', '0.85');
+      browL.setAttribute('x1', '17'); browL.setAttribute('y1', '20.5');
+      browL.setAttribute('x2', '26'); browL.setAttribute('y2', '18.5');
+      browR.setAttribute('x1', '47'); browR.setAttribute('y1', '20.5');
+      browR.setAttribute('x2', '38'); browR.setAttribute('y2', '18.5');
+      rxL = 5.1; ryL = 6.8;
+      rxR = 5.1; ryR = 6.8;
+    } else if (mood === 'dizzy') {
+      pupils.setAttribute('opacity', '0');
+      dizzyG.setAttribute('opacity', '1');
+      const rot = (now * 0.42) % 360;
+      dizL.setAttribute('transform', `rotate(${rot.toFixed(1)} 23 27.5)`);
+      dizR.setAttribute('transform', `rotate(${(-rot).toFixed(1)} 41 27.5)`);
+    } else if (mood === 'doze') {
+      eyeL.setAttribute('opacity', '1');
+      const breathe = 1.15 + 0.45 * Math.sin(now * 0.0026);
+      rxL = 4.2; ryL = breathe;
+      rxR = 4.2; ryR = breathe;
+      glintL.setAttribute('opacity', '0');
+      glintR.setAttribute('opacity', '0');
+      const zFloat = (now * 0.015) % 10;
+      dozeZ.setAttribute('y', (20 - zFloat).toFixed(1));
+      dozeZ.setAttribute('opacity', (1 - zFloat / 10).toFixed(2));
+    } else if (mood === 'sentinel') {
+      eyeL.setAttribute('opacity', '1');
+      browG.setAttribute('opacity', '0.9');
+      browL.setAttribute('x1', '17'); browL.setAttribute('y1', '20.2');
+      browL.setAttribute('x2', '26'); browL.setAttribute('y2', '21.8');
+      browR.setAttribute('x1', '47'); browR.setAttribute('y1', '20.2');
+      browR.setAttribute('x2', '38'); browR.setAttribute('y2', '21.8');
+      eyeL.setAttribute('fill', `url(#${prefix}_ember)`);
+      eyeR.setAttribute('fill', `url(#${prefix}_ember)`);
+      rxL = 3.8; ryL = 5.8;
+      rxR = 3.8; ryR = 5.8;
+    } else {
+      eyeL.setAttribute('opacity', '1');
+    }
+
+    eyeL.setAttribute('rx', rxL.toFixed(2));
+    eyeL.setAttribute('ry', Math.max(0.45, ryL).toFixed(2));
+    eyeR.setAttribute('rx', rxR.toFixed(2));
+    eyeR.setAttribute('ry', Math.max(0.45, ryR).toFixed(2));
+    glintL.setAttribute('cx', (21.7 + wukongRig.gazeX * 0.22).toFixed(2));
+    glintR.setAttribute('cx', (39.7 + wukongRig.gazeX * 0.22).toFixed(2));
+  }
+
+  // =========================================================
+  // 2. WIDGET CATALOG & 4×2 FULL BENTO DEFAULT LAYOUT
+  // =========================================================
+  const WIDGET_CATALOG = {
+    media:       { id: 'media',       name: '媒体律动', sizes: ['2x1', '1x1'], defaultSize: '2x1' },
+    pomodoro:    { id: 'pomodoro',    name: '番茄专注', sizes: ['1x1', '2x1'], defaultSize: '1x1' },
+    wukongStage: { id: 'wukongStage', name: '灵猴化身', sizes: ['1x1'],        defaultSize: '1x1' },
+    clipboard:   { id: 'clipboard',   name: '剪贴灵匣', sizes: ['2x1', '2x2'], defaultSize: '2x1' },
+    capture:     { id: 'capture',     name: '瞬截控制', sizes: ['1x1'],        defaultSize: '1x1' },
+    calendar:    { id: 'calendar',    name: '日程时刻', sizes: ['1x1', '2x1'], defaultSize: '1x1' },
+    trayMini:    { id: 'trayMini',    name: '暂存叠扇', sizes: ['1x1', '2x1'], defaultSize: '1x1' },
+    flow:        { id: 'flow',        name: '织流引擎', sizes: ['2x1', '1x1'], defaultSize: '2x1' },
+    quicknote:   { id: 'quicknote',   name: '灵感速记', sizes: ['2x1', '1x1'], defaultSize: '2x1' }
+  };
+
+  let bentoSlots = [
+    { slotId: 's1', size: '2x1', stack: ['media'],                activeIndex: 0 },
+    { slotId: 's2', size: '1x1', stack: ['pomodoro'],             activeIndex: 0 },
+    { slotId: 's3', size: '1x1', stack: ['wukongStage'],          activeIndex: 0 },
+    { slotId: 's4', size: '2x1', stack: ['clipboard', 'flow'],    activeIndex: 0 },
+    { slotId: 's5', size: '1x1', stack: ['capture', 'calendar'],  activeIndex: 0 },
+    { slotId: 's6', size: '1x1', stack: ['trayMini'],             activeIndex: 0 }
+  ];
+
+  let trayFiles = [
+    { name: 'WeaveIsland_V4.fig', ext: 'FIG', size: '18.4 MB' },
+    { name: 'Gold_Shader.metal',  ext: 'MTL', size: '14 KB' },
+    { name: 'Keynote_Deck.key',   ext: 'KEY', size: '42.0 MB' }
+  ];
+
+  let weftItems = [
+    { tag: 'HEX',   content: '#DFB86C · Champagne Gold',           age: '刚刚' },
+    { tag: 'SWIFT', content: 'Spring(duration: 0.26, bounce: 0.14)', age: '2m' },
+    { tag: 'FILE',  content: 'Hero_KeyVisual.png · 4.8 MB',         age: '5m' },
+    { tag: 'URL',   content: 'getdroppy.app/docs/droppykit',        age: '11m' }
+  ];
+
+  const state = {
+    mode: 'expanded',
+    page: 'bento',
+    weftOpen: false,
+    isPlaying: true,
+    pomoRunning: true,
+    pomoSeconds: 24 * 60 + 18,
+    mistEnabled: false,
+    recording: false,
+    flowProgress: 0,
+    flowRunning: false,
+    pokeCount: 0,
+    copiedKey: null
+  };
+
+  const shell = document.getElementById('islandShell');
+  const wrapper = document.getElementById('islandWrapper');
+  const gridEl = document.getElementById('bentoGrid');
+  const drawerEl = document.getElementById('widgetDrawer');
+  const drawerStrip = document.getElementById('drawerStrip');
+  const trayPageEl = document.getElementById('trayPage');
+  const trayItemsEl = document.getElementById('trayItems');
+  const weftEl = document.getElementById('goldenWeft');
+
+  document.getElementById('collarWukongMount').innerHTML = buildWukongSVG('collarWk', false);
+
+  // Build 10-Expression Audition Bar
+  const moodBar = document.getElementById('moodBar');
+  moodBar.innerHTML = WUKONG_MOODS.map(m =>
+    `<button class="mood-chip ${m.id === 'calm' ? 'active' : ''}" data-mood="${m.id}"
+             onclick="setWukongMood('${m.id}', 4200, true)">${m.label}</button>`
+  ).join('');
+
+  // =========================================================
+  // 3. FLIP SPRING LAYOUT HELPER (Smooth Morph & Reflow)
+  // =========================================================
+  function captureTileRects() {
+    const map = new Map();
+    gridEl.querySelectorAll('.bento-tile').forEach(el => {
+      if (el.dataset.slotId) map.set(el.dataset.slotId, el.getBoundingClientRect());
+    });
+    return map;
+  }
+
+  function playFLIP(beforeRects) {
+    gridEl.querySelectorAll('.bento-tile').forEach(el => {
+      const prev = beforeRects.get(el.dataset.slotId);
+      if (!prev) return;
+      const next = el.getBoundingClientRect();
+      const dx = prev.left - next.left;
+      const dy = prev.top - next.top;
+      const sx = prev.width / Math.max(next.width, 1);
+      const sy = prev.height / Math.max(next.height, 1);
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.02 && Math.abs(sy - 1) < 0.02) return;
+      el.animate([
+        { transformOrigin: 'top left', transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
+        { transformOrigin: 'top left', transform: 'translate(0, 0) scale(1, 1)' }
+      ], {
+        duration: 320,
+        easing: 'cubic-bezier(0.22, 1.12, 0.32, 1)'
+      });
+    });
+  }
+
+  // =========================================================
+  // 4. RENDER WIDGETS + POINTER DRAG WITH VELOCITY TILT
+  // =========================================================
+  function renderWidgetContent(widgetId, size) {
+    switch (widgetId) {
+      case 'media':
+        if (size === '1x1') {
+          return `
+            <div style="display:flex;flex-direction:column;justify-content:space-between;height:100%;">
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <div class="album-art ${state.isPlaying ? 'playing' : ''}" style="width:35px;height:35px;min-width:35px;border-radius:10px;"></div>
+                <button class="wash-btn wash-circle accent" onclick="event.stopPropagation();toggleMusic()">
+                  ${state.isPlaying ? pauseSVG() : playSVG()}
+                </button>
+              </div>
+              <div>
+                <div class="media-title" style="font-size:11.5px;">云宫迅音</div>
+                <div class="waveform ${state.isPlaying ? 'playing' : ''}">
+                  <span class="wave-bar"></span><span class="wave-bar"></span><span class="wave-bar"></span><span class="wave-bar"></span>
+                </div>
+              </div>
+            </div>`;
+        }
+        return `
+          <div class="media-row ${state.isPlaying ? 'playing' : ''}">
+            <div class="album-art ${state.isPlaying ? 'playing' : ''}"></div>
+            <div class="media-meta">
+              <div class="media-title">云宫迅音 · Black Myth Suite</div>
+              <div class="media-artist">许镜清 · 24-bit Lossless</div>
+              <div class="waveform">
+                <span class="wave-bar"></span><span class="wave-bar"></span><span class="wave-bar"></span><span class="wave-bar"></span>
+              </div>
+            </div>
+            <div class="media-actions">
+              <button class="wash-btn wash-circle accent" onclick="event.stopPropagation();toggleMusic()">
+                ${state.isPlaying ? pauseSVG() : playSVG()}
+              </button>
+              <button class="wash-btn wash-circle" onclick="event.stopPropagation();setWukongMood('wink',1600);showToast('已切至下一曲')">
+                ${nextSVG()}
+              </button>
+            </div>
+          </div>`;
+
+      case 'pomodoro': {
+        const mins = String(Math.floor(state.pomoSeconds / 60)).padStart(2, '0');
+        const secs = String(state.pomoSeconds % 60).padStart(2, '0');
+        const pct = (state.pomoSeconds / (25 * 60)) * 69;
+        return `
+          <div class="pomo-wrap">
+            <div class="pomo-top">
+              <div class="pomo-time" id="pomoTimeLabel">${mins}:${secs}</div>
+              <svg class="pomo-ring" viewBox="0 0 26 26">
+                <circle cx="13" cy="13" r="11" stroke="rgba(255,255,255,0.08)" stroke-width="2.4" fill="none"/>
+                <circle cx="13" cy="13" r="11" stroke="#DFB86C" stroke-width="2.4" fill="none"
+                        stroke-dasharray="69" stroke-dashoffset="${69 - pct}" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <div class="pomo-bottom">
+              <span class="micro-tag">心流</span>
+              <button class="wash-btn ${state.pomoRunning ? 'accent' : ''}" style="padding:4px 9px;"
+                      onclick="event.stopPropagation();togglePomo()">
+                ${state.pomoRunning ? '专注中' : '继续'}
+              </button>
+            </div>
+          </div>`;
+      }
+
+      case 'wukongStage': {
+        const moodObj = WUKONG_MOODS.find(m => m.id === wukongRig.mood) || WUKONG_MOODS[0];
+        return `
+          <div class="wukong-stage-card" onclick="event.stopPropagation();handleWukongPoke()">
+            <div class="wukong-stage-halo"></div>
+            <div style="margin-top:1px;">${buildWukongSVG('stageWk', true)}</div>
+            <span class="micro-tag" id="stageMoodLabel" style="color:var(--gold-bright);font-size:10px;">${moodObj.label}</span>
+          </div>`;
+      }
+
+      case 'capture':
+        return `
+          <div class="control-cluster">
+            <button class="cluster-disc" title="区域截图 ⇧⌘6" onclick="event.stopPropagation();setWukongMood('wink',1500);spawnShellRipple();showToast('已触发区域截图 ⇧⌘6')">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 2v14a2 2 0 002 2h14M18 22V8a2 2 0 00-2-2H2"/></svg>
+            </button>
+            <button class="cluster-disc" title="滚动长截图" onclick="event.stopPropagation();setWukongMood('curious',1600);showToast('已启动滚动长截图')">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="3" width="14" height="18" rx="3"/><path d="M12 8v8m0 0l-2.5-2.5M12 16l2.5-2.5"/></svg>
+            </button>
+            <button class="cluster-disc ${state.recording ? 'active-ember' : ''}" title="屏幕录制" onclick="event.stopPropagation();toggleRecord()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="5.5"/></svg>
+            </button>
+            <button class="cluster-disc ${state.mistEnabled ? 'active-gold' : ''}" title="隐私雾幕" onclick="event.stopPropagation();toggleMist()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5"/></svg>
+            </button>
+          </div>`;
+
+      case 'clipboard':
+        return `
+          <div class="clip-list ${state.mistEnabled ? 'mist-blur' : ''}">
+            <div class="clip-row" onclick="event.stopPropagation();handleClipCopy(this, '#DFB86C', 'c1')">
+              <span class="clip-swatch" style="background:#DFB86C;"></span>
+              <span class="clip-text">#DFB86C · Burnished Champagne</span>
+              <span class="clip-time" style="${state.copiedKey === 'c1' ? 'color:var(--gold-bright);font-weight:700;' : ''}">${state.copiedKey === 'c1' ? '✓ 已贴' : '刚刚'}</span>
+            </div>
+            <div class="clip-row" onclick="event.stopPropagation();handleClipCopy(this, 'Spring(duration: 0.24)', 'c2')">
+              <span class="clip-swatch" style="background:rgba(246,223,170,0.25);"></span>
+              <span class="clip-text">Spring(duration: 0.24, bounce: 0.16)</span>
+              <span class="clip-time" style="${state.copiedKey === 'c2' ? 'color:var(--gold-bright);font-weight:700;' : ''}">${state.copiedKey === 'c2' ? '✓ 已贴' : '3m'}</span>
+            </div>
+          </div>`;
+
+      case 'calendar':
+        return `
+          <div class="cal-wrap">
+            <div class="cal-header">
+              <span class="cal-day">WED 09</span>
+              <span class="cal-in">18m</span>
+            </div>
+            <div class="cal-title">织岛黑金动效评审</div>
+            <button class="wash-btn accent" style="padding:4px 0;width:100%;" onclick="event.stopPropagation();setWukongMood('joy',1800);showToast('已打开会议室')">
+              一键入会
+            </button>
+          </div>`;
+
+      case 'trayMini':
+        return `
+          <div style="display:flex;flex-direction:column;justify-content:space-between;height:100%;cursor:pointer;"
+               onclick="if(state.mode!=='edit')switchPage('tray')">
+            <div class="file-fan" style="padding-left:2px;">
+              ${trayFiles.slice(0, 3).map(f => `<div class="fan-card"><span>${f.ext}</span></div>`).join('')}
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span class="micro-tag">${trayFiles.length} 文件</span>
+              <span style="font-size:11px;color:var(--gold);font-weight:650;">展开 ›</span>
+            </div>
+          </div>`;
+
+      case 'flow':
+        return `
+          <div class="flow-wrap">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <div>
+                <div style="font-size:12.5px;font-weight:640;">WebP 瘦身 + 抹除 EXIF</div>
+                <div class="micro-tag" style="margin-top:2px;">${state.flowRunning ? '火眼巡检 · 毫毛分身并行中...' : '单击立即驱动串行织流'}</div>
+              </div>
+              <button class="wash-btn accent" style="padding:6px 13px;flex-shrink:0;" onclick="event.stopPropagation();runFlowDemo()">
+                ${state.flowRunning ? '运行中' : '执行'}
+              </button>
+            </div>
+            <div class="flow-bar-track"><div class="flow-bar-fill" style="width:${state.flowProgress}%"></div></div>
+          </div>`;
+
+      case 'quicknote':
+        return `
+          <div style="display:flex;flex-direction:column;justify-content:space-between;height:100%;">
+            <input style="background:transparent;border:none;outline:none;color:var(--text-1);font-size:12.5px;font-weight:520;width:100%;"
+                   placeholder="随手记下一行灵感..." value="黑金极简 · 十态灵猴与跟手物理"
+                   onclick="event.stopPropagation();" />
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span class="micro-tag">回车落入速记匣</span>
+              <span style="font-size:10px;color:var(--gold);">本地离线</span>
+            </div>
+          </div>`;
+    }
+  }
+
+  function renderBentoGrid(flipDirBySlot = {}) {
+    const before = captureTileRects();
+    gridEl.innerHTML = '';
+
+    bentoSlots.forEach((slot, idx) => {
+      const activeWidgetId = slot.stack[slot.activeIndex] || slot.stack[0];
+      const def = WIDGET_CATALOG[activeWidgetId];
+      const tile = document.createElement('div');
+      tile.className = 'bento-tile' + (slot.stack.length > 1 ? ' has-stack' : '');
+      tile.dataset.size = slot.size;
+      tile.dataset.index = idx;
+      tile.dataset.slotId = slot.slotId;
+
+      let stackDotsHTML = '';
+      if (slot.stack.length > 1) {
+        stackDotsHTML = `<div class="stack-dots" title="滚轮或点击切换叠放组件">` +
+          slot.stack.map((_, sIdx) =>
+            `<span class="stack-dot ${sIdx === slot.activeIndex ? 'active' : ''}" data-sidx="${sIdx}"></span>`
+          ).join('') + `</div>`;
+      }
+
+      const flipClass = flipDirBySlot[slot.slotId] || '';
+      const canResize = def && def.sizes.length > 1;
+      tile.innerHTML = `
+        <button class="edit-remove" title="移除小组件" data-action="remove">−</button>
+        <div class="tile-inner ${flipClass}">
+          ${renderWidgetContent(activeWidgetId, slot.size)}
+        </div>
+        ${stackDotsHTML}
+        ${canResize ? `<button class="edit-resize" title="切换尺寸" data-action="resize">${slot.size}</button>` : ''}
+      `;
+
+      // Long press (380ms) enters Edit Mode; in Edit Mode, pointerdown starts live velocity-tilted drag!
+      let pressTimer = null;
+      tile.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.target.closest('.edit-remove, .edit-resize, .stack-dot')) return;
+        if (state.mode === 'edit') {
+          startPointerWidgetDrag(e, { kind: 'slot', index: idx, slot }, tile);
+        } else {
+          pressTimer = setTimeout(() => {
+            setMode('edit');
+            setWukongMood('curious', 2400);
+            showToast('已进入黑金定制态 · 按住卡片直接跟手拖拽');
+          }, 380);
+        }
+      });
+      ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev =>
+        tile.addEventListener(ev, () => clearTimeout(pressTimer))
+      );
+
+      // Smart Stack 3D Wheel Flip & Dot Click
+      if (slot.stack.length > 1) {
+        tile.addEventListener('wheel', (e) => {
+          if (Math.abs(e.deltaY) > 7) {
+            e.preventDefault();
+            const dir = e.deltaY > 0 ? 1 : -1;
+            slot.activeIndex = (slot.activeIndex + (dir > 0 ? 1 : slot.stack.length - 1)) % slot.stack.length;
+            renderBentoGrid({ [slot.slotId]: dir > 0 ? 'flip-down' : 'flip-up' });
+          }
+        }, { passive: false });
+        tile.querySelectorAll('.stack-dot').forEach(dot => {
+          dot.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const targetIdx = Number(dot.dataset.sidx);
+            if (targetIdx === slot.activeIndex) return;
+            const dir = targetIdx > slot.activeIndex ? 'flip-down' : 'flip-up';
+            slot.activeIndex = targetIdx;
+            renderBentoGrid({ [slot.slotId]: dir });
+          });
+        });
+      }
+
+      // Remove & FLIP Resize
+      const removeBtn = tile.querySelector('[data-action="remove"]');
+      if (removeBtn) {
+        removeBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (slot.stack.length > 1) {
+            slot.stack.splice(slot.activeIndex, 1);
+            slot.activeIndex = 0;
+          } else {
+            bentoSlots.splice(idx, 1);
+          }
+          renderAll();
+        });
+      }
+      const resizeBtn = tile.querySelector('[data-action="resize"]');
+      if (resizeBtn) {
+        resizeBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const sizes = def.sizes;
+          slot.size = sizes[(sizes.indexOf(slot.size) + 1) % sizes.length];
+          renderAll();
+        });
+      }
+
+      gridEl.appendChild(tile);
+    });
+
+    playFLIP(before);
+  }
+
+  // Live 120Hz Pointer Drag Engine with Horizontal Velocity Tilt & FLIP Neighbor Reflow
+  function startPointerWidgetDrag(startEvent, sourceInfo, originEl) {
+    startEvent.preventDefault();
+    const rect = originEl.getBoundingClientRect();
+    const offsetX = startEvent.clientX - rect.left;
+    const offsetY = startEvent.clientY - rect.top;
+
+    const proxy = document.createElement('div');
+    proxy.className = 'drag-proxy';
+    proxy.style.width = `${rect.width}px`;
+    proxy.style.height = `${rect.height}px`;
+    const wId = sourceInfo.kind === 'slot'
+      ? sourceInfo.slot.stack[sourceInfo.slot.activeIndex]
+      : sourceInfo.widgetId;
+    const wSize = sourceInfo.kind === 'slot'
+      ? sourceInfo.slot.size
+      : WIDGET_CATALOG[wId].defaultSize;
+    proxy.innerHTML = renderWidgetContent(wId, wSize);
+    document.body.appendChild(proxy);
+
+    originEl.classList.add('drag-origin');
+    setWukongMood('curious', 5000);
+
+    let lastX = startEvent.clientX;
+    let tilt = 0;
+    let currentIndex = sourceInfo.kind === 'slot' ? sourceInfo.index : -1;
+    let stackTargetIdx = -1;
+
+    function updateProxyPosition(cx, cy) {
+      const vx = cx - lastX;
+      lastX = cx;
+      tilt = tilt * 0.68 + Math.max(-8.5, Math.min(8.5, vx * 0.42)) * 0.32;
+      proxy.style.transform = `translate3d(${cx - offsetX}px, ${cy - offsetY}px, 0) scale(1.055) rotate(${tilt.toFixed(2)}deg)`;
+    }
+    updateProxyPosition(startEvent.clientX, startEvent.clientY);
+
+    function onMove(e) {
+      updateProxyPosition(e.clientX, e.clientY);
+      wukongRig.targetGazeX = Math.max(-3.5, Math.min(3.5, (e.clientX - window.innerWidth * 0.5) / 80));
+      wukongRig.targetGazeY = 2.0;
+
+      // Hit-test target tile under pointer
+      stackTargetIdx = -1;
+      gridEl.querySelectorAll('.bento-tile').forEach(t =>
+        t.classList.remove('drop-target-swap', 'drop-target-stack')
+      );
+
+      const tiles = [...gridEl.querySelectorAll('.bento-tile')];
+      for (let i = 0; i < tiles.length; i++) {
+        if (i === currentIndex) continue;
+        const r = tiles[i].getBoundingClientRect();
+        if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+          const relX = (e.clientX - r.left) / r.width;
+          const relY = (e.clientY - r.top) / r.height;
+          const inCenter = relX > 0.26 && relX < 0.74 && relY > 0.22 && relY < 0.78;
+          const targetSlot = bentoSlots[i];
+          const canStack = inCenter && targetSlot && targetSlot.size === wSize && targetSlot.stack.length < 3;
+          if (canStack) {
+            tiles[i].classList.add('drop-target-stack');
+            stackTargetIdx = i;
+          } else if (sourceInfo.kind === 'slot') {
+            // Live FLIP reorder right under your finger!
+            const moved = bentoSlots.splice(currentIndex, 1)[0];
+            bentoSlots.splice(i, 0, moved);
+            currentIndex = i;
+            renderBentoGrid();
+            const newOrigin = gridEl.querySelectorAll('.bento-tile')[currentIndex];
+            if (newOrigin) newOrigin.classList.add('drag-origin');
+          } else {
+            tiles[i].classList.add('drop-target-swap');
+            stackTargetIdx = -2 - i; // insert index marker for drawer drag
+          }
+          break;
+        }
+      }
+    }
+
+    function onUp(e) {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      originEl.classList.remove('drag-origin');
+
+      if (stackTargetIdx >= 0) {
+        const targetSlot = bentoSlots[stackTargetIdx];
+        if (sourceInfo.kind === 'slot' && currentIndex !== stackTargetIdx) {
+          const src = bentoSlots[currentIndex];
+          targetSlot.stack.push(...src.stack.slice(0, 3 - targetSlot.stack.length));
+          targetSlot.activeIndex = targetSlot.stack.length - 1;
+          bentoSlots.splice(currentIndex, 1);
+          setWukongMood('joy', 2200);
+          spawnShellRipple();
+          showToast('已合成为智能叠放 · 滚轮上下立体翻牌');
+        } else if (sourceInfo.kind === 'drawer') {
+          if (!targetSlot.stack.includes(wId)) {
+            targetSlot.stack.push(wId);
+            targetSlot.activeIndex = targetSlot.stack.length - 1;
+            setWukongMood('joy', 2200);
+            spawnShellRipple();
+            showToast(`已将「${WIDGET_CATALOG[wId].name}」叠入槽位`);
+          }
+        }
+      } else if (sourceInfo.kind === 'drawer') {
+        const gridRect = shell.getBoundingClientRect();
+        if (e.clientY >= gridRect.top && e.clientY <= gridRect.bottom + 24 &&
+            e.clientX >= gridRect.left && e.clientX <= gridRect.right) {
+          const insertIdx = stackTargetIdx <= -2 ? (-stackTargetIdx - 2) : bentoSlots.length;
+          bentoSlots.splice(insertIdx, 0, {
+            slotId: 's' + Date.now(),
+            size: wSize,
+            stack: [wId],
+            activeIndex: 0
+          });
+          setWukongMood('joy', 2000);
+          spawnShellRipple();
+          showToast(`已拖入挂载「${WIDGET_CATALOG[wId].name}」`);
+        }
+      } else {
+        setWukongMood('calm', 0);
+      }
+
+      proxy.animate([
+        { opacity: 1, transform: proxy.style.transform },
+        { opacity: 0, transform: proxy.style.transform.replace('scale(1.055)', 'scale(0.95)') }
+      ], { duration: 170, easing: 'ease-out' }).onfinish = () => proxy.remove();
+
+      renderAll();
+    }
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
+
+  function renderDrawer() {
+    const activeIds = new Set(bentoSlots.flatMap(s => s.stack));
+    drawerStrip.innerHTML = '';
+    const sorted = Object.values(WIDGET_CATALOG).sort((a, b) => Number(activeIds.has(a.id)) - Number(activeIds.has(b.id)));
+    sorted.forEach(w => {
+      const chip = document.createElement('div');
+      chip.className = 'drawer-chip';
+      const mounted = activeIds.has(w.id);
+      chip.innerHTML = `
+        <div class="drawer-chip-info">
+          <span class="drawer-chip-name">${w.name}</span>
+          <span class="drawer-chip-size">${w.sizes.join(' · ')}${mounted ? ' · 已启用' : ''}</span>
+        </div>
+        <button class="wash-disc ${mounted ? '' : 'gold-active'}" title="添加至织岛">+</button>
+      `;
+      chip.querySelector('button').addEventListener('click', (e) => {
+        e.stopPropagation();
+        bentoSlots.push({ slotId: 's' + Date.now(), size: w.defaultSize, stack: [w.id], activeIndex: 0 });
+        setWukongMood('joy', 2000);
+        spawnShellRipple();
+        renderAll();
+        showToast(`已挂载「${w.name}」`);
+      });
+      chip.addEventListener('pointerdown', (e) => {
+        if (e.button === 0 && !e.target.closest('button')) {
+          startPointerWidgetDrag(e, { kind: 'drawer', widgetId: w.id }, chip);
+        }
+      });
+      drawerStrip.appendChild(chip);
+    });
+  }
+
+  function renderTray() {
+    document.getElementById('trayCountBadge').textContent = trayFiles.length;
+    document.getElementById('traySummaryText').textContent = `${trayFiles.length} 项暂存 · 支持拖出或一键合包`;
+    trayItemsEl.innerHTML = trayFiles.map((f, i) => `
+      <div class="tray-card ${state.mistEnabled ? 'mist-blur' : ''}">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="tray-ext">${f.ext}</span>
+          <button class="wash-disc" style="width:20px;height:20px;font-size:11px;" onclick="removeTrayFile(${i})">×</button>
+        </div>
+        <div>
+          <div class="tray-name">${f.name}</div>
+          <div class="tray-size">${f.size}</div>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  // =========================================================
+  // 5. GOLDEN WEFT 120HZ DAMPED COUPLED PENDULUM SOLVER
+  // =========================================================
+  const pendulumBank = weftItems.map((_, idx) => ({
+    plumb: (idx - 1.5) * 1.4,
+    angle: 0,
+    vel: 0,
+    lastNudge: 0
+  }));
+
+  function renderWeft() {
+    const container = document.getElementById('weftCards');
+    container.innerHTML = weftItems.map((item, idx) => {
+      const p = pendulumBank[idx] || { plumb: 0, angle: 0 };
+      return `
+        <div class="weft-card-wrap" data-widx="${idx}" style="transform:rotate(${(p.plumb + p.angle).toFixed(2)}deg)">
+          <div class="weft-thread"></div>
+          <div class="weft-card" onclick="handleClipCopy(this, '${item.content}', 'w${idx}')">
+            <span class="tray-ext" style="font-size:9px;">${item.tag}</span>
+            <div style="font-size:11.5px;font-weight:560;line-height:1.3;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">
+              ${item.content}
+            </div>
+            <span class="clip-time">${item.age}</span>
+          </div>
+        </div>`;
+    }).join('');
+
+    container.querySelectorAll('.weft-card-wrap').forEach((wrap, idx) => {
+      wrap.addEventListener('pointerenter', () => {
+        const now = performance.now();
+        while (pendulumBank.length < weftItems.length) {
+          pendulumBank.push({ plumb: 0, angle: 0, vel: 0, lastNudge: 0 });
+        }
+        if (now - pendulumBank[idx].lastNudge < 160) return;
+        pendulumBank[idx].lastNudge = now;
+        const impulse = Math.max(-135, Math.min(135, pointerVelX * 2.8 || 72));
+        pendulumBank[idx].vel += impulse;
+        if (pendulumBank[idx - 1]) pendulumBank[idx - 1].vel += impulse * 0.28;
+        if (pendulumBank[idx + 1]) pendulumBank[idx + 1].vel += impulse * 0.28;
+        setWukongMood('curious', 1300);
+      });
+    });
+  }
+
+  function renderAll() {
+    renderBentoGrid();
+    renderDrawer();
+    renderTray();
+    renderWeft();
+  }
+
+  // =========================================================
+  // 6. ELASTIC LIP RUBBER-BAND PULL & VOLUME-CONSERVING SWALLOW
+  // =========================================================
+  const shellSpring = { scaleX: 1, scaleY: 1, vx: 0, vy: 0, targetX: 1, targetY: 1 };
+
+  function pulseSwallow(intensity = 1) {
+    shellSpring.vx += 0.34 * intensity;
+    shellSpring.vy -= 0.26 * intensity;
+    spawnShellRipple();
+  }
+
+  function spawnShellRipple(xPct = 50, yPx) {
+    const r = document.createElement('div');
+    r.className = 'shell-ripple';
+    r.style.left = `${xPct}%`;
+    r.style.top = `${yPx ?? (shell.offsetHeight - 6)}px`;
+    shell.appendChild(r);
+    setTimeout(() => r.remove(), 650);
+  }
+
+  // Bottom lip drag-to-stretch / expand / collapse
+  document.getElementById('lipHandle').addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startY = e.clientY;
+    let lastDy = 0;
+
+    function onLipMove(ev) {
+      lastDy = ev.clientY - startY;
+      const damped = Math.sign(lastDy) * Math.pow(Math.abs(lastDy), 0.72) * 0.0085;
+      shellSpring.targetY = Math.max(0.84, Math.min(1.18, 1 + damped));
+      shellSpring.targetX = Math.max(0.92, Math.min(1.08, 1 - damped * 0.38));
+    }
+    function onLipUp() {
+      window.removeEventListener('pointermove', onLipMove);
+      window.removeEventListener('pointerup', onLipUp);
+      shellSpring.targetX = 1;
+      shellSpring.targetY = 1;
+      if (state.mode === 'dormant' && lastDy > 24) {
+        setMode('expanded');
+        pulseSwallow(0.9);
+      } else if (state.mode !== 'dormant' && lastDy < -36) {
+        setMode('dormant');
+        pulseSwallow(0.8);
+      }
+    }
+    window.addEventListener('pointermove', onLipMove);
+    window.addEventListener('pointerup', onLipUp);
+  });
+
+  // =========================================================
+  // 7. POINTER TRACKING, TURNING-POINT SHAKE->DIZZY & IDLE->DOZE
+  // =========================================================
+  let pointerVelX = 0;
+  let prevPointerX = window.innerWidth * 0.5;
+  let lastInteractionAt = performance.now();
+
+  window.addEventListener('pointermove', (e) => {
+    pointerVelX = e.clientX - prevPointerX;
+    prevPointerX = e.clientX;
+
+    // Wake from doze with startled curiosity!
+    if (wukongRig.mood === 'doze' && Math.hypot(pointerVelX, e.movementY || 0) > 14) {
+      setWukongMood('curious', 1200);
+    }
+    lastInteractionAt = performance.now();
+
+    const shellRect = shell.getBoundingClientRect();
+    const relX = Math.max(0.06, Math.min(0.94, (e.clientX - shellRect.left) / Math.max(shellRect.width, 1)));
+    document.getElementById('cursorGlint').style.setProperty('--glint-x', `${(relX * 100).toFixed(1)}%`);
+
+    const visorRect = document.getElementById('wukongVisor').getBoundingClientRect();
+    const vx = visorRect.left + visorRect.width * 0.5;
+    const vy = visorRect.top + visorRect.height * 0.5;
+    wukongRig.targetGazeX = Math.max(-1, Math.min(1, (e.clientX - vx) / 240)) * 3.1;
+    wukongRig.targetGazeY = Math.max(-1, Math.min(1, (e.clientY - vy) / 200)) * 2.1;
+
+    // Turning-point shake detector near the Island top collar -> triggers `dizzy` (@ @)!
+    if (e.clientY < 160 && Math.abs(pointerVelX) > 16) {
+      const dir = Math.sign(pointerVelX);
+      if (dir !== wukongRig.lastDir && wukongRig.lastDir !== 0) {
+        const now = performance.now();
+        wukongRig.shakeTurns.push(now);
+        wukongRig.shakeTurns = wukongRig.shakeTurns.filter(t => now - t < 650);
+        if (wukongRig.shakeTurns.length >= 5 && wukongRig.mood !== 'dizzy') {
+          wukongRig.shakeTurns = [];
+          setWukongMood('dizzy', 2400, true);
+        }
+      }
+      wukongRig.lastDir = dir;
+    }
+  });
+
+  // Natural double-blink & idle doze check
+  setInterval(() => {
+    if (wukongRig.mood === 'calm' || wukongRig.mood === 'curious') {
+      wukongRig.blink = 1;
+      setTimeout(() => { wukongRig.blink = 0; }, 115);
+    }
+    if (performance.now() - lastInteractionAt > 26000 && wukongRig.mood === 'calm') {
+      setWukongMood('doze', 0);
+    }
+  }, 4100);
+
+  function handleWukongPoke() {
+    lastInteractionAt = performance.now();
+    state.pokeCount = (state.pokeCount % 3) + 1;
+    if (state.pokeCount === 1) {
+      setWukongMood('wink', 1900, true);
+    } else if (state.pokeCount === 2) {
+      setWukongMood('joy', 1900, true);
+    } else {
+      setWukongMood('backflip', 2200, true);
+      pulseSwallow(0.8);
+    }
+  }
+  document.getElementById('wukongVisor').addEventListener('click', (e) => {
+    e.stopPropagation();
+    handleWukongPoke();
+  });
+
+  // =========================================================
+  // 8. UNIFIED 120HZ ANIMATION LOOP (Springs + Particles + Rake)
+  // =========================================================
+  const canvas = document.getElementById('fxCanvas');
+  const ctx = canvas.getContext('2d');
+  function resizeCanvas() {
+    canvas.width = window.innerWidth * devicePixelRatio;
+    canvas.height = window.innerHeight * devicePixelRatio;
+    ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+  }
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+
+  const goldParticles = [];
+  const flyingBeads = [];
+  let activeRake = null;
+
+  function spawnGoldSparksAt(x, y, count = 8) {
+    for (let i = 0; i < count; i++) {
+      const a = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const sp = 1.4 + Math.random() * 2.8;
+      goldParticles.push({
+        x, y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp - 0.8,
+        life: 1,
+        decay: 0.026 + Math.random() * 0.018,
+        r: 1.5 + Math.random() * 1.8
+      });
+    }
+  }
+
+  function spawnGoldSparksFromVisor(count = 7) {
+    const r = document.getElementById('wukongVisor').getBoundingClientRect();
+    spawnGoldSparksAt(r.left + 18, r.top + 12, count);
+  }
+
+  function handleClipCopy(rowEl, label, key) {
+    state.copiedKey = key;
+    renderBentoGrid();
+    const rect = rowEl.getBoundingClientRect();
+    const visor = document.getElementById('wukongVisor').getBoundingClientRect();
+    flyingBeads.push({
+      sx: rect.left + 28, sy: rect.top + rect.height * 0.5,
+      tx: visor.left + 18, ty: visor.top + 12,
+      t: 0
+    });
+    spawnShellRipple(35);
+    showToast(`已复制：${label}`);
+    setTimeout(() => { if (state.copiedKey === key) { state.copiedKey = null; renderBentoGrid(); } }, 1200);
+  }
+
+  function triggerRakeCollect(fileEl) {
+    if (activeRake) return;
+    const rect = fileEl.getBoundingClientRect();
+    const visor = document.getElementById('islandShell').getBoundingClientRect();
+    fileEl.classList.add('hooked');
+    setWukongMood('curious', 900);
+    shellSpring.vy += 0.16; // Beat 1: Anticipation crouch
+
+    activeRake = {
+      fileEl,
+      file: { name: fileEl.dataset.file, ext: fileEl.dataset.ext, size: fileEl.dataset.size },
+      origin: { x: visor.left + visor.width * 0.5, y: 28 },
+      target: { x: rect.left + rect.width * 0.5, y: rect.top + rect.height * 0.5 },
+      start: performance.now(),
+      duration: 680,
+      clinked: false
+    };
+  }
+
+  let prevFrameTime = performance.now();
+  function mainTick(now) {
+    const dt = Math.min(0.032, (now - prevFrameTime) / 1000);
+    prevFrameTime = now;
+
+    // 1. Wukong Spherical Gaze + Lagging Fillet + Mood Tilt
+    wukongRig.gazeX += (wukongRig.targetGazeX - wukongRig.gazeX) * 0.24;
+    wukongRig.gazeY += (wukongRig.targetGazeY - wukongRig.gazeY) * 0.24;
+    wukongRig.headX += (wukongRig.gazeX * 0.64 - wukongRig.headX) * 0.14;
+    wukongRig.headY += (wukongRig.gazeY * 0.64 - wukongRig.headY) * 0.14;
+
+    const desiredTilt =
+      wukongRig.mood === 'wink' ? 7 :
+      wukongRig.mood === 'dizzy' ? Math.sin(now * 0.028) * 9 :
+      wukongRig.mood === 'savor' ? Math.sin(now * 0.012) * 3 : 0;
+    const desiredLift =
+      wukongRig.mood === 'joy' ? -2.2 :
+      wukongRig.mood === 'curious' ? -1.5 :
+      wukongRig.mood === 'dizzy' ? 1.4 : 0;
+    wukongRig.tiltDeg += (desiredTilt - wukongRig.tiltDeg) * 0.2;
+    wukongRig.filletLift += (desiredLift - wukongRig.filletLift) * 0.2;
+
+    if (wukongRig.flipping) {
+      wukongRig.flipProgress += dt * 1.85;
+      if (wukongRig.flipProgress >= 1) {
+        wukongRig.flipProgress = 0;
+        wukongRig.flipping = false;
+      }
+    }
+
+    applyMoodToSVG('collarWk', now);
+    applyMoodToSVG('stageWk', now);
+
+    // 2. Island Volume-Conserving Elastic Shell Spring
+    const k = 320, c = 21;
+    const ax = k * (shellSpring.targetX - shellSpring.scaleX) - c * shellSpring.vx;
+    const ay = k * (shellSpring.targetY - shellSpring.scaleY) - c * shellSpring.vy;
+    shellSpring.vx += ax * dt;
+    shellSpring.vy += ay * dt;
+    shellSpring.scaleX += shellSpring.vx * dt;
+    shellSpring.scaleY += shellSpring.vy * dt;
+    wrapper.style.transform = `scale(${shellSpring.scaleX.toFixed(4)}, ${shellSpring.scaleY.toFixed(4)})`;
+
+    // 3. Golden Weft Damped Pendulums
+    if (state.weftOpen) {
+      const wraps = document.querySelectorAll('.weft-card-wrap');
+      pendulumBank.forEach((p, idx) => {
+        const acc = -58 * p.angle - 5.8 * p.vel;
+        p.vel += acc * dt;
+        p.angle += p.vel * dt;
+        if (wraps[idx]) {
+          wraps[idx].style.transform = `rotate(${(p.plumb + Math.max(-14, Math.min(14, p.angle))).toFixed(2)}deg)`;
+        }
+      });
+    }
+
+    // 4. Canvas FX: Particles, Flying Copy Beads & 5-Beat Curved Nine-Toothed Rake
+    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+
+    for (let i = goldParticles.length - 1; i >= 0; i--) {
+      const p = goldParticles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vy += 0.05;
+      p.life -= p.decay;
+      if (p.life <= 0) { goldParticles.splice(i, 1); continue; }
+      ctx.beginPath();
+      ctx.fillStyle = `rgba(246, 223, 170, ${p.life.toFixed(2)})`;
+      ctx.arc(p.x, p.y, p.r * p.life, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    for (let i = flyingBeads.length - 1; i >= 0; i--) {
+      const b = flyingBeads[i];
+      b.t += dt * 3.1;
+      if (b.t >= 1) {
+        flyingBeads.splice(i, 1);
+        setWukongMood('joy', 1800);
+        continue;
+      }
+      const u = 1 - Math.pow(1 - b.t, 2.4);
+      const cx = (b.sx + b.tx) * 0.5 - 36;
+      const cy = Math.min(b.sy, b.ty) - 28;
+      const x = (1 - u) * (1 - u) * b.sx + 2 * (1 - u) * u * cx + u * u * b.tx;
+      const y = (1 - u) * (1 - u) * b.sy + 2 * (1 - u) * u * cy + u * u * b.ty;
+      ctx.beginPath();
+      ctx.fillStyle = '#FFF0C4';
+      ctx.shadowColor = '#DFB86C';
+      ctx.shadowBlur = 10;
+      ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+
+    if (activeRake) {
+      const r = activeRake;
+      const t = Math.min(1, (now - r.start) / r.duration);
+      let reach;
+      if (t < 0.36) {
+        const u = t / 0.36;
+        reach = 1 - Math.pow(1 - u, 3);
+      } else if (t < 0.47) {
+        reach = 1.02;
+        if (!r.clinked) {
+          r.clinked = true;
+          spawnGoldSparksAt(r.target.x, r.target.y, 14);
+          setWukongMood('fiery', 800);
+        }
+      } else {
+        const u = (t - 0.47) / 0.53;
+        reach = 1 - (u * u * (3 - 2 * u));
+      }
+
+      const clamped = Math.min(1, reach);
+      const whipFlex = t < 0.42 ? Math.sin(t * Math.PI / 0.42) * 44 : 0;
+      const hx = r.origin.x + (r.target.x - r.origin.x) * clamped;
+      const hy = r.origin.y + (r.target.y - r.origin.y) * clamped;
+      const ctrlX = (r.origin.x + hx) * 0.5 + whipFlex;
+      const ctrlY = (r.origin.y + hy) * 0.5 - whipFlex * 0.45;
+      const angle = Math.atan2(hy - ctrlY, hx - ctrlX);
+
+      // Curved Golden Whip-Shaft
+      const grad = ctx.createLinearGradient(r.origin.x, r.origin.y, hx, hy);
+      grad.addColorStop(0, 'rgba(223, 184, 108, 0.14)');
+      grad.addColorStop(0.55, '#C89B4B');
+      grad.addColorStop(1, '#FFF0C4');
+      ctx.save();
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(r.origin.x, r.origin.y);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, hx, hy);
+      ctx.stroke();
+
+      // Morphing 9-Toothed Rake Head (unfurls from Ruyi spearhead between t=0.14..0.34)
+      const spread = Math.min(1, Math.max(0.15, (t - 0.1) / 0.24));
+      ctx.translate(hx, hy);
+      ctx.rotate(angle + Math.PI * 0.5);
+      ctx.strokeStyle = '#FFF0C4';
+      ctx.lineWidth = 3.1;
+      ctx.beginPath();
+      ctx.moveTo(-23 * spread, 0);
+      ctx.lineTo(23 * spread, 0);
+      ctx.stroke();
+
+      for (let i = -4; i <= 4; i++) {
+        const tx = i * 5.2 * spread;
+        ctx.beginPath();
+        ctx.lineWidth = i === 0 ? 2.3 : 1.7;
+        ctx.strokeStyle = Math.abs(i) <= 1 ? '#FFF4D2' : '#DFB86C';
+        ctx.moveTo(tx, 0);
+        ctx.lineTo(tx, (11.5 - Math.abs(i) * 0.6) * spread);
+        ctx.stroke();
+      }
+
+      if (t >= 0.38) {
+        const sc = 0.92 - 0.48 * ((t - 0.38) / 0.62);
+        ctx.scale(sc, sc);
+        ctx.fillStyle = '#141418';
+        ctx.strokeStyle = 'rgba(246, 223, 170, 0.72)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(-27, 6, 54, 34, 9);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#FFF0C4';
+        ctx.font = '700 10px -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(r.file.ext, 0, 27);
+      }
+      ctx.restore();
+
+      if (t >= 1) {
+        r.fileEl.classList.remove('hooked');
+        trayFiles.unshift(r.file);
+        activeRake = null;
+        pulseSwallow(1.25);
+        setWukongMood('savor', 2300);
+        renderAll();
+        showToast(`幻耙敛宝入岛：${r.file.name}`);
+      }
+    }
+
+    requestAnimationFrame(mainTick);
+  }
+
+  // =========================================================
+  // 9. MODE, PAGE, DESKTOP DROP & WIDGET ACTIONS
+  // =========================================================
+  function setMode(mode) {
+    state.weftOpen = (mode === 'weft');
+    if (mode === 'tray') {
+      state.mode = 'expanded';
+      switchPage('tray');
+    } else if (mode === 'weft') {
+      state.mode = 'dormant';
+      pendulumBank.forEach((p, i) => { p.vel = (i % 2 === 0 ? 1 : -1) * 52; });
+    } else {
+      state.mode = mode;
+      if (mode === 'expanded' || mode === 'edit') switchPage('bento');
+    }
+    syncShellClasses();
+    renderAll();
+  }
+
+  function syncShellClasses() {
+    shell.className = 'island-shell';
+    if (state.mode === 'dormant') shell.classList.add('state-dormant');
+    if (state.mode === 'search') shell.classList.add('state-search');
+    if (state.mode === 'drop') shell.classList.add('state-drop');
+    if (state.mode === 'edit') shell.classList.add('state-edit');
+
+    drawerEl.classList.toggle('visible', state.mode === 'edit');
+    weftEl.classList.toggle('visible', state.weftOpen);
+    document.getElementById('btnEdit').classList.toggle('gold-active', state.mode === 'edit');
+    document.getElementById('btnSearch').classList.toggle('gold-active', state.mode === 'search');
+
+    document.querySelectorAll('.dock-btn').forEach(b => {
+      const m = b.dataset.mode;
+      const active = (state.weftOpen && m === 'weft') ||
+                     (!state.weftOpen && state.mode === 'expanded' && state.page === 'tray' && m === 'tray') ||
+                     (!state.weftOpen && state.mode === 'expanded' && state.page === 'bento' && m === 'expanded') ||
+                     (!state.weftOpen && m === state.mode && m !== 'expanded');
+      b.classList.toggle('active', active);
+    });
+  }
+
+  function switchPage(page) {
+    state.page = page;
+    document.getElementById('tabBento').classList.toggle('active', page === 'bento');
+    document.getElementById('tabTray').classList.toggle('active', page === 'tray');
+    gridEl.classList.toggle('hidden', page !== 'bento');
+    trayPageEl.classList.toggle('active', page === 'tray');
+    syncShellClasses();
+  }
+
+  function toggleEditMode() { setMode(state.mode === 'edit' ? 'expanded' : 'edit'); }
+
+  function toggleSearch() {
+    if (state.mode === 'search') {
+      setMode('expanded');
+      setWukongMood('calm', 0);
+    } else {
+      state.mode = 'search';
+      state.weftOpen = false;
+      setWukongMood('fiery', 0);
+      syncShellClasses();
+      setTimeout(() => document.getElementById('searchInput').focus(), 80);
+    }
+  }
+
+  shell.addEventListener('click', (e) => {
+    if (state.mode === 'dormant' && !e.target.closest('.wukong-visor, .lip-handle')) {
+      state.weftOpen = false;
+      setMode('expanded');
+      pulseSwallow(0.75);
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (state.mode === 'search' || state.mode === 'edit') { setMode('expanded'); setWukongMood('calm', 0); }
+      else if (state.mode === 'expanded') setMode('dormant');
+    } else if (e.key === '/' && document.activeElement.tagName !== 'INPUT') {
+      e.preventDefault();
+      toggleSearch();
+    }
+  });
+
+  function toggleMusic() {
+    state.isPlaying = !state.isPlaying;
+    if (state.isPlaying) setWukongMood('joy', 1400);
+    renderBentoGrid();
+  }
+  function togglePomo() { state.pomoRunning = !state.pomoRunning; renderBentoGrid(); }
+  function toggleMist() {
+    state.mistEnabled = !state.mistEnabled;
+    setWukongMood(state.mistEnabled ? 'fiery' : 'calm', state.mistEnabled ? 0 : 1200);
+    spawnShellRipple(75);
+    renderAll();
+    showToast(state.mistEnabled ? '隐私雾幕开启 · 火眼金睛护法' : '已解除隐私雾幕');
+  }
+  function toggleRecord() {
+    state.recording = !state.recording;
+    setWukongMood(state.recording ? 'sentinel' : 'savor', state.recording ? 0 : 1800);
+    renderBentoGrid();
+    showToast(state.recording ? '屏幕录制中 · 悟空切换警觉护法态' : '录制已收入黑金托盘');
+  }
+  function removeTrayFile(idx) { trayFiles.splice(idx, 1); renderAll(); }
+  function compressTray() {
+    trayFiles = [{ name: `Bundle_${trayFiles.length}items.zip`, ext: 'ZIP', size: '19.2 MB' }];
+    pulseSwallow(1.1);
+    setWukongMood('savor', 2000);
+    renderAll();
+    showToast('已就地合包为单个 ZIP 归档');
+  }
+  function sendTrayToDesk() {
+    setWukongMood('joy', 1800);
+    showToast(`已将 ${trayFiles.length} 项素材流转至织台主窗`);
+  }
+
+  function runFlowDemo() {
+    if (state.flowRunning) return;
+    state.flowRunning = true;
+    state.flowProgress = 14;
+    setWukongMood('fiery', 3200);
+    const sparks = document.querySelectorAll('.clone-spark');
+    sparks.forEach((s, i) => setTimeout(() => s.classList.add('active'), i * 95));
+    renderBentoGrid();
+    const timer = setInterval(() => {
+      state.flowProgress += 22;
+      if (state.flowProgress >= 100) {
+        clearInterval(timer);
+        state.flowProgress = 100;
+        renderBentoGrid();
+        setTimeout(() => {
+          state.flowRunning = false;
+          state.flowProgress = 0;
+          sparks.forEach(s => s.classList.remove('active'));
+          renderBentoGrid();
+          pulseSwallow(1.0);
+          setWukongMood('savor', 2100);
+          showToast('织流执行完毕 · 毫毛分身化金光归位');
+        }, 300);
+      } else {
+        renderBentoGrid();
+      }
+    }, 170);
+  }
+
+  // Desktop File Drag onto Magnetic Drop Slots
+  let prevModeBeforeDrag = 'expanded';
+  document.querySelectorAll('.desktop-file').forEach(fileEl => {
+    fileEl.addEventListener('pointerenter', () => {
+      if (wukongRig.mood === 'calm') setWukongMood('curious', 1500);
+    });
+    fileEl.addEventListener('dragstart', (e) => {
+      prevModeBeforeDrag = state.mode === 'drop' ? 'expanded' : state.mode;
+      e.dataTransfer.setData('application/x-desktop-file', JSON.stringify({
+        name: fileEl.dataset.file, ext: fileEl.dataset.ext, size: fileEl.dataset.size
+      }));
+      setWukongMood('curious', 5000);
+      setTimeout(() => { state.mode = 'drop'; state.weftOpen = false; syncShellClasses(); }, 20);
+    });
+    fileEl.addEventListener('dragend', () => {
+      if (state.mode === 'drop') { state.mode = prevModeBeforeDrag; syncShellClasses(); }
+    });
+  });
+
+  [['dropSlotTray', 'tray'], ['dropSlotWeft', 'weft']].forEach(([slotId, targetKind]) => {
+    const slot = document.getElementById(slotId);
+    slot.addEventListener('dragover', (e) => { e.preventDefault(); slot.classList.add('drag-over'); });
+    slot.addEventListener('dragleave', () => slot.classList.remove('drag-over'));
+    slot.addEventListener('drop', (e) => {
+      e.preventDefault();
+      slot.classList.remove('drag-over');
+      const raw = e.dataTransfer.getData('application/x-desktop-file');
+      if (!raw) return;
+      const file = JSON.parse(raw);
+      if (targetKind === 'tray') {
+        trayFiles.unshift(file);
+        state.mode = 'expanded';
+        switchPage('tray');
+        pulseSwallow(1.2);
+        setWukongMood('savor', 2400);
+        showToast(`已吞入黑金托盘：${file.name}`);
+      } else {
+        weftItems.unshift({ tag: file.ext, content: `${file.name} · ${file.size}`, age: '刚刚' });
+        pendulumBank.unshift({ plumb: -2.2, angle: 11, vel: -45, lastNudge: 0 });
+        setMode('weft');
+        pulseSwallow(1.0);
+        setWukongMood('joy', 2200);
+        showToast(`已挂上如意金纬：${file.name}`);
+      }
+    });
+  });
+
+  setInterval(() => {
+    if (state.pomoRunning && state.pomoSeconds > 0) {
+      state.pomoSeconds--;
+      const m = String(Math.floor(state.pomoSeconds / 60)).padStart(2, '0');
+      const s = String(state.pomoSeconds % 60).padStart(2, '0');
+      document.getElementById('dormantTimerText').textContent = `${m}:${s}`;
+      const lbl = document.getElementById('pomoTimeLabel');
+      if (lbl) lbl.textContent = `${m}:${s}`;
+    }
+  }, 1000);
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2100);
+  }
+
+  function playSVG() { return `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M7 5v14l12-7z"/></svg>`; }
+  function pauseSVG() { return `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>`; }
+  function nextSVG() { return `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M5 6l9 6-9 6V6zm11 0h3v12h-3V6z"/></svg>`; }
+
+  renderAll();
+  requestAnimationFrame(mainTick);
+</script>
+</body>
+</html>

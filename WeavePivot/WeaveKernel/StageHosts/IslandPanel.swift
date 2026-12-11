@@ -36,6 +36,8 @@ final class IslandPanel: NSPanel {
     var holdsKey = false
     /// Active island silhouette rect in top-down canvas coordinates for exact `hitTest` passthrough.
     var activeHitCanvasRect: CGRect = .zero
+    /// Optional standalone left-of-notch Wukong companion perch rect in top-down canvas coordinates (`ADR-030` V4.4).
+    var companionHitCanvasRect: CGRect = .zero
     /// Optional trailing Liquid Glass satellite pearl rect in top-down canvas coordinates (`ADR-024` Phase 3).
     var satelliteHitCanvasRect: CGRect = .zero
     var activeHitEarRadius: CGFloat = 0
@@ -105,7 +107,9 @@ final class IslandPanel: NSPanel {
                         let localPoint = container.convert(event.locationInWindow, from: nil)
                         let canvasPoint = CGPoint(x: localPoint.x, y: container.bounds.height - localPoint.y)
                         let activeRect = activeHitCanvasRect.insetBy(dx: -activeHitEarRadius, dy: -activeHitBottomPadding)
-                        return !activeHitCanvasRect.isEmpty && activeRect.contains(canvasPoint)
+                        let inCompanion = !companionHitCanvasRect.isEmpty
+                            && companionHitCanvasRect.insetBy(dx: -2, dy: -2).contains(canvasPoint)
+                        return (!activeHitCanvasRect.isEmpty && activeRect.contains(canvasPoint)) || inCompanion
                     }()
                     if isHit {
                         // Claim the entire press-release sequence so the paired `.leftMouseUp`
@@ -268,9 +272,11 @@ final class IslandHostContainerView: NSView {
                 width: panel.activeHitCanvasRect.width + panel.activeHitEarRadius * 2,
                 height: panel.activeHitCanvasRect.height + panel.activeHitBottomPadding
             )
+            let inCompanion = !panel.companionHitCanvasRect.isEmpty
+                && panel.companionHitCanvasRect.insetBy(dx: -2, dy: -2).contains(canvasPoint)
             let inSatellite = !panel.satelliteHitCanvasRect.isEmpty
                 && panel.satelliteHitCanvasRect.insetBy(dx: -3, dy: -3).contains(canvasPoint)
-            if !activeRect.contains(canvasPoint) && !inSatellite {
+            if !activeRect.contains(canvasPoint) && !inCompanion && !inSatellite {
                 let screenPoint = panel.convertPoint(toScreen: convert(local, to: nil))
                 if callbacks.isDormantForClick?() != true || callbacks.isDormantClickHit?(screenPoint) != true {
                     return nil

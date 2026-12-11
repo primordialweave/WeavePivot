@@ -18,6 +18,12 @@
   - `Package.swift` 中 `WeaveKernelCore` 排除 `StageHosts/`（`IslandDisplayState`、`IslandFusionMode` 等仅存于主 App Target），任何放入 `WeaveKernelCore` 供 `swift test` 无头单测的物理与状态投影模型必须零 UI 导入且使用独立值类型（如 `WukongShellState`），严禁反向引用 `StageHosts` 类型；
   - 在 `@MainActor` `NSView` 子类中使用公开 `NSView.displayLink(target:selector:)` 驱动按需 VSync 帧循环时，一来 `CADisplayLink` 会强引用 `target`（必须经轻量 `weak owner` 代理对象转发并配合 `viewDidMoveToWindow` 断链防泄漏），二来满足 `BKD-12` 清理钩子时必须声明 Swift 6 `isolated deinit { link?.invalidate() }`（普通 `nonisolated deinit` 访问非 `Sendable` 的 `CADisplayLink?` 会触发 Swift 6 并发编译错误），且静默态/弹簧收敛后必须立即 `link?.isPaused = true` 保证 `0 fps` 休眠；
   - 经典归位曲线 `ReturnFlightSpec` 受既有单测契约 `duration <= 0.40s`（`0.32s`）约束，严禁直接篡改其时长常量；悟空/金箍禅意模式下的五拍九齿钉耙收宝动画通过独立 `WukongRakeFlightSpec`（`1.15s`）在 `ReturnFlightController.present(..., useWukongRake:)` 按 `companionMode.usesRuyiStaffProps` 分流，实现 `.classic` 100% 向后兼容。
+- **玄曜黑金织岛 V4.5「鎏金墨玉」材质、黑金青玉五层雕琢表面、无背景等高灵猴首与无背景放大双玉图标契约（`ADR-030` 深化捕获）**：
+  - `JadeMaterial` 新增第 10 种原石 `.obsidianGold`（「鎏金墨玉 / Obsidian Gold Jade」），必须同时满足三项单测光学契约：`spec.luster > 0.3`、`softSelectionSpec.isLight == true`、`iconGlassSpec` 前景对比度对 `crown` 与深色象牙底 `darkIvory(0.90, 0.94, 0.925)` 均达 WCAG 阈值，并通过 `resolvedIconBackSpec(for: .dark)` 将 `.duoJade` 背层玉石提亮为鎏金亮冠，使无圆形底衬的裸图标在墨玉底上直接呈现立体金镶玉光泽；
+  - `ShellSmokeHarness.swift` 强断言 `controller.islandHost.accentMaterial == controller.accentMaterial`，因此切勿断开 `ApplicationController+FlowAndStageSync.swift` 向 `islandHost` 的 `accentMaterial` 同步；顶边三大浮层（`IslandStageView`、`WeaveWeftView`、`FloatingPouchHost`）须在 SwiftUI 根层显式注入 `.environment(\.jadeSurfacePalette, .obsidianGold)`、`.environment(\.jadeAccentMaterial, .obsidianGold)`（流光色板选主题玉色时透传 `host.accentMaterial`）与 `.environment(\.jadeTooltipVisualStyle, .obsidianGold)`，在不触碰主窗青玉色板的前提下让织岛 Bento 卡片、抽屉、搜索槽与丝缕分隔线完整复用五层青玉组件体系（`.jadeSurface(.card/.inset)`、`JadeSelectionLozenge`、`JadeDivider`）；
+  - `.dormant` 静默态主织岛保持贴合物理刘海原宽无双翼（`width == gapWidth`, `earRadius == 0`, `#000000` 光学黑），常驻悟空通过独立 `externalCompanionRect`（物理刘海左侧 `9 pt` 处 `40 × 28 pt` 菜单栏等高命中区，**零胶囊背景框**，由 `38 × 28 pt` 立体鎏金墨玉灵猴首 `WukongGoldenVisorView` 直接呈现顶光金玉轮廓线、灵动双耳、桃心猴面与十态火眼金睛）由未受 `NotchIslandShape` 裁剪的 `IslandFloatingWukongCollarOverlay` 承载；悬停唤醒时张开双翼并以屏幕内可见抛物线（`jumpY = +14.5 * sin(π * p)`）做 `-360°` 后空翻跃入左翼，织岛内各图标按钮（顶领功能簇、紧凑搜索栏、瞬截控制簇、队列与结果操作、插件微件纯图标按钮）一律去除圆形/圆角矩形背景框并以 `18–22 pt` `.duoJade` 双玉动态图标直接呈现；
+  - `IslandStageHost.recentShelfItems` 受 `ShellSmokeHarness` 与 `ADR-025` 契约保护**仅允许承载 `.deskResident` 织台驻留项**，严禁把剪贴板历史混塞进 `recentShelfItems`；`剪贴灵匣（builtin.system.clipboard）` Bento 组件必须读取独立通道 `recentClipboardItems`；
+  - Smart Stack 叠放槽位（`stackWidgetIDs.count <= 3`）刷新微件快照时必须遍历槽位内**全部**插件微件 ID 预热 `islandWidgetSnapshots`，否则 3D 翻层切到背面微件首帧会出现异步空白闪烁。
 
 ### 2. 剪贴板、SQLite 与文件安全
 - **多表示回退**：`NSPasteboard` 合成纯文本常返回 `nil` 或 0 字节 PNG，必须让原始 RTF/HTML 排在合成纯文本之前，且单表示失败时逐项回退而非丢弃整条剪贴项。
@@ -37,6 +43,7 @@
 - **Xcode Test Plans 分文件铁律**：不要把 `Default` / `Coverage` / `TSan` 写进同一个 `.xctestplan` 的 `configurations` 数组（否则 `xcodebuild test` / `⌘U` 会同时编译并串行跑全部 3 套变体含缓慢的 `Variant-TSan`）；必须拆分为独立文件（`WeavePivot.xctestplan` 默认 + `WeavePivot-Coverage.xctestplan` + `WeavePivot-TSan.xctestplan`），仅将默认计划在 `WeavePivot.xcscheme` 中标记 `default="YES"`，按需用 `--test-plan coverage|tsan` 切换。
 - **插件模块边界与测试导入**：8 个内置插件（`Weave*Plugin`）均已升格为独立 SwiftPM 模块；仅 `App/` 8 文件组合根允许 `import Weave*Plugin`（`BKD-08`），面向宿主协调的插件方法须显式标 `public`；`Tests/Core` 由 `swift test`（~1s 无头运行）与 Xcode 共享，依赖 App/插件的测试放在 `Tests/Unit` 并显式 `@testable import Weave<Name>Plugin`。
 - **无 Apple Developer 账号下的本地 TCC 与分发**：
+  - 本地手工测试统一打开 `.build/WeavePivot.app`。用 `python3 scripts/wp.py build-local --arch host` 更新固定路径。仅修复注册时使用 `python3 scripts/wp.py build-local --register-only`。自动化验证产生的其他试用包结束后按路径注销并删除，保留测试日志和 `.xcresult`。
   - 本地运行 Ad-hoc 签名（`-`）每次重编都会改变 CDHash 导致屏幕录制/辅助功能 TCC 重置；可在本地钥匙串创建免费自签名代码签名证书（名称含 `WeavePivot`，如 `WeavePivot Local`），`python3 scripts/wp.py build-local` 会自动发现并稳定签名且同步 LaunchServices 去重；
   - 社区直发打包统一用 `python3 scripts/wp.py package --dmg --zip`（Universal `arm64 + x86_64`、`minos 26.0`、Hardened Runtime、`WeaveJSCWorker` App Sandbox、零 `get-task-allow`、`SHA256SUMS.txt`、`latest.json`）；未来接回 Apple 开发者账号时仅需注入环境变量加 `--distribution`。
 - **多表 `.xcstrings` 与资产体积红线（Phase 4）**：

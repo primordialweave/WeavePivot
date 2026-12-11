@@ -126,6 +126,56 @@ extension IslandStageHost {
         )
     }
 
+    func triggerTemporaryWukongTemperament(_ temperament: WukongTemperament, duration: TimeInterval = 1.25) {
+        guard islandPreferences.companionMode.showsWukongCharacter else { return }
+        wukongTemperamentResetTask?.cancel()
+        motion.cancelWukongBackflip()
+        motion.wukongOverrideTemperament = temperament
+        motion.applyWukongShellImpulse(earVelocity: 7.8, jellyVelocity: 6.8, tailVelocity: 7.0, reduceMotion: reduceMotion)
+        wukongTemperamentResetTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard let self, !Task.isCancelled else { return }
+            if self.motion.wukongOverrideTemperament == temperament {
+                self.motion.wukongOverrideTemperament = nil
+            }
+        }
+    }
+
+    var currentWukongVisorExpression: WukongVisorExpression {
+        let shellState: WukongShellState = switch context.state {
+        case .dormant: .dormant
+        case .awake: .awake
+        case .compact: .compact
+        case .expanded: .expanded
+        case .result: .result
+        case .error: .error
+        }
+        let hasQuery = !queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let isMediaPlaying = !mistEnabled && (activeWidgetLiveWing?.widgetID.localizedCaseInsensitiveContains("media") == true)
+        let proj = WukongStateProjector.project(
+            state: shellState,
+            isDetachedCapsule: layout.mode == .detachedCapsule,
+            companionMode: islandPreferences.companionMode,
+            isDragMagnetActive: context.isDragMagnetActive,
+            activeTasks: previewTaskBeamActive ? max(1, context.activeTasks) : context.activeTasks,
+            mistEnabled: mistEnabled,
+            isWeftVisible: isWeftVisible,
+            rakeLockTarget: motion.wukongRakeLockTargetInPanel,
+            isMediaPlaying: isMediaPlaying,
+            searchRowIndex: hasQuery ? searchSelection : nil,
+            searchRowCount: hasQuery ? searchHits.count : 0,
+            overrideTemperament: motion.wukongOverrideTemperament
+        )
+        return WukongVisorExpression.resolve(
+            temperament: proj.temperament,
+            state: shellState,
+            isBackflipping: motion.isWukongBackflipping,
+            isSentinelActive: isScreenRecordingActive || context.state == .error,
+            isSearchingOrScanning: hasQuery || isExpandedSearchRevealed || mistEnabled || context.activeTasks > 0,
+            isDraggingOrBentoEditing: context.isDragMagnetActive || isBentoEditing || isWeftVisible
+        )
+    }
+
     func handleWukongPoke() {
         guard islandPreferences.companionMode.showsWukongCharacter,
               context.state != .dormant else { return }
@@ -182,8 +232,8 @@ extension IslandStageHost {
     }
 
     func updateWukongPointerGazeAndShake(screenPoint: CGPoint, timestamp: TimeInterval, primaryButtonDown: Bool) {
-        guard islandPreferences.companionMode.showsWukongCharacter else { return }
-        if mistEnabled || (context.state == .dormant && !isWeftVisible && motion.wukongRakeLockTargetInPanel == nil) {
+        guard islandPreferences.companionMode.showsWukongCharacter || context.pointerInside else { return }
+        if mistEnabled || (context.state == .dormant && !context.pointerInside && !isWeftVisible && motion.wukongRakeLockTargetInPanel == nil) {
             wukongShakeDetector.reset()
             return
         }

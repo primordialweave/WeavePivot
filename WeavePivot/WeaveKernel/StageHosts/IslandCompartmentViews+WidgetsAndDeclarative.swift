@@ -182,7 +182,7 @@ private struct IslandObsidianWidgetCard: View {
 
         VStack(alignment: .leading, spacing: rowSpan == 1 ? 4 : 6) {
             HStack(spacing: 5) {
-                JadeIcon(name: icon, size: 11, style: .engraved, monochromeColor: optics.crown)
+                JadeIcon(name: icon, size: 14, style: .duoJade, material: .obsidianGold)
                 Text(host.text(titleKey, pluginID: placement.pluginID))
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(0.92))
@@ -220,13 +220,7 @@ private struct IslandObsidianWidgetCard: View {
         .padding(innerPad)
         .frame(maxWidth: .infinity, minHeight: cardHeight, maxHeight: cardHeight, alignment: .topLeading)
         .clipped()
-        .background {
-            IslandObsidianSlotBackground(
-                cornerRadius: 15,
-                accentColor: optics.body,
-                accentHighlight: optics.crown
-            )
-        }
+        .jadeSurface(.card, radius: 15)
         .onAppear {
             if snapshot == nil {
                 host.refreshActiveIslandWidgetSnapshots()
@@ -256,7 +250,7 @@ struct IslandPluginCompartmentView: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 7) {
-                    JadeIcon(name: icon, size: 13, style: .engraved, monochromeColor: optics.crown)
+                    JadeIcon(name: icon, size: 17, style: .duoJade, material: .obsidianGold)
                     Text(host.text(titleKey, pluginID: desc?.pluginID))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.94))
@@ -293,13 +287,7 @@ struct IslandPluginCompartmentView: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background {
-                IslandObsidianSlotBackground(
-                    cornerRadius: 14,
-                    accentColor: optics.body,
-                    accentHighlight: optics.crown
-                )
-            }
+            .jadeSurface(.card, radius: 16)
             .padding(.horizontal, 14)
         }
         .onAppear {
@@ -512,6 +500,7 @@ struct IslandObsidianDeclarativeView: View {
             let isPrimary = emphasis == .primary
             let resolvedTitle = title.isEmpty ? "" : resolveText(title)
             let resolvedIcon = iconName.flatMap { $0.isEmpty ? nil : JadeIconName.resolve($0, fallback: .plugins) }
+            let isBareIconButton = resolvedTitle.isEmpty && !isPrimary && resolvedIcon != nil
             let accessibilityLabel: String = {
                 if !resolvedTitle.isEmpty { return resolvedTitle }
                 if let resolvedIcon {
@@ -519,6 +508,33 @@ struct IslandObsidianDeclarativeView: View {
                 }
                 return actionID
             }()
+            if isBareIconButton, let resolvedIcon {
+                return AnyView(
+                    Button {
+                        onAction(
+                            JadeDeclarativeActionEvent(
+                                pluginID: pluginID,
+                                surfaceID: surfaceID,
+                                actionID: actionID,
+                                fieldValues: fieldValues
+                            )
+                        )
+                    } label: {
+                        JadeIcon(
+                            name: resolvedIcon,
+                            size: compact ? 18 : 20,
+                            style: .duoJade,
+                            material: .obsidianGold
+                        )
+                        .frame(maxWidth: compactButtonWidth ? nil : .infinity, minHeight: compact ? 24 : 28)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(JadePressableStyle(scale: 0.92))
+                    .focusEffectDisabled()
+                    .accessibilityLabel(accessibilityLabel)
+                    .fixedSize(horizontal: compactButtonWidth, vertical: false)
+                )
+            }
             return AnyView(
                 Button {
                     onAction(
@@ -530,13 +546,14 @@ struct IslandObsidianDeclarativeView: View {
                         )
                     )
                 } label: {
-                    HStack(spacing: resolvedTitle.isEmpty ? 0 : (compact ? 3.5 : 5)) {
+                    HStack(spacing: resolvedTitle.isEmpty ? 0 : (compact ? 4 : 5)) {
                         if let resolvedIcon {
                             JadeIcon(
                                 name: resolvedIcon,
-                                size: resolvedTitle.isEmpty ? (compact ? 12 : 13) : (compact ? 10.5 : 11),
-                                style: .engraved,
-                                monochromeColor: isPrimary ? optics.buttonForeground : optics.crown
+                                size: resolvedTitle.isEmpty ? (compact ? 16 : 18) : (compact ? 12.5 : 13.5),
+                                style: isPrimary ? .engraved : .duoJade,
+                                material: .obsidianGold,
+                                monochromeColor: isPrimary ? optics.buttonForeground : nil
                             )
                         }
                         if !resolvedTitle.isEmpty {
@@ -546,20 +563,13 @@ struct IslandObsidianDeclarativeView: View {
                                 .lineLimit(1)
                         }
                     }
-                    .padding(.horizontal, compact ? 5 : 9)
-                    .frame(maxWidth: compactButtonWidth ? nil : .infinity, minHeight: compact ? 22 : 28)
+                    .padding(.horizontal, compact ? 7 : 10)
+                    .frame(maxWidth: compactButtonWidth ? nil : .infinity, minHeight: compact ? 23 : 28)
                     .background(
                         isPrimary
                             ? AnyShapeStyle(LinearGradient(colors: [optics.crown, optics.body], startPoint: .top, endPoint: .bottom))
-                            : AnyShapeStyle(Color.white.opacity(0.08)),
-                        in: RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                            .strokeBorder(
-                                isPrimary ? optics.crown.opacity(0.65) : Color.white.opacity(0.12),
-                                lineWidth: 0.7
-                            )
+                            : AnyShapeStyle(ObsidianGoldPalette.warmWash),
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
                     )
                 }
                 .buttonStyle(JadePressableStyle(scale: 0.96))
@@ -638,9 +648,7 @@ struct IslandObsidianDeclarativeView: View {
             )
         case .divider:
             return AnyView(
-                Rectangle()
-                    .fill(Color.white.opacity(0.10))
-                    .frame(height: 0.75)
+                JadeDivider()
             )
         case .emptyState(_, let iconName, let title, _):
             return AnyView(

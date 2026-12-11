@@ -140,4 +140,195 @@ extension IslandStageTests {
 
         weft.shutDown()
     }
+
+    @MainActor
+    func testBlackGoldBentoSmartStackOnDemandSearchAndFlyingCopyBead() {
+        let isolatedDragBoard = NSPasteboard(name: NSPasteboard.Name("test.wukong.v4bento.\(UUID().uuidString)"))
+        var copiedShelf: IslandShelfItem?
+        let host = IslandStageHost(
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {},
+            onShelfItemClicked: { copiedShelf = $0 },
+            dragPasteboard: isolatedDragBoard
+        )
+        host.reduceMotion = false
+        host.applyIslandPreferences(.defaults)
+        XCTAssertEqual(host.islandPreferences.rimPalette, .goldenWeft)
+        XCTAssertEqual(host.effectiveIslandOptics.shaderRGB.x, IslandAccentOptics.obsidianGold.shaderRGB.x, accuracy: 0.001)
+        XCTAssertEqual(host.bentoDeckSolution.occupiedCells, 8)
+
+        // Expand into Hub: search bar starts hidden on demand, edit drawer starts closed.
+        host.selectCompartment(.hub)
+        XCTAssertEqual(host.context.state, .expanded)
+        XCTAssertFalse(host.isExpandedSearchRevealed)
+        XCTAssertFalse(host.isBentoEditing)
+        let baseExpandedHeight = host.layout.islandRect.height
+
+        // Toggle inline customization drawer -> elastic height expands & Wukong becomes `.curious`.
+        host.setBentoEditing(true)
+        XCTAssertTrue(host.isBentoEditing)
+        XCTAssertEqual(host.currentWukongVisorExpression, .curious)
+        XCTAssertGreaterThan(host.layout.islandRect.height, baseExpandedHeight + 50)
+
+        // First Esc exits Bento edit mode without collapsing the Island.
+        XCTAssertTrue(host.handleEscape())
+        XCTAssertFalse(host.isBentoEditing)
+        XCTAssertEqual(host.context.state, .expanded)
+
+        // Reveal Spotlight search on demand -> height expands & Wukong enters `.fiery`; Esc closes search first.
+        host.toggleExpandedSearch()
+        XCTAssertTrue(host.isExpandedSearchRevealed)
+        XCTAssertEqual(host.currentWukongVisorExpression, .fiery)
+        XCTAssertGreaterThan(host.layout.islandRect.height, baseExpandedHeight + 24)
+        XCTAssertTrue(host.handleEscape())
+        XCTAssertFalse(host.isExpandedSearchRevealed)
+        XCTAssertEqual(host.context.state, .expanded)
+
+        // Smart Stack step increments flip revision and swaps active widget ID cleanly.
+        host.stepBentoSmartStack(slotID: "slot.clipboardFlow", delta: 1)
+        XCTAssertEqual(host.bentoStackFlipRevision["slot.clipboardFlow"], 1)
+        let activeAfterFlip = host.bentoDeckSolution.placedSlots.first(where: { $0.id == "slot.clipboardFlow" })?.activeWidgetID
+        XCTAssertEqual(activeAfterFlip, "builtin.flow.quickRuns")
+
+        // Clicking a clipboard Bento item emits the Flying Gold Copy Bead + Joy visor expression.
+        let sampleClip = IslandShelfItem(
+            id: "clip-gold-1",
+            kind: .text,
+            title: "Obsidian Gold",
+            subtitle: "Now",
+            assetUUID: nil,
+            assetScope: .clipboardHistory
+        )
+        let prevBeadToken = host.motion.copyGoldBeadToken
+        host.copyBentoItemWithGoldBead(sampleClip)
+        XCTAssertEqual(copiedShelf?.id, "clip-gold-1")
+        XCTAssertEqual(host.motion.copyGoldBeadToken, prevBeadToken + 1)
+        XCTAssertEqual(host.currentWukongVisorExpression, .joy)
+
+        host.shutDown()
+        isolatedDragBoard.releaseGlobally()
+    }
+
+    @MainActor
+    func testResidentLeftWukongDormantWingHoverBloomEnlargedBentoAndObsidianGoldIsolation() {
+        // 1. Enlarged Bento grid & popup proportions.
+        XCTAssertEqual(IslandBentoGridSolver.unitCellWidth, 148)
+        XCTAssertEqual(IslandBentoGridSolver.unitCellHeight, 100)
+        XCTAssertNotEqual(JadeTooltipVisualStyle.obsidianGold, JadeTooltipVisualStyle.celadonJade)
+
+        // 2. Wingless `.dormant` main notch + standalone left-of-notch Wukong perch,
+        //    and hover dual-wing expansion + Wukong 360° backflip vault into left wing (`ADR-030` V4.4).
+        let notch = notchedScreen()
+        let plainDormant = IslandLayoutEngine.layout(
+            state: .dormant,
+            on: notch,
+            hasResidentCompanion: false,
+            isPointerHoveringDormant: false
+        )!
+        let residentDormant = IslandLayoutEngine.layout(
+            state: .dormant,
+            on: notch,
+            hasResidentCompanion: true,
+            isPointerHoveringDormant: false
+        )!
+        let hoveredDormant = IslandLayoutEngine.layout(
+            state: .dormant,
+            on: notch,
+            hasResidentCompanion: true,
+            isPointerHoveringDormant: true,
+            isWeftVisible: false
+        )!
+        let weftHoverDormant = IslandLayoutEngine.layout(
+            state: .dormant,
+            on: notch,
+            hasResidentCompanion: true,
+            isPointerHoveringDormant: true,
+            isWeftVisible: true
+        )!
+        // Main notch in `.dormant` stays wingless (`width == gapWidth`, `earRadius == 0`), even with resident Wukong.
+        XCTAssertEqual(plainDormant.islandRect.width, residentDormant.islandRect.width, accuracy: 0.5)
+        XCTAssertEqual(residentDormant.earRadius, 0, accuracy: 0.01)
+        XCTAssertNil(plainDormant.externalCompanionRect)
+
+        // Resident Wukong sits as a standalone `40 × 28 pt` menu-bar-height pill to the left of the physical notch.
+        let perch = try! XCTUnwrap(residentDormant.externalCompanionRect)
+        XCTAssertEqual(perch.width, 40, accuracy: 0.1)
+        XCTAssertEqual(perch.height, 28, accuracy: 0.1)
+        XCTAssertLessThan(perch.maxX, residentDormant.islandRect.minX - 6)
+        let perchScreenCenter = CGPoint(
+            x: residentDormant.externalCompanionScreenRect!.midX,
+            y: residentDormant.externalCompanionScreenRect!.midY
+        )
+        XCTAssertTrue(residentDormant.containsDormantClickPoint(perchScreenCenter))
+        XCTAssertTrue(residentDormant.containsInHoverZone(perchScreenCenter, currentlyInside: false))
+
+        // On hover (and while Golden Weft is unfurled), dual wings expand (`+164 pt`), `externalCompanionRect` clears
+        // as Wukong vaults inside `leftWingRect`, and when `isWeftVisible == true` `belowNeckHeight == 0` avoids Weft Z-overlap.
+        XCTAssertGreaterThanOrEqual(hoveredDormant.islandRect.width, residentDormant.islandRect.width + 160)
+        XCTAssertNil(hoveredDormant.externalCompanionRect)
+        let insideWingPill = try! XCTUnwrap(hoveredDormant.wukongCollarPillRect(showsWukong: true, hasDormantCollar: true))
+        XCTAssertLessThan(insideWingPill.maxX, hoveredDormant.cameraExclusionRect!.minX - 10)
+        XCTAssertGreaterThan(hoveredDormant.islandRect.height, notch.safeAreaTop + 4)
+        XCTAssertEqual(weftHoverDormant.islandRect.height, notch.safeAreaTop, accuracy: 0.1)
+
+        // 3. Host hover wake triggers 360° backflip wing-vault token, keeps dual wings open with Golden Weft,
+        //    and retracts back to wingless external perch on leave.
+        let isolatedDragBoard = NSPasteboard(name: NSPasteboard.Name("test.wukong.residentwing.\(UUID().uuidString)"))
+        let host = IslandStageHost(
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {},
+            dragPasteboard: isolatedDragBoard
+        )
+        host.reduceMotion = false
+        let weft = WeaveWeftHost()
+        XCTAssertEqual(host.accentMaterial, .amberHoney)
+        XCTAssertEqual(weft.accentMaterial, .amberHoney)
+
+        var prefs = IslandPreferences.defaults
+        prefs.companionMode = .wukong
+        prefs.hoverAction = .rimShimmerOnly
+        host.applyIslandPreferences(prefs)
+        XCTAssertFalse(host.isHoveringDormantIsland)
+        XCTAssertNotNil(host.layout.externalCompanionRect)
+        let initialVaultToken = host.motion.wukongWingVaultToken
+
+        host.debugDispatchForProof(.pointerEntered)
+        XCTAssertEqual(host.context.state, .dormant)
+        XCTAssertTrue(host.isHoveringDormantIsland)
+        XCTAssertNil(host.layout.externalCompanionRect)
+        XCTAssertEqual(host.motion.wukongWingVaultToken, initialVaultToken + 1)
+        XCTAssertGreaterThan(host.motion.wukongWingVaultDirection, 0)
+        XCTAssertTrue(host.motion.isWukongBackflipping)
+
+        host.debugDispatchForProof(.pointerLeft)
+        XCTAssertFalse(host.isHoveringDormantIsland)
+        XCTAssertNotNil(host.layout.externalCompanionRect)
+        XCTAssertEqual(host.motion.wukongWingVaultToken, initialVaultToken + 2)
+        XCTAssertLessThan(host.motion.wukongWingVaultDirection, 0)
+        XCTAssertFalse(host.motion.needsWukongVSyncTick)
+
+        host.selectCompartment(.hub)
+        XCTAssertEqual(host.context.state, .expanded)
+        XCTAssertGreaterThanOrEqual(host.layout.islandRect.width, 650)
+
+        weft.shutDown()
+        host.shutDown()
+        isolatedDragBoard.releaseGlobally()
+    }
+
+    @MainActor
+    func testV45ObsidianGoldJadeMaterialAndMenuBarHeightBareWukongInvariants() {
+        // 1. 10th stone variety `.obsidianGold` (`鎏金墨玉`) resolves cleanly into `IslandAccentOptics.obsidianGold`.
+        let resolvedOptics = IslandAccentOptics.resolve(for: .obsidianGold)
+        XCTAssertEqual(resolvedOptics, .obsidianGold)
+        XCTAssertEqual(JadeMaterial.obsidianGold.rawValue, "obsidianGold")
+        XCTAssertGreaterThan(JadeMaterial.obsidianGold.spec.luster, 0.5)
+
+        // 2. Menu-bar-height bare Wukong collar frame remains `40 × 28 pt` inside the `32 pt` menu-bar band
+        //    so the full `38 × 28 pt` 3D Obsidian-Gold Jade Monkey Head perches directly left of the hardware notch.
+        XCTAssertEqual(IslandLayout.wukongCollarPillSize.width, 40, accuracy: 0.01)
+        XCTAssertEqual(IslandLayout.wukongCollarPillSize.height, 28, accuracy: 0.01)
+    }
 }

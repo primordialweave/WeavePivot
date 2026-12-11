@@ -509,23 +509,23 @@ extension IslandStageTests {
             auxRight: CGRect(x: 856, y: 950, width: 656, height: 32)
         )
 
-        // 1. Without flow slots, geometry matches exact baseline Dual-Zone Drop Dock (96 pt below neck).
+        // 1. Without flow slots, geometry matches enlarged Dual-Zone Drop Dock (114 pt below neck).
         let baseLayout = try XCTUnwrap(IslandLayoutEngine.layout(
             state: .awake,
             on: notchedScreen,
             isDragMagnetActive: true,
             hasFlowDropSlots: false
         ))
-        XCTAssertEqual(baseLayout.islandRect.height, 32 + 96)
+        XCTAssertEqual(baseLayout.islandRect.height, 32 + 114)
 
-        // 2. With pinned flow slots, Drop Dock grows by +44 pt while staying well within maxCanvasHeight.
+        // 2. With pinned flow slots, Drop Dock grows by +48 pt while staying well within maxCanvasHeight.
         let flowLayout = try XCTUnwrap(IslandLayoutEngine.layout(
             state: .awake,
             on: notchedScreen,
             isDragMagnetActive: true,
             hasFlowDropSlots: true
         ))
-        XCTAssertEqual(flowLayout.islandRect.height, 32 + 96 + 44)
+        XCTAssertEqual(flowLayout.islandRect.height, 32 + 114 + 48)
         XCTAssertLessThanOrEqual(flowLayout.islandRect.height, IslandLayoutEngine.maxCanvasHeight)
 
         let slotA = UUID()

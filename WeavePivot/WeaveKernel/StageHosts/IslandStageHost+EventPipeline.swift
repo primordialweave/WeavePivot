@@ -95,25 +95,32 @@ extension IslandStageHost {
             onWeftDismissRequested?()
         }
 
+        let previousPointerInside = context.pointerInside
         let isScreenChange: Bool = if case .screenConfigurationChanged = event { true } else { false }
         let compartmentChanged = previousCompartment != nextContext.activeCompartment
             || previousPluginCompartment != nextContext.activePluginCompartmentID
         let resultPresChanged = previousResultPresentation != nextContext.resultPresentation
+        let hoverDormantChanged = dormantHoverBloomActive(for: context) != dormantHoverBloomActive(for: nextContext)
         let needsLayout = isScreenChange
             || previousState != nextContext.state
             || previousMagnet != nextContext.isDragMagnetActive
             || compartmentChanged
             || resultPresChanged
+            || hoverDormantChanged
 
         // Commit state + layout + gesture stretch reset inside ONE SwiftUI animation transaction
         // so the outer superellipse morph and inner blur-reveal stay 100% phase-locked (`ADR-024`).
         if needsLayout {
+            let previousExternalCompanion = layout.externalCompanionRect
             let screen = activeScreen()
             let nextLayout = Self.resolveLayout(
                 state: nextContext.state,
                 screen: screen,
                 isDragMagnetActive: nextContext.isDragMagnetActive,
                 hasLiveDormantWings: liveDormantWingsActive(for: nextContext),
+                hasResidentCompanion: residentWukongActive(for: nextContext),
+                isPointerHoveringDormant: dormantHoverBloomActive(for: nextContext),
+                isWeftVisible: isWeftVisible,
                 hasFlowDropSlots: !pinnedDropFlows.isEmpty,
                 detachedPosition: islandPreferences.detachedPosition,
                 expandedContent: expandedContentMetrics(for: nextContext),
@@ -132,14 +139,26 @@ extension IslandStageHost {
                 velocityPtPerSec: releaseVelPt,
                 remainingDistancePt: remainingSpan
             )
-            let animation = isScreenChange
-                ? nil
-                : transitionAnimation(
+            let animation: Animation?
+            if isScreenChange {
+                animation = nil
+            } else if hoverDormantChanged && previousState == nextContext.state {
+                animation = WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion)
+            } else {
+                animation = transitionAnimation(
                     from: previousState,
                     to: nextContext.state,
                     isSameStateResize: compartmentChanged || resultPresChanged || previousMagnet != nextContext.isDragMagnetActive,
                     initialVelocityNormalized: normalizedVelocity
                 )
+            }
+            if !isScreenChange && residentWukongActive(for: nextContext) {
+                if previousExternalCompanion != nil && nextLayout.externalCompanionRect == nil {
+                    motion.triggerWukongWingVault(enteringWing: true, reduceMotion: reduceMotion)
+                } else if previousExternalCompanion == nil && nextLayout.externalCompanionRect != nil && nextContext.state == .dormant {
+                    motion.triggerWukongWingVault(enteringWing: false, reduceMotion: reduceMotion)
+                }
+            }
             if let animation {
                 withAnimation(animation) {
                     context = nextContext
@@ -166,11 +185,19 @@ extension IslandStageHost {
                 verticalPullRecognizer.reset()
                 motion.resetInteractiveTransients()
             }
-            if motion.wukongRakeLockTargetInPanel == nil {
+            if !context.pointerInside && !isWeftVisible && motion.wukongRakeLockTargetInPanel == nil {
                 wukongTemperamentResetTask?.cancel()
                 wukongPokeTracker.reset()
                 wukongShakeDetector.reset()
                 motion.snapWukongToDormantRest()
+            } else if !previousPointerInside && context.pointerInside && !isWeftVisible {
+                let gain = CGFloat(islandPreferences.companionLiveliness.motionGain)
+                motion.applyWukongShellImpulse(
+                    earVelocity: 6.2 * gain,
+                    jellyVelocity: 5.4 * gain,
+                    tailVelocity: 5.6 * gain,
+                    reduceMotion: reduceMotion
+                )
             }
         } else if context.isDragMagnetActive {
             isVerticalGestureActive = false
@@ -270,6 +297,7 @@ extension IslandStageHost {
         guard let panel else { return }
 
         panel.activeHitCanvasRect = layout.islandRect
+        panel.companionHitCanvasRect = layout.externalCompanionRect ?? .zero
         panel.satelliteHitCanvasRect = activeSatelliteCanvasRect ?? .zero
         panel.activeHitEarRadius = context.state == .dormant
             ? (layout.mode == .notchFused ? 1.5 : 2)
@@ -277,12 +305,13 @@ extension IslandStageHost {
         panel.activeHitBottomPadding = context.state == .dormant
             ? (isWeftVisible ? 0 : (layout.mode == .notchFused ? 1.5 : 2))
             : 2
-        panel.horizontalScrollExclusionCanvasRect = (context.state == .expanded && context.activeCompartment == .shelf && queryText.isEmpty)
+        // Horizontal wheel/swipe inside the Bento Smart Stack grid or Desk Tray passes straight to child views.
+        panel.horizontalScrollExclusionCanvasRect = (context.state == .expanded && queryText.isEmpty && (context.activeCompartment == .shelf || context.activeCompartment == .hub))
             ? CGRect(
                 x: layout.islandRect.minX,
-                y: layout.bodyRect.minY + 46,
+                y: layout.bodyRect.minY + 38,
                 width: layout.islandRect.width,
-                height: max(0, layout.bodyRect.height - 46)
+                height: max(0, layout.bodyRect.height - 38)
             )
             : .zero
 
@@ -308,6 +337,8 @@ extension IslandStageHost {
         if context.state == .dormant {
             JadeTooltipPresenter.shared.hideImmediate()
             queryText = ""
+            isExpandedSearchRevealed = false
+            isBentoEditing = false
             searchSession = IslandSearchSession()
             searchHits = []
             searchSelection = 0

@@ -298,40 +298,56 @@ private struct FloatingPouchBadgeView: View {
     let isTargeted: Bool
     let title: String
 
+    private static let obsidianTop = Color(red: 20.0 / 255.0, green: 20.0 / 255.0, blue: 26.0 / 255.0)
+    private static let obsidianBottom = Color(red: 11.0 / 255.0, green: 11.0 / 255.0, blue: 14.0 / 255.0)
+    private static let champagneGold = Color(red: 246.0 / 255.0, green: 223.0 / 255.0, blue: 170.0 / 255.0)
+    private static let burnishedGold = Color(red: 223.0 / 255.0, green: 184.0 / 255.0, blue: 108.0 / 255.0)
+
     var body: some View {
         VStack(spacing: 6) {
             JadeIcon(
                 name: .desk,
-                size: 24,
-                style: .engraved,
-                monochromeColor: JadePalette.jade
+                size: 28,
+                style: .duoJade,
+                material: .obsidianGold,
+                active: isTargeted
             )
             .scaleEffect(isTargeted ? 1.08 : 1.0)
 
             Text(title)
                 .font(JadeTypography.islandCompact.weight(.semibold))
-                .foregroundStyle(JadePalette.ink)
+                .foregroundStyle(Color(red: 245.0 / 255.0, green: 239.0 / 255.0, blue: 228.0 / 255.0))
                 .lineLimit(1)
         }
         .frame(width: 88, height: 88)
-        .nativeJadeGlass(
-            in: Circle(),
-            tint: nil,
-            interactive: true
+        .background(
+            Circle().fill(
+                LinearGradient(
+                    colors: [Self.obsidianTop, Self.obsidianBottom],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
         )
         .overlay(
-            Circle().fill(JadePalette.jade.opacity(isTargeted ? 0.14 : 0))
+            Circle().fill(Self.burnishedGold.opacity(isTargeted ? 0.18 : 0))
         )
         .overlay(
             Circle()
                 .strokeBorder(
-                    isTargeted ? JadePalette.selectionStroke : JadePalette.divider.opacity(0.32),
-                    lineWidth: isTargeted ? 2.5 : 1.0
+                    LinearGradient(
+                        colors: isTargeted
+                            ? [Self.champagneGold, Self.burnishedGold]
+                            : [Self.champagneGold.opacity(0.45), Self.burnishedGold.opacity(0.20)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: isTargeted ? 2.4 : 1.0
                 )
         )
         .shadow(
-            color: (isTargeted ? JadePalette.jade : Color.black).opacity(isTargeted ? 0.34 : 0.18),
-            radius: isTargeted ? 14 : 8,
+            color: (isTargeted ? Self.burnishedGold : Color.black).opacity(isTargeted ? 0.42 : 0.36),
+            radius: isTargeted ? 14 : 9,
             y: 4
         )
         .scaleEffect(appeared ? (isTargeted ? 1.06 : 1.0) : 0.90)

@@ -72,10 +72,18 @@ struct WeaveWeftView: View {
                 if host.displayedItems.isEmpty {
                     Text(host.text(host.isSearchActive ? "component.results.none" : "weft.empty.hint"))
                         .font(JadeTypography.captionMedium)
-                        .foregroundStyle(JadePalette.ink)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .jadeSurface(.card, radius: 16, selected: true)
+                        .foregroundStyle(ObsidianGoldPalette.primaryText)
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 8.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(ObsidianGoldPalette.tile)
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(ObsidianGoldPalette.burnished.opacity(0.42), lineWidth: 0.9)
+                                )
+                        )
+                        .shadow(color: .black.opacity(0.42), radius: 10, y: 4)
                         .position(x: width / 2, y: WeaveWeftLayout.ropeY(x: width / 2, width: width, flat: isFlat) + 38)
                         .transition(.opacity)
                 }
@@ -195,10 +203,12 @@ struct WeaveWeftView: View {
             }
         }
         .environment(\.jadeTooltipActiveAlways, true)
-        .environment(\.jadeAccentMaterial, host.accentMaterial)
+        .environment(\.jadeTooltipVisualStyle, .obsidianGold)
+        .environment(\.jadeSurfacePalette, .obsidianGold)
+        .environment(\.jadeAccentMaterial, .obsidianGold)
         .environment(\.jadeAppearance, host.appearancePreferences)
         .environment(\.jadeTypography, JadeTypographyScale(preferences: host.appearancePreferences))
-        .environment(\.colorScheme, host.resolvedColorScheme)
+        .environment(\.colorScheme, .dark)
         .fontDesign(host.appearancePreferences.fontStyle.swiftUIDesign)
     }
 
@@ -209,26 +219,31 @@ struct WeaveWeftView: View {
         let showBoardSwitcher = !host.mistEnabled && !host.pinboards.isEmpty
         return HStack(spacing: 8) {
             HStack(spacing: 8) {
-                JadeIcon(name: .search, size: 16, style: .duoJade)
+                JadeIcon(name: .search, size: 15.5, style: .engraved, monochromeColor: ObsidianGoldPalette.champagne)
 
                 TextField(host.text("weft.search.placeholder"), text: $host.searchQuery)
                     .textFieldStyle(.plain)
                     .focusEffectDisabled()
                     .font(JadeTypography.body)
-                    .foregroundStyle(JadePalette.ink)
+                    .foregroundStyle(ObsidianGoldPalette.primaryText)
                     .focused($searchFieldFocused)
                     .onSubmit {
                         let shift = NSEvent.modifierFlags.contains(.shift)
                         host.submitSearchMatch(plainTextOnly: shift)
                     }
 
-                JadeBadge(count: host.displayedItems.count, style: .subtle, compact: true)
+                Text("\(host.displayedItems.count)")
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(ObsidianGoldPalette.champagne)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(ObsidianGoldPalette.goldWashActive, in: Capsule(style: .circular))
 
                 if !host.searchQuery.isEmpty {
                     Button {
                         host.searchQuery = ""
                     } label: {
-                        JadeIcon(name: .xmark, size: 13, style: .engraved, monochromeColor: JadePalette.muted)
+                        JadeIcon(name: .xmark, size: 12.5, style: .engraved, monochromeColor: ObsidianGoldPalette.secondaryText)
                     }
                     .buttonStyle(.plain)
                     .focusEffectDisabled()
@@ -239,18 +254,47 @@ struct WeaveWeftView: View {
             }
             .padding(.horizontal, 14)
             .frame(width: min(showBoardSwitcher ? 360 : 440, width - (showBoardSwitcher ? 190 : 80)), height: 38)
-            .jadeSurface(.card, radius: 19, selected: true)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(ObsidianGoldPalette.tile)
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(ObsidianGoldPalette.burnished.opacity(0.45), lineWidth: 1.0)
+                    )
+            )
+            .shadow(color: .black.opacity(0.46), radius: 12, y: 5)
 
             if showBoardSwitcher {
-                JadePill(
-                    activeBoard?.name ?? host.text("clipboard.filter.all"),
-                    icon: JadeIconName.resolve(activeBoard?.iconName ?? "bookmark", fallback: .bookmark),
-                    selected: activeBoard != nil,
-                    height: 38,
-                    horizontalPadding: 11
-                ) {
+                Button {
                     host.cycleSelectedBoard(forward: true)
+                } label: {
+                    HStack(spacing: 5) {
+                        JadeIcon(
+                            name: JadeIconName.resolve(activeBoard?.iconName ?? "bookmark", fallback: .bookmark),
+                            size: 13.5,
+                            style: .engraved,
+                            monochromeColor: activeBoard != nil ? ObsidianGoldPalette.shell : ObsidianGoldPalette.champagne
+                        )
+                        Text(activeBoard?.name ?? host.text("clipboard.filter.all"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(activeBoard != nil ? ObsidianGoldPalette.shell : ObsidianGoldPalette.primaryText)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 38)
+                    .background(
+                        activeBoard != nil
+                            ? AnyShapeStyle(LinearGradient(colors: [ObsidianGoldPalette.champagne, ObsidianGoldPalette.burnished], startPoint: .top, endPoint: .bottom))
+                            : AnyShapeStyle(ObsidianGoldPalette.tile),
+                        in: Capsule(style: .continuous)
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(ObsidianGoldPalette.burnished.opacity(0.45), lineWidth: 0.9)
+                    )
                 }
+                .buttonStyle(JadePressableStyle(scale: 0.95))
+                .focusEffectDisabled()
             }
         }
         .background(
@@ -266,24 +310,66 @@ struct WeaveWeftView: View {
             TextEditor(text: $host.editingDraftText)
                 .focusEffectDisabled()
                 .font(JadeTypography.code)
+                .foregroundStyle(ObsidianGoldPalette.primaryText)
                 .scrollContentBackground(.hidden)
                 .padding(8)
                 .frame(height: 92)
-                .jadeSurface(.inset, radius: 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(ObsidianGoldPalette.shell)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(ObsidianGoldPalette.warmWashHover, lineWidth: 0.8)
+                        )
+                )
 
             HStack(spacing: 8) {
                 Spacer()
-                JadePill(host.text("component.action.cancel"), height: 28, horizontalPadding: 11) {
+                Button {
                     host.cancelInlineEdit()
+                } label: {
+                    Text(host.text("component.action.cancel"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(ObsidianGoldPalette.secondaryText)
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
+                        .background(ObsidianGoldPalette.warmWash, in: Capsule(style: .continuous))
                 }
-                JadePill(host.text("component.action.confirm"), selected: true, height: 28, horizontalPadding: 12) {
+                .buttonStyle(JadePressableStyle(scale: 0.95))
+                .focusEffectDisabled()
+
+                Button {
                     host.commitInlineEdit()
+                } label: {
+                    Text(host.text("component.action.confirm"))
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(ObsidianGoldPalette.shell)
+                        .padding(.horizontal, 13)
+                        .frame(height: 28)
+                        .background(
+                            LinearGradient(
+                                colors: [ObsidianGoldPalette.champagne, ObsidianGoldPalette.burnished],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            in: Capsule(style: .continuous)
+                        )
                 }
+                .buttonStyle(JadePressableStyle(scale: 0.95))
+                .focusEffectDisabled()
             }
         }
         .padding(12)
         .frame(width: min(380, width - 60))
-        .jadeSurface(.card, radius: 16, selected: true)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(ObsidianGoldPalette.tile)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(ObsidianGoldPalette.burnished.opacity(0.45), lineWidth: 1.0)
+                )
+        )
+        .shadow(color: .black.opacity(0.50), radius: 14, y: 6)
         .position(x: width / 2, y: yOffset)
     }
 }
@@ -308,50 +394,53 @@ private struct GoldenWeftCordView: View {
     var flat: Bool = false
     var usesRuyiStaffCord: Bool = true
 
-    private var cordPath: Path {
+    private func cordSegmentPath(from minX: CGFloat, to maxX: CGFloat) -> Path {
         Path { p in
-            let top = WeaveWeftLayout.ropeTop
-            p.move(to: CGPoint(x: -20, y: top))
-            if flat {
-                p.addLine(to: CGPoint(x: width + 20, y: top))
-            } else {
-                p.addQuadCurve(
-                    to: CGPoint(x: width + 20, y: top),
-                    control: CGPoint(x: width / 2, y: top + 2 * WeaveWeftLayout.sag(width: width))
-                )
+            let steps = 48
+            for step in 0...steps {
+                let t = CGFloat(step) / CGFloat(steps)
+                let x = minX + (maxX - minX) * t
+                let y = WeaveWeftLayout.ropeY(x: x, width: width, flat: flat)
+                if step == 0 {
+                    p.move(to: CGPoint(x: x, y: y))
+                } else {
+                    p.addLine(to: CGPoint(x: x, y: y))
+                }
             }
         }
     }
 
+    private func cordTangentRadians(at x: CGFloat) -> CGFloat {
+        guard !flat, width > 1 else { return 0 }
+        let dx: CGFloat = 3.0
+        let y0 = WeaveWeftLayout.ropeY(x: x - dx, width: width, flat: false)
+        let y1 = WeaveWeftLayout.ropeY(x: x + dx, width: width, flat: false)
+        return atan2(y1 - y0, dx * 2.0)
+    }
+
     var body: some View {
         let revealed = host.isRevealed
-        let cordHeight = WeaveWeftLayout.ropeTop + (flat ? 0 : WeaveWeftLayout.sag(width: width)) + 16
-        let warmGold = Color(red: 223.0 / 255.0, green: 190.0 / 255.0, blue: 122.0 / 255.0)
-        let brightSilk = Color(red: 255.0 / 255.0, green: 242.0 / 255.0, blue: 204.0 / 255.0)
-        let ruyiCrimson = Color(red: 148.0 / 255.0, green: 34.0 / 255.0, blue: 22.0 / 255.0)
+        let cordHeight = WeaveWeftLayout.ropeTop + (flat ? 0 : WeaveWeftLayout.sag(width: width)) + 24
+        let warmGold = Color(red: 223.0 / 255.0, green: 184.0 / 255.0, blue: 108.0 / 255.0)
+        let brightSilk = Color(red: 246.0 / 255.0, green: 223.0 / 255.0, blue: 170.0 / 255.0)
+        let antiqueBronze = Color(red: 146.0 / 255.0, green: 108.0 / 255.0, blue: 46.0 / 255.0)
+        let ruyiDarkIron = Color(red: 28.0 / 255.0, green: 25.0 / 255.0, blue: 31.0 / 255.0)
+        let ruyiObsidianBronze = Color(red: 46.0 / 255.0, green: 37.0 / 255.0, blue: 26.0 / 255.0)
 
-        // Single synchronous vector Canvas tightly bounded to the cord's actual height (~48 pt
-        // instead of the full ~360 pt panel), with direct alpha-feathered strokes and zero `.blur`/`.mask`.
+        // Single synchronous vector Canvas tightly bounded to the Ruyi Jingu Bang cord & dual golden end-hoops.
         Canvas { ctx, size in
-            let start = CGPoint(x: 0, y: 0)
-            let end = CGPoint(x: size.width, y: 0)
-            let path = cordPath
+            let hoopInset = max(28, min(56, width * 0.042))
+            let leftHoopX = hoopInset
+            let rightHoopX = max(leftHoopX + 40, width - hoopInset)
+            let path = cordSegmentPath(from: max(6, leftHoopX - 20), to: min(width - 6, rightHoopX + 20))
+            let start = CGPoint(x: max(0, leftHoopX - 20), y: 0)
+            let end = CGPoint(x: min(size.width, rightHoopX + 20), y: 0)
 
             let outerShadow = GraphicsContext.Shading.linearGradient(
                 Gradient(stops: [
                     .init(color: .clear, location: 0),
-                    .init(color: Color.black.opacity(0.11), location: 0.07),
-                    .init(color: Color.black.opacity(0.11), location: 0.93),
-                    .init(color: .clear, location: 1)
-                ]),
-                startPoint: start,
-                endPoint: end
-            )
-            let innerShadow = GraphicsContext.Shading.linearGradient(
-                Gradient(stops: [
-                    .init(color: .clear, location: 0),
-                    .init(color: Color.black.opacity(0.22), location: 0.07),
-                    .init(color: Color.black.opacity(0.22), location: 0.93),
+                    .init(color: Color.black.opacity(0.28), location: 0.05),
+                    .init(color: Color.black.opacity(0.28), location: 0.95),
                     .init(color: .clear, location: 1)
                 ]),
                 startPoint: start,
@@ -359,43 +448,62 @@ private struct GoldenWeftCordView: View {
             )
             let mainCord = GraphicsContext.Shading.linearGradient(
                 Gradient(stops: usesRuyiStaffCord ? [
-                    .init(color: .clear, location: 0),
-                    .init(color: warmGold.opacity(0.95), location: 0.06),
-                    .init(color: ruyiCrimson.opacity(0.94), location: 0.28),
-                    .init(color: warmGold.opacity(0.95), location: 0.50),
-                    .init(color: ruyiCrimson.opacity(0.94), location: 0.72),
-                    .init(color: warmGold.opacity(0.95), location: 0.94),
-                    .init(color: .clear, location: 1)
+                    .init(color: warmGold, location: 0.0),
+                    .init(color: warmGold, location: 0.05),
+                    .init(color: ruyiDarkIron, location: 0.12),
+                    .init(color: ruyiObsidianBronze, location: 0.34),
+                    .init(color: warmGold.opacity(0.92), location: 0.50),
+                    .init(color: ruyiObsidianBronze, location: 0.66),
+                    .init(color: ruyiDarkIron, location: 0.88),
+                    .init(color: warmGold, location: 0.95),
+                    .init(color: warmGold, location: 1.0)
                 ] : [
-                    .init(color: .clear, location: 0),
-                    .init(color: warmGold.opacity(0.92), location: 0.07),
-                    .init(color: warmGold.opacity(0.92), location: 0.93),
-                    .init(color: .clear, location: 1)
+                    .init(color: warmGold, location: 0.0),
+                    .init(color: ruyiObsidianBronze, location: 0.16),
+                    .init(color: warmGold.opacity(0.94), location: 0.50),
+                    .init(color: ruyiObsidianBronze, location: 0.84),
+                    .init(color: warmGold, location: 1.0)
                 ]),
                 startPoint: start,
                 endPoint: end
             )
-            let silk = GraphicsContext.Shading.linearGradient(
+            let dorsalGoldSheen = GraphicsContext.Shading.linearGradient(
                 Gradient(stops: [
-                    .init(color: .clear, location: 0),
-                    .init(color: brightSilk.opacity(0.74), location: 0.07),
-                    .init(color: brightSilk.opacity(0.74), location: 0.93),
-                    .init(color: .clear, location: 1)
+                    .init(color: brightSilk.opacity(0.85), location: 0.0),
+                    .init(color: warmGold.opacity(0.68), location: 0.25),
+                    .init(color: brightSilk.opacity(0.92), location: 0.50),
+                    .init(color: warmGold.opacity(0.68), location: 0.75),
+                    .init(color: brightSilk.opacity(0.85), location: 1.0)
                 ]),
                 startPoint: start,
                 endPoint: end
             )
 
-            ctx.stroke(path.offsetBy(dx: 0, dy: 1.5), with: outerShadow, lineWidth: usesRuyiStaffCord ? 4.2 : 3.6)
-            ctx.stroke(path.offsetBy(dx: 0, dy: 1.2), with: innerShadow, lineWidth: usesRuyiStaffCord ? 2.5 : 2.0)
-            ctx.stroke(path, with: mainCord, lineWidth: usesRuyiStaffCord ? 2.15 : 1.45)
-            ctx.stroke(path.offsetBy(dx: 0, dy: -0.35), with: silk, lineWidth: 0.6)
+            ctx.stroke(path.offsetBy(dx: 0, dy: 1.8), with: outerShadow, style: StrokeStyle(lineWidth: 5.2, lineCap: .round))
+            ctx.stroke(path, with: mainCord, style: StrokeStyle(lineWidth: 3.4, lineCap: .round))
+            ctx.stroke(path.offsetBy(dx: 0, dy: -0.75), with: dorsalGoldSheen, style: StrokeStyle(lineWidth: 0.95, lineCap: .round))
 
-            if usesRuyiStaffCord && width > 240 {
-                let leftX = min(74, width * 0.08)
-                let rightX = width - leftX
-                drawRuyiFerruleCap(in: &ctx, center: CGPoint(x: leftX, y: WeaveWeftLayout.ropeY(x: leftX, width: width, flat: flat)), brightSilk: brightSilk, warmGold: warmGold)
-                drawRuyiFerruleCap(in: &ctx, center: CGPoint(x: rightX, y: WeaveWeftLayout.ropeY(x: rightX, width: width, flat: flat)), brightSilk: brightSilk, warmGold: warmGold)
+            if width > 200 {
+                drawRuyiGoldenEndHoop(
+                    in: &ctx,
+                    center: CGPoint(x: leftHoopX, y: WeaveWeftLayout.ropeY(x: leftHoopX, width: width, flat: flat)),
+                    tangentRadians: cordTangentRadians(at: leftHoopX),
+                    isLeftEnd: true,
+                    brightSilk: brightSilk,
+                    warmGold: warmGold,
+                    antiqueBronze: antiqueBronze,
+                    darkIron: ruyiDarkIron
+                )
+                drawRuyiGoldenEndHoop(
+                    in: &ctx,
+                    center: CGPoint(x: rightHoopX, y: WeaveWeftLayout.ropeY(x: rightHoopX, width: width, flat: flat)),
+                    tangentRadians: cordTangentRadians(at: rightHoopX),
+                    isLeftEnd: false,
+                    brightSilk: brightSilk,
+                    warmGold: warmGold,
+                    antiqueBronze: antiqueBronze,
+                    darkIron: ruyiDarkIron
+                )
             }
         }
         .frame(width: width, height: cordHeight)
@@ -403,32 +511,99 @@ private struct GoldenWeftCordView: View {
         .allowsHitTesting(false)
     }
 
-    private func drawRuyiFerruleCap(
+    /// Sculpted Ruyi Jingu Bang Golden End-Hoop (`如意金箍棒双端金箍云纹箍头`):
+    /// Outer flared golden drum pommel -> raised double relief collar -> engraved Ruyi cloud-scroll band -> inner clamping gold ring.
+    private func drawRuyiGoldenEndHoop(
         in ctx: inout GraphicsContext,
         center: CGPoint,
+        tangentRadians: CGFloat,
+        isLeftEnd: Bool,
         brightSilk: Color,
-        warmGold: Color
+        warmGold: Color,
+        antiqueBronze: Color,
+        darkIron: Color
     ) {
-        let capShading = GraphicsContext.Shading.linearGradient(
-            Gradient(colors: [brightSilk, warmGold]),
-            startPoint: CGPoint(x: center.x, y: center.y - 3.5),
-            endPoint: CGPoint(x: center.x, y: center.y + 3.5)
-        )
-        let leftRing = Path(roundedRect: CGRect(x: center.x - 9.5, y: center.y - 3.25, width: 4.0, height: 6.5), cornerRadius: 2.0)
-        let midBarrel = Path(roundedRect: CGRect(x: center.x - 4.5, y: center.y - 2.6, width: 9.0, height: 5.2), cornerRadius: 2.4)
-        let rightRing = Path(roundedRect: CGRect(x: center.x + 5.5, y: center.y - 3.25, width: 4.0, height: 6.5), cornerRadius: 2.0)
-        for seg in [leftRing, midBarrel, rightRing] {
-            ctx.fill(seg.offsetBy(dx: 0, dy: 0.9), with: .color(.black.opacity(0.28)))
-            ctx.fill(seg, with: capShading)
+        ctx.drawLayer { layer in
+            layer.translateBy(x: center.x, y: center.y)
+            layer.rotate(by: .radians(Double(tangentRadians)))
+            if !isLeftEnd {
+                layer.scaleBy(x: -1.0, y: 1.0)
+            }
+            // Local coordinates after mirror: `-X` points outward toward the screen edge, `+X` points inward along the staff shaft.
+            let goldCylinder = GraphicsContext.Shading.linearGradient(
+                Gradient(stops: [
+                    .init(color: brightSilk, location: 0.0),
+                    .init(color: warmGold, location: 0.42),
+                    .init(color: antiqueBronze, location: 0.86),
+                    .init(color: warmGold.opacity(0.85), location: 1.0)
+                ]),
+                startPoint: CGPoint(x: 0, y: -5.4),
+                endPoint: CGPoint(x: 0, y: 5.4)
+            )
+            let bronzeBarrel = GraphicsContext.Shading.linearGradient(
+                Gradient(stops: [
+                    .init(color: warmGold.opacity(0.95), location: 0.0),
+                    .init(color: Color(red: 58.0 / 255.0, green: 44.0 / 255.0, blue: 24.0 / 255.0), location: 0.30),
+                    .init(color: darkIron, location: 0.72),
+                    .init(color: antiqueBronze, location: 1.0)
+                ]),
+                startPoint: CGPoint(x: 0, y: -4.4),
+                endPoint: CGPoint(x: 0, y: 4.4)
+            )
+
+            // Soft drop shadow beneath the entire golden hoop head
+            let shadowHull = Path(roundedRect: CGRect(x: -22.5, y: -4.2, width: 43.0, height: 10.6), cornerRadius: 4.5)
+            layer.fill(shadowHull, with: .color(.black.opacity(0.36)))
+
+            // 1. Outermost flared Ruyi golden drum pommel (`外端如意金顶鼓首`)
+            let pommelTip = Path(roundedRect: CGRect(x: -22.5, y: -4.1, width: 4.6, height: 8.2), cornerRadius: 2.3)
+            let outerFlange = Path(roundedRect: CGRect(x: -18.6, y: -5.2, width: 4.2, height: 10.4), cornerRadius: 2.0)
+            layer.fill(pommelTip, with: goldCylinder)
+            layer.fill(outerFlange, with: goldCylinder)
+
+            // 2. Central engraved bronze-gold Ruyi cloud-scroll sleeve (`鎏金如意云纹箍身`)
+            let sleeveRect = CGRect(x: -14.8, y: -4.3, width: 24.6, height: 8.6)
+            let sleevePath = Path(roundedRect: sleeveRect, cornerRadius: 2.0)
+            layer.fill(sleevePath, with: bronzeBarrel)
+            layer.stroke(sleevePath, with: .color(warmGold.opacity(0.78)), lineWidth: 0.75)
+
+            // Engraved Ruyi double cloud-scroll motif (`如意双卷金纹`) inside the hoop sleeve
+            var cloudScroll = Path()
+            cloudScroll.move(to: CGPoint(x: -11.2, y: 1.4))
+            cloudScroll.addCurve(
+                to: CGPoint(x: -2.6, y: -1.3),
+                control1: CGPoint(x: -9.0, y: -3.1),
+                control2: CGPoint(x: -5.2, y: 2.8)
+            )
+            cloudScroll.addCurve(
+                to: CGPoint(x: 6.2, y: 1.2),
+                control1: CGPoint(x: 0.2, y: -3.0),
+                control2: CGPoint(x: 3.6, y: 2.9)
+            )
+            layer.stroke(
+                cloudScroll,
+                with: .color(brightSilk.opacity(0.88)),
+                style: StrokeStyle(lineWidth: 1.05, lineCap: .round)
+            )
+
+            // 3. Raised mid & inner stepped golden箍 rings clamping the dark-iron shaft (`束棒双金箍环`)
+            let midCollar = Path(roundedRect: CGRect(x: -3.6, y: -4.9, width: 3.0, height: 9.8), cornerRadius: 1.4)
+            let innerFlange = Path(roundedRect: CGRect(x: 9.4, y: -5.0, width: 3.8, height: 10.0), cornerRadius: 1.8)
+            let innerTaper = Path(roundedRect: CGRect(x: 13.0, y: -3.6, width: 4.4, height: 7.2), cornerRadius: 1.7)
+            for ring in [midCollar, innerFlange, innerTaper] {
+                layer.fill(ring, with: goldCylinder)
+                layer.stroke(ring, with: .color(Color.white.opacity(0.26)), lineWidth: 0.45)
+            }
         }
     }
 }
 
-/// Traditional Chinese braided Weave Knot (`同心织结`) separating pinned (left) from loose scrolling items (right) (`CLP-14`).
+/// Obsidian-Gold braided Ruyi Weave Knot (`玄金如意结`) separating pinned (left) from loose scrolling items (right) (`CLP-14`).
 private struct WeaveKnotView: View {
     var body: some View {
-        let warmGold = Color(red: 223.0 / 255.0, green: 190.0 / 255.0, blue: 122.0 / 255.0)
-        let deepJade = Color(red: 23.0 / 255.0, green: 92.0 / 255.0, blue: 74.0 / 255.0)
+        let champagne = ObsidianGoldPalette.champagne
+        let burnished = ObsidianGoldPalette.burnished
+        let obsidian = ObsidianGoldPalette.tile
 
         ZStack {
             Path { p in
@@ -437,76 +612,92 @@ private struct WeaveKnotView: View {
                 p.move(to: CGPoint(x: 6.0, y: 4.0))
                 p.addQuadCurve(to: CGPoint(x: 8.6, y: 12.5), control: CGPoint(x: 6.2, y: 8.0))
             }
-            .stroke(warmGold.opacity(0.88), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+            .stroke(burnished.opacity(0.92), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
             .frame(width: 10, height: 15)
             .offset(y: 6.5)
 
             RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [warmGold, deepJade],
+                        colors: [obsidian, Color(red: 36.0 / 255.0, green: 30.0 / 255.0, blue: 20.0 / 255.0)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
-                .frame(width: 9, height: 7)
+                .frame(width: 10, height: 7.5)
                 .overlay(
                     RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.55), lineWidth: 0.6)
+                        .strokeBorder(
+                            LinearGradient(colors: [champagne, burnished], startPoint: .top, endPoint: .bottom),
+                            lineWidth: 0.95
+                        )
                 )
-                .shadow(color: .black.opacity(0.32), radius: 2, y: 1)
+                .shadow(color: .black.opacity(0.42), radius: 2.5, y: 1)
         }
         .allowsHitTesting(false)
     }
 }
 
-/// Sculpted Eastern Jade Clasp (`素青玉扣` for loose items; `鎏金墨玉扣` for pinned items).
+/// Sculpted Obsidian-Gold Ruyi Staff Clasp (`玄铁鎏金箍扣` for loose items; `如意紧箍金扣` for pinned items).
 private struct JadeClaspView: View {
     let pinned: Bool
 
     var body: some View {
-        let warmGold = Color(red: 223.0 / 255.0, green: 190.0 / 255.0, blue: 122.0 / 255.0)
-        let celadonFill = LinearGradient(
+        let champagne = ObsidianGoldPalette.champagne
+        let burnished = ObsidianGoldPalette.burnished
+        let antiqueBronze = ObsidianGoldPalette.antiqueBronze
+
+        let looseObsidianIronFill = LinearGradient(
             colors: [
-                Color(red: 0.80, green: 0.96, blue: 0.90),
-                Color(red: 0.45, green: 0.80, blue: 0.68),
-                Color(red: 0.25, green: 0.60, blue: 0.48)
+                Color(red: 36.0 / 255.0, green: 34.0 / 255.0, blue: 40.0 / 255.0),
+                Color(red: 18.0 / 255.0, green: 18.0 / 255.0, blue: 22.0 / 255.0),
+                Color(red: 30.0 / 255.0, green: 27.0 / 255.0, blue: 24.0 / 255.0)
             ],
             startPoint: .leading,
             endPoint: .trailing
         )
-        let obsidianGoldFill = LinearGradient(
+        let pinnedBurnishedGoldFill = LinearGradient(
             colors: [
-                Color(red: 0.14, green: 0.22, blue: 0.20),
-                Color(red: 0.08, green: 0.15, blue: 0.13),
-                Color(red: 0.18, green: 0.26, blue: 0.24)
+                champagne,
+                burnished,
+                antiqueBronze
             ],
-            startPoint: .leading,
-            endPoint: .trailing
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
         )
 
-        RoundedRectangle(cornerRadius: 3.8, style: .continuous)
-            .fill(pinned ? obsidianGoldFill : celadonFill)
-            .frame(width: 10, height: 26)
-            .overlay(
-                RoundedRectangle(cornerRadius: 3.8, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [pinned ? warmGold.opacity(0.92) : Color.white.opacity(0.85), Color.black.opacity(0.22)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.8
-                    )
-            )
-            .overlay(alignment: .top) {
-                Capsule()
-                    .fill(pinned ? warmGold.opacity(0.85) : Color.black.opacity(0.32))
-                    .frame(width: 5.5, height: 1.5)
-                    .padding(.top, 8.5)
+        ZStack(alignment: .top) {
+            RoundedRectangle(cornerRadius: 4.0, style: .continuous)
+                .fill(pinned ? pinnedBurnishedGoldFill : looseObsidianIronFill)
+                .frame(width: 11, height: 26)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4.0, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    pinned ? Color.white.opacity(0.75) : champagne.opacity(0.72),
+                                    pinned ? antiqueBronze : burnished.opacity(0.34)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.9
+                        )
+                )
+
+            // Upper & mid Ruyi hoop bands (`金箍双环卡扣`)
+            VStack(spacing: 3.5) {
+                Capsule(style: .circular)
+                    .fill(pinned ? ObsidianGoldPalette.shell.opacity(0.72) : champagne.opacity(0.88))
+                    .frame(width: 7.5, height: 1.8)
+                Capsule(style: .circular)
+                    .fill(pinned ? ObsidianGoldPalette.shell.opacity(0.50) : burnished.opacity(0.65))
+                    .frame(width: 6.0, height: 1.4)
             }
-            .shadow(color: .black.opacity(0.28), radius: 2.2, y: 1.5)
-            .allowsHitTesting(false)
+            .padding(.top, 6.5)
+        }
+        .shadow(color: .black.opacity(0.40), radius: 2.6, y: 1.6)
+        .allowsHitTesting(false)
     }
 }
 
@@ -551,8 +742,8 @@ private struct WeftHangingCardView: View {
         let inset = WeaveWeftLayout.cardFrameInset
         let corner = WeaveWeftLayout.cardCornerRadius
         let innerCorner = max(6, corner - inset)
-        let warmGold = Color(red: 223.0 / 255.0, green: 190.0 / 255.0, blue: 122.0 / 255.0)
-        let emeraldSpec = JadeMaterial.imperialEmerald.spec
+        let warmGold = ObsidianGoldPalette.burnished
+        let champagne = ObsidianGoldPalette.champagne
         let resolvedThumb = isMasked ? nil : host.thumbnailProvider?(asset.id)
         let resolvedBundleThumbs: [String: NSImage] = {
             guard !isMasked, asset.isMultiFileBundle, let provider = host.filePathThumbnailProvider else {
@@ -588,40 +779,60 @@ private struct WeftHangingCardView: View {
                         reduceTransparency: host.reduceTransparency
                     )
                 } else {
-                    // Classic uniform recessed Jade card (`经典素笺`)
+                    // Obsidian-Gold Classic Plaque (`玄金经典笺`)
+                    let innerShape = RoundedRectangle(cornerRadius: innerCorner, style: .continuous)
+                    let outerShape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+
                     cardContent
                         .frame(width: contentSize.width, height: contentSize.height)
-                        .clipShape(RoundedRectangle(cornerRadius: innerCorner, style: .continuous))
+                        .background(ObsidianGoldPalette.shell)
+                        .clipShape(innerShape)
                         .overlay {
-                            if !host.reduceTransparency {
-                                RoundedRectangle(cornerRadius: innerCorner, style: .continuous)
-                                    .strokeBorder(JadePalette.deep.opacity(0.14), lineWidth: 1.0)
-                                    .shadow(color: JadePalette.deep.opacity(0.22), radius: 2.0, x: 0, y: 1.4)
-                                    .clipShape(RoundedRectangle(cornerRadius: innerCorner, style: .continuous))
-                                    .allowsHitTesting(false)
-                            }
+                            innerShape
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: [Color.black.opacity(0.55), warmGold.opacity(0.18)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: 0.85
+                                )
+                                .allowsHitTesting(false)
                         }
-                        .jadeSurface(.inset, radius: innerCorner)
                         .padding(inset)
-                        .jadeSurface(.card, radius: corner, selected: true, hovered: hovering)
+                        .background(
+                            outerShape.fill(
+                                LinearGradient(
+                                    colors: hovering
+                                        ? [ObsidianGoldPalette.tileHover, ObsidianGoldPalette.tile]
+                                        : [ObsidianGoldPalette.tile, Color(red: 14.0 / 255.0, green: 14.0 / 255.0, blue: 18.0 / 255.0)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                        )
                         .overlay {
-                            if isSelected {
-                                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                                    .strokeBorder(
-                                        LinearGradient(
-                                            colors: [
-                                                emeraldSpec.crown,
-                                                emeraldSpec.body,
-                                                emeraldSpec.caustic
-                                            ],
+                            outerShape
+                                .strokeBorder(
+                                    isSelected
+                                        ? LinearGradient(
+                                            colors: [champagne, warmGold, ObsidianGoldPalette.antiqueBronze],
                                             startPoint: .topLeading,
                                             endPoint: .bottomTrailing
+                                        )
+                                        : LinearGradient(
+                                            colors: [
+                                                champagne.opacity(hovering ? 0.52 : 0.28),
+                                                warmGold.opacity(hovering ? 0.30 : 0.14)
+                                            ],
+                                            startPoint: .top,
+                                            endPoint: .bottom
                                         ),
-                                        lineWidth: 2.4
-                                    )
-                                    .allowsHitTesting(false)
-                            }
+                                    lineWidth: isSelected ? 2.2 : 0.95
+                                )
+                                .allowsHitTesting(false)
                         }
+                        .shadow(color: Color.black.opacity(0.46), radius: 9.5, x: 0, y: 4.5)
                 }
             }
                 .saturation(isHeld ? 0.1 : 1.0)
@@ -682,11 +893,11 @@ private struct WeftHangingCardView: View {
                                 name: asset.isPinned ? .pinFilled : .xmark,
                                 size: 11,
                                 style: .engraved,
-                                monochromeColor: JadePalette.ink
+                                monochromeColor: asset.isPinned ? champagne : ObsidianGoldPalette.primaryText
                             )
-                            .frame(width: 20, height: 20)
-                            .background(JadePalette.milky.opacity(0.95), in: Circle())
-                            .overlay(Circle().strokeBorder(emeraldSpec.body.opacity(0.45), lineWidth: 0.7))
+                            .frame(width: 21, height: 21)
+                            .background(ObsidianGoldPalette.badgeObsidian.opacity(0.95), in: Circle())
+                            .overlay(Circle().strokeBorder(warmGold.opacity(0.55), lineWidth: 0.8))
                         }
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
@@ -701,19 +912,27 @@ private struct WeftHangingCardView: View {
                 .overlay(alignment: .topTrailing) {
                     if isSelected {
                         ZStack {
-                            JadeStoneSurface(shape: Circle(), material: .imperialEmerald, elevation: 0.7)
-                            JadeIcon(name: .check, size: 11, style: .engraved, monochromeColor: .white, strokeScale: 1.2)
+                            Circle()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [champagne, warmGold],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                            JadeIcon(name: .check, size: 11, style: .engraved, monochromeColor: ObsidianGoldPalette.shell, strokeScale: 1.25)
                         }
-                        .frame(width: 19, height: 19)
+                        .frame(width: 20, height: 20)
+                        .shadow(color: .black.opacity(0.32), radius: 2, y: 1)
                         .padding(6)
                     } else if let ordinal = host.queueOrdinalByID[asset.id] {
                         Text(ClipboardPasteQueue.circledBadge(for: ordinal))
                             .font(.system(size: 12.5, weight: .bold))
-                            .foregroundStyle(Color(red: 0.14, green: 0.11, blue: 0.04))
+                            .foregroundStyle(ObsidianGoldPalette.shell)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
-                            .background(warmGold.opacity(0.95), in: Capsule())
-                            .shadow(color: .black.opacity(0.24), radius: 2, y: 1)
+                            .background(champagne.opacity(0.95), in: Capsule())
+                            .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
                             .padding(6)
                     } else if let shortcutNumber, host.isSearchActive {
                         JadeKeycapBadge("⌘\(shortcutNumber)")
@@ -741,18 +960,18 @@ private struct WeftHangingCardView: View {
                                 name: .check,
                                 size: 11,
                                 style: .engraved,
-                                monochromeColor: JadePalette.ink
+                                monochromeColor: champagne
                             )
                             Text(host.text(key))
                         }
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(JadePalette.ink)
+                        .foregroundStyle(champagne)
                         .fixedSize()
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(JadePalette.milky.opacity(0.94), in: Capsule())
-                        .overlay(Capsule().strokeBorder(JadePalette.jade.opacity(0.5), lineWidth: 0.8))
-                        .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
+                        .background(ObsidianGoldPalette.badgeObsidian.opacity(0.96), in: Capsule())
+                        .overlay(Capsule().strokeBorder(warmGold.opacity(0.65), lineWidth: 0.85))
+                        .shadow(color: .black.opacity(0.36), radius: 6, y: 2)
                         .offset(y: 16)
                         .transition(.opacity.combined(with: .offset(y: -4)))
                     }
@@ -809,15 +1028,18 @@ private struct WeftHangingCardView: View {
         if isMasked {
             ZStack {
                 LinearGradient(
-                    colors: [JadePalette.pearl, JadePalette.celadonMist],
+                    colors: [
+                        Color(red: 20.0 / 255.0, green: 19.0 / 255.0, blue: 24.0 / 255.0),
+                        Color(red: 12.0 / 255.0, green: 12.0 / 255.0, blue: 15.0 / 255.0)
+                    ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
                 VStack(spacing: 5) {
-                    JadeIcon(name: .mistVeil, size: 24, style: .relief)
+                    JadeIcon(name: .mistVeil, size: 23, style: .engraved, monochromeColor: ObsidianGoldPalette.champagne)
                     Text(MistShieldMask.fixedPlaceholder)
                         .font(JadeTypography.micro)
-                        .foregroundStyle(JadePalette.muted)
+                        .foregroundStyle(ObsidianGoldPalette.secondaryText)
                         .lineLimit(1)
                 }
                 .padding(8)
@@ -829,19 +1051,24 @@ private struct WeftHangingCardView: View {
                     classicThumbnailContent(isTransportStream: true)
                 case .source(let excerpt):
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(asset.preferredDisplayTitle)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                        HStack(spacing: 5) {
+                            JadeIcon(name: .code, size: 11, style: .engraved, monochromeColor: ObsidianGoldPalette.champagne)
+                            Text(asset.preferredDisplayTitle)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(ObsidianGoldPalette.champagne)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
                         if let excerpt, !excerpt.isEmpty {
                             Text(excerpt)
                                 .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(ObsidianGoldPalette.primaryText.opacity(0.88))
                                 .lineLimit(4)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(9)
-                    .foregroundStyle(JadePalette.ink)
+                    .background(ObsidianGoldPalette.shell)
                 }
             }
         } else if (asset.kind == .image || asset.kind == .file),
@@ -854,6 +1081,22 @@ private struct WeftHangingCardView: View {
         } else {
             noteSlipContent
         }
+    }
+
+    private func classicObsidianTitleBadge(_ text: String, maxWidth: CGFloat? = nil) -> some View {
+        Text(text)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(ObsidianGoldPalette.primaryText)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .frame(maxWidth: maxWidth)
+            .background(ObsidianGoldPalette.badgeObsidian.opacity(0.92), in: Capsule(style: .continuous))
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(ObsidianGoldPalette.burnished.opacity(0.40), lineWidth: 0.7)
+            )
     }
 
     @ViewBuilder
@@ -878,12 +1121,11 @@ private struct WeftHangingCardView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if asset.kind == .file {
-                    JadeAssetTitlePlaque(
-                        title: asset.preferredDisplayTitle,
-                        size: .compact,
+                    classicObsidianTitleBadge(
+                        asset.preferredDisplayTitle,
                         maxWidth: max(20, contentSize.width - 14)
                     )
-                    .padding(.bottom, 4)
+                    .padding(.bottom, 5)
                 }
             }
         } else {
@@ -906,16 +1148,27 @@ private struct WeftHangingCardView: View {
                     .fill(rgba.swiftUIColor)
                     .frame(height: 10)
                     .frame(maxWidth: .infinity)
+            } else {
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: [ObsidianGoldPalette.champagne.opacity(0.65), ObsidianGoldPalette.burnished.opacity(0.18)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(height: 1.5)
+                    .frame(maxWidth: .infinity)
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 3.5) {
                 Text(titleLine)
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(JadePalette.ink)
+                    .foregroundStyle(ObsidianGoldPalette.primaryText)
                     .lineLimit(bodyText.isEmpty ? 4 : 2)
                 if !bodyText.isEmpty {
                     Text(bodyText)
                         .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(JadePalette.secondaryInk)
+                        .foregroundStyle(ObsidianGoldPalette.secondaryText)
                         .lineLimit(4)
                 }
                 Spacer(minLength: 0)
@@ -924,7 +1177,16 @@ private struct WeftHangingCardView: View {
             .padding(.vertical, 7)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(JadePalette.milky.opacity(0.45))
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 21.0 / 255.0, green: 20.0 / 255.0, blue: 26.0 / 255.0),
+                    ObsidianGoldPalette.shell
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
     }
 
     private var linkSlipContent: some View {
@@ -935,20 +1197,31 @@ private struct WeftHangingCardView: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                JadeGlyph(.link, size: 22)
-                JadeAssetTitlePlaque(title: domain, size: .compact)
+                JadeIcon(name: .link, size: 15, style: .engraved, monochromeColor: ObsidianGoldPalette.champagne)
+                    .frame(width: 24, height: 24)
+                    .background(ObsidianGoldPalette.goldWashActive, in: Circle())
+                classicObsidianTitleBadge(domain)
             }
             if !path.isEmpty && path != "/" {
                 Text(path)
                     .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(JadePalette.secondaryInk)
+                    .foregroundStyle(ObsidianGoldPalette.secondaryText)
                     .lineLimit(3)
             }
             Spacer(minLength: 0)
         }
         .padding(9)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(JadePalette.milky.opacity(0.42))
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 21.0 / 255.0, green: 20.0 / 255.0, blue: 26.0 / 255.0),
+                    ObsidianGoldPalette.shell
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
     }
 
     private var filePlaqueContent: some View {
@@ -957,16 +1230,26 @@ private struct WeftHangingCardView: View {
             return asset.defaultDisplayTitle
         }()
         let fileIcon = JadeFileIconCache.shared.icon(forFilePath: path)
-        return VStack(spacing: 6) {
+        return VStack(spacing: 7) {
             Image(nsImage: fileIcon)
                 .resizable()
                 .scaledToFit()
                 .frame(width: 34, height: 34)
-            JadeAssetTitlePlaque(title: asset.preferredDisplayTitle, size: .compact)
+                .shadow(color: .black.opacity(0.35), radius: 3, y: 1.5)
+            classicObsidianTitleBadge(asset.preferredDisplayTitle)
         }
         .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(JadePalette.milky.opacity(0.45))
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 21.0 / 255.0, green: 20.0 / 255.0, blue: 26.0 / 255.0),
+                    ObsidianGoldPalette.shell
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
     }
 
     private func arrive() {

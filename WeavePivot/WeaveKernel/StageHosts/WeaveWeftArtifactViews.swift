@@ -82,25 +82,26 @@ struct WeftArtifactBodyView: View {
         let mountW = frameSize.width
         let mountH = frameSize.height
         let dowelOverhang: CGFloat = 6.0
-        let silkColors: [Color] = isDark
-            ? [Color(red: 0.13, green: 0.21, blue: 0.18), Color(red: 0.085, green: 0.145, blue: 0.128)]
-            : [Color(red: 0.975, green: 0.962, blue: 0.928), Color(red: 0.925, green: 0.908, blue: 0.865)]
+        let silkColors: [Color] = [
+            Color(red: 28.0 / 255.0, green: 25.0 / 255.0, blue: 22.0 / 255.0),
+            Color(red: 17.0 / 255.0, green: 16.0 / 255.0, blue: 19.0 / 255.0)
+        ]
 
         return ZStack {
-            // Silk mounting backing (`宋画绫裱`)
+            // Obsidian-gold silk mounting backing (`乌金绫裱`)
             RoundedRectangle(cornerRadius: 3, style: .continuous)
                 .fill(LinearGradient(colors: silkColors, startPoint: .top, endPoint: .bottom))
                 .overlay {
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
                         .strokeBorder(
                             isSelected
-                                ? LinearGradient(colors: [activeSpec.crown, activeSpec.body], startPoint: .top, endPoint: .bottom)
+                                ? LinearGradient(colors: [brightGold, warmGold], startPoint: .top, endPoint: .bottom)
                                 : LinearGradient(
-                                    colors: [isDark ? brightGold.opacity(0.35) : Color.white.opacity(0.85), warmGold.opacity(0.32)],
+                                    colors: [brightGold.opacity(0.42), warmGold.opacity(0.28)],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 ),
-                            lineWidth: isSelected ? 2.2 : 0.8
+                            lineWidth: isSelected ? 2.2 : 0.85
                         )
                 }
                 .overlay {
@@ -115,8 +116,8 @@ struct WeftArtifactBodyView: View {
                                 .scaledToFill()
                         } else {
                             ZStack {
-                                Color(red: isDark ? 0.09 : 0.90, green: isDark ? 0.15 : 0.95, blue: isDark ? 0.14 : 0.92)
-                                JadeIcon(name: .image, size: 28, style: .relief)
+                                Color(red: 14.0 / 255.0, green: 14.0 / 255.0, blue: 18.0 / 255.0)
+                                JadeIcon(name: .image, size: 28, style: .engraved, monochromeColor: brightGold)
                             }
                         }
                     }
@@ -124,7 +125,7 @@ struct WeftArtifactBodyView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 2, style: .continuous)
-                            .strokeBorder(warmGold.opacity(isDark ? 0.62 : 0.52), lineWidth: 0.75)
+                            .strokeBorder(warmGold.opacity(0.62), lineWidth: 0.75)
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
@@ -137,7 +138,7 @@ struct WeftArtifactBodyView: View {
                 }
                 .frame(width: mountW, height: mountH)
 
-            // Sleek turned rosewood/ink-jade rollers (`细紫檀/墨玉轴杆 + 阶梯鎏金轴首`)
+            // Sleek turned ebony-obsidian rollers (`乌木玄金轴杆 + 阶梯鎏金轴首`)
             VStack(spacing: 0) {
                 scrollDowel(width: mountW + dowelOverhang * 2)
                 Spacer(minLength: 0)
@@ -149,9 +150,11 @@ struct WeftArtifactBodyView: View {
     }
 
     func scrollDowel(width: CGFloat) -> some View {
-        let rodColors: [Color] = isDark
-            ? [Color(red: 0.28, green: 0.36, blue: 0.33), Color(red: 0.13, green: 0.20, blue: 0.18), Color(red: 0.06, green: 0.10, blue: 0.09)]
-            : [Color(red: 0.42, green: 0.33, blue: 0.27), Color(red: 0.26, green: 0.19, blue: 0.15), Color(red: 0.14, green: 0.10, blue: 0.08)]
+        let rodColors: [Color] = [
+            Color(red: 52.0 / 255.0, green: 44.0 / 255.0, blue: 34.0 / 255.0),
+            Color(red: 26.0 / 255.0, green: 23.0 / 255.0, blue: 22.0 / 255.0),
+            Color(red: 12.0 / 255.0, green: 11.0 / 255.0, blue: 14.0 / 255.0)
+        ]
 
         return HStack(spacing: 0) {
             Capsule()
@@ -171,22 +174,23 @@ struct WeftArtifactBodyView: View {
                 .frame(width: 5.5, height: 5.8)
         }
         .frame(width: width, height: 5.8)
-        .shadow(color: .black.opacity(0.28), radius: 1.5, y: 0.8)
+        .shadow(color: .black.opacity(0.38), radius: 1.5, y: 0.8)
         .allowsHitTesting(false)
     }
 
-    // MARK: 2. 宋版宣纸花笺 / 磁青笺（文本 / 富文本）
+    // MARK: 2. 乌金泥金笺（文本 / 富文本）
 
     func xuanPaperNoteCard(isRichText: Bool, activeSpec: JadeMaterial.OpticalSpec) -> some View {
         let fold: CGFloat = 14
         let shape = WeftFoldedXuanShape(foldSize: fold, cornerRadius: 8)
-        let paperColors: [Color] = isDark
-            ? [Color(red: 0.088, green: 0.155, blue: 0.158), Color(red: 0.056, green: 0.105, blue: 0.112)]
-            : [Color(red: 0.996, green: 0.986, blue: 0.958), Color(red: 0.962, green: 0.944, blue: 0.902)]
-        let frameCol = isDark ? warmGold.opacity(0.45) : Color(red: 0.24, green: 0.44, blue: 0.38).opacity(0.32)
-        let ruleCol = isDark ? warmGold.opacity(0.16) : Color(red: 0.24, green: 0.44, blue: 0.38).opacity(0.12)
-        let inkTitle = isDark ? Color(red: 0.95, green: 0.96, blue: 0.92) : Color(red: 0.12, green: 0.22, blue: 0.19)
-        let inkBody = isDark ? Color(red: 0.72, green: 0.82, blue: 0.78) : Color(red: 0.30, green: 0.42, blue: 0.38)
+        let paperColors: [Color] = [
+            Color(red: 24.0 / 255.0, green: 22.0 / 255.0, blue: 27.0 / 255.0),
+            Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 19.0 / 255.0)
+        ]
+        let frameCol = warmGold.opacity(0.46)
+        let ruleCol = warmGold.opacity(0.16)
+        let inkTitle = ObsidianGoldPalette.primaryText
+        let inkBody = ObsidianGoldPalette.secondaryText
 
         let raw = asset.readableText ?? asset.defaultDisplayTitle
         let lines = raw.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines)
@@ -237,7 +241,7 @@ struct WeftArtifactBodyView: View {
                                             p.addLine(to: CGPoint(x: 0, y: 0.5))
                                             p.closeSubpath()
                                         }
-                                        .fill(isDark ? warmGold.opacity(0.72) : Color(red: 0.18, green: 0.44, blue: 0.36).opacity(0.70))
+                                        .fill(warmGold.opacity(0.75))
                                         .frame(width: 13, height: 4.5)
                                         Rectangle().fill(frameCol.opacity(0.7)).frame(width: 12, height: 0.6)
                                         Spacer()
@@ -271,9 +275,9 @@ struct WeftArtifactBodyView: View {
                 .overlay {
                     shape.strokeBorder(
                         isSelected
-                            ? LinearGradient(colors: [activeSpec.crown, activeSpec.body], startPoint: .top, endPoint: .bottom)
+                            ? LinearGradient(colors: [brightGold, warmGold], startPoint: .top, endPoint: .bottom)
                             : LinearGradient(
-                                colors: [isDark ? brightGold.opacity(0.36) : Color.white.opacity(0.90), frameCol],
+                                colors: [brightGold.opacity(0.38), frameCol],
                                 startPoint: .top,
                                 endPoint: .bottom
                             ),
@@ -281,7 +285,7 @@ struct WeftArtifactBodyView: View {
                     )
                 }
 
-            // Softly curved Xuan paper dog-ear curl with realistic cast shadow
+            // Softly curved obsidian-gold paper dog-ear curl with realistic cast shadow
             Path { p in
                 p.move(to: CGPoint(x: 0, y: fold))
                 p.addQuadCurve(to: CGPoint(x: 2.5, y: 2.5), control: CGPoint(x: 1.2, y: fold * 0.42))
@@ -290,37 +294,59 @@ struct WeftArtifactBodyView: View {
             }
             .fill(
                 LinearGradient(
-                    colors: isDark
-                        ? [Color(red: 0.20, green: 0.30, blue: 0.28), Color(red: 0.10, green: 0.17, blue: 0.17)]
-                        : [Color(red: 0.88, green: 0.85, blue: 0.77), Color(red: 0.98, green: 0.96, blue: 0.91)],
+                    colors: [
+                        Color(red: 62.0 / 255.0, green: 52.0 / 255.0, blue: 36.0 / 255.0),
+                        Color(red: 30.0 / 255.0, green: 26.0 / 255.0, blue: 22.0 / 255.0)
+                    ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
             )
             .frame(width: fold, height: fold)
-            .shadow(color: .black.opacity(isDark ? 0.42 : 0.16), radius: 2.5, x: -1.2, y: -1.2)
+            .shadow(color: .black.opacity(0.45), radius: 2.5, x: -1.2, y: -1.2)
             .allowsHitTesting(false)
         }
         .frame(width: frameSize.width, height: frameSize.height)
     }
 
-    // MARK: 3. 立体青竹简牍（代码 / JSON / 技术片段）
+    // MARK: 3. 玄木金简（代码 / JSON / 技术片段）
 
     func bambooCodeSlipCard(languageTag: String, activeSpec: JadeMaterial.OpticalSpec, excerpt: String?) -> some View {
         let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-        let foreground = isDark ? Color(red: 0.86, green: 0.96, blue: 0.92) : Color(red: 0.10, green: 0.24, blue: 0.20)
-        let cordGold = WeftBambooBacking.cordColor(isDark: isDark)
+        let foreground = ObsidianGoldPalette.primaryText
         let well = RoundedRectangle(cornerRadius: 5.5, style: .continuous)
 
         return ZStack {
-            WeftBambooBacking(reduceTransparency: reduceTransparency, showsCords: !isMasked)
+            // Vertical obsidian-ebony slats bound by dual gold cords (`玄木金编简牍`)
+            HStack(spacing: 1.2) {
+                ForEach(0..<5, id: \.self) { idx in
+                    LinearGradient(
+                        colors: idx.isMultiple(of: 2)
+                            ? [Color(red: 28.0 / 255.0, green: 25.0 / 255.0, blue: 22.0 / 255.0), Color(red: 18.0 / 255.0, green: 17.0 / 255.0, blue: 21.0 / 255.0)]
+                            : [Color(red: 24.0 / 255.0, green: 22.0 / 255.0, blue: 20.0 / 255.0), Color(red: 15.0 / 255.0, green: 15.0 / 255.0, blue: 18.0 / 255.0)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            }
+            .background(ObsidianGoldPalette.shell)
+            .overlay {
+                if !isMasked {
+                    VStack {
+                        Rectangle().fill(warmGold.opacity(0.45)).frame(height: 1.2).padding(.top, 11)
+                        Spacer()
+                        Rectangle().fill(warmGold.opacity(0.45)).frame(height: 1.2).padding(.bottom, 10)
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
 
             if isMasked {
                 cloudSilkMistInterior
             } else {
                 HStack(alignment: .top, spacing: 6) {
                     Capsule()
-                        .fill(activeSpec.body.opacity(isDark ? 0.88 : 0.78))
+                        .fill(warmGold.opacity(0.88))
                         .frame(width: 2.2)
                         .padding(.vertical, 2)
 
@@ -328,6 +354,7 @@ struct WeftArtifactBodyView: View {
                         if asset.kind == .file {
                             Text(asset.preferredDisplayTitle)
                                 .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(brightGold)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -342,13 +369,22 @@ struct WeftArtifactBodyView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
-                .background(well.fill(WeftBambooBacking.wellColor(isDark: isDark, opaque: reduceTransparency)))
+                .background(well.fill(ObsidianGoldPalette.shell.opacity(reduceTransparency ? 1.0 : 0.88)))
+                .overlay(well.strokeBorder(warmGold.opacity(0.22), lineWidth: 0.65))
                 .clipShape(well)
                 .padding(.horizontal, 9)
                 .padding(.top, 18)
                 .padding(.bottom, 17)
                 .overlay(alignment: .bottomTrailing) {
-                    WeftBambooLanguageSeal(tag: languageTag)
+                    Text(languageTag.uppercased())
+                        .font(.system(size: 8.2, weight: .bold, design: .monospaced))
+                        .foregroundStyle(ObsidianGoldPalette.shell)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(LinearGradient(colors: [brightGold, warmGold], startPoint: .top, endPoint: .bottom))
+                        )
                         .padding(.trailing, 10)
                         .padding(.bottom, 14)
                 }
@@ -358,9 +394,9 @@ struct WeftArtifactBodyView: View {
         .overlay {
             shape.strokeBorder(
                 isSelected
-                    ? LinearGradient(colors: [activeSpec.crown, activeSpec.body], startPoint: .top, endPoint: .bottom)
+                    ? LinearGradient(colors: [brightGold, warmGold], startPoint: .top, endPoint: .bottom)
                     : LinearGradient(
-                        colors: [isDark ? Color.white.opacity(0.22) : Color.white.opacity(0.92), cordGold.opacity(0.55)],
+                        colors: [brightGold.opacity(0.36), warmGold.opacity(0.45)],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
@@ -370,7 +406,7 @@ struct WeftArtifactBodyView: View {
         .frame(width: frameSize.width, height: frameSize.height)
     }
 
-    // MARK: 4. 宋瓷丹青颜料碟（色值 HEX / RGB / OKLCH）
+    // MARK: 4. 玄金丹青颜料碟（色值 HEX / RGB / OKLCH）
 
     func pigmentColorDishCard(
         normalizedHex: String,
@@ -378,9 +414,10 @@ struct WeftArtifactBodyView: View {
         activeSpec: JadeMaterial.OpticalSpec
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
-        let plateColors: [Color] = isDark
-            ? [Color(red: 0.115, green: 0.190, blue: 0.175), Color(red: 0.072, green: 0.128, blue: 0.118)]
-            : [Color(red: 0.972, green: 0.992, blue: 0.984), Color(red: 0.895, green: 0.952, blue: 0.930)]
+        let plateColors: [Color] = [
+            Color(red: 24.0 / 255.0, green: 23.0 / 255.0, blue: 29.0 / 255.0),
+            Color(red: 14.0 / 255.0, green: 14.0 / 255.0, blue: 18.0 / 255.0)
+        ]
         let saucerOuter = min(frameSize.height * 0.50, frameSize.width * 0.42)
         let saucerBasin = saucerOuter * 0.845
         let pigmentPool = saucerOuter * 0.705
@@ -394,17 +431,14 @@ struct WeftArtifactBodyView: View {
                         .clipShape(shape)
                 } else {
                     ZStack {
-                        // Delicate porcelain inlay frame
+                        // Delicate gold inlay frame
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(
-                                isDark ? Color.white.opacity(0.08) : Color(red: 0.18, green: 0.44, blue: 0.36).opacity(0.14),
-                                lineWidth: 0.7
-                            )
+                            .strokeBorder(warmGold.opacity(0.22), lineWidth: 0.7)
                             .padding(5)
 
                         if !reduceTransparency {
                             RadialGradient(
-                                colors: [pigmentColor.opacity(isDark ? 0.22 : 0.14), .clear],
+                                colors: [pigmentColor.opacity(0.24), .clear],
                                 center: UnitPoint(x: 0.5, y: 0.44),
                                 startRadius: 6,
                                 endRadius: 56
@@ -414,28 +448,30 @@ struct WeftArtifactBodyView: View {
 
                         VStack(spacing: 6) {
                             Spacer(minLength: 14)
-                            // Multi-ring sculpted Song celadon ceramic saucer (`龙泉青瓷调色碟`)
+                            // Multi-ring sculpted Obsidian-Gold ceramic saucer (`乌金调色碟`)
                             ZStack {
                                 Circle()
                                     .fill(
                                         LinearGradient(
-                                            colors: isDark
-                                                ? [Color(red: 0.26, green: 0.38, blue: 0.34), Color(red: 0.11, green: 0.19, blue: 0.17)]
-                                                : [.white, Color(red: 0.84, green: 0.92, blue: 0.89)],
+                                            colors: [
+                                                Color(red: 46.0 / 255.0, green: 40.0 / 255.0, blue: 32.0 / 255.0),
+                                                Color(red: 20.0 / 255.0, green: 19.0 / 255.0, blue: 24.0 / 255.0)
+                                            ],
                                             startPoint: .topLeading,
                                             endPoint: .bottomTrailing
                                         )
                                     )
                                     .frame(width: saucerOuter, height: saucerOuter)
-                                    .overlay(Circle().strokeBorder(isDark ? Color.white.opacity(0.18) : Color.white.opacity(0.95), lineWidth: 0.9))
-                                    .shadow(color: .black.opacity(isDark ? 0.45 : 0.14), radius: 4, y: 2)
+                                    .overlay(Circle().strokeBorder(warmGold.opacity(0.50), lineWidth: 0.9))
+                                    .shadow(color: .black.opacity(0.48), radius: 4, y: 2)
 
                                 Circle()
                                     .fill(
                                         LinearGradient(
-                                            colors: isDark
-                                                ? [Color(red: 0.08, green: 0.14, blue: 0.13), Color(red: 0.16, green: 0.25, blue: 0.22)]
-                                                : [Color(red: 0.82, green: 0.90, blue: 0.87), Color(red: 0.95, green: 0.98, blue: 0.97)],
+                                            colors: [
+                                                Color(red: 12.0 / 255.0, green: 12.0 / 255.0, blue: 15.0 / 255.0),
+                                                Color(red: 28.0 / 255.0, green: 26.0 / 255.0, blue: 32.0 / 255.0)
+                                            ],
                                             startPoint: .topLeading,
                                             endPoint: .bottomTrailing
                                         )
@@ -452,7 +488,7 @@ struct WeftArtifactBodyView: View {
                                         )
                                     )
                                     .frame(width: pigmentPool, height: pigmentPool)
-                                    .overlay(Circle().strokeBorder(Color.black.opacity(0.16), lineWidth: 0.7))
+                                    .overlay(Circle().strokeBorder(Color.black.opacity(0.25), lineWidth: 0.7))
                                     .overlay(alignment: .topLeading) {
                                         Circle()
                                             .trim(from: 0.56, to: 0.76)
@@ -472,12 +508,9 @@ struct WeftArtifactBodyView: View {
             .overlay {
                 shape.strokeBorder(
                     isSelected
-                        ? LinearGradient(colors: [activeSpec.crown, activeSpec.body], startPoint: .top, endPoint: .bottom)
+                        ? LinearGradient(colors: [brightGold, warmGold], startPoint: .top, endPoint: .bottom)
                         : LinearGradient(
-                            colors: [
-                                isDark ? Color.white.opacity(0.22) : Color.white.opacity(0.95),
-                                isDark ? Color.white.opacity(0.08) : Color(red: 0.18, green: 0.44, blue: 0.36).opacity(0.20)
-                            ],
+                            colors: [brightGold.opacity(0.36), warmGold.opacity(0.20)],
                             startPoint: .top,
                             endPoint: .bottom
                         ),

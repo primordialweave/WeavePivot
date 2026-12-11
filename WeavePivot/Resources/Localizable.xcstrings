@@ -6479,6 +6479,23 @@
         }
       }
     },
+    "jade.material.obsidianGold": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obsidian Gold Jade"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "鎏金墨玉"
+          }
+        }
+      }
+    },
     "jade.material.obsidianInk": {
       "extractionState": "manual",
       "localizations": {
@@ -7589,7 +7606,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "青玉贴屏"
+            "value": "悬浮贴屏"
           }
         }
       }
@@ -7599,13 +7616,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pin on Left"
+            "value": "Lock with Ruyi Clasp"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "鎏金扣常驻"
+            "value": "紧箍金扣常驻"
           }
         }
       }

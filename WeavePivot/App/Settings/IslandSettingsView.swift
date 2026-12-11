@@ -194,21 +194,68 @@ struct IslandSettingsView: View {
                     controlMaxWidth: 224
                 )
 
-                SettingsSegmentedRow(
-                    title: controller.text("settings.island.rimPalette"),
-                    options: IslandRimPaletteMode.allCases.map(rimPaletteLabel),
-                    selection: Binding(
-                        get: { IslandRimPaletteMode.allCases.firstIndex(of: prefs.rimPalette) ?? 0 },
-                        set: { idx in
-                            guard IslandRimPaletteMode.allCases.indices.contains(idx) else { return }
-                            controller.updateIslandPreferences { $0.rimPalette = IslandRimPaletteMode.allCases[idx] }
-                        }
-                    ),
-                    controlMaxWidth: 224
-                )
-            }
-            .padding(density.cardPadding)
-            .jadeSurface(.card, radius: 16)
+                    SettingsSegmentedRow(
+                        title: controller.text("settings.island.rimPalette"),
+                        options: IslandRimPaletteMode.allCases.map(rimPaletteLabel),
+                        selection: Binding(
+                            get: { IslandRimPaletteMode.allCases.firstIndex(of: prefs.rimPalette) ?? 0 },
+                            set: { idx in
+                                guard IslandRimPaletteMode.allCases.indices.contains(idx) else { return }
+                                controller.updateIslandPreferences { $0.rimPalette = IslandRimPaletteMode.allCases[idx] }
+                            }
+                        ),
+                        controlMaxWidth: 224
+                    )
+
+                    JadeDivider(opacity: 0.22)
+
+                    SettingsSegmentedRow(
+                        title: controller.text("settings.appearance.weftCardStyle"),
+                        options: WeftCardStyle.allCases.map(weftCardStyleLabel),
+                        selection: Binding(
+                            get: {
+                                WeftCardStyle.allCases.firstIndex(of: appearanceState.appearancePreferences.weftCardStyle) ?? 0
+                            },
+                            set: { idx in
+                                guard WeftCardStyle.allCases.indices.contains(idx) else { return }
+                                controller.updateAppearance { $0.weftCardStyle = WeftCardStyle.allCases[idx] }
+                            }
+                        ),
+                        controlMaxWidth: 224
+                    )
+
+                    SettingsSegmentedRow(
+                        title: controller.text("settings.appearance.weftLayout"),
+                        options: WeftLayoutStyle.allCases.map(weftLayoutLabel),
+                        selection: Binding(
+                            get: {
+                                WeftLayoutStyle.allCases.firstIndex(of: appearanceState.appearancePreferences.weftLayoutStyle) ?? 0
+                            },
+                            set: { idx in
+                                guard WeftLayoutStyle.allCases.indices.contains(idx) else { return }
+                                controller.updateAppearance { $0.weftLayoutStyle = WeftLayoutStyle.allCases[idx] }
+                            }
+                        ),
+                        controlMaxWidth: 224
+                    )
+
+                    SettingsSegmentedRow(
+                        title: appearanceState.text("settings.weft.size"),
+                        options: WeaveWeftSize.allCases.map(weftSizeLabel),
+                        selection: Binding(
+                            get: { WeaveWeftSize.allCases.firstIndex(of: appearanceState.weftSize) ?? 1 },
+                            set: { idx in
+                                guard WeaveWeftSize.allCases.indices.contains(idx) else { return }
+                                var updated = controller.currentUserSettings
+                                updated.weftSize = WeaveWeftSize.allCases[idx]
+                                controller.updateClipboardSettings(updated)
+                            }
+                        ),
+                        controlMaxWidth: 224
+                    )
+                }
+                .padding(density.cardPadding)
+                .jadeSurface(.card, radius: 16)
 
             // MARK: 3. Motion & Interaction Triggers
             JadeSectionHeader(controller.text("settings.island.interaction.section"), showsRule: true)
@@ -617,19 +664,30 @@ struct IslandSettingsView: View {
         let descriptors = controller.islandHost.registeredIslandWidgets
         let activeCount = prefs.widgetPlacements.filter(\.enabled).count
         let hubSolution = controller.islandHost.hubBentoSolution
-        let capacityLabel = hubSolution.occupiedCells > 0
-            ? String(format: controller.text("settings.island.widgets.capacityFormat"), hubSolution.occupiedCells)
+        let deckSolution = controller.islandHost.bentoDeckSolution
+        let capacityLabel = deckSolution.occupiedCells > 0
+            ? String(format: controller.text("settings.island.widgets.capacityFormat"), deckSolution.occupiedCells)
             : "\(activeCount) / \(descriptors.count)"
 
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(spacing: 8) {
                 Text(controller.text("settings.island.widgets.title"))
                     .font(JadeTypography.label)
                     .foregroundStyle(JadePalette.ink)
                 Spacer(minLength: 8)
+                JadePill(
+                    controller.text("island.v4.settings.customizeOnIsland"),
+                    icon: .componentBlock,
+                    emphasis: .soft,
+                    height: 27
+                ) {
+                    controller.islandHost.setLivePreviewMode(.expanded)
+                    controller.islandHost.selectCompartment(.hub)
+                    controller.islandHost.setBentoEditing(true)
+                }
                 JadeTagPill(
                     title: capacityLabel,
-                    material: hubSolution.overflowWidgetIDs.isEmpty ? controller.appearanceState.accentMaterial : .amberHoney,
+                    material: deckSolution.overflowSlotIDs.isEmpty ? controller.appearanceState.accentMaterial : .amberHoney,
                     emphasis: .soft
                 )
             }
@@ -877,6 +935,28 @@ struct IslandSettingsView: View {
         }
     }
 
+    private func weftCardStyleLabel(_ style: WeftCardStyle) -> String {
+        switch style {
+        case .artifact: controller.text("settings.appearance.weftCardStyle.artifact")
+        case .classic: controller.text("settings.appearance.weftCardStyle.classic")
+        }
+    }
+
+    private func weftLayoutLabel(_ layout: WeftLayoutStyle) -> String {
+        switch layout {
+        case .catenary: controller.text("settings.appearance.weftLayout.catenary")
+        case .flat: controller.text("settings.appearance.weftLayout.flat")
+        }
+    }
+
+    private func weftSizeLabel(_ size: WeaveWeftSize) -> String {
+        switch size {
+        case .small: controller.text("settings.weft.size.small")
+        case .medium: controller.text("settings.weft.size.medium")
+        case .large: controller.text("settings.weft.size.large")
+        }
+    }
+
     private func motionStyleLabel(_ style: IslandMotionStyle) -> String {
         switch style {
         case .fluidSpring: controller.text("settings.island.motion.fluidSpring")
@@ -972,7 +1052,9 @@ private struct IslandPersonaPreviewCard: View {
     let action: () -> Void
 
     var body: some View {
-        let optics = IslandAccentOptics.resolve(for: accentMaterial)
+        let optics = IslandAccentOptics.resolve(for: .amberHoney)
+        let champagne = Color(red: 246.0 / 255.0, green: 223.0 / 255.0, blue: 170.0 / 255.0)
+        let warmGold = Color(red: 223.0 / 255.0, green: 184.0 / 255.0, blue: 108.0 / 255.0)
         let miniShape = NotchIslandShape(
             midX: 74,
             width: 118,
@@ -985,22 +1067,21 @@ private struct IslandPersonaPreviewCard: View {
         Button(action: action) {
             VStack(spacing: 8) {
                 ZStack(alignment: .top) {
-                    // Layered celadon-sunlight wallpaper scene so smoky glass refraction, opaque pure black,
-                    // and warm celadon-jade lustre read with unmistakable visual clarity at thumbnail scale.
+                    // Warm obsidian-dusk & champagne-sunlight backdrop so black-gold glass refraction,
+                    // opaque pure obsidian, and gilded lustre read clearly at thumbnail scale.
                     LinearGradient(
                         colors: [
-                            Color(red: 0.78, green: 0.91, blue: 0.85),
-                            Color(red: 0.56, green: 0.78, blue: 0.71)
+                            Color(red: 0.24, green: 0.21, blue: 0.18),
+                            Color(red: 0.13, green: 0.12, blue: 0.14)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
 
-                    // Bright sunlit highlight orb behind the lower island arc to reveal translucency contrast.
                     RadialGradient(
                         colors: [
-                            Color(red: 0.96, green: 0.99, blue: 0.95, opacity: 0.92),
-                            optics.crown.opacity(0.45),
+                            champagne.opacity(0.62),
+                            warmGold.opacity(0.28),
                             Color.clear
                         ],
                         center: UnitPoint(x: 0.5, y: 0.66),
@@ -1008,16 +1089,16 @@ private struct IslandPersonaPreviewCard: View {
                         endRadius: 64
                     )
 
-                    // Simulated menu bar strip + top-anchored miniature Weave Island.
+                    // Simulated menu bar strip + top-anchored miniature Black-Gold Weave Island.
                     Rectangle()
-                        .fill(Color.white.opacity(0.36))
+                        .fill(Color.white.opacity(0.14))
                         .frame(height: 11)
 
                     ZStack(alignment: .topLeading) {
                         IslandObsidianSurface(
                             shape: miniShape,
                             bloomAmount: 0,
-                            safeAreaTop: 5,
+                            safeAreaTop: 8,
                             canvasHeight: 70,
                             showSheen: true,
                             surfaceStyle: style,
@@ -1031,32 +1112,45 @@ private struct IslandPersonaPreviewCard: View {
                             accentColor: optics.body,
                             accentHighlightColor: optics.crown
                         )
-                        // Mini camera cutout cue + mini obsidian slot tiles inside the silhouette.
-                        VStack(spacing: 6) {
-                            Capsule(style: .continuous)
-                                .fill(Color.white.opacity(style == .pureObsidian ? 0.14 : 0.22))
-                                .frame(width: 22, height: 3)
-                                .padding(.top, 5)
+                        // Mini resident Wukong golden visor on left + camera cutout + top-right icons + Bento tiles.
+                        VStack(spacing: 5) {
+                            HStack(spacing: 4) {
+                                Capsule(style: .continuous)
+                                    .fill(LinearGradient(colors: [champagne, warmGold], startPoint: .top, endPoint: .bottom))
+                                    .frame(width: 9, height: 4.5)
+                                Spacer(minLength: 2)
+                                Capsule(style: .continuous)
+                                    .fill(Color.white.opacity(style == .pureObsidian ? 0.14 : 0.22))
+                                    .frame(width: 22, height: 3)
+                                Spacer(minLength: 2)
+                                HStack(spacing: 2) {
+                                    Circle().fill(warmGold.opacity(0.85)).frame(width: 4, height: 4)
+                                    Circle().fill(Color.white.opacity(0.32)).frame(width: 4, height: 4)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.top, 3)
+
                             HStack(spacing: 4) {
                                 ForEach(0..<3, id: \.self) { idx in
                                     let tileFill: Color = {
                                         switch style {
                                         case .pureObsidian:
-                                            return idx == 0 ? Color.white.opacity(0.14) : Color.white.opacity(0.06)
+                                            return idx == 0 ? Color.white.opacity(0.12) : Color.white.opacity(0.06)
                                         case .obsidianGlass:
-                                            return idx == 0 ? optics.body.opacity(0.34) : Color.white.opacity(0.12)
+                                            return idx == 0 ? warmGold.opacity(0.26) : Color.white.opacity(0.09)
                                         case .celadonLustre:
-                                            return idx == 0 ? optics.crown.opacity(0.44) : optics.body.opacity(0.24)
+                                            return idx == 0 ? champagne.opacity(0.36) : warmGold.opacity(0.18)
                                         }
                                     }()
                                     let tileBorder: Color = {
                                         switch style {
                                         case .pureObsidian:
-                                            return Color.white.opacity(idx == 0 ? 0.24 : 0.10)
+                                            return Color.white.opacity(idx == 0 ? 0.22 : 0.10)
                                         case .obsidianGlass:
-                                            return idx == 0 ? optics.crown.opacity(0.55) : Color.white.opacity(0.16)
+                                            return idx == 0 ? champagne.opacity(0.58) : warmGold.opacity(0.20)
                                         case .celadonLustre:
-                                            return idx == 0 ? optics.crown.opacity(0.85) : optics.crown.opacity(0.34)
+                                            return idx == 0 ? champagne.opacity(0.88) : champagne.opacity(0.38)
                                         }
                                     }()
                                     RoundedRectangle(cornerRadius: 4.5, style: .continuous)
@@ -1065,7 +1159,7 @@ private struct IslandPersonaPreviewCard: View {
                                             RoundedRectangle(cornerRadius: 4.5, style: .continuous)
                                                 .strokeBorder(tileBorder, lineWidth: 0.6)
                                         )
-                                        .frame(width: 30, height: 22)
+                                        .frame(width: 30, height: 21)
                                 }
                             }
                         }

@@ -12,19 +12,13 @@ struct IslandCompactDropHint: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            JadeIcon(name: .saveToDesk, size: 13, style: .engraved, monochromeColor: optics.crown)
+            JadeIcon(name: .saveToDesk, size: 17, style: .duoJade, material: .obsidianGold)
             Text(host.text("island.drop.prompt"))
                 .font(JadeTypography.islandCompact)
-                .foregroundStyle(Color.white.opacity(0.66))
+                .foregroundStyle(Color.white.opacity(0.70))
         }
-        .frame(maxWidth: .infinity, minHeight: 46)
-        .background {
-            IslandObsidianSlotBackground(
-                cornerRadius: 12,
-                accentColor: optics.body,
-                accentHighlight: optics.crown
-            )
-        }
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .jadeSurface(.inset, radius: 13)
     }
 }
 
@@ -49,15 +43,17 @@ struct IslandShelfCompartmentView: View {
                         } label: {
                             Text(host.text(filterTitleKey(for: filter)))
                                 .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? optics.buttonForeground : Color.white.opacity(0.72))
-                                .padding(.horizontal, 9)
-                                .frame(height: 22)
-                                .background(
-                                    selected
-                                        ? AnyShapeStyle(LinearGradient(colors: [optics.crown, optics.body], startPoint: .top, endPoint: .bottom))
-                                        : AnyShapeStyle(Color.white.opacity(0.07)),
-                                    in: Capsule(style: .continuous)
-                                )
+                                .foregroundStyle(selected ? ObsidianGoldPalette.champagne : Color.white.opacity(0.70))
+                                .padding(.horizontal, 10)
+                                .frame(height: 23)
+                                .background {
+                                    if selected {
+                                        JadeSelectionLozenge(radius: 11.5, material: .obsidianGold)
+                                    } else {
+                                        Capsule(style: .continuous)
+                                            .fill(Color.white.opacity(0.045))
+                                    }
+                                }
                         }
                         .buttonStyle(JadePressableStyle(scale: 0.95))
                         .focusEffectDisabled()
@@ -66,7 +62,7 @@ struct IslandShelfCompartmentView: View {
                     Spacer(minLength: 4)
                     Text("\(filtered.count)")
                         .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(Color.white.opacity(0.50))
+                        .foregroundStyle(ObsidianGoldPalette.champagne.opacity(0.68))
                         .contentTransition(.numericText())
                 }
                 .padding(.horizontal, 14)
@@ -77,19 +73,13 @@ struct IslandShelfCompartmentView: View {
                     .padding(.horizontal, 14)
             } else if filtered.isEmpty {
                 HStack(spacing: 7) {
-                    JadeIcon(name: .desk, size: 13, style: .engraved, monochromeColor: Color.white.opacity(0.52))
+                    JadeIcon(name: .desk, size: 17, style: .duoJade, material: .obsidianGold)
                     Text(host.text("island.shelf.filteredEmpty"))
                         .font(JadeTypography.islandCompact)
-                        .foregroundStyle(Color.white.opacity(0.62))
+                        .foregroundStyle(Color.white.opacity(0.64))
                 }
                 .frame(maxWidth: .infinity, minHeight: 58)
-                .background {
-                    IslandObsidianSlotBackground(
-                        cornerRadius: 12,
-                        accentColor: optics.body,
-                        accentHighlight: optics.crown
-                    )
-                }
+                .jadeSurface(.inset, radius: 13)
                 .padding(.horizontal, 14)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -172,9 +162,9 @@ struct IslandShelfCompartmentView: View {
                         } else {
                             JadeIcon(
                                 name: host.mistEnabled ? .mistVeil : IslandShelfVisualCoding.icon(for: item.kind),
-                                size: 22,
+                                size: 26,
                                 style: .duoJade,
-                                material: host.accentMaterial
+                                material: .obsidianGold
                             )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
@@ -183,21 +173,14 @@ struct IslandShelfCompartmentView: View {
                 }
 
                 if isCopied {
-                    JadeIcon(name: .checkCircle, size: 13, style: .engraved, monochromeColor: optics.crown)
-                        .padding(4)
-                        .background(Color.black.opacity(0.68), in: Circle())
-                        .padding(4)
+                    JadeIcon(name: .checkCircle, size: 16, style: .duoJade, material: .obsidianGold, active: true)
+                        .padding(5)
                 } else if item.isPinned {
-                    JadeIcon(name: .pinFilled, size: 10, style: .engraved, monochromeColor: JadeMaterial.amberHoney.spec.crown)
-                        .padding(4)
-                        .background(Color.black.opacity(0.58), in: Circle())
-                        .padding(4)
+                    JadeIcon(name: .pinFilled, size: 13, style: .duoJade, material: .amberHoney, active: true)
+                        .padding(5)
                 }
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.7)
-            )
+            .jadeSurface(.inset, radius: 9)
 
             Text(displayTitle)
                 .font(.system(size: 11, weight: .semibold))
@@ -222,14 +205,7 @@ struct IslandShelfCompartmentView: View {
         }
         .padding(7)
         .frame(width: 126, height: 136, alignment: .topLeading)
-        .background {
-            IslandObsidianSlotBackground(
-                cornerRadius: 13,
-                accentColor: optics.body,
-                accentHighlight: optics.crown,
-                isHighlighted: isCopied
-            )
-        }
+        .jadeSurface(.card, radius: 15, selected: isCopied)
         .overlay {
             IslandShelfDragOverlay(
                 accessibilityTitle: displayTitle,
@@ -329,17 +305,13 @@ struct IslandActivityCompartmentView: View {
 
     private var pasteQueueControlCard: some View {
         let queueAccent = JadeMaterial.amberHoney.spec.crown
-        return HStack(spacing: 8) {
+        return HStack(spacing: 9) {
             JadeIcon(
                 name: .queue,
-                size: 15,
-                style: .engraved,
-                monochromeColor: host.pasteQueueActive ? queueAccent : Color.white.opacity(0.64)
-            )
-            .frame(width: 26, height: 26)
-            .background(
-                host.pasteQueueActive ? queueAccent.opacity(0.20) : Color.white.opacity(0.07),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                size: 20,
+                style: .duoJade,
+                material: .obsidianGold,
+                active: host.pasteQueueActive
             )
 
             HStack(spacing: 6) {
@@ -348,11 +320,11 @@ struct IslandActivityCompartmentView: View {
                     .foregroundStyle(Color.white.opacity(0.94))
                 Text("\(host.pasteQueueCount)")
                     .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(host.pasteQueueActive ? queueAccent : Color.white.opacity(0.58))
+                    .foregroundStyle(host.pasteQueueActive ? queueAccent : ObsidianGoldPalette.champagne.opacity(0.75))
                     .contentTransition(.numericText())
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .background(Color.white.opacity(0.06), in: Capsule())
             }
 
             Spacer(minLength: 4)
@@ -364,8 +336,8 @@ struct IslandActivityCompartmentView: View {
                     Text(host.text("clipboard.queue.popNext"))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(optics.buttonForeground)
-                        .padding(.horizontal, 9)
-                        .frame(height: 23)
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
                         .background(
                             LinearGradient(colors: [optics.crown, optics.body], startPoint: .top, endPoint: .bottom),
                             in: Capsule()
@@ -375,33 +347,19 @@ struct IslandActivityCompartmentView: View {
                 .focusEffectDisabled()
             }
 
-            Button {
+            IslandBareJadeIconButton(
+                icon: host.pasteQueueActive ? .pause : .play,
+                title: host.text("clipboard.queue.toggle"),
+                iconSize: 18,
+                hitSize: 26,
+                isActive: host.pasteQueueActive
+            ) {
                 host.togglePasteQueue()
-            } label: {
-                JadeIcon(
-                    name: host.pasteQueueActive ? .pause : .play,
-                    size: 11,
-                    style: .engraved,
-                    monochromeColor: Color.white.opacity(0.88)
-                )
-                .frame(width: 23, height: 23)
-                .background(Color.white.opacity(0.10), in: Circle())
             }
-            .buttonStyle(JadePressableStyle(scale: 0.94))
-            .focusEffectDisabled()
-            .jadeTooltip(host.text("clipboard.queue.toggle"), icon: host.pasteQueueActive ? .pause : .play)
-            .accessibilityLabel(host.text("clipboard.queue.toggle"))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background {
-            IslandObsidianSlotBackground(
-                cornerRadius: 12,
-                accentColor: host.pasteQueueActive ? queueAccent : optics.body,
-                accentHighlight: host.pasteQueueActive ? queueAccent : optics.crown,
-                isHighlighted: host.pasteQueueActive
-            )
-        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .jadeSurface(.card, radius: 15, selected: host.pasteQueueActive)
     }
 
     private func darkTaskProgressRow(_ task: TaskProgressDisplayModel) -> some View {
@@ -409,9 +367,10 @@ struct IslandActivityCompartmentView: View {
             HStack(spacing: 7) {
                 JadeIcon(
                     name: task.state == .failed ? .errorCircle : .activityPulse,
-                    size: 13,
-                    style: .engraved,
-                    monochromeColor: task.state == .failed ? JadeMaterial.cinnabarRed.spec.crown : optics.crown
+                    size: 16,
+                    style: .duoJade,
+                    material: task.state == .failed ? .cinnabarRed : .obsidianGold,
+                    active: true
                 )
                 Text(task.title)
                     .font(JadeTypography.islandCompact.weight(.medium))
@@ -428,17 +387,15 @@ struct IslandActivityCompartmentView: View {
                 }
 
                 if task.showsCancelButton {
-                    Button {
+                    IslandBareJadeIconButton(
+                        icon: .stop,
+                        title: host.text("island.task.cancel"),
+                        iconSize: 16,
+                        hitSize: 22,
+                        material: .cinnabarRed
+                    ) {
                         host.cancelTask(id: task.id)
-                    } label: {
-                        JadeIcon(name: .stop, size: 10, style: .engraved, monochromeColor: Color.white.opacity(0.75))
-                            .frame(width: 18, height: 18)
-                            .background(Color.white.opacity(0.10), in: Circle())
                     }
-                    .buttonStyle(JadePressableStyle(scale: 0.92))
-                    .focusEffectDisabled()
-                    .jadeTooltip(host.text("island.task.cancel"), icon: .stop)
-                    .accessibilityLabel(host.text("island.task.cancel"))
                 }
             }
 
@@ -461,15 +418,9 @@ struct IslandActivityCompartmentView: View {
                 .frame(height: 4)
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 11)
         .padding(.vertical, 8)
-        .background {
-            IslandObsidianSlotBackground(
-                cornerRadius: 11,
-                accentColor: optics.body,
-                accentHighlight: optics.crown
-            )
-        }
+        .jadeSurface(.card, radius: 13)
     }
 }
 
@@ -622,47 +573,31 @@ struct IslandResultBodyView: View {
                     .lineLimit(1)
             } else {
                 if preview?.assetUUID != nil {
-                    Button {
+                    IslandBareJadeIconButton(
+                        icon: copiedResultFeedback ? .checkCircle : .copy,
+                        title: host.text("capture.action.copy"),
+                        iconSize: 18,
+                        hitSize: 26,
+                        isActive: copiedResultFeedback
+                    ) {
                         host.copyLatestResult()
                         copiedResultFeedback = true
                         Task { @MainActor in
                             try? await Task.sleep(for: .seconds(0.9))
                             copiedResultFeedback = false
                         }
-                    } label: {
-                        JadeIcon(
-                            name: copiedResultFeedback ? .checkCircle : .copy,
-                            size: 12,
-                            style: .engraved,
-                            monochromeColor: copiedResultFeedback ? optics.crown : Color.white.opacity(0.86)
-                        )
-                        .frame(width: 24, height: 24)
-                        .background(Color.white.opacity(0.10), in: Circle())
                     }
-                    .buttonStyle(JadePressableStyle(scale: 0.94))
-                    .focusEffectDisabled()
-                    .jadeTooltip(host.text("capture.action.copy"), icon: .copy)
-                    .accessibilityLabel(host.text("capture.action.copy"))
 
-                    Button {
+                    IslandBareJadeIconButton(
+                        icon: preview?.isPinned == true ? .pinFilled : .pin,
+                        title: host.text(preview?.isPinned == true ? "island.shelf.unpin" : "island.shelf.pin"),
+                        iconSize: 18,
+                        hitSize: 26,
+                        material: preview?.isPinned == true ? .amberHoney : .obsidianGold,
+                        isActive: preview?.isPinned == true
+                    ) {
                         host.togglePinLatestResult()
-                    } label: {
-                        JadeIcon(
-                            name: preview?.isPinned == true ? .pinFilled : .pin,
-                            size: 12,
-                            style: .engraved,
-                            monochromeColor: preview?.isPinned == true ? JadeMaterial.amberHoney.spec.crown : Color.white.opacity(0.86)
-                        )
-                        .frame(width: 24, height: 24)
-                        .background(Color.white.opacity(0.10), in: Circle())
                     }
-                    .buttonStyle(JadePressableStyle(scale: 0.94))
-                    .focusEffectDisabled()
-                    .jadeTooltip(
-                        host.text(preview?.isPinned == true ? "island.shelf.unpin" : "island.shelf.pin"),
-                        icon: preview?.isPinned == true ? .pinFilled : .pin
-                    )
-                    .accessibilityLabel(host.text(preview?.isPinned == true ? "island.shelf.unpin" : "island.shelf.pin"))
                 }
 
                 if layout.mode == .detachedCapsule {

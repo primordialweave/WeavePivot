@@ -37,7 +37,7 @@ public final class WeaveWeftHost {
     public private(set) var companionLiveliness: IslandCompanionLiveliness = .lively
     var prefersPlainText = false
     var plainTextBundleIDs: Set<String> = []
-    private(set) var accentMaterial: JadeMaterial = .imperialEmerald
+    private(set) var accentMaterial: JadeMaterial = .amberHoney
     public private(set) var pinboards: [ClipboardPinboard] = []
     public var selectedBoardID: UUID? = nil {
         didSet {

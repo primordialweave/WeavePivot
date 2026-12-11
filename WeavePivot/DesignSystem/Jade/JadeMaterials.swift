@@ -25,6 +25,8 @@ public enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
     case cinnabarRed
     /// 玄墨玉 — Obsidian ink jade: dark icon badges & dark accents.
     case obsidianInk
+    /// 鎏金墨玉 — Hetian ink-black nephrite inlaid with warm champagne gold: Weave Island & Golden Weft signature stone.
+    case obsidianGold
 
     public var id: String { rawValue }
 
@@ -39,10 +41,11 @@ public enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
         case .lavenderViolet: "春彩紫玉"
         case .cinnabarRed: "朱砂红玉"
         case .obsidianInk: "玄墨玉"
+        case .obsidianGold: "鎏金墨玉"
         }
     }
 
-    /// All 9 Design System jade stone varieties selectable in Appearance & Design System settings.
+    /// All 10 Design System jade stone varieties selectable in Appearance & Design System settings.
     public static let accentChoices: [JadeMaterial] = [
         .imperialEmerald,
         .celadonJade,
@@ -52,7 +55,8 @@ public enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
         .lavenderViolet,
         .cinnabarRed,
         .muttonFatWhite,
-        .obsidianInk
+        .obsidianInk,
+        .obsidianGold
     ]
 
     public struct OpticalSpec: Sendable {
@@ -216,6 +220,19 @@ public enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
                 luster: 0.45,
                 isLight: false
             )
+
+        case .obsidianGold:
+            return OpticalSpec(
+                crown: Color(red: 0.315, green: 0.258, blue: 0.165),
+                body: Color(red: 0.145, green: 0.122, blue: 0.092),
+                deepEdge: Color(red: 0.058, green: 0.050, blue: 0.042),
+                caustic: Color(red: 0.945, green: 0.785, blue: 0.445),
+                rimLight: Color(red: 0.985, green: 0.905, blue: 0.695),
+                castShadow: Color(red: 0.095, green: 0.070, blue: 0.030),
+                foreground: Color(red: 0.975, green: 0.922, blue: 0.790),
+                luster: 0.58,
+                isLight: false
+            )
         }
     }
 
@@ -342,6 +359,18 @@ public enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
                 luster: 0.64,
                 isLight: true
             )
+        case .obsidianGold:
+            return OpticalSpec(
+                crown: Self.adaptiveColor(light: (0.985, 0.955, 0.880), dark: (0.295, 0.232, 0.125)),
+                body: Self.adaptiveColor(light: (0.945, 0.875, 0.720), dark: (0.205, 0.160, 0.088)),
+                deepEdge: Self.adaptiveColor(light: (0.760, 0.605, 0.310), dark: (0.118, 0.092, 0.050)),
+                caustic: Self.adaptiveColor(light: (1.000, 0.975, 0.910), dark: (0.865, 0.685, 0.335)),
+                rimLight: Self.adaptiveColor(light: (1.0, 1.0, 1.0), dark: (0.985, 0.885, 0.625)),
+                castShadow: Self.adaptiveColor(light: (0.520, 0.395, 0.165), dark: (0.085, 0.060, 0.022)),
+                foreground: Self.adaptiveColor(light: (0.265, 0.180, 0.048), dark: (0.980, 0.905, 0.705)),
+                luster: 0.64,
+                isLight: true
+            )
         }
     }
 
@@ -459,12 +488,24 @@ public enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
                 luster: 0.64,
                 isLight: true
             )
+        case .obsidianGold:
+            return OpticalSpec(
+                crown: Color(red: 0.992, green: 0.958, blue: 0.865),
+                body: Color(red: 0.955, green: 0.850, blue: 0.610),
+                deepEdge: Color(red: 0.745, green: 0.545, blue: 0.205),
+                caustic: Color(red: 1.000, green: 0.975, blue: 0.905),
+                rimLight: .white,
+                castShadow: Color(red: 0.580, green: 0.410, blue: 0.110),
+                foreground: Color(red: 0.235, green: 0.155, blue: 0.038),
+                luster: 0.66,
+                isLight: true
+            )
         }
     }
 
     /// Appearance-aware icon `.backJade` stone spec. Keeps saturated jewel tones luminous in
     /// Obsidian Dark while preventing pale (`.muttonFatWhite`/`.celadonJade`) and deep
-    /// (`.obsidianInk`) stones from glaring or disappearing into dark backgrounds.
+    /// (`.obsidianInk` / `.obsidianGold`) stones from glaring or disappearing into dark backgrounds.
     public func resolvedIconBackSpec(for colorScheme: ColorScheme) -> OpticalSpec {
         guard colorScheme == .dark else { return spec }
         switch self {
@@ -503,6 +544,18 @@ public enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
                 foreground: Color(red: 0.918, green: 0.961, blue: 0.941),
                 luster: 0.46,
                 isLight: false
+            )
+        case .obsidianGold:
+            return OpticalSpec(
+                crown: Color(red: 0.965, green: 0.835, blue: 0.525),
+                body: Color(red: 0.815, green: 0.635, blue: 0.285),
+                deepEdge: Color(red: 0.515, green: 0.365, blue: 0.125),
+                caustic: Color(red: 0.995, green: 0.915, blue: 0.685),
+                rimLight: Color(red: 1.000, green: 0.965, blue: 0.855),
+                castShadow: Color(red: 0.080, green: 0.055, blue: 0.015),
+                foreground: Color(red: 0.165, green: 0.110, blue: 0.028),
+                luster: 0.60,
+                isLight: true
             )
         default:
             return spec
@@ -650,6 +703,18 @@ public enum JadeMaterial: String, CaseIterable, Identifiable, Sendable {
                 castShadow: Color(red: 0.145, green: 0.045, blue: 0.040),
                 foreground: Color(red: 1.000, green: 0.790, blue: 0.760),
                 luster: 0.36,
+                isLight: false
+            )
+        case .obsidianGold:
+            return OpticalSpec(
+                crown: Color(red: 0.295, green: 0.232, blue: 0.125),
+                body: Color(red: 0.205, green: 0.160, blue: 0.088),
+                deepEdge: Color(red: 0.118, green: 0.092, blue: 0.050),
+                caustic: Color(red: 0.865, green: 0.685, blue: 0.335),
+                rimLight: Color(red: 0.985, green: 0.885, blue: 0.625),
+                castShadow: Color(red: 0.085, green: 0.060, blue: 0.022),
+                foreground: Color(red: 0.980, green: 0.905, blue: 0.705),
+                luster: 0.42,
                 isLight: false
             )
         }

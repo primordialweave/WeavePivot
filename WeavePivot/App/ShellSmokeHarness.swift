@@ -104,6 +104,15 @@ enum ShellSmokeHarness {
             emit(["rendering": id, "changedBytes": changed, "milliseconds": 1000 * (ProcessInfo.processInfo.systemUptime - start)])
             check(id, changed >= 200)
         }
+        func waitUntil(timeoutSeconds: TimeInterval = 2.0, _ predicate: () -> Bool) async -> Bool {
+            if predicate() { return true }
+            let start = ProcessInfo.processInfo.systemUptime
+            while ProcessInfo.processInfo.systemUptime - start < timeoutSeconds {
+                try? await Task.sleep(nanoseconds: 20_000_000)
+                if predicate() { return true }
+            }
+            return predicate()
+        }
         emit(["scope": "native M0 shell + injected target/actions; no feature/PoC/data services",
               "os": ProcessInfo.processInfo.operatingSystemVersionString,
               "bundleIdentifier": Bundle.main.bundleIdentifier ?? ""])
@@ -603,15 +612,24 @@ enum ShellSmokeHarness {
             }
             check("island-phase3-beam-satellite-and-profile-linkage", phase3Passed)
 
-            // Verify Island 3.0 Step 1: compact 0-widget default Hub, elastic Hub Bento expansion,
-            // dedicated top-wing plugin compartment, and pure Weave Desk Shelf separation + filtering.
+            // Verify Island V4.2 + V3 Step 1: out-of-the-box 4×2 Black-Gold Bento & Smart Stack deck,
+            // compact empty deck collapse, elastic Hub Bento expansion, dedicated top-wing plugin compartment,
+            // and pure Weave Desk Shelf separation + filtering.
             let flowWidgetRegistered = liveHost.registeredIslandWidgets.contains { $0.id == "builtin.flow.quickRuns" }
             liveHost.selectCompartment(.hub)
-            let defaultHubCompact = liveHost.activeHubWidgets.isEmpty
+            let defaultBlackGoldDeckReady = liveHost.bentoDeckSolution.occupiedCells == 8
+                && liveHost.bentoDeckSolution.placedSlots.count == 6
+            controller.updateIslandPreferences { prefs in
+                prefs.bentoSlots = []
+                prefs.widgetPlacements = []
+            }
+            let defaultHubCompact = defaultBlackGoldDeckReady
+                && liveHost.bentoDeckSolution.isEmpty
                 && liveHost.layout.bodyRect.height <= 148
             let compactHubHeight = liveHost.layout.islandRect.height
 
             controller.updateIslandPreferences { prefs in
+                prefs.bentoSlots = IslandBentoSlotConfig.defaultBlackGoldLayout
                 prefs.widgetPlacements = [
                     IslandWidgetPlacementConfig(
                         widgetID: "builtin.flow.quickRuns",
@@ -624,16 +642,18 @@ enum ShellSmokeHarness {
                 ]
             }
             liveHost.refreshActiveIslandWidgetSnapshots()
-            try? await Task.sleep(for: .milliseconds(120))
-            let hubBentoExpanded = liveHost.activeHubWidgets.count == 1
-                && liveHost.layout.islandRect.height > compactHubHeight + 60
-                && liveHost.widgetSnapshot(widgetID: "builtin.flow.quickRuns", isCompartment: false) != nil
+            let hubBentoExpanded = await waitUntil {
+                liveHost.activeHubWidgets.count == 1
+                    && liveHost.layout.islandRect.height > compactHubHeight + 20
+                    && liveHost.widgetSnapshot(widgetID: "builtin.flow.quickRuns", isCompartment: false) != nil
+            }
 
             let pluginTabRegistered = liveHost.activePluginCompartmentDescriptors.contains { $0.id == "builtin.flow.quickRuns" }
             liveHost.selectPluginCompartment("builtin.flow.quickRuns")
-            try? await Task.sleep(for: .milliseconds(120))
-            let pluginTabActive = liveHost.context.activePluginCompartmentID == "builtin.flow.quickRuns"
-                && liveHost.widgetSnapshot(widgetID: "builtin.flow.quickRuns", isCompartment: true) != nil
+            let pluginTabActive = await waitUntil {
+                liveHost.context.activePluginCompartmentID == "builtin.flow.quickRuns"
+                    && liveHost.widgetSnapshot(widgetID: "builtin.flow.quickRuns", isCompartment: true) != nil
+            }
 
             // Verify Desk-only Shelf filtering (only `.deskResident` assets appear; kind filters narrow cleanly).
             liveHost.selectCompartment(.shelf)

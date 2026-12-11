@@ -846,21 +846,21 @@ public struct IslandObsidianSurface: View, Animatable {
         let bodyTopColor: Color = {
             switch surfaceStyle {
             case .obsidianGlass:
-                Color(red: 9.0 / 255.0, green: 18.0 / 255.0, blue: 16.0 / 255.0, opacity: baseAlpha)
+                return Color(red: 9.0 / 255.0, green: 9.0 / 255.0, blue: 11.0 / 255.0, opacity: max(0.88, baseAlpha))
             case .pureObsidian:
-                Color(red: 3.0 / 255.0, green: 5.0 / 255.0, blue: 5.0 / 255.0, opacity: baseAlpha)
+                return Color(red: 6.0 / 255.0, green: 6.0 / 255.0, blue: 8.0 / 255.0, opacity: baseAlpha)
             case .celadonLustre:
-                Color(red: 13.0 / 255.0, green: 38.0 / 255.0, blue: 30.0 / 255.0, opacity: baseAlpha)
+                return Color(red: 15.0 / 255.0, green: 13.0 / 255.0, blue: 10.0 / 255.0, opacity: max(0.86, baseAlpha))
             }
         }()
         let bodyBottomColor: Color = {
             switch surfaceStyle {
             case .obsidianGlass:
-                Color(red: 5.0 / 255.0, green: 12.0 / 255.0, blue: 11.0 / 255.0, opacity: deepAlpha)
+                return Color(red: 7.0 / 255.0, green: 7.0 / 255.0, blue: 9.0 / 255.0, opacity: max(0.93, deepAlpha))
             case .pureObsidian:
-                Color(red: 5.0 / 255.0, green: 7.0 / 255.0, blue: 7.0 / 255.0, opacity: deepAlpha)
+                return Color(red: 5.0 / 255.0, green: 5.0 / 255.0, blue: 7.0 / 255.0, opacity: deepAlpha)
             case .celadonLustre:
-                Color(red: 8.0 / 255.0, green: 26.0 / 255.0, blue: 21.0 / 255.0, opacity: deepAlpha)
+                return Color(red: 11.0 / 255.0, green: 9.0 / 255.0, blue: 8.0 / 255.0, opacity: max(0.92, deepAlpha))
             }
         }()
 
@@ -1309,34 +1309,49 @@ public struct IslandObsidianSlotBackground: View {
     private func slotView<S: InsettableShape>(shape: S, flat: Bool) -> some View {
         if flat {
             shape
-                .fill(isHighlighted ? Color(red: 0.11, green: 0.22, blue: 0.19) : Color(red: 0.08, green: 0.13, blue: 0.12))
+                .fill(
+                    isHighlighted
+                        ? Color(red: 44.0 / 255.0, green: 36.0 / 255.0, blue: 22.0 / 255.0)
+                        : Color(red: 22.0 / 255.0, green: 21.0 / 255.0, blue: 20.0 / 255.0)
+                )
                 .overlay(
                     shape.strokeBorder(
-                        isHighlighted ? accentHighlight.opacity(0.85) : Color.white.opacity(0.24),
-                        lineWidth: isHighlighted ? 1.2 : 0.9
+                        isHighlighted ? accentHighlight.opacity(0.85) : Color(red: 0.92, green: 0.76, blue: 0.44).opacity(0.26),
+                        lineWidth: isHighlighted ? 1.1 : 0.8
                     )
                 )
+        } else if isHighlighted {
+            JadeSelectionLozenge(
+                radius: isCapsule ? 100 : cornerRadius,
+                material: .obsidianGold
+            )
         } else {
+            let stoneGradient = LinearGradient(
+                colors: [
+                    Color(red: 0.136, green: 0.128, blue: 0.118),
+                    Color(red: 0.090, green: 0.085, blue: 0.080)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
             shape
                 .fill(
-                    LinearGradient(
-                        colors: isHighlighted
-                            ? [accentColor.opacity(0.22), accentColor.opacity(0.11)]
-                            : [Color.white.opacity(0.082), Color.white.opacity(0.042)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
+                    stoneGradient
+                        .shadow(.inner(color: Color(red: 0.985, green: 0.895, blue: 0.685).opacity(0.14), radius: 1.8, x: 0, y: 1.2))
+                        .shadow(.inner(color: .black.opacity(0.55), radius: 2.8, x: 0, y: -1.6))
                 )
                 .overlay(
                     shape.strokeBorder(
                         LinearGradient(
-                            colors: isHighlighted
-                                ? [accentHighlight.opacity(0.62), accentColor.opacity(0.26)]
-                                : [Color.white.opacity(0.16), Color.white.opacity(0.05)],
-                            startPoint: .top,
-                            endPoint: .bottom
+                            colors: [
+                                Color(red: 0.965, green: 0.875, blue: 0.665).opacity(0.20),
+                                Color.white.opacity(0.05),
+                                Color(red: 0.875, green: 0.720, blue: 0.420).opacity(0.13)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
                         ),
-                        lineWidth: isHighlighted ? 1.0 : 0.75
+                        lineWidth: 0.85
                     )
                 )
         }

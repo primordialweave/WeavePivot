@@ -503,8 +503,12 @@ struct WeaveWeftZoomPreviewView: View {
                             }
                             .frame(maxWidth: .infinity)
                             .frame(height: 92)
+                            .background(ObsidianGoldPalette.shell)
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .jadeSurface(.inset, radius: 9)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(ObsidianGoldPalette.warmWashHover, lineWidth: 0.8)
+                            )
 
                             JadeAssetTitlePlaque(title: URL(fileURLWithPath: path).lastPathComponent, size: .compact)
                         }
@@ -524,13 +528,18 @@ struct WeaveWeftZoomPreviewView: View {
                         JadeVideoPlayBadge(diameter: 44)
                     }
                 }
+                .padding(4)
+                .background(ObsidianGoldPalette.shell)
                 .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .jadeSurface(.inset, radius: 12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(ObsidianGoldPalette.warmWashHover, lineWidth: 0.8)
+                )
             } else {
                 if asset.kind == .text {
                     Text(asset.preferredDisplayTitle)
                         .font(JadeTypography.cardTitleProminent)
-                        .foregroundStyle(JadePalette.ink)
+                        .foregroundStyle(ObsidianGoldPalette.primaryText)
                         .lineLimit(1)
                 } else {
                     JadeAssetTitlePlaque(title: asset.preferredDisplayTitle, size: .standard, maxWidth: 300)
@@ -538,19 +547,31 @@ struct WeaveWeftZoomPreviewView: View {
                 ScrollView {
                     Text(asset.readableText ?? asset.defaultSearchableText)
                         .font(JadeTypography.code)
-                        .foregroundStyle(JadePalette.ink)
+                        .foregroundStyle(ObsidianGoldPalette.primaryText)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)
                 }
-                .jadeSurface(.inset, radius: 12)
+                .background(ObsidianGoldPalette.shell, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(ObsidianGoldPalette.warmWashHover, lineWidth: 0.8)
+                )
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .jadeSurface(.card, radius: 18, selected: true)
-        .environment(\.jadeAccentMaterial, accentMaterial)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(ObsidianGoldPalette.tile)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(ObsidianGoldPalette.burnished.opacity(0.45), lineWidth: 1.0)
+                )
+        )
+        .shadow(color: .black.opacity(0.50), radius: 14, y: 6)
+        .environment(\.jadeAccentMaterial, .amberHoney)
         .environment(\.jadeAppearance, JadeAppearanceRuntime.shared.preferences)
-        .environment(\.colorScheme, JadeAppearanceRuntime.shared.resolvedColorScheme)
+        .environment(\.colorScheme, .dark)
         .fontDesign(JadeAppearanceRuntime.shared.preferences.fontStyle.swiftUIDesign)
         .onAppear {
             if ThumbnailService.supportsThumbnail(for: asset) {

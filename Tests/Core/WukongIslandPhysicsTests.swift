@@ -289,4 +289,149 @@ final class WukongIslandPhysicsTests: XCTestCase {
         }
         XCTAssertTrue(bank.isSettled)
     }
+
+    func testTenStateWukongVisorExpressionsAndMicroRigTargets() {
+        XCTAssertEqual(WukongVisorExpression.allCases.count, 10)
+        let titles = Set(WukongVisorExpression.allCases.map(\.moodTitleKey))
+        XCTAssertEqual(titles.count, 10, "Each of the 10 Wukong visor states must map to a distinct bilingual mood key")
+
+        for expr in WukongVisorExpression.allCases {
+            let rig = expr.rigTarget
+            XCTAssertTrue(rig.filletTightness.isFinite && rig.pupilScale.isFinite)
+            XCTAssertGreaterThan(rig.pupilScale, 0.5)
+        }
+
+        XCTAssertEqual(
+            WukongVisorExpression.resolve(
+                temperament: .dizzySwirl,
+                state: .expanded,
+                isBackflipping: true,
+                isSentinelActive: true,
+                isSearchingOrScanning: true,
+                isDraggingOrBentoEditing: true
+            ),
+            .backflip
+        )
+        XCTAssertEqual(
+            WukongVisorExpression.resolve(
+                temperament: .calmAlert,
+                state: .expanded,
+                isSentinelActive: true,
+                isSearchingOrScanning: true
+            ),
+            .sentinel
+        )
+        XCTAssertEqual(
+            WukongVisorExpression.resolve(
+                temperament: .calmAlert,
+                state: .expanded,
+                isSearchingOrScanning: true
+            ),
+            .fiery
+        )
+        XCTAssertEqual(
+            WukongVisorExpression.resolve(
+                temperament: .savorSmile,
+                state: .result
+            ),
+            .savor
+        )
+        XCTAssertEqual(
+            WukongVisorExpression.resolve(
+                temperament: .calmAlert,
+                state: .expanded,
+                isDraggingOrBentoEditing: true
+            ),
+            .curious
+        )
+        XCTAssertEqual(
+            WukongVisorExpression.resolve(
+                temperament: .zenClosed,
+                state: .dormant
+            ),
+            .doze
+        )
+    }
+
+    func testModularBlackGoldBentoDeckReducerSmartStackAndDragPhysics() {
+        var slots = IslandBentoSlotConfig.defaultBlackGoldLayout
+        let initial = IslandBentoDeckReducer.solve(slots: slots)
+        XCTAssertEqual(initial.placedSlots.count, 6)
+        XCTAssertEqual(initial.occupiedCells, 8)
+        XCTAssertTrue(initial.overflowSlotIDs.isEmpty)
+
+        // 1. Smart Stack stepping wraps cleanly around stacked widgets (`slot.clipboardFlow` has 2 widgets).
+        XCTAssertTrue(initial.placedSlots[3].slot.isSmartStack)
+        XCTAssertEqual(initial.placedSlots[3].activeWidgetID, IslandSystemWidgetID.clipboardVault.rawValue)
+        slots = IslandBentoDeckReducer.stepStack(slots: slots, slotID: "slot.clipboardFlow", delta: 1)
+        XCTAssertEqual(
+            IslandBentoDeckReducer.solve(slots: slots).placedSlots[3].activeWidgetID,
+            "builtin.flow.quickRuns"
+        )
+        slots = IslandBentoDeckReducer.stepStack(slots: slots, slotID: "slot.clipboardFlow", delta: 1)
+        XCTAssertEqual(
+            IslandBentoDeckReducer.solve(slots: slots).placedSlots[3].activeWidgetID,
+            IslandSystemWidgetID.clipboardVault.rawValue
+        )
+
+        // 2. Drag-merging `slot.trayMini` (1 widget) onto `slot.captureCalendar` (2 widgets) creates a 3-deep Smart Stack.
+        slots = IslandBentoDeckReducer.mergeSmartStack(
+            slots: slots,
+            sourceSlotID: "slot.trayMini",
+            targetSlotID: "slot.captureCalendar"
+        )
+        XCTAssertEqual(slots.count, 5)
+        let mergedTarget = slots.first(where: { $0.id == "slot.captureCalendar" })
+        XCTAssertEqual(mergedTarget?.stackWidgetIDs.count, 3)
+        XCTAssertEqual(mergedTarget?.activeWidgetID, IslandSystemWidgetID.trayMini.rawValue)
+
+        // Exceeding maxStackDepth (3) leaves slots unchanged.
+        let overflowAttempt = IslandBentoDeckReducer.mergeSmartStack(
+            slots: slots,
+            sourceSlotID: "slot.wukong",
+            targetSlotID: "slot.captureCalendar"
+        )
+        XCTAssertEqual(overflowAttempt, slots)
+
+        // 3. Removing from a Smart Stack pops only the active widget; mounting restores the removed widget.
+        slots = IslandBentoDeckReducer.removeActiveOrSlot(slots: slots, slotID: "slot.captureCalendar")
+        XCTAssertEqual(slots.first(where: { $0.id == "slot.captureCalendar" })?.stackWidgetIDs.count, 2)
+        slots = IslandBentoDeckReducer.mountWidget(
+            slots: slots,
+            widgetID: IslandSystemWidgetID.trayMini.rawValue,
+            preferredSize: .small1x1
+        )
+        XCTAssertEqual(slots.count, 6)
+
+        // 4. Velocity tilt & drop intent classification.
+        XCTAssertEqual(WukongBentoDragPhysics.velocityTiltDegrees(horizontalVelocityPtPerSec: 0), 0, accuracy: 0.001)
+        XCTAssertGreaterThan(WukongBentoDragPhysics.velocityTiltDegrees(horizontalVelocityPtPerSec: 650), 3.0)
+        XCTAssertLessThanOrEqual(WukongBentoDragPhysics.velocityTiltDegrees(horizontalVelocityPtPerSec: 9000), 8.5)
+
+        let tileSize = CGSize(width: 100, height: 84)
+        XCTAssertEqual(
+            WukongBentoDragPhysics.classifyDropIntent(
+                pointerInTile: CGPoint(x: 50, y: 42),
+                tileSize: tileSize,
+                canMergeStack: true
+            ),
+            .stackMerge
+        )
+        XCTAssertEqual(
+            WukongBentoDragPhysics.classifyDropIntent(
+                pointerInTile: CGPoint(x: 10, y: 42),
+                tileSize: tileSize,
+                canMergeStack: true
+            ),
+            .reorderBefore
+        )
+        XCTAssertEqual(
+            WukongBentoDragPhysics.classifyDropIntent(
+                pointerInTile: CGPoint(x: 92, y: 42),
+                tileSize: tileSize,
+                canMergeStack: true
+            ),
+            .reorderAfter
+        )
+    }
 }

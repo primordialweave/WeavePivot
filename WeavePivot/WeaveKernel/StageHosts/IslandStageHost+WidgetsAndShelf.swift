@@ -12,8 +12,233 @@ import WeaveMediaUI
 
 @MainActor
 extension IslandStageHost {
+    var effectiveIslandOptics: IslandAccentOptics {
+        islandPreferences.rimPalette == .goldenWeft
+            ? .obsidianGold
+            : IslandAccentOptics.resolve(for: accentMaterial)
+    }
+
     func descriptor(forWidgetID id: String) -> IslandWidgetDescriptor? {
         registeredIslandWidgets.first { $0.id == id }
+    }
+
+    func anyBentoDescriptor(forWidgetID id: String) -> IslandWidgetDescriptor? {
+        if let sys = IslandSystemWidgetID(rawValue: id) {
+            return sys.descriptor
+        }
+        return descriptor(forWidgetID: id)
+    }
+
+    var allBentoWidgetDescriptors: [IslandWidgetDescriptor] {
+        let pluginHubWidgets = registeredIslandWidgets
+            .filter { $0.placement.allowsHubGrid }
+            .sorted { lhs, rhs in
+                if lhs.order != rhs.order { return lhs.order < rhs.order }
+                return lhs.id < rhs.id
+            }
+        return pluginHubWidgets + IslandSystemWidgetID.allDescriptors
+    }
+
+    func setBentoEditing(_ editing: Bool) {
+        guard isBentoEditing != editing else { return }
+        if editing {
+            motion.cancelWukongBackflip()
+        }
+        if editing && isExpandedSearchRevealed && queryText.isEmpty {
+            isExpandedSearchRevealed = false
+        }
+        withAnimation(IslandMotion.compartmentSwitch(
+            reduceMotion: reduceMotion,
+            rhythm: appearance.motionRhythm,
+            style: islandPreferences.motionStyle
+        )) {
+            isBentoEditing = editing
+        }
+        performHaptic(.alignment)
+        if context.state == .expanded {
+            recomputeLayout(
+                for: activeScreen(),
+                animation: IslandMotion.compartmentSwitch(
+                    reduceMotion: reduceMotion,
+                    rhythm: appearance.motionRhythm,
+                    style: islandPreferences.motionStyle
+                )
+            )
+        }
+    }
+
+    func toggleBentoEditing() {
+        if context.state != .expanded {
+            selectCompartment(.hub)
+        }
+        setBentoEditing(!isBentoEditing)
+    }
+
+    func setExpandedSearchRevealed(_ revealed: Bool) {
+        guard isExpandedSearchRevealed != revealed else { return }
+        if revealed && isBentoEditing {
+            isBentoEditing = false
+        }
+        withAnimation(IslandMotion.compartmentSwitch(
+            reduceMotion: reduceMotion,
+            rhythm: appearance.motionRhythm,
+            style: islandPreferences.motionStyle
+        )) {
+            isExpandedSearchRevealed = revealed
+        }
+        if !revealed && !queryText.isEmpty {
+            queryText = ""
+            searchHits = []
+            searchSelection = 0
+        }
+        if revealed {
+            if !context.holdsKey {
+                context.holdsKey = true
+                syncPanelWindowState(previousHoldsKey: false)
+            }
+            focusToken &+= 1
+            triggerTemporaryWukongTemperament(.fieryGolden, duration: 1.1)
+        }
+        if context.state == .expanded {
+            recomputeLayout(
+                for: activeScreen(),
+                animation: IslandMotion.compartmentSwitch(
+                    reduceMotion: reduceMotion,
+                    rhythm: appearance.motionRhythm,
+                    style: islandPreferences.motionStyle
+                )
+            )
+        }
+    }
+
+    func toggleExpandedSearch() {
+        if context.state != .expanded {
+            selectCompartment(.hub)
+            setExpandedSearchRevealed(true)
+            return
+        }
+        setExpandedSearchRevealed(!isExpandedSearchRevealed)
+    }
+
+    // MARK: - V4.2 Interactive Bento Slot & Smart Stack Mutations (`ADR-030`)
+
+    private func commitBentoSlotsMutation(_ mutateSlots: @escaping ([IslandBentoSlotConfig]) -> [IslandBentoSlotConfig]) {
+        let baseSlots = effectiveBentoSlots
+        let updatedSlots = IslandBentoDeckReducer.sanitizeDeck(mutateSlots(baseSlots))
+        mutateIslandPreferences { prefs in
+            prefs.bentoSlots = updatedSlots
+            // Preserve dedicated top-wing compartment flags while letting `bentoSlots` own Hub layout.
+            prefs.widgetPlacements = prefs.widgetPlacements.compactMap { item in
+                guard item.showAsCompartment else { return nil }
+                var copy = item
+                copy.showInHub = false
+                return copy
+            }
+        }
+    }
+
+    func reorderBentoSlot(movingSlotID: String, targetSlotID: String, insertAfter: Bool) {
+        guard movingSlotID != targetSlotID else { return }
+        performHaptic(.alignment)
+        commitBentoSlotsMutation { slots in
+            IslandBentoDeckReducer.reorder(
+                slots: slots,
+                movingSlotID: movingSlotID,
+                targetSlotID: targetSlotID,
+                insertAfter: insertAfter
+            )
+        }
+    }
+
+    func mergeBentoSmartStack(sourceSlotID: String, targetSlotID: String) {
+        guard sourceSlotID != targetSlotID else { return }
+        performHaptic(.confirmation)
+        triggerTemporaryWukongTemperament(.joyCrescent, duration: 1.25)
+        commitBentoSlotsMutation { slots in
+            IslandBentoDeckReducer.mergeSmartStack(
+                slots: slots,
+                sourceSlotID: sourceSlotID,
+                targetSlotID: targetSlotID
+            )
+        }
+    }
+
+    func stepBentoSmartStack(slotID: String, delta: Int) {
+        guard delta != 0 else { return }
+        bentoStackFlipDirection[slotID] = delta > 0 ? 1 : -1
+        bentoStackFlipRevision[slotID, default: 0] &+= 1
+        performHaptic(.alignment)
+        commitBentoSlotsMutation { slots in
+            IslandBentoDeckReducer.stepStack(slots: slots, slotID: slotID, delta: delta)
+        }
+    }
+
+    func selectBentoSmartStackIndex(slotID: String, index: Int) {
+        let current = effectiveBentoSlots.first(where: { $0.id == slotID })?.activeStackIndex ?? 0
+        guard current != index else { return }
+        bentoStackFlipDirection[slotID] = index > current ? 1 : -1
+        bentoStackFlipRevision[slotID, default: 0] &+= 1
+        performHaptic(.alignment)
+        commitBentoSlotsMutation { slots in
+            IslandBentoDeckReducer.selectStackIndex(slots: slots, slotID: slotID, index: index)
+        }
+    }
+
+    func cycleBentoSlotSize(slotID: String) {
+        guard let slot = effectiveBentoSlots.first(where: { $0.id == slotID }) else { return }
+        let allowed: [IslandWidgetSize] = {
+            if let activeID = slot.activeWidgetID,
+               let desc = anyBentoDescriptor(forWidgetID: activeID) {
+                let ring = IslandBentoDeckReducer.interactiveCycleSizes.filter { desc.supportedSizes.contains($0) }
+                return ring.isEmpty ? desc.supportedSizes : ring
+            }
+            return IslandBentoDeckReducer.interactiveCycleSizes
+        }()
+        guard allowed.count > 1 else { return }
+        performHaptic(.alignment)
+        commitBentoSlotsMutation { slots in
+            IslandBentoDeckReducer.cycleSize(slots: slots, slotID: slotID, allowedSizes: allowed)
+        }
+    }
+
+    func removeBentoSlotOrActiveWidget(slotID: String) {
+        performHaptic(.alignment)
+        commitBentoSlotsMutation { slots in
+            IslandBentoDeckReducer.removeActiveOrSlot(slots: slots, slotID: slotID)
+        }
+    }
+
+    func mountBentoWidget(_ widgetID: String) {
+        let preferredSize = anyBentoDescriptor(forWidgetID: widgetID)?.defaultSize ?? .small1x1
+        performHaptic(.confirmation)
+        triggerTemporaryWukongTemperament(.joyCrescent, duration: 1.25)
+        commitBentoSlotsMutation { slots in
+            IslandBentoDeckReducer.mountWidget(slots: slots, widgetID: widgetID, preferredSize: preferredSize)
+        }
+    }
+
+    func resetBentoToDefaultBlackGold() {
+        performHaptic(.confirmation)
+        triggerTemporaryWukongTemperament(.joyCrescent, duration: 1.25)
+        mutateIslandPreferences { prefs in
+            prefs.bentoSlots = IslandBentoSlotConfig.defaultBlackGoldLayout
+            prefs.widgetPlacements = prefs.widgetPlacements.compactMap { item in
+                guard item.showAsCompartment else { return nil }
+                var copy = item
+                copy.showInHub = false
+                return copy
+            }
+        }
+    }
+
+    func copyBentoItemWithGoldBead(_ item: IslandShelfItem, originInIsland: CGPoint = CGPoint(x: 200, y: 120)) {
+        selectShelfItem(item)
+        motion.triggerFlyingCopyBead(origin: originInIsland, reduceMotion: reduceMotion)
+        if islandPreferences.jadeRippleEnabled && JadeRippleSpec.isEnabled(reduceMotion: reduceMotion) {
+            motion.rippleToken &+= 1
+        }
+        triggerTemporaryWukongTemperament(.joyCrescent, duration: 1.35)
+        performHaptic(.confirmation)
     }
 
     func setShelfKindFilter(_ filter: IslandShelfKindFilter) {
@@ -81,9 +306,25 @@ extension IslandStageHost {
             return
         }
         if context.activeCompartment == .hub {
-            for placement in activeHubWidgets {
-                let key = snapshotKey(widgetID: placement.widgetID, isCompartment: false)
-                if let snapshot = await renderer(placement.pluginID, placement.widgetID, placement.size, false) {
+            // Render declarative snapshots for all plugin widgets mounted across the Bento Smart Stacks
+            // so Smart Stack 3D flips reveal the back card instantaneously with zero async blank frame.
+            var requestedPairs: [(pluginID: String, widgetID: String, size: IslandWidgetSize)] = []
+            var seenKeys: Set<String> = []
+            for placed in bentoDeckSolution.placedSlots {
+                for widgetID in placed.slot.stackWidgetIDs {
+                    guard IslandSystemWidgetID(rawValue: widgetID) == nil,
+                          let desc = descriptor(forWidgetID: widgetID),
+                          seenKeys.insert(widgetID).inserted else { continue }
+                    let effectiveSize = desc.supportedSizes.contains(placed.slot.size) ? placed.slot.size : desc.defaultSize
+                    requestedPairs.append((desc.pluginID, widgetID, effectiveSize))
+                }
+            }
+            for placement in activeHubWidgets where seenKeys.insert(placement.widgetID).inserted {
+                requestedPairs.append((placement.pluginID, placement.widgetID, placement.size))
+            }
+            for req in requestedPairs {
+                let key = snapshotKey(widgetID: req.widgetID, isCompartment: false)
+                if let snapshot = await renderer(req.pluginID, req.widgetID, req.size, false) {
                     islandWidgetSnapshots[key] = snapshot
                 }
             }
@@ -124,11 +365,11 @@ extension IslandStageHost {
             return
         }
 
-        let enabledWidgetIDs = Set(
-            islandPreferences.widgetPlacements
-                .filter { $0.enabled && ($0.showInHub || $0.showAsCompartment) }
-                .map(\.widgetID)
-        )
+        let legacyEnabledIDs = islandPreferences.widgetPlacements
+            .filter { $0.enabled && ($0.showInHub || $0.showAsCompartment) }
+            .map(\.widgetID)
+        let bentoMountedIDs = effectiveBentoSlots.flatMap(\.stackWidgetIDs)
+        let enabledWidgetIDs = Set(legacyEnabledIDs + bentoMountedIDs)
         let snapshots = await fetcher()
         // Drop stale or Mist-superseded results if another refresh or Mist Shield activation happened during await (`P1-10`).
         guard !Task.isCancelled,
@@ -173,10 +414,14 @@ extension IslandStageHost {
     func selectCompartment(_ compartment: IslandCompartment) {
         let target = availableCompartments.contains(compartment) ? compartment : islandPreferences.defaultCompartment
         guard context.activePluginCompartmentID != nil || context.activeCompartment != target || context.state != .expanded else { return }
-        if !queryText.isEmpty {
+        if !queryText.isEmpty || isExpandedSearchRevealed {
             queryText = ""
             searchHits = []
             searchSelection = 0
+            isExpandedSearchRevealed = false
+        }
+        if target != .hub && isBentoEditing {
+            isBentoEditing = false
         }
         dispatch(.compartmentSelected(target))
         if target == .hub {
@@ -465,10 +710,10 @@ extension IslandStageHost {
             destination: destination
         )
         latestResultThumbnail = thumbnail
+        let optics = effectiveIslandOptics
         if let sourcePoint, islandPreferences.returnFlightEnabled {
             let screenFrame = layout.screenFrame
             let targetPoint = CGPoint(x: layout.islandScreenRect.midX, y: layout.islandScreenRect.minY + 4)
-            let optics = IslandAccentOptics.resolve(for: accentMaterial)
             let useWukongRake = islandPreferences.companionMode.usesRuyiStaffProps
             if useWukongRake && !reduceMotion {
                 motion.clearWukongDizzyAndIdleForRake()
@@ -502,8 +747,11 @@ extension IslandStageHost {
                 onArrived: { [weak self] in
                     self?.motion.wukongRakeLockTargetInPanel = nil
                     self?.triggerSwallowSettle()
+                    self?.triggerTemporaryWukongTemperament(.savorSmile, duration: 1.45)
                 }
             )
+        } else {
+            triggerTemporaryWukongTemperament(.savorSmile, duration: 1.25)
         }
         if islandPreferences.sneakPeekStyle == .off {
             triggerGoldRimPulse()
@@ -554,6 +802,7 @@ extension IslandStageHost {
 
     func updateShelf(
         items: [IslandShelfItem],
+        clipboardItems: [IslandShelfItem]? = nil,
         thumbnails: [String: NSImage],
         sourceIcons: [String: NSImage] = [:],
         clipboardCount: Int,
@@ -562,6 +811,9 @@ extension IslandStageHost {
         let wasEmpty = recentShelfItems.isEmpty
         let previousThumbKeys = Set(shelfThumbnails.keys)
         recentShelfItems = Array(items.prefix(16))
+        if let clipboardItems {
+            recentClipboardItems = Array(clipboardItems.prefix(8))
+        }
         shelfThumbnails = thumbnails
         if Set(thumbnails.keys) != previousThumbKeys || !thumbnails.isEmpty {
             shelfThumbnailRevision &+= 1
@@ -651,9 +903,16 @@ extension IslandStageHost {
         }
         switch targetContext.activeCompartment {
         case .hub:
-            return .hubBento(hubBentoSolution)
+            return .modularBento(
+                solution: bentoDeckSolution.gridSolution,
+                hasSearchBar: isExpandedSearchRevealed,
+                hasWidgetDrawer: isBentoEditing
+            )
         case .shelf:
-            return .shelf(itemCount: filteredDeskShelfItems.count, hasFilterBar: !recentShelfItems.isEmpty)
+            return .shelf(
+                itemCount: filteredDeskShelfItems.count,
+                hasFilterBar: !recentShelfItems.isEmpty || isExpandedSearchRevealed
+            )
         case .activity:
             return .activity(taskCount: activeTaskModels.count, hasActiveQueue: pasteQueueActive)
         }

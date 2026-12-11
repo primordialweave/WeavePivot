@@ -33,7 +33,7 @@ struct IslandStageView: View {
     }
 
     private var optics: IslandAccentOptics {
-        IslandAccentOptics.resolve(for: host.accentMaterial)
+        host.effectiveIslandOptics
     }
 
     var body: some View {
@@ -41,29 +41,41 @@ struct IslandStageView: View {
         let layout = host.layout
         let state = host.context.state
         let showLiveDormantWings = state == .dormant && host.hasLiveDormantWings && !host.isWeftVisible
+        let showDormantCollar = state == .dormant
+            && (host.hasLiveDormantWings || host.isHoveringDormantIsland)
 
         IslandAnimatedShellContainer(
             host: host,
             motion: host.motion,
             layout: layout,
             state: state,
-            showLiveDormantWings: showLiveDormantWings,
+            showLiveDormantWings: showDormantCollar,
             optics: optics,
             reduceMotion: effectiveReduceMotion,
             reduceTransparency: effectiveReduceTransparency
         ) {
-            if state != .dormant || showLiveDormantWings {
-                islandContent(layout: layout, state: state, showLiveDormantWings: showLiveDormantWings)
-                    .frame(width: layout.islandRect.width, height: layout.islandRect.height, alignment: .top)
-                    .allowsHitTesting(!showLiveDormantWings && (state != .awake || host.context.isDragMagnetActive))
-                    .transition(IslandMotion.contentRevealTransition(reduceMotion: effectiveReduceMotion))
+            if state != .dormant || showDormantCollar {
+                islandContent(
+                    layout: layout,
+                    state: state,
+                    showLiveDormantWings: showLiveDormantWings,
+                    showDormantCollar: showDormantCollar
+                )
+                .frame(width: layout.islandRect.width, height: layout.islandRect.height, alignment: .top)
+                .allowsHitTesting(!showDormantCollar && (state != .awake || host.context.isDragMagnetActive))
+                .transition(IslandMotion.contentRevealTransition(reduceMotion: effectiveReduceMotion))
             }
         }
         .frame(width: layout.panelFrame.width, height: layout.panelFrame.height, alignment: .topLeading)
         .ignoresSafeArea()
         .fontDesign(host.appearance.fontStyle.swiftUIDesign)
         .environment(\.jadeTooltipActiveAlways, true)
-        .environment(\.jadeAccentMaterial, host.accentMaterial)
+        .environment(\.jadeTooltipVisualStyle, .obsidianGold)
+        .environment(\.jadeSurfacePalette, .obsidianGold)
+        .environment(
+            \.jadeAccentMaterial,
+            host.islandPreferences.rimPalette == .goldenWeft ? .obsidianGold : host.accentMaterial
+        )
         .environment(\.jadeLanguage, host.language)
         .preferredColorScheme(.dark)
     }
@@ -74,7 +86,8 @@ struct IslandStageView: View {
     private func islandContent(
         layout: IslandLayout,
         state: IslandDisplayState,
-        showLiveDormantWings: Bool
+        showLiveDormantWings: Bool,
+        showDormantCollar: Bool
     ) -> some View {
         VStack(spacing: 0) {
             if layout.mode == .notchFused {
@@ -87,17 +100,27 @@ struct IslandStageView: View {
                     reduceMotion: effectiveReduceMotion,
                     compartmentNamespace: compartmentNamespace
                 )
-            } else if showLiveDormantWings {
+                if state == .expanded {
+                    JadeDivider()
+                        .padding(.horizontal, 16)
+                        .opacity(0.68)
+                }
+            } else if showDormantCollar {
                 detachedDormantLiveBar
             }
 
-            if state == .compact || state == .expanded {
-                // Single persistent search capsule mounted outside the compact/expanded switch
-                // so the underlying AppKit NSTextField preserves CJK IME markedText across state transitions.
+            if state == .compact || (state == .expanded && (host.isExpandedSearchRevealed || !host.queryText.isEmpty)) {
+                // Single persistent on-demand Spotlight search capsule so the underlying AppKit NSTextField
+                // preserves CJK IME markedText across compact/expanded transitions (`ADR-030`).
                 IslandCompactSearchBarView(host: host, state: state, optics: optics)
                     .padding(.horizontal, 14)
-                    .padding(.top, layout.mode == .notchFused ? 6 : 8)
-                    .padding(.bottom, state == .compact ? 6 : 8)
+                    .padding(.top, layout.mode == .notchFused ? 8 : 9)
+                    .padding(.bottom, state == .compact ? 8 : 9)
+                    .transition(
+                        effectiveReduceMotion
+                            ? .opacity
+                            : .opacity.combined(with: .move(edge: .top))
+                    )
             }
 
             Group {
@@ -127,54 +150,73 @@ struct IslandStageView: View {
 
     private var detachedDormantLiveBar: some View {
         HStack(spacing: 8) {
+            if host.islandPreferences.companionMode.showsWukongCharacter || host.isHoveringDormantIsland || host.context.pointerInside {
+                WukongCollarSlotSpacer()
+            }
+            Spacer(minLength: 4)
             if !host.mistEnabled,
                host.context.activeTasks == 0,
                !host.pasteQueueActive,
                let wing = host.activeWidgetLiveWing {
-                let wingAccent = wing.priority >= 20 ? JadeMaterial.amberHoney.spec.crown : optics.crown
+                let wingAccent = wing.priority >= 20 ? ObsidianGoldPalette.champagne : optics.crown
                 JadeIcon(
                     name: JadeIconName.resolve(wing.iconName, fallback: .plugins),
-                    size: 12,
+                    size: 13,
                     style: .engraved,
                     monochromeColor: wingAccent
                 )
                 if let leftLabel = wing.leftLabel, !leftLabel.isEmpty {
                     Text(leftLabel)
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Color.white.opacity(0.92))
                         .lineLimit(1)
                 }
                 if let rightLabel = wing.rightLabel, !rightLabel.isEmpty {
                     Text(rightLabel)
-                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
                         .foregroundStyle(wingAccent)
                         .lineLimit(1)
                         .contentTransition(.numericText())
                 }
             } else {
-                JadeIcon(
-                    name: host.mistEnabled ? .mistVeil : .brand,
-                    size: 12,
-                    style: .engraved,
-                    monochromeColor: optics.crown
-                )
+                if host.mistEnabled {
+                    JadeIcon(
+                        name: .mistVeil,
+                        size: 13.5,
+                        style: .engraved,
+                        monochromeColor: optics.crown
+                    )
+                } else if !host.islandPreferences.companionMode.showsWukongCharacter && !host.context.pointerInside {
+                    JadeIcon(
+                        name: .brand,
+                        size: 13.5,
+                        style: .engraved,
+                        monochromeColor: optics.crown
+                    )
+                }
                 if host.context.activeTasks > 0 {
                     HStack(spacing: 4) {
-                        Circle().fill(optics.crown).frame(width: 5, height: 5)
+                        Circle().fill(optics.crown).frame(width: 5.5, height: 5.5)
                         Text("\(host.context.activeTasks)")
-                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Color.white.opacity(0.92))
                             .contentTransition(.numericText())
                     }
-                }
-                if host.pasteQueueActive {
+                } else if host.pasteQueueActive {
                     HStack(spacing: 3) {
-                        JadeIcon(name: .queue, size: 11, style: .engraved, monochromeColor: JadeMaterial.amberHoney.spec.crown)
+                        JadeIcon(name: .queue, size: 12.5, style: .engraved, monochromeColor: ObsidianGoldPalette.champagne)
                         Text("\(host.pasteQueueCount)")
-                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Color.white.opacity(0.92))
                             .contentTransition(.numericText())
                     }
+                } else {
+                    JadeIcon(
+                        name: .expand,
+                        size: 12.5,
+                        style: .engraved,
+                        monochromeColor: ObsidianGoldPalette.champagne.opacity(host.context.pointerInside ? 0.92 : 0.62)
+                    )
                 }
             }
         }
@@ -192,12 +234,15 @@ struct IslandStageView: View {
                 reduceMotion: effectiveReduceMotion
             )
         } else if layout.mode == .detachedCapsule {
-            HStack(spacing: 6) {
-                JadeIcon(name: .brand, size: 13, style: .engraved, monochromeColor: optics.crown)
+            HStack(spacing: 8) {
+                WukongCollarSlotSpacer()
                 Text(host.text("app.name"))
-                    .font(JadeTypography.islandCompact)
-                    .foregroundStyle(Color.white.opacity(0.92))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(ObsidianGoldPalette.primaryText)
+                Spacer(minLength: 4)
+                JadeIcon(name: .expand, size: 13.5, style: .engraved, monochromeColor: optics.crown)
             }
+            .padding(.horizontal, 14)
             .frame(maxHeight: .infinity)
         } else {
             EmptyView()
@@ -213,26 +258,23 @@ struct IslandStageView: View {
         } else {
             VStack(spacing: 8) {
                 if host.layout.mode == .detachedCapsule {
-                    HStack {
+                    HStack(spacing: 6) {
+                        WukongCollarSlotSpacer()
+                        Spacer(minLength: 4)
                         IslandCompartmentSwitcher(
                             host: host,
                             optics: optics,
                             reduceMotion: effectiveReduceMotion,
                             namespace: compartmentNamespace
                         )
-                        Spacer()
-                        Button {
-                            host.openSettingsFromIsland()
-                        } label: {
-                            JadeIcon(name: .settings, size: 12, style: .engraved, monochromeColor: Color.white.opacity(0.74))
-                                .frame(width: 22, height: 22)
-                                .background(Color.white.opacity(0.08), in: Circle())
-                        }
-                        .buttonStyle(JadePressableStyle(scale: 0.94))
-                        .jadeTooltip(host.text("settings.title"), icon: .settings, shortcut: "⌘,")
-                        .accessibilityLabel(host.text("settings.title"))
+                        IslandTopCollarUtilityCluster(
+                            host: host,
+                            state: .expanded,
+                            optics: optics
+                        )
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
                 }
 
                 Group {
@@ -245,9 +287,10 @@ struct IslandStageView: View {
                     } else {
                         switch host.context.activeCompartment {
                         case .hub:
-                            IslandHubCompartmentView(
+                            IslandBlackGoldBentoDeckView(
                                 host: host,
-                                optics: optics
+                                optics: optics,
+                                reduceMotion: effectiveReduceMotion
                             )
                         case .shelf:
                             IslandShelfCompartmentView(
@@ -271,6 +314,7 @@ struct IslandStageView: View {
                 )
                 .modifier(IslandSwipeScrubModifier(motion: host.motion, reduceMotion: effectiveReduceMotion))
             }
+            .padding(.top, host.layout.mode == .notchFused ? 6 : 0)
             .padding(.bottom, 10)
         }
     }
@@ -412,7 +456,7 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
             isNotchFused: layout.isTopDocked
         )
         let rippleOrigin = CGPoint(x: liveMidX, y: max(layout.safeAreaTop + 6, liveHeight - 6))
-        let showExpandedSheen = state != .dormant || stretchHeight > 2
+        let showExpandedSheen = state != .dormant || host.isHoveringDormantIsland || stretchHeight > 2
         let showJadeBeam = host.showsJadeBorderBeam
         let liveIslandRect = CGRect(
             x: liveMidX - liveWidth * 0.5,
@@ -489,6 +533,18 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
                 optics: optics,
                 reduceMotion: reduceMotion,
                 reduceTransparency: reduceTransparency
+            )
+            .frame(width: layout.panelFrame.width, height: layout.panelFrame.height, alignment: .topLeading)
+
+            // Unclipped standalone left-of-notch Wukong companion & 120 Hz 360° backflip wing-vault overlay (`ADR-030` V4.4).
+            IslandFloatingWukongCollarOverlay(
+                host: host,
+                motion: motion,
+                layout: layout,
+                liveIslandRect: liveIslandRect,
+                state: state,
+                showDormantCollar: showLiveDormantWings,
+                reduceMotion: reduceMotion
             )
             .frame(width: layout.panelFrame.width, height: layout.panelFrame.height, alignment: .topLeading)
 

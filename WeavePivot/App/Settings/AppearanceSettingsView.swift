@@ -66,7 +66,7 @@ struct AppearanceSettingsView: View {
                             material: accent
                         )
                     }
-                    HStack(spacing: 9) {
+                    HStack(spacing: 8) {
                         ForEach(JadeMaterial.accentChoices) { stone in
                             JadeColorSwatch(
                                 material: stone,

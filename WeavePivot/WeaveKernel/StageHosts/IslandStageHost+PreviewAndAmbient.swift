@@ -62,7 +62,7 @@ extension IslandStageHost {
         let screenFrame = layout.screenFrame
         let source = CGPoint(x: screenFrame.midX, y: screenFrame.midY + 40)
         let target = CGPoint(x: layout.islandScreenRect.midX, y: layout.islandScreenRect.minY + 4)
-        let optics = IslandAccentOptics.resolve(for: accentMaterial)
+        let optics = effectiveIslandOptics
         let useWukongRake = islandPreferences.companionMode.usesRuyiStaffProps
         if liveMonitoringEnabled {
             if useWukongRake && !reduceMotion {
@@ -246,6 +246,9 @@ extension IslandStageHost {
             screen: screen,
             isDragMagnetActive: nextContext.isDragMagnetActive,
             hasLiveDormantWings: liveDormantWingsActive(for: nextContext),
+            hasResidentCompanion: residentWukongActive(for: nextContext),
+            isPointerHoveringDormant: dormantHoverBloomActive(for: nextContext),
+            isWeftVisible: isWeftVisible,
             hasFlowDropSlots: !pinnedDropFlows.isEmpty,
             detachedPosition: islandPreferences.detachedPosition,
             expandedContent: expandedContentMetrics(for: nextContext),
@@ -318,6 +321,7 @@ extension IslandStageHost {
         rebuilt.holdsKey = existingPanel.holdsKey
         rebuilt.alphaValue = existingPanel.alphaValue
         rebuilt.activeHitCanvasRect = existingPanel.activeHitCanvasRect
+        rebuilt.companionHitCanvasRect = existingPanel.companionHitCanvasRect
         rebuilt.satelliteHitCanvasRect = existingPanel.satelliteHitCanvasRect
         rebuilt.activeHitEarRadius = existingPanel.activeHitEarRadius
         rebuilt.activeHitBottomPadding = existingPanel.activeHitBottomPadding
@@ -365,23 +369,51 @@ extension IslandStageHost {
     func setWeftVisible(_ visible: Bool) {
         guard isWeftVisible != visible else { return }
         let previousLive = hasLiveDormantWings
+        let previousHoverBloom = isHoveringDormantIsland
         isWeftVisible = visible
         if visible {
             pendingGoldRimPulse = false
             // Cancel any pending dormant hover wake so re-entering the notch while Weft is open never retriggers reveal.
             hoverWakeTimer?.invalidate()
             hoverWakeTimer = nil
+        } else if context.state == .dormant {
+            let screen = activeScreen()
+            if let pointer = latestPointerLocation {
+                let winglessProbe = Self.resolveLayout(
+                    state: .dormant,
+                    screen: screen,
+                    isDragMagnetActive: false,
+                    hasLiveDormantWings: hasLiveDormantWings,
+                    hasResidentCompanion: showsResidentWukong,
+                    isPointerHoveringDormant: false,
+                    isWeftVisible: false,
+                    hasFlowDropSlots: !pinnedDropFlows.isEmpty,
+                    detachedPosition: islandPreferences.detachedPosition,
+                    expandedContent: expandedContentMetrics(for: context),
+                    resultPresentation: context.resultPresentation,
+                    cornerSoftness: appearance.cornerSoftness,
+                    sizePreset: islandPreferences.sizePreset,
+                    detachedStyle: islandPreferences.detachedStyle
+                )
+                context.pointerInside = winglessProbe.containsInHoverZone(pointer, currentlyInside: false)
+            } else {
+                context.pointerInside = false
+            }
+            if !context.pointerInside && motion.wukongRakeLockTargetInPanel == nil {
+                wukongTemperamentResetTask?.cancel()
+                wukongPokeTracker.reset()
+                wukongShakeDetector.reset()
+                motion.snapWukongToDormantRest()
+            }
         }
         if !visible && context.state == .awake && !context.isDragMagnetActive && !isVerticalGestureActive {
             dispatch(.pointerLeft)
         }
-        if previousLive != hasLiveDormantWings && context.state == .dormant {
-            recomputeLayout(for: activeScreen(), animation: nil)
-            if !visible, let pointer = latestPointerLocation {
-                // Prevent a stationary cursor resting in a newly re-expanded dormant wing from immediately
-                // firing `.pointerEntered` and re-revealing Weft right after intentional dismissal.
-                context.pointerInside = layout.containsInHoverZone(pointer, currentlyInside: false)
-            }
+        if (previousLive != hasLiveDormantWings || previousHoverBloom != isHoveringDormantIsland || visible) && context.state == .dormant {
+            recomputeLayout(
+                for: activeScreen(),
+                animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion)
+            )
         } else {
             updatePanelMousePassthrough(pointer: latestPointerLocation)
         }
@@ -477,6 +509,34 @@ extension IslandStageHost {
         liveDormantWingsActive(for: context)
     }
 
+    /// True when Wukong resides as a standalone left-of-notch companion in wingless `.dormant`
+    /// and vaults into the expanded left wing on hover / Weft / open states (`ADR-030` V4.4).
+    var showsResidentWukong: Bool {
+        residentWukongActive(for: context)
+    }
+
+    var isHoveringDormantIsland: Bool {
+        dormantHoverBloomActive(for: context)
+    }
+
+    func residentWukongActive(for targetContext: IslandContext) -> Bool {
+        _ = targetContext
+        return islandPreferences.companionMode.showsWukongCharacter
+    }
+
+    func dormantHoverBloomActive(for targetContext: IslandContext) -> Bool {
+        guard targetContext.state == .dormant, livePreviewMode == .off else { return false }
+        if isWeftVisible {
+            if let screen = activeScreen() {
+                return screen.safeAreaInsets.top > 0
+                    && screen.auxiliaryTopLeftArea != nil
+                    && screen.auxiliaryTopRightArea != nil
+            }
+            return layout.mode == .notchFused
+        }
+        return targetContext.pointerInside
+    }
+
     func liveDormantWingsActive(for targetContext: IslandContext) -> Bool {
         islandPreferences.showsDormantLiveWings
             && (targetContext.activeTasks > 0 || pasteQueueActive || mistEnabled || activeWidgetLiveWing != nil)
@@ -532,13 +592,42 @@ extension IslandStageHost {
 
     /// Deterministic Bento grid layout for currently enabled Hub widgets, bounded to the active screen's elastic ceiling.
     var hubBentoSolution: IslandBentoGridSolution {
+        bentoDeckSolution.gridSolution
+    }
+
+    /// Unified V4.2 Bento Smart Stack slot list (`ADR-030`).
+    /// Honors explicit legacy `widgetPlacements` overrides when `bentoSlots` is untouched,
+    /// while defaulting out-of-the-box to `IslandBentoSlotConfig.defaultBlackGoldLayout`.
+    var effectiveBentoSlots: [IslandBentoSlotConfig] {
+        let legacyHubPlacements = activeHubWidgets
+        if !legacyHubPlacements.isEmpty && islandPreferences.bentoSlots == IslandBentoSlotConfig.defaultBlackGoldLayout {
+            return legacyHubPlacements.map { placement in
+                IslandBentoSlotConfig(
+                    id: "slot.\(placement.widgetID)",
+                    size: placement.size,
+                    stackWidgetIDs: [placement.widgetID]
+                )
+            }
+        }
+        return islandPreferences.bentoSlots
+    }
+
+    /// Resolved V4.2 `4 × 2` Bento Smart Stack deck solution bounded to the active display's elastic ceiling.
+    var bentoDeckSolution: IslandBentoDeckSolution {
         let screenMaxWidth: Double = {
             if let screen = activeScreen() {
                 return Double(min(IslandLayoutEngine.maxElasticBodyWidth, floor(screen.frame.width * 0.56)))
             }
             return Double(IslandLayoutEngine.maxElasticBodyWidth)
         }()
-        return IslandBentoGridSolver.solve(widgets: activeHubWidgets, maxCanvasWidth: screenMaxWidth)
+        let systemIDs = Set(IslandSystemWidgetID.allCases.map(\.rawValue))
+        let availableIDs: Set<String>? = registeredIslandWidgets.isEmpty
+            ? nil
+            : systemIDs.union(registeredIslandWidgets.filter { $0.placement.allowsHubGrid }.map(\.id))
+        return IslandBentoDeckReducer.solve(
+            slots: effectiveBentoSlots,
+            availableWidgetIDs: availableIDs,
+            maxCanvasWidth: screenMaxWidth
+        )
     }
-
 }
