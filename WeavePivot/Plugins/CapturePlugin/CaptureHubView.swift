@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import Translation
 import WeavePluginKit
 import WeaveKernelCore
 import WeaveServices
@@ -130,6 +129,7 @@ public struct CaptureHubView: View {
     @State var isTranslatingOffline = false
     @State var visionResult: CaptureVisionAnalysisResult?
     @State var offlineTranslationOutcome: CaptureOfflineTranslationOutcome?
+    @State var translationGeneration: UInt64 = 0
     @State var showingTranslationSheet = false
     @State var translationSourceText = ""
     @State var precisionMode: CapturePrecisionToolMode? = nil
@@ -276,6 +276,7 @@ public struct CaptureHubView: View {
         }
         .foregroundStyle(JadePalette.ink)
         .onChange(of: selectedCapture?.id, initial: true) { _, id in
+            resetTranslation()
             selectedCaptureID = id
             transformedCanvasBase = nil
             framedCanvasImage = nil
@@ -331,7 +332,7 @@ public struct CaptureHubView: View {
                   item.text != newText else { return }
             _ = workingDocument.updateItem(id: id) { $0.text = newText }
         }
-        .sheet(
+        .jadeModal(
             isPresented: Binding(
                 get: { pendingRemovalIDs != nil },
                 set: { if !$0 { pendingRemovalIDs = nil } }
@@ -354,7 +355,17 @@ public struct CaptureHubView: View {
                 }
             )
         }
-        .translationPresentation(isPresented: $showingTranslationSheet, text: translationSourceText)
+        .jadeModal(isPresented: $showingTranslationSheet, onDismiss: {
+            translationSourceText = ""
+        }) {
+            CaptureTranslationDialog(
+                text: translationSourceText, initialOutcome: offlineTranslationOutcome,
+                localize: localize, onClose: { showingTranslationSheet = false }
+            )
+        }
+        .onChange(of: deskStore.mistEnabled) { _, active in
+            if active { resetTranslation() }
+        }
         .onChange(of: requestedSelectionID, initial: true) { _, targetID in
             guard let targetID else { return }
             selectedCaptureID = targetID

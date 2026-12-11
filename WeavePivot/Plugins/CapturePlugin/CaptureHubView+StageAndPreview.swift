@@ -479,7 +479,7 @@ extension CaptureHubView {
 
     func runVisionAnalysis(on image: CGImage) {
         isAnalyzingVision = true
-        offlineTranslationOutcome = nil
+        resetTranslation()
         let target = workingDocument.render(onto: image) ?? image
         Task { @MainActor in
             let result: CaptureVisionAnalysisResult
@@ -497,13 +497,24 @@ extension CaptureHubView {
     }
 
     func runOfflineTranslation(for text: String) {
-        guard !isTranslatingOffline else { return }
+        guard !isTranslatingOffline, !deskStore.mistEnabled else { return }
         isTranslatingOffline = true
+        translationGeneration &+= 1
+        let generation = translationGeneration
         Task { @MainActor in
             let outcome = await CaptureOfflineTranslationEngine.translateStrictlyOffline(text)
+            guard translationGeneration == generation, !deskStore.mistEnabled else { return }
             isTranslatingOffline = false
             offlineTranslationOutcome = outcome
         }
+    }
+
+    func resetTranslation() {
+        translationGeneration &+= 1
+        showingTranslationSheet = false
+        translationSourceText = ""
+        isTranslatingOffline = false
+        offlineTranslationOutcome = nil
     }
 
     @ViewBuilder
@@ -540,14 +551,9 @@ extension CaptureHubView {
                 }
                 HStack(spacing: 5) {
                     JadePill(localize("capture.vision.translation.openSettings"), emphasis: .soft, height: 24, horizontalPadding: 6, fullWidth: true) {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.Localization-Settings.extension") {
-                            NSWorkspace.shared.open(url)
-                        }
+                        CaptureTranslationDialog.openLanguageSettings()
                     }
-                    JadePill(localize("capture.vision.translation.systemOnline"), emphasis: .regular, height: 24, horizontalPadding: 6, fullWidth: true) {
-                        translationSourceText = sourceText
-                        showingTranslationSheet = true
-                    }
+                    translationLanguageAction(sourceText)
                 }
 
             case .unsupportedLanguagePair(let src, let dst):
@@ -559,15 +565,24 @@ extension CaptureHubView {
                     Spacer(minLength: 0)
                     JadeTagPill(title: "\(src) → \(dst)", material: .amberHoney, emphasis: .soft)
                 }
+                translationLanguageAction(sourceText)
 
-            case .failed(let message):
-                Text(message)
+            case .failed:
+                Text(localize("capture.vision.translation.failed"))
                     .font(JadeTypography.caption)
                     .foregroundStyle(JadePalette.secondaryInk)
             }
         }
         .padding(8)
         .jadeSurface(.inset, radius: 11)
+    }
+
+    private func translationLanguageAction(_ text: String) -> some View {
+        JadePill(localize("capture.vision.translation.chooseLanguage"), emphasis: .regular, height: 24, horizontalPadding: 6, fullWidth: true) {
+            guard !deskStore.mistEnabled else { return }
+            translationSourceText = text
+            showingTranslationSheet = true
+        }
     }
 
     func runForegroundCutout(from image: CGImage, sourceBundleID: String?) {

@@ -69,6 +69,7 @@ struct ShellSettingsView: View {
     let controller: ApplicationController
     var standaloneWindow: Bool = false
     var searchQuery: String = ""
+    weak var chromeWindow: NSWindow?
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -82,11 +83,13 @@ struct ShellSettingsView: View {
         standaloneWindow: Bool = false,
         startsOnClipboard: Bool = false,
         initialDestination: SettingsDestination? = nil,
-        searchQuery: String = ""
+        searchQuery: String = "",
+        chromeWindow: NSWindow? = nil
     ) {
         self.controller = controller
         self.standaloneWindow = standaloneWindow
         self.searchQuery = searchQuery
+        self.chromeWindow = chromeWindow
         if let initialDestination {
             _selectedDestination = State(initialValue: initialDestination)
         } else if startsOnClipboard {
@@ -190,12 +193,20 @@ struct ShellSettingsView: View {
                     JadeWallpaper()
                         .ignoresSafeArea()
                     VStack(spacing: 8) {
+                        if let chromeWindow {
+                            HStack(spacing: 8) {
+                                JadeWindowControls(window: chromeWindow, localize: controller.text)
+                                JadeWindowDragRegion()
+                            }
+                            .frame(height: 34)
+                        }
                         if runtimeState.isStorageDegraded {
                             storageDegradedBanner
                         }
                         settingsColumns
                     }
                     .padding(12)
+                    .ignoresSafeArea(.container, edges: .top)
                 }
             } else {
                 settingsColumns

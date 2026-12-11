@@ -86,16 +86,16 @@ struct ClipboardPluginSettingsView: View {
             clipboardAutomationRulesSettings
             clipboardIntelligenceSettings
         }
-        .sheet(isPresented: $showingRuleEditorSheet) {
+        .jadeModal(isPresented: $showingRuleEditorSheet) {
             automationRuleEditorSheet
         }
-        .sheet(isPresented: $showingBackupExportSheet) {
+        .jadeModal(isPresented: $showingBackupExportSheet) {
             clipboardBackupExportSheet
         }
-        .sheet(isPresented: $showingBackupImportSheet) {
+        .jadeModal(isPresented: $showingBackupImportSheet) {
             clipboardBackupImportSheet
         }
-        .sheet(item: $clipboardDialog) { dialog in
+        .jadeModal(item: $clipboardDialog) { dialog in
             switch dialog {
             case .destructive(_, let model, let apply):
                 ConfirmSheet(

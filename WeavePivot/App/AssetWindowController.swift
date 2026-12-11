@@ -111,8 +111,6 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
             window.isOpaque = false
             window.backgroundColor = .clear
             window.title = latest.preferredDisplayTitle
-            window.applyJadeTitlebar(toolbarIdentifier: "WeavePivotAssetTitlebar")
-            window.titlebarSeparatorStyle = .none
             window.contentMinSize = CGSize(width: min(520, size.width), height: min(380, size.height))
             window.isReleasedWhenClosed = false
             window.delegate = self
@@ -127,9 +125,11 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
                     bundle: bundle,
                     scope: scope,
                     thumbnailService: controller.thumbnailService,
-                    controllerBox: controllerBox
+                    controllerBox: controllerBox,
+                    chromeWindow: window
                 )
             )
+            window.applyJadeTitlebar()
             window.setContentSize(size)
             if let hub, hub.isVisible, let visible {
                 let frame = window.frame
@@ -329,6 +329,7 @@ struct AssetWindowContent: View {
     let scope: RetentionScope
     let thumbnailService: ThumbnailService
     let controllerBox: WeakApplicationControllerBox
+    weak var chromeWindow: NSWindow?
 
     @State private var imageDocument = CaptureAnnotationDocument()
 
@@ -363,10 +364,19 @@ struct AssetWindowContent: View {
                 .accessibilityAddTraits(.isHeader)
         }
         // Reserve matching space on both sides so the title is centered across the window.
-        .padding(.horizontal, 90)
+        .padding(.horizontal, 102)
         .frame(maxWidth: .infinity, minHeight: 39)
         .contentShape(Rectangle())
         .gesture(WindowDragGesture())
+        .allowsWindowActivationEvents()
+        .overlay(alignment: .leading) {
+            if let chromeWindow {
+                JadeWindowControls(window: chromeWindow) { [controllerBox] key in
+                    controllerBox.value?.text(key) ?? key
+                }
+                .padding(.leading, JadeLayout.windowInset + 5)
+            }
+        }
     }
 
     @ViewBuilder

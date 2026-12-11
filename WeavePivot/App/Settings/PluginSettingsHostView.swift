@@ -353,12 +353,7 @@ struct JadeSchemaSettingsRenderer: View {
                     .foregroundStyle(JadePalette.muted)
                     .lineLimit(1)
                 JadePill(controller.text("flow.studio.param.chooseFolder"), icon: .folderOpen, emphasis: .soft, height: 30, horizontalPadding: 10) {
-                    let panel = NSOpenPanel()
-                    panel.canChooseFiles = false
-                    panel.canChooseDirectories = true
-                    panel.canCreateDirectories = true
-                    panel.allowsMultipleSelection = false
-                    if panel.runModal() == .OK, let url = panel.url {
+                    if let url = JadeFileDialog.open(selection: .folders, canCreateFolders: true).first {
                         controller.setDeclarativeSettingValue(.string(url.path), for: field, pluginID: pluginID)
                     }
                 }

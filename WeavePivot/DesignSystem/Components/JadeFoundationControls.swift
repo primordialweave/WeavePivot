@@ -1,4 +1,3 @@
-#if DEBUG || WEAVE_DEV_UI
 import AppKit
 import SwiftUI
 #if canImport(WeavePluginKit)
@@ -19,6 +18,7 @@ public struct JadeChoice<ID: Hashable>: Identifiable {
     }
 }
 
+#if DEBUG || WEAVE_DEV_UI
 enum JadeSelectionScope {
     enum State { case empty, mixed, all }
 
@@ -215,6 +215,12 @@ public struct JadeStableSegments<ID: Hashable>: View {
     }
 }
 
+#endif
+
+@MainActor private var jadeFoundationEditorHasMarkedText: Bool {
+    (NSApp?.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() ?? false
+}
+
 /// Short and searchable choice lists share a selected ID; distinct options can have the same title.
 public struct JadeChoicePicker<ID: Hashable>: View {
     public let label: String
@@ -324,7 +330,7 @@ public struct JadeChoicePicker<ID: Hashable>: View {
                                     .opacity(isChosen ? 1 : 0)
                                     .frame(width: 16)
                                 }, trailing: {
-                                    Text(choice.detail).font(WeaveTypography.caption.font).foregroundStyle(JadePalette.muted)
+                                    Text(choice.detail).font(JadeTypography.caption).foregroundStyle(JadePalette.muted)
                                 })
                                 .disabled(!choice.enabled)
                                 .accessibilityAddTraits(isChosen ? .isSelected : [])
@@ -362,7 +368,7 @@ public struct JadeChoicePicker<ID: Hashable>: View {
         highlighted = ids[max(0, min(ids.count - 1, index + offset))]
     }
     private func commitHighlighted() {
-        guard !JadeFoundationEditor.hasMarkedText,
+        guard !jadeFoundationEditorHasMarkedText,
               let choice = visible.first(where: { $0.enabled && $0.id == highlighted }) ?? visible.first(where: \.enabled) else { return }
         choose(choice.id)
     }
@@ -429,6 +435,7 @@ struct JadeChoiceQueryEditor: NSViewRepresentable {
     }
 }
 
+#if DEBUG || WEAVE_DEV_UI
 public struct JadeFoundationEditor: View {
     public let title: String
     @Binding public var value: String
@@ -467,7 +474,7 @@ public struct JadeFoundationEditor: View {
     @Environment(\.isEnabled) private var enabled
 
     public static var hasMarkedText: Bool {
-        (NSApp?.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() ?? false
+        jadeFoundationEditorHasMarkedText
     }
 
     public var body: some View {

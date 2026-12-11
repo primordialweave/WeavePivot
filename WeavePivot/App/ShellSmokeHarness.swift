@@ -116,7 +116,9 @@ enum ShellSmokeHarness {
         emit(["scope": "native M0 shell + injected target/actions; no feature/PoC/data services",
               "os": ProcessInfo.processInfo.operatingSystemVersionString,
               "bundleIdentifier": Bundle.main.bundleIdentifier ?? ""])
-        check("status-entry-created", controller.menus.statusItem != nil)
+        check("status-entry-created",
+              controller.menus.statusItem != nil && controller.menus.statusItem?.menu == nil
+                  && !controller.menus.jadeStatusEntries().isEmpty)
         check("status-symbol-exists", controller.menus.statusItem?.button?.image != nil)
         check(
             "status-brand-template-metrics",
@@ -184,12 +186,8 @@ enum ShellSmokeHarness {
         check("plugin-menu-bar-pin-creates-one-template",
               didPinFlow && didRepeatPin && didRejectUnsupported && pinnedItem != nil
                   && controller.menus.pinnedStatusItem(for: flowID) === pinnedItem
-                  && pinnedItem?.button?.image?.isTemplate == true)
-        let command = pinnedItem?.menu.flatMap { menu in
-            controller.menus.menuNeedsUpdate(menu)
-            return menu.items.compactMap { $0.representedObject as? PinnedPluginMenuSelection }
-                .first { $0.itemID == "flow.run.\(smokeWorkflow.id.uuidString)" }
-        }
+                  && pinnedItem?.button?.image?.isTemplate == true && pinnedItem?.menu == nil)
+        let command = controller.menus.pinnedMenuSelection(for: flowID, itemID: "flow.run.\(smokeWorkflow.id.uuidString)")
         controller.workflowOrchestrator.stageInlineText("  Smoke menu workflow input  ")
         if let command {
             await controller.executePinnedPluginMenuBarItem(command)

@@ -920,25 +920,20 @@ extension DeskHubView {
     }
 
     func presentImportPanel() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = true
-        if panel.runModal() == .OK, !panel.urls.isEmpty {
+        let urls = JadeFileDialog.open(selection: .filesAndFolders, allowsMultiple: true)
+        if !urls.isEmpty {
             Task {
-                _ = await store.ingestDroppedURLs(panel.urls)
+                _ = await store.ingestDroppedURLs(urls)
             }
         }
     }
 
     func presentExportDestinationPanel() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = localize("desk.action.export")
-        if panel.runModal() == .OK, let destination = panel.url {
+        if let destination = JadeFileDialog.open(
+            selection: .folders,
+            canCreateFolders: true,
+            prompt: localize("desk.action.export")
+        ).first {
             Task {
                 _ = await store.exportSelected(to: destination)
             }

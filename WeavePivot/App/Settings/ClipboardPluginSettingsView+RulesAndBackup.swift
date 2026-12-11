@@ -294,13 +294,9 @@ extension ClipboardPluginSettingsView {
     func runBackupExport() {
         let password = backupPasswordDraft
         let scope = backupScopeDraft
-        let panel = NSSavePanel()
-        if let type = UTType(filenameExtension: ClipboardBackupService.fileExtension) {
-            panel.allowedContentTypes = [type]
-        }
-        panel.nameFieldStringValue = "WeavePivot-Clipboard.\(ClipboardBackupService.fileExtension)"
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let destinationURL = panel.url else { return }
+        let type = UTType(filenameExtension: ClipboardBackupService.fileExtension)
+        let name = "WeavePivot-Clipboard.\(ClipboardBackupService.fileExtension)"
+        guard let destinationURL = JadeFileDialog.save(suggestedName: name, types: type.map { [$0] } ?? []) else { return }
 
         isRunningBackup = true
         backupErrorMessage = nil
@@ -333,14 +329,8 @@ extension ClipboardPluginSettingsView {
 
     func runBackupImport() {
         let password = backupPasswordDraft
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.canChooseFiles = true
-        if let type = UTType(filenameExtension: ClipboardBackupService.fileExtension) {
-            panel.allowedContentTypes = [type]
-        }
-        guard panel.runModal() == .OK, let sourceURL = panel.url else { return }
+        let type = UTType(filenameExtension: ClipboardBackupService.fileExtension)
+        guard let sourceURL = JadeFileDialog.open(types: type.map { [$0] } ?? []).first else { return }
 
         isRunningBackup = true
         backupErrorMessage = nil

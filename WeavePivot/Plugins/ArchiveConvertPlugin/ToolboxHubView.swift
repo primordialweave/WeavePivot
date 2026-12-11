@@ -879,45 +879,26 @@ struct ToolboxDeskImagePickerButton: View {
 enum ToolboxFileDialogHelpers {
     @MainActor
     static func chooseFiles(types: [UTType], allowsMultiple: Bool, canChooseDirectories: Bool = false) -> [URL] {
-        let panel = NSOpenPanel()
-        if !types.isEmpty {
-            panel.allowedContentTypes = types
-        }
-        panel.allowsMultipleSelection = allowsMultiple
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = canChooseDirectories
-        guard panel.runModal() == .OK else { return [] }
-        return panel.urls
+        JadeFileDialog.open(
+            selection: canChooseDirectories ? .filesAndFolders : .files,
+            types: types,
+            allowsMultiple: allowsMultiple
+        )
     }
 
     @MainActor
     static func chooseFolder() -> URL? {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        return panel.runModal() == .OK ? panel.url : nil
+        JadeFileDialog.open(selection: .folders, canCreateFolders: true).first
     }
 
     @MainActor
     static func chooseSaveFile(defaultName: String, types: [UTType]) -> URL? {
-        let panel = NSSavePanel()
-        if !types.isEmpty {
-            panel.allowedContentTypes = types
-        }
-        panel.nameFieldStringValue = defaultName
-        panel.canCreateDirectories = true
-        return panel.runModal() == .OK ? panel.url : nil
+        JadeFileDialog.save(suggestedName: defaultName, types: types)
     }
 
     @MainActor
     static func saveData(_ data: Data, defaultFilename: String, allowedType: UTType) -> URL? {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [allowedType]
-        panel.nameFieldStringValue = defaultFilename
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        guard let url = JadeFileDialog.save(suggestedName: defaultFilename, types: [allowedType]) else { return nil }
         do {
             try data.write(to: url, options: .atomic)
             return url

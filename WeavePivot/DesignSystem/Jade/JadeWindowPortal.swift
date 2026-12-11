@@ -324,7 +324,6 @@ public final class JadeWindowPortalCoordinator {
         if window.backgroundColor != .clear { window.backgroundColor = .clear }
         if window.hasShadow { window.hasShadow = false }
         window.alphaValue = 1.0
-        setStandardButtonsAlpha(0.0, on: window)
 
         let fromTransform = JadeWindowPortalGeometry.anchoredTransform(
             spec: spec,
@@ -494,7 +493,6 @@ public final class JadeWindowPortalCoordinator {
             existing.completionTask?.cancel()
 
             window.ignoresMouseEvents = true
-            setStandardButtonsAlpha(0.0, on: window)
 
             if let validatedSource, !spec.isFallback, window.isVisible {
                 let bridge = existing.bridgePanel ?? acquireBridgePanel()
@@ -535,7 +533,7 @@ public final class JadeWindowPortalCoordinator {
             return false
         }
 
-        // Case 2: Resting open window -> suppress shadow/traffic lights & spring back on GPU (0 ms snapshot).
+        // Case 2: Resting window -> suppress shadow and spring the entire hosted surface back on GPU.
         let savedHasShadow = window.hasShadow
         let savedIsOpaque = window.isOpaque
         let savedBackgroundColor = window.backgroundColor
@@ -548,7 +546,6 @@ public final class JadeWindowPortalCoordinator {
         if window.isOpaque { window.isOpaque = false }
         if window.backgroundColor != .clear { window.backgroundColor = .clear }
         if window.hasShadow { window.hasShadow = false }
-        setStandardButtonsAlpha(0.0, on: window)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -621,7 +618,6 @@ public final class JadeWindowPortalCoordinator {
         }
         guard let flight = activeFlights.removeValue(forKey: windowID) else {
             window.alphaValue = 1.0
-            setStandardButtonsAlpha(1.0, on: window)
             return
         }
         flight.completionTask?.cancel()
@@ -835,18 +831,10 @@ public final class JadeWindowPortalCoordinator {
         }
         window.alphaValue = 1.0
         window.ignoresMouseEvents = flight.savedIgnoresMouseEvents
-        setStandardButtonsAlpha(1.0, on: window)
-    }
-
-    private func setStandardButtonsAlpha(_ alpha: CGFloat, on window: NSWindow) {
-        window.standardWindowButton(.closeButton)?.alphaValue = alpha
-        window.standardWindowButton(.miniaturizeButton)?.alphaValue = alpha
-        window.standardWindowButton(.zoomButton)?.alphaValue = alpha
     }
 
     private func presentSynchronously(window: NSWindow, activate: Bool) {
         window.alphaValue = 1.0
-        setStandardButtonsAlpha(1.0, on: window)
         if activate {
             NSApp?.activate()
             window.makeKeyAndOrderFront(nil)

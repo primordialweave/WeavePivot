@@ -435,8 +435,8 @@ extension ApplicationController {
         menus.syncPinnedPluginStatusItems()
     }
 
-    @objc func triggerPinnedPluginMenuBarItem(_ sender: NSMenuItem) {
-        guard !automated, let selection = sender.representedObject as? PinnedPluginMenuSelection else { return }
+    func triggerPinnedPluginMenuBarItem(_ selection: PinnedPluginMenuSelection) {
+        guard !automated else { return }
         Task { @MainActor [weak self] in
             await self?.executePinnedPluginMenuBarItem(selection)
         }
@@ -462,17 +462,17 @@ extension ApplicationController {
         await refreshPluginRegistryState()
     }
 
-    @objc func openPinnedPluginSettings(_ sender: NSMenuItem) {
-        guard !automated, let selection = sender.representedObject as? PinnedPluginMenuSelection,
-              isCurrentPinnedMenuSelection(selection), pluginSettingsDescriptor(for: selection.pluginID) != nil else { return }
+    func openPinnedPluginSettings(_ selection: PinnedPluginMenuSelection) {
+        guard !automated, isCurrentPinnedMenuSelection(selection),
+              pluginSettingsDescriptor(for: selection.pluginID) != nil else { return }
         selectedDynamicPluginTabID = nil
         requestedSettingsDestination = .plugin(id: selection.pluginID)
         selectedHubTab = .settings
         apply(.openHub)
     }
 
-    @objc func unpinPluginFromMenuBar(_ sender: NSMenuItem) {
-        guard !automated, let selection = sender.representedObject as? PinnedPluginMenuSelection else { return }
+    func unpinPluginFromMenuBar(_ selection: PinnedPluginMenuSelection) {
+        guard !automated else { return }
         Task { @MainActor [weak self] in
             guard let self, self.isCurrentPinnedMenuSelection(selection) else { return }
             await self.setPluginPinnedToMenuBar(false, pluginID: selection.pluginID)

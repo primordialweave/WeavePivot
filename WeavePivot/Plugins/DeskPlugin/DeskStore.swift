@@ -8,6 +8,7 @@ import WeaveKernelCore
 import WeaveServices
 import WeaveFlowEngine
 import WeaveMediaUI
+import WeaveDesignSystem
 
 /// Pure multi-selection state supporting toggle, range extension, and list-reconcile pruning.
 public struct DeskSelectionModel: Equatable, Sendable {
@@ -886,12 +887,7 @@ public final class DeskStore: CaptureDeskBacking {
     }
 
     public func presentRelocatePanel(for asset: WeaveAsset) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.message = localize("desk.relocate.prompt")
-        if panel.runModal() == .OK, let url = panel.url {
+        if let url = JadeFileDialog.open(selection: .filesAndFolders, message: localize("desk.relocate.prompt")).first {
             Task {
                 _ = await relocateMissingAsset(asset, to: url)
             }

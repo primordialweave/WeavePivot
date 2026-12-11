@@ -270,7 +270,7 @@ struct GeneralSettingsView: View {
             controller.refreshLaunchAtLoginState()
             await controller.refreshManagedStorageUsageAsync()
         }
-        .sheet(isPresented: $showingResetConfirm) {
+        .jadeModal(isPresented: $showingResetConfirm) {
             JadeAlertDialog(
                 tone: .warning,
                 title: controller.text("settings.general.backup.resetConfirmTitle"),
@@ -338,11 +338,7 @@ struct GeneralSettingsView: View {
     }
 
     private func runExportPreferences() {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "WeavePivot-Preferences.json"
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let destinationURL = panel.url else { return }
+        guard let destinationURL = JadeFileDialog.save(suggestedName: "WeavePivot-Preferences.json", types: [.json]) else { return }
         do {
             try controller.exportPortablePreferences(to: destinationURL)
             JadeToastPresenter.shared.show(controller.text("settings.general.backup.exportSuccess"), tone: .success)
@@ -352,11 +348,7 @@ struct GeneralSettingsView: View {
     }
 
     private func runImportPreferences() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.json]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        guard panel.runModal() == .OK, let sourceURL = panel.url else { return }
+        guard let sourceURL = JadeFileDialog.open(types: [.json]).first else { return }
         Task { @MainActor in
             do {
                 try await controller.importPortablePreferences(from: sourceURL)

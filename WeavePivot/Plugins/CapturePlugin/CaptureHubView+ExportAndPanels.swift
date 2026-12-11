@@ -673,12 +673,7 @@ extension CaptureHubView {
     }
 
     func appendImageFromFilePicker() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let url = JadeFileDialog.open(types: [.image]).first else { return }
         Task { @MainActor in
             let layer: CaptureCompositeImageLayer? = await Task.detached(priority: .userInitiated) {
                 guard let data = try? Data(contentsOf: url),

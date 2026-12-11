@@ -149,11 +149,15 @@ public struct DeskHubView: View {
         .overlay {
             dropTargetOverlay
         }
-        .sheet(isPresented: removalSheetPresented) {
+        .jadeModal(isPresented: removalSheetPresented) {
             removalConfirmationSheet
         }
-        .sheet(item: $quickPreviewAsset) { asset in
+        .jadeModal(item: $quickPreviewAsset) { asset in
             quickPreviewSheet(for: asset)
+                .onKeyPress(.space) {
+                    quickPreviewAsset = nil
+                    return .handled
+                }
         }
         .onKeyPress(.escape) {
             if quickPreviewAsset != nil {

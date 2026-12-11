@@ -444,14 +444,8 @@ public struct FlowHubView: View {
     }
 
     func importWeaveFlowFile() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        if let jsonType = UTType(filenameExtension: "weaveflow") ?? UTType(filenameExtension: "json") {
-            panel.allowedContentTypes = [jsonType, .json]
-        }
-        guard panel.runModal() == .OK, let url = panel.url else {
+        let flowType = UTType(filenameExtension: "weaveflow") ?? .json
+        guard let url = JadeFileDialog.open(types: [flowType, .json]).first else {
             return
         }
         let activeIDs = activePluginIDs
@@ -478,9 +472,7 @@ public struct FlowHubView: View {
 
     func exportWeaveFlowFile(workflow: SerialWorkflowDefinition) {
         guard let data = try? orchestrator.exportWorkflowData(id: workflow.id) else { return }
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "\(workflowDisplayName(workflow)).weaveflow"
-        if panel.runModal() == .OK, let url = panel.url {
+        if let url = JadeFileDialog.save(suggestedName: "\(workflowDisplayName(workflow)).weaveflow") {
             Task { @MainActor in
                 let succeeded = await Task.detached(priority: .userInitiated) {
                     (try? data.write(to: url, options: .atomic)) != nil
@@ -491,9 +483,7 @@ public struct FlowHubView: View {
     }
 
     func saveOutputData(_ data: Data, suggestedName: String) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = suggestedName
-        if panel.runModal() == .OK, let url = panel.url {
+        if let url = JadeFileDialog.save(suggestedName: suggestedName) {
             Task { @MainActor in
                 let succeeded = await Task.detached(priority: .userInitiated) {
                     (try? data.write(to: url, options: .atomic)) != nil
@@ -504,22 +494,12 @@ public struct FlowHubView: View {
     }
 
     func presentFilePicker(_ onPicked: @escaping @MainActor ([URL]) -> Void) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = true
-        if panel.runModal() == .OK {
-            onPicked(panel.urls)
-        }
+        let urls = JadeFileDialog.open(allowsMultiple: true)
+        if !urls.isEmpty { onPicked(urls) }
     }
 
     func presentDirectoryPicker(_ onPicked: @escaping @MainActor (String) -> Void) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
+        if let url = JadeFileDialog.open(selection: .folders, canCreateFolders: true).first {
             onPicked(url.path)
         }
     }

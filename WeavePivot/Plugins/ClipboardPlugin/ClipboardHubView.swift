@@ -239,7 +239,7 @@ public struct ClipboardHubView: View {
             copiedAssetID = nil
             transientFeedbackKey = nil
         }
-        .sheet(item: $pendingClear) { request in
+        .jadeModal(item: $pendingClear) { request in
             let scopeKey = request.filter == .unpinned ? "clipboard.clear.scopeCount" : "clipboard.clear.scopeCountWithPinned"
             ConfirmSheet(
                 model: ConfirmSheetModel(
@@ -266,7 +266,7 @@ public struct ClipboardHubView: View {
             )
             .padding(16)
         }
-        .sheet(item: $errorNotice) { notice in
+        .jadeModal(item: $errorNotice) { notice in
             JadeAlertDialog(
                 tone: .warning,
                 title: notice.title,
@@ -275,7 +275,7 @@ public struct ClipboardHubView: View {
                 onConfirm: { errorNotice = nil }
             )
         }
-        .sheet(item: $sourceExclusion) { source in
+        .jadeModal(item: $sourceExclusion) { source in
             sourceExclusionSheet(source)
         }
         .onChange(of: store.mistEnabled) { _, enabled in
@@ -289,7 +289,7 @@ public struct ClipboardHubView: View {
         .onChange(of: selectedAssetID) { _, _ in
             focusedBundleFilePath = nil
         }
-        .sheet(item: $previewSheetAsset) { asset in
+        .jadeModal(item: $previewSheetAsset) { asset in
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
                     JadeGlyph(JadeIconName.forAsset(asset), size: 32)
@@ -306,17 +306,21 @@ public struct ClipboardHubView: View {
             .padding(22)
             .frame(width: 530)
             .foregroundStyle(JadePalette.ink)
+            .onKeyPress(.space) {
+                previewSheetAsset = nil
+                return .handled
+            }
         }
-        .sheet(item: $editorMode) { mode in
+        .jadeModal(item: $editorMode) { mode in
             snippetEditorSheet(for: mode)
         }
-        .sheet(isPresented: $showingCustomMergeSheet) {
+        .jadeModal(isPresented: $showingCustomMergeSheet) {
             customMergeSeparatorSheet
         }
-        .sheet(item: $boardEditorMode) { mode in
+        .jadeModal(item: $boardEditorMode) { mode in
             pinboardEditorSheet(for: mode)
         }
-        .sheet(item: $templateFillTarget) { target in
+        .jadeModal(item: $templateFillTarget) { target in
             templateFillSheet(for: target)
         }
     }

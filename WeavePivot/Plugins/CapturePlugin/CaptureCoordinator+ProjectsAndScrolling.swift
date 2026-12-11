@@ -41,16 +41,14 @@ extension CaptureCoordinator {
 
     func presentSavePanelForOutput(_ output: CaptureOutput, dismissingCardID: UUID?) {
         let generation = lifecycleGeneration
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [output.format.utType]
-        panel.canCreateDirectories = true
-        panel.nameFieldStringValue = captureFilename(
+        let name = captureFilename(
             sourceBundleID: output.sourceBundleID,
             pixelWidth: output.region.pixelWidth,
             pixelHeight: output.region.pixelHeight,
             fileExtension: output.format.fileExtension
         )
-        if panel.runModal() == .OK, isAvailable, lifecycleGeneration == generation, let url = panel.url {
+        if let url = JadeFileDialog.save(suggestedName: name, types: [output.format.utType]),
+           isAvailable, lifecycleGeneration == generation {
             let pngData = output.pngData
             Task { @MainActor [weak self] in
                 do {
@@ -426,17 +424,14 @@ extension CaptureCoordinator {
         ) else {
             return false
         }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [output.format.utType]
-        panel.canCreateDirectories = true
-        panel.nameFieldStringValue = CaptureFilenameFormatter.format(
+        let name = CaptureFilenameFormatter.format(
             template: filenameTemplate,
             appName: suggestedBaseName,
             pixelWidth: output.region.pixelWidth,
             pixelHeight: output.region.pixelHeight,
             extension: output.format.fileExtension
         )
-        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        guard let url = JadeFileDialog.save(suggestedName: name, types: [output.format.utType]) else { return false }
         do {
             try output.pngData.write(to: url, options: .atomic)
             return true

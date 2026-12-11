@@ -101,19 +101,6 @@ struct ScreenPlacementCandidate: Equatable, Sendable {
 }
 
 @MainActor
-extension NSWindow {
-    func applyJadeTitlebar(toolbarIdentifier: NSToolbar.Identifier? = nil) {
-        styleMask.insert(.fullSizeContentView)
-        if let toolbarIdentifier {
-            toolbar = NSToolbar(identifier: toolbarIdentifier)
-            toolbarStyle = .unified
-        }
-        titleVisibility = .hidden
-        titlebarAppearsTransparent = true
-    }
-}
-
-@MainActor
 final class ShellWindow: NSWindow {
     enum Kind: Equatable { case hub, settings }
     let kind: Kind
@@ -260,18 +247,15 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
                 width: min(JadeLayout.windowMinWidth, targetFrame.width),
                 height: min(JadeLayout.windowMinHeight, targetFrame.height)
             )
-            // Attach an empty unified NSToolbar (0 items) so macOS 26 positions the traffic lights
-            // at the modern inset (19, 19) concentrically inside the floatingGlass sidebar rail,
-            // while keeping the top bar 100% custom Jade controls with zero system toolbar chrome.
-            window.applyJadeTitlebar(toolbarIdentifier: "WeavePivotHubTitlebar")
             if let contentViewControllerFactory {
                 window.contentViewController = contentViewControllerFactory(.hub)
             } else {
                 window.contentViewController = JadePortalHostingContainerController(
-                    rootView: ShellHubView(controller: controller)
+                    rootView: ShellHubView(controller: controller, chromeWindow: window)
                 )
             }
             window.setFrame(targetFrame, display: false)
+            window.applyJadeTitlebar()
             window.initialFirstResponder = nil
             window.delegate = self
             window.ignoresMouseEvents = controller.automated
@@ -331,15 +315,15 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
             let window = ShellWindow(kind: .settings, frame: settingsFrame)
             window.animationBehavior = .none
             window.contentMinSize = NSSize(width: min(820, settingsFrame.width), height: min(540, settingsFrame.height))
-            window.applyJadeTitlebar()
             if let contentViewControllerFactory {
                 window.contentViewController = contentViewControllerFactory(.settings)
             } else {
                 window.contentViewController = JadePortalHostingContainerController(
-                    rootView: ShellSettingsView(controller: controller, standaloneWindow: true)
+                    rootView: ShellSettingsView(controller: controller, standaloneWindow: true, chromeWindow: window)
                 )
             }
             window.setFrame(settingsFrame, display: false)
+            window.applyJadeTitlebar()
             window.delegate = self
             window.ignoresMouseEvents = controller.automated
             settings = window

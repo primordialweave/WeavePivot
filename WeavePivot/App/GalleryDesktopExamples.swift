@@ -26,7 +26,7 @@ struct GalleryFileLocationExample: View {
                 .toggleStyle(.jadeCheckbox)
                 .disabled(selection == nil)
         }
-        .sheet(isPresented: $isChoosing) {
+        .jadeModal(isPresented: $isChoosing) {
             VStack(alignment: .leading, spacing: 12) {
                 JadeSectionHeader(text("gallery.library.sampleFolders"), showsRule: true)
                 ForEach(directories, id: \.self) { directory in

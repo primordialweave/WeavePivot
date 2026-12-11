@@ -3230,6 +3230,40 @@
         }
       }
     },
+    "capture.vision.translation.chooseLanguage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Languages"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择翻译语言"
+          }
+        }
+      }
+    },
+    "capture.vision.translation.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translation failed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "翻译失败。"
+          }
+        }
+      }
+    },
     "capture.vision.translation.openSettings": {
       "extractionState": "manual",
       "localizations": {
@@ -3264,19 +3298,36 @@
         }
       }
     },
-    "capture.vision.translation.systemOnline": {
+    "capture.vision.translation.source": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "System Translate"
+            "value": "Source Language"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "系统翻译"
+            "value": "原文语言"
+          }
+        }
+      }
+    },
+    "capture.vision.translation.target": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Target Language"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "译文语言"
           }
         }
       }

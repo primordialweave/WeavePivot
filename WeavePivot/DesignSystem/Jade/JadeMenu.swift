@@ -415,6 +415,7 @@ enum JadeMenuPlacement {
 @Observable
 @MainActor
 final class JadeMenuHighlightModel {
+    var viewportOffset: CGFloat = 0
     var highlightedID: String?
     var activeSubmenuID: String?
 }
@@ -429,7 +430,9 @@ struct JadeMenuSurface: View {
     var onExecute: (@MainActor () -> Void) -> Void
     var onHoverSubmenu: ((String, CGFloat, [JadeMenuEntry]) -> Void)?
     var onLeaveSubmenu: (() -> Void)?
+    var viewportHeight: CGFloat?
 
+    @Namespace private var scrollSpace
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
@@ -445,15 +448,41 @@ struct JadeMenuSurface: View {
     }
 
     var body: some View {
+        entryList
+            .padding(5)
+            .frame(minWidth: 168, maxWidth: 288, alignment: .leading)
+            .foregroundStyle(JadePalette.ink)
+            .jadeCalloutChrome(metrics: .menu, arrow: arrow, elevation: .menu)
+    }
+
+    @ViewBuilder private var entryList: some View {
+        if let viewportHeight, JadeMenuPlacement.estimateRowOffset(in: entries, at: entries.count) > viewportHeight {
+            let coordinateSpace = scrollSpace
+            ScrollViewReader { proxy in
+                ScrollView {
+                    entryRows
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(coordinateSpace)).minY } action: { minY in
+                            highlight.viewportOffset = minY
+                            if highlight.activeSubmenuID != nil { onLeaveSubmenu?() }
+                        }
+                }
+                .coordinateSpace(name: coordinateSpace)
+                .frame(height: viewportHeight)
+                .onChange(of: highlight.highlightedID) { _, id in
+                    if let id { proxy.scrollTo(id) }
+                }
+            }
+        } else {
+            entryRows
+        }
+    }
+
+    private var entryRows: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                 entryRow(entry, index: index)
             }
         }
-        .padding(5)
-        .frame(minWidth: 168, maxWidth: 288, alignment: .leading)
-        .foregroundStyle(JadePalette.ink)
-        .jadeCalloutChrome(metrics: .menu, arrow: arrow, elevation: .menu)
     }
 
     @ViewBuilder
@@ -664,18 +693,27 @@ struct JadeMenuSurface: View {
     }
 
     private func estimateRowOffset(at targetIndex: Int) -> CGFloat {
-        JadeMenuPlacement.estimateRowOffset(in: entries, at: targetIndex)
+        JadeMenuPlacement.estimateRowOffset(in: entries, at: targetIndex) + highlight.viewportOffset
     }
 }
 
 // MARK: - Single Floating Jade Menu Presenter (Dropdown + Split + Submenu + Context Menu)
 
 @MainActor
+private final class JadeMenuPanel: NSPanel {
+    var acceptsMenuBarKeyboard = false
+
+    override var canBecomeKey: Bool {
+        acceptsMenuBarKeyboard || super.canBecomeKey
+    }
+}
+
+@MainActor
 public final class JadeMenuPresenter {
     public static let shared = JadeMenuPresenter()
 
-    private var panel: NSPanel?
-    private var submenuPanel: NSPanel?
+    private var panel: JadeMenuPanel?
+    private var submenuPanel: JadeMenuPanel?
     private var rootStageView: JadeFloatingStageView?
     private var submenuStageView: JadeFloatingStageView?
     private var rootHostingView: JadeCalloutHostingView<AnyView>?
@@ -720,6 +758,7 @@ public final class JadeMenuPresenter {
         from anchorView: NSView,
         entries: [JadeMenuEntry],
         accentMaterial: JadeMaterial,
+        fromMenuBar: Bool = false,
         onDismiss: (@MainActor () -> Void)? = nil
     ) {
         guard !entries.isEmpty, let window = anchorView.window, window.isVisible else {
@@ -745,6 +784,8 @@ public final class JadeMenuPresenter {
             triggerView: anchorView,
             entries: entries,
             accentMaterial: accentMaterial,
+            fromMenuBar: fromMenuBar,
+            viewportHeight: fromMenuBar ? max(100, boundingFrame.height - 48) : nil,
             layoutResolver: { bodySize in
                 JadeMenuPlacement.resolveDropdown(
                     bodySize: bodySize,
@@ -798,6 +839,11 @@ public final class JadeMenuPresenter {
         dismiss(animated: true)
     }
 
+    public func dismiss(token: UUID, immediately: Bool = false) {
+        guard isShowing(token: token) else { return }
+        dismiss(animated: !immediately)
+    }
+
     private func dismiss(animated: Bool) {
         let callback = onDismiss
         onDismiss = nil
@@ -831,6 +877,8 @@ public final class JadeMenuPresenter {
         triggerView: NSView?,
         entries: [JadeMenuEntry],
         accentMaterial: JadeMaterial,
+        fromMenuBar: Bool = false,
+        viewportHeight: CGFloat? = nil,
         layoutResolver: (CGSize) -> JadeMenuLayout,
         onDismiss: (@MainActor () -> Void)?
     ) {
@@ -875,7 +923,8 @@ public final class JadeMenuPresenter {
                         },
                         onLeaveSubmenu: { [weak self] in
                             self?.dismissSubmenu()
-                        }
+                        },
+                        viewportHeight: viewportHeight
                     )
                 }
                 .padding(padding.edgeInsets)
@@ -887,6 +936,8 @@ public final class JadeMenuPresenter {
         }
 
         let panel = ensurePanel(&self.panel)
+        panel.acceptsMenuBarKeyboard = fromMenuBar
+        panel.becomesKeyOnlyIfNeeded = !fromMenuBar
         let stage = ensureStageView(&self.rootStageView, on: panel)
         let hosting = ensureHostingView(&self.rootHostingView, rootView: makeRootView(seedArrow, seedPadding))
         let paddedSize = hosting.fittingSize
@@ -932,7 +983,8 @@ public final class JadeMenuPresenter {
         )
 
         isVisible = true
-        installMonitors(for: hostWindow)
+        if fromMenuBar { panel.makeKey() }
+        installMonitors(for: hostWindow, fromMenuBar: fromMenuBar)
     }
 
     private func presentSubmenu(id: String, rowOffset: CGFloat, children: [JadeMenuEntry]) {
@@ -1061,9 +1113,9 @@ public final class JadeMenuPresenter {
         submenuMotion.dismiss(panel: submenuPanel, exitAnimation: JadeMotion.exit, exitSpring: JadeMotion.Preset.exit.springSpec)
     }
 
-    private func ensurePanel(_ slot: inout NSPanel?) -> NSPanel {
+    private func ensurePanel(_ slot: inout JadeMenuPanel?) -> JadeMenuPanel {
         if let existing = slot { return existing }
-        let created = NSPanel(
+        let created = JadeMenuPanel(
             contentRect: .zero,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -1085,7 +1137,7 @@ public final class JadeMenuPresenter {
         return created
     }
 
-    private func installMonitors(for window: NSWindow?) {
+    private func installMonitors(for window: NSWindow?, fromMenuBar: Bool) {
         removeMonitors()
 
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(
@@ -1111,14 +1163,15 @@ public final class JadeMenuPresenter {
             return clickInTrigger && event.type == .leftMouseDown ? nil : event
         }
 
-        // Only non-activating floating panels (Island / Weft) need a WindowServer global mouse tap;
-        // regular windows already dismiss via `didResignActiveNotification` without the ~9ms IPC stall.
-        if window?.styleMask.contains(.nonactivatingPanel) == true {
+        // A menu-bar click can open the panel while a different application is active.
+        if fromMenuBar || window?.styleMask.contains(.nonactivatingPanel) == true {
+            let token = activeToken
             globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(
                 matching: [.leftMouseDown, .rightMouseDown]
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.dismiss()
+                    guard let self, self.activeToken == token else { return }
+                    self.dismiss()
                 }
             }
         }
@@ -1136,10 +1189,10 @@ public final class JadeMenuPresenter {
             return self.handleKeyDown(event)
         }
 
-        if let window {
+        if let keyWindow = fromMenuBar ? panel : window {
             resignWindowObserver = NotificationCenter.default.addObserver(
                 forName: NSWindow.didResignKeyNotification,
-                object: window,
+                object: keyWindow,
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
@@ -1218,7 +1271,7 @@ public final class JadeMenuPresenter {
                 rootHighlight.activeSubmenuID = id
                 presentSubmenu(
                     id: id,
-                    rowOffset: JadeMenuPlacement.estimateRowOffset(in: currentEntries, at: idx),
+                    rowOffset: JadeMenuPlacement.estimateRowOffset(in: currentEntries, at: idx) + rootHighlight.viewportOffset,
                     children: children
                 )
                 submenuHighlight.highlightedID = JadeMenuPlacement.nextFocusableID(
@@ -1254,7 +1307,7 @@ public final class JadeMenuPresenter {
                     rootHighlight.activeSubmenuID = id
                     presentSubmenu(
                         id: id,
-                        rowOffset: JadeMenuPlacement.estimateRowOffset(in: currentEntries, at: idx),
+                        rowOffset: JadeMenuPlacement.estimateRowOffset(in: currentEntries, at: idx) + rootHighlight.viewportOffset,
                         children: children
                     )
                     submenuHighlight.highlightedID = JadeMenuPlacement.nextFocusableID(

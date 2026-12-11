@@ -109,7 +109,7 @@ struct AssetImageEditorView: View {
     @State private var fitRequest = 0
     @State private var isSaving = false
     @State private var saveTask: Task<Void, Never>?
-    @State private var activeSavePanel: NSSavePanel?
+    @State private var activeSaveDialog: JadeFileDialog?
 
     @State private var zoomRequest: AssetImageZoomRequest?
     @State private var zoomModel = AssetViewportZoomModel()
@@ -130,7 +130,8 @@ struct AssetImageEditorView: View {
         .onDisappear {
             saveTask?.cancel()
             saveTask = nil
-            activeSavePanel = nil
+            activeSaveDialog?.cancel()
+            activeSaveDialog = nil
             isSaving = false
         }
         .task(id: TransformTaskKey(baseImageID: ObjectIdentifier(image), transform: document.transform)) {
@@ -478,18 +479,14 @@ struct AssetImageEditorView: View {
         guard !isMistEnabled(), !isSaving else { return }
         let targetWindow = hostWindowBox.window ?? NSApp?.keyWindow
         targetWindow?.makeFirstResponder(nil)
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
-        panel.canCreateDirectories = true
         let originalName = sourceURL?.lastPathComponent ?? suggestedName
         let stem = (originalName as NSString).deletingPathExtension
-        panel.nameFieldStringValue = "\(stem) \(localize("asset.image.copySuffix")).png"
+        let name = "\(stem) \(localize("asset.image.copySuffix")).png"
         isSaving = true
-        activeSavePanel = panel
 
-        let handleResponse: @MainActor (NSApplication.ModalResponse) -> Void = { response in
-            if activeSavePanel === panel { activeSavePanel = nil }
-            guard response == .OK, let url = panel.url, !isMistEnabled() else {
+        activeSaveDialog = JadeFileDialog.beginSave(suggestedName: name, types: [.png], relativeTo: targetWindow) { url in
+            activeSaveDialog = nil
+            guard let url, !isMistEnabled() else {
                 isSaving = false
                 return
             }
@@ -539,14 +536,5 @@ struct AssetImageEditorView: View {
             }
         }
 
-        if let targetWindow {
-            panel.beginSheetModal(for: targetWindow) { response in
-                MainActor.assumeIsolated { handleResponse(response) }
-            }
-        } else {
-            panel.begin { response in
-                MainActor.assumeIsolated { handleResponse(response) }
-            }
-        }
     }
 }

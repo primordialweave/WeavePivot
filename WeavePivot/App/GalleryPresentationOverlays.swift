@@ -145,7 +145,7 @@ private struct GalleryPreviewExample: View {
         .jadeFocusRing(isTriggerFocused, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .accessibilityIdentifier("gallery.present.preview.trigger")
         .onKeyPress(.space) { openPreview(); return .handled }
-        .sheet(isPresented: $open, onDismiss: {
+        .jadeModal(isPresented: $open, onDismiss: {
             Task { @MainActor in
                 await Task.yield()
                 trigger = true
@@ -185,7 +185,7 @@ private struct GalleryEditExample: View {
             .jadeFocusRing(isTriggerFocused, in: Capsule())
             Text(verbatim: note).lineLimit(2).font(JadeTypography.caption)
         }
-        .sheet(isPresented: $open, onDismiss: { trigger = true }) {
+        .jadeModal(isPresented: $open, onDismiss: { trigger = true }) {
             JadeEditSheet(title: text("gallery.present.editNote"), cancelTitle: text("gallery.present.cancel"),
                           saveTitle: text("gallery.present.save"), canSave: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                           cancel: { open = false }, save: { note = draft; open = false }) {
@@ -222,7 +222,7 @@ private struct GalleryConfirmExample: View {
             .jadeFocusRing(isTargetFocused, in: Capsule())
             JadeBadge(count: entries.count, compact: true)
         }
-        .sheet(isPresented: $open, onDismiss: { targetFocused = true }) {
+        .jadeModal(isPresented: $open, onDismiss: { targetFocused = true }) {
             ConfirmSheet(model: .init(title: text("gallery.present.confirmTitle"),
                                       scopeSummary: String(format: text("gallery.present.confirmScope"), entries.count),
                                       externalFilesNotice: text("component.confirm.externalSafe"),
@@ -246,7 +246,7 @@ private struct GalleryAlertExample: View {
                 .focusable()
                 .focused($trigger)
                 .jadeFocusRing(isTriggerFocused, in: Capsule())
-                .sheet(isPresented: $open, onDismiss: { trigger = true }) {
+                .jadeModal(isPresented: $open, onDismiss: { trigger = true }) {
                     JadeAlertDialog(
                         tone: .warning,
                         title: text("gallery.present.nameExists"),
@@ -299,7 +299,7 @@ private struct GallerySystemExample: View {
                     .accessibilityIdentifier("gallery.present.system.filename")
             }
             JadePill(text("gallery.present.demoPermission"), icon: .permissionKey, emphasis: .soft, height: 32) { showPermission = true }
-                .sheet(isPresented: $showPermission) {
+                .jadeModal(isPresented: $showPermission) {
                     JadeSheetContainer(
                         title: text("gallery.present.demoPermission"),
                         icon: .permissionKey,
@@ -312,7 +312,7 @@ private struct GallerySystemExample: View {
                     }
                 }
         }
-        .sheet(item: $picker, onDismiss: { opener = lastOpener }) { mode in
+        .jadeModal(item: $picker, onDismiss: { opener = lastOpener }) { mode in
             JadeEditSheet(title: text("gallery.present.panel." + mode.rawValue), cancelTitle: text("gallery.present.cancel"),
                           saveTitle: text("gallery.present.useSelection"), canSave: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                           cancel: { picker = nil }, save: { chosen = draft; picker = nil }) {

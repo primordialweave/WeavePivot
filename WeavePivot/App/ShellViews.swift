@@ -34,6 +34,7 @@ enum ShellHubSidebarTab: String, CaseIterable, Hashable, Identifiable {
 
 struct ShellHubView: View {
     let controller: ApplicationController
+    weak var chromeWindow: NSWindow?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
@@ -203,8 +204,7 @@ struct ShellHubView: View {
             JadeWallpaper()
                 .ignoresSafeArea()
 
-            // Full-height Liquid-Glass celadon sidebar rail spanning from top window edge
-            // behind the macOS traffic lights (`close / minimize / zoom`) down to bottom inset.
+            // Full-height celadon rail containing the Jade window controls and sidebar navigation.
             ZStack(alignment: .leading) {
                 sidebarSurface
                     .frame(width: sidebarWidth)
@@ -223,6 +223,13 @@ struct ShellHubView: View {
                 sidebar(compact: isCompactSidebar)
                     .frame(width: sidebarWidth)
                     .padding(.top, 42)
+                    .overlay(alignment: .topLeading) {
+                        if let chromeWindow {
+                            JadeWindowControls(window: chromeWindow, compact: isCompactSidebar, localize: controller.text)
+                                .frame(width: sidebarWidth, height: 36, alignment: isCompactSidebar ? .center : .leading)
+                                .padding(.leading, isCompactSidebar ? 0 : 9)
+                        }
+                    }
                     .animation(
                         JadeMotion.resolve(JadeMotion.page, reduceMotion: disableMotion, rhythm: appearance.motionRhythm),
                         value: isCompactSidebar
@@ -355,11 +362,10 @@ struct ShellHubView: View {
         .disabled(controller.automated)
     }
 
-    /// Custom Liquid Celadon Jade top bar replacing macOS native `.toolbar` chrome.
-    /// The empty leading `Spacer` stays non-hit-testing so the transparent titlebar drags the window natively.
+    /// The leading region moves the window without covering the workspace actions.
     private func workspaceTopBar(accent: JadeMaterial, colorScheme: ColorScheme) -> some View {
         HStack(spacing: 10) {
-            Spacer(minLength: 0)
+            JadeWindowDragRegion()
 
             ShellWorkspaceTopBarActions(
                 controller: controller,

@@ -41,7 +41,8 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
 
     private weak var controller: ApplicationController?
     private(set) var statusItem: NSStatusItem?
-    private(set) var statusMenu: NSMenu?
+    private var applicationMenu: NSMenu?
+    private let statusMenuToken = UUID()
     private var pinnedStatusItems: [String: PinnedStatusItem] = [:]
     private var lastStatusIconSignature: String?
 
@@ -53,6 +54,7 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
     func install() {
         guard statusItem == nil else { return }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = statusItem?.button { configureStatusButton(button) }
         relabel()
     }
 
@@ -76,17 +78,21 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
         let name = controller.text("app.name")
         updateStatusIcon()
         statusItem?.button?.setAccessibilityLabel(name)
-        statusMenu = makeMenu()
-        statusItem?.menu = statusMenu
+        JadeMenuPresenter.shared.dismiss(token: statusMenuToken, immediately: true)
+        applicationMenu = makeMenu()
         let main = NSMenu()
         let application = NSMenuItem(title: name, action: nil, keyEquivalent: "")
-        application.submenu = makeMenu(); main.addItem(application)
+        application.submenu = applicationMenu
+        main.addItem(application)
         NSApp?.mainMenu = main
         syncPinnedPluginStatusItems()
     }
 
     func syncPinnedPluginStatusItems() {
         guard statusItem != nil, let controller else { return }
+        if controller.clipboardStore.mistEnabled {
+            JadeMenuPresenter.shared.dismiss(token: statusMenuToken, immediately: true)
+        }
         let desired = controller.visiblePinnedPluginMenus
         let desiredRegistrations = Dictionary(uniqueKeysWithValues: desired.map { ($0.manifest.id, $0.registrationID) })
         for (id, entry) in pinnedStatusItems where desiredRegistrations[id] != entry.registrationID {
@@ -97,8 +103,8 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
             let title = controller.localizedPluginText(plugin.manifest.displayNameKey, pluginID: id)
             if let existing = pinnedStatusItems[id] {
                 existing.item.button?.setAccessibilityLabel(title)
-                existing.item.button?.toolTip = title
                 existing.item.button?.image?.accessibilityDescription = title
+                JadeMenuPresenter.shared.dismiss(token: existing.registrationID, immediately: true)
                 continue
             }
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -108,23 +114,80 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
             let entry = PinnedStatusItem(item: item, registrationID: plugin.registrationID)
             item.button?.image = Self.pinnedPluginIcon(plugin, title: title)
             item.button?.setAccessibilityLabel(title)
-            item.button?.toolTip = title
-            let menu = NSMenu(title: title)
-            menu.autoenablesItems = false
-            menu.delegate = self
-            item.menu = menu
+            if let button = item.button { configureStatusButton(button) }
             pinnedStatusItems[id] = entry
-            updatePinnedMenu(menu, pluginID: id, entry: entry)
         }
     }
 
     private func removePinnedStatusItem(_ pluginID: String) {
         guard let entry = pinnedStatusItems.removeValue(forKey: pluginID) else { return }
         entry.access.revoke()
-        entry.item.menu?.cancelTracking()
-        entry.item.menu?.removeAllItems()
-        entry.item.menu = nil
+        JadeMenuPresenter.shared.dismiss(token: entry.registrationID, immediately: true)
         NSStatusBar.system.removeStatusItem(entry.item)
+    }
+
+    private func configureStatusButton(_ button: NSStatusBarButton) {
+        button.target = self
+        button.action = #selector(showStatusMenu(_:))
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+    }
+
+    @objc private func showStatusMenu(_ button: NSStatusBarButton) {
+        guard let controller else { return }
+        let token: UUID
+        let entries: [JadeMenuEntry]
+        if button === statusItem?.button {
+            token = statusMenuToken
+            entries = jadeStatusEntries()
+        } else if let (pluginID, entry) = pinnedStatusItems.first(where: { $0.value.item.button === button }) {
+            token = entry.registrationID
+            entries = pinnedEntries(for: pluginID, entry: entry)
+        } else {
+            return
+        }
+        let presenter = JadeMenuPresenter.shared
+        if presenter.isShowing(token: token) {
+            presenter.dismiss(token: token)
+        } else {
+            presenter.presentDropdown(
+                token: token, from: button, entries: entries,
+                accentMaterial: controller.accentMaterial, fromMenuBar: true
+            )
+        }
+    }
+
+    func jadeStatusEntries() -> [JadeMenuEntry] {
+        guard let applicationMenu else { return [] }
+        menuNeedsUpdate(applicationMenu)
+        return Self.jadeEntries(from: applicationMenu)
+    }
+
+    private static func jadeEntries(from menu: NSMenu) -> [JadeMenuEntry] {
+        menu.items.enumerated().compactMap { index, item in
+            guard !item.isHidden else { return nil }
+            let id = item.identifier?.rawValue ?? "menu-\(index)"
+            if item.isSeparatorItem { return .divider(id: id) }
+            if let submenu = item.submenu {
+                return .submenu(item.title, id: id, enabled: item.isEnabled, items: jadeEntries(from: submenu))
+            }
+            guard let action = item.action else { return .section(item.title, id: id) }
+            return .item(
+                item.title, id: id, shortcut: keycap(for: item),
+                selected: item.state == .on, enabled: item.isEnabled
+            ) {
+                guard item.isEnabled, !item.isHidden else { return }
+                NSApp?.sendAction(action, to: item.target, from: item)
+            }
+        }
+    }
+
+    private static func keycap(for item: NSMenuItem) -> String? {
+        guard !item.keyEquivalent.isEmpty else { return nil }
+        let modifiers: [(NSEvent.ModifierFlags, String)] = [
+            (.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")
+        ]
+        let keys = modifiers.compactMap { item.keyEquivalentModifierMask.contains($0.0) ? $0.1 : nil }
+        return keys.joined() + item.keyEquivalent.uppercased()
     }
 
     private static func pinnedPluginIcon(_ plugin: PinnedPluginMenu, title: String) -> NSImage? {
@@ -383,10 +446,6 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        if let (pluginID, entry) = pinnedStatusItems.first(where: { $0.value.item.menu === menu }) {
-            updatePinnedMenu(menu, pluginID: pluginID, entry: entry)
-            return
-        }
         guard let controller, controller.isPluginEnabled(BuiltInPluginID.clipboard) else { return }
         controller.clipboardStore.refreshCaptureState()
         updateClipboardItems(
@@ -397,48 +456,49 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
         updateStatusIcon()
     }
 
-    private func updatePinnedMenu(_ menu: NSMenu, pluginID: String, entry: PinnedStatusItem) {
-        menu.removeAllItems()
+    private func pinnedEntries(for pluginID: String, entry: PinnedStatusItem) -> [JadeMenuEntry] {
         guard let controller, let plugin = controller.visiblePinnedPluginMenus.first(where: {
             $0.manifest.id == pluginID && $0.registrationID == entry.registrationID
-        }) else { return }
-        menu.title = controller.localizedPluginText(plugin.manifest.displayNameKey, pluginID: pluginID)
+        }) else { return [] }
         let selection = PinnedPluginMenuSelection(
             pluginID: pluginID,
             registrationID: entry.registrationID,
             access: entry.access
         )
-        for command in plugin.items {
-            var selectedCommand = selection
-            selectedCommand.itemID = command.id
-            let item = NSMenuItem(
-                title: controller.localizedPluginText(command.titleKey, pluginID: pluginID),
-                action: #selector(ApplicationController.triggerPinnedPluginMenuBarItem(_:)),
-                keyEquivalent: ""
+        var entries = plugin.items.map { command in
+            let selectedCommand = PinnedPluginMenuSelection(
+                pluginID: selection.pluginID, registrationID: selection.registrationID,
+                access: selection.access, itemID: command.id
             )
-            item.target = controller
-            item.isEnabled = !controller.automated && command.isEnabled
-            item.state = command.isChecked ? .on : .off
-            item.representedObject = selectedCommand
-            menu.addItem(item)
+            return JadeMenuEntry.item(
+                controller.localizedPluginText(command.titleKey, pluginID: pluginID), id: command.id,
+                selected: command.isChecked, enabled: !controller.automated && command.isEnabled
+            ) { [weak controller] in
+                controller?.triggerPinnedPluginMenuBarItem(selectedCommand)
+            }
         }
-        if !plugin.items.isEmpty { menu.addItem(.separator()) }
-        let actions: [(String, Selector)] = [
-            ("settings.plugins.openSettings", #selector(ApplicationController.openPinnedPluginSettings(_:))),
-            ("menu.plugin.unpin", #selector(ApplicationController.unpinPluginFromMenuBar(_:)))
-        ]
-        for (key, action) in actions {
-            let item = NSMenuItem(title: controller.text(key), action: action, keyEquivalent: "")
-            item.target = controller
-            item.isEnabled = !controller.automated
-            item.representedObject = selection
-            menu.addItem(item)
-        }
+        if !entries.isEmpty { entries.append(.divider(id: "pinned-commands")) }
+        entries.append(.item(controller.text("settings.plugins.openSettings"), icon: .settings, enabled: !controller.automated) { [weak controller] in
+            controller?.openPinnedPluginSettings(selection)
+        })
+        entries.append(.item(controller.text("menu.plugin.unpin"), enabled: !controller.automated) { [weak controller] in
+            controller?.unpinPluginFromMenuBar(selection)
+        })
+        return entries
     }
 
     #if DEBUG
     func pinnedStatusItem(for pluginID: String) -> NSStatusItem? {
         pinnedStatusItems[pluginID]?.item
+    }
+
+    func pinnedMenuSelection(for pluginID: String, itemID: String) -> PinnedPluginMenuSelection? {
+        guard let entry = pinnedStatusItems[pluginID],
+              pinnedEntries(for: pluginID, entry: entry).contains(where: { $0.id == itemID }) else { return nil }
+        return PinnedPluginMenuSelection(
+            pluginID: pluginID, registrationID: entry.registrationID,
+            access: entry.access, itemID: itemID
+        )
     }
     #endif
 
@@ -473,7 +533,7 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
     }
 
     func item(_ action: ShellMenuAction) -> NSMenuItem? {
-        statusMenu?.items.first { $0.identifier?.rawValue == action.rawValue }
+        applicationMenu?.items.first { $0.identifier?.rawValue == action.rawValue }
     }
 
     /// Native target/action route used by smoke; physical menu clicks are separate.
@@ -484,7 +544,9 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
 
     func uninstall() {
         for id in Array(pinnedStatusItems.keys) { removePinnedStatusItem(id) }
+        JadeMenuPresenter.shared.dismiss(token: statusMenuToken, immediately: true)
         if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
-        statusItem = nil; statusMenu = nil
+        statusItem = nil
+        applicationMenu = nil
     }
 }

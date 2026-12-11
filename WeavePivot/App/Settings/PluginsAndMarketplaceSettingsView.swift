@@ -780,12 +780,7 @@ struct PluginsAndMarketplaceSettingsView: View {
 
     private func chooseSignedCatalogFile() {
         guard !controller.automated else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = false
-        panel.canChooseFiles = true
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.json]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let url = JadeFileDialog.open(types: [.json]).first else { return }
         Task { @MainActor in
             do {
                 let verified = try await controller.importSignedPluginCatalog(from: url)
@@ -809,13 +804,11 @@ struct PluginsAndMarketplaceSettingsView: View {
 
     private func chooseLocalBundleForValidation() {
         guard !controller.automated else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.treatsFilePackagesAsDirectories = true
-        panel.message = controller.text("settings.plugins.localValidator.panelPrompt")
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let url = JadeFileDialog.open(
+            selection: .folders,
+            treatsPackagesAsFolders: true,
+            message: controller.text("settings.plugins.localValidator.panelPrompt")
+        ).first else { return }
         Task { @MainActor in
             installFeedbackMessage = nil
             installReview = await controller.reviewExternalPluginBundle(at: url)

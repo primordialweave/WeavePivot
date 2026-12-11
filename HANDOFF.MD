@@ -84,6 +84,16 @@
 
 ## 二、最新工程基线与近期交接记录
 
+### 2026-12-10 · 织枢业务界面统一使用青玉组件
+
+- 关联 `CORE-01/02`、`DESK-01/02`、`CAP-P2-05`、`A11Y-01` 与 `ADR-008/015`，覆盖 `TC-CORE-01/02`、`TC-DESK-01`、`TC-CAP-04` 和 `TC-A11Y-01` 的部分行为。主要改动是 `JadeModal`、`JadeFileDialog`、`JadeWindowControls` 和 `JadeMenuPresenter`，接入主窗、设置、素材窗、组件图鉴及截图、剪贴板、织台、织流、工具箱各入口。
+- 23 个文件入口共用青玉对话框，保留单选和多选、类型筛选、目录创建、扩展名和覆盖确认。同步文件窗的后台结果通过主 RunLoop 的 `.default`、`.modalPanel` 和 `.eventTracking` 模式回传。文件 URL 继续经过调用方原有路径验证，权限由 macOS Files and Folders 决定，外部文件只在授权选择或确认覆盖时交给既有调用方处理。
+- 25 处 SwiftUI Sheet 迁移到青玉面板。AppKit `beginSheet/endSheet` 管理窗口模态与焦点。切换温保留标签页时清理旧弹窗，Esc 只处理当前层，已有安全取消焦点和忙碌锁继续有效。主窗、设置和素材窗的青玉按钮调用公开 `NSWindow` 方法，随现有窗口动画布局。
+- 织枢与已固定插件的状态项通过公开 `NSStatusItem` 承载，展开使用青玉菜单。菜单打开时才要键盘焦点及外部点击监听，雾隐或注销插件时立刻撤菜单并作废旧命令。实际系统应用菜单栏、macOS 授权提示、金纬和系统 Quick Look 沿用现有路径。
+- 截图翻译窗使用 `LanguageAvailability` 和 `TranslationSession(installedSource:target:)`。选择语言后只调用已经安装的端侧模型，缺语言包时从语言设置安装。切换素材或启用雾隐会撤翻译窗并丢弃过期结果。
+- Mac16,8（M4 Pro），macOS 27.2.1，Xcode 27.2。工程门禁 42 条零违规，`swift build` 零警告，`swift test` 68/68。增量 Debug 原生验证与隔离媒体用例合并后 XCTest 656/656，原生冒烟 74/74。新增测试覆盖文件选择策略、覆盖确认与符号链接、面板关闭和失焦、窗口辅助功能动作。真人 VoiceOver、系统降低透明度切换、受保护目录首次授权和全屏桌面动作未执行。
+- 本次增量用 `git apply -R .build/jade-controls-verification/jade-controls.patch` 回滚。回滚基线与上轮源文件 SHA-256 核对，保留接手时工作树改动。
+
 ### 2026-12-10 · 截图与录屏窗口、光标和历史录像剪辑
 
 - 关联 `CAP-01/02`、`CAP-P1-02/04/05` 与 `CAP-P3-04`。覆盖 `TC-CAP-01/03`、`TC-A11Y-01` 和 `CMT-02..05/07/08/21` 的部分行为。主要改动在 CapturePlugin、共享标注画布、`JadeUtilityWindow`、`NativeJadeGlass` 与截图的 App 组合根。
