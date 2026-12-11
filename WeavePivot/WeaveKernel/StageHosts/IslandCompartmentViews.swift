@@ -320,7 +320,7 @@ struct IslandBareJadeIconButton: View {
     }
 }
 
-// MARK: - Top Collar Backgroundless Utility Cluster (`⌕` Search / `✦` Customize / `⚙` Settings)
+// MARK: - Top Collar Backgroundless Utility Cluster
 
 struct IslandTopCollarUtilityCluster: View {
     @Bindable var host: IslandStageHost
@@ -340,17 +340,6 @@ struct IslandTopCollarUtilityCluster: View {
                     host.selectCompartment(.hub)
                 }
             } else if state == .expanded {
-                IslandBareJadeIconButton(
-                    icon: .search,
-                    title: host.text("island.search.placeholder"),
-                    shortcut: "⌘F",
-                    iconSize: 19,
-                    hitSize: 28,
-                    isActive: host.isExpandedSearchRevealed || !host.queryText.isEmpty
-                ) {
-                    host.toggleExpandedSearch()
-                }
-
                 if host.context.activePluginCompartmentID == nil && host.context.activeCompartment == .hub {
                     IslandBareJadeIconButton(
                         icon: .componentBlock,
@@ -361,6 +350,16 @@ struct IslandTopCollarUtilityCluster: View {
                     ) {
                         host.toggleBentoEditing()
                     }
+                }
+
+                JadeCommandMenu(
+                    title: host.text("component.action.more"),
+                    icon: .more,
+                    material: .obsidianGold,
+                    height: 28,
+                    iconOnly: true
+                ) {
+                    host.islandShellContextMenuEntries()
                 }
 
                 IslandBareJadeIconButton(
@@ -397,8 +396,8 @@ struct IslandCompartmentSwitcher: View {
                     let active = host.context.activePluginCompartmentID == nil
                         && host.context.activeCompartment == compartment
                     compartmentBeadButton(
-                        title: host.text(titleKey(for: compartment)),
-                        icon: icon(for: compartment),
+                        title: host.text(compartment.menuTitleKey),
+                        icon: compartment.menuIcon,
                         active: active,
                         showsDot: compartment == .activity && host.shouldShowActivityBadge && !active
                     ) {
@@ -476,16 +475,19 @@ struct IslandCompartmentSwitcher: View {
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
-    private func icon(for compartment: IslandCompartment) -> JadeIconName {
-        switch compartment {
+}
+
+extension IslandCompartment {
+    var menuIcon: JadeIconName {
+        switch self {
         case .hub: .grid
         case .shelf: .islandShelf
         case .activity: .activityPulse
         }
     }
 
-    private func titleKey(for compartment: IslandCompartment) -> String {
-        switch compartment {
+    var menuTitleKey: String {
+        switch self {
         case .hub: "island.compartment.hub"
         case .shelf: "island.compartment.shelf"
         case .activity: "island.compartment.activity"
@@ -506,49 +508,28 @@ struct IslandCompactSearchBarView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 8) {
-                JadeIcon(
-                    name: .search,
-                    size: 17,
-                    style: .duoJade,
-                    material: .obsidianGold,
-                    active: host.context.holdsKey
-                )
-
-                IslandSearchTextField(
+            JadeSearchCapsule(
+                hasQuery: !host.queryText.isEmpty,
+                focused: host.context.holdsKey,
+                clearLabel: host.text("component.search.clear"),
+                shortcut: "⌘F",
+                clear: { host.queryText = "" }
+            ) {
+                JadeResponderSearchField(
                     placeholder: host.text("island.search.placeholder"),
                     text: $host.queryText,
                     focusToken: host.focusToken,
-                    shouldHoldFocus: host.context.holdsKey && (state == .compact || state == .expanded),
+                    resetToken: host.searchResetToken,
+                    shouldHoldFocus: host.context.holdsKey,
                     accentColor: accentNSColor,
+                    accessibilityID: "island-search-field",
+                    onRequestFocus: { host.focusSearch() },
                     onMoveSelection: { delta in host.moveSearchSelection(delta: delta) },
                     onSubmit: { host.submitCurrentSearchSelection() },
                     onEscape: { _ = host.handleEscape() }
                 )
                 .frame(height: 20)
-
-                if !host.queryText.isEmpty {
-                    Button {
-                        host.queryText = ""
-                    } label: {
-                        JadeIcon(
-                            name: .xmark,
-                            size: 15,
-                            style: .duoJade,
-                            material: .obsidianGold,
-                            active: true
-                        )
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(JadePressableStyle(scale: 0.90))
-                    .focusEffectDisabled()
-                    .accessibilityLabel(host.text("component.search.clear"))
-                }
             }
-            .padding(.horizontal, 12)
-            .frame(height: 32)
-            .jadeSurface(.inset, radius: 16, selected: host.context.holdsKey && !host.queryText.isEmpty)
 
             if state == .compact {
                 HStack(spacing: 4) {

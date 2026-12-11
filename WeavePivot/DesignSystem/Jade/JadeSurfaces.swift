@@ -285,6 +285,7 @@ private struct JadeSurfaceModifier: ViewModifier {
     let hovered: Bool
     let filigree: Bool
     let skipTopLeftCornerFiligree: Bool
+    let allowsCompactFiligree: Bool
 
     private var flat: Bool {
         forceOpaqueFallback || reduceTransparency || contrast == .increased
@@ -563,7 +564,8 @@ private struct JadeSurfaceModifier: ViewModifier {
                                 radius: resolvedRadius,
                                 selected: selected,
                                 hovered: hovered,
-                                skipTopLeftCornerFlourish: skipTopLeftCornerFiligree
+                                skipTopLeftCornerFlourish: skipTopLeftCornerFiligree,
+                                allowsCompactInset: allowsCompactFiligree
                             )
                             .clipShape(shape)
                         }
@@ -808,6 +810,7 @@ struct JadeFiligreeBorder: View {
     var hovered: Bool = false
     var skipTopLeftCornerFlourish: Bool = false
     var isTitlePlaque: Bool = false
+    var allowsCompactInset: Bool = false
 
     private var flat: Bool {
         forceOpaqueFallback || reduceTransparency || contrast == .increased
@@ -826,6 +829,7 @@ struct JadeFiligreeBorder: View {
         let skipTopLeft = skipTopLeftCornerFlourish
         let isFlat = flat
         let compactPlaque = isTitlePlaque
+        let compactInset = allowsCompactInset
 
         Canvas { ctx, size in
             let w = size.width
@@ -834,7 +838,7 @@ struct JadeFiligreeBorder: View {
             // Compact inset wells (`JadeTextField`, `JadeSegmentedControl`, `JadeIconGroup`) stay crisp without filigree.
             if compactPlaque {
                 guard w >= 34, h >= 18 else { return }
-            } else if activeTier == .inset {
+            } else if activeTier == .inset && !compactInset {
                 guard w >= 150, h >= 104 else { return }
             } else {
                 guard w >= 68, h >= 44 else { return }
@@ -1143,7 +1147,8 @@ extension View {
         selected: Bool = false,
         hovered: Bool = false,
         filigree: Bool = true,
-        skipTopLeftCornerFiligree: Bool = false
+        skipTopLeftCornerFiligree: Bool = false,
+        allowsCompactFiligree: Bool = false
     ) -> some View {
         modifier(
             JadeSurfaceModifier(
@@ -1152,7 +1157,8 @@ extension View {
                 selected: selected,
                 hovered: hovered,
                 filigree: filigree,
-                skipTopLeftCornerFiligree: skipTopLeftCornerFiligree
+                skipTopLeftCornerFiligree: skipTopLeftCornerFiligree,
+                allowsCompactFiligree: allowsCompactFiligree
             )
         )
     }
@@ -1165,7 +1171,8 @@ extension View {
                 selected: selected,
                 hovered: false,
                 filigree: true,
-                skipTopLeftCornerFiligree: false
+                skipTopLeftCornerFiligree: false,
+                allowsCompactFiligree: false
             )
         )
     }

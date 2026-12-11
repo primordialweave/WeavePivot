@@ -576,6 +576,7 @@ private struct JadeCalloutChromeModifier: ViewModifier {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -590,6 +591,10 @@ private struct JadeCalloutChromeModifier: ViewModifier {
         let isDark = colorScheme == .dark
         let softSpec = accentMaterial.resolvedSoftSelectionSpec(for: colorScheme)
         let accentSpec = accentMaterial.resolvedSpec(for: colorScheme)
+        let isObsidianGold = surfacePalette == .obsidianGold
+        let obsidianTop = Color(red: 0.148, green: 0.139, blue: 0.128)
+        let obsidianBase = Color(red: 0.068, green: 0.064, blue: 0.060)
+        let gold = JadeMaterial.obsidianGold.resolvedIconBackSpec(for: .dark).crown
 
         let (primaryShadowRadius, primaryShadowY, primaryShadowOpacity, secondaryShadowRadius, secondaryShadowY): (CGFloat, CGFloat, Double, CGFloat, CGFloat) = switch elevation {
         case .popover:
@@ -600,7 +605,7 @@ private struct JadeCalloutChromeModifier: ViewModifier {
             (flat ? 4 : 10, flat ? 2 : 4, flat ? 0.12 : (isDark ? 0.36 : 0.18), 2.0, 1.0)
         }
 
-        let shadowColor = isDark ? Color.black : JadePalette.deep
+        let shadowColor = isDark || isObsidianGold ? Color.black : JadePalette.deep
 
         // Clip inner content to the rounded body rectangle first so scrollable popovers/lists
         // can never bleed into the protruding beak, then pad by `arrowHeight` on `arrow.edge`.
@@ -608,7 +613,15 @@ private struct JadeCalloutChromeModifier: ViewModifier {
             .clipShape(bodyClip)
             .padding(arrow?.edge.edgeSet ?? [], arrow == nil ? 0 : metrics.arrowHeight)
             .background {
-                if flat {
+                if isObsidianGold {
+                    shape.fill(
+                        LinearGradient(
+                            colors: flat ? [obsidianBase, obsidianBase] : [obsidianTop, obsidianBase],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                } else if flat {
                     shape.fill(JadePalette.milky)
                 } else {
                     shape.fill(
@@ -628,7 +641,9 @@ private struct JadeCalloutChromeModifier: ViewModifier {
             .overlay {
                 shape.strokeBorder(
                     LinearGradient(
-                        colors: flat
+                        colors: isObsidianGold
+                            ? [gold.opacity(flat ? 0.72 : 0.50), gold.opacity(flat ? 0.72 : 0.23)]
+                            : flat
                             ? [JadePalette.deep.opacity(0.58), JadePalette.deep.opacity(0.58)]
                             : (isDark
                                 ? [

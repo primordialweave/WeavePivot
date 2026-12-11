@@ -161,6 +161,41 @@ enum JadeMenuPlacement {
     static let defaultScreenMargin: CGFloat = 8
     static let standardRowHeight: CGFloat = 30
 
+    /// Status items can be mirrored by macOS on a display other than the AppKit button's window.
+    static func menuBarAnchor(
+        buttonFrame: CGRect?,
+        pointer: CGPoint?,
+        screenFrame: CGRect,
+        thickness: CGFloat
+    ) -> CGRect? {
+        if let buttonFrame, screenFrame.intersects(buttonFrame),
+           pointer.map({ buttonFrame.insetBy(dx: -6, dy: -6).contains($0) }) ?? true {
+            return buttonFrame
+        }
+        guard let pointer, screenFrame.contains(pointer) else { return nil }
+        let width = max(16, buttonFrame?.width ?? 20)
+        let x = clamp(pointer.x - width / 2, min: screenFrame.minX, max: screenFrame.maxX - width)
+        return CGRect(x: x, y: screenFrame.maxY - thickness, width: width, height: thickness)
+    }
+
+    /// An unattached hosting view can return a zero fitting size on the first presentation.
+    static func bodySize(
+        from fittingSize: CGSize,
+        padding: JadeCalloutShadowPadding,
+        arrowEdge: JadeCalloutArrowEdge,
+        entries: [JadeMenuEntry],
+        viewportHeight: CGFloat?
+    ) -> CGSize {
+        let beak = JadeCalloutMetrics.menu.arrowHeight
+        let width = fittingSize.width - padding.horizontalTotal - (arrowEdge.isVertical ? 0 : beak)
+        let height = fittingSize.height - padding.verticalTotal - (arrowEdge.isVertical ? beak : 0)
+        let estimatedHeight = estimateRowOffset(in: entries, at: entries.count) + 5
+        return CGSize(
+            width: width.isFinite && width >= 168 ? width : 228,
+            height: height.isFinite && height > 10 ? height : min(estimatedHeight, viewportHeight ?? estimatedHeight)
+        )
+    }
+
     static func resolveDropdown(
         bodySize: CGSize,
         anchorFrame: CGRect,
@@ -435,6 +470,7 @@ struct JadeMenuSurface: View {
     @Namespace private var scrollSpace
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -447,11 +483,21 @@ struct JadeMenuSurface: View {
         entries.contains(where: \.isSelectedAction)
     }
 
+    private var isObsidianGold: Bool { surfacePalette == .obsidianGold }
+
+    private var mutedForeground: Color {
+        isObsidianGold ? Color(red: 0.77, green: 0.69, blue: 0.56) : JadePalette.muted
+    }
+
+    private var primaryForeground: Color {
+        isObsidianGold ? Color(red: 0.98, green: 0.95, blue: 0.89) : JadePalette.ink
+    }
+
     var body: some View {
         entryList
             .padding(5)
             .frame(minWidth: 168, maxWidth: 288, alignment: .leading)
-            .foregroundStyle(JadePalette.ink)
+            .foregroundStyle(primaryForeground)
             .jadeCalloutChrome(metrics: .menu, arrow: arrow, elevation: .menu)
     }
 
@@ -459,7 +505,7 @@ struct JadeMenuSurface: View {
         if let viewportHeight, JadeMenuPlacement.estimateRowOffset(in: entries, at: entries.count) > viewportHeight {
             let coordinateSpace = scrollSpace
             ScrollViewReader { proxy in
-                ScrollView {
+                JadeScrollViewport {
                     entryRows
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(coordinateSpace)).minY } action: { minY in
                             highlight.viewportOffset = minY
@@ -496,7 +542,7 @@ struct JadeMenuSurface: View {
         case let .section(heading):
             Text(heading)
                 .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(JadePalette.muted)
+                .foregroundStyle(mutedForeground)
                 .lineLimit(1)
                 .padding(.horizontal, 9)
                 .padding(.top, index == 0 ? 3 : 6)
@@ -537,7 +583,7 @@ struct JadeMenuSurface: View {
                     Spacer(minLength: 10)
 
                     if let shortcut, !shortcut.isEmpty {
-                        JadeKeycapBadge(shortcut)
+                        JadeKeycapBadge(shortcut, tone: isObsidianGold ? .onDark : .standard)
                             .fixedSize()
                     }
                 }
@@ -597,7 +643,9 @@ struct JadeMenuSurface: View {
                         name: .chevronRight,
                         size: 11,
                         style: .engraved,
-                        monochromeColor: isEnabled ? JadePalette.deep.opacity(isHighlighted ? 0.95 : 0.65) : JadePalette.muted
+                        monochromeColor: isEnabled ? rowForeground(
+                            isDestructive: false, isEnabled: true, isHighlighted: isHighlighted
+                        ).opacity(0.8) : mutedForeground
                     )
                 }
                 .padding(.horizontal, 9)
@@ -652,9 +700,10 @@ struct JadeMenuSurface: View {
     }
 
     private func rowForeground(isDestructive: Bool, isEnabled: Bool, isHighlighted: Bool) -> Color {
-        if !isEnabled { return JadePalette.muted }
+        if !isEnabled { return mutedForeground }
         if isDestructive { return JadeMaterial.destructiveForeground(for: colorScheme) }
-        return isHighlighted ? accentMaterial.resolvedSoftSelectionSpec(for: colorScheme).foreground : JadePalette.ink
+        if isObsidianGold { return primaryForeground }
+        return isHighlighted ? accentMaterial.resolvedSoftSelectionSpec(for: colorScheme).foreground : primaryForeground
     }
 
     @ViewBuilder
@@ -664,7 +713,11 @@ struct JadeMenuSurface: View {
             let spec = isDestructive
                 ? JadeMaterial.cinnabarRed.resolvedSoftSelectionSpec(for: colorScheme)
                 : accentMaterial.resolvedSoftSelectionSpec(for: colorScheme)
-            if flat {
+            if isObsidianGold && !isDestructive {
+                let gold = JadeMaterial.obsidianGold.resolvedIconBackSpec(for: .dark).crown
+                shape.fill(gold.opacity(flat ? 0.20 : 0.15))
+                    .overlay(shape.strokeBorder(gold.opacity(0.45), lineWidth: 0.9))
+            } else if flat {
                 shape.fill(spec.body.opacity(0.24))
                     .overlay(shape.strokeBorder(spec.deepEdge.opacity(0.35), lineWidth: 0.9))
             } else {
@@ -726,6 +779,7 @@ public final class JadeMenuPresenter {
     private var currentEntries: [JadeMenuEntry] = []
     private var currentSubmenuEntries: [JadeMenuEntry] = []
     private var currentAccent: JadeMaterial = .celadonJade
+    private var currentPalette: JadeSurfacePalette = .celadon
     private var currentRootArrow: JadeCalloutArrow? = JadeCalloutArrow(edge: .top)
     private var currentRootPadding: JadeCalloutShadowPadding = .forElevation(.menu, arrowEdge: .top)
     private var activeRootCalloutLocalRect: CGRect = .zero
@@ -733,6 +787,7 @@ public final class JadeMenuPresenter {
     private var rootHighlight = JadeMenuHighlightModel()
     private var submenuHighlight = JadeMenuHighlightModel()
     private var onDismiss: (@MainActor () -> Void)?
+    private var presentationGeneration: UInt64 = 0
 
     private var localMouseMonitor: Any?
     private var globalMouseMonitor: Any?
@@ -758,16 +813,42 @@ public final class JadeMenuPresenter {
         from anchorView: NSView,
         entries: [JadeMenuEntry],
         accentMaterial: JadeMaterial,
+        surfacePalette: JadeSurfacePalette = .celadon,
         fromMenuBar: Bool = false,
         onDismiss: (@MainActor () -> Void)? = nil
     ) {
-        guard !entries.isEmpty, let window = anchorView.window, window.isVisible else {
+        guard !entries.isEmpty else {
             onDismiss?()
             return
         }
-        let anchorInWindow = anchorView.convert(anchorView.bounds, to: nil)
-        let anchorInScreen = window.convertToScreen(anchorInWindow)
-        guard anchorInScreen.width > 0, anchorInScreen.height > 0 else {
+        let window = anchorView.window
+        let buttonFrame: CGRect? = window.flatMap { window in
+            guard window.isVisible else { return nil }
+            let frame = window.convertToScreen(anchorView.convert(anchorView.bounds, to: nil))
+            return frame.isEmpty ? nil : frame
+        }
+        let screen: NSScreen?
+        let anchorInScreen: CGRect
+        if fromMenuBar {
+            let eventType = NSApp?.currentEvent?.type
+            let pointer = eventType == .leftMouseUp || eventType == .rightMouseUp
+                ? NSEvent.mouseLocation
+                : nil
+            screen = pointer.flatMap { point in NSScreen.screens.first { $0.frame.contains(point) } }
+                ?? window?.screen ?? NSScreen.main
+            guard let screen,
+                  let bounds = JadeMenuPlacement.menuBarAnchor(
+                      buttonFrame: buttonFrame, pointer: pointer, screenFrame: screen.frame,
+                      thickness: NSStatusBar.system.thickness
+                  ) else {
+                onDismiss?()
+                return
+            }
+            anchorInScreen = bounds
+        } else if let buttonFrame {
+            screen = window?.screen ?? NSScreen.main
+            anchorInScreen = buttonFrame
+        } else {
             onDismiss?()
             return
         }
@@ -775,7 +856,7 @@ public final class JadeMenuPresenter {
         let boundingFrame = JadeCalloutScreenBounds.boundingFrame(
             for: window,
             anchorRect: anchorInScreen,
-            on: window.screen ?? NSScreen.main
+            on: screen
         )
 
         present(
@@ -784,8 +865,9 @@ public final class JadeMenuPresenter {
             triggerView: anchorView,
             entries: entries,
             accentMaterial: accentMaterial,
+            surfacePalette: surfacePalette,
             fromMenuBar: fromMenuBar,
-            viewportHeight: fromMenuBar ? max(100, boundingFrame.height - 48) : nil,
+            viewportHeight: fromMenuBar || surfacePalette == .obsidianGold ? max(100, boundingFrame.height - 48) : nil,
             layoutResolver: { bodySize in
                 JadeMenuPlacement.resolveDropdown(
                     bodySize: bodySize,
@@ -800,8 +882,10 @@ public final class JadeMenuPresenter {
     public func presentContextMenu(
         at cursorPoint: CGPoint,
         in hostWindow: NSWindow?,
+        token: UUID = UUID(),
         entries: [JadeMenuEntry],
         accentMaterial: JadeMaterial,
+        surfacePalette: JadeSurfacePalette = .celadon,
         onDismiss: (@MainActor () -> Void)? = nil
     ) {
         guard !entries.isEmpty else {
@@ -819,11 +903,13 @@ public final class JadeMenuPresenter {
         )
 
         present(
-            token: UUID(),
+            token: token,
             hostWindow: hostWindow,
             triggerView: nil,
             entries: entries,
             accentMaterial: accentMaterial,
+            surfacePalette: surfacePalette,
+            viewportHeight: surfacePalette == .obsidianGold ? max(100, boundingFrame.height - 48) : nil,
             layoutResolver: { bodySize in
                 JadeMenuPlacement.resolveContext(
                     bodySize: bodySize,
@@ -845,6 +931,7 @@ public final class JadeMenuPresenter {
     }
 
     private func dismiss(animated: Bool) {
+        presentationGeneration &+= 1
         let callback = onDismiss
         onDismiss = nil
         activeToken = nil
@@ -877,11 +964,13 @@ public final class JadeMenuPresenter {
         triggerView: NSView?,
         entries: [JadeMenuEntry],
         accentMaterial: JadeMaterial,
+        surfacePalette: JadeSurfacePalette,
         fromMenuBar: Bool = false,
         viewportHeight: CGFloat? = nil,
         layoutResolver: (CGSize) -> JadeMenuLayout,
         onDismiss: (@MainActor () -> Void)?
     ) {
+        presentationGeneration &+= 1
         let wasPanelVisible = self.panel?.isVisible ?? false
         if isVisible {
             let previousDismiss = self.onDismiss
@@ -898,7 +987,10 @@ public final class JadeMenuPresenter {
         self.activeTriggerView = triggerView
         self.hostWindow = hostWindow
         self.currentEntries = entries
-        self.currentAccent = accentMaterial
+        let paletteAccent: JadeMaterial = surfacePalette == .obsidianGold ? .obsidianGold : accentMaterial
+        let scheme: ColorScheme = surfacePalette == .obsidianGold ? .dark : JadeAppearanceRuntime.shared.resolvedColorScheme
+        self.currentAccent = paletteAccent
+        self.currentPalette = surfacePalette
         self.rootHighlight = JadeMenuHighlightModel()
         self.submenuHighlight = JadeMenuHighlightModel()
         self.onDismiss = onDismiss
@@ -928,9 +1020,10 @@ public final class JadeMenuPresenter {
                     )
                 }
                 .padding(padding.edgeInsets)
-                .environment(\.jadeAccentMaterial, accentMaterial)
+                .environment(\.jadeAccentMaterial, paletteAccent)
                 .environment(\.jadeAppearance, JadeAppearanceRuntime.shared.preferences)
-                .environment(\.colorScheme, JadeAppearanceRuntime.shared.resolvedColorScheme)
+                .environment(\.jadeSurfacePalette, surfacePalette)
+                .environment(\.colorScheme, scheme)
                 .fontDesign(JadeAppearanceRuntime.shared.preferences.fontStyle.swiftUIDesign)
             )
         }
@@ -940,12 +1033,9 @@ public final class JadeMenuPresenter {
         panel.becomesKeyOnlyIfNeeded = !fromMenuBar
         let stage = ensureStageView(&self.rootStageView, on: panel)
         let hosting = ensureHostingView(&self.rootHostingView, rootView: makeRootView(seedArrow, seedPadding))
-        let paddedSize = hosting.fittingSize
-        let totalWidth = max(1, paddedSize.width - seedPadding.horizontalTotal)
-        let totalHeight = max(1, paddedSize.height - seedPadding.verticalTotal)
-        let bodySize = CGSize(
-            width: totalWidth,
-            height: max(1, totalHeight - JadeCalloutMetrics.menu.arrowHeight)
+        let bodySize = JadeMenuPlacement.bodySize(
+            from: hosting.fittingSize, padding: seedPadding, arrowEdge: seedArrow.edge,
+            entries: entries, viewportHeight: viewportHeight
         )
         let layout = layoutResolver(bodySize)
         let resolvedPadding = JadeCalloutShadowPadding.forElevation(.menu, arrowEdge: layout.arrow.edge)
@@ -1012,7 +1102,8 @@ public final class JadeMenuPresenter {
                 .padding(padding.edgeInsets)
                 .environment(\.jadeAccentMaterial, self.currentAccent)
                 .environment(\.jadeAppearance, JadeAppearanceRuntime.shared.preferences)
-                .environment(\.colorScheme, JadeAppearanceRuntime.shared.resolvedColorScheme)
+                .environment(\.jadeSurfacePalette, self.currentPalette)
+                .environment(\.colorScheme, self.currentPalette == .obsidianGold ? .dark : JadeAppearanceRuntime.shared.resolvedColorScheme)
                 .fontDesign(JadeAppearanceRuntime.shared.preferences.fontStyle.swiftUIDesign)
             )
         }
@@ -1021,12 +1112,9 @@ public final class JadeMenuPresenter {
         let subStage = ensureStageView(&self.submenuStageView, on: subPanel)
         let wasSubVisible = subPanel.isVisible
         let hosting = ensureHostingView(&self.submenuHostingView, rootView: makeSubView(seedArrow, seedPadding))
-        let paddedSize = hosting.fittingSize
-        let totalWidth = max(1, paddedSize.width - seedPadding.horizontalTotal)
-        let totalHeight = max(1, paddedSize.height - seedPadding.verticalTotal)
-        let bodySize = CGSize(
-            width: max(1, totalWidth - JadeCalloutMetrics.menu.arrowHeight),
-            height: totalHeight
+        let bodySize = JadeMenuPlacement.bodySize(
+            from: hosting.fittingSize, padding: seedPadding, arrowEdge: seedArrow.edge,
+            entries: children, viewportHeight: nil
         )
         let parentCalloutFrame = currentRootPadding.calloutScreenRect(fromPanelFrame: parentPanel.frame)
         let parentBodyFrame = JadeMenuPlacement.bodyFrame(
@@ -1139,6 +1227,7 @@ public final class JadeMenuPresenter {
 
     private func installMonitors(for window: NSWindow?, fromMenuBar: Bool) {
         removeMonitors()
+        let generation = presentationGeneration
 
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
@@ -1165,12 +1254,11 @@ public final class JadeMenuPresenter {
 
         // A menu-bar click can open the panel while a different application is active.
         if fromMenuBar || window?.styleMask.contains(.nonactivatingPanel) == true {
-            let token = activeToken
             globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(
                 matching: [.leftMouseDown, .rightMouseDown]
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    guard let self, self.activeToken == token else { return }
+                    guard let self, self.presentationGeneration == generation else { return }
                     self.dismiss()
                 }
             }
@@ -1196,7 +1284,8 @@ public final class JadeMenuPresenter {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.dismiss()
+                    guard let self, self.presentationGeneration == generation else { return }
+                    self.dismiss()
                 }
             }
         }
@@ -1207,7 +1296,8 @@ public final class JadeMenuPresenter {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.dismiss()
+                guard let self, self.presentationGeneration == generation else { return }
+                self.dismiss()
             }
         }
     }

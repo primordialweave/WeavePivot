@@ -142,7 +142,7 @@ extension IslandStageTests {
     }
 
     @MainActor
-    func testBlackGoldBentoSmartStackOnDemandSearchAndFlyingCopyBead() {
+    func testBlackGoldBentoSmartStackPersistentSearchAndFlyingCopyBead() {
         let isolatedDragBoard = NSPasteboard(name: NSPasteboard.Name("test.wukong.v4bento.\(UUID().uuidString)"))
         var copiedShelf: IslandShelfItem?
         let host = IslandStageHost(
@@ -158,31 +158,44 @@ extension IslandStageTests {
         XCTAssertEqual(host.effectiveIslandOptics.shaderRGB.x, IslandAccentOptics.obsidianGold.shaderRGB.x, accuracy: 0.001)
         XCTAssertEqual(host.bentoDeckSolution.occupiedCells, 8)
 
-        // Expand into Hub: search bar starts hidden on demand, edit drawer starts closed.
+        // The same search row stays visible when switching compartments.
         host.selectCompartment(.hub)
         XCTAssertEqual(host.context.state, .expanded)
-        XCTAssertFalse(host.isExpandedSearchRevealed)
+        XCTAssertTrue(host.showsSearchField)
+        for compartment in host.availableCompartments {
+            host.selectCompartment(compartment)
+            XCTAssertTrue(host.showsSearchField)
+        }
+        host.selectCompartment(.hub)
         XCTAssertFalse(host.isBentoEditing)
+        let basePreferredHeight = host.expandedContentMetrics(for: host.context).belowNeckHeight
         let baseExpandedHeight = host.layout.islandRect.height
 
         // Toggle inline customization drawer -> elastic height expands & Wukong becomes `.curious`.
         host.setBentoEditing(true)
         XCTAssertTrue(host.isBentoEditing)
         XCTAssertEqual(host.currentWukongVisorExpression, .curious)
-        XCTAssertGreaterThan(host.layout.islandRect.height, baseExpandedHeight + 50)
+        XCTAssertGreaterThan(host.expandedContentMetrics(for: host.context).belowNeckHeight, basePreferredHeight + 50)
+        XCTAssertGreaterThanOrEqual(host.layout.islandRect.height, baseExpandedHeight)
 
         // First Esc exits Bento edit mode without collapsing the Island.
         XCTAssertTrue(host.handleEscape())
         XCTAssertFalse(host.isBentoEditing)
         XCTAssertEqual(host.context.state, .expanded)
 
-        // Reveal Spotlight search on demand -> height expands & Wukong enters `.fiery`; Esc closes search first.
-        host.toggleExpandedSearch()
-        XCTAssertTrue(host.isExpandedSearchRevealed)
+        // Focusing the persistent field does not relayout the current compartment.
+        let beforeFocus = host.focusToken
+        host.focusSearch()
+        XCTAssertTrue(host.showsSearchField)
+        XCTAssertGreaterThan(host.focusToken, beforeFocus)
         XCTAssertEqual(host.currentWukongVisorExpression, .fiery)
-        XCTAssertGreaterThan(host.layout.islandRect.height, baseExpandedHeight + 24)
+        XCTAssertEqual(host.layout.islandRect.height, baseExpandedHeight)
+        host.queryText = "no-matching-island-result-7a8c"
+        XCTAssertLessThan(host.layout.islandRect.height, baseExpandedHeight)
         XCTAssertTrue(host.handleEscape())
-        XCTAssertFalse(host.isExpandedSearchRevealed)
+        XCTAssertTrue(host.showsSearchField)
+        XCTAssertTrue(host.queryText.isEmpty)
+        XCTAssertEqual(host.layout.islandRect.height, baseExpandedHeight)
         XCTAssertEqual(host.context.state, .expanded)
 
         // Smart Stack step increments flip revision and swaps active widget ID cleanly.

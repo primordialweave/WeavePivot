@@ -105,6 +105,8 @@ final class IslandStageHost {
     var bloomAmount: CGFloat = 0
     var rippleProgress: Double = 0
     var focusToken: UInt64 = 0
+    var searchResetToken: UInt64 = 0
+    @ObservationIgnored var measuredPluginCompartment: (widgetID: String, height: CGFloat)?
     var localizationGeneration: UInt64 = 0
     var shortcutStatuses: [GlobalShortcutAction: ShortcutBindingStatus] = [:]
     var shortcutStatusesByActionID: [String: ShortcutBindingStatus] = [:]
@@ -120,7 +122,7 @@ final class IslandStageHost {
     /// V4.2 inline Bento customization & slide-down Plugin Widget Drawer state (`ADR-030`).
     var isBentoEditing: Bool = false
     /// V4.2 on-demand Spotlight search reveal in `.expanded` (hidden by default so Bento & Tray stay pure).
-    var isExpandedSearchRevealed: Bool = false
+    var showsSearchField: Bool { context.state == .compact || context.state == .expanded }
     /// Active Smart Stack flip transition direction (`+1` next, `-1` previous) per slot ID.
     var bentoStackFlipDirection: [String: Int] = [:]
     /// Monotonic revision per slot ID driving 3D depth-flip animation when stepping a Smart Stack.
@@ -163,7 +165,7 @@ final class IslandStageHost {
     var queryText: String = "" {
         didSet {
             guard queryText != oldValue else { return }
-            handleQueryChanged(queryText)
+            handleQueryChanged(queryText, previousQuery: oldValue)
         }
     }
 
@@ -503,11 +505,42 @@ final class IslandStageHost {
         }
     }
 
-    /// Context menu entries shown when right-clicking non-card Weave Island chrome (`ADR-024`).
+    func islandCompartmentMenuEntries(enabled: Bool = true) -> [JadeMenuEntry] {
+        availableCompartments.map { compartment in
+            JadeMenuEntry.item(
+                text(compartment.menuTitleKey),
+                id: "island.compartment.\(compartment.rawValue)",
+                icon: compartment.menuIcon,
+                selected: context.state == .expanded && context.activePluginCompartmentID == nil
+                    && context.activeCompartment == compartment,
+                enabled: enabled
+            ) { [weak self] in
+                self?.selectCompartment(compartment)
+            }
+        }
+    }
+
+    /// Shared by the Island collar trigger and background right-click.
     @JadeMenuBuilder
     func islandShellContextMenuEntries() -> [JadeMenuEntry] {
+        JadeMenuEntry.submenu(
+            text("menu.island.compartments"),
+            id: "island-compartments",
+            icon: .columns,
+            items: islandCompartmentMenuEntries()
+        )
+        JadeMenuEntry.item(text("shell.open"), id: "open-hub", icon: .desk) { [weak self] in
+            self?.openHubFromIsland()
+        }
+        if onWeftRevealRequested != nil {
+            JadeMenuEntry.item(text("menu.island.openWeft"), id: "show-weft", icon: .goldenWeft) { [weak self] in
+                self?.triggerShortcut(.showClipboard)
+            }
+        }
+        JadeMenuEntry.divider(id: "island.shell.actions")
         JadeMenuEntry.item(
             text("settings.island.surface.obsidianGlass"),
+            id: "settings.island.surface.obsidianGlass",
             icon: .overlayLayers,
             selected: surfaceStyle == .obsidianGlass
         ) { [weak self] in
@@ -515,6 +548,7 @@ final class IslandStageHost {
         }
         JadeMenuEntry.item(
             text("settings.island.surface.pureObsidian"),
+            id: "settings.island.surface.pureObsidian",
             icon: .weaveIsland,
             selected: surfaceStyle == .pureObsidian
         ) { [weak self] in
@@ -522,6 +556,7 @@ final class IslandStageHost {
         }
         JadeMenuEntry.item(
             text("settings.island.surface.celadonLustre"),
+            id: "settings.island.surface.celadonLustre",
             icon: .jadeMaterial,
             selected: surfaceStyle == .celadonLustre
         ) { [weak self] in
@@ -530,6 +565,7 @@ final class IslandStageHost {
         JadeMenuEntry.divider(id: "island.shell.ctx.1")
         JadeMenuEntry.item(
             text("island.action.mist"),
+            id: "island.action.mist",
             icon: .mistVeil,
             selected: mistEnabled
         ) { [weak self] in
@@ -537,6 +573,7 @@ final class IslandStageHost {
         }
         JadeMenuEntry.item(
             text("settings.island.hideInCapture"),
+            id: "settings.island.hideInCapture",
             icon: .eyeSlash,
             selected: islandPreferences.hideInScreenCaptureAndSharing
         ) { [weak self] in
@@ -545,15 +582,10 @@ final class IslandStageHost {
         JadeMenuEntry.divider(id: "island.shell.ctx.2")
         JadeMenuEntry.item(
             text("settings.island.openSettings"),
+            id: "settings.island.openSettings",
             icon: .settings
         ) { [weak self] in
-            guard let self else { return }
-            self.dispatch(.outsideClicked)
-            if let onOpenIslandSettings = self.onOpenIslandSettings {
-                onOpenIslandSettings()
-            } else {
-                self.onOpenSettings()
-            }
+            self?.openSettingsFromIsland()
         }
     }
 
@@ -577,12 +609,11 @@ final class IslandStageHost {
             setBentoEditing(false)
             return true
         }
-        if context.state == .expanded && (!queryText.isEmpty || isExpandedSearchRevealed) {
+        if context.state == .expanded && !queryText.isEmpty {
             _ = searchSession.handleEscape()
             queryText = ""
             searchHits = []
             searchSelection = 0
-            setExpandedSearchRevealed(false)
             return true
         }
         let wasDormant = context.state == .dormant

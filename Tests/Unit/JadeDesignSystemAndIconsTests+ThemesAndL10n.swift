@@ -133,135 +133,104 @@ extension JadeDesignSystemAndIconsTests {
     }
 
     func testIslandShellContextMenuEntriesUseNativeSelectionAndUniqueSemanticIcons() throws {
-        // 1. Verify IslandStageHost.islandShellContextMenuEntries() source contract directly
-        //    (IslandStageHost.swift belongs to the app target rather than the standalone test bundle).
-        let hostURL = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("WeavePivot/WeaveKernel/StageHosts/IslandStageHost.swift")
-        let source = try String(contentsOf: hostURL, encoding: .utf8)
-
-        let fnAnchor = try XCTUnwrap(
-            source.range(of: "func islandShellContextMenuEntries() -> [JadeMenuEntry]"),
-            "IslandStageHost.swift must declare func islandShellContextMenuEntries() -> [JadeMenuEntry]"
+        let board = NSPasteboard(name: .init("test.island.menu.\(UUID().uuidString)"))
+        var hubOpenCount = 0
+        var shortcuts: [GlobalShortcutAction] = []
+        let host = IslandStageHost(
+            localize: { $0 },
+            onOpenHub: { hubOpenCount += 1 },
+            onOpenSettings: {},
+            onShortcutAction: { shortcuts.append($0) },
+            dragPasteboard: board
         )
-        let afterAnchor = source[fnAnchor.upperBound...]
-        let openBrace = try XCTUnwrap(afterAnchor.firstIndex(of: "{"))
-        var depth = 0
-        var closeBrace: String.Index?
-        for idx in source[openBrace...].indices {
-            let ch = source[idx]
-            if ch == "{" { depth += 1 }
-            else if ch == "}" {
-                depth -= 1
-                if depth == 0 {
-                    closeBrace = idx
-                    break
-                }
+        defer {
+            host.shutDown()
+            board.releaseGlobally()
+        }
+        host.reduceMotion = true
+
+        let availableSurfaces: [(IslandSurfaceStyle, String)] = [
+            (.obsidianGlass, "settings.island.surface.obsidianGlass"),
+            (.pureObsidian, "settings.island.surface.pureObsidian"),
+            (.celadonLustre, "settings.island.surface.celadonLustre")
+        ]
+        let expectedIcons: [String: JadeIconName] = [
+            "island-compartments": .columns,
+            "open-hub": .desk,
+            "show-weft": .goldenWeft,
+            "settings.island.surface.obsidianGlass": .overlayLayers,
+            "settings.island.surface.pureObsidian": .weaveIsland,
+            "settings.island.surface.celadonLustre": .jadeMaterial,
+            "island.action.mist": .mistVeil,
+            "settings.island.hideInCapture": .eyeSlash,
+            "settings.island.openSettings": .settings
+        ]
+        XCTAssertFalse(host.islandShellContextMenuEntries().contains { $0.id == "show-weft" })
+        host.onWeftRevealRequested = { _, _ in }
+
+        let visibleEntries = host.islandShellContextMenuEntries().compactMap { entry -> (String, JadeIconName)? in
+            switch entry.kind {
+            case let .action(_, icon, _, _, _, _, _), let .submenu(_, icon, _, _):
+                guard let icon else { return nil }
+                return (entry.id, icon)
+            default:
+                return nil
             }
         }
-        let bodyEnd = try XCTUnwrap(closeBrace, "Unclosed islandShellContextMenuEntries() body")
-        let methodBody = String(source[openBrace...bodyEnd])
-
-        // Must never swap leading icons to .check / .checkCircle anywhere in the menu builder.
-        XCTAssertFalse(methodBody.contains("icon: .check"), "islandShellContextMenuEntries() must never use .check as a leading icon")
-        XCTAssertFalse(methodBody.contains("icon: .checkCircle"), "islandShellContextMenuEntries() must never use .checkCircle as a leading icon")
-        XCTAssertFalse(methodBody.contains("? .check"), "islandShellContextMenuEntries() must never conditionally swap leading icons to .check/.checkCircle")
-
-        // Verify native selected: bindings for all 3 surface styles + mistEnabled + hideInScreenCaptureAndSharing.
-        XCTAssertTrue(methodBody.contains("selected: surfaceStyle == .obsidianGlass"))
-        XCTAssertTrue(methodBody.contains("selected: surfaceStyle == .pureObsidian"))
-        XCTAssertTrue(methodBody.contains("selected: surfaceStyle == .celadonLustre"))
-        XCTAssertTrue(methodBody.contains("selected: mistEnabled"))
-        XCTAssertTrue(methodBody.contains("selected: islandPreferences.hideInScreenCaptureAndSharing"))
-
-        // Parse every `icon: .<rawValue>` declared in islandShellContextMenuEntries() and verify canonical uniqueness.
-        let iconRegex = try NSRegularExpression(pattern: #"icon:\s*\.([A-Za-z0-9_]+)"#)
-        let nsBody = methodBody as NSString
-        let matches = iconRegex.matches(in: methodBody, range: NSRange(location: 0, length: nsBody.length))
-        XCTAssertEqual(matches.count, 6, "Expected 6 visible action entries with icons in islandShellContextMenuEntries()")
-
-        var parsedIcons: [JadeIconName] = []
-        for match in matches {
-            let raw = nsBody.substring(with: match.range(at: 1))
-            let icon = try XCTUnwrap(
-                JadeIconName(rawValue: raw),
-                "islandShellContextMenuEntries() references non-canonical JadeIconName '.\(raw)'"
-            )
+        XCTAssertEqual(visibleEntries.count, expectedIcons.count)
+        XCTAssertEqual(Set(visibleEntries.map(\.0)).count, expectedIcons.count)
+        XCTAssertEqual(Set(visibleEntries.map(\.1)).count, expectedIcons.count)
+        for (id, icon) in visibleEntries {
+            XCTAssertEqual(icon, expectedIcons[id])
             XCTAssertNotEqual(icon, .check)
             XCTAssertNotEqual(icon, .checkCircle)
-            XCTAssertTrue(JadeIconScene.forIcon(icon, progress: 0.0).hasGeometry)
-            XCTAssertTrue(JadeIconScene.forIcon(icon, progress: 1.0).hasGeometry)
-            parsedIcons.append(icon)
+            XCTAssertTrue(JadeIconScene.forIcon(icon, progress: 0).hasGeometry)
+            XCTAssertTrue(JadeIconScene.forIcon(icon, progress: 1).hasGeometry)
         }
-        XCTAssertEqual(
-            Set(parsedIcons).count,
-            parsedIcons.count,
-            "All visible entries in islandShellContextMenuEntries() must have unique JadeIconName values"
-        )
 
-        // 2. Exercise JadeMenuEntry native isSelectedAction semantics across all 3×2×2 state combinations.
-        let surfaceSpecs: [(IslandSurfaceStyle, String, JadeIconName)] = [
-            (.obsidianGlass, "settings.island.surface.obsidianGlass", .overlayLayers),
-            (.pureObsidian, "settings.island.surface.pureObsidian", .weaveIsland),
-            (.celadonLustre, "settings.island.surface.celadonLustre", .jadeMaterial)
-        ]
-
-        for (activeStyle, _, _) in surfaceSpecs {
+        for (activeStyle, selectedSurfaceID) in availableSurfaces {
             for mist in [false, true] {
                 for hideInCapture in [false, true] {
-                    let entries: [JadeMenuEntry] = [
-                        JadeMenuEntry.item("settings.island.surface.obsidianGlass", icon: .overlayLayers, selected: activeStyle == .obsidianGlass) {},
-                        JadeMenuEntry.item("settings.island.surface.pureObsidian", icon: .weaveIsland, selected: activeStyle == .pureObsidian) {},
-                        JadeMenuEntry.item("settings.island.surface.celadonLustre", icon: .jadeMaterial, selected: activeStyle == .celadonLustre) {},
-                        JadeMenuEntry.divider(id: "island.shell.ctx.1"),
-                        JadeMenuEntry.item("island.action.mist", icon: .mistVeil, selected: mist) {},
-                        JadeMenuEntry.item("settings.island.hideInCapture", icon: .eyeSlash, selected: hideInCapture) {},
-                        JadeMenuEntry.divider(id: "island.shell.ctx.2"),
-                        JadeMenuEntry.item("settings.island.openSettings", icon: .settings) {}
-                    ]
-
-                    var actionByTitle: [String: (entry: JadeMenuEntry, icon: JadeIconName)] = [:]
-                    var visibleIcons: [JadeIconName] = []
-                    for entry in entries {
-                        if case let .action(title, icon, _, _, _, _, _) = entry.kind {
-                            let resolvedIcon = try XCTUnwrap(icon)
-                            XCTAssertNotEqual(resolvedIcon, .check)
-                            XCTAssertNotEqual(resolvedIcon, .checkCircle)
-                            visibleIcons.append(resolvedIcon)
-                            actionByTitle[title] = (entry, resolvedIcon)
-                        }
-                    }
-
-                    XCTAssertEqual(visibleIcons.count, 6)
-                    XCTAssertEqual(Set(visibleIcons).count, visibleIcons.count)
-
-                    var selectedSurfaceCount = 0
-                    for (style, key, expectedIcon) in surfaceSpecs {
-                        let item = try XCTUnwrap(actionByTitle[key])
-                        XCTAssertEqual(item.icon, expectedIcon)
-                        XCTAssertEqual(item.entry.isSelectedAction, style == activeStyle)
-                        if item.entry.isSelectedAction {
-                            selectedSurfaceCount += 1
-                        }
-                    }
-                    XCTAssertEqual(selectedSurfaceCount, 1, "Surface style selection must be mutually exclusive")
-
-                    let mistItem = try XCTUnwrap(actionByTitle["island.action.mist"])
-                    XCTAssertEqual(mistItem.icon, .mistVeil)
-                    XCTAssertEqual(mistItem.entry.isSelectedAction, mist)
-
-                    let hideItem = try XCTUnwrap(actionByTitle["settings.island.hideInCapture"])
-                    XCTAssertEqual(hideItem.icon, .eyeSlash)
-                    XCTAssertEqual(hideItem.entry.isSelectedAction, hideInCapture)
-
-                    let settingsItem = try XCTUnwrap(actionByTitle["settings.island.openSettings"])
-                    XCTAssertEqual(settingsItem.icon, .settings)
-                    XCTAssertFalse(settingsItem.entry.isSelectedAction)
+                    host.surfaceStyle = activeStyle
+                    host.mistEnabled = mist
+                    host.islandPreferences.hideInScreenCaptureAndSharing = hideInCapture
+                    let selected = Set(host.islandShellContextMenuEntries()
+                        .filter(\.isSelectedAction).map(\.id))
+                    var expected: Set<String> = [selectedSurfaceID]
+                    if mist { expected.insert("island.action.mist") }
+                    if hideInCapture { expected.insert("settings.island.hideInCapture") }
+                    XCTAssertEqual(selected, expected)
                 }
             }
         }
+
+        host.mistEnabled = false
+        let menu = host.islandShellContextMenuEntries()
+        let compartments = try XCTUnwrap(menu.first { $0.id == "island-compartments" })
+        guard case .submenu(_, .columns, true, let children) = compartments.kind else {
+            return XCTFail("Island compartments must be an enabled navigation submenu")
+        }
+        XCTAssertEqual(children.map(\.id), host.availableCompartments.map { "island.compartment.\($0.rawValue)" })
+        XCTAssertTrue(children.allSatisfy { $0.isFocusable && !$0.isSelectedAction })
+
+        let shelf = try XCTUnwrap(children.first { $0.id == "island.compartment.shelf" })
+        guard case .action(_, .islandShelf, _, _, false, true, let selectShelf) = shelf.kind else {
+            return XCTFail("Shelf must be selectable from the submenu")
+        }
+        selectShelf()
+        XCTAssertEqual(host.context.activeCompartment, .shelf)
+        XCTAssertEqual(host.islandCompartmentMenuEntries().filter(\.isSelectedAction).map(\.id), [shelf.id])
+
+        let openHub = try XCTUnwrap(menu.first { $0.id == "open-hub" })
+        let showWeft = try XCTUnwrap(menu.first { $0.id == "show-weft" })
+        guard case .action(_, .desk, _, _, false, true, let openHubAction) = openHub.kind,
+              case .action(_, .goldenWeft, _, _, false, true, let showWeftAction) = showWeft.kind else {
+            return XCTFail("Window and Weft commands must be actionable without a selected state")
+        }
+        openHubAction()
+        showWeftAction()
+        XCTAssertEqual(hubOpenCount, 1)
+        XCTAssertEqual(shortcuts, [.showClipboard])
     }
 
     func testFlowOperatorCatalogHasZeroDuplicateIconsWithinEveryCategory() throws {

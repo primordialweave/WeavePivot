@@ -6954,6 +6954,40 @@
         }
       }
     },
+    "menu.island.compartments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Island Compartments"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "织岛舱室"
+          }
+        }
+      }
+    },
+    "menu.island.openWeft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Golden Weft"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开金纬"
+          }
+        }
+      }
+    },
     "menu.plugin.commandFailed": {
       "extractionState": "manual",
       "localizations": {
@@ -8111,6 +8145,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "筛选金纬（文本、图中文字、来源）…"
+          }
+        }
+      }
+    },
+    "weft.share.noServices": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sharing services available"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有可用的共享方式"
+          }
+        }
+      }
+    },
+    "weft.share.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share via"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享到"
           }
         }
       }

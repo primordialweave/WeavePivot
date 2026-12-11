@@ -52,6 +52,7 @@ public struct JadeCommandMenu: View {
     public var material: JadeMaterial = .muttonFatWhite
     public var height: CGFloat = 34
     public var fullWidth = false
+    public var iconOnly = false
     public var primary: (() -> Void)?
     public var entries: @MainActor () -> [JadeMenuEntry]
 
@@ -64,6 +65,7 @@ public struct JadeCommandMenu: View {
     @FocusState private var triggerFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accent
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
@@ -73,6 +75,7 @@ public struct JadeCommandMenu: View {
         material: JadeMaterial = .muttonFatWhite,
         height: CGFloat = 34,
         fullWidth: Bool = false,
+        iconOnly: Bool = false,
         primary: (() -> Void)? = nil,
         @JadeMenuBuilder entries: @escaping @MainActor () -> [JadeMenuEntry]
     ) {
@@ -82,6 +85,7 @@ public struct JadeCommandMenu: View {
         self.material = material
         self.height = height
         self.fullWidth = fullWidth
+        self.iconOnly = iconOnly
         self.primary = primary
         self.entries = entries
     }
@@ -147,45 +151,51 @@ public struct JadeCommandMenu: View {
             Button {
                 toggleMenu()
             } label: {
-                HStack(spacing: fullWidth && primary == nil ? 4.5 : 5.5) {
-                    if primary == nil {
-                        if let icon {
-                            JadeIcon(name: icon, size: 16.5, style: .duoJade, active: isHovered || isMenuOpen)
+                if iconOnly {
+                    JadeIcon(name: icon ?? .more, size: 19, style: .duoJade, material: material, active: isHovered || isMenuOpen)
+                        .frame(width: height, height: height)
+                        .contentShape(Rectangle())
+                } else {
+                    HStack(spacing: fullWidth && primary == nil ? 4.5 : 5.5) {
+                        if primary == nil {
+                            if let icon {
+                                JadeIcon(name: icon, size: 16.5, style: .duoJade, active: isHovered || isMenuOpen)
+                            }
+                            Text(title)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.84)
+                                .fixedSize(horizontal: !fullWidth, vertical: false)
+                            if fullWidth {
+                                Spacer(minLength: 2)
+                            }
                         }
-                        Text(title)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.84)
-                            .fixedSize(horizontal: !fullWidth, vertical: false)
-                        if fullWidth {
-                            Spacer(minLength: 2)
+                        JadeIcon(
+                            name: .chevronDown,
+                            size: 11.5,
+                            style: .engraved,
+                            monochromeColor: foreground.opacity(0.86)
+                        )
+                        .rotationEffect(.degrees(isMenuOpen ? 180 : 0))
+                        .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: isMenuOpen)
+                    }
+                    .padding(.horizontal, primary == nil ? (fullWidth ? 9 : 12) : 10)
+                    .frame(maxWidth: fullWidth && primary == nil ? .infinity : nil, minHeight: height)
+                    .background {
+                        if isHovered || isMenuOpen {
+                            if primary != nil {
+                                UnevenRoundedRectangle(
+                                    topLeadingRadius: 0,
+                                    bottomLeadingRadius: 0,
+                                    bottomTrailingRadius: height / 2,
+                                    topTrailingRadius: height / 2,
+                                    style: .continuous
+                                )
+                                .fill(softSpec.body.opacity(isMenuOpen ? 0.30 : 0.20))
+                            }
                         }
                     }
-                    JadeIcon(
-                        name: .chevronDown,
-                        size: 11.5,
-                        style: .engraved,
-                        monochromeColor: foreground.opacity(0.86)
-                    )
-                    .rotationEffect(.degrees(isMenuOpen ? 180 : 0))
-                    .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: isMenuOpen)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, primary == nil ? (fullWidth ? 9 : 12) : 10)
-                .frame(maxWidth: fullWidth && primary == nil ? .infinity : nil, minHeight: height)
-                .background {
-                    if isHovered || isMenuOpen {
-                        if primary != nil {
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: 0,
-                                bottomLeadingRadius: 0,
-                                bottomTrailingRadius: height / 2,
-                                topTrailingRadius: height / 2,
-                                style: .continuous
-                            )
-                            .fill(softSpec.body.opacity(isMenuOpen ? 0.30 : 0.20))
-                        }
-                    }
-                }
-                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .focused($triggerFocused)
@@ -195,22 +205,24 @@ public struct JadeCommandMenu: View {
                 outset: 1.5
             )
             .onHover { isHovered = $0 }
-            .jadeTooltip(primary != nil && !optionsLabel.isEmpty ? optionsLabel : "", icon: .chevronDown)
+            .jadeTooltip(iconOnly ? title : (primary != nil ? optionsLabel : ""), icon: iconOnly ? icon : .chevronDown)
             .accessibilityLabel(primary == nil ? title : (optionsLabel.isEmpty ? title : optionsLabel))
         }
         .font(JadeTypography.controlCompact)
         .foregroundStyle(foreground)
         .frame(maxWidth: fullWidth ? .infinity : nil)
         .background {
-            JadeStoneSurface(
-                shape: Capsule(),
-                spec: surfaceSpec,
-                hovered: isHovered || isPrimaryHovered || isMenuOpen,
-                elevation: isMenuOpen ? 0.92 : 0.78
-            )
+            if !iconOnly {
+                JadeStoneSurface(
+                    shape: Capsule(),
+                    spec: surfaceSpec,
+                    hovered: isHovered || isPrimaryHovered || isMenuOpen,
+                    elevation: isMenuOpen ? 0.92 : 0.78
+                )
+            }
         }
         .overlay {
-            if isMenuOpen {
+            if isMenuOpen && !iconOnly {
                 Capsule()
                     .strokeBorder(accent.spec.body.opacity(0.42), lineWidth: 1.1)
                     .allowsHitTesting(false)
@@ -257,7 +269,8 @@ public struct JadeCommandMenu: View {
             token: token,
             from: view,
             entries: items,
-            accentMaterial: accent
+            accentMaterial: accent,
+            surfacePalette: surfacePalette
         ) {
             isMenuOpen = false
         }

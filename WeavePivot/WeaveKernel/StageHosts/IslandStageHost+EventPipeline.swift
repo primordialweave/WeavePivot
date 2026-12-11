@@ -337,7 +337,6 @@ extension IslandStageHost {
         if context.state == .dormant {
             JadeTooltipPresenter.shared.hideImmediate()
             queryText = ""
-            isExpandedSearchRevealed = false
             isBentoEditing = false
             searchSession = IslandSearchSession()
             searchHits = []

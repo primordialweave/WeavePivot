@@ -10,6 +10,8 @@ final class JadeContextMenuRegistry {
     private struct Registration {
         let token: UUID
         let accent: JadeMaterial
+        let palette: JadeSurfacePalette
+        let depth: Int
         let windowNumber: Int
         let provider: @MainActor () -> [JadeMenuEntry]
     }
@@ -27,6 +29,8 @@ final class JadeContextMenuRegistry {
     func enter(
         token: UUID,
         accent: JadeMaterial,
+        palette: JadeSurfacePalette,
+        depth: Int,
         provider: @escaping @MainActor () -> [JadeMenuEntry]
     ) {
         let hoveredWindowNumber = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
@@ -35,6 +39,8 @@ final class JadeContextMenuRegistry {
             Registration(
                 token: token,
                 accent: accent,
+                palette: palette,
+                depth: depth,
                 windowNumber: hoveredWindowNumber,
                 provider: provider
             )
@@ -84,38 +90,47 @@ final class JadeContextMenuRegistry {
             let isControlClick = event.type == .leftMouseDown && event.modifierFlags.contains(.control)
             guard isRightClick || isControlClick else { return event }
             guard let eventWindow = event.window else { return event }
-            guard let top = self.hoveredStack.last(where: {
+            let matches = self.hoveredStack.reversed().filter {
                 $0.windowNumber == 0 || $0.windowNumber == eventWindow.windowNumber
-            }) else {
-                return event
             }
+            guard let top = matches.max(by: { $0.depth < $1.depth }) else { return event }
             let entries = top.provider()
             guard !entries.isEmpty else { return event }
             JadeMenuPresenter.shared.presentContextMenu(
                 at: NSEvent.mouseLocation,
                 in: eventWindow,
                 entries: entries,
-                accentMaterial: top.accent
+                accentMaterial: top.accent,
+                surfacePalette: top.palette
             )
             return nil
         }
     }
 }
 
+private extension EnvironmentValues {
+    @Entry var jadeContextMenuDepth = 0
+}
+
 private struct JadeContextMenuModifier: ViewModifier {
     let entriesProvider: @MainActor () -> [JadeMenuEntry]
 
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.jadeContextMenuDepth) private var depth
     @Environment(\.jadeWarmTabActivity) private var warmTabActivity
     @State private var token = UUID()
 
     func body(content: Content) -> some View {
         content
+            .environment(\.jadeContextMenuDepth, depth + 1)
             .onHover { hovering in
                 if hovering && warmTabActivity.isActive {
                     JadeContextMenuRegistry.shared.enter(
                         token: token,
                         accent: accentMaterial,
+                        palette: surfacePalette,
+                        depth: depth,
                         provider: entriesProvider
                     )
                 } else {

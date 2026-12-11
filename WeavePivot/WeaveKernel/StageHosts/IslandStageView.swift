@@ -68,6 +68,7 @@ struct IslandStageView: View {
         }
         .frame(width: layout.panelFrame.width, height: layout.panelFrame.height, alignment: .topLeading)
         .ignoresSafeArea()
+        .environment(\.jadeAppearance, host.appearance)
         .fontDesign(host.appearance.fontStyle.swiftUIDesign)
         .environment(\.jadeTooltipActiveAlways, true)
         .environment(\.jadeTooltipVisualStyle, .obsidianGold)
@@ -102,20 +103,22 @@ struct IslandStageView: View {
                 )
                 if state == .expanded {
                     JadeDivider()
+                        .frame(height: IslandExpandedContentMetrics.notchDividerHeight)
                         .padding(.horizontal, 16)
                         .opacity(0.68)
                 }
             } else if showDormantCollar {
                 detachedDormantLiveBar
+            } else if state == .expanded {
+                detachedExpandedHeader
             }
 
-            if state == .compact || (state == .expanded && (host.isExpandedSearchRevealed || !host.queryText.isEmpty)) {
-                // Single persistent on-demand Spotlight search capsule so the underlying AppKit NSTextField
-                // preserves CJK IME markedText across compact/expanded transitions (`ADR-030`).
+            if host.showsSearchField {
+                // Keep the same responder field above every compartment and the transient search results.
                 IslandCompactSearchBarView(host: host, state: state, optics: optics)
                     .padding(.horizontal, 14)
-                    .padding(.top, layout.mode == .notchFused ? 8 : 9)
-                    .padding(.bottom, state == .compact ? 8 : 9)
+                    .padding(.top, IslandExpandedContentMetrics.searchSpacingBefore)
+                    .padding(.bottom, state == .compact ? 8 : IslandExpandedContentMetrics.searchSpacingAfter)
                     .transition(
                         effectiveReduceMotion
                             ? .opacity
@@ -140,12 +143,31 @@ struct IslandStageView: View {
                     )
                 case .expanded:
                     expandedCompartmentBody
+                        .padding(.top, IslandExpandedContentMetrics.bodyPaddingBefore)
+                        .padding(.bottom, IslandExpandedContentMetrics.bodyPaddingAfter)
                 case .error:
                     IslandErrorBodyView(host: host, optics: optics)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+    }
+
+    private var detachedExpandedHeader: some View {
+        HStack(spacing: 6) {
+            WukongCollarSlotSpacer()
+            Spacer(minLength: 4)
+            IslandCompartmentSwitcher(
+                host: host,
+                optics: optics,
+                reduceMotion: effectiveReduceMotion,
+                namespace: compartmentNamespace
+            )
+            IslandTopCollarUtilityCluster(host: host, state: .expanded, optics: optics)
+        }
+        .frame(height: IslandExpandedContentMetrics.detachedHeaderHeight - 8)
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
     }
 
     private var detachedDormantLiveBar: some View {
@@ -254,45 +276,22 @@ struct IslandStageView: View {
         if !host.queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             IslandSearchResultsView(host: host, optics: optics)
                 .padding(.horizontal, 14)
-                .padding(.bottom, 10)
         } else {
-            VStack(spacing: 8) {
-                if host.layout.mode == .detachedCapsule {
-                    HStack(spacing: 6) {
-                        WukongCollarSlotSpacer()
-                        Spacer(minLength: 4)
-                        IslandCompartmentSwitcher(
-                            host: host,
-                            optics: optics,
-                            reduceMotion: effectiveReduceMotion,
-                            namespace: compartmentNamespace
-                        )
-                        IslandTopCollarUtilityCluster(
-                            host: host,
-                            state: .expanded,
-                            optics: optics
-                        )
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
-                }
-
-                Group {
-                    if let activePluginID = host.context.activePluginCompartmentID {
-                        IslandPluginCompartmentView(
-                            host: host,
-                            widgetID: activePluginID,
-                            optics: optics
-                        )
-                    } else {
-                        switch host.context.activeCompartment {
-                        case .hub:
+            Group {
+                if let activePluginID = host.context.activePluginCompartmentID {
+                    IslandPluginCompartmentView(host: host, widgetID: activePluginID, optics: optics)
+                } else {
+                    switch host.context.activeCompartment {
+                    case .hub:
+                        sizedCompartment {
                             IslandBlackGoldBentoDeckView(
                                 host: host,
                                 optics: optics,
                                 reduceMotion: effectiveReduceMotion
                             )
-                        case .shelf:
+                        }
+                    case .shelf:
+                        sizedCompartment {
                             IslandShelfCompartmentView(
                                 host: host,
                                 optics: optics,
@@ -300,22 +299,33 @@ struct IslandStageView: View {
                                 onCopyShelfItem: triggerShelfItemCopy,
                                 contextMenuBuilder: shelfContextMenu(for:)
                             )
-                        case .activity:
-                            IslandActivityCompartmentView(host: host, optics: optics)
                         }
+                    case .activity:
+                        IslandActivityCompartmentView(host: host, optics: optics)
                     }
                 }
-                .id(host.context.activePluginCompartmentID ?? host.context.activeCompartment.rawValue)
-                .transition(
-                    IslandMotion.compartmentSlideTransition(
-                        direction: host.context.compartmentTransitionDirection,
-                        reduceMotion: effectiveReduceMotion
-                    )
-                )
-                .modifier(IslandSwipeScrubModifier(motion: host.motion, reduceMotion: effectiveReduceMotion))
             }
-            .padding(.top, host.layout.mode == .notchFused ? 6 : 0)
-            .padding(.bottom, 10)
+            .id(host.context.activePluginCompartmentID ?? host.context.activeCompartment.rawValue)
+            .transition(
+                IslandMotion.compartmentSlideTransition(
+                    direction: host.context.compartmentTransitionDirection,
+                    reduceMotion: effectiveReduceMotion
+                )
+            )
+            .modifier(IslandSwipeScrubModifier(motion: host.motion, reduceMotion: effectiveReduceMotion))
+        }
+    }
+
+    @ViewBuilder
+    private func sizedCompartment<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let preferredHeight = host.expandedContentMetrics(for: host.context).belowNeckHeight
+            - IslandExpandedContentMetrics.chromeHeight(for: .notchFused)
+        let availableHeight = host.layout.bodyRect.height
+            - IslandExpandedContentMetrics.chromeHeight(for: host.layout.mode)
+        if preferredHeight > availableHeight + 0.5 {
+            JadeScrollViewport { content().fixedSize(horizontal: false, vertical: true) }
+        } else {
+            content()
         }
     }
 

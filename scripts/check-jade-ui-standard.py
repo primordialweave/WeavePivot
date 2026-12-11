@@ -41,8 +41,6 @@ ALLOWLIST: dict[str, set[str]] = {
         "WeavePivot/App/GalleryComponentLibrary.swift",
     },
     "JUI-10": {
-        # Floating Golden Weft search capsule & inline editor require external @FocusState + hit-rect reporting
-        "WeavePivot/WeaveKernel/StageHosts/WeaveWeftView.swift",
         # Inspector focus-restoration specimen requires external @FocusState binding
         "WeavePivot/App/GalleryFoundationNavigation.swift",
     },

@@ -197,7 +197,7 @@ struct WeaveWeftView: View {
         .onPreferenceChange(WeftSearchHitRectKey.self) { rect in
             host.updateSearchHitRect(rect)
         }
-        .onChange(of: host.searchFocusToken) { _, _ in
+        .onChange(of: host.searchFocusToken, initial: true) { _, _ in
             if host.isSearchActive {
                 searchFieldFocused = true
             }
@@ -218,50 +218,28 @@ struct WeaveWeftView: View {
             : nil
         let showBoardSwitcher = !host.mistEnabled && !host.pinboards.isEmpty
         return HStack(spacing: 8) {
-            HStack(spacing: 8) {
-                JadeIcon(name: .search, size: 15.5, style: .engraved, monochromeColor: ObsidianGoldPalette.champagne)
-
-                TextField(host.text("weft.search.placeholder"), text: $host.searchQuery)
-                    .textFieldStyle(.plain)
-                    .focusEffectDisabled()
-                    .font(JadeTypography.body)
-                    .foregroundStyle(ObsidianGoldPalette.primaryText)
-                    .focused($searchFieldFocused)
-                    .onSubmit {
-                        let shift = NSEvent.modifierFlags.contains(.shift)
-                        host.submitSearchMatch(plainTextOnly: shift)
-                    }
-
-                Text("\(host.displayedItems.count)")
-                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(ObsidianGoldPalette.champagne)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(ObsidianGoldPalette.goldWashActive, in: Capsule(style: .circular))
-
-                if !host.searchQuery.isEmpty {
-                    Button {
-                        host.searchQuery = ""
-                    } label: {
-                        JadeIcon(name: .xmark, size: 12.5, style: .engraved, monochromeColor: ObsidianGoldPalette.secondaryText)
-                    }
-                    .buttonStyle(.plain)
-                    .focusEffectDisabled()
-                    .jadeTooltip(host.text("component.search.clear"), icon: .xmark)
+            JadeSearchCapsule(
+                hasQuery: !host.searchQuery.isEmpty,
+                focused: searchFieldFocused,
+                clearLabel: host.text("component.search.clear"),
+                clear: {
+                    host.searchQuery = ""
+                    searchFieldFocused = true
                 }
-
-                JadeKeycapBadge("⏎")
-            }
-            .padding(.horizontal, 14)
-            .frame(width: min(showBoardSwitcher ? 360 : 440, width - (showBoardSwitcher ? 190 : 80)), height: 38)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(ObsidianGoldPalette.tile)
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(ObsidianGoldPalette.burnished.opacity(0.45), lineWidth: 1.0)
+            ) {
+                HStack(spacing: 8) {
+                    JadeTextField(
+                        placeholder: host.text("weft.search.placeholder"),
+                        text: $host.searchQuery,
+                        showsSurface: false,
+                        focus: $searchFieldFocused,
+                        onSubmit: { host.submitSearchMatch(plainTextOnly: NSEvent.modifierFlags.contains(.shift)) }
                     )
-            )
+                    JadeBadge(count: host.displayedItems.count, style: .selected, compact: true, maxCount: nil)
+                    JadeKeycapBadge("⏎")
+                }
+            }
+            .frame(width: max(1, min(showBoardSwitcher ? 360 : 440, width - (showBoardSwitcher ? 190 : 80))), height: 38)
             .shadow(color: .black.opacity(0.46), radius: 12, y: 5)
 
             if showBoardSwitcher {
@@ -307,68 +285,25 @@ struct WeaveWeftView: View {
 
     private func inlineEditOverlay(width: CGFloat, yOffset: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextEditor(text: $host.editingDraftText)
-                .focusEffectDisabled()
-                .font(JadeTypography.code)
-                .foregroundStyle(ObsidianGoldPalette.primaryText)
-                .scrollContentBackground(.hidden)
-                .padding(8)
+            JadeTextArea(text: $host.editingDraftText, monospaced: true, minHeight: 92, radius: 10)
+                .accessibilityLabel(host.text("clipboard.action.edit"))
+                .scrollIndicators(.hidden)
                 .frame(height: 92)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(ObsidianGoldPalette.shell)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(ObsidianGoldPalette.warmWashHover, lineWidth: 0.8)
-                        )
-                )
 
             HStack(spacing: 8) {
                 Spacer()
-                Button {
+                JadePill(host.text("component.action.cancel"), emphasis: .soft, height: 28, horizontalPadding: 12) {
                     host.cancelInlineEdit()
-                } label: {
-                    Text(host.text("component.action.cancel"))
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(ObsidianGoldPalette.secondaryText)
-                        .padding(.horizontal, 12)
-                        .frame(height: 28)
-                        .background(ObsidianGoldPalette.warmWash, in: Capsule(style: .continuous))
                 }
-                .buttonStyle(JadePressableStyle(scale: 0.95))
-                .focusEffectDisabled()
 
-                Button {
+                JadePill(host.text("component.action.confirm"), selected: true, height: 28, horizontalPadding: 13) {
                     host.commitInlineEdit()
-                } label: {
-                    Text(host.text("component.action.confirm"))
-                        .font(.system(size: 11.5, weight: .bold))
-                        .foregroundStyle(ObsidianGoldPalette.shell)
-                        .padding(.horizontal, 13)
-                        .frame(height: 28)
-                        .background(
-                            LinearGradient(
-                                colors: [ObsidianGoldPalette.champagne, ObsidianGoldPalette.burnished],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            in: Capsule(style: .continuous)
-                        )
                 }
-                .buttonStyle(JadePressableStyle(scale: 0.95))
-                .focusEffectDisabled()
             }
         }
         .padding(12)
         .frame(width: min(380, width - 60))
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(ObsidianGoldPalette.tile)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(ObsidianGoldPalette.burnished.opacity(0.45), lineWidth: 1.0)
-                )
-        )
+        .jadeSurface(.shell, radius: 21)
         .shadow(color: .black.opacity(0.50), radius: 14, y: 6)
         .position(x: width / 2, y: yOffset)
     }

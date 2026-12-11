@@ -45,7 +45,7 @@ struct IslandShelfCompartmentView: View {
                                 .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
                                 .foregroundStyle(selected ? ObsidianGoldPalette.champagne : Color.white.opacity(0.70))
                                 .padding(.horizontal, 10)
-                                .frame(height: 23)
+                                .frame(height: IslandExpandedContentMetrics.shelfFilterHeight)
                                 .background {
                                     if selected {
                                         JadeSelectionLozenge(radius: 11.5, material: .obsidianGold)
@@ -90,7 +90,7 @@ struct IslandShelfCompartmentView: View {
                     }
                     .padding(.horizontal, 14)
                 }
-                .frame(height: 142)
+                .frame(height: IslandExpandedContentMetrics.shelfCardStripHeight)
             }
         }
     }
@@ -290,14 +290,17 @@ struct IslandActivityCompartmentView: View {
                     )
                 }
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 6) {
+                JadeScrollViewport {
+                    LazyVStack(spacing: IslandExpandedContentMetrics.activityRowSpacing) {
                         ForEach(host.activeTaskModels) { task in
                             darkTaskProgressRow(task)
                         }
                     }
                 }
-                .frame(maxHeight: 96)
+                .frame(height: min(
+                    IslandExpandedContentMetrics.activityViewportHeight(taskCount: host.activeTaskModels.count),
+                    max(1, host.layout.bodyRect.height - IslandExpandedContentMetrics.chromeHeight(for: host.layout.mode) - 50)
+                ))
             }
         }
         .padding(.horizontal, 14)
@@ -420,6 +423,7 @@ struct IslandActivityCompartmentView: View {
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 8)
+        .frame(height: IslandExpandedContentMetrics.activityRowHeight)
         .jadeSurface(.card, radius: 13)
     }
 }
@@ -443,8 +447,8 @@ struct IslandSearchResultsView: View {
             .padding(.top, 6)
         } else {
             ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
+                JadeScrollViewport {
+                    LazyVStack(alignment: .leading, spacing: IslandExpandedContentMetrics.searchRowSpacing) {
                         ForEach(Array(host.searchHits.enumerated()), id: \.offset) { index, hit in
                             searchResultRow(hit, selected: index == host.searchSelection)
                         }
@@ -488,7 +492,7 @@ struct IslandSearchResultsView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .frame(height: IslandExpandedContentMetrics.searchRowHeight)
             .background {
                 IslandObsidianSlotBackground(
                     cornerRadius: 9,

@@ -61,14 +61,39 @@ public enum IslandExpandedContentMetrics: Sendable, Equatable {
     case standard
     /// Modular Hub compartment (`ADR-025`): search bar + quick actions + optional Bento widget grid.
     case hubBento(IslandBentoGridSolution)
-    /// V4.2 Obsidian-Gold borderless Bento & Smart Stack deck with on-demand Spotlight search and optional customize drawer (`ADR-030`).
-    case modularBento(solution: IslandBentoGridSolution, hasSearchBar: Bool = false, hasWidgetDrawer: Bool = false)
+    /// Obsidian-Gold Bento & Smart Stack deck with a persistent search row (`ADR-030`).
+    case modularBento(solution: IslandBentoGridSolution, hasWidgetDrawer: Bool = false)
     /// Pure Weave Desk Shelf compartment with optional kind-filter bar.
     case shelf(itemCount: Int, hasFilterBar: Bool = true)
     case activity(taskCount: Int, hasActiveQueue: Bool)
     case search(hitCount: Int)
     /// Dedicated top-wing plugin compartment with elastic width & height bounds (`ADR-025`).
     case plugin(preferredWidth: CGFloat, preferredHeight: CGFloat)
+
+    static let notchDividerHeight: CGFloat = 10
+    static let detachedHeaderHeight: CGFloat = 36
+    static let searchSpacingBefore: CGFloat = 8
+    static let searchSpacingAfter: CGFloat = 9
+    static let bodyPaddingBefore: CGFloat = 6
+    static let bodyPaddingAfter: CGFloat = 10
+    static let shelfCardStripHeight: CGFloat = 142
+    static let shelfFilterHeight: CGFloat = 23
+    static let activityRowHeight: CGFloat = 50
+    static let activityRowSpacing: CGFloat = 6
+    static let searchRowHeight: CGFloat = 32
+    static let searchRowSpacing: CGFloat = 4
+    static let widgetDrawerHeight: CGFloat = 82
+
+    static func chromeHeight(for mode: IslandFusionMode) -> CGFloat {
+        let headerHeight = mode == .notchFused ? notchDividerHeight : detachedHeaderHeight
+        // JadeSearchCapsule's minimum height is 35 pt.
+        return headerHeight + searchSpacingBefore + 35 + searchSpacingAfter + bodyPaddingBefore + bodyPaddingAfter
+    }
+
+    static func activityViewportHeight(taskCount: Int) -> CGFloat {
+        let visibleRows = max(0, min(2, taskCount))
+        return CGFloat(visibleRows) * activityRowHeight + CGFloat(max(0, visibleRows - 1)) * activityRowSpacing
+    }
 
     /// Backward-compatible constructor mapping legacy empty vs populated Hub sizing onto elastic Bento metrics.
     public static func hub(hasShelfItems: Bool) -> IslandExpandedContentMetrics {
@@ -102,7 +127,7 @@ public enum IslandExpandedContentMetrics: Sendable, Equatable {
             return 584
         case .hubBento(let solution):
             return CGFloat(solution.suggestedBodyWidth)
-        case .modularBento(let solution, _, let hasWidgetDrawer):
+        case .modularBento(let solution, let hasWidgetDrawer):
             let base = CGFloat(solution.isEmpty ? 528.0 : max(540.0, solution.suggestedBodyWidth))
             return hasWidgetDrawer ? max(612, base) : base
         case .search:
@@ -128,31 +153,31 @@ public enum IslandExpandedContentMetrics: Sendable, Equatable {
             let gridGap: CGFloat = 8
             let raw = baseChrome + gridGap + CGFloat(solution.gridHeight)
             return min(IslandLayoutEngine.maxElasticBodyHeight, max(baseChrome, raw))
-        case .modularBento(let solution, let hasSearchBar, let hasWidgetDrawer):
-            let searchExtra: CGFloat = hasSearchBar ? 48 : 0
-            let drawerExtra: CGFloat = hasWidgetDrawer ? 112 : 0
-            if solution.isEmpty {
-                let emptyBase: CGFloat = 98 + searchExtra + drawerExtra
-                return min(IslandLayoutEngine.maxElasticBodyHeight, emptyBase)
-            }
-            // V4.3 enlarged borderless Bento stage: 14pt top + gridHeight (100pt 1-row / 210pt 2-row) + Smart Stack lip & 22pt bottom + optional search/drawer.
-            let raw = 36 + CGFloat(solution.gridHeight) + searchExtra + drawerExtra
-            return min(IslandLayoutEngine.maxElasticBodyHeight, max(132, raw))
+        case .modularBento(let solution, let hasWidgetDrawer):
+            let deckHeight = solution.isEmpty ? 62 : CGFloat(solution.gridHeight)
+            let drawerHeight = hasWidgetDrawer ? Self.widgetDrawerHeight + 8 : 0
+            return Self.chromeHeight(for: .notchFused) + deckHeight + drawerHeight
         case .shelf(let itemCount, let hasFilterBar):
-            let filterExtra: CGFloat = hasFilterBar ? 30 : 0
-            return itemCount > 0 ? (206 + filterExtra) : (128 + (hasFilterBar ? 20 : 0))
+            let filterHeight = hasFilterBar ? Self.shelfFilterHeight + 8 : 0
+            let bodyHeight = itemCount > 0 ? Self.shelfCardStripHeight : (hasFilterBar ? 58 : 48)
+            return Self.chromeHeight(for: .notchFused) + filterHeight + bodyHeight
         case .activity(let taskCount, _):
-            if taskCount == 0 { return 152 }
-            if taskCount == 1 { return 184 }
-            return 218
+            let taskHeight = taskCount > 0 ? Self.activityViewportHeight(taskCount: taskCount) : 44
+            return Self.chromeHeight(for: .notchFused) + 42 + 8 + taskHeight
         case .search(let hitCount):
-            if hitCount <= 0 { return 96 }
-            let clamped = min(hitCount, 6)
-            return min(256, 62 + CGFloat(clamped) * 32)
+            let visibleRows = min(max(0, hitCount), 6)
+            let resultHeight = visibleRows == 0 ? 30 :
+                CGFloat(visibleRows) * Self.searchRowHeight + CGFloat(visibleRows - 1) * Self.searchRowSpacing
+            return Self.chromeHeight(for: .notchFused) + resultHeight
         case .plugin(_, let preferredHeight):
-            // Adds search-capsule + bottom margin (`56 pt`) to plugin's intrinsic canvas height, clamped cleanly.
-            let raw = 56 + preferredHeight
-            return min(IslandLayoutEngine.maxElasticBodyHeight, max(144, raw))
+            return Self.chromeHeight(for: .notchFused) + max(1, preferredHeight)
+        }
+    }
+
+    var includesPersistentSearchChrome: Bool {
+        switch self {
+        case .standard, .hubBento: return false
+        case .modularBento, .shelf, .activity, .search, .plugin: return true
         }
     }
 
@@ -161,7 +186,7 @@ public enum IslandExpandedContentMetrics: Sendable, Equatable {
         switch self {
         case .hubBento(let solution):
             return !solution.isEmpty
-        case .modularBento(let solution, _, let hasWidgetDrawer):
+        case .modularBento(let solution, let hasWidgetDrawer):
             return !solution.isEmpty || hasWidgetDrawer
         case .plugin, .shelf, .activity, .search:
             return true
@@ -1120,10 +1145,18 @@ public enum IslandLayoutEngine {
         let rawCanvasWidth = effectiveMaxBodyWidth + 2 * earRadius + 2 * canvasBleed
         let canvasWidth = ceil(min(rawCanvasWidth, screen.screenFrame.width))
 
-        let clampedBelowNeckHeight = min(spec.belowNeckHeight, screenElasticMaxBelowNeck)
+        let usesAdaptiveChrome = state == .expanded && expandedContent.includesPersistentSearchChrome
+        let detachedExtra = usesAdaptiveChrome
+            ? IslandExpandedContentMetrics.detachedHeaderHeight - IslandExpandedContentMetrics.notchDividerHeight
+            : 12
+        let clampedBelowNeckHeight = min(
+            spec.belowNeckHeight + (mode == .detachedCapsule && usesAdaptiveChrome ? detachedExtra : 0),
+            screenElasticMaxBelowNeck
+        )
         let baselineCanvasHeight = min(maxCanvasHeight, neck + 276 + canvasBleed)
         let minDetachedBarHeight: CGFloat = isPointerHoveringDormant ? 32 : 28
-        let requiredExpandedHeight = (mode == .notchFused ? neck + clampedBelowNeckHeight : max(minDetachedBarHeight, clampedBelowNeckHeight + 12)) + canvasBleed
+        let detachedHeight = max(minDetachedBarHeight, clampedBelowNeckHeight + (usesAdaptiveChrome ? 0 : detachedExtra))
+        let requiredExpandedHeight = (mode == .notchFused ? neck + clampedBelowNeckHeight : detachedHeight) + canvasBleed
         let canvasHeight = max(baselineCanvasHeight, min(neck + screenElasticMaxBelowNeck + canvasBleed, ceil(requiredExpandedHeight)))
 
         let islandWidth = min(spec.width, effectiveMaxBodyWidth, canvasWidth - 2 * earRadius)
@@ -1182,7 +1215,7 @@ public enum IslandLayoutEngine {
             case .topDockedNotch: islandHeight = 24
             }
         } else {
-            islandHeight = max(minDetachedBarHeight, clampedBelowNeckHeight + 12)
+            islandHeight = detachedHeight
         }
 
         let ear = isTopDocked ? spec.earRadius : 0

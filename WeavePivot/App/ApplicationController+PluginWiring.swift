@@ -46,6 +46,19 @@ extension ApplicationController {
     }
 
     func wirePluginCallbacks() {
+        let memoryPreview: ClipboardQuickLookController.MemoryPreviewRenderer = { [weak self] request, close in
+            guard let self else { return nil }
+            let hosting = NSHostingView(rootView: JadeMemoryPreviewView(
+                request: request,
+                closeTitle: self.text("component.window.close"),
+                onClose: close
+            ))
+            hosting.sizingOptions = []
+            return hosting
+        }
+        clipboardStore.quickLookController.memoryPreviewRenderer = memoryPreview
+        deskStore.quickLookController.memoryPreviewRenderer = memoryPreview
+
         clipboardStore.onStorageDegraded = { [weak self] reason in
             guard let self else { return }
             self.isStorageDegraded = true
@@ -152,7 +165,7 @@ extension ApplicationController {
         }
         islandHost.onShelfQuickLook = { [weak self] id, scope in
             guard let self, let asset = await self.clipboardStore.lookupAsset(id: id, preferredScope: scope) else { return }
-            _ = await self.clipboardStore.previewWithQuickLook(asset)
+            _ = await self.clipboardStore.previewWithQuickLook(asset, origin: .floatingStage)
         }
         islandHost.onOpenIslandSettings = { [weak self] in
             self?.openIslandSettings()
@@ -317,9 +330,9 @@ extension ApplicationController {
         weftHost.onQuickLook = { [weak self] asset in
             guard let self else { return }
             if asset.scopes.contains(.deskResident) {
-                _ = await self.deskStore.previewWithQuickLook(asset)
+                _ = await self.deskStore.previewWithQuickLook(asset, origin: .floatingStage)
             } else {
-                _ = await self.clipboardStore.previewWithQuickLook(asset)
+                _ = await self.clipboardStore.previewWithQuickLook(asset, origin: .floatingStage)
             }
         }
         weftHost.onOpenInHub = { [weak self] asset in

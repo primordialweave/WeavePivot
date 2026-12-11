@@ -353,7 +353,11 @@ extension WeaveWeftHost {
         hoverLeaveTimer = nil
         dismissZoomPreview()
 
-        let session = WeaveWeftSharingSession(items: items) { [weak self] session in
+        let session = WeaveWeftSharingSession(items: items, canShare: { [weak self] session in
+            guard let self else { return false }
+            return self.sharingSession === session && self.isRevealed
+                && !self.mistEnabled && self.panel?.isVisible == true
+        }) { [weak self] session in
             guard let self, self.sharingSession === session else { return }
             self.sharingSession = nil
             self.syncPanelKeyboardOwnership()
@@ -363,7 +367,12 @@ extension WeaveWeftHost {
         }
         sharingSession = session
         let anchor = NSRect(x: contentView.bounds.midX - 10, y: 12, width: 20, height: 20)
-        session.show(relativeTo: anchor, of: contentView)
+        session.show(
+            relativeTo: anchor,
+            of: contentView,
+            title: text("weft.share.title"),
+            emptyMessage: text("weft.share.noServices")
+        )
     }
 
     func closeSharingPicker() {
@@ -534,7 +543,8 @@ extension WeaveWeftHost {
             at: NSEvent.mouseLocation,
             in: panel,
             entries: entries,
-            accentMaterial: accentMaterial,
+            accentMaterial: .obsidianGold,
+            surfacePalette: .obsidianGold,
             onDismiss: { [weak self] in
                 self?.setContextMenuOpen(false)
             }

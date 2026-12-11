@@ -140,9 +140,9 @@ extension ClipboardStore {
     }
 
     @discardableResult
-    public func previewWithQuickLook(_ asset: WeaveAsset) async -> Bool {
+    public func previewWithQuickLook(_ asset: WeaveAsset, origin: ClipboardPreviewOrigin = .workspace) async -> Bool {
         guard !isClearingHistory else { return false }
-        return await quickLookController.toggle(asset: asset, repository: repository(for: asset))
+        return await quickLookController.toggle(asset: asset, repository: repository(for: asset), origin: origin)
     }
 
     /// Writes transformed text (e.g. formatted JSON or SwiftUI color snippet) through the isolated pasteboard broker.

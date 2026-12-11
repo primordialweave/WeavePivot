@@ -75,7 +75,7 @@ final class NonActivatingKeyReleaseSink {
 @MainActor
 final class WeaveWeftPanel: NSPanel {
     var holdsKey = false
-    var onScroll: ((NSEvent) -> Void)?
+    var onScroll: ((NSEvent) -> Bool)?
     var onKeyEvent: ((NSEvent) -> Bool)?
     var onRightClick: ((NSEvent) -> Bool)?
     var onEscape: (() -> Void)?
@@ -110,8 +110,7 @@ final class WeaveWeftPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .scrollWheel, let onScroll {
-            onScroll(event)
+        if event.type == .scrollWheel, onScroll?(event) == true {
             return
         }
         if event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
@@ -395,38 +394,96 @@ final class WeaveWeftDropHostView: NSView, NSDraggingSource {
 }
 
 @MainActor
-final class WeaveWeftSharingSession: NSObject, NSSharingServicePickerDelegate {
-    private let picker: NSSharingServicePicker
-    private let onDismiss: (WeaveWeftSharingSession) -> Void
+final class WeaveWeftSharingSession {
+    struct Target {
+        let title: String
+        let perform: @MainActor ([Any]) -> Void
+    }
 
-    init(items: [Any], onDismiss: @escaping (WeaveWeftSharingSession) -> Void) {
-        self.picker = NSSharingServicePicker(items: items)
+    private let token = UUID()
+    private var items: [Any]
+    private var isDismissalScheduled = false
+    private let resolveTargets: @MainActor ([Any]) -> [Target]
+    private let canShare: @MainActor (WeaveWeftSharingSession) -> Bool
+    private let onDismiss: @MainActor (WeaveWeftSharingSession) -> Void
+
+    init(
+        items: [Any],
+        resolveTargets: (@MainActor ([Any]) -> [Target])? = nil,
+        canShare: @escaping @MainActor (WeaveWeftSharingSession) -> Bool = { _ in true },
+        onDismiss: @escaping @MainActor (WeaveWeftSharingSession) -> Void
+    ) {
+        self.items = items
+        self.resolveTargets = resolveTargets ?? Self.systemTargets
+        self.canShare = canShare
         self.onDismiss = onDismiss
-        super.init()
-        picker.delegate = self
     }
 
-    isolated deinit {
-        picker.delegate = nil
-        picker.close()
+    func show(relativeTo anchor: NSRect, of view: NSView, title: String, emptyMessage: String) {
+        guard let window = view.window else {
+            close()
+            return
+        }
+        let point = window.convertPoint(toScreen: view.convert(CGPoint(x: anchor.midX, y: anchor.minY), to: nil))
+        JadeMenuPresenter.shared.presentContextMenu(
+            at: point,
+            in: window,
+            token: token,
+            entries: entries(title: title, emptyMessage: emptyMessage),
+            accentMaterial: .obsidianGold,
+            surfacePalette: .obsidianGold,
+            onDismiss: { [weak self] in self?.scheduleDismissal() }
+        )
     }
 
-    func show(relativeTo anchor: NSRect, of view: NSView) {
-        picker.show(relativeTo: anchor, of: view, preferredEdge: .minY)
+    func entries(title: String, emptyMessage: String) -> [JadeMenuEntry] {
+        guard !items.isEmpty, canShare(self) else { return [] }
+        let targets = resolveTargets(items)
+        let heading = JadeMenuEntry.section(title, id: "weft.share.title")
+        if targets.isEmpty {
+            return [heading, .section(emptyMessage, id: "weft.share.noServices")]
+        }
+        return [heading] + targets.enumerated().map { index, target in
+            .item(target.title, id: "weft.share.target.\(index)") { [weak self] in
+                self?.perform(target)
+            }
+        }
     }
 
     func close() {
-        picker.delegate = nil
-        picker.close()
+        items.removeAll()
+        JadeMenuPresenter.shared.dismiss(token: token, immediately: true)
+        scheduleDismissal()
     }
 
-    nonisolated func sharingServicePicker(
-        _ sharingServicePicker: NSSharingServicePicker,
-        didChoose service: NSSharingService?
-    ) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.onDismiss(self)
+    private func perform(_ target: Target) {
+        guard !items.isEmpty, canShare(self) else { return }
+        let payload = items
+        items.removeAll()
+        target.perform(payload)
+    }
+
+    private func scheduleDismissal() {
+        guard !isDismissalScheduled else { return }
+        isDismissalScheduled = true
+        // The menu orders out before dispatching the selected row on the same event turn.
+        Task { @MainActor [self] in
+            items.removeAll()
+            onDismiss(self)
+        }
+    }
+
+    private static func systemTargets(for items: [Any]) -> [Target] {
+        let names: [NSSharingService.Name] = [
+            .sendViaAirDrop, .composeMessage, .composeEmail, .addToSafariReadingList,
+            .addToIPhoto, .useAsDesktopPicture, .cloudSharing
+        ]
+        return names.compactMap { name in
+            guard let service = NSSharingService(named: name), service.canPerform(withItems: items) else { return nil }
+            return Target(title: service.title) { payload in
+                guard service.canPerform(withItems: payload) else { return }
+                service.perform(withItems: payload)
+            }
         }
     }
 }
@@ -544,7 +601,7 @@ struct WeaveWeftZoomPreviewView: View {
                 } else {
                     JadeAssetTitlePlaque(title: asset.preferredDisplayTitle, size: .standard, maxWidth: 300)
                 }
-                ScrollView {
+                JadeScrollViewport {
                     Text(asset.readableText ?? asset.defaultSearchableText)
                         .font(JadeTypography.code)
                         .foregroundStyle(ObsidianGoldPalette.primaryText)
@@ -569,7 +626,8 @@ struct WeaveWeftZoomPreviewView: View {
                 )
         )
         .shadow(color: .black.opacity(0.50), radius: 14, y: 6)
-        .environment(\.jadeAccentMaterial, .amberHoney)
+        .environment(\.jadeAccentMaterial, .obsidianGold)
+        .environment(\.jadeSurfacePalette, .obsidianGold)
         .environment(\.jadeAppearance, JadeAppearanceRuntime.shared.preferences)
         .environment(\.colorScheme, .dark)
         .fontDesign(JadeAppearanceRuntime.shared.preferences.fontStyle.swiftUIDesign)

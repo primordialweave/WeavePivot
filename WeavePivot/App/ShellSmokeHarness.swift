@@ -119,6 +119,9 @@ enum ShellSmokeHarness {
         check("status-entry-created",
               controller.menus.statusItem != nil && controller.menus.statusItem?.menu == nil
                   && !controller.menus.jadeStatusEntries().isEmpty)
+        controller.menus.statusItem?.button?.performClick(nil)
+        check("status-entry-click-presents-jade-menu", JadeMenuPresenter.shared.isVisible)
+        JadeMenuPresenter.shared.dismiss()
         check("status-symbol-exists", controller.menus.statusItem?.button?.image != nil)
         check(
             "status-brand-template-metrics",

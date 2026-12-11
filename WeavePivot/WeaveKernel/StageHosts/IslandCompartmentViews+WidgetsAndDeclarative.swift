@@ -220,7 +220,7 @@ private struct IslandObsidianWidgetCard: View {
         .padding(innerPad)
         .frame(maxWidth: .infinity, minHeight: cardHeight, maxHeight: cardHeight, alignment: .topLeading)
         .clipped()
-        .jadeSurface(.card, radius: 15)
+        .jadeSurface(.inset, radius: 15, allowsCompactFiligree: true)
         .onAppear {
             if snapshot == nil {
                 host.refreshActiveIslandWidgetSnapshots()
@@ -247,7 +247,7 @@ struct IslandPluginCompartmentView: View {
         let titleKey = desc?.displayNameKey ?? widgetID
         let icon = JadeIconName.resolve(desc?.iconName ?? "plugins", fallback: .plugins)
 
-        ScrollView(.vertical, showsIndicators: false) {
+        JadeScrollViewport {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 7) {
                     JadeIcon(name: icon, size: 17, style: .duoJade, material: .obsidianGold)
@@ -289,6 +289,9 @@ struct IslandPluginCompartmentView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .jadeSurface(.card, radius: 16)
             .padding(.horizontal, 14)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                host.updatePluginCompartmentHeight(height, widgetID: widgetID)
+            }
         }
         .onAppear {
             if snapshot == nil {

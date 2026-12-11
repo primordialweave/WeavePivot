@@ -12,15 +12,17 @@ import WeaveDesignSystem
 extension IslandStageHost {
     // MARK: - Search
 
-    func handleQueryChanged(_ next: String) {
+    func handleQueryChanged(_ next: String, previousQuery: String) {
         searchSession.setQuery(next)
-        if context.state == .compact && context.holdsKey && !next.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let hasQuery = !next.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hadQuery = !previousQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if context.state == .compact && context.holdsKey && hasQuery {
             dispatch(.firstCharacterTyped)
         }
-        refreshSearchHits()
+        refreshSearchHits(searchModeChanged: hasQuery != hadQuery)
     }
 
-    func refreshSearchHits() {
+    func refreshSearchHits(searchModeChanged: Bool = false) {
         retainedSearchTask?.cancel()
         retainedSearchTask = nil
         let query = queryText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -30,7 +32,7 @@ extension IslandStageHost {
         let previousHitCount = searchHits.count
         searchHits = IslandSearchEngine.search(query, in: searchCatalog, mistEnabled: masked)
         moveSearchSelection(delta: 0)
-        if context.state == .expanded && (previousHitCount != searchHits.count || query.isEmpty) {
+        if context.state == .expanded && (searchModeChanged || previousHitCount != searchHits.count) {
             recomputeLayout(for: activeScreen(), animation: IslandMotion.compartmentSwitch(reduceMotion: reduceMotion, rhythm: appearance.motionRhythm))
         }
         guard !query.isEmpty, let onSearchRetainedAssets else { return }
@@ -171,7 +173,7 @@ extension IslandStageHost {
             state: shellState,
             isBackflipping: motion.isWukongBackflipping,
             isSentinelActive: isScreenRecordingActive || context.state == .error,
-            isSearchingOrScanning: hasQuery || isExpandedSearchRevealed || mistEnabled || context.activeTasks > 0,
+            isSearchingOrScanning: hasQuery || mistEnabled || context.activeTasks > 0,
             isDraggingOrBentoEditing: context.isDragMagnetActive || isBentoEditing || isWeftVisible
         )
     }
@@ -515,6 +517,19 @@ extension IslandStageHost {
         panelCallbacks.onDormantClick = { [weak self] in
             self?.handleIslandTap()
         }
+        panelCallbacks.onShellContextMenu = { [weak self] screenPoint in
+            guard let self, let panel = self.panel, !self.isWeftVisible,
+                  !self.isOutboundDragActive, !self.context.isDragMagnetActive else { return false }
+            let isInIsland = self.isDormantOrAwakeClickEligible
+                ? self.containsDormantOrAwakeClickPoint(screenPoint)
+                : self.layout.containsInteractivePoint(screenPoint)
+            guard isInIsland else { return false }
+            JadeMenuPresenter.shared.presentContextMenu(
+                at: screenPoint, in: panel, entries: self.islandShellContextMenuEntries(),
+                accentMaterial: .obsidianGold, surfacePalette: .obsidianGold
+            )
+            return true
+        }
         panelCallbacks.isExpandedForSwipe = { [weak self] in
             guard let self else { return false }
             return self.context.state == .expanded && self.queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -648,6 +663,9 @@ extension IslandStageHost {
         }
         panelCallbacks.onEscapePressed = { [weak self] in
             _ = self?.handleEscape()
+        }
+        panelCallbacks.onFocusSearch = { [weak self] in
+            self?.focusSearch()
         }
         panelCallbacks.onMoveSelection = { [weak self] delta in
             self?.moveSearchSelection(delta: delta)

@@ -135,13 +135,13 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
     @objc private func showStatusMenu(_ button: NSStatusBarButton) {
         guard let controller else { return }
         let token: UUID
-        let entries: [JadeMenuEntry]
+        let pinned: (id: String, entry: PinnedStatusItem)?
         if button === statusItem?.button {
             token = statusMenuToken
-            entries = jadeStatusEntries()
+            pinned = nil
         } else if let (pluginID, entry) = pinnedStatusItems.first(where: { $0.value.item.button === button }) {
             token = entry.registrationID
-            entries = pinnedEntries(for: pluginID, entry: entry)
+            pinned = (pluginID, entry)
         } else {
             return
         }
@@ -149,17 +149,35 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
         if presenter.isShowing(token: token) {
             presenter.dismiss(token: token)
         } else {
+            let entries = pinned.map { pinnedEntries(for: $0.id, entry: $0.entry) } ?? jadeStatusEntries()
             presenter.presentDropdown(
                 token: token, from: button, entries: entries,
-                accentMaterial: controller.accentMaterial, fromMenuBar: true
+                accentMaterial: controller.accentMaterial,
+                surfacePalette: pinned == nil ? .obsidianGold : .celadon,
+                fromMenuBar: true
             )
         }
     }
 
     func jadeStatusEntries() -> [JadeMenuEntry] {
-        guard let applicationMenu else { return [] }
+        guard let controller else { return [] }
+        let applicationMenu = self.applicationMenu ?? makeMenu()
         menuNeedsUpdate(applicationMenu)
-        return Self.jadeEntries(from: applicationMenu)
+        let islandOptions: [JadeMenuEntry] = [
+            .submenu(
+                controller.text("menu.island.compartments"), id: "island-compartments",
+                icon: .columns, enabled: !controller.automated,
+                items: controller.islandHost.islandCompartmentMenuEntries(enabled: !controller.automated)
+            )
+        ]
+        let weftOption: [JadeMenuEntry] = controller.isPluginEnabled(BuiltInPluginID.clipboard)
+            ? [.item(
+                controller.text("menu.island.openWeft"), id: "show-weft",
+                icon: .goldenWeft, enabled: !controller.automated
+            ) { [weak controller] in
+                controller?.islandHost.triggerShortcut(.showClipboard)
+            }] : []
+        return islandOptions + weftOption + [.divider(id: "island-status-actions")] + Self.jadeEntries(from: applicationMenu)
     }
 
     private static func jadeEntries(from menu: NSMenu) -> [JadeMenuEntry] {

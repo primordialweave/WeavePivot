@@ -192,7 +192,9 @@ public final class WeaveWeftHost {
         }
         let created = WeaveWeftPanel(contentView: hostView)
         created.onScroll = { [weak self] event in
-            self?.handleScrollWheel(event)
+            guard let self, !self.isInlineEditorVisible else { return false }
+            self.handleScrollWheel(event)
+            return true
         }
         created.onKeyEvent = { [weak self] event in
             self?.handleKeyEvent(event) ?? false

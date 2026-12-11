@@ -41,7 +41,7 @@
 | `awake`（悬停感知态 / 双区拖放舱） | 悬停态宽 `gap.width + 56 pt`、高 `safeAreaTop + 6 pt`；文件磁吸 `SIG-05` 双区拖放舱宽 `468 pt`、高 `safeAreaTop + 96 pt` | 悬停态顶肩微张；文件拖近时直接展开「左 60% 收入织台 · 右 40% 挂上金纬」双区拖放舱（`±6 pt` 交界迟滞防抖） |
 | `compact`（轻量速览态） | 宽 `488 pt`，高 `safeAreaTop + 46 pt`（`78 pt`） | 顶带左翼切换舱位/品牌徽记、右翼雾隐与任务态；下沿一体承载**持久单实例搜索框** + 剪贴板/截图/织台快捷图标 |
 | `result`（完成反馈态） | 宽 `468 pt`，高 `safeAreaTop + 46 pt`（`78 pt`） | 左翼勾选 +「已收入织台 / 已挂上金纬」，下沿呈现缩略图 +「复制 / 置顶 / 查看」三按钮直达条，驻留 `600ms` |
-| `expanded`（完整展开态） | 宽 `520 pt`，总高 `safeAreaTop + 248 pt`（`280 pt`，底圆角 `24 pt`） | 顶带左翼三舱位分段胶囊（枢台 / 货架 / 动态，支持双指横滑切换），右翼雾隐与关闭；机身三舱按需展示：① `Hub`（持久搜索栏 + 3 枚大动作磁贴 + 最近货架/拖放）；② `Shelf`（最多 8 条横向富预览卡，支持向外部应用 `.copy` 拖出与右键 `JadeContextMenu`）；③ `Activity`（粘贴队列微控 + 后台任务实时进度与取消） |
+| `expanded`（完整展开态） | 按当前舱室内容调整宽高，尺寸受显示器可见区域限制 | 切换器与常驻搜索栏独立于舱室内容，机身按当前导航显示枢台、货架、动态、插件舱或搜索结果。 |
 | `error`（异常提示态） | 宽 `480 pt`，总高 `safeAreaTop + 132 pt`（`164 pt`） | 顶部双翼显示告警徽标与关闭键，下方一体呈现未授权/失败说明及「打开系统设置 / 重试」按钮 |
 
 ---
@@ -117,7 +117,7 @@
 ## 7. 2026-11-28 织岛重构落地补充契约（三舱架构 × 原生液态玻璃 × 双向拖放）
 
 1. **三舱架构与手势防冲突**：`expanded` 态内置 `Hub`（枢台）、`Shelf`（货架）、`Activity`（动态）三舱，顶带左翼以分段胶囊一键切换，支持双指横向滑扫切换（`IslandSwipeCompartmentRecognizer` 强制忽略触控板惯性 `momentumPhase`、纵向主手势以及 `Shelf` 横向滚动区）。
-2. **持久单实例搜索框与 IME 兼容**：`compact` 与 `expanded` 共用同一无边框 `NSTextField`（`IslandSearchTextField`），消除首次展开重建 field editor 的卡顿，并检测 `textView.hasMarkedText()` 防止截获中文/日文/韩文输入法组字期间的 `Return` / 方向键 / `Esc`。
+2. **持久单实例搜索框与 IME 兼容**。`compact` 与 `expanded` 共用 `JadeSearchCapsule` 和内置的 `JadeResponderSearchField`。同一个 AppKit field editor 随舱室保留，组字期间由输入法处理 `Return`、方向键与 `Esc`。
 3. **刘海纯黑领口 + 机身原生无染色液态玻璃**：`IslandObsidianSurface` 在 `0 ... safeAreaTop` 强制叠加实色 `Color.black` 领口，在 `safeAreaTop` 以下且非静默/非墨晕态时挂载无染色 `.glassEffect(.regular, in: shape)`（规避 macOS 27.2.1 `Glass.regular.tint` 离屏缓存空白缺陷），并叠加动态跟随 `JadeMaterial` 的曜黑青玉底衬与底缘高光；`IslandPanel` 显式锁定 `NSAppearance(named: .darkAqua)`。
 4. **织岛 ↔ 金纬严格互斥**：同为 `.statusBar + 1` 浮层，任一方显式展开或进入拖放态时立即收起另一方，悬停且 `weftHoverEnabled` 开启时直接移交金纬展开，杜绝双浮层在刘海下方堆叠。
 5. **双向拖放安全隔离**：`Shelf` 卡片通过 AppKit `NSDraggingSource` 仅以 `.copy` 向外部应用拖出（`withinApplication` 返回 `[]`），并在拖出期间通过 `isOutboundDragActive` 屏蔽自身磁吸误唤与 `resignKey()` 自动收起；`SIG-05` 拖入双区舱将外部文件按 `60% / 40%` 分别路由至织台与金纬。
@@ -234,16 +234,16 @@
 |---|---|---|---|
 | **L0 硬件黑洞** | `ObsidianGoldTokens.voidBlack` | `#000000`（100% 不透明） | 物理刘海水平带与静默态贴顶腔体，单层 GPU `CAShapeLayer` 直绘 |
 | **L1 曜石母壳** | `ObsidianGoldTokens.shellObsidian` | `#09090B` + 底缘 `0.5–1 pt` 香槟鎏金镜面边 | 展开态母壳，`IslandAccentOptics.obsidianGold` 彻底解耦织台青玉玉种 |
-| **L2 明度底块** | `ObsidianGoldTokens.tileFill` | `#131317`（悬停 `#18181E`，超椭圆 `18 pt`） | **0 外描边、0 冗余卡片标题栏**，纯靠明度差与大号等宽数字自解释 |
+| **L4 枢台微件** | `.jadeSurface(.inset)` | 统一使用黑金墨玉凹槽材质 | 各尺寸均响应外观中的边框纹样开关，卡片由微件内容表达用途 |
 | **L3 扁平微洗** | `washNeutral` / `washGold` | `rgba(255,246,228,0.068)` / `rgba(223,184,108,0.18)` | 组件内统一 `28–30 pt` 圆形/胶囊扁平微洗控件，按压 `0.94` 缩放 |
 | **点睛鎏金 / 朱砂** | `champagneGold` / `cinnabarEmber` | `#DFB86C`（高光 `#F6DFAA`） / `#E0563B` | 金箍火眼、流光进度、飞金入眼波纹；朱砂仅用于录屏护法、警示与移除角标 |
 
-### 11.2 极简双翼顶领、按需聚光搜索与 `4 × 2` 智能叠放 Bento 舞台
+### 11.2 极简双翼顶领、常驻聚光搜索与 `4 × 2` 智能叠放 Bento 舞台
 
 1. **极简双翼顶领（`34 pt` 避让 `cameraExclusionRect`）**：
    - **左翼**：内嵌几何「金箍火眼」微骨骼取景窗 + 1–3 枚后台任务毫毛金芒点 + 瞬态神态微胶囊；
-   - **右翼**：静默活翼态呈现单行金色等宽读数；展开态呈现精简双页胶囊（`组件` · `托盘`）、`⌕` **按需聚光搜索**微洗圆钮与 `✦` **拖拽定制**微洗圆钮。
-2. **搜索条按需瞬现**：`IslandCompactSearchBarView` 仅在 `.compact` 态、`isSearchRevealedInExpanded == true` 或 `queryText` 非空时展开，展开态默认将 `100%` 空间留给 Bento 小组件矩阵与黑金文件托盘。
+   - **右翼**保留静默活翼读数和展开时的设置与定制操作。
+2. **搜索栏常驻**。`IslandCompactSearchBarView` 在紧凑态与展开态保持同一实例，在枢台、货架、动态、插件舱和搜索结果上方显示。点击或按 `⌘F` 取焦。展开高度随实际内容更新，超出显示器可见范围的列表使用自定义滚动条。
 3. **统一 Bento 槽位与 Smart Stack 智能叠放（`IslandBentoSlotConfig`）**：
    - 内置能力（`builtin.system.clipboard` 剪贴灵匣、`builtin.system.captureCluster` `2×2` 瞬截控制簇、`builtin.system.trayMini` 暂存叠扇、`builtin.system.wukongStage` `1×1` 灵猴化身）与全部 `IslandWidgetContributing` 插件微件共享同一套 `4 × 2` 槽位数组；
    - 同槽支持 `1...3` 枚微件合成 **Smart Stack**（右侧缘金色胶囊指示点，滚轮或点按触发 `JadeMotion` 3D 纵深翻牌）；

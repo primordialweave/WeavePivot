@@ -1070,7 +1070,7 @@ extension IslandStageTests {
                 host.handlePointerSample(location: NSEvent.mouseLocation, insideIslandZone: false)
             }
         }
-        host.sharingSession?.sharingServicePicker(NSSharingServicePicker(items: ["hello"]), didChoose: nil)
+        host.sharingSession?.close()
         try await Task.sleep(for: .milliseconds(40))
         XCTAssertNil(host.sharingSession)
         XCTAssertFalse(panel.holdsKey)

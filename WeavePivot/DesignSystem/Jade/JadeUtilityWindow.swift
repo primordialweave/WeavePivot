@@ -47,6 +47,7 @@ open class JadeUtilityPanel: NSPanel {
 }
 
 public struct JadeUtilityWindowContent<Content: View>: View {
+    @Environment(\.jadeSurfacePalette) private var palette
     let title: String
     let closeTitle: String
     let onClose: () -> Void
@@ -86,7 +87,13 @@ public struct JadeUtilityWindowContent<Content: View>: View {
         }
         .padding(JadeSpacing.sm)
         .foregroundStyle(JadePalette.ink)
-        .background { JadeWallpaper() }
+        .background {
+            if palette == .obsidianGold {
+                JadeMaterial.obsidianGold.resolvedSpec(for: .dark).deepEdge
+            } else {
+                JadeWallpaper()
+            }
+        }
         .clipShape(.rect(cornerRadius: 22))
     }
 }

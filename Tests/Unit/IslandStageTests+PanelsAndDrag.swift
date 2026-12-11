@@ -793,6 +793,47 @@ extension IslandStageTests {
     }
 
     @MainActor
+    func testWeftShareSelectionUsesOriginalPayloadOnceAndBlocksInvalidatedActions() throws {
+        @MainActor final class Authorization {
+            var isAllowed = true
+        }
+        let authorization = Authorization()
+        var sent: [[String]] = []
+        let targets: @MainActor ([Any]) -> [WeaveWeftSharingSession.Target] = { _ in
+            [.init(title: "Synthetic service", perform: { payload in
+                sent.append(payload.compactMap { $0 as? String })
+            })]
+        }
+        let active = WeaveWeftSharingSession(
+            items: ["Synthetic original"],
+            resolveTargets: targets,
+            canShare: { _ in authorization.isAllowed }
+        ) { _ in }
+        let entry = try XCTUnwrap(active.entries(title: "Share via", emptyMessage: "None").last)
+        guard case let .action(_, _, _, _, _, _, chooseTarget) = entry.kind else {
+            return XCTFail("The sharing selector must provide an executable row for the resolved service.")
+        }
+        XCTAssertTrue(sent.isEmpty)
+        authorization.isAllowed = false
+        chooseTarget()
+        XCTAssertTrue(sent.isEmpty)
+        authorization.isAllowed = true
+        chooseTarget()
+        chooseTarget()
+        XCTAssertEqual(sent, [["Synthetic original"]])
+
+        let closed = WeaveWeftSharingSession(items: ["Obsolete fixture"], resolveTargets: targets) { _ in }
+        let obsoleteEntry = try XCTUnwrap(closed.entries(title: "Share via", emptyMessage: "None").last)
+        guard case let .action(_, _, _, _, _, _, staleAction) = obsoleteEntry.kind else {
+            return XCTFail("Expected an actionable row before closing the selector.")
+        }
+        closed.close()
+        staleAction()
+        XCTAssertTrue(closed.entries(title: "Share via", emptyMessage: "None").isEmpty)
+        XCTAssertEqual(sent, [["Synthetic original"]])
+    }
+
+    @MainActor
     func testWeftAndIslandRetainedSearchKeepInstantHitsDuringDebounceAndInvertShiftFormat() async throws {
         let weftHost = WeaveWeftHost(haptics: SilentTestHaptics())
         let richData = Data("<b>Styled</b>".utf8)

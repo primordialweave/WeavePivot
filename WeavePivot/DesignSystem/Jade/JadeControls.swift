@@ -1124,6 +1124,9 @@ public struct JadeTextField: View {
     public var clearLabel: String? = nil
     public var autoFocusOnAppear: Bool = false
     public var onSubmit: (() -> Void)? = nil
+    /// An enclosing capsule can supply the surface while keeping the same shared field.
+    public var showsSurface: Bool = true
+    private let externalFocus: FocusState<Bool>.Binding?
 
     public init(
         placeholder: String,
@@ -1136,6 +1139,8 @@ public struct JadeTextField: View {
         radius: CGFloat = 10,
         clearLabel: String? = nil,
         autoFocusOnAppear: Bool = false,
+        showsSurface: Bool = true,
+        focus: FocusState<Bool>.Binding? = nil,
         onSubmit: (() -> Void)? = nil
     ) {
         self.placeholder = placeholder
@@ -1149,51 +1154,57 @@ public struct JadeTextField: View {
         self.clearLabel = clearLabel
         self.autoFocusOnAppear = autoFocusOnAppear
         self.onSubmit = onSubmit
+        self.showsSurface = showsSurface
+        self.externalFocus = focus
     }
 
     @Environment(\.jadeTypography) private var typography
     @FocusState private var isFocused: Bool
 
     public var body: some View {
-        let focused = isFocused
+        let focus = externalFocus ?? $isFocused
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        Group {
+            if showsSurface {
+                field(focus: focus)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: height)
+                    .jadeSurface(.inset, radius: radius, selected: focus.wrappedValue)
+                    .jadeFocusRing(focus.wrappedValue, in: shape, outset: 1.5)
+            } else {
+                field(focus: focus)
+            }
+        }
+        .onAppear {
+            if autoFocusOnAppear {
+                DispatchQueue.main.async {
+                    focus.wrappedValue = true
+                }
+            }
+        }
+    }
 
-        HStack(spacing: 6.5) {
+    private func field(focus: FocusState<Bool>.Binding) -> some View {
+        let fieldPrompt = prompt.map(Text.init(verbatim:))
+        let font = monospaced ? typography.code : (showsSurface ? typography.controlCompact : typography.body)
+        return HStack(spacing: 6.5) {
             if let icon {
-                JadeIcon(name: icon, size: 15, style: .duoJade, active: focused)
+                JadeIcon(name: icon, size: 15, style: .duoJade, active: focus.wrappedValue)
             }
             if isSecure {
-                if let prompt {
-                    SecureField(placeholder, text: $text, prompt: Text(verbatim: prompt))
-                        .textFieldStyle(.plain)
-                        .focusEffectDisabled()
-                        .focused($isFocused)
-                        .font(monospaced ? typography.code : typography.controlCompact)
-                        .foregroundStyle(JadePalette.ink)
-                        .onSubmit { onSubmit?() }
-                } else {
-                    SecureField(placeholder, text: $text)
-                        .textFieldStyle(.plain)
-                        .focusEffectDisabled()
-                        .focused($isFocused)
-                        .font(monospaced ? typography.code : typography.controlCompact)
-                        .foregroundStyle(JadePalette.ink)
-                        .onSubmit { onSubmit?() }
-                }
-            } else if let prompt {
-                TextField(placeholder, text: $text, prompt: Text(verbatim: prompt))
+                SecureField(placeholder, text: $text, prompt: fieldPrompt)
                     .textFieldStyle(.plain)
                     .focusEffectDisabled()
-                    .focused($isFocused)
-                    .font(monospaced ? typography.code : typography.controlCompact)
+                    .focused(focus)
+                    .font(font)
                     .foregroundStyle(JadePalette.ink)
                     .onSubmit { onSubmit?() }
             } else {
-                TextField(placeholder, text: $text)
+                TextField(placeholder, text: $text, prompt: fieldPrompt)
                     .textFieldStyle(.plain)
                     .focusEffectDisabled()
-                    .focused($isFocused)
-                    .font(monospaced ? typography.code : typography.controlCompact)
+                    .focused(focus)
+                    .font(font)
                     .foregroundStyle(JadePalette.ink)
                     .onSubmit { onSubmit?() }
             }
@@ -1209,17 +1220,6 @@ public struct JadeTextField: View {
                 .focusEffectDisabled()
                 .jadeTooltip(clearLabel, icon: .xmark)
                 .accessibilityLabel(clearLabel)
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(minHeight: height)
-        .jadeSurface(.inset, radius: radius, selected: focused)
-        .jadeFocusRing(focused, in: shape, outset: 1.5)
-        .onAppear {
-            if autoFocusOnAppear {
-                DispatchQueue.main.async {
-                    isFocused = true
-                }
             }
         }
     }

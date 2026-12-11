@@ -1004,8 +1004,13 @@ public final class DeskStore: CaptureDeskBacking {
 
     @discardableResult
     public func previewWithQuickLook(_ asset: WeaveAsset) async -> Bool {
+        await previewWithQuickLook(asset, origin: .workspace)
+    }
+
+    @discardableResult
+    public func previewWithQuickLook(_ asset: WeaveAsset, origin: ClipboardPreviewOrigin) async -> Bool {
         guard !mistEnabled else { return false }
-        return await quickLookController.toggle(asset: asset, repository: repository)
+        return await quickLookController.toggle(asset: asset, repository: repository, origin: origin)
     }
 
     /// Submits an async cancellable batch export job to `TaskEngine` (`TASK-01`, `DESK-02`).

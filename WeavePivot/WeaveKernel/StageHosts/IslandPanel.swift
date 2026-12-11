@@ -17,6 +17,7 @@ final class IslandPanelCallbacks {
     var isDormantForClick: (() -> Bool)?
     var isDormantClickHit: ((CGPoint) -> Bool)?
     var onDormantClick: (() -> Void)?
+    var onShellContextMenu: ((CGPoint) -> Bool)?
     var isExpandedForSwipe: (() -> Bool)?
     var onSwipeScrub: ((CGFloat) -> Void)?
     var onSwipeScrubCancelled: (() -> Void)?
@@ -24,6 +25,7 @@ final class IslandPanelCallbacks {
     /// Processes a trackpad `.scrollWheel` vertical pull/push sample; returns `true` when swallowed.
     var onVerticalScrollSample: ((IslandVerticalPullRecognizer.EventSample) -> Bool)?
     var onEscapePressed: (() -> Void)?
+    var onFocusSearch: (() -> Void)?
     var onMoveSelection: ((Int) -> Void)?
     var onSubmitSelection: (() -> Void)?
     var onKeyFocusLost: (() -> Void)?
@@ -97,6 +99,13 @@ final class IslandPanel: NSPanel {
 
     override func sendEvent(_ event: NSEvent) {
         if let container = contentView as? IslandHostContainerView {
+            if event.type == .rightMouseDown
+                || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
+                let screenPoint = convertPoint(toScreen: event.locationInWindow)
+                if container.callbacks.onShellContextMenu?(screenPoint) == true {
+                    return
+                }
+            }
             if event.type == .leftMouseDown,
                container.callbacks.isDormantForClick?() == true {
                 // Never hijack Command-drag / Option-click intended for nearby menu bar items.
@@ -187,6 +196,17 @@ final class IslandPanel: NSPanel {
             }
         }
         super.sendEvent(event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f",
+           let container = contentView as? IslandHostContainerView,
+           let focusSearch = container.callbacks.onFocusSearch {
+            focusSearch()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -367,154 +387,6 @@ final class IslandHostContainerView: NSView {
             options: [.urlReadingFileURLsOnly: true]
         ) as? [URL]
         return objects ?? []
-    }
-}
-
-/// Persistent borderless AppKit `NSTextField` mounted once across `compact` ↔ `expanded` Island states.
-/// Eliminates first-expand field-editor creation hitches and preserves CJK IME `markedText` composition.
-struct IslandSearchTextField: NSViewRepresentable {
-    let placeholder: String
-    @Binding var text: String
-    let focusToken: UInt64
-    let shouldHoldFocus: Bool
-    let accentColor: NSColor
-    let onMoveSelection: @MainActor (Int) -> Void
-    let onSubmit: @MainActor () -> Void
-    let onEscape: @MainActor () -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(
-            text: $text,
-            focusToken: focusToken,
-            onMoveSelection: onMoveSelection,
-            onSubmit: onSubmit,
-            onEscape: onEscape
-        )
-    }
-
-    func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
-        field.isBordered = false
-        field.isBezeled = false
-        field.drawsBackground = false
-        field.backgroundColor = .clear
-        field.focusRingType = .none
-        field.usesSingleLineMode = true
-        field.lineBreakMode = .byTruncatingTail
-        field.cell?.isScrollable = true
-        field.cell?.wraps = false
-        field.font = .systemFont(ofSize: 13, weight: .regular)
-        field.textColor = NSColor.white.withAlphaComponent(0.94)
-        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        field.delegate = context.coordinator
-        field.target = context.coordinator
-        field.action = #selector(Coordinator.commitAction(_:))
-        field.setAccessibilityIdentifier("island-search-field")
-        return field
-    }
-
-    func updateNSView(_ field: NSTextField, context: Context) {
-        let coordinator = context.coordinator
-        coordinator.text = $text
-        coordinator.onMoveSelection = onMoveSelection
-        coordinator.onSubmit = onSubmit
-        coordinator.onEscape = onEscape
-
-        if field.placeholderAttributedString?.string != placeholder {
-            field.placeholderAttributedString = NSAttributedString(
-                string: placeholder,
-                attributes: [
-                    .font: NSFont.systemFont(ofSize: 13, weight: .regular),
-                    .foregroundColor: NSColor.white.withAlphaComponent(0.46)
-                ]
-            )
-            field.setAccessibilityLabel(placeholder)
-        }
-
-        let editor = field.currentEditor() as? NSTextView
-        let editorHasMarkedText = editor?.hasMarkedText() == true
-        if text.isEmpty {
-            if !field.stringValue.isEmpty || editor?.string.isEmpty == false || editorHasMarkedText {
-                editor?.unmarkText()
-                field.stringValue = ""
-                editor?.string = ""
-            }
-        } else if !editorHasMarkedText && field.stringValue != text {
-            field.stringValue = text
-            editor?.string = text
-        }
-
-        if let editor = field.currentEditor() as? NSTextView {
-            editor.insertionPointColor = accentColor
-        }
-
-        if shouldHoldFocus, coordinator.focusToken != focusToken, let window = field.window {
-            coordinator.focusToken = focusToken
-            if window.firstResponder !== field.currentEditor() {
-                window.makeFirstResponder(field)
-            }
-        } else if !shouldHoldFocus, let window = field.window, window.firstResponder === field.currentEditor() {
-            window.makeFirstResponder(nil)
-        }
-    }
-
-    @MainActor
-    final class Coordinator: NSObject, NSTextFieldDelegate {
-        var text: Binding<String>
-        var focusToken: UInt64
-        var onMoveSelection: @MainActor (Int) -> Void
-        var onSubmit: @MainActor () -> Void
-        var onEscape: @MainActor () -> Void
-
-        init(
-            text: Binding<String>,
-            focusToken: UInt64,
-            onMoveSelection: @escaping @MainActor (Int) -> Void,
-            onSubmit: @escaping @MainActor () -> Void,
-            onEscape: @escaping @MainActor () -> Void
-        ) {
-            self.text = text
-            self.focusToken = focusToken
-            self.onMoveSelection = onMoveSelection
-            self.onSubmit = onSubmit
-            self.onEscape = onEscape
-        }
-
-        func controlTextDidChange(_ notification: Notification) {
-            guard let field = notification.object as? NSTextField else { return }
-            let next = field.stringValue
-            if text.wrappedValue != next {
-                text.wrappedValue = next
-            }
-        }
-
-        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            // Respect active IME composition (Pinyin / Japanese / Korean) before intercepting navigation keys.
-            if textView.hasMarkedText() {
-                return false
-            }
-            if commandSelector == #selector(NSResponder.moveUp(_:)) {
-                onMoveSelection(-1)
-                return true
-            }
-            if commandSelector == #selector(NSResponder.moveDown(_:)) {
-                onMoveSelection(1)
-                return true
-            }
-            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-                onSubmit()
-                return true
-            }
-            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-                onEscape()
-                return true
-            }
-            return false
-        }
-
-        @objc func commitAction(_ sender: NSTextField) {
-            onSubmit()
-        }
     }
 }
 

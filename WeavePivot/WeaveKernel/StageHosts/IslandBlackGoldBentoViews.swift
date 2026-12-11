@@ -242,7 +242,7 @@ struct IslandBlackGoldBentoDeckView: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 62)
-        .jadeSurface(.card, radius: 17)
+        .jadeSurface(.inset, radius: 15)
     }
 
     private func slotDragGesture(for placed: IslandBentoPlacedSlot) -> some Gesture {
@@ -404,7 +404,7 @@ private struct IslandBlackGoldBentoSlotCard: View {
     var body: some View {
         let flipDirection = host.bentoStackFlipDirection[slot.id] ?? 1
         let flipRev = host.bentoStackFlipRevision[slot.id] ?? 0
-        let cardRadius: CGFloat = 17
+        let cardRadius: CGFloat = 15
         let cardShape = RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
 
         ZStack(alignment: .topLeading) {
@@ -429,7 +429,7 @@ private struct IslandBlackGoldBentoSlotCard: View {
                     .offset(y: 4)
             }
 
-            // Sculpted 5-layer L3 `.jadeSurface(.card)` Black-Gold Nephrite Bento surface (`JADE_UI_STANDARD`)
+            // Shared L4 inset and its configurable filigree across all widget footprints.
             ZStack(alignment: .trailing) {
                 activeWidgetBody
                     .id("\(slot.id)::\(placed.activeWidgetID)::\(flipRev)")
@@ -457,10 +457,11 @@ private struct IslandBlackGoldBentoSlotCard: View {
                 }
             }
             .jadeSurface(
-                .card,
+                .inset,
                 radius: cardRadius,
                 selected: isStackMergeTarget,
-                hovered: isHovered || isDraggingThis
+                hovered: isHovered || isDraggingThis,
+                allowsCompactFiligree: true
             )
             .overlay {
                 if isStackMergeTarget {
@@ -1087,9 +1088,11 @@ private struct IslandBlackGoldWidgetDrawer: View {
                     }
                 }
             }
+            .frame(height: 34)
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 9)
+        .frame(height: IslandExpandedContentMetrics.widgetDrawerHeight)
         .jadeSurface(.inset, radius: 15)
     }
 }

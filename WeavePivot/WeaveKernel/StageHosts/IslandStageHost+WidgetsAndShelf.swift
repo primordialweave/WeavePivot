@@ -44,9 +44,6 @@ extension IslandStageHost {
         if editing {
             motion.cancelWukongBackflip()
         }
-        if editing && isExpandedSearchRevealed && queryText.isEmpty {
-            isExpandedSearchRevealed = false
-        }
         withAnimation(IslandMotion.compartmentSwitch(
             reduceMotion: reduceMotion,
             rhythm: appearance.motionRhythm,
@@ -74,50 +71,15 @@ extension IslandStageHost {
         setBentoEditing(!isBentoEditing)
     }
 
-    func setExpandedSearchRevealed(_ revealed: Bool) {
-        guard isExpandedSearchRevealed != revealed else { return }
-        if revealed && isBentoEditing {
-            isBentoEditing = false
+    func focusSearch() {
+        guard showsSearchField else { return }
+        if isBentoEditing { setBentoEditing(false) }
+        if !context.holdsKey {
+            context.holdsKey = true
+            syncPanelWindowState(previousHoldsKey: false)
         }
-        withAnimation(IslandMotion.compartmentSwitch(
-            reduceMotion: reduceMotion,
-            rhythm: appearance.motionRhythm,
-            style: islandPreferences.motionStyle
-        )) {
-            isExpandedSearchRevealed = revealed
-        }
-        if !revealed && !queryText.isEmpty {
-            queryText = ""
-            searchHits = []
-            searchSelection = 0
-        }
-        if revealed {
-            if !context.holdsKey {
-                context.holdsKey = true
-                syncPanelWindowState(previousHoldsKey: false)
-            }
-            focusToken &+= 1
-            triggerTemporaryWukongTemperament(.fieryGolden, duration: 1.1)
-        }
-        if context.state == .expanded {
-            recomputeLayout(
-                for: activeScreen(),
-                animation: IslandMotion.compartmentSwitch(
-                    reduceMotion: reduceMotion,
-                    rhythm: appearance.motionRhythm,
-                    style: islandPreferences.motionStyle
-                )
-            )
-        }
-    }
-
-    func toggleExpandedSearch() {
-        if context.state != .expanded {
-            selectCompartment(.hub)
-            setExpandedSearchRevealed(true)
-            return
-        }
-        setExpandedSearchRevealed(!isExpandedSearchRevealed)
+        focusToken &+= 1
+        triggerTemporaryWukongTemperament(.fieryGolden, duration: 1.1)
     }
 
     // MARK: - V4.2 Interactive Bento Slot & Smart Stack Mutations (`ADR-030`)
@@ -413,12 +375,12 @@ extension IslandStageHost {
 
     func selectCompartment(_ compartment: IslandCompartment) {
         let target = availableCompartments.contains(compartment) ? compartment : islandPreferences.defaultCompartment
-        guard context.activePluginCompartmentID != nil || context.activeCompartment != target || context.state != .expanded else { return }
-        if !queryText.isEmpty || isExpandedSearchRevealed {
+        guard context.activePluginCompartmentID != nil || context.activeCompartment != target
+            || context.state != .expanded || !queryText.isEmpty else { return }
+        if !queryText.isEmpty {
             queryText = ""
             searchHits = []
             searchSelection = 0
-            isExpandedSearchRevealed = false
         }
         if target != .hub && isBentoEditing {
             isBentoEditing = false
@@ -432,7 +394,7 @@ extension IslandStageHost {
     func selectPluginCompartment(_ widgetID: String) {
         let plugins = activePluginCompartmentDescriptors
         guard let targetIdx = plugins.firstIndex(where: { $0.id == widgetID }) else { return }
-        guard context.activePluginCompartmentID != widgetID || context.state != .expanded else { return }
+        guard context.activePluginCompartmentID != widgetID || context.state != .expanded || !queryText.isEmpty else { return }
         let direction: Int = {
             if let currentID = context.activePluginCompartmentID,
                let currentIdx = plugins.firstIndex(where: { $0.id == currentID }) {
@@ -646,6 +608,7 @@ extension IslandStageHost {
         guard mistEnabled != enabled else { return }
         let previousLive = hasLiveDormantWings
         mistEnabled = enabled
+        if enabled { searchResetToken &+= 1 }
         if enabled && !queryText.isEmpty {
             queryText = ""
             searchHits = []
@@ -896,26 +859,45 @@ extension IslandStageHost {
         }
         if let activePluginID = targetContext.activePluginCompartmentID,
            let desc = descriptor(forWidgetID: activePluginID) {
+            let measuredHeight = measuredPluginCompartment.flatMap { measurement in
+                measurement.widgetID == activePluginID ? measurement.height : nil
+            }
             return .plugin(
                 preferredWidth: CGFloat(desc.preferredCompartmentWidth),
-                preferredHeight: CGFloat(desc.preferredCompartmentHeight)
+                preferredHeight: measuredHeight ?? CGFloat(desc.preferredCompartmentHeight)
             )
         }
         switch targetContext.activeCompartment {
         case .hub:
             return .modularBento(
                 solution: bentoDeckSolution.gridSolution,
-                hasSearchBar: isExpandedSearchRevealed,
                 hasWidgetDrawer: isBentoEditing
             )
         case .shelf:
             return .shelf(
                 itemCount: filteredDeskShelfItems.count,
-                hasFilterBar: !recentShelfItems.isEmpty || isExpandedSearchRevealed
+                hasFilterBar: !recentShelfItems.isEmpty
             )
         case .activity:
             return .activity(taskCount: activeTaskModels.count, hasActiveQueue: pasteQueueActive)
         }
+    }
+
+    func updatePluginCompartmentHeight(_ height: CGFloat, widgetID: String) {
+        guard context.state == .expanded,
+              context.activePluginCompartmentID == widgetID,
+              queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              height.isFinite, height > 0 else { return }
+        let snappedHeight = ceil(height)
+        guard measuredPluginCompartment?.widgetID != widgetID
+            || measuredPluginCompartment?.height != snappedHeight else { return }
+        measuredPluginCompartment = (widgetID, snappedHeight)
+        recomputeLayout(
+            for: activeScreen(),
+            animation: IslandMotion.compartmentSwitch(
+                reduceMotion: reduceMotion, rhythm: appearance.motionRhythm, style: islandPreferences.motionStyle
+            )
+        )
     }
 
     func executeSearchHit(_ hit: IslandSearchHit) {

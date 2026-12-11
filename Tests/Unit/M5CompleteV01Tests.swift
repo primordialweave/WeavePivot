@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import SwiftUI
 import UniformTypeIdentifiers
 import XCTest
 @testable import WeavePluginKit
@@ -300,12 +301,12 @@ final class M5CompleteV01Tests: XCTestCase {
         let preparedPhoto = await preview.preparePreviewURL(for: photo, repository: repository)
         XCTAssertNil(preparedText)
         XCTAssertNil(preparedPhoto)
-        let textPreview = await preview.makeMemoryPreviewView(for: text, repository: repository)
-        let textView = try XCTUnwrap((textPreview as? NSScrollView)?.documentView as? NSTextView)
-        XCTAssertEqual(textView.string, text.readableText)
-        XCTAssertFalse(textView.isEditable)
-        let photoPreview = await preview.makeMemoryPreviewView(for: photo, repository: repository)
-        XCTAssertNotNil((photoPreview as? NSImageView)?.image)
+        let textPreview = await preview.makeMemoryPreviewContent(for: text, repository: repository)
+        guard case .text(let string) = textPreview else { return XCTFail("Missing in-memory text content") }
+        XCTAssertEqual(string, text.readableText)
+        let photoPreview = await preview.makeMemoryPreviewContent(for: photo, repository: repository)
+        guard case .image(let image) = photoPreview else { return XCTFail("Missing in-memory image content") }
+        XCTAssertFalse(image.size == .zero)
 
         let provider = ClipboardDragProviderFactory.makeItemProvider(for: photo, repository: repository, stagingDirectory: staging)
         XCTAssertFalse(provider.registeredTypeIdentifiers.contains(UTType.fileURL.identifier))
@@ -330,6 +331,42 @@ final class M5CompleteV01Tests: XCTestCase {
         XCTAssertEqual(nativeItems.first?.data(forType: .png), png)
         XCTAssertNil(nativeItems.first?.string(forType: .fileURL))
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.dragStagingDirectory.path))
+    }
+
+    @MainActor
+    func testMemoryPreviewUsesCustomStageWindowAndMistClearsContent() async throws {
+        _ = NSApplication.shared
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let staging = directory.appendingPathComponent("preview")
+        let controller = ClipboardQuickLookController(stagingDirectory: staging)
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let asset = WeaveAsset(
+            kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("Synthetic session text"),
+            contentFingerprint: "session-preview-window"
+        )
+        var renderedView: NSView?
+        controller.memoryPreviewRenderer = { request, close in
+            XCTAssertEqual(request.origin, .floatingStage)
+            let view = NSHostingView(rootView: JadeMemoryPreviewView(request: request, closeTitle: "Close", onClose: close))
+            view.sizingOptions = []
+            renderedView = view
+            return view
+        }
+        defer { controller.cleanUpStagedFiles() }
+
+        let opened = await controller.present(asset: asset, repository: repository, origin: .floatingStage)
+        XCTAssertTrue(opened)
+        let panel = try XCTUnwrap(renderedView?.window as? NSPanel)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertTrue(panel.canBecomeKey)
+        XCTAssertFalse(panel.styleMask.contains(.titled))
+        XCTAssertFalse(panel.isOpaque)
+
+        controller.setMistEnabled(true)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertNil(panel.contentView)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staging.path))
     }
 
     @MainActor
