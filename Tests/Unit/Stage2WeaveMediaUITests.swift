@@ -179,6 +179,13 @@ final class Stage2WeaveMediaUITests: XCTestCase {
             )
         ])
         controller.openDeskAssetWindow(deskAsset)
+        XCTAssertEqual(
+            controller.assetWindows.portalAssetIDs(in: .deskResident, repository: controller.deskStore.repository),
+            [deskAsset.id]
+        )
+        XCTAssertTrue(
+            controller.assetWindows.portalAssetIDs(in: .clipboardHistory, repository: controller.deskStore.repository).isEmpty
+        )
         await controller.assetWindows.awaitPendingOpens()
         let activeWin = controller.assetWindows.activeWindow(
             for: deskAsset.id,
@@ -188,7 +195,14 @@ final class Stage2WeaveMediaUITests: XCTestCase {
         let presentedWindow = try XCTUnwrap(activeWin, "openDeskAssetWindow must open AssetImageWindow when CapturePlugin is disabled")
         XCTAssertFalse(presentedWindow.isReleasedWhenClosed)
         XCTAssertTrue(controller.assetWindows.isActiveWindow(presentedWindow))
+        XCTAssertEqual(
+            controller.assetWindows.portalAssetIDs(in: .deskResident, repository: controller.deskStore.repository),
+            [deskAsset.id]
+        )
         controller.assetWindows.closeAll()
+        XCTAssertTrue(
+            controller.assetWindows.portalAssetIDs(in: .deskResident, repository: controller.deskStore.repository).isEmpty
+        )
         XCTAssertNil(controller.assetWindows.activeWindow(
             for: deskAsset.id,
             scope: .deskResident,

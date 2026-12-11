@@ -11,6 +11,7 @@ import WeaveDesignSystem
 import WeaveMediaUI
 
 @MainActor
+@Observable
 final class AssetWindowController: NSObject, NSWindowDelegate {
     struct Key: Hashable {
         let repositoryID: ObjectIdentifier
@@ -24,10 +25,10 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    private weak var lastController: ApplicationController?
+    @ObservationIgnored private weak var lastController: ApplicationController?
     private var windows: [Key: NSWindow] = [:]
     private var opening: [Key: (id: UUID, task: Task<Void, Never>)] = [:]
-    private var revalidation: [RetentionScope: (id: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored private var revalidation: [RetentionScope: (id: UUID, task: Task<Void, Never>)] = [:]
 
     isolated deinit {
         for (_, entry) in opening {
@@ -217,6 +218,15 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
     func activeWindow(for assetID: UUID, scope: RetentionScope, repository: SQLiteAssetRepository) -> NSWindow? {
         let key = Key(repository: repository, scope: scope, assetID: assetID)
         return windows[key]
+    }
+
+    /// Keeps source anchors for visible assets until their window has finished closing.
+    func portalAssetIDs(in scope: RetentionScope, repository: SQLiteAssetRepository) -> Set<UUID> {
+        let repositoryID = ObjectIdentifier(repository)
+        let matchesSource: (Key) -> Bool = { $0.scope == scope && $0.repositoryID == repositoryID }
+        var ids = Set(windows.keys.lazy.filter(matchesSource).map(\.assetID))
+        ids.formUnion(opening.keys.lazy.filter(matchesSource).map(\.assetID))
+        return ids
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {

@@ -323,6 +323,21 @@ extension ApplicationController {
         )
     }
 
+    func syncIslandShelfThumbnail(for assetID: UUID) {
+        let key = assetID.uuidString
+        let isDeskItem = islandHost.recentShelfItems.contains { $0.id == key }
+        guard isDeskItem || islandHost.recentClipboardItems.contains(where: { $0.id == key }) else { return }
+
+        let thumbnail = if isDeskItem {
+            deskStore.thumbnails[assetID] ?? clipboardStore.thumbnails[assetID]
+        } else {
+            clipboardStore.thumbnails[assetID] ?? deskStore.thumbnails[assetID]
+        }
+        guard islandHost.shelfThumbnails[key] !== thumbnail else { return }
+        islandHost.shelfThumbnails[key] = thumbnail
+        islandHost.shelfThumbnailRevision &+= 1
+    }
+
     /// Merges deduplicated clipboard & desk assets (including screenshots) onto the top-edge Golden Weft (`金纬`, `CLP-14`).
     func syncWeftAssets() {
         let combinedList = overlayAssets

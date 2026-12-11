@@ -21,6 +21,7 @@ public struct DeskHubView: View {
     let onDisableRuleSuggestions: (@MainActor () -> Void)?
     let onStartCapture: (@MainActor () -> Void)?
     let onOpenAssetWindow: (@MainActor (WeaveAsset) -> Void)?
+    let openAssetWindowIDs: (@MainActor () -> Set<UUID>)?
     let pluginContextActions: (@MainActor (WeaveAsset) -> [(pluginID: String, descriptor: DeskContextActionDescriptor)])?
     let onExecutePluginContextAction: (@MainActor (String, String, [WeaveAsset]) -> Void)?
     let pluginSuggestions: [PluginContextSuggestion]
@@ -52,6 +53,7 @@ public struct DeskHubView: View {
         onDisableRuleSuggestions: (@MainActor () -> Void)? = nil,
         onStartCapture: (@MainActor () -> Void)? = nil,
         onOpenAssetWindow: (@MainActor (WeaveAsset) -> Void)? = nil,
+        openAssetWindowIDs: (@MainActor () -> Set<UUID>)? = nil,
         pluginContextActions: (@MainActor (WeaveAsset) -> [(pluginID: String, descriptor: DeskContextActionDescriptor)])? = nil,
         onExecutePluginContextAction: (@MainActor (String, String, [WeaveAsset]) -> Void)? = nil,
         pluginSuggestions: [PluginContextSuggestion] = [],
@@ -78,6 +80,7 @@ public struct DeskHubView: View {
         self.onDisableRuleSuggestions = onDisableRuleSuggestions
         self.onStartCapture = onStartCapture
         self.onOpenAssetWindow = onOpenAssetWindow
+        self.openAssetWindowIDs = openAssetWindowIDs
         self.pluginContextActions = pluginContextActions
         self.onExecutePluginContextAction = onExecutePluginContextAction
         self.pluginSuggestions = pluginSuggestions
@@ -355,11 +358,14 @@ public struct DeskHubView: View {
     }
 
     var assetList: some View {
-        ScrollViewReader { proxy in
+        let inspectedID = inspectedAsset?.id
+        let portalWindowIDs = openAssetWindowIDs?() ?? []
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 6) {
                     ForEach(displayedItems) { asset in
-                        deskShowcaseRow(asset)
+                        deskShowcaseRow(asset, isFocused: asset.id == inspectedID)
+                            .background { assetPortalAnchor(asset, inspectedID: inspectedID, portalWindowIDs: portalWindowIDs) }
                             .id(asset.id)
                             .onAppear { displayDiscoveryItem(asset) }
                             .modifier(DeskTransferDragSource(asset: asset, store: store))
@@ -381,9 +387,8 @@ public struct DeskHubView: View {
         .onKeyPress(.downArrow) { moveListSelection(by: 1) }
     }
 
-    func deskShowcaseRow(_ asset: WeaveAsset) -> some View {
+    private func deskShowcaseRow(_ asset: WeaveAsset, isFocused: Bool) -> some View {
         let model = makeTileModel(for: asset)
-        let isFocused = inspectedAsset?.id == asset.id
         let isChecked = store.selection.selectedIDs.contains(asset.id)
 
         return HStack(spacing: 8) {
@@ -446,20 +451,22 @@ public struct DeskHubView: View {
         .padding(.horizontal, 12)
         .frame(height: 78)
         .jadeSurface(.card, radius: 16, selected: isFocused)
-        .jadeWindowPortalAnchor(id: "desk.asset.\(asset.id.uuidString)", cornerRadius: 16)
         .jadeHoverTrigger()
         .jadeContextMenu { assetMenuEntries(asset) }
     }
 
     var galleryGridWorkspace: some View {
-        ScrollViewReader { proxy in
+        let inspectedID = inspectedAsset?.id
+        let portalWindowIDs = openAssetWindowIDs?() ?? []
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVGrid(
                     columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3),
                     spacing: 10
                 ) {
                     ForEach(displayedItems) { asset in
-                        deskGridTile(asset)
+                        deskGridTile(asset, isFocused: asset.id == inspectedID)
+                            .background { assetPortalAnchor(asset, inspectedID: inspectedID, portalWindowIDs: portalWindowIDs) }
                             .id(asset.id)
                             .onAppear { displayDiscoveryItem(asset) }
                             .modifier(DeskTransferDragSource(asset: asset, store: store))
@@ -483,9 +490,8 @@ public struct DeskHubView: View {
         .onKeyPress(.downArrow) { moveListSelection(by: 3) }
     }
 
-    func deskGridTile(_ asset: WeaveAsset) -> some View {
+    private func deskGridTile(_ asset: WeaveAsset, isFocused: Bool) -> some View {
         let model = makeTileModel(for: asset)
-        let isFocused = inspectedAsset?.id == asset.id
         let isChecked = store.selection.selectedIDs.contains(asset.id)
 
         return Button {
@@ -522,11 +528,19 @@ public struct DeskHubView: View {
             .jadeSurface(.card, radius: 16, selected: isFocused)
         }
         .buttonStyle(JadePressableStyle(scale: 0.98))
-        .jadeWindowPortalAnchor(id: "desk.asset.\(asset.id.uuidString)", cornerRadius: 16)
         .jadeHoverTrigger()
         .accessibilityAddTraits(isFocused ? .isSelected : [])
         .simultaneousGesture(TapGesture(count: 2).onEnded { openQuickLook(for: asset) })
         .jadeContextMenu { assetMenuEntries(asset) }
+    }
+
+    @ViewBuilder
+    private func assetPortalAnchor(_ asset: WeaveAsset, inspectedID: UUID?, portalWindowIDs: Set<UUID>) -> some View {
+        if onOpenAssetWindow != nil && (asset.id == inspectedID || portalWindowIDs.contains(asset.id)) {
+            Color.clear
+                .jadeWindowPortalAnchor(id: "desk.asset.\(asset.id.uuidString)", cornerRadius: 16)
+                .allowsHitTesting(false)
+        }
     }
 
     @ViewBuilder

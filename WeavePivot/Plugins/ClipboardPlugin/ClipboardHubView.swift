@@ -77,6 +77,7 @@ public struct ClipboardHubView: View {
     let onRunFlowForAssets: (@MainActor (UUID, Set<UUID>) -> Void)?
     let onExcludeSource: (@MainActor (String) -> Bool)?
     let onOpenAssetWindow: (@MainActor (WeaveAsset) -> Void)?
+    let openAssetWindowIDs: (@MainActor () -> Set<UUID>)?
 
     @State var pendingClear: PendingClear?
     @State var errorNotice: ClipboardErrorNotice?
@@ -130,6 +131,7 @@ public struct ClipboardHubView: View {
         onRunFlowForAssets: (@MainActor (UUID, Set<UUID>) -> Void)? = nil,
         onExcludeSource: (@MainActor (String) -> Bool)? = nil,
         onOpenAssetWindow: (@MainActor (WeaveAsset) -> Void)? = nil,
+        openAssetWindowIDs: (@MainActor () -> Set<UUID>)? = nil,
         localize: @escaping (String) -> String
     ) {
         self.store = store
@@ -138,6 +140,7 @@ public struct ClipboardHubView: View {
         self.onRunFlowForAssets = onRunFlowForAssets
         self.onExcludeSource = onExcludeSource
         self.onOpenAssetWindow = onOpenAssetWindow
+        self.openAssetWindowIDs = openAssetWindowIDs
         self.localize = localize
     }
 
@@ -146,7 +149,11 @@ public struct ClipboardHubView: View {
     }
 
     var selectedAsset: WeaveAsset? {
-        displayedItems.first { $0.id == selectedAssetID } ?? displayedItems.first
+        let items = displayedItems
+        if let selectedAssetID, let index = store.displayedIndexByID[selectedAssetID] {
+            return items[index]
+        }
+        return items.first
     }
 
     var multiSelectedAssets: [WeaveAsset] {
@@ -218,7 +225,6 @@ public struct ClipboardHubView: View {
             store.clearSmartSuggestion()
             if let selectedAsset {
                 store.ensureThumbnail(for: selectedAsset)
-                store.ensureImageMetadata(for: selectedAsset)
             }
         }
         .onChange(of: store.mistEnabled) { _, enabled in

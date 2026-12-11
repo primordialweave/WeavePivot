@@ -29,7 +29,14 @@ public final class WeaveWeftHost {
     public private(set) var appearancePreferences: AppearancePreferences = .defaults
     public private(set) var resolvedColorScheme: ColorScheme = .light
     public private(set) var mistEnabled = false
-    public private(set) var reduceMotion = false
+    public private(set) var reduceMotion = false {
+        didSet {
+            if reduceMotion && !oldValue {
+                pendingWheelFrame?.clearImpulse()
+                pendulumPhysics.resetMotion()
+            }
+        }
+    }
     public private(set) var reduceTransparency = false
     public private(set) var hoverZoomEnabled = false
     public private(set) var hoverEnabled = true
@@ -51,7 +58,14 @@ public final class WeaveWeftHost {
     public internal(set) var displayedItems: [WeaveAsset] = []
     public internal(set) var itemsOrderGeneration: UInt64 = 0
     public internal(set) var pinnedCount: Int = 0
-    public internal(set) var scrollOffset: CGFloat = 0
+    public internal(set) var scrollOffset: CGFloat {
+        get { scrollPosition.offset }
+        set {
+            pendingWheelFrame = nil
+            pendulumPhysics.cancelScrollFrame()
+            scrollPosition.set(newValue, spacing: WeaveWeftLayout.spacing(size: weftSize))
+        }
+    }
     public internal(set) var selectedIDs: Set<UUID> = []
     public internal(set) var copiedIDs: Set<UUID> = []
     public internal(set) var copiedFeedbackByID: [UUID: String] = [:]
@@ -76,6 +90,9 @@ public final class WeaveWeftHost {
     @ObservationIgnored var activeScreenFrame: CGRect = .zero
     @ObservationIgnored var panelWidth: CGFloat = 1440
     @ObservationIgnored var cardHitRectsInWindow: [UUID: CGRect] = [:]
+    @ObservationIgnored let scrollPosition = WeftScrollPosition()
+    @ObservationIgnored var pendingWheelFrame: WeftWheelFrame?
+    @ObservationIgnored var arrivingCardIDs: Set<UUID> = []
     @ObservationIgnored var cachedBaseFormsByID: [UUID: WeftArtifactForm] = [:]
     @ObservationIgnored var searchHitRectInWindow: CGRect = .zero
     @ObservationIgnored var hoverLeaveTimer: Timer?
@@ -192,7 +209,7 @@ public final class WeaveWeftHost {
         }
         let created = WeaveWeftPanel(contentView: hostView)
         created.onScroll = { [weak self] event in
-            guard let self, !self.isInlineEditorVisible else { return false }
+            guard let self, self.isRevealed, !self.isInlineEditorVisible else { return false }
             self.handleScrollWheel(event)
             return true
         }
@@ -243,6 +260,8 @@ public final class WeaveWeftHost {
         dropHostView?.cancelDragPreparation()
         isDraggingCard = false
         cancelTimers()
+        pendingWheelFrame = nil
+        arrivingCardIDs.removeAll()
         pendulumPhysics.reset()
         removeMonitors()
         if let appHideObserver {
@@ -391,8 +410,7 @@ public final class WeaveWeftHost {
         guard isRevealed, !reduceMotion else { return }
         gustToken &+= 1
         pendulumPhysics.applyBreeze(
-            cardIDs: displayedItems.map(\.id),
-            reduceMotion: reduceMotion,
+            cardIDs: nearbyCards(),
             window: panel
         )
     }
@@ -493,6 +511,8 @@ public final class WeaveWeftHost {
         dropHostView?.cancelDragPreparation()
         guard !isDraggingCard else { return }
         cancelTimers()
+        pendingWheelFrame = nil
+        arrivingCardIDs.removeAll()
         pendulumPhysics.reset()
         copiedIDs.removeAll()
         copiedFeedbackByID.removeAll()

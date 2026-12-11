@@ -146,6 +146,70 @@ public enum WeaveWeftLayout {
     }
 }
 
+/// The hanging cards are evenly spaced once the cord overflows. A scroll step then
+/// changes only the mounted indices near the viewport and the presentation of those cards.
+struct WeftTrackLayout: Equatable {
+    let count: Int
+    let width: CGFloat
+    let size: WeaveWeftSize
+    let pinnedCount: Int
+    let isFlat: Bool
+    let scrollBounds: ClosedRange<CGFloat>?
+    let anchoredCount: Int
+    let hasOverflow: Bool
+    let cardWidth: CGFloat
+    let spacing: CGFloat
+
+    init(count: Int, width: CGFloat, size: WeaveWeftSize, pinnedCount: Int, isFlat: Bool, isSearchActive: Bool) {
+        self.count = count
+        self.width = width
+        self.size = size
+        self.pinnedCount = pinnedCount
+        self.isFlat = isFlat
+        cardWidth = WeaveWeftLayout.cardWidth(size: size)
+        spacing = WeaveWeftLayout.spacing(size: size)
+        let capacity = WeaveWeftLayout.visibleCapacity(width: width, size: size)
+        hasOverflow = count > capacity
+        anchoredCount = hasOverflow && WeaveWeftLayout.anchorsPinned(pinnedCount: pinnedCount, visibleCapacity: capacity)
+            ? pinnedCount : 0
+        scrollBounds = isSearchActive ? 0...width : WeaveWeftLayout.looseScrollBounds(
+            pinnedCount: pinnedCount, totalCount: count, width: width, size: size, scrollOffset: 0
+        )
+    }
+
+    func movesWithScroll(_ index: Int) -> Bool {
+        hasOverflow && index >= anchoredCount
+    }
+
+    func unscrolledCenterX(at index: Int) -> CGFloat {
+        WeaveWeftLayout.itemX(
+            index: index, count: count, width: width, size: size, scrollOffset: 0, pinnedCount: pinnedCount
+        )
+    }
+
+    /// Keep the same identities mounted across each whole spacing of input, with the old
+    /// overscan margin at both ends for the entire interval.
+    func retainedIndices(in windowStep: Int) -> [Int] {
+        let margin = cardWidth + 140
+        return indices(in: (-margin - spacing)...(width + margin), at: CGFloat(windowStep) * spacing)
+    }
+
+    /// Include partly visible cards and one adjacent card so sway can continue across an edge.
+    func nearbyIndices(at offset: CGFloat) -> [Int] {
+        let start = scrollBounds?.lowerBound ?? 0
+        return indices(in: (start - cardWidth)...(width + cardWidth), at: offset)
+    }
+
+    private func indices(in centerRange: ClosedRange<CGFloat>, at offset: CGFloat) -> [Int] {
+        guard hasOverflow else { return Array(0..<count) }
+        let firstCenter = unscrolledCenterX(at: anchoredCount) + offset
+        let first = max(anchoredCount, anchoredCount + Int(ceil((centerRange.lowerBound - firstCenter) / spacing)))
+        let last = min(count - 1, anchoredCount + Int(floor((centerRange.upperBound - firstCenter) / spacing)))
+        let loose = first <= last ? Array(first...last) : []
+        return Array(0..<anchoredCount) + loose
+    }
+}
+
 /// Reversible Golden Weft actions recorded for `⌘Z` undo (`CLP-15`).
 public enum WeaveWeftUndoAction: Equatable, Sendable {
     case toggledPin(assetID: UUID, previousPinned: Bool)

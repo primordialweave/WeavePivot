@@ -7,11 +7,21 @@ struct DesignSystemSettingsPage: View {
     private enum Section: Int, CaseIterable {
         case fields, tokens, materials, icons
 
+        static let initial: Self = {
+            #if DEBUG
+            let arguments = ProcessInfo.processInfo.arguments
+            if arguments.contains("--motion-bench"), arguments.contains("--motion-bench-gallery-icons") {
+                return .icons
+            }
+            #endif
+            return .fields
+        }()
+
         var key: String { "designSystem.section.\(self)" }
     }
 
     let text: (String) -> String
-    @State private var section = Section.fields
+    @State private var section = Section.initial
 
     var body: some View {
         GeometryReader { geometry in
@@ -37,19 +47,27 @@ struct DesignSystemSettingsPage: View {
                 }
                 JadeDivider(opacity: 0.14)
                     .padding(.horizontal, 18)
-                switch section {
-                case .fields:
-                    GalleryComponentLibrary(text: text, width: width)
-                case .tokens:
-                    catalogPage { DesignSystemTokensView(text: text) }
-                case .materials:
-                    catalogPage { DesignSystemMaterialsView(text: text) }
-                case .icons:
-                    catalogPage { DesignSystemIconsView(text: text) }
+                Group {
+                    switch section {
+                    case .fields:
+                        GalleryComponentLibrary(text: text, width: width)
+                    case .tokens:
+                        catalogPage { DesignSystemTokensView(text: text) }
+                    case .materials:
+                        catalogPage { DesignSystemMaterialsView(text: text) }
+                    case .icons:
+                        catalogPage { DesignSystemIconsView(text: text) }
+                    }
                 }
+                .padding(.bottom, 8)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .jadeSurface(.shell, radius: 21)
+            .background {
+                // The scroll view clips its own viewport. Keep the shell shape off its moving content.
+                Color.clear.jadeSurface(.shell, radius: 21)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .foregroundStyle(JadePalette.ink)
     }

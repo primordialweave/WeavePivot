@@ -431,11 +431,11 @@ extension ApplicationController {
         }
         deskStore.onThumbnailLoaded = { [weak self] assetID in
             self?.weftHost.notifyThumbnailLoaded(assetID)
-            self?.syncIslandShelf()
+            self?.syncIslandShelfThumbnail(for: assetID)
         }
         clipboardStore.onThumbnailLoaded = { [weak self] assetID in
             self?.weftHost.notifyThumbnailLoaded(assetID)
-            self?.syncIslandShelf()
+            self?.syncIslandShelfThumbnail(for: assetID)
         }
         deskStore.onInventoryChanged = { [weak self] in
             Task { @MainActor in

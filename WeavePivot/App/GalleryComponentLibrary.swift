@@ -44,6 +44,8 @@ struct GalleryComponentLibrary: View {
                 .padding(.bottom, 20)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
+            .scrollClipDisabled(false)
+            .clipped()
             .id(showingForm ? "form" : category.rawValue)
             .transition(.identity)
             .animation(nil, value: category)

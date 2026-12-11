@@ -184,6 +184,10 @@ extension WeaveWeftHost {
         cardHitRectsInWindow = rects
     }
 
+    func updateCardHitRect(for id: UUID, _ rect: CGRect?) {
+        cardHitRectsInWindow[id] = rect
+    }
+
     public func updateSearchHitRect(_ rect: CGRect) {
         searchHitRectInWindow = rect
     }
@@ -221,22 +225,21 @@ extension WeaveWeftHost {
             window: panel
         )
 
-        let ordered = displayedItems.map(\.id)
-        if let index = ordered.firstIndex(of: primaryID) {
+        if let index = displayedItems.firstIndex(where: { $0.id == primaryID }) {
             let coupledVelocity = primaryAngularVelocity * Double(WukongWeftPendulumBank.neighborCoupling)
             let coupledVertical = verticalNudge * Double(WukongWeftPendulumBank.neighborCoupling)
             if index > 0 {
                 pendulumPhysics.nudge(
-                    cardID: ordered[index - 1],
+                    cardID: displayedItems[index - 1].id,
                     angularVelocityDelta: coupledVelocity,
                     verticalVelocityDelta: coupledVertical,
                     reduceMotion: reduceMotion,
                     window: panel
                 )
             }
-            if index + 1 < ordered.count {
+            if index + 1 < displayedItems.count {
                 pendulumPhysics.nudge(
-                    cardID: ordered[index + 1],
+                    cardID: displayedItems[index + 1].id,
                     angularVelocityDelta: coupledVelocity,
                     verticalVelocityDelta: coupledVertical,
                     reduceMotion: reduceMotion,
@@ -249,6 +252,21 @@ extension WeaveWeftHost {
 
     // MARK: - Scroll & Keyboard Events
 
+    func trackLayout(width: CGFloat) -> WeftTrackLayout {
+        WeftTrackLayout(
+            count: displayedItems.count,
+            width: width,
+            size: weftSize,
+            pinnedCount: isSearchActive ? 0 : pinnedCount,
+            isFlat: layoutStyle == .flat,
+            isSearchActive: isSearchActive
+        )
+    }
+
+    func nearbyCards() -> [(index: Int, id: UUID)] {
+        trackLayout(width: panelWidth).nearbyIndices(at: scrollOffset).map { ($0, displayedItems[$0].id) }
+    }
+
     var maximumScrollOffset: CGFloat {
         WeaveWeftLayout.maxScrollOffset(
             count: displayedItems.count, width: panelWidth, size: weftSize,
@@ -260,16 +278,30 @@ extension WeaveWeftHost {
         let delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
             ? event.scrollingDeltaX
             : event.scrollingDeltaY
-        let previousOffset = scrollOffset
-        scrollOffset = min(maximumScrollOffset, max(0, scrollOffset + delta))
-        let appliedDelta = scrollOffset - previousOffset
-        if abs(appliedDelta) > 0.25 {
-            pendulumPhysics.applyScrollImpulse(
-                delta: appliedDelta,
-                cardIDs: displayedItems.map(\.id),
-                reduceMotion: reduceMotion,
-                window: panel
-            )
+        guard delta.isFinite, delta != 0 else { return }
+        var frame = pendingWheelFrame ?? WeftWheelFrame(offset: scrollOffset)
+        let nextTarget = min(maximumScrollOffset, max(0, frame.offset + delta))
+        guard nextTarget != frame.offset else { return }
+        let needsFrame = pendingWheelFrame == nil
+        frame.move(to: nextTarget, reduceMotion: reduceMotion)
+        pendingWheelFrame = frame
+        guard needsFrame else { return }
+        if let panel {
+            pendulumPhysics.scheduleScrollFrame(in: panel) { [weak self] in
+                self?.commitWheelScroll()
+            }
+        } else {
+            commitWheelScroll()
+        }
+    }
+
+    private func commitWheelScroll() {
+        guard let frame = pendingWheelFrame else { return }
+        pendingWheelFrame = nil
+        let nextOffset = min(maximumScrollOffset, frame.offset)
+        scrollPosition.set(nextOffset, spacing: WeaveWeftLayout.spacing(size: weftSize))
+        if !reduceMotion && frame.verticalImpulse > 0 {
+            pendulumPhysics.applyScrollImpulse(frame, cardIDs: nearbyCards(), window: panel)
         }
     }
 
@@ -373,15 +405,26 @@ extension WeaveWeftHost {
             isSearchActive: isSearchActive,
             selectedBoardID: mistEnabled ? nil : selectedBoardID
         )
+        if pinnedCount != result.pinnedCount {
+            pinnedCount = result.pinnedCount
+        }
         if displayedItems != result.items {
             let orderChanged = displayedItems.count != result.items.count
                 || zip(displayedItems, result.items).contains { $0.id != $1.id }
+            let previousIDs = orderChanged && isRevealed && !reduceMotion ? Set(displayedItems.map(\.id)) : []
             displayedItems = result.items
             if orderChanged {
                 itemsOrderGeneration &+= 1
+                if isRevealed && !reduceMotion {
+                    let retained = trackLayout(width: panelWidth).retainedIndices(in: scrollPosition.windowStep)
+                    for index in retained where !previousIDs.contains(displayedItems[index].id) {
+                        arrivingCardIDs.insert(displayedItems[index].id)
+                    }
+                }
             }
         }
         let activeIDs = Set(displayedItems.map(\.id))
+        arrivingCardIDs.formIntersection(activeIDs)
         if cachedBaseFormsByID.count > activeIDs.count {
             cachedBaseFormsByID = cachedBaseFormsByID.filter { activeIDs.contains($0.key) }
         }
@@ -399,9 +442,6 @@ extension WeaveWeftHost {
         if let hovered = hoveredAssetID, !activeIDs.contains(hovered) {
             hoveredAssetID = nil
             dismissZoomPreview()
-        }
-        if pinnedCount != result.pinnedCount {
-            pinnedCount = result.pinnedCount
         }
         let clampedOffset = min(scrollOffset, maximumScrollOffset)
         if scrollOffset != clampedOffset {

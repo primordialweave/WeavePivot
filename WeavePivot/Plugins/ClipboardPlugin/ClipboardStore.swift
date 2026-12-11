@@ -861,25 +861,33 @@ public final class ClipboardStore {
     }
 
     public func ensureImageMetadata(for asset: WeaveAsset) {
-        guard !mistEnabled else { return }
+        guard !mistEnabled,
+              asset.kind == .image,
+              imageMetadata[asset.id] == nil,
+              case .managedBlob(let blobID, let ext) = asset.payloadLocation else { return }
+
         let repo = repository(for: asset)
         let key = StoredAssetKey(repository: repo, assetID: asset.id)
-        guard asset.kind == .image,
-              imageMetadata[asset.id] == nil,
-              case .managedBlob(let blobID, let ext) = asset.payloadLocation,
-              metadataLoadsInFlight.insert(key).inserted else {
-            return
-        }
+        guard metadataLoadsInFlight.insert(key).inserted else { return }
+
+        let clearGeneration = clipboardClearGeneration
+        let modeEpoch = storageModeEpoch
         Task { @MainActor [weak self] in
-            let data = try? await repo.readManagedBlob(id: blobID, fileExtension: ext)
+            defer { self?.metadataLoadsInFlight.remove(key) }
+            guard let data = try? await repo.readManagedBlob(id: blobID, fileExtension: ext),
+                  self?.mistEnabled == false else { return }
+            let metadata = await Task.detached(priority: .utility) {
+                AssetContextDetector.imageMetadata(from: data, fileExtension: ext)
+            }.value
             guard let self else { return }
-            self.metadataLoadsInFlight.remove(key)
-            guard !self.mistEnabled, self.repository(for: asset) === repo else { return }
-            if let data, let meta = AssetContextDetector.imageMetadata(from: data, fileExtension: ext) {
-                self.imageMetadata[asset.id] = meta
-                if self.imageMetadata.count > Self.maxCachedImageMetadata {
-                    self.pruneInMemoryCaches()
-                }
+            guard let metadata,
+                  !self.mistEnabled,
+                  self.clipboardClearGeneration == clearGeneration,
+                  self.storageModeEpoch == modeEpoch,
+                  self.repository(for: asset) === repo else { return }
+            self.imageMetadata[asset.id] = metadata
+            if self.imageMetadata.count > Self.maxCachedImageMetadata {
+                self.pruneInMemoryCaches()
             }
         }
     }

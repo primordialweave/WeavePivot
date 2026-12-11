@@ -67,7 +67,9 @@ public struct JadeStoneSurface<Surface: InsettableShape>: View {
     }
 
     public var body: some View {
-        ZStack {
+        let spec = self.spec
+        let flat = self.flat
+        return ZStack {
             // 1. Pillowed 3D jade body with true inner rounded curvature shadows
             if flat {
                 shape.fill(
@@ -114,37 +116,38 @@ public struct JadeStoneSurface<Surface: InsettableShape>: View {
             }
 
             if !flat {
-                // 2. Subsurface caustic glow pool (internal light refraction in translucent jade)
-                // Pure EllipticalGradient — zero GeometryReader and zero offscreen .blur pass.
+                // 2. Subsurface caustic glow pool. Fill the stone directly, without a separate clip.
                 let causticPeak = spec.isLight ? (hovered ? 0.62 : 0.48) : (hovered ? 0.42 : 0.32)
-                EllipticalGradient(
-                    stops: [
-                        .init(color: spec.caustic.opacity(causticPeak), location: 0.0),
-                        .init(color: spec.caustic.opacity(causticPeak * 0.35), location: 0.48),
-                        .init(color: .clear, location: 1.0)
-                    ],
-                    center: UnitPoint(x: 0.5, y: 1.08),
-                    startRadiusFraction: 0.02,
-                    endRadiusFraction: 0.78
+                shape.fill(
+                    EllipticalGradient(
+                        stops: [
+                            .init(color: spec.caustic.opacity(causticPeak), location: 0.0),
+                            .init(color: spec.caustic.opacity(causticPeak * 0.35), location: 0.48),
+                            .init(color: .clear, location: 1.0)
+                        ],
+                        center: UnitPoint(x: 0.5, y: 1.08),
+                        startRadiusFraction: 0.02,
+                        endRadiusFraction: 0.78
+                    )
                 )
                 .blendMode(spec.isLight ? .normal : .plusLighter)
-                .clipShape(shape)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
                 // 3. Soft cabochon specular crown (wet-polished rounded bevel sheen, zero offscreen blur)
                 let crownPeak = pressed ? spec.luster * 0.48 : spec.luster * 0.84
-                EllipticalGradient(
-                    stops: [
-                        .init(color: .white.opacity(crownPeak), location: 0.0),
-                        .init(color: .white.opacity(spec.luster * 0.24), location: 0.52),
-                        .init(color: .clear, location: 1.0)
-                    ],
-                    center: UnitPoint(x: 0.5, y: 0.14),
-                    startRadiusFraction: 0.0,
-                    endRadiusFraction: 0.54
+                shape.fill(
+                    EllipticalGradient(
+                        stops: [
+                            .init(color: .white.opacity(crownPeak), location: 0.0),
+                            .init(color: .white.opacity(spec.luster * 0.24), location: 0.52),
+                            .init(color: .clear, location: 1.0)
+                        ],
+                        center: UnitPoint(x: 0.5, y: 0.14),
+                        startRadiusFraction: 0.0,
+                        endRadiusFraction: 0.54
+                    )
                 )
-                .clipShape(shape)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }

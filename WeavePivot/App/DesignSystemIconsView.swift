@@ -335,7 +335,6 @@ struct DesignSystemIconsView: View {
                             JadeIcon(name: icon, size: 40, style: style, useSemanticMaterial: true)
                         }
                     }
-                    .jadeHoverTrigger()
                     .jadeTooltip(
                         text(key),
                         detail: "\(icon.rawValue) · \(text(icon.motionKind.localizationKey)) · \(icon.artifactMotif)",
@@ -859,6 +858,7 @@ private struct IconSpecimenTile<Graphic: View>: View {
             graphic
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
+                .environment(\.jadeIconHovered, onSelect != nil && isHovered)
                 .accessibilityHidden(true)
             Text(title)
                 .font(JadeTypography.caption)

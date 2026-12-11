@@ -6,13 +6,6 @@ import WeaveServices
 import WeaveDesignSystem
 import WeaveMediaUI
 
-private struct WeftCardHitRectsKey: PreferenceKey {
-    static let defaultValue: [UUID: CGRect] = [:]
-    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
-        value.merge(nextValue()) { $1 }
-    }
-}
-
 private struct WeftSearchHitRectKey: PreferenceKey {
     static let defaultValue: CGRect = .zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
@@ -28,48 +21,26 @@ struct WeaveWeftView: View {
     @Bindable var host: WeaveWeftHost
     @FocusState private var searchFieldFocused: Bool
 
-    private var activePinnedCount: Int {
-        host.isSearchActive ? 0 : host.pinnedCount
-    }
-
     var body: some View {
         let _ = host.localizationGeneration
         let sizePreset = host.weftSize
-        let isFlat = host.layoutStyle == .flat
-        let cardW = WeaveWeftLayout.cardWidth(size: sizePreset)
         let cardAreaH = WeaveWeftLayout.photoMaxHeight(size: sizePreset) + 90
 
         GeometryReader { geo in
             let width = max(1, geo.size.width)
-            let knotX = host.isSearchActive
-                ? nil
-                : WeaveWeftLayout.knotX(
-                    pinnedCount: host.pinnedCount,
-                    totalCount: host.displayedItems.count,
-                    width: width,
-                    size: sizePreset,
-                    scrollOffset: host.scrollOffset
-                )
-            let scrollBounds = host.isSearchActive
-                ? 0...width
-                : WeaveWeftLayout.looseScrollBounds(
-                    pinnedCount: host.pinnedCount,
-                    totalCount: host.displayedItems.count,
-                    width: width,
-                    size: sizePreset,
-                    scrollOffset: host.scrollOffset
-                )
+            let assets = host.displayedItems
+            let layout = host.trackLayout(width: width)
 
             ZStack(alignment: .topLeading) {
                 GoldenWeftCordView(
                     width: width,
                     host: host,
                     reduceMotion: host.reduceMotion,
-                    flat: isFlat,
+                    flat: layout.isFlat,
                     usesRuyiStaffCord: host.companionMode.usesRuyiStaffProps
                 )
 
-                if host.displayedItems.isEmpty {
+                if assets.isEmpty {
                     Text(host.text(host.isSearchActive ? "component.results.none" : "weft.empty.hint"))
                         .font(JadeTypography.captionMedium)
                         .foregroundStyle(ObsidianGoldPalette.primaryText)
@@ -84,82 +55,23 @@ struct WeaveWeftView: View {
                                 )
                         )
                         .shadow(color: .black.opacity(0.42), radius: 10, y: 4)
-                        .position(x: width / 2, y: WeaveWeftLayout.ropeY(x: width / 2, width: width, flat: isFlat) + 38)
+                        .position(x: width / 2, y: WeaveWeftLayout.ropeY(x: width / 2, width: width, flat: layout.isFlat) + 38)
                         .transition(.opacity)
                 }
 
-                if let knotX {
+                if let knotX = WeaveWeftLayout.knotX(
+                    pinnedCount: layout.pinnedCount,
+                    totalCount: layout.count,
+                    width: width,
+                    size: sizePreset,
+                    scrollOffset: 0
+                ) {
                     WeaveKnotView()
-                        .position(x: knotX, y: WeaveWeftLayout.ropeY(x: knotX, width: width, flat: isFlat) + 0.5)
+                        .modifier(WeftKnotTrackModifier(x: knotX, layout: layout, scrollPosition: host.scrollPosition))
                         .transition(.opacity)
                 }
 
-                let cullMargin = cardW + 140
-                ForEach(Array(host.displayedItems.enumerated()), id: \.element.id) { index, asset in
-                    let x = WeaveWeftLayout.itemX(
-                        index: index,
-                        count: host.displayedItems.count,
-                        width: width,
-                        size: sizePreset,
-                        scrollOffset: host.scrollOffset,
-                        pinnedCount: activePinnedCount
-                    )
-                    if x >= -cullMargin && x <= width + cullMargin {
-                        let ropeY = WeaveWeftLayout.ropeY(x: x, width: width, flat: isFlat)
-                        let cardLeft = x - cardW / 2
-                        let cardRight = x + cardW / 2
-                        let bounds = index >= activePinnedCount ? scrollBounds : nil
-                        let outOfBounds = bounds.map {
-                            !WeaveWeftLayout.isCardFullyVisible(centerX: x, in: $0, size: sizePreset)
-                        } == true
-                        let edgeFade = min(1.0, max(0.0, min(x, width - x) / 86.0))
-                        let boundFade: CGFloat = {
-                            guard let bounds else { return 1.0 }
-                            if cardLeft < bounds.lowerBound {
-                                return max(0.0, 1.0 - (bounds.lowerBound - cardLeft) / (cardW * 0.65))
-                            }
-                            if cardRight > bounds.upperBound {
-                                return 0.32
-                            }
-                            return 1.0
-                        }()
-                        let shortcutRank = host.displayedItems.count - index
-                        let effectiveOpacity = Double(edgeFade * boundFade)
-                        let isInteractive = !outOfBounds && effectiveOpacity > 0.08
-                        let plumbRadians = WukongWeftPendulumBank.catenaryPlumbAngleRadians(
-                            x: x,
-                            width: width,
-                            sag: WeaveWeftLayout.sag(width: width),
-                            flat: isFlat
-                        )
-
-                        WeftHangingCardView(
-                            asset: asset,
-                            host: host,
-                            sizePreset: sizePreset,
-                            plumbAngleDegrees: Double(plumbRadians * 180.0 / .pi),
-                            shortcutNumber: (1...9).contains(shortcutRank) && (!host.isSearchActive || isInteractive)
-                                ? shortcutRank : nil,
-                            isInteractive: isInteractive,
-                            interactiveClipXRange: bounds
-                        )
-                        .frame(width: cardW, height: cardAreaH - ropeY, alignment: .top)
-                        .opacity(effectiveOpacity)
-                        .allowsHitTesting(isInteractive)
-                        .accessibilityHidden(host.isSearchActive && !isInteractive)
-                        .zIndex(index < activePinnedCount ? 2 : 1)
-                        .transition(host.reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -36)))
-                        .position(
-                            x: x,
-                            y: ropeY - WeaveWeftLayout.pinAbove + (cardAreaH - ropeY) / 2
-                        )
-                        .onAppear {
-                            if ThumbnailService.supportsThumbnail(for: asset) {
-                                host.requestThumbnail?(asset)
-                            }
-                        }
-                    }
-                }
+                WeftCardTrack(host: host, assets: assets, layout: layout, cardAreaHeight: cardAreaH)
 
                 if host.isSearchActive {
                     searchBar(width: width, yOffset: cardAreaH + 8)
@@ -191,9 +103,6 @@ struct WeaveWeftView: View {
             .modifier(WeftRevealOffsetModifier(host: host, hiddenOffsetY: -(geo.size.height + 16)))
         }
         .coordinateSpace(name: "weft-window")
-        .onPreferenceChange(WeftCardHitRectsKey.self) { rects in
-            host.updateCardHitRects(rects)
-        }
         .onPreferenceChange(WeftSearchHitRectKey.self) { rect in
             host.updateSearchHitRect(rect)
         }
@@ -306,6 +215,129 @@ struct WeaveWeftView: View {
         .jadeSurface(.shell, radius: 21)
         .shadow(color: .black.opacity(0.50), radius: 14, y: 6)
         .position(x: width / 2, y: yOffset)
+    }
+}
+
+private struct WeftCardTrack: View {
+    let host: WeaveWeftHost
+    let assets: [WeaveAsset]
+    let layout: WeftTrackLayout
+    let cardAreaHeight: CGFloat
+
+    var body: some View {
+        let placedAssets = layout.retainedIndices(in: host.scrollPosition.windowStep).map {
+            (index: $0, asset: assets[$0])
+        }
+        ForEach(placedAssets, id: \.asset.id) { index, asset in
+            let rank = layout.count - index
+            WeftHangingCardView(
+                asset: asset,
+                host: host,
+                sizePreset: layout.size,
+                shortcutNumber: (1...9).contains(rank) ? rank : nil
+            )
+            .modifier(WeftPendulumSwayModifier(
+                layout: layout,
+                index: index,
+                cardAreaHeight: cardAreaHeight,
+                hidesClippedCardsFromAccessibility: host.isSearchActive,
+                scrollPosition: host.scrollPosition,
+                channel: host.pendulumPhysics.channel(for: asset.id),
+                reduceMotion: host.reduceMotion
+            ))
+            .zIndex(index < layout.pinnedCount ? 2 : 1)
+            .transition(host.reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -36)))
+            .onAppear {
+                if ThumbnailService.supportsThumbnail(for: asset) {
+                    host.requestThumbnail?(asset)
+                }
+            }
+        }
+    }
+}
+
+private struct WeftCardHitArea: Equatable, Sendable {
+    var isInteractive = true
+    var clipX: ClosedRange<CGFloat>?
+
+    func clip(_ rect: CGRect) -> CGRect? {
+        guard isInteractive, rect.width > 1, rect.height > 1 else { return nil }
+        guard let clipX else { return rect }
+        let minX = max(rect.minX, clipX.lowerBound)
+        let maxX = min(rect.maxX, clipX.upperBound)
+        guard maxX - minX > 2 else { return nil }
+        return CGRect(x: minX, y: rect.minY, width: maxX - minX, height: rect.height)
+    }
+}
+
+private extension EnvironmentValues {
+    @Entry var weftCardHitArea = WeftCardHitArea()
+}
+
+/// Read the scroll and pendulum channels here, so a frame changes only a fixed-size
+/// card's transform and edge visibility. Card bodies receive stable inputs during travel.
+private struct WeftPendulumSwayModifier: ViewModifier {
+    let layout: WeftTrackLayout
+    let index: Int
+    let cardAreaHeight: CGFloat
+    let hidesClippedCardsFromAccessibility: Bool
+    let scrollPosition: WeftScrollPosition
+    let channel: WeftPendulumCardChannel
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        let baseX = layout.unscrolledCenterX(at: index)
+        let travel = layout.movesWithScroll(index) ? scrollPosition.offset : 0
+        let x = baseX + travel
+        let ropeY = WeaveWeftLayout.ropeY(x: x, width: layout.width, flat: layout.isFlat)
+        let clipX = index >= layout.pinnedCount ? layout.scrollBounds : nil
+        let edgeFade = min(1, max(0, min(x, layout.width - x) / 86))
+        let opacity = Double(edgeFade * boundFade(x: x, clipX: clipX))
+        let isFullyVisible = clipX.map {
+            WeaveWeftLayout.isCardFullyVisible(centerX: x, in: $0, size: layout.size)
+        } ?? true
+        let isInteractive = isFullyVisible && opacity > 0.08
+
+        content
+            .environment(\.weftCardHitArea, WeftCardHitArea(isInteractive: isInteractive, clipX: clipX))
+            .offset(y: reduceMotion ? 0 : channel.offsetY)
+            .rotationEffect(.degrees(reduceMotion ? 0 : rotation(x: x)), anchor: .top)
+            .frame(width: layout.cardWidth, height: cardAreaHeight, alignment: .top)
+            .offset(x: travel, y: ropeY - WeaveWeftLayout.pinAbove)
+            .opacity(opacity)
+            .allowsHitTesting(isInteractive)
+            .accessibilityHidden(hidesClippedCardsFromAccessibility && !isInteractive)
+            .position(x: baseX, y: cardAreaHeight / 2)
+    }
+
+    private func rotation(x: CGFloat) -> Double {
+        let plumb = WukongWeftPendulumBank.catenaryPlumbAngleRadians(
+            x: x, width: layout.width, sag: WeaveWeftLayout.sag(width: layout.width), flat: layout.isFlat
+        )
+        return min(14, max(-14, Double(plumb * 180 / .pi) + channel.angleDegrees))
+    }
+
+    private func boundFade(x: CGFloat, clipX: ClosedRange<CGFloat>?) -> CGFloat {
+        guard let clipX else { return 1 }
+        let halfWidth = layout.cardWidth / 2
+        let leftOverflow = clipX.lowerBound - (x - halfWidth)
+        if leftOverflow > 0 {
+            return max(0, 1 - leftOverflow / (layout.cardWidth * 0.65))
+        }
+        return x + halfWidth > clipX.upperBound ? 0.32 : 1
+    }
+}
+
+private struct WeftKnotTrackModifier: ViewModifier {
+    let x: CGFloat
+    let layout: WeftTrackLayout
+    let scrollPosition: WeftScrollPosition
+
+    func body(content: Content) -> some View {
+        let travel = layout.movesWithScroll(0) ? scrollPosition.offset : 0
+        let baseY = WeaveWeftLayout.ropeY(x: x, width: layout.width, flat: layout.isFlat)
+        let y = WeaveWeftLayout.ropeY(x: x + travel, width: layout.width, flat: layout.isFlat)
+        content.offset(x: travel, y: y - baseY).position(x: x, y: baseY + 0.5)
     }
 }
 
@@ -640,15 +672,21 @@ private struct JadeClaspView: View {
 /// complete with damped pendulum swing, breeze, press-and-hold, multi-select, drag-out, and context menu (`CLP-13`..`CLP-17`).
 private struct WeftHangingCardView: View {
     let asset: WeaveAsset
-    @Bindable var host: WeaveWeftHost
+    let host: WeaveWeftHost
     let sizePreset: WeaveWeftSize
-    var plumbAngleDegrees: Double = 0
     let shortcutNumber: Int?
-    let isInteractive: Bool
-    let interactiveClipXRange: ClosedRange<CGFloat>?
 
-    @State private var arrived = false
+    @Environment(\.weftCardHitArea) private var hitArea
+    @State private var arrived: Bool
     @State private var pressing = false
+
+    init(asset: WeaveAsset, host: WeaveWeftHost, sizePreset: WeaveWeftSize, shortcutNumber: Int?) {
+        self.asset = asset
+        self.host = host
+        self.sizePreset = sizePreset
+        self.shortcutNumber = shortcutNumber
+        _arrived = State(initialValue: !host.arrivingCardIDs.contains(asset.id))
+    }
 
     private var hovering: Bool { host.isRevealed && host.hoveredAssetID == asset.id }
     private var isSelected: Bool { host.selectedIDs.contains(asset.id) }
@@ -775,33 +813,11 @@ private struct WeftHangingCardView: View {
                 // Measure card hit rects BEFORE `.scaleEffect(...)` so hover scaling never shifts
                 // the unscaled hit-test baseline on hover enter/exit (exit overhang is handled
                 // deterministically by `expandedHoverExitRect` in `WeaveWeftHost`).
-                .background(
-                    GeometryReader { g in
-                        let rawFrame = g.frame(in: .named("weft-window"))
-                        let publishedRects: [UUID: CGRect] = {
-                            guard isInteractive, rawFrame.width > 1, rawFrame.height > 1 else {
-                                return [:]
-                            }
-                            if let clipX = interactiveClipXRange {
-                                let clampedMinX = max(rawFrame.minX, clipX.lowerBound)
-                                let clampedMaxX = min(rawFrame.maxX, clipX.upperBound)
-                                guard clampedMaxX - clampedMinX > 2 else { return [:] }
-                                let clipped = CGRect(
-                                    x: clampedMinX,
-                                    y: rawFrame.minY,
-                                    width: clampedMaxX - clampedMinX,
-                                    height: rawFrame.height
-                                )
-                                return [asset.id: clipped]
-                            }
-                            return [asset.id: rawFrame]
-                        }()
-                        Color.clear.preference(
-                            key: WeftCardHitRectsKey.self,
-                            value: publishedRects
-                        )
-                    }
-                )
+                .onGeometryChange(for: CGRect?.self) { [hitArea] geometry in
+                    hitArea.clip(geometry.frame(in: .named("weft-window")))
+                } action: { rect in
+                    host.updateCardHitRect(for: asset.id, rect)
+                }
                 .scaleEffect(pressing ? 0.95 : (hovering ? 1.035 : 1.0), anchor: .top)
                 .animation(
                     JadeMotion.resolve(
@@ -820,7 +836,7 @@ private struct WeftHangingCardView: View {
                     value: hovering
                 )
                 .overlay(alignment: .topLeading) {
-                    if hovering && !isHeld && isInteractive {
+                    if hovering && !isHeld && hitArea.isInteractive {
                         Button {
                             host.takeDown(asset)
                         } label: {
@@ -869,7 +885,7 @@ private struct WeftHangingCardView: View {
                             .background(champagne.opacity(0.95), in: Capsule())
                             .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
                             .padding(6)
-                    } else if let shortcutNumber, host.isSearchActive {
+                    } else if let shortcutNumber, host.isSearchActive, hitArea.isInteractive {
                         JadeKeycapBadge("⌘\(shortcutNumber)")
                             .padding(6)
                     }
@@ -935,16 +951,10 @@ private struct WeftHangingCardView: View {
             }
             .jadeContextMenu { host.contextMenuEntries(for: asset) }
         }
-        .modifier(
-            WeftPendulumSwayModifier(
-                channel: host.pendulumPhysics.channel(for: asset.id),
-                plumbAngleDegrees: plumbAngleDegrees,
-                reduceMotion: host.reduceMotion
-            )
-        )
         .offset(y: arrived || host.reduceMotion ? 0 : -40)
         .opacity(arrived || host.reduceMotion ? 1 : 0)
         .onAppear { arrive() }
+        .onDisappear { host.updateCardHitRect(for: asset.id, nil) }
         .onChange(of: isCopied) { _, copied in
             if copied {
                 host.pendulumPhysics.nudge(
@@ -1188,10 +1198,8 @@ private struct WeftHangingCardView: View {
     }
 
     private func arrive() {
-        // When cards mount while the Weft container itself is hidden (`!host.isRevealed`) or
-        // sliding down as a whole, let the container reveal carry them smoothly in ONE motion
-        // instead of stacking a second `-40 pt` drop + pendulum bounce on top of the reveal.
-        guard !host.reduceMotion, host.isRevealed else {
+        let isNewArrival = host.arrivingCardIDs.remove(asset.id) != nil
+        guard !host.reduceMotion, host.isRevealed, isNewArrival else {
             arrived = true
             return
         }

@@ -163,7 +163,8 @@ extension ClipboardHubView {
     var historyList: some View {
         let currentSelectedID = selectedAsset?.id
         let indexByID = store.displayedIndexByID
-        let buckets = store.displayedTimelineBuckets
+        let queueOrdinals = store.pasteQueue.ordinalByAssetID
+        let portalWindowIDs = openAssetWindowIDs?() ?? []
 
         return ScrollViewReader { proxy in
             ScrollView {
@@ -175,18 +176,19 @@ extension ClipboardHubView {
                         ],
                         spacing: 10
                     ) {
-                        ForEach(Array(displayedItems.enumerated()), id: \.element.id) { index, asset in
-                            let highlighted = selectedAssetIDs.contains(asset.id) || asset.id == currentSelectedID
-                            entryRow(for: asset, index: index, isSelected: highlighted)
-                                .id(asset.id)
-                                .onAppear {
-                                    store.ensureThumbnail(for: asset)
-                                    store.ensureImageMetadata(for: asset)
-                                }
+                        ForEach(displayedItems) { asset in
+                            historyEntry(
+                                asset,
+                                index: indexByID[asset.id] ?? 0,
+                                queueOrdinal: queueOrdinals[asset.id],
+                                currentSelectedID: currentSelectedID,
+                                portalWindowIDs: portalWindowIDs
+                            )
                         }
                     }
                     .padding(2)
                 } else {
+                    let buckets = store.displayedTimelineBuckets
                     LazyVStack(alignment: .leading, spacing: 6) {
                         ForEach(buckets) { bucket in
                             JadeSectionHeader(localize(bucket.section.localizationKey), showsRule: true)
@@ -194,14 +196,13 @@ extension ClipboardHubView {
                                 .padding(.horizontal, 4)
 
                             ForEach(bucket.items) { asset in
-                                let idx = indexByID[asset.id] ?? 0
-                                let highlighted = selectedAssetIDs.contains(asset.id) || asset.id == currentSelectedID
-                                entryRow(for: asset, index: idx, isSelected: highlighted)
-                                    .id(asset.id)
-                                    .onAppear {
-                                        store.ensureThumbnail(for: asset)
-                                        store.ensureImageMetadata(for: asset)
-                                    }
+                                historyEntry(
+                                    asset,
+                                    index: indexByID[asset.id] ?? 0,
+                                    queueOrdinal: queueOrdinals[asset.id],
+                                    currentSelectedID: currentSelectedID,
+                                    portalWindowIDs: portalWindowIDs
+                                )
                             }
                         }
                     }
@@ -282,8 +283,32 @@ extension ClipboardHubView {
         isHistoryFocused = true
     }
 
-    func entryRow(for asset: WeaveAsset, index: Int, isSelected: Bool) -> some View {
-        let hint = detectedHint(for: asset)
+    private func historyEntry(
+        _ asset: WeaveAsset,
+        index: Int,
+        queueOrdinal: Int?,
+        currentSelectedID: UUID?,
+        portalWindowIDs: Set<UUID>
+    ) -> some View {
+        let isInspected = asset.id == currentSelectedID
+        return entryRow(
+            for: asset,
+            index: index,
+            queueOrdinal: queueOrdinal,
+            isSelected: isInspected || selectedAssetIDs.contains(asset.id)
+        )
+        .background {
+            if onOpenAssetWindow != nil && (isInspected || portalWindowIDs.contains(asset.id)) {
+                Color.clear
+                    .jadeWindowPortalAnchor(id: "clipboard.asset.\(asset.id.uuidString)", cornerRadius: 16)
+                    .allowsHitTesting(false)
+            }
+        }
+        .id(asset.id)
+        .onAppear { store.ensureThumbnail(for: asset) }
+    }
+
+    private func entryRow(for asset: WeaveAsset, index: Int, queueOrdinal: Int?, isSelected: Bool) -> some View {
         let isRowMasked = store.mistEnabled && hoveredRowID != asset.id
         let titleRaw = isRowMasked ? MistShieldMask.fixedPlaceholder : asset.preferredDisplayTitle
         let titleAttributed = ClipboardSearchHighlighter.attributedText(
@@ -300,14 +325,13 @@ extension ClipboardHubView {
             ? "\(filterTitle(for: asset.kind)) · \(relativeTime)"
             : "\(filterTitle(for: asset.kind)) · \(ClipboardStore.formattedByteCount(asset.byteCount)) · \(relativeTime)"
         let sourceIcon = isRowMasked ? nil : asset.sourceBundleID.flatMap { ClipboardStore.sourceAppIcon(forBundleID: $0) }
-        let queueOrdinal = store.pasteQueue.ordinalByAssetID[asset.id]
 
         return HStack(spacing: 6) {
             Button {
                 handleRowSelection(asset)
             } label: {
                 HStack(spacing: 10) {
-                    entryThumbnail(for: asset, isMasked: isRowMasked)
+                    ClipboardHistoryThumbnail(store: store, asset: asset, isMasked: isRowMasked)
                     VStack(alignment: .leading, spacing: 3.5) {
                         HStack(spacing: 6) {
                             if let queueOrdinal {
@@ -427,7 +451,6 @@ extension ClipboardHubView {
         .padding(.horizontal, 12)
         .frame(height: 76)
         .jadeSurface(.card, radius: 16, selected: isSelected)
-        .jadeWindowPortalAnchor(id: "clipboard.asset.\(asset.id.uuidString)", cornerRadius: 16)
         .jadeHoverTrigger()
         .onHover { hovering in
             // Only track `hoveredRowID` while Mist Shield is active (un-redacting hovered row);
@@ -589,7 +612,7 @@ extension ClipboardHubView {
                     }
                 }
             }
-            if let hint, !store.mistEnabled {
+            if !store.mistEnabled, let hint = detectedHint(for: asset) {
                 JadeMenuEntry.item(localize(hint.localizationKey), icon: contextHintIcon(for: hint)) {
                     performContextAction(hint)
                 }
@@ -631,8 +654,14 @@ extension ClipboardHubView {
         }
     }
 
-    @ViewBuilder
-    func entryThumbnail(for asset: WeaveAsset, isMasked: Bool) -> some View {
+}
+
+private struct ClipboardHistoryThumbnail: View {
+    let store: ClipboardStore
+    let asset: WeaveAsset
+    let isMasked: Bool
+
+    var body: some View {
         let resolvedBundleThumb: (path: String, image: NSImage)? = {
             guard asset.isMultiFileBundle else { return nil }
             for path in asset.allExternalFilePaths.prefix(3) {

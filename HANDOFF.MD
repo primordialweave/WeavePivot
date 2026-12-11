@@ -79,10 +79,19 @@
   3. **macOS 26 跨窗 Portal 严禁直接修改 `NSHostingView.layer`**：`NSHostingController.view`（`NSHostingView`）与 `NSThemeFrame` 会覆写直接加在 `contentView.layer` 上的缩放松弛变换导致类 iPhone 弹出/回收视觉消失。必须用 `JadePortalHostingContainerController`（遵循 `JadePortalStageProviding`）在 `NSHostingController.view` 外包一层纯 `NSView`（`portalAnimStageView`），并协同零快照纯 `CALayer` 全屏飞渡桥面板 `PortalFlightBridgePanel`（单 `cardLayer`、`isReleasedWhenClosed = false`、`orderOut(nil)`、零 `cacheDisplay`、零 `NSHostingView`）在 `sourceRect ↔ targetFrame` 间以真 iPhone 级缩放幅度（`scale 0.24..0.68`、`±280/240 pt`）同步飞渡，兼得清晰类 iPhone 视觉与 ~1–7 ms 零卡顿。
 - **`MotionVelocityTracker` 不可对 `timestamp <= 0` 伪造 120Hz 时钟**：无硬件时间戳的合成测试样本（`timestamp == 0`）或总跨度 `< 4 ms` 的突发样本必须返回 `velocity = 0`，回退到纯位移阈值，防止把普通合成拖拽误投射为极速甩手；真实 `NSEvent` 必须透传 `event.timestamp`。
 - **动效基准与 `xcodebuild build-for-testing` 陷阱**：不要用 `build-for-testing` 产出的 `.app` 跑性能/内存基准（多 TestPlan 含 Coverage/TSan 桩会显著拉高内存和耗时），务必用与线上一致的无桩 `xcodebuild build` + LaunchServices `open -n -W` 运行；无交互 TTY 时 `xctrace` 会报无密码认证失败，需在终端或配合进程内 RunLoop Hitch 探针（`--motion-bench`）取证；清理临时 `DerivedData` 与 `.trace` 避免撑满根分区。
+- **滚动基准必须校验实际位移和窗口生命周期**：`--motion-bench --motion-bench-scroll-only` 用合成滚轮进入金纬的 `NSPanel.sendEvent`，剪贴板和图鉴则直接移动原生 `NSClipView` 并分别记录首滚与返程。直接写金纬 `scrollOffset` 会跳过轮输入的钟摆与合帧。基准必须通过应用 shell 动作打开、关闭每个窗口，否则直接调用窗口控制器后 shell 的 close 动作会因状态未更新而空跑，留着上一窗口影响下一个场景。比较同程、中位数和已知 60 ms 阻塞对照。RunLoop 采样数值只描述主线程忙碌时间，显示器呈现帧时和实体触控板要另验。短进程用 `sample` 取活跃栈时，启动前加载符号的 `-mayDie` 在本机可耗尽整个场景，产出空调用图。
 
 ---
 
 ## 二、最新工程基线与近期交接记录
+
+### 2026-12-10 · 金纬、剪贴板与设计系统滚动优化
+
+- 覆盖 `CLP-13/14/15`、`CLIP-01`、`DESK-01`、`A11Y-01` 与 `TC-PERF-01`，并对照 `MT-16/17`。金纬按显示帧提交位移，按滚动事件提取钟摆冲量，只更新视口附近的卡片。固定布局尺寸，使用叶子变换处理弧轨、垂角和边缘淡出。左右反向输入的竖向回弹和置顶命中有回归覆盖。
+- 剪贴板和织台的 Portal 行锚点只跟随选中项和活跃素材窗。素材窗仍在且源卡可见时，切到其他素材也保留精确收回位置。图片元信息由检查器按需获取，缩略图回填局限在叶子和实际消费它的面板。静态外壳试验在剪贴板首滚出现回退，撤回该切片后才做交付对照。
+- 设计系统把静态玉壳放在滚动内容背后，底部保留 8 pt 纹样空间，图标每次绘制共用材质解析。Mac16,8 / macOS 27.2.1 / Xcode 27.2 的同程窗口对照中，剪贴板首滚主线程累计超 8.33 ms 预算时间 49.27 → 32.61 ms，图标首滚 209.24 → 162.62 ms。金纬 P99 11.50 → 11.10 ms、峰值中位数 22.76 → 18.77 ms。基础组件首滚仍有回退，实体触控板与实际呈现帧未验收。 [完整对照](docs/testing/reports/2026-12-10/scroll-performance/REPORT.md)
+- 42 条工程门禁零违规，`swift build` 成功，SwiftPM 86/86，专项 XCTest 7/7，完整原生和隔离媒体 XCTest 714/714，冒烟 75/75。第三个空闲 CPU 样本 0.0116%。 [本轮 Xcode 验证](.build/scroll-performance.pc2I8V/native-final/test-summary.json)
+- 签名后的 arm64 Release 可从 `.build/WeavePivot.app` 试用，退出仍在运行的旧进程再重开。用 `git apply -R .build/scroll-performance.pc2I8V/scroll-optimization.patch` 可撤回本轮文件改动，再按现有命令重建本机包。 [本轮变更清单](.build/scroll-performance.pc2I8V/changed-files.txt)
 
 ### 2026-12-10 · 织台收发、检索、工作集与织流产物
 

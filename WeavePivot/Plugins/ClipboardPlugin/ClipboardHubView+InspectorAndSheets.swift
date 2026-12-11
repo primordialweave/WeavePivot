@@ -57,8 +57,9 @@ extension ClipboardHubView {
                 inspectorPreview(for: asset, height: 152, isMasked: isMasked)
                     .jadeWindowPortalAnchor(id: "clipboard.inspector.\(asset.id.uuidString)", cornerRadius: 14)
                     .onHover { isInspectorPeeking = $0 }
-                    .task(id: "\(asset.id.uuidString)|\(isMasked)") {
-                        guard !isMasked else { return }
+                    .task(id: "\(asset.id.uuidString)|\(asset.contentFingerprint)|\(store.mistEnabled)") {
+                        guard !store.mistEnabled else { return }
+                        store.ensureImageMetadata(for: asset)
                         if asset.isMultiFileBundle {
                             store.ensureBundleThumbnails(for: asset, limit: 12)
                         } else {

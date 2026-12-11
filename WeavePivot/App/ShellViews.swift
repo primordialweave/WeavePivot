@@ -594,6 +594,9 @@ private struct ShellWarmTabSlot: View, Equatable {
                     ? { @MainActor in controller.captureRegion(nil) }
                     : nil,
                 onOpenAssetWindow: { controller.openDeskAssetWindow($0) },
+                openAssetWindowIDs: {
+                    controller.assetWindows.portalAssetIDs(in: .deskResident, repository: controller.deskStore.repository)
+                },
                 pluginContextActions: { @MainActor asset in
                     controller.deskContextActions(for: asset)
                 },
@@ -655,7 +658,13 @@ private struct ShellWarmTabSlot: View, Equatable {
                     ? { @MainActor workflowID, ids in controller.runFlowDirectly(workflowID: workflowID, assetIDs: ids, scope: .clipboardHistory) }
                     : nil,
                 onExcludeSource: { bundleID in controller.excludeClipboardSource(bundleID) },
-                onOpenAssetWindow: { controller.openClipboardAssetWindow($0) }
+                onOpenAssetWindow: { controller.openClipboardAssetWindow($0) },
+                openAssetWindowIDs: {
+                    controller.assetWindows.portalAssetIDs(
+                        in: .clipboardHistory,
+                        repository: controller.clipboardStore.repository
+                    )
+                }
             ) { key in
                 controller.text(key)
             }

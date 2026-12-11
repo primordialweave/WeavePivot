@@ -1,29 +1,65 @@
 import AppKit
 import Observation
 import QuartzCore
-import SwiftUI
 import WeaveKernelCore
+
+struct WeftWheelFrame {
+    private(set) var offset: CGFloat
+    private(set) var angularImpulse = 0.0
+    private(set) var verticalImpulse = 0.0
+
+    init(offset: CGFloat) {
+        self.offset = offset
+    }
+
+    mutating func move(to target: CGFloat, reduceMotion: Bool) {
+        let delta = Double(target - offset)
+        offset = target
+        guard !reduceMotion, abs(delta) > 0.25 else { return }
+
+        // Apply each event's clamp before accumulating. Direction changes cancel horizontal sway
+        // while the vertical feedback of each event still carries through to the frame.
+        angularImpulse += max(-72, min(72, -delta * 2.15))
+        verticalImpulse += min(14, abs(delta) * 0.28)
+    }
+
+    mutating func clearImpulse() {
+        angularImpulse = 0
+        verticalImpulse = 0
+    }
+}
+
+@MainActor
+@Observable
+final class WeftScrollPosition {
+    private(set) var offset: CGFloat = 0
+    private(set) var windowStep = 0
+
+    func set(_ newOffset: CGFloat, spacing: CGFloat) {
+        guard let step = Int(exactly: (newOffset / spacing).rounded(.down)), step >= 0 else { return }
+        if windowStep != step { windowStep = step }
+        if offset != newOffset { offset = newOffset }
+    }
+}
 
 /// Per-card observable sway channel so ticking one hanging card's pendulum angle
 /// never triggers SwiftUI body invalidation on neighboring cards or inner card contents.
 @MainActor
 @Observable
 final class WeftPendulumCardChannel {
-    var angleDegrees: Double = 0
-    var offsetY: Double = 0
+    private var state: WeftPendulumState = .rest
 
-    func apply(_ state: WeftPendulumState) {
-        if angleDegrees != state.angleDegrees {
-            angleDegrees = state.angleDegrees
-        }
-        if offsetY != state.offsetY {
-            offsetY = state.offsetY
+    var angleDegrees: Double { state.angleDegrees }
+    var offsetY: Double { state.offsetY }
+
+    func apply(_ newState: WeftPendulumState) {
+        if angleDegrees != newState.angleDegrees || offsetY != newState.offsetY {
+            state = newState
         }
     }
 
     func reset() {
-        if angleDegrees != 0 { angleDegrees = 0 }
-        if offsetY != 0 { offsetY = 0 }
+        apply(.rest)
     }
 }
 
@@ -40,6 +76,7 @@ final class WeftPendulumPhysics {
     private let solver: WeftPendulumSolver
     private var states: [UUID: WeftPendulumState] = [:]
     private var channels: [UUID: WeftPendulumCardChannel] = [:]
+    private var pendingScrollFrame: (@MainActor () -> Void)?
     private var displayLink: CADisplayLink?
     private var lastTickTimestamp: CFTimeInterval = 0
     private var proxy: DisplayLinkProxy?
@@ -70,38 +107,48 @@ final class WeftPendulumPhysics {
     /// Prunes channels for cards that are no longer displayed on the Weft.
     func retainOnly(_ activeIDs: Set<UUID>) {
         if activeIDs.isEmpty {
-            reset()
+            resetMotion()
+            channels.removeAll()
             return
         }
         states = states.filter { activeIDs.contains($0.key) }
         channels = channels.filter { activeIDs.contains($0.key) }
-        if states.isEmpty {
-            sleep()
-        }
+        sleepIfIdle()
+    }
+
+    /// Precise wheel events and their native momentum can arrive faster than a frame.
+    /// Drain the latest target on the same display link that already advances the pendulums.
+    func scheduleScrollFrame(in window: NSWindow, update: @escaping @MainActor () -> Void) {
+        pendingScrollFrame = update
+        wakeIfNeeded(window: window)
+        if displayLink == nil { commitScrollFrame() }
+    }
+
+    func cancelScrollFrame() {
+        pendingScrollFrame = nil
+        sleepIfIdle()
     }
 
     /// Feeds horizontal scroll delta into hanging cards as inertial pendulum sway.
     /// Cards sway opposite to scroll travel, with subtle index-based mass variation so the weft ripples organically.
     func applyScrollImpulse(
-        delta: CGFloat,
-        cardIDs: [UUID],
-        reduceMotion: Bool,
+        _ frame: WeftWheelFrame,
+        cardIDs: [(index: Int, id: UUID)],
         window: NSWindow?
     ) {
-        guard !reduceMotion, !cardIDs.isEmpty, abs(delta) > 0.25 else {
-            if reduceMotion { reset() }
-            return
+        guard !cardIDs.isEmpty, frame.verticalImpulse > 0 else { return }
+        let nearbyIDs = Set(cardIDs.map(\.id))
+        for id in Array(states.keys) where !nearbyIDs.contains(id) {
+            states.removeValue(forKey: id)
+            channels[id]?.reset()
         }
-        // Negative sign: scrolling right shifts the cord right, so card bottoms lag left.
-        let baseAngularImpulse = max(-72.0, min(72.0, Double(-delta) * 2.15))
-        let baseVerticalImpulse = min(14.0, abs(Double(delta)) * 0.28)
-        for (index, id) in cardIDs.enumerated() {
+        for (index, id) in cardIDs {
             let phaseScale = 0.88 + Double(index % 4) * 0.08
             var state = states[id] ?? .rest
             solver.applyImpulse(
                 to: &state,
-                angularVelocityDelta: baseAngularImpulse * phaseScale,
-                verticalVelocityDelta: baseVerticalImpulse * (index.isMultiple(of: 2) ? 1.0 : 0.75)
+                angularVelocityDelta: frame.angularImpulse * phaseScale,
+                verticalVelocityDelta: frame.verticalImpulse * (index.isMultiple(of: 2) ? 1.0 : 0.75)
             )
             states[id] = state
         }
@@ -117,7 +164,7 @@ final class WeftPendulumPhysics {
         window: NSWindow?
     ) {
         guard !reduceMotion else {
-            reset()
+            resetMotion()
             return
         }
         var state = states[cardID] ?? .rest
@@ -130,13 +177,10 @@ final class WeftPendulumPhysics {
         wakeIfNeeded(window: window)
     }
 
-    /// Applies a gentle cascading breeze across all displayed cards.
-    func applyBreeze(cardIDs: [UUID], reduceMotion: Bool, window: NSWindow?) {
-        guard !reduceMotion, !cardIDs.isEmpty else {
-            if reduceMotion { reset() }
-            return
-        }
-        for (index, id) in cardIDs.enumerated() {
+    /// Applies a gentle cascading breeze across the cards near the viewport.
+    func applyBreeze(cardIDs: [(index: Int, id: UUID)], window: NSWindow?) {
+        guard !cardIDs.isEmpty else { return }
+        for (index, id) in cardIDs {
             let sway = 22.0 + Double((index * 7) % 15)
             let direction: Double = index.isMultiple(of: 2) ? 1.0 : 0.85
             var state = states[id] ?? .rest
@@ -152,8 +196,9 @@ final class WeftPendulumPhysics {
 
     /// Advances all active pendulums by an explicit timestep (used both by the display link and unit tests).
     func step(dt: TimeInterval) {
+        commitScrollFrame()
         guard !states.isEmpty else {
-            sleep()
+            sleepIfIdle()
             return
         }
         var settledIDs: [UUID] = []
@@ -171,18 +216,21 @@ final class WeftPendulumPhysics {
         for id in settledIDs {
             states.removeValue(forKey: id)
         }
-        if states.isEmpty {
-            sleep()
-        }
+        sleepIfIdle()
     }
 
     /// Stops the display link immediately and resets all cards cleanly to rest.
     func reset() {
-        sleep()
+        pendingScrollFrame = nil
+        resetMotion()
+    }
+
+    func resetMotion() {
         states.removeAll()
         for channel in channels.values {
             channel.reset()
         }
+        sleepIfIdle()
     }
 
     /// Invalidates the `CADisplayLink` so idle CPU drops to `0%`.
@@ -194,7 +242,7 @@ final class WeftPendulumPhysics {
     }
 
     private func wakeIfNeeded(window: NSWindow?) {
-        guard displayLink == nil, !states.isEmpty else { return }
+        guard displayLink == nil, pendingScrollFrame != nil || !states.isEmpty else { return }
         let target = DisplayLinkProxy { [weak self] link in
             self?.handleDisplayLinkTick(link)
         }
@@ -223,6 +271,16 @@ final class WeftPendulumPhysics {
         lastTickTimestamp = now
         step(dt: dt)
     }
+
+    private func commitScrollFrame() {
+        let update = pendingScrollFrame
+        pendingScrollFrame = nil
+        update?()
+    }
+
+    private func sleepIfIdle() {
+        if pendingScrollFrame == nil && states.isEmpty { sleep() }
+    }
 }
 
 @MainActor
@@ -235,22 +293,5 @@ private final class DisplayLinkProxy: NSObject {
 
     @objc func tick(_ link: CADisplayLink) {
         onTick(link)
-    }
-}
-
-/// Isolated GPU transform modifier so 120Hz pendulum updates mutate ONLY the leaf
-/// `.offset` + `.rotationEffect` attributes without ever re-evaluating the card's interior `body`.
-struct WeftPendulumSwayModifier: ViewModifier {
-    let channel: WeftPendulumCardChannel
-    var plumbAngleDegrees: Double = 0
-    let reduceMotion: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .offset(y: reduceMotion ? 0 : channel.offsetY)
-            .rotationEffect(
-                .degrees(reduceMotion ? 0 : min(14.0, max(-14.0, plumbAngleDegrees + channel.angleDegrees))),
-                anchor: .top
-            )
     }
 }

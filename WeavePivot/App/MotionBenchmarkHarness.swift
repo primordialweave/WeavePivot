@@ -143,6 +143,10 @@ enum MotionBenchmarkHarness {
         // Let launch settle before benchmarking.
         try? await Task.sleep(for: .milliseconds(700))
 
+        if CommandLine.arguments.contains("--motion-bench-scroll-only") {
+            return await runScrollBench(controller, probe: probe, outputPath: outputPath)
+        }
+
         // 0. Calibration Control: 3 x 60ms deliberate main-thread stalls.
         await measure(probe: probe, name: "00-calibration-60ms") {
             for _ in 0..<3 {
@@ -488,11 +492,188 @@ enum MotionBenchmarkHarness {
             "settingsTabSwitchCallMs": settingsTabSwitchCallMs,
             "idleAfterBench": idleSamples,
         ]
-        if let outputPath,
-           let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: URL(fileURLWithPath: outputPath), options: .atomic)
-        }
+        _ = writeReport(payload, to: outputPath)
         return true
+    }
+
+    /// Runs in visible AppKit windows with the automated controller's named pasteboard and memory stores.
+    /// Values from the run-loop probe measure CPU-side stalls, independently of display presentation.
+    private static func runScrollBench(
+        _ controller: ApplicationController,
+        probe: MainRunLoopTurnProbe,
+        outputPath: String?
+    ) async -> Bool {
+        await measure(probe: probe, name: "00-calibration-60ms") {
+            usleep(60_000)
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        var travelByScenario: [String: Double] = [:]
+        let weft = controller.weftHost
+        weft.install(liveMonitoring: true)
+        weft.updateAssets(makeSyntheticWeftAssets(count: 26))
+        weft.reveal(ignoreFullScreenCheck: true)
+        try? await Task.sleep(for: .milliseconds(650))
+        if let panel = weft.panel, panel.isVisible, weft.maximumScrollOffset > 100 {
+            let start = weft.scrollOffset
+            let sign: Int32 = start < weft.maximumScrollOffset / 2 ? 1 : -1
+            var scrolled = start
+            await measure(probe: probe, name: "10-weft-wheel") {
+                await driveScroll { _ in
+                    guard let event = CGEvent(
+                        scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                        wheel1: 0, wheel2: sign * 8, wheel3: 0
+                    ).flatMap(NSEvent.init(cgEvent:)) else { return }
+                    panel.sendEvent(event)
+                }
+                try? await Task.sleep(for: .milliseconds(35))
+                scrolled = weft.scrollOffset
+            }
+            travelByScenario["10-weft-wheel"] = Double(abs(scrolled - start))
+        }
+        weft.shutDown()
+
+        let galleryIcons = CommandLine.arguments.contains("--motion-bench-gallery-icons")
+        if !galleryIcons, await seedScrollHistory(controller) {
+            controller.appearanceState.selectedHubTab = .clipboard
+            controller.apply(.openHub)
+            if let window = controller.windows.hub {
+                let travel = await measureVerticalScroll(
+                    in: window, named: "11-clipboard-mixed", distance: 1_750, probe: probe
+                )
+                travelByScenario.merge(travel, uniquingKeysWith: max)
+            }
+            controller.apply(.closeHub)
+        }
+
+        controller.apply(.openSettings)
+        controller.appearanceState.requestedSettingsDestination = .designSystem
+        if let window = controller.windows.settings {
+            let scenario = galleryIcons ? "13-design-system-icons" : "12-design-system-components"
+            let travel = await measureVerticalScroll(
+                in: window, named: scenario, distance: galleryIcons ? 1_550 : 560, probe: probe
+            )
+            travelByScenario.merge(travel, uniquingKeysWith: max)
+        }
+        controller.apply(.closeSettings)
+
+        let expected = galleryIcons
+            ? ["10-weft-wheel", "13-design-system-icons-cold", "13-design-system-icons-return"]
+            : ["10-weft-wheel", "11-clipboard-mixed-cold", "11-clipboard-mixed-return",
+               "12-design-system-components-cold", "12-design-system-components-return"]
+        let records = probe.summaryRecords()
+        let calibration = records.first { $0["scenario"] as? String == "00-calibration-60ms" }
+        let passed = expected.allSatisfy { travelByScenario[$0, default: 0] >= 100 }
+            && (calibration?["maxMs"] as? Double ?? 0) >= 50
+        return writeReport([
+            "passed": passed,
+            "expected": expected,
+            "reduceMotion": weft.reduceMotion,
+            "travelPoints": travelByScenario,
+            "scenarios": records,
+        ], to: outputPath) && passed
+    }
+
+    private static func driveScroll(update: (CGFloat) -> Void) async {
+        let steps = 100
+        let clock = ContinuousClock()
+        let interval = Duration.microseconds(8_333)
+        var next = clock.now
+        for step in 1...steps {
+            guard !Task.isCancelled else { return }
+            update(CGFloat(step) / CGFloat(steps))
+            next = max(next.advanced(by: interval), clock.now.advanced(by: .milliseconds(1)))
+            try? await clock.sleep(until: next, tolerance: .zero)
+        }
+    }
+
+    private static func measureVerticalScroll(
+        in window: NSWindow, named name: String, distance: CGFloat, probe: MainRunLoopTurnProbe
+    ) async -> [String: Double] {
+        try? await Task.sleep(for: .milliseconds(750))
+        guard window.isVisible, let root = window.contentView,
+              let scroll = scrollViews(in: root).max(by: {
+                  $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height
+              }) else { return [:] }
+        let clip = scroll.contentView
+        let start = clip.bounds.origin
+        let distance = min(distance, clip.documentRect.height - clip.bounds.height)
+        guard distance >= 120 else { return [:] }
+        let end = start.y + (clip.isFlipped ? distance : -distance)
+        var travels: [String: Double] = [:]
+        for (suffix, target) in [("cold", end), ("return", start.y)] {
+            let from = clip.bounds.minY
+            let scenario = "\(name)-\(suffix)"
+            await measure(probe: probe, name: scenario) {
+                await driveScroll { progress in
+                    let origin = CGPoint(x: start.x, y: from + (target - from) * progress)
+                    // Move the scrolling surface in-process. This exercises native clipping, lazy mounts
+                    // and rendering without posting synthetic pointer events to the desktop.
+                    clip.scroll(to: origin)
+                    scroll.reflectScrolledClipView(clip)
+                }
+            }
+            travels[scenario] = Double(abs(clip.bounds.minY - from))
+        }
+        return travels
+    }
+
+    private static func scrollViews(in view: NSView) -> [NSScrollView] {
+        if view.isHidden || (view.layer?.opacity ?? 1) < 0.01 { return [] }
+        if let scroll = view as? NSScrollView { return [scroll] }
+        return view.subviews.flatMap { scrollViews(in: $0) }
+    }
+
+    private static func seedScrollHistory(_ controller: ApplicationController) async -> Bool {
+        let store = controller.clipboardStore
+        let repository = store.repository
+        guard let context = CGContext(
+            data: nil, width: 1_200, height: 900, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return false }
+        context.setFillColor(red: 0.2, green: 0.5, blue: 0.4, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 1_200, height: 900))
+        guard let image = context.makeImage(),
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+            return false
+        }
+        let now = Date()
+        do {
+            for index in 0..<95 {
+                let id = UUID()
+                let timestamp = now.addingTimeInterval(-Double(index))
+                let text = "{\"fixture\":\"Clipboard scroll sample\",\"index\":\(index),\"values\":[0,1,2,3]}"
+                let isImage = index.isMultiple(of: 3)
+                let location: PayloadStorageLocation
+                if isImage {
+                    _ = try await repository.storeManagedBlob(id: id, data: png, fileExtension: "png")
+                    location = .managedBlob(blobID: id, fileExtension: "png")
+                } else {
+                    location = .inlineText(text)
+                }
+                _ = try await repository.upsert(WeaveAsset(
+                    id: id, kind: isImage ? .image : .text,
+                    scopes: [.clipboardHistory], payloadLocation: location, plainText: isImage ? nil : text,
+                    contentFingerprint: "motion-scroll-\(index)", byteCount: Int64(isImage ? png.count : text.utf8.count),
+                    createdAt: timestamp, updatedAt: timestamp
+                ))
+            }
+        } catch {
+            return false
+        }
+        await store.reload()
+        return store.items.count >= 30
+    }
+
+    private static func writeReport(_ payload: [String: Any], to path: String?) -> Bool {
+        guard let path else { return true }
+        do {
+            let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 
     private static func measure(
