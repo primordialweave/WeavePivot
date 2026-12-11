@@ -31,12 +31,12 @@ struct IslandWingStatusView: View {
             result.append(Indicator(id: "tasks", icon: .activityPulse, title: host.text("island.status.tasksRunning"),
                                     value: String(tasks), sparks: usesClones ? min(tasks, WukongStateProjector.maxVisibleHairClones) : 1))
         }
-        if host.pasteQueueActive && host.pasteQueueCount > 0 {
+        if host.hasPendingPasteQueueItems {
             result.append(Indicator(id: "queue", icon: .queue, title: host.text("clipboard.queue.title"), value: String(host.pasteQueueCount)))
         }
         // Widget labels and plugin claims may contain user content.
         guard !host.mistEnabled else { return result }
-        if tasks == 0, !host.pasteQueueActive, let wing = host.activeWidgetLiveWing {
+        if tasks == 0, !host.hasPendingPasteQueueItems, let wing = host.activeWidgetLiveWing {
             let icon = JadeIconName.resolve(wing.iconName, fallback: .plugins)
             let detail = wing.leftLabel.flatMap { $0.isEmpty ? nil : $0 }
             let value = wing.rightLabel.flatMap { $0.isEmpty ? nil : $0 }

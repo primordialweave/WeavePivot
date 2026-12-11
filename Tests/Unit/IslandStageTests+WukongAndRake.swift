@@ -87,23 +87,27 @@ extension IslandStageTests {
             scopes: [.clipboardHistory],
             payloadLocation: .inlineText("Alpha"),
             plainText: "Alpha",
-            contentFingerprint: "wukong-weft-alpha"
+            contentFingerprint: "wukong-weft-alpha",
+            updatedAt: Date(timeIntervalSinceReferenceDate: 1)
         )
         let a1 = WeaveAsset(
             kind: .text,
             scopes: [.clipboardHistory],
             payloadLocation: .inlineText("Beta"),
             plainText: "Beta",
-            contentFingerprint: "wukong-weft-beta"
+            contentFingerprint: "wukong-weft-beta",
+            updatedAt: Date(timeIntervalSinceReferenceDate: 2)
         )
         let a2 = WeaveAsset(
             kind: .text,
             scopes: [.clipboardHistory],
             payloadLocation: .inlineText("Gamma"),
             plainText: "Gamma",
-            contentFingerprint: "wukong-weft-gamma"
+            contentFingerprint: "wukong-weft-gamma",
+            updatedAt: Date(timeIntervalSinceReferenceDate: 3)
         )
         weft.updateAssets([a0, a1, a2])
+        XCTAssertEqual(weft.displayedItems.map(\.id), [a0.id, a1.id, a2.id])
 
         var settings = UserSettings.defaults
         var island = IslandPreferences.defaults

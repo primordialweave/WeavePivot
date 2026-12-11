@@ -606,7 +606,6 @@ extension IslandStageHost {
 
     func setMistEnabled(_ enabled: Bool) {
         guard mistEnabled != enabled else { return }
-        let previousLive = hasLiveDormantWings
         mistEnabled = enabled
         if enabled { searchResetToken &+= 1 }
         if enabled && !queryText.isEmpty {
@@ -621,7 +620,7 @@ extension IslandStageHost {
             liveWingRefreshTask = nil
             activeWidgetLiveWing = nil
         }
-        if previousLive != hasLiveDormantWings && context.state == .dormant {
+        if context.state == .dormant {
             recomputeLayout(for: activeScreen(), animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion))
         } else {
             syncSatelliteHitRect()

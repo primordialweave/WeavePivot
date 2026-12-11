@@ -3,8 +3,98 @@ import SwiftUI
 import XCTest
 @testable import WeaveKernelCore
 @testable import WeavePluginKit
+import WeaveServices
 
 extension IslandStageTests {
+    @MainActor
+    func testDormantMistAndEmptyQueueLeaveTheRestingGeometryIntact() {
+        let board = NSPasteboard.withUniqueName()
+        let host = IslandStageHost(localize: { $0 }, onOpenHub: {}, onOpenSettings: {}, dragPasteboard: board)
+        defer { host.shutDown(); board.releaseGlobally() }
+        host.recomputeLayout(for: host.activeScreen())
+        let resting = host.layout
+
+        host.updatePasteQueue(active: true, count: 0, mode: .fifo)
+        host.setMistEnabled(true)
+        XCTAssertFalse(host.hasLiveDormantWings)
+        XCTAssertEqual(host.layout, resting)
+        host.debugDispatchForProof(.pointerEntered)
+        XCTAssertGreaterThan(host.layout.islandRect.width, resting.islandRect.width)
+        XCTAssertEqual(IslandWingStatusView.indicators(for: host).map(\.id), ["mist"])
+        host.debugDispatchForProof(.pointerLeft)
+        XCTAssertEqual(host.layout, resting)
+
+        host.updatePasteQueue(active: true, count: 2, mode: .fifo)
+        XCTAssertTrue(host.hasLiveDormantWings)
+        XCTAssertGreaterThan(host.layout.islandRect.width, resting.islandRect.width)
+        XCTAssertEqual(IslandWingStatusView.indicators(for: host).map(\.id), ["mist", "queue"])
+        host.setMistEnabled(false)
+        XCTAssertTrue(host.hasLiveDormantWings)
+        host.updatePasteQueue(active: true, count: 0, mode: .fifo)
+        XCTAssertFalse(host.hasLiveDormantWings)
+        XCTAssertEqual(host.layout, resting)
+
+        host.setActiveTaskCount(1)
+        host.setMistEnabled(true)
+        XCTAssertGreaterThan(host.layout.islandRect.width, resting.islandRect.width)
+        host.setActiveTaskCount(0)
+        XCTAssertEqual(host.layout, resting)
+        host.setMistEnabled(false)
+        XCTAssertEqual(host.layout, resting)
+    }
+
+    @MainActor
+    func testLastDormantTaskEventReturnsTheWingsToRest() {
+        let board = NSPasteboard.withUniqueName()
+        let host = IslandStageHost(localize: { $0 }, onOpenHub: {}, onOpenSettings: {}, dragPasteboard: board)
+        defer { host.shutDown(); board.releaseGlobally() }
+        host.recomputeLayout(for: host.activeScreen())
+        let resting = host.layout
+        host.setMistEnabled(true)
+        host.debugDispatchForProof(.taskStarted)
+        let busy = host.layout
+        XCTAssertGreaterThan(busy.islandRect.width, resting.islandRect.width)
+        host.debugDispatchForProof(.taskStarted)
+        host.debugDispatchForProof(.taskCompleted(summary: "fixture"))
+        XCTAssertEqual(host.layout, busy)
+        host.debugDispatchForProof(.taskFailed(message: "fixture"))
+        XCTAssertEqual(host.context.state, .dormant)
+        XCTAssertEqual(host.layout, resting)
+    }
+
+    @MainActor
+    func testClosingWeftUnderThePointerRestoresHoverThenRetractsOnExit() {
+        let board = NSPasteboard.withUniqueName()
+        let host = IslandStageHost(localize: { $0 }, onOpenHub: {}, onOpenSettings: {}, dragPasteboard: board)
+        defer { host.shutDown(); board.releaseGlobally() }
+        host.recomputeLayout(for: host.activeScreen())
+        let resting = host.layout
+        func movePointer(to point: CGPoint) {
+            host.handlePointerSnapshot(PointerSnapshot(time: ProcessInfo.processInfo.systemUptime, location: point,
+                                                       primaryButtonDown: false, dragPasteboardChangeCount: board.changeCount))
+        }
+        let inside = CGPoint(x: resting.islandScreenRect.midX, y: resting.islandScreenRect.midY)
+        let outside = CGPoint(x: inside.x, y: resting.islandScreenRect.minY - 150)
+
+        movePointer(to: inside)
+        let hovering = host.layout
+        XCTAssertGreaterThan(hovering.islandRect.width, resting.islandRect.width)
+        host.setWeftVisible(true)
+        host.setMistEnabled(true)
+        host.setWeftVisible(false)
+        XCTAssertTrue(host.context.pointerInside)
+        XCTAssertEqual(host.layout, hovering)
+        movePointer(to: outside)
+        XCTAssertEqual(host.layout, resting)
+
+        host.setWeftVisible(true)
+        host.setMistEnabled(false)
+        movePointer(to: outside)
+        host.setWeftVisible(false)
+        XCTAssertFalse(host.context.pointerInside)
+        XCTAssertEqual(host.layout, resting)
+    }
+
     @MainActor
     func testOpenCollarKeepsCompanionAndMistOnOppositeSidesOfCameraAfterPointerExit() async throws {
         let board = NSPasteboard.withUniqueName()
@@ -79,7 +169,7 @@ extension IslandStageTests {
 
         host.mistEnabled = false
         host.context.activeTasks = 0
-        host.updatePasteQueue(active: false, count: 0, mode: .fifo)
+        host.updatePasteQueue(active: true, count: 0, mode: .fifo)
         let visible = IslandWingStatusView.indicators(for: host)
         XCTAssertEqual(visible.map(\.id), ["widget", "claim.fixture"])
         XCTAssertEqual(visible.map(\.detail), ["fixture event", "fixture claim"])

@@ -101,12 +101,15 @@ extension IslandStageHost {
             || previousPluginCompartment != nextContext.activePluginCompartmentID
         let resultPresChanged = previousResultPresentation != nextContext.resultPresentation
         let hoverDormantChanged = dormantHoverBloomActive(for: context) != dormantHoverBloomActive(for: nextContext)
+        let liveDormantChanged = nextContext.state == .dormant
+            && liveDormantWingsActive(for: context) != liveDormantWingsActive(for: nextContext)
         let needsLayout = isScreenChange
             || previousState != nextContext.state
             || previousMagnet != nextContext.isDragMagnetActive
             || compartmentChanged
             || resultPresChanged
             || hoverDormantChanged
+            || liveDormantChanged
 
         // Commit state + layout + gesture stretch reset inside ONE SwiftUI animation transaction
         // so the outer superellipse morph and inner blur-reveal stay 100% phase-locked (`ADR-024`).
@@ -142,7 +145,7 @@ extension IslandStageHost {
             let animation: Animation?
             if isScreenChange {
                 animation = nil
-            } else if hoverDormantChanged && previousState == nextContext.state {
+            } else if (hoverDormantChanged || liveDormantChanged) && previousState == nextContext.state {
                 animation = WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion)
             } else {
                 animation = transitionAnimation(

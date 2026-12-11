@@ -134,7 +134,7 @@ extension IslandStageHost {
         if previewTaskBeamActive {
             return .activeTask(count: 1)
         }
-        if pasteQueueActive && pasteQueueCount > 0 {
+        if hasPendingPasteQueueItems {
             return .pasteQueue(count: pasteQueueCount)
         }
         if mistEnabled && context.state != .dormant {
@@ -368,8 +368,6 @@ extension IslandStageHost {
 
     func setWeftVisible(_ visible: Bool) {
         guard isWeftVisible != visible else { return }
-        let previousLive = hasLiveDormantWings
-        let previousHoverBloom = isHoveringDormantIsland
         isWeftVisible = visible
         if visible {
             pendingGoldRimPulse = false
@@ -378,7 +376,7 @@ extension IslandStageHost {
             hoverWakeTimer = nil
         } else if context.state == .dormant {
             let screen = activeScreen()
-            if let pointer = latestPointerLocation {
+            if let pointer = liveMonitoringEnabled ? NSEvent.mouseLocation : latestPointerLocation {
                 let winglessProbe = Self.resolveLayout(
                     state: .dormant,
                     screen: screen,
@@ -409,7 +407,8 @@ extension IslandStageHost {
         if !visible && context.state == .awake && !context.isDragMagnetActive && !isVerticalGestureActive {
             dispatch(.pointerLeft)
         }
-        if (previousLive != hasLiveDormantWings || previousHoverBloom != isHoveringDormantIsland || visible) && context.state == .dormant {
+        // Weft and ordinary hover use different collar heights even when both show wings.
+        if context.state == .dormant {
             recomputeLayout(
                 for: activeScreen(),
                 animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion)
@@ -539,8 +538,12 @@ extension IslandStageHost {
 
     func liveDormantWingsActive(for targetContext: IslandContext) -> Bool {
         islandPreferences.showsDormantLiveWings
-            && (targetContext.activeTasks > 0 || pasteQueueActive || mistEnabled || activeWidgetLiveWing != nil)
             && !isWeftVisible
+            && (targetContext.activeTasks > 0 || hasPendingPasteQueueItems || (!mistEnabled && activeWidgetLiveWing != nil))
+    }
+
+    var hasPendingPasteQueueItems: Bool {
+        pasteQueueActive && pasteQueueCount > 0
     }
 
     var availableCompartments: [IslandCompartment] {
