@@ -703,8 +703,15 @@ final class TaskCaptureDeskTests: XCTestCase {
             onCommit: { _ in },
             onCancel: { cancelCount += 1 }
         )
-        window.close()
-        window.close()
+        defer { window.orderOut(nil) }
+        XCTAssertFalse(window.styleMask.contains(.titled))
+        XCTAssertTrue(window.styleMask.contains(.resizable))
+        XCTAssertNil(window.standardWindowButton(.closeButton))
+        XCTAssertTrue(window.canBecomeKey)
+        XCTAssertFalse(window.isOpaque)
+
+        window.performClose(nil)
+        window.performClose(nil)
         XCTAssertEqual(cancelCount, 1)
 
         // Programmatic dismissal suppresses cancel callback so cancelOrDismiss does not re-present preview.
@@ -715,8 +722,9 @@ final class TaskCaptureDeskTests: XCTestCase {
             onCommit: { _ in },
             onCancel: { suppressedCancelCount += 1 }
         )
+        defer { suppressedWindow.orderOut(nil) }
         suppressedWindow.suppressCancelOnClose()
-        suppressedWindow.close()
+        suppressedWindow.performClose(nil)
         XCTAssertEqual(suppressedCancelCount, 0)
     }
 

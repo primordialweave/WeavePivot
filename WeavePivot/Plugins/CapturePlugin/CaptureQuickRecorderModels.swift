@@ -268,12 +268,14 @@ public enum CaptureRecordingOverlayCompositor {
 
 /// Normalized head/tail trim range (`0...1`) for Quick Recordings (`CAP-P3-04`).
 public struct CaptureRecordingTrimRange: Equatable, Sendable {
+    static let minimumSpan = 0.05
+
     public let startFraction: Double
     public let endFraction: Double
 
     public init(startFraction: Double = 0.0, endFraction: Double = 1.0) {
-        let lo = min(0.95, max(0.0, min(startFraction, endFraction)))
-        let hi = min(1.0, max(lo + 0.05, max(startFraction, endFraction)))
+        let lo = min(1 - Self.minimumSpan, max(0.0, min(startFraction, endFraction)))
+        let hi = min(1.0, max(lo + Self.minimumSpan, max(startFraction, endFraction)))
         self.startFraction = lo
         self.endFraction = hi
     }
@@ -396,6 +398,8 @@ public final class CaptureRecordingHUDState {
     public var elapsedSeconds: Double = 0
     public var capturedFrames: Int = 0
     public var statusMessage: String?
+    var needsKeystrokeAccessibility = false
+    var latestKeystroke: CaptureRecordingKeystrokeBadge?
 
     public init(options: CaptureRecordingOptions = CaptureRecordingOptions()) {
         self.options = options

@@ -139,13 +139,19 @@ extension CaptureCoordinator {
         }
 
         countdownTask = Task { @MainActor [weak self] in
-            guard let self else { return }
+            let clock = ContinuousClock()
+            let started = clock.now
             for remaining in stride(from: duration, through: 1, by: -1) {
-                guard !Task.isCancelled, self.captureGeneration == generation else { return }
+                guard !Task.isCancelled, self?.captureGeneration == generation else { return }
                 model.remainingSeconds = remaining
-                try? await Task.sleep(for: .seconds(1))
+                do {
+                    try await clock.sleep(until: started.advanced(by: .seconds(duration - remaining + 1)))
+                } catch {
+                    return
+                }
             }
-            guard !Task.isCancelled, self.captureGeneration == generation else { return }
+            guard let self, !Task.isCancelled, self.captureGeneration == generation else { return }
+            self.countdownTask = nil
             self.dismissCountdownPanel()
             _ = self.beginInteractiveCapture()
         }

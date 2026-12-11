@@ -31,6 +31,7 @@ public final class CaptureQuickRecorderSession {
     private var localMouseMonitor: Any?
     private var globalKeyMonitor: Any?
     private var localKeyMonitor: Any?
+    private var workspaceActivationObserver: NSObjectProtocol?
     private var hasStartedStream = false
     private var inputMonitorGeneration: UInt64 = 0
     private var clockTask: Task<Void, Never>?
@@ -189,6 +190,9 @@ public final class CaptureQuickRecorderSession {
         hudState.isPaused.toggle()
         recordingClock.setPaused(hudState.isPaused, at: ProcessInfo.processInfo.systemUptime)
         pipeline?.setPaused(hudState.isPaused)
+        if hudState.isPaused {
+            hudState.latestKeystroke = nil
+        }
     }
 
     /// Stops recording and returns the finished MP4 or GIF payload ready for Desk & Quick Access.
@@ -254,8 +258,19 @@ public final class CaptureQuickRecorderSession {
         clockTask?.cancel()
         clockTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                guard let self, self.hudState.isRecording else { break }
-                self.hudState.elapsedSeconds = self.recordingClock.activeElapsed(at: ProcessInfo.processInfo.systemUptime)
+                if let self, self.hudState.isRecording {
+                    let uptime = ProcessInfo.processInfo.systemUptime
+                    self.hudState.elapsedSeconds = self.recordingClock.activeElapsed(at: uptime)
+                    if let badge = self.hudState.latestKeystroke {
+                        if IsSecureEventInputEnabled() {
+                            self.clearKeystroke()
+                        } else if badge.opacity(at: self.recordingClock.overlayElapsed(at: uptime)) == 0 {
+                            self.hudState.latestKeystroke = nil
+                        }
+                    }
+                } else {
+                    break
+                }
                 try? await Task.sleep(for: .milliseconds(250))
             }
         }
@@ -285,38 +300,53 @@ public final class CaptureQuickRecorderSession {
             pipeline?.clearRipples()
         }
 
-        // Strict zero-silent-prompt & Secure Event Input discipline (`P1-14`):
-        // Keystroke monitors only install when explicitly opted-in, and suppress all capture while password input is active.
-        if hudState.options.showsKeystrokes {
-            if AXIsProcessTrusted() {
-                globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                    guard !IsSecureEventInputEnabled() else { return }
-                    if let label = CaptureRecordingKeystrokeBadge.formatKeystroke(
-                        characters: event.charactersIgnoringModifiers,
-                        modifiers: event.modifierFlags,
-                        keyCode: event.keyCode
-                    ) {
-                        Task { @MainActor [weak self] in
-                            guard let self, self.inputMonitorGeneration == generation else { return }
-                            self.recordKeystroke(label: label)
-                        }
-                    }
-                }
-            }
-            localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard !IsSecureEventInputEnabled() else { return event }
-                if let label = CaptureRecordingKeystrokeBadge.formatKeystroke(
-                    characters: event.charactersIgnoringModifiers,
-                    modifiers: event.modifierFlags,
-                    keyCode: event.keyCode
-                ) {
-                    self?.recordKeystroke(label: label)
-                }
-                return event
-            }
-        } else {
-            pipeline?.setLatestKeystroke(nil)
+        guard hudState.options.showsKeystrokes else {
+            stopObservingWorkspaceActivation()
+            hudState.needsKeystrokeAccessibility = false
+            clearKeystroke()
+            return
         }
+        // Global key events from other apps require Accessibility trust. Prompting or opening
+        // Settings remains a separate user action, and secure input never reaches the formatter.
+        let isTrusted = AXIsProcessTrusted()
+        hudState.needsKeystrokeAccessibility = !isTrusted
+        if isTrusted {
+            globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let label = Self.keystrokeLabel(for: event) else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.inputMonitorGeneration == generation else { return }
+                    self.recordKeystroke(label: label)
+                }
+            }
+        }
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if let label = Self.keystrokeLabel(for: event) {
+                self?.recordKeystroke(label: label)
+            }
+            return event
+        }
+        if workspaceActivationObserver == nil {
+            workspaceActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let needsAccessibility = !AXIsProcessTrusted()
+                    guard self.hudState.needsKeystrokeAccessibility != needsAccessibility ||
+                            (!needsAccessibility && self.globalKeyMonitor == nil) else { return }
+                    self.synchronizeInputMonitors()
+                }
+            }
+        }
+    }
+
+    private nonisolated static func keystrokeLabel(for event: NSEvent) -> String? {
+        guard !IsSecureEventInputEnabled() else { return nil }
+        return CaptureRecordingKeystrokeBadge.formatKeystroke(
+            characters: event.charactersIgnoringModifiers,
+            modifiers: event.modifierFlags,
+            keyCode: event.keyCode
+        )
     }
 
     private func recordMouseClick(atScreenPoint screenPoint: CGPoint, isSecondary: Bool) {
@@ -357,9 +387,14 @@ public final class CaptureQuickRecorderSession {
     private func recordKeystroke(label: String) {
         guard hudState.isRecording, !hudState.isPaused, hudState.options.showsKeystrokes,
               !IsSecureEventInputEnabled() else { return }
-        pipeline?.setLatestKeystroke(
-            CaptureRecordingKeystrokeBadge(label: label, timestamp: currentOverlayRecordingTime())
-        )
+        let badge = CaptureRecordingKeystrokeBadge(label: label, timestamp: currentOverlayRecordingTime())
+        hudState.latestKeystroke = badge
+        pipeline?.setLatestKeystroke(badge)
+    }
+
+    private func clearKeystroke() {
+        hudState.latestKeystroke = nil
+        pipeline?.setLatestKeystroke(nil)
     }
 
     private func stopMonitorsAndClock() {
@@ -367,6 +402,16 @@ public final class CaptureQuickRecorderSession {
         clockTask = nil
         hasStartedStream = false
         removeInputMonitors()
+        stopObservingWorkspaceActivation()
+        hudState.latestKeystroke = nil
+        hudState.needsKeystrokeAccessibility = false
+    }
+
+    private func stopObservingWorkspaceActivation() {
+        if let workspaceActivationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(workspaceActivationObserver)
+            self.workspaceActivationObserver = nil
+        }
     }
 
     private func removeInputMonitors() {
@@ -414,11 +459,12 @@ public final class CaptureRecordingHUDPanel: NSPanel {
     public init(
         state: CaptureRecordingHUDState,
         localize: @escaping (String) -> String,
+        stopShortcut: @escaping @MainActor () -> String? = { nil },
         onTogglePause: @escaping @MainActor () -> Void,
         onStop: @escaping @MainActor () -> Void,
         onCancel: @escaping @MainActor () -> Void
     ) {
-        let size = CGSize(width: 396, height: 52)
+        let size = CGSize(width: 544, height: 52)
         let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let origin = CGPoint(x: screen.midX - size.width * 0.5, y: screen.minY + 28)
         super.init(
@@ -436,11 +482,13 @@ public final class CaptureRecordingHUDPanel: NSPanel {
         isMovableByWindowBackground = true
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
+        acceptsMouseMovedEvents = true
 
         contentView = CaptureRecordingHUDFirstMouseHostingView(
             rootView: CaptureRecordingHUDView(
                 state: state,
                 localize: localize,
+                stopShortcut: stopShortcut,
                 onTogglePause: onTogglePause,
                 onStop: onStop,
                 onCancel: onCancel
@@ -453,12 +501,13 @@ public final class CaptureRecordingHUDPanel: NSPanel {
 private struct CaptureRecordingHUDView: View {
     @Bindable var state: CaptureRecordingHUDState
     let localize: (String) -> String
+    let stopShortcut: @MainActor () -> String?
     let onTogglePause: @MainActor () -> Void
     let onStop: @MainActor () -> Void
     let onCancel: @MainActor () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Circle()
                 .fill(state.isPaused ? JadePalette.starGold : JadePalette.pdfRed)
                 .frame(width: 9, height: 9)
@@ -470,8 +519,6 @@ private struct CaptureRecordingHUDView: View {
             JadeTagPill(title: state.options.format.displayLabel, material: .imperialEmerald, emphasis: .soft)
                 .fixedSize(horizontal: true, vertical: false)
 
-            Spacer(minLength: 4)
-
             JadeIconButton(
                 icon: .clickRipple,
                 title: localize("capture.record.clickRipples"),
@@ -481,14 +528,40 @@ private struct CaptureRecordingHUDView: View {
                 state.options.showsClickRipples.toggle()
             }
 
-            JadeIconButton(
+            JadePill(
+                localize("capture.record.keystrokes"),
                 icon: .command,
-                title: localize("capture.record.keystrokes"),
                 selected: state.options.showsKeystrokes,
-                size: 28
+                height: 28,
+                horizontalPadding: 8,
+                fontSize: 11
             ) {
                 state.options.showsKeystrokes.toggle()
             }
+            .accessibilityAddTraits(state.options.showsKeystrokes ? .isSelected : [])
+
+            if let badge = state.latestKeystroke {
+                JadeKeycapBadge(badge.label)
+                    .accessibilityHidden(true)
+            } else if state.needsKeystrokeAccessibility {
+                JadePill(
+                    localize("capture.record.keystrokes.grantAccess"),
+                    height: 28,
+                    horizontalPadding: 8,
+                    fontSize: 11
+                ) {
+                    if let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                        NSWorkspace.shared.open(settings)
+                    }
+                }
+                .jadeTooltip(
+                    localize("capture.record.keystrokes.grantAccess"),
+                    detail: localize("capture.record.keystrokes.permissionDetail")
+                )
+                .accessibilityHint(localize("capture.record.keystrokes.permissionDetail"))
+            }
+
+            Spacer(minLength: 4)
 
             JadeIconButton(
                 icon: state.isPaused ? .play : .pause,
@@ -507,6 +580,7 @@ private struct CaptureRecordingHUDView: View {
             ) {
                 onStop()
             }
+            .jadeTooltip(localize("capture.record.stop"), icon: .stop, shortcut: stopShortcut())
 
             JadeIconButton(
                 icon: .xmark,

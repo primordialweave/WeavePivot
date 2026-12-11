@@ -487,9 +487,6 @@ extension CaptureVectorAnnotationCanvas {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
                 hoverCanvasPoint = value.location
-                if shouldHideSystemCursorOnImage {
-                    CapturePenCursorGuard.update(hideSystemArrow: fitted.contains(value.location))
-                }
                 let startNorm = normalizedPoint(value.startLocation, in: fitted)
                 let currentNorm = normalizedPoint(value.location, in: fitted)
 
@@ -500,13 +497,7 @@ extension CaptureVectorAnnotationCanvas {
                     if isCropping, let cropBinding = cropDraftRect {
                         let currentRect = CaptureCropGeometry.sanitized(cropBinding.wrappedValue)
                         cropDragInitialRect = currentRect
-                        if let hitHandle = hitTestCropHandle(for: currentRect, atCanvasPoint: value.startLocation, in: fitted) {
-                            dragInteraction = .cropping(.resizing(hitHandle))
-                        } else if !CaptureCropGeometry.isFullImage(currentRect), currentRect.contains(startNorm) {
-                            dragInteraction = .cropping(.moving)
-                        } else {
-                            dragInteraction = .cropping(.creating)
-                        }
+                        dragInteraction = .cropping(cropDragMode(at: value.startLocation, in: fitted, draft: currentRect))
                     } else if onInspectNormalizedPoint != nil {
                         dragInteraction = .inspectingPrecision
                         return

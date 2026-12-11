@@ -432,7 +432,6 @@ extension CaptureCoordinator {
         countdownTask?.cancel()
         countdownTask = nil
         countdownPanel?.orderOut(nil)
-        countdownPanel?.close()
         countdownPanel = nil
     }
 

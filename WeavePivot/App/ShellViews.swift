@@ -661,6 +661,7 @@ private struct ShellWarmTabSlot: View, Equatable {
                     guard !controller.automated, controller.isPluginEnabled(CapturePlugin.pluginID) else { return }
                     _ = controller.captureCoordinator.beginQuickRecording(options: options)
                 },
+                quickRecordingShortcut: controller.captureCoordinator.quickRecordingShortcut(),
                 onReopenLastPin: { _ = controller.captureCoordinator.reopenLastClosedPin() },
                 onOpenPermissionSettings: { controller.captureCoordinator.openPermissionSettings() },
                 onPinAsset: { asset in
@@ -677,6 +678,12 @@ private struct ShellWarmTabSlot: View, Equatable {
                 lastRecordingResult: controller.captureCoordinator.lastRecordingResult,
                 onTrimLastRecording: { range in
                     await controller.captureCoordinator.trimLastRecording(range: range)
+                },
+                onLoadRecordingVideo: { assetID in
+                    await controller.captureCoordinator.recordingVideoURL(for: assetID)
+                },
+                onTrimRecordingVideo: { assetID, range in
+                    await controller.captureCoordinator.trimRecordingVideo(assetID: assetID, range: range)
                 },
                 requestedSelectionID: controller.appearanceState.requestedCaptureSelectionID,
                 onClearRequestedSelection: { controller.appearanceState.requestedCaptureSelectionID = nil },

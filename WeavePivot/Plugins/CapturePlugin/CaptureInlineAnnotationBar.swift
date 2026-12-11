@@ -849,6 +849,8 @@ final class CaptureCountdownModel {
 }
 
 final class CaptureCountdownPanel: NSPanel {
+    static let surfaceSize = CGSize(width: 164, height: 144)
+
     override var canBecomeKey: Bool { true }
 
     init(
@@ -856,7 +858,7 @@ final class CaptureCountdownPanel: NSPanel {
         localize: @escaping (String) -> String,
         onCancel: @escaping @MainActor () -> Void
     ) {
-        let size = CGSize(width: 172, height: 172)
+        let size = Self.surfaceSize
         super.init(
             contentRect: CGRect(origin: .zero, size: size),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -872,6 +874,7 @@ final class CaptureCountdownPanel: NSPanel {
         hasShadow = true
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
+        title = localize("shortcut.action.captureDelayed")
 
         contentView = CaptureInlineFirstMouseHostingView(
             rootView: CaptureCountdownView(model: model, localize: localize, onCancel: onCancel)
@@ -887,24 +890,38 @@ final class CaptureCountdownPanel: NSPanel {
 }
 
 private struct CaptureCountdownView: View {
-    @Bindable var model: CaptureCountdownModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    let model: CaptureCountdownModel
     let localize: (String) -> String
     let onCancel: @MainActor () -> Void
 
     var body: some View {
         VStack(spacing: 10) {
             Text("\(model.remainingSeconds)")
-                .font(.system(size: 62, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundStyle(JadePalette.deep)
-            JadePill(localize("component.action.cancel"), icon: .xmark, emphasis: .soft, height: 28, horizontalPadding: 12, action: onCancel)
-                .keyboardShortcut(.cancelAction)
+                .font(.system(size: 54, weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(JadePalette.ink)
+                .contentTransition(reduceMotion ? .identity : .numericText(countsDown: true))
+                .animation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion), value: model.remainingSeconds)
+                .accessibilityLabel(localize("shortcut.action.captureDelayed"))
+                .accessibilityValue("\(model.remainingSeconds)")
+                .accessibilityIdentifier("capture.countdown.remaining")
+            JadePill(
+                localize("component.action.cancel"),
+                icon: .xmark,
+                emphasis: .soft,
+                height: 28,
+                horizontalPadding: 12,
+                action: onCancel
+            )
+            .keyboardShortcut(.cancelAction)
+            .accessibilityIdentifier("capture.countdown.cancel")
         }
-        .frame(width: 160, height: 160)
+        .frame(width: CaptureCountdownPanel.surfaceSize.width, height: CaptureCountdownPanel.surfaceSize.height)
         .nativeJadeGlass(
-            in: RoundedRectangle(cornerRadius: 28, style: .continuous),
-            tint: nil,
-            interactive: true
+            in: RoundedRectangle(cornerRadius: 26, style: .continuous),
+            tint: colorScheme == .dark ? .black.opacity(0.45) : JadePalette.milky.opacity(0.48),
+            variant: .clear
         )
-        .padding(6)
     }
 }

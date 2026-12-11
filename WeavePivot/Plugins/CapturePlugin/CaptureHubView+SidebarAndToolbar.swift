@@ -41,14 +41,10 @@ extension CaptureHubView {
                         title: localize("shortcut.action.captureQuickRecord"),
                         size: 34,
                         standAlone: false,
+                        shortcut: quickRecordingShortcut,
                         tooltipPlacement: .bottom
                     ) {
-                        onStartQuickRecording(
-                            CaptureRecordingOptions(
-                                format: recordingFormatDraft,
-                                capturesSystemAudio: recordingAudioDraft
-                            )
-                        )
+                        onStartQuickRecording(recordingOptions)
                     }
                     .frame(maxWidth: .infinity)
 
@@ -144,34 +140,11 @@ extension CaptureHubView {
     @ViewBuilder
     var canvasHistoryControls: some View {
         if selectedCapture != nil, !deskStore.mistEnabled {
-            JadeIconGroup {
-                JadeIconButton(
-                    icon: .undo,
-                    title: localize("gallery.asset.annotation.undo"),
-                    size: 30,
-                    standAlone: false,
-                    shortcut: "⌘Z"
-                ) {
-                    _ = workingDocument.undo()
-                    if let id = selectedAnnotationID, workingDocument.item(for: id) == nil {
-                        selectedAnnotationID = nil
-                    }
-                }
-                .disabled(!workingDocument.canUndo)
-                .keyboardShortcut("z", modifiers: .command)
-
-                JadeIconButton(
-                    icon: .redo,
-                    title: localize("gallery.asset.annotation.redo"),
-                    size: 30,
-                    standAlone: false,
-                    shortcut: "⇧⌘Z"
-                ) {
-                    _ = workingDocument.redo()
-                }
-                .disabled(!workingDocument.canRedo)
-                .keyboardShortcut("z", modifiers: [.shift, .command])
-            }
+            CaptureStudioHistoryControls(
+                document: $workingDocument,
+                selectedItemID: $selectedAnnotationID,
+                localize: localize
+            )
         }
     }
 
@@ -224,54 +197,18 @@ extension CaptureHubView {
     }
 
     var canvasTransformAndPrecisionControls: some View {
-        HStack(spacing: 2) {
-            JadeIconButton(
-                icon: .crop,
-                title: localize("capture.transform.crop"),
-                selected: cropSession.isActive,
-                size: 28,
-                standAlone: false
-            ) {
-                withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
-                    if cropSession.isActive {
-                        cropSession.cancel()
-                    } else {
-                        previewFramedOutput = false
-                        precisionMode = nil
-                        foldCutAxis = nil
-                        activeTool = nil
-                        selectedAnnotationID = nil
-                        cropSession.begin()
-                    }
-                }
-            }
-            .jadeHoverTrigger()
-            JadeIconButton(icon: .rotateClockwise, title: localize("capture.transform.rotate90"), size: 28, standAlone: false) {
-                cropSession.cancel()
-                workingDocument.rotateClockwise90()
-            }
-            JadeIconButton(icon: .flipHorizontal, title: localize("capture.transform.flipH"), selected: workingDocument.transform.flipHorizontal, size: 28, standAlone: false) {
-                cropSession.cancel()
-                workingDocument.toggleFlipHorizontal()
-            }
-            JadeIconButton(icon: .flipVertical, title: localize("capture.transform.flipV"), selected: workingDocument.transform.flipVertical, size: 28, standAlone: false) {
-                cropSession.cancel()
-                workingDocument.toggleFlipVertical()
-            }
-            JadeIconButton(icon: .foldCutHorizontal, title: localize("capture.transform.foldHorizontal"), selected: foldCutAxis == .horizontal, size: 28, standAlone: false) {
-                cropSession.cancel()
+        CaptureStudioTransformControls(
+            document: $workingDocument,
+            cropSession: $cropSession,
+            activeTool: $activeTool,
+            selectedItemID: $selectedAnnotationID,
+            foldCutAxis: $foldCutAxis,
+            localize: localize,
+            onBeginCropOrFold: {
                 previewFramedOutput = false
                 precisionMode = nil
-                foldCutAxis = (foldCutAxis == .horizontal) ? nil : .horizontal
-                if foldCutAxis != nil { activeTool = nil }
             }
-            JadeIconButton(icon: .foldCutVertical, title: localize("capture.transform.foldVertical"), selected: foldCutAxis == .vertical, size: 28, standAlone: false) {
-                cropSession.cancel()
-                previewFramedOutput = false
-                precisionMode = nil
-                foldCutAxis = (foldCutAxis == .vertical) ? nil : .vertical
-                if foldCutAxis != nil { activeTool = nil }
-            }
+        ) {
             JadeIconButton(
                 icon: .eyedropper,
                 title: localize("capture.instrument.eyedropper"),
@@ -298,16 +235,7 @@ extension CaptureHubView {
                 activeTool = nil
                 precisionMode = (precisionMode == .pixelRuler) ? nil : .pixelRuler
             }
-            if !workingDocument.transform.isIdentity {
-                JadeIconButton(icon: .resetTransform, title: localize("capture.transform.reset"), size: 28, standAlone: false) {
-                    cropSession.cancel()
-                    workingDocument.resetTransforms()
-                }
-            }
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 3)
-        .jadeSurface(.inset, radius: 13)
     }
 
     @ViewBuilder

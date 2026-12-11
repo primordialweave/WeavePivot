@@ -1611,7 +1611,41 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "快捷键气泡回显"
+            "value": "快捷键气泡"
+          }
+        }
+      }
+    },
+    "capture.record.keystrokes.grantAccess": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grant Access"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "授予权限"
+          }
+        }
+      }
+    },
+    "capture.record.keystrokes.permissionDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow WeavePivot in Accessibility to show shortcuts from other apps."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在系统设置的「辅助功能」中允许织枢，即可显示其他 App 的快捷键。"
           }
         }
       }
@@ -1724,13 +1758,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trim & Save to Desk"
+            "value": "Save Trimmed Clip"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "首尾裁剪并存至织台"
+            "value": "保存裁剪片段"
           }
         }
       }
@@ -1758,13 +1792,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trimmed clip saved to Desk"
+            "value": "Trimmed clip saved to capture history"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "裁剪后的片段已存入织台"
+            "value": "已将片段保存到截图历史"
           }
         }
       }
@@ -2835,6 +2869,142 @@
           "stringUnit": {
             "state": "translated",
             "value": "顺时针旋转 90°"
+          }
+        }
+      }
+    },
+    "capture.video.loading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading recording"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在载入录像"
+          }
+        }
+      }
+    },
+    "capture.video.pause": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂停"
+          }
+        }
+      }
+    },
+    "capture.video.play": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放"
+          }
+        }
+      }
+    },
+    "capture.video.playhead": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playback position"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放位置"
+          }
+        }
+      }
+    },
+    "capture.video.saveClip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Clip"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存片段"
+          }
+        }
+      }
+    },
+    "capture.video.trimFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save the clip"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保存片段"
+          }
+        }
+      }
+    },
+    "capture.video.trimmedTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trimmed Clip"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "裁剪片段"
+          }
+        }
+      }
+    },
+    "capture.video.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load this recording for editing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法载入这段录像进行剪辑"
           }
         }
       }

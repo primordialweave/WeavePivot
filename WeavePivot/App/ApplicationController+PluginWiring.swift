@@ -562,6 +562,9 @@ extension ApplicationController {
         captureCoordinator.ownScreenshotWindowIDs = {
             Set(Self.visibleCaptureContentWindows.map { CGWindowID($0.windowNumber) })
         }
+        captureCoordinator.quickRecordingShortcut = { [weak self] in
+            self?.islandHost.shortcutHint(for: .captureQuickRecord)
+        }
         captureCoordinator.isMistShieldActive = { [weak self] in
             self?.clipboardStore.mistEnabled ?? false
         }

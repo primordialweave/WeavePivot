@@ -655,15 +655,18 @@ public struct NativeJadeGlass<Surface: InsettableShape>: ViewModifier {
     public let shape: Surface
     public var tint: Color?
     public var interactive: Bool
+    public var variant: Glass
 
     public init(
         shape: Surface,
         tint: Color? = JadePalette.pearl.opacity(0.32),
-        interactive: Bool = false
+        interactive: Bool = false,
+        variant: Glass = .regular
     ) {
         self.shape = shape
         self.tint = tint
         self.interactive = interactive
+        self.variant = variant
     }
 
     private var flat: Bool {
@@ -683,7 +686,7 @@ public struct NativeJadeGlass<Surface: InsettableShape>: ViewModifier {
                         .accessibilityHidden(true)
                 }
         } else {
-            let base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
+            let base = tint.map { variant.tint($0) } ?? variant
             let finish = interactive ? base.interactive() : base
             content
                 .glassEffect(finish, in: shape)
@@ -1170,8 +1173,9 @@ extension View {
     public func nativeJadeGlass<Surface: InsettableShape>(
         in shape: Surface,
         tint: Color? = JadePalette.pearl.opacity(0.30),
-        interactive: Bool = false
+        interactive: Bool = false,
+        variant: Glass = .regular
     ) -> some View {
-        modifier(NativeJadeGlass(shape: shape, tint: tint, interactive: interactive))
+        modifier(NativeJadeGlass(shape: shape, tint: tint, interactive: interactive, variant: variant))
     }
 }

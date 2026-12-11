@@ -15,6 +15,32 @@ extension CaptureHubView {
                 permissionNotice
             }
 
+            if let asset = selectedCapture,
+               !deskStore.mistEnabled,
+               asset.isCaptureHistoryMP4,
+               let onLoadRecordingVideo,
+               let onTrimRecordingVideo {
+                CaptureVideoEditor(
+                    localize: localize,
+                    loadURL: { await onLoadRecordingVideo(asset.id) },
+                    onSave: { await onTrimRecordingVideo(asset.id, $0) },
+                    onQuickLook: { openRecordingPreview(asset) }
+                )
+                .id(asset.id)
+                .jadeContextMenu { captureContextMenuEntries(for: asset) }
+            } else {
+                imageCanvas
+                if !isSelectedCaptureRecording { bottomAnnotationDock }
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 9)
+        .frame(maxHeight: .infinity)
+        .jadeSurface(.shell, radius: 21)
+    }
+
+    private var imageCanvas: some View {
+        Group {
             ZStack {
                 if let asset = selectedCapture {
                     if deskStore.mistEnabled {
@@ -102,13 +128,7 @@ extension CaptureHubView {
                 framedCanvasImage = rendered
             }
             .animation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion), value: selectedCapture?.id)
-
-            if !isSelectedCaptureRecording { bottomAnnotationDock }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 9)
-        .frame(maxHeight: .infinity)
-        .jadeSurface(.shell, radius: 21)
     }
 
     func recordingPreview(for asset: WeaveAsset) -> some View {

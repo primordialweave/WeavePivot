@@ -60,6 +60,7 @@ public final class CaptureCoordinator {
     @ObservationIgnored let localize: (String) -> String
     @ObservationIgnored let presentsOverlays: Bool
     @ObservationIgnored public var shouldIncludeClipboardScopeOnCopy: (@MainActor () -> Bool)?
+    @ObservationIgnored public var quickRecordingShortcut: @MainActor () -> String? = { nil }
     @ObservationIgnored public var onCaptureHistoryRecorded: (@MainActor (WeaveAsset, CaptureOutput) -> Void)?
     @ObservationIgnored public var recordingPasteboardWriter: (@MainActor (WeaveAsset, Data) -> Bool)?
     @ObservationIgnored public var onRecordingHistoryRecorded: (@MainActor (WeaveAsset, CaptureRecordingResult) -> Void)?
@@ -388,6 +389,7 @@ public final class CaptureCoordinator {
             let panel = CaptureRecordingHUDPanel(
                 state: recorder.hudState,
                 localize: localize,
+                stopShortcut: { [weak self] in self?.quickRecordingShortcut() },
                 onTogglePause: { [weak self] in
                     self?.activeRecorderSession?.togglePause()
                 },
@@ -692,7 +694,7 @@ public final class CaptureCoordinator {
         sourceBundleID: String? = nil,
         recordingResult: CaptureRecordingResult? = nil
     ) async -> WeaveAsset? {
-        guard isAvailable, !Task.isCancelled, !data.isEmpty else { return nil }
+        guard isAvailable, !isMistShieldActive(), !Task.isCancelled, !data.isEmpty else { return nil }
         let generation = lifecycleGeneration
         let repository = repository
         let scopes = scopes ?? copyCaptureScopes()
@@ -717,8 +719,10 @@ public final class CaptureCoordinator {
         )
         let taskID = UUID()
         let completed = Task { @MainActor [weak self] () -> WeaveAsset? in
-            guard let self, self.isAvailable, self.lifecycleGeneration == generation, !Task.isCancelled else { return nil }
+            guard let self else { return nil }
             defer { self.completedCaptureTasks.removeValue(forKey: taskID) }
+            guard self.isAvailable, !self.isMistShieldActive(),
+                  self.lifecycleGeneration == generation, !Task.isCancelled else { return nil }
             do {
                 guard let stored = try await repository.publishManagedAssets([
                     .init(
@@ -730,7 +734,8 @@ public final class CaptureCoordinator {
                 ]).first else {
                     return nil
                 }
-                guard self.isAvailable, self.lifecycleGeneration == generation, !Task.isCancelled else { return stored }
+                guard self.isAvailable, !self.isMistShieldActive(),
+                      self.lifecycleGeneration == generation, !Task.isCancelled else { return stored }
                 self.lastRecordedCaptureAssetID = stored.id
                 let format: CaptureRecordingFormat = cleanExt == "gif" ? .gif : .mp4
                 let result = recordingResult ?? CaptureRecordingResult(

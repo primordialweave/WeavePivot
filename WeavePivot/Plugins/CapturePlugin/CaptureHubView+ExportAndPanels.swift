@@ -588,13 +588,9 @@ extension CaptureHubView {
                         height: 26,
                         horizontalPadding: 9
                     ) {
-                        onStartQuickRecording(
-                            CaptureRecordingOptions(
-                                format: recordingFormatDraft,
-                                capturesSystemAudio: recordingAudioDraft
-                            )
-                        )
+                        onStartQuickRecording(recordingOptions)
                     }
+                    .jadeTooltip(localize("capture.record.startShort"), icon: .screenRecord, shortcut: quickRecordingShortcut)
                 }
 
                 if recordingFormatDraft == .mp4 {
@@ -603,7 +599,13 @@ extension CaptureHubView {
                         .font(JadeTypography.caption)
                 }
 
-                if let recording = lastRecordingResult, let onTrimLastRecording {
+                Toggle(localize("capture.record.keystrokes"), isOn: $recordingKeystrokesDraft)
+                    .toggleStyle(.jadeCheckbox)
+                    .font(JadeTypography.caption)
+
+                if let recording = lastRecordingResult,
+                   recording.format == .gif || onTrimRecordingVideo == nil,
+                   let onTrimLastRecording {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("\(recording.format.displayLabel) · \(String(format: "%.1fs", recording.durationSeconds))")
                             .font(JadeTypography.caption.monospacedDigit())

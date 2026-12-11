@@ -63,6 +63,7 @@ public struct CaptureHubView: View {
     let onStartCapture: @MainActor () -> Void
     let onStartScrollingCapture: @MainActor () -> Void
     let onStartQuickRecording: @MainActor (CaptureRecordingOptions) -> Void
+    let quickRecordingShortcut: String?
     let onReopenLastPin: @MainActor () -> Void
     let onOpenPermissionSettings: @MainActor () -> Void
     let onPinAsset: @MainActor (WeaveAsset) -> Void
@@ -70,6 +71,8 @@ public struct CaptureHubView: View {
     let onExportDiffGIF: (@MainActor (CGImage, CGImage, CaptureDiffGIFStyle) async -> WeaveAsset?)?
     let lastRecordingResult: CaptureRecordingResult?
     let onTrimLastRecording: (@MainActor (CaptureRecordingTrimRange) async -> WeaveAsset?)?
+    let onLoadRecordingVideo: (@MainActor (UUID) async -> URL?)?
+    let onTrimRecordingVideo: (@MainActor (UUID, CaptureRecordingTrimRange) async -> WeaveAsset?)?
     let requestedSelectionID: UUID?
     let onClearRequestedSelection: @MainActor () -> Void
     let onExtractText: @MainActor (WeaveAsset) -> Void
@@ -138,10 +141,19 @@ public struct CaptureHubView: View {
     @State var composeRecordSectionExpanded = false
     @State var recordingFormatDraft: CaptureRecordingFormat = .mp4
     @State var recordingAudioDraft = false
+    @State var recordingKeystrokesDraft = false
     @State var trimStartFraction: Double = 0.0
     @State var trimEndFraction: Double = 1.0
     @State var isExportingDiffGIF = false
     @State var isTrimmingRecording = false
+
+    var recordingOptions: CaptureRecordingOptions {
+        CaptureRecordingOptions(
+            format: recordingFormatDraft,
+            capturesSystemAudio: recordingAudioDraft,
+            showsKeystrokes: recordingKeystrokesDraft
+        )
+    }
 
     var filteredCaptures: [WeaveAsset] {
         CaptureHistorySearchFilter.filter(
@@ -185,6 +197,7 @@ public struct CaptureHubView: View {
         onStartCapture: @escaping @MainActor () -> Void,
         onStartScrollingCapture: @escaping @MainActor () -> Void = {},
         onStartQuickRecording: @escaping @MainActor (CaptureRecordingOptions) -> Void = { _ in },
+        quickRecordingShortcut: String? = nil,
         onReopenLastPin: @escaping @MainActor () -> Void = {},
         onOpenPermissionSettings: @escaping @MainActor () -> Void = {},
         onPinAsset: @escaping @MainActor (WeaveAsset) -> Void = { _ in },
@@ -192,6 +205,8 @@ public struct CaptureHubView: View {
         onExportDiffGIF: (@MainActor (CGImage, CGImage, CaptureDiffGIFStyle) async -> WeaveAsset?)? = nil,
         lastRecordingResult: CaptureRecordingResult? = nil,
         onTrimLastRecording: (@MainActor (CaptureRecordingTrimRange) async -> WeaveAsset?)? = nil,
+        onLoadRecordingVideo: (@MainActor (UUID) async -> URL?)? = nil,
+        onTrimRecordingVideo: (@MainActor (UUID, CaptureRecordingTrimRange) async -> WeaveAsset?)? = nil,
         requestedSelectionID: UUID? = nil,
         onClearRequestedSelection: @escaping @MainActor () -> Void = {},
         onExtractText: @escaping @MainActor (WeaveAsset) -> Void = { _ in },
@@ -214,6 +229,7 @@ public struct CaptureHubView: View {
         self.onStartCapture = onStartCapture
         self.onStartScrollingCapture = onStartScrollingCapture
         self.onStartQuickRecording = onStartQuickRecording
+        self.quickRecordingShortcut = quickRecordingShortcut
         self.onReopenLastPin = onReopenLastPin
         self.onOpenPermissionSettings = onOpenPermissionSettings
         self.onPinAsset = onPinAsset
@@ -221,6 +237,8 @@ public struct CaptureHubView: View {
         self.onExportDiffGIF = onExportDiffGIF
         self.lastRecordingResult = lastRecordingResult
         self.onTrimLastRecording = onTrimLastRecording
+        self.onLoadRecordingVideo = onLoadRecordingVideo
+        self.onTrimRecordingVideo = onTrimRecordingVideo
         self.requestedSelectionID = requestedSelectionID
         self.onClearRequestedSelection = onClearRequestedSelection
         self.onExtractText = onExtractText
@@ -327,6 +345,7 @@ public struct CaptureHubView: View {
                     confirmTitle: localize("component.asset.removeReference"),
                     cancelTitle: localize("component.action.cancel")
                 ),
+                safeCancelFocus: true,
                 onCancel: { pendingRemovalIDs = nil },
                 onConfirm: {
                     let ids = pendingRemovalIDs ?? []
