@@ -120,7 +120,7 @@
      - **可选升级档 · Developer ID + Apple 公证**：保留完整 `DEVELOPER_ID_SIGNING_IDENTITY` + `NOTARY_KEYCHAIN_PROFILE` + `--distribution`（`notarytool` / `stapler` / `spctl`）环境变量切换路径，未来接入开发者账号时无需改动打包代码。
   2. 非沙盒环境下依然严守「最小权限与非破坏性文件边界」：自有数据严格收束于 `~/Library/Application Support/WeavePivot/` 与 `~/Library/Caches/WeavePivot/`，绝不静默修改或删除外部源文件。
   3. 文件访问层通过 `FileAccessProviding` 协议封装 URL 与 Bookmark 解析，为未来 V1.x 评估商店版保留架构弹性。
-  4. **更新检查原则（零静默联网）**：不引入 Sparkle 或后台静默轮询守护进程；若官网/应用提供版本检查，仅允许在用户显式点击「检查更新」时读取静态 `latest.json` 并跳转 GitHub Release / 官网下载页。
+  4. **应用内更新（2026-12-10）**。用户可手动点击「检查更新」，或在通用设置中开启自动检查。自动检查默认关闭，开启后在启动时和运行期间每 24 小时查询一次，在右下角提示新版本。宿主从官方 `primordialweave/WeavePivot` 的 GitHub Releases 读取公开稳定版元数据。请求不附带凭据、剪贴板、文件路径或其他素材。用户确认后可在后台下载，宿主检查对应架构的发布制品与 SHA-256。当前实现按分发方式安装。可写的标准安装位置中的 Developer ID 版本验证同发布者、公证及系统信任后自动替换并重启。社区包和本地开发包在 Finder 中安装经过校验的 DMG。全程使用公开 API 和系统工具，沿用宿主进程与当前用户权限。
 
 ---
 

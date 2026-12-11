@@ -18,7 +18,7 @@ WeavePivot/ (仓库根目录)
 ├── WeavePivot-TSan.xctestplan            # Xcode Thread Sanitizer 并发检测计划（--test-plan tsan）
 ├── .github/workflows/
 │   ├── ci.yml                            # GitHub Actions 持续集成门禁（40 条规范 + 14 模块 DAG + swift test + XCTest/Smoke + Release）
-│   └── release.yml                       # Tag 驱动社区直发自动发布流水线（Universal DMG/ZIP + SHA256SUMS + latest.json）
+│   └── release.yml                       # Tag 驱动社区直发（三种架构的 DMG、通用 ZIP、SHA256SUMS、latest.json）
 ├── scripts/
 │   ├── wp.py                             # 统一 Python 3 标准库工程 CLI（check / verify / build-local / package / version / hooks / icons / plugin / size-audit / clean）
 │   ├── wp_lib/                           # 共享构建、签名、权限、LaunchServices、直发打包、版本、钩子、体积审计与缓存清理库

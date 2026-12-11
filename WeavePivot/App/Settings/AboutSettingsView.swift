@@ -25,6 +25,7 @@ struct AboutSettingsView: View {
     #endif
 
     var body: some View {
+        let updater = controller.appUpdater
         let density = appearance.density
         VStack(alignment: .leading, spacing: density.sectionSpacing) {
             heroPlaque(cardPadding: density.cardPadding)
@@ -50,6 +51,15 @@ struct AboutSettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .task {
             await controller.refreshManagedStorageUsageAsync()
+        }
+        .jadeModal(
+            isPresented: Binding(
+                get: { updater.showsDialog },
+                set: { if !$0 { updater.cancelDialogOperation() } }
+            ),
+            isDismissDisabled: updater.phase == .installing || updater.phase == .restarting
+        ) {
+            AppUpdateDialog(updater: updater, localize: controller.text)
         }
     }
 
@@ -167,6 +177,11 @@ struct AboutSettingsView: View {
             if let versionLabel {
                 versionBadge(versionLabel)
             }
+
+            JadePill(controller.text("settings.update.check"), icon: .refresh, emphasis: .soft, height: 28) {
+                controller.appUpdater.openDialog()
+            }
+            .accessibilityIdentifier("settings.about.checkForUpdates")
 
             let repository = "primordialweave/WeavePivot"
             if let url = URL(string: "https://github.com/\(repository)") {

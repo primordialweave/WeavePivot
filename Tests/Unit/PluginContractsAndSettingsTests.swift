@@ -723,7 +723,10 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         let flowImportRegex = try NSRegularExpression(pattern: #"^\s*import\s+WeaveFlowEngine\b"#)
 
         let frozenCouplings: Set<String> = []
-        let networkAllowlist: Set<String> = ["WeavePivot/WeaveKernel/Network/PluginNetworkBroker.swift"]
+        let networkAllowlist: Set<String> = [
+            "WeavePivot/WeaveKernel/Network/PluginNetworkBroker.swift",
+            "WeavePivot/WeaveServices/AppUpdateService.swift"
+        ]
         let smappAllowlist: Set<String> = ["WeavePivot/App/ShellWindowController.swift"]
         let printAllowlist: Set<String> = ["WeavePivot/App/ShellSmokeHarness.swift"]
         let displayLinkAllowlist: Set<String> = [

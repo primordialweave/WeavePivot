@@ -724,6 +724,7 @@ extension ApplicationController {
     func syncGeneralRuntime() {
         let general = currentUserSettings.general
         windows.applyGeneralWindowPreferences(general)
+        appUpdater.setAutomaticChecksEnabled(general.automaticallyChecksForUpdates)
         guard !automated else { return }
         let desiredPolicy: NSApplication.ActivationPolicy =
             general.appPresenceMode == .dockAndMenuBar ? .regular : .accessory
@@ -738,6 +739,44 @@ extension ApplicationController {
                 windows.hub?.orderFrontRegardless()
             }
         }
+    }
+
+    func makeAppUpdater() -> AppUpdateCoordinator {
+        let service = AppUpdateService()
+        return AppUpdateCoordinator(
+            currentVersion: appBuildInfo.version ?? "",
+            check: { [automated] version in
+                guard !automated else { return nil }
+                return try await service.checkForUpdate(currentVersion: version)
+            },
+            transfer: { release, progress in
+                try await service.downloadAndInstall(release, progress: progress)
+            },
+            notify: { [weak self] notice in self?.showAppUpdateNotice(notice) },
+            restart: { [weak self] in self?.quit(nil) }
+        )
+    }
+
+    func showAppUpdateNotice(_ notice: AppUpdateCoordinator.Notice) {
+        let title: String
+        let detail: String
+        let tone: JadeNoticeTone
+        switch notice {
+        case .available(let version):
+            title = String(format: text("settings.update.notice.available"), version)
+            detail = text("settings.update.notice.openAbout")
+            tone = .info
+        case .installerReady:
+            title = text("settings.update.installerReady")
+            detail = text("settings.update.notice.openAbout")
+            tone = .success
+        case .transferFailed:
+            title = text("settings.update.transferFailed")
+            detail = text("settings.update.notice.openAbout")
+            tone = .warning
+        }
+        JadeToastPresenter.shared.show(title, detail: detail, tone: tone, duration: 6, position: .screenBottomTrailing)
+        _ = voiceOverAnnouncer.announce(title)
     }
 
     func refreshLaunchAtLoginState() {

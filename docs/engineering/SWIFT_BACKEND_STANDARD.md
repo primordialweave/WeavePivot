@@ -26,7 +26,7 @@
 
 ## 2. 隐私安全、公开 API 与零静默后台红线（`BKD-04`～`BKD-07`）
 
-1. **零未审批联网（`BKD-04` · ADR-006）**：未经维护者书面评审并写入 `DECISIONS.md`，生产源码**严禁**出现 `URLSession`、`NWConnection`、`NWBrowser`、`CFHTTP*`、`URLConnection` 或任何第三方网络/遥测 SDK。
+1. **零未审批联网（`BKD-04` · ADR-006、ADR-008）**：未经维护者书面评审并写入 `DECISIONS.md`，生产源码**严禁**出现 `URLSession`、`NWConnection`、`NWBrowser`、`CFHTTP*`、`URLConnection` 或任何第三方网络/遥测 SDK。ADR-008 授权 `WeaveServices/AppUpdateService.swift` 在用户手动检查或开启自动检查时读取官方 GitHub 发布信息，并在用户确认后下载发布制品。
 2. **仅限公开 API（`BKD-05`）**：**严禁**调用 `dlopen`、`dlsym`、`NSClassFromString` 动态探测私有类或导入自称私有的系统头文件（如 `libproc.h`；读取本进程 CPU 时间一律使用公开 `task_info(TASK_POWER_INFO_V2)`）。
 3. **零静默开机自启与常驻守护（`BKD-06`）**：未经 ADR 审批严禁擅自引入 `SMAppService`、LaunchAgent/LaunchDaemon 或无用户感知的后台常驻进程。
 4. **零裸标准输出（`BKD-07`）**：生产代码**严禁**使用 `print(`、`debugPrint(`、`NSLog(`（仅 `#if DEBUG` 下的 `ShellSmokeHarness.swift` 用于 `--smoke` 机器可读 JSON 输出例外）；统一使用 `os.Logger(subsystem: "com.willxue.pw.weavepivot", category: ...)`。

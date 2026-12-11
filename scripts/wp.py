@@ -5,7 +5,7 @@ Subcommands:
   check        Run the 40-rule engineering standards gate (optional --self-test / --strict)
   verify       Tiered verification runner (--quick incremental | --full clean | --release)
   build-local  Build Release WeavePivot.app into .build/WeavePivot.app with stable signing & LS sync
-  package      Build Universal Release & package Community/Developer-ID .dmg/.zip + SHA256SUMS + latest.json
+  package      Build once, package universal, Apple silicon, and Intel DMGs, and write release indexes
   version      Inspect, bump, or tag-validate MARKETING_VERSION / CURRENT_PROJECT_VERSION
   hooks        Install or remove the managed Git pre-commit hook
   icons        Run Jade dynamic icon verification (forwards args to verify_jade_icons.py)
@@ -41,11 +41,13 @@ from wp_lib.clean import clean_artifacts, collect_clean_targets
 from wp_lib.hooks import install_hooks, remove_hooks
 from wp_lib.local_build import build_local_app
 from wp_lib.packaging import (
+    DMG_ARCHITECTURES,
     DISTRIBUTION_LEGAL_FILES,
     build_latest_manifest,
     package_release,
     render_release_notes_appendix,
     stage_legal_notices,
+    stage_release_asset_indexes,
 )
 from wp_lib.size_audit import format_size_audit_report, run_size_audit
 from wp_lib.versioning import (
@@ -323,6 +325,43 @@ def run_self_tests() -> int:
     assert manifest["schemaVersion"] == 1
     assert manifest["minMacOS"] == "26.0"
     assert manifest["signingMode"] == "adhoc-hardened"
+    with tempfile.TemporaryDirectory() as tmp_str:
+        staging = Path(tmp_str)
+        images = []
+        for architecture in DMG_ARCHITECTURES:
+            image = staging / f"WeavePivot-{architecture}.dmg"
+            image.write_bytes(architecture.encode())
+            images.append((image, architecture))
+        zip_archive = staging / "WeavePivot-v0.1.0-universal.zip"
+        zip_archive.write_bytes(b"zip")
+        archives = [*images, (zip_archive, "universal")]
+        canonical_names = {path.name for path, _ in archives}
+        no_alias, _, _ = stage_release_asset_indexes(
+            archives, staging=staging, tag="v0.1.0", repo="primordialweave/WeavePivot", stable_alias=False
+        )
+        assert {path.name for path in no_alias} == canonical_names
+        public_files, indexes, metadata = stage_release_asset_indexes(
+            archives, staging=staging, tag="v0.1.0", repo="primordialweave/WeavePivot", stable_alias=True
+        )
+        zip_alias = staging / "WeavePivot-universal.zip"
+        expected_names = canonical_names | {zip_alias.name}
+        assert len(public_files) == len(expected_names)
+        assert {path.name for path in public_files} == expected_names
+        assert {item["name"] for item in metadata} == canonical_names
+        assert {item["architecture"] for item in metadata if item["kind"] == "dmg"} == set(DMG_ARCHITECTURES)
+        assert len({item["sha256"] for item in metadata}) == len(canonical_names)
+        digest_by_name = {item["name"]: item["sha256"] for item in metadata}
+        digest_by_name[zip_alias.name] = digest_by_name[zip_archive.name]
+        assert zip_alias.read_bytes() == zip_archive.read_bytes()
+        checksums = (staging / "SHA256SUMS.txt").read_text().splitlines()
+        assert checksums == [f"{digest_by_name[path.name]}  {path.name}" for path in public_files]
+        assert len(indexes) == len(expected_names) + 1
+        for path in public_files:
+            assert (staging / f"{path.name}.sha256").read_text() == f"{digest_by_name[path.name]}  {path.name}\n"
+        for item in metadata:
+            assert item["downloadUrl"] == (
+                f"https://github.com/primordialweave/WeavePivot/releases/download/v0.1.0/{item['name']}"
+            )
 
     # 4. Safe clean target discovery preserves .build/WeavePivot.app unless --all
     with tempfile.TemporaryDirectory() as tmp_str:
@@ -392,11 +431,12 @@ def run_self_tests() -> int:
     # 9. Release notes appendix rendering (Community Ad-hoc vs Developer ID Notarized)
     sample_artifacts = [
         {
-            "name": "WeavePivot-v1.0.0-universal.dmg",
+            "name": "WeavePivot-universal.dmg",
             "kind": "dmg",
+            "architecture": "universal",
             "sizeBytes": 12 * 1024 * 1024,
             "sha256": "0" * 64,
-            "downloadUrl": "https://github.com/primordialweave/WeavePivot/releases/download/v1.0.0/WeavePivot-v1.0.0-universal.dmg",
+            "downloadUrl": "https://github.com/primordialweave/WeavePivot/releases/download/v1.0.0/WeavePivot-universal.dmg",
         }
     ]
     adhoc_notes = render_release_notes_appendix(
@@ -509,14 +549,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_local.add_argument("--allow-swift-warnings", action="store_true", help="Do not fail on Swift compiler warnings.")
     p_local.set_defaults(func=cmd_build_local)
 
-    p_pkg = sub.add_parser("package", help="Build Universal Release and package .dmg/.zip + SHA256SUMS + latest.json.")
+    p_pkg = sub.add_parser("package", help="Build once, package three DMG architectures, and write release indexes.")
     p_pkg.add_argument("--zip", action="store_true", help="Create verified WeavePivot-<tag>-universal.zip.")
-    p_pkg.add_argument("--dmg", action="store_true", help="Create verified WeavePivot-<tag>-universal.dmg with /Applications link.")
-    p_pkg.add_argument("--stable-alias", action="store_true", help="Also emit unversioned WeavePivot-universal.{dmg,zip} aliases.")
+    p_pkg.add_argument("--dmg", action="store_true", help="Create verified universal, arm64, and x86_64 DMGs with /Applications links.")
+    p_pkg.add_argument("--stable-alias", action="store_true", help="Also emit the unversioned ZIP alias when building a ZIP.")
     p_pkg.add_argument("--output-dir", type=Path, default=None, help="Output directory for release artifacts (default: .build/release).")
     p_pkg.add_argument("--derived-data", type=Path, default=None, help="DerivedData directory (default: .build/m0/ReleaseDerivedData).")
     p_pkg.add_argument("--expected-version", default=None, help="Require Info.plist CFBundleShortVersionString to match.")
-    p_pkg.add_argument("--tag", default=None, help="Release tag name used in filenames and latest.json (default: v<version>).")
+    p_pkg.add_argument("--tag", default=None, help="Release tag used in the ZIP filename and release metadata (default: v<version>).")
     p_pkg.add_argument("--incremental", action="store_true", help="Reuse DerivedData instead of clean build.")
     p_pkg.add_argument("--distribution", action="store_true", help="Require Developer ID + Apple Notarization.")
     p_pkg.add_argument("--sign-identity", default=None, help="Developer ID identity (or DEVELOPER_ID_SIGNING_IDENTITY env var).")

@@ -285,6 +285,7 @@ final class ApplicationController: NSObject {
     }
     @ObservationIgnored lazy var launchAtLoginController: any LaunchAtLoginControlling =
         automated ? InMemoryLaunchAtLoginController() : SystemLaunchAtLoginController()
+    @ObservationIgnored lazy var appUpdater = makeAppUpdater()
     @ObservationIgnored var exitCode: Int32 = 0
     @ObservationIgnored lazy var pluginRegistry = PluginRegistry()
     @ObservationIgnored let kernelEventBus = KernelEventBus()

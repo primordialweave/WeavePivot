@@ -89,6 +89,20 @@ struct GeneralSettingsView: View {
                 JadeDivider()
 
                 SettingsToggleCardRow(
+                    title: controller.text("settings.update.automaticCheck"),
+                    isOn: Binding(
+                        get: { general.automaticallyChecksForUpdates },
+                        set: { flag in
+                            controller.updateGeneralPreferences { $0.automaticallyChecksForUpdates = flag }
+                        }
+                    )
+                )
+                .accessibilityHint(controller.text("settings.update.automaticCheckHint"))
+                .accessibilityIdentifier("settings.general.automaticallyChecksForUpdates")
+
+                JadeDivider()
+
+                SettingsToggleCardRow(
                     title: appearanceState.text("settings.general.startup.launchAtLogin"),
                     isOn: Binding(
                         get: { runtimeState.launchAtLoginState.isEffectivelyEnabled || general.launchAtLoginEnabled },

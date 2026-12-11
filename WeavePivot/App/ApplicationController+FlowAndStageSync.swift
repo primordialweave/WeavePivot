@@ -1138,6 +1138,7 @@ extension ApplicationController {
     func performSynchronousCleanup() {
         guard !hasCleanedUpSync else { return }
         hasCleanedUpSync = true
+        appUpdater.stop()
         storageBootstrapGeneration &+= 1
         storageBootstrapTask?.cancel()
         storageBootstrapTask = nil

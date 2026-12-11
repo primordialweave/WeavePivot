@@ -145,6 +145,7 @@ def verify_macho_binaries(
     app_path: Path,
     *,
     require_universal: bool = False,
+    required_architectures: tuple[str, ...] | None = None,
     required_minos: str = REQUIRED_DEPLOYMENT_TARGET,
 ) -> dict[str, list[str]]:
     """Verify WeavePivot and embedded WeaveJSCWorker architectures and minimum macOS version."""
@@ -155,18 +156,19 @@ def verify_macho_binaries(
         if not required_bin.is_file():
             raise VerificationError(f"Missing required binary: {required_bin}")
 
+    expected_architectures = ("arm64", "x86_64") if require_universal else required_architectures
     minos_map: dict[str, list[str]] = {}
     for item in sorted(macos_dir.iterdir()):
         if not item.is_file():
             continue
         archs = read_macho_archs(item)
-        if require_universal:
-            if "arm64" not in archs or "x86_64" not in archs:
+        if expected_architectures:
+            if set(archs) != set(expected_architectures):
                 raise VerificationError(
-                    f"Expected universal (arm64 + x86_64) slices for {item.name}, found: {' '.join(archs)}"
+                    f"Expected {' + '.join(expected_architectures)} slices for {item.name}, found: {' '.join(archs)}"
                 )
             found_minos: set[str] = set()
-            for arch in ("arm64", "x86_64"):
+            for arch in expected_architectures:
                 slice_minos = read_macho_minos(item, arch=arch)
                 if slice_minos != [required_minos]:
                     raise VerificationError(

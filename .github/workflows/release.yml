@@ -141,7 +141,7 @@ jobs:
           if-no-files-found: ignore
 
   package-release:
-    name: Build Universal macOS 26+ Release Artifacts
+    name: Build Universal, Apple Silicon, and Intel DMGs
     runs-on: macos-26
     needs: preflight
     steps:
@@ -154,7 +154,7 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Build Universal Release & Package DMG / ZIP / SHA256SUMS / latest.json
+      - name: Build Once and Verify Three DMGs and the Universal ZIP
         env:
           RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
           EXPECTED_VERSION: ${{ needs.preflight.outputs.version }}
@@ -213,6 +213,43 @@ jobs:
           target_sha = os.environ["TARGET_SHA"]
           rel_dir = pathlib.Path(".build/release")
 
+          manifest = json.loads((rel_dir / "latest.json").read_text(encoding="utf-8"))
+          expected_dmgs = {
+              f"WeavePivot-{arch}.dmg": ("dmg", arch)
+              for arch in ("universal", "arm64", "x86_64")
+          }
+          versioned_zip = f"WeavePivot-{tag}-universal.zip"
+          stable_zip = "WeavePivot-universal.zip"
+          expected_manifest = {**expected_dmgs, versioned_zip: ("zip", "universal")}
+          manifest_assets = manifest["artifacts"]
+          manifest_archives = {
+              item["name"]: (item["kind"], item["architecture"])
+              for item in manifest_assets
+          }
+          release_download = f"https://github.com/{repo}/releases/download/{tag}/"
+          if (
+              manifest["tag"] != tag
+              or manifest["version"] != version
+              or len(manifest_assets) != len(expected_manifest)
+              or manifest_archives != expected_manifest
+              or any(item["downloadUrl"] != release_download + item["name"] for item in manifest_assets)
+          ):
+              raise SystemExit("Release manifest does not match the tag and required archives")
+          expected_archives = {*expected_manifest, stable_zip}
+          expected_files = {
+              *expected_archives, *(name + ".sha256" for name in expected_archives),
+              "SHA256SUMS.txt", "latest.json",
+          }
+          if any(not (rel_dir / name).is_file() for name in expected_files):
+              raise SystemExit("A required release asset is missing")
+          checksum_rows = (rel_dir / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+          checksum_index = {name: digest for digest, name in (line.split("  ", 1) for line in checksum_rows)}
+          if set(checksum_index) != expected_archives or any(
+              checksum_index.get(item["name"]) != item["sha256"] for item in manifest_assets
+          ):
+              raise SystemExit("The release manifest and checksum index disagree")
+          subprocess.run(["sha256sum", "-c", "SHA256SUMS.txt"], cwd=rel_dir, check=True)
+
           # Generate categorized changelog from .github/release.yml via GitHub API
           gen = subprocess.run(
               [
@@ -229,17 +266,11 @@ jobs:
               changelog_body = json.loads(gen.stdout).get("body", "").strip()
 
           appendix = (rel_dir / "RELEASE_NOTES_APPENDIX.md").read_text(encoding="utf-8").strip()
-          full_notes = (appendix + "\n\n---\n\n" + changelog_body) if changelog_body else appendix
+          full_notes = (changelog_body + "\n\n---\n\n" + appendix) if changelog_body else appendix
           notes_file = rel_dir / "RELEASE_NOTES.md"
           notes_file.write_text(full_notes + "\n", encoding="utf-8")
 
-          assets = sorted(
-              str(p)
-              for p in rel_dir.iterdir()
-              if p.is_file() and p.name not in {"RELEASE_NOTES.md", "RELEASE_NOTES_APPENDIX.md"}
-          )
-          if not assets:
-              raise SystemExit("No release assets found in .build/release")
+          assets = [str(rel_dir / name) for name in sorted(expected_files)]
 
           title = f"WeavePivot {tag}"
           exists = subprocess.run(

@@ -35,9 +35,9 @@
 
 ## 系统要求与安装
 
-运行环境要求 macOS 26.0 或更高版本。官方分发包为 Universal Binary，同时包含 Apple Silicon `arm64` 与 Intel `x86_64` 架构切片。
+运行环境要求 macOS 26.0 或更高版本。安装镜像提供通用版、Apple 芯片版 `arm64` 和 Intel 芯片版 `x86_64`。
 
-1. 从 [GitHub Releases](https://github.com/primordialweave/WeavePivot/releases/latest) 下载 `WeavePivot-universal.dmg` 与 `SHA256SUMS.txt`。
+1. 下载适合芯片的 DMG 及 `SHA256SUMS.txt`。不确定芯片类型时可用通用版。 [GitHub Releases](https://github.com/primordialweave/WeavePivot/releases/latest)
 2. 在终端核对安装镜像的 SHA-256 摘要，确认与 `SHA256SUMS.txt` 中的同名记录一致：
 
 ```bash
@@ -51,7 +51,7 @@ shasum -a 256 WeavePivot-universal.dmg
 xattr -dr com.apple.quarantine /Applications/WeavePivot.app
 ```
 
-完整的打包校验项、公证升级路径与卸载步骤见 [发布与分发指南](docs/engineering/RELEASE_DISTRIBUTION.md)。
+在「设置 → 关于 → 检查更新」中可以查看新版说明和下载安装包。「设置 → 通用 → 自动检查更新」可开启新版提醒，默认关闭。社区版下载后在 Finder 完成安装。 [发布与分发指南](docs/engineering/RELEASE_DISTRIBUTION.md)
 
 ## 隐私、权限与本地数据
 
@@ -85,7 +85,7 @@ python3 scripts/wp.py verify --full --smoke-trials 1
 python3 scripts/wp.py size-audit --strict
 ```
 
-构建包含 `DMG`、`ZIP` 与 `SHA256SUMS.txt` 的 Universal 分发产物：
+构建三种 DMG、通用 ZIP 和 SHA-256 校验清单。
 
 ```bash
 python3 scripts/wp.py package --dmg --zip --stable-alias

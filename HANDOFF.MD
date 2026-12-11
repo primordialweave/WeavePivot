@@ -45,7 +45,7 @@
 - **无 Apple Developer 账号下的本地 TCC 与分发**：
   - 本地手工测试统一打开 `.build/WeavePivot.app`。用 `python3 scripts/wp.py build-local --arch host` 更新固定路径。仅修复注册时使用 `python3 scripts/wp.py build-local --register-only`。自动化验证产生的其他试用包结束后按路径注销并删除，保留测试日志和 `.xcresult`。
   - 本地运行 Ad-hoc 签名（`-`）每次重编都会改变 CDHash 导致屏幕录制/辅助功能 TCC 重置；可在本地钥匙串创建免费自签名代码签名证书（名称含 `WeavePivot`，如 `WeavePivot Local`），`python3 scripts/wp.py build-local` 会自动发现并稳定签名且同步 LaunchServices 去重；
-  - 社区直发打包统一用 `python3 scripts/wp.py package --dmg --zip`（Universal `arm64 + x86_64`、`minos 26.0`、Hardened Runtime、`WeaveJSCWorker` App Sandbox、零 `get-task-allow`、`SHA256SUMS.txt`、`latest.json`）；未来接回 Apple 开发者账号时仅需注入环境变量加 `--distribution`。
+  - 社区直发用 `python3 scripts/wp.py package --dmg --zip --stable-alias`。一次 Release 构建导出通用、Apple 芯片和 Intel 芯片 DMG 以及通用 ZIP。主应用与 Worker 逐架构验签，校验清单与 `latest.json` 对应本次产物。Developer ID 与公证使用 `--distribution`。
 - **多表 `.xcstrings` 与资产体积红线（Phase 4）**：
   - `WeavePivot/Resources/*.xcstrings` 已拆分为 5 份分域目录（`Localizable` / `Settings` / `Plugins` / `Toolbox` / `Gallery`），由 `ShellL10n.tableName(for:)` 按前缀 O(1) 路由并带哨兵回退 `Localizable`；新增 `.xcstrings` 表时务必同时在 `WeavePivot.xcodeproj/project.pbxproj` 的 `WeavePivot` `PBXResourcesBuildPhase` 注册（`PRJ-01` 已自动机检），测试代码统一经 `TestResourceCatalogLoader` 读取全量分表，禁止硬编码只读 `Localizable.xcstrings`。
   - `Assets.xcassets/bg-*.imageset` 不透明背景资产须使用 macOS 26 原生 `HEIC (q=90)`（`sips -s format heic -s formatOptions 90`），禁止塞回多 MB 未压缩 PNG；日常用 `python3 scripts/wp.py size-audit --strict` 巡检源码行数、分表均衡、`Assets.xcassets` 预算及 `poc/*/.build` 未追踪体积。
@@ -83,6 +83,19 @@
 ---
 
 ## 二、最新工程基线与近期交接记录
+
+### 2026-12-10 · 三种发行镜像与应用内更新
+
+- 对应 `DIST-01`、`ADR-008`、`TC-DIST-02/03`。`wp.py package --dmg` 一次构建通用 Release，再导出三种架构。对主应用与 Worker 分别核对 Mach-O 切片、最低系统、签名与权限。发行用的翻译选择框须能在关闭 `DEBUG` 和 `WEAVE_DEV_UI` 时编译，使用生产环境的 `JadeChoicePicker` 和 `JadeTypography`。
+- Finder 需要读取安装卷自己的背景别名和图标坐标。在本机直接打开每个只读 DMG 可看到左侧应用、右侧 Applications 和中间的金箍棒。制作多页 TIFF 时要保留各页分辨率，确保 1×、2× 都解释为 660×448 pt。浅色 Finder 绘制黑色文件名，铜金底色给黑白文字都留出对比。金箍棒上的光迹是静态图案，Finder 的窗口背景没有文件拖动事件接口。
+- 最终执行 `python3 scripts/wp.py package --dmg --zip --stable-alias --incremental --derived-data .build/update-package-verification/ReleaseDerivedData`。通用、arm64、x86_64 镜像分别为 27.2、15.5、16.5 MiB。三个镜像均在 Finder 自动打开，主应用与 Worker 的切片精确匹配，五份归档全部通过 SHA-256 核对。382 个发行输入在构建前后相同。清理验证副本后，LaunchServices 与工作区都只有固定试用包 `.build/WeavePivot.app`，其本地签名要求保持一致。 [打包验收](.build/update-package-verification/package-acceptance.log) · [Finder 实窗](.build/update-package-verification/finder-universal.png)
+- 更新入口在「设置 → 关于」。通用设置的自动检查默认关闭，启用后在应用启动时和运行期间每 24 小时访问官方 GitHub Releases。右下角提示沿用青玉浮窗和辅助功能播报。下载需用户确认，弹窗可以收起继续下载，Esc 走取消路径。网络仅传输公开发布信息和用户选中的安装包，无新增系统权限或后台守护进程。
+- 更新器使用 `URLSession`、`CryptoKit.SHA256` 和 Security 公开代码签名 API。本机的异步 `URLSession.download(for:)` 可以下载成功却不向原委托报告进度。使用显式 download task，在串行委托回调中检查大小、报告进度并移出临时文件。网络下载交给 Finder 前保留或设置 macOS 隔离标记。摘要、复制和签名检查在主线程外执行。清理时跳过系统仍挂载的 DMG。
+- 符合自动安装条件时，验证新包的发布团队、公证、版本和架构，原子交换并通过 LaunchServices 重开。回滚助手等候旧进程退出后再次核对设备号和 inode，保留等待期间由其他安装写入的应用。用不同 Bundle ID 的隔离 App 实测了新版本启动、系统拒绝启动后恢复旧版、并发安装保留三个分支。
+- 正式社区包使用 Ad-hoc 签名，下载校验后在 Finder 安装。官方 v0.1.1 的实网对照为 27,936,744 字节。本地 0.1.1 显示已是最新版本，以 0.1.0 触发更新可看到三条实际变更。旧版发布说明把安装附录放在变更前，读取新旧 Release 时都应去掉打包脚本生成的附录，保留维护者写的内容。实网记录有 64 次递增进度回调直至 100%，1% 取消以及超过声明大小的提前中止均通过。
+- **构建与测试**。Mac16,8（M4 Pro、24 GB）、macOS 27.2.1、Xcode 27.2。`python3 scripts/check-engineering-standards.py --self-test` 与全检通过，42 条规则零违规。`swift build` 成功，`swift test` 83/83。`scripts/verify-app.py --incremental --smoke-trials 1 --isolate-media-tests` 执行原生构建、Xcode 测试 690/690、冒烟 75/75，零 Swift 告警。一次 Debug 启动的第三个空闲样本 CPU 为 0.0165%，RSS 182.6 MiB。上轮曾失败的缩略图清理用例连续复跑 15 次及本次全量均通过。发布 CLI 自测、插件自测及 `size-audit --strict` 均通过。 [原生测试结果](.build/update-package-verification/delivery-evidence/test-summary.json)
+- **交互与发布边界**。用隔离配置和模拟发布数据操作真实设置窗口，验证右下角提示不抢焦点、辅助功能可读发布说明、下载转后台后可再次打开并用 Esc 取消。Developer ID 真实公证升级、Intel 物理设备、干净 macOS 26、真人 VoiceOver 及切换系统降低透明度为未执行。发布版本保持 0.1.1（102）。 [设置专项 XCTest](.build/update-package-verification/ui-check/UpdateUI-9.xcresult) · [实网更新](.build/update-package-verification/backend-recheck/github-release-verification.log) · [重启和回滚](.build/update-package-verification/backend-recheck/launch-services.log)
+- 从仓库根目录执行 `git apply -R .build/update-package-verification/update-release.patch` 可撤销本次源码和资产变更。若需同步本机试用包，再执行 `python3 scripts/wp.py build-local --arch host`。 [完整变更清单](.build/update-package-verification/changed-files.txt)
 
 ### 2026-12-10 · 织岛与金纬金边、切舱顶部贴合
 

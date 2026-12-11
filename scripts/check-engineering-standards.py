@@ -52,9 +52,11 @@ class Violation:
 BKD03_FROZEN_COUPLINGS: set[tuple[str, str, str]] = set()
 
 BKD04_NETWORK_ALLOWLIST: set[str] = {
-    # ADR-026: Single host-mediated opt-in network broker with domain allowlist, anti-SSRF,
+    # ADR-026: Host-mediated opt-in plugin network broker with domain allowlist, anti-SSRF,
     # redirect re-validation, ephemeral sessions, Mist Shield gating, and redacted audit.
     "WeavePivot/WeaveKernel/Network/PluginNetworkBroker.swift",
+    # First-party GitHub updates only. Fixed repository, checked redirects, no credentials.
+    "WeavePivot/WeaveServices/AppUpdateService.swift",
 }
 
 BKD06_SMAPP_ALLOWLIST: set[str] = {
@@ -472,7 +474,7 @@ def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violatio
             violations.append(Violation("BKD-02", rel_path, idx, snippet, "WeaveKernel outside StageHosts must remain UI-free (zero SwiftUI/AppKit imports)."))
 
         if rel_path not in BKD04_NETWORK_ALLOWLIST and network_rx.search(call_code):
-            violations.append(Violation("BKD-04", rel_path, idx, snippet, "Unapproved networking API forbidden by ADR-006/ADR-026 (only PluginNetworkBroker.swift allowed)."))
+            violations.append(Violation("BKD-04", rel_path, idx, snippet, "Unapproved networking API. Use the audited plugin broker or first-party app update service."))
 
         if private_rx.search(call_code):
             violations.append(Violation("BKD-05", rel_path, idx, snippet, "Private API / dynamic class/symbol probing forbidden."))

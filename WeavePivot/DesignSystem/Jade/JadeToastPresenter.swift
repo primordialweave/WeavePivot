@@ -31,6 +31,11 @@ public struct JadeToastItem: Identifiable, Equatable {
     }
 }
 
+public enum JadeToastPosition: Sendable, Equatable {
+    case windowBottomCenter
+    case screenBottomTrailing
+}
+
 enum JadeToastPlacement {
     static let defaultBottomInset: CGFloat = 28
     static let defaultScreenMargin: CGFloat = 12
@@ -41,15 +46,16 @@ enum JadeToastPlacement {
         hostFrame: CGRect,
         visibleScreenFrame: CGRect,
         bottomInset: CGFloat = defaultBottomInset,
-        margin: CGFloat = defaultScreenMargin
+        margin: CGFloat = defaultScreenMargin,
+        position: JadeToastPosition = .windowBottomCenter
     ) -> CGPoint {
         let minX = visibleScreenFrame.minX + margin
         let maxX = max(minX, visibleScreenFrame.maxX - margin - toastSize.width)
         let minY = visibleScreenFrame.minY + margin
         let maxY = max(minY, visibleScreenFrame.maxY - margin - toastSize.height)
 
-        let rawX = hostFrame.midX - toastSize.width / 2
-        let rawY = hostFrame.minY + bottomInset
+        let rawX = position == .screenBottomTrailing ? maxX : hostFrame.midX - toastSize.width / 2
+        let rawY = (position == .screenBottomTrailing ? visibleScreenFrame.minY : hostFrame.minY) + bottomInset
         return CGPoint(
             x: round(Swift.min(Swift.max(rawX, minX), maxX)),
             y: round(Swift.min(Swift.max(rawY, minY), maxY))
@@ -160,13 +166,17 @@ public final class JadeToastPresenter {
         tone: JadeNoticeTone = .success,
         icon: JadeIconName? = nil,
         duration: TimeInterval = 2.0,
-        in hostWindow: NSWindow? = nil
+        in hostWindow: NSWindow? = nil,
+        position: JadeToastPosition = .windowBottomCenter
     ) {
         let item = JadeToastItem(tone: tone, icon: icon, title: title, detail: detail, duration: duration)
-        show(item, in: hostWindow)
+        show(item, in: hostWindow, position: position)
     }
 
-    public func show(_ item: JadeToastItem, in explicitWindow: NSWindow? = nil) {
+    public func show(
+        _ item: JadeToastItem, in explicitWindow: NSWindow? = nil,
+        position: JadeToastPosition = .windowBottomCenter
+    ) {
         dismissTask?.cancel()
         currentItem = item
 
@@ -223,7 +233,8 @@ public final class JadeToastPresenter {
         let origin = JadeToastPlacement.computeOrigin(
             toastSize: toastSize,
             hostFrame: hostFrame,
-            visibleScreenFrame: visibleFrame
+            visibleScreenFrame: visibleFrame,
+            position: position
         )
         let frame = CGRect(
             x: origin.x - Self.shadowInset,

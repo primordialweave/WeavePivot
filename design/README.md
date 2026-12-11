@@ -13,7 +13,7 @@
 design/
 ├── README.md                            # 本目录总说明（Brand V3 统一版）
 ├── assets/                              # 规范化导出资产与唯一 SHA-256 清单
-│   ├── manifest.csv                     # 全量 108 项资产索引、尺寸、接入状态与 SHA-256
+│   ├── manifest.csv                     # 全量 109 项资产索引、尺寸、接入状态与 SHA-256
 │   ├── branding/                        # Brand V3 四方青玉云结主标、单色标、中英转曲字标、朱砂印
 │   │   └── app-icon/                    # 浅瓷青玉默认 AppIcon（10 槽位）+ 浅/深色 1024×1024 母图
 │   ├── icons/
@@ -21,7 +21,9 @@ design/
 │   │   └── feature/                     # 8 枚 24×24 织枢专属模板 SVG + WeavePivotFeatureIcons.xcassets
 │   ├── patterns/eastern/                # 8 款东方几何与自然纹样（浅/深 SVG + @2x PNG，共 32 件）
 │   ├── textures/seamless/               # 3 款 512×512 无缝透明材质 PNG（玉石细纹/宣纸纤维/微噪声）
-│   └── backgrounds/interface/           # 3 主题（山水留白/竹影/青瓷釉面）× 浅/深 × wide/window/card PNG
+│   └── backgrounds/
+│       ├── interface/                   # 3 主题（山水留白/竹影/青瓷釉面）× 浅/深 × wide/window/card PNG
+│       └── installer/                   # Finder 安装卷背景（1x/2x TIFF）
 ├── prototypes/                          # 模块化高保真界面原型库与青玉组件扩展设计板
 │   ├── README.md                        # 原型目录说明与复现指令
 │   ├── index.html                       # 交互式总控台（6 大模块 14 张 @2x 原型 + 测量批注浮层）
@@ -52,6 +54,7 @@ design/
 - **东方纹样（`assets/patterns/eastern/`）**：`tile-xy`（平织 `80×80`、斜织 `96×96`、平水纹 `160×72`）、`tile-x`（卷云边 `176×42`）、`standalone`（如意云 `224×110`、回水环 `220×130`、玉线角 `110×110`、织结分隔 `264×34`）；浅/深色独立选用，不直接反相。详细参数见 [sources/patterns/pattern-mapping.json](sources/patterns/pattern-mapping.json)。
 - **无缝材质（`assets/textures/seamless/`）**：`512×512 px` 透明 `@2x` PNG 按 `256×256 pt` 双向平铺（不拉伸），浅/深色推荐图层叠加起点：玉石细纹 `72% / 63%`、宣纸纤维 `67% / 56%`、微噪声 `68% / 62%`。可通过 `python3 design/sources/textures/generate-textures.py <output_dir>` 离线复现。
 - **界面留白背景（`assets/backgrounds/interface/`）**：`wide (1920×1080)`、`window (1440×900)`、`card (800×600)` 仅用于空状态或引导页，左侧 `x=8%–56%, y=16%–52%` 为预设文字安全区，禁止铺在常态密集素材列表下方。
+- **Finder 安装卷背景（`assets/backgrounds/installer/`）**：`660×448 pt`，TIFF 内含 `1x` 与 `2x`，由打包脚本写入安装卷。可编辑源稿见 [background-weavepivot-installer.svg](sources/branding/background-weavepivot-installer.svg)。
 
 ---
 

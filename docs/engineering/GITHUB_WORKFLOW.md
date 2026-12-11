@@ -20,7 +20,7 @@ PR 评审 + CI 全绿 ◀── 全量本地验收 (wp.py verify --full + size-a
 wp.py version --set X.Y.Z --bump-build ──▶ 推送 SemVer Tag (vX.Y.Z / vX.Y.Z-rc.1)
                                                         │
                                                         ▼
-.github/workflows/release.yml (Preflight → Build/Test/Smoke → Universal DMG/ZIP → GitHub Release)
+.github/workflows/release.yml (Preflight → Build/Test/Smoke → Three DMGs and Universal ZIP → GitHub Release)
                                                         │
                                                         ▼
 官网固定直链 (/releases/latest/download/WeavePivot-universal.dmg & latest.json)
@@ -40,7 +40,7 @@ wp.py version --set X.Y.Z --bump-build ──▶ 推送 SemVer Tag (vX.Y.Z / vX.
 | `python3 scripts/wp.py verify --release` | `--full` 全套 + Universal（`arm64 + x86_64`）Hardened Runtime 与 `WeaveJSCWorker` App Sandbox 验签 | 发版前最终演练 |
 | `python3 scripts/wp.py verify --full --test-plan coverage\|tsan` | 切换运行代码覆盖率或 Thread Sanitizer 并发检测计划 | 并发改动 / 里程碑覆盖率审计 |
 | `python3 scripts/wp.py build-local` | 构建本地 Release `.build/WeavePivot.app`、自动发现本地代码签名证书稳定 TCC 并同步 LaunchServices | 真机手工交互验证（加 `--arch host` 单架构加速） |
-| `python3 scripts/wp.py package --dmg --zip --stable-alias` | 打包 Universal `.dmg`/`.zip`、无版本稳定别名、`SHA256SUMS.txt`、`latest.json` 与发版说明附录 | 本地发版演练 / Release CI（加 `--distribution` 切换 Developer ID 公证） |
+| `python3 scripts/wp.py package --dmg --zip --stable-alias` | 打包通用、Apple 芯片和 Intel 芯片三个 DMG，以及通用 ZIP、ZIP 固定别名、校验清单和发版说明 | 本地发版演练 / Release CI（加 `--distribution` 切换 Developer ID 公证） |
 | `python3 scripts/wp.py version [--set X.Y.Z --bump-build \| --check-tag vX.Y.Z]` | 单真源查看、统一更新 4 处 `project.pbxproj` 版本/构建号并执行 `plutil -lint`、校验 Tag 一致性 | 准备发版与 CI Preflight |
 | `python3 scripts/wp.py size-audit --strict` | 审计源码/测试单文件行数、5 份 `.xcstrings` 均衡、`Assets.xcassets` 体积与 HEIC 规范、`poc/` 缓存 | 提 PR 前与阶段体量治理 |
 | `python3 scripts/wp.py icons --changed` | 校验修改过的液态青玉动态图标几何与居中（透传 `verify_jade_icons.py`） | 新增/修改 `JadeIconName` 图标时 |
@@ -142,7 +142,8 @@ python3 scripts/wp.py verify --quick
      ```
 4. `.github/workflows/release.yml` 自动执行：
    - **Preflight（Ubuntu）**：校验 Tag 与 `MARKETING_VERSION` 100% 一致 + 40 条静态门禁 + CLI 自测（不匹配秒级失败，零浪费 macOS Runner）；
-   - **Build & Release（`macos-26`）**：SwiftPM 14 模块清理编译（0 警告）+ `swift test` → 全量 XCTest（Default Test Plan）与 Native Smoke → `wp.py package --dmg --zip --stable-alias` 构建 Universal（`arm64 + x86_64`）并校验 Hardened Runtime + `WeaveJSCWorker` App Sandbox → 自动合成 `.github/release.yml` 分类更新日志与双语安装 / SHA-256 / Gatekeeper 放行说明 → 通过内置 `gh release create` 发布 GitHub Release（零第三方 Action 依赖）。
+   - **Build & Release（`macos-26`）**：SwiftPM 编译、XCTest 与原生 Smoke。使用 `wp.py package --dmg --zip --stable-alias` 一次构建通用应用，再导出并校验三种 DMG 和通用 ZIP。
+   - **Publish（Ubuntu）**：确认架构、产物与校验清单匹配后，将更新日志放在安装说明前，再发布 GitHub Release。
 
 ### 5.2 手动发版演练（Draft Release）
 在 GitHub → **Actions** → **WeavePivot Release** → **Run workflow** 中输入与当前 `MARKETING_VERSION` 匹配的 Tag，保持默认 `draft = true`，即可端到端演练构建、产物校验与草稿 Release 生成，确认无误后再公开。
@@ -155,15 +156,16 @@ python3 scripts/wp.py verify --quick
 
 | 产物文件名 | 用途 |
 | --- | --- |
-| `WeavePivot-vX.Y.Z-universal.dmg`（及 `.sha256`） | 带版本号的推荐安装镜像（内含 `/Applications` 拖拽快捷方式） |
+| `WeavePivot-universal.dmg`（及 `.sha256`） | 适用于 Apple 或 Intel 芯片的安装镜像 |
+| `WeavePivot-arm64.dmg`（及 `.sha256`） | Apple 芯片安装镜像 |
+| `WeavePivot-x86_64.dmg`（及 `.sha256`） | Intel 芯片安装镜像 |
 | `WeavePivot-vX.Y.Z-universal.zip`（及 `.sha256`） | 带版本号的压缩包 |
-| `WeavePivot-universal.dmg`（及 `.sha256`） | **无版本号稳定别名**，供官网主按钮免改代码永久直连 |
 | `WeavePivot-universal.zip`（及 `.sha256`） | 无版本号稳定别名 |
 | `SHA256SUMS.txt` | 全产物 SHA-256 校验总表 |
-| `latest.json` | 官网前端静态版本元数据（版本号、发布时间、最低系统版本、架构、签名模式、体积、SHA-256） |
+| `latest.json` | 官网前端静态版本元数据（版本号、发布时间、最低系统版本、架构、签名模式、体积、SHA-256、固定到当前 Tag 的下载链接） |
 
 ### 6.1 官网零改动下载直链
-- **DMG 永久直链**：`https://github.com/primordialweave/WeavePivot/releases/latest/download/WeavePivot-universal.dmg`
+- **DMG 永久直链**：[通用版](https://github.com/primordialweave/WeavePivot/releases/latest/download/WeavePivot-universal.dmg)、[Apple 芯片版](https://github.com/primordialweave/WeavePivot/releases/latest/download/WeavePivot-arm64.dmg)、[Intel 芯片版](https://github.com/primordialweave/WeavePivot/releases/latest/download/WeavePivot-x86_64.dmg)
 - **ZIP 永久直链**：`https://github.com/primordialweave/WeavePivot/releases/latest/download/WeavePivot-universal.zip`
 - **最新元数据 JSON**：`https://github.com/primordialweave/WeavePivot/releases/latest/download/latest.json`
 - **全部历史版本页**：`https://github.com/primordialweave/WeavePivot/releases`
@@ -177,11 +179,11 @@ async function hydrateDownloadSection() {
   const res = await fetch(LATEST_JSON, { cache: "no-cache" });
   if (!res.ok) return;
   const data = await res.json();
-  const dmg = data.artifacts.find((item) => item.kind === "dmg");
+  const dmg = data.artifacts.find((item) => item.kind === "dmg" && item.architecture === "universal");
   // 字段：data.version, data.minMacOS ("26.0"), data.signingMode ("adhoc-hardened")
   // dmg.downloadUrl, dmg.sizeBytes, dmg.sha256
   console.log("Latest WeavePivot:", data.version, dmg?.sha256);
 }
 ```
 
-> **隐私约束**：客户端本体严禁在后台静默轮询上述更新地址，仅允许用户主动触发「检查更新」时发起单次请求（见 `ADR-008`）。
+应用仅在用户主动检查更新，或开启通用设置中的「自动检查更新」后，才向官方 GitHub Releases 查询版本。自动检查默认关闭。详见 [发布与分发指南](RELEASE_DISTRIBUTION.md#4-应用内更新)。

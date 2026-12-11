@@ -35,9 +35,9 @@ The Liquid Celadon Glass interface ships 213 programmatic icons and 5 domain str
 
 ## System requirements and installation
 
-WeavePivot requires macOS 26.0 or later. Official release archives ship a Universal binary containing Apple Silicon `arm64` and Intel `x86_64` slices.
+WeavePivot requires macOS 26.0 or later. Choose a Universal, Apple silicon (`arm64`), or Intel (`x86_64`) disk image.
 
-1. Download `WeavePivot-universal.dmg` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/primordialweave/WeavePivot/releases/latest).
+1. Download the disk image for your Mac and `SHA256SUMS.txt`. Choose `WeavePivot-universal.dmg` if you are unsure which chip your Mac uses. [GitHub Releases](https://github.com/primordialweave/WeavePivot/releases/latest)
 2. Compute the SHA-256 digest in Terminal and compare it against the matching entry in `SHA256SUMS.txt`:
 
 ```bash
@@ -51,7 +51,7 @@ shasum -a 256 WeavePivot-universal.dmg
 xattr -dr com.apple.quarantine /Applications/WeavePivot.app
 ```
 
-See the [release distribution guide](docs/engineering/RELEASE_DISTRIBUTION.md) for packaging checks, notarization configuration, and uninstallation details.
+Open Settings → About → Check for Updates to read release notes and download an update. To receive update notices, enable automatic checks in Settings → General. Community builds complete installation in Finder. [Release distribution guide](docs/engineering/RELEASE_DISTRIBUTION.md)
 
 ## Privacy, permissions, and data
 
@@ -85,7 +85,7 @@ python3 scripts/wp.py verify --full --smoke-trials 1
 python3 scripts/wp.py size-audit --strict
 ```
 
-Build Universal distribution archives with `DMG`, `ZIP`, and `SHA256SUMS.txt` outputs:
+Build the three DMGs, the Universal ZIP, and the SHA-256 checksum list.
 
 ```bash
 python3 scripts/wp.py package --dmg --zip --stable-alias
