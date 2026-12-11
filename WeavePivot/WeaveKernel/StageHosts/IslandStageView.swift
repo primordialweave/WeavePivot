@@ -58,8 +58,7 @@ struct IslandStageView: View {
                 islandContent(
                     layout: layout,
                     state: state,
-                    showLiveDormantWings: showLiveDormantWings,
-                    showDormantCollar: showDormantCollar
+                    showLiveDormantWings: showLiveDormantWings
                 )
                 .frame(width: layout.islandRect.width, height: layout.islandRect.height, alignment: .top)
                 .allowsHitTesting(!showDormantCollar && (state != .awake || host.context.isDragMagnetActive))
@@ -89,8 +88,7 @@ struct IslandStageView: View {
     private func islandContent(
         layout: IslandLayout,
         state: IslandDisplayState,
-        showLiveDormantWings: Bool,
-        showDormantCollar: Bool
+        showLiveDormantWings: Bool
     ) -> some View {
         VStack(spacing: 0) {
             if layout.mode == .notchFused {
@@ -109,10 +107,8 @@ struct IslandStageView: View {
                         .padding(.horizontal, 16)
                         .opacity(0.68)
                 }
-            } else if showDormantCollar {
-                detachedDormantLiveBar
-            } else if state == .expanded {
-                detachedExpandedHeader
+            } else if state != .result {
+                detachedCollar(layout: layout, state: state)
             }
 
             if host.showsSearchField {
@@ -137,12 +133,16 @@ struct IslandStageView: View {
                 case .compact:
                     EmptyView()
                 case .result:
-                    IslandResultBodyView(
-                        host: host,
-                        layout: layout,
-                        optics: optics,
-                        copiedResultFeedback: $copiedResultFeedback
-                    )
+                    if layout.mode == .detachedCapsule {
+                        HStack(spacing: 0) {
+                            WukongCollarSlotSpacer()
+                            resultBody(layout: layout)
+                            IslandWingStatusView(host: host, optics: optics, compact: true)
+                        }
+                        .padding(.horizontal, IslandLayout.detachedCollarInset)
+                    } else {
+                        resultBody(layout: layout)
+                    }
                 case .expanded:
                     expandedCompartmentBody
                         .padding(.top, IslandExpandedContentMetrics.bodyPaddingBefore)
@@ -155,97 +155,39 @@ struct IslandStageView: View {
         }
     }
 
-    private var detachedExpandedHeader: some View {
-        HStack(spacing: 6) {
-            WukongCollarSlotSpacer()
-            Spacer(minLength: 4)
-            IslandCompartmentSwitcher(
-                host: host,
-                optics: optics,
-                reduceMotion: effectiveReduceMotion,
-                namespace: compartmentNamespace
-            )
-            IslandTopCollarUtilityCluster(host: host, state: .expanded, optics: optics)
-        }
-        .frame(height: IslandExpandedContentMetrics.detachedHeaderHeight - 8)
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
+    private func resultBody(layout: IslandLayout) -> some View {
+        IslandResultBodyView(
+            host: host,
+            layout: layout,
+            optics: optics,
+            copiedResultFeedback: $copiedResultFeedback
+        )
     }
 
-    private var detachedDormantLiveBar: some View {
-        HStack(spacing: 8) {
-            if host.islandPreferences.companionMode.showsWukongCharacter || host.isHoveringDormantIsland || host.context.pointerInside {
-                WukongCollarSlotSpacer()
-            }
+    private func detachedCollar(layout: IslandLayout, state: IslandDisplayState) -> some View {
+        // The Ruyi warning staff occupies the rightmost 18 pt of the error collar.
+        let warningStaffInset: CGFloat = state == .error && host.islandPreferences.companionMode.usesRuyiStaffProps ? 18 : 0
+        return HStack(spacing: 6) {
+            WukongCollarSlotSpacer()
             Spacer(minLength: 4)
-            if !host.mistEnabled,
-               host.context.activeTasks == 0,
-               !host.pasteQueueActive,
-               let wing = host.activeWidgetLiveWing {
-                let wingAccent = wing.priority >= 20 ? ObsidianGoldPalette.champagne : optics.crown
-                JadeIcon(
-                    name: JadeIconName.resolve(wing.iconName, fallback: .plugins),
-                    size: 13,
-                    style: .engraved,
-                    monochromeColor: wingAccent
+            IslandWingStatusView(host: host, optics: optics, compact: true)
+            if state == .expanded {
+                IslandCompartmentSwitcher(
+                    host: host, optics: optics, reduceMotion: effectiveReduceMotion,
+                    namespace: compartmentNamespace
                 )
-                if let leftLabel = wing.leftLabel, !leftLabel.isEmpty {
-                    Text(leftLabel)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.92))
-                        .lineLimit(1)
-                }
-                if let rightLabel = wing.rightLabel, !rightLabel.isEmpty {
-                    Text(rightLabel)
-                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(wingAccent)
-                        .lineLimit(1)
-                        .contentTransition(.numericText())
-                }
-            } else {
-                if host.mistEnabled {
-                    JadeIcon(
-                        name: .mistVeil,
-                        size: 13.5,
-                        style: .engraved,
-                        monochromeColor: optics.crown
-                    )
-                } else if !host.islandPreferences.companionMode.showsWukongCharacter && !host.context.pointerInside {
-                    JadeIcon(
-                        name: .brand,
-                        size: 13.5,
-                        style: .engraved,
-                        monochromeColor: optics.crown
-                    )
-                }
-                if host.context.activeTasks > 0 {
-                    HStack(spacing: 4) {
-                        Circle().fill(optics.crown).frame(width: 5.5, height: 5.5)
-                        Text("\(host.context.activeTasks)")
-                            .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(Color.white.opacity(0.92))
-                            .contentTransition(.numericText())
-                    }
-                } else if host.pasteQueueActive {
-                    HStack(spacing: 3) {
-                        JadeIcon(name: .queue, size: 12.5, style: .engraved, monochromeColor: ObsidianGoldPalette.champagne)
-                        Text("\(host.pasteQueueCount)")
-                            .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(Color.white.opacity(0.92))
-                            .contentTransition(.numericText())
-                    }
-                } else {
-                    JadeIcon(
-                        name: .expand,
-                        size: 12.5,
-                        style: .engraved,
-                        monochromeColor: ObsidianGoldPalette.champagne.opacity(host.context.pointerInside ? 0.92 : 0.62)
-                    )
-                }
+            }
+            if state == .expanded || state == .compact {
+                IslandTopCollarUtilityCluster(host: host, state: state, optics: optics)
+            } else if (state == .awake && !host.context.isDragMagnetActive)
+                || (state == .dormant && host.isHoveringDormantIsland) {
+                JadeIcon(name: .expand, size: 14, style: .engraved, monochromeColor: optics.crown)
             }
         }
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.trailing, warningStaffInset)
+        .padding(.horizontal, IslandLayout.detachedCollarInset)
+        .frame(maxWidth: .infinity)
+        .frame(height: layout.detachedCollarHeight)
     }
 
     @ViewBuilder
@@ -257,19 +199,6 @@ struct IslandStageView: View {
                 optics: optics,
                 reduceMotion: effectiveReduceMotion
             )
-        } else if layout.mode == .detachedCapsule {
-            HStack(spacing: 8) {
-                WukongCollarSlotSpacer()
-                Text(host.text("app.name"))
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(ObsidianGoldPalette.primaryText)
-                Spacer(minLength: 4)
-                JadeIcon(name: .expand, size: 13.5, style: .engraved, monochromeColor: optics.crown)
-            }
-            .padding(.horizontal, 14)
-            .frame(maxHeight: .infinity)
-        } else {
-            EmptyView()
         }
     }
 

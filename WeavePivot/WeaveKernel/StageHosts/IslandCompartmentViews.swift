@@ -16,256 +16,107 @@ struct IslandWingHeaderView: View {
     let compartmentNamespace: Namespace.ID
 
     var body: some View {
-        let exclusionWidth = layout.cameraExclusionRect?.width ?? 0
-        let collarHeight = max(32, layout.safeAreaTop)
-        HStack(spacing: 0) {
-            leftWingContent
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, state == .dormant ? 10 : 14)
-
-            if exclusionWidth > 0 {
-                Spacer()
-                    .frame(width: exclusionWidth + 10)
-            }
-
-            rightWingContent
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.trailing, state == .dormant ? 10 : 14)
+        let inset: CGFloat = state == .dormant ? 10 : 14
+        let width = max(0, (layout.rightWingRect?.width ?? 0) - (inset - 10))
+        // Wukong is positioned by the unclipped collar overlay. Reserve the complete
+        // leading wing and hardware camera gap even when plugin labels are very long.
+        HStack(spacing: 4) {
+            IslandWingStatusView(host: host, optics: optics, compact: state != .awake)
+            trailingActions
         }
-        .frame(height: collarHeight)
+        .frame(width: width, alignment: .trailing)
+        .clipped()
+        .padding(.trailing, inset)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .frame(height: max(32, layout.safeAreaTop))
     }
 
-    private var showsLeftWukong: Bool {
-        host.islandPreferences.companionMode.showsWukongCharacter || host.isHoveringDormantIsland || host.context.pointerInside
+    private var expandGlyph: some View {
+        JadeIcon(name: .expand, size: 18.5, style: .duoJade, material: .obsidianGold, active: host.context.pointerInside)
+            .frame(width: 26, height: 26)
     }
 
     @ViewBuilder
-    private var leftWingContent: some View {
-        if state == .awake && host.context.isDragMagnetActive {
-            HStack(spacing: 6) {
-                if showsLeftWukong {
-                    WukongCollarSlotSpacer()
-                } else {
-                    JadeIcon(name: .desk, size: 18, style: .duoJade, material: .obsidianGold, active: true)
-                }
-                Text(host.text("island.drop.deskZone"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(host.context.hoveredDropZone == .desk ? 0.96 : 0.74))
-                    .lineLimit(1)
-            }
-        } else if showLiveDormantWings {
-            HStack(spacing: 6) {
-                if showsLeftWukong {
-                    WukongCollarSlotSpacer()
-                }
-                if host.mistEnabled {
-                    JadeIcon(name: .mistVeil, size: 17.5, style: .duoJade, material: .obsidianGold, active: true)
-                } else if host.pasteQueueActive {
-                    if !showsLeftWukong {
-                        JadeIcon(name: .brand, size: 18, style: .duoJade, material: .obsidianGold)
-                    }
-                    Text("\(host.pasteQueueCount)")
-                        .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(Color.white.opacity(0.94))
-                        .contentTransition(.numericText())
-                } else if host.context.activeTasks == 0, let wing = host.activeWidgetLiveWing {
-                    JadeIcon(
-                        name: JadeIconName.resolve(wing.iconName, fallback: .plugins),
-                        size: 17.5,
-                        style: .duoJade,
-                        material: .obsidianGold,
-                        active: wing.priority >= 20
-                    )
-                    if layout.mode == .detachedCapsule, let label = wing.leftLabel, !label.isEmpty {
-                        Text(label)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.92))
-                            .lineLimit(1)
-                    }
-                } else if !showsLeftWukong {
-                    JadeIcon(name: .brand, size: 18, style: .duoJade, material: .obsidianGold)
+    private var trailingActions: some View {
+        switch state {
+        case .dormant:
+            if showLiveDormantWings {
+                if host.context.pointerInside { expandGlyph }
+            } else if host.isHoveringDormantIsland {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 5) {
+                        JadeIcon(name: .goldenWeft, size: 19, style: .duoJade, material: .obsidianGold, active: host.isWeftVisible)
+                            .frame(width: 26, height: 26)
+                        expandGlyph
+                    }.fixedSize()
+                    expandGlyph
                 }
             }
-        } else if state == .expanded || state == .compact || state == .dormant || state == .awake {
-            HStack(spacing: 6) {
-                if showsLeftWukong {
-                    WukongCollarSlotSpacer()
-                } else {
-                    JadeIcon(name: .brand, size: 18.5, style: .duoJade, material: .obsidianGold)
-                }
-                if host.mistEnabled {
-                    JadeIcon(name: .mistVeil, size: 17, style: .duoJade, material: .obsidianGold, active: true)
-                } else if let claim = host.wingResult.activeLeft, state == .awake {
-                    Text(claim.label)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.92))
+        case .awake:
+            if host.context.isDragMagnetActive {
+                HStack(spacing: 6) {
+                    Text(host.text("island.drop.weftZone"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(host.context.hoveredDropZone == .weft ? ObsidianGoldPalette.champagne : Color.white.opacity(0.68))
                         .lineLimit(1)
+                    JadeIcon(name: .goldenWeft, size: 18.5, style: .duoJade, material: .obsidianGold, active: host.context.hoveredDropZone == .weft)
                 }
-            }
-        } else if state == .result {
-            let destKey: String = {
-                switch host.latestResultPreview?.destination {
-                case .weft: return "island.result.hungToWeft"
-                case .flow: return "island.result.flowStarted"
-                case .desk, .none: return "island.result.collected"
-                }
-            }()
-            HStack(spacing: 6) {
-                if showsLeftWukong {
-                    WukongCollarSlotSpacer()
-                } else {
-                    JadeIcon(name: .checkCircle, size: 18, style: .duoJade, material: .obsidianGold, active: true)
-                }
-                if host.context.resultPresentation == .expandedActionStrip || host.context.resultPresentation == .inlineWings {
-                    Text(host.text(destKey))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.95))
-                        .lineLimit(1)
-                }
-            }
-        } else if state == .error {
-            HStack(spacing: 6) {
-                JadeIcon(name: .errorCircle, size: 18, style: .duoJade, material: .cinnabarRed, active: true)
-                Text(host.text("app.name"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.94))
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var rightWingContent: some View {
-        if showLiveDormantWings {
-            HStack(spacing: 7) {
-                if host.context.activeTasks > 0 {
-                    Circle()
-                        .fill(optics.crown)
-                        .frame(width: 6, height: 6)
-                    Text("\(host.context.activeTasks)")
-                        .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(optics.crown)
-                        .contentTransition(.numericText())
-                } else if host.pasteQueueActive {
-                    JadeIcon(name: .queue, size: 17.5, style: .duoJade, material: .obsidianGold, active: true)
-                } else if !host.mistEnabled, let wing = host.activeWidgetLiveWing {
-                    let wingAccent = wing.priority >= 20 ? ObsidianGoldPalette.champagne : optics.crown
-                    if let rightLabel = wing.rightLabel, !rightLabel.isEmpty {
-                        Text(rightLabel)
-                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(wingAccent)
-                            .lineLimit(1)
-                            .contentTransition(.numericText())
-                    } else {
-                        Circle()
-                            .fill(wingAccent)
-                            .frame(width: 6, height: 6)
-                    }
-                }
-                if host.context.pointerInside {
-                    JadeIcon(name: .expand, size: 18.5, style: .duoJade, material: .obsidianGold, active: true)
-                        .frame(width: 26, height: 26)
-                        .transition(.scale(scale: 0.82).combined(with: .opacity))
-                }
-            }
-        } else if state == .dormant {
-            HStack(spacing: 7) {
-                if host.isHoveringDormantIsland {
-                    JadeIcon(
-                        name: .goldenWeft,
-                        size: 19,
-                        style: .duoJade,
-                        material: .obsidianGold,
-                        active: host.isWeftVisible
-                    )
-                    .frame(width: 26, height: 26)
-
-                    JadeIcon(
-                        name: .expand,
-                        size: 18.5,
-                        style: .duoJade,
-                        material: .obsidianGold
-                    )
-                    .frame(width: 26, height: 26)
-                } else {
-                    Circle()
-                        .fill(optics.crown.opacity(0.75))
-                        .frame(width: 5.5, height: 5.5)
-                        .padding(.trailing, 4)
-                }
-            }
-            .animation(WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion), value: host.isHoveringDormantIsland)
-            .animation(WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion), value: host.isWeftVisible)
-        } else if state == .awake && host.context.isDragMagnetActive {
-            HStack(spacing: 6) {
-                Text(host.text("island.drop.weftZone"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(
-                        host.context.hoveredDropZone == .weft
-                            ? ObsidianGoldPalette.champagne
-                            : Color.white.opacity(0.68)
-                    )
-                    .lineLimit(1)
-                JadeIcon(
-                    name: .goldenWeft,
-                    size: 18.5,
-                    style: .duoJade,
-                    material: .obsidianGold,
-                    active: host.context.hoveredDropZone == .weft
-                )
-            }
-        } else if state == .result {
-            if host.context.resultPresentation == .expandedActionStrip {
-                IslandResultOpenButton(host: host, optics: optics)
-            } else if host.context.resultPresentation == .inlineWings {
-                let summary = host.mistEnabled
-                    ? MistShieldMask.fixedPlaceholder
-                    : (host.context.resultSummary ?? host.text("island.result.collected"))
-                Text(summary)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(optics.crown)
-                    .lineLimit(1)
             } else {
-                Circle()
-                    .fill(optics.crown)
-                    .frame(width: 6.5, height: 6.5)
-            }
-        } else if state == .expanded || state == .compact {
-            HStack(spacing: 8) {
-                if state == .expanded {
-                    IslandCompartmentSwitcher(
-                        host: host,
-                        optics: optics,
-                        reduceMotion: reduceMotion,
-                        namespace: compartmentNamespace
-                    )
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        JadeIcon(name: .search, size: 18.5, style: .duoJade, material: .obsidianGold)
+                            .frame(width: 26, height: 26)
+                        expandGlyph
+                    }.fixedSize()
+                    expandGlyph
                 }
-                IslandTopCollarUtilityCluster(
-                    host: host,
-                    state: state,
-                    optics: optics
-                )
             }
-        } else if let claim = host.wingResult.activeRight, state != .error {
-            HStack(spacing: 5) {
-                Text(claim.label)
-                    .font(JadeTypography.islandCompactDigits)
-                    .foregroundStyle(Color.white.opacity(0.88))
-                    .lineLimit(1)
-                JadeIcon(
-                    name: JadeIconName.resolve(claim.symbolName, fallback: .plugins),
-                    size: 17.5,
-                    style: .duoJade,
-                    material: .obsidianGold
-                )
+        case .compact:
+            IslandTopCollarUtilityCluster(host: host, state: state, optics: optics)
+        case .expanded:
+            HStack(spacing: 4) {
+                ViewThatFits(in: .horizontal) {
+                    IslandCompartmentSwitcher(host: host, optics: optics, reduceMotion: reduceMotion, namespace: compartmentNamespace)
+                        .fixedSize()
+                    ScrollView(.horizontal) {
+                        IslandCompartmentSwitcher(host: host, optics: optics, reduceMotion: reduceMotion,
+                                                  namespace: compartmentNamespace, compact: true)
+                    }
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .frame(minWidth: 26, idealHeight: 26, maxHeight: 26)
+                }
+                IslandTopCollarUtilityCluster(host: host, state: state, optics: optics).fixedSize()
             }
-        } else if state == .awake {
-            HStack(spacing: 7) {
-                JadeIcon(name: .search, size: 18.5, style: .duoJade, material: .obsidianGold)
-                    .frame(width: 26, height: 26)
-                JadeIcon(name: .expand, size: 18.5, style: .duoJade, material: .obsidianGold, active: true)
-                    .frame(width: 26, height: 26)
+        case .result:
+            resultReadout
+        case .error:
+            JadeIcon(name: .errorCircle, size: 18, style: .duoJade, material: .cinnabarRed, active: true)
+        }
+    }
+
+    @ViewBuilder
+    private var resultReadout: some View {
+        let destination: String = switch host.latestResultPreview?.destination {
+        case .weft: host.text("island.result.hungToWeft")
+        case .flow: host.text("island.result.flowStarted")
+        case .desk, .none: host.text("island.result.collected")
+        }
+        if host.context.resultPresentation == .expandedActionStrip {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 5) {
+                    Text(destination).font(.system(size: 11.5, weight: .semibold))
+                    IslandResultOpenButton(host: host, optics: optics)
+                }.fixedSize()
+                IslandResultOpenButton(host: host, optics: optics)
             }
+        } else if host.context.resultPresentation == .inlineWings {
+            Text(host.mistEnabled ? MistShieldMask.fixedPlaceholder : (host.context.resultSummary ?? destination))
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(optics.crown)
+                .lineLimit(1)
+        } else {
+            Circle().fill(optics.crown).frame(width: 6.5, height: 6.5)
         }
     }
 }
@@ -384,6 +235,7 @@ struct IslandCompartmentSwitcher: View {
     let optics: IslandAccentOptics
     let reduceMotion: Bool
     let namespace: Namespace.ID
+    var compact = false
 
     var body: some View {
         let compartments = host.availableCompartments
@@ -391,7 +243,7 @@ struct IslandCompartmentSwitcher: View {
         let totalTabs = compartments.count + pluginCompartments.count
         let activeTabID = host.context.activePluginCompartmentID ?? host.context.activeCompartment.rawValue
         if totalTabs > 1 {
-            HStack(spacing: 3) {
+            HStack(spacing: compact ? 1 : 3) {
                 ForEach(compartments) { compartment in
                     let active = host.context.activePluginCompartmentID == nil
                         && host.context.activeCompartment == compartment
@@ -455,7 +307,7 @@ struct IslandCompartmentSwitcher: View {
                         .frame(width: 5, height: 5)
                 }
             }
-            .padding(.horizontal, active ? 9.5 : 7)
+            .padding(.horizontal, compact ? 4 : (active ? 9.5 : 7))
             .frame(height: 26)
             .background {
                 if active {

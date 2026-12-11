@@ -37,12 +37,12 @@
 
 | 可视状态 | 有刘海屏一体融合形态与尺寸（均自屏幕最顶边 `top = 0` 算起） | 视觉与布局结构 |
 |---|---|---|
-| `dormant`（静默态） | 宽 `= gap.width`（有实时翼位宣称时舒展至 `max(gap.width + 104, 290) pt`），高 `= safeAreaTop`（`32 pt`） | 纯 `#000000` 完全隐入物理刘海；无后台动态时零存在感，有实时任务/队列/告警宣称时仅在刘海左右翼微显图标与短状态 |
+| `dormant`（静默态） | 宽 `= gap.width`（有实时翼位宣称时舒展至 `max(gap.width + 104, 290) pt`），高 `= safeAreaTop`（`32 pt`） | 完全收起时主岛以 `#000000` 融入物理刘海，悟空独立栖位遵循伴侣模式与自动隐藏设置。顶领显露时左翼显示悟空，右翼按需显示雾隐、任务、队列或插件实况。 |
 | `awake`（悬停感知态 / 双区拖放舱） | 悬停态宽 `gap.width + 56 pt`、高 `safeAreaTop + 6 pt`；文件磁吸 `SIG-05` 双区拖放舱宽 `468 pt`、高 `safeAreaTop + 96 pt` | 悬停态顶肩微张；文件拖近时直接展开「左 60% 收入织台 · 右 40% 挂上金纬」双区拖放舱（`±6 pt` 交界迟滞防抖） |
-| `compact`（轻量速览态） | 宽 `488 pt`，高 `safeAreaTop + 46 pt`（`78 pt`） | 顶带左翼切换舱位/品牌徽记、右翼雾隐与任务态；下沿一体承载**持久单实例搜索框** + 剪贴板/截图/织台快捷图标 |
-| `result`（完成反馈态） | 宽 `468 pt`，高 `safeAreaTop + 46 pt`（`78 pt`） | 左翼勾选 +「已收入织台 / 已挂上金纬」，下沿呈现缩略图 +「复制 / 置顶 / 查看」三按钮直达条，驻留 `600ms` |
+| `compact`（轻量速览态） | 宽 `488 pt`，高 `safeAreaTop + 46 pt`（`78 pt`） | 左翼保留悟空，右翼显示当前状态和枢台入口。下沿保留搜索框及剪贴板、截图、织台快捷图标。 |
+| `result`（完成反馈态） | 宽 `468 pt`，高 `safeAreaTop + 46 pt`（`78 pt`） | 悟空留在左翼。右翼按反馈样式显示结果摘要、完成标记或查看入口。展开操作条时，下沿显示素材预览与可用操作，鼠标移出后驻留 `600 ms`。 |
 | `expanded`（完整展开态） | 按当前舱室内容调整宽高，尺寸受显示器可见区域限制 | 切换器与常驻搜索栏独立于舱室内容，机身按当前导航显示枢台、货架、动态、插件舱或搜索结果。 |
-| `error`（异常提示态） | 宽 `480 pt`，总高 `safeAreaTop + 132 pt`（`164 pt`） | 顶部双翼显示告警徽标与关闭键，下方一体呈现未授权/失败说明及「打开系统设置 / 重试」按钮 |
+| `error`（异常提示态） | 宽 `480 pt`，总高 `safeAreaTop + 132 pt`（`164 pt`） | 左翼保留悟空，右翼显示告警图标。下方显示失败原因及设置、取消操作。 |
 
 ---
 
@@ -116,7 +116,7 @@
 
 ## 7. 2026-11-28 织岛重构落地补充契约（三舱架构 × 原生液态玻璃 × 双向拖放）
 
-1. **三舱架构与手势防冲突**：`expanded` 态内置 `Hub`（枢台）、`Shelf`（货架）、`Activity`（动态）三舱，顶带左翼以分段胶囊一键切换，支持双指横向滑扫切换（`IslandSwipeCompartmentRecognizer` 强制忽略触控板惯性 `momentumPhase`、纵向主手势以及 `Shelf` 横向滚动区）。
+1. **三舱架构与手势防冲突**。在 `expanded` 态，点按顶领右翼的舱室切换器可进入已启用的 `Hub`（枢台）、`Shelf`（货架）、`Activity`（动态）或插件舱。双指横向滑扫也可切舱（`IslandSwipeCompartmentRecognizer` 忽略触控板惯性 `momentumPhase`、纵向主手势以及 `Shelf` 横向滚动区）。
 2. **持久单实例搜索框与 IME 兼容**。`compact` 与 `expanded` 共用 `JadeSearchCapsule` 和内置的 `JadeResponderSearchField`。同一个 AppKit field editor 随舱室保留，组字期间由输入法处理 `Return`、方向键与 `Esc`。
 3. **刘海纯黑领口 + 机身原生无染色液态玻璃**：`IslandObsidianSurface` 在 `0 ... safeAreaTop` 强制叠加实色 `Color.black` 领口，在 `safeAreaTop` 以下且非静默/非墨晕态时挂载无染色 `.glassEffect(.regular, in: shape)`（规避 macOS 27.2.1 `Glass.regular.tint` 离屏缓存空白缺陷），并叠加动态跟随 `JadeMaterial` 的曜黑青玉底衬与底缘高光；`IslandPanel` 显式锁定 `NSAppearance(named: .darkAqua)`。
 4. **织岛 ↔ 金纬严格互斥**：同为 `.statusBar + 1` 浮层，任一方显式展开或进入拖放态时立即收起另一方，悬停且 `weftHoverEnabled` 开启时直接移交金纬展开，杜绝双浮层在刘海下方堆叠。
@@ -141,7 +141,7 @@
 3. **双形态插件上岛与顶翼统一导航**：纯 Foundation 协议 `IslandWidgetContributing` 支持同一插件微件以「枢台 Bento 微件（`1×1 / 2×1 / 1×2 / 2×2`）」或「顶翼独立舱室（最多 `4` 枚，紧凑尺寸 `468 × 204–214 pt`，位于 `·` 分隔符之后）」单选/并存上岛；顶翼切换器胶囊统一采用 `Capsule(style: .circular)` + 渐变 `strokeBorder`（规避 macOS 27 窄胶囊纯色描边伪影），支持点击与触控板双指横扫统一遍历内建舱与插件舱；设置 → 织岛提供「岛上插件与微件」可视化配置，实时显示 `N / 8 格` 已占容量与超出 `4×2` 上限时的琥珀「`4×2 已满`」提示，内置 `FlowPlugin`（`builtin.flow.quickRuns`）、`QuickNotePlugin`（`builtin.quicknote.scratchpad`）与 `CalendarPlugin`（`builtin.calendar.agenda`）默认关闭按需开启。
 4. **Step 2 本地便签与本地日程微件（`ADR-025` Step 2）**：配套专属液态青玉动态图标 `.quickNote` 与 `.calendar`（目录扩至 `211` 枚）；`QuickNotePlugin` 100% 本地离线经 `PluginDataStore`（`O_NOFOLLOW`/`0o600`）持久化，支持 `IslandObsidianDeclarativeView` 修订同步清空输入框、回车直接提交（`submit:draft`）、清单勾选、复制、存入织台（触发归岛飞线）与雾隐脱敏；`CalendarPlugin` 通过可选能力 `PluginCapability.calendarRead` → `OSPermissionKind.calendars` 接入「隐私与权限」审计中心，被动读取 `EKEventStore.authorizationStatus(for: .event)` 绝不静默弹窗，主动授权后按定时会议优先于全天横幅的顺序展示倒计时与一键复制 `https://` 会议链接，零后台轮询定时器且完整适配雾隐脱敏。
 5. **Step 3 静默双翼微件实况、外部 `.weaveplugin` 上岛与音乐播控（`ADR-025` Step 3）**：
-   - **静默双翼与卫星玉珠实况**：`IslandWidgetContributing.islandLiveWingSnapshot(widgetID:)` 经 `PluginRegistry` 按优先级汇入 `IslandStageHost.activeWidgetLiveWing` 与 `IslandSatelliteBadgeModel.widget`，刘海态左翼渲染图标、右翼渲染紧致数值（如 `14m` / `♪`），外侧浮现可点击直达对应舱室的液态玻璃卫星玉珠；无刘海屏同步渲染至 `detachedDormantLiveBar`；全程由单一真源 `liveDormantWingsActive(for:)` 驱动、纯事件刷新、零后台定时器、雾隐自动隐藏；
+   - **静默双翼与卫星玉珠实况**。插件通过 `IslandWidgetContributing.islandLiveWingSnapshot(widgetID:)` 提交实况，`PluginRegistry` 按优先级选出 `IslandStageHost.activeWidgetLiveWing`。任务与粘贴队列均空闲且雾隐关闭时，有刘海与无刘海的顶领均在右翼显示插件图标，宽度足够时显示短读数（如 `14m` / `♪`）。点击插件的卫星玉珠可进入对应插件舱，插件未提供舱室时进入枢台。`liveDormantWingsActive(for:)` 随状态变化决定是否展开实况顶领。
    - **第三方 `.weaveplugin` 双形态上岛**：`contributions.json` 支持 `islandWidgets`，JSC（`WeaveJSCWorker` 沙盒进程）与 ExtensionKit（XPC 强类型命令）均支持枢台 Bento + 顶翼独立舱 + 静默双翼，并强制阻断 `builtin.` 伪造 ID、重盖 `pluginID`、钳制双翼 `priority ≤ 19` 且优先走插件隔离词表（`PluginLocalizer`）；
    - **音乐播控微件（`MediaControlPlugin`）**：新增专属图标 `.skipPrevious`（目录扩至 `212` 枚），严守零私有 `MediaRemote` 与零联网，以公开 `DistributedNotificationCenter` 被动接收 Apple Music / Spotify 播放状态、公开 `NSAppleScript` 按需执行播控且永不自动拉起未运行播放器；`OSPermissionKind.automation` / `PluginCapability.mediaAutomation` 与 `NSAppleEventsUsageDescription` 透明接入权限审计中心；天气微件暂缓以保持 100% 本地离线。
 
@@ -167,6 +167,8 @@
    - **雾隐敛目（Mist Shield）**：全局雾隐护盾（`mistEnabled == true`）开启时，双眸化为两道向下轻阖的静谧青玉弧线，紧箍敛光。
 
 ### 10.2 「一棒万象 · 幻耙敛宝」如意金箍棒（`RuyiSpine`）全状态内生变形矩阵
+
+下表记录 ADR-029 的动作设计。悟空在顶领的实际站位、毫毛任务点与状态读数的位置，以 2026-12-10 修订的 §11.2 为准。
 
 如意金箍棒由单一参数化脊线 `RuyiSpine(p0, control, p1, radius, stiffness, ferruleGlow, rakeMorph)` 驱动，两端恒带红金双道金箍端帽，在全部织岛/金纬状态间保持**连续单实例空间运动（Container Transform）**：
 
@@ -241,8 +243,8 @@
 ### 11.2 极简双翼顶领、常驻聚光搜索与 `4 × 2` 智能叠放 Bento 舞台
 
 1. **极简双翼顶领（`34 pt` 避让 `cameraExclusionRect`）**：
-   - **左翼**：内嵌几何「金箍火眼」微骨骼取景窗 + 1–3 枚后台任务毫毛金芒点 + 瞬态神态微胶囊；
-   - **右翼**保留静默活翼读数和展开时的设置与定制操作。
+   - **左翼**专供悟空。只要顶领显露，悟空就留在左侧。移出鼠标、输入搜索词、进入结果或错误态只改变表情与交互。完全收起时，独立栖位沿用伴侣模式与自动隐藏设置。
+   - **右翼**承载雾隐、后台任务的毫毛金芒点与计数、粘贴队列、插件实况及原先申请左翼的状态。雾隐期间隐藏插件私密读数。宽度不足时优先精简读数，并保留切舱与设置入口。
 2. **搜索栏常驻**。`IslandCompactSearchBarView` 在紧凑态与展开态保持同一实例，在枢台、货架、动态、插件舱和搜索结果上方显示。点击或按 `⌘F` 取焦。织岛与金纬搜索胶囊在闲置及聚焦时均使用金边，紧凑金色纹样跟随外观开关。展开高度随实际内容更新，超出显示器可见范围的列表使用自定义滚动条。
 3. **统一 Bento 槽位与 Smart Stack 智能叠放（`IslandBentoSlotConfig`）**：
    - 内置能力（`builtin.system.clipboard` 剪贴灵匣、`builtin.system.captureCluster` `2×2` 瞬截控制簇、`builtin.system.trayMini` 暂存叠扇、`builtin.system.wukongStage` `1×1` 灵猴化身）与全部 `IslandWidgetContributing` 插件微件共享同一套 `4 × 2` 槽位数组；

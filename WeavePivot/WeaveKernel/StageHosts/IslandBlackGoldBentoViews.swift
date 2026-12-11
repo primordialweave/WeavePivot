@@ -55,7 +55,6 @@ struct WukongGoldenVisorCollarPill: View {
     var body: some View {
         let expression = host.currentWukongVisorExpression
         let isHoveredOrOpen = state != .dormant || host.isHoveringDormantIsland || isHoveringWukong
-        let showsCharacter = host.islandPreferences.companionMode.showsWukongCharacter || isHoveredOrOpen
         let visorScale: CGFloat = {
             if state == .expanded || state == .compact { return 1.04 }
             return isHoveringWukong ? 1.05 : 1.0
@@ -68,24 +67,12 @@ struct WukongGoldenVisorCollarPill: View {
                 host.handleWukongPoke()
             }
         } label: {
-            ZStack {
-                if showsCharacter {
-                    WukongGoldenVisorView(
-                        motion: host.motion,
-                        expression: expression,
-                        unitScale: visorScale,
-                        reduceMotion: reduceMotion
-                    )
-                } else {
-                    JadeIcon(
-                        name: .brand,
-                        size: 20,
-                        style: .duoJade,
-                        material: .obsidianGold,
-                        active: isHoveredOrOpen
-                    )
-                }
-            }
+            WukongGoldenVisorView(
+                motion: host.motion,
+                expression: expression,
+                unitScale: visorScale,
+                reduceMotion: reduceMotion
+            )
             .frame(
                 width: IslandLayout.wukongCollarPillSize.width,
                 height: IslandLayout.wukongCollarPillSize.height
@@ -101,6 +88,7 @@ struct WukongGoldenVisorCollarPill: View {
         }
         .jadeTooltip(host.text(expression.moodTitleKey))
         .accessibilityLabel(host.text(expression.moodTitleKey))
+        .accessibilityIdentifier("island.collar.wukong")
     }
 }
 

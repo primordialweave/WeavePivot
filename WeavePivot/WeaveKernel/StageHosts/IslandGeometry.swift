@@ -518,6 +518,7 @@ public struct IslandSizeSpec: Sendable, Equatable {
         _ = hasResidentCompanion
         let isTopDocked = mode == .notchFused || detachedStyle == .topDockedNotch
         let notchEar = isTopDocked ? IslandLayoutEngine.earRadius : 0
+        let detachedHeaderHeight = mode == .detachedCapsule ? IslandExpandedContentMetrics.detachedHeaderHeight : 0
         let cornerScale = CGFloat(cornerSoftness.radiusMultiplier)
         let widthScale = CGFloat(sizePreset.widthScale)
         func scaledRadius(_ base: CGFloat) -> CGFloat {
@@ -566,7 +567,7 @@ public struct IslandSizeSpec: Sendable, Equatable {
                 let flowStripExtra: CGFloat = hasFlowDropSlots ? 48 : 0
                 return IslandSizeSpec(
                     width: scaledWidth(544, minWidth: 468),
-                    belowNeckHeight: (mode == .notchFused ? 114 : 122) + flowStripExtra,
+                    belowNeckHeight: (mode == .notchFused ? 114 : 122) + detachedHeaderHeight + flowStripExtra,
                     earRadius: notchEar,
                     bottomRadius: scaledRadius(22)
                 )
@@ -580,7 +581,7 @@ public struct IslandSizeSpec: Sendable, Equatable {
         case .compact:
             return IslandSizeSpec(
                 width: scaledWidth(540, minWidth: 460),
-                belowNeckHeight: 54,
+                belowNeckHeight: 54 + detachedHeaderHeight,
                 earRadius: notchEar,
                 bottomRadius: scaledRadius(20)
             )
@@ -588,7 +589,7 @@ public struct IslandSizeSpec: Sendable, Equatable {
             switch resultPresentation {
             case .inlineWings:
                 return IslandSizeSpec(
-                    width: mode == .notchFused ? max(gapWidth + 196, 384) : 284,
+                    width: mode == .notchFused ? max(gapWidth + 196, 384) : 284 + IslandLayout.wukongCollarPillSize.width + IslandLayout.detachedCollarInset,
                     belowNeckHeight: mode == .notchFused ? 0 : 30,
                     earRadius: isTopDocked ? 8 : 0,
                     bottomRadius: scaledRadius(14)
@@ -618,7 +619,7 @@ public struct IslandSizeSpec: Sendable, Equatable {
         case .error:
             return IslandSizeSpec(
                 width: scaledWidth(528, minWidth: 452),
-                belowNeckHeight: 132,
+                belowNeckHeight: 132 + detachedHeaderHeight,
                 earRadius: notchEar,
                 bottomRadius: scaledRadius(22)
             )
@@ -698,56 +699,38 @@ public struct IslandLayout: Sendable, Equatable {
     /// Resolved canvas-local `40 × 28 pt` rect for the unified unclipped Wukong collar capsule (`ADR-030` V4.4):
     /// - In wingless `.dormant`, returns `externalCompanionRect` (`9 pt` left of the physical notch at menu-bar height).
     /// - Once dual wings expand (hover / Golden Weft / live wings) or the Island opens, returns the leading slot inside `leftWingRect`.
+    public func wukongCollarPillRect(hasDormantCollar: Bool) -> CGRect? {
+        if let externalCompanionRect {
+            return externalCompanionRect
+        }
+        guard state != .dormant || hasDormantCollar else { return nil }
+        let size = Self.wukongCollarPillSize
+        let leading = mode == .notchFused ? (state == .dormant ? 10.0 : 14.0) : Self.detachedCollarInset
+        let height = mode == .notchFused ? max(32, safeAreaTop) : detachedCollarHeight
+        return CGRect(
+            x: islandRect.minX + leading,
+            y: islandRect.minY + max(0, (height - size.height) / 2),
+            width: size.width, height: size.height
+        )
+    }
+
+    static let detachedCollarInset: CGFloat = 12
+
+    /// A compact result shares its single row with the avatar. Input, drops and errors have a separate header.
+    var detachedCollarHeight: CGFloat {
+        switch state {
+        case .dormant, .result: islandRect.height
+        case .awake, .compact, .expanded, .error: min(islandRect.height, IslandExpandedContentMetrics.detachedHeaderHeight)
+        }
+    }
+
     public func wukongCollarPillRect(
         showsWukong: Bool,
         isDragMagnetActive: Bool = false,
         hasDormantCollar: Bool = false,
         hasExpandedSearchQuery: Bool = false
     ) -> CGRect? {
-        guard showsWukong, state != .error else { return nil }
-        if let externalCompanionRect {
-            return externalCompanionRect
-        }
-        let pillW = Self.wukongCollarPillSize.width
-        let pillH = Self.wukongCollarPillSize.height
-        if mode == .notchFused {
-            if state == .dormant && !hasDormantCollar {
-                return nil
-            }
-            let collarH = safeAreaTop > 0 ? safeAreaTop : 32
-            let leadPad: CGFloat = state == .dormant ? 10 : 14
-            let y = islandRect.minY + max(1, (collarH - pillH) * 0.5)
-            return CGRect(x: islandRect.minX + leadPad, y: y, width: pillW, height: pillH)
-        } else {
-            switch state {
-            case .dormant:
-                guard hasDormantCollar else { return nil }
-                return CGRect(
-                    x: islandRect.minX + 12,
-                    y: max(2, islandRect.midY - pillH * 0.5),
-                    width: pillW,
-                    height: pillH
-                )
-            case .awake:
-                guard !isDragMagnetActive else { return nil }
-                return CGRect(
-                    x: islandRect.minX + 14,
-                    y: max(2, islandRect.midY - pillH * 0.5),
-                    width: pillW,
-                    height: pillH
-                )
-            case .expanded:
-                guard !hasExpandedSearchQuery else { return nil }
-                return CGRect(
-                    x: islandRect.minX + 12,
-                    y: islandRect.minY + 8,
-                    width: pillW,
-                    height: pillH
-                )
-            case .compact, .result, .error:
-                return nil
-            }
-        }
+        showsWukong ? wukongCollarPillRect(hasDormantCollar: hasDormantCollar) : nil
     }
 
     /// Island silhouette frame in AppKit screen coordinates.

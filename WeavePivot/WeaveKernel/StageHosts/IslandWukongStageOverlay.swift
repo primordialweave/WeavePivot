@@ -687,7 +687,7 @@ struct IslandWukongStageOverlay: View {
             return CGPoint(x: external.midX, y: external.midY)
         }
         let hasWing = (layout.cameraExclusionRect.map { liveIslandRect.minX < $0.minX - 4 }) ?? true
-        if let pill = layout.wukongCollarPillRect(showsWukong: true, hasDormantCollar: hasWing) {
+        if let pill = layout.wukongCollarPillRect(hasDormantCollar: hasWing) {
             let deltaX = liveIslandRect.minX - layout.islandRect.minX
             return CGPoint(x: pill.midX + deltaX, y: pill.midY)
         }
@@ -732,9 +732,6 @@ struct IslandWukongStageOverlay: View {
                         drawRuyiSpine(in: &ctx, form: proj.propForm, rect: liveIslandRect)
                     }
 
-                    if proj.hairCloneCount > 0 && state != .dormant {
-                        drawHairCloneSparks(in: &ctx, count: proj.hairCloneCount, visorCenter: visorCenter)
-                    }
                 }
                 .frame(width: layout.panelFrame.width, height: layout.panelFrame.height)
                 .allowsHitTesting(false)
@@ -949,18 +946,6 @@ struct IslandWukongStageOverlay: View {
         )
     }
 
-    // MARK: - Layer C: Hair-Clone Gold Beads (`毫毛分身` Active Task Sparks)
-
-    private func drawHairCloneSparks(in ctx: inout GraphicsContext, count: Int, visorCenter: CGPoint) {
-        for idx in 0..<min(3, count) {
-            let cx = visorCenter.x + 19 + CGFloat(idx) * 6.5
-            let cy = visorCenter.y - 5 + CGFloat(idx % 2) * 2.0
-            let glow = CGRect(x: cx - 3.4, y: cy - 3.4, width: 6.8, height: 6.8)
-            ctx.fill(Path(ellipseIn: glow), with: .color(Self.warmGold.opacity(0.26)))
-            let dot = CGRect(x: cx - 1.5, y: cy - 1.5, width: 3.0, height: 3.0)
-            ctx.fill(Path(ellipseIn: dot), with: .color(Self.brightGold))
-        }
-    }
 }
 
 // MARK: - Unclipped Standalone Left-of-Notch Wukong & 120 Hz 360° Backflip Wing Vault (`ADR-030` V4.4)
@@ -1095,16 +1080,7 @@ struct IslandFloatingWukongCollarOverlay: View {
     @State private var lastStableCenter: CGPoint?
 
     var body: some View {
-        let showsWukong = host.islandPreferences.companionMode.showsWukongCharacter
-            || host.isHoveringDormantIsland
-            || host.context.pointerInside
-        let hasSearchQuery = !host.queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if let basePillRect = layout.wukongCollarPillRect(
-            showsWukong: showsWukong,
-            isDragMagnetActive: host.context.isDragMagnetActive,
-            hasDormantCollar: showDormantCollar,
-            hasExpandedSearchQuery: hasSearchQuery
-        ) {
+        if let basePillRect = layout.wukongCollarPillRect(hasDormantCollar: showDormantCollar) {
             let isExternal = layout.externalCompanionRect != nil
             let stretchShiftX = isExternal ? 0 : (liveIslandRect.minX - layout.islandRect.minX)
             let center = CGPoint(x: basePillRect.midX + stretchShiftX, y: basePillRect.midY)
