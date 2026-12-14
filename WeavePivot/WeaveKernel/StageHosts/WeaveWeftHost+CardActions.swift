@@ -49,6 +49,12 @@ extension WeaveWeftHost {
             if case .externalReference(let bookmark, let path) = asset.payloadLocation,
                let url = ClipboardDragProviderFactory.resolveExternalURL(bookmarkData: bookmark, lastKnownPath: path) {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
+                let finderURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder")
+                    ?? URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
+                let config = NSWorkspace.OpenConfiguration()
+                config.activates = true
+                config.hidesOthers = false
+                NSWorkspace.shared.openApplication(at: finderURL, configuration: config, completionHandler: nil)
                 dismiss()
                 return
             }
@@ -234,19 +240,92 @@ extension WeaveWeftHost {
             togglePin(asset)
             return
         }
+        let wasSelectedSet = selectedIDs
         let targets: [WeaveAsset] = selectedIDs.contains(asset.id)
             ? displayedItems.filter { selectedIDs.contains($0.id) }
             : [asset]
         selectedIDs.removeAll()
         // Taking an item down changes only its visibility on the Golden Weft.
-        let ids = targets.map(\.id).filter { !hiddenFromWeftIDs.contains($0) }
+        let idSet = Set(targets.map(\.id).filter { !hiddenFromWeftIDs.contains($0) })
+        let ids = targets.map(\.id).filter { idSet.contains($0) }
         if !ids.isEmpty {
+            let layout = trackLayout(width: max(1, panelWidth))
+            let currentScroll = scrollPosition.offset
+            let sag = WeaveWeftLayout.sag(width: layout.width)
+            let dropDistance = Double(max(240, WeaveWeftLayout.photoMaxHeight(size: weftSize) + 190))
+
+            var neighborRecoils: [(id: UUID, direction: Double)] = []
+            var spawned: [WeftFreeFallCardSnapshot] = []
+            for (index, item) in displayedItems.enumerated() where idSet.contains(item.id) {
+                let baseX = layout.unscrolledCenterX(at: index)
+                let travel = layout.movesWithScroll(index) ? currentScroll : 0
+                let liveX = baseX + travel
+                let ropeY = WeaveWeftLayout.ropeY(x: liveX, width: layout.width, flat: layout.isFlat)
+                let plumbRadians = WukongWeftPendulumBank.catenaryPlumbAngleRadians(
+                    x: liveX,
+                    width: layout.width,
+                    sag: sag,
+                    flat: layout.isFlat
+                )
+                let seedSign: Double = index.isMultiple(of: 2) ? 1.0 : -1.0
+                let channel = pendulumPhysics.startFreeFall(
+                    assetID: item.id,
+                    plumbAngleDegrees: Double(plumbRadians * 180.0 / .pi),
+                    seedSign: seedSign,
+                    dropDistance: dropDistance,
+                    reduceMotion: reduceMotion,
+                    window: panel
+                )
+                spawned.append(
+                    WeftFreeFallCardSnapshot(
+                        id: item.id,
+                        asset: item,
+                        startX: liveX,
+                        ropeY: ropeY,
+                        cardWidth: layout.cardWidth,
+                        sizePreset: weftSize,
+                        wasSelected: wasSelectedSet.contains(item.id),
+                        channel: channel
+                    )
+                )
+                if index > 0 {
+                    let leftID = displayedItems[index - 1].id
+                    if !idSet.contains(leftID) {
+                        neighborRecoils.append((leftID, -1.0))
+                    }
+                }
+                if index + 1 < displayedItems.count {
+                    let rightID = displayedItems[index + 1].id
+                    if !idSet.contains(rightID) {
+                        neighborRecoils.append((rightID, 1.0))
+                    }
+                }
+            }
+
+            if !spawned.isEmpty {
+                fallingCards.removeAll { idSet.contains($0.id) }
+                fallingCards.append(contentsOf: spawned)
+            }
+
             hiddenFromWeftIDs.formUnion(ids)
             undoStack.append(.hiddenFromWeft(assetIDs: ids))
             // Keep non-activating key ownership across last-card removal so an immediate `⌘Z`
             // restores the card instead of falling through to the background application (`MT-17`).
             retainsKeyForPendingUndo = true
             recomputeDisplayedItems()
+
+            if !reduceMotion {
+                for recoil in neighborRecoils {
+                    pendulumPhysics.nudge(
+                        cardID: recoil.id,
+                        angularVelocityDelta: recoil.direction * 22.0,
+                        verticalVelocityDelta: -11.0,
+                        reduceMotion: false,
+                        window: panel
+                    )
+                }
+            }
+            haptics.perform(.alignment, reduceMotion: reduceMotion)
         }
         syncPanelKeyboardOwnership()
     }
@@ -263,6 +342,9 @@ extension WeaveWeftHost {
                 Task { await onTogglePin?(item) }
             }
         case .hiddenFromWeft(let ids):
+            let restored = Set(ids)
+            fallingCards.removeAll { restored.contains($0.id) }
+            pendulumPhysics.cancelFreeFalls(ids: restored)
             hiddenFromWeftIDs.subtract(ids)
             recomputeDisplayedItems()
         }
@@ -272,6 +354,7 @@ extension WeaveWeftHost {
     }
 
     public func holdOnScreen(_ asset: WeaveAsset) {
+        guard !mistEnabled else { return }
         Task {
             await onHoldOnScreen?(asset)
         }
@@ -454,7 +537,7 @@ extension WeaveWeftHost {
             if let panel, panel.isVisible, !panel.ignoresMouseEvents {
                 let mouse = NSEvent.mouseLocation
                 let inWindow = CGPoint(x: mouse.x - panel.frame.minX, y: panel.frame.maxY - mouse.y)
-                if let rect = cardHitRectsInWindow[asset.id], expandedHoverExitRect(for: rect).contains(inWindow) {
+                if let rect = effectiveCardHitRects()[asset.id], expandedHoverExitRect(for: rect).contains(inWindow) {
                     return
                 }
             }
@@ -532,7 +615,7 @@ extension WeaveWeftHost {
         guard isRevealed, let panel else { return false }
         let windowPt = event.locationInWindow
         let inWindow = CGPoint(x: windowPt.x, y: panel.frame.height - windowPt.y)
-        let targetID = cardHitRectsInWindow.first(where: { $0.value.contains(inWindow) })?.key ?? hoveredAssetID
+        let targetID = resolvedCardHit(atWindowPoint: inWindow)?.key ?? hoveredAssetID
         guard let targetID, let asset = displayedItems.first(where: { $0.id == targetID }) else {
             return false
         }

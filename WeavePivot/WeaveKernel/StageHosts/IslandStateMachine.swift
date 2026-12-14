@@ -63,6 +63,7 @@ public enum IslandEvent: Sendable, Equatable {
     case pointerEntered
     case pointerLeft
     case hoverWakeExpired(generation: UInt64)
+    case pointerExitCollapseExpired(generation: UInt64)
     case toggleInvoked
     case clickedIsland
     case expandRequested
@@ -92,6 +93,7 @@ public enum IslandEvent: Sendable, Equatable {
 public enum IslandEffect: Sendable, Equatable {
     case scheduleHoverWake(generation: UInt64)
     case scheduleCompletionHold(generation: UInt64)
+    case schedulePointerExitCollapse(generation: UInt64)
     case cancelPendingTimers
     case triggerInkBloom
     case triggerJadeRipple(intensity: Double)
@@ -136,6 +138,9 @@ public enum IslandStateMachine {
                 // Upgrade calm Sneak Peek tag into the full 3-action strip on hover and suspend auto-collapse.
                 context.resultPresentation = .expandedActionStrip
                 bumpGeneration()
+            } else if context.state == .compact || context.state == .expanded {
+                // Re-entering an open island cancels any pending pointer-exit auto-collapse.
+                bumpGeneration()
             }
 
         case .hoverWakeExpired(let token):
@@ -151,12 +156,23 @@ public enum IslandStateMachine {
             guard !context.isDragMagnetActive, !context.isDropHovered else { break }
             if context.state == .awake && !context.holdsKey {
                 collapseToDormant(releaseKey: false)
+            } else if context.state == .compact || context.state == .expanded {
+                bumpGeneration()
+                effects.append(.schedulePointerExitCollapse(generation: context.generation))
             } else if context.state == .result && !context.holdsKey {
                 bumpGeneration()
                 effects.append(.scheduleCompletionHold(generation: context.generation))
             } else if context.state == .dormant {
                 bumpGeneration()
             }
+
+        case .pointerExitCollapseExpired(let token):
+            guard token == context.generation,
+                  (context.state == .compact || context.state == .expanded),
+                  !context.pointerInside,
+                  !context.isDragMagnetActive,
+                  !context.isDropHovered else { return [] }
+            collapseToDormant()
 
         case .toggleInvoked:
             if context.state == .error {
@@ -177,6 +193,7 @@ public enum IslandStateMachine {
             switch context.state {
             case .dormant, .awake:
                 bumpGeneration()
+                context.pointerInside = true
                 context.state = .compact
                 context.holdsKey = true
                 context.isDragMagnetActive = false
@@ -184,11 +201,13 @@ public enum IslandStateMachine {
                 effects.append(.focusSearchInput)
             case .compact:
                 bumpGeneration()
+                context.pointerInside = true
                 context.state = .expanded
                 context.holdsKey = true
                 effects.append(.triggerInkBloom)
             case .result:
                 bumpGeneration()
+                context.pointerInside = true
                 context.state = .expanded
                 context.holdsKey = true
                 effects.append(.triggerInkBloom)

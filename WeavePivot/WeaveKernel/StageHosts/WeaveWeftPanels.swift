@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import os
 import QuickLookUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -70,11 +71,30 @@ final class NonActivatingKeyReleaseSink {
     }
 }
 
+/// Flipped, layer-backed clipping stage hosting `WeaveWeftDropHostView` so reveal/dismiss slides
+/// run 100% on CoreAnimation's GPU compositor (`transform.translation.y` + `opacity`) without
+/// triggering SwiftUI view-tree re-evaluations or Canvas redraws.
+@MainActor
+final class WeaveWeftStageView: NSView {
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
 /// Transparent full-width top-edge panel hosting the Golden Weft (`金纬`, `ADR-021`, `CLP-13`..`CLP-16`).
 /// Non-activating panel that receives key events only while the host requests keyboard ownership.
 @MainActor
 final class WeaveWeftPanel: NSPanel {
     var holdsKey = false
+    weak var dropHostView: WeaveWeftDropHostView?
     var onScroll: ((NSEvent) -> Bool)?
     var onKeyEvent: ((NSEvent) -> Bool)?
     var onRightClick: ((NSEvent) -> Bool)?
@@ -98,11 +118,13 @@ final class WeaveWeftPanel: NSPanel {
         isMovable = false
         isMovableByWindowBackground = false
         hidesOnDeactivate = false
+        canHide = false
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         acceptsMouseMovedEvents = true
         ignoresMouseEvents = true
         self.contentView = contentView
+        self.dropHostView = contentView as? WeaveWeftDropHostView
     }
 
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
@@ -118,7 +140,7 @@ final class WeaveWeftPanel: NSPanel {
                 return
             }
         }
-        (contentView as? WeaveWeftDropHostView)?.trackOutboundDrag(event)
+        (dropHostView ?? (contentView as? WeaveWeftDropHostView))?.trackOutboundDrag(event)
         super.sendEvent(event)
     }
 
@@ -212,6 +234,7 @@ final class WeaveWeftDropHostView: NSView, NSDraggingSource {
     private var lastDraggedEvent: NSEvent?
     private var dragPreparation: Task<Void, Never>?
     private(set) var hasActiveDragSession = false
+    private let activeDragOperationMaskRaw = OSAllocatedUnfairLock(initialState: NSDragOperation.copy.rawValue)
 
     init(rootView: AnyView) {
         self.hostingView = WeaveWeftFirstMouseHostingView(rootView: rootView)
@@ -312,12 +335,15 @@ final class WeaveWeftDropHostView: NSView, NSDraggingSource {
             let fileType = pasteboardItem.string(forType: .fileURL).flatMap(URL.init(string:)).flatMap {
                 UTType(filenameExtension: $0.pathExtension)
             }
+            let fallbackType: UTType = pasteboardItem.types.contains(.string) ? .plainText : .item
             let image = (index == 0 ? drag.thumbnail : nil)
-                ?? JadeFileIconCache.icon(for: fileType ?? type ?? .item)
+                ?? JadeFileIconCache.icon(for: fileType ?? type ?? fallbackType)
             dragItem.setDraggingFrame(frame, contents: image)
             return dragItem
         }
 
+        let maskRaw = PasteboardBroker.outboundDragOperationMask(for: pasteboardItems).rawValue
+        activeDragOperationMaskRaw.withLock { $0 = maskRaw }
         hasActiveDragSession = true
         let session = beginDraggingSession(with: items, event: event, source: self)
         session.draggingFormation = .stack
@@ -327,7 +353,7 @@ final class WeaveWeftDropHostView: NSView, NSDraggingSource {
         _ session: NSDraggingSession,
         sourceOperationMaskFor context: NSDraggingContext
     ) -> NSDragOperation {
-        .copy
+        NSDragOperation(rawValue: activeDragOperationMaskRaw.withLock { $0 })
     }
 
     nonisolated func draggingSession(
@@ -527,10 +553,9 @@ struct WeaveWeftZoomPreviewView: View {
         VStack(alignment: .leading, spacing: 8) {
             if asset.isMultiFileBundle {
                 let paths = asset.allExternalFilePaths
-                let gridPaths = Array(paths.prefix(4))
-                let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
-                LazyVGrid(columns: cols, spacing: 8) {
-                    ForEach(Array(gridPaths.enumerated()), id: \.offset) { _, path in
+                let gridPaths = Array(paths.prefix(4).enumerated())
+                JadeUniformGridLayout(.fixed(2), columnSpacing: 8, rowSpacing: 8) {
+                    ForEach(gridPaths, id: \.offset) { _, path in
                         let tileThumb = host.filePathThumbnailProvider?(path)
                             ?? (path == paths.first ? thumbnail : nil)
                         let tileVideo = WeftSlipcasePreviewTileView.isVideoPath(path)
@@ -572,47 +597,53 @@ struct WeaveWeftZoomPreviewView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            } else if case .bambooCodeSlip = WeftArtifactClassifier.classify(asset) {
-                JadeInspectorArtifactPreviewCard(asset: asset, height: 296, thumbnail: thumbnail, isMasked: false)
-            } else if let thumbnail {
-                ZStack {
-                    Image(nsImage: thumbnail)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if isVideo {
-                        JadeVideoPlayBadge(diameter: 44)
+            } else {
+                let artifactForm = WeftArtifactClassifier.classify(asset)
+                switch artifactForm {
+                case .bambooCodeSlip, .filmReelFrame, .acousticJadeDisc, .pigmentColorDish, .sealedArchiveCasket:
+                    JadeInspectorArtifactPreviewCard(asset: asset, height: 296, thumbnail: thumbnail, isMasked: false)
+                default:
+                    if let thumbnail {
+                        ZStack {
+                            Image(nsImage: thumbnail)
+                                .resizable()
+                                .interpolation(.high)
+                                .scaledToFit()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            if isVideo {
+                                JadeVideoPlayBadge(diameter: 44)
+                            }
+                        }
+                        .padding(4)
+                        .background(ObsidianGoldPalette.shell)
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(ObsidianGoldPalette.warmWashHover, lineWidth: 0.8)
+                        )
+                    } else {
+                        if asset.kind == .text {
+                            Text(asset.preferredDisplayTitle)
+                                .font(JadeTypography.cardTitleProminent)
+                                .foregroundStyle(ObsidianGoldPalette.primaryText)
+                                .lineLimit(1)
+                        } else {
+                            JadeAssetTitlePlaque(title: asset.preferredDisplayTitle, size: .standard, maxWidth: 300)
+                        }
+                        JadeScrollViewport {
+                            Text(asset.readableText ?? asset.defaultSearchableText)
+                                .font(JadeTypography.code)
+                                .foregroundStyle(ObsidianGoldPalette.primaryText)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(10)
+                        }
+                        .background(ObsidianGoldPalette.shell, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(ObsidianGoldPalette.warmWashHover, lineWidth: 0.8)
+                        )
                     }
                 }
-                .padding(4)
-                .background(ObsidianGoldPalette.shell)
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(ObsidianGoldPalette.warmWashHover, lineWidth: 0.8)
-                )
-            } else {
-                if asset.kind == .text {
-                    Text(asset.preferredDisplayTitle)
-                        .font(JadeTypography.cardTitleProminent)
-                        .foregroundStyle(ObsidianGoldPalette.primaryText)
-                        .lineLimit(1)
-                } else {
-                    JadeAssetTitlePlaque(title: asset.preferredDisplayTitle, size: .standard, maxWidth: 300)
-                }
-                JadeScrollViewport {
-                    Text(asset.readableText ?? asset.defaultSearchableText)
-                        .font(JadeTypography.code)
-                        .foregroundStyle(ObsidianGoldPalette.primaryText)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                }
-                .background(ObsidianGoldPalette.shell, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(ObsidianGoldPalette.warmWashHover, lineWidth: 0.8)
-                )
             }
         }
         .padding(12)

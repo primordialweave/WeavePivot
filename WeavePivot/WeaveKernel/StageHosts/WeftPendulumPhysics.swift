@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import QuartzCore
+import WeavePluginKit
 import WeaveKernelCore
 
 struct WeftWheelFrame {
@@ -63,32 +64,126 @@ final class WeftPendulumCardChannel {
     }
 }
 
-/// On-demand, auto-sleeping 120Hz `CADisplayLink` 2D damped pendulum driver for Golden Weft (`金纬`).
+/// Per-card observable free-fall channel so 120 Hz gravity/tumble updates mutate ONLY the
+/// falling card's GPU transform and opacity without touching hanging cards on the cord.
+@MainActor
+@Observable
+final class WeftFreeFallCardChannel {
+    private var state: WeftFreeFallState
+
+    var offsetX: Double { state.offsetX }
+    var offsetY: Double { state.offsetY }
+    var angleDegrees: Double { state.angleDegrees }
+    var scale: Double { state.scale }
+    var opacity: Double { state.opacity }
+    var claspReleaseProgress: Double { state.claspReleaseProgress }
+
+    init(initialState: WeftFreeFallState = WeftFreeFallState()) {
+        self.state = initialState
+    }
+
+    func apply(_ newState: WeftFreeFallState) {
+        if state != newState {
+            state = newState
+        }
+    }
+}
+
+/// Frozen release geometry for a Golden Weft card detaching into free-fall (`takeDown`).
+public struct WeftFreeFallCardSnapshot: Identifiable {
+    public let id: UUID
+    public let asset: WeaveAsset
+    public let startX: CGFloat
+    public let ropeY: CGFloat
+    public let cardWidth: CGFloat
+    public let sizePreset: WeaveWeftSize
+    public let wasSelected: Bool
+    let channel: WeftFreeFallCardChannel
+}
+
+/// On-demand, auto-sleeping 120Hz `CADisplayLink` 2D damped pendulum + free-fall driver for Golden Weft (`金纬`).
 ///
 /// Hard invariants (`MOTION_STANDARD.md` V2.0):
-/// - **Zero idle CPU (`< 0.1%` at rest)**: `displayLink` is created ONLY when an impulse wakes
-///   at least one card, and is immediately invalidated & released the frame every card converges
-///   below `WeftPendulumSolver.silkCard` rest epsilon.
+/// - **Zero idle CPU (`< 0.1%` at rest)**: `displayLink` is created ONLY when an impulse or free-fall
+///   wakes at least one card, and is immediately invalidated & released the frame every card converges
+///   below `WeftPendulumSolver.silkCard` rest epsilon and all falling cards complete.
 /// - **Zero leaks (`BKD-12`)**: `isolated deinit` unconditionally invalidates the link.
-/// - **Reduce Motion**: impulses are ignored and any active link sleeps immediately.
+/// - **Reduce Motion**: pendulum impulses are ignored; free-falls degrade to a short opacity-only fade.
 @MainActor
 final class WeftPendulumPhysics {
     private let solver: WeftPendulumSolver
+    private let freeFallSolver: WeftFreeFallSolver
     private var states: [UUID: WeftPendulumState] = [:]
     private var channels: [UUID: WeftPendulumCardChannel] = [:]
+    private var freeFallStates: [UUID: WeftFreeFallState] = [:]
+    private var freeFallChannels: [UUID: WeftFreeFallCardChannel] = [:]
     private var pendingScrollFrame: (@MainActor () -> Void)?
     private var displayLink: CADisplayLink?
     private var lastTickTimestamp: CFTimeInterval = 0
     private var proxy: DisplayLinkProxy?
 
-    var isAwake: Bool { displayLink != nil }
+    var onFreeFallCompleted: (@MainActor ([UUID]) -> Void)?
 
-    init(solver: WeftPendulumSolver = .silkCard) {
+    var isAwake: Bool { displayLink != nil }
+    var hasActiveFreeFalls: Bool { !freeFallStates.isEmpty }
+
+    init(
+        solver: WeftPendulumSolver = .silkCard,
+        freeFallSolver: WeftFreeFallSolver = .silkCard
+    ) {
         self.solver = solver
+        self.freeFallSolver = freeFallSolver
     }
 
     isolated deinit {
         sleep()
+    }
+
+    /// Snapshots the live pendulum state for `assetID` so a detaching card preserves $C^1$ angle & velocity.
+    func snapshotState(for assetID: UUID) -> WeftPendulumState {
+        states[assetID] ?? .rest
+    }
+
+    /// Launches a 120 Hz free-fall simulation for a detached card on the shared auto-sleeping display link.
+    func startFreeFall(
+        assetID: UUID,
+        plumbAngleDegrees: Double,
+        seedSign: Double,
+        dropDistance: Double,
+        reduceMotion: Bool,
+        window: NSWindow?
+    ) -> WeftFreeFallCardChannel {
+        let pendulum = states.removeValue(forKey: assetID) ?? .rest
+        channels[assetID]?.reset()
+        let initial = freeFallSolver.makeInitialState(
+            from: pendulum,
+            plumbAngleDegrees: plumbAngleDegrees,
+            seedSign: seedSign,
+            dropDistance: dropDistance,
+            reduceMotion: reduceMotion
+        )
+        let channel = WeftFreeFallCardChannel(initialState: initial)
+        freeFallStates[assetID] = initial
+        freeFallChannels[assetID] = channel
+        wakeIfNeeded(window: window)
+        return channel
+    }
+
+    /// Cancels any in-flight free-fall matching `ids` (e.g. instant `⌘Z` undo mid-fall).
+    func cancelFreeFalls(ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            freeFallStates.removeValue(forKey: id)
+            freeFallChannels.removeValue(forKey: id)
+        }
+        sleepIfIdle()
+    }
+
+    /// Clears all in-flight free-fall simulations immediately (e.g. panel dismiss / shutdown).
+    func clearFreeFalls() {
+        freeFallStates.removeAll()
+        freeFallChannels.removeAll()
+        sleepIfIdle()
     }
 
     /// Returns a stable per-card observation channel (creating one lazily on first access).
@@ -194,27 +289,46 @@ final class WeftPendulumPhysics {
         wakeIfNeeded(window: window)
     }
 
-    /// Advances all active pendulums by an explicit timestep (used both by the display link and unit tests).
+    /// Advances all active pendulums and free-fall cards by an explicit timestep (used both by the display link and unit tests).
     func step(dt: TimeInterval) {
         commitScrollFrame()
-        guard !states.isEmpty else {
-            sleepIfIdle()
-            return
-        }
-        var settledIDs: [UUID] = []
-        for id in Array(states.keys) {
-            guard var state = states[id] else { continue }
-            let stillMoving = solver.step(&state, dt: dt)
-            if stillMoving {
-                states[id] = state
-                channels[id]?.apply(state)
-            } else {
-                settledIDs.append(id)
-                channels[id]?.reset()
+        if !states.isEmpty {
+            var settledIDs: [UUID] = []
+            for id in Array(states.keys) {
+                guard var state = states[id] else { continue }
+                let stillMoving = solver.step(&state, dt: dt)
+                if stillMoving {
+                    states[id] = state
+                    channels[id]?.apply(state)
+                } else {
+                    settledIDs.append(id)
+                    channels[id]?.reset()
+                }
+            }
+            for id in settledIDs {
+                states.removeValue(forKey: id)
             }
         }
-        for id in settledIDs {
-            states.removeValue(forKey: id)
+
+        if !freeFallStates.isEmpty {
+            var completedIDs: [UUID] = []
+            for id in Array(freeFallStates.keys) {
+                guard var state = freeFallStates[id] else { continue }
+                let stillFalling = freeFallSolver.step(&state, dt: dt)
+                freeFallChannels[id]?.apply(state)
+                if stillFalling {
+                    freeFallStates[id] = state
+                } else {
+                    completedIDs.append(id)
+                }
+            }
+            if !completedIDs.isEmpty {
+                for id in completedIDs {
+                    freeFallStates.removeValue(forKey: id)
+                    freeFallChannels.removeValue(forKey: id)
+                }
+                onFreeFallCompleted?(completedIDs)
+            }
         }
         sleepIfIdle()
     }
@@ -222,6 +336,8 @@ final class WeftPendulumPhysics {
     /// Stops the display link immediately and resets all cards cleanly to rest.
     func reset() {
         pendingScrollFrame = nil
+        freeFallStates.removeAll()
+        freeFallChannels.removeAll()
         resetMotion()
     }
 
@@ -242,7 +358,7 @@ final class WeftPendulumPhysics {
     }
 
     private func wakeIfNeeded(window: NSWindow?) {
-        guard displayLink == nil, pendingScrollFrame != nil || !states.isEmpty else { return }
+        guard displayLink == nil, pendingScrollFrame != nil || !states.isEmpty || !freeFallStates.isEmpty else { return }
         let target = DisplayLinkProxy { [weak self] link in
             self?.handleDisplayLinkTick(link)
         }
@@ -279,7 +395,7 @@ final class WeftPendulumPhysics {
     }
 
     private func sleepIfIdle() {
-        if pendingScrollFrame == nil && states.isEmpty { sleep() }
+        if pendingScrollFrame == nil && states.isEmpty && freeFallStates.isEmpty { sleep() }
     }
 }
 

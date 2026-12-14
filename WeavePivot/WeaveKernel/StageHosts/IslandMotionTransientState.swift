@@ -4,6 +4,25 @@ import Observation
 import WeaveKernelCore
 import WeavePluginKit
 
+/// Shared coordinate space name spanning `IslandAnimatedShellContainer`, the Island Bento deck,
+/// and the detached below-Island widget gallery so gallery widgets drag smoothly across the gap.
+enum IslandCanvasCoordinateSpace {
+    static let name = "weave.island.stageCanvas"
+}
+
+/// Live drag payload for dragging a 1:1 true-scale widget from the below-Island gallery onto the Island Bento deck.
+struct IslandGalleryDragSession: Equatable {
+    let widgetID: String
+    let size: IslandWidgetSize
+    let cardSize: CGSize
+    var pointerInCanvas: CGPoint
+    var grabOffset: CGSize
+    var isOverIslandDropZone: Bool
+    var hoveredTargetSlotID: String?
+    var hoveredDropIntent: WukongBentoDragPhysics.DropIntent?
+    var velocityTilt: Double
+}
+
 /// Isolated high-frequency transient animation slice for Weave Island 2.0 & Wukong Companion (`ADR-024`, `ADR-029`).
 /// Observed exclusively by the outer shell, specular rim, and procedural Wukong `Canvas` layer so 120 Hz gesture stretches,
 /// spherical gaze springs, and swallow impulses NEVER trigger body diffs inside Shelf/Search/Hub views.
@@ -47,10 +66,22 @@ final class IslandMotionTransientState {
     var wukongBackflipAngle: CGFloat = 0
     var wukongDizzyPhase: CGFloat = 0
     var wukongAudioPhase: CGFloat = 0
+    var wukongLivePhase: CGFloat = 0
     var wukongOverrideTemperament: WukongTemperament? = nil
     var wukongMicroIdle: WukongMicroIdleAction = .none
+    /// Edge-triggered observable flag for active 360° backflip so `currentWukongVisorExpression` cleanly
+    /// exits `.backflip` the instant `backflipRemaining` hits `0` (zero per-frame invalidation).
+    var isWukongBackflipping: Bool = false
+    /// Edge-triggered observable flag waking/sleeping `WukongVSyncDriver` whenever springs or timers become active.
+    private(set) var isWukongPhysicsActive: Bool = false
     /// Target point in `IslandPanel` canvas coordinates while the Nine-Toothed Rake is actively shooting/hauling.
     var wukongRakeLockTargetInPanel: CGPoint? = nil
+    /// Active drag session when lifting a 1:1 candidate widget from the below-Island gallery onto the Bento deck.
+    var galleryDrag: IslandGalleryDragSession? = nil
+    /// Cached Bento deck bounds in `IslandCanvasCoordinateSpace.name` (updated by `IslandBlackGoldBentoDeckView`).
+    @ObservationIgnored var bentoDeckCanvasRect: CGRect = .zero
+    /// Cached per-slot bounds in `IslandCanvasCoordinateSpace.name` for gallery-to-Bento hit testing.
+    @ObservationIgnored var bentoSlotCanvasFrames: [String: CGRect] = [:]
 
     // MARK: - Internal Semi-Implicit Euler Springs (Not Observed Directly)
 
@@ -70,6 +101,7 @@ final class IslandMotionTransientState {
         pullWidthDelta = 0
         swipeScrubOffset = 0
         cursorSpecularX = nil
+        galleryDrag = nil
     }
 
     func snapWukongToDormantRest() {
@@ -95,8 +127,11 @@ final class IslandMotionTransientState {
         wukongBackflipAngle = 0
         wukongDizzyPhase = 0
         wukongAudioPhase = 0
+        wukongLivePhase = 0
         wukongOverrideTemperament = nil
         wukongMicroIdle = .none
+        if isWukongBackflipping { isWukongBackflipping = false }
+        if isWukongPhysicsActive { isWukongPhysicsActive = false }
     }
 
     func setWukongGazeTarget(_ gaze: WukongSphericalGaze, reduceMotion: Bool) {
@@ -112,6 +147,7 @@ final class IslandMotionTransientState {
             wukongHeadX = gaze.headTarget.x
             wukongHeadY = gaze.headTarget.y
             wukongHeadTilt = gaze.headTiltRadians
+            syncWukongPhysicsActiveFlag()
             return
         }
         eyeXSpring.target = gaze.eyeUnit.x
@@ -120,6 +156,7 @@ final class IslandMotionTransientState {
         headYSpring.target = gaze.headTarget.y
         headTiltSpring.target = gaze.headTiltRadians
         wukongEyeForeshortening = gaze.foreshortening
+        syncWukongPhysicsActiveFlag()
     }
 
     func applyWukongShellImpulse(earVelocity: CGFloat, jellyVelocity: CGFloat, tailVelocity: CGFloat, reduceMotion: Bool) {
@@ -127,19 +164,24 @@ final class IslandMotionTransientState {
         earSpring.impulse(earVelocity)
         jellySpring.impulse(jellyVelocity)
         tailSpring.impulse(tailVelocity)
+        syncWukongPhysicsActiveFlag()
     }
 
     func triggerWukongBackflip(reduceMotion: Bool) {
         guard !reduceMotion else { return }
         backflipRemaining = 0.52
+        if !isWukongBackflipping { isWukongBackflipping = true }
         earSpring.impulse(14.0)
         tailSpring.impulse(12.0)
         jellySpring.impulse(9.5)
+        syncWukongPhysicsActiveFlag()
     }
 
     func cancelWukongBackflip() {
         backflipRemaining = 0
         wukongBackflipAngle = 0
+        if isWukongBackflipping { isWukongBackflipping = false }
+        syncWukongPhysicsActiveFlag()
     }
 
     func triggerWukongWingVault(enteringWing: Bool, reduceMotion: Bool) {
@@ -151,11 +193,8 @@ final class IslandMotionTransientState {
         } else {
             earSpring.impulse(6.5)
             tailSpring.impulse(5.5)
+            syncWukongPhysicsActiveFlag()
         }
-    }
-
-    var isWukongBackflipping: Bool {
-        backflipRemaining > 0.001
     }
 
     func triggerFlyingCopyBead(origin: CGPoint, reduceMotion: Bool) {
@@ -163,6 +202,7 @@ final class IslandMotionTransientState {
         guard !reduceMotion else { return }
         copyGoldBeadToken &+= 1
         earSpring.impulse(7.2)
+        syncWukongPhysicsActiveFlag()
     }
 
     func triggerWukongDizzy(duration: TimeInterval = 1.45, reduceMotion: Bool) {
@@ -171,6 +211,7 @@ final class IslandMotionTransientState {
         dizzyRemaining = duration
         headTiltSpring.impulse(6.5)
         earSpring.impulse(9.0)
+        syncWukongPhysicsActiveFlag()
     }
 
     func clearWukongDizzyAndIdleForRake() {
@@ -182,23 +223,32 @@ final class IslandMotionTransientState {
             || wukongOverrideTemperament == .curiousBlink {
             wukongOverrideTemperament = nil
         }
+        syncWukongPhysicsActiveFlag()
     }
 
     var needsWukongVSyncTick: Bool {
-        if backflipRemaining > 0 || dizzyRemaining > 0 { return true }
-        return !(
-            eyeXSpring.isSettled
-            && eyeYSpring.isSettled
-            && headXSpring.isSettled
-            && headYSpring.isSettled
-            && headTiltSpring.isSettled
-            && earSpring.isSettled
-            && tailSpring.isSettled
-            && jellySpring.isSettled
-        )
+        isWukongPhysicsActive
     }
 
-    func stepWukongPhysics(dt: TimeInterval, isAudioWaveActive: Bool) {
+    private func syncWukongPhysicsActiveFlag() {
+        let active = backflipRemaining > 0
+            || dizzyRemaining > 0
+            || !(
+                eyeXSpring.isSettled
+                && eyeYSpring.isSettled
+                && headXSpring.isSettled
+                && headYSpring.isSettled
+                && headTiltSpring.isSettled
+                && earSpring.isSettled
+                && tailSpring.isSettled
+                && jellySpring.isSettled
+            )
+        if isWukongPhysicsActive != active {
+            isWukongPhysicsActive = active
+        }
+    }
+
+    func stepWukongPhysics(dt: TimeInterval, isAudioWaveActive: Bool, isLiveExpressionActive: Bool = false) {
         eyeXSpring.step(dt: dt)
         eyeYSpring.step(dt: dt)
         headXSpring.step(dt: dt)
@@ -222,8 +272,18 @@ final class IslandMotionTransientState {
             let p = 1.0 - (backflipRemaining / 0.52)
             let eased = 1.0 - pow(1.0 - min(1.0, max(0.0, p)), 2.2)
             wukongBackflipAngle = backflipRemaining > 0 ? CGFloat(eased * .pi * 2.0) : 0
-        } else if wukongBackflipAngle != 0 {
-            wukongBackflipAngle = 0
+            if backflipRemaining <= 0.001 {
+                backflipRemaining = 0
+                wukongBackflipAngle = 0
+                if isWukongBackflipping { isWukongBackflipping = false }
+            }
+        } else {
+            if wukongBackflipAngle != 0 {
+                wukongBackflipAngle = 0
+            }
+            if isWukongBackflipping {
+                isWukongBackflipping = false
+            }
         }
 
         if dizzyRemaining > 0 {
@@ -240,5 +300,13 @@ final class IslandMotionTransientState {
         } else if wukongAudioPhase != 0 {
             wukongAudioPhase = 0
         }
+
+        if isLiveExpressionActive {
+            wukongLivePhase = (wukongLivePhase + CGFloat(dt * 4.8)).truncatingRemainder(dividingBy: .pi * 200)
+        } else if wukongLivePhase != 0 {
+            wukongLivePhase = 0
+        }
+
+        syncWukongPhysicsActiveFlag()
     }
 }

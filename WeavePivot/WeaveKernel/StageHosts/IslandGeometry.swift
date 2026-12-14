@@ -82,12 +82,14 @@ public enum IslandExpandedContentMetrics: Sendable, Equatable {
     static let activityRowSpacing: CGFloat = 6
     static let searchRowHeight: CGFloat = 32
     static let searchRowSpacing: CGFloat = 4
-    static let widgetDrawerHeight: CGFloat = 82
+    static let widgetDrawerHeight: CGFloat = 312
+    static let widgetDrawerGap: CGFloat = 10
 
-    static func chromeHeight(for mode: IslandFusionMode) -> CGFloat {
+    static func chromeHeight(for mode: IslandFusionMode, includesSearchField: Bool = true) -> CGFloat {
         let headerHeight = mode == .notchFused ? notchDividerHeight : detachedHeaderHeight
         // JadeSearchCapsule's minimum height is 35 pt.
-        return headerHeight + searchSpacingBefore + 35 + searchSpacingAfter + bodyPaddingBefore + bodyPaddingAfter
+        let searchHeight: CGFloat = includesSearchField ? (searchSpacingBefore + 35 + searchSpacingAfter) : 0
+        return headerHeight + searchHeight + bodyPaddingBefore + bodyPaddingAfter
     }
 
     static func activityViewportHeight(taskCount: Int) -> CGFloat {
@@ -128,14 +130,16 @@ public enum IslandExpandedContentMetrics: Sendable, Equatable {
         case .hubBento(let solution):
             return CGFloat(solution.suggestedBodyWidth)
         case .modularBento(let solution, let hasWidgetDrawer):
-            let base = CGFloat(solution.isEmpty ? 528.0 : max(540.0, solution.suggestedBodyWidth))
-            return hasWidgetDrawer ? max(612, base) : base
+            // Reserve enough right-collar width on a 185 pt hardware notch to show all built-in + plugin
+            // compartment icons alongside Hub's 2-button utility cluster (edit, settings) without clipping.
+            let base = CGFloat(solution.isEmpty ? 636.0 : max(636.0, solution.suggestedBodyWidth))
+            return hasWidgetDrawer ? max(636, base) : base
         case .search:
-            return 568
+            return 584
         case .activity:
-            return 548
+            return 584
         case .plugin(let preferredWidth, _):
-            return min(IslandLayoutEngine.maxElasticBodyWidth, max(440, preferredWidth))
+            return min(IslandLayoutEngine.maxElasticBodyWidth, max(584, preferredWidth))
         }
     }
 
@@ -153,10 +157,9 @@ public enum IslandExpandedContentMetrics: Sendable, Equatable {
             let gridGap: CGFloat = 8
             let raw = baseChrome + gridGap + CGFloat(solution.gridHeight)
             return min(IslandLayoutEngine.maxElasticBodyHeight, max(baseChrome, raw))
-        case .modularBento(let solution, let hasWidgetDrawer):
+        case .modularBento(let solution, _):
             let deckHeight = solution.isEmpty ? 62 : CGFloat(solution.gridHeight)
-            let drawerHeight = hasWidgetDrawer ? Self.widgetDrawerHeight + 8 : 0
-            return Self.chromeHeight(for: .notchFused) + deckHeight + drawerHeight
+            return Self.chromeHeight(for: .notchFused) + deckHeight
         case .shelf(let itemCount, let hasFilterBar):
             let filterHeight = hasFilterBar ? Self.shelfFilterHeight + 8 : 0
             let bodyHeight = itemCount > 0 ? Self.shelfCardStripHeight : (hasFilterBar ? 58 : 48)
@@ -170,11 +173,22 @@ public enum IslandExpandedContentMetrics: Sendable, Equatable {
                 CGFloat(visibleRows) * Self.searchRowHeight + CGFloat(visibleRows - 1) * Self.searchRowSpacing
             return Self.chromeHeight(for: .notchFused) + resultHeight
         case .plugin(_, let preferredHeight):
-            return Self.chromeHeight(for: .notchFused) + max(1, preferredHeight)
+            return Self.chromeHeight(for: .notchFused, includesSearchField: false) + max(1, preferredHeight)
         }
     }
 
-    var includesPersistentSearchChrome: Bool {
+    /// Height reserved below `NotchIslandShape` inside the same transparent `IslandPanel`
+    /// for detached editing cards (such as the two-tier plugin widget gallery).
+    public var belowIslandAccessoryHeight: CGFloat {
+        switch self {
+        case .modularBento(_, let hasWidgetDrawer) where hasWidgetDrawer:
+            return Self.widgetDrawerGap + Self.widgetDrawerHeight
+        default:
+            return 0
+        }
+    }
+
+    var usesAdaptiveExpandedChrome: Bool {
         switch self {
         case .standard, .hubBento: return false
         case .modularBento, .shelf, .activity, .search, .plugin: return true
@@ -186,9 +200,7 @@ public enum IslandExpandedContentMetrics: Sendable, Equatable {
         switch self {
         case .hubBento(let solution):
             return !solution.isEmpty
-        case .modularBento(let solution, let hasWidgetDrawer):
-            return !solution.isEmpty || hasWidgetDrawer
-        case .plugin, .shelf, .activity, .search:
+        case .modularBento, .plugin, .shelf, .activity, .search:
             return true
         case .standard:
             return false
@@ -492,6 +504,18 @@ public struct IslandScreenTop: Sendable, Equatable {
     }
 }
 
+/// Dormant transient Live Activity presentation footprint (`ADR-034`).
+public enum IslandDormantTransientPulseMode: Sendable, Equatable {
+    /// Standard dormant notch / live-wing footprint.
+    case none
+    /// Widened top collar wings accommodating a live progress bar + numeric readout (Volume / Charging / Active Download).
+    case wingHUD
+    /// Below-notch clickable Obsidian Gold action banner (e.g. completed Download: Open / Reveal in Finder / Collect to Desk).
+    case actionBanner
+    /// Below-notch sculpted Obsidian Gold Bluetooth headset battery & charging card (`ADR-036`).
+    case headsetCard
+}
+
 /// Target island geometry across all 6 states per WEAVE_ISLAND_SPEC section 3 & ADR-024 Dynamic Fluid Sizing.
 public struct IslandSizeSpec: Sendable, Equatable {
     public let width: CGFloat
@@ -506,8 +530,10 @@ public struct IslandSizeSpec: Sendable, Equatable {
         isDragMagnetActive: Bool = false,
         hasLiveDormantWings: Bool = false,
         hasResidentCompanion: Bool = false,
+        usesWukongSymmetricWings: Bool? = nil,
         isPointerHoveringDormant: Bool = false,
         isWeftVisible: Bool = false,
+        transientPulseMode: IslandDormantTransientPulseMode = .none,
         hasFlowDropSlots: Bool = false,
         expandedContent: IslandExpandedContentMetrics = .standard,
         resultPresentation: IslandResultPresentation = .expandedActionStrip,
@@ -515,8 +541,8 @@ public struct IslandSizeSpec: Sendable, Equatable {
         sizePreset: IslandSizePreset = .standard,
         detachedStyle: DetachedIslandStyle = .floatingPill
     ) -> IslandSizeSpec {
-        _ = hasResidentCompanion
         let isTopDocked = mode == .notchFused || detachedStyle == .topDockedNotch
+        _ = usesWukongSymmetricWings
         let notchEar = isTopDocked ? IslandLayoutEngine.earRadius : 0
         let detachedHeaderHeight = mode == .detachedCapsule ? IslandExpandedContentMetrics.detachedHeaderHeight : 0
         let cornerScale = CGFloat(cornerSoftness.radiusMultiplier)
@@ -530,17 +556,34 @@ public struct IslandSizeSpec: Sendable, Equatable {
 
         switch state {
         case .dormant:
-            if isPointerHoveringDormant {
+            let compactSymmetricWidth: CGFloat = mode == .notchFused ? max(gapWidth + 100, 286) : 132
+            if transientPulseMode == .headsetCard && !isWeftVisible {
                 return IslandSizeSpec(
-                    width: mode == .notchFused ? max(gapWidth + 164, 354) : 236,
-                    belowNeckHeight: mode == .notchFused ? (isWeftVisible ? 0 : 6) : 24,
-                    earRadius: isTopDocked ? 9 : 0,
-                    bottomRadius: scaledRadius(isWeftVisible ? 12 : 15)
+                    width: mode == .notchFused ? max(gapWidth + 168, 356) : 344,
+                    belowNeckHeight: mode == .notchFused ? 152 : 172,
+                    earRadius: isTopDocked ? 10 : 0,
+                    bottomRadius: scaledRadius(20)
                 )
             }
-            if hasLiveDormantWings {
+            if transientPulseMode == .actionBanner && !isWeftVisible {
                 return IslandSizeSpec(
-                    width: mode == .notchFused ? max(gapWidth + 124, 314) : 188,
+                    width: mode == .notchFused ? max(gapWidth + 228, 416) : 376,
+                    belowNeckHeight: mode == .notchFused ? 44 : 62,
+                    earRadius: isTopDocked ? 9 : 0,
+                    bottomRadius: scaledRadius(16)
+                )
+            }
+            if transientPulseMode == .wingHUD && !isWeftVisible {
+                return IslandSizeSpec(
+                    width: compactSymmetricWidth,
+                    belowNeckHeight: mode == .notchFused ? 18 : 42,
+                    earRadius: isTopDocked ? 8 : 0,
+                    bottomRadius: 13
+                )
+            }
+            if isPointerHoveringDormant || hasLiveDormantWings {
+                return IslandSizeSpec(
+                    width: compactSymmetricWidth,
                     belowNeckHeight: 0,
                     earRadius: isTopDocked ? 8 : 0,
                     bottomRadius: 12
@@ -573,7 +616,7 @@ public struct IslandSizeSpec: Sendable, Equatable {
                 )
             }
             return IslandSizeSpec(
-                width: mode == .notchFused ? max(gapWidth + 156, 346) : 238,
+                width: mode == .notchFused ? max(gapWidth + 204, 394) : 246,
                 belowNeckHeight: mode == .notchFused ? 8 : 30,
                 earRadius: isTopDocked ? 9 : 0,
                 bottomRadius: scaledRadius(15)
@@ -649,6 +692,9 @@ public struct IslandLayout: Sendable, Equatable {
     /// Standalone left-of-notch Wukong companion perch rect in canvas-local coordinates when `.dormant` has no wings (`ADR-030` V4.4).
     /// `nil` once dual wings expand (hover / Weft / live wings) or in open states because Wukong vaults inside `leftWingRect`.
     public let externalCompanionRect: CGRect?
+    /// Optional detached accessory card rect positioned directly below `islandRect` inside `panelFrame`
+    /// (used for the two-tier plugin widget gallery while editing Bento widgets).
+    public let belowAccessoryRect: CGRect?
 
     public static let wukongCollarPillSize = CGSize(width: 40, height: 28)
     public static let wukongExternalGap: CGFloat = 9
@@ -667,7 +713,8 @@ public struct IslandLayout: Sendable, Equatable {
         occludedLeft: CGFloat,
         occludedRight: CGFloat,
         magnetHorizontalRange: ClosedRange<CGFloat>,
-        externalCompanionRect: CGRect? = nil
+        externalCompanionRect: CGRect? = nil,
+        belowAccessoryRect: CGRect? = nil
     ) {
         self.mode = mode
         self.isTopDocked = isTopDocked
@@ -683,6 +730,18 @@ public struct IslandLayout: Sendable, Equatable {
         self.occludedRight = occludedRight
         self.magnetHorizontalRange = magnetHorizontalRange
         self.externalCompanionRect = externalCompanionRect
+        self.belowAccessoryRect = belowAccessoryRect
+    }
+
+    /// Detached below-Island accessory card frame in AppKit screen coordinates (`nil` when closed).
+    public var belowAccessoryScreenRect: CGRect? {
+        guard let rect = belowAccessoryRect else { return nil }
+        return CGRect(
+            x: panelFrame.minX + rect.minX,
+            y: panelFrame.maxY - rect.maxY,
+            width: rect.width,
+            height: rect.height
+        )
     }
 
     /// Standalone left-of-notch Wukong perch frame in AppKit screen coordinates (`nil` when Wukong is inside `islandRect` or disabled).
@@ -704,8 +763,12 @@ public struct IslandLayout: Sendable, Equatable {
             return externalCompanionRect
         }
         guard state != .dormant || hasDormantCollar else { return nil }
+        // In notch-fused `.dormant`, never place Wukong inside the hardware camera cutout when wings are not expanded.
+        if mode == .notchFused && state == .dormant && leftWingRect == nil {
+            return nil
+        }
         let size = Self.wukongCollarPillSize
-        let leading = mode == .notchFused ? (state == .dormant ? 10.0 : 14.0) : Self.detachedCollarInset
+        let leading = mode == .notchFused ? (state == .dormant ? 6.0 : 14.0) : Self.detachedCollarInset
         let height = mode == .notchFused ? max(32, safeAreaTop) : detachedCollarHeight
         return CGRect(
             x: islandRect.minX + leading,
@@ -716,12 +779,28 @@ public struct IslandLayout: Sendable, Equatable {
 
     static let detachedCollarInset: CGFloat = 12
 
-    /// A compact result shares its single row with the avatar. Input, drops and errors have a separate header.
+    /// A compact result shares its single row with the avatar. Input, drops, errors, and actionable dormant pulse banners have a separate header.
     var detachedCollarHeight: CGFloat {
         switch state {
-        case .dormant, .result: islandRect.height
+        case .dormant:
+            islandRect.height > 40 ? min(islandRect.height, IslandExpandedContentMetrics.detachedHeaderHeight) : islandRect.height
+        case .result: islandRect.height
         case .awake, .compact, .expanded, .error: min(islandRect.height, IslandExpandedContentMetrics.detachedHeaderHeight)
         }
+    }
+
+    /// Below-collar interactive strip rect in AppKit screen coordinates when an actionable transient pulse banner is shown in `.dormant`.
+    public var transientPulseActionStripScreenRect: CGRect? {
+        guard state == .dormant else { return nil }
+        let stripTop = mode == .notchFused ? safeAreaTop : detachedCollarHeight
+        let stripHeight = islandRect.maxY - stripTop
+        guard stripHeight >= 24 else { return nil }
+        return CGRect(
+            x: panelFrame.minX + islandRect.minX,
+            y: panelFrame.maxY - islandRect.maxY,
+            width: islandRect.width,
+            height: stripHeight
+        )
     }
 
     public func wukongCollarPillRect(
@@ -746,29 +825,34 @@ public struct IslandLayout: Sendable, Equatable {
     /// Trailing Liquid Glass satellite pearl bounds in canvas-local coordinates (`ADR-024` Phase 3).
     /// Returns `nil` when `.expanded`, `.error`, drag-magnet active, or when trailing panel margin
     /// cannot fit the `28 pt` circular orb cleanly (zero clipping guaranteed).
-    public func satelliteOrbRect(hasBadge: Bool, isDragMagnetActive: Bool = false) -> CGRect? {
+    public func satelliteOrbRect(
+        hasBadge: Bool,
+        isDragMagnetActive: Bool = false,
+        overrideIslandRect: CGRect? = nil
+    ) -> CGRect? {
         guard hasBadge,
               !isDragMagnetActive,
               state != .expanded,
               state != .error else {
             return nil
         }
+        let anchorIslandRect = overrideIslandRect ?? islandRect
         let diameter: CGFloat = 28
         let gap: CGFloat = 10
-        let orbX = islandRect.maxX + gap
+        let orbX = anchorIslandRect.maxX + gap
         guard orbX + diameter <= panelFrame.width - 4 else { return nil }
         let orbY: CGFloat
         if state == .dormant || state == .awake {
             if mode == .notchFused {
                 orbY = max(2, (safeAreaTop - diameter) * 0.5)
             } else {
-                orbY = max(2, islandRect.midY - diameter * 0.5)
+                orbY = max(2, anchorIslandRect.midY - diameter * 0.5)
             }
         } else {
             // `.compact` / `.result`: visually aligned with the lower interactive capsule band.
             let anchorMidY = mode == .notchFused
                 ? max(safeAreaTop + 14, bodyRect.midY)
-                : islandRect.midY
+                : anchorIslandRect.midY
             orbY = max(2, min(panelFrame.height - diameter - 4, anchorMidY - diameter * 0.5))
         }
         return CGRect(x: orbX, y: orbY, width: diameter, height: diameter)
@@ -796,10 +880,12 @@ public struct IslandLayout: Sendable, Equatable {
     public var leftWingRect: CGRect? {
         guard let exclusion = cameraExclusionRect,
               islandRect.minX < exclusion.minX else { return nil }
+        let outerInset: CGFloat = state == .dormant ? 6 : 10
+        let cameraGap: CGFloat = state == .dormant ? 4 : 6
         return CGRect(
-            x: islandRect.minX + 10,
+            x: islandRect.minX + outerInset,
             y: 0,
-            width: max(0, exclusion.minX - islandRect.minX - 16),
+            width: max(0, exclusion.minX - islandRect.minX - (outerInset + cameraGap)),
             height: safeAreaTop
         )
     }
@@ -808,10 +894,12 @@ public struct IslandLayout: Sendable, Equatable {
     public var rightWingRect: CGRect? {
         guard let exclusion = cameraExclusionRect,
               islandRect.maxX > exclusion.maxX else { return nil }
+        let outerInset: CGFloat = state == .dormant ? 6 : 10
+        let cameraGap: CGFloat = state == .dormant ? 4 : 6
         return CGRect(
-            x: exclusion.maxX + 6,
+            x: exclusion.maxX + cameraGap,
             y: 0,
-            width: max(0, islandRect.maxX - exclusion.maxX - 16),
+            width: max(0, islandRect.maxX - exclusion.maxX - (outerInset + cameraGap)),
             height: safeAreaTop
         )
     }
@@ -899,10 +987,17 @@ public struct IslandLayout: Sendable, Equatable {
         return canvasPoint.x >= splitX ? .weft : .desk
     }
 
-    /// Whether an AppKit screen-space point is inside the visible island silhouette (including ears).
+    /// Whether an AppKit screen-space point is inside the visible island silhouette (including ears and detached below-Island accessory card).
     public func containsInteractivePoint(_ screenPoint: CGPoint) -> Bool {
         guard screenPoint.x.isFinite, screenPoint.y.isFinite else { return false }
-        return islandScreenRect.insetBy(dx: -earRadius, dy: -2).contains(screenPoint)
+        if islandScreenRect.insetBy(dx: -earRadius, dy: -2).contains(screenPoint) {
+            return true
+        }
+        if let accessory = belowAccessoryScreenRect,
+           accessory.insetBy(dx: -2, dy: -2).contains(screenPoint) {
+            return true
+        }
+        return false
     }
 
     /// Whether an AppKit screen-space point is directly over the dormant notch / pill trigger area
@@ -992,6 +1087,12 @@ public struct IslandLayout: Sendable, Equatable {
                 }
             }
             return false
+        }
+        if let accessory = belowAccessoryScreenRect {
+            let accessoryZone = currentlyInside ? accessory.insetBy(dx: -12, dy: -12) : accessory
+            if accessoryZone.contains(point) {
+                return true
+            }
         }
         return currentlyInside ? hoverCloseScreenRect.contains(point) : islandScreenRect.contains(point)
     }
@@ -1085,8 +1186,10 @@ public enum IslandLayoutEngine {
         isDragMagnetActive: Bool = false,
         hasLiveDormantWings: Bool = false,
         hasResidentCompanion: Bool = false,
+        usesWukongSymmetricWings: Bool? = nil,
         isPointerHoveringDormant: Bool = false,
         isWeftVisible: Bool = false,
+        transientPulseMode: IslandDormantTransientPulseMode = .none,
         hasFlowDropSlots: Bool = false,
         detachedPosition: DetachedCapsulePosition = .center,
         expandedContent: IslandExpandedContentMetrics = .standard,
@@ -1111,8 +1214,10 @@ public enum IslandLayoutEngine {
             isDragMagnetActive: isDragMagnetActive,
             hasLiveDormantWings: hasLiveDormantWings,
             hasResidentCompanion: hasResidentCompanion,
+            usesWukongSymmetricWings: usesWukongSymmetricWings,
             isPointerHoveringDormant: isPointerHoveringDormant,
             isWeftVisible: isWeftVisible,
+            transientPulseMode: transientPulseMode,
             hasFlowDropSlots: hasFlowDropSlots,
             expandedContent: expandedContent,
             resultPresentation: resultPresentation,
@@ -1128,7 +1233,7 @@ public enum IslandLayoutEngine {
         let rawCanvasWidth = effectiveMaxBodyWidth + 2 * earRadius + 2 * canvasBleed
         let canvasWidth = ceil(min(rawCanvasWidth, screen.screenFrame.width))
 
-        let usesAdaptiveChrome = state == .expanded && expandedContent.includesPersistentSearchChrome
+        let usesAdaptiveChrome = state == .expanded && expandedContent.usesAdaptiveExpandedChrome
         let detachedExtra = usesAdaptiveChrome
             ? IslandExpandedContentMetrics.detachedHeaderHeight - IslandExpandedContentMetrics.notchDividerHeight
             : 12
@@ -1136,11 +1241,13 @@ public enum IslandLayoutEngine {
             spec.belowNeckHeight + (mode == .detachedCapsule && usesAdaptiveChrome ? detachedExtra : 0),
             screenElasticMaxBelowNeck
         )
+        let accessoryHeight = state == .expanded ? expandedContent.belowIslandAccessoryHeight : 0
         let baselineCanvasHeight = min(maxCanvasHeight, neck + 276 + canvasBleed)
         let minDetachedBarHeight: CGFloat = isPointerHoveringDormant ? 32 : 28
         let detachedHeight = max(minDetachedBarHeight, clampedBelowNeckHeight + (usesAdaptiveChrome ? 0 : detachedExtra))
-        let requiredExpandedHeight = (mode == .notchFused ? neck + clampedBelowNeckHeight : detachedHeight) + canvasBleed
-        let canvasHeight = max(baselineCanvasHeight, min(neck + screenElasticMaxBelowNeck + canvasBleed, ceil(requiredExpandedHeight)))
+        let requiredExpandedHeight = (mode == .notchFused ? neck + clampedBelowNeckHeight : detachedHeight) + accessoryHeight + canvasBleed
+        let maxPanelHeight = max(baselineCanvasHeight, min(screen.visibleFrame.height - 20, neck + screenElasticMaxBelowNeck + accessoryHeight + canvasBleed))
+        let canvasHeight = max(baselineCanvasHeight, min(maxPanelHeight, ceil(requiredExpandedHeight)))
 
         let islandWidth = min(spec.width, effectiveMaxBodyWidth, canvasWidth - 2 * earRadius)
 
@@ -1168,7 +1275,7 @@ public enum IslandLayoutEngine {
             canvasTop = screen.screenFrame.maxY
         } else {
             let safeTopY = min(screen.visibleFrame.maxY, screen.screenFrame.maxY - screen.safeAreaTop)
-            let hasDormantBar = hasLiveDormantWings || isPointerHoveringDormant
+            let hasDormantBar = hasLiveDormantWings || isPointerHoveringDormant || transientPulseMode != .none
             let topInset: CGFloat = switch detachedStyle {
             case .floatingPill: detachedTopOffset
             case .autoHideThread: state == .dormant && !hasDormantBar ? 2 : detachedTopOffset
@@ -1191,7 +1298,7 @@ public enum IslandLayoutEngine {
         let islandHeight: CGFloat
         if mode == .notchFused {
             islandHeight = neck + clampedBelowNeckHeight
-        } else if state == .dormant && !hasLiveDormantWings && !isPointerHoveringDormant {
+        } else if state == .dormant && !hasLiveDormantWings && !isPointerHoveringDormant && transientPulseMode == .none {
             switch detachedStyle {
             case .floatingPill: islandHeight = 28
             case .autoHideThread: islandHeight = 4
@@ -1224,6 +1331,7 @@ public enum IslandLayoutEngine {
                   state == .dormant,
                   !isPointerHoveringDormant,
                   !hasLiveDormantWings,
+                  transientPulseMode == .none,
                   !(mode == .detachedCapsule && detachedStyle == .autoHideThread) else {
                 return nil
             }
@@ -1253,6 +1361,17 @@ public enum IslandLayoutEngine {
             }
         }
 
+        let belowAccessoryRect: CGRect? = {
+            guard accessoryHeight > 0 else { return nil }
+            let cardWidth = min(canvasWidth - 16, max(islandWidth, 612))
+            let cardX = min(max(localCenterX - cardWidth / 2, 8), max(8, canvasWidth - cardWidth - 8))
+            let cardY = islandRect.maxY + IslandExpandedContentMetrics.widgetDrawerGap
+            let availableHeight = max(0, panelHeight - cardY - 6)
+            guard availableHeight >= 110 else { return nil }
+            let cardHeight = min(IslandExpandedContentMetrics.widgetDrawerHeight, availableHeight)
+            return CGRect(x: cardX, y: cardY, width: cardWidth, height: cardHeight)
+        }()
+
         let minMagnetX = max(screen.screenFrame.minX, centerX - magnetHalfWidth)
         let maxMagnetX = min(screen.screenFrame.maxX, centerX + magnetHalfWidth)
         let magnetRange = minMagnetX...max(minMagnetX, maxMagnetX)
@@ -1271,7 +1390,8 @@ public enum IslandLayoutEngine {
             occludedLeft: occludedLeft,
             occludedRight: occludedRight,
             magnetHorizontalRange: magnetRange,
-            externalCompanionRect: externalCompanion
+            externalCompanionRect: externalCompanion,
+            belowAccessoryRect: belowAccessoryRect
         )
     }
 }

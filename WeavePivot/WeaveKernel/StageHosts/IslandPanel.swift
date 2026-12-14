@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 import WeaveKernelCore
 import WeaveServices
@@ -25,7 +26,7 @@ final class IslandPanelCallbacks {
     /// Processes a trackpad `.scrollWheel` vertical pull/push sample; returns `true` when swallowed.
     var onVerticalScrollSample: ((IslandVerticalPullRecognizer.EventSample) -> Bool)?
     var onEscapePressed: (() -> Void)?
-    var onFocusSearch: (() -> Void)?
+    var onFocusSearch: (() -> Bool)?
     var onMoveSelection: ((Int) -> Void)?
     var onSubmitSelection: (() -> Void)?
     var onKeyFocusLost: (() -> Void)?
@@ -42,6 +43,8 @@ final class IslandPanel: NSPanel {
     var companionHitCanvasRect: CGRect = .zero
     /// Optional trailing Liquid Glass satellite pearl rect in top-down canvas coordinates (`ADR-024` Phase 3).
     var satelliteHitCanvasRect: CGRect = .zero
+    /// Optional detached below-Island accessory card rect in top-down canvas coordinates (two-tier widget gallery).
+    var accessoryHitCanvasRect: CGRect = .zero
     var activeHitEarRadius: CGFloat = 0
     var activeHitBottomPadding: CGFloat = 2
     /// Horizontal exclusion zone in top-down canvas coordinates (e.g., Shelf horizontal strip).
@@ -68,6 +71,7 @@ final class IslandPanel: NSPanel {
         isMovable = false
         isMovableByWindowBackground = false
         hidesOnDeactivate = false
+        canHide = false
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         acceptsMouseMovedEvents = true
@@ -162,8 +166,9 @@ final class IslandPanel: NSPanel {
 
             // 2. Horizontal two-finger swipe compartment scrubbing & switching when expanded.
             if container.callbacks.isExpandedForSwipe?() == true {
-                let insideExcluded = !horizontalScrollExclusionCanvasRect.isEmpty
-                    && horizontalScrollExclusionCanvasRect.contains(canvasPoint)
+                let insideExcluded = (!horizontalScrollExclusionCanvasRect.isEmpty
+                    && horizontalScrollExclusionCanvasRect.contains(canvasPoint))
+                    || (!accessoryHitCanvasRect.isEmpty && accessoryHitCanvasRect.contains(canvasPoint))
                 let hasHorizontalScroll = insideExcluded || container.hasHorizontalScrollView(at: localPoint)
 
                 let sample = IslandSwipeCompartmentRecognizer.EventSample(
@@ -202,8 +207,7 @@ final class IslandPanel: NSPanel {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f",
            let container = contentView as? IslandHostContainerView,
-           let focusSearch = container.callbacks.onFocusSearch {
-            focusSearch()
+           container.callbacks.onFocusSearch?() == true {
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -247,15 +251,22 @@ final class IslandPanel: NSPanel {
     }
 }
 
+/// First-mouse hosting view so clicks on non-key Island surfaces (such as the dormant download action banner
+/// and result strip) fire immediately without requiring app activation or stealing keyboard focus (`ADR-034`).
+@MainActor
+private final class IslandFirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// AppKit container view hosting the SwiftUI island root and serving as `.copy`-only file drop destination.
 @MainActor
 final class IslandHostContainerView: NSView {
     let callbacks: IslandPanelCallbacks
-    private let hostingView: NSHostingView<AnyView>
+    private let hostingView: IslandFirstMouseHostingView<AnyView>
 
     init(rootView: AnyView, callbacks: IslandPanelCallbacks) {
         self.callbacks = callbacks
-        self.hostingView = NSHostingView(rootView: rootView)
+        self.hostingView = IslandFirstMouseHostingView(rootView: rootView)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
@@ -298,7 +309,9 @@ final class IslandHostContainerView: NSView {
                 && panel.companionHitCanvasRect.insetBy(dx: -2, dy: -2).contains(canvasPoint)
             let inSatellite = !panel.satelliteHitCanvasRect.isEmpty
                 && panel.satelliteHitCanvasRect.insetBy(dx: -3, dy: -3).contains(canvasPoint)
-            if !activeRect.contains(canvasPoint) && !inCompanion && !inSatellite {
+            let inAccessory = !panel.accessoryHitCanvasRect.isEmpty
+                && panel.accessoryHitCanvasRect.insetBy(dx: -2, dy: -2).contains(canvasPoint)
+            if !activeRect.contains(canvasPoint) && !inCompanion && !inSatellite && !inAccessory {
                 let screenPoint = panel.convertPoint(toScreen: convert(local, to: nil))
                 if callbacks.isDormantForClick?() != true || callbacks.isDormantClickHit?(screenPoint) != true {
                     return nil
@@ -396,6 +409,8 @@ final class IslandHostContainerView: NSView {
 /// Supports single click & double click pass-through, 4 pt drag threshold, `.copy`-only outbound
 /// drags (`withinApplication` returns `[]` to prevent self-drop), and exact session begin/end callbacks.
 struct IslandShelfDragOverlay: NSViewRepresentable {
+    @Environment(\.jadeWarmTabActivity) private var warmTabActivity
+
     let accessibilityTitle: String
     let makeDraggingItem: @MainActor (NSView) -> NSDraggingItem?
     let onTap: @MainActor () -> Void
@@ -405,6 +420,7 @@ struct IslandShelfDragOverlay: NSViewRepresentable {
     func makeNSView(context: Context) -> IslandShelfDragSourceNSView {
         let view = IslandShelfDragSourceNSView()
         view.accessibilityTitle = accessibilityTitle
+        view.warmTabActivity = warmTabActivity
         view.makeDraggingItem = makeDraggingItem
         view.onTap = onTap
         view.onBeginDrag = onBeginDrag
@@ -414,16 +430,19 @@ struct IslandShelfDragOverlay: NSViewRepresentable {
 
     func updateNSView(_ nsView: IslandShelfDragSourceNSView, context: Context) {
         nsView.accessibilityTitle = accessibilityTitle
+        nsView.warmTabActivity = warmTabActivity
         nsView.makeDraggingItem = makeDraggingItem
         nsView.onTap = onTap
         nsView.onBeginDrag = onBeginDrag
         nsView.onEndDrag = onEndDrag
+        nsView.syncCursorRegion()
     }
 }
 
 @MainActor
 final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
     var accessibilityTitle: String = ""
+    var warmTabActivity: JadeWarmTabSlotActivity?
     var makeDraggingItem: (@MainActor (NSView) -> NSDraggingItem?)?
     var onTap: (@MainActor () -> Void)?
     var onBeginDrag: (@MainActor () -> Void)?
@@ -431,8 +450,40 @@ final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
 
     private var mouseDownPoint: NSPoint?
     private var didStartDrag = false
+    private let cursorToken = UUID()
+    private let activeDragOperationMaskRaw = OSAllocatedUnfairLock(initialState: NSDragOperation.copy.rawValue)
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncCursorRegion()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            didStartDrag = false
+            JadeActiveCursorCoordinator.shared.unregisterRegion(token: cursorToken)
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    func syncCursorRegion() {
+        guard window != nil else {
+            JadeActiveCursorCoordinator.shared.unregisterRegion(token: cursorToken)
+            return
+        }
+        JadeActiveCursorCoordinator.shared.registerRegion(
+            token: cursorToken,
+            view: self,
+            style: didStartDrag ? .grabbing : .grab,
+            warmTabActivity: warmTabActivity
+        )
+    }
+
+    isolated deinit {
+        JadeActiveCursorCoordinator.shared.unregisterRegion(token: cursorToken)
+    }
 
     override func isAccessibilityElement() -> Bool { true }
 
@@ -461,7 +512,14 @@ final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
         let current = convert(event.locationInWindow, from: nil)
         guard hypot(current.x - start.x, current.y - start.y) >= 4 else { return }
         guard let item = makeDraggingItem?(self) else { return }
+        let mask: NSDragOperation = if let pasteboardItem = item.item as? NSPasteboardItem {
+            PasteboardBroker.outboundDragOperationMask(for: [pasteboardItem])
+        } else {
+            .copy
+        }
+        activeDragOperationMaskRaw.withLock { $0 = mask.rawValue }
         didStartDrag = true
+        JadeActiveCursorCoordinator.shared.setDragOverride(token: cursorToken, style: .grabbing)
         onBeginDrag?()
         beginDraggingSession(with: [item], event: event, source: self)
     }
@@ -470,6 +528,7 @@ final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
         defer {
             mouseDownPoint = nil
             didStartDrag = false
+            JadeActiveCursorCoordinator.shared.clearDragOverride(token: cursorToken)
         }
         guard !didStartDrag else { return }
         let point = convert(event.locationInWindow, from: nil)
@@ -483,9 +542,9 @@ final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
         sourceOperationMaskFor context: NSDraggingContext
     ) -> NSDragOperation {
         switch context {
-        case .outsideApplication: .copy
+        case .outsideApplication: NSDragOperation(rawValue: activeDragOperationMaskRaw.withLock { $0 })
         case .withinApplication: []
-        @unknown default: .copy
+        @unknown default: NSDragOperation(rawValue: activeDragOperationMaskRaw.withLock { $0 })
         }
     }
 
@@ -495,6 +554,8 @@ final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
         operation: NSDragOperation
     ) {
         Task { @MainActor in
+            self.didStartDrag = false
+            JadeActiveCursorCoordinator.shared.clearDragOverride(token: self.cursorToken)
             self.onEndDrag?()
         }
     }

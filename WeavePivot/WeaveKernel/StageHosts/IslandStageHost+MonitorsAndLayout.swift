@@ -12,16 +12,35 @@ import WeaveDesignSystem
 extension IslandStageHost {
     func installDormantClickMonitorIfNeeded() {
         if dormantClickMonitor == nil {
-            // Zero-TCC global observer serving two purposes:
-            // 1. Latches `dragPasteboard.changeCount` synchronously on every external `.leftMouseDown`
+            // Single persistent zero-TCC global click monitor (eliminates repeated ~9.5 ms WindowServer Mach IPC
+            // when expanding/collapsing Island) serving three purposes:
+            // 1. Click-outside dismissal when Island is `.compact` or `.expanded`.
+            // 2. Latches `dragPasteboard.changeCount` synchronously on every external `.leftMouseDown`
             //    so the 8 Hz idle poll never misses a Finder drag's pre-drag baseline (`ISL-MT-13`).
-            // 2. Fallback click handler when a click on the dormant notch/live wing routes to a foreign
+            // 3. Fallback click handler when a click on the dormant notch/live wing routes to a foreign
             //    menu bar process before WindowServer commits `panel.ignoresMouseEvents = false` (`ISL-MT-03`).
-            //    (Do NOT guard on `panel.ignoresMouseEvents == true`: global monitors never see events
-            //    delivered to our own `IslandPanel`, and `context.state == .dormant` prevents double triggers.)
-            dormantClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+            dormantClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
                 MainActor.assumeIsolated {
                     guard let self, self.liveMonitoringEnabled else { return }
+                    if !self.isOutboundDragActive && self.context.state.isInteractive
+                        && (self.context.state == .compact || self.context.state == .expanded) {
+                        if !JadeMenuPresenter.shared.isVisible {
+                            let point = NSEvent.mouseLocation
+                            if !self.layout.containsInteractivePoint(point) {
+                                self.dispatch(.outsideClicked)
+                            }
+                        }
+                        return
+                    }
+                    guard event.type == .leftMouseDown else {
+                        if self.context.state == .dormant && self.hoverWakeTimer != nil {
+                            self.cancelPendingHoverWake()
+                        }
+                        return
+                    }
+                    if self.context.state == .dormant && self.hoverWakeTimer != nil {
+                        self.cancelPendingHoverWake()
+                    }
                     let dragCount = self.dragPasteboard.changeCount
                     self.dragDetector.noteMouseDown(pasteboardChangeCount: dragCount)
                     self.pointerSampler.notePrimaryMouseDown(dragPasteboardChangeCount: dragCount)
@@ -50,6 +69,9 @@ extension IslandStageHost {
             // WeavePivot's own regular windows (`ShellWindow`) below the menu bar.
             dormantLocalClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
                 guard let self, self.liveMonitoringEnabled else { return event }
+                if self.context.state == .dormant && self.hoverWakeTimer != nil {
+                    self.cancelPendingHoverWake()
+                }
                 let dragCount = self.dragPasteboard.changeCount
                 self.dragDetector.noteMouseDown(pasteboardChangeCount: dragCount)
                 self.pointerSampler.notePrimaryMouseDown(dragPasteboardChangeCount: dragCount)
@@ -82,10 +104,7 @@ extension IslandStageHost {
 
     var shouldMonitorDormantScroll: Bool {
         guard liveMonitoringEnabled else { return false }
-        if isVerticalGestureActive { return true }
-        let isCollapsed = context.state == .dormant || context.state == .awake
-        guard isCollapsed else { return false }
-        if context.pointerInside || isWeftVisible { return true }
+        if isVerticalGestureActive || context.pointerInside || isWeftVisible { return true }
         guard let pointer = latestPointerLocation else { return false }
         let nearTopEdge = (layout.screenFrame.maxY - pointer.y) <= 100
         return nearTopEdge || layout.containsDormantVerticalPullPoint(
@@ -218,6 +237,8 @@ extension IslandStageHost {
         hoverWakeTimer = nil
         completionHoldTimer?.invalidate()
         completionHoldTimer = nil
+        pointerExitCollapseTimer?.invalidate()
+        pointerExitCollapseTimer = nil
         dropGraceTimer?.invalidate()
         dropGraceTimer = nil
         policyRestoreTimer?.invalidate()
@@ -305,8 +326,10 @@ extension IslandStageHost {
             isDragMagnetActive: context.isDragMagnetActive,
             hasLiveDormantWings: hasLiveDormantWings,
             hasResidentCompanion: showsResidentWukong,
+            usesWukongSymmetricWings: isWukongVisorEnabled,
             isPointerHoveringDormant: isHoveringDormantIsland,
             isWeftVisible: isWeftVisible,
+            transientPulseMode: activeDormantTransientPulseMode,
             hasFlowDropSlots: !pinnedDropFlows.isEmpty,
             detachedPosition: islandPreferences.detachedPosition,
             expandedContent: expandedContentMetrics(for: context),
@@ -345,6 +368,7 @@ extension IslandStageHost {
             hasBadge: activeSatelliteBadge != nil,
             isDragMagnetActive: context.isDragMagnetActive
         ) ?? .zero
+        panel?.accessoryHitCanvasRect = nextLayout.belowAccessoryRect ?? .zero
         panel?.activeHitEarRadius = context.state == .dormant
             ? (nextLayout.mode == .notchFused ? 1.5 : 2)
             : nextLayout.earRadius
@@ -363,8 +387,10 @@ extension IslandStageHost {
         isDragMagnetActive: Bool = false,
         hasLiveDormantWings: Bool = false,
         hasResidentCompanion: Bool = false,
+        usesWukongSymmetricWings: Bool? = nil,
         isPointerHoveringDormant: Bool = false,
         isWeftVisible: Bool = false,
+        transientPulseMode: IslandDormantTransientPulseMode = .none,
         hasFlowDropSlots: Bool = false,
         detachedPosition: DetachedCapsulePosition = .center,
         expandedContent: IslandExpandedContentMetrics = .standard,
@@ -390,8 +416,10 @@ extension IslandStageHost {
                 isDragMagnetActive: isDragMagnetActive,
                 hasLiveDormantWings: hasLiveDormantWings,
                 hasResidentCompanion: hasResidentCompanion,
+                usesWukongSymmetricWings: usesWukongSymmetricWings,
                 isPointerHoveringDormant: isPointerHoveringDormant,
                 isWeftVisible: isWeftVisible,
+                transientPulseMode: transientPulseMode,
                 hasFlowDropSlots: hasFlowDropSlots,
                 detachedPosition: detachedPosition,
                 expandedContent: expandedContent,
@@ -419,8 +447,10 @@ extension IslandStageHost {
             isDragMagnetActive: isDragMagnetActive,
             hasLiveDormantWings: hasLiveDormantWings,
             hasResidentCompanion: hasResidentCompanion,
+            usesWukongSymmetricWings: usesWukongSymmetricWings,
             isPointerHoveringDormant: isPointerHoveringDormant,
             isWeftVisible: isWeftVisible,
+            transientPulseMode: transientPulseMode,
             hasFlowDropSlots: hasFlowDropSlots,
             detachedPosition: detachedPosition,
             expandedContent: expandedContent,

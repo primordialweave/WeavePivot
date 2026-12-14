@@ -61,7 +61,7 @@ struct WukongGoldenVisorCollarPill: View {
         }()
 
         Button {
-            if state == .dormant {
+            if state == .dormant && !host.isWeftVisible {
                 host.handleIslandTap()
             } else {
                 host.handleWukongPoke()
@@ -85,6 +85,9 @@ struct WukongGoldenVisorCollarPill: View {
         .focusEffectDisabled()
         .onHover { hovering in
             isHoveringWukong = hovering
+            if hovering && (state != .dormant || host.isWeftVisible) {
+                host.handleWukongHoverGreeting()
+            }
         }
         .jadeTooltip(host.text(expression.moodTitleKey))
         .accessibilityLabel(host.text(expression.moodTitleKey))
@@ -101,6 +104,89 @@ private struct BentoSlotFramePreferenceKey: PreferenceKey {
     }
 }
 
+private struct BentoSlotCanvasFramePreferenceKey: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
+private struct BentoDeckCanvasFramePreferenceKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next != .zero {
+            value = next
+        }
+    }
+}
+
+/// Isolated leaf observing `motion.galleryDrag` so hovering a dragged gallery widget over the Bento deck
+/// draws a warm champagne drop highlight without invalidating individual widgets.
+private struct IslandBentoDeckGalleryDropHighlight: View {
+    @Bindable var motion: IslandMotionTransientState
+
+    var body: some View {
+        if let drag = motion.galleryDrag, drag.isOverIslandDropZone, drag.hoveredTargetSlotID == nil {
+            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                .strokeBorder(
+                    ObsidianGoldPalette.champagne.opacity(0.72),
+                    style: StrokeStyle(lineWidth: 1.4, dash: [6, 4])
+                )
+                .background(
+                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                        .fill(ObsidianGoldPalette.champagne.opacity(0.05))
+                )
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+/// Isolated per-slot drop highlight when a candidate widget from the below-Island gallery hovers over this Bento tile.
+private struct IslandBentoSlotGalleryDropOverlay: View {
+    @Bindable var motion: IslandMotionTransientState
+    let slotID: String
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        if let drag = motion.galleryDrag,
+           drag.isOverIslandDropZone,
+           drag.hoveredTargetSlotID == slotID,
+           let intent = drag.hoveredDropIntent {
+            switch intent {
+            case .stackMerge:
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(ObsidianGoldPalette.champagne, lineWidth: 1.6)
+                    .background(
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .fill(ObsidianGoldPalette.champagne.opacity(0.08))
+                    )
+                    .allowsHitTesting(false)
+            case .reorderBefore:
+                HStack(spacing: 0) {
+                    Capsule(style: .circular)
+                        .fill(ObsidianGoldPalette.champagne)
+                        .frame(width: 3)
+                        .padding(.vertical, 8)
+                        .offset(x: -5)
+                    Spacer(minLength: 0)
+                }
+                .allowsHitTesting(false)
+            case .reorderAfter:
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Capsule(style: .circular)
+                        .fill(ObsidianGoldPalette.champagne)
+                        .frame(width: 3)
+                        .padding(.vertical, 8)
+                        .offset(x: 5)
+                }
+                .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
 struct IslandBlackGoldBentoDeckView: View {
     @Bindable var host: IslandStageHost
     let optics: IslandAccentOptics
@@ -113,6 +199,35 @@ struct IslandBlackGoldBentoDeckView: View {
     @State private var lastDragSample: (x: CGFloat, time: TimeInterval)?
     @State private var stackMergeTargetSlotID: String?
     @State private var lastReorderTargetKey: String?
+
+    @ViewBuilder
+    private func bentoSlotFrameReporter(slotID: String) -> some View {
+        if host.isBentoEditing {
+            GeometryReader { geo in
+                Color.clear
+                    .preference(
+                        key: BentoSlotFramePreferenceKey.self,
+                        value: [slotID: geo.frame(in: .named("weave.island.bentoStage"))]
+                    )
+                    .preference(
+                        key: BentoSlotCanvasFramePreferenceKey.self,
+                        value: [slotID: geo.frame(in: .named(IslandCanvasCoordinateSpace.name))]
+                    )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var bentoDeckFrameReporter: some View {
+        if host.isBentoEditing {
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: BentoDeckCanvasFramePreferenceKey.self,
+                    value: geo.frame(in: .named(IslandCanvasCoordinateSpace.name))
+                )
+            }
+        }
+    }
 
     var body: some View {
         let deck = host.bentoDeckSolution
@@ -133,23 +248,31 @@ struct IslandBlackGoldBentoDeckView: View {
                             + CGFloat(max(0, placed.rowSpan - 1)) * CGFloat(IslandBentoGridSolver.rowSpacing)
                         let isDraggingThis = draggingSlotID == placed.id
                         let isStackTarget = stackMergeTargetSlotID == placed.id
+                        let jiggleSeed = placed.id.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
+                        let jiggleAmplitude: Double = placed.columnSpan >= 2 ? 0.55 : 0.85
 
                         IslandBlackGoldBentoSlotCard(
                             host: host,
+                            motion: host.motion,
                             placed: placed,
                             cardHeight: cardHeight,
                             optics: optics,
                             reduceMotion: reduceMotion,
                             isDraggingThis: isDraggingThis,
-                            isStackMergeTarget: isStackTarget
-                        )
-                        .background(
-                            GeometryReader { geo in
-                                Color.clear.preference(
-                                    key: BentoSlotFramePreferenceKey.self,
-                                    value: [placed.id: geo.frame(in: .named("weave.island.bentoStage"))]
-                                )
+                            isStackMergeTarget: isStackTarget,
+                            onDragChanged: { value in
+                                handleSlotDragChanged(for: placed, value: value)
+                            },
+                            onDragEnded: {
+                                handleSlotDragEnded(for: placed)
                             }
+                        )
+                        .background(bentoSlotFrameReporter(slotID: placed.id))
+                        .jadeEditJiggle(
+                            isActive: host.isBentoEditing && !isDraggingThis,
+                            seed: jiggleSeed,
+                            amplitudeDegrees: jiggleAmplitude,
+                            reduceMotion: reduceMotion
                         )
                         .scaleEffect(isDraggingThis && !reduceMotion ? 1.045 : (isStackTarget && !reduceMotion ? 1.022 : 1.0))
                         .rotationEffect(.degrees(isDraggingThis && !reduceMotion ? dragVelocityTilt : 0))
@@ -169,28 +292,35 @@ struct IslandBlackGoldBentoDeckView: View {
                                     }
                                 }
                         )
-                        .gesture(slotDragGesture(for: placed), including: host.isBentoEditing ? .all : .subviews)
                     }
                 }
                 .coordinateSpace(name: "weave.island.bentoStage")
                 .onPreferenceChange(BentoSlotFramePreferenceKey.self) { frames in
                     slotFrames = frames
                 }
-            }
-
-            if host.isBentoEditing {
-                IslandBlackGoldWidgetDrawer(host: host, reduceMotion: reduceMotion)
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .asymmetric(
-                                insertion: .opacity.combined(with: .move(edge: .top)),
-                                removal: .opacity
-                            )
-                    )
+                .onPreferenceChange(BentoSlotCanvasFramePreferenceKey.self) { canvasFrames in
+                    host.motion.bentoSlotCanvasFrames = canvasFrames
+                }
             }
         }
+        .background(bentoDeckFrameReporter)
+        .onPreferenceChange(BentoDeckCanvasFramePreferenceKey.self) { deckRect in
+            host.motion.bentoDeckCanvasRect = deckRect
+        }
+        .overlay {
+            IslandBentoDeckGalleryDropHighlight(motion: host.motion)
+        }
         .padding(.horizontal, 12)
+        .onChange(of: host.isBentoEditing) { _, editing in
+            if !editing {
+                draggingSlotID = nil
+                dragTranslation = .zero
+                dragVelocityTilt = 0
+                stackMergeTargetSlotID = nil
+                lastDragSample = nil
+                lastReorderTargetKey = nil
+            }
+        }
     }
 
     private var emptyBentoPlaceholder: some View {
@@ -233,52 +363,50 @@ struct IslandBlackGoldBentoDeckView: View {
         .jadeSurface(.inset, radius: 15)
     }
 
-    private func slotDragGesture(for placed: IslandBentoPlacedSlot) -> some Gesture {
-        DragGesture(minimumDistance: 5, coordinateSpace: .named("weave.island.bentoStage"))
-            .onChanged { value in
-                guard host.isBentoEditing else { return }
-                let now = ProcessInfo.processInfo.systemUptime
-                if draggingSlotID != placed.id {
-                    draggingSlotID = placed.id
-                    lastDragSample = (value.location.x, now)
-                    lastReorderTargetKey = nil
-                    host.performHaptic(.alignment)
-                }
-                dragTranslation = value.translation
+    private func handleSlotDragChanged(for placed: IslandBentoPlacedSlot, value: DragGesture.Value) {
+        guard host.isBentoEditing else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if draggingSlotID != placed.id {
+            draggingSlotID = placed.id
+            lastDragSample = (value.location.x, now)
+            lastReorderTargetKey = nil
+            host.performHaptic(.alignment)
+        }
+        dragTranslation = value.translation
 
-                if let prev = lastDragSample {
-                    let dt = now - prev.time
-                    if dt >= 0.008 {
-                        let vx = (value.location.x - prev.x) / CGFloat(dt)
-                        let targetTilt = WukongBentoDragPhysics.velocityTiltDegrees(horizontalVelocityPtPerSec: vx)
-                        dragVelocityTilt = dragVelocityTilt * 0.58 + targetTilt * 0.42
-                        lastDragSample = (value.location.x, now)
-                    }
-                } else {
-                    lastDragSample = (value.location.x, now)
-                }
+        if let prev = lastDragSample {
+            let dt = now - prev.time
+            if dt >= 0.008 {
+                let vx = (value.location.x - prev.x) / CGFloat(dt)
+                let targetTilt = WukongBentoDragPhysics.velocityTiltDegrees(horizontalVelocityPtPerSec: vx)
+                dragVelocityTilt = dragVelocityTilt * 0.58 + targetTilt * 0.42
+                lastDragSample = (value.location.x, now)
+            }
+        } else {
+            lastDragSample = (value.location.x, now)
+        }
 
-                evaluateDragHover(movingSlot: placed.slot, pointer: value.location)
+        evaluateDragHover(movingSlot: placed.slot, pointer: value.location)
+    }
+
+    private func handleSlotDragEnded(for placed: IslandBentoPlacedSlot) {
+        guard host.isBentoEditing, draggingSlotID == placed.id else { return }
+        let mergeTarget = stackMergeTargetSlotID
+        withAnimation(IslandMotion.compartmentSwitch(
+            reduceMotion: reduceMotion,
+            rhythm: host.appearance.motionRhythm,
+            style: host.islandPreferences.motionStyle
+        )) {
+            if let mergeTarget, mergeTarget != placed.id {
+                host.mergeBentoSmartStack(sourceSlotID: placed.id, targetSlotID: mergeTarget)
             }
-            .onEnded { _ in
-                guard host.isBentoEditing, draggingSlotID == placed.id else { return }
-                let mergeTarget = stackMergeTargetSlotID
-                withAnimation(IslandMotion.compartmentSwitch(
-                    reduceMotion: reduceMotion,
-                    rhythm: host.appearance.motionRhythm,
-                    style: host.islandPreferences.motionStyle
-                )) {
-                    if let mergeTarget, mergeTarget != placed.id {
-                        host.mergeBentoSmartStack(sourceSlotID: placed.id, targetSlotID: mergeTarget)
-                    }
-                    draggingSlotID = nil
-                    dragTranslation = .zero
-                    dragVelocityTilt = 0
-                    stackMergeTargetSlotID = nil
-                    lastDragSample = nil
-                    lastReorderTargetKey = nil
-                }
-            }
+            draggingSlotID = nil
+            dragTranslation = .zero
+            dragVelocityTilt = 0
+            stackMergeTargetSlotID = nil
+            lastDragSample = nil
+            lastReorderTargetKey = nil
+        }
     }
 
     private func evaluateDragHover(movingSlot: IslandBentoSlotConfig, pointer: CGPoint) {
@@ -364,12 +492,15 @@ private struct IslandBlackGold2DBentoLayout: Layout {
 
 private struct IslandBlackGoldBentoSlotCard: View {
     @Bindable var host: IslandStageHost
+    let motion: IslandMotionTransientState
     let placed: IslandBentoPlacedSlot
     let cardHeight: CGFloat
     let optics: IslandAccentOptics
     let reduceMotion: Bool
     let isDraggingThis: Bool
     let isStackMergeTarget: Bool
+    let onDragChanged: (DragGesture.Value) -> Void
+    let onDragEnded: () -> Void
 
     @State private var isHovered = false
 
@@ -418,6 +549,8 @@ private struct IslandBlackGoldBentoSlotCard: View {
             }
 
             // Shared L4 inset and its configurable filigree across all widget footprints.
+            // During edit mode, disable inner widget hit-testing so pressing anywhere on the card
+            // immediately initiates direct drag-to-reorder / Smart Stack merge without button interception.
             ZStack(alignment: .trailing) {
                 activeWidgetBody
                     .id("\(slot.id)::\(placed.activeWidgetID)::\(flipRev)")
@@ -437,13 +570,16 @@ private struct IslandBlackGoldBentoSlotCard: View {
                     .padding(.trailing, slot.isSmartStack ? 19 : 12)
                     .padding(.vertical, 10)
                     .frame(maxWidth: .infinity, minHeight: cardHeight, maxHeight: cardHeight, alignment: .topLeading)
+                    .allowsHitTesting(!host.isBentoEditing)
 
                 // iPhone Smart Stack vertical champagne-gold index pills on trailing edge
                 if slot.isSmartStack {
                     smartStackDots
                         .padding(.trailing, 5)
+                        .allowsHitTesting(!host.isBentoEditing)
                 }
             }
+            .clipShape(cardShape)
             .jadeSurface(
                 .inset,
                 radius: cardRadius,
@@ -461,8 +597,23 @@ private struct IslandBlackGoldBentoSlotCard: View {
                     )
                 }
             }
+            .overlay {
+                IslandBentoSlotGalleryDropOverlay(
+                    motion: motion,
+                    slotID: slot.id,
+                    cornerRadius: cardRadius
+                )
+            }
+            .contentShape(cardShape)
+            .jadeCursor(isDraggingThis ? .grabbing : .grab, isActive: host.isBentoEditing)
+            .gesture(
+                DragGesture(minimumDistance: 4, coordinateSpace: .named("weave.island.bentoStage"))
+                    .onChanged(onDragChanged)
+                    .onEnded { _ in onDragEnded() },
+                including: host.isBentoEditing ? .all : .subviews
+            )
 
-            // Floating corner customization badges (strictly outside inner content zone, zero overlap)
+            // Floating corner customization badges sit above the drag surface so `-` and resize taps never compete with drag.
             if host.isBentoEditing {
                 floatingEditBadges
             }
@@ -500,6 +651,7 @@ private struct IslandBlackGoldBentoSlotCard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .jadeCursor(.pointer)
                 .focusEffectDisabled()
                 .accessibilityLabel("\(idx + 1) / \(slot.stackWidgetIDs.count)")
             }
@@ -554,391 +706,97 @@ private struct IslandBlackGoldBentoSlotCard: View {
     private var activeWidgetBody: some View {
         if let systemWidget = IslandSystemWidgetID(rawValue: placed.activeWidgetID) {
             switch systemWidget {
+            case .clipboardVault, .captureCluster, .trayMini, .wukongStage:
+                IslandWidgetContentBody(
+                    host: host,
+                    widgetID: placed.activeWidgetID,
+                    size: slot.size,
+                    mode: .live,
+                    optics: optics,
+                    reduceMotion: reduceMotion
+                )
+            }
+        } else {
+            IslandWidgetContentBody(
+                host: host,
+                widgetID: placed.activeWidgetID,
+                size: slot.size,
+                mode: .live,
+                optics: optics,
+                reduceMotion: reduceMotion
+            )
+        }
+    }
+}
+
+/// Shared chromeless content renderer used by both mounted Bento tiles (`.live`)
+/// and below-Island plugin widget gallery preview cards (`.preview`), ensuring 1:1
+/// layout parity across all four `IslandWidgetSize` families.
+struct IslandWidgetContentBody: View {
+    @Bindable var host: IslandStageHost
+    let widgetID: String
+    let size: IslandWidgetSize
+    let mode: IslandWidgetRenderMode
+    let optics: IslandAccentOptics
+    let reduceMotion: Bool
+
+    var body: some View {
+        if let systemID = IslandSystemWidgetID(rawValue: widgetID) {
+            switch systemID {
             case .clipboardVault:
-                IslandSystemClipboardBentoTile(host: host, slotSize: slot.size)
+                IslandSystemClipboardBentoTile(host: host, slotSize: size, isPreview: mode == .preview)
             case .captureCluster:
-                IslandSystemCaptureClusterTile(host: host, slotSize: slot.size)
+                IslandSystemCaptureClusterTile(host: host, slotSize: size)
             case .trayMini:
-                IslandSystemTrayMiniTile(host: host, slotSize: slot.size)
+                IslandSystemTrayMiniTile(host: host, slotSize: size, isPreview: mode == .preview)
             case .wukongStage:
-                IslandSystemWukongStageTile(host: host, reduceMotion: reduceMotion)
+                IslandSystemWukongStageTile(host: host, slotSize: size, reduceMotionOverride: reduceMotion)
             }
         } else {
             IslandPluginBentoTileBody(
                 host: host,
-                widgetID: placed.activeWidgetID,
-                slot: slot,
-                rowSpan: placed.rowSpan,
+                widgetID: widgetID,
+                size: size,
+                mode: mode,
                 optics: optics
             )
         }
     }
 }
 
-// MARK: - 4 Built-In V4.5 Black-Gold Jade System Widgets (`剪贴灵匣` / `瞬截控制簇` / `暂存叠扇` / `灵猴化身`)
-
-private struct IslandSystemClipboardBentoTile: View {
-    @Bindable var host: IslandStageHost
-    let slotSize: IslandWidgetSize
-
-    @State private var copiedItemID: String?
-    @State private var hoveredItemID: String?
-
-    private var displayItems: [IslandShelfItem] {
-        let source = host.recentClipboardItems.isEmpty ? host.recentShelfItems : host.recentClipboardItems
-        let maxRows = slotSize == .canvas2x2 ? 4 : 2
-        return Array(source.prefix(maxRows))
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 7) {
-                JadeIcon(name: .clipboard, size: 15.5, style: .duoJade, material: .obsidianGold)
-                Text(host.text("island.v4.widget.clipboard"))
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(ObsidianGoldPalette.primaryText)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if host.clipboardTotalCount > 0 {
-                    Text("\(host.clipboardTotalCount)")
-                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(ObsidianGoldPalette.champagne.opacity(0.88))
-                        .contentTransition(.numericText())
-                }
-            }
-
-            if displayItems.isEmpty {
-                Button {
-                    host.triggerShortcut(.showClipboard)
-                } label: {
-                    HStack(spacing: 7) {
-                        JadeIcon(name: .goldenWeft, size: 16, style: .duoJade, material: .obsidianGold)
-                        Text(host.text("island.action.clipboard"))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(ObsidianGoldPalette.secondaryText)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                }
-                .buttonStyle(JadePressableStyle(scale: 0.96))
-                .focusEffectDisabled()
-            } else {
-                VStack(spacing: 5) {
-                    ForEach(displayItems) { item in
-                        let isCopied = copiedItemID == item.id
-                        let isHovered = hoveredItemID == item.id
-                        let rowShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        Button {
-                            copiedItemID = item.id
-                            host.copyBentoItemWithGoldBead(item)
-                            Task { @MainActor in
-                                try? await Task.sleep(for: .milliseconds(850))
-                                if copiedItemID == item.id {
-                                    copiedItemID = nil
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 7) {
-                                JadeIcon(
-                                    name: isCopied ? .checkCircle : iconForAssetKind(item.kind),
-                                    size: 13.5,
-                                    style: .duoJade,
-                                    material: .obsidianGold,
-                                    active: isCopied || isHovered
-                                )
-                                Text(host.mistEnabled ? MistShieldMask.fixedPlaceholder : item.title)
-                                    .font(.system(size: 11.5, weight: isCopied ? .semibold : .medium))
-                                    .foregroundStyle(
-                                        isCopied
-                                            ? ObsidianGoldPalette.champagne
-                                            : ObsidianGoldPalette.primaryText.opacity(isHovered ? 0.98 : 0.90)
-                                    )
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 8)
-                            .frame(height: 24)
-                            .background {
-                                if isCopied {
-                                    JadeSelectionLozenge(radius: 9, material: .obsidianGold)
-                                } else {
-                                    rowShape
-                                        .fill(isHovered ? ObsidianGoldPalette.warmWashHover : Color.white.opacity(0.035))
-                                        .overlay(
-                                            rowShape.strokeBorder(
-                                                ObsidianGoldPalette.champagne.opacity(isHovered ? 0.22 : 0.08),
-                                                lineWidth: 0.65
-                                            )
-                                        )
-                                }
-                            }
-                        }
-                        .buttonStyle(JadePressableStyle(scale: 0.97))
-                        .focusEffectDisabled()
-                        .onHover { hovering in
-                            hoveredItemID = hovering ? item.id : (hoveredItemID == item.id ? nil : hoveredItemID)
-                        }
-                    }
-                }
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
-    private func iconForAssetKind(_ kind: AssetKind) -> JadeIconName {
-        switch kind {
-        case .image: .image
-        case .link: .link
-        case .file: .document
-        case .text: .text
-        }
-    }
-}
-
-private struct IslandSystemCaptureClusterTile: View {
-    @Bindable var host: IslandStageHost
-    let slotSize: IslandWidgetSize
-
-    var body: some View {
-        let isWide = slotSize == .wide2x1
-        VStack(spacing: 4) {
-            HStack(spacing: 4) {
-                BareCaptureClusterButton(
-                    icon: .capture,
-                    title: host.text("island.action.capture"),
-                    showLabel: isWide,
-                    activeMaterial: nil
-                ) {
-                    host.executeQuickAction(.captureRegion)
-                }
-                BareCaptureClusterButton(
-                    icon: .scrollCapture,
-                    title: host.text("capture.scroll.short"),
-                    showLabel: isWide,
-                    activeMaterial: nil
-                ) {
-                    host.executeQuickAction(.captureScroll)
-                }
-            }
-            HStack(spacing: 4) {
-                BareCaptureClusterButton(
-                    icon: .screenRecord,
-                    title: host.text("capture.record.startShort"),
-                    showLabel: isWide,
-                    activeMaterial: host.isScreenRecordingActive ? .cinnabarRed : nil
-                ) {
-                    host.executeQuickAction(.captureQuickRecord)
-                }
-                BareCaptureClusterButton(
-                    icon: .mistVeil,
-                    title: host.text("island.action.mist"),
-                    showLabel: isWide,
-                    activeMaterial: host.mistEnabled ? .obsidianGold : nil
-                ) {
-                    host.executeQuickAction(.toggleMist)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-private struct BareCaptureClusterButton: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let icon: JadeIconName
-    let title: String
-    let showLabel: Bool
-    let activeMaterial: JadeMaterial?
-    let action: @MainActor () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        let isActive = activeMaterial != nil
-        let effectiveMaterial = activeMaterial ?? .obsidianGold
-        Button(action: action) {
-            HStack(spacing: 7) {
-                JadeIcon(
-                    name: icon,
-                    size: showLabel ? 19 : 22,
-                    style: .duoJade,
-                    material: effectiveMaterial,
-                    active: isActive || isHovered
-                )
-                .scaleEffect(isHovered && !reduceMotion ? 1.08 : 1.0)
-
-                if showLabel {
-                    Text(title)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(
-                            isActive
-                                ? (activeMaterial == .cinnabarRed ? ObsidianGoldPalette.cinnabar : ObsidianGoldPalette.champagne)
-                                : ObsidianGoldPalette.primaryText.opacity(isHovered ? 0.98 : 0.88)
-                        )
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .bottom) {
-                if isActive {
-                    Capsule()
-                        .fill(activeMaterial == .cinnabarRed ? ObsidianGoldPalette.cinnabar : ObsidianGoldPalette.champagne)
-                        .frame(width: 12, height: 2)
-                        .offset(y: -1)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(JadePressableStyle(scale: 0.92))
-        .focusEffectDisabled()
-        .onHover { hovering in
-            withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
-                isHovered = hovering
-            }
-        }
-        .jadeTooltip(title, icon: icon)
-        .accessibilityLabel(title)
-    }
-}
-
-private struct IslandSystemTrayMiniTile: View {
-    @Bindable var host: IslandStageHost
-    let slotSize: IslandWidgetSize
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button {
-            host.selectCompartment(.shelf)
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .center, spacing: 6) {
-                    JadeIcon(
-                        name: .islandShelf,
-                        size: 17,
-                        style: .duoJade,
-                        material: .obsidianGold,
-                        active: isHovered
-                    )
-                    Spacer(minLength: 2)
-                    Text("\(host.deskTotalCount)")
-                        .font(.system(size: 17.5, weight: .bold).monospacedDigit())
-                        .foregroundStyle(ObsidianGoldPalette.champagne)
-                        .contentTransition(.numericText())
-                }
-
-                // Sculpted gold-jade fanned tablet stack visual
-                ZStack(alignment: .bottomLeading) {
-                    ForEach(0..<min(3, max(1, host.recentShelfItems.count)), id: \.self) { idx in
-                        let fanShape = RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                        fanShape
-                            .fill(
-                                LinearGradient(
-                                    colors: idx == 0
-                                        ? [ObsidianGoldPalette.champagne.opacity(0.28), ObsidianGoldPalette.burnished.opacity(0.14)]
-                                        : [Color.white.opacity(0.10), Color.white.opacity(0.04)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .overlay(
-                                fanShape.strokeBorder(
-                                    idx == 0
-                                        ? ObsidianGoldPalette.champagne.opacity(0.42)
-                                        : Color.white.opacity(0.14),
-                                    lineWidth: 0.7
-                                )
-                            )
-                            .frame(width: slotSize == .small1x1 ? 48 : 76, height: 22)
-                            .rotationEffect(.degrees(Double(idx) * 4.8 - 3.2))
-                            .offset(x: CGFloat(idx) * 7.5, y: -CGFloat(idx) * 2.0)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-
-                Text(host.text("island.compartment.shelf"))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(ObsidianGoldPalette.primaryText.opacity(0.76))
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .buttonStyle(JadePressableStyle(scale: 0.95))
-        .focusEffectDisabled()
-        .onHover { hovering in
-            isHovered = hovering
-        }
-        .accessibilityLabel("\(host.text("island.compartment.shelf")), \(host.deskTotalCount)")
-    }
-}
-
-private struct IslandSystemWukongStageTile: View {
-    @Bindable var host: IslandStageHost
-    let reduceMotion: Bool
-
-    var body: some View {
-        let expression = host.currentWukongVisorExpression
-        Button {
-            host.handleWukongPoke()
-        } label: {
-            VStack(spacing: 5) {
-                Spacer(minLength: 0)
-                WukongGoldenVisorView(
-                    motion: host.motion,
-                    expression: expression,
-                    unitScale: 1.44,
-                    reduceMotion: reduceMotion
-                )
-                Text(host.text(expression.moodTitleKey))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(
-                        expression == .sentinel
-                            ? ObsidianGoldPalette.cinnabar
-                            : ObsidianGoldPalette.champagne.opacity(0.92)
-                    )
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .buttonStyle(JadePressableStyle(scale: 0.94))
-        .focusEffectDisabled()
-        .accessibilityLabel(host.text(expression.moodTitleKey))
-    }
-}
-
-// MARK: - Sculpted Declarative Plugin Widget Body (`Media` / `QuickNote` / `Calendar` / `Flow` / External)
+// MARK: - Chromeless Declarative Plugin Widget Body (`Media` / `QuickNote` / `Calendar` / `Flow` / External)
 
 private struct IslandPluginBentoTileBody: View {
     @Bindable var host: IslandStageHost
     let widgetID: String
-    let slot: IslandBentoSlotConfig
-    let rowSpan: Int
+    let size: IslandWidgetSize
+    let mode: IslandWidgetRenderMode
     let optics: IslandAccentOptics
 
     var body: some View {
         let descriptor = host.descriptor(forWidgetID: widgetID)
         let titleKey = descriptor?.displayNameKey ?? widgetID
         let pluginID = descriptor?.pluginID
-        let icon = JadeIconName.resolve(descriptor?.iconName ?? "plugins", fallback: .plugins)
-        let snapshot = host.widgetSnapshot(widgetID: widgetID, isCompartment: false)
+        let snapshot = host.widgetSnapshot(
+            widgetID: widgetID,
+            size: size,
+            mode: mode,
+            isCompartment: false
+        )
 
-        VStack(alignment: .leading, spacing: rowSpan == 1 ? 5 : 7) {
-            HStack(spacing: 6) {
-                JadeIcon(name: icon, size: 15, style: .duoJade, material: .obsidianGold)
-                Text(host.text(titleKey, pluginID: pluginID))
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(ObsidianGoldPalette.primaryText)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if let subtitle = snapshot?.subtitle, !subtitle.isEmpty {
-                    Text(host.text(subtitle, pluginID: pluginID))
-                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(ObsidianGoldPalette.secondaryText)
-                        .lineLimit(1)
-                }
+        let isFullHeightDeck: Bool = {
+            guard let nodes = snapshot?.nodes, nodes.count == 1 else {
+                return false
             }
+            switch nodes[0] {
+            case .mediaDeck, .noteDeck, .calendarDeck, .weatherDeck, .livePulseDeck, .flowDeck:
+                return true
+            default:
+                return false
+            }
+        }()
 
+        VStack(alignment: .leading, spacing: 0) {
             if let snapshot, let pluginID {
                 IslandObsidianDeclarativeView(
                     pluginID: pluginID,
@@ -948,139 +806,31 @@ private struct IslandPluginBentoTileBody: View {
                     compact: true,
                     resolveText: { host.text($0, pluginID: pluginID) }
                 ) { event in
+                    guard mode == .live else { return }
                     host.dispatchIslandWidgetAction(
                         event,
                         widgetID: widgetID,
-                        size: slot.size,
+                        size: size,
                         isCompartment: false
                     )
                 }
             } else {
                 Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            if !isFullHeightDeck {
+                Spacer(minLength: 0)
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityLabel(host.text(titleKey, pluginID: pluginID))
         .onAppear {
             if snapshot == nil {
-                host.refreshActiveIslandWidgetSnapshots()
-            }
-        }
-    }
-}
-
-// MARK: - Slide-Down Black-Gold Jade Plugin Widget Drawer (`插件组件抽屉`)
-
-private struct IslandBlackGoldWidgetDrawer: View {
-    @Bindable var host: IslandStageHost
-    let reduceMotion: Bool
-
-    var body: some View {
-        let mountedIDs = Set(host.effectiveBentoSlots.flatMap(\.stackWidgetIDs))
-        let allWidgets = host.allBentoWidgetDescriptors
-        let sortedWidgets = allWidgets.sorted { lhs, rhs in
-            let lMounted = mountedIDs.contains(lhs.id)
-            let rMounted = mountedIDs.contains(rhs.id)
-            if lMounted != rMounted { return !lMounted }
-            return lhs.order < rhs.order
-        }
-
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                JadeIcon(name: .plugins, size: 14, style: .duoJade, material: .obsidianGold)
-                Text(host.text("island.v4.drawer.title"))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(ObsidianGoldPalette.champagne)
-                Spacer(minLength: 6)
-
-                Button {
-                    host.resetBentoToDefaultBlackGold()
-                } label: {
-                    HStack(spacing: 4) {
-                        JadeIcon(name: .revertOriginal, size: 11, style: .engraved, monochromeColor: ObsidianGoldPalette.secondaryText)
-                        Text(host.text("island.v4.drawer.reset"))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(ObsidianGoldPalette.secondaryText)
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(height: 22)
-                }
-                .buttonStyle(JadePressableStyle(scale: 0.94))
-                .focusEffectDisabled()
-
-                Button {
-                    host.setBentoEditing(false)
-                } label: {
-                    Text(host.text("island.v4.drawer.done"))
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(ObsidianGoldPalette.shell)
-                        .padding(.horizontal, 11)
-                        .frame(height: 22)
-                        .background(
-                            LinearGradient(
-                                colors: [ObsidianGoldPalette.champagne, ObsidianGoldPalette.burnished],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            in: Capsule(style: .circular)
-                        )
-                }
-                .buttonStyle(JadePressableStyle(scale: 0.94))
-                .focusEffectDisabled()
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 7) {
-                    ForEach(sortedWidgets) { desc in
-                        let isMounted = mountedIDs.contains(desc.id)
-                        let icon = JadeIconName.resolve(desc.iconName, fallback: .plugins)
-                        let pluginID = desc.pluginID == "builtin.system" ? nil : desc.pluginID
-
-                        Button {
-                            if !isMounted {
-                                withAnimation(IslandMotion.compartmentSwitch(
-                                    reduceMotion: reduceMotion,
-                                    rhythm: host.appearance.motionRhythm,
-                                    style: host.islandPreferences.motionStyle
-                                )) {
-                                    host.mountBentoWidget(desc.id)
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 7) {
-                                JadeIcon(
-                                    name: icon,
-                                    size: 15,
-                                    style: isMounted ? .engraved : .duoJade,
-                                    material: .obsidianGold,
-                                    monochromeColor: isMounted ? ObsidianGoldPalette.secondaryText : nil
-                                )
-                                Text(host.text(desc.displayNameKey, pluginID: pluginID))
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(isMounted ? ObsidianGoldPalette.secondaryText : ObsidianGoldPalette.primaryText)
-                                    .lineLimit(1)
-                                JadeIcon(
-                                    name: isMounted ? .check : .plus,
-                                    size: 10,
-                                    style: .engraved,
-                                    monochromeColor: isMounted ? ObsidianGoldPalette.burnished.opacity(0.65) : ObsidianGoldPalette.champagne
-                                )
-                            }
-                            .padding(.horizontal, 11)
-                            .frame(height: 34)
-                            .jadeSurface(.card, radius: 11)
-                            .opacity(isMounted ? 0.58 : 1.0)
-                        }
-                        .buttonStyle(JadePressableStyle(scale: 0.95))
-                        .focusEffectDisabled()
-                        .disabled(isMounted)
-                    }
+                if mode == .live {
+                    host.refreshActiveIslandWidgetSnapshots()
+                } else if let descriptor {
+                    host.refreshSingleGalleryPreviewSnapshot(descriptor: descriptor, size: size)
                 }
             }
-            .frame(height: 34)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .frame(height: IslandExpandedContentMetrics.widgetDrawerHeight)
-        .jadeSurface(.inset, radius: 15)
     }
 }

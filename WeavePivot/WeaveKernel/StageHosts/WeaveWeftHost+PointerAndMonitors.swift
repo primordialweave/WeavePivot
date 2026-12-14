@@ -30,7 +30,7 @@ extension WeaveWeftHost {
             panel.ignoresMouseEvents = !(overCard || overSearch)
             return
         }
-        if isInlineEditorVisible || isContextMenuOpen || JadeMenuPresenter.shared.isVisible {
+        if isInlineEditorVisible || isContextMenuOpen || JadeMenuPresenter.shared.isAnchored(to: panel) {
             panel.ignoresMouseEvents = false
             hoverLeaveTimer?.invalidate()
             hoverLeaveTimer = nil
@@ -87,7 +87,7 @@ extension WeaveWeftHost {
 
         let keepAliveMinY = WeaveWeftHost.keepAliveMinScreenY(
             panelFrame: panel.frame,
-            cardHitRectsInWindow: cardHitRectsInWindow,
+            cardHitRectsInWindow: effectiveCardHitRects(),
             weftSize: weftSize,
             isEmpty: displayedItems.isEmpty
         )
@@ -159,16 +159,82 @@ extension WeaveWeftHost {
         return panelFrame.maxY - (lowestCardBottomInWindow + 12)
     }
 
+    func effectiveCardHitRects() -> [UUID: CGRect] {
+        if !cardHitRectsInWindow.isEmpty {
+            return cardHitRectsInWindow
+        }
+        guard !displayedItems.isEmpty else { return [:] }
+        let width = panel?.frame.width ?? panelWidth
+        guard width > 1 else { return [:] }
+        let layout = trackLayout(width: width)
+        var rects: [UUID: CGRect] = [:]
+        for index in layout.retainedIndices(in: scrollPosition.windowStep) {
+            let asset = displayedItems[index]
+            if let rect = analyticalCardHitRect(at: index, asset: asset, layout: layout) {
+                rects[asset.id] = rect
+            }
+        }
+        return rects
+    }
+
+    private func analyticalCardHitRect(at index: Int, asset: WeaveAsset, layout: WeftTrackLayout) -> CGRect? {
+        let baseX = layout.unscrolledCenterX(at: index)
+        let travel = layout.movesWithScroll(index) ? scrollPosition.offset : 0
+        let x = baseX + travel
+        let clipX = index >= layout.pinnedCount ? layout.scrollBounds : nil
+        let edgeFade = min(1, max(0, min(x, layout.width - x) / 86))
+        let boundFade: CGFloat = {
+            guard let clipX else { return 1 }
+            let halfWidth = layout.cardWidth / 2
+            let leftOverflow = clipX.lowerBound - (x - halfWidth)
+            if leftOverflow > 0 {
+                return max(0, 1 - leftOverflow / (layout.cardWidth * 0.65))
+            }
+            return x + halfWidth > clipX.upperBound ? 0.32 : 1
+        }()
+        let opacity = Double(edgeFade * boundFade)
+        let isFullyVisible = clipX.map {
+            WeaveWeftLayout.isCardFullyVisible(centerX: x, in: $0, size: layout.size)
+        } ?? true
+        guard isFullyVisible, opacity > 0.08 else { return nil }
+
+        let naturalSize: CGSize = {
+            let icon = JadeIconName.forAsset(asset)
+            if !mistEnabled,
+               SourceCodeLanguage.infer(for: asset) == nil,
+               !asset.isMultiFileBundle,
+               (asset.kind == .image || icon == .image || icon == .video),
+               let thumb = thumbnailProvider?(asset.id) {
+                return thumb.size
+            }
+            return CGSize(width: 148, height: 102)
+        }()
+        let contentSize = WeaveWeftLayout.fittedContentSize(for: naturalSize, size: layout.size)
+        let inset = WeaveWeftLayout.cardFrameInset
+        let frameW = contentSize.width + inset * 2
+        let frameH = contentSize.height + inset * 2
+        let ropeY = WeaveWeftLayout.ropeY(x: x, width: layout.width, flat: layout.isFlat)
+        // JadeClaspView height is 26 pt with VStack(spacing: -12), placing the card top 14 pt below pin top.
+        let cardTopY = ropeY - WeaveWeftLayout.pinAbove + 14
+        let rawRect = CGRect(x: x - frameW / 2, y: cardTopY, width: frameW, height: frameH)
+        guard let clipX else { return rawRect }
+        let minX = max(rawRect.minX, clipX.lowerBound)
+        let maxX = min(rawRect.maxX, clipX.upperBound)
+        guard maxX - minX > 2 else { return nil }
+        return CGRect(x: minX, y: rawRect.minY, width: maxX - minX, height: rawRect.height)
+    }
+
     func resolvedCardHit(atWindowPoint inWindow: CGPoint) -> (key: UUID, value: CGRect)? {
+        let rects = effectiveCardHitRects()
         // Apply asymmetric exit hysteresis matching `.scaleEffect(1.035, anchor: .top)` overhang
         // (top 0 pt, left/right 3 pt, bottom 4 pt) ONLY for the already-hovered card,
         // while keeping entry strict at 0 pt so transparent regions stay 100% click-through (`MT-15`).
         if let currentID = hoveredAssetID,
-           let currentRect = cardHitRectsInWindow[currentID],
+           let currentRect = rects[currentID],
            expandedHoverExitRect(for: currentRect).contains(inWindow) {
             return (key: currentID, value: currentRect)
         }
-        return cardHitRectsInWindow.first { $0.value.contains(inWindow) }
+        return rects.first { $0.value.contains(inWindow) }
     }
 
     func expandedHoverExitRect(for rect: CGRect) -> CGRect {
@@ -286,11 +352,13 @@ extension WeaveWeftHost {
         frame.move(to: nextTarget, reduceMotion: reduceMotion)
         pendingWheelFrame = frame
         guard needsFrame else { return }
-        if let panel {
+        if let panel, pendulumPhysics.isAwake {
             pendulumPhysics.scheduleScrollFrame(in: panel) { [weak self] in
                 self?.commitWheelScroll()
             }
         } else {
+            // Commit the first wheel gesture frame immediately for zero-frame start latency;
+            // subsequent events arriving while the display link is active coalesce per frame.
             commitWheelScroll()
         }
     }
@@ -454,7 +522,7 @@ extension WeaveWeftHost {
            asset.kind == .file,
            !asset.isMultiFileBundle,
            asset.sourceAvailability != .missingExternalFile {
-            let ext = URL(fileURLWithPath: WeftArtifactClassifier.resolvedFilePath(for: asset)).pathExtension.lowercased()
+            let ext = WeftArtifactClassifier.resolvedFileExtension(for: asset)
             if JadeInspectorArtifactPreviewCard.imageFileExtensions.contains(ext) {
                 return .scrollPainting(isScreenshot: WeftArtifactClassifier.isLikelyScreenshot(asset))
             }
@@ -495,7 +563,10 @@ extension WeaveWeftHost {
         activeScreenFrame = screen.frame
         let visible = screen.visibleFrame
         panelWidth = visible.width
-        scrollOffset = min(scrollOffset, maximumScrollOffset)
+        let clampedOffset = min(scrollOffset, maximumScrollOffset)
+        if scrollOffset != clampedOffset {
+            scrollOffset = clampedOffset
+        }
         let height = WeaveWeftLayout.panelHeight(size: weftSize, searchVisible: isSearchActive)
         // Hang flush beneath the menu bar / notch bottom collar.
         let topY = screen.safeAreaInsets.top > 0
@@ -503,7 +574,7 @@ extension WeaveWeftHost {
             : visible.maxY
         let targetFrame = NSRect(x: visible.minX, y: topY - height, width: visible.width, height: height)
         if let panel, panel.frame != targetFrame {
-            panel.setFrame(targetFrame, display: true)
+            panel.setFrame(targetFrame, display: false)
         }
     }
 
@@ -584,12 +655,18 @@ extension WeaveWeftHost {
         }
     }
 
+    /// Returns whether `window` is this Golden Weft host's own floating panel.
+    public func isHostingWindow(_ window: NSWindow?) -> Bool {
+        guard let window, let panel else { return false }
+        return window === panel
+    }
+
     func dismissIfClickedOutside(at screenPoint: CGPoint) {
         guard isRevealed,
               !isDraggingCard,
               sharingSession == nil,
               !isContextMenuOpen,
-              !JadeMenuPresenter.shared.isVisible,
+              !JadeMenuPresenter.shared.isAnchored(to: panel),
               !isInlineEditorVisible,
               !isExternalDropHovered,
               let panel else { return }
@@ -604,7 +681,7 @@ extension WeaveWeftHost {
             return
         }
         let inWindow = CGPoint(x: screenPoint.x - panel.frame.minX, y: panel.frame.maxY - screenPoint.y)
-        let hitCard = cardHitRectsInWindow.values.contains { $0.contains(inWindow) }
+        let hitCard = resolvedCardHit(atWindowPoint: inWindow) != nil
         let hitSearch = isSearchActive && searchHitRectInWindow.contains(inWindow)
         if !hitCard && !hitSearch {
             dismiss()

@@ -345,9 +345,19 @@ final class ClipboardQuickMenuHost {
     }
 
     func setAppearance(_ preferences: AppearancePreferences, colorScheme: ColorScheme) {
-        appearance = preferences
-        resolvedColorScheme = colorScheme
-        panel?.appearance = preferences.themeMode.nsAppearance
+        if appearance != preferences {
+            appearance = preferences
+        }
+        if resolvedColorScheme != colorScheme {
+            resolvedColorScheme = colorScheme
+        }
+        // Only invalidate the floating quick menu's AppKit appearance & SwiftUI view when visible;
+        // `reveal()` applies `appearance.themeMode.nsAppearance` before ordering front.
+        guard isVisible else { return }
+        let targetNSAppearance = preferences.themeMode.nsAppearance
+        if panel?.appearance?.name != targetNSAppearance?.name {
+            panel?.appearance = targetNSAppearance
+        }
         revision &+= 1
     }
 
@@ -451,6 +461,7 @@ final class ClipboardQuickMenuHost {
         isVisible = false
         searchQuery = ""
         selectedIndex = 0
+        JadeActiveCursorCoordinator.shared.refreshForCurrentPointer()
     }
 
     func toggleFollowFrontmostApp() {
@@ -535,6 +546,7 @@ final class ClipboardQuickMenuHost {
     private func ensurePanel() -> ClipboardQuickMenuPanel {
         if let panel { return panel }
         let rootView = ClipboardQuickMenuView(host: self)
+            .environment(\.jadeCursorActiveAlways, true)
         let hosting = NSHostingView(rootView: rootView)
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor

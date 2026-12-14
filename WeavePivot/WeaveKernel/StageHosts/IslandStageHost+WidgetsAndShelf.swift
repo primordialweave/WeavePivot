@@ -10,6 +10,24 @@ import WeaveMediaUI
 
 /// Lightweight recent item rendered inside the expanded Weave Island Shelf compartment.
 
+/// Grouping of Island Hub widgets under their owning plugin for the below-Island two-tier widget gallery.
+struct IslandWidgetPluginGroup: Identifiable, Equatable {
+    let pluginID: String
+    let displayName: String
+    let iconName: String
+    let widgets: [IslandWidgetDescriptor]
+
+    var id: String { pluginID }
+}
+
+/// One `(widget, size)` showcase page rendered at exact 1:1 real Bento scale in Row 2 of the below-Island gallery.
+struct IslandGalleryShowcaseItem: Identifiable, Equatable {
+    let widget: IslandWidgetDescriptor
+    let size: IslandWidgetSize
+
+    var id: String { "\(widget.id)::\(size.rawValue)" }
+}
+
 @MainActor
 extension IslandStageHost {
     var effectiveIslandOptics: IslandAccentOptics {
@@ -39,10 +57,160 @@ extension IslandStageHost {
         return pluginHubWidgets + IslandSystemWidgetID.allDescriptors
     }
 
+    /// Plugins that expose at least one Hub Bento widget, led by WeavePivot built-in system capabilities.
+    var islandWidgetPluginGroups: [IslandWidgetPluginGroup] {
+        var groups: [IslandWidgetPluginGroup] = []
+        let systemWidgets = IslandSystemWidgetID.allDescriptors.sorted { $0.order < $1.order }
+        if !systemWidgets.isEmpty {
+            let systemName = resolvePluginDisplayName?("builtin.system") ?? text("island.widget.plugin.system")
+            groups.append(
+                IslandWidgetPluginGroup(
+                    pluginID: "builtin.system",
+                    displayName: systemName,
+                    iconName: "weaveIsland",
+                    widgets: systemWidgets
+                )
+            )
+        }
+
+        let pluginHubWidgets = registeredIslandWidgets
+            .filter { $0.placement.allowsHubGrid }
+            .sorted { lhs, rhs in
+                if lhs.order != rhs.order { return lhs.order < rhs.order }
+                return lhs.id < rhs.id
+            }
+        var groupedByPluginID: [String: [IslandWidgetDescriptor]] = [:]
+        var orderedPluginIDs: [String] = []
+        for desc in pluginHubWidgets {
+            if groupedByPluginID[desc.pluginID] == nil {
+                orderedPluginIDs.append(desc.pluginID)
+            }
+            groupedByPluginID[desc.pluginID, default: []].append(desc)
+        }
+        for pluginID in orderedPluginIDs {
+            guard let widgets = groupedByPluginID[pluginID], let first = widgets.first else { continue }
+            let pluginTitle = resolvePluginDisplayName?(pluginID)
+                ?? text(first.displayNameKey, pluginID: pluginID)
+            groups.append(
+                IslandWidgetPluginGroup(
+                    pluginID: pluginID,
+                    displayName: pluginTitle,
+                    iconName: first.iconName,
+                    widgets: widgets
+                )
+            )
+        }
+        return groups
+    }
+
+    var activeGalleryPluginGroup: IslandWidgetPluginGroup? {
+        let groups = islandWidgetPluginGroups
+        return groups.first(where: { $0.pluginID == selectedGalleryPluginID }) ?? groups.first
+    }
+
+    /// Ordered `(widget, size)` showcase entries for the active plugin group in Row 2.
+    var activeGalleryShowcaseItems: [IslandGalleryShowcaseItem] {
+        guard let group = activeGalleryPluginGroup else { return [] }
+        return group.widgets.flatMap { widget in
+            let sizes = widget.supportedSizes.isEmpty ? [widget.defaultSize] : widget.supportedSizes
+            return sizes.map { IslandGalleryShowcaseItem(widget: widget, size: $0) }
+        }
+    }
+
+    var activeGalleryShowcaseIndex: Int {
+        let items = activeGalleryShowcaseItems
+        guard !items.isEmpty, let groupID = activeGalleryPluginGroup?.id else { return 0 }
+        let raw = galleryShowcaseIndexByPluginID[groupID] ?? 0
+        return min(max(0, raw), items.count - 1)
+    }
+
+    var activeGalleryShowcaseItem: IslandGalleryShowcaseItem? {
+        let items = activeGalleryShowcaseItems
+        guard !items.isEmpty else { return nil }
+        return items[activeGalleryShowcaseIndex]
+    }
+
+    func stepGalleryShowcase(delta: Int) {
+        let items = activeGalleryShowcaseItems
+        guard items.count > 1, delta != 0, let groupID = activeGalleryPluginGroup?.id else { return }
+        let nextIndex = (activeGalleryShowcaseIndex + delta % items.count + items.count) % items.count
+        selectGalleryShowcase(index: nextIndex, inPluginID: groupID)
+    }
+
+    func selectGalleryShowcase(index: Int, inPluginID pluginID: String? = nil) {
+        let items = activeGalleryShowcaseItems
+        guard !items.isEmpty, let groupID = pluginID ?? activeGalleryPluginGroup?.id else { return }
+        let clamped = min(max(0, index), items.count - 1)
+        galleryShowcaseIndexByPluginID[groupID] = clamped
+        let item = items[clamped]
+        gallerySelectedSizeByWidgetID[item.widget.id] = item.size
+        performHaptic(.alignment)
+        if IslandSystemWidgetID(rawValue: item.widget.id) == nil {
+            refreshSingleGalleryPreviewSnapshot(descriptor: item.widget, size: item.size)
+        }
+    }
+
+    func selectGalleryShowcase(widgetID: String, size: IslandWidgetSize) {
+        let items = activeGalleryShowcaseItems
+        guard let targetIdx = items.firstIndex(where: { $0.widget.id == widgetID && $0.size == size }) else {
+            selectGalleryWidgetSize(widgetID, size: size)
+            return
+        }
+        selectGalleryShowcase(index: targetIdx)
+    }
+
+    func selectedGallerySize(for desc: IslandWidgetDescriptor) -> IslandWidgetSize {
+        if let picked = gallerySelectedSizeByWidgetID[desc.id], desc.supportedSizes.contains(picked) {
+            return picked
+        }
+        if let mountedSlot = effectiveBentoSlots.first(where: { $0.stackWidgetIDs.contains(desc.id) }),
+           desc.supportedSizes.contains(mountedSlot.size) {
+            return mountedSlot.size
+        }
+        return desc.defaultSize
+    }
+
+    func selectGalleryPlugin(_ pluginID: String) {
+        guard islandWidgetPluginGroups.contains(where: { $0.pluginID == pluginID }) else { return }
+        if selectedGalleryPluginID != pluginID {
+            withAnimation(IslandMotion.compartmentSwitch(
+                reduceMotion: reduceMotion,
+                rhythm: appearance.motionRhythm,
+                style: islandPreferences.motionStyle
+            )) {
+                selectedGalleryPluginID = pluginID
+            }
+            performHaptic(.alignment)
+        }
+        refreshGalleryPreviewSnapshots(for: pluginID)
+    }
+
+    func selectGalleryWidgetSize(_ widgetID: String, size: IslandWidgetSize) {
+        guard let desc = anyBentoDescriptor(forWidgetID: widgetID),
+              desc.supportedSizes.contains(size) else { return }
+        gallerySelectedSizeByWidgetID[widgetID] = size
+        if let groupID = activeGalleryPluginGroup?.id,
+           let targetIdx = activeGalleryShowcaseItems.firstIndex(where: { $0.widget.id == widgetID && $0.size == size }) {
+            galleryShowcaseIndexByPluginID[groupID] = targetIdx
+        }
+        performHaptic(.alignment)
+        if IslandSystemWidgetID(rawValue: widgetID) == nil {
+            refreshSingleGalleryPreviewSnapshot(descriptor: desc, size: size)
+        }
+    }
+
     func setBentoEditing(_ editing: Bool) {
         guard isBentoEditing != editing else { return }
+        if !editing {
+            motion.galleryDrag = nil
+        }
         if editing {
             motion.cancelWukongBackflip()
+            let groups = islandWidgetPluginGroups
+            if !groups.contains(where: { $0.pluginID == selectedGalleryPluginID }),
+               let firstGroup = groups.first {
+                selectedGalleryPluginID = firstGroup.pluginID
+            }
         }
         withAnimation(IslandMotion.compartmentSwitch(
             reduceMotion: reduceMotion,
@@ -52,6 +220,9 @@ extension IslandStageHost {
             isBentoEditing = editing
         }
         performHaptic(.alignment)
+        if editing {
+            refreshGalleryPreviewSnapshots(for: selectedGalleryPluginID)
+        }
         if context.state == .expanded {
             recomputeLayout(
                 for: activeScreen(),
@@ -71,8 +242,9 @@ extension IslandStageHost {
         setBentoEditing(!isBentoEditing)
     }
 
-    func focusSearch() {
-        guard showsSearchField else { return }
+    @discardableResult
+    func focusSearch() -> Bool {
+        guard showsSearchField else { return false }
         if isBentoEditing { setBentoEditing(false) }
         if !context.holdsKey {
             context.holdsKey = true
@@ -80,6 +252,7 @@ extension IslandStageHost {
         }
         focusToken &+= 1
         triggerTemporaryWukongTemperament(.fieryGolden, duration: 1.1)
+        return true
     }
 
     // MARK: - V4.2 Interactive Bento Slot & Smart Stack Mutations (`ADR-030`)
@@ -170,12 +343,55 @@ extension IslandStageHost {
         }
     }
 
-    func mountBentoWidget(_ widgetID: String) {
-        let preferredSize = anyBentoDescriptor(forWidgetID: widgetID)?.defaultSize ?? .small1x1
+    func mountBentoWidget(_ widgetID: String, size explicitSize: IslandWidgetSize? = nil) {
+        let desc = anyBentoDescriptor(forWidgetID: widgetID)
+        let preferredSize: IslandWidgetSize = {
+            if let explicitSize, desc?.supportedSizes.contains(explicitSize) ?? true {
+                return explicitSize
+            }
+            if let desc {
+                return selectedGallerySize(for: desc)
+            }
+            return .small1x1
+        }()
         performHaptic(.confirmation)
         triggerTemporaryWukongTemperament(.joyCrescent, duration: 1.25)
         commitBentoSlotsMutation { slots in
-            IslandBentoDeckReducer.mountWidget(slots: slots, widgetID: widgetID, preferredSize: preferredSize)
+            IslandBentoDeckReducer.mountWidget(
+                slots: slots,
+                widgetID: widgetID,
+                preferredSize: preferredSize,
+                updateExistingSize: explicitSize != nil
+            )
+        }
+        if IslandSystemWidgetID(rawValue: widgetID) == nil {
+            refreshActiveIslandWidgetSnapshots()
+        }
+    }
+
+    func dropGalleryWidget(
+        _ widgetID: String,
+        size: IslandWidgetSize,
+        targetSlotID: String?,
+        insertAfter: Bool,
+        mergeIntoTargetSlot: Bool
+    ) {
+        let desc = anyBentoDescriptor(forWidgetID: widgetID)
+        let effectiveSize = (desc?.supportedSizes.contains(size) ?? true) ? size : (desc?.defaultSize ?? size)
+        performHaptic(.confirmation)
+        triggerTemporaryWukongTemperament(.joyCrescent, duration: 1.25)
+        commitBentoSlotsMutation { slots in
+            IslandBentoDeckReducer.mountWidgetAtTarget(
+                slots: slots,
+                widgetID: widgetID,
+                preferredSize: effectiveSize,
+                targetSlotID: targetSlotID,
+                insertAfter: insertAfter,
+                mergeIntoTargetSlot: mergeIntoTargetSlot
+            )
+        }
+        if IslandSystemWidgetID(rawValue: widgetID) == nil {
+            refreshActiveIslandWidgetSnapshots()
         }
     }
 
@@ -191,6 +407,7 @@ extension IslandStageHost {
                 return copy
             }
         }
+        refreshActiveIslandWidgetSnapshots()
     }
 
     func copyBentoItemWithGoldBead(_ item: IslandShelfItem, originInIsland: CGPoint = CGPoint(x: 200, y: 120)) {
@@ -242,12 +459,41 @@ extension IslandStageHost {
         }
     }
 
-    func snapshotKey(widgetID: String, isCompartment: Bool) -> String {
-        "\(widgetID)::\(isCompartment ? "compartment" : "hub")"
+    func snapshotKey(
+        widgetID: String,
+        size: IslandWidgetSize,
+        mode: IslandWidgetRenderMode = .live,
+        isCompartment: Bool
+    ) -> String {
+        "\(widgetID)::\(size.rawValue)::\(isCompartment ? "compartment" : "hub")::\(mode.rawValue)"
+    }
+
+    func activeConfiguredSize(forWidgetID widgetID: String, isCompartment: Bool) -> IslandWidgetSize {
+        if !isCompartment,
+           let slot = effectiveBentoSlots.first(where: { $0.stackWidgetIDs.contains(widgetID) }) {
+            if let desc = descriptor(forWidgetID: widgetID), !desc.supportedSizes.contains(slot.size) {
+                return desc.defaultSize
+            }
+            return slot.size
+        }
+        if let placement = islandPreferences.widgetPlacements.first(where: { $0.widgetID == widgetID }) {
+            return placement.size
+        }
+        return anyBentoDescriptor(forWidgetID: widgetID)?.defaultSize ?? .wide2x1
+    }
+
+    func widgetSnapshot(
+        widgetID: String,
+        size: IslandWidgetSize,
+        mode: IslandWidgetRenderMode = .live,
+        isCompartment: Bool
+    ) -> JadeDeclarativeViewSnapshot? {
+        islandWidgetSnapshots[snapshotKey(widgetID: widgetID, size: size, mode: mode, isCompartment: isCompartment)]
     }
 
     func widgetSnapshot(widgetID: String, isCompartment: Bool) -> JadeDeclarativeViewSnapshot? {
-        islandWidgetSnapshots[snapshotKey(widgetID: widgetID, isCompartment: isCompartment)]
+        let size = activeConfiguredSize(forWidgetID: widgetID, isCompartment: isCompartment)
+        return widgetSnapshot(widgetID: widgetID, size: size, mode: .live, isCompartment: isCompartment)
     }
 
     func refreshActiveIslandWidgetSnapshots() {
@@ -256,13 +502,53 @@ extension IslandStageHost {
         }
     }
 
+    func refreshGalleryPreviewSnapshots(for pluginID: String) {
+        guard pluginID != "builtin.system" else { return }
+        Task { @MainActor [weak self] in
+            await self?.refreshGalleryPreviewSnapshotsNow(for: pluginID)
+        }
+    }
+
+    func refreshGalleryPreviewSnapshotsNow(for pluginID: String) async {
+        guard let renderer = onRenderIslandWidget,
+              let group = islandWidgetPluginGroups.first(where: { $0.pluginID == pluginID }) else { return }
+        let generation = widgetSnapshotGeneration
+        let masked = mistEnabled
+        for desc in group.widgets where IslandSystemWidgetID(rawValue: desc.id) == nil {
+            let sizes = desc.supportedSizes.isEmpty ? [desc.defaultSize] : desc.supportedSizes
+            for size in sizes {
+                let key = snapshotKey(widgetID: desc.id, size: size, mode: .preview, isCompartment: false)
+                if let snapshot = await renderer(desc.pluginID, desc.id, size, .preview, false) {
+                    guard widgetSnapshotGeneration == generation, mistEnabled == masked else { return }
+                    islandWidgetSnapshots[key] = snapshot
+                }
+            }
+        }
+    }
+
+    func refreshSingleGalleryPreviewSnapshot(descriptor desc: IslandWidgetDescriptor, size: IslandWidgetSize) {
+        let generation = widgetSnapshotGeneration
+        let masked = mistEnabled
+        Task { @MainActor [weak self] in
+            guard let self, let renderer = self.onRenderIslandWidget else { return }
+            let key = self.snapshotKey(widgetID: desc.id, size: size, mode: .preview, isCompartment: false)
+            if let snapshot = await renderer(desc.pluginID, desc.id, size, .preview, false) {
+                guard self.widgetSnapshotGeneration == generation, self.mistEnabled == masked else { return }
+                self.islandWidgetSnapshots[key] = snapshot
+            }
+        }
+    }
+
     func refreshActiveIslandWidgetSnapshotsNow() async {
         guard let renderer = onRenderIslandWidget else { return }
+        let generation = widgetSnapshotGeneration
+        let masked = mistEnabled
         if let activePluginID = context.activePluginCompartmentID,
            let desc = descriptor(forWidgetID: activePluginID) {
-            let key = snapshotKey(widgetID: desc.id, isCompartment: true)
             let size = islandPreferences.widgetPlacements.first(where: { $0.widgetID == desc.id })?.size ?? desc.defaultSize
-            if let snapshot = await renderer(desc.pluginID, desc.id, size, true) {
+            let key = snapshotKey(widgetID: desc.id, size: size, mode: .live, isCompartment: true)
+            if let snapshot = await renderer(desc.pluginID, desc.id, size, .live, true) {
+                guard widgetSnapshotGeneration == generation, mistEnabled == masked else { return }
                 islandWidgetSnapshots[key] = snapshot
             }
             return
@@ -275,18 +561,22 @@ extension IslandStageHost {
             for placed in bentoDeckSolution.placedSlots {
                 for widgetID in placed.slot.stackWidgetIDs {
                     guard IslandSystemWidgetID(rawValue: widgetID) == nil,
-                          let desc = descriptor(forWidgetID: widgetID),
-                          seenKeys.insert(widgetID).inserted else { continue }
+                          let desc = descriptor(forWidgetID: widgetID) else { continue }
                     let effectiveSize = desc.supportedSizes.contains(placed.slot.size) ? placed.slot.size : desc.defaultSize
+                    let dedupeKey = "\(widgetID)::\(effectiveSize.rawValue)"
+                    guard seenKeys.insert(dedupeKey).inserted else { continue }
                     requestedPairs.append((desc.pluginID, widgetID, effectiveSize))
                 }
             }
-            for placement in activeHubWidgets where seenKeys.insert(placement.widgetID).inserted {
+            for placement in activeHubWidgets {
+                let dedupeKey = "\(placement.widgetID)::\(placement.size.rawValue)"
+                guard seenKeys.insert(dedupeKey).inserted else { continue }
                 requestedPairs.append((placement.pluginID, placement.widgetID, placement.size))
             }
             for req in requestedPairs {
-                let key = snapshotKey(widgetID: req.widgetID, isCompartment: false)
-                if let snapshot = await renderer(req.pluginID, req.widgetID, req.size, false) {
+                let key = snapshotKey(widgetID: req.widgetID, size: req.size, mode: .live, isCompartment: false)
+                if let snapshot = await renderer(req.pluginID, req.widgetID, req.size, .live, false) {
+                    guard widgetSnapshotGeneration == generation, mistEnabled == masked else { return }
                     islandWidgetSnapshots[key] = snapshot
                 }
             }
@@ -309,20 +599,105 @@ extension IslandStageHost {
         await performIslandLiveWingsRefresh()
     }
 
+    private func commitDormantLiveWingChange(
+        nextActiveWing: IslandWidgetLiveWingSnapshot?,
+        nextMediaPlaying: Bool,
+        transientPulseMutation: IslandTransientPulse?? = nil,
+        shouldRecomputeDormantLayout: Bool
+    ) {
+        let shouldAnimate = liveMonitoringEnabled && panel != nil && panel?.isVisible == true
+        let animation = shouldAnimate
+            ? WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion)
+            : nil
+        let effectivePulse = transientPulseMutation ?? activeTransientPulse
+        if shouldRecomputeDormantLayout && context.state == .dormant {
+            let screen = activeScreen()
+            let nextHasLiveWings = islandPreferences.showsDormantLiveWings
+                && !isWeftVisible
+                && (context.activeTasks > 0
+                    || hasPendingPasteQueueItems
+                    || effectivePulse != nil
+                    || (!mistEnabled && nextActiveWing != nil))
+            let previousExternalCompanion = layout.externalCompanionRect
+            let nextLayout = Self.resolveLayout(
+                state: context.state,
+                screen: screen,
+                isDragMagnetActive: context.isDragMagnetActive,
+                hasLiveDormantWings: nextHasLiveWings,
+                hasResidentCompanion: showsResidentWukong,
+                usesWukongSymmetricWings: isWukongVisorEnabled,
+                isPointerHoveringDormant: isHoveringDormantIsland,
+                isWeftVisible: isWeftVisible,
+                transientPulseMode: dormantTransientPulseMode(
+                    for: context,
+                    activeWingOverride: .some(nextActiveWing),
+                    transientPulseOverride: .some(effectivePulse)
+                ),
+                hasFlowDropSlots: !pinnedDropFlows.isEmpty,
+                detachedPosition: islandPreferences.detachedPosition,
+                expandedContent: expandedContentMetrics(for: context),
+                resultPresentation: context.resultPresentation,
+                cornerSoftness: appearance.cornerSoftness,
+                sizePreset: islandPreferences.sizePreset,
+                detachedStyle: islandPreferences.detachedStyle
+            )
+            if animation != nil && showsResidentWukong {
+                if previousExternalCompanion != nil && nextLayout.externalCompanionRect == nil {
+                    motion.triggerWukongWingVault(enteringWing: true, reduceMotion: reduceMotion)
+                } else if previousExternalCompanion == nil && nextLayout.externalCompanionRect != nil {
+                    motion.triggerWukongWingVault(enteringWing: false, reduceMotion: reduceMotion)
+                }
+            }
+            if let animation {
+                withAnimation(animation) {
+                    hasMediaPlaybackLiveWing = nextMediaPlaying
+                    activeWidgetLiveWing = nextActiveWing
+                    if let transientPulseMutation {
+                        activeTransientPulse = transientPulseMutation
+                    }
+                    layout = nextLayout
+                }
+            } else {
+                hasMediaPlaybackLiveWing = nextMediaPlaying
+                activeWidgetLiveWing = nextActiveWing
+                if let transientPulseMutation {
+                    activeTransientPulse = transientPulseMutation
+                }
+                layout = nextLayout
+            }
+            applyResolvedLayoutToPanel(nextLayout, screen: screen)
+        } else {
+            hasMediaPlaybackLiveWing = nextMediaPlaying
+            activeWidgetLiveWing = nextActiveWing
+            if let transientPulseMutation {
+                activeTransientPulse = transientPulseMutation
+            }
+            syncSatelliteHitRect()
+        }
+    }
+
     private func performIslandLiveWingsRefresh() async {
         guard !Task.isCancelled else { return }
         liveWingRefreshGeneration &+= 1
         let generation = liveWingRefreshGeneration
         let previousLive = hasLiveDormantWings
         let previousWing = activeWidgetLiveWing
+        let previousMode = activeDormantTransientPulseMode
+        let previousMediaPlaying = isMediaPlaybackActive
         guard !mistEnabled,
-              islandPreferences.showsDormantLiveWings,
               let fetcher = onFetchIslandLiveWingSnapshots else {
-            activeWidgetLiveWing = nil
-            if (previousLive != hasLiveDormantWings || previousWing != nil) && context.state == .dormant {
-                recomputeLayout(for: activeScreen(), animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion))
-            } else {
-                syncSatelliteHitRect()
+            let nextLive = islandPreferences.showsDormantLiveWings
+                && !isWeftVisible
+                && (context.activeTasks > 0 || hasPendingPasteQueueItems || activeTransientPulse != nil)
+            let nextMode = dormantTransientPulseMode(for: context, activeWingOverride: .some(nil))
+            let layoutStale = !dormantLayoutMatchesExpected(activeWingOverride: .some(nil))
+            commitDormantLiveWingChange(
+                nextActiveWing: nil,
+                nextMediaPlaying: false,
+                shouldRecomputeDormantLayout: previousLive != nextLive || previousWing != nil || previousMode != nextMode || layoutStale
+            )
+            if previousMediaPlaying != isMediaPlaybackActive {
+                syncGoldRimAmbientState()
             }
             return
         }
@@ -336,23 +711,43 @@ extension IslandStageHost {
         // Drop stale or Mist-superseded results if another refresh or Mist Shield activation happened during await (`P1-10`).
         guard !Task.isCancelled,
               generation == liveWingRefreshGeneration,
-              !mistEnabled,
-              islandPreferences.showsDormantLiveWings else {
+              !mistEnabled else {
             return
         }
-        let winner = snapshots
-            .filter { enabledWidgetIDs.contains($0.widgetID) }
-            .sorted { lhs, rhs in
-                if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
-                return lhs.widgetID < rhs.widgetID
-            }
-            .first
-
-        activeWidgetLiveWing = winner
-        if (previousLive != hasLiveDormantWings || previousWing != winner) && context.state == .dormant {
-            recomputeLayout(for: activeScreen(), animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion))
+        let mediaPlayingNow = snapshots.contains {
+            $0.widgetID.localizedCaseInsensitiveContains("media")
+        }
+        let winner: IslandWidgetLiveWingSnapshot? = if islandPreferences.showsDormantLiveWings {
+            snapshots
+                .filter { enabledWidgetIDs.contains($0.widgetID) || $0.widgetID == "builtin.zhiwei.live" }
+                .sorted { lhs, rhs in
+                    if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
+                    return lhs.widgetID < rhs.widgetID
+                }
+                .first
         } else {
-            syncSatelliteHitRect()
+            nil
+        }
+
+        let nextLive = islandPreferences.showsDormantLiveWings
+            && !isWeftVisible
+            && (context.activeTasks > 0
+                || hasPendingPasteQueueItems
+                || activeTransientPulse != nil
+                || (!mistEnabled && winner != nil))
+        let nextMode = dormantTransientPulseMode(for: context, activeWingOverride: .some(winner))
+        let wingsChanged = previousLive != nextLive || previousWing != winner || previousMode != nextMode
+        let layoutStale = !dormantLayoutMatchesExpected(activeWingOverride: .some(winner))
+        commitDormantLiveWingChange(
+            nextActiveWing: winner,
+            nextMediaPlaying: mediaPlayingNow,
+            shouldRecomputeDormantLayout: previousLive != nextLive || previousMode != nextMode || layoutStale
+        )
+        if wingsChanged {
+            syncWukongWakeMicroIdleLoop()
+            syncGoldRimAmbientState()
+        } else if previousMediaPlaying != isMediaPlaybackActive {
+            syncGoldRimAmbientState()
         }
     }
 
@@ -363,11 +758,23 @@ extension IslandStageHost {
         isCompartment: Bool
     ) {
         guard let handler = onHandleIslandWidgetAction else { return }
-        let key = snapshotKey(widgetID: widgetID, isCompartment: isCompartment)
+        let key = snapshotKey(widgetID: widgetID, size: size, mode: .live, isCompartment: isCompartment)
+        let generation = widgetSnapshotGeneration
+        let masked = mistEnabled
         Task { @MainActor [weak self] in
             guard let self else { return }
             if let updated = await handler(event, widgetID, size, isCompartment) {
-                self.islandWidgetSnapshots[key] = updated
+                if self.widgetSnapshotGeneration == generation, self.mistEnabled == masked {
+                    // Evict stale `.live` sibling snapshots of the same widget (e.g. Bento vs Compartment
+                    // or another footprint size) so authorization or calendar navigation stays in sync.
+                    let siblingPrefix = "\(widgetID)::"
+                    self.islandWidgetSnapshots = self.islandWidgetSnapshots.filter { existingKey, _ in
+                        existingKey == key || !existingKey.hasPrefix(siblingPrefix) || !existingKey.hasSuffix("::live")
+                    }
+                    self.islandWidgetSnapshots[key] = updated
+                } else if self.mistEnabled == masked {
+                    await self.refreshActiveIslandWidgetSnapshotsNow()
+                }
             }
             await self.refreshIslandLiveWingsNow()
         }
@@ -406,6 +813,9 @@ extension IslandStageHost {
             queryText = ""
             searchHits = []
             searchSelection = 0
+        }
+        if isBentoEditing {
+            isBentoEditing = false
         }
         dispatch(.pluginCompartmentSelected(widgetID: widgetID, direction: direction))
         refreshActiveIslandWidgetSnapshots()
@@ -527,10 +937,14 @@ extension IslandStageHost {
 
     func updatePasteQueue(active: Bool, count: Int, mode: PasteQueueMode) {
         let previousLive = hasLiveDormantWings
+        let previousMode = activeDormantTransientPulseMode
         pasteQueueActive = active
         pasteQueueCount = max(0, count)
         pasteQueueMode = mode
-        if previousLive != hasLiveDormantWings && context.state == .dormant {
+        if context.state == .dormant
+            && (previousLive != hasLiveDormantWings
+                || previousMode != activeDormantTransientPulseMode
+                || !dormantLayoutMatchesExpected()) {
             recomputeLayout(for: activeScreen(), animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion))
         } else {
             syncSatelliteHitRect()
@@ -606,25 +1020,69 @@ extension IslandStageHost {
 
     func setMistEnabled(_ enabled: Bool) {
         guard mistEnabled != enabled else { return }
-        mistEnabled = enabled
+        widgetSnapshotGeneration &+= 1
+        islandWidgetSnapshots.removeAll()
         if enabled { searchResetToken &+= 1 }
         if enabled && !queryText.isEmpty {
             queryText = ""
             searchHits = []
             searchSelection = 0
         }
-        refreshSearchHits()
         if enabled {
             liveWingRefreshGeneration &+= 1
             liveWingRefreshTask?.cancel()
             liveWingRefreshTask = nil
-            activeWidgetLiveWing = nil
         }
         if context.state == .dormant {
-            recomputeLayout(for: activeScreen(), animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion))
+            let screen = activeScreen()
+            let nextActiveWing = enabled ? nil : activeWidgetLiveWing
+            let nextMediaPlaying = enabled ? false : hasMediaPlaybackLiveWing
+            let nextHasLiveWings = islandPreferences.showsDormantLiveWings
+                && !isWeftVisible
+                && (context.activeTasks > 0
+                    || hasPendingPasteQueueItems
+                    || activeTransientPulse != nil
+                    || (!enabled && nextActiveWing != nil))
+            let nextLayout = Self.resolveLayout(
+                state: context.state,
+                screen: screen,
+                isDragMagnetActive: context.isDragMagnetActive,
+                hasLiveDormantWings: nextHasLiveWings,
+                hasResidentCompanion: showsResidentWukong,
+                usesWukongSymmetricWings: isWukongVisorEnabled,
+                isPointerHoveringDormant: isHoveringDormantIsland,
+                isWeftVisible: isWeftVisible,
+                transientPulseMode: dormantTransientPulseMode(
+                    for: context,
+                    mistOverride: enabled,
+                    activeWingOverride: .some(nextActiveWing)
+                ),
+                hasFlowDropSlots: !pinnedDropFlows.isEmpty,
+                detachedPosition: islandPreferences.detachedPosition,
+                expandedContent: expandedContentMetrics(for: context),
+                resultPresentation: context.resultPresentation,
+                cornerSoftness: appearance.cornerSoftness,
+                sizePreset: islandPreferences.sizePreset,
+                detachedStyle: islandPreferences.detachedStyle
+            )
+            let animation = WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion)
+            withAnimation(animation) {
+                mistEnabled = enabled
+                activeWidgetLiveWing = nextActiveWing
+                hasMediaPlaybackLiveWing = nextMediaPlaying
+                layout = nextLayout
+            }
+            applyResolvedLayoutToPanel(nextLayout, screen: screen)
         } else {
+            mistEnabled = enabled
+            if enabled {
+                activeWidgetLiveWing = nil
+                hasMediaPlaybackLiveWing = false
+            }
             syncSatelliteHitRect()
         }
+        refreshSearchHits()
+        syncGoldRimAmbientState()
         if !enabled {
             refreshIslandLiveWings()
         }
@@ -632,11 +1090,46 @@ extension IslandStageHost {
 
     /// Synchronizes active task badge count orthogonally without forcing dormant/awake expansion (SIG-07).
     func setActiveTaskCount(_ count: Int) {
+        let clamped = max(0, count)
         let previousLive = hasLiveDormantWings
-        context.activeTasks = max(0, count)
-        if previousLive != hasLiveDormantWings && context.state == .dormant {
-            recomputeLayout(for: activeScreen(), animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion))
+        let previousMode = activeDormantTransientPulseMode
+        var nextTaskContext = context
+        nextTaskContext.activeTasks = clamped
+        let nextLive = islandPreferences.showsDormantLiveWings
+            && !isWeftVisible
+            && (clamped > 0
+                || hasPendingPasteQueueItems
+                || activeTransientPulse != nil
+                || (!mistEnabled && activeWidgetLiveWing != nil))
+        let nextMode = dormantTransientPulseMode(for: nextTaskContext)
+        let layoutStale = !dormantLayoutMatchesExpected(for: nextTaskContext)
+        if context.state == .dormant && (previousLive != nextLive || previousMode != nextMode || layoutStale) {
+            let screen = activeScreen()
+            let nextLayout = Self.resolveLayout(
+                state: context.state,
+                screen: screen,
+                isDragMagnetActive: context.isDragMagnetActive,
+                hasLiveDormantWings: nextLive,
+                hasResidentCompanion: showsResidentWukong,
+                usesWukongSymmetricWings: isWukongVisorEnabled,
+                isPointerHoveringDormant: isHoveringDormantIsland,
+                isWeftVisible: isWeftVisible,
+                transientPulseMode: nextMode,
+                hasFlowDropSlots: !pinnedDropFlows.isEmpty,
+                detachedPosition: islandPreferences.detachedPosition,
+                expandedContent: expandedContentMetrics(for: context),
+                resultPresentation: context.resultPresentation,
+                cornerSoftness: appearance.cornerSoftness,
+                sizePreset: islandPreferences.sizePreset,
+                detachedStyle: islandPreferences.detachedStyle
+            )
+            withAnimation(WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion)) {
+                context.activeTasks = clamped
+                layout = nextLayout
+            }
+            applyResolvedLayoutToPanel(nextLayout, screen: screen)
         } else {
+            context.activeTasks = clamped
             syncSatelliteHitRect()
         }
     }
@@ -749,6 +1242,141 @@ extension IslandStageHost {
         wingResult = wingArbitrator.resolve(at: ProcessInfo.processInfo.systemUptime)
     }
 
+    // MARK: - Transient Live Activity Pulses (`ADR-034`, Zero Focus Steal)
+
+    /// Presents a brief, non-focus-stealing Live Activity pulse on the Island wing without taking key focus.
+    /// Automatically collapses after `pulse.durationSeconds` (pausing while the pointer hovers the Island).
+    func presentTransientPulse(_ pulse: IslandTransientPulse) {
+        guard islandPreferences.showsDormantLiveWings else { return }
+        if isFrontmostFullScreen && islandPreferences.fullScreenPolicy != .keepActive {
+            return
+        }
+        if let existing = activeTransientPulse,
+           existing.id != pulse.id,
+           existing.priority > pulse.priority {
+            return
+        }
+        transientPulseTask?.cancel()
+        transientPulseGeneration &+= 1
+        let generation = transientPulseGeneration
+        transientPulseDeferredDismiss = false
+
+        let previousLive = hasLiveDormantWings
+        let previousMode = activeDormantTransientPulseMode
+        let nextLive = islandPreferences.showsDormantLiveWings && !isWeftVisible
+        let nextMode = dormantTransientPulseMode(for: context, transientPulseOverride: .some(pulse))
+        if nextMode == .actionBanner || nextMode == .headsetCard {
+            hoverWakeTimer?.invalidate()
+            hoverWakeTimer = nil
+        }
+        let layoutStale = !dormantLayoutMatchesExpected(transientPulseOverride: .some(pulse))
+        if context.state == .dormant && (previousLive != nextLive || previousMode != nextMode || layoutStale) {
+            commitDormantLiveWingChange(
+                nextActiveWing: activeWidgetLiveWing,
+                nextMediaPlaying: hasMediaPlaybackLiveWing,
+                transientPulseMutation: .some(pulse),
+                shouldRecomputeDormantLayout: true
+            )
+            syncWukongWakeMicroIdleLoop()
+            syncGoldRimAmbientState()
+        } else {
+            activeTransientPulse = pulse
+            syncSatelliteHitRect()
+            triggerGoldRimPulse()
+        }
+        if liveMonitoringEnabled {
+            pointerSampler.updateActivity(
+                nearTopEdge: true,
+                islandVisible: true,
+                primaryButtonDown: false,
+                dragChangedDuringPress: false
+            )
+        }
+
+        let duration = pulse.durationSeconds
+        transientPulseTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard let self, !Task.isCancelled, self.transientPulseGeneration == generation else { return }
+            if self.context.pointerInside {
+                self.transientPulseDeferredDismiss = true
+                return
+            }
+            self.dismissTransientPulse(id: pulse.id)
+        }
+    }
+
+    func dismissTransientPulse(id: String? = nil) {
+        guard let current = activeTransientPulse else { return }
+        if let id, current.id != id { return }
+        transientPulseTask?.cancel()
+        transientPulseTask = nil
+        transientPulseGeneration &+= 1
+        transientPulseDeferredDismiss = false
+        let previousLive = hasLiveDormantWings
+        let previousMode = activeDormantTransientPulseMode
+        let nextLive = islandPreferences.showsDormantLiveWings
+            && !isWeftVisible
+            && (context.activeTasks > 0
+                || hasPendingPasteQueueItems
+                || (!mistEnabled && activeWidgetLiveWing != nil))
+        let nextMode = dormantTransientPulseMode(for: context, transientPulseOverride: .some(nil))
+        let layoutStale = !dormantLayoutMatchesExpected(transientPulseOverride: .some(nil))
+        if context.state == .dormant && (previousLive != nextLive || previousMode != nextMode || layoutStale) {
+            commitDormantLiveWingChange(
+                nextActiveWing: activeWidgetLiveWing,
+                nextMediaPlaying: hasMediaPlaybackLiveWing,
+                transientPulseMutation: .some(nil),
+                shouldRecomputeDormantLayout: true
+            )
+            syncWukongWakeMicroIdleLoop()
+            syncGoldRimAmbientState()
+        } else {
+            activeTransientPulse = nil
+            syncSatelliteHitRect()
+        }
+        if liveMonitoringEnabled && context.state == .dormant && !isWeftVisible {
+            let nearTop = latestPointerLocation.map { (layout.screenFrame.maxY - $0.y) <= 100 } ?? false
+            pointerSampler.updateActivity(
+                nearTopEdge: nearTop,
+                islandVisible: false,
+                primaryButtonDown: false,
+                dragChangedDuringPress: false
+            )
+        }
+    }
+
+    func triggerTransientPulseAction(_ action: IslandTransientPulseAction) {
+        guard let pulse = activeTransientPulse else { return }
+        performHaptic(.confirmation)
+        dismissTransientPulse(id: pulse.id)
+        guard let handler = onHandleTransientPulseAction else { return }
+        Task { @MainActor in
+            await handler(pulse, action)
+        }
+    }
+
+    func dismissTransientPulses(forPluginID pluginID: String) {
+        guard activeTransientPulse?.pluginID == pluginID else { return }
+        dismissTransientPulse()
+    }
+
+    func resumeDeferredTransientPulseDismissIfNeeded() {
+        guard transientPulseDeferredDismiss, let pulse = activeTransientPulse else { return }
+        transientPulseDeferredDismiss = false
+        transientPulseTask?.cancel()
+        transientPulseGeneration &+= 1
+        let generation = transientPulseGeneration
+        transientPulseTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(0.85))
+            guard let self, !Task.isCancelled, self.transientPulseGeneration == generation else { return }
+            if self.context.pointerInside {
+                self.transientPulseDeferredDismiss = true
+                return
+            }
+            self.dismissTransientPulse(id: pulse.id)
+        }
+    }
+
     func registerSearchItems(_ pluginItems: [IslandSearchItem]) {
         let baseCommands = searchCatalog.filter { $0.group == .command }
         searchCatalog = baseCommands + pluginItems
@@ -853,7 +1481,8 @@ extension IslandStageHost {
     }
 
     func expandedContentMetrics(for targetContext: IslandContext) -> IslandExpandedContentMetrics {
-        if !queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if targetContext.activePluginCompartmentID == nil,
+           !queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .search(hitCount: searchHits.count)
         }
         if let activePluginID = targetContext.activePluginCompartmentID,
@@ -890,13 +1519,25 @@ extension IslandStageHost {
         let snappedHeight = ceil(height)
         guard measuredPluginCompartment?.widgetID != widgetID
             || measuredPluginCompartment?.height != snappedHeight else { return }
-        measuredPluginCompartment = (widgetID, snappedHeight)
-        recomputeLayout(
-            for: activeScreen(),
-            animation: IslandMotion.compartmentSwitch(
-                reduceMotion: reduceMotion, rhythm: appearance.motionRhythm, style: islandPreferences.motionStyle
+        // Defer out of SwiftUI's active `.onGeometryChange` layout pass so `panel.setFrame` and
+        // `layout` mutation never trigger re-entrant `NSHostingView` layout or AttributeGraph cycles.
+        DispatchQueue.main.async { [weak self] in
+            guard let self,
+                  self.context.state == .expanded,
+                  self.context.activePluginCompartmentID == widgetID,
+                  self.queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            guard self.measuredPluginCompartment?.widgetID != widgetID
+                || self.measuredPluginCompartment?.height != snappedHeight else { return }
+            self.measuredPluginCompartment = (widgetID, snappedHeight)
+            self.recomputeLayout(
+                for: self.activeScreen(),
+                animation: IslandMotion.compartmentSwitch(
+                    reduceMotion: self.reduceMotion,
+                    rhythm: self.appearance.motionRhythm,
+                    style: self.islandPreferences.motionStyle
+                )
             )
-        )
+        }
     }
 
     func executeSearchHit(_ hit: IslandSearchHit) {

@@ -90,6 +90,7 @@ public enum IslandLivePreviewMode: String, CaseIterable, Sendable, Equatable, Id
 @Observable
 final class IslandStageHost {
     let motion = IslandMotionTransientState()
+    @ObservationIgnored var lastCompartmentReleaseVelocity: CGFloat = 0
     var context = IslandContext()
     var layout: IslandLayout
     var islandPreferences: IslandPreferences = .defaults
@@ -119,10 +120,28 @@ final class IslandStageHost {
     var registeredIslandWidgets: [IslandWidgetDescriptor] = []
     var islandWidgetSnapshots: [String: JadeDeclarativeViewSnapshot] = [:]
     var activeWidgetLiveWing: IslandWidgetLiveWingSnapshot?
-    /// V4.2 inline Bento customization & slide-down Plugin Widget Drawer state (`ADR-030`).
+    /// Non-focus-stealing transient Live Activity pulse shown briefly on Island wings (`ADR-034`).
+    var activeTransientPulse: IslandTransientPulse?
+    @ObservationIgnored var transientPulseGeneration: UInt64 = 0
+    @ObservationIgnored var transientPulseTask: Task<Void, Never>?
+    @ObservationIgnored var transientPulseDeferredDismiss = false
+    /// True whenever any active live-wing snapshot represents audio playback (independent of which
+    /// wing won dormant priority or whether dormant live wings are visible).
+    var hasMediaPlaybackLiveWing: Bool = false
+    /// V4.2 inline Bento customization & below-Island two-tier plugin widget gallery state (`ADR-030`).
     var isBentoEditing: Bool = false
-    /// V4.2 on-demand Spotlight search reveal in `.expanded` (hidden by default so Bento & Tray stay pure).
-    var showsSearchField: Bool { context.state == .compact || context.state == .expanded }
+    /// Active plugin group selected in the top row of the below-Island widget gallery.
+    var selectedGalleryPluginID: String = "builtin.system"
+    /// Currently previewed size family per widget inside the below-Island widget gallery.
+    var gallerySelectedSizeByWidgetID: [String: IslandWidgetSize] = [:]
+    /// Active single-card showcase page index per plugin group in Row 2 of the below-Island widget gallery.
+    var galleryShowcaseIndexByPluginID: [String: Int] = [:]
+    /// Shows the Island search bar in `.compact` quick search and in `.expanded` only for the three
+    /// built-in compartments (`.hub`, `.shelf`, `.activity`), never in standalone plugin compartments.
+    var showsSearchField: Bool {
+        context.state == .compact
+            || (context.state == .expanded && context.activePluginCompartmentID == nil)
+    }
     /// Active Smart Stack flip transition direction (`+1` next, `-1` previous) per slot ID.
     var bentoStackFlipDirection: [String: Int] = [:]
     /// Monotonic revision per slot ID driving 3D depth-flip animation when stepping a Smart Stack.
@@ -131,6 +150,7 @@ final class IslandStageHost {
     var isScreenRecordingActive: Bool = false
     @ObservationIgnored var liveWingRefreshGeneration: UInt64 = 0
     @ObservationIgnored var liveWingRefreshTask: Task<Void, Never>?
+    @ObservationIgnored var widgetSnapshotGeneration: UInt64 = 0
     @ObservationIgnored var shelfThumbnails: [String: NSImage] = [:]
     var shelfThumbnailRevision: UInt64 = 0
     @ObservationIgnored var shelfSourceIcons: [String: NSImage] = [:]
@@ -186,6 +206,7 @@ final class IslandStageHost {
     @ObservationIgnored var wukongTemperamentResetTask: Task<Void, Never>?
     @ObservationIgnored var wukongMicroIdleTask: Task<Void, Never>?
     @ObservationIgnored var wukongMicroIdleGeneration: UInt64 = 0
+    @ObservationIgnored var lastWukongHoverGreetingAt: TimeInterval = -Double.greatestFiniteMagnitude
     @ObservationIgnored var searchSession = IslandSearchSession()
     @ObservationIgnored var wingArbitrator = IslandWingArbitrator()
     @ObservationIgnored var searchCatalog: [IslandSearchItem] = []
@@ -195,6 +216,7 @@ final class IslandStageHost {
 
     @ObservationIgnored var hoverWakeTimer: Timer?
     @ObservationIgnored var completionHoldTimer: Timer?
+    @ObservationIgnored var pointerExitCollapseTimer: Timer?
     @ObservationIgnored var dropGraceTimer: Timer?
     @ObservationIgnored var policyRestoreTimer: Timer?
     @ObservationIgnored var pouchDismissTimer: Timer?
@@ -226,10 +248,12 @@ final class IslandStageHost {
     @ObservationIgnored var onOpenToolboxRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onRunPrimaryFlowRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onQuickUpdateIslandPreferences: (@MainActor ((inout IslandPreferences) -> Void) -> Void)?
-    @ObservationIgnored var onRenderIslandWidget: (@MainActor (String, String, IslandWidgetSize, Bool) async -> JadeDeclarativeViewSnapshot?)?
+    @ObservationIgnored var onRenderIslandWidget: (@MainActor (String, String, IslandWidgetSize, IslandWidgetRenderMode, Bool) async -> JadeDeclarativeViewSnapshot?)?
     @ObservationIgnored var onHandleIslandWidgetAction: (@MainActor (JadeDeclarativeActionEvent, String, IslandWidgetSize, Bool) async -> JadeDeclarativeViewSnapshot?)?
+    @ObservationIgnored var onHandleTransientPulseAction: (@MainActor (IslandTransientPulse, IslandTransientPulseAction) async -> Void)?
     @ObservationIgnored var onFetchIslandLiveWingSnapshots: (@MainActor () async -> [IslandWidgetLiveWingSnapshot])?
     @ObservationIgnored var localizeForPlugin: ((String, String) -> String)?
+    @ObservationIgnored var resolvePluginDisplayName: (@MainActor (String) -> String?)?
     @ObservationIgnored var latestPointerLocation: CGPoint?
     @ObservationIgnored lazy var floatingPouch = FloatingPouchHost(
         localize: localize,
@@ -318,7 +342,8 @@ final class IslandStageHost {
         self.layout = Self.resolveLayout(
             state: .dormant,
             screen: NSScreen.main ?? NSScreen.screens.first,
-            hasResidentCompanion: IslandPreferences.defaults.companionMode.showsWukongCharacter
+            hasResidentCompanion: IslandPreferences.defaults.companionMode.showsWukongCharacter,
+            usesWukongSymmetricWings: IslandPreferences.defaults.companionMode.usesRuyiStaffProps
         )
         refreshAccessibilityFlags()
         rebuildCommandSearchCatalog()
@@ -407,6 +432,11 @@ final class IslandStageHost {
         liveWingRefreshGeneration &+= 1
         liveWingRefreshTask?.cancel()
         liveWingRefreshTask = nil
+        transientPulseGeneration &+= 1
+        transientPulseTask?.cancel()
+        transientPulseTask = nil
+        activeTransientPulse = nil
+        transientPulseDeferredDismiss = false
         dismissFloatingPouch()
         pointerSampler.stop()
         removeClickOutsideMonitor()
@@ -686,6 +716,14 @@ final class IslandStageHost {
             refreshFullScreenStateIfStale(force: true)
         }
 
+        if !next.showsDormantLiveWings && activeTransientPulse != nil {
+            transientPulseTask?.cancel()
+            transientPulseTask = nil
+            transientPulseGeneration &+= 1
+            transientPulseDeferredDismiss = false
+            activeTransientPulse = nil
+        }
+
         let layoutChanged = previous.sizePreset != next.sizePreset
             || previous.detachedStyle != next.detachedStyle
             || previous.detachedPosition != next.detachedPosition
@@ -696,6 +734,7 @@ final class IslandStageHost {
             || previous.companionMode != next.companionMode
             || previousLive != hasLiveDormantWings
             || previousResident != showsResidentWukong
+            || (context.state == .dormant && !dormantLayoutMatchesExpected())
 
         if let activePluginID = context.activePluginCompartmentID,
            !activePluginCompartmentDescriptors.contains(where: { $0.id == activePluginID }) {
@@ -708,8 +747,9 @@ final class IslandStageHost {
             // Invalidate cached snapshots whose Bento size or placement changed so collapsed edits never show stale node trees on next expand.
             let prevByID = Dictionary(uniqueKeysWithValues: previous.widgetPlacements.map { ($0.widgetID, $0) })
             for item in next.widgetPlacements {
-                if prevByID[item.widgetID]?.size != item.size || prevByID[item.widgetID]?.enabled != item.enabled {
-                    islandWidgetSnapshots.removeValue(forKey: snapshotKey(widgetID: item.widgetID, isCompartment: false))
+                if let prev = prevByID[item.widgetID], prev.size != item.size || prev.enabled != item.enabled {
+                    islandWidgetSnapshots.removeValue(forKey: snapshotKey(widgetID: item.widgetID, size: prev.size, mode: .live, isCompartment: false))
+                    islandWidgetSnapshots.removeValue(forKey: snapshotKey(widgetID: item.widgetID, size: item.size, mode: .live, isCompartment: false))
                 }
             }
             let prevSlotSizeByWidget: [String: IslandWidgetSize] = Dictionary(
@@ -718,7 +758,10 @@ final class IslandStageHost {
             )
             for slot in next.bentoSlots {
                 for widgetID in slot.stackWidgetIDs where prevSlotSizeByWidget[widgetID] != slot.size {
-                    islandWidgetSnapshots.removeValue(forKey: snapshotKey(widgetID: widgetID, isCompartment: false))
+                    if let prevSize = prevSlotSizeByWidget[widgetID] {
+                        islandWidgetSnapshots.removeValue(forKey: snapshotKey(widgetID: widgetID, size: prevSize, mode: .live, isCompartment: false))
+                    }
+                    islandWidgetSnapshots.removeValue(forKey: snapshotKey(widgetID: widgetID, size: slot.size, mode: .live, isCompartment: false))
                 }
             }
             if context.state == .expanded || livePreviewMode == .expanded {
@@ -738,13 +781,18 @@ final class IslandStageHost {
         }
 
         if previous.companionMode != next.companionMode || previous.companionLiveliness != next.companionLiveliness {
-            if !next.companionMode.showsWukongCharacter {
+            if !next.companionMode.usesRuyiStaffProps {
                 wukongTemperamentResetTask?.cancel()
                 wukongPokeTracker.reset()
                 wukongShakeDetector.reset()
                 motion.snapWukongToDormantRest()
             }
             syncWukongWakeMicroIdleLoop()
+        }
+
+        if previous.showsTrailingHairClone != next.showsTrailingHairClone
+            || previous.showsDormantLiveWings != next.showsDormantLiveWings {
+            syncSatelliteHitRect()
         }
 
         syncFullScreenVisibility()
@@ -754,6 +802,19 @@ final class IslandStageHost {
     func applyAppearanceSettings(_ preferences: AppearancePreferences) {
         let layoutAffectingChange = detachedCapsulePosition != preferences.detachedCapsulePosition
             || appearance.cornerSoftness != preferences.cornerSoftness
+        // Weave Island renders on an obsidian optical surface independent of Hub Light/Dark mode,
+        // wallpaper backdrop, dock icon style, and Weft card/layout style. Skip `@Observable` churn
+        // when none of the Island-relevant fields changed (keeps Hub Light <-> Dark flips zero-cost).
+        let islandVisibleChange = layoutAffectingChange
+            || appearance.density != preferences.density
+            || appearance.motionRhythm != preferences.motionRhythm
+            || appearance.fontStyle != preferences.fontStyle
+            || appearance.fontScale != preferences.fontScale
+            || appearance.codeFontScale != preferences.codeFontScale
+            || appearance.surfaceTranslucency != preferences.surfaceTranslucency
+            || appearance.showsFiligree != preferences.showsFiligree
+        guard islandVisibleChange else { return }
+
         appearance = preferences
         detachedCapsulePosition = preferences.detachedCapsulePosition
         if islandPreferences.detachedPosition != preferences.detachedCapsulePosition {

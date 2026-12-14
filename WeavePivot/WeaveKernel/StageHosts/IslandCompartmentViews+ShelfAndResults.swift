@@ -83,7 +83,7 @@ struct IslandShelfCompartmentView: View {
                 .padding(.horizontal, 14)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 9) {
+                    HStack(spacing: 9) {
                         ForEach(filtered) { item in
                             shelfRichCard(item)
                         }
@@ -291,16 +291,13 @@ struct IslandActivityCompartmentView: View {
                 }
             } else {
                 JadeScrollViewport {
-                    LazyVStack(spacing: IslandExpandedContentMetrics.activityRowSpacing) {
+                    VStack(spacing: IslandExpandedContentMetrics.activityRowSpacing) {
                         ForEach(host.activeTaskModels) { task in
                             darkTaskProgressRow(task)
                         }
                     }
                 }
-                .frame(height: min(
-                    IslandExpandedContentMetrics.activityViewportHeight(taskCount: host.activeTaskModels.count),
-                    max(1, host.layout.bodyRect.height - IslandExpandedContentMetrics.chromeHeight(for: host.layout.mode) - 50)
-                ))
+                .frame(maxHeight: IslandExpandedContentMetrics.activityViewportHeight(taskCount: host.activeTaskModels.count))
             }
         }
         .padding(.horizontal, 14)
@@ -448,7 +445,7 @@ struct IslandSearchResultsView: View {
         } else {
             ScrollViewReader { proxy in
                 JadeScrollViewport {
-                    LazyVStack(alignment: .leading, spacing: IslandExpandedContentMetrics.searchRowSpacing) {
+                    VStack(alignment: .leading, spacing: IslandExpandedContentMetrics.searchRowSpacing) {
                         ForEach(Array(host.searchHits.enumerated()), id: \.offset) { index, hit in
                             searchResultRow(hit, selected: index == host.searchSelection)
                         }
