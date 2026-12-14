@@ -13,6 +13,23 @@ public enum FlowWorkspaceMode: String, CaseIterable, Hashable, Sendable {
     case studio
 }
 
+/// Lightweight profile option passed from host `App/` into `FlowHubView` (`FLOW-P2-05`).
+public struct FlowWorkspaceProfileOption: Identifiable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let title: String
+
+    public init(id: String, title: String) {
+        self.id = id
+        self.title = title
+    }
+}
+
+/// Identifies a nested branch insertion target for the Operator Picker (`FLOW-P2-01`, `FLOW-P2-02`).
+struct FlowBranchInsertTarget: Equatable {
+    let parentStepID: UUID
+    let lane: WorkflowBranchLane
+}
+
 /// Refactored 3-column Weave Flow Studio (`ADR-023`, `FLOW-P1-05`, `FLOW-P1-06`):
 /// - Leading (`15.6%`): My Flows (pinned/island-drop indicators, context actions) + collapsible Flow Recipes + `.weaveflow` import
 /// - Center (`.infinity`): Explicit Input Node (drop/clipboard/Desk picker + live filmstrip) -> Drag-reorderable Step Chain with flow badges -> Delivery Card
@@ -34,14 +51,31 @@ public struct FlowHubView: View {
     let shortcutDisplayForWorkflow: (@MainActor (UUID) -> String?)?
     let onShowToast: (@MainActor (String, Bool) -> Void)?
     let onOpenDeskRun: (@MainActor (UUID) -> Void)?
+    let workspaceProfileOptions: [FlowWorkspaceProfileOption]
+    let disabledPluginIDs: Set<String>
+    let pluginCapabilitiesByID: [String: [PluginCapability]]
+    let onOpenPluginSettings: (@MainActor () -> Void)?
 
     @State var inspectorTab: Int = 0
     @State var recipesExpanded: Bool = true
+    @State var automationDockExpanded: Bool = false
+    @State var automationDockTab: Int = 0
     @State var showingOperatorPicker: Bool = false
     @State var operatorInsertIndex: Int? = nil
+    @State var branchInsertTarget: FlowBranchInsertTarget? = nil
     @State var operatorSearch: String = ""
     @State var operatorCategoryFilter: FlowOperatorCategory? = nil
     @State var showingDeskPicker: Bool = false
+    @State var showingPromptToFlow: Bool = false
+    @State var promptToFlowInput: String = ""
+    @State var promptCompilationResult: FlowPromptCompilationResult? = nil
+    @State var isCompilingPrompt: Bool = false
+    @State var showingAddExternalCommand: Bool = false
+    @State var draftExternalLabel: String = ""
+    @State var draftExternalPath: String = ""
+    @State var draftExternalArgs: String = ""
+    @State var draftExternalToolName: String = ""
+    @State var draftExternalModeIndex: Int = 0
     @State var isDropHoveringInput: Bool = false
     @State var draggingStepID: UUID? = nil
     @State var copiedOutputID: UUID? = nil
@@ -53,29 +87,37 @@ public struct FlowHubView: View {
         initialWorkspaceMode: FlowWorkspaceMode = .studio,
         onWorkspaceModeChanged: (@MainActor (FlowWorkspaceMode) -> Void)? = nil,
         activePluginIDs: Set<String> = [],
+        disabledPluginIDs: Set<String> = [],
+        pluginCapabilitiesByID: [String: [PluginCapability]] = [:],
         localize: @escaping (String) -> String,
         onCopyText: @escaping @MainActor (String) -> Void = { _ in },
         onCopyImage: (@MainActor (Data) -> Void)? = nil,
         onPinImage: (@MainActor (Data) -> Void)? = nil,
         onPickDeskAssets: (@MainActor () -> [WeaveAsset])? = nil,
         onOpenShortcutSettings: (@MainActor () -> Void)? = nil,
+        onOpenPluginSettings: (@MainActor () -> Void)? = nil,
         shortcutDisplayForWorkflow: (@MainActor (UUID) -> String?)? = nil,
         onShowToast: (@MainActor (String, Bool) -> Void)? = nil,
-        onOpenDeskRun: (@MainActor (UUID) -> Void)? = nil
+        onOpenDeskRun: (@MainActor (UUID) -> Void)? = nil,
+        workspaceProfileOptions: [FlowWorkspaceProfileOption] = []
     ) {
         self.runner = runner
         self.orchestrator = orchestrator
         self.searchQuery = searchQuery
         self.activePluginIDs = activePluginIDs
+        self.disabledPluginIDs = disabledPluginIDs
+        self.pluginCapabilitiesByID = pluginCapabilitiesByID
         self.localize = localize
         self.onCopyText = onCopyText
         self.onCopyImage = onCopyImage
         self.onPinImage = onPinImage
         self.onPickDeskAssets = onPickDeskAssets
         self.onOpenShortcutSettings = onOpenShortcutSettings
+        self.onOpenPluginSettings = onOpenPluginSettings
         self.shortcutDisplayForWorkflow = shortcutDisplayForWorkflow
         self.onShowToast = onShowToast
         self.onOpenDeskRun = onOpenDeskRun
+        self.workspaceProfileOptions = workspaceProfileOptions
         _ = initialWorkspaceMode
         _ = onWorkspaceModeChanged
     }
@@ -136,13 +178,18 @@ public struct FlowHubView: View {
                 canvasColumn
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                inspectorColumn
+                inspectorColumn(availableHeight: geometry.size.height)
                     .frame(width: trailingWidth)
                     .frame(maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .foregroundStyle(JadePalette.ink)
+        .overlay {
+            if let pendingImportReview = orchestrator.pendingImportReview {
+                importReviewOverlay(pendingImportReview)
+            }
+        }
         .onChange(of: orchestrator.lastRunCompletionCounter) { _, _ in
             if !orchestrator.lastRunOutputs.isEmpty {
                 withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
@@ -168,6 +215,13 @@ public struct FlowHubView: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 JadeIconGroup {
+                    JadeIconButton(icon: .promptFlow, title: localize("flow.prompt.title"), size: 28, standAlone: false) {
+                        promptCompilationResult = nil
+                        showingPromptToFlow = true
+                    }
+                    .jadePopover(isPresented: $showingPromptToFlow) {
+                        promptToFlowPopover
+                    }
                     JadeIconButton(icon: .importFile, title: localize("flow.action.importRecipe"), size: 28, standAlone: false) {
                         importWeaveFlowFile()
                     }
@@ -197,44 +251,34 @@ public struct FlowHubView: View {
                     .padding(5)
                     .jadeSurface(.inset, radius: 15)
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Button {
-                            withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
-                                recipesExpanded.toggle()
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                JadeSectionHeader(localize("flow.recipes.title"), showsRule: true)
-                                JadeIcon(
-                                    name: recipesExpanded ? .chevronDown : .chevronRight,
-                                    size: 11,
-                                    style: .engraved,
-                                    monochromeColor: JadePalette.muted
-                                )
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(localize("flow.recipes.title"))
-                        .accessibilityValue(localize(recipesExpanded ? "a11y.disclosure.expanded" : "a11y.disclosure.collapsed"))
-
-                        if recipesExpanded {
-                            VStack(spacing: 5) {
-                                ForEach(filteredRecipes) { recipe in
-                                    recipeCard(recipe)
-                                }
+                    JadeCompactDisclosure(
+                        title: localize("flow.recipes.title"),
+                        expanded: $recipesExpanded,
+                        expandedLabel: localize("a11y.disclosure.expanded"),
+                        collapsedLabel: localize("a11y.disclosure.collapsed")
+                    ) {
+                        VStack(spacing: 5) {
+                            ForEach(filteredRecipes) { recipe in
+                                recipeCard(recipe)
                             }
                         }
                     }
+                    .padding(.top, 2)
                 }
             }
             .scrollIndicators(.hidden)
+            .scrollClipDisabled(false)
+            .clipped()
 
             Spacer(minLength: 0)
         }
         .padding(10)
         .frame(maxHeight: .infinity, alignment: .top)
-        .jadeSurface(.shell, radius: 21)
+        .background {
+            Color.clear.jadeSurface(.shell, radius: 21)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     func workflowListRow(_ workflow: SerialWorkflowDefinition) -> some View {
@@ -266,6 +310,10 @@ public struct FlowHubView: View {
             .frame(width: 20)
         } trailing: {
             HStack(spacing: 4) {
+                if !workflow.workspaceProfileIDs.isEmpty {
+                    JadeIcon(name: .workspaceProfiles, size: 12, style: .engraved, monochromeColor: JadePalette.deep)
+                        .jadeTooltip(localize("flow.profiles.title"))
+                }
                 if workflow.isPinnedToIslandDrop {
                     JadeIcon(name: .islandDrop, size: 12, style: .engraved, monochromeColor: JadePalette.deep)
                         .jadeTooltip(localize("flow.islandDrop.pinnedBadge"))
@@ -447,12 +495,16 @@ public struct FlowHubView: View {
     }
 
     func importWeaveFlowFile() {
-        let flowType = UTType(filenameExtension: "weaveflow") ?? .json
-        guard let url = JadeFileDialog.open(types: [flowType, .json]).first else {
-            return
-        }
+        let flowType = UTType("com.willxue.pw.weavepivot.weaveflow")
+            ?? UTType(filenameExtension: "weaveflow")
+            ?? .json
         let activeIDs = activePluginIDs
+        let disabledIDs = disabledPluginIDs
+        let capabilities = pluginCapabilitiesByID
         Task { @MainActor in
+            guard let url = await JadeFileDialog.open(types: [flowType, .json]).first else {
+                return
+            }
             let data = await Task.detached(priority: .userInitiated) {
                 try? Data(contentsOf: url)
             }.value
@@ -461,11 +513,14 @@ public struct FlowHubView: View {
                 return
             }
             do {
-                let result = try orchestrator.importWorkflow(from: data, activePluginIDs: activeIDs)
-                if result.missingPluginIDs.isEmpty {
-                    onShowToast?(localize("flow.import.succeeded"), false)
-                } else {
-                    onShowToast?(localize("flow.import.missingPlugins"), true)
+                let review = try orchestrator.reviewImportWorkflow(
+                    from: data,
+                    activePluginIDs: activeIDs,
+                    disabledPluginIDs: disabledIDs,
+                    pluginCapabilitiesByID: capabilities
+                )
+                withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                    orchestrator.presentImportReview(review)
                 }
             } catch {
                 onShowToast?(localize("flow.import.failed"), true)
@@ -474,36 +529,42 @@ public struct FlowHubView: View {
     }
 
     func exportWeaveFlowFile(workflow: SerialWorkflowDefinition) {
-        guard let data = try? orchestrator.exportWorkflowData(id: workflow.id) else { return }
-        if let url = JadeFileDialog.save(suggestedName: "\(workflowDisplayName(workflow)).weaveflow") {
-            Task { @MainActor in
-                let succeeded = await Task.detached(priority: .userInitiated) {
-                    (try? data.write(to: url, options: .atomic)) != nil
-                }.value
-                onShowToast?(localize(succeeded ? "flow.export.succeeded" : "flow.export.failed"), !succeeded)
-            }
+        guard let data = try? orchestrator.exportWorkflowData(
+            id: workflow.id,
+            pluginCapabilitiesByID: pluginCapabilitiesByID
+        ) else { return }
+        let suggestedName = "\(workflowDisplayName(workflow)).weaveflow"
+        Task { @MainActor in
+            guard let url = await JadeFileDialog.save(suggestedName: suggestedName) else { return }
+            let succeeded = await Task.detached(priority: .userInitiated) {
+                (try? data.write(to: url, options: .atomic)) != nil
+            }.value
+            onShowToast?(localize(succeeded ? "flow.export.succeeded" : "flow.export.failed"), !succeeded)
         }
     }
 
     func saveOutputData(_ data: Data, suggestedName: String) {
-        if let url = JadeFileDialog.save(suggestedName: suggestedName) {
-            Task { @MainActor in
-                let succeeded = await Task.detached(priority: .userInitiated) {
-                    (try? data.write(to: url, options: .atomic)) != nil
-                }.value
-                onShowToast?(localize(succeeded ? "flow.export.succeeded" : "flow.export.failed"), !succeeded)
-            }
+        Task { @MainActor in
+            guard let url = await JadeFileDialog.save(suggestedName: suggestedName) else { return }
+            let succeeded = await Task.detached(priority: .userInitiated) {
+                (try? data.write(to: url, options: .atomic)) != nil
+            }.value
+            onShowToast?(localize(succeeded ? "flow.export.succeeded" : "flow.export.failed"), !succeeded)
         }
     }
 
     func presentFilePicker(_ onPicked: @escaping @MainActor ([URL]) -> Void) {
-        let urls = JadeFileDialog.open(allowsMultiple: true)
-        if !urls.isEmpty { onPicked(urls) }
+        Task { @MainActor in
+            let urls = await JadeFileDialog.open(allowsMultiple: true)
+            if !urls.isEmpty { onPicked(urls) }
+        }
     }
 
     func presentDirectoryPicker(_ onPicked: @escaping @MainActor (String) -> Void) {
-        if let url = JadeFileDialog.open(selection: .folders, canCreateFolders: true).first {
-            onPicked(url.path)
+        Task { @MainActor in
+            if let url = await JadeFileDialog.open(selection: .folders, canCreateFolders: true).first {
+                onPicked(url.path)
+            }
         }
     }
 
@@ -626,8 +687,11 @@ public struct FlowHubView: View {
     func icon(for kind: WorkflowStepKind) -> JadeIconName {
         switch kind {
         case .filterItems: .sortFilter
+        case .conditionalBranch: .flowBranch
+        case .splitTee: .flowFork
         case .ocrExtract: .ocr
         case .cleanText: .textClean
+        case .onDeviceAI: .aiSpark
         case .convertImage: .convert
         case .captureSmartRedact: .mosaic
         case .captureGalleryFrame: .galleryFrame
@@ -636,6 +700,7 @@ public struct FlowHubView: View {
         case .renamePattern: .batchRename
         case .bundleZip: .archive
         case .deliverOutput: .export
+        case .externalTool: .terminalBridge
         case .pluginStep(let pluginID, let stepID, _, _):
             orchestrator.pluginStepDescriptor(pluginID: pluginID, stepID: stepID)
                 .map { JadeIconName.resolve($0.iconName, fallback: .plugins) } ?? .plugins
@@ -655,10 +720,17 @@ public struct FlowHubView: View {
         case .filterItems(let kinds, _, _, let contains):
             let base = kinds.map { localize(kindLocalizationKey(for: $0)) }.sorted().joined(separator: " · ")
             return contains.isEmpty ? base : "\(base) · \(contains)"
+        case .conditionalBranch(let condition, let thenSteps, let elseSteps, _):
+            return "\(conditionShortSummary(condition)) · \(thenSteps.count)/\(elseSteps.count)"
+        case .splitTee(let primarySteps, let secondarySteps):
+            return "A:\(primarySteps.count) · B:\(secondarySteps.count)"
         case .ocrExtract(let langs, _):
             return langs.isEmpty ? nil : langs.map(\.displayName).joined(separator: " · ")
         case .cleanText:
             return nil
+        case .onDeviceAI(let task, _, let format):
+            let title = localize(task.localizationKey)
+            return task == .extractStructured ? "\(title) · \(format.displayTitle)" : title
         case .convertImage(let format, _, let maxDim, _):
             return maxDim.map { "\(format.displayName) · \($0)px" } ?? format.displayName
         case .captureSmartRedact(let styleRaw, _):
@@ -676,6 +748,11 @@ public struct FlowHubView: View {
         case .deliverOutput(_, let saveToDesk, let dir):
             return dir.map { URL(fileURLWithPath: $0).lastPathComponent }
                 ?? (saveToDesk ? localize("island.action.desk") : nil)
+        case .externalTool(let commandID, let toolName, _):
+            if let cmd = orchestrator.externalExtensionPolicy.command(id: commandID) {
+                return toolName.isEmpty ? cmd.label : "\(cmd.label) · \(toolName)"
+            }
+            return nil
         case .pluginStep(_, _, _, let params):
             if let mode = params["mode"]?.stringValue { return mode }
             if let target = params["targetFormat"]?.stringValue { return target.uppercased() }

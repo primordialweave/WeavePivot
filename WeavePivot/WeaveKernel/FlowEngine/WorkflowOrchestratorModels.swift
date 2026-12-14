@@ -20,6 +20,7 @@ public struct WorkflowStepRunRecord: Codable, Sendable, Equatable, Identifiable 
     public var inputBytes: Int64?
     public var outputBytes: Int64?
     public var skippedItemCount: Int
+    public var branchSummary: String?
 
     public init(
         id: UUID,
@@ -31,7 +32,8 @@ public struct WorkflowStepRunRecord: Codable, Sendable, Equatable, Identifiable 
         outputCount: Int? = nil,
         inputBytes: Int64? = nil,
         outputBytes: Int64? = nil,
-        skippedItemCount: Int = 0
+        skippedItemCount: Int = 0,
+        branchSummary: String? = nil
     ) {
         self.id = id
         self.stepIndex = stepIndex
@@ -43,11 +45,13 @@ public struct WorkflowStepRunRecord: Codable, Sendable, Equatable, Identifiable 
         self.inputBytes = inputBytes
         self.outputBytes = outputBytes
         self.skippedItemCount = skippedItemCount
+        self.branchSummary = branchSummary
     }
 
     enum CodingKeys: String, CodingKey {
         case id, stepIndex, state, durationSeconds, errorSummary
         case inputCount, outputCount, inputBytes, outputBytes, skippedItemCount
+        case branchSummary
     }
 
     public init(from decoder: Decoder) throws {
@@ -62,6 +66,7 @@ public struct WorkflowStepRunRecord: Codable, Sendable, Equatable, Identifiable 
         self.inputBytes = try c.decodeIfPresent(Int64.self, forKey: .inputBytes)
         self.outputBytes = try c.decodeIfPresent(Int64.self, forKey: .outputBytes)
         self.skippedItemCount = try c.decodeIfPresent(Int.self, forKey: .skippedItemCount) ?? 0
+        self.branchSummary = try c.decodeIfPresent(String.self, forKey: .branchSummary)
     }
 }
 
@@ -219,16 +224,160 @@ public struct WorkflowRunRequestResult: Sendable {
     }
 }
 
+/// Trigger action when a watched folder receives matching new files (`FLOW-P2-04`).
+public enum FlowFolderWatchTriggerMode: String, CaseIterable, Codable, Sendable, Identifiable {
+    /// Default safe behavior: show a non-focus-stealing confirmation toast with 1-click Run.
+    case confirmToast
+    /// Opt-in hands-free execution directly on newly arrived matching files (read-only on originals).
+    case autoRun
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .confirmToast: "flow.watch.mode.confirm"
+        case .autoRun: "flow.watch.mode.auto"
+        }
+    }
+}
+
+/// User-authorized zero-polling FSEvents folder watch rule (`FLOW-P2-04`).
+/// Stored locally only; NEVER included in `.weaveflow` exports (`ADR-005`).
+public struct FlowFolderWatchRule: Codable, Sendable, Equatable, Identifiable {
+    public let id: UUID
+    public var isEnabled: Bool
+    public var directoryPath: String
+    public var bookmarkData: Data?
+    public var workflowID: UUID
+    public var allowedExtensions: [String]
+    public var filenameContains: String
+    public var triggerMode: FlowFolderWatchTriggerMode
+
+    public init(
+        id: UUID = UUID(),
+        isEnabled: Bool = true,
+        directoryPath: String,
+        bookmarkData: Data? = nil,
+        workflowID: UUID,
+        allowedExtensions: [String] = [],
+        filenameContains: String = "",
+        triggerMode: FlowFolderWatchTriggerMode = .confirmToast
+    ) {
+        self.id = id
+        self.isEnabled = isEnabled
+        self.directoryPath = directoryPath
+        self.bookmarkData = bookmarkData
+        self.workflowID = workflowID
+        self.allowedExtensions = allowedExtensions
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ". \t\n\r")).lowercased() }
+            .filter { !$0.isEmpty }
+        self.filenameContains = filenameContains
+        self.triggerMode = triggerMode
+    }
+
+    public var displayFolderName: String {
+        let name = URL(fileURLWithPath: directoryPath).lastPathComponent
+        return name.isEmpty ? directoryPath : name
+    }
+
+    public func matches(fileURL: URL) -> Bool {
+        let name = fileURL.lastPathComponent
+        if name.isEmpty || name.hasPrefix(".") { return false }
+        let ext = fileURL.pathExtension.lowercased()
+        let transientExts: Set<String> = ["download", "crdownload", "part", "tmp", "partial", "swp"]
+        if transientExts.contains(ext) { return false }
+        if !allowedExtensions.isEmpty && !allowedExtensions.contains(ext) {
+            return false
+        }
+        let needle = filenameContains.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !needle.isEmpty && !name.lowercased().contains(needle) {
+            return false
+        }
+        return true
+    }
+}
+
+/// User-defined Desk auto-rule suggestion binding (`FLOW-P2-04`, `AUTO-01`).
+public struct CustomFlowRule: Codable, Sendable, Equatable, Identifiable {
+    public let id: UUID
+    public var name: String
+    public var isEnabled: Bool
+    public var assetKind: AssetKind?
+    public var minItemCount: Int
+    public var titleContains: String
+    public var targetWorkflowID: UUID
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        isEnabled: Bool = true,
+        assetKind: AssetKind? = nil,
+        minItemCount: Int = 1,
+        titleContains: String = "",
+        targetWorkflowID: UUID
+    ) {
+        self.id = id
+        self.name = name
+        self.isEnabled = isEnabled
+        self.assetKind = assetKind
+        self.minItemCount = max(1, minItemCount)
+        self.titleContains = titleContains
+        self.targetWorkflowID = targetWorkflowID
+    }
+}
+
+/// Explicit per-Workspace-Profile Island Drop-to-Flow and Menu Bar workflow binding (`FLOW-P2-05`).
+public struct WorkspaceProfileFlowBinding: Codable, Sendable, Equatable {
+    public var islandDropWorkflowIDs: [UUID]
+    public var menuBarWorkflowIDs: [UUID]
+
+    public init(
+        islandDropWorkflowIDs: [UUID] = [],
+        menuBarWorkflowIDs: [UUID] = []
+    ) {
+        self.islandDropWorkflowIDs = Array(islandDropWorkflowIDs.prefix(3))
+        self.menuBarWorkflowIDs = Array(menuBarWorkflowIDs.prefix(4))
+    }
+}
+
 public struct PersistedWorkflowState: Codable, Sendable, Equatable {
     public var workflows: [SerialWorkflowDefinition]
     public var runHistory: [WorkflowRunRecord]
+    public var folderWatchRules: [FlowFolderWatchRule]
+    public var customAutoRules: [CustomFlowRule]
+    public var workspaceProfileBindings: [String: WorkspaceProfileFlowBinding]
+    public var externalExtensionPolicy: FlowExternalExtensionPolicy
 
     public init(
         workflows: [SerialWorkflowDefinition] = SerialWorkflowDefinition.defaultStarterWorkflows(),
-        runHistory: [WorkflowRunRecord] = []
+        runHistory: [WorkflowRunRecord] = [],
+        folderWatchRules: [FlowFolderWatchRule] = [],
+        customAutoRules: [CustomFlowRule] = [],
+        workspaceProfileBindings: [String: WorkspaceProfileFlowBinding] = [:],
+        externalExtensionPolicy: FlowExternalExtensionPolicy = .disabledDefault
     ) {
         self.workflows = workflows.isEmpty ? SerialWorkflowDefinition.defaultStarterWorkflows() : workflows
         self.runHistory = Array(runHistory.prefix(50))
+        self.folderWatchRules = folderWatchRules
+        self.customAutoRules = customAutoRules
+        self.workspaceProfileBindings = workspaceProfileBindings
+        self.externalExtensionPolicy = externalExtensionPolicy
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case workflows, runHistory, folderWatchRules, customAutoRules, workspaceProfileBindings, externalExtensionPolicy
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedWorkflows = try c.decodeIfPresent([SerialWorkflowDefinition].self, forKey: .workflows) ?? []
+        self.workflows = decodedWorkflows.isEmpty ? SerialWorkflowDefinition.defaultStarterWorkflows() : decodedWorkflows
+        let decodedHistory = try c.decodeIfPresent([WorkflowRunRecord].self, forKey: .runHistory) ?? []
+        self.runHistory = Array(decodedHistory.prefix(50))
+        self.folderWatchRules = try c.decodeIfPresent([FlowFolderWatchRule].self, forKey: .folderWatchRules) ?? []
+        self.customAutoRules = try c.decodeIfPresent([CustomFlowRule].self, forKey: .customAutoRules) ?? []
+        self.workspaceProfileBindings = try c.decodeIfPresent([String: WorkspaceProfileFlowBinding].self, forKey: .workspaceProfileBindings) ?? [:]
+        self.externalExtensionPolicy = try c.decodeIfPresent(FlowExternalExtensionPolicy.self, forKey: .externalExtensionPolicy) ?? .disabledDefault
     }
 }
 
@@ -256,6 +405,8 @@ public enum WorkflowExecutionError: Error, LocalizedError, Equatable, Sendable {
     case unsafeExportDirectory
     case exportDirectoryMissing
     case pluginStepUnavailable(pluginID: String, stepID: String)
+    case mistShieldBlocked(WorkflowStepTemplate)
+    case externalExtensionBlocked(String)
 
     public var errorDescription: String? {
         switch self {
@@ -269,8 +420,19 @@ public enum WorkflowExecutionError: Error, LocalizedError, Equatable, Sendable {
         case .unsafeExportDirectory: "Export directory failed symlink or path safety validation."
         case .exportDirectoryMissing: "Export directory does not exist."
         case .pluginStepUnavailable(let pluginID, let stepID): "Plugin step \(pluginID)/\(stepID) is unavailable."
+        case .mistShieldBlocked(let template): "Step \(template.rawValue) blocked while Mist Shield is active."
+        case .externalExtensionBlocked(let reason): "External extension blocked: \(reason)."
         }
     }
+}
+
+/// Snapshot of runtime Phase 3 toggles & providers captured at step start (`FLOW-P3-01`, `FLOW-P3-04`).
+struct WorkflowStepRuntimeContext: Sendable {
+    var mistShieldActive: Bool
+    var safeModeActive: Bool
+    var onDeviceAIEnabled: Bool
+    var onDeviceAIService: any FlowOnDeviceAIProviding
+    var externalExtensionPolicy: FlowExternalExtensionPolicy
 }
 
 /// Manages per-run temporary spill files for large payloads (> 4 MB) so batch flows stay memory-safe (`FLOW-P1-03`).
@@ -440,6 +602,8 @@ struct WorkflowCheckpoint: Sendable {
     let inputAssetIDs: [UUID]
     let inputAssetScopes: [UUID: RetentionScope]
     let skippedInputCount: Int
+    let stepOutputs: [Int: WorkflowStepOutputSnapshot]
+    let clipboardTextSnapshot: String?
     let tempManager: FlowTempArtifactManager?
 }
 
@@ -453,6 +617,8 @@ struct WorkflowStepExecutionResult: Sendable {
     var committedAssets: [WeaveAsset] = []
     var pendingDeskItems: [WorkflowPipelineItem] = []
     var pendingExports: [PendingExportDelivery] = []
+    var publishedExportURLs: [URL] = []
     var copiedText: String?
     var skippedItemCount: Int = 0
+    var branchSummary: String? = nil
 }

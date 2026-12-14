@@ -25,6 +25,11 @@ public final class WorkflowOrchestrator {
     public static let maxOutputPreviewTotalRawBytes = 12 * 1024 * 1024
 
     public internal(set) var workflows: [SerialWorkflowDefinition]
+    public internal(set) var folderWatchRules: [FlowFolderWatchRule]
+    public internal(set) var customAutoRules: [CustomFlowRule]
+    public internal(set) var workspaceProfileBindings: [String: WorkspaceProfileFlowBinding]
+    public internal(set) var activeWorkspaceProfileID: String?
+    public internal(set) var externalExtensionPolicy: FlowExternalExtensionPolicy = .disabledDefault
     public var selectedWorkflowID: UUID? {
         didSet {
             syncSelectedStepAndValidation()
@@ -51,6 +56,8 @@ public final class WorkflowOrchestrator {
     public internal(set) var lastRunOutputs: [WorkflowOutputPreviewItem] = []
     public internal(set) var lastRunNotice: String? = nil
     public internal(set) var lastRunCompletionCounter: Int = 0
+    /// Active `.weaveflow` import security review awaiting explicit user confirmation (`FLOW-P3-03`).
+    public var pendingImportReview: WeaveFlowImportReview? = nil
 
     /// Dynamic executable flow steps contributed by currently active plugins (`FlowStepExecuting`).
     public var availablePluginSteps: [RegisteredPluginFlowStep] = [] {
@@ -60,6 +67,11 @@ public final class WorkflowOrchestrator {
     }
     /// Live default step timeout synced from `FlowPlugin` settings (`FLOW-P1-03`).
     public var defaultStepTimeoutSeconds: Double = 30.0
+    /// Live opt-in toggle for on-device `FoundationModels` AI operator (`FLOW-P3-01`, `FLOW-P3-02`).
+    public var onDeviceAIEnabled: Bool = true
+    public var onDeviceAIAvailability: ClipboardIntelligenceAvailability {
+        onDeviceAIService.availability(enabledByUser: onDeviceAIEnabled)
+    }
 
     @ObservationIgnored var stagedScope: RetentionScope?
     @ObservationIgnored var stagedAssetOrder: [UUID]?
@@ -75,15 +87,21 @@ public final class WorkflowOrchestrator {
     @ObservationIgnored public let ocrService: any TextRecognizing
     @ObservationIgnored public let imageConverter: ImageConversionService
     @ObservationIgnored public let zipService: SafeZipArchiveService
+    @ObservationIgnored public var onDeviceAIService: any FlowOnDeviceAIProviding = FlowOnDeviceAIService()
     @ObservationIgnored public var captureOperatorProvider: (any CaptureFlowOperatorProviding)?
     @ObservationIgnored public var pluginStepExecutor: (
         @Sendable (String, String, [PluginFlowItem], [String: PluginSettingValue]) async throws -> [PluginFlowItem]
     )?
     @ObservationIgnored public var isMistShieldActive: @MainActor () -> Bool = { false }
+    @ObservationIgnored public var isSafeModeActive: @MainActor () -> Bool = { false }
+    @ObservationIgnored public var currentClipboardTextProvider: (@MainActor () -> String?)?
 
     @ObservationIgnored public var onWritePasteboardText: @MainActor (String) -> Void
     @ObservationIgnored public var onAssetsProduced: @MainActor ([WeaveAsset]) -> Void
     @ObservationIgnored public var onWorkflowsChanged: @MainActor ([SerialWorkflowDefinition]) -> Void
+    @ObservationIgnored public var onFolderWatchRulesChanged: @MainActor ([FlowFolderWatchRule]) -> Void = { _ in }
+    @ObservationIgnored public var onCustomAutoRulesChanged: @MainActor ([CustomFlowRule]) -> Void = { _ in }
+    @ObservationIgnored public var onExportedFilesPublished: @MainActor ([URL]) -> Void = { _ in }
 
     @ObservationIgnored var checkpointsByRunID: [UUID: WorkflowCheckpoint] = [:]
     @ObservationIgnored var checkpointOrder: [UUID] = []
@@ -113,6 +131,10 @@ public final class WorkflowOrchestrator {
         self.onWorkflowsChanged = onWorkflowsChanged
 
         self.workflows = store.current.workflows
+        self.folderWatchRules = store.current.folderWatchRules
+        self.customAutoRules = store.current.customAutoRules
+        self.workspaceProfileBindings = store.current.workspaceProfileBindings
+        self.externalExtensionPolicy = store.current.externalExtensionPolicy
         self.runHistory = store.current.runHistory
         self.selectedWorkflowID = store.current.workflows.first?.id
         self.selectedStepID = store.current.workflows.first?.steps.first?.id
@@ -126,7 +148,7 @@ public final class WorkflowOrchestrator {
 
     public var selectedStep: WorkflowStep? {
         guard let wf = selectedWorkflow else { return nil }
-        if let selectedStepID, let found = wf.steps.first(where: { $0.id == selectedStepID }) {
+        if let selectedStepID, let found = wf.findStep(id: selectedStepID) {
             return found
         }
         return wf.steps.first
@@ -159,9 +181,45 @@ public final class WorkflowOrchestrator {
         return pinned + regular
     }
 
-    /// Up to 3 workflows pinned as top-edge Island Drop-to-Flow slots (`FLOW-P1-08`).
+    /// Up to 3 workflows pinned as top-edge Island Drop-to-Flow slots (`FLOW-P1-08`, `FLOW-P2-05`).
+    /// Honors active Workspace Profile overrides or per-workflow profile tags before falling back to global pins.
     public var pinnedIslandDropWorkflows: [SerialWorkflowDefinition] {
-        Array(workflows.filter(\.isPinnedToIslandDrop).prefix(Self.maxPinnedIslandDropSlots))
+        if let profileID = activeWorkspaceProfileID, !profileID.isEmpty, profileID != "allRound" {
+            if let explicit = workspaceProfileBindings[profileID], !explicit.islandDropWorkflowIDs.isEmpty {
+                let resolved = explicit.islandDropWorkflowIDs.compactMap { id in
+                    workflows.first(where: { $0.id == id })
+                }
+                if !resolved.isEmpty {
+                    return Array(resolved.prefix(Self.maxPinnedIslandDropSlots))
+                }
+            }
+            let tagged = orderedWorkflows.filter { $0.workspaceProfileIDs.contains(profileID) }
+            if !tagged.isEmpty {
+                let taggedPinned = tagged.filter(\.isPinnedToIslandDrop)
+                let taggedRest = tagged.filter { !$0.isPinnedToIslandDrop }
+                return Array((taggedPinned + taggedRest).prefix(Self.maxPinnedIslandDropSlots))
+            }
+        }
+        return Array(workflows.filter(\.isPinnedToIslandDrop).prefix(Self.maxPinnedIslandDropSlots))
+    }
+
+    /// Up to 4 workflows exposed in the Menu Bar quick-run menu, adapting to active Workspace Profile (`FLOW-P2-05`).
+    public var menuBarQuickWorkflows: [SerialWorkflowDefinition] {
+        if let profileID = activeWorkspaceProfileID, !profileID.isEmpty, profileID != "allRound" {
+            if let explicit = workspaceProfileBindings[profileID], !explicit.menuBarWorkflowIDs.isEmpty {
+                let resolved = explicit.menuBarWorkflowIDs.compactMap { id in
+                    workflows.first(where: { $0.id == id })
+                }
+                if !resolved.isEmpty {
+                    return Array(resolved.prefix(4))
+                }
+            }
+            let tagged = orderedWorkflows.filter { $0.workspaceProfileIDs.contains(profileID) }
+            if !tagged.isEmpty {
+                return Array(tagged.prefix(4))
+            }
+        }
+        return Array(orderedWorkflows.prefix(4))
     }
 
     /// Returns workflows compatible with the provided asset kinds (`FLOW-P1-07`).
@@ -398,17 +456,30 @@ public final class WorkflowOrchestrator {
             selectedStepID = nil
             return
         }
-        if let stepID = selectedStepID, wf.steps.contains(where: { $0.id == stepID }) {
+        if let stepID = selectedStepID, wf.findStep(id: stepID) != nil {
             // keep current selection
         } else {
             selectedStepID = wf.steps.first?.id
         }
-        validationIssues = WorkflowValidator.validate(wf, pluginSteps: availablePluginSteps)
+        validationIssues = WorkflowValidator.validate(
+            wf,
+            pluginSteps: availablePluginSteps,
+            externalExtensionPolicy: externalExtensionPolicy
+        )
     }
 
     func persistState() {
         WeaveBoundaryDiagnostics.run(domain: .workflow, operation: "persistence.saveWorkflows") {
-            try store.save(PersistedWorkflowState(workflows: workflows, runHistory: runHistory))
+            try store.save(
+                PersistedWorkflowState(
+                    workflows: workflows,
+                    runHistory: runHistory,
+                    folderWatchRules: folderWatchRules,
+                    customAutoRules: customAutoRules,
+                    workspaceProfileBindings: workspaceProfileBindings,
+                    externalExtensionPolicy: externalExtensionPolicy
+                )
+            )
         }
     }
 }

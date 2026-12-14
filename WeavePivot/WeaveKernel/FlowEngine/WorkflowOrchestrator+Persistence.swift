@@ -61,7 +61,11 @@ public final class WorkflowPersistenceStore: @unchecked Sendable {
         }
         let sanitized = PersistedWorkflowState(
             workflows: state.workflows,
-            runHistory: Array(sanitizedHistory)
+            runHistory: Array(sanitizedHistory),
+            folderWatchRules: state.folderWatchRules,
+            customAutoRules: state.customAutoRules,
+            workspaceProfileBindings: state.workspaceProfileBindings,
+            externalExtensionPolicy: state.externalExtensionPolicy
         )
 
         if case .persistent(let fileURL) = mode {
@@ -163,9 +167,24 @@ extension WorkflowOrchestrator {
             selectedWorkflowID = workflows.first?.id
             selectedStepID = selectedWorkflow?.steps.first?.id
         }
+        // Clean up dangling references in folder watch, custom auto rules, and profile bindings.
+        let rulesBefore = folderWatchRules
+        folderWatchRules.removeAll { $0.workflowID == id }
+        let autoBefore = customAutoRules
+        customAutoRules.removeAll { $0.targetWorkflowID == id }
+        for key in workspaceProfileBindings.keys {
+            workspaceProfileBindings[key]?.islandDropWorkflowIDs.removeAll { $0 == id }
+            workspaceProfileBindings[key]?.menuBarWorkflowIDs.removeAll { $0 == id }
+        }
         syncSelectedStepAndValidation()
         persistState()
         onWorkflowsChanged(workflows)
+        if folderWatchRules != rulesBefore {
+            onFolderWatchRulesChanged(folderWatchRules)
+        }
+        if customAutoRules != autoBefore {
+            onCustomAutoRulesChanged(customAutoRules)
+        }
     }
 
     public func togglePinWorkflow(id: UUID) {
@@ -197,11 +216,84 @@ extension WorkflowOrchestrator {
         return workflows[idx].isPinnedToIslandDrop
     }
 
-    public func exportWorkflowData(id: UUID) throws -> Data {
+    public func exportWorkflowData(
+        id: UUID,
+        pluginCapabilitiesByID: [String: [PluginCapability]] = [:]
+    ) throws -> Data {
         guard let wf = workflows.first(where: { $0.id == id }) else {
             throw WorkflowExecutionError.workflowInvalid
         }
-        return try WeaveFlowExportDocument(workflow: wf).encodedJSON()
+        return try WeaveFlowExportDocument(
+            workflow: wf,
+            pluginCapabilitiesByID: pluginCapabilitiesByID
+        ).encodedJSON()
+    }
+
+    /// Safely validates and reads an incoming `.weaveflow` file URL without following symlinks or exceeding 4 MB.
+    public nonisolated static func loadWeaveFlowFileData(at url: URL) throws -> Data {
+        guard url.isFileURL, url.pathExtension.lowercased() == "weaveflow" else {
+            throw WorkflowExecutionError.workflowInvalid
+        }
+        guard case .success(let safeURL) = PathSafetyGuard.validateIncomingFileURL(url, rejectSymlinks: true) else {
+            throw WorkflowExecutionError.unsafeExportDirectory
+        }
+        do {
+            return try POSIXAtomicFileStore.readRegularFile(at: safeURL, maxBytes: 4 * 1024 * 1024)
+        } catch let error as POSIXAtomicFileStoreError {
+            throw error.nsError
+        }
+    }
+
+    public func presentImportReview(_ review: WeaveFlowImportReview) {
+        pendingImportReview = review
+    }
+
+    public func dismissImportReview() {
+        pendingImportReview = nil
+    }
+
+    public func reviewImportWorkflow(
+        atFileURL url: URL,
+        activePluginIDs: Set<String> = [],
+        disabledPluginIDs: Set<String> = [],
+        pluginCapabilitiesByID: [String: [PluginCapability]] = [:]
+    ) throws -> WeaveFlowImportReview {
+        let data = try Self.loadWeaveFlowFileData(at: url)
+        return try reviewImportWorkflow(
+            from: data,
+            activePluginIDs: activePluginIDs,
+            disabledPluginIDs: disabledPluginIDs,
+            pluginCapabilitiesByID: pluginCapabilitiesByID
+        )
+    }
+
+    public func reviewImportWorkflow(
+        from data: Data,
+        activePluginIDs: Set<String> = [],
+        disabledPluginIDs: Set<String> = [],
+        pluginCapabilitiesByID: [String: [PluginCapability]] = [:]
+    ) throws -> WeaveFlowImportReview {
+        try WeaveFlowExportDocument.reviewForImport(
+            from: data,
+            activePluginIDs: activePluginIDs,
+            disabledPluginIDs: disabledPluginIDs,
+            pluginCapabilitiesByID: pluginCapabilitiesByID
+        )
+    }
+
+    @discardableResult
+    public func commitReviewedImport(_ review: WeaveFlowImportReview) -> SerialWorkflowDefinition {
+        if pendingImportReview?.id == review.id {
+            pendingImportReview = nil
+        }
+        let imported = review.sanitizedWorkflow
+        workflows.insert(imported, at: 0)
+        selectedWorkflowID = imported.id
+        selectedStepID = imported.steps.first?.id
+        syncSelectedStepAndValidation()
+        persistState()
+        onWorkflowsChanged(workflows)
+        return imported
     }
 
     @discardableResult
@@ -209,15 +301,35 @@ extension WorkflowOrchestrator {
         from data: Data,
         activePluginIDs: Set<String> = []
     ) throws -> (workflow: SerialWorkflowDefinition, missingPluginIDs: [String]) {
-        let (imported, requiredPlugins) = try WeaveFlowExportDocument.decodeSanitized(from: data)
-        workflows.insert(imported, at: 0)
-        selectedWorkflowID = imported.id
-        selectedStepID = imported.steps.first?.id
+        let review = try reviewImportWorkflow(from: data, activePluginIDs: activePluginIDs)
+        let imported = commitReviewedImport(review)
+        return (imported, review.missingPluginIDs)
+    }
+
+    public func compileWorkflowFromPrompt(_ prompt: String) async -> FlowPromptCompilationResult {
+        await FlowPromptToWorkflowCompiler.compile(
+            prompt: prompt,
+            availablePluginSteps: availablePluginSteps,
+            aiService: onDeviceAIService,
+            onDeviceAIEnabled: onDeviceAIEnabled,
+            defaultTimeout: defaultStepTimeoutSeconds
+        )
+    }
+
+    @discardableResult
+    public func adoptCompiledWorkflow(_ compiled: SerialWorkflowDefinition) -> SerialWorkflowDefinition {
+        var copy = compiled
+        copy.updatedAt = Date()
+        copy.isPinned = false
+        copy.isPinnedToIslandDrop = false
+        copy.workspaceProfileIDs = []
+        workflows.insert(copy, at: 0)
+        selectedWorkflowID = copy.id
+        selectedStepID = copy.steps.first?.id
         syncSelectedStepAndValidation()
         persistState()
         onWorkflowsChanged(workflows)
-        let missing = activePluginIDs.isEmpty ? [] : requiredPlugins.filter { !activePluginIDs.contains($0) }
-        return (imported, missing)
+        return copy
     }
 
     public func saveWorkflow(_ updated: SerialWorkflowDefinition) {
@@ -326,6 +438,197 @@ extension WorkflowOrchestrator {
         }
     }
 
+    // MARK: - Nested Branch Sub-Step Operations (`FLOW-P2-01`, `FLOW-P2-02`)
+
+    public func appendSubStep(
+        template: WorkflowStepTemplate,
+        intoParentID parentID: UUID,
+        lane: WorkflowBranchLane,
+        at index: Int? = nil
+    ) {
+        guard !template.isControlFlow else { return }
+        let newStep = template.makeDefaultStep(timeoutSeconds: defaultStepTimeoutSeconds)
+        mutateSelectedWorkflow { wf in
+            wf.insertSubStep(newStep, intoParentID: parentID, lane: lane, at: index)
+        }
+        selectedStepID = newStep.id
+    }
+
+    public func appendPluginSubStep(
+        _ registered: RegisteredPluginFlowStep,
+        resolvedTitle: String,
+        intoParentID parentID: UUID,
+        lane: WorkflowBranchLane,
+        at index: Int? = nil
+    ) {
+        var defaults: [String: PluginSettingValue] = [:]
+        for field in registered.descriptor.parameters {
+            switch field.control {
+            case .toggle(let flag): defaults[field.id] = .bool(flag)
+            case .segmented(_, let def), .dropdown(_, let def): defaults[field.id] = .string(def)
+            case .text(_, let def, _): defaults[field.id] = .string(def)
+            case .slider(_, _, _, _, let def): defaults[field.id] = .double(def)
+            case .multiSelect(_, let defs): defaults[field.id] = .stringList(defs)
+            case .folderPicker: defaults[field.id] = .string("")
+            case .templateText(_, let def, _): defaults[field.id] = .string(def)
+            case .permissionLink, .secret: break
+            }
+        }
+        let newStep = WorkflowStep(
+            isEnabled: true,
+            timeoutSeconds: defaultStepTimeoutSeconds,
+            kind: .pluginStep(
+                pluginID: registered.pluginID,
+                stepID: registered.descriptor.id,
+                title: resolvedTitle,
+                parameters: defaults
+            )
+        )
+        mutateSelectedWorkflow { wf in
+            wf.insertSubStep(newStep, intoParentID: parentID, lane: lane, at: index)
+        }
+        selectedStepID = newStep.id
+    }
+
+    public func removeSubStep(id: UUID, fromParentID parentID: UUID, lane: WorkflowBranchLane) {
+        mutateSelectedWorkflow { wf in
+            _ = wf.removeSubStep(id: id, fromParentID: parentID, lane: lane)
+        }
+        if selectedStepID == id {
+            selectedStepID = parentID
+        }
+    }
+
+    public func moveSubStep(id: UUID, inParentID parentID: UUID, lane: WorkflowBranchLane, offset: Int) {
+        mutateSelectedWorkflow { wf in
+            _ = wf.moveSubStep(id: id, inParentID: parentID, lane: lane, offset: offset)
+        }
+    }
+
+    // MARK: - Folder Watch Rules (`FLOW-P2-04`)
+
+    @discardableResult
+    public func addFolderWatchRule(
+        directoryURL: URL,
+        workflowID: UUID,
+        allowedExtensions: [String] = [],
+        filenameContains: String = "",
+        triggerMode: FlowFolderWatchTriggerMode = .confirmToast
+    ) -> FlowFolderWatchRule? {
+        guard workflows.contains(where: { $0.id == workflowID }),
+              case .success(let safeURL) = PathSafetyGuard.validateIncomingFileURL(directoryURL, rejectSymlinks: true) else {
+            return nil
+        }
+        let standardized = safeURL.standardizedFileURL
+        let bookmark = try? standardized.bookmarkData(
+            options: [.minimalBookmark],
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        )
+        let rule = FlowFolderWatchRule(
+            isEnabled: true,
+            directoryPath: standardized.path,
+            bookmarkData: bookmark,
+            workflowID: workflowID,
+            allowedExtensions: allowedExtensions,
+            filenameContains: filenameContains,
+            triggerMode: triggerMode
+        )
+        folderWatchRules.insert(rule, at: 0)
+        persistState()
+        onFolderWatchRulesChanged(folderWatchRules)
+        return rule
+    }
+
+    public func updateFolderWatchRule(_ updated: FlowFolderWatchRule) {
+        guard let idx = folderWatchRules.firstIndex(where: { $0.id == updated.id }) else { return }
+        folderWatchRules[idx] = updated
+        persistState()
+        onFolderWatchRulesChanged(folderWatchRules)
+    }
+
+    public func removeFolderWatchRule(id: UUID) {
+        folderWatchRules.removeAll { $0.id == id }
+        persistState()
+        onFolderWatchRulesChanged(folderWatchRules)
+    }
+
+    // MARK: - Custom Desk Auto-Rules (`FLOW-P2-04`)
+
+    @discardableResult
+    public func addCustomAutoRule(
+        name: String,
+        assetKind: AssetKind?,
+        minItemCount: Int = 1,
+        titleContains: String = "",
+        targetWorkflowID: UUID
+    ) -> CustomFlowRule? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, workflows.contains(where: { $0.id == targetWorkflowID }) else { return nil }
+        let rule = CustomFlowRule(
+            name: String(trimmed.prefix(60)),
+            isEnabled: true,
+            assetKind: assetKind,
+            minItemCount: max(1, minItemCount),
+            titleContains: titleContains.trimmingCharacters(in: .whitespacesAndNewlines),
+            targetWorkflowID: targetWorkflowID
+        )
+        customAutoRules.insert(rule, at: 0)
+        persistState()
+        onCustomAutoRulesChanged(customAutoRules)
+        return rule
+    }
+
+    public func updateCustomAutoRule(_ updated: CustomFlowRule) {
+        guard let idx = customAutoRules.firstIndex(where: { $0.id == updated.id }) else { return }
+        customAutoRules[idx] = updated
+        persistState()
+        onCustomAutoRulesChanged(customAutoRules)
+    }
+
+    public func removeCustomAutoRule(id: UUID) {
+        customAutoRules.removeAll { $0.id == id }
+        persistState()
+        onCustomAutoRulesChanged(customAutoRules)
+    }
+
+    // MARK: - Workspace Profiles Linkage (`FLOW-P2-05`)
+
+    public func setActiveWorkspaceProfile(_ profileID: String?) {
+        let normalized = profileID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effective = (normalized?.isEmpty == false) ? normalized : nil
+        guard activeWorkspaceProfileID != effective else { return }
+        activeWorkspaceProfileID = effective
+        onWorkflowsChanged(workflows)
+    }
+
+    public func toggleWorkspaceProfile(_ profileID: String, forWorkflowID workflowID: UUID) {
+        guard !profileID.isEmpty,
+              let idx = workflows.firstIndex(where: { $0.id == workflowID }) else { return }
+        if workflows[idx].workspaceProfileIDs.contains(profileID) {
+            workflows[idx].workspaceProfileIDs.remove(profileID)
+        } else {
+            workflows[idx].workspaceProfileIDs.insert(profileID)
+        }
+        workflows[idx].updatedAt = Date()
+        persistState()
+        onWorkflowsChanged(workflows)
+    }
+
+    public func setWorkspaceProfileBinding(
+        _ binding: WorkspaceProfileFlowBinding?,
+        forProfileID profileID: String
+    ) {
+        guard !profileID.isEmpty else { return }
+        if let binding {
+            workspaceProfileBindings[profileID] = binding
+        } else {
+            workspaceProfileBindings.removeValue(forKey: profileID)
+        }
+        persistState()
+        onWorkflowsChanged(workflows)
+    }
+
     public func pluginStepDescriptor(pluginID: String, stepID: String) -> FlowStepDescriptor? {
         availablePluginSteps.first { $0.pluginID == pluginID && $0.descriptor.id == stepID }?.descriptor
     }
@@ -334,5 +637,37 @@ extension WorkflowOrchestrator {
         cancelRequestedDuringLoad = true
         guard let activeEngineTaskID else { return }
         await taskEngine.cancel(id: activeEngineTaskID)
+    }
+
+    // MARK: - Default-OFF Controlled CLI / MCP Extension Policy (`FLOW-P3-04`)
+
+    public func setExternalExtensionsEnabled(_ enabled: Bool) {
+        guard externalExtensionPolicy.isEnabled != enabled else { return }
+        externalExtensionPolicy.isEnabled = enabled
+        syncSelectedStepAndValidation()
+        persistState()
+    }
+
+    @discardableResult
+    public func addApprovedExternalCommand(_ command: FlowApprovedExternalCommand) -> Bool {
+        guard case .success(let canonicalURL) = FlowExternalToolRunner.validateExecutablePath(command.executablePath) else {
+            return false
+        }
+        var validated = command
+        validated.executablePath = canonicalURL.path
+        if validated.label.isEmpty {
+            validated.label = canonicalURL.lastPathComponent
+        }
+        externalExtensionPolicy.approvedCommands.removeAll { $0.id == validated.id }
+        externalExtensionPolicy.approvedCommands.insert(validated, at: 0)
+        syncSelectedStepAndValidation()
+        persistState()
+        return true
+    }
+
+    public func removeApprovedExternalCommand(id: UUID) {
+        externalExtensionPolicy.approvedCommands.removeAll { $0.id == id }
+        syncSelectedStepAndValidation()
+        persistState()
     }
 }

@@ -94,8 +94,11 @@ public enum WorkflowInputSourceMode: Codable, Sendable, Equatable, Hashable {
 
 public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
     case filterItems
+    case conditionalBranch
+    case splitTee
     case ocrExtract
     case cleanText
+    case onDeviceAI
     case convertImage
     case captureSmartRedact
     case captureGalleryFrame
@@ -104,6 +107,7 @@ public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
     case renamePattern
     case bundleZip
     case deliverOutput
+    case externalTool
     case pluginStep
 
     public var id: String { rawValue }
@@ -113,11 +117,23 @@ public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
         allCases.filter { $0 != .pluginStep }
     }
 
+    /// Flat non-control-flow templates allowed inside conditional or split branches (depth cap = 1).
+    public static var nestedEligibleTemplates: [WorkflowStepTemplate] {
+        builtInTemplates.filter { !$0.isControlFlow }
+    }
+
+    public var isControlFlow: Bool {
+        self == .conditionalBranch || self == .splitTee
+    }
+
     public var localizationKey: String {
         switch self {
         case .filterItems: "flow.step.kind.filterItems"
+        case .conditionalBranch: "flow.step.kind.conditionalBranch"
+        case .splitTee: "flow.step.kind.splitTee"
         case .ocrExtract: "flow.step.kind.ocrExtract"
         case .cleanText: "flow.step.kind.cleanText"
+        case .onDeviceAI: "flow.step.kind.onDeviceAI"
         case .convertImage: "flow.step.kind.convertImage"
         case .captureSmartRedact: "flow.step.kind.captureSmartRedact"
         case .captureGalleryFrame: "flow.step.kind.captureGalleryFrame"
@@ -126,25 +142,29 @@ public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
         case .renamePattern: "flow.step.kind.renamePattern"
         case .bundleZip: "flow.step.kind.bundleZip"
         case .deliverOutput: "flow.step.kind.deliverOutput"
+        case .externalTool: "flow.step.kind.externalTool"
         case .pluginStep: "flow.step.kind.pluginStep"
         }
     }
 
     public var category: FlowOperatorCategory {
         switch self {
-        case .filterItems, .renamePattern, .deliverOutput: .automation
-        case .ocrExtract, .cleanText: .textClean
+        case .filterItems, .conditionalBranch, .splitTee, .renamePattern, .deliverOutput: .automation
+        case .ocrExtract, .cleanText, .onDeviceAI: .textClean
         case .convertImage, .captureSmartRedact, .captureGalleryFrame, .captureStitchImages: .imageMedia
         case .captureExportPDF, .bundleZip: .document
-        case .pluginStep: .plugin
+        case .pluginStep, .externalTool: .plugin
         }
     }
 
     public var iconName: String {
         switch self {
         case .filterItems: "sortFilter"
+        case .conditionalBranch: "flowBranch"
+        case .splitTee: "flowFork"
         case .ocrExtract: "ocr"
         case .cleanText: "textClean"
+        case .onDeviceAI: "aiSpark"
         case .convertImage: "convert"
         case .captureSmartRedact: "mosaic"
         case .captureGalleryFrame: "galleryFrame"
@@ -153,6 +173,7 @@ public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
         case .renamePattern: "batchRename"
         case .bundleZip: "archive"
         case .deliverOutput: "export"
+        case .externalTool: "terminalBridge"
         case .pluginStep: "plugins"
         }
     }
@@ -160,8 +181,11 @@ public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
     public var keywords: String {
         switch self {
         case .filterItems: "filter screen kind size shaixuan guolv 筛选 过滤"
+        case .conditionalBranch: "if condition branch route switch tiaojian fenzhi luyou 条件 滤网 分支 路由"
+        case .splitTee: "split tee fork parallel dual broadcast fenliu duolu bingxing 分流 多路 并行 双路"
         case .ocrExtract: "ocr vision text recognize shizi 识字 提取文字"
         case .cleanText: "clean text line wrap trim qingxi wenben 清洗 换行"
+        case .onDeviceAI: "ai intelligence summarize extract json csv tag rename redact llm offline 端侧 智能 摘要 提取 脱敏 命名"
         case .convertImage: "convert image png jpeg heic resize zhuanhuan tupian 图片转换 压缩"
         case .captureSmartRedact: "redact mosaic privacy mask tuomin damai 脱敏 打码 马赛克"
         case .captureGalleryFrame: "frame song celadon backdrop zhuangbiao 宋瓷 装裱 画框"
@@ -170,6 +194,7 @@ public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
         case .renamePattern: "rename template filename chongmingming 重命名"
         case .bundleZip: "zip archive bundle compress dabao yasuo 打包 压缩"
         case .deliverOutput: "deliver export save desk pasteboard jiaofu shuchu 交付 导出 复制"
+        case .externalTool: "cli shell mcp tool command external script 终端 外部 工具 命令 脚本"
         case .pluginStep: "plugin extension chajian 插件"
         }
     }
@@ -178,9 +203,9 @@ public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
         switch self {
         case .ocrExtract, .convertImage, .captureSmartRedact, .captureGalleryFrame, .captureStitchImages, .captureExportPDF:
             [.image]
-        case .cleanText:
+        case .cleanText, .onDeviceAI:
             [.text]
-        case .filterItems, .renamePattern, .bundleZip, .deliverOutput, .pluginStep:
+        case .filterItems, .conditionalBranch, .splitTee, .renamePattern, .bundleZip, .deliverOutput, .externalTool, .pluginStep:
             Set(AssetKind.allCases)
         }
     }
@@ -190,10 +215,47 @@ public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
         let kind: WorkflowStepKind = switch self {
         case .filterItems:
             .filterItems(allowedKinds: [.image, .text, .file, .link], minKB: nil, maxKB: nil, nameContains: "")
+        case .conditionalBranch:
+            .conditionalBranch(
+                condition: .byteSizeAtLeastKB(500),
+                thenSteps: [
+                    WorkflowStep(
+                        timeoutSeconds: clampedTimeout,
+                        kind: .convertImage(format: .heic, compressionQuality: 0.82, maxPixelDimension: 1920, stripMetadata: true)
+                    )
+                ],
+                elseSteps: [],
+                elsePassthrough: true
+            )
+        case .splitTee:
+            .splitTee(
+                primarySteps: [
+                    WorkflowStep(
+                        timeoutSeconds: clampedTimeout,
+                        kind: .ocrExtract(languages: [.zhHans, .enUS], cleanLineWraps: true)
+                    ),
+                    WorkflowStep(
+                        timeoutSeconds: min(clampedTimeout, 15),
+                        kind: .deliverOutput(copyTextToPasteboard: true, saveToDesk: false, exportDirectoryPath: nil)
+                    )
+                ],
+                secondarySteps: [
+                    WorkflowStep(
+                        timeoutSeconds: clampedTimeout,
+                        kind: .captureSmartRedact(styleRaw: "secureMosaic", includeFaces: true)
+                    ),
+                    WorkflowStep(
+                        timeoutSeconds: min(clampedTimeout, 15),
+                        kind: .deliverOutput(copyTextToPasteboard: false, saveToDesk: true, exportDirectoryPath: nil)
+                    )
+                ]
+            )
         case .ocrExtract:
             .ocrExtract(languages: [.zhHans, .enUS], cleanLineWraps: true)
         case .cleanText:
             .cleanText(mergeLineWraps: true, trimWhitespace: true, collapseBlankLines: true)
+        case .onDeviceAI:
+            .onDeviceAI(task: .summarize, instruction: "", outputFormat: .json)
         case .convertImage:
             .convertImage(format: .png, compressionQuality: 0.85, maxPixelDimension: 1920, stripMetadata: false)
         case .captureSmartRedact:
@@ -216,6 +278,8 @@ public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
             .bundleZip(archiveBaseName: "WeavePivot-Workflow")
         case .deliverOutput:
             .deliverOutput(copyTextToPasteboard: false, saveToDesk: true, exportDirectoryPath: nil)
+        case .externalTool:
+            .externalTool(commandID: nil, toolName: "", arguments: [])
         case .pluginStep:
             .pluginStep(pluginID: "", stepID: "", title: "", parameters: [:])
         }
@@ -223,10 +287,101 @@ public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
     }
 }
 
+/// Identifies a specific child lane inside a `.conditionalBranch` or `.splitTee` container (`FLOW-P2-01`, `FLOW-P2-02`).
+public enum WorkflowBranchLane: String, CaseIterable, Codable, Sendable, Equatable, Hashable {
+    case thenBranch
+    case elseBranch
+    case splitPrimary
+    case splitSecondary
+}
+
+/// Predicate evaluated by `.conditionalBranch` (`FLOW-P2-01`) to route items across branches.
+public enum WorkflowCondition: Codable, Sendable, Equatable {
+    case assetKindIs(AssetKind)
+    case byteSizeAtLeastKB(Int)
+    case byteSizeAtMostKB(Int)
+    case imageWidthAtLeast(Int)
+    case imageHeightAtLeast(Int)
+    case filenameMatchesRegex(String)
+    case textContainsKeyword(String, caseSensitive: Bool)
+    case itemCountAtLeast(Int)
+
+    public enum Kind: String, CaseIterable, Sendable, Identifiable {
+        case assetKindIs
+        case byteSizeAtLeastKB
+        case byteSizeAtMostKB
+        case imageWidthAtLeast
+        case imageHeightAtLeast
+        case filenameMatchesRegex
+        case textContainsKeyword
+        case itemCountAtLeast
+
+        public var id: String { rawValue }
+
+        public var localizationKey: String {
+            switch self {
+            case .assetKindIs: "flow.condition.assetKind"
+            case .byteSizeAtLeastKB: "flow.condition.sizeAtLeast"
+            case .byteSizeAtMostKB: "flow.condition.sizeAtMost"
+            case .imageWidthAtLeast: "flow.condition.imageWidth"
+            case .imageHeightAtLeast: "flow.condition.imageHeight"
+            case .filenameMatchesRegex: "flow.condition.filenameRegex"
+            case .textContainsKeyword: "flow.condition.textKeyword"
+            case .itemCountAtLeast: "flow.condition.itemCount"
+            }
+        }
+
+        public func makeDefault() -> WorkflowCondition {
+            switch self {
+            case .assetKindIs: .assetKindIs(.image)
+            case .byteSizeAtLeastKB: .byteSizeAtLeastKB(500)
+            case .byteSizeAtMostKB: .byteSizeAtMostKB(500)
+            case .imageWidthAtLeast: .imageWidthAtLeast(1200)
+            case .imageHeightAtLeast: .imageHeightAtLeast(1200)
+            case .filenameMatchesRegex: .filenameMatchesRegex("^screenshot.*")
+            case .textContainsKeyword: .textContainsKeyword("TODO", caseSensitive: false)
+            case .itemCountAtLeast: .itemCountAtLeast(2)
+            }
+        }
+    }
+
+    public var kind: Kind {
+        switch self {
+        case .assetKindIs: .assetKindIs
+        case .byteSizeAtLeastKB: .byteSizeAtLeastKB
+        case .byteSizeAtMostKB: .byteSizeAtMostKB
+        case .imageWidthAtLeast: .imageWidthAtLeast
+        case .imageHeightAtLeast: .imageHeightAtLeast
+        case .filenameMatchesRegex: .filenameMatchesRegex
+        case .textContainsKeyword: .textContainsKeyword
+        case .itemCountAtLeast: .itemCountAtLeast
+        }
+    }
+
+    public var isBatchLevel: Bool {
+        if case .itemCountAtLeast = self { return true }
+        return false
+    }
+
+    public var referencesClipboardExpression: Bool {
+        switch self {
+        case .filenameMatchesRegex(let pattern):
+            return WorkflowExpressionEvaluator.referencesClipboard(in: pattern)
+        case .textContainsKeyword(let keyword, _):
+            return WorkflowExpressionEvaluator.referencesClipboard(in: keyword)
+        default:
+            return false
+        }
+    }
+}
+
 public enum WorkflowStepKind: Codable, Sendable, Equatable {
     case filterItems(allowedKinds: Set<AssetKind>, minKB: Int?, maxKB: Int?, nameContains: String)
+    case conditionalBranch(condition: WorkflowCondition, thenSteps: [WorkflowStep], elseSteps: [WorkflowStep], elsePassthrough: Bool)
+    case splitTee(primarySteps: [WorkflowStep], secondarySteps: [WorkflowStep])
     case ocrExtract(languages: [OCRLanguageOption], cleanLineWraps: Bool)
     case cleanText(mergeLineWraps: Bool, trimWhitespace: Bool, collapseBlankLines: Bool)
+    case onDeviceAI(task: FlowAITaskKind, instruction: String, outputFormat: FlowAIStructuredFormat)
     case convertImage(format: ImageOutputFormat, compressionQuality: Double, maxPixelDimension: Int?, stripMetadata: Bool)
     case captureSmartRedact(styleRaw: String, includeFaces: Bool)
     case captureGalleryFrame(backdropRaw: String, aspectRaw: String, chromeRaw: String, autoBalance: Bool, sealEnabled: Bool)
@@ -235,13 +390,17 @@ public enum WorkflowStepKind: Codable, Sendable, Equatable {
     case renamePattern(template: String)
     case bundleZip(archiveBaseName: String)
     case deliverOutput(copyTextToPasteboard: Bool, saveToDesk: Bool, exportDirectoryPath: String?)
+    case externalTool(commandID: UUID?, toolName: String, arguments: [String])
     case pluginStep(pluginID: String, stepID: String, title: String, parameters: [String: PluginSettingValue])
 
     public var template: WorkflowStepTemplate {
         switch self {
         case .filterItems: .filterItems
+        case .conditionalBranch: .conditionalBranch
+        case .splitTee: .splitTee
         case .ocrExtract: .ocrExtract
         case .cleanText: .cleanText
+        case .onDeviceAI: .onDeviceAI
         case .convertImage: .convertImage
         case .captureSmartRedact: .captureSmartRedact
         case .captureGalleryFrame: .captureGalleryFrame
@@ -250,15 +409,20 @@ public enum WorkflowStepKind: Codable, Sendable, Equatable {
         case .renamePattern: .renamePattern
         case .bundleZip: .bundleZip
         case .deliverOutput: .deliverOutput
+        case .externalTool: .externalTool
         case .pluginStep: .pluginStep
         }
+    }
+
+    public var isControlFlow: Bool {
+        template.isControlFlow
     }
 
     public var requiredInputKind: AssetKind? {
         switch self {
         case .ocrExtract, .convertImage, .captureSmartRedact, .captureGalleryFrame, .captureStitchImages, .captureExportPDF: .image
-        case .cleanText: .text
-        case .filterItems, .renamePattern, .bundleZip, .deliverOutput, .pluginStep: nil
+        case .cleanText, .onDeviceAI: .text
+        case .filterItems, .conditionalBranch, .splitTee, .renamePattern, .bundleZip, .deliverOutput, .externalTool, .pluginStep: nil
         }
     }
 
@@ -266,11 +430,31 @@ public enum WorkflowStepKind: Codable, Sendable, Equatable {
         switch self {
         case .ocrExtract, .convertImage, .captureSmartRedact, .captureGalleryFrame, .captureStitchImages, .captureExportPDF:
             return [.image]
-        case .cleanText:
+        case .cleanText, .onDeviceAI:
             return [.text]
         case .filterItems(let allowedKinds, _, _, _):
             return allowedKinds.isEmpty ? Set(AssetKind.allCases) : allowedKinds
-        case .renamePattern, .bundleZip, .deliverOutput:
+        case .conditionalBranch(let condition, let thenSteps, let elseSteps, let elsePassthrough):
+            let thenFirst = thenSteps.first(where: \.isEnabled)?.kind.acceptedInputKinds(pluginSteps: pluginSteps)
+            let elseFirst = elseSteps.first(where: \.isEnabled)?.kind.acceptedInputKinds(pluginSteps: pluginSteps)
+            if case .assetKindIs(let kind) = condition, elseFirst == nil, !elsePassthrough {
+                return [kind]
+            }
+            if let t = thenFirst, let e = elseFirst {
+                return t.union(e)
+            }
+            if elsePassthrough {
+                return Set(AssetKind.allCases)
+            }
+            return thenFirst ?? elseFirst ?? Set(AssetKind.allCases)
+        case .splitTee(let primarySteps, let secondarySteps):
+            let pFirst = primarySteps.first(where: \.isEnabled)?.kind.acceptedInputKinds(pluginSteps: pluginSteps)
+            let sFirst = secondarySteps.first(where: \.isEnabled)?.kind.acceptedInputKinds(pluginSteps: pluginSteps)
+            if let p = pFirst, let s = sFirst {
+                return p.union(s)
+            }
+            return pFirst ?? sFirst ?? Set(AssetKind.allCases)
+        case .renamePattern, .bundleZip, .deliverOutput, .externalTool:
             return Set(AssetKind.allCases)
         case .pluginStep(let pluginID, let stepID, _, _):
             if let desc = pluginSteps.first(where: { $0.pluginID == pluginID && $0.descriptor.id == stepID })?.descriptor {
@@ -289,7 +473,33 @@ public enum WorkflowStepKind: Codable, Sendable, Equatable {
             let effective = allowedKinds.isEmpty ? Set(AssetKind.allCases) : allowedKinds
             let filtered = inputKinds.intersection(effective)
             return filtered.isEmpty ? effective : filtered
-        case .ocrExtract, .cleanText:
+        case .conditionalBranch(let condition, let thenSteps, let elseSteps, let elsePassthrough):
+            let thenInput: Set<AssetKind> = if case .assetKindIs(let kind) = condition { [kind] } else { inputKinds }
+            let elseInput: Set<AssetKind> = {
+                if case .assetKindIs(let kind) = condition {
+                    let remaining = inputKinds.subtracting([kind])
+                    return remaining.isEmpty ? inputKinds : remaining
+                }
+                return inputKinds
+            }()
+            let thenOut = Self.outputKinds(for: thenSteps, given: thenInput, pluginSteps: pluginSteps)
+            let elseEnabled = elseSteps.filter(\.isEnabled)
+            let elseOut: Set<AssetKind>
+            if !elseEnabled.isEmpty {
+                elseOut = Self.outputKinds(for: elseEnabled, given: elseInput, pluginSteps: pluginSteps)
+            } else {
+                elseOut = elsePassthrough ? elseInput : []
+            }
+            let merged = thenOut.union(elseOut)
+            return merged.isEmpty ? inputKinds : merged
+        case .splitTee(let primarySteps, let secondarySteps):
+            let pEnabled = primarySteps.filter(\.isEnabled)
+            let sEnabled = secondarySteps.filter(\.isEnabled)
+            let pOut = pEnabled.isEmpty ? [] : Self.outputKinds(for: pEnabled, given: inputKinds, pluginSteps: pluginSteps)
+            let sOut = sEnabled.isEmpty ? [] : Self.outputKinds(for: sEnabled, given: inputKinds, pluginSteps: pluginSteps)
+            let merged = pOut.union(sOut)
+            return merged.isEmpty ? inputKinds : merged
+        case .ocrExtract, .cleanText, .onDeviceAI, .externalTool:
             return [.text]
         case .convertImage, .captureSmartRedact, .captureGalleryFrame, .captureStitchImages:
             return [.image]
@@ -305,9 +515,111 @@ public enum WorkflowStepKind: Codable, Sendable, Equatable {
         }
     }
 
+    public static func outputKinds(
+        for steps: [WorkflowStep],
+        given inputKinds: Set<AssetKind>,
+        pluginSteps: [RegisteredPluginFlowStep] = []
+    ) -> Set<AssetKind> {
+        var kinds = inputKinds
+        for step in steps where step.isEnabled {
+            kinds = step.kind.outputKinds(given: kinds, pluginSteps: pluginSteps)
+        }
+        return kinds
+    }
+
     public var isDeliveryStep: Bool {
         if case .deliverOutput = self { return true }
         return false
+    }
+
+    public var containsDeliveryStepRecursively: Bool {
+        switch self {
+        case .deliverOutput:
+            return true
+        case .conditionalBranch(_, let thenSteps, let elseSteps, _):
+            return thenSteps.contains { $0.isEnabled && $0.kind.containsDeliveryStepRecursively }
+                || elseSteps.contains { $0.isEnabled && $0.kind.containsDeliveryStepRecursively }
+        case .splitTee(let primarySteps, let secondarySteps):
+            return primarySteps.contains { $0.isEnabled && $0.kind.containsDeliveryStepRecursively }
+                || secondarySteps.contains { $0.isEnabled && $0.kind.containsDeliveryStepRecursively }
+        default:
+            return false
+        }
+    }
+
+    public var containsZipStepRecursively: Bool {
+        switch self {
+        case .bundleZip:
+            return true
+        case .conditionalBranch(_, let thenSteps, let elseSteps, _):
+            return thenSteps.contains { $0.isEnabled && $0.kind.containsZipStepRecursively }
+                || elseSteps.contains { $0.isEnabled && $0.kind.containsZipStepRecursively }
+        case .splitTee(let primarySteps, let secondarySteps):
+            return primarySteps.contains { $0.isEnabled && $0.kind.containsZipStepRecursively }
+                || secondarySteps.contains { $0.isEnabled && $0.kind.containsZipStepRecursively }
+        default:
+            return false
+        }
+    }
+
+    public var referencesClipboardExpression: Bool {
+        switch self {
+        case .filterItems(_, _, _, let nameContains):
+            return WorkflowExpressionEvaluator.referencesClipboard(in: nameContains)
+        case .onDeviceAI(_, let instruction, _):
+            return WorkflowExpressionEvaluator.referencesClipboard(in: instruction)
+        case .renamePattern(let template):
+            return WorkflowExpressionEvaluator.referencesClipboard(in: template)
+        case .bundleZip(let baseName):
+            return WorkflowExpressionEvaluator.referencesClipboard(in: baseName)
+        case .captureExportPDF(let baseName):
+            return WorkflowExpressionEvaluator.referencesClipboard(in: baseName)
+        case .externalTool(_, let toolName, let arguments):
+            return WorkflowExpressionEvaluator.referencesClipboard(in: toolName)
+                || arguments.contains { WorkflowExpressionEvaluator.referencesClipboard(in: $0) }
+        case .pluginStep(_, _, _, let params):
+            return params.values.contains { value in
+                if case .string(let str) = value {
+                    return WorkflowExpressionEvaluator.referencesClipboard(in: str)
+                }
+                return false
+            }
+        case .conditionalBranch(let condition, let thenSteps, let elseSteps, _):
+            return condition.referencesClipboardExpression
+                || thenSteps.contains { $0.isEnabled && $0.kind.referencesClipboardExpression }
+                || elseSteps.contains { $0.isEnabled && $0.kind.referencesClipboardExpression }
+        case .splitTee(let primarySteps, let secondarySteps):
+            return primarySteps.contains { $0.isEnabled && $0.kind.referencesClipboardExpression }
+                || secondarySteps.contains { $0.isEnabled && $0.kind.referencesClipboardExpression }
+        default:
+            return false
+        }
+    }
+
+    public var isExternalToolStep: Bool {
+        if case .externalTool = self { return true }
+        return false
+    }
+
+    public func sanitizingExternalCommandBindings(clearedCount: inout Int) -> WorkflowStepKind {
+        guard case .externalTool(let commandID, let toolName, let arguments) = self else {
+            return self
+        }
+        if commandID != nil {
+            clearedCount += 1
+        }
+        return .externalTool(commandID: nil, toolName: toolName, arguments: arguments)
+    }
+
+    public var childSteps: [WorkflowStep] {
+        switch self {
+        case .conditionalBranch(_, let thenSteps, let elseSteps, _):
+            return thenSteps + elseSteps
+        case .splitTee(let primarySteps, let secondarySteps):
+            return primarySteps + secondarySteps
+        default:
+            return []
+        }
     }
 }
 
@@ -342,6 +654,8 @@ public struct SerialWorkflowDefinition: Codable, Sendable, Equatable, Identifiab
     public var inputSourceMode: WorkflowInputSourceMode
     public var itemErrorPolicy: WorkflowItemErrorPolicy
     public var recipeID: String?
+    /// Workspace Profile IDs (`WorkspaceProfile.rawValue` or `CustomWorkspaceProfile.id.uuidString`) this workflow links to (`FLOW-P2-05`).
+    public var workspaceProfileIDs: Set<String>
 
     public init(
         id: UUID = UUID(),
@@ -354,7 +668,8 @@ public struct SerialWorkflowDefinition: Codable, Sendable, Equatable, Identifiab
         iconName: String = "flow",
         inputSourceMode: WorkflowInputSourceMode = .explicitOrSelected,
         itemErrorPolicy: WorkflowItemErrorPolicy = .stopWorkflow,
-        recipeID: String? = nil
+        recipeID: String? = nil,
+        workspaceProfileIDs: Set<String> = []
     ) {
         self.id = id
         self.name = name
@@ -367,11 +682,13 @@ public struct SerialWorkflowDefinition: Codable, Sendable, Equatable, Identifiab
         self.inputSourceMode = inputSourceMode
         self.itemErrorPolicy = itemErrorPolicy
         self.recipeID = recipeID
+        self.workspaceProfileIDs = workspaceProfileIDs
     }
 
     enum CodingKeys: String, CodingKey {
         case id, name, steps, failurePolicy, updatedAt
         case isPinned, isPinnedToIslandDrop, iconName, inputSourceMode, itemErrorPolicy, recipeID
+        case workspaceProfileIDs
     }
 
     public init(from decoder: Decoder) throws {
@@ -387,6 +704,7 @@ public struct SerialWorkflowDefinition: Codable, Sendable, Equatable, Identifiab
         self.inputSourceMode = try c.decodeIfPresent(WorkflowInputSourceMode.self, forKey: .inputSourceMode) ?? .explicitOrSelected
         self.itemErrorPolicy = try c.decodeIfPresent(WorkflowItemErrorPolicy.self, forKey: .itemErrorPolicy) ?? .stopWorkflow
         self.recipeID = try c.decodeIfPresent(String.self, forKey: .recipeID)
+        self.workspaceProfileIDs = try c.decodeIfPresent(Set<String>.self, forKey: .workspaceProfileIDs) ?? []
     }
 
     public mutating func appendStep(_ step: WorkflowStep) {
@@ -457,10 +775,174 @@ public struct SerialWorkflowDefinition: Codable, Sendable, Equatable, Identifiab
         return true
     }
 
+    public func findStep(id: UUID) -> WorkflowStep? {
+        for step in steps {
+            if step.id == id { return step }
+            if let nested = step.kind.childSteps.first(where: { $0.id == id }) {
+                return nested
+            }
+        }
+        return nil
+    }
+
+    public func allStepsFlattened() -> [WorkflowStep] {
+        var result: [WorkflowStep] = []
+        for step in steps {
+            result.append(step)
+            result.append(contentsOf: step.kind.childSteps)
+        }
+        return result
+    }
+
     public mutating func updateStep(_ updated: WorkflowStep) {
-        guard let idx = steps.firstIndex(where: { $0.id == updated.id }) else { return }
-        steps[idx] = updated
-        updatedAt = Date()
+        if let idx = steps.firstIndex(where: { $0.id == updated.id }) {
+            steps[idx] = updated
+            updatedAt = Date()
+            return
+        }
+        for idx in steps.indices {
+            switch steps[idx].kind {
+            case .conditionalBranch(let condition, var thenSteps, var elseSteps, let elsePassthrough):
+                if let tIdx = thenSteps.firstIndex(where: { $0.id == updated.id }) {
+                    thenSteps[tIdx] = updated
+                    steps[idx].kind = .conditionalBranch(condition: condition, thenSteps: thenSteps, elseSteps: elseSteps, elsePassthrough: elsePassthrough)
+                    updatedAt = Date()
+                    return
+                }
+                if let eIdx = elseSteps.firstIndex(where: { $0.id == updated.id }) {
+                    elseSteps[eIdx] = updated
+                    steps[idx].kind = .conditionalBranch(condition: condition, thenSteps: thenSteps, elseSteps: elseSteps, elsePassthrough: elsePassthrough)
+                    updatedAt = Date()
+                    return
+                }
+            case .splitTee(var primarySteps, var secondarySteps):
+                if let pIdx = primarySteps.firstIndex(where: { $0.id == updated.id }) {
+                    primarySteps[pIdx] = updated
+                    steps[idx].kind = .splitTee(primarySteps: primarySteps, secondarySteps: secondarySteps)
+                    updatedAt = Date()
+                    return
+                }
+                if let sIdx = secondarySteps.firstIndex(where: { $0.id == updated.id }) {
+                    secondarySteps[sIdx] = updated
+                    steps[idx].kind = .splitTee(primarySteps: primarySteps, secondarySteps: secondarySteps)
+                    updatedAt = Date()
+                    return
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    public mutating func insertSubStep(
+        _ step: WorkflowStep,
+        intoParentID parentID: UUID,
+        lane: WorkflowBranchLane,
+        at index: Int? = nil
+    ) {
+        guard !step.kind.isControlFlow,
+              let idx = steps.firstIndex(where: { $0.id == parentID }) else { return }
+
+        func insert(into list: inout [WorkflowStep]) {
+            if let index {
+                let clamped = max(0, min(list.count, index))
+                list.insert(step, at: clamped)
+            } else if !step.kind.isDeliveryStep, let lastIdx = list.indices.last, list[lastIdx].kind.isDeliveryStep {
+                list.insert(step, at: lastIdx)
+            } else {
+                list.append(step)
+            }
+        }
+
+        switch (steps[idx].kind, lane) {
+        case (.conditionalBranch(let condition, var thenSteps, let elseSteps, let elsePassthrough), .thenBranch):
+            insert(into: &thenSteps)
+            steps[idx].kind = .conditionalBranch(condition: condition, thenSteps: thenSteps, elseSteps: elseSteps, elsePassthrough: elsePassthrough)
+            updatedAt = Date()
+        case (.conditionalBranch(let condition, let thenSteps, var elseSteps, let elsePassthrough), .elseBranch):
+            insert(into: &elseSteps)
+            steps[idx].kind = .conditionalBranch(condition: condition, thenSteps: thenSteps, elseSteps: elseSteps, elsePassthrough: elsePassthrough)
+            updatedAt = Date()
+        case (.splitTee(var primarySteps, let secondarySteps), .splitPrimary):
+            insert(into: &primarySteps)
+            steps[idx].kind = .splitTee(primarySteps: primarySteps, secondarySteps: secondarySteps)
+            updatedAt = Date()
+        case (.splitTee(let primarySteps, var secondarySteps), .splitSecondary):
+            insert(into: &secondarySteps)
+            steps[idx].kind = .splitTee(primarySteps: primarySteps, secondarySteps: secondarySteps)
+            updatedAt = Date()
+        default:
+            break
+        }
+    }
+
+    @discardableResult
+    public mutating func removeSubStep(id: UUID, fromParentID parentID: UUID, lane: WorkflowBranchLane) -> Bool {
+        guard let idx = steps.firstIndex(where: { $0.id == parentID }) else { return false }
+        switch (steps[idx].kind, lane) {
+        case (.conditionalBranch(let condition, var thenSteps, let elseSteps, let elsePassthrough), .thenBranch):
+            guard let removeIdx = thenSteps.firstIndex(where: { $0.id == id }) else { return false }
+            thenSteps.remove(at: removeIdx)
+            steps[idx].kind = .conditionalBranch(condition: condition, thenSteps: thenSteps, elseSteps: elseSteps, elsePassthrough: elsePassthrough)
+            updatedAt = Date()
+            return true
+        case (.conditionalBranch(let condition, let thenSteps, var elseSteps, let elsePassthrough), .elseBranch):
+            guard let removeIdx = elseSteps.firstIndex(where: { $0.id == id }) else { return false }
+            elseSteps.remove(at: removeIdx)
+            steps[idx].kind = .conditionalBranch(condition: condition, thenSteps: thenSteps, elseSteps: elseSteps, elsePassthrough: elsePassthrough)
+            updatedAt = Date()
+            return true
+        case (.splitTee(var primarySteps, let secondarySteps), .splitPrimary):
+            guard let removeIdx = primarySteps.firstIndex(where: { $0.id == id }) else { return false }
+            primarySteps.remove(at: removeIdx)
+            steps[idx].kind = .splitTee(primarySteps: primarySteps, secondarySteps: secondarySteps)
+            updatedAt = Date()
+            return true
+        case (.splitTee(let primarySteps, var secondarySteps), .splitSecondary):
+            guard let removeIdx = secondarySteps.firstIndex(where: { $0.id == id }) else { return false }
+            secondarySteps.remove(at: removeIdx)
+            steps[idx].kind = .splitTee(primarySteps: primarySteps, secondarySteps: secondarySteps)
+            updatedAt = Date()
+            return true
+        default:
+            return false
+        }
+    }
+
+    @discardableResult
+    public mutating func moveSubStep(id: UUID, inParentID parentID: UUID, lane: WorkflowBranchLane, offset: Int) -> Bool {
+        guard let idx = steps.firstIndex(where: { $0.id == parentID }) else { return false }
+        func move(in list: inout [WorkflowStep]) -> Bool {
+            guard let from = list.firstIndex(where: { $0.id == id }) else { return false }
+            let target = from + offset
+            guard list.indices.contains(target), target != from else { return false }
+            list.swapAt(from, target)
+            return true
+        }
+        switch (steps[idx].kind, lane) {
+        case (.conditionalBranch(let condition, var thenSteps, let elseSteps, let elsePassthrough), .thenBranch):
+            guard move(in: &thenSteps) else { return false }
+            steps[idx].kind = .conditionalBranch(condition: condition, thenSteps: thenSteps, elseSteps: elseSteps, elsePassthrough: elsePassthrough)
+            updatedAt = Date()
+            return true
+        case (.conditionalBranch(let condition, let thenSteps, var elseSteps, let elsePassthrough), .elseBranch):
+            guard move(in: &elseSteps) else { return false }
+            steps[idx].kind = .conditionalBranch(condition: condition, thenSteps: thenSteps, elseSteps: elseSteps, elsePassthrough: elsePassthrough)
+            updatedAt = Date()
+            return true
+        case (.splitTee(var primarySteps, let secondarySteps), .splitPrimary):
+            guard move(in: &primarySteps) else { return false }
+            steps[idx].kind = .splitTee(primarySteps: primarySteps, secondarySteps: secondarySteps)
+            updatedAt = Date()
+            return true
+        case (.splitTee(let primarySteps, var secondarySteps), .splitSecondary):
+            guard move(in: &secondarySteps) else { return false }
+            steps[idx].kind = .splitTee(primarySteps: primarySteps, secondarySteps: secondarySteps)
+            updatedAt = Date()
+            return true
+        default:
+            return false
+        }
     }
 
     /// Computes input asset kinds accepted by the workflow's first enabled step (`FLOW-P1-07`).
@@ -574,7 +1056,10 @@ public struct SerialWorkflowDefinition: Codable, Sendable, Equatable, Identifiab
 
 public enum FlowRecipeID: String, CaseIterable, Codable, Sendable, Identifiable {
     case ocrCleanCopy = "recipe.ocrCleanCopy"
+    case ocrExtractStructuredJSON = "recipe.ocrExtractStructuredJSON"
     case captureRedactFrame = "recipe.captureRedactFrame"
+    case screenshotSplitOCRAndFrame = "recipe.screenshotSplitOCRAndFrame"
+    case smartImageSizeRoute = "recipe.smartImageSizeRoute"
     case exifScrubCompressZip = "recipe.exifScrubCompressZip"
     case imageResizeHEIC = "recipe.imageResizeHEIC"
     case logRedactCopy = "recipe.logRedactCopy"
@@ -585,7 +1070,10 @@ public enum FlowRecipeID: String, CaseIterable, Codable, Sendable, Identifiable 
     public var titleKey: String {
         switch self {
         case .ocrCleanCopy: "flow.recipe.ocrCleanCopy.title"
+        case .ocrExtractStructuredJSON: "flow.recipe.ocrExtractJSON.title"
         case .captureRedactFrame: "flow.recipe.captureRedactFrame.title"
+        case .screenshotSplitOCRAndFrame: "flow.recipe.screenshotSplitOCRAndFrame.title"
+        case .smartImageSizeRoute: "flow.recipe.smartImageSizeRoute.title"
         case .exifScrubCompressZip: "flow.recipe.exifScrubCompressZip.title"
         case .imageResizeHEIC: "flow.recipe.imageResizeHEIC.title"
         case .logRedactCopy: "flow.recipe.logRedactCopy.title"
@@ -596,7 +1084,10 @@ public enum FlowRecipeID: String, CaseIterable, Codable, Sendable, Identifiable 
     public var iconName: String {
         switch self {
         case .ocrCleanCopy: "ocr"
+        case .ocrExtractStructuredJSON: "aiSpark"
         case .captureRedactFrame: "galleryFrame"
+        case .screenshotSplitOCRAndFrame: "flowFork"
+        case .smartImageSizeRoute: "flowBranch"
         case .exifScrubCompressZip: "exifScrub"
         case .imageResizeHEIC: "convert"
         case .logRedactCopy: "textRedact"
@@ -606,7 +1097,7 @@ public enum FlowRecipeID: String, CaseIterable, Codable, Sendable, Identifiable 
 
     public var acceptedKinds: Set<AssetKind> {
         switch self {
-        case .ocrCleanCopy, .captureRedactFrame, .exifScrubCompressZip, .imageResizeHEIC: [.image]
+        case .ocrCleanCopy, .ocrExtractStructuredJSON, .captureRedactFrame, .screenshotSplitOCRAndFrame, .smartImageSizeRoute, .exifScrubCompressZip, .imageResizeHEIC: [.image]
         case .logRedactCopy: [.text]
         case .renameSafeZip: Set(AssetKind.allCases)
         }
@@ -626,6 +1117,17 @@ public enum FlowRecipeID: String, CaseIterable, Codable, Sendable, Identifiable 
                 iconName: iconName,
                 recipeID: rawValue
             )
+        case .ocrExtractStructuredJSON:
+            return SerialWorkflowDefinition(
+                name: name,
+                steps: [
+                    WorkflowStep(timeoutSeconds: t, kind: .ocrExtract(languages: [.zhHans, .zhHant, .enUS], cleanLineWraps: true)),
+                    WorkflowStep(timeoutSeconds: max(t, 45), kind: .onDeviceAI(task: .extractStructured, instruction: "", outputFormat: .json)),
+                    WorkflowStep(timeoutSeconds: min(t, 15), kind: .deliverOutput(copyTextToPasteboard: true, saveToDesk: true, exportDirectoryPath: nil))
+                ],
+                iconName: iconName,
+                recipeID: rawValue
+            )
         case .captureRedactFrame:
             return SerialWorkflowDefinition(
                 name: name,
@@ -636,6 +1138,51 @@ public enum FlowRecipeID: String, CaseIterable, Codable, Sendable, Identifiable 
                     WorkflowStep(timeoutSeconds: min(t, 15), kind: .deliverOutput(copyTextToPasteboard: false, saveToDesk: true, exportDirectoryPath: nil))
                 ],
                 iconName: iconName,
+                recipeID: rawValue
+            )
+        case .screenshotSplitOCRAndFrame:
+            return SerialWorkflowDefinition(
+                name: name,
+                steps: [
+                    WorkflowStep(
+                        timeoutSeconds: max(t, 45),
+                        kind: .splitTee(
+                            primarySteps: [
+                                WorkflowStep(timeoutSeconds: t, kind: .ocrExtract(languages: [.zhHans, .enUS], cleanLineWraps: true)),
+                                WorkflowStep(timeoutSeconds: min(t, 15), kind: .cleanText(mergeLineWraps: true, trimWhitespace: true, collapseBlankLines: true)),
+                                WorkflowStep(timeoutSeconds: min(t, 15), kind: .deliverOutput(copyTextToPasteboard: true, saveToDesk: false, exportDirectoryPath: nil))
+                            ],
+                            secondarySteps: [
+                                WorkflowStep(timeoutSeconds: t, kind: .captureSmartRedact(styleRaw: "secureMosaic", includeFaces: true)),
+                                WorkflowStep(timeoutSeconds: t, kind: .captureGalleryFrame(backdropRaw: "songCeladon", aspectRaw: "auto", chromeRaw: "minimalMacOS", autoBalance: true, sealEnabled: true)),
+                                WorkflowStep(timeoutSeconds: min(t, 15), kind: .deliverOutput(copyTextToPasteboard: false, saveToDesk: true, exportDirectoryPath: nil))
+                            ]
+                        )
+                    )
+                ],
+                iconName: iconName,
+                recipeID: rawValue
+            )
+        case .smartImageSizeRoute:
+            return SerialWorkflowDefinition(
+                name: name,
+                steps: [
+                    WorkflowStep(
+                        timeoutSeconds: max(t, 45),
+                        kind: .conditionalBranch(
+                            condition: .byteSizeAtLeastKB(500),
+                            thenSteps: [
+                                WorkflowStep(timeoutSeconds: t, kind: .convertImage(format: .heic, compressionQuality: 0.82, maxPixelDimension: 1920, stripMetadata: true))
+                            ],
+                            elseSteps: [],
+                            elsePassthrough: true
+                        )
+                    ),
+                    WorkflowStep(timeoutSeconds: min(t, 15), kind: .renamePattern(template: "weave_{date:yyyy-MM}_{index}")),
+                    WorkflowStep(timeoutSeconds: min(t, 15), kind: .deliverOutput(copyTextToPasteboard: false, saveToDesk: true, exportDirectoryPath: nil))
+                ],
+                iconName: iconName,
+                itemErrorPolicy: .skipFailedItems,
                 recipeID: rawValue
             )
         case .exifScrubCompressZip:
@@ -688,302 +1235,5 @@ public enum FlowRecipeID: String, CaseIterable, Codable, Sendable, Identifiable 
                 recipeID: rawValue
             )
         }
-    }
-}
-
-// MARK: - Portable `.weaveflow` Recipe Export / Safe Import (`FLOW-P1-02`)
-
-public struct WeaveFlowExportDocument: Codable, Sendable, Equatable {
-    public static let currentSchemaVersion = 2
-
-    public let schemaVersion: Int
-    public let exportedAt: Date
-    public let workflow: SerialWorkflowDefinition
-    public let requiredPluginIDs: [String]
-
-    public init(workflow: SerialWorkflowDefinition, exportedAt: Date = Date()) {
-        self.schemaVersion = Self.currentSchemaVersion
-        self.exportedAt = exportedAt
-        // Never export local filesystem export paths into shareable recipes (privacy & path safety).
-        var sanitized = workflow
-        sanitized.steps = workflow.steps.map { step in
-            var copy = step
-            if case .deliverOutput(let copyText, let saveToDesk, _) = step.kind {
-                copy.kind = .deliverOutput(copyTextToPasteboard: copyText, saveToDesk: saveToDesk || !copyText, exportDirectoryPath: nil)
-            }
-            return copy
-        }
-        self.workflow = sanitized
-        var plugins: Set<String> = []
-        for step in sanitized.steps {
-            if case .pluginStep(let pluginID, _, _, _) = step.kind, !pluginID.isEmpty {
-                plugins.insert(pluginID)
-            }
-        }
-        self.requiredPluginIDs = plugins.sorted()
-    }
-
-    public func encodedJSON() throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try encoder.encode(self)
-    }
-
-    /// Decodes a `.weaveflow` payload and strips any untrusted filesystem export paths, assigning fresh IDs.
-    public static func decodeSanitized(from data: Data) throws -> (workflow: SerialWorkflowDefinition, requiredPluginIDs: [String]) {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let doc = try decoder.decode(WeaveFlowExportDocument.self, from: data)
-        var imported = doc.workflow
-        let cleanName = imported.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let safeSteps = imported.steps.map { step -> WorkflowStep in
-            var kind = step.kind
-            if case .deliverOutput(let copyText, let saveToDesk, _) = kind {
-                // Force-clear foreign export directories on import so imported flows never write outside user intent.
-                kind = .deliverOutput(copyTextToPasteboard: copyText, saveToDesk: saveToDesk || !copyText, exportDirectoryPath: nil)
-            }
-            return WorkflowStep(
-                id: UUID(),
-                isEnabled: step.isEnabled,
-                timeoutSeconds: max(5.0, min(300.0, step.timeoutSeconds)),
-                kind: kind
-            )
-        }
-        imported = SerialWorkflowDefinition(
-            id: UUID(),
-            name: cleanName.isEmpty ? "Imported Flow" : String(cleanName.prefix(80)),
-            steps: safeSteps.isEmpty ? [WorkflowStepTemplate.deliverOutput.makeDefaultStep()] : safeSteps,
-            failurePolicy: imported.failurePolicy,
-            updatedAt: Date(),
-            isPinned: false,
-            isPinnedToIslandDrop: false,
-            iconName: imported.iconName,
-            inputSourceMode: imported.inputSourceMode,
-            itemErrorPolicy: imported.itemErrorPolicy,
-            recipeID: nil
-        )
-        return (imported, doc.requiredPluginIDs)
-    }
-}
-
-public enum WorkflowValidationIssue: Equatable, Sendable, Identifiable {
-    case invalidWorkflowName
-    case noEnabledSteps
-    case invalidTimeout(stepID: UUID, stepIndex: Int)
-    case emptyOCRLanguages(stepID: UUID, stepIndex: Int)
-    case invalidImageParameters(stepID: UUID, stepIndex: Int)
-    case unsafeFilenameTemplate(stepID: UUID, stepIndex: Int)
-    case unsafeArchiveBaseName(stepID: UUID, stepIndex: Int)
-    case missingOutputDestination(stepID: UUID, stepIndex: Int)
-    case unsafeExportDirectory(stepID: UUID, stepIndex: Int)
-    case incompatibleStepChain(stepID: UUID, stepIndex: Int, required: AssetKind)
-
-    public var id: String {
-        switch self {
-        case .invalidWorkflowName: "invalidWorkflowName"
-        case .noEnabledSteps: "noEnabledSteps"
-        case .invalidTimeout(let id, _): "invalidTimeout-\(id.uuidString)"
-        case .emptyOCRLanguages(let id, _): "emptyOCRLanguages-\(id.uuidString)"
-        case .invalidImageParameters(let id, _): "invalidImageParameters-\(id.uuidString)"
-        case .unsafeFilenameTemplate(let id, _): "unsafeFilenameTemplate-\(id.uuidString)"
-        case .unsafeArchiveBaseName(let id, _): "unsafeArchiveBaseName-\(id.uuidString)"
-        case .missingOutputDestination(let id, _): "missingOutputDestination-\(id.uuidString)"
-        case .unsafeExportDirectory(let id, _): "unsafeExportDirectory-\(id.uuidString)"
-        case .incompatibleStepChain(let id, _, _): "incompatibleStepChain-\(id.uuidString)"
-        }
-    }
-
-    public var localizationKey: String {
-        switch self {
-        case .invalidWorkflowName: "flow.validation.invalidName"
-        case .noEnabledSteps: "flow.validation.noSteps"
-        case .invalidTimeout: "flow.validation.invalidTimeout"
-        case .emptyOCRLanguages: "flow.validation.emptyLanguages"
-        case .invalidImageParameters: "flow.validation.invalidImage"
-        case .unsafeFilenameTemplate: "flow.validation.unsafeTemplate"
-        case .unsafeArchiveBaseName: "flow.validation.unsafeArchiveName"
-        case .missingOutputDestination: "flow.validation.missingOutput"
-        case .unsafeExportDirectory: "flow.validation.unsafeExportDir"
-        case .incompatibleStepChain: "flow.validation.incompatibleChain"
-        }
-    }
-}
-
-public enum WorkflowValidator {
-    public static func validate(
-        _ workflow: SerialWorkflowDefinition,
-        pluginSteps: [RegisteredPluginFlowStep] = []
-    ) -> [WorkflowValidationIssue] {
-        var issues: [WorkflowValidationIssue] = []
-
-        let trimmedName = workflow.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedName.isEmpty || trimmedName.count > 80 {
-            issues.append(.invalidWorkflowName)
-        }
-
-        let enabledSteps = workflow.steps.filter(\.isEnabled)
-        if enabledSteps.isEmpty {
-            issues.append(.noEnabledSteps)
-            return issues
-        }
-
-        var currentKinds = Set(AssetKind.allCases)
-
-        for (index, step) in enabledSteps.enumerated() {
-            if !(1.0...300.0).contains(step.timeoutSeconds) || step.timeoutSeconds.isNaN {
-                issues.append(.invalidTimeout(stepID: step.id, stepIndex: index))
-            }
-
-            if let required = step.kind.requiredInputKind, !currentKinds.contains(required) {
-                issues.append(.incompatibleStepChain(stepID: step.id, stepIndex: index, required: required))
-            }
-
-            switch step.kind {
-            case .filterItems(let allowedKinds, let minKB, let maxKB, _):
-                if allowedKinds.isEmpty {
-                    issues.append(.incompatibleStepChain(stepID: step.id, stepIndex: index, required: .file))
-                } else if let minKB, let maxKB, minKB > maxKB {
-                    issues.append(.invalidImageParameters(stepID: step.id, stepIndex: index))
-                }
-            case .ocrExtract(let languages, _):
-                if languages.isEmpty {
-                    issues.append(.emptyOCRLanguages(stepID: step.id, stepIndex: index))
-                }
-            case .cleanText:
-                break
-            case .convertImage(_, let quality, let maxDim, _):
-                let qualityOK = (0.1...1.0).contains(quality) && !quality.isNaN
-                let dimOK = maxDim.map { (64...16_384).contains($0) } ?? true
-                if !qualityOK || !dimOK {
-                    issues.append(.invalidImageParameters(stepID: step.id, stepIndex: index))
-                }
-            case .captureSmartRedact, .captureGalleryFrame:
-                break
-            case .captureStitchImages(_, let spacing):
-                if !(0...200).contains(spacing) {
-                    issues.append(.invalidImageParameters(stepID: step.id, stepIndex: index))
-                }
-            case .captureExportPDF(let baseName):
-                if !isSafeSingleNameComponent(baseName) {
-                    issues.append(.unsafeArchiveBaseName(stepID: step.id, stepIndex: index))
-                }
-            case .renamePattern(let template):
-                if !isSafeSingleNameComponent(template) {
-                    issues.append(.unsafeFilenameTemplate(stepID: step.id, stepIndex: index))
-                }
-            case .bundleZip(let baseName):
-                if !isSafeSingleNameComponent(baseName) {
-                    issues.append(.unsafeArchiveBaseName(stepID: step.id, stepIndex: index))
-                }
-            case .deliverOutput(let copyText, let saveToDesk, let exportDir):
-                let trimmedDir = (exportDir ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                if !copyText && !saveToDesk && trimmedDir.isEmpty {
-                    issues.append(.missingOutputDestination(stepID: step.id, stepIndex: index))
-                } else if !trimmedDir.isEmpty && !isSafeDirectoryPathSyntax(trimmedDir) {
-                    issues.append(.unsafeExportDirectory(stepID: step.id, stepIndex: index))
-                }
-            case .pluginStep(let pluginID, let stepID, _, _):
-                if pluginID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || stepID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    issues.append(.incompatibleStepChain(stepID: step.id, stepIndex: index, required: .text))
-                } else if let desc = pluginSteps.first(where: { $0.pluginID == pluginID && $0.descriptor.id == stepID })?.descriptor {
-                    let accepted = desc.acceptedInputKinds
-                    if !accepted.isEmpty && currentKinds.isDisjoint(with: accepted) {
-                        issues.append(.incompatibleStepChain(stepID: step.id, stepIndex: index, required: accepted.first ?? .file))
-                    }
-                }
-            }
-
-            currentKinds = step.kind.outputKinds(given: currentKinds, pluginSteps: pluginSteps)
-        }
-
-        return issues
-    }
-
-    public static func isSafeSingleNameComponent(_ raw: String) -> Bool {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= 80 else { return false }
-        guard !trimmed.contains("/"),
-              !trimmed.contains("\\"),
-              !trimmed.contains(":"),
-              !trimmed.contains(".."),
-              !trimmed.contains("\0") else {
-            return false
-        }
-        return trimmed != "." && trimmed != ".."
-    }
-
-    public static func isSafeDirectoryPathSyntax(_ raw: String) -> Bool {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains("\0") else { return false }
-        let components = (trimmed as NSString).pathComponents
-        return !components.contains("..")
-    }
-}
-
-public enum WorkflowFilenameFormatter {
-    public static let availableTokens: [String] = ["{name}", "{date}", "{time}", "{index}", "{sourceApp}"]
-
-    public static func format(
-        template: String,
-        originalStem: String,
-        fileExtension: String,
-        sourceApp: String? = nil,
-        date: Date = Date(),
-        oneBasedIndex: Int
-    ) -> String {
-        let dateFormatter = DateFormatter()
-        dateFormatter.locale = Locale(identifier: "en_US_POSIX")
-        dateFormatter.dateFormat = "yyyyMMdd"
-        let dateToken = dateFormatter.string(from: date)
-
-        let timeFormatter = DateFormatter()
-        timeFormatter.locale = Locale(identifier: "en_US_POSIX")
-        timeFormatter.dateFormat = "HHmmss"
-        let timeToken = timeFormatter.string(from: date)
-
-        let indexToken = String(format: "%02d", max(1, oneBasedIndex))
-        let safeOriginal = sanitizeComponent(originalStem, fallback: "item")
-        let safeApp = sanitizeComponent(sourceApp ?? "weave", fallback: "weave")
-
-        var rendered = template
-            .replacingOccurrences(of: "{name}", with: safeOriginal)
-            .replacingOccurrences(of: "{date}", with: dateToken)
-            .replacingOccurrences(of: "{time}", with: timeToken)
-            .replacingOccurrences(of: "{index}", with: indexToken)
-            .replacingOccurrences(of: "{sourceApp}", with: safeApp)
-        rendered = sanitizeComponent(rendered, fallback: "weave_\(indexToken)")
-
-        let cleanExt = ManagedBlobStore.sanitizeExtension(fileExtension)
-        if cleanExt.isEmpty {
-            return rendered
-        }
-        return rendered
-    }
-
-    private static func sanitizeComponent(_ raw: String, fallback: String) -> String {
-        let cleaned = raw
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: "\\", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .replacingOccurrences(of: "..", with: "-")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? fallback : String(cleaned.prefix(80))
-    }
-}
-
-/// Decoupled descriptor for ubiquitous 1-click Flow execution from Desk, Clipboard, Golden Weft, and Capture (`FLOW-P1-07`, `BKD-03`).
-public struct FlowQuickRunDescriptor: Identifiable, Sendable, Equatable, Hashable {
-    public let id: UUID
-    public let name: String
-    public let iconName: String
-    public let isPinned: Bool
-
-    public init(id: UUID, name: String, iconName: String = "flow", isPinned: Bool = false) {
-        self.id = id
-        self.name = name
-        self.iconName = iconName
-        self.isPinned = isPinned
     }
 }

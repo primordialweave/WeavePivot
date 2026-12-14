@@ -127,7 +127,11 @@ extension WorkflowOrchestrator {
         guard !isExecutingRun else {
             return WorkflowRunRequestResult(status: .alreadyRunning)
         }
-        let issues = WorkflowValidator.validate(workflow, pluginSteps: availablePluginSteps)
+        let issues = WorkflowValidator.validate(
+            workflow,
+            pluginSteps: availablePluginSteps,
+            externalExtensionPolicy: externalExtensionPolicy
+        )
         if workflow.id == selectedWorkflow?.id {
             validationIssues = issues
         }
@@ -154,10 +158,9 @@ extension WorkflowOrchestrator {
 
         let runID = UUID()
         let tempManager = FlowTempArtifactManager(runID: runID)
-        let containsZipStep = enabledSteps.contains {
-            if case .bundleZip = $0.kind { return true }
-            return false
-        }
+        let containsZipStep = enabledSteps.contains { $0.kind.containsZipStepRecursively }
+        let needsClipboardExpression = enabledSteps.contains { $0.kind.referencesClipboardExpression }
+        let clipboardTextSnapshot = await resolveClipboardExpressionText(needed: needsClipboardExpression)
 
         var loadedItems: [WorkflowPipelineItem] = []
         var inputIDs: [UUID] = []
@@ -381,12 +384,28 @@ extension WorkflowOrchestrator {
             initialItems: loadedItems,
             priorStepRecords: initialStepRecords,
             priorCommittedAssets: [],
+            priorStepOutputs: [:],
+            clipboardTextSnapshot: clipboardTextSnapshot,
             inputAssetIDs: inputIDs,
             inputAssetScopes: inputScopes,
             skippedInputCount: skippedInputCount,
             retrySourceRunID: nil,
             customTaskKind: customTaskKind
         )
+    }
+
+    private func resolveClipboardExpressionText(needed: Bool) async -> String? {
+        guard needed, !isMistShieldActive() else { return nil }
+        if let direct = currentClipboardTextProvider?(), !direct.isEmpty {
+            return direct
+        }
+        guard let clipRepo = clipboardInputRepository?() else { return nil }
+        let latest = await WeaveBoundaryDiagnostics.runAsync(
+            domain: .workflow,
+            operation: "expression.queryLatestClipboardText",
+            { try await clipRepo.query(AssetQuery(scope: .clipboardHistory, kind: .text, limit: 1)) }
+        )?.first
+        return latest?.readableText
     }
 
     /// Retries a failed workflow run (`FLOW-02`).
@@ -434,6 +453,8 @@ extension WorkflowOrchestrator {
                 initialItems: clonedItems,
                 priorStepRecords: checkpoint.priorStepRecords,
                 priorCommittedAssets: checkpoint.committedAssets,
+                priorStepOutputs: checkpoint.stepOutputs,
+                clipboardTextSnapshot: isMistShieldActive() ? nil : checkpoint.clipboardTextSnapshot,
                 inputAssetIDs: checkpoint.inputAssetIDs,
                 inputAssetScopes: checkpoint.inputAssetScopes,
                 skippedInputCount: checkpoint.skippedInputCount,
@@ -467,6 +488,8 @@ extension WorkflowOrchestrator {
         initialItems: [WorkflowPipelineItem],
         priorStepRecords: [WorkflowStepRunRecord],
         priorCommittedAssets: [WeaveAsset],
+        priorStepOutputs: [Int: WorkflowStepOutputSnapshot],
+        clipboardTextSnapshot: String?,
         inputAssetIDs: [UUID],
         inputAssetScopes: [UUID: RetentionScope],
         skippedInputCount: Int,
@@ -491,7 +514,8 @@ extension WorkflowOrchestrator {
         let accumulator = RunAccumulator(
             record: runRecord,
             currentItems: initialItems,
-            committedAssets: priorCommittedAssets
+            committedAssets: priorCommittedAssets,
+            stepOutputs: priorStepOutputs
         )
         activeRun = runRecord
 
@@ -502,6 +526,13 @@ extension WorkflowOrchestrator {
         let pluginExec = pluginStepExecutor
         let pluginStepsSnapshot = availablePluginSteps
         let itemErrorPolicy = workflow.itemErrorPolicy
+        let runtimeContext = WorkflowStepRuntimeContext(
+            mistShieldActive: isMistShieldActive(),
+            safeModeActive: isSafeModeActive(),
+            onDeviceAIEnabled: onDeviceAIEnabled,
+            onDeviceAIService: onDeviceAIService,
+            externalExtensionPolicy: externalExtensionPolicy
+        )
         let taskSubmission = TaskSubmission(
             kind: customTaskKind ?? "flow.studio.\(workflow.id.uuidString)",
             pluginID: "builtin.flow",
@@ -516,19 +547,30 @@ extension WorkflowOrchestrator {
                 try Task.checkCancellation()
                 let step = enabledSteps[idx]
                 let stepStart = ProcessInfo.processInfo.systemUptime
-                let inputItems = await MainActor.run { () -> [WorkflowPipelineItem] in
+                let (inputItems, stepOutputsSnapshot) = await MainActor.run { () -> ([WorkflowPipelineItem], [Int: WorkflowStepOutputSnapshot]) in
                     accumulator.markStepRunning(at: idx)
                     self.activeRun = accumulator.record
-                    return accumulator.currentItems
+                    return (accumulator.currentItems, accumulator.stepOutputs)
                 }
                 let inCount = inputItems.count
                 let inBytes = inputItems.reduce(Int64(0)) { $0 + Int64($1.byteCount) }
+                let primaryInput = inputItems.first
+                let expressionContext = WorkflowExpressionContext(
+                    stepOutputs: stepOutputsSnapshot,
+                    sourceApp: primaryInput?.metadata["sourceApp"],
+                    clipboardText: clipboardTextSnapshot,
+                    date: startedAt,
+                    itemIndex: 1,
+                    originalStem: primaryInput?.stem ?? "item",
+                    fileExtension: primaryInput?.fileExtension ?? ""
+                )
 
                 do {
                     let currentRepo = await MainActor.run { self.repository }
                     let result = try await Self.executeStepWithTimeout(
                         step: step,
                         items: inputItems,
+                        expressionContext: expressionContext,
                         deferDeskDelivery: deferDeskDelivery,
                         itemErrorPolicy: itemErrorPolicy,
                         pluginStepsSnapshot: pluginStepsSnapshot,
@@ -538,11 +580,18 @@ extension WorkflowOrchestrator {
                         imageConverter: converter,
                         zipService: zipper,
                         captureOperatorProvider: captureOps,
-                        pluginStepExecutor: pluginExec
+                        pluginStepExecutor: pluginExec,
+                        runtimeContext: runtimeContext
                     )
                     let elapsed = max(0.001, ProcessInfo.processInfo.systemUptime - stepStart)
                     let outCount = result.items.count
                     let outBytes = result.items.reduce(Int64(0)) { $0 + Int64($1.byteCount) }
+                    let stepOutputSnapshot = Self.makeStepOutputSnapshot(
+                        stepNumber: idx + 1,
+                        stepID: step.id,
+                        items: result.items,
+                        copiedText: result.copiedText
+                    )
                     await MainActor.run {
                         accumulator.markStepSucceeded(
                             at: idx,
@@ -551,7 +600,8 @@ extension WorkflowOrchestrator {
                             outputCount: outCount,
                             inputBytes: inBytes,
                             outputBytes: outBytes,
-                            result: result
+                            result: result,
+                            outputSnapshot: stepOutputSnapshot
                         )
                         self.activeRun = accumulator.record
                     }
@@ -580,7 +630,7 @@ extension WorkflowOrchestrator {
                 }
             }
 
-            let hasAnyDeliverStep = enabledSteps.contains { $0.kind.isDeliveryStep }
+            let hasAnyDeliverStep = enabledSteps.contains { $0.kind.containsDeliveryStepRecursively }
             let (finalItems, pendingExports) = await MainActor.run {
                 (
                     hasAnyDeliverStep ? accumulator.pendingDeskItems : accumulator.currentItems,
@@ -592,6 +642,12 @@ extension WorkflowOrchestrator {
                 for delivery in pendingExports {
                     let urls = try Self.publishExportItems(delivery.items, to: delivery.directory)
                     publishedExportURLs.append(contentsOf: urls)
+                }
+                if !publishedExportURLs.isEmpty {
+                    let exportsCopy = publishedExportURLs
+                    await MainActor.run {
+                        accumulator.publishedExportURLs.append(contentsOf: exportsCopy)
+                    }
                 }
                 if !finalItems.isEmpty {
                     let currentRepo = await MainActor.run { self.repository }
@@ -647,6 +703,8 @@ extension WorkflowOrchestrator {
                         inputAssetIDs: inputAssetIDs,
                         inputAssetScopes: inputAssetScopes,
                         skippedInputCount: skippedInputCount,
+                        stepOutputs: accumulator.stepOutputs,
+                        clipboardTextSnapshot: clipboardTextSnapshot,
                         tempManager: tempManager
                     )
                 )
@@ -695,6 +753,9 @@ extension WorkflowOrchestrator {
         }
         persistState()
 
+        if !accumulator.publishedExportURLs.isEmpty {
+            onExportedFilesPublished(accumulator.publishedExportURLs)
+        }
         if !deferDeskDelivery || accumulator.terminalState == .succeeded {
             for text in accumulator.copiedTexts where !text.isEmpty {
                 onWritePasteboardText(text)
@@ -711,22 +772,59 @@ extension WorkflowOrchestrator {
         )
     }
 
+    private nonisolated static func makeStepOutputSnapshot(
+        stepNumber: Int,
+        stepID: UUID,
+        items: [WorkflowPipelineItem],
+        copiedText: String?
+    ) -> WorkflowStepOutputSnapshot {
+        var resolvedText = copiedText
+        if resolvedText == nil {
+            let texts = items.compactMap { item -> String? in
+                if let text = item.text, !text.isEmpty { return text }
+                if item.kind == .text, let raw = try? item.readData() {
+                    let decoded = String(decoding: raw, as: UTF8.self)
+                    return decoded.isEmpty ? nil : decoded
+                }
+                return nil
+            }
+            if !texts.isEmpty {
+                resolvedText = texts.joined(separator: "\n")
+            }
+        }
+        return WorkflowStepOutputSnapshot(
+            stepNumber: stepNumber,
+            stepID: stepID,
+            text: resolvedText,
+            itemCount: items.count,
+            primaryStem: items.first?.stem
+        )
+    }
+
     @MainActor
     private final class RunAccumulator {
         var record: WorkflowRunRecord
         var currentItems: [WorkflowPipelineItem]
         var committedAssets: [WeaveAsset]
+        var stepOutputs: [Int: WorkflowStepOutputSnapshot]
         var pendingDeskItems: [WorkflowPipelineItem] = []
         var pendingExports: [PendingExportDelivery] = []
+        var publishedExportURLs: [URL] = []
         var copiedTexts: [String] = []
         var failureIndex: Int?
         var failureSummary: String?
         var terminalState: TaskState = .running
 
-        init(record: WorkflowRunRecord, currentItems: [WorkflowPipelineItem], committedAssets: [WeaveAsset]) {
+        init(
+            record: WorkflowRunRecord,
+            currentItems: [WorkflowPipelineItem],
+            committedAssets: [WeaveAsset],
+            stepOutputs: [Int: WorkflowStepOutputSnapshot] = [:]
+        ) {
             self.record = record
             self.currentItems = currentItems
             self.committedAssets = committedAssets
+            self.stepOutputs = stepOutputs
         }
 
         func markStepRunning(at idx: Int) {
@@ -743,11 +841,14 @@ extension WorkflowOrchestrator {
             outputCount: Int,
             inputBytes: Int64,
             outputBytes: Int64,
-            result: WorkflowStepExecutionResult
+            result: WorkflowStepExecutionResult,
+            outputSnapshot: WorkflowStepOutputSnapshot
         ) {
             currentItems = result.items
+            stepOutputs[idx + 1] = outputSnapshot
             pendingDeskItems.append(contentsOf: result.pendingDeskItems)
             pendingExports.append(contentsOf: result.pendingExports)
+            publishedExportURLs.append(contentsOf: result.publishedExportURLs)
             if !result.committedAssets.isEmpty {
                 committedAssets.append(contentsOf: result.committedAssets)
             }
@@ -762,6 +863,7 @@ extension WorkflowOrchestrator {
                 record.stepRecords[idx].inputBytes = inputBytes
                 record.stepRecords[idx].outputBytes = outputBytes
                 record.stepRecords[idx].skippedItemCount = result.skippedItemCount
+                record.stepRecords[idx].branchSummary = result.branchSummary
                 record.stepRecords[idx].errorSummary = nil
             }
         }

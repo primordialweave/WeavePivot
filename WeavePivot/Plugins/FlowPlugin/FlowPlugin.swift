@@ -120,6 +120,11 @@ public final class FlowPlugin: @unchecked Sendable,
                                 control: .toggle(defaultValue: true)
                             ),
                             PluginSettingField(
+                                id: "flowOnDeviceAIEnabled",
+                                titleKey: "plugin.flow.settings.onDeviceAI",
+                                control: .toggle(defaultValue: true)
+                            ),
+                            PluginSettingField(
                                 id: "flowDefaultStepTimeoutSeconds",
                                 titleKey: "plugin.flow.settings.stepTimeout",
                                 control: .segmented(
@@ -162,6 +167,8 @@ public final class FlowPlugin: @unchecked Sendable,
     private var _hostActions: FlowPluginHostActions
     private var cachedMenuItems: [PluginMenuBarItemDescriptor] = []
     private var cachedShortcuts: [PluginShortcutDescriptor] = []
+    private var cachedCustomAutoRules: [CustomFlowRule] = []
+    private var cachedWorkflowSnapshots: [SerialWorkflowDefinition] = []
     private var cachedAutoRuleSuggestionsEnabled: Bool = true
     private var cachedStepTimeoutSeconds: Int = 30
     private var cachedMistEnabled: Bool = false
@@ -252,11 +259,17 @@ public final class FlowPlugin: @unchecked Sendable,
 
     public var isActivated: Bool { stateLock.withLock { _activeContext != nil } }
 
-    /// Refreshes lock-protected menu bar workflows & per-workflow dynamic shortcut descriptors (`ADR-022`, `ADR-023`).
+    /// Refreshes lock-protected menu bar workflows & per-workflow dynamic shortcut descriptors (`ADR-022`, `ADR-023`, `FLOW-P2-05`).
     public func refreshMenuBarSnapshot() async {
-        let (items, shortcuts): ([PluginMenuBarItemDescriptor], [PluginShortcutDescriptor]) = await MainActor.run {
+        let (items, shortcuts, customRules, allWorkflows): (
+            [PluginMenuBarItemDescriptor],
+            [PluginShortcutDescriptor],
+            [CustomFlowRule],
+            [SerialWorkflowDefinition]
+        ) = await MainActor.run {
             let ordered = orchestrator.orderedWorkflows
-            let menu = Array(ordered.prefix(4)).enumerated().map { idx, wf in
+            let menuWorkflows = orchestrator.menuBarQuickWorkflows
+            let menu = menuWorkflows.enumerated().map { idx, wf in
                 PluginMenuBarItemDescriptor(
                     id: "flow.run.\(wf.id.uuidString)",
                     pluginID: Self.pluginID,
@@ -274,11 +287,13 @@ public final class FlowPlugin: @unchecked Sendable,
                     defaultModifiersRawValue: nil
                 )
             }
-            return (menu, sc)
+            return (menu, sc, orchestrator.customAutoRules, orchestrator.workflows)
         }
         stateLock.withLock {
             cachedMenuItems = items
             cachedShortcuts = shortcuts
+            cachedCustomAutoRules = customRules
+            cachedWorkflowSnapshots = allWorkflows
         }
     }
 
@@ -302,6 +317,11 @@ public final class FlowPlugin: @unchecked Sendable,
             let enabled = value?.boolValue ?? true
             stateLock.withLock { cachedAutoRuleSuggestionsEnabled = enabled }
             await hostActions.onAutoRuleSuggestionsChanged(enabled)
+        case "flowOnDeviceAIEnabled":
+            let enabled = value?.boolValue ?? true
+            await MainActor.run {
+                orchestrator.onDeviceAIEnabled = enabled
+            }
         case "flowDefaultStepTimeoutSeconds":
             if let raw = value?.stringValue, let secs = Int(raw), secs >= 5 {
                 stateLock.withLock { cachedStepTimeoutSeconds = secs }
@@ -471,11 +491,32 @@ public final class FlowPlugin: @unchecked Sendable,
 
     public func evaluateContextSuggestions(for context: PluginSuggestionContext) -> [PluginContextSuggestion] {
         guard context.surface == .toolbox, !context.mistEnabled else { return [] }
-        let enabled = stateLock.withLock { cachedAutoRuleSuggestionsEnabled }
-        guard let rule = FlowRuleSuggestor.evaluate(newlyIngestedAssets: context.assets, enabled: enabled) else {
+        let (enabled, customRules, workflows) = stateLock.withLock {
+            (cachedAutoRuleSuggestionsEnabled, cachedCustomAutoRules, cachedWorkflowSnapshots)
+        }
+        guard let rule = FlowRuleSuggestor.evaluate(
+            newlyIngestedAssets: context.assets,
+            enabled: enabled,
+            customRules: customRules,
+            workflows: workflows
+        ) else {
             return []
         }
         let localize = hostActions.localize
+        if let targetWorkflowID = rule.targetWorkflowID {
+            let wfIcon = workflows.first(where: { $0.id == targetWorkflowID })?.iconName ?? "flow"
+            return [
+                PluginContextSuggestion(
+                    id: "flow.customRule.\(targetWorkflowID.uuidString)",
+                    pluginID: Self.pluginID,
+                    title: rule.customTitle ?? localize(rule.titleKey),
+                    actionTitle: localize(rule.actionTitleKey),
+                    iconName: wfIcon,
+                    confidence: 0.78,
+                    assetIDs: rule.assetIDs
+                )
+            ]
+        }
         return [
             PluginContextSuggestion(
                 id: "flow.rule.\(rule.targetPreset.rawValue)",
@@ -490,6 +531,11 @@ public final class FlowPlugin: @unchecked Sendable,
     }
 
     public func executeContextSuggestion(_ suggestion: PluginContextSuggestion) async throws {
+        if suggestion.id.hasPrefix("flow.customRule."),
+           let wfID = UUID(uuidString: String(suggestion.id.dropFirst("flow.customRule.".count))) {
+            await hostActions.openFlowStudio(wfID, Set(suggestion.assetIDs))
+            return
+        }
         let rawPreset = String(suggestion.id.dropFirst("flow.rule.".count))
         let preset = FlowPresetID(rawValue: rawPreset) ?? .captureExtractClean
         await hostActions.openFlowPreset(preset, Set(suggestion.assetIDs))
@@ -561,6 +607,9 @@ public final class FlowPlugin: @unchecked Sendable,
                 "workflowCount": "\(orchestrator.workflows.count)",
                 "runHistoryCount": "\(orchestrator.runHistory.count)",
                 "activePluginStepCount": "\(orchestrator.availablePluginSteps.count)",
+                "folderWatchRuleCount": "\(orchestrator.folderWatchRules.count)",
+                "customAutoRuleCount": "\(orchestrator.customAutoRules.count)",
+                "onDeviceAIEnabled": orchestrator.onDeviceAIEnabled ? "true" : "false",
                 "autoRuleSuggestionsEnabled": autoEnabled ? "true" : "false",
                 "defaultStepTimeoutSeconds": "\(timeout)"
             ]
@@ -575,8 +624,24 @@ public final class FlowPlugin: @unchecked Sendable,
         isCompartment: Bool,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot {
+        await renderIslandWidget(
+            widgetID: widgetID,
+            size: size,
+            mode: .live,
+            isCompartment: isCompartment,
+            fieldValues: fieldValues
+        )
+    }
+
+    public func renderIslandWidget(
+        widgetID: String,
+        size: IslandWidgetSize,
+        mode: IslandWidgetRenderMode,
+        isCompartment: Bool,
+        fieldValues: [String: PluginSettingValue]
+    ) async -> JadeDeclarativeViewSnapshot {
         // Respect Mist Shield (`ADR-009`, `P1-10`): never leak custom user workflow names when masked.
-        if stateLock.withLock({ cachedMistEnabled }) {
+        if mode == .live && stateLock.withLock({ cachedMistEnabled }) {
             return JadeDeclarativeViewSnapshot(
                 title: "island.widget.flowQuickRuns.title",
                 subtitle: nil,
@@ -585,66 +650,211 @@ public final class FlowPlugin: @unchecked Sendable,
                     .emptyState(
                         id: "flow.widget.mistMasked",
                         iconName: "mistVeil",
-                        title: "island.mist.title",
+                        title: "island.action.mist",
                         subtitle: nil
                     )
                 ],
                 revision: isCompartment ? 1000 : 1001
             )
         }
-        let workflows = await MainActor.run { orchestrator.workflows }
-        let limit: Int = if isCompartment {
-            4
+
+        let deckLayout: JadeFlowDeckLayout = if isCompartment {
+            .compartment
         } else {
             switch size {
-            case .small1x1: 1
-            case .wide2x1: 2
-            case .tall1x2: 3
-            case .canvas2x2: 4
+            case .small1x1: .compact1x1
+            case .wide2x1: .wide2x1
+            case .tall1x2: .tall1x2
+            case .canvas2x2: .canvas2x2
             }
         }
-        var nodes: [JadeDeclarativeNode] = []
-        let slice = Array(workflows.prefix(limit))
-        if slice.isEmpty {
-            nodes.append(
-                .emptyState(
-                    id: "flow.widget.empty",
-                    iconName: "flow",
-                    title: "island.widget.flowQuickRuns.empty",
-                    subtitle: nil
+
+        let livePayload: (
+            items: [JadeFlowDeckItem],
+            totalCount: Int,
+            runningName: String?,
+            lastRunSummary: JadeFlowDeckLastRun?,
+            completionCounter: Int
+        ) = await MainActor.run {
+            let sortedWorkflows = orchestrator.workflows.sorted { lhs, rhs in
+                if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+                if lhs.isPinnedToIslandDrop != rhs.isPinnedToIslandDrop { return lhs.isPinnedToIslandDrop }
+                return lhs.updatedAt > rhs.updatedAt
+            }
+            let activeRun = orchestrator.activeRun
+            let latestRunByWorkflowID: [UUID: WorkflowRunRecord] = {
+                var map: [UUID: WorkflowRunRecord] = [:]
+                for record in orchestrator.runHistory {
+                    if map[record.workflowID] == nil {
+                        map[record.workflowID] = record
+                    }
+                }
+                return map
+            }()
+
+            let items: [JadeFlowDeckItem] = sortedWorkflows.map { wf in
+                let enabledSteps = wf.steps.filter(\.isEnabled)
+                let stepIcons = enabledSteps.prefix(4).map { $0.kind.template.iconName }
+                let isThisRunning = activeRun?.workflowID == wf.id && activeRun?.state == .running
+                let latestRecord = latestRunByWorkflowID[wf.id]
+                let state: JadeFlowRunState? = if isThisRunning {
+                    .running
+                } else if let latestRecord {
+                    Self.flowRunState(from: latestRecord.state)
+                } else {
+                    nil
+                }
+                let durationLabel: String? = if isThisRunning {
+                    nil
+                } else if let latestRecord, latestRecord.durationSeconds > 0 {
+                    Self.formatRunDuration(latestRecord.durationSeconds)
+                } else {
+                    nil
+                }
+                return JadeFlowDeckItem(
+                    id: wf.id.uuidString,
+                    name: wf.name,
+                    iconName: wf.iconName,
+                    stepCount: enabledSteps.count,
+                    stepIconNames: stepIcons,
+                    isPinned: wf.isPinned,
+                    isPinnedToIslandDrop: wf.isPinnedToIslandDrop,
+                    lastRunState: state,
+                    lastRunDurationLabel: durationLabel,
+                    actionID: "run:\(wf.id.uuidString)"
                 )
+            }
+
+            let runningName = activeRun?.state == .running ? activeRun?.workflowName : nil
+            let lastRunSummary: JadeFlowDeckLastRun? = orchestrator.runHistory.first.map { latest in
+                JadeFlowDeckLastRun(
+                    workflowName: latest.workflowName,
+                    state: Self.flowRunState(from: latest.state),
+                    durationLabel: latest.durationSeconds > 0 ? Self.formatRunDuration(latest.durationSeconds) : nil
+                )
+            }
+            return (items, sortedWorkflows.count, runningName, lastRunSummary, orchestrator.lastRunCompletionCounter)
+        }
+
+        let items: [JadeFlowDeckItem]
+        let totalCount: Int
+        let runningName: String?
+        let lastRunSummary: JadeFlowDeckLastRun?
+        let isPreviewSample: Bool
+
+        if !livePayload.items.isEmpty {
+            items = livePayload.items
+            totalCount = livePayload.totalCount
+            runningName = livePayload.runningName
+            lastRunSummary = livePayload.lastRunSummary
+            isPreviewSample = mode == .preview
+        } else if mode == .preview {
+            items = Self.previewDeckItems()
+            totalCount = items.count
+            runningName = nil
+            lastRunSummary = JadeFlowDeckLastRun(
+                workflowName: "island.widget.flowQuickRuns.preview.ocr",
+                state: .succeeded,
+                durationLabel: "0.6s"
             )
+            isPreviewSample = true
         } else {
-            for wf in slice {
-                nodes.append(
-                    .actionButton(
-                        id: "flow.run.\(wf.id.uuidString)",
-                        title: wf.name,
-                        iconName: wf.iconName,
-                        actionID: "run:\(wf.id.uuidString)",
-                        emphasis: .soft
-                    )
-                )
-            }
+            items = []
+            totalCount = 0
+            runningName = nil
+            lastRunSummary = nil
+            isPreviewSample = false
         }
-        if isCompartment {
-            nodes.append(
-                .actionButton(
-                    id: "flow.openStudio",
-                    title: "plugin.flow.cmd.openStudio",
-                    iconName: "flow",
-                    actionID: "openStudio",
-                    emphasis: .primary
-                )
-            )
-        }
+
+        let model = JadeFlowDeckModel(
+            layout: deckLayout,
+            status: items.isEmpty ? .empty : .active,
+            title: "island.widget.flowQuickRuns.title",
+            items: items,
+            totalCount: totalCount,
+            runningWorkflowName: runningName,
+            lastRunSummary: lastRunSummary,
+            openStudioActionID: "openStudio",
+            isPreviewMode: isPreviewSample
+        )
+
+        let revision = UInt64(
+            totalCount * 31
+                + livePayload.completionCounter * 7
+                + (runningName != nil ? 3 : 0)
+                + (isCompartment ? 100 : 1)
+        )
         return JadeDeclarativeViewSnapshot(
             title: "island.widget.flowQuickRuns.title",
-            subtitle: "\(workflows.count)",
+            subtitle: "\(totalCount)",
             iconName: "flow",
-            nodes: nodes,
-            revision: UInt64(workflows.count + (isCompartment ? 100 : 1))
+            nodes: [.flowDeck(id: "flow.deck.\(deckLayout.rawValue)", model: model)],
+            revision: revision
         )
+    }
+
+    private static func flowRunState(from state: TaskState) -> JadeFlowRunState {
+        switch state {
+        case .queued, .running: .running
+        case .succeeded: .succeeded
+        case .failed: .failed
+        case .cancelled: .cancelled
+        }
+    }
+
+    private static func formatRunDuration(_ seconds: Double) -> String {
+        let clamped = max(0.1, seconds)
+        if clamped < 60 {
+            return String(format: "%.1fs", clamped)
+        }
+        let mins = Int(clamped) / 60
+        let rem = Int(clamped) % 60
+        return "\(mins)m\(rem)s"
+    }
+
+    private static func previewDeckItems() -> [JadeFlowDeckItem] {
+        [
+            JadeFlowDeckItem(
+                id: "preview-1",
+                name: "island.widget.flowQuickRuns.preview.ocr",
+                iconName: "ocr",
+                stepCount: 3,
+                stepIconNames: ["ocr", "textClean", "export"],
+                isPinned: true,
+                lastRunState: .succeeded,
+                lastRunDurationLabel: "0.6s",
+                actionID: "run:preview-1"
+            ),
+            JadeFlowDeckItem(
+                id: "preview-2",
+                name: "island.widget.flowQuickRuns.preview.image",
+                iconName: "convert",
+                stepCount: 2,
+                stepIconNames: ["convert", "export"],
+                isPinned: false,
+                lastRunState: .succeeded,
+                lastRunDurationLabel: "1.1s",
+                actionID: "run:preview-2"
+            ),
+            JadeFlowDeckItem(
+                id: "preview-3",
+                name: "island.widget.flowQuickRuns.preview.archive",
+                iconName: "archive",
+                stepCount: 3,
+                stepIconNames: ["batchRename", "archive", "export"],
+                isPinned: false,
+                actionID: "run:preview-3"
+            ),
+            JadeFlowDeckItem(
+                id: "preview-4",
+                name: "island.widget.flowQuickRuns.preview.cleanText",
+                iconName: "textClean",
+                stepCount: 3,
+                stepIconNames: ["textClean", "aiSpark", "export"],
+                isPinned: false,
+                actionID: "run:preview-4"
+            )
+        ]
     }
 
     public func handleIslandWidgetAction(
@@ -676,13 +886,21 @@ public final class FlowPlugin: @unchecked Sendable,
             return Task { [weak self] in
                 for await event in stream {
                     guard !Task.isCancelled, let self else { break }
-                    if case .mistShieldChanged(let enabled) = event {
+                    switch event {
+                    case .mistShieldChanged(let enabled):
                         self.stateLock.withLock { self.cachedMistEnabled = enabled }
                         if enabled {
                             await MainActor.run {
                                 self.orchestrator.clearSensitiveSessionPreviews()
                             }
                         }
+                    case .workspaceProfileChanged(let profileID):
+                        await MainActor.run {
+                            self.orchestrator.setActiveWorkspaceProfile(profileID)
+                        }
+                        await self.refreshMenuBarSnapshot()
+                    default:
+                        break
                     }
                 }
             }
