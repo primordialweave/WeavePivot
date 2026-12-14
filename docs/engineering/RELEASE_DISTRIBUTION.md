@@ -73,3 +73,52 @@ Developer ID 模式逐项签名、公证、装订并验收三个镜像，解包�
 「设置 → 关于 → 检查更新」获取官方 GitHub Releases 的稳定版。发现新版本后显示发布说明，选择「下载」开始获取对应芯片的 DMG。「后台下载」收起窗口，回到「关于」可查看进度。通用设置中的「自动检查更新」默认关闭，打开后在启动时及运行期间每 24 小时检查一次，发现新版本时在屏幕右下角提醒。
 
 更新器核对下载大小和 SHA-256。运行中的应用具有 Developer ID 签名且位于可写的 `/Applications` 或 `~/Applications` 时，下载后的应用须通过同发布者签名、公证、版本及架构检查，随后替换并重新打开。社区包和本地开发签名包在验证摘要后提供「打开安装包」，由用户在 Finder 完成替换。
+
+---
+
+## 5. Homebrew Cask 分发与自动同步（`primordialweave/homebrew-tap`）
+
+官方 Homebrew Tap 位于 [primordialweave/homebrew-tap](https://github.com/primordialweave/homebrew-tap)（`Casks/weavepivot.rb`）。
+
+### 用户安装、升级与干净卸载
+
+```bash
+# 安装
+brew tap primordialweave/tap
+brew install --cask weavepivot
+
+# 升级
+brew upgrade --cask weavepivot
+
+# 仅卸载应用本体（保留本地历史与配置）
+brew uninstall --cask weavepivot
+
+# 卸载并清理受管数据目录、缓存与偏好（绝不删除外部用户原文件）
+brew uninstall --cask --zap weavepivot
+```
+
+社区直发版采用 Ad-hoc + Hardened Runtime 签名（未接入 Apple 公证），Cask 严禁静默绕过 Gatekeeper，而是通过 `caveats` 明确告知用户可经「系统设置 → 隐私与安全性」放行或显式执行 `xattr -dr com.apple.quarantine /Applications/WeavePivot.app`；未来切换至 `--distribution`（Developer ID 公证）后，`wp.py homebrew` 会根据 `latest.json` 中的 `signingMode == "developer-id-notarized"` 自动移除该 Gatekeeper 提示。
+
+### 本地渲染与校验 Cask
+
+```bash
+python3 scripts/wp.py homebrew \
+  --manifest .build/release/latest.json \
+  --output /tmp/Casks/weavepivot.rb \
+  --validate
+```
+
+- 当 `latest.json` 同时包含 `arm64` 与 `x86_64` DMG 时，自动生成 `arch arm: "arm64", intel: "x86_64"` 分架构 Cask（仅下载本机芯片镜像）；若仅有 `universal` DMG（如 `v0.1.1`），则自动回退单包 `WeavePivot-universal.dmg`。
+- 拒绝从预发布版（`-rc.1` / `-beta.1`）生成正式版 Cask。
+- `--validate` 自动执行 `ruby -c` 并在本机安装了 `brew` 时运行 `brew style`。
+
+### CI 发版自动推送配置
+
+`.github/workflows/release.yml` 的 `update-homebrew-tap` 任务会在每次**正式非草稿 Release** 发布成功后自动根据验证过的 `latest.json` 渲染 `Casks/weavepivot.rb` 并推送至 `primordialweave/homebrew-tap` 的 `main` 分支。
+
+启用自动推送只需一次性配置仓库密钥：
+1. 在 GitHub 生成一个仅限 `primordialweave/homebrew-tap` 仓库、权限为 **Contents: Read and write** 的 Fine-grained Personal Access Token；
+2. 将该 Token 写入 `primordialweave/WeavePivot` 仓库的 **Settings → Secrets and variables → Actions → `HOMEBREW_TAP_TOKEN`**。
+
+若暂未配置 `HOMEBREW_TAP_TOKEN`，发版流水线仅发出 Warning 并跳过自动推送，不会阻断 GitHub Release 发布。
+

@@ -1,4 +1,4 @@
-# 架构决策记录索引（ADR Index · ADR-001 ～ ADR-028）
+# 架构决策记录索引（ADR Index · ADR-001 ～ ADR-032）
 
 > **单一真源说明**：按照 `AGENTS.md §2/§7` 权威层级规定，织枢全部架构与产品决策统一维护于 [docs/decisions/DECISIONS.md](../../decisions/DECISIONS.md)，本目录作为 `docs/architecture/` 导航入口提供完整速查表，避免双份文件产生状态漂移。
 
@@ -32,3 +32,7 @@
 | **ADR-026** | 逐插件手动授权联网、域名白名单代理与独立 Keychain 密钥库 | 已批准 | 默认零联网、`PluginNetworkGateway`、Keychain `{{secret:...}}`、Ed25519 离线目录 |
 | **ADR-027** | 全栈架构硬化、五模块编译期 DAG、并发/安全纵深与 Release 瘦身 | 已批准 | `Package.swift` 5 模块 DAG、DNS IP 钉扎、离池 `VACUUM` 重入门控、`JadePalette` 四象限高对比、Release 净减 `-11.24 MiB` |
 | **ADR-028** | 通用应用级五维设置体系与用户显式可选开机自启（`SMAppService.mainApp`） | 已批准 | 通用页五维职责收口、默认关闭且仅限 `ShellWindowController.swift` 的 `SMAppService.mainApp`、纯偏好包零隐私迁移 |
+| **ADR-029** | 织岛「灵枢大圣」交互体系与金箍棒/九齿钉耙动效原型 | 已演进（→ ADR-030） | 常驻灵枢大圣伴侣角色、120 Hz 空转零开销物理与九齿钉耙收宝飞线 |
+| **ADR-030** | 织岛 V4.2「玄曜黑金 · 插件灵枢 & 十态微骨骼悟空」 | 已批准 | 织岛/织台色系正式切割、`4×2` Smart Stack 智能叠放、画内十态微骨骼悟空与顶领左悟空右实况分工 |
+| **ADR-031** | 清音（`builtin.media`）可选在线封面与同步歌词补全 | 已批准 | 严格默认纯离线、复用 `ADR-026` 网关（`lrclib.net` / `api.deezer.com` / `cdn-images.dzcdn.net`）与 64 曲受管缓存 |
+| **ADR-032** | 清音直发版隔离 MediaRemote 桥接器与多层级公开 API 回退 | 已批准 | 仅限独立直发 DMG 与 `builtin.media`；独立 Objective-C `.dylib` 经 `/usr/bin/perl` 按需事件驱动读写/播控/进度跳转，空闲 0% CPU / 0 MB RAM，自动回退纯公开 API |

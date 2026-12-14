@@ -2,7 +2,7 @@
 """
 WeavePivot Unified Engineering Standards Static Guard.
 
-Enforces the 42 active engineering, architecture, security & integrity rules:
+Enforces the 47 active engineering, architecture, security & integrity rules:
   - JUI-01..15  (docs/design/JADE_UI_STANDARD.md via check-jade-ui-standard.py)
   - BKD-01..07  (docs/engineering/SWIFT_BACKEND_STANDARD.md)
   - BKD-08      (Cross-layer module boundaries: WeaveMediaUI DAG, App 8-file composition root, Plugins x StageHosts)
@@ -10,7 +10,7 @@ Enforces the 42 active engineering, architecture, security & integrity rules:
   - BKD-10      (Bare NSApp. / NSApp!. forbidden in production Swift code; require NSApp?.)
   - BKD-11      (Swift String .contains("\\r") / .contains("\\n") forbidden; use .utf8 / .unicodeScalars)
   - BKD-12      (Production classes/actors holding NSEvent monitors, DispatchSource, or stored POSIX FDs must declare primary deinit / isolated deinit)
-  - MOT-01..07  (docs/design/MOTION_STANDARD.md V2.0 — incl. Perceptual Spring single source, A2 Jade floating surfaces & auto-sleeping CADisplayLink allowlist)
+  - MOT-01..12  (docs/design/MOTION_STANDARD.md V3.0 — Perceptual Spring single source, A2 Jade floating surfaces, auto-sleeping CADisplayLink allowlist, zero .shadow(.inner), zero Animatable GlassEffectContainer, zero matchedGeometryEffect, zero .easeIn(, zero StageHosts ViewThatFits)
   - TST-01..02  (docs/engineering/TESTING_AND_L10N_STANDARD.md)
   - L10N-01..03 (docs/engineering/TESTING_AND_L10N_STANDARD.md)
   - PRJ-01      (Xcode project.pbxproj target membership sync via exact repo-relative POSIX paths)
@@ -128,7 +128,9 @@ CANONICAL_PLUGIN_SPM_PRODUCTS: tuple[str, ...] = (
     "WeaveDeskPlugin",
     "WeaveFlowPlugin",
     "WeaveMediaControlPlugin",
+    "WeaveMenuBarPlugin",
     "WeaveQuickNotePlugin",
+    "WeaveZhiweiPlugin",
 )
 
 CANONICAL_SPM_PRODUCTS: tuple[str, ...] = CANONICAL_CORE_SPM_PRODUCTS + CANONICAL_PLUGIN_SPM_PRODUCTS
@@ -147,7 +149,9 @@ CANONICAL_SPM_TARGET_PATHS: dict[str, str] = {
     "WeaveDeskPlugin": "WeavePivot/Plugins/DeskPlugin",
     "WeaveFlowPlugin": "WeavePivot/Plugins/FlowPlugin",
     "WeaveMediaControlPlugin": "WeavePivot/Plugins/MediaControlPlugin",
+    "WeaveMenuBarPlugin": "WeavePivot/Plugins/MenuBarPlugin",
     "WeaveQuickNotePlugin": "WeavePivot/Plugins/QuickNotePlugin",
+    "WeaveZhiweiPlugin": "WeavePivot/Plugins/ZhiweiPlugin",
 }
 
 _CANONICAL_SPM_PATH_PREFIXES: tuple[str, ...] = tuple(
@@ -374,7 +378,14 @@ def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violatio
     legacy_spring_rx = re.compile(r"\.spring\s*\(\s*response\s*:")
     ns_anim_ctx_rx = re.compile(r"\bNSAnimationContext\.(?:runAnimationGroup|animate)\b")
     display_link_rx = re.compile(r"\bCADisplayLink\b")
+    inner_shadow_rx = re.compile(r"\.shadow\s*\(\s*\.inner\b")
+    matched_geometry_rx = re.compile(r"\.matchedGeometryEffect\s*\(")
+    ease_in_call_rx = re.compile(r"(?:\bAnimation|(?<!\w))\.easeIn\s*\(")
+    view_that_fits_rx = re.compile(r"\bViewThatFits\s*\(")
+    glass_container_rx = re.compile(r"\bGlassEffectContainer\b")
+    animatable_type_rx = re.compile(r"\b(?:struct|class)\s+[A-Za-z_][A-Za-z0-9_]*[^;{]*:\s*[^;{]*\bAnimatable\b")
     is_jade_design_system = rel_path.startswith("WeavePivot/DesignSystem/Jade/")
+    is_stage_host = rel_path.startswith("WeavePivot/WeaveKernel/StageHosts/")
     raw_anim_rx = re.compile(
         r"(?:withAnimation|\.animation)\s*\(\s*\.(?:spring|easeIn|easeOut|easeInOut|linear|bouncy|smooth|snappy)"
     )
@@ -460,12 +471,30 @@ def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violatio
                             )
                         )
 
+    animatable_depth_stack: list[int] = []
+    animatable_pending = False
+    brace_depth = 0
+
     for idx, call_code in enumerate(call_lines, 1):
         code = code_lines[idx - 1] if idx - 1 < len(code_lines) else call_code
         snippet = raw_lines[idx - 1].strip() if idx - 1 < len(raw_lines) else code.strip()
 
         if not call_code.strip() and not code.strip():
             continue
+
+        if animatable_type_rx.search(call_code):
+            animatable_pending = True
+
+        for ch in call_code:
+            if ch == "{":
+                brace_depth += 1
+                if animatable_pending:
+                    animatable_depth_stack.append(brace_depth)
+                    animatable_pending = False
+            elif ch == "}":
+                while animatable_depth_stack and animatable_depth_stack[-1] == brace_depth:
+                    animatable_depth_stack.pop()
+                brace_depth = max(0, brace_depth - 1)
 
         if is_plugin_kit and ui_import_rx.search(call_code):
             violations.append(Violation("BKD-01", rel_path, idx, snippet, "WeavePluginKit must remain pure Foundation (zero SwiftUI/AppKit imports)."))
@@ -510,6 +539,21 @@ def check_backend_and_motion_source(rel_path: str, source: str) -> list[Violatio
 
         if rel_path not in MOT07_DISPLAYLINK_ALLOWLIST and display_link_rx.search(call_code):
             violations.append(Violation("MOT-07", rel_path, idx, snippet, "Unapproved CADisplayLink forbidden outside auto-sleeping physics allowlist (WeftPendulumPhysics.swift)."))
+
+        if inner_shadow_rx.search(call_code):
+            violations.append(Violation("MOT-08", rel_path, idx, snippet, ".shadow(.inner) triggers heavy offscreen Gaussian blur on macOS 26; use pure-GPU gradient strokes instead (MOTION_STANDARD V3.0)."))
+
+        if animatable_depth_stack and glass_container_rx.search(call_code):
+            violations.append(Violation("MOT-09", rel_path, idx, snippet, "Do not conform GlassEffectContainer host views to : Animatable (causes per-frame glass subtree rebuilds; MOTION_STANDARD V3.0)."))
+
+        if matched_geometry_rx.search(call_code):
+            violations.append(Violation("MOT-10", rel_path, idx, snippet, ".matchedGeometryEffect causes 133-172 ms CABackingStoreSynchronize hitches on macOS 26; use GPU .offset or JadeWarmTabDeck (MOTION_STANDARD V3.0)."))
+
+        if ease_in_call_rx.search(call_code):
+            violations.append(Violation("MOT-11", rel_path, idx, snippet, "SwiftUI .easeIn(...) starts sluggishly and violates MOTION_STANDARD V3.0; use JadeMotion critically-damped or Tier 3 springs."))
+
+        if is_stage_host and view_that_fits_rx.search(call_code):
+            violations.append(Violation("MOT-12", rel_path, idx, snippet, "ViewThatFits double-instantiates heavy subtrees in high-frequency StageHosts; use deterministic width arithmetic (MOTION_STANDARD V3.0)."))
 
         if is_app_or_plugin:
             for m in hardcoded_zh_text_rx.finditer(code):
@@ -996,7 +1040,11 @@ def check_l10n(root: pathlib.Path) -> list[Violation]:
     if not strings:
         return violations
 
-    key_rx = re.compile(r'\b(?:controller\.text|host\.text|localize|text)\s*\(\s*"([a-zA-Z0-9_.-]+)"\s*\)')
+    # Include descriptor literals: the view usually passes a variable to text() for these.
+    key_rx = re.compile(
+        r'\b(?:(?:localize|text|resolveText|localizedPluginText)\s*\(|(?:displayNameKey|titleKey|summaryKey)\s*:)'
+        r'\s*"([a-zA-Z0-9_.-]+)"(?=\s*[,)]|\s*$)'
+    )
     for p in sorted((root / "WeavePivot").rglob("*.swift")):
         rel = p.relative_to(root).as_posix()
         raw_lines, code_lines, _ = lex_swift_code(p.read_text(encoding="utf-8"))
@@ -1025,6 +1073,8 @@ def audit_unused_l10n_keys(root: pathlib.Path) -> tuple[int, list[str]]:
         return 0, []
     all_keys_set: set[str] = set()
     for xc_path in xc_paths:
+        if xc_path.name == "InfoPlist.xcstrings":
+            continue
         data = json.loads(xc_path.read_text(encoding="utf-8"))
         all_keys_set.update(data.get("strings", {}).keys())
     all_keys = sorted(all_keys_set)
@@ -1904,7 +1954,9 @@ def run_self_test() -> int:
         pem_header = "-----BEGIN " + "PRIVATE KEY-----"
         leaked_user_path = "/Users/" + "realperson/Desktop/a.png"
         (tmp_root / "WeavePivot/App/SampleView.swift").write_text(
-            f'let s = text("demo.missingKey")\nlet leak = "{leaked_user_path}"\n// {pem_header}\n',
+            'let s = text("demo.missingKey")\n'
+            'let widget = Widget(displayNameKey: "demo.widget", titleKey: "demo.command")\n'
+            f'let leak = "{leaked_user_path}"\n// {pem_header}\n',
             encoding="utf-8",
         )
         # SEC-01 extra paths: Package.swift, project.pbxproj, Localizable.xcstrings
@@ -2048,7 +2100,12 @@ def run_self_test() -> int:
             print(f"SELF-TEST FAILED: SEC-01 missed Package.swift/pbxproj/xcstrings: {sec_paths}", file=sys.stderr)
             return 1
 
-        fixture_hits = bkd03_hits + bkd08_hits + bkd12_hits + check_l10n(tmp_root) + prj_hits + sec_hits
+        l10n_hits = check_l10n(tmp_root)
+        for key in ("demo.missingKey", "demo.widget", "demo.command"):
+            if not any(v.rule == "L10N-02" and f"'{key}'" in v.hint for v in l10n_hits):
+                print(f"SELF-TEST FAILED: L10N-02 missed {key}", file=sys.stderr)
+                return 1
+        fixture_hits = bkd03_hits + bkd08_hits + bkd12_hits + l10n_hits + prj_hits + sec_hits
         fixture_rules = {v.rule for v in fixture_hits}
         missing_fixture = sorted({"BKD-03", "BKD-08", "BKD-12", "L10N-01", "L10N-02", "PRJ-01", "PRJ-02", "SEC-01"} - fixture_rules)
         if missing_fixture:
@@ -2217,10 +2274,38 @@ def run_self_test() -> int:
         withAnimation(.spring(duration: 0.2)) { flag.toggle() }
         let _ = Animation.spring(response: 0.34, dampingFraction: 0.82)
         var badLink: CADisplayLink?
+        let _ = Color.black.shadow(.inner(radius: 4))
+        struct BadGlassHost: View, Animatable {
+            var body: some View { GlassEffectContainer { EmptyView() } }
+        }
+        let _ = EmptyView().matchedGeometryEffect(id: "x", in: ns)
+        let _ = Animation.easeIn(duration: 0.2)
         Text("硬编码中文")
         """,
     )
     hits.extend(bad_app_hits)
+    hits.extend(
+        check_backend_and_motion_source(
+            "WeavePivot/WeaveKernel/StageHosts/BadStageHost.swift",
+            "let _ = ViewThatFits(in: .horizontal) { EmptyView() }\n",
+        )
+    )
+    good_mot_hits = check_backend_and_motion_source(
+        "WeavePivot/DesignSystem/Components/GoodGlassHost.swift",
+        """
+        struct GoodGlassHost: View {
+            var body: some View { GlassEffectContainer { EmptyView() } }
+        }
+        struct GoodShape: Shape, Animatable {
+            var animatableData: CGFloat
+            func path(in rect: CGRect) -> Path { Path(rect) }
+        }
+        let _ = CAMediaTimingFunction(name: .easeIn)
+        """,
+    )
+    if good_mot_hits:
+        print(f"SELF-TEST FAILED: false-positive MOT-08..12 hits on valid code: {good_mot_hits}", file=sys.stderr)
+        return 1
     hits.extend(
         check_backend_and_motion_source(
             "WeavePivot/DesignSystem/Jade/BadPopup.swift",
@@ -2291,6 +2376,7 @@ def run_self_test() -> int:
         "BKD-01", "BKD-02", "BKD-04", "BKD-05", "BKD-06", "BKD-07",
         "BKD-09", "BKD-10", "BKD-11",
         "MOT-01", "MOT-02", "MOT-03", "MOT-04", "MOT-05", "MOT-06", "MOT-07",
+        "MOT-08", "MOT-09", "MOT-10", "MOT-11", "MOT-12",
         "TST-01", "TST-02",
         "L10N-03",
     }
@@ -2300,7 +2386,7 @@ def run_self_test() -> int:
         return 1
     print(
         f"SELF-TEST PASSED: all 15 UI + {len(expected)} inline backend/motion/test/l10n rules + "
-        f"BKD-03/BKD-08/BKD-12/L10N-01/L10N-02/PRJ-01/PRJ-02/SEC-01 verified (42 active rules)."
+        f"BKD-03/BKD-08/BKD-12/L10N-01/L10N-02/PRJ-01/PRJ-02/SEC-01 verified (47 active rules)."
     )
     return 0
 
@@ -2330,7 +2416,7 @@ def main() -> int:
 
     print(
         f"Engineering Standards check PASSED (0 violations across {total_files} Swift files, "
-        f"project.pbxproj & Localizable.xcstrings; 42 rules active: 15 UI + 12 BKD + 7 MOT + 2 TST + 3 L10N + 2 PRJ + 1 SEC)."
+        f"project.pbxproj & Localizable.xcstrings; 47 rules active: 15 UI + 12 BKD + 12 MOT + 2 TST + 3 L10N + 2 PRJ + 1 SEC)."
     )
     return 0
 

@@ -40,10 +40,10 @@ jobs:
       skip_tests: ${{ steps.resolve.outputs.skip_tests }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
 
@@ -63,6 +63,8 @@ jobs:
           tag = os.environ["INPUT_TAG"].strip() if event == "workflow_dispatch" else os.environ["REF_NAME"].strip()
           draft = (os.environ.get("INPUT_DRAFT", "false").lower() == "true") if event == "workflow_dispatch" else False
           skip_tests = (os.environ.get("INPUT_SKIP_TESTS", "false").lower() == "true") if event == "workflow_dispatch" else False
+          if skip_tests and not draft:
+              raise SystemExit("ERROR: skip_tests=true is only permitted when draft=true (manual rehearsal only).")
 
           out = subprocess.check_output(
               [sys.executable, "scripts/wp.py", "version", "--check-tag", tag, "--json"],
@@ -91,7 +93,7 @@ jobs:
     needs: preflight
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Show Xcode & macOS Version
         run: |
@@ -108,7 +110,7 @@ jobs:
     needs: preflight
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Show Xcode & macOS Version
         run: |
@@ -134,7 +136,7 @@ jobs:
 
       - name: Upload Sanitized Verification Evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: weavepivot-release-verify-evidence
           path: .build/ci/verify-app-evidence
@@ -146,7 +148,7 @@ jobs:
     needs: preflight
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Show Xcode & macOS Version
         run: |
@@ -172,7 +174,7 @@ jobs:
             --output-dir "$PWD/.build/release"
 
       - name: Upload Release Artifacts Backup
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: weavepivot-release-${{ needs.preflight.outputs.tag }}
           path: .build/release
@@ -187,7 +189,7 @@ jobs:
       contents: write
     steps:
       - name: Download Verified Release Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: weavepivot-release-${{ needs.preflight.outputs.tag }}
           path: .build/release
@@ -273,12 +275,18 @@ jobs:
           assets = [str(rel_dir / name) for name in sorted(expected_files)]
 
           title = f"WeavePivot {tag}"
-          exists = subprocess.run(
-              ["gh", "release", "view", tag, "--repo", repo],
+          view_proc = subprocess.run(
+              ["gh", "release", "view", tag, "--repo", repo, "--json", "isDraft", "--jq", ".isDraft"],
               capture_output=True,
               text=True,
-          ).returncode == 0
+          )
+          exists = view_proc.returncode == 0
           if exists:
+              existing_is_draft = view_proc.stdout.strip().lower() == "true"
+              if not existing_is_draft:
+                  raise SystemExit(
+                      f"ERROR: Refusing to clobber already-published non-draft release {tag}."
+                  )
               subprocess.run(
                   ["gh", "release", "upload", tag, "--repo", repo, "--clobber", *assets],
                   check=True,
@@ -308,3 +316,71 @@ jobs:
               subprocess.run(create_cmd, check=True)
           print(f"Published GitHub Release {tag} (version={version}, prerelease={is_pre}, draft={is_draft}, assets={len(assets)}).")
           PY
+
+  update-homebrew-tap:
+    name: Update Homebrew Tap Cask
+    runs-on: ubuntu-latest
+    needs: [preflight, publish-release]
+    if: needs.preflight.outputs.draft == 'false' && needs.preflight.outputs.prerelease == 'false'
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout WeavePivot
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Download Verified Release Artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: weavepivot-release-${{ needs.preflight.outputs.tag }}
+          path: .build/release
+
+      - name: Render & Validate Homebrew Cask
+        run: |
+          python3 scripts/wp.py homebrew \
+            --manifest .build/release/latest.json \
+            --output .build/release/weavepivot.rb \
+            --validate
+
+      - name: Check HOMEBREW_TAP_TOKEN Configuration
+        id: tap_auth
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -n "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::HOMEBREW_TAP_TOKEN secret is not configured; skipping automatic push to primordialweave/homebrew-tap. Add a fine-grained PAT with Contents: Read & Write on primordialweave/homebrew-tap to enable auto-sync."
+          fi
+
+      - name: Checkout primordialweave/homebrew-tap
+        if: steps.tap_auth.outputs.configured == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: primordialweave/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: .build/homebrew-tap
+
+      - name: Commit & Push Updated Cask to Homebrew Tap
+        if: steps.tap_auth.outputs.configured == 'true'
+        env:
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          mkdir -p .build/homebrew-tap/Casks
+          cp .build/release/weavepivot.rb .build/homebrew-tap/Casks/weavepivot.rb
+          cd .build/homebrew-tap
+          if git diff --quiet -- Casks/weavepivot.rb && [ -z "$(git ls-files --others --exclude-standard Casks/weavepivot.rb)" ]; then
+            echo "Homebrew Cask is already up to date for ${RELEASE_VERSION}."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/weavepivot.rb
+          git commit -m "chore(cask): update weavepivot to ${RELEASE_VERSION}"
+          git push origin HEAD:main
+

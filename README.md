@@ -35,7 +35,30 @@
 
 ## 系统要求与安装
 
-运行环境要求 macOS 26.0 或更高版本。安装镜像提供通用版、Apple 芯片版 `arm64` 和 Intel 芯片版 `x86_64`。
+运行环境要求 macOS 26.0 或更高版本。支持通过 Homebrew Cask 安装，或手动下载 DMG 镜像（提供通用版、Apple 芯片版 `arm64` 和 Intel 芯片版 `x86_64`）。
+
+### 通过 Homebrew 安装（推荐）
+
+```bash
+brew tap primordialweave/tap
+brew install --cask weavepivot
+```
+
+或一条命令直接安装：
+
+```bash
+brew install --cask primordialweave/tap/weavepivot
+```
+
+升级与卸载：
+
+```bash
+brew upgrade --cask weavepivot
+brew uninstall --cask weavepivot          # 仅移除应用，保留本地历史与设置
+brew uninstall --cask --zap weavepivot    # 同时清理本地历史、缓存与偏好（绝不触碰外部原文件）
+```
+
+### 手动下载 DMG 安装
 
 1. 下载适合芯片的 DMG 及 `SHA256SUMS.txt`。不确定芯片类型时可用通用版。 [GitHub Releases](https://github.com/primordialweave/WeavePivot/releases/latest)
 2. 在终端核对安装镜像的 SHA-256 摘要，确认与 `SHA256SUMS.txt` 中的同名记录一致：
@@ -45,13 +68,16 @@ shasum -a 256 WeavePivot-universal.dmg
 ```
 
 3. 打开磁盘镜像，将 `WeavePivot.app` 拖入 `/Applications` 目录。
-4. 当前社区直发版本采用 Ad-hoc 代码签名并启用 Hardened Runtime，尚未完成 Apple Developer ID 公证。macOS Gatekeeper 可能拦截未公证构建的首次启动。核对哈希无误后，可在系统设置的「隐私与安全性」页面允许运行，或在终端移除下载隔离扩展属性：
+
+### 首次运行说明（Gatekeeper 放行）
+
+当前社区直发版本采用 Ad-hoc 代码签名并启用 Hardened Runtime，尚未完成 Apple Developer ID 公证。无论通过 Homebrew 还是 DMG 安装，macOS Gatekeeper 可能拦截未公证构建的首次启动。核对哈希无误后，可在系统设置的「隐私与安全性」页面允许运行，或在终端移除下载隔离扩展属性：
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/WeavePivot.app
 ```
 
-在「设置 → 关于 → 检查更新」中可以查看新版说明和下载安装包。「设置 → 通用 → 自动检查更新」可开启新版提醒，默认关闭。社区版下载后在 Finder 完成安装。 [发布与分发指南](docs/engineering/RELEASE_DISTRIBUTION.md)
+在「设置 → 关于 → 检查更新」中可以查看新版说明和下载安装包。「设置 → 通用 → 自动检查更新」可开启新版提醒，默认关闭。社区版下载后在 Finder 完成安装，Homebrew 用户可直接运行 `brew upgrade --cask weavepivot`。 [发布与分发指南](docs/engineering/RELEASE_DISTRIBUTION.md)
 
 ## 隐私、权限与本地数据
 

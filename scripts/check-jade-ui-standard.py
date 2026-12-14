@@ -40,10 +40,6 @@ ALLOWLIST: dict[str, set[str]] = {
         # 18 pt vertical toolbar micro-divider (too short to carve filigree knot)
         "WeavePivot/App/GalleryComponentLibrary.swift",
     },
-    "JUI-10": {
-        # Inspector focus-restoration specimen requires external @FocusState binding
-        "WeavePivot/App/GalleryFoundationNavigation.swift",
-    },
     "JUI-15": {
         # `.plugin` child detail route intentionally shares parent `.plugins` sidebar icon
         "WeavePivot/App/Settings/SettingsShellView.swift",

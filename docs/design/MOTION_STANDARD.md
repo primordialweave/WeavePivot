@@ -1,134 +1,140 @@
-# 织枢 WeavePivot — 动效与渲染性能强制标准（Motion & Rendering Standard V2.0）
+# 织枢 WeavePivot — 全局动效与交互统一规范（Motion & Interaction Standard V3.0）
 
-> **文档状态**：正式强制标准（V2.0 · Fluid Interface Continuity） · **最后更新**：2026-12-08 · **目标平台**：macOS 26.0+（120 Hz ProMotion）
-> **上位权威**：[AGENTS.md](../../AGENTS.md) · [DECISIONS.md（ADR-012 / ADR-015 / ADR-019 / ADR-021 / ADR-024）](../decisions/DECISIONS.md) · [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)
-> **代码单一真源**：[JadeTokens.swift（`JadeMotion`）](../../WeavePivot/DesignSystem/Jade/JadeTokens.swift) · [WeaveMetricTokens.swift（`WeaveMotion`）](../../WeavePivot/DesignSystem/Tokens/WeaveMetricTokens.swift) · [WeaveMotionBridge.swift（`IslandMotion`）](../../WeavePivot/DesignSystem/Tokens/WeaveMotionBridge.swift) · [JadeFloatingSurfaceCarrier.swift](../../WeavePivot/DesignSystem/Jade/JadeFloatingSurfaceCarrier.swift) · [MotionVelocityTracker.swift](../../WeavePivot/WeaveKernel/Utilities/MotionVelocityTracker.swift) · [WeftPendulumPhysics.swift](../../WeavePivot/WeaveKernel/StageHosts/WeftPendulumPhysics.swift)
-> **自动化门禁**：[scripts/check-engineering-standards.py](../../scripts/check-engineering-standards.py)（`MOT-01..07`）与 `EngineeringStandardsComplianceTests`
-
----
-
-## 1. 流体交互连续性六大原则（Fluid Interface Continuity）
-
-1. **全链路感知弹簧（Perceptual Spring Only）**：所有交互状态切换、入场、切页、选态与展开收起均基于 `Spring(duration:bounce:)` 单一真源（`JadeMotion` / `WeaveMotion` / `IslandMotion`），采用「**灵动轻弹**」品格：主动交互与入场带克制轻弹（`bounce 0.15–0.18`），悬停微弹（`0.06–0.08`），切页与退场严格临界阻尼（`bounce 0.0`），彻底废除传统时间型 `.easeIn` / `.easeOut` 与裸 `.spring(response:dampingFraction:)`。
-2. **一阶速度连续与可打断性（$C^1$ Velocity Continuity & Retargetability）**：任何连续手势（织岛纵向双指拉展/上推、横向双指切舱、金纬滚扫）在拖拽中实时跟手（Interactive Scrubbing），松手瞬间由 `MotionVelocityTracker` 过滤抬指抖动并按 Apple 减速投射公式判定意图（Gesture Projection），并将松手速度注入 `interpolatingSpring(..., initialVelocity:)`，消除过阈值突跳与松手刹停感。
-3. **Render Server 离进程合成（A2 浮窗架构）**：所有 AppKit 无边框浮窗（`JadePopover`、`JadeMenu`、`JadeToast`、`JadeTooltip`、`WeaveWeftZoomPanel`）保持**静态阴影留白 `NSPanel` 尺寸与恒定 `alphaValue = 1`**，进退场的锚点缩放、方向位移与透明度全部在 SwiftUI `JadeFloatingSurfaceContainer` 内由 Render Server 以 120 Hz 合成，并配合单调递增 `generation` 令牌与 `completionCriteria: .logicallyComplete` 安全调用 `orderOut(nil)`（严禁使用 `NSAnimationContext.runAnimationGroup` 或 `NSAnimationContext.animate` 主线程循环，经 `poc/fluid-motion-lab` 实测证明 A2 主线程开销远低于 A1 且彻底杜绝快速打断下的悬空 `orderOut` 竞态）。
-4. **按需自休眠物理与零空转红线（Zero Idle Cost）**：静止页面、静默织岛与停用插件维持 `0` 空闲定时器、`< 0.1%` `--smoke` 第 3 样本主进程 CPU。金纬（`WeaveWeft`）悬垂卡片采用按需唤醒、能量收敛即自动 `invalidate()` 的共享 120 Hz `CADisplayLink` 2D 阻尼钟摆（`WeftPendulumSolver` + `WeftPendulumPhysics`），静止后立即归零 CPU。
-5. **分层 Liquid Glass 形变与零离屏重绘（ADR-015 + Zero Hitch）**：织岛贴合物理刘海的静默态恒守 `#000000` 纯光学黑（绝不透亮）；无刘海悬浮胶囊、展开后的领口下方岛体与卫星玉珠采用原生 `GlassEffectContainer` + `glassEffectID` 连续形变。主窗切页（`ShellHubView`）对所有已访问内置 Tab 实行懒挂载暖保留（`ZStack` 仅切换 `.opacity` / `.allowsHitTesting` / `.accessibilityHidden`），消除切页子树销毁重建导致的百毫秒级 Commit Hitch。
-6. **100% 适配 `MotionRhythm` 与「减少动态效果（Reduce Motion）」**：所有 SwiftUI、AppKit 与钟摆物理均统一经由 `JadeMotion.resolve(..., reduceMotion:rhythm:)` 派发，响应全局动效节律（`spring` / `snappy` / `reduced`）与系统 `accessibilityReduceMotion`。
+> **文档状态**：正式强制标准（V3.0 · Frequency × Spatial Tiered Motion） · **最后更新**：2026-12-12 · **目标平台**：macOS 26.0+（120 Hz ProMotion）
+> **上位权威**：[AGENTS.md](../../AGENTS.md) · [DECISIONS.md（ADR-012 / ADR-015 / ADR-019 / ADR-021 / ADR-024 / ADR-029 / ADR-030）](../decisions/DECISIONS.md) · [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)
+> **代码单一真源**：[JadeTokens.swift（`JadeMotion`）](../../WeavePivot/DesignSystem/Jade/JadeTokens.swift) · [WeaveMetricTokens.swift（`WeaveMotion`）](../../WeavePivot/DesignSystem/Tokens/WeaveMetricTokens.swift) · [WeaveMotionBridge.swift（`IslandMotion`）](../../WeavePivot/DesignSystem/Tokens/WeaveMotionBridge.swift) · [JadeFloatingSurfaceCarrier.swift](../../WeavePivot/DesignSystem/Jade/JadeFloatingSurfaceCarrier.swift) · [JadeWarmTabDeck.swift](../../WeavePivot/DesignSystem/Jade/JadeWarmTabDeck.swift) · [MotionVelocityTracker.swift](../../WeavePivot/WeaveKernel/Utilities/MotionVelocityTracker.swift) · [WeftPendulumPhysics.swift](../../WeavePivot/WeaveKernel/StageHosts/WeftPendulumPhysics.swift)
+> **自动化门禁**：[scripts/check-engineering-standards.py](../../scripts/check-engineering-standards.py)（`MOT-01..12`）与 `EngineeringStandardsComplianceTests`
 
 ---
 
-## 2. 统一感知弹簧令牌矩阵（单一真源）
+## 1. 第一性原理总纲与四级「频次 × 空间」动效宪法
 
-### 2.1 `JadeMotion` 主窗与组件标准令牌（`JadeTokens.swift` · 品格：灵动轻弹）
+> **总纲：「工具区像 Linear / Raycast 一样快到无感，签名物理区像 Apple Dynamic Island / iOS 一样鲜活有生命。」**
 
-| 令牌 | 感知参数（`Spring(duration:bounce:)`） | 适用场景 | `Reduce Motion` 替代 |
+基于 Apple HIG（Motion）、WWDC18（Designing Fluid Interfaces）、WWDC23（Animate with Springs）、WWDC25（Liquid Glass）以及桌面效率软件（Linear / Raycast / Arc / macOS 原生）的工程共识，织枢废除 V2.0「全链路到处轻弹」的教条，确立**任何新增动效必须同时回答的两个前置问题**：
+1. **交互频次**：用户每天会触发多少次？（百次以上高频键鼠动作严禁加动画；几十次常规交互必须极短无过冲。）
+2. **空间因果**：它解释了「从哪来、到哪去、是什么物理状态」吗？若仅为了装饰，一律删除动画改为瞬态切换。
+
+### 四级动效宪法（Tier 0 ～ Tier 3）
+
+| 层级 | 交互频次 / 定位 | 数学模型与时长上限 | 弹性 `bounce` | 适用场景（织枢全站） |
+|---|---|---|---|---|
+| **Tier 0：瞬时零阻尼（Instant）** | 100+ 次/天，键鼠高频操作 | **`0 ms`**（`nil`）；滚动期间由 `JadeScrollActivity` 全局锁定 0 动画 | **`0.0`** | 键盘方向键切换列表/网格选中、剪贴板/织台/设置页/图标库滚动期间卡片 hover、右键上下文菜单**出现**、工具栏热 Tooltip 相邻切换、搜索框实时过滤、热键即时触发命令 |
+| **Tier 1：克制微反馈（Tactile Micro）** | 几十次/天，控件操作确认 | **`100–160 ms`**；仅驱动 GPU 属性（`opacity / transform / tint`） | **`0.0`**（仅开关拨片与常规按钮回弹允许 `≤ 0.08`） | 常规按钮按压缩放（`0.97`，**弹出层/菜单锚点按钮禁用缩放，仅微变亮度**）、`JadeToggle` / 复选框、分段控件 GPU `.offset` 滑块、非滚动期悬停微亮 |
+| **Tier 2：结构与浮层过渡（Structural Surface）** | 偶发，空间切换与浮层进出 | 入场 **`170–220 ms`** · 退场 **`120–150 ms`**（退场恒快于入场） | **`0.0`**（严格临界阻尼，绝不过冲） | 主窗口侧栏 Tab 切换（`JadeWarmTabDeck` 零重建热槽）、顶部织岛**舱室切换**（6 槽预热常驻 + 轻量 GPU 视差微移，零 `NSHostingView` resize）、按钮触发的下拉菜单/Popover（从锚点方向展开）、Toast / Banner、右键菜单**淡出** |
+| **Tier 3：签名物理层（Signature Hero Physics）** | 品牌核心仪式感 & 连续直觉手势 | **`240–380 ms`** 或按需自休眠 120 Hz 物理积分器；完整 $C^1$ 速度继承、随时可打断 | **`0.10–0.18`**（收起/回归一律归零 **`0.0`**） | **① 金纬挂条**（120 Hz 阻尼摆锤 + 自由落体取下 + 丝线展开/收起）<br>**② 类 iPhone 窗口开合 Portal**（`JadeWindowPortalCoordinator`：展开 `360 ms / 0.14`，回归 `250 ms / 0.0`）<br>**③ 顶部织岛刘海形变与悟空伴侣**（静默 ↔ 紧凑 ↔ 展开连续形变 + 悟空 120 Hz 物理眼神/姿态）<br>**④ 主题日夜切换圆环扩散**（`380 ms / 0.0`） |
+
+---
+
+## 2. 统一四级语义令牌矩阵（单一真源）
+
+### 2.1 `JadeMotion` 唯一权威令牌（`JadeTokens.swift`）
+
+全仓生产代码统一经由 `JadeMotion` 派发，以 `Spring(duration:bounce:)` 为唯一数学语言（彻底禁止 `.easeIn` 与旧式 `.spring(response:dampingFraction:)`）。
+
+| 语义令牌（V3.0） | 兼容别名 | 层级 | 感知参数（`Spring(duration:bounce:)`） | 适用场景 | `Reduce Motion` 替代 |
+|---|---|---|---|---|---|
+| `JadeMotion.instant` | — | Tier 0 | `nil`（`0 ms`） | 右键菜单出现、热 Tooltip 切换、方向键列表选中、滚动期 hover | `nil` |
+| `JadeMotion.micro` | `JadeMotion.hover` | Tier 1 | `110 ms` · `bounce: 0.0` | 非滚动期按钮/卡片/图标微亮、列表行悬停、工具栏态变 | `nil` |
+| `JadeMotion.tactile` | `JadeMotion.interactive` | Tier 1 | `150 ms` · `bounce: 0.08` | 开关拨动、复选框、按钮按压回弹、轻触确认 | `nil` |
+| `JadeMotion.selection` | — | Tier 1 | `160 ms` · `bounce: 0.0` | 分段控件 GPU `.offset` 滑块、侧栏选中态（严禁过冲） | `nil` |
+| `JadeMotion.deckSwitch` | `JadeMotion.page` | Tier 2 | `170 ms` · `bounce: 0.0` | `JadeWarmTabDeck` 主窗切页与织岛舱室热槽切换 | `nil` |
+| `JadeMotion.surfaceEnter` | `JadeMotion.enter` / `JadeMotion.sheet` | Tier 2 | `200 ms` · `bounce: 0.0` | 按钮触发 Popover、下拉菜单、Toast、Banner、浮条入场 | `.identity` |
+| `JadeMotion.surfaceExit` | `JadeMotion.exit` | Tier 2 | `135 ms` · `bounce: 0.0` | 非对称快速退场（比入场快 ~33%，右键菜单淡出、浮层收起） | `nil` |
+| `JadeMotion.spatial` | — | Tier 2–3 | `240 ms` · `bounce: 0.0` | 抽屉/卫星形态/列表结构位移（无多余过冲） | `nil` |
+| `JadeMotion.Hero.weftReveal` | `JadeMotion.weftReveal` | Tier 3 | `340 ms` · `bounce: 0.16` | 金纬悬带丝线展开下落（品牌签名物理，完整保留） | `nil` |
+| `JadeMotion.Hero.weftDismiss` | `JadeMotion.weftDismiss` | Tier 3 | `170 ms` · `bounce: 0.0` | 金纬悬带干脆收回 | `nil` |
+| `JadeMotion.Hero.portalOpen` | `JadeMotion.portalOpen` | Tier 3 | `360 ms` · `bounce: 0.14` | 类 iPhone 窗口展开 Portal（品牌签名物理，完整保留） | `nil` |
+| `JadeMotion.Hero.portalClose` | `JadeMotion.portalClose` | Tier 3 | `250 ms` · `bounce: 0.0` | 类 iPhone 窗口回归锚点 Portal（临界阻尼零抖动） | `nil` |
+| `JadeMotion.Hero.themeReveal` | `JadeMotion.themeReveal` | Tier 3 | `380 ms` · `bounce: 0.0` | 源锚点日夜主题圆环扩散 | `nil` |
+
+### 2.2 用户偏好单层收口规则（严禁双倍率叠加）
+
+- **全局动效节律 `MotionRhythm`（`.spring` / `.snappy` / `.reduced`）** 是全局唯一节奏缩放倍率源；
+- **织岛动效性格 `IslandMotionStyle`（`.fluidSpring` / `.snappy` / `.inkCalm` / `.followSystem`）** 仅决定顶部织岛 Tier 3 形变的独立物理性格，**不再与 `MotionRhythm.snappy` 的时长倍率二次相乘**（仅当全局为 `.reduced` 或系统开启 `accessibilityReduceMotion` 时全局静音降级）。由此彻底消除「改一处不知道最终跑几毫秒」的倍率叠加问题。
+
+### 2.3 `WeaveMotion` 与 `IslandMotion` 收口映射
+
+| 领域令牌 | V3.0 参数 | 层级与职责 | `Reduce Motion` 替代 |
 |---|---|---|---|
-| `JadeMotion.hover` | `140 ms` · `bounce: 0.06` | 按钮/卡片/图标悬停态与微浮起 | `nil`（瞬时切换） |
-| `JadeMotion.interactive` | `180 ms` · `bounce: 0.18` | 开关拨动、勾选、按压回弹、浮动囊泡命中反馈 | `nil`（瞬时切换） |
-| `JadeMotion.selection` | `240 ms` · `bounce: 0.16` | 侧栏 `matchedGeometryEffect` 选态滑块、分段指示滑块 | `nil`（瞬时切换） |
-| `JadeMotion.page` | `210 ms` · `bounce: 0.0` | 主窗暖保留 Tab 切页、侧栏紧凑切换（临界阻尼零过冲） | `nil`（瞬时切换） |
-| `JadeMotion.enter` | `240 ms` · `bounce: 0.16` | 悬浮工具条、横幅、Toast、悬停放大预览入场 | `.identity` |
-| `JadeMotion.sheet` | `250 ms` · `bounce: 0.15` | `JadePopover`、`JadeMenu` 及二级子菜单锚点展开 | `.identity` |
-| `JadeMotion.exit` | `160 ms` · `bounce: 0.0` | 非对称退场（比入场快 ~35%，临界阻尼干脆收束） | `nil`（立即隐藏） |
-| `JadeMotion.spatial` | `300 ms` · `bounce: 0.18` | 织岛/金纬列表增删重排、空间形态迁移 | `nil` |
-| `JadeMotion.weftReveal` | `340 ms` · `bounce: 0.16` | 金纬悬带丝线整体展开下落 | `nil` |
-| `JadeMotion.weftDismiss` | `220 ms` · `bounce: 0.0` | 金纬悬带干脆收起（`.logicallyComplete` 后 `orderOut`） | `nil` |
-
-**强制调用范式**：
-```swift
-// ✅ 常规状态与选态
-.animation(
-    JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion, rhythm: motionRhythm),
-    value: isHovered
-)
-
-// ✅ 带速度注入的 C¹ 手势结算弹簧
-let settle = JadeMotion.resolveSpring(
-    JadeMotion.spatial,
-    reduceMotion: reduceMotion,
-    initialVelocity: normalizedVelocity,
-    rhythm: motionRhythm
-)
-```
-
-### 2.2 `WeaveMotion` 与 `IslandMotion` 专项物理时长（`WeaveMetricTokens.swift` / `WeaveMotionBridge.swift`）
-
-| 专项令牌 | 基准时长与弹簧参数 | 速度注入 / `Reduce Motion` 替代 |
-|---|---|---|
-| `WeaveMotion.hoverWake` | `150 ms` · `spring(duration: 0.15, bounce: 0.08)` | `0 ms` 瞬时切换 |
-| `WeaveMotion.compactExpand` | `240 ms` · `spring(duration: 0.24, bounce: 0.18)` | 支持 $C^1$ `initialVelocity` · 降级 `100 ms` 纯不透明度 |
-| `WeaveMotion.fullExpand` | `300 ms` · `spring(duration: 0.30, bounce: 0.16)` | 支持 $C^1$ `initialVelocity` · 降级 `120 ms` 纯不透明度 |
-| `WeaveMotion.collapse` | `200 ms` · `spring(duration: 0.20, bounce: 0.0)` | 恒为临界阻尼 · 支持 $C^1$ `initialVelocity` · 降级 `80 ms` 线性淡出 |
-| `WeaveMotion.completionHold` | `600 ms` 静态驻留后接 `collapse` | 保持 `600 ms` 驻留后直接淡出 |
-| `IslandMotion.compartmentSwitch` | `260 ms` · `bounce: 0.16`（`.fluidSpring` 基准） | 接收 `IslandSwipeCompartmentRecognizer.lastReleaseVelocity` 归一化速度注入 |
-| `IslandMotion.interactiveFollow` | `90 ms` · `bounce: 0.0`（紧致跟手） | 拖拽橡皮筋与横向 Scrubbing 期间实时跟随手指 |
-| `ReturnFlightSpec` | 归岛飞线（`≤ 400 ms`，`.logicallyComplete` 收尾） | `Reduce Motion` 直接跳过飞线，改为轻量完成回执 |
+| `WeaveMotion.hoverWake` | `110 ms` · `bounce: 0.0` | Tier 1 织岛悬停唤醒 | `0 ms`（`nil`） |
+| `WeaveMotion.compactExpand` | `240 ms` · `bounce: 0.14` | Tier 3 织岛紧凑展开（支持 $C^1$ 速度注入） | `100 ms` 线性透明 |
+| `WeaveMotion.fullExpand` | `300 ms` · `bounce: 0.14` | Tier 3 织岛完整展开（支持 $C^1$ 速度注入） | `120 ms` 线性透明 |
+| `WeaveMotion.collapse` | `190 ms` · `bounce: 0.0` | Tier 3 织岛临界阻尼收合（支持 $C^1$ 速度注入） | `80 ms` 线性淡出 |
+| `WeaveMotion.completionHold` | `600 ms` 静态驻留 | 完成后短暂回执再接 `collapse` | 保持 `600 ms` 驻留后淡出 |
+| `IslandMotion.compartmentSwitch` | `190 ms` · `bounce: 0.0` | Tier 2 织岛舱室切换（严格无过冲，支持手势 $C^1$ 速度注入） | `90 ms` 线性透明 |
+| `IslandMotion.interactiveFollow` | `120 ms` · `bounce: 0.0` | 拖拽橡皮筋与横向 Scrubbing 紧致跟手 | `nil` |
 
 ---
 
-## 3. 手势连续性、浮窗承载与自休眠物理契约
+## 3. 全应用 8 大区域统一交互映射清单（按表施工，禁止自由发挥）
 
-### 3.1 `MotionVelocityTracker`（55 ms 滑窗速度估计与投射）
-- **采样窗口**：保留最近 `55 ms` 触控板事件样本，使用线性时间加权估计瞬时速度（`pt/s`）。
-- **防误判过滤**：
-  1. 若末帧与松手间隔 `> 35 ms`（用户犹豫停顿后抬指），速度直接衰减归零，避免错误甩飞；
-  2. 若末帧间隔 `≤ 20 ms` 且出现抬指瞬间微弱反向/归零抖动，忽略该噪点帧，保真真实滑出动量。
-- **投射与归一化注入**：
-  - 投射公式：`projected = distance + (velocity / 1000) * r / (1 - r)`（`r = 0.992`）；
-  - 弹簧速度归一化：`initialVelocity = clamp(velocity / max(remainingDistance, 24), -14, 14)`，确保短距离轻推不会爆发过冲。
-
-### 3.2 `JadeFloatingSurfaceCarrier`（A2 浮窗承载协议）
-- 适用于 `JadePopover`、`JadeMenu`（含子菜单）、`JadeToastPresenter`、`JadeTooltip`、`WeaveWeftZoomPanel`；
-- `NSPanel` 预留阴影与缩放安全留白（如 `10–14 pt`），保持固定 `frame` 与 `alphaValue = 1`；
-- 退场使用 `withAnimation(exitAnim, completionCriteria: .logicallyComplete)`，回调中严格校验 `self.generation == exitGen` 后再执行 `panel.orderOut(nil)`，严禁使用硬编码 `DispatchQueue.main.asyncAfter` / `Task.sleep` 盲等退场时长。
-
-### 3.3 `WeftPendulumSolver` + `WeftPendulumPhysics`（金纬自休眠 2D 阻尼钟摆）
-- 纯数学积分器 `WeftPendulumSolver` 驻留零 UI 模块 `WeaveKernelCore`（辛欧拉积分、`dt ≤ 1/30 s` 限幅与 `60/120 Hz` 子步一致收敛）；
-- `WeftPendulumPhysics` 仅持有一枚全局共享 `CADisplayLink`（`preferredFrameRateRange = 60...120 Hz`），由滚扫动量、点击复制轻推或微风脉冲按需唤醒；当所有卡片角位移 `< 0.04°` 且角速度 `< 0.40°/s` 时立即 `invalidate()` 并释放 `displayLink`，确保静息 CPU 为 `0%`；
-- 摆动变换通过每卡独立的 `@Observable` 通道 `WeftPendulumCardChannel` 与叶子容器 `WeftPendulumSwayContainer` 隔离，120 Hz 摆动期间绝不触发卡片内部正文或其它卡片的 SwiftUI `body` 重算；
-- `isolated deinit` 与 `dismiss()` 无条件休眠停机，`reduceMotion == true` 时完全旁路。
+| 区域 | 统一规范行为 | 明确禁止事项 |
+|---|---|---|
+| **1. 顶部织岛（Weave Island）** | 外壳形变走 Tier 3 连续可打断弹簧；内部舱室切换走 Tier 2（`JadeWarmTabDeck` 6 槽预热常驻 + 轻量 GPU 视差微移，`bounce: 0`）；静默态恒守 `#000000` 纯光学黑（ADR-015）；悟空伴侣独立自休眠 `CADisplayLink`。 | 禁止 `GlassEffectContainer` 挂 `: Animatable`；禁止高频面板用 `ViewThatFits` 双重实例化；禁止热槽切 `NSView.isHidden`；禁止非编辑态回传 `GeometryReader` 坐标。 |
+| **2. 金纬挂条（Golden Weft）** | **完整保留 Tier 3**：120 Hz 自休眠 2D 阻尼摆锤、拖拽/轻拂速度继承、取下自由落体刚体物理曲线（`WeftFreeFallSolver`）、丝线展开与收起。 | 静止超收敛阈值后必须立即 `invalidate()` `CADisplayLink`；卡片内禁 `.shadow(.inner)` 与滚动期 hover 动画。 |
+| **3. 跨窗口开合（Window Portal）** | **完整保留 Tier 3**：独立窗口沿源锚点执行类 iPhone 展开 Portal（`360 ms / bounce 0.14`），关闭时临界阻尼精确回归源坐标（`250 ms / bounce 0.0`）。 | 禁止阻塞窗口交互；静止常规窗口必须保持 `isOpaque = true`。 |
+| **4. 主壳层 & 侧栏导航** | 侧栏/分段选中条仅用 GPU `.offset` 滑动（Tier 1 `160 ms / bounce 0`）；主窗切页统一走 `JadeWarmTabDeck`（Tier 2 纯 `CALayer.opacity` + `zPosition` 热槽保活）。 | **全仓严禁 `matchedGeometryEffect`**（`MOT-10`）；禁止切页重建重子树。 |
+| **5. 高频列表与网格画布（织台 / 剪贴板 / 截图 / 设计系统图标页 / 设置页）** | 滚轮/触控板滚动期间由 `JadeScrollActivity.shared.applyHover(...)` 锁定 **Tier 0**（屏蔽所有卡片 hover 动画）；键盘上下键选中 **0 ms** 瞬切；静态/静止激活图标均走 `JadeRestingIconCache` 位图缓存。 | 禁止卡片叠加双层外阴影、内阴影 `.shadow(.inner)`（`MOT-08`）、滚动逐项入场动画（scroll reveal）或每行独立定时状态机。 |
+| **6. 浮层（右键菜单 / 下拉 / Popover / Tooltip / Toast）** | **右键菜单**：**0 ms 瞬现（Tier 0）**，关闭时 `135 ms` 临界阻尼淡出（Tier 2）；<br>**按钮下拉 / Popover**：从锚点方向 `200 ms / bounce 0` 展开，`135 ms` 收起；<br>**Tooltip**：冷启动延迟 `340 ms` 淡入，同组热切换 **`0 ms` 瞬现无动画**；<br>**Toast**：`200 ms` 进入、`135 ms` 退出。 | **弹出层/菜单的锚点触发按钮禁用按压缩放（`scale: 1.0`）**，仅用微变亮度响应按压以保证浮层锚点零抖动；严禁玻璃叠玻璃（ADR-015）。 |
+| **7. 工具箱与表单控件** | 统一 Tier 1（`110–160 ms`），除 `JadeToggle` 与常规按钮回弹允许 `bounce ≤ 0.08` 外全部 `bounce: 0.0`；数字变化必须带 `monospacedDigit` / `tabular-nums`。 | 禁止 `.easeIn`（启动发黏，违背速度感知）；禁止业务层硬编码裸 `.animation(.spring(duration: ...))`。 |
+| **8. 无障碍与系统降级** | `accessibilityReduceMotion == true` 或 `MotionRhythm.reduced` 时：Tier 0/1 全部 `nil`（0 ms），Tier 2/3 全部降级为 `≤ 120 ms` 纯透明度交叉淡化（零位移、零缩放、零视差、零物理摇摆）；`accessibilityReduceTransparency` 自动退回青玉实底材质。 | 禁止仅靠动效传达关键状态。 |
 
 ---
 
-## 4. 渲染引擎分工与 120 Hz 零 Hitch 禁区
+## 4. 手势连续性、浮窗承载与自休眠物理契约
 
-| 场景 | 推荐引擎 | 工程约束 |
-|---|---|---|
-| 控件、浮窗、织岛形态、主窗暖保留切页 | **SwiftUI Perceptual Spring (`JadeMotion`)** | 全链路 Render Server 合成，零布局重排，严格单调 `generation` 收尾 |
-| 静默金纬流光与任务游龙玉丝（`DormantGoldRimNSView` / `IslandJadeBorderBeamLayerView`） | **CoreAnimation GPU (`CAShapeLayer` + `CAAnimation`)** | 0 CPU 定时器、0 SwiftUI body 重算 |
-| 金纬悬垂卡片 2D 阻尼钟摆（`WeftPendulumPhysics`） | **自休眠 `CADisplayLink` + 叶子 `.rotationEffect`** | 仅白名单文件允许；能量收敛立即 `invalidate()`；`isolated deinit` 强回收 |
-| 模态不确定加载（`JadeSpinner` / `JadeSkeleton`） | **受控 `.repeatForever`** | 仅限 `DesignSystem/Jade/`；`reduceMotion` 关闭且 `.onDisappear` 停机 |
+1. **`MotionVelocityTracker`（55 ms 滑窗速度估计与投射）**：
+   - 保留最近 `55 ms` 触控板样本线性时间加权估计瞬时速度；
+   - 抬指前停顿 `> 35 ms` 速度归零；`≤ 20 ms` 抬指微弱反向噪点忽略；
+   - 投射公式 `projected = distance + (velocity / 1000) * r / (1 - r)`（`r = 0.992`），归一化速度夹紧 `[-14, 14]`。
+2. **`JadeFloatingSurfaceCarrier`（A2 Render Server 浮窗承载）**：
+   - 适用于 `JadePopover`、`JadeMenu`、`JadeToastPresenter`、`JadeTooltip`、`WeaveWeftZoomPanel`；
+   - `NSPanel` 保持静态阴影留白与恒定 `alphaValue = 1`；进退场在解耦 `JadeFloatingStageView.animContainer.layer` 上通过 WindowServer GPU `CASpringAnimation`（支持 `animatedEntry: false` 的 0 ms 瞬现路径）完成，配合单调递增 `generation` 安全 `orderOut(nil)`。
+3. **`JadeWarmTabDeck`（零重建 GPU 热槽切页）**：
+   - 适用于主窗多 Tab 与顶部织岛 6 舱室；热槽常驻 `CALayer.opacity` / `zPosition` 切换并支持空闲错峰预热（`prewarmKeys`），绝不通过 `NSView.isHidden` 切换导致图层重建。
+4. **`WeftPendulumSolver` + `WeftFreeFallSolver` + `WeftPendulumPhysics`（金纬自休眠物理）**：
+   - 纯数学积分器驻留 `WeaveKernelCore`；共享 120 Hz `CADisplayLink` 按需唤醒、收敛即 `invalidate()` 归零 CPU；每卡独立 `@Observable` 通道与叶子 `.rotationEffect` 隔离，绝不触发正文 `body` 重算。
 
-### 强制渲染禁区（血泪踩坑固化）
-1. **严禁 `Canvas(rendersAsynchronously: true)`（`MOT-01`）**：macOS 26/27 下会导致 `DisplayList.append` 堆损坏崩溃。
+---
+
+## 5. macOS 26 Render Server 强制渲染禁区（血泪踩坑固化）
+
+1. **严禁 `Canvas(rendersAsynchronously: true)`（`MOT-01`）**：macOS 26/27 下导致 `DisplayList.append` 堆损坏。
 2. **严禁空闲 `TimelineView` 与 `Timer.scheduledTimer` / `Timer.publish`（`MOT-02` / `MOT-03`）**。
 3. **严禁业务层 `.repeatForever(`（`MOT-04`）** 与 **脱离 `JadeMotion.resolve` / `reduceMotion` 守卫的裸动画（`MOT-05`）**。
-4. **严禁新增旧式 `.spring(response:dampingFraction:)`（`MOT-06`）**：全仓统一收敛至 `Spring(duration:bounce:)` 感知弹簧令牌。
-5. **严禁浮窗层使用 `NSAnimationContext.runAnimationGroup` / `NSAnimationContext.animate` 与白名单外 `CADisplayLink`（`MOT-07`）**。
-6. **零离屏渲染与零动态阴影半径**：
-   - 全宽装饰线条（如 `GoldenWeftCordView`）必须使用直接水平渐变描边，禁止叠加 `.blur(radius:)` + `.mask(LinearGradient)` 触发整行离屏缓冲；
-   - 卡片悬停升起禁止动画化 `.shadow(radius:)`（每帧重栅格化高斯模糊阴影），必须使用静态双阴影纯 `.opacity` 交叉淡入淡出。
-7. **拖拽进行中严禁触发布局重排动画**；主窗多 Tab 切换采用懒挂载暖保留 `ZStack`，禁止每切一次销毁重造整棵子视图树。
+4. **严禁旧式 `.spring(response:dampingFraction:)`（`MOT-06`）**。
+5. **严禁浮窗层 `NSAnimationContext` 动画循环与白名单外 `CADisplayLink`（`MOT-07`）**。
+6. **严禁生产 UI 使用 `.shadow(.inner)`（`MOT-08`）**：macOS 26 上内阴影触发重型离屏高斯模糊，一律使用纯 GPU 多段渐变描边模拟雕刻凹槽。
+7. **严禁在 `GlassEffectContainer` / 液态玻璃外壳结构体上声明 `: Animatable`（`MOT-09`）**：会导致每一帧重建玻璃子树与 `NSHostingView` 布局。
+8. **严禁全仓生产代码使用 `.matchedGeometryEffect(`（`MOT-10`）**：macOS 26 上会触发 `133–172 ms` `CABackingStoreSynchronize` 卡顿，选中滑块改用纯 GPU `.offset`。
+9. **严禁业务 UI 使用 `.easeIn(` 缓动（`MOT-11`）**：启动慢导致操作发黏，统一使用 `JadeMotion` 临界阻尼或 Tier 3 感知弹簧。
+10. **严禁在高频热区面板（`WeaveKernel/StageHosts/`）使用 `ViewThatFits`（`MOT-12`）**：`ViewThatFits` 会双倍实例化重型子视图，改用确定性宽度算术判断。
+11. **高频列表/网格卡片 hover 必须经 `JadeScrollActivity.shared.applyHover(...)` 门控**，且禁止对 `.shadow(radius:)` 做动画插值。
 
 ---
 
-## 5. 性能与掉帧验收红线（`TC-PERF-01`）
+## 6. 性能与掉帧验收红线（`TC-PERF-01`）
 
 1. **空转 CPU 基线**：Debug 原生 `--smoke` 第 3 样本主进程 CPU 须稳定在 **`< 0.1%`**。
 2. **必须经 `open -n`（LaunchServices）启动实测**：终端直启的性能核调度比例偏高，严禁作为发布依据。
-3. **120 Hz Hitch 基准**：使用内置 `--motion-bench` 场景探针与 `xctrace`（`Animation Hitches`，需先跑已知阻塞对照并设外层超时，警惕长录制 `ENOSPC`）对比重构前后主线程 RunLoop 阻塞峰值、P99 与超 `8.33 ms` 预算累计时长。
+3. **120 Hz Hitch 基准**：使用内置 `--motion-bench` 探针与 `xctrace`（`Animation Hitches`）验证主线程 RunLoop 阻塞峰值、P99 与超 `8.33 ms` 帧预算累计时长。
 
 ---
 
-## 6. 自动化门禁清单（`MOT-01..07`）
+## 7. 自动化门禁清单（`MOT-01..12`）
 
 运行 `python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py` 与 `EngineeringStandardsComplianceTests` 自动拦截：
 
 - `MOT-01`：全仓禁止 `Canvas(rendersAsynchronously: true)`；
 - `MOT-02`：全仓禁止 `TimelineView(` 驱动动画；
 - `MOT-03`：全仓禁止 `Timer.scheduledTimer` / `Timer.publish`；
-- `MOT-04`：业务层（`App/`、`Plugins/`、`WeaveKernel/`）禁止直接使用 `.repeatForever(`；
+- `MOT-04`：业务层（`App/`、`Plugins/`、`WeaveKernel/`）禁止 `.repeatForever(`；
 - `MOT-05`：业务层禁止脱离 `JadeMotion.resolve` 与 `reduceMotion` 守卫的裸 SwiftUI 动画；
-- `MOT-06`：全仓生产代码禁止使用旧式 `.spring(response:`，强制采用 `Spring(duration:bounce:)` 感知弹簧单一真源；
-- `MOT-07`：`DesignSystem/Jade/` 禁止 `NSAnimationContext.runAnimationGroup` / `NSAnimationContext.animate` 浮窗循环，且全仓 `CADisplayLink` 仅允许存在于自休眠物理白名单（`WeftPendulumPhysics.swift`、`IslandWukongStageOverlay.swift`）。
+- `MOT-06`：全仓生产代码禁止旧式 `.spring(response:`；
+- `MOT-07`：`DesignSystem/Jade/` 禁止 `NSAnimationContext` 浮窗循环，且全仓 `CADisplayLink` 仅允许存在于自休眠物理白名单（`WeftPendulumPhysics.swift`、`IslandWukongStageOverlay.swift`）；
+- `MOT-08`：全仓生产 UI 禁止 `.shadow(.inner` 离屏内阴影；
+- `MOT-09`：全仓生产 UI 禁止在 `GlassEffectContainer` 宿主/外壳结构体声明 `: Animatable`；
+- `MOT-10`：全仓生产代码禁止 `.matchedGeometryEffect(`；
+- `MOT-11`：全仓生产 SwiftUI 视图禁止使用 `.easeIn(` 缓动；
+- `MOT-12`：顶部织岛与金纬高刷宿主层（`WeaveKernel/StageHosts/`）禁止使用 `ViewThatFits(` 双重实例化。

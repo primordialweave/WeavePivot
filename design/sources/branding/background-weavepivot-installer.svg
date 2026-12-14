@@ -1,186 +1,254 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 448" width="660" height="448">
-  <title>WeavePivot installation background</title>
-  <desc>Engraved Wukong on a cloud above a golden staff pointing from the app to Applications.</desc>
+  <title>WeavePivot macOS Installer</title>
+  <desc>Obsidian and burnished-gold Wukong emblem above a unified Ruyi Jingu Bang guiding WeavePivot.app into Applications.</desc>
   <defs>
-    <linearGradient id="obsidian" x2="0" y2="1">
-      <stop stop-color="#101019"/>
-      <stop offset=".57" stop-color="#17151A"/>
-      <stop offset="1" stop-color="#0B0C11"/>
+    <!-- Deep obsidian-jade atmospheric backdrop matching live WeavePivot V4.5 -->
+    <linearGradient id="bg-base" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0D1014"/>
+      <stop offset=".52" stop-color="#111317"/>
+      <stop offset="1" stop-color="#0A0B0E"/>
     </linearGradient>
-    <radialGradient id="halo">
-      <stop stop-color="#BA7E3D" stop-opacity=".30"/>
-      <stop offset="1" stop-color="#74522A" stop-opacity="0"/>
+    <radialGradient id="zenith-glow" cx="50%" cy="28%" r="54%">
+      <stop offset="0" stop-color="#DFB86C" stop-opacity=".18"/>
+      <stop offset=".42" stop-color="#4B8B77" stop-opacity=".07"/>
+      <stop offset="1" stop-color="#0A0B0E" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="gold" x1="0" y1="0" x2=".82" y2="1">
-      <stop stop-color="#6F491F"/>
-      <stop offset=".32" stop-color="#DFB86C"/>
-      <stop offset=".49" stop-color="#F6DFAA"/>
-      <stop offset=".67" stop-color="#B98A45"/>
-      <stop offset="1" stop-color="#6B481F"/>
-    </linearGradient>
-    <linearGradient id="fur" x2=".32" y2="1">
-      <stop stop-color="#633B26"/>
-      <stop offset=".52" stop-color="#352227"/>
-      <stop offset="1" stop-color="#191721"/>
-    </linearGradient>
-    <linearGradient id="mask" x2=".2" y2="1">
-      <stop stop-color="#FFDEAC"/>
-      <stop offset=".57" stop-color="#DDA874"/>
-      <stop offset="1" stop-color="#AD6F4D"/>
-    </linearGradient>
-    <linearGradient id="silk" x1=".1" y1="0" x2=".9" y2="1">
-      <stop stop-color="#E0563B"/>
-      <stop offset=".55" stop-color="#A6302B"/>
-      <stop offset="1" stop-color="#561921"/>
-    </linearGradient>
-    <linearGradient id="cloud" x2="0" y2="1">
-      <stop stop-color="#FBE4AF"/>
-      <stop offset=".54" stop-color="#DDB67A"/>
-      <stop offset="1" stop-color="#9F7045"/>
-    </linearGradient>
-    <linearGradient id="staff" x2="0" y2="1">
-      <stop stop-color="#661B25"/>
-      <stop offset=".37" stop-color="#AD4536"/>
-      <stop offset=".5" stop-color="#E98755"/>
-      <stop offset=".64" stop-color="#88282B"/>
-      <stop offset="1" stop-color="#42141F"/>
-    </linearGradient>
-    <linearGradient id="metal" x2="0" y2="1">
-      <stop stop-color="#805222"/>
-      <stop offset=".32" stop-color="#DBAD65"/>
-      <stop offset=".48" stop-color="#FFF1BA"/>
-      <stop offset=".69" stop-color="#BA8341"/>
-      <stop offset="1" stop-color="#735025"/>
-    </linearGradient>
-    <linearGradient id="pathlight">
-      <stop stop-color="#BA7435" stop-opacity="0"/>
-      <stop offset=".66" stop-color="#F0B764" stop-opacity=".65"/>
-      <stop offset="1" stop-color="#FFF2B9"/>
-    </linearGradient>
-    <radialGradient id="spark">
-      <stop stop-color="#FFF2B9" stop-opacity=".52"/>
-      <stop offset=".48" stop-color="#DF9D54" stop-opacity=".19"/>
-      <stop offset="1" stop-color="#AE632B" stop-opacity="0"/>
+    <radialGradient id="stage-glow" cx="50%" cy="66%" r="48%">
+      <stop offset="0" stop-color="#DFB86C" stop-opacity=".11"/>
+      <stop offset=".6" stop-color="#8A6430" stop-opacity=".03"/>
+      <stop offset="1" stop-color="#0A0B0E" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="icon-well">
-      <stop stop-color="#7A582F" stop-opacity=".14"/>
-      <stop offset="1" stop-color="#443421" stop-opacity="0"/>
+
+    <!-- Burnished Champagne-Gold & Antique Bronze metallurgy (identical to RuyiStaffCanvasRenderer) -->
+    <linearGradient id="gold-metal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F6DFAA"/>
+      <stop offset=".42" stop-color="#DFB86C"/>
+      <stop offset=".84" stop-color="#926C2E"/>
+      <stop offset="1" stop-color="#C9A258"/>
+    </linearGradient>
+    <linearGradient id="gold-sweep" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#926C2E"/>
+      <stop offset=".24" stop-color="#DFB86C"/>
+      <stop offset=".50" stop-color="#F8E7BE"/>
+      <stop offset=".76" stop-color="#DFB86C"/>
+      <stop offset="1" stop-color="#926C2E"/>
+    </linearGradient>
+    <linearGradient id="bronze-barrel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#DFB86C" stop-opacity=".95"/>
+      <stop offset=".30" stop-color="#362816"/>
+      <stop offset=".74" stop-color="#1A1518"/>
+      <stop offset="1" stop-color="#926C2E"/>
+    </linearGradient>
+
+    <!-- Unified Ruyi Jingu Bang shaft: obsidian-iron & warm cinnabar-lacquer cylinder -->
+    <linearGradient id="ruyi-shaft" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#CC623E"/>
+      <stop offset=".34" stop-color="#7E2A21"/>
+      <stop offset=".78" stop-color="#1A1518"/>
+      <stop offset="1" stop-color="#6B4D24"/>
+    </linearGradient>
+    <linearGradient id="ruyi-ridge" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#DFB86C" stop-opacity=".58"/>
+      <stop offset=".50" stop-color="#F6DFAA" stop-opacity=".96"/>
+      <stop offset="1" stop-color="#DFB86C" stop-opacity=".58"/>
+    </linearGradient>
+
+    <!-- Wukong 3D Black-Gold Nephrite head & visor gradients -->
+    <radialGradient id="nephrite-head" cx="50%" cy="32%" r="62%">
+      <stop offset="0" stop-color="#302D29"/>
+      <stop offset=".55" stop-color="#171615"/>
+      <stop offset="1" stop-color="#090909"/>
     </radialGradient>
+    <linearGradient id="visor-lens" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0C0D10"/>
+      <stop offset=".55" stop-color="#050608"/>
+      <stop offset="1" stop-color="#141312"/>
+    </linearGradient>
+    <radialGradient id="golden-eye" cx="46%" cy="40%" r="58%">
+      <stop offset="0" stop-color="#FFF7D4"/>
+      <stop offset=".42" stop-color="#F6C85F"/>
+      <stop offset="1" stop-color="#C97B2B"/>
+    </radialGradient>
+    <radialGradient id="eye-aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#F6C85F" stop-opacity=".46"/>
+      <stop offset="1" stop-color="#F6C85F" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Architectural obsidian glass pedestals & dual-mode Finder label pills -->
+    <linearGradient id="pedestal-fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1C1E23" stop-opacity=".76"/>
+      <stop offset="1" stop-color="#0F1115" stop-opacity=".86"/>
+    </linearGradient>
+    <linearGradient id="pedestal-stroke" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F6DFAA" stop-opacity=".34"/>
+      <stop offset=".45" stop-color="#DFB86C" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#926C2E" stop-opacity=".22"/>
+    </linearGradient>
+    <linearGradient id="label-pill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#948F86" stop-opacity=".86"/>
+      <stop offset="1" stop-color="#7B766E" stop-opacity=".86"/>
+    </linearGradient>
+    <linearGradient id="cloud-ribbon" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#DFB86C" stop-opacity="0"/>
+      <stop offset=".24" stop-color="#DFB86C" stop-opacity=".34"/>
+      <stop offset=".50" stop-color="#F6DFAA" stop-opacity=".62"/>
+      <stop offset=".76" stop-color="#DFB86C" stop-opacity=".34"/>
+      <stop offset="1" stop-color="#DFB86C" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="chevron-trail" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#DFB86C" stop-opacity=".25"/>
+      <stop offset=".55" stop-color="#F6DFAA" stop-opacity=".88"/>
+      <stop offset="1" stop-color="#FFF5D4" stop-opacity=".98"/>
+    </linearGradient>
+    <radialGradient id="pedestal-aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#DFB86C" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#DFB86C" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000000" flood-opacity=".55"/>
+    </filter>
   </defs>
 
-  <rect width="660" height="448" fill="url(#obsidian)"/>
-  <ellipse cx="330" cy="157" rx="278" ry="166" fill="url(#halo)"/>
-  <path d="M0 268 97 204l37 21 69-46 60 43 32-16 56 39 68-40 27 17 57-61 52 41 30-16 75 58v77H0Z"
-        fill="#0F1018" opacity=".56"/>
-  <path d="m0 298 102-50 40 17 76-35 58 32 71 13 60-28 60 13 72-37 37 19 84-30v101H0Z"
-        fill="#0F1017" opacity=".48"/>
-  <rect x="13.5" y="13.5" width="633" height="421" rx="12" fill="none" stroke="#CFA76C" stroke-opacity=".23"/>
-  <path d="M35 23H23v12m602-12h12v12M35 425H23v-12m602 12h12v-12"
-        fill="none" stroke="#D5AD72" stroke-opacity=".58" stroke-width="1.2"/>
-  <path d="M318 27h24m-17 394h10m-5-4 4 4-4 4-4-4Z"
-        fill="none" stroke="#C79B60" stroke-opacity=".39"/>
+  <!-- 1. Atmospheric Obsidian Surface + Ambient Jade-Gold Halo -->
+  <rect width="660" height="448" fill="url(#bg-base)"/>
+  <ellipse cx="330" cy="118" rx="280" ry="150" fill="url(#zenith-glow)"/>
+  <ellipse cx="330" cy="296" rx="290" ry="120" fill="url(#stage-glow)"/>
 
-  <!-- Fine cloud scroll and the halo frame leave the icon area quiet. -->
-  <g fill="none" stroke="#DDB679" stroke-opacity=".22" stroke-width="1">
-    <circle cx="330" cy="150" r="103"/>
-    <circle cx="330" cy="150" r="97" stroke-dasharray="1 5"/>
-    <path d="M192 155h25c15 0 16-12 7-15-7-3-13 3-10 8h-27m-62 15h53M432 113h31c14 0 18-10 12-15-8-6-19 0-15 7h46m-23 17h51M93 224h33c13 0 16-12 8-16-8-4-14 3-11 9h34M499 212h34c16 0 18-11 10-15-8-4-14 3-11 7h39"/>
+  <!-- Ultra-fine architectural border & corner inlays -->
+  <rect x="16.5" y="16.5" width="627" height="415" rx="18" fill="none" stroke="#DFB86C" stroke-opacity=".16" stroke-width="1"/>
+  <rect x="22.5" y="22.5" width="615" height="403" rx="13" fill="none" stroke="#FFFFFF" stroke-opacity=".04" stroke-width="1"/>
+  <g fill="none" stroke="#DFB86C" stroke-opacity=".46" stroke-width="1.2" stroke-linecap="round">
+    <path d="M36 26h-8a4 4 0 0 0-4 4v8"/>
+    <path d="M624 26h8a4 4 0 0 1 4 4v8"/>
+    <path d="M36 422h-8a4 4 0 0 1-4-4v-8"/>
+    <path d="M624 422h8a4 4 0 0 0 4-4v-8"/>
   </g>
+  <!-- Subtle cardinal jade-gold filigree diamond at bottom center -->
+  <path d="M330 416l3.5 3.5-3.5 3.5-3.5-3.5Z" fill="#DFB86C" fill-opacity=".42"/>
 
-  <!-- Wukong, drawn in the obsidian, champagne and cinnabar palette. -->
-  <g stroke-linecap="round" stroke-linejoin="round">
-    <path d="M291 158c-19 8-32 27-24 39 8 13 33 4 32-11-1-8-11-11-16-6"
-          fill="none" stroke="#2B2027" stroke-width="10"/>
-    <path d="M291 158c-19 8-32 27-24 39 8 13 33 4 32-11-1-8-11-11-16-6"
-          fill="none" stroke="#C19A61" stroke-opacity=".61" stroke-width="1.3"/>
-    <path d="M345 139c31-1 51-21 75-12-19 4-30 15-39 25 14-3 23-2 33 4-27 1-44 19-66 17Z"
-          fill="url(#silk)" stroke="#9D503F" stroke-width="1.2"/>
-    <path d="M330 144c-11 4-23 18-29 34l-19 13c-5 4-2 11 5 11h31l15-17 16 13c6 6 16 7 22 1 7-7 6-15 1-21l-14-18-10-16Z"
-          fill="url(#fur)" stroke="#C28F51" stroke-width="1.25"/>
-    <path d="M329 145c10-4 20-3 25 6l8 14-16 15-32-11c0-10 6-20 15-24Z"
-          fill="url(#gold)" stroke="#836038" stroke-width="1.2"/>
-    <path d="M343 151c-6 7-13 11-22 13l8 7 22-8Z" fill="#3C292A" stroke="none"/>
-    <path d="M308 172c13 4 27 10 39 14l9-10c-8-1-24-10-42-11Z"
-          fill="url(#silk)" stroke="#B96949" stroke-width="1"/>
-    <path d="M351 148c11 6 16 13 30 15h11c5 0 8 5 5 9-2 3-6 4-11 4l-16-1-16-8"
-          fill="url(#fur)" stroke="#C38C4D" stroke-width="1.25"/>
-    <path d="m375 163 8 1 1 11-8-1Z" fill="url(#gold)" stroke="none"/>
-    <path d="M286 185c10-4 18-3 26 3l-5 9-22 3c-5-1-7-7 1-15Zm67 3c13-6 23-3 26 3 1 5-4 9-12 11l-17-3Z"
-          fill="#291F27" stroke="#D3A566" stroke-width="1.25"/>
-    <path d="M286 197l19-2m49 3 14 1" fill="none" stroke="#875738" stroke-width="1.1"/>
+  <!-- 2. Top Center Hero: Sculpted 3D Black-Gold Wukong Emblem + Minimalist Somersault Cloud Silk -->
+  <g transform="translate(330 112)">
+    <!-- Subtle concentric celestial halo rings behind Wukong -->
+    <circle cx="0" cy="0" r="64" fill="none" stroke="#DFB86C" stroke-opacity=".14" stroke-width=".9"/>
+    <circle cx="0" cy="0" r="52" fill="none" stroke="#F6DFAA" stroke-opacity=".11" stroke-width=".8" stroke-dasharray="2 5"/>
 
-    <path d="M297 97c-5-10 0-20 7-22 3-7 9-14 16-18 1 7 0 12-2 16 7-7 17-11 26-10l-4 8c15 0 25 7 30 18l-7 1c7 8 7 19 4 27-6 20-22 31-40 30-22-1-35-16-38-35-1-8 3-14 8-15Z"
-          fill="url(#fur)" stroke="#BD8A52" stroke-width="1.4"/>
-    <path d="M298 111c-10-13-21-7-19 3 1 7 7 15 17 14m66-17c10-13 21-7 19 3-1 7-7 15-17 14"
-          fill="url(#mask)" stroke="#AA704A" stroke-width="1.25"/>
-    <path d="M296 118c-8-8-10-5-7 1m73-1c8-8 10-5 7 1" fill="none" stroke="#65403C" stroke-width="1.3"/>
-    <path d="M302 106c5-6 16-7 25 0l3 3 3-3c9-7 20-6 25 0 9 11-1 32-12 36-11 5-23 5-34 0-11-4-19-25-10-36Z"
-          fill="url(#mask)" stroke="#9E6448" stroke-width="1.35"/>
-    <path d="M297 101c-2-7 2-13 10-12 5 1 6 6 12 4 7-2 9-8 11-9 2 1 4 7 11 9 7 2 8-3 12-4 8-1 13 5 11 12"
-          fill="none" stroke="#664321" stroke-width="7"/>
-    <path d="M297 100c-2-7 2-13 10-12 5 1 6 6 12 4 7-2 9-8 11-9 2 1 4 7 11 9 7 2 8-3 12-4 8-1 13 5 11 12"
-          fill="none" stroke="url(#gold)" stroke-width="4.2"/>
-    <path d="M293 94c-2-6-10-11-13-10 6 5 6 13 10 16m39-16 3-3 3 3-3 3Z"
-          fill="#DFB86C" stroke="none"/>
-    <path d="M306 111c4-1 9 0 13 2m21 0c4-2 9-3 14-2"
-          stroke="#4A2929" stroke-width="2.5" fill="none"/>
-    <path d="M305 117c5-4 11-3 16 1-4 5-11 6-16-1Zm34 1c6-4 12-5 17-1-5 7-12 6-17 1Z"
-          fill="#241C28" stroke="none"/>
-    <ellipse cx="315" cy="117.7" rx="2.8" ry="3.4" fill="#EFC266" stroke="none"/>
-    <ellipse cx="349" cy="117.7" rx="2.8" ry="3.4" fill="#EFC266" stroke="none"/>
-    <circle cx="316" cy="116.5" r="1.1" fill="#FFF1C2" stroke="none"/>
-    <circle cx="350" cy="116.5" r="1.1" fill="#FFF1C2" stroke="none"/>
-    <path d="M327 125q3 4 7 0m-10 9c5 4 12 4 17-3"
-          fill="none" stroke="#694044" stroke-width="1.8"/>
-  </g>
+    <!-- Minimalist Somersault Cloud golden silk ribbon cradling Wukong -->
+    <path d="M-128 38c38 0 58-10 82-10 18 0 28 8 46 8s28-8 46-8c24 0 44 10 82 10"
+          fill="none" stroke="url(#cloud-ribbon)" stroke-width="1.4" stroke-linecap="round"/>
+    <path d="M-92 44c26 0 42-6 64-6 14 0 20 5 28 5s14-5 28-5c22 0 38 6 64 6"
+          fill="none" stroke="url(#cloud-ribbon)" stroke-width="1" stroke-linecap="round" opacity=".72"/>
 
-  <!-- Cloud scrolls below his feet, with the long curl trailing to the left. -->
-  <g stroke-linecap="round" stroke-linejoin="round">
-    <path d="M196 227c40 2 50-3 61-10-11 0-20-6-15-14 4-8 15-10 26-6 0-12 21-18 39-10 6 4 7 6 10 7 14-14 38-11 49 1 20-10 45-3 45 9 21-2 29 12 13 20-9 5-26 7-45 7-20 23-58 26-88 11-38 5-67 1-95-15Z"
-          fill="#6B4C38" opacity=".30"/>
-    <path d="M200 222c38 3 52-5 61-11-14 1-20-6-16-13 5-8 17-10 28-5 2-11 22-17 38-9 4 2 7 6 8 9 11-13 37-14 49-2 16-8 44-4 44 8 20-3 32 10 17 18-10 5-27 5-46 6-18 19-54 26-88 12-35 6-62 1-95-13Z"
-          fill="url(#cloud)" stroke="#D5AE73" stroke-width="1.3"/>
-    <path d="M235 225c24 1 48-3 50-12 2-8-6-11-13-9m35 25c12 4 26 3 33-3 10-8 2-19-9-18-9 1-12 8-5 12m31-16c13-3 27 1 27 10 0 8-10 11-17 8m24-9c9-1 17-5 15-11"
-          fill="none" stroke="#9C633C" stroke-width="1.3" opacity=".72"/>
-    <path d="M251 217c21-2 28-7 23-11m12-9c9-7 23-6 30 0m10 5c7-7 25-9 35-5m24 0c4-1 11-1 16 1"
-          fill="none" stroke="#FFF0C8" stroke-width="1.1" opacity=".85"/>
-  </g>
+    <!-- Sculpted 3D Wukong Head (matching live Weave Island WukongGoldenVisorView DNA) -->
+    <g filter="url(#soft-shadow)">
+      <!-- Twin sculpted obsidian-gold monkey ears -->
+      <ellipse cx="-35" cy="1" rx="8.5" ry="11.5" fill="url(#nephrite-head)" stroke="url(#gold-metal)" stroke-width="1.35"/>
+      <ellipse cx="-35" cy="1.5" rx="4.2" ry="6.2" fill="#DFB86C" fill-opacity=".22"/>
+      <ellipse cx="35" cy="1" rx="8.5" ry="11.5" fill="url(#nephrite-head)" stroke="url(#gold-metal)" stroke-width="1.35"/>
+      <ellipse cx="35" cy="1.5" rx="4.2" ry="6.2" fill="#DFB86C" fill-opacity=".22"/>
 
-  <!-- Finder provides the actual app and Applications icons and their names. -->
-  <ellipse cx="148" cy="336" rx="83" ry="74" fill="url(#icon-well)"/>
-  <ellipse cx="512" cy="336" rx="83" ry="74" fill="url(#icon-well)"/>
-  <g fill="#111117" fill-opacity=".36" stroke="#CAA165" stroke-opacity=".31">
-    <rect x="86.5" y="272.5" width="123" height="108" rx="22"/>
-    <rect x="450.5" y="272.5" width="123" height="108" rx="22"/>
-  </g>
-  <!-- Finder draws its own black or white labels according to the system appearance. -->
-  <g fill="#897354" stroke="#BE9D6E" stroke-width=".6">
-    <rect x="86.5" y="384" width="123" height="25" rx="7"/>
-    <rect x="450.5" y="384" width="123" height="25" rx="7"/>
-  </g>
+      <!-- Main sculpted obsidian nephrite cranium -->
+      <ellipse cx="0" cy="2" rx="34" ry="30" fill="url(#nephrite-head)" stroke="url(#gold-metal)" stroke-width="1.5"/>
+      <!-- Soft crown specular sheen -->
+      <ellipse cx="0" cy="-12" rx="22" ry="9" fill="#F6DFAA" fill-opacity=".07"/>
 
-  <!-- Gold light converges on the right-hand ferrule to mark the drag direction. -->
-  <ellipse cx="429" cy="331" rx="68" ry="36" fill="url(#spark)"/>
-  <g fill="none" stroke="url(#pathlight)" stroke-linecap="round">
-    <path d="M246 318c85-15 130-19 171 1" stroke-opacity=".72" stroke-width="1.6"/>
-    <path d="M210 345c99 12 185 13 228-13" stroke-opacity=".75" stroke-width="1.5"/>
-    <path d="M391 310c18-1 36 6 51 20-16 15-36 22-56 23" stroke-opacity=".52" stroke-width="1"/>
-  </g>
-  <g transform="translate(0 331)">
-    <rect x="219" y="-6.5" width="222" height="13" rx="5"
-          fill="url(#staff)" stroke="#B16F46" stroke-width="1"/>
-    <path d="M241-3.8h174" stroke="#F8B376" stroke-opacity=".52" stroke-width="1" stroke-linecap="round"/>
-    <g fill="url(#metal)" stroke="#BC9252" stroke-width=".65">
-      <rect x="216.5" y="-8.1" width="29" height="16.2" rx="3.8"/>
-      <rect x="414.5" y="-8.1" width="29" height="16.2" rx="3.8"/>
-      <rect x="224.5" y="-9.3" width="4.2" height="18.6" rx="1.8"/>
-      <rect x="235.5" y="-9.3" width="3.8" height="18.6" rx="1.8"/>
-      <rect x="420.5" y="-9.3" width="3.8" height="18.6" rx="1.8"/>
-      <rect x="431.5" y="-9.3" width="4.2" height="18.6" rx="1.8"/>
+      <!-- Recessed Obsidian Visor Lens -->
+      <path d="M-24 -2c0-9 10-13 24-13s24 4 24 13c0 12-9 19-24 19s-24-7-24-19Z"
+            fill="url(#visor-lens)" stroke="#DFB86C" stroke-opacity=".42" stroke-width="1"/>
+      <!-- Visor upper gloss sweep -->
+      <path d="M-19 -6c5-5 12-7 19-7s14 2 19 7" fill="none" stroke="#FFFFFF" stroke-opacity=".14" stroke-width="1.2" stroke-linecap="round"/>
+
+      <!-- Luminous Amber-Gold Fire-Eyes (火眼金睛) -->
+      <ellipse cx="-10.5" cy="1" rx="10" ry="7.5" fill="url(#eye-aura)"/>
+      <ellipse cx="10.5" cy="1" rx="10" ry="7.5" fill="url(#eye-aura)"/>
+      <path d="M-16.5 1.5c2.2-4.8 9.8-5.2 12.2-.4-2.4 4.8-9.8 5.2-12.2.4Z" fill="url(#golden-eye)"/>
+      <path d="M16.5 1.5c-2.2-4.8-9.8-5.2-12.2-.4 2.4 4.8 9.8 5.2 12.2.4Z" fill="url(#golden-eye)"/>
+      <circle cx="-9.2" cy="-.3" r="1.6" fill="#FFFDF2"/>
+      <circle cx="11.8" cy="-.3" r="1.6" fill="#FFFDF2"/>
+
+      <!-- Subtle confident golden smile -->
+      <path d="M-4.5 10.8q4.5 3.6 9 0" fill="none" stroke="#DFB86C" stroke-opacity=".76" stroke-width="1.35" stroke-linecap="round"/>
+
+      <!-- Sculpted 3D Burnished-Gold Tightening Fillet (紧箍儿) crowning the forehead -->
+      <path d="M-28.5 -17.5q28.5-14 57 0" fill="none" stroke="#5A3E18" stroke-width="6.4" stroke-linecap="round"/>
+      <path d="M-28.5 -18.2q28.5-14 57 0" fill="none" stroke="url(#gold-sweep)" stroke-width="4.2" stroke-linecap="round"/>
+      <!-- Twin inward Ruyi scroll curls at the crown center -->
+      <path d="M-8 -25.2c-2-7.5 6.8-10 7.2-3.4" fill="none" stroke="#F6DFAA" stroke-width="2.1" stroke-linecap="round"/>
+      <path d="M8 -25.2c2-7.5-6.8-10-7.2-3.4" fill="none" stroke="#F6DFAA" stroke-width="2.1" stroke-linecap="round"/>
+      <circle cx="0" cy="-24.6" r="2.2" fill="#FFF2C6" stroke="#926C2E" stroke-width=".7"/>
     </g>
-    <path d="M251 0h40m8 0h38m7 0h56" fill="none" stroke="url(#pathlight)" stroke-width="1.7" stroke-linecap="round"/>
-    <path d="m443-5 7 5-7 5m5-7 3 2-3 2" fill="none" stroke="#FFF1C0" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Minimal engraved brand mark (clean, high-craft spacing) -->
+    <text x="0" y="72" text-anchor="middle"
+          font-family="'SF Pro Display', 'Helvetica Neue', -apple-system, sans-serif"
+          font-size="13" font-weight="600" letter-spacing="5.2"
+          fill="#E9D2A0" fill-opacity=".86">WEAVEPIVOT</text>
   </g>
-  <path d="m432 312 1.1 4 4 1.1-4 1.1-1.1 4-1.1-4-4-1.1 4-1.1Zm-15 38 1 3 3 1-3 1-1 3-1-3-3-1 3-1Z"
-        fill="#FFF0BF" opacity=".84"/>
+
+  <!-- 3. Dual Sculpted Obsidian Glass Icon Pedestals (App at 164,294 · Applications at 496,294) -->
+  <!-- Ambient radial glow beneath each icon stage -->
+  <ellipse cx="164" cy="294" rx="92" ry="82" fill="url(#pedestal-aura)"/>
+  <ellipse cx="496" cy="294" rx="92" ry="82" fill="url(#pedestal-aura)"/>
+
+  <!-- Left pedestal (WeavePivot.app) -->
+  <g>
+    <rect x="96" y="226" width="136" height="136" rx="30" fill="url(#pedestal-fill)" stroke="url(#pedestal-stroke)" stroke-width="1.1"/>
+    <rect x="102" y="232" width="124" height="124" rx="25" fill="none" stroke="#FFFFFF" stroke-opacity=".045" stroke-width=".9"/>
+    <!-- Dual-appearance Finder filename plate (crisp in both macOS Light & Dark Mode) -->
+    <rect x="100" y="368" width="128" height="24" rx="12" fill="url(#label-pill)" stroke="#DFB86C" stroke-opacity=".42" stroke-width=".75"/>
+  </g>
+
+  <!-- Right pedestal (Applications drop target) -->
+  <g>
+    <rect x="428" y="226" width="136" height="136" rx="30" fill="url(#pedestal-fill)" stroke="url(#pedestal-stroke)" stroke-width="1.1"/>
+    <rect x="434" y="232" width="124" height="124" rx="25" fill="none" stroke="#DFB86C" stroke-opacity=".14" stroke-width=".9" stroke-dasharray="4 4"/>
+    <!-- Dual-appearance Finder filename plate -->
+    <rect x="432" y="368" width="128" height="24" rx="12" fill="url(#label-pill)" stroke="#DFB86C" stroke-opacity=".42" stroke-width=".75"/>
+  </g>
+
+  <!-- 4. Unified Ruyi Jingu Bang Drag Bridge (identical design grammar to live Island & Golden Weft) -->
+  <g transform="translate(330 294)">
+    <!-- Soft grounded drop shadow -->
+    <rect x="-86" y="-4.5" width="172" height="12.5" rx="6.2" fill="#000000" fill-opacity=".48"/>
+
+    <!-- Central Obsidian-Iron & Cinnabar-Lacquer Cylindrical Shaft -->
+    <rect x="-66" y="-4.8" width="132" height="9.6" rx="4.8" fill="url(#ruyi-shaft)"/>
+    <!-- Champagne-gold dorsal specular ridge -->
+    <line x1="-60" y1="-2.2" x2="60" y2="-2.2" stroke="url(#ruyi-ridge)" stroke-width="1.6" stroke-linecap="round"/>
+
+    <!-- Delicate central twin gold filigree node rings -->
+    <rect x="-15" y="-5.6" width="2.8" height="11.2" rx="1.4" fill="url(#gold-metal)"/>
+    <rect x="12.2" y="-5.6" width="2.8" height="11.2" rx="1.4" fill="url(#gold-metal)"/>
+
+    <!-- Left Sculpted Golden Ruyi Cloud-Scroll End-Hoop -->
+    <g transform="translate(-68 0)">
+      <rect x="-20" y="-6.6" width="4.8" height="13.2" rx="2.4" fill="url(#gold-metal)"/>
+      <rect x="-16" y="-8.4" width="4.4" height="16.8" rx="1.8" fill="url(#gold-metal)"/>
+      <rect x="-12.2" y="-6.8" width="21.5" height="13.6" rx="2.2" fill="url(#bronze-barrel)" stroke="#DFB86C" stroke-opacity=".86" stroke-width=".85"/>
+      <!-- Engraved double Ruyi cloud-scroll motif -->
+      <path d="M-9.2 2.2C-7.2-4.6-3.8 4.2-1.2-2.0C1.4-4.5 4.4 4.4 6.6 1.8"
+            fill="none" stroke="#F6DFAA" stroke-width="1.35" stroke-linecap="round"/>
+      <rect x="-2.4" y="-7.8" width="3.0" height="15.6" rx="1.4" fill="url(#gold-metal)"/>
+      <rect x="8.6" y="-8.0" width="3.8" height="16.0" rx="1.6" fill="url(#gold-metal)"/>
+      <rect x="12.0" y="-5.8" width="4.2" height="11.6" rx="1.6" fill="url(#gold-metal)"/>
+    </g>
+
+    <!-- Right Sculpted Golden Ruyi Cloud-Scroll End-Hoop (mirrored) -->
+    <g transform="translate(68 0) scale(-1 1)">
+      <rect x="-20" y="-6.6" width="4.8" height="13.2" rx="2.4" fill="url(#gold-metal)"/>
+      <rect x="-16" y="-8.4" width="4.4" height="16.8" rx="1.8" fill="url(#gold-metal)"/>
+      <rect x="-12.2" y="-6.8" width="21.5" height="13.6" rx="2.2" fill="url(#bronze-barrel)" stroke="#DFB86C" stroke-opacity=".86" stroke-width=".85"/>
+      <path d="M-9.2 2.2C-7.2-4.6-3.8 4.2-1.2-2.0C1.4-4.5 4.4 4.4 6.6 1.8"
+            fill="none" stroke="#F6DFAA" stroke-width="1.35" stroke-linecap="round"/>
+      <rect x="-2.4" y="-7.8" width="3.0" height="15.6" rx="1.4" fill="url(#gold-metal)"/>
+      <rect x="8.6" y="-8.0" width="3.8" height="16.0" rx="1.6" fill="url(#gold-metal)"/>
+      <rect x="12.0" y="-5.8" width="4.2" height="11.6" rx="1.6" fill="url(#gold-metal)"/>
+    </g>
+
+    <!-- Clean Golden Directional Chevrons floating just below the staff indicating drag direction -->
+    <g transform="translate(0 28)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="-26" y1="0" x2="18" y2="0" stroke="url(#chevron-trail)" stroke-width="1.5"/>
+      <path d="M12 -5.5L18.5 0L12 5.5" stroke="#F6DFAA" stroke-width="1.65"/>
+      <path d="M20 -4.2L25 0L20 4.2" stroke="#F6DFAA" stroke-opacity=".58" stroke-width="1.35"/>
+    </g>
+  </g>
 </svg>

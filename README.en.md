@@ -35,7 +35,30 @@ The Liquid Celadon Glass interface ships 213 programmatic icons and 5 domain str
 
 ## System requirements and installation
 
-WeavePivot requires macOS 26.0 or later. Choose a Universal, Apple silicon (`arm64`), or Intel (`x86_64`) disk image.
+WeavePivot requires macOS 26.0 or later. Install via Homebrew Cask, or download a Universal, Apple silicon (`arm64`), or Intel (`x86_64`) disk image directly.
+
+### Install via Homebrew (recommended)
+
+```bash
+brew tap primordialweave/tap
+brew install --cask weavepivot
+```
+
+Or in a single command:
+
+```bash
+brew install --cask primordialweave/tap/weavepivot
+```
+
+Upgrade and uninstall:
+
+```bash
+brew upgrade --cask weavepivot
+brew uninstall --cask weavepivot          # Remove the app bundle only (keeps local history and settings)
+brew uninstall --cask --zap weavepivot    # Also remove managed preferences, caches, and database (never touches external files)
+```
+
+### Manual DMG installation
 
 1. Download the disk image for your Mac and `SHA256SUMS.txt`. Choose `WeavePivot-universal.dmg` if you are unsure which chip your Mac uses. [GitHub Releases](https://github.com/primordialweave/WeavePivot/releases/latest)
 2. Compute the SHA-256 digest in Terminal and compare it against the matching entry in `SHA256SUMS.txt`:
@@ -45,13 +68,16 @@ shasum -a 256 WeavePivot-universal.dmg
 ```
 
 3. Open the disk image and copy `WeavePivot.app` into `/Applications`.
-4. Current community releases use ad hoc code signing with Hardened Runtime, and Apple Developer ID notarization is pending. Gatekeeper may block the first launch of an unnotarized build. After verifying the checksum, approve the application in System Settings under Privacy & Security, or remove the quarantine extended attribute in Terminal:
+
+### First-launch note (Gatekeeper)
+
+Current community releases use ad hoc code signing with Hardened Runtime, and Apple Developer ID notarization is pending. Whether installed via Homebrew or a disk image, Gatekeeper may block the first launch of an unnotarized build. After verifying the checksum, approve the application in System Settings under Privacy & Security, or remove the quarantine extended attribute in Terminal:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/WeavePivot.app
 ```
 
-Open Settings → About → Check for Updates to read release notes and download an update. To receive update notices, enable automatic checks in Settings → General. Community builds complete installation in Finder. [Release distribution guide](docs/engineering/RELEASE_DISTRIBUTION.md)
+Open Settings → About → Check for Updates to read release notes and download an update. To receive update notices, enable automatic checks in Settings → General. Community DMG builds complete installation in Finder, while Homebrew users can upgrade via `brew upgrade --cask weavepivot`. [Release distribution guide](docs/engineering/RELEASE_DISTRIBUTION.md)
 
 ## Privacy, permissions, and data
 

@@ -1,6 +1,6 @@
 # 织枢 WeavePivot — 东方美学与中国特色专有名词辞典（Eastern Terminology Registry）
 
-> **文档状态**：正式维护辞典（V1.0） · **最后更新**：2026-12-01
+> **文档状态**：正式维护辞典（V1.1） · **最后更新**：2026-12-13
 > **上位权威**：[AGENTS.md](../../AGENTS.md) · [DECISIONS.md](../decisions/DECISIONS.md) · [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) · [JADE_UI_STANDARD.md](JADE_UI_STANDARD.md) · [WEAVE_WEFT_INTERACTION_SPEC.md](WEAVE_WEFT_INTERACTION_SPEC.md)
 > **双语真源**：[WeavePivot/Resources/Localizable.xcstrings](../../WeavePivot/Resources/Localizable.xcstrings)
 >
@@ -21,6 +21,7 @@
 | **织台** | Weave Desk | `designSystem.feature.weave-desk` / `DeskPlugin` | 案台席面，供素材静置、整理与跨应用取用 | 主窗口统一素材暂存工作席，独立于剪贴板滚动过期策略 |
 | **织流** | Weave Flow | `designSystem.feature.weave-flow` / `FlowPlugin` | 丝线经纬成脉，流水不腐 | 串行多步处理与自动化工作流引擎及主窗口标签 |
 | **场景织席** | Workspace Profiles | `settings.plugins.profilesSection` | 古人依礼设席、随事易席 | 一键切换插件与快捷组合的工作场景预设，含 **编码研发席（Coding）**、**视觉采集席（Visual Capture）**、**专注演示席（Focus Demo）** |
+| **月令 / 清音 / 玉笺 / 敛星 / 知微** | Yueling / Qingyin / Yujian / Lianxing / Zhiwei Live | `builtin.calendar` / `builtin.media` / `builtin.quicknote` / `builtin.menubar` / `builtin.zhiwei` | 五大织岛东方意象内置插件：月令司历、清音司乐、玉笺司记、敛星司顶栏、**知微**出自《周易》「知微知彰」司系统实时活动与专注脉搏（`ADR-034`） | 织岛 Bento 微件、独立顶翼舱室与插件市场展示名；中文简称二字，英文保持简明可读 |
 | **温润青玉 × 液态玻璃** | Liquid Celadon Glass | `DESIGN_SYSTEM.md` | 宋代龙泉窑粉青/梅子青温润釉质与 macOS 26+ 原生光学玻璃相融 | 全产品核心美学语言，严守「温润克制、拒绝荧光」 |
 | **四方宋瓷青玉云结 × 暖香槟金菱枢** | Brand V3 Emblem | `designSystem.brand.brand-jade-mark` / `JadeBrandMark` | 四方盘长云结象征四向流转，中央菱形金枢（`#DFBE7A`）定轴 | Brand V3 品牌主徽记结构描述；菜单栏为纯闭合无遮罩 `20×18 pt` C4 模板 |
 

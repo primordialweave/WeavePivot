@@ -14,7 +14,13 @@ import subprocess
 import sys
 import tempfile
 
-from . import GITHUB_REPO, REQUIRED_DEPLOYMENT_TARGET, ROOT
+from . import (
+    GITHUB_REPO,
+    HOMEBREW_CASK_TOKEN,
+    HOMEBREW_TAP_NAME,
+    REQUIRED_DEPLOYMENT_TARGET,
+    ROOT,
+)
 from .bundle_verify import (
     VerificationError,
     assert_no_swift_warnings,
@@ -119,6 +125,13 @@ def render_release_notes_appendix(
 
     lines.extend(
         [
+            "### Homebrew 安装与升级（Install or Upgrade via Homebrew）",
+            "```bash",
+            f"brew tap {HOMEBREW_TAP_NAME}",
+            f"brew install --cask {HOMEBREW_CASK_TOKEN}",
+            "```",
+            "已安装用户可通过 `brew upgrade --cask weavepivot` 升级至最新正式版。",
+            "",
             "### 校验文件完整性（Verify Checksums）",
             "```bash",
             "shasum -a 256 -c SHA256SUMS.txt",

@@ -15,12 +15,13 @@ from .bundle_verify import VerificationError
 
 VOLUME_NAME = "WeavePivot"
 WINDOW_WIDTH = 660
-# Finder measures the whole window, including any visible title, tab, path and
-# status bars. Leave room for the entire 448-point artwork with those bars on.
-WINDOW_HEIGHT = 576
-APP_POSITION = (148, 331)
-APPLICATIONS_POSITION = (512, 331)
-ICON_SIZE = 96
+# Finder measures the whole window including its 28-point titlebar when toolbar,
+# tab, path, and status bars are hidden (`Show* = False`). Match the 448-point
+# installer canvas tightly so no empty bottom strip appears.
+WINDOW_HEIGHT = 476
+APP_POSITION = (164, 294)
+APPLICATIONS_POSITION = (496, 294)
+ICON_SIZE = 104
 BACKGROUND_ASSET = ROOT / "design/assets/backgrounds/installer/background-weavepivot-installer.tiff"
 BACKGROUND_PATH = Path(".background") / "installer.tiff"
 MAC_EPOCH_OFFSET = 2_082_844_800
@@ -90,9 +91,9 @@ def _finder_store(background_alias: bytes) -> bytes:
     icon_view = {
         "viewOptionsVersion": 1,
         "backgroundType": 2,
-        "backgroundColorRed": 1.0,
-        "backgroundColorGreen": 1.0,
-        "backgroundColorBlue": 1.0,
+        "backgroundColorRed": 0.039,
+        "backgroundColorGreen": 0.043,
+        "backgroundColorBlue": 0.055,
         "backgroundImageAlias": background_alias,
         "arrangeBy": "none",
         "gridOffsetX": 0.0,
@@ -113,9 +114,9 @@ def _finder_store(background_alias: bytes) -> bytes:
         (".", b"vSrn", b"long", struct.pack(">I", 1)),
         ("WeavePivot.app", b"Iloc", b"blob", _icon_location(APP_POSITION)),
         ("Applications", b"Iloc", b"blob", _icon_location(APPLICATIONS_POSITION)),
-        ("LICENSE", b"Iloc", b"blob", _icon_location((148, 620))),
-        ("NOTICE", b"Iloc", b"blob", _icon_location((330, 620))),
-        ("THIRD_PARTY_NOTICES.md", b"Iloc", b"blob", _icon_location((512, 620))),
+        ("LICENSE", b"Iloc", b"blob", _icon_location((164, 660))),
+        ("NOTICE", b"Iloc", b"blob", _icon_location((330, 660))),
+        ("THIRD_PARTY_NOTICES.md", b"Iloc", b"blob", _icon_location((496, 660))),
     ]
     leaf = bytearray(struct.pack(">II", 0, len(records)))
     for name, code, kind, value in sorted(records, key=lambda row: (row[0].casefold(), row[1])):

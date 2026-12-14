@@ -20,7 +20,7 @@ PR 评审 + CI 全绿 ◀── 全量本地验收 (wp.py verify --full + size-a
 wp.py version --set X.Y.Z --bump-build ──▶ 推送 SemVer Tag (vX.Y.Z / vX.Y.Z-rc.1)
                                                         │
                                                         ▼
-.github/workflows/release.yml (Preflight → Build/Test/Smoke → Three DMGs and Universal ZIP → GitHub Release)
+.github/workflows/release.yml (Preflight → Build/Test/Smoke → Three DMGs and Universal ZIP → GitHub Release → Homebrew Tap)
                                                         │
                                                         ▼
 官网固定直链 (/releases/latest/download/WeavePivot-universal.dmg & latest.json)
@@ -41,6 +41,7 @@ wp.py version --set X.Y.Z --bump-build ──▶ 推送 SemVer Tag (vX.Y.Z / vX.
 | `python3 scripts/wp.py verify --full --test-plan coverage\|tsan` | 切换运行代码覆盖率或 Thread Sanitizer 并发检测计划 | 并发改动 / 里程碑覆盖率审计 |
 | `python3 scripts/wp.py build-local` | 构建本地 Release `.build/WeavePivot.app`、自动发现本地代码签名证书稳定 TCC 并同步 LaunchServices | 真机手工交互验证（加 `--arch host` 单架构加速） |
 | `python3 scripts/wp.py package --dmg --zip --stable-alias` | 打包通用、Apple 芯片和 Intel 芯片三个 DMG，以及通用 ZIP、ZIP 固定别名、校验清单和发版说明 | 本地发版演练 / Release CI（加 `--distribution` 切换 Developer ID 公证） |
+| `python3 scripts/wp.py homebrew --manifest <latest.json> --validate` | 由 `latest.json` 生成并校验 `Casks/weavepivot.rb`（自动选择分架构 `arm64`/`x86_64` 或回退 `universal` DMG） | 本地核验 Homebrew Cask / Release CI 自动同步 `primordialweave/homebrew-tap` |
 | `python3 scripts/wp.py version [--set X.Y.Z --bump-build \| --check-tag vX.Y.Z]` | 单真源查看、统一更新 4 处 `project.pbxproj` 版本/构建号并执行 `plutil -lint`、校验 Tag 一致性 | 准备发版与 CI Preflight |
 | `python3 scripts/wp.py size-audit --strict` | 审计源码/测试单文件行数、5 份 `.xcstrings` 均衡、`Assets.xcassets` 体积与 HEIC 规范、`poc/` 缓存 | 提 PR 前与阶段体量治理 |
 | `python3 scripts/wp.py icons --changed` | 校验修改过的液态青玉动态图标几何与居中（透传 `verify_jade_icons.py`） | 新增/修改 `JadeIconName` 图标时 |
@@ -144,6 +145,7 @@ python3 scripts/wp.py verify --quick
    - **Preflight（Ubuntu）**：校验 Tag 与 `MARKETING_VERSION` 100% 一致 + 40 条静态门禁 + CLI 自测（不匹配秒级失败，零浪费 macOS Runner）；
    - **Build & Release（`macos-26`）**：SwiftPM 编译、XCTest 与原生 Smoke。使用 `wp.py package --dmg --zip --stable-alias` 一次构建通用应用，再导出并校验三种 DMG 和通用 ZIP。
    - **Publish（Ubuntu）**：确认架构、产物与校验清单匹配后，将更新日志放在安装说明前，再发布 GitHub Release。
+   - **Update Homebrew Tap（Ubuntu，仅正式非草稿版）**：从本次产物 `latest.json` 生成并校验 `Casks/weavepivot.rb`，在已配置 `HOMEBREW_TAP_TOKEN` 时自动提交推送至 `primordialweave/homebrew-tap`（未配置时发出 Warning 跳过，不阻断发版）。
 
 ### 5.2 手动发版演练（Draft Release）
 在 GitHub → **Actions** → **WeavePivot Release** → **Run workflow** 中输入与当前 `MARKETING_VERSION` 匹配的 Tag，保持默认 `draft = true`，即可端到端演练构建、产物校验与草稿 Release 生成，确认无误后再公开。

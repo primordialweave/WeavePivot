@@ -12,7 +12,9 @@ import subprocess
 import sys
 
 from . import (
+    ALLOWED_DEBUG_APP_ENTITLEMENTS,
     ALLOWED_DEBUG_WORKER_ENTITLEMENTS,
+    ALLOWED_RELEASE_APP_ENTITLEMENTS,
     ALLOWED_RELEASE_WORKER_ENTITLEMENTS,
     BUNDLE_IDENTIFIERS,
     LSREGISTER,
@@ -215,6 +217,29 @@ def verify_info_plist(
         )
     if require_lsui and lsui is not True:
         raise VerificationError(f"Expected LSUIElement=true, got {lsui!r}")
+    if info.get("LSHasLocalizedDisplayName") is not True:
+        raise VerificationError(
+            f"Expected LSHasLocalizedDisplayName=true, got {info.get('LSHasLocalizedDisplayName')!r}"
+        )
+    display_name = str(info.get("CFBundleDisplayName", "")).strip()
+    if not display_name:
+        raise VerificationError("Missing or empty CFBundleDisplayName in Info.plist")
+
+    expected_localized_names = {
+        "en": "WeavePivot",
+        "zh-Hans": "织枢",
+    }
+    for locale, expected_name in expected_localized_names.items():
+        strings_path = app_path / f"Contents/Resources/{locale}.lproj/InfoPlist.strings"
+        if not strings_path.is_file():
+            raise VerificationError(f"Missing localized InfoPlist.strings at {strings_path}")
+        localized = plistlib.loads(strings_path.read_bytes())
+        for key in ("CFBundleDisplayName", "CFBundleName"):
+            actual = localized.get(key)
+            if actual != expected_name:
+                raise VerificationError(
+                    f"Unexpected {locale} InfoPlist.strings {key}={actual!r}, expected {expected_name!r}"
+                )
     return info
 
 
@@ -282,6 +307,16 @@ def verify_release_bundle(
     app_ents = read_codesign_entitlements(app_path)
     if "com.apple.security.get-task-allow" in app_ents:
         raise VerificationError("Release bundle unexpectedly contains get-task-allow entitlement.")
+    unexpected_app_keys = sorted(set(app_ents.keys()) - ALLOWED_RELEASE_APP_ENTITLEMENTS)
+    if unexpected_app_keys:
+        raise VerificationError(
+            f"Release bundle contains unexpected entitlement keys: {unexpected_app_keys}"
+        )
+    if app_ents.get("com.apple.security.personal-information.calendars") is not True:
+        raise VerificationError(
+            "Release bundle missing Hardened Runtime calendar entitlement "
+            "(com.apple.security.personal-information.calendars)."
+        )
 
     verify_codesign_strict(worker_binary, deep=False)
     worker_info = read_codesign_info(worker_binary, include_requirements=False)
@@ -325,8 +360,9 @@ def verify_debug_bundle(app_path: Path) -> tuple[dict[str, object], dict[str, ob
 
     verify_codesign_strict(app_path, deep=True)
     app_ents = read_codesign_entitlements(app_path)
-    if any(key != "com.apple.security.get-task-allow" for key in app_ents):
-        raise VerificationError(f"Unexpected ordinary-app entitlement keys: {sorted(app_ents)}")
+    unexpected_debug_app_keys = sorted(set(app_ents.keys()) - ALLOWED_DEBUG_APP_ENTITLEMENTS)
+    if unexpected_debug_app_keys:
+        raise VerificationError(f"Unexpected ordinary-app entitlement keys: {unexpected_debug_app_keys}")
 
     verify_codesign_strict(worker_binary, deep=False)
     worker_ents = read_codesign_entitlements(worker_binary)
@@ -343,6 +379,7 @@ def resign_inside_out(
     identity: str,
     *,
     timestamp: bool = True,
+    app_entitlements: Path = ROOT / "WeavePivot/Resources/WeavePivot.entitlements",
     worker_entitlements: Path = ROOT / "WeavePivot/WeaveJSCWorker/WeaveJSCWorker.entitlements",
 ) -> None:
     """Re-sign nested binaries, sandboxed WeaveJSCWorker, and top-level .app inside-out."""
@@ -383,10 +420,17 @@ def resign_inside_out(
             check=True,
         )
 
-    subprocess.run(
-        ["codesign", "--force", "--options", "runtime", ts_flag, "--sign", identity, str(app_path)],
-        check=True,
-    )
+    app_sign_cmd = [
+        "codesign",
+        "--force",
+        "--options",
+        "runtime",
+        ts_flag,
+    ]
+    if app_entitlements.is_file():
+        app_sign_cmd.extend(["--entitlements", str(app_entitlements)])
+    app_sign_cmd.extend(["--sign", identity, str(app_path)])
+    subprocess.run(app_sign_cmd, check=True)
 
 
 def discover_local_signing_identity(override: str | None = None) -> tuple[str, str]:
