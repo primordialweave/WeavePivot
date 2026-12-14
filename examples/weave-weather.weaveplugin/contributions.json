@@ -1,6 +1,36 @@
 {
+  "acceptedDropTypeIdentifiers": [
+    "public.utf8-plain-text"
+  ],
+  "assetTransforms": [
+    {
+      "iconName": "sunHorizon",
+      "id": "weather.transform.appendForecast",
+      "pluginID": "com.primordialweave.sample.weather",
+      "supportedKinds": [
+        "text"
+      ],
+      "supportedTypeIdentifiers": [
+        "public.utf8-plain-text"
+      ],
+      "titleKey": "weather.transform.appendForecast"
+    }
+  ],
   "deepLinkActions": [
-    "refresh"
+    "refresh",
+    "city",
+    "scene",
+    "locate"
+  ],
+  "deskContextActions": [
+    {
+      "iconSystemName": "sunHorizon",
+      "id": "weather.desk.extractCity",
+      "supportedTypeIdentifiers": [
+        "public.utf8-plain-text"
+      ],
+      "titleKey": "weather.desk.extractCity"
+    }
   ],
   "flowSteps": [
     {
@@ -14,31 +44,141 @@
       ],
       "parameters": [],
       "titleKey": "weather.flow.fetchSummary"
+    },
+    {
+      "iconName": "sparkles",
+      "id": "weather.formatWeatherCard",
+      "inputTypeIdentifiers": [
+        "public.utf8-plain-text"
+      ],
+      "outputTypeIdentifiers": [
+        "public.utf8-plain-text"
+      ],
+      "parameters": [],
+      "titleKey": "weather.flow.formatCard"
+    }
+  ],
+  "islandPanelActions": [
+    {
+      "iconSystemName": "refresh",
+      "id": "weather.refresh",
+      "titleKey": "weather.action.refresh"
+    },
+    {
+      "iconSystemName": "locationPin",
+      "id": "weather.locate",
+      "titleKey": "weather.action.locate"
+    },
+    {
+      "iconSystemName": "sparkles",
+      "id": "weather.cycleScene",
+      "titleKey": "weather.action.cycleScene"
     }
   ],
   "islandWidgets": [
     {
       "defaultSize": "wide2x1",
       "displayNameKey": "weather.title",
+      "familySpecs": {
+        "canvas2x2": {
+          "summaryKey": "weather.widget.summary2x2",
+          "supportsPreview": true
+        },
+        "small1x1": {
+          "summaryKey": "weather.widget.summary1x1",
+          "supportsPreview": true
+        },
+        "tall1x2": {
+          "summaryKey": "weather.widget.summary1x2",
+          "supportsPreview": true
+        },
+        "wide2x1": {
+          "summaryKey": "weather.widget.summary2x1",
+          "supportsPreview": true
+        }
+      },
       "iconName": "sunHorizon",
       "id": "com.primordialweave.sample.weather.card",
       "order": 75,
       "placement": "both",
       "pluginID": "com.primordialweave.sample.weather",
-      "preferredCompartmentHeight": 196,
-      "preferredCompartmentWidth": 456,
+      "preferredCompartmentHeight": 324,
+      "preferredCompartmentWidth": 468,
       "supportedSizes": [
+        "small1x1",
         "wide2x1",
-        "small1x1"
+        "tall1x2",
+        "canvas2x2"
       ],
-      "supportsDormantLiveWing": false
+      "supportsDormantLiveWing": true
     }
+  ],
+  "islandWingSlotID": "com.primordialweave.sample.weather.wing",
+  "menuBarItems": [
+    {
+      "id": "weather.menubar.refresh",
+      "isChecked": false,
+      "isEnabled": true,
+      "order": 10,
+      "pluginID": "com.primordialweave.sample.weather",
+      "titleKey": "weather.action.refresh"
+    },
+    {
+      "id": "weather.menubar.locate",
+      "isChecked": false,
+      "isEnabled": true,
+      "order": 15,
+      "pluginID": "com.primordialweave.sample.weather",
+      "titleKey": "weather.action.locate"
+    },
+    {
+      "id": "weather.menubar.cycleScene",
+      "isChecked": false,
+      "isEnabled": true,
+      "order": 20,
+      "pluginID": "com.primordialweave.sample.weather",
+      "titleKey": "weather.action.cycleScene"
+    },
+    {
+      "id": "weather.menubar.nextCity",
+      "isChecked": false,
+      "isEnabled": true,
+      "order": 30,
+      "pluginID": "com.primordialweave.sample.weather",
+      "titleKey": "weather.action.nextCity"
+    },
+    {
+      "id": "weather.menubar.toggleUnit",
+      "isChecked": false,
+      "isEnabled": true,
+      "order": 40,
+      "pluginID": "com.primordialweave.sample.weather",
+      "titleKey": "weather.action.toggleUnit"
+    }
+  ],
+  "mistSafeDeepLinkActions": [
+    "scene"
   ],
   "quickCommands": [
     {
       "iconSystemName": "refresh",
       "id": "weather.refresh",
       "titleKey": "weather.action.refresh"
+    },
+    {
+      "iconSystemName": "locationPin",
+      "id": "weather.locate",
+      "titleKey": "weather.action.locate"
+    },
+    {
+      "iconSystemName": "sparkles",
+      "id": "weather.cycleScene",
+      "titleKey": "weather.action.cycleScene"
+    },
+    {
+      "iconSystemName": "sunHorizon",
+      "id": "weather.nextCity",
+      "titleKey": "weather.action.nextCity"
     }
   ],
   "settings": {
@@ -62,16 +202,20 @@
                           "titleKey": "weather.city.shanghai"
                         },
                         {
+                          "id": "hangzhou",
+                          "titleKey": "weather.city.hangzhou"
+                        },
+                        {
                           "id": "beijing",
                           "titleKey": "weather.city.beijing"
                         },
                         {
-                          "id": "sanfrancisco",
-                          "titleKey": "weather.city.sanfrancisco"
-                        },
-                        {
                           "id": "tokyo",
                           "titleKey": "weather.city.tokyo"
+                        },
+                        {
+                          "id": "sanfrancisco",
+                          "titleKey": "weather.city.sanfrancisco"
                         },
                         {
                           "id": "london",
@@ -101,10 +245,108 @@
                   },
                   "id": "units",
                   "titleKey": "weather.setting.units"
+                },
+                {
+                  "control": {
+                    "toggle": {
+                      "defaultValue": false
+                    }
+                  },
+                  "id": "autoRefreshEnabled",
+                  "titleKey": "weather.setting.autoRefresh"
+                },
+                {
+                  "control": {
+                    "dropdown": {
+                      "defaultOptionID": "30",
+                      "options": [
+                        {
+                          "id": "15",
+                          "titleKey": "weather.interval.15m"
+                        },
+                        {
+                          "id": "30",
+                          "titleKey": "weather.interval.30m"
+                        },
+                        {
+                          "id": "60",
+                          "titleKey": "weather.interval.60m"
+                        },
+                        {
+                          "id": "180",
+                          "titleKey": "weather.interval.180m"
+                        }
+                      ]
+                    }
+                  },
+                  "id": "refreshIntervalMinutes",
+                  "titleKey": "weather.setting.refreshInterval"
+                },
+                {
+                  "control": {
+                    "toggle": {
+                      "defaultValue": true
+                    }
+                  },
+                  "id": "showWingBadge",
+                  "titleKey": "weather.setting.showWingBadge"
                 }
               ],
               "id": "location",
               "titleKey": "weather.section.location"
+            },
+            {
+              "fields": [
+                {
+                  "control": {
+                    "dropdown": {
+                      "defaultOptionID": "auto",
+                      "options": [
+                        {
+                          "id": "auto",
+                          "titleKey": "weather.scene.auto"
+                        },
+                        {
+                          "id": "clearDay",
+                          "titleKey": "weather.scene.clearDay"
+                        },
+                        {
+                          "id": "clearNight",
+                          "titleKey": "weather.scene.clearNight"
+                        },
+                        {
+                          "id": "partlyCloudy",
+                          "titleKey": "weather.scene.partlyCloudy"
+                        },
+                        {
+                          "id": "cloudy",
+                          "titleKey": "weather.scene.cloudy"
+                        },
+                        {
+                          "id": "fog",
+                          "titleKey": "weather.scene.fog"
+                        },
+                        {
+                          "id": "rain",
+                          "titleKey": "weather.scene.rain"
+                        },
+                        {
+                          "id": "snow",
+                          "titleKey": "weather.scene.snow"
+                        },
+                        {
+                          "id": "thunderstorm",
+                          "titleKey": "weather.scene.thunderstorm"
+                        }
+                      ]
+                    }
+                  },
+                  "id": "sceneOverride",
+                  "titleKey": "weather.setting.sceneOverride"
+                }
+              ],
+              "id": "appearance",
+              "titleKey": "weather.section.appearance"
             },
             {
               "fields": [
@@ -138,11 +380,31 @@
     },
     "titleKey": "weather.title"
   },
+  "shortcuts": [
+    {
+      "id": "weather.shortcut.refresh",
+      "ownerPluginID": "com.primordialweave.sample.weather",
+      "scope": "global",
+      "titleKey": "weather.action.refresh"
+    }
+  ],
   "sidebarItem": {
     "iconName": "sunHorizon",
     "id": "com.primordialweave.sample.weather.hub",
     "order": 85,
     "titleKey": "weather.title"
   },
-  "supportsDiagnostics": true
+  "supportsDiagnostics": true,
+  "supportsMenuBarPin": true,
+  "supportsWorkspaceSearch": true,
+  "toolboxTools": [
+    {
+      "badgeKey": "weather.tool.badge",
+      "iconName": "sunHorizon",
+      "id": "weather.comfortCalc",
+      "keywords": "weather temperature celsius fahrenheit wind chill heat index 晴岚 体感 温度 换算",
+      "pluginID": "com.primordialweave.sample.weather",
+      "titleKey": "weather.tool.comfortCalc"
+    }
+  ]
 }

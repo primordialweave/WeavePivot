@@ -1,16 +1,64 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "weather.action.addCity": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Add" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "添加" } }
+      }
+    },
+    "weather.action.cycleScene": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Cycle Sky Animation" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "切换天象动效" } }
+      }
+    },
+    "weather.action.locate": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Locate" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "自动定位" } }
+      }
+    },
+    "weather.action.nextCity": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Switch City" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "切换观象城市" } }
+      }
+    },
     "weather.action.refresh": {
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Refresh Weather" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "刷新天气" } }
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "刷新实况天象" } }
+      }
+    },
+    "weather.action.removeCity": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Remove" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "移除" } }
+      }
+    },
+    "weather.action.toggleUnit": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Toggle °C / °F" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "切换摄氏 / 华氏" } }
+      }
+    },
+    "weather.city.inputPlaceholder": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "City name or lat, lon (e.g. Chengdu, Paris, 30.67, 104.06)" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "输入城市名或经纬度（如 成都、京都、30.67, 104.06）" } }
       }
     },
     "weather.city.beijing": {
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Beijing" } },
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "北京" } }
+      }
+    },
+    "weather.city.hangzhou": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Hangzhou" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "杭州" } }
       }
     },
     "weather.city.london": {
@@ -37,58 +85,208 @@
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "东京" } }
       }
     },
+    "weather.desk.extractCity": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Match City in Qinglan" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "用晴岚识别文本城市" } }
+      }
+    },
     "weather.flow.fetchSummary": {
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Fetch Weather Summary" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "获取天气摘要" } }
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "获取晴岚天气摘要" } }
+      }
+    },
+    "weather.flow.formatCard": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Format Weather Journal Card" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "格式化晴岚天象日志" } }
+      }
+    },
+    "weather.interval.15m": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "15 min" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "每 15 分钟" } }
+      }
+    },
+    "weather.interval.30m": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "30 min" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "每 30 分钟" } }
+      }
+    },
+    "weather.interval.60m": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "1 hour" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "每 1 小时" } }
+      }
+    },
+    "weather.interval.180m": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "3 hours" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "每 3 小时" } }
+      }
+    },
+    "weather.metric.aqi": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Air" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "空气" } }
+      }
+    },
+    "weather.metric.humidity": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Humidity" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "湿度" } }
+      }
+    },
+    "weather.metric.uv": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "UV Index" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "紫外线" } }
+      }
+    },
+    "weather.metric.wind": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Wind" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "风速" } }
+      }
+    },
+    "weather.net.geocodingReason": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Resolve custom city names to coordinates via Open-Meteo Geocoding when you add a city." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "在你添加自定义城市时，经由 Open-Meteo 地理编码解析城市坐标。" } }
       }
     },
     "weather.net.openMeteoReason": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Open-Meteo Weather API" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "Open-Meteo 实时天气接口" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Fetch live current, hourly, and 5-day forecast telemetry from Open-Meteo when explicitly triggered by the user." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "仅在用户主动触发时，向 Open-Meteo 请求实况、逐时与五日天象数据。" } }
+      }
+    },
+    "weather.scene.auto": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Auto (Live / City Default)" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "自动（跟随实况）" } }
+      }
+    },
+    "weather.scene.clearDay": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Clear Sky" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "晴空朗日" } }
+      }
+    },
+    "weather.scene.clearNight": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Starlit Night" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "朗月星河" } }
+      }
+    },
+    "weather.scene.cloudy": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Overcast Clouds" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "重云叠岫" } }
+      }
+    },
+    "weather.scene.fog": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Mountain Mist" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "翠微山岚" } }
+      }
+    },
+    "weather.scene.partlyCloudy": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Partly Cloudy" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "云间微晴" } }
+      }
+    },
+    "weather.scene.rain": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Celadon Rain" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "青玉微雨" } }
+      }
+    },
+    "weather.scene.snow": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Drifting Snow" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "飞雪凝霜" } }
+      }
+    },
+    "weather.scene.thunderstorm": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Thunderstorm" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "惊雷骤雨" } }
+      }
+    },
+    "weather.section.appearance": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Sky Animation Preview" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "天象动效预览" } }
       }
     },
     "weather.section.endpoint": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Custom Endpoint & Keychain Secret" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "自定义端点与钥匙串密钥" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Custom Endpoint & Keychain Token" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "自定义端点与钥匙串凭据" } }
       }
     },
     "weather.section.location": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Location & Units" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "城市与温标" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Observatory & Units" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "观象城市与温标" } }
       }
     },
     "weather.setting.apiKey": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "API Token (Optional)" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "API 密钥（可选）" } }
+        "en": { "stringUnit": { "state": "translated", "value": "API Token (Keychain)" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "API 令牌（钥匙串注入）" } }
       }
     },
     "weather.setting.apiKeyPlaceholder": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Stored in Keychain" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "仅存于钥匙串" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Injected via {{secret:api_key}} on host" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "由宿主经 {{secret:api_key}} 注入，不入沙箱" } }
+      }
+    },
+    "weather.setting.autoRefresh": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Auto Fetch" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "自动联网" } }
       }
     },
     "weather.setting.city": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "City" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "城市" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Observatory City" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "默认观象城市" } }
       }
     },
     "weather.setting.customEndpoint": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Custom JSON Endpoint" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "自定义 JSON 端点" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Custom Endpoint URL" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "自定义气象端点 URL" } }
       }
     },
     "weather.setting.customEndpointPlaceholder": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "https://... or http://127.0.0.1:11434/api/tags" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "https://... 或 http://127.0.0.1:11434/api/tags" } }
+        "en": { "stringUnit": { "state": "translated", "value": "https://api.example.com/weather (optional)" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "https://api.example.com/weather（选填）" } }
+      }
+    },
+    "weather.setting.refreshInterval": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Refresh Interval" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "自动获取频率" } }
+      }
+    },
+    "weather.setting.sceneOverride": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Preview Sky Scene" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "强制预览天象场景" } }
+      }
+    },
+    "weather.setting.showWingBadge": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Publish Island Wing Telemetry" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "同步发布织岛侧翼气象" } }
       }
     },
     "weather.setting.units": {
@@ -99,26 +297,68 @@
     },
     "weather.summary": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Opt-in weather card & endpoint probe demonstrating ADR-026 network allowlists and Keychain secret injection." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "遵循 ADR-026 的可选联网示范插件，展示域名白名单授权、雾隐阻断与钥匙串密钥注入。" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Full-stack reference plugin: animated sky widgets (1×1–2×2), standalone menu bar popover, wing badge, Hub studio, Toolbox, Flow, Search, and ADR-026 network/Keychain sandbox." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "全能力参考插件：四尺寸动态天象小组件、独立菜单栏浮窗、织岛侧翼、织枢观象台、工具箱、织流、全局检索与 ADR-026 联网/钥匙串沙箱。" } }
       }
     },
     "weather.title": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Weave Weather" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "青玉晴雨" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Qinglan Weather" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "晴岚" } }
+      }
+    },
+    "weather.tool.badge": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Offline" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "离线" } }
+      }
+    },
+    "weather.tool.comfortCalc": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Feels-Like & Unit Studio" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "晴岚体感与温标换算" } }
+      }
+    },
+    "weather.transform.appendForecast": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Stamp Qinglan Weather" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "附注晴岚天象签" } }
       }
     },
     "weather.unit.celsius": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "°C" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "°C" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Celsius (°C)" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "摄氏 (°C)" } }
       }
     },
     "weather.unit.fahrenheit": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "°F" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "°F" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Fahrenheit (°F)" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "华氏 (°F)" } }
+      }
+    },
+    "weather.widget.summary1x1": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Compact atmospheric stamp with live animated sky" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "灵巧天象印章 · 动态晴雨天幕" } }
+      }
+    },
+    "weather.widget.summary1x2": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Vertical almanac with 3-day thermal range bars" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "竖版晴雨历 · 三日温差玉带" } }
+      }
+    },
+    "weather.widget.summary2x1": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Horizon sky strip with 4-hour forecast ribbon" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "横幅天象带 · 四小时逐时预报" } }
+      }
+    },
+    "weather.widget.summary2x2": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Full observatory bento with hourly ribbon & telemetry" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "全景观象格 · 逐时与气象遥测" } }
       }
     }
   },

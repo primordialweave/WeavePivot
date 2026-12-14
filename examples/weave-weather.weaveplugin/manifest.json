@@ -18,15 +18,21 @@
       {
         "host": "api.open-meteo.com",
         "reasonKey": "weather.net.openMeteoReason"
+      },
+      {
+        "host": "geocoding-api.open-meteo.com",
+        "reasonKey": "weather.net.geocodingReason"
       }
     ]
   },
-  "optionalCapabilities": [],
+  "optionalCapabilities": [
+    "localProcessStatus"
+  ],
   "requiredCapabilities": [
     "networkOutbound"
   ],
   "summaryKey": "weather.summary",
   "tier": "jscScript",
   "trustLevel": "localDeveloper",
-  "version": "1.0.0"
+  "version": "2.0.0"
 }
