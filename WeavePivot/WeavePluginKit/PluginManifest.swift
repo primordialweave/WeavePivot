@@ -1,6 +1,6 @@
 import Foundation
 
-/// Canonical stable identifiers for WeavePivot's 8 built-in plugins (`ADR-016`, `ADR-022`).
+/// Canonical stable identifiers for WeavePivot's 10 built-in plugins (`ADR-016`, `ADR-022`, `ADR-033`, `ADR-034`).
 /// Declared in `WeavePluginKit` so `App/` views, Settings, Menus, and Intents can gate on
 /// plugin IDs without importing or referencing concrete `Plugins/*` types.
 public enum BuiltInPluginID {
@@ -12,6 +12,8 @@ public enum BuiltInPluginID {
     public static let quickNote = "builtin.quicknote"
     public static let calendar = "builtin.calendar"
     public static let mediaControl = "builtin.media"
+    public static let menuBar = "builtin.menubar"
+    public static let zhiwei = "builtin.zhiwei"
 }
 
 /// Execution tier for a WeavePivot plugin (ADR-016, ADR-022, PLUGIN_ARCHITECTURE.md section 3).
@@ -404,7 +406,8 @@ public struct PluginManifest: Codable, Sendable, Equatable, Identifiable {
         } else {
             let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_")
             let segments = trimmedID.split(separator: ".", omittingEmptySubsequences: false)
-            if segments.count < 2
+            if id != trimmedID
+                || segments.count < 2
                 || segments.contains(where: { $0.isEmpty })
                 || trimmedID.unicodeScalars.contains(where: { !allowed.contains($0) }) {
                 errors.append(.invalidPluginIDFormat(id))

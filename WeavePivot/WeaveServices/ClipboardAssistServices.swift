@@ -478,10 +478,39 @@ public enum ClipboardDragProviderFactory {
                 }
                 return nil
             }
-            if let plain = asset.readableText {
+            if asset.kind == .text || asset.kind == .link {
+                let fallbackPlain = asset.readableText
+                provider.registerDataRepresentation(
+                    forTypeIdentifier: UTType.utf8PlainText.identifier,
+                    visibility: .all
+                ) { completion in
+                    Task {
+                        do {
+                            let data = try await repository.readManagedBlob(id: blobID, fileExtension: ext)
+                            guard generation == ClipboardDragStaging.generation(for: directory) else {
+                                throw CancellationError()
+                            }
+                            let extracted: String? = switch ext.lowercased() {
+                            case "rtf": PasteboardMultiRepresentationParser.extractPlainTextFromRTF(data)
+                            case "html": PasteboardMultiRepresentationParser.extractPlainTextFromHTML(data)
+                            default: String(data: data, encoding: .utf8)
+                            }
+                            let resolved = (extracted?.isEmpty == false ? extracted : nil) ?? fallbackPlain
+                            guard let resolved, !resolved.isEmpty else {
+                                completion(nil, CocoaError(.fileReadCorruptFile))
+                                return
+                            }
+                            completion(Data(resolved.utf8), nil)
+                        } catch {
+                            completion(nil, error)
+                        }
+                    }
+                    return nil
+                }
+            } else if let plain = asset.readableText {
                 provider.registerObject(plain as NSString, visibility: .all)
             }
-            guard repository.mode != .memoryOnly else { return provider }
+            guard repository.mode != .memoryOnly, asset.kind != .text, asset.kind != .link else { return provider }
             provider.registerFileRepresentation(
                 forTypeIdentifier: UTType.fileURL.identifier,
                 fileOptions: [],

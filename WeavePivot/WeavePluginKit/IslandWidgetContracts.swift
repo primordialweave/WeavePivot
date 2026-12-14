@@ -49,6 +49,47 @@ public enum IslandWidgetSize: String, Codable, CaseIterable, Sendable, Equatable
         case .wide2x1, .canvas2x2: IslandBentoGridSolver.unitCellWidth * 2 + IslandBentoGridSolver.columnSpacing
         }
     }
+
+    /// Compact grid-dimension badge (`1×1`, `2×1`, `1×2`, `2×2`) for the below-Island widget gallery and edit controls.
+    public var shortGridLabel: String {
+        switch self {
+        case .small1x1: "1×1"
+        case .wide2x1: "2×1"
+        case .tall1x2: "1×2"
+        case .canvas2x2: "2×2"
+        }
+    }
+}
+
+/// Distinguishes live Bento rendering from below-Island gallery thumbnail preview rendering
+/// (Apple WidgetKit placeholder/snapshot parity without introducing background polling).
+public enum IslandWidgetRenderMode: String, Codable, Sendable, Equatable {
+    /// Real-time live content rendered inside the active Island Bento deck or dedicated compartment.
+    case live
+    /// Representative family preview rendered in the below-Island widget gallery while editing.
+    case preview
+}
+
+/// Optional per-family metadata declared by a plugin for Apple WidgetKit-style size differentiation.
+public struct IslandWidgetFamilySpec: Codable, Sendable, Equatable {
+    public let summaryKey: String?
+    public let supportsPreview: Bool
+
+    public init(summaryKey: String? = nil, supportsPreview: Bool = true) {
+        self.summaryKey = summaryKey
+        self.supportsPreview = supportsPreview
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case summaryKey
+        case supportsPreview
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.summaryKey = try c.decodeIfPresent(String.self, forKey: .summaryKey)
+        self.supportsPreview = try c.decodeIfPresent(Bool.self, forKey: .supportsPreview) ?? true
+    }
 }
 
 /// Declares which Island surfaces a plugin widget supports (`ADR-025` dual-form architecture).
@@ -82,6 +123,7 @@ public struct IslandWidgetDescriptor: Codable, Sendable, Equatable, Identifiable
     public let preferredCompartmentWidth: Double
     public let preferredCompartmentHeight: Double
     public let order: Int
+    public let familySpecs: [IslandWidgetSize: IslandWidgetFamilySpec]
 
     public init(
         id: String,
@@ -94,7 +136,8 @@ public struct IslandWidgetDescriptor: Codable, Sendable, Equatable, Identifiable
         supportsDormantLiveWing: Bool = false,
         preferredCompartmentWidth: Double = 468,
         preferredCompartmentHeight: Double = 208,
-        order: Int = 50
+        order: Int = 50,
+        familySpecs: [IslandWidgetSize: IslandWidgetFamilySpec] = [:]
     ) {
         self.id = id
         self.pluginID = pluginID
@@ -108,11 +151,23 @@ public struct IslandWidgetDescriptor: Codable, Sendable, Equatable, Identifiable
         self.preferredCompartmentWidth = min(580, max(380, preferredCompartmentWidth))
         self.preferredCompartmentHeight = min(252, max(124, preferredCompartmentHeight))
         self.order = order
+        var filteredSpecs: [IslandWidgetSize: IslandWidgetFamilySpec] = [:]
+        for size in validSizes {
+            if let spec = familySpecs[size] {
+                filteredSpecs[size] = spec
+            }
+        }
+        self.familySpecs = filteredSpecs
+    }
+
+    public func familySpec(for size: IslandWidgetSize) -> IslandWidgetFamilySpec? {
+        familySpecs[size]
     }
 
     enum CodingKeys: String, CodingKey {
         case id, pluginID, displayNameKey, iconName, supportedSizes, defaultSize
         case placement, supportsDormantLiveWing, preferredCompartmentWidth, preferredCompartmentHeight, order
+        case familySpecs
     }
 
     public init(from decoder: Decoder) throws {
@@ -128,6 +183,13 @@ public struct IslandWidgetDescriptor: Codable, Sendable, Equatable, Identifiable
         let width = try c.decodeIfPresent(Double.self, forKey: .preferredCompartmentWidth) ?? 468
         let height = try c.decodeIfPresent(Double.self, forKey: .preferredCompartmentHeight) ?? 208
         let order = try c.decodeIfPresent(Int.self, forKey: .order) ?? 50
+        let rawFamilySpecs = try c.decodeIfPresent([String: IslandWidgetFamilySpec].self, forKey: .familySpecs) ?? [:]
+        var decodedSpecs: [IslandWidgetSize: IslandWidgetFamilySpec] = [:]
+        for (rawKey, spec) in rawFamilySpecs {
+            if let size = IslandWidgetSize(rawValue: rawKey) {
+                decodedSpecs[size] = spec
+            }
+        }
         self.init(
             id: id,
             pluginID: pluginID,
@@ -139,8 +201,28 @@ public struct IslandWidgetDescriptor: Codable, Sendable, Equatable, Identifiable
             supportsDormantLiveWing: supportsDormantLiveWing,
             preferredCompartmentWidth: width,
             preferredCompartmentHeight: height,
-            order: order
+            order: order,
+            familySpecs: decodedSpecs
         )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(pluginID, forKey: .pluginID)
+        try c.encode(displayNameKey, forKey: .displayNameKey)
+        try c.encode(iconName, forKey: .iconName)
+        try c.encode(supportedSizes, forKey: .supportedSizes)
+        try c.encode(defaultSize, forKey: .defaultSize)
+        try c.encode(placement, forKey: .placement)
+        try c.encode(supportsDormantLiveWing, forKey: .supportsDormantLiveWing)
+        try c.encode(preferredCompartmentWidth, forKey: .preferredCompartmentWidth)
+        try c.encode(preferredCompartmentHeight, forKey: .preferredCompartmentHeight)
+        try c.encode(order, forKey: .order)
+        if !familySpecs.isEmpty {
+            let encodedSpecs = Dictionary(uniqueKeysWithValues: familySpecs.map { ($0.key.rawValue, $0.value) })
+            try c.encode(encodedSpecs, forKey: .familySpecs)
+        }
     }
 
     /// Re-stamps `pluginID` and blocks reserved `builtin.` widget IDs for untrusted external `.weaveplugin` bundles.
@@ -158,7 +240,8 @@ public struct IslandWidgetDescriptor: Codable, Sendable, Equatable, Identifiable
             supportsDormantLiveWing: supportsDormantLiveWing,
             preferredCompartmentWidth: preferredCompartmentWidth,
             preferredCompartmentHeight: preferredCompartmentHeight,
-            order: max(50, order)
+            order: max(50, order),
+            familySpecs: familySpecs
         )
     }
 }
@@ -169,6 +252,7 @@ public struct IslandWidgetLiveWingSnapshot: Codable, Sendable, Equatable {
     public let iconName: String
     public let leftLabel: String?
     public let rightLabel: String?
+    public let progress: Double?
     public let badgeCount: Int?
     public let priority: Int
 
@@ -177,6 +261,7 @@ public struct IslandWidgetLiveWingSnapshot: Codable, Sendable, Equatable {
         iconName: String,
         leftLabel: String? = nil,
         rightLabel: String? = nil,
+        progress: Double? = nil,
         badgeCount: Int? = nil,
         priority: Int = 10
     ) {
@@ -184,8 +269,201 @@ public struct IslandWidgetLiveWingSnapshot: Codable, Sendable, Equatable {
         self.iconName = iconName
         self.leftLabel = leftLabel
         self.rightLabel = rightLabel
+        self.progress = progress.map { min(1.0, max(0.0, $0)) }
         self.badgeCount = badgeCount
         self.priority = priority
+    }
+}
+
+/// Sculpted hardware silhouette kind for Bluetooth headsets displayed on Weave Island (`ADR-036`).
+public enum JadeHeadsetSilhouetteKind: String, Codable, Sendable, Equatable, CaseIterable {
+    case airPodsPro
+    case airPodsStem
+    case airPodsMax
+    case beatsBuds
+    case genericOverEar
+    case genericEarbuds
+}
+
+/// Active Noise Cancellation / listening mode reported by Apple AirPods & Beats (`ADR-036`).
+public enum JadeHeadsetListeningMode: Int, Codable, Sendable, Equatable, CaseIterable {
+    case off = 1
+    case anc = 2
+    case transparency = 3
+    case adaptive = 4
+}
+
+/// Rich AirPods / Beats / Bluetooth headset battery & charging card payload rendered below the notch (`ADR-036`).
+public struct IslandTransientPulseHeadsetCard: Codable, Sendable, Equatable {
+    public let deviceName: String
+    public let modelName: String
+    public let silhouette: JadeHeadsetSilhouetteKind
+    public let address: String?
+    public let singlePercent: Int?
+    public let leftPercent: Int?
+    public let rightPercent: Int?
+    public let casePercent: Int?
+    public let isSingleCharging: Bool
+    public let isLeftCharging: Bool
+    public let isRightCharging: Bool
+    public let isCaseCharging: Bool
+    public let isLeftInEar: Bool?
+    public let isRightInEar: Bool?
+    public let supportsANC: Bool
+    public let listeningMode: JadeHeadsetListeningMode?
+    public let isProximityLidOpen: Bool
+
+    public init(
+        deviceName: String,
+        modelName: String,
+        silhouette: JadeHeadsetSilhouetteKind = .genericEarbuds,
+        address: String? = nil,
+        singlePercent: Int? = nil,
+        leftPercent: Int? = nil,
+        rightPercent: Int? = nil,
+        casePercent: Int? = nil,
+        isSingleCharging: Bool = false,
+        isLeftCharging: Bool = false,
+        isRightCharging: Bool = false,
+        isCaseCharging: Bool = false,
+        isLeftInEar: Bool? = nil,
+        isRightInEar: Bool? = nil,
+        supportsANC: Bool = false,
+        listeningMode: JadeHeadsetListeningMode? = nil,
+        isProximityLidOpen: Bool = false
+    ) {
+        self.deviceName = deviceName
+        self.modelName = modelName
+        self.silhouette = silhouette
+        self.address = address
+        self.singlePercent = singlePercent.map { min(100, max(0, $0)) }
+        self.leftPercent = leftPercent.map { min(100, max(0, $0)) }
+        self.rightPercent = rightPercent.map { min(100, max(0, $0)) }
+        self.casePercent = casePercent.map { min(100, max(0, $0)) }
+        self.isSingleCharging = isSingleCharging
+        self.isLeftCharging = isLeftCharging
+        self.isRightCharging = isRightCharging
+        self.isCaseCharging = isCaseCharging
+        self.isLeftInEar = isLeftInEar
+        self.isRightInEar = isRightInEar
+        self.supportsANC = supportsANC
+        self.listeningMode = listeningMode
+        self.isProximityLidOpen = isProximityLidOpen
+    }
+
+    /// True when Left and Right earbuds should be displayed in separate `L` / `R` columns
+    /// (battery divergence `>= 5%`, differing charging state, or single bud active).
+    public var shouldSplitEarbuds: Bool {
+        if let left = leftPercent, let right = rightPercent {
+            return abs(left - right) >= 5 || isLeftCharging != isRightCharging
+        }
+        return (leftPercent != nil) != (rightPercent != nil)
+    }
+
+    /// Combined earbud percentage when Left & Right are displayed as a unified pair.
+    public var combinedBudsPercent: Int? {
+        if let left = leftPercent, let right = rightPercent {
+            return min(left, right)
+        }
+        return leftPercent ?? rightPercent ?? singlePercent
+    }
+
+    public var combinedBudsCharging: Bool {
+        if leftPercent != nil && rightPercent != nil {
+            return isLeftCharging && isRightCharging
+        }
+        return isLeftCharging || isRightCharging || isSingleCharging
+    }
+}
+
+/// Interactive one-click action button rendered inside an actionable transient Live Activity banner (`ADR-034`).
+public struct IslandTransientPulseAction: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let title: String
+    public let iconName: String
+    public let actionID: String
+
+    public init(
+        id: String,
+        title: String,
+        iconName: String,
+        actionID: String
+    ) {
+        self.id = id
+        self.title = title
+        self.iconName = iconName
+        self.actionID = actionID
+    }
+}
+
+/// Non-focus-stealing transient Live Activity pulse shown briefly on Weave Island wings (`ADR-034`).
+/// Automatically collapses after `durationSeconds` (pausing while hovered) and redacts sensitive labels under Mist Shield.
+public struct IslandTransientPulse: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let pluginID: String
+    public let widgetID: String?
+    public let iconName: String
+    public let label: String
+    public let value: String?
+    public let progress: Double?
+    public let tone: JadeDeclarativeTone
+    public let durationSeconds: Double
+    public let priority: Int
+    public let isSensitive: Bool
+    public let actions: [IslandTransientPulseAction]
+    public let headsetCard: IslandTransientPulseHeadsetCard?
+
+    public init(
+        id: String,
+        pluginID: String,
+        widgetID: String? = nil,
+        iconName: String,
+        label: String,
+        value: String? = nil,
+        progress: Double? = nil,
+        tone: JadeDeclarativeTone = .jade,
+        durationSeconds: Double = 2.2,
+        priority: Int = 20,
+        isSensitive: Bool = false,
+        actions: [IslandTransientPulseAction] = [],
+        headsetCard: IslandTransientPulseHeadsetCard? = nil
+    ) {
+        self.id = id
+        self.pluginID = pluginID
+        self.widgetID = widgetID
+        self.iconName = iconName
+        self.label = label
+        self.value = value
+        self.progress = progress.map { min(1.0, max(0.0, $0)) }
+        self.tone = tone
+        self.durationSeconds = min(8.0, max(1.2, durationSeconds))
+        self.priority = priority
+        self.isSensitive = isSensitive
+        self.actions = Array(actions.prefix(3))
+        self.headsetCard = headsetCard
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, pluginID, widgetID, iconName, label, value, progress, tone, durationSeconds, priority, isSensitive, actions, headsetCard
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try c.decode(String.self, forKey: .id),
+            pluginID: try c.decode(String.self, forKey: .pluginID),
+            widgetID: try c.decodeIfPresent(String.self, forKey: .widgetID),
+            iconName: try c.decode(String.self, forKey: .iconName),
+            label: try c.decode(String.self, forKey: .label),
+            value: try c.decodeIfPresent(String.self, forKey: .value),
+            progress: try c.decodeIfPresent(Double.self, forKey: .progress),
+            tone: try c.decodeIfPresent(JadeDeclarativeTone.self, forKey: .tone) ?? .jade,
+            durationSeconds: try c.decodeIfPresent(Double.self, forKey: .durationSeconds) ?? 2.2,
+            priority: try c.decodeIfPresent(Int.self, forKey: .priority) ?? 20,
+            isSensitive: try c.decodeIfPresent(Bool.self, forKey: .isSensitive) ?? false,
+            actions: try c.decodeIfPresent([IslandTransientPulseAction].self, forKey: .actions) ?? [],
+            headsetCard: try c.decodeIfPresent(IslandTransientPulseHeadsetCard.self, forKey: .headsetCard)
+        )
     }
 }
 
@@ -226,6 +504,16 @@ public protocol IslandWidgetContributing: WeavePlugin {
         isCompartment: Bool,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot
+    /// Apple WidgetKit-inspired render hook carrying `IslandWidgetRenderMode` (`.live` vs `.preview`).
+    /// Plugins may implement this overload to supply representative placeholder data for the below-Island widget gallery
+    /// when permissions are not yet granted or live data is unavailable.
+    func renderIslandWidget(
+        widgetID: String,
+        size: IslandWidgetSize,
+        mode: IslandWidgetRenderMode,
+        isCompartment: Bool,
+        fieldValues: [String: PluginSettingValue]
+    ) async -> JadeDeclarativeViewSnapshot
     func handleIslandWidgetAction(
         _ event: JadeDeclarativeActionEvent,
         widgetID: String,
@@ -238,6 +526,21 @@ public protocol IslandWidgetContributing: WeavePlugin {
 }
 
 public extension IslandWidgetContributing {
+    func renderIslandWidget(
+        widgetID: String,
+        size: IslandWidgetSize,
+        mode: IslandWidgetRenderMode,
+        isCompartment: Bool,
+        fieldValues: [String: PluginSettingValue]
+    ) async -> JadeDeclarativeViewSnapshot {
+        await renderIslandWidget(
+            widgetID: widgetID,
+            size: size,
+            isCompartment: isCompartment,
+            fieldValues: fieldValues
+        )
+    }
+
     func handleIslandWidgetAction(
         _ event: JadeDeclarativeActionEvent,
         widgetID: String,
@@ -472,7 +775,7 @@ public enum IslandSystemWidgetID: String, Codable, CaseIterable, Sendable, Equat
                 pluginID: "builtin.system",
                 displayNameKey: "island.v4.widget.clipboard",
                 iconName: "clipboard",
-                supportedSizes: [.wide2x1, .small1x1, .canvas2x2],
+                supportedSizes: [.small1x1, .wide2x1, .tall1x2, .canvas2x2],
                 defaultSize: .wide2x1,
                 placement: .hubGrid,
                 order: 10
@@ -481,9 +784,9 @@ public enum IslandSystemWidgetID: String, Codable, CaseIterable, Sendable, Equat
             return IslandWidgetDescriptor(
                 id: rawValue,
                 pluginID: "builtin.system",
-                displayNameKey: "island.v4.widget.capture",
+                displayNameKey: "island.v4.widget.captureCluster",
                 iconName: "capture",
-                supportedSizes: [.small1x1, .wide2x1],
+                supportedSizes: [.small1x1, .wide2x1, .tall1x2, .canvas2x2],
                 defaultSize: .small1x1,
                 placement: .hubGrid,
                 order: 15
@@ -494,7 +797,7 @@ public enum IslandSystemWidgetID: String, Codable, CaseIterable, Sendable, Equat
                 pluginID: "builtin.system",
                 displayNameKey: "island.v4.widget.trayMini",
                 iconName: "desk",
-                supportedSizes: [.small1x1, .wide2x1, .canvas2x2],
+                supportedSizes: [.small1x1, .wide2x1, .tall1x2, .canvas2x2],
                 defaultSize: .small1x1,
                 placement: .hubGrid,
                 order: 20
@@ -503,9 +806,9 @@ public enum IslandSystemWidgetID: String, Codable, CaseIterable, Sendable, Equat
             return IslandWidgetDescriptor(
                 id: rawValue,
                 pluginID: "builtin.system",
-                displayNameKey: "island.v4.widget.wukong",
+                displayNameKey: "island.v4.widget.wukongStage",
                 iconName: "weaveIsland",
-                supportedSizes: [.small1x1],
+                supportedSizes: [.small1x1, .wide2x1],
                 defaultSize: .small1x1,
                 placement: .hubGrid,
                 order: 25
@@ -580,17 +883,18 @@ public struct IslandBentoSlotConfig: Codable, Sendable, Equatable, Identifiable 
         return result
     }
 
-    /// Out-of-the-box `4 × 2` Obsidian-Gold Bento layout (`2 + 1 + 1 + 2 + 1 + 1 = 8` cells, zero holes, 2 Smart Stacks).
+    /// Out-of-the-box `4 × 2` Obsidian-Gold Bento layout (`4 + 2 + 1 + 1 = 8` cells, zero holes):
+    /// Left `2×2` Media (`清音`), Middle `1×2` Calendar (`月令`), Top-Right `1×1` Wukong (`灵猴化身`), Bottom-Right `1×1` QuickNote (`玉笺`).
     public static let defaultBlackGoldLayout: [IslandBentoSlotConfig] = [
         IslandBentoSlotConfig(
             id: "slot.media",
-            size: .wide2x1,
+            size: .canvas2x2,
             stackWidgetIDs: ["builtin.media.nowPlaying"]
         ),
         IslandBentoSlotConfig(
-            id: "slot.focus",
-            size: .small1x1,
-            stackWidgetIDs: ["builtin.quicknote.scratchpad"]
+            id: "slot.calendar",
+            size: .tall1x2,
+            stackWidgetIDs: ["builtin.calendar.agenda"]
         ),
         IslandBentoSlotConfig(
             id: "slot.wukong",
@@ -598,19 +902,9 @@ public struct IslandBentoSlotConfig: Codable, Sendable, Equatable, Identifiable 
             stackWidgetIDs: [IslandSystemWidgetID.wukongStage.rawValue]
         ),
         IslandBentoSlotConfig(
-            id: "slot.clipboardFlow",
-            size: .wide2x1,
-            stackWidgetIDs: [IslandSystemWidgetID.clipboardVault.rawValue, "builtin.flow.quickRuns"]
-        ),
-        IslandBentoSlotConfig(
-            id: "slot.captureCalendar",
+            id: "slot.focus",
             size: .small1x1,
-            stackWidgetIDs: [IslandSystemWidgetID.captureCluster.rawValue, "builtin.calendar.agenda"]
-        ),
-        IslandBentoSlotConfig(
-            id: "slot.trayMini",
-            size: .small1x1,
-            stackWidgetIDs: [IslandSystemWidgetID.trayMini.rawValue]
+            stackWidgetIDs: ["builtin.quicknote.scratchpad"]
         )
     ]
 }
@@ -660,7 +954,7 @@ public struct IslandBentoDeckSolution: Sendable, Equatable {
 
 /// Pure, zero-UI reducer for Bento slot packing, drag reordering, Smart Stack merging, flipping, and resizing (`ADR-030`).
 public enum IslandBentoDeckReducer {
-    public static let interactiveCycleSizes: [IslandWidgetSize] = [.small1x1, .wide2x1, .canvas2x2]
+    public static let interactiveCycleSizes: [IslandWidgetSize] = [.small1x1, .wide2x1, .tall1x2, .canvas2x2]
 
     public static func sanitizeDeck(_ slots: [IslandBentoSlotConfig]) -> [IslandBentoSlotConfig] {
         var usedSlotIDs: Set<String> = []
@@ -883,7 +1177,8 @@ public enum IslandBentoDeckReducer {
     public static func mountWidget(
         slots: [IslandBentoSlotConfig],
         widgetID: String,
-        preferredSize: IslandWidgetSize = .small1x1
+        preferredSize: IslandWidgetSize = .small1x1,
+        updateExistingSize: Bool = false
     ) -> [IslandBentoSlotConfig] {
         let trimmed = widgetID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return sanitizeDeck(slots) }
@@ -891,6 +1186,9 @@ public enum IslandBentoDeckReducer {
         if let existingIdx = next.firstIndex(where: { $0.stackWidgetIDs.contains(trimmed) }) {
             if let stackPos = next[existingIdx].stackWidgetIDs.firstIndex(of: trimmed) {
                 next[existingIdx].activeStackIndex = stackPos
+            }
+            if updateExistingSize {
+                next[existingIdx].size = preferredSize
             }
             return next
         }
@@ -924,5 +1222,106 @@ public enum IslandBentoDeckReducer {
         // Otherwise insert at front so it immediately becomes visible on the Bento stage.
         next.insert(candidateSlot, at: 0)
         return sanitizeDeck(next)
+    }
+
+    /// Mounts or repositions a gallery widget dropped directly onto the Bento deck at an optional target slot.
+    public static func mountWidgetAtTarget(
+        slots: [IslandBentoSlotConfig],
+        widgetID: String,
+        preferredSize: IslandWidgetSize,
+        targetSlotID: String?,
+        insertAfter: Bool = false,
+        mergeIntoTargetSlot: Bool = false
+    ) -> [IslandBentoSlotConfig] {
+        let trimmed = widgetID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return sanitizeDeck(slots) }
+        guard let targetSlotID else {
+            return mountWidget(
+                slots: slots,
+                widgetID: trimmed,
+                preferredSize: preferredSize,
+                updateExistingSize: true
+            )
+        }
+
+        var next = sanitizeDeck(slots)
+        guard let targetIdx = next.firstIndex(where: { $0.id == targetSlotID }) else {
+            return mountWidget(
+                slots: next,
+                widgetID: trimmed,
+                preferredSize: preferredSize,
+                updateExistingSize: true
+            )
+        }
+
+        if mergeIntoTargetSlot {
+            if let existingIdx = next.firstIndex(where: { $0.stackWidgetIDs.contains(trimmed) }) {
+                if existingIdx == targetIdx {
+                    if let pos = next[existingIdx].stackWidgetIDs.firstIndex(of: trimmed) {
+                        next[existingIdx].activeStackIndex = pos
+                    }
+                    return next
+                }
+                if next[targetIdx].stackWidgetIDs.count < IslandBentoSlotConfig.maxStackDepth {
+                    if let pos = next[existingIdx].stackWidgetIDs.firstIndex(of: trimmed) {
+                        next[existingIdx].stackWidgetIDs.remove(at: pos)
+                        if next[existingIdx].stackWidgetIDs.isEmpty {
+                            next.remove(at: existingIdx)
+                        } else {
+                            next[existingIdx].activeStackIndex = min(
+                                max(0, next[existingIdx].activeStackIndex),
+                                next[existingIdx].stackWidgetIDs.count - 1
+                            )
+                        }
+                    }
+                    if let refreshedTargetIdx = next.firstIndex(where: { $0.id == targetSlotID }) {
+                        next[refreshedTargetIdx].stackWidgetIDs.append(trimmed)
+                        next[refreshedTargetIdx].activeStackIndex = next[refreshedTargetIdx].stackWidgetIDs.count - 1
+                    }
+                    return sanitizeDeck(next)
+                }
+            } else if next[targetIdx].stackWidgetIDs.count < IslandBentoSlotConfig.maxStackDepth {
+                next[targetIdx].stackWidgetIDs.append(trimmed)
+                next[targetIdx].activeStackIndex = next[targetIdx].stackWidgetIDs.count - 1
+                return sanitizeDeck(next)
+            }
+        }
+
+        if let existingIdx = next.firstIndex(where: { $0.stackWidgetIDs.contains(trimmed) }) {
+            if let pos = next[existingIdx].stackWidgetIDs.firstIndex(of: trimmed) {
+                next[existingIdx].activeStackIndex = pos
+            }
+            next[existingIdx].size = preferredSize
+            let movingID = next[existingIdx].id
+            if movingID != targetSlotID {
+                next = reorder(
+                    slots: next,
+                    movingSlotID: movingID,
+                    targetSlotID: targetSlotID,
+                    insertAfter: insertAfter
+                )
+            }
+            return sanitizeDeck(next)
+        }
+
+        let candidateSlot = IslandBentoSlotConfig(
+            id: "slot.\(trimmed)",
+            size: preferredSize,
+            stackWidgetIDs: [trimmed]
+        )
+        let insertionIndex = min(next.count, insertAfter ? targetIdx + 1 : targetIdx)
+        var positionedDeck = next
+        positionedDeck.insert(candidateSlot, at: insertionIndex)
+        let solved = solve(slots: positionedDeck)
+        if solved.overflowSlotIDs.isEmpty {
+            return sanitizeDeck(positionedDeck)
+        }
+
+        return mountWidget(
+            slots: next,
+            widgetID: trimmed,
+            preferredSize: preferredSize,
+            updateExistingSize: true
+        )
     }
 }

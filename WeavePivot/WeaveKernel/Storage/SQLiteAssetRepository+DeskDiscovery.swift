@@ -34,6 +34,15 @@ extension SQLiteAssetRepository {
     /// A filesystem check is an observation. It must not change the sort order, reclaim an
     /// item after removal, or overwrite a concurrent relocation to a new bookmark.
     public func recordDeskAvailability(_ changes: [(asset: WeaveAsset, availability: SourceAvailability)]) async throws {
+        try await recordSourceAvailability(changes, in: .deskResident)
+    }
+
+    /// Records observed external source availability for a given retention scope without altering
+    /// `updated_at`, reviving removed rows, or clobbering concurrent relocations.
+    public func recordSourceAvailability(
+        _ changes: [(asset: WeaveAsset, availability: SourceAvailability)],
+        in scope: RetentionScope
+    ) async throws {
         guard !changes.isEmpty else { return }
         try await withTrackedWrite {
             let db = try await openHandle()
@@ -45,12 +54,13 @@ extension SQLiteAssetRepository {
                     AND last_known_path = ? AND bookmark_data = ? AND source_availability = ?;
                     """, on: db)
                 defer { sqlite3_finalize(stmt) }
+                let scopeBit = Int64(Self.scopeBit(for: scope))
                 for (asset, availability) in changes {
                     guard case let .externalReference(bookmark, path) = asset.payloadLocation else { continue }
                     sqlite3_reset(stmt)
                     bindText(availability.rawValue, at: 1, in: stmt)
                     bindText(asset.id.uuidString, at: 2, in: stmt)
-                    bindInt64(Int64(Self.scopeBit(for: .deskResident)), at: 3, in: stmt)
+                    bindInt64(scopeBit, at: 3, in: stmt)
                     bindText(path, at: 4, in: stmt)
                     bindBlob(bookmark, at: 5, in: stmt)
                     bindText(asset.sourceAvailability.rawValue, at: 6, in: stmt)
@@ -58,7 +68,7 @@ extension SQLiteAssetRepository {
                 }
                 try execute("COMMIT;", on: db)
             } catch {
-                rollbackTransaction(on: db, operation: "recordDeskAvailability.rollback")
+                rollbackTransaction(on: db, operation: "recordSourceAvailability.rollback")
                 throw error
             }
         }

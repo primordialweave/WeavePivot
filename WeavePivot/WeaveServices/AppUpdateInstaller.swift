@@ -101,6 +101,31 @@ enum AppUpdateInstaller {
             defer { close(descriptor) }
             if unlink(file.path) == 0 { rmdir(receipt.path) }
         }
+        pruneStaleUpdateBackups()
+    }
+
+    private static func pruneStaleUpdateBackups(olderThan seconds: TimeInterval = 300) {
+        guard let parent = installationTarget()?.url.deletingLastPathComponent() else { return }
+        let manager = FileManager.default
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .isSymbolicLinkKey, .isDirectoryKey]
+        guard FileIdentity(directoryAt: parent) != nil,
+              let entries = try? manager.contentsOfDirectory(
+                at: parent,
+                includingPropertiesForKeys: keys,
+                options: []
+              ) else { return }
+        let cutoff = Date().addingTimeInterval(-seconds)
+        for entry in entries {
+            let name = entry.lastPathComponent
+            guard name.hasPrefix(".WeavePivot-update-"),
+                  UUID(uuidString: String(name.dropFirst(".WeavePivot-update-".count))) != nil,
+                  let values = try? entry.resourceValues(forKeys: Set(keys)),
+                  values.isSymbolicLink != true,
+                  values.isDirectory == true,
+                  let modified = values.contentModificationDate,
+                  modified < cutoff else { continue }
+            try? manager.removeItem(at: entry)
+        }
     }
 
     static func installImage(

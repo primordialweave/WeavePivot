@@ -1,3 +1,4 @@
+import CFNetwork
 import Darwin
 import Foundation
 import Network
@@ -93,6 +94,54 @@ public enum PluginNetworkSecurityEvaluator {
         if b0 == 198 && b1 == 51 && b2 == 100 { return true }       // 198.51.100.0/24 (TEST-NET-2)
         if b0 == 203 && b1 == 0 && b2 == 113 { return true }        // 203.0.113.0/24 (TEST-NET-3)
         if b0 >= 224 { return true }                                // 224.0.0.0/4 multicast & 240.0.0.0/4 reserved
+        return false
+    }
+
+    /// Returns true if `rawHost` is an IPv4 address in RFC 2544 `198.18.0.0/15`, the standard Fake-IP pool
+    /// synthesized by macOS TUN proxies (Clash / Mihomo / Surge / Sing-box / Shadowrocket) for external domains.
+    public static func isTunnelFakeIPAddress(_ rawHost: String) -> Bool {
+        let normalized = stripBracketsAndZone(rawHost)
+        var addr4 = in_addr()
+        guard inet_pton(AF_INET, normalized, &addr4) == 1 else { return false }
+        let value = UInt32(bigEndian: addr4.s_addr)
+        let b0 = UInt8((value >> 24) & 0xFF)
+        let b1 = UInt8((value >> 16) & 0xFF)
+        return b0 == 198 && (b1 == 18 || b1 == 19)
+    }
+
+    /// Detects whether macOS currently has an active system HTTP/HTTPS/SOCKS proxy or an IPv4-routed `utun*`
+    /// tunnel interface (100% public `CFNetwork` + POSIX `getifaddrs` APIs).
+    public static func hasActiveTunnelOrProxyInterface() -> Bool {
+        if let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any] {
+            let httpEnabled = (settings[kCFNetworkProxiesHTTPEnable as String] as? NSNumber)?.boolValue ?? false
+            let httpsEnabled = (settings[kCFNetworkProxiesHTTPSEnable as String] as? NSNumber)?.boolValue ?? false
+            let socksEnabled = (settings[kCFNetworkProxiesSOCKSEnable as String] as? NSNumber)?.boolValue ?? false
+            let pacEnabled = (settings[kCFNetworkProxiesProxyAutoConfigEnable as String] as? NSNumber)?.boolValue ?? false
+            if httpEnabled || httpsEnabled || socksEnabled || pacEnabled {
+                return true
+            }
+        }
+
+        var ifaddrPtr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddrPtr) == 0, let head = ifaddrPtr else { return false }
+        defer { freeifaddrs(head) }
+
+        var cursor: UnsafeMutablePointer<ifaddrs>? = head
+        while let current = cursor {
+            defer { cursor = current.pointee.ifa_next }
+            let flags = Int32(current.pointee.ifa_flags)
+            guard (flags & IFF_UP) != 0,
+                  (flags & IFF_RUNNING) != 0,
+                  let namePtr = current.pointee.ifa_name,
+                  let addr = current.pointee.ifa_addr,
+                  addr.pointee.sa_family == UInt8(AF_INET) else {
+                continue
+            }
+            let name = String(cString: namePtr)
+            if name.hasPrefix("utun") {
+                return true
+            }
+        }
         return false
     }
 
@@ -196,7 +245,8 @@ public enum PluginNetworkSecurityEvaluator {
         policy: PluginNetworkPolicy?,
         isRedirect: Bool = false,
         previousURL: URL? = nil,
-        dnsResolver: DNSResolver? = nil
+        dnsResolver: DNSResolver? = nil,
+        allowTunnelFakeIP: Bool = PluginNetworkSecurityEvaluator.hasActiveTunnelOrProxyInterface()
     ) throws -> String {
         try validateAndResolveTargetURL(
             url,
@@ -204,7 +254,8 @@ public enum PluginNetworkSecurityEvaluator {
             policy: policy,
             isRedirect: isRedirect,
             previousURL: previousURL,
-            dnsResolver: dnsResolver
+            dnsResolver: dnsResolver,
+            allowTunnelFakeIP: allowTunnelFakeIP
         ).host
     }
 
@@ -216,7 +267,8 @@ public enum PluginNetworkSecurityEvaluator {
         policy: PluginNetworkPolicy?,
         isRedirect: Bool = false,
         previousURL: URL? = nil,
-        dnsResolver: DNSResolver? = nil
+        dnsResolver: DNSResolver? = nil,
+        allowTunnelFakeIP: Bool = PluginNetworkSecurityEvaluator.hasActiveTunnelOrProxyInterface()
     ) throws -> ValidatedNetworkTarget {
         guard let scheme = url.scheme?.lowercased(),
               let rawHost = url.host,
@@ -315,6 +367,9 @@ public enum PluginNetworkSecurityEvaluator {
         } else if let dnsResolver {
             let resolvedIPs = dnsResolver(normalizedHost)
             for ip in resolvedIPs where isPrivateOrReservedIPAddress(ip) {
+                if allowTunnelFakeIP && scheme == "https" && isTunnelFakeIPAddress(ip) {
+                    continue
+                }
                 throw PluginNetworkError.ssrfBlocked(ip)
             }
             validatedIPs = resolvedIPs
@@ -1119,11 +1174,16 @@ public final class IPPinnedPluginNetworkTransport: PluginNetworkTransport, @unch
             body: body
         )
 
+        let deadline = Date().addingTimeInterval(max(0.2, remainingTimeout))
         var lastConnectError: Error?
         var connection: (any PinnedNetworkConnection)?
         for ip in candidates {
             try Task.checkCancellation()
-            let perAttemptTimeout = max(0.2, remainingTimeout)
+            let budget = deadline.timeIntervalSinceNow
+            if budget <= 0 {
+                throw PluginNetworkError.transportFailed("request_timeout")
+            }
+            let perAttemptTimeout = max(0.2, budget)
             do {
                 connection = try await dialer.connect(
                     pinnedIP: ip,
@@ -1149,36 +1209,55 @@ public final class IPPinnedPluginNetworkTransport: PluginNetworkTransport, @unch
         }
         defer { activeConnection.close() }
 
-        let deadline = Date().addingTimeInterval(max(0.2, remainingTimeout))
+        let remainingAfterConnect = deadline.timeIntervalSinceNow
+        if remainingAfterConnect <= 0 {
+            throw PluginNetworkError.transportFailed("request_timeout")
+        }
+        let timedOut = OSAllocatedUnfairLock(initialState: false)
         let timeoutTask = Task {
-            let ns = UInt64(max(0.2, remainingTimeout) * 1_000_000_000)
+            let ns = UInt64(max(0.05, remainingAfterConnect) * 1_000_000_000)
             try? await Task.sleep(nanoseconds: ns)
             if !Task.isCancelled {
+                timedOut.withLock { $0 = true }
                 activeConnection.close()
             }
         }
         defer { timeoutTask.cancel() }
 
-        try await activeConnection.send(wireRequest)
+        do {
+            try await activeConnection.send(wireRequest)
 
-        var accumulator = PinnedHTTPWireCodec.ResponseAccumulator(
-            method: method,
-            maxResponseBytes: maxResponseBytes
-        )
-        while !accumulator.isComplete {
-            if Date() >= deadline {
-                activeConnection.close()
+            var accumulator = PinnedHTTPWireCodec.ResponseAccumulator(
+                method: method,
+                maxResponseBytes: maxResponseBytes
+            )
+            while !accumulator.isComplete {
+                if Date() >= deadline {
+                    timedOut.withLock { $0 = true }
+                    activeConnection.close()
+                    throw PluginNetworkError.transportFailed("request_timeout")
+                }
+                try Task.checkCancellation()
+                guard let chunk = try await activeConnection.receiveChunk(maxLength: Self.receiveChunkBytes) else {
+                    if timedOut.withLock({ $0 }) {
+                        throw PluginNetworkError.transportFailed("request_timeout")
+                    }
+                    return try accumulator.finishEOF()
+                }
+                if !chunk.isEmpty {
+                    try accumulator.append(chunk)
+                }
+            }
+            return try accumulator.parsedIfComplete() ?? accumulator.finishEOF()
+        } catch let error as PluginNetworkError where timedOut.withLock({ $0 }) {
+            if case .cancelled = error {
                 throw PluginNetworkError.transportFailed("request_timeout")
             }
-            try Task.checkCancellation()
-            guard let chunk = try await activeConnection.receiveChunk(maxLength: Self.receiveChunkBytes) else {
-                return try accumulator.finishEOF()
+            if case .transportFailed = error {
+                throw PluginNetworkError.transportFailed("request_timeout")
             }
-            if !chunk.isEmpty {
-                try accumulator.append(chunk)
-            }
+            throw error
         }
-        return try accumulator.parsedIfComplete() ?? accumulator.finishEOF()
     }
 
     private func isRedirectStatus(_ statusCode: Int) -> Bool {

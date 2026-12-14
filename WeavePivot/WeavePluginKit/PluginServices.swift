@@ -197,6 +197,55 @@ public protocol PluginLogger: Sendable {
     func log(_ level: PluginLogLevel, _ message: String)
 }
 
+/// Approximate city-level location reading returned to plugins only after explicit user interaction.
+public struct PluginLocationReading: Codable, Sendable, Equatable {
+    public let latitude: Double
+    public let longitude: Double
+    public let city: String?
+    public let region: String?
+    public let country: String?
+
+    public init(
+        latitude: Double,
+        longitude: Double,
+        city: String? = nil,
+        region: String? = nil,
+        country: String? = nil
+    ) {
+        self.latitude = latitude
+        self.longitude = longitude
+        self.city = city
+        self.region = region
+        self.country = country
+    }
+}
+
+/// Typed failure codes for host-mediated `PluginLocationBroker`.
+public enum PluginLocationError: Error, Sendable, Equatable {
+    case userInteractionRequired
+    case blockedByMistShield
+    case servicesDisabled
+    case permissionDenied
+    case timeout
+    case unavailable
+
+    public var code: String {
+        switch self {
+        case .userInteractionRequired: "userInteractionRequired"
+        case .blockedByMistShield: "blockedByMistShield"
+        case .servicesDisabled: "servicesDisabled"
+        case .permissionDenied: "permissionDenied"
+        case .timeout: "timeout"
+        case .unavailable: "unavailable"
+        }
+    }
+}
+
+/// Privacy-first, strictly user-initiated city-level location broker (never polls in background).
+public protocol PluginLocationBroker: Sendable {
+    func requestCurrentLocation(isUserInitiated: Bool) async throws -> PluginLocationReading
+}
+
 /// Typed kernel event stream subscription (`PLUGIN_ARCHITECTURE.md §9`).
 public protocol PluginEventSubscribing: Sendable {
     func events() -> AsyncStream<KernelEvent>
@@ -222,6 +271,7 @@ public struct PluginContextServices: Sendable {
     public let logger: (any PluginLogger)?
     public let network: (any PluginNetworkBroker)?
     public let secrets: (any PluginSecretBroker)?
+    public let location: (any PluginLocationBroker)?
 
     public init(
         assets: (any PluginAssetBroker)? = nil,
@@ -236,7 +286,8 @@ public struct PluginContextServices: Sendable {
         eventBus: (any PluginEventSubscribing)? = nil,
         logger: (any PluginLogger)? = nil,
         network: (any PluginNetworkBroker)? = nil,
-        secrets: (any PluginSecretBroker)? = nil
+        secrets: (any PluginSecretBroker)? = nil,
+        location: (any PluginLocationBroker)? = nil
     ) {
         self.assets = assets
         self.settings = settings
@@ -251,5 +302,6 @@ public struct PluginContextServices: Sendable {
         self.logger = logger
         self.network = network
         self.secrets = secrets
+        self.location = location
     }
 }

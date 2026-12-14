@@ -300,6 +300,24 @@ private final class WorkerSession {
         }
         weave?.setObject(isNetworkEnabled, forKeyedSubscript: "isNetworkEnabled" as NSString)
 
+        let requestCurrentLocation: @convention(block) () -> [String: Any] = { [weak self] in
+            guard let self else {
+                return ["ok": false, "code": "unavailable", "error": "Worker session inactive."]
+            }
+            let reply = self.performHostCall(method: "requestCurrentLocation", payload: [:])
+            if let json = reply.resultJSON,
+               let data = json.data(using: .utf8),
+               let decoded = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                return decoded
+            }
+            return [
+                "ok": false,
+                "code": "unavailable",
+                "error": reply.error ?? "Location unavailable."
+            ]
+        }
+        weave?.setObject(requestCurrentLocation, forKeyedSubscript: "requestCurrentLocation" as NSString)
+
         context.setObject(weave, forKeyedSubscript: "weave" as NSString)
     }
 

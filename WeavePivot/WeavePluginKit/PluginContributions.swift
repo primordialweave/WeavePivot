@@ -119,6 +119,12 @@ public protocol PluginSettingsObserving: WeavePlugin {
     func handleSettingChanged(key: String, value: PluginSettingValue?) async
 }
 
+/// Optional host-scheduled periodic refresh hook invoked ONLY when the user explicitly opts into auto-refresh
+/// and network access (`ADR-026`, `MOT-03`). Returns `true` when plugin state updated and UI surfaces should refresh.
+public protocol ScheduledRefreshProviding: WeavePlugin {
+    func performScheduledRefresh() async -> Bool
+}
+
 // MARK: - Dynamic Hub Declarative Page & Island Panel Drop Handling
 
 /// Allows any plugin with `HubSidebarContributing` to render a full-fidelity native Liquid Jade page

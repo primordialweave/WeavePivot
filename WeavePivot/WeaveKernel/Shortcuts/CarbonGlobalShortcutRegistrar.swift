@@ -16,7 +16,7 @@ public final class CarbonGlobalShortcutRegistrar: GlobalShortcutRegistrar {
     }
 
     private struct ActiveRegistration {
-        let hotKeyRef: EventHotKeyRef
+        var hotKeyRef: EventHotKeyRef?
         let combination: KeyCombination
         let handler: @MainActor () -> Void
     }
@@ -25,6 +25,7 @@ public final class CarbonGlobalShortcutRegistrar: GlobalShortcutRegistrar {
     private var retainedCallbackBox: UnsafeMutableRawPointer?
     private var nextID: UInt32 = 1
     private var registrations: [UInt32: ActiveRegistration] = [:]
+    private var isSuspended = false
 
     public init() {}
 
@@ -42,6 +43,37 @@ public final class CarbonGlobalShortcutRegistrar: GlobalShortcutRegistrar {
         return mask
     }
 
+    public func setSuspended(_ suspended: Bool) {
+        guard isSuspended != suspended else { return }
+        isSuspended = suspended
+        if suspended {
+            for id in registrations.keys {
+                if let hotKeyRef = registrations[id]?.hotKeyRef {
+                    UnregisterEventHotKey(hotKeyRef)
+                    registrations[id]?.hotKeyRef = nil
+                }
+            }
+        } else {
+            guard !registrations.isEmpty, installEventHandlerIfNeeded() == noErr else { return }
+            for id in registrations.keys.sorted() {
+                guard let entry = registrations[id], entry.hotKeyRef == nil else { continue }
+                let hotKeyID = EventHotKeyID(signature: Self.signature, id: id)
+                var hotKeyRef: EventHotKeyRef?
+                let status = RegisterEventHotKey(
+                    entry.combination.keyCode,
+                    Self.carbonModifiers(from: entry.combination.modifiers),
+                    hotKeyID,
+                    GetApplicationEventTarget(),
+                    0,
+                    &hotKeyRef
+                )
+                if status == noErr, let hotKeyRef {
+                    registrations[id]?.hotKeyRef = hotKeyRef
+                }
+            }
+        }
+    }
+
     public func register(
         combination: KeyCombination,
         handler: @escaping @MainActor () -> Void
@@ -51,14 +83,23 @@ public final class CarbonGlobalShortcutRegistrar: GlobalShortcutRegistrar {
             return .failed(osStatus: OSStatus(eventHotKeyExistsErr))
         }
 
+        let id = nextID
+        nextID &+= 1
+        if nextID == 0 { nextID = 1 }
+
+        if isSuspended {
+            registrations[id] = ActiveRegistration(
+                hotKeyRef: nil,
+                combination: combination,
+                handler: handler
+            )
+            return .registered(GlobalShortcutRegistrationToken(id: id))
+        }
+
         let installStatus = installEventHandlerIfNeeded()
         guard installStatus == noErr else {
             return .failed(osStatus: installStatus)
         }
-
-        let id = nextID
-        nextID &+= 1
-        if nextID == 0 { nextID = 1 }
 
         let hotKeyID = EventHotKeyID(signature: Self.signature, id: id)
         var hotKeyRef: EventHotKeyRef?
@@ -86,7 +127,9 @@ public final class CarbonGlobalShortcutRegistrar: GlobalShortcutRegistrar {
 
     public func unregister(token: GlobalShortcutRegistrationToken) {
         guard let removed = registrations.removeValue(forKey: token.id) else { return }
-        UnregisterEventHotKey(removed.hotKeyRef)
+        if let hotKeyRef = removed.hotKeyRef {
+            UnregisterEventHotKey(hotKeyRef)
+        }
         if registrations.isEmpty {
             removeEventHandlerIfInstalled()
         }
@@ -94,7 +137,9 @@ public final class CarbonGlobalShortcutRegistrar: GlobalShortcutRegistrar {
 
     public func unregisterAll() {
         for registration in registrations.values {
-            UnregisterEventHotKey(registration.hotKeyRef)
+            if let hotKeyRef = registration.hotKeyRef {
+                UnregisterEventHotKey(hotKeyRef)
+            }
         }
         registrations.removeAll()
         removeEventHandlerIfInstalled()

@@ -14,9 +14,16 @@ public struct ExternalPluginInstallReview: Sendable, Equatable {
     public let catalogMatch: PluginBundleCatalogMatch?
 
     public var canInstall: Bool {
-        validationReport.isValid
-            && validationReport.manifest != nil
-            && catalogMatch?.isDigestMismatch != true
+        guard validationReport.isValid,
+              let manifest = validationReport.manifest,
+              catalogMatch?.isDigestMismatch != true else {
+            return false
+        }
+        if manifest.tier == .extensionKit {
+            return appexInspection?.hasValidCodeSignature == true
+                && appexInspection?.matchesWeaveExtensionPoint == true
+        }
+        return true
     }
 
     public init(

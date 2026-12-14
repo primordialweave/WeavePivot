@@ -218,6 +218,7 @@ actor JSCWorkerProcessClient {
         let worker = Process()
         worker.executableURL = executableURL
         worker.arguments = []
+        worker.environment = [:]
         worker.standardInput = inputPipe
         worker.standardOutput = outputPipe
         worker.standardError = stderrPipe

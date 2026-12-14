@@ -181,25 +181,64 @@ public enum KeyCode {
     public static let ansi4: UInt32 = 0x15
     public static let ansi6: UInt32 = 0x16
     public static let ansi5: UInt32 = 0x17
+    public static let ansiEqual: UInt32 = 0x18
     public static let ansi9: UInt32 = 0x19
     public static let ansi7: UInt32 = 0x1A
+    public static let ansiMinus: UInt32 = 0x1B
     public static let ansi8: UInt32 = 0x1C
     public static let ansi0: UInt32 = 0x1D
+    public static let ansiRightBracket: UInt32 = 0x1E
     public static let ansiO: UInt32 = 0x1F
     public static let ansiU: UInt32 = 0x20
+    public static let ansiLeftBracket: UInt32 = 0x21
     public static let ansiI: UInt32 = 0x22
     public static let ansiP: UInt32 = 0x23
     public static let returnKey: UInt32 = 0x24
     public static let ansiL: UInt32 = 0x25
     public static let ansiJ: UInt32 = 0x26
+    public static let ansiQuote: UInt32 = 0x27
     public static let ansiK: UInt32 = 0x28
+    public static let ansiSemicolon: UInt32 = 0x29
+    public static let ansiBackslash: UInt32 = 0x2A
+    public static let ansiComma: UInt32 = 0x2B
+    public static let ansiSlash: UInt32 = 0x2C
     public static let ansiN: UInt32 = 0x2D
     public static let ansiM: UInt32 = 0x2E
+    public static let ansiPeriod: UInt32 = 0x2F
     public static let tab: UInt32 = 0x30
     public static let space: UInt32 = 0x31
+    public static let ansiGrave: UInt32 = 0x32
     public static let delete: UInt32 = 0x33
     public static let escape: UInt32 = 0x35
+    public static let f17: UInt32 = 0x40
+    public static let f18: UInt32 = 0x4F
     public static let f19: UInt32 = 0x50
+    public static let f20: UInt32 = 0x5A
+    public static let f5: UInt32 = 0x60
+    public static let f6: UInt32 = 0x61
+    public static let f7: UInt32 = 0x62
+    public static let f3: UInt32 = 0x63
+    public static let f8: UInt32 = 0x64
+    public static let f9: UInt32 = 0x65
+    public static let f11: UInt32 = 0x67
+    public static let f13: UInt32 = 0x69
+    public static let f16: UInt32 = 0x6A
+    public static let f14: UInt32 = 0x6B
+    public static let f10: UInt32 = 0x6D
+    public static let f12: UInt32 = 0x6F
+    public static let f15: UInt32 = 0x71
+    public static let home: UInt32 = 0x73
+    public static let pageUp: UInt32 = 0x74
+    public static let forwardDelete: UInt32 = 0x75
+    public static let f4: UInt32 = 0x76
+    public static let end: UInt32 = 0x77
+    public static let f2: UInt32 = 0x78
+    public static let pageDown: UInt32 = 0x79
+    public static let f1: UInt32 = 0x7A
+    public static let leftArrow: UInt32 = 0x7B
+    public static let rightArrow: UInt32 = 0x7C
+    public static let downArrow: UInt32 = 0x7D
+    public static let upArrow: UInt32 = 0x7E
 
     public static func label(for keyCode: UInt32) -> String {
         switch keyCode {
@@ -239,12 +278,51 @@ public enum KeyCode {
         case ansi7: "7"
         case ansi8: "8"
         case ansi9: "9"
+        case ansiEqual: "="
+        case ansiMinus: "-"
+        case ansiLeftBracket: "["
+        case ansiRightBracket: "]"
+        case ansiBackslash: "\\"
+        case ansiSemicolon: ";"
+        case ansiQuote: "'"
+        case ansiComma: ","
+        case ansiPeriod: "."
+        case ansiSlash: "/"
+        case ansiGrave: "`"
         case space: "Space"
         case returnKey: "↩"
         case tab: "⇥"
         case delete: "⌫"
+        case forwardDelete: "⌦"
         case escape: "⎋"
+        case home: "↖"
+        case end: "↘"
+        case pageUp: "⇞"
+        case pageDown: "⇟"
+        case leftArrow: "←"
+        case rightArrow: "→"
+        case upArrow: "↑"
+        case downArrow: "↓"
+        case f1: "F1"
+        case f2: "F2"
+        case f3: "F3"
+        case f4: "F4"
+        case f5: "F5"
+        case f6: "F6"
+        case f7: "F7"
+        case f8: "F8"
+        case f9: "F9"
+        case f10: "F10"
+        case f11: "F11"
+        case f12: "F12"
+        case f13: "F13"
+        case f14: "F14"
+        case f15: "F15"
+        case f16: "F16"
+        case f17: "F17"
+        case f18: "F18"
         case f19: "F19"
+        case f20: "F20"
         default: "Key(\(keyCode))"
         }
     }

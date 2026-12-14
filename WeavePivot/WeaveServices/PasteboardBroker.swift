@@ -1315,4 +1315,14 @@ public final class PasteboardBroker {
             }
         }
     }
+
+    /// Returns the safe AppKit outbound drag operation mask for prepared pasteboard items.
+    ///
+    /// - File URL drags stay strictly `.copy` so Finder never moves or alters the user's external files.
+    /// - Text/link drags without `.fileURL` also advertise `.generic` so Electron/Chromium editors
+    ///   (such as Claude Desktop) and Cocoa text views that return `.generic` accept the drop.
+    public nonisolated static func outboundDragOperationMask(for items: [NSPasteboardItem]) -> NSDragOperation {
+        let containsFileURL = items.contains { $0.types.contains(.fileURL) }
+        return containsFileURL ? .copy : [.copy, .generic]
+    }
 }

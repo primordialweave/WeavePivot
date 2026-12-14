@@ -300,6 +300,8 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
     public var enabledCompartments: [IslandCompartment]
     public var quickActionIDs: [IslandQuickActionID]
     public var showsDormantLiveWings: Bool
+    /// Whether the right-side Obsidian-Gold Monkey Hair Clone satellite orb (`猴毛分身`) may appear beside Weave Island.
+    public var showsTrailingHairClone: Bool
     /// Ordered user placement configuration for plugin widgets hosted in Hub Bento grid and/or top-wing compartments.
     /// Defaults empty so Hub starts in its ultra-sleek compact quick-actions form until the user opts in.
     public var widgetPlacements: [IslandWidgetPlacementConfig]
@@ -337,6 +339,7 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         case enabledCompartments
         case quickActionIDs
         case showsDormantLiveWings
+        case showsTrailingHairClone
         case widgetPlacements
         case bentoSlots
         case companionMode
@@ -369,6 +372,7 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         enabledCompartments: [IslandCompartment] = IslandCompartment.allCases,
         quickActionIDs: [IslandQuickActionID] = IslandPreferences.defaultQuickActions,
         showsDormantLiveWings: Bool = true,
+        showsTrailingHairClone: Bool = true,
         widgetPlacements: [IslandWidgetPlacementConfig] = [],
         bentoSlots: [IslandBentoSlotConfig] = IslandBentoSlotConfig.defaultBlackGoldLayout,
         companionMode: IslandCompanionMode = .wukong,
@@ -399,6 +403,7 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         self.enabledCompartments = enabledCompartments
         self.quickActionIDs = quickActionIDs
         self.showsDormantLiveWings = showsDormantLiveWings
+        self.showsTrailingHairClone = showsTrailingHairClone
         self.widgetPlacements = widgetPlacements
         self.bentoSlots = bentoSlots
         self.companionMode = companionMode
@@ -432,6 +437,7 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         self.enabledCompartments = try c.decodeIfPresent([IslandCompartment].self, forKey: .enabledCompartments) ?? IslandCompartment.allCases
         self.quickActionIDs = try c.decodeIfPresent([IslandQuickActionID].self, forKey: .quickActionIDs) ?? IslandPreferences.defaultQuickActions
         self.showsDormantLiveWings = try c.decodeIfPresent(Bool.self, forKey: .showsDormantLiveWings) ?? true
+        self.showsTrailingHairClone = try c.decodeIfPresent(Bool.self, forKey: .showsTrailingHairClone) ?? true
         let decodedPlacements = try c.decodeIfPresent([IslandWidgetPlacementConfig].self, forKey: .widgetPlacements) ?? []
         self.widgetPlacements = decodedPlacements
         if let explicitBento = try c.decodeIfPresent([IslandBentoSlotConfig].self, forKey: .bentoSlots) {

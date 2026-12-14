@@ -202,13 +202,11 @@ public enum ExtensionKitBundleInspector {
             throw ExtensionKitHostError.invalidBundle([.symlinkRejected(appexName)])
         }
 
-        let infoPlistURL = appexURL
-            .appendingPathComponent("Contents", isDirectory: true)
-            .appendingPathComponent("Info.plist", isDirectory: false)
+        let contentsURL = appexURL.appendingPathComponent("Contents", isDirectory: true)
         guard let data = WeaveBoundaryDiagnostics.run(
             domain: .xpc,
             operation: "inspector.readAppexInfoPlist",
-            { try Data(contentsOf: infoPlistURL) }
+            { try POSIXAtomicFileStore.readRegularFile(fileName: "Info.plist", inDirectory: contentsURL, maxBytes: 1_048_576) }
         ),
               let plist = WeaveBoundaryDiagnostics.runOptional(
                 domain: .xpc,
@@ -1134,14 +1132,31 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
         isCompartment: Bool,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot {
+        await renderIslandWidget(
+            widgetID: widgetID,
+            size: size,
+            mode: .live,
+            isCompartment: isCompartment,
+            fieldValues: fieldValues
+        )
+    }
+
+    public func renderIslandWidget(
+        widgetID: String,
+        size: IslandWidgetSize,
+        mode: IslandWidgetRenderMode,
+        isCompartment: Bool,
+        fieldValues: [String: PluginSettingValue]
+    ) async -> JadeDeclarativeViewSnapshot {
         struct RenderRequest: Codable {
             let widgetID: String
             let size: IslandWidgetSize
+            let mode: IslandWidgetRenderMode
             let isCompartment: Bool
             let fieldValues: [String: PluginSettingValue]
         }
         let payload = encodeXPCJSON(
-            RenderRequest(widgetID: widgetID, size: size, isCompartment: isCompartment, fieldValues: fieldValues),
+            RenderRequest(widgetID: widgetID, size: size, mode: mode, isCompartment: isCompartment, fieldValues: fieldValues),
             operation: "host.encodeRenderIslandWidget"
         )
         if let res = await WeaveBoundaryDiagnostics.runAsync(domain: .xpc, operation: "host.sendRenderIslandWidget", {

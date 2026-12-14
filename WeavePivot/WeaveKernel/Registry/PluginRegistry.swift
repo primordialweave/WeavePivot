@@ -789,6 +789,7 @@ public actor PluginRegistry {
         pluginID: String,
         widgetID: String,
         size: IslandWidgetSize,
+        mode: IslandWidgetRenderMode = .live,
         isCompartment: Bool,
         fieldValues: [String: PluginSettingValue] = [:]
     ) async -> JadeDeclarativeViewSnapshot? {
@@ -798,6 +799,7 @@ public actor PluginRegistry {
         return await contributor.renderIslandWidget(
             widgetID: widgetID,
             size: size,
+            mode: mode,
             isCompartment: isCompartment,
             fieldValues: fieldValues
         )
@@ -1000,6 +1002,14 @@ public actor PluginRegistry {
            let observer = entry.plugin as? any PluginSettingsObserving {
             await observer.handleSettingChanged(key: key, value: value)
         }
+    }
+
+    @discardableResult
+    public func performScheduledRefresh(pluginID: String) async -> Bool {
+        guard let entry = entries[pluginID], entry.state.isActive,
+              let provider = entry.plugin as? any ScheduledRefreshProviding else { return false }
+        recordUsage(pluginID: pluginID)
+        return await provider.performScheduledRefresh()
     }
 
     public func searchWorkspace(query: String, mistEnabled: Bool) async -> [PluginSearchResult] {

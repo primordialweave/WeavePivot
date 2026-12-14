@@ -1098,6 +1098,23 @@ public struct SensitiveContentFilter: Sendable {
     public func shouldIgnore(_ text: String) -> Bool {
         match(in: text) != nil
     }
+
+    /// Replaces detected secret/token/key spans in `text` before passing content to any local AI model (`FLOW-P3-01`).
+    public func redactMatches(in text: String, placeholder: String = "[REDACTED]") -> (text: String, redactedCount: Int) {
+        guard isEnabled, !text.isEmpty else { return (text, 0) }
+        var current = text
+        var totalReplaced = 0
+        for entry in compiledRules {
+            let mutable = NSMutableString(string: current)
+            let range = NSRange(location: 0, length: mutable.length)
+            let count = entry.regex.replaceMatches(in: mutable, options: [], range: range, withTemplate: placeholder)
+            if count > 0 {
+                totalReplaced += count
+                current = mutable as String
+            }
+        }
+        return (current, totalReplaced)
+    }
 }
 
 public struct DiscoverableApp: Identifiable, Hashable, Sendable {

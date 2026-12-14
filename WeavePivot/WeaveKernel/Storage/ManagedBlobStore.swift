@@ -329,6 +329,20 @@ public actor ManagedBlobStore {
     }
 
     private static func parseGeneratedName(_ name: String) -> (uuid: UUID, isPending: Bool)? {
+        if name.hasPrefix(".pending."), name.hasSuffix(".tmp") {
+            let inner = String(name.dropFirst(".pending.".count).dropLast(".tmp".count))
+            let parts = inner.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.count == 3 else { return nil }
+            let stem = String(parts[0])
+            let ext = String(parts[1])
+            let nonce = String(parts[2])
+            guard let uuid = UUID(uuidString: stem), uuid.uuidString == stem,
+                  ext == sanitizeExtension(ext),
+                  let nonceUUID = UUID(uuidString: nonce), nonceUUID.uuidString == nonce else {
+                return nil
+            }
+            return (uuid, true)
+        }
         let components = name.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
         guard components.count == 2 else { return nil }
         let stem = String(components[0])

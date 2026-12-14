@@ -592,6 +592,15 @@ public enum SplitCopyDelimiter: String, Codable, CaseIterable, Sendable, Equatab
     }
 }
 
+/// Preferred action when double-clicking an asset card inside Weave Desk.
+public enum DeskDoubleClickAction: String, Codable, CaseIterable, Sendable, Equatable, Identifiable {
+    case quickLook
+    case openWindow
+    case copy
+
+    public var id: String { rawValue }
+}
+
 /// Frozen ADR-009 retention and storage defaults (`0` = unlimited / forever for optional expanded limits).
 public struct UserSettings: Codable, Sendable, Equatable {
     /// Sentinel value meaning "forever" (for `clipboardRetentionDays`) or "unlimited" (for `clipboardMaxItems`).
@@ -636,6 +645,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
     public var clipboardManagedBlobSoftLimitBytes: Int64
     /// False by default: external dropped files are stored as non-destructive references.
     public var deskCopyExternalFilesOnImport: Bool
+    public var deskDoubleClickAction: DeskDoubleClickAction
+    public var deskRemoveUnpinnedAfterDragOut: Bool
     public var deskUnpinnedCleanupReminderDays: Int?
     public var excludedClipboardBundleIDs: Set<String>
     /// Optional opt-in Accessibility direct paste into frontmost app (`CLP-11`, defaults strictly `false`).
@@ -745,6 +756,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         case clipboardMaxSinglePayloadBytes
         case clipboardManagedBlobSoftLimitBytes
         case deskCopyExternalFilesOnImport
+        case deskDoubleClickAction
+        case deskRemoveUnpinnedAfterDragOut
         case deskUnpinnedCleanupReminderDays
         case excludedClipboardBundleIDs
         case clipboardAutoPasteEnabled
@@ -786,6 +799,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         clipboardMaxSinglePayloadBytes: Int64 = UserSettings.defaultMaxSinglePayloadBytes,
         clipboardManagedBlobSoftLimitBytes: Int64 = UserSettings.defaultManagedBlobSoftLimitBytes,
         deskCopyExternalFilesOnImport: Bool = false,
+        deskDoubleClickAction: DeskDoubleClickAction = .quickLook,
+        deskRemoveUnpinnedAfterDragOut: Bool = false,
         deskUnpinnedCleanupReminderDays: Int? = nil,
         excludedClipboardBundleIDs: Set<String> = UserSettings.defaultExcludedClipboardBundleIDs,
         clipboardAutoPasteEnabled: Bool = false,
@@ -825,6 +840,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.clipboardMaxSinglePayloadBytes = clipboardMaxSinglePayloadBytes
         self.clipboardManagedBlobSoftLimitBytes = clipboardManagedBlobSoftLimitBytes
         self.deskCopyExternalFilesOnImport = deskCopyExternalFilesOnImport
+        self.deskDoubleClickAction = deskDoubleClickAction
+        self.deskRemoveUnpinnedAfterDragOut = deskRemoveUnpinnedAfterDragOut
         self.deskUnpinnedCleanupReminderDays = deskUnpinnedCleanupReminderDays
         self.excludedClipboardBundleIDs = excludedClipboardBundleIDs
         self.clipboardAutoPasteEnabled = clipboardAutoPasteEnabled
@@ -878,6 +895,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.clipboardManagedBlobSoftLimitBytes = try container.decodeIfPresent(Int64.self, forKey: .clipboardManagedBlobSoftLimitBytes)
             ?? UserSettings.defaultManagedBlobSoftLimitBytes
         self.deskCopyExternalFilesOnImport = try container.decodeIfPresent(Bool.self, forKey: .deskCopyExternalFilesOnImport) ?? false
+        self.deskDoubleClickAction = try container.decodeIfPresent(DeskDoubleClickAction.self, forKey: .deskDoubleClickAction) ?? .quickLook
+        self.deskRemoveUnpinnedAfterDragOut = try container.decodeIfPresent(Bool.self, forKey: .deskRemoveUnpinnedAfterDragOut) ?? false
         self.deskUnpinnedCleanupReminderDays = try container.decodeIfPresent(Int.self, forKey: .deskUnpinnedCleanupReminderDays)
         self.excludedClipboardBundleIDs = try container.decodeIfPresent(Set<String>.self, forKey: .excludedClipboardBundleIDs)
             ?? UserSettings.defaultExcludedClipboardBundleIDs

@@ -23,7 +23,12 @@ private actor JSCScriptSandboxActor {
     private var worker: JSCWorkerProcessClient?
     private var activeContext: PluginContext?
     private var settingsCache: [String: PluginSettingValue] = [:]
-    private var activeUserInitiatedCalls = 0
+    private var currentCallUserInitiated = false
+    private var callInFlight = false
+    private var callWaiters: [CheckedContinuation<Void, Never>] = []
+    private var pendingEventCount = 0
+    private var eventChainTask: Task<Void, Never>?
+    private static let maxPendingEvents = 32
 
     init(pluginID: String, scriptSource: String, defaultIconName: String = "plugins") {
         self.pluginID = pluginID
@@ -64,7 +69,10 @@ private actor JSCScriptSandboxActor {
         self.worker = nil
         self.activeContext = nil
         self.settingsCache = [:]
-        self.activeUserInitiatedCalls = 0
+        self.currentCallUserInitiated = false
+        self.eventChainTask?.cancel()
+        self.eventChainTask = nil
+        self.pendingEventCount = 0
     }
 
     func updateCachedSetting(key: String, value: PluginSettingValue?) async {
@@ -92,7 +100,31 @@ private actor JSCScriptSandboxActor {
         }
     }
 
+    private func acquireCallSlot() async {
+        if !callInFlight {
+            callInFlight = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            callWaiters.append(continuation)
+        }
+    }
+
+    private func releaseCallSlot() {
+        if let next = callWaiters.first {
+            callWaiters.removeFirst()
+            next.resume()
+        } else {
+            callInFlight = false
+        }
+    }
+
     func callJSON(method: String, arguments: [Any] = [], userInitiated: Bool) async throws -> Data? {
+        await acquireCallSlot()
+        defer {
+            currentCallUserInitiated = false
+            releaseCallSlot()
+        }
         guard let context = activeContext else {
             throw JSCPluginRuntimeError.pluginInactive
         }
@@ -103,8 +135,7 @@ private actor JSCScriptSandboxActor {
             "argumentsJSON": Self.jsonString(arguments),
             "userInitiated": userInitiated
         ])
-        if userInitiated { activeUserInitiatedCalls += 1 }
-        defer { if userInitiated { activeUserInitiatedCalls = max(0, activeUserInitiatedCalls - 1) } }
+        currentCallUserInitiated = userInitiated
         do {
             guard let result = try await worker.request(command: "callJSON", payload: payload, timeoutSeconds: timeoutSeconds) else {
                 return nil
@@ -118,6 +149,11 @@ private actor JSCScriptSandboxActor {
     }
 
     func callVoid(method: String, arguments: [Any] = [], userInitiated: Bool) async throws {
+        await acquireCallSlot()
+        defer {
+            currentCallUserInitiated = false
+            releaseCallSlot()
+        }
         guard let context = activeContext else {
             throw JSCPluginRuntimeError.pluginInactive
         }
@@ -128,8 +164,7 @@ private actor JSCScriptSandboxActor {
             "argumentsJSON": Self.jsonString(arguments),
             "userInitiated": userInitiated
         ])
-        if userInitiated { activeUserInitiatedCalls += 1 }
-        defer { if userInitiated { activeUserInitiatedCalls = max(0, activeUserInitiatedCalls - 1) } }
+        currentCallUserInitiated = userInitiated
         do {
             _ = try await worker.request(command: "callVoid", payload: payload, timeoutSeconds: timeoutSeconds)
         } catch {
@@ -140,7 +175,26 @@ private actor JSCScriptSandboxActor {
     }
 
     private func isHostUserInitiatedActive() -> Bool {
-        activeUserInitiatedCalls > 0
+        currentCallUserInitiated
+    }
+
+    private func enqueueWorkerEvent(
+        _ event: JSCWorkerEvent,
+        pluginID: String,
+        services: PluginContextServices?
+    ) {
+        guard pendingEventCount < Self.maxPendingEvents else { return }
+        pendingEventCount += 1
+        let previous = eventChainTask
+        eventChainTask = Task { [weak self] in
+            await previous?.value
+            await Self.handle(event: event, pluginID: pluginID, services: services)
+            await self?.finishWorkerEvent()
+        }
+    }
+
+    private func finishWorkerEvent() {
+        pendingEventCount = max(0, pendingEventCount - 1)
     }
 
     private static func jsFriendlyValue(_ value: PluginSettingValue?) -> Any? {
@@ -173,8 +227,10 @@ private actor JSCScriptSandboxActor {
         let services = context.services
         let client = JSCWorkerProcessClient(
             pluginID: pluginID,
-            eventHandler: { event in
-                Self.handle(event: event, pluginID: context.pluginID, services: services)
+            eventHandler: { [weak self] event in
+                Task {
+                    await self?.enqueueWorkerEvent(event, pluginID: context.pluginID, services: services)
+                }
             },
             hostCallHandler: { [weak self] method, payloadJSON in
                 let hostUserInitiated = await self?.isHostUserInitiatedActive() ?? false
@@ -254,6 +310,45 @@ private actor JSCScriptSandboxActor {
             }
             let exists = await services?.secrets?.hasSecret(forKey: key) ?? false
             return .success(exists ? "true" : "false")
+
+        case "requestCurrentLocation":
+            // Security boundary (`P1-4`): NEVER allow background or activation-time location reads.
+            guard hostUserInitiated else {
+                return .success(encodeFetchError(
+                    code: PluginLocationError.userInteractionRequired.code,
+                    message: "Location access requires explicit user interaction."
+                ))
+            }
+            guard let locationBroker = services?.location else {
+                return .success(encodeFetchError(
+                    code: PluginLocationError.unavailable.code,
+                    message: "Location service unavailable."
+                ))
+            }
+            do {
+                let reading = try await locationBroker.requestCurrentLocation(isUserInitiated: hostUserInitiated)
+                var obj: [String: Any] = [
+                    "ok": true,
+                    "latitude": reading.latitude,
+                    "longitude": reading.longitude
+                ]
+                if let city = reading.city, !city.isEmpty { obj["city"] = city }
+                if let region = reading.region, !region.isEmpty { obj["region"] = region }
+                if let country = reading.country, !country.isEmpty { obj["country"] = country }
+                if let data = WeaveBoundaryDiagnostics.run(
+                    domain: .jsc,
+                    operation: "hostCall.encodeLocationReading",
+                    { try JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) }
+                ),
+                   let text = String(data: data, encoding: .utf8) {
+                    return .success(text)
+                }
+                return .success(encodeFetchError(code: "unavailable", message: "Failed to encode location."))
+            } catch let error as PluginLocationError {
+                return .success(encodeFetchError(code: error.code, message: error.code))
+            } catch {
+                return .success(encodeFetchError(code: PluginLocationError.unavailable.code, message: error.localizedDescription))
+            }
 
         case "fetch":
             guard let network = services?.network else {
@@ -344,14 +439,14 @@ private actor JSCScriptSandboxActor {
         event: JSCWorkerEvent,
         pluginID: String,
         services: PluginContextServices?
-    ) {
+    ) async {
         switch event.event {
         case "log":
             let level = PluginLogLevel(rawValue: (event.level ?? "info").lowercased()) ?? .info
             services?.logger?.log(level, event.message ?? "")
         case "toast":
             let tone = PluginFeedbackTone(rawValue: (event.tone ?? "info").lowercased()) ?? .info
-            Task { await services?.feedback?.showToast(message: event.message ?? "", tone: tone) }
+            await services?.feedback?.showToast(message: event.message ?? "", tone: tone)
         case "submitWing":
             let side = PluginWingSide(rawValue: (event.side ?? "right").lowercased()) ?? .right
             let priority = PluginWingPriority(rawValue: event.priority ?? 0) ?? .ambient
@@ -362,23 +457,19 @@ private actor JSCScriptSandboxActor {
                 label: event.label ?? "",
                 symbolName: event.symbol ?? "plugins"
             )
-            Task { await services?.wings?.submitClaim(claim) }
+            await services?.wings?.submitClaim(claim)
         case "withdrawWings":
-            Task { await services?.wings?.withdrawAllClaims() }
+            await services?.wings?.withdrawAllClaims()
         case "settingSet":
             guard let key = event.key else { return }
             let value = pluginSettingValue(from: event.valueJSON)
-            Task {
-                await WeaveBoundaryDiagnostics.runAsync(domain: .jsc, operation: "event.setSetting") {
-                    try await services?.settings?.setValue(value, forKey: key)
-                }
+            await WeaveBoundaryDiagnostics.runAsync(domain: .jsc, operation: "event.setSetting") {
+                try await services?.settings?.setValue(value, forKey: key)
             }
         case "storageWrite":
             guard let path = event.path else { return }
-            Task {
-                await WeaveBoundaryDiagnostics.runAsync(domain: .jsc, operation: "event.writeStorageFile") {
-                    try await services?.dataDirectory?.writeFile(Data((event.text ?? "").utf8), relativePath: path)
-                }
+            await WeaveBoundaryDiagnostics.runAsync(domain: .jsc, operation: "event.writeStorageFile") {
+                try await services?.dataDirectory?.writeFile(Data((event.text ?? "").utf8), relativePath: path)
             }
         default:
             break
@@ -431,7 +522,8 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
     MenuBarContributing,
     ClipboardPolicyContributing,
     DiagnosticContributing,
-    DeepLinkContributing
+    DeepLinkContributing,
+    ScheduledRefreshProviding
 {
     public static let maxScriptBytes = 1024 * 1024
 
@@ -489,10 +581,15 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
             throw JSCPluginRuntimeError.invalidBundle(report.issues)
         }
 
-        let scriptURL = bundleURL.appendingPathComponent("index.js", isDirectory: false)
         let data: Data
         do {
-            data = try Data(contentsOf: scriptURL)
+            data = try POSIXAtomicFileStore.readRegularFile(
+                fileName: "index.js",
+                inDirectory: bundleURL,
+                maxBytes: Int64(maxScriptBytes)
+            )
+        } catch POSIXAtomicFileStoreError.fileTooLarge(let size) {
+            throw JSCPluginRuntimeError.scriptTooLarge(Int(size))
         } catch {
             throw JSCPluginRuntimeError.scriptUnreadable(error.localizedDescription)
         }
@@ -549,6 +646,19 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
         await sandbox.updateCachedSetting(key: key, value: value)
     }
 
+    public func performScheduledRefresh() async -> Bool {
+        guard let data = await WeaveBoundaryDiagnostics.runAsyncOptional(
+            domain: .jsc,
+            operation: "runtime.callScheduledRefresh",
+            {
+                try await sandbox.callJSON(method: "onScheduledRefresh", arguments: [], userInitiated: false)
+            }
+        ) else {
+            return false
+        }
+        return decodeJSON(Bool.self, from: data, operation: "runtime.decodeScheduledRefresh") ?? false
+    }
+
     private func decodeJSON<T: Decodable>(_ type: T.Type, from data: Data, operation: String) -> T? {
         WeaveBoundaryDiagnostics.run(domain: .jsc, operation: operation) {
             try JSONDecoder().decode(type, from: data)
@@ -597,14 +707,36 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
         isCompartment: Bool,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot {
+        await renderIslandWidget(
+            widgetID: widgetID,
+            size: size,
+            mode: .live,
+            isCompartment: isCompartment,
+            fieldValues: fieldValues
+        )
+    }
+
+    public func renderIslandWidget(
+        widgetID: String,
+        size: IslandWidgetSize,
+        mode: IslandWidgetRenderMode,
+        isCompartment: Bool,
+        fieldValues: [String: PluginSettingValue]
+    ) async -> JadeDeclarativeViewSnapshot {
         let encodedFields = Self.jsonObject(for: fieldValues)
+        let renderContext: [String: Any] = [
+            "family": size.rawValue,
+            "mode": mode.rawValue,
+            "isCompartment": isCompartment,
+            "fieldValues": encodedFields
+        ]
         if let data = await WeaveBoundaryDiagnostics.runAsyncOptional(
             domain: .jsc,
             operation: "runtime.callRenderIslandWidget",
             {
                 try await sandbox.callJSON(
                     method: "renderIslandWidget",
-                    arguments: [widgetID, size.rawValue, isCompartment, encodedFields],
+                    arguments: [widgetID, size.rawValue, isCompartment, encodedFields, renderContext],
                     userInitiated: false
                 )
             }

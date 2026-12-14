@@ -61,6 +61,8 @@ public enum WukongTemperament: String, CaseIterable, Sendable, Equatable {
     case savorSmile
     /// V4.2 Screen recording / active privacy sentinel (`警觉护法 朱砂金核`, `ADR-030`).
     case sentinelGuard
+    /// Music playback vibing with burnished-gold headphones & floating notes (`聆音律动 ♪ ♫`).
+    case musicGroove
 }
 
 /// Autonomous wake-zone micro-idle gestures (`ADR-029`, strictly suppressed in `dormant` for `0%` idle CPU).
@@ -126,6 +128,7 @@ public enum WukongStateProjector {
         activeTasks: Int,
         mistEnabled: Bool,
         isWeftVisible: Bool,
+        isHoveringDormant: Bool = false,
         rakeLockTarget: CGPoint? = nil,
         isMediaPlaying: Bool = false,
         searchRowIndex: Int? = nil,
@@ -154,11 +157,11 @@ public enum WukongStateProjector {
             case .awake:
                 propForm = isMediaPlaying ? .audioWaveString : .awakeShimmer
             case .compact:
-                propForm = .searchRing
+                propForm = isMediaPlaying ? .audioWaveString : .searchRing
             case .expanded:
-                propForm = .expandedFrame
+                propForm = isMediaPlaying ? .audioWaveString : .expandedFrame
             case .result:
-                propForm = .awakeShimmer
+                propForm = isMediaPlaying ? .audioWaveString : .awakeShimmer
             case .error:
                 propForm = .pillarBang
             }
@@ -170,7 +173,7 @@ public enum WukongStateProjector {
             gazeMode = .fieryGoldenLock(target: rakeLockTarget)
         } else if mistEnabled {
             gazeMode = .mistClosed
-        } else if state == .dormant && !isDragMagnetActive && !isWeftVisible {
+        } else if state == .dormant && !isDragMagnetActive && !isWeftVisible && !isHoveringDormant {
             gazeMode = .dormantRest
         } else if (state == .compact || state == .expanded),
                   let row = searchRowIndex,
@@ -188,11 +191,13 @@ public enum WukongStateProjector {
             temperament = .cinnabarWarn
         } else if mistEnabled {
             temperament = .zenClosed
-        } else if let overrideTemperament, state != .dormant || isWeftVisible {
+        } else if let overrideTemperament {
             temperament = overrideTemperament
         } else if state == .result {
             temperament = .joyCrescent
-        } else if state == .dormant && !isWeftVisible {
+        } else if isMediaPlaying {
+            temperament = .musicGroove
+        } else if state == .dormant && !isWeftVisible && !isHoveringDormant {
             temperament = .zenClosed
         } else {
             temperament = .calmAlert
@@ -454,12 +459,12 @@ public struct WukongPokeTracker: Sendable, Equatable {
 
         switch streak {
         case 1:
-            return Reaction(streak: 1, temperament: .playfulSquint, triggersBackflip: false, holdDuration: 0.95)
+            return Reaction(streak: 1, temperament: .playfulSquint, triggersBackflip: false, holdDuration: 1.35)
         case 2:
-            return Reaction(streak: 2, temperament: .cheekyWink, triggersBackflip: false, holdDuration: 1.05)
+            return Reaction(streak: 2, temperament: .cheekyWink, triggersBackflip: false, holdDuration: 1.45)
         default:
             streak = 0
-            return Reaction(streak: 3, temperament: .fieryGolden, triggersBackflip: true, holdDuration: 1.25)
+            return Reaction(streak: 3, temperament: .fieryGolden, triggersBackflip: true, holdDuration: 1.65)
         }
     }
 }
@@ -798,8 +803,30 @@ public struct WukongWeftPendulumBank: Sendable, Equatable {
 
 // MARK: - V4.2 Ten-State Black-Gold Procedural Wukong Micro-Rig & Bento Drag Physics (`ADR-030`)
 
-/// The 10 synchronized procedural Wukong expressions shared by the Top-Left Collar Visor (`金箍火眼`)
-/// and the `1 × 1` `灵猴化身` Bento widget (`WEAVE_ISLAND_SPEC.md §11.3`).
+/// Semantic Live Activity hint projected from active transient pulses & live wings into Wukong's expression (`ADR-034`).
+public enum WukongLiveActivityHint: String, CaseIterable, Sendable, Equatable {
+    case focusClock
+    case acoustic
+    case acousticMuted
+    case downloadFlow
+    case charging
+    case lowBattery
+    case sentinel
+    case headset
+    case network
+    case networkOffline
+    case display
+    case focusQuiet
+    case inputSwitch
+    case externalDrive
+    case agentWorking
+    case agentAttention
+    case sunBright
+    case keyGlow
+}
+
+/// Synchronized procedural Wukong expressions shared by the Top-Left Collar Visor (`金箍火眼`)
+/// and the `1 × 1` `灵猴化身` Bento widget (`WEAVE_ISLAND_SPEC.md §11.3`, `ADR-034`).
 public enum WukongVisorExpression: String, CaseIterable, Sendable, Equatable, Identifiable {
     /// 1. 灵台澄明 — warm champagne-gold pupils with spherical cursor parallax.
     case calm
@@ -817,12 +844,61 @@ public enum WukongVisorExpression: String, CaseIterable, Sendable, Equatable, Id
     case dizzy
     /// 8. 瞌睡打盹 (`– –`) — half-lidded serene breathing eyelids on idle.
     case doze
-    /// 9. 警觉护法 — cinnabar-amber core lock, zero-blink guard during recording / alert.
+    /// 9. 警觉护法 — cinnabar-amber core lock, zero-blink guard during camera/mic/recording/alert.
     case sentinel
     /// 10. 大圣翻天 — 360° 3D somersault backflip + hair-clone golden sparks on 3-poke combo.
     case backflip
+    /// 11. 聆音律动 — sculpted ink-nephrite & gold headphones + relaxed humming smile + floating golden notes during music playback.
+    case groove
+    /// 12. 凝神司时 — focused chrono gaze + mini champagne-gold hourglass crest during Pomodoro/timer/stopwatch.
+    case focusClock
+    /// 13. 顺风听音 — perked ears + twin golden soundwave arcs during volume adjustment & audio route change.
+    case acoustic
+    /// 14. 掩耳静听 — tucked ears + calm quiet eyes + cinnabar-gold mute cross when output or mic is muted.
+    case acousticMuted
+    /// 15. 袖里纳流 — expectant gaze + cascading celadon-gold stream arrow during active browser downloads.
+    case downloadFlow
+    /// 16. 蓄雷充盈 — energized eyes + emerald-gold lightning crest while charging / plugged in.
+    case charging
+    /// 17. 倦息告急 — heavy drooping lids + weary ears + cinnabar low-power drop on low battery alert.
+    case lowBattery
+    /// 18. 玉耳合鸣 — joyful crescent eyes + sky-gold wireless earbuds with outward pairing ripples.
+    case headsetConnect
+    /// 19. 灵网通脉 — luminous sky-jade eyes + perked ears + staggered radiating Wi-Fi/VPN signal arcs.
+    case networkPulse
+    /// 20. 断脉寻讯 — scanning cinnabar-amber eyes + worried brows + pulsing broken signal slash.
+    case networkOffline
+    /// 21. 双境开瞳 — bright dual-glint eyes + animated sliding secondary display frame sigil.
+    case displayLink
+    /// 22. 玄月入定 — serene closed zen eyes + lavender-gold aura + rocking crescent moon & twinkling star.
+    case focusQuiet
+    /// 23. 文心切韵 — lively brow flick + luminous sky-gold eyes + animated switching glyph glint.
+    case inputSwitch
+    /// 24. 行匣纳藏 — eager sparkling sky eyes + rising golden eject/mount chevron sigil.
+    case externalDrive
+    /// 25. 灵猴炼码 — focused violet-gold coding eyes + orbiting golden code bracket runes (`< >`).
+    case agentWorking
+    /// 26. 待命请示 — alert amber-gold eyes + raised brow + pulsing amber attention chime beacon.
+    case agentAttention
+    /// 27. 金睛映日 — radiant molten-gold eyes + perked sunlit brow + rotating golden sunbeam crest during display brightness change.
+    case sunBright
+    /// 28. 键辉点星 — warm glowing amber eyes + subtle nod + rising key-bar backlight rays during keyboard backlight change.
+    case keyGlow
 
     public var id: String { rawValue }
+
+    /// True when this Live Activity expression drives continuous event-driven VSync micro-animation
+    /// while visible (hibernates at `0 fps` when idle, occluded, asleep, Low Power Mode, or Reduce Motion).
+    public var hasContinuousLiveAnimation: Bool {
+        switch self {
+        case .groove, .focusClock, .acoustic, .acousticMuted, .downloadFlow, .charging, .lowBattery, .sentinel,
+             .headsetConnect, .networkPulse, .networkOffline, .displayLink, .focusQuiet,
+             .inputSwitch, .externalDrive, .agentWorking, .agentAttention, .sunBright, .keyGlow:
+            true
+        default:
+            false
+        }
+    }
 
     public var moodTitleKey: String {
         switch self {
@@ -836,6 +912,24 @@ public enum WukongVisorExpression: String, CaseIterable, Sendable, Equatable, Id
         case .doze: "island.v4.mood.doze"
         case .sentinel: "island.v4.mood.sentinel"
         case .backflip: "island.v4.mood.backflip"
+        case .groove: "island.v4.mood.groove"
+        case .focusClock: "island.v4.mood.focusClock"
+        case .acoustic: "island.v4.mood.acoustic"
+        case .acousticMuted: "island.v4.mood.acousticMuted"
+        case .downloadFlow: "island.v4.mood.downloadFlow"
+        case .charging: "island.v4.mood.charging"
+        case .lowBattery: "island.v4.mood.lowBattery"
+        case .headsetConnect: "island.v4.mood.headsetConnect"
+        case .networkPulse: "island.v4.mood.networkPulse"
+        case .networkOffline: "island.v4.mood.networkOffline"
+        case .displayLink: "island.v4.mood.displayLink"
+        case .focusQuiet: "island.v4.mood.focusQuiet"
+        case .inputSwitch: "island.v4.mood.inputSwitch"
+        case .externalDrive: "island.v4.mood.externalDrive"
+        case .agentWorking: "island.v4.mood.agentWorking"
+        case .agentAttention: "island.v4.mood.agentAttention"
+        case .sunBright: "island.v4.mood.sunBright"
+        case .keyGlow: "island.v4.mood.keyGlow"
         }
     }
 
@@ -981,6 +1075,258 @@ public enum WukongVisorExpression: String, CaseIterable, Sendable, Equatable, Id
                 coronaIntensity: 1.0,
                 cinnabarCore: 0.25
             )
+        case .groove:
+            return WukongMicroRigTarget(
+                filletLiftPt: -0.9,
+                filletTightness: -0.02,
+                filletTiltDegrees: 4.5,
+                browSlantDegrees: -6,
+                upperLidClosure: 0.86,
+                eyeArcCurvature: 0.72,
+                pupilScale: 0.96,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.48,
+                cinnabarCore: 0
+            )
+        case .focusClock:
+            return WukongMicroRigTarget(
+                filletLiftPt: -0.3,
+                filletTightness: 0.04,
+                filletTiltDegrees: 0,
+                browSlantDegrees: 6,
+                upperLidClosure: 0.14,
+                eyeArcCurvature: 0,
+                pupilScale: 1.06,
+                pupilSlitRatio: 0.88,
+                leftChevronWink: 0,
+                coronaIntensity: 0.44,
+                cinnabarCore: 0
+            )
+        case .acoustic:
+            return WukongMicroRigTarget(
+                filletLiftPt: -1.2,
+                filletTightness: -0.03,
+                filletTiltDegrees: 3.0,
+                browSlantDegrees: -5,
+                upperLidClosure: 0,
+                eyeArcCurvature: 0,
+                pupilScale: 1.14,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.48,
+                cinnabarCore: 0
+            )
+        case .acousticMuted:
+            return WukongMicroRigTarget(
+                filletLiftPt: 0.6,
+                filletTightness: 0.03,
+                filletTiltDegrees: -2.5,
+                browSlantDegrees: 4,
+                upperLidClosure: 0.72,
+                eyeArcCurvature: 0,
+                pupilScale: 0.92,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.24,
+                cinnabarCore: 0.35
+            )
+        case .downloadFlow:
+            return WukongMicroRigTarget(
+                filletLiftPt: -0.7,
+                filletTightness: -0.02,
+                filletTiltDegrees: 2.0,
+                browSlantDegrees: -4,
+                upperLidClosure: 0,
+                eyeArcCurvature: 0,
+                pupilScale: 1.15,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.46,
+                cinnabarCore: 0
+            )
+        case .charging:
+            return WukongMicroRigTarget(
+                filletLiftPt: -1.5,
+                filletTightness: -0.04,
+                filletTiltDegrees: 2.5,
+                browSlantDegrees: -7,
+                upperLidClosure: 0,
+                eyeArcCurvature: 0.2,
+                pupilScale: 1.16,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.60,
+                cinnabarCore: 0
+            )
+        case .lowBattery:
+            return WukongMicroRigTarget(
+                filletLiftPt: 1.4,
+                filletTightness: 0.04,
+                filletTiltDegrees: -4.0,
+                browSlantDegrees: -8,
+                upperLidClosure: 0.52,
+                eyeArcCurvature: -0.25,
+                pupilScale: 0.90,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.50,
+                cinnabarCore: 0.74
+            )
+        case .headsetConnect:
+            return WukongMicroRigTarget(
+                filletLiftPt: -1.4,
+                filletTightness: -0.04,
+                filletTiltDegrees: 3.8,
+                browSlantDegrees: -6,
+                upperLidClosure: 0.92,
+                eyeArcCurvature: 0.96,
+                pupilScale: 1.08,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.52,
+                cinnabarCore: 0
+            )
+        case .networkPulse:
+            return WukongMicroRigTarget(
+                filletLiftPt: -1.0,
+                filletTightness: -0.03,
+                filletTiltDegrees: 3.0,
+                browSlantDegrees: -5,
+                upperLidClosure: 0,
+                eyeArcCurvature: 0.15,
+                pupilScale: 1.12,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.44,
+                cinnabarCore: 0
+            )
+        case .networkOffline:
+            return WukongMicroRigTarget(
+                filletLiftPt: 0.9,
+                filletTightness: 0.05,
+                filletTiltDegrees: -3.2,
+                browSlantDegrees: 10,
+                upperLidClosure: 0,
+                eyeArcCurvature: -0.15,
+                pupilScale: 0.96,
+                pupilSlitRatio: 0.88,
+                leftChevronWink: 0,
+                coronaIntensity: 0.48,
+                cinnabarCore: 0.82
+            )
+        case .displayLink:
+            return WukongMicroRigTarget(
+                filletLiftPt: -1.3,
+                filletTightness: -0.03,
+                filletTiltDegrees: 2.2,
+                browSlantDegrees: -6,
+                upperLidClosure: 0,
+                eyeArcCurvature: 0,
+                pupilScale: 1.20,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.54,
+                cinnabarCore: 0
+            )
+        case .focusQuiet:
+            return WukongMicroRigTarget(
+                filletLiftPt: 0.7,
+                filletTightness: 0.01,
+                filletTiltDegrees: -1.8,
+                browSlantDegrees: 0,
+                upperLidClosure: 0.96,
+                eyeArcCurvature: 0.12,
+                pupilScale: 0.95,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.42,
+                cinnabarCore: 0
+            )
+        case .inputSwitch:
+            return WukongMicroRigTarget(
+                filletLiftPt: -0.9,
+                filletTightness: -0.02,
+                filletTiltDegrees: 4.2,
+                browSlantDegrees: -5,
+                upperLidClosure: 0,
+                eyeArcCurvature: 0.12,
+                pupilScale: 1.12,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.40,
+                cinnabarCore: 0
+            )
+        case .externalDrive:
+            return WukongMicroRigTarget(
+                filletLiftPt: -1.1,
+                filletTightness: -0.03,
+                filletTiltDegrees: 2.6,
+                browSlantDegrees: -5,
+                upperLidClosure: 0,
+                eyeArcCurvature: 0.1,
+                pupilScale: 1.16,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.48,
+                cinnabarCore: 0
+            )
+        case .agentWorking:
+            return WukongMicroRigTarget(
+                filletLiftPt: -0.8,
+                filletTightness: 0.02,
+                filletTiltDegrees: 1.8,
+                browSlantDegrees: -4,
+                upperLidClosure: 0,
+                eyeArcCurvature: 0,
+                pupilScale: 1.14,
+                pupilSlitRatio: 0.92,
+                leftChevronWink: 0,
+                coronaIntensity: 0.56,
+                cinnabarCore: 0
+            )
+        case .agentAttention:
+            return WukongMicroRigTarget(
+                filletLiftPt: -1.6,
+                filletTightness: -0.04,
+                filletTiltDegrees: -4.5,
+                browSlantDegrees: -9,
+                upperLidClosure: 0,
+                eyeArcCurvature: 0.15,
+                pupilScale: 1.22,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.62,
+                cinnabarCore: 0.48
+            )
+        case .sunBright:
+            return WukongMicroRigTarget(
+                filletLiftPt: -1.4,
+                filletTightness: -0.04,
+                filletTiltDegrees: 2.0,
+                browSlantDegrees: -6,
+                upperLidClosure: 0,
+                eyeArcCurvature: 0.10,
+                pupilScale: 1.18,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.78,
+                cinnabarCore: 0
+            )
+        case .keyGlow:
+            return WukongMicroRigTarget(
+                filletLiftPt: -0.7,
+                filletTightness: -0.02,
+                filletTiltDegrees: -2.4,
+                browSlantDegrees: -3,
+                upperLidClosure: 0,
+                eyeArcCurvature: 0.08,
+                pupilScale: 1.12,
+                pupilSlitRatio: 1.0,
+                leftChevronWink: 0,
+                coronaIntensity: 0.56,
+                cinnabarCore: 0
+            )
         }
     }
 
@@ -990,10 +1336,33 @@ public enum WukongVisorExpression: String, CaseIterable, Sendable, Equatable, Id
         isBackflipping: Bool = false,
         isSentinelActive: Bool = false,
         isSearchingOrScanning: Bool = false,
-        isDraggingOrBentoEditing: Bool = false
+        isDraggingOrBentoEditing: Bool = false,
+        liveActivityHint: WukongLiveActivityHint? = nil
     ) -> WukongVisorExpression {
         if isBackflipping {
             return .backflip
+        }
+        func mappedHint(_ hint: WukongLiveActivityHint) -> WukongVisorExpression {
+            switch hint {
+            case .focusClock: .focusClock
+            case .acoustic: .acoustic
+            case .acousticMuted: .acousticMuted
+            case .downloadFlow: .downloadFlow
+            case .charging: .charging
+            case .lowBattery: .lowBattery
+            case .sentinel: .sentinel
+            case .headset: .headsetConnect
+            case .network: .networkPulse
+            case .networkOffline: .networkOffline
+            case .display: .displayLink
+            case .focusQuiet: .focusQuiet
+            case .inputSwitch: .inputSwitch
+            case .externalDrive: .externalDrive
+            case .agentWorking: .agentWorking
+            case .agentAttention: .agentAttention
+            case .sunBright: .sunBright
+            case .keyGlow: .keyGlow
+            }
         }
         switch temperament {
         case .dizzySwirl:
@@ -1002,9 +1371,9 @@ public enum WukongVisorExpression: String, CaseIterable, Sendable, Equatable, Id
             return .savor
         case .sentinelGuard, .cinnabarWarn:
             return .sentinel
-        case .cheekyWink, .playfulSquint:
+        case .cheekyWink:
             return .wink
-        case .joyCrescent:
+        case .playfulSquint, .joyCrescent:
             return .joy
         case .yawnStretch:
             return .doze
@@ -1012,11 +1381,19 @@ public enum WukongVisorExpression: String, CaseIterable, Sendable, Equatable, Id
             return .curious
         case .fieryGolden:
             return .fiery
+        case .musicGroove:
+            if isSentinelActive { return .sentinel }
+            if isSearchingOrScanning { return .fiery }
+            if let liveActivityHint { return mappedHint(liveActivityHint) }
+            return .groove
         case .zenClosed:
-            return isSentinelActive ? .sentinel : .doze
+            if isSentinelActive { return .sentinel }
+            if let liveActivityHint { return mappedHint(liveActivityHint) }
+            return .doze
         case .calmAlert:
             if isSentinelActive { return .sentinel }
             if isSearchingOrScanning { return .fiery }
+            if let liveActivityHint { return mappedHint(liveActivityHint) }
             if isDraggingOrBentoEditing { return .curious }
             if state == .result { return .savor }
             return .calm

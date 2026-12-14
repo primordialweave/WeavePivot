@@ -382,12 +382,15 @@ public enum ToolboxBatchRenameService {
                     completed.append(entry)
                 }
             } catch {
-                // Best-effort rollback of completed + remaining staged items
+                // Two-phase rollback: return completed targets to their unique temp paths first
+                // so overlapping/cyclic renames (e.g. A->B, C->A) never collide during recovery.
                 for done in completed {
-                    try? fm.moveItem(at: done.target, to: done.original)
+                    try? fm.moveItem(at: done.target, to: done.temp)
                 }
-                for rem in staged.dropFirst(completed.count) {
-                    try? fm.moveItem(at: rem.temp, to: rem.original)
+                for entry in staged {
+                    if fm.fileExists(atPath: entry.temp.path) {
+                        try? fm.moveItem(at: entry.temp, to: entry.original)
+                    }
                 }
                 throw error
             }
